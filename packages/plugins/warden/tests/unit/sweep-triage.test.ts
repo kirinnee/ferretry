@@ -880,14 +880,14 @@ describe('the fleet warden under Jev', () => {
     should(actual.message).equal('today’s investigation cap is reached: 1 flag waits for you until midnight UTC');
   });
 
-  it('should say, in the owner’s reported zone, when the hour’s share is back; in UTC, named, with no zone or a failing read', async () => {
+  it('should say, in the owner’s reported zone, when the hour’s share is back; in UTC, named, with no zone', async () => {
     // Arrange: $0.60 this hour against a $2 day: past the $0.50 hourly share, far from the day's cap.
     const spent = {
       investigations: [
         { id: 'r', scope: 'fleet', origin: 'sweep', startedAt: at(0), reportPath: '/r.md', costUsd: 0.6 },
       ],
     };
-    const run = async (reportedZone?: () => Promise<string | undefined>) =>
+    const run = async (reportedZone?: () => string | undefined) =>
       (
         await harness({
           config: enabled(),
@@ -898,15 +898,10 @@ describe('the fleet warden under Jev', () => {
       ).message;
 
     // Act / Assert
-    should(await run(async () => 'America/Los_Angeles')).match(
+    should(await run(() => 'America/Los_Angeles')).match(
       /^this hour’s share of the investigation cap is spent: 1 flag waits until Fri 6:00 AM PDT$/u,
     );
     should(await run()).match(/waits until Fri 1:00 PM UTC$/u);
-    should(
-      await run(async () => {
-        throw new Error('usage is not answering');
-      }),
-    ).match(/waits until Fri 1:00 PM UTC$/u);
   });
 });
 
@@ -951,7 +946,7 @@ describe('the owner asking for an investigation', () => {
     const subject = harness({
       config: enabled(),
       fleet: [session({ id: 's1' })],
-      reportedZone: async () => 'America/Los_Angeles',
+      reportedZone: () => 'America/Los_Angeles',
       state: {
         investigations: [
           { id: 'r', scope: 'fleet', origin: 'sweep', startedAt: at(0), reportPath: '/r.md', costUsd: 0.6 },
@@ -969,32 +964,24 @@ describe('the owner asking for an investigation', () => {
     );
   });
 
-  it('should say the time in UTC, named, when no device reported a zone or the read fails — never an error', async () => {
-    // Arrange: the same spent hour, once with no zone at all, once with a zone read that throws.
-    const spent = {
-      investigations: [
-        { id: 'r', scope: 'fleet', origin: 'sweep', startedAt: at(0), reportPath: '/r.md', costUsd: 0.6 },
-      ],
-    };
-    const none = harness({ config: enabled(), fleet: [session({ id: 's1' })], state: spent });
-    const failing = harness({
+  it('should say the time in UTC, named, when no device reported a zone — never an error', async () => {
+    // Arrange: the same spent hour, with no zone at all.
+    const none = harness({
       config: enabled(),
       fleet: [session({ id: 's1' })],
-      state: spent,
-      reportedZone: async () => {
-        throw new Error('usage is down');
+      state: {
+        investigations: [
+          { id: 'r', scope: 'fleet', origin: 'sweep', startedAt: at(0), reportPath: '/r.md', costUsd: 0.6 },
+        ],
       },
     });
 
     // Act
-    const first: unknown = await none.service.requestInvestigation('s1').catch((cause: unknown) => cause);
-    const second: unknown = await failing.service.requestInvestigation('s1').catch((cause: unknown) => cause);
+    const error: unknown = await none.service.requestInvestigation('s1').catch((cause: unknown) => cause);
 
     // Assert
-    for (const error of [first, second]) {
-      should(error).be.instanceOf(WardenRequestError).and.have.property('failure', 'cap');
-      should((error as Error).message).endWith('Try again at Fri 1:00 PM UTC.');
-    }
+    should(error).be.instanceOf(WardenRequestError).and.have.property('failure', 'cap');
+    should((error as Error).message).endWith('Try again at Fri 1:00 PM UTC.');
   });
 
   it('should tell a paced investigation layer apart from a spent day in the run’s own words', () => {
@@ -1009,7 +996,7 @@ describe('the owner asking for an investigation', () => {
       { capsPaced: ['investigation'], pacedUntil: '2026-07-31T13:00:00.000Z' },
       'America/Los_Angeles',
     );
-    const unknownHour = investigationsOffMessage(layers, 1, { capsPaced: ['investigation'] });
+    const unknownHour = investigationsOffMessage(layers, 1, { capsPaced: ['investigation'] }, undefined);
 
     // Assert
     should(paced).equal(
@@ -1018,7 +1005,12 @@ describe('the owner asking for an investigation', () => {
     should(unknownHour).endWith('waits until the next hour');
     // No device has reported a zone: UTC, named.
     should(
-      investigationsOffMessage(layers, 2, { capsPaced: ['investigation'], pacedUntil: '2026-07-31T13:00:00.000Z' }),
+      investigationsOffMessage(
+        layers,
+        2,
+        { capsPaced: ['investigation'], pacedUntil: '2026-07-31T13:00:00.000Z' },
+        undefined,
+      ),
     ).endWith('wait until Fri 1:00 PM UTC');
   });
 

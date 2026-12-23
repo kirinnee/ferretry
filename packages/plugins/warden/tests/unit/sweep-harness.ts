@@ -271,8 +271,8 @@ export function harness(
     /** The machine's default runtime; `claude-default`, which is installed, unless a test says otherwise. */
     readonly defaultRuntime?: () => Promise<string | undefined>;
     readonly usage?: () => Promise<readonly { readonly agent: string; readonly atLimit?: boolean }[]>;
-    /** The zone the owner's device reported (Usage's `reminderTimeZone`); absent: none, so a time is said in UTC. */
-    readonly reportedZone?: () => Promise<string | undefined>;
+    /** The zone the owner's device reported (Usage's `reportedTimeZone`); absent: none, so a time is said in UTC. */
+    readonly reportedZone?: () => string | undefined;
     readonly spawn?: (request: WardenSpawnRequest, call: number) => Promise<WardenSpawnFacts>;
     readonly reports?: Readonly<Record<string, string | undefined>>;
     readonly latest?: () => Promise<{ readonly reportId: string; readonly head: string } | undefined>;
@@ -525,7 +525,7 @@ export function harness(
       defaultRuntime: async () => await (options.defaultRuntime ?? (async () => 'claude-default'))(),
     },
     usage: { accounts: async () => await (options.usage?.() ?? Promise.resolve([])) },
-    ...(options.reportedZone === undefined ? {} : { reportedZone: options.reportedZone }),
+    reportedZone: options.reportedZone ?? (() => undefined),
     verdicts: { recent: async () => await (options.verdicts?.() ?? Promise.resolve([])) },
     orphans: {
       sync: async (item, announce) => {

@@ -146,21 +146,18 @@ export const wardenNeedsYouCount = (status: WardenStatusView): number => {
 };
 
 /**
- * What the strip says of the flags, in whose voice. The strip knows only what the WARDEN flagged (and the machine notices it
- * holds), and stands beside a list that says what needs the owner, so it counts the Warden's flags and never claims that
- * "nobody needs you". A ferret's view (the only one that carries `wardenRunning`) is about its own work.
- * `needs` counts the flagged ferrets AND the machine notices that want the owner: when notices are in it the word is
- * "items", which is true of both; a count of flags alone says "flags".
+ * What the strip says, in whose voice. It knows only what the WARDEN holds and stands beside a list that says what needs the
+ * owner, so it never claims that "nobody needs you". The number counts flagged ferrets, held actions AND machine notices that want
+ * the owner — not flags — so above zero it says "items", true of every mix. Zero says what is true of the flags: none at all
+ * ("no Warden flags"), or some that are being investigated or were left alone ("no flags waiting"). A ferret's view (the only one
+ * that carries `wardenRunning`) is about its own work and keeps its words.
  */
 export const wardenNeedsLabel = (status: WardenStatusView, needs: number, reporting: boolean): string => {
   const ferretView = status.wardenRunning !== undefined;
-  if (needs > 0) {
-    if (ferretView) return `${needs} flagged for your work`;
-    const noun = wardenWaitingNotices(status).length === 0 ? 'flag' : 'item';
-    return `${needs} Warden ${noun}${needs === 1 ? '' : 's'}`;
-  }
+  if (needs > 0) return ferretView ? `${needs} flagged for your work` : `${needs} Warden item${needs === 1 ? '' : 's'}`;
   if (!reporting) return 'no evidence yet';
-  return ferretView ? 'no flags for your work' : 'no Warden flags';
+  if (ferretView) return 'no flags for your work';
+  return status.flags.length === 0 ? 'no Warden flags' : 'no flags waiting';
 };
 
 /**

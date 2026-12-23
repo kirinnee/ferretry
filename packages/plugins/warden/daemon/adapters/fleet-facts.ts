@@ -50,8 +50,8 @@ export class WardenFleetFacts {
       undefined,
     );
     const now = this.now();
-    // The owner's reported zone, for the times a refusal names; Usage off, lacking it or failing: the budget's own zone is used.
-    const reportedZone = await settle(async () => await usage?.reminderTimeZone?.(), undefined);
+    // The zone a device really reported (memory only: no read to fail or hang); none: the budget's own zone is used.
+    const reportedZone = usage?.reportedTimeZone?.();
     const credentials =
       busyNames === undefined ? read : await withSteadyReadings(read, usage, busyLogins(catalog, busyNames), now);
     // A limit is the LOGIN's, whichever runtime's ferret hit it; a ferret that names no login is known by its runtime.
@@ -90,7 +90,7 @@ export class WardenFleetFacts {
       paneLimits,
       now,
       ...(staleAfterMs === undefined ? {} : { staleAfterMs }),
-      ...(reportedZone === undefined ? {} : { reportedZone }),
+      reportedZone,
     } as PackFleetFacts;
   }
 }

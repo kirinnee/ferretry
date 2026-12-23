@@ -320,7 +320,7 @@ export interface PackFleetFacts {
    * The zone the owner's device last reported (Usage's `reminderTimeZone`): a budget's end is said in it, then in the budget's
    * own zone, then in UTC (named). Absent: Usage is off or the read failed. A value the caller reads once: nothing here reads a port.
    */
-  readonly reportedZone?: string | undefined;
+  readonly reportedZone: string | undefined;
 }
 
 const refusal = (code: PackRefusal['code'], message: string, remedy?: string): PackRefusal => ({

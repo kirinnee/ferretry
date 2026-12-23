@@ -33,6 +33,7 @@ const facts = (overrides: Partial<PackFleetFacts> = {}): PackFleetFacts => ({
   credentials: [credential()],
   tools: [],
   unlaunchable: {},
+  reportedZone: undefined,
   now: NOW,
   ...overrides,
 });

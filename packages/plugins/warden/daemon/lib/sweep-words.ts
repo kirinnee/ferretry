@@ -110,8 +110,8 @@ export function capPaced(spend: Pick<WardenSpend, 'capsPaced'>, cap: WardenCap):
 export function investigationsOffMessage(
   layers: WardenLayersInEffect,
   waiting: number,
-  spend: Pick<WardenSpend, 'capsPaced' | 'pacedUntil'> = {},
-  zone?: string,
+  spend: Pick<WardenSpend, 'capsPaced' | 'pacedUntil'>,
+  zone: string | undefined,
 ): string {
   const flags = `${waiting} flag${waiting === 1 ? '' : 's'}${layers.jev.active ? ' Jev did not clear' : ''}`;
   const wait = waiting === 1 ? 'waits' : 'wait';

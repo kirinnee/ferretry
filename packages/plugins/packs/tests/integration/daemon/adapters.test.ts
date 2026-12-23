@@ -417,7 +417,7 @@ describe('the start check and the fleet facts, from the Runtimes provider', () =
     ]);
   });
 
-  it('should carry the zone the owner’s device reported, and read Usage off, one without it, or a failing read as no zone', async () => {
+  it('should carry the zone a device really reported, and none from Usage off or a Usage without it', async () => {
     const read = async (usage: (() => unknown) | undefined) =>
       (
         await new FleetFacts(
@@ -428,20 +428,12 @@ describe('the start check and the fleet facts, from the Runtimes provider', () =
         ).facts()
       ).reportedZone;
 
-    should(
-      await read(() => ({ paneLimits: async () => [], reminderTimeZone: async () => 'America/Los_Angeles' })),
-    ).equal('America/Los_Angeles');
-    should(await read(() => ({ paneLimits: async () => [], reminderTimeZone: async () => undefined }))).be.undefined();
+    should(await read(() => ({ paneLimits: async () => [], reportedTimeZone: () => 'America/Los_Angeles' }))).equal(
+      'America/Los_Angeles',
+    );
+    should(await read(() => ({ paneLimits: async () => [], reportedTimeZone: () => undefined }))).be.undefined();
     should(await read(() => ({ paneLimits: async () => [] }))).be.undefined();
     should(await read(() => undefined)).be.undefined();
-    should(
-      await read(() => ({
-        paneLimits: async () => [],
-        reminderTimeZone: async () => {
-          throw new Error('usage is not answering');
-        },
-      })),
-    ).be.undefined();
   });
 
   it('should let the live ferrets’ own limit win for the login it names, and read a ferret feed that cannot answer as nothing known', async () => {
@@ -488,6 +480,7 @@ describe('the start check and the fleet facts, from the Runtimes provider', () =
       unlaunchable: {},
       paneLimits: new Map(),
       now: '2026-10-18T08:00:00Z',
+      reportedZone: undefined,
     });
   });
 });

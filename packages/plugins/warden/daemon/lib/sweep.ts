@@ -598,10 +598,10 @@ export interface WardenSweepPorts {
   readonly agents: WardenAgentInventory;
   readonly usage: WardenUsageReader;
   /**
-   * The zone the owner's device last reported (Usage's `reminderTimeZone`), for the times a message names. Absent, or a read that
-   * fails: the times are said in UTC, named. Never an error, never a delayed sweep.
+   * The zone an owner's device really reported (Usage's `reportedTimeZone`: memory only), for the times a message names. None: the
+   * times are said in UTC, named.
    */
-  readonly reportedZone?: () => Promise<string | undefined>;
+  readonly reportedZone: () => string | undefined;
   /** Read AFTER detection, for the escalation reconciliation only. */
   readonly verdicts: WardenVerdictReader;
   /** Written AFTER detection, for the escalation reconciliation only. */
@@ -1014,7 +1014,7 @@ export class WardenSweepService {
       throw new WardenRequestError(
         'cap',
         capPaced(budget.spend, 'investigation')
-          ? `This hour’s share of the investigation cap ($${(stored.config.caps.investigationUsdPerDay * HOURLY_CAP_SHARE).toFixed(2)} of $${stored.config.caps.investigationUsdPerDay.toFixed(2)} a day) is spent. Try again at ${pacedUntilLabel(budget.spend.pacedUntil, await this.reportedZone())}.`
+          ? `This hour’s share of the investigation cap ($${(stored.config.caps.investigationUsdPerDay * HOURLY_CAP_SHARE).toFixed(2)} of $${stored.config.caps.investigationUsdPerDay.toFixed(2)} a day) is spent. Try again at ${pacedUntilLabel(budget.spend.pacedUntil, this.ports.reportedZone())}.`
           : `Today’s investigation cap ($${stored.config.caps.investigationUsdPerDay.toFixed(2)}) is reached. Raise it in Settings › Warden, or wait until midnight UTC.`,
       );
     const at = new Date(nowMs).toISOString();
@@ -1148,15 +1148,6 @@ export class WardenSweepService {
   }
 
   /** The layers in effect and today's spend, from the durable state. */
-  /** The owner's reported zone, or `undefined` when none is known or the read fails. */
-  private async reportedZone(): Promise<string | undefined> {
-    try {
-      return await this.ports.reportedZone?.();
-    } catch {
-      return undefined;
-    }
-  }
-
   private budget(config: WardenConfig, state: WardenRuntimeState, nowMs: number, hasLogin: boolean): TriageBudget {
     const spend = wardenSpend({
       caps: config.caps,
@@ -3388,7 +3379,7 @@ export class WardenSweepService {
       return {
         state,
         outcome: {
-          message: investigationsOffMessage(budget.layers, anomalies.length, budget.spend, await this.reportedZone()),
+          message: investigationsOffMessage(budget.layers, anomalies.length, budget.spend, this.ports.reportedZone()),
         },
       };
 

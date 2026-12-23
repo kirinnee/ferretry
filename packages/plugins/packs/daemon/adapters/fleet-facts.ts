@@ -48,7 +48,7 @@ export class FleetFacts {
     private readonly runtimes: () => RuntimesApi | undefined,
     private readonly logins: () => Pick<LoginsApi, 'list'> | undefined,
     private readonly usage: () =>
-      | (Pick<UsageApi, 'paneLimits'> & Partial<Pick<UsageApi, 'reminderTimeZone'>>)
+      | (Pick<UsageApi, 'paneLimits'> & Partial<Pick<UsageApi, 'reportedTimeZone'>>)
       | undefined,
     private readonly now: () => string,
     private readonly ferretLimits: () => Pick<PackQuotaSource, 'paneLimits'> | undefined = () => undefined,
@@ -59,7 +59,7 @@ export class FleetFacts {
     const logins = this.logins();
     const usage = this.usage();
     const ferretLimits = this.ferretLimits();
-    const [catalog, tools, credentials, panes, proven, reportedZone] = await Promise.all([
+    const [catalog, tools, credentials, panes, proven] = await Promise.all([
       runtimes?.catalog?.() ?? [],
       runtimes?.tools?.() ?? [],
       logins === undefined
@@ -69,9 +69,9 @@ export class FleetFacts {
       ferretLimits === undefined
         ? (new Map() as ReadonlyMap<string, PaneLimit>)
         : settle(async () => await ferretLimits.paneLimits(), new Map() as ReadonlyMap<string, PaneLimit>),
-      // A failing read, or Usage off, is no zone: the budget's own is then used. Never an error, never a delayed start.
-      usage === undefined ? undefined : settle(async () => await usage.reminderTimeZone?.(), undefined),
     ]);
+    // The zone a device really reported (memory only: no read to fail or hang); none: the budget's own zone is used.
+    const reportedZone = usage?.reportedTimeZone?.();
     const paneLimits = new Map(paneLimitsOf(panes, catalog));
     for (const [login, limit] of proven) paneLimits.set(login, limit);
     // The start's own resolution, per agent runtime: a runtime a start would refuse is not ready.
@@ -98,7 +98,7 @@ export class FleetFacts {
       unlaunchable: Object.fromEntries(refusals.flat()),
       paneLimits,
       now: this.now(),
-      ...(reportedZone === undefined ? {} : { reportedZone }),
+      reportedZone,
     };
   }
 }
