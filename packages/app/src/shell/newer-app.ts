@@ -1,45 +1,47 @@
-import { parseReleaseReply, type ReleaseRequestMessage } from '../release/keeper.ts';
-import { parseReleaseManifest, RELEASE_MANIFEST_FILE } from '../release/manifest.ts';
+import type { ReleaseRequestMessage } from '../release/keeper.ts';
 import { APP_STORAGE } from '../storage/names.ts';
 
 /**
- * WHETHER THIS SITE HAS A NEWER APP YET, for the page of a machine that is newer than the app (`machine-stop.ts`). A
+ * WHETHER A RELOAD BRINGS ANOTHER APP, for the page of a machine that is newer than the app (`machine-stop.ts`). A
  * machine can get its new build before the site has the app that goes with it; a reload then brings the same app again.
  *
- * Two questions, because the list is only a hint. The site's list of files names every script the site serves, so a
- * start script of ours that is not on it means the site has another app. Whether a RELOAD brings that app is the service
- * worker's word alone: its own check verifies the signature, installs the release and only then answers.
+ * It asks the question itself: it reads the app's own page the way a reload would and looks which start script it names.
+ * The service worker answers that read from the release it has verified and installed, exactly as it answers a page load
+ * (`ReleaseKeeper.respond`); with no worker the site answers both. So a newer app the site has and the worker does not
+ * (still installing, or refused) is rightly "the same app again". Nothing is decided here about what is trusted.
  */
 export type SiteApp =
-  /** The site serves the app this page runs: a reload brings the same one. */
+  /** A reload brings the app this page runs. */
   | { readonly kind: 'same' }
-  /** The site serves another app; `ready` when a reload is sure to bring it (installed by the worker, or no worker). */
-  | { readonly kind: 'other'; readonly commit: string; readonly ready: boolean }
-  /** No answer, or no list (a developer's own server): nothing is known. */
+  /** A reload brings another app, the one started by `script`. */
+  | { readonly kind: 'other'; readonly script: string }
+  /** No answer, or a page that is not the app: nothing is known. */
   | { readonly kind: 'unknown' };
 
 export interface AppSite {
   /** Ends by its own deadline, and at once when `left` aborts. Never throws. */
   look(left: AbortSignal): Promise<SiteApp>;
-  /** Reloads for the app of `commit`: once for one release, {@link MOST_OWN_RELOADS} times in this tab. `false`: not done. */
-  reloadFor(commit: string): boolean;
+  /** Reloads for the app of `script`: once for one app, {@link MOST_OWN_RELOADS} times in this tab. `false`: not done. */
+  reloadFor(script: string): boolean;
 }
 
+/** The page every address of the app is answered with (`public/_redirects`). */
+const APP_PAGE = '/app/';
 /** How often the page looks while the new app is not there yet. */
 export const LOOK_EVERY_MS = 30_000;
-/** The list is about 60 KB; a request that has not ended by then is no answer. */
-export const LIST_DEADLINE_MS = 10_000;
-const LIST_MOST_BYTES = 2 * 1024 * 1024;
+/** The page is a few KB; a request that has not ended by then is no answer. */
+const PAGE_DEADLINE_MS = 10_000;
+const PAGE_MOST_BYTES = 1024 * 1024;
 /** Installing a release downloads it, so the worker gets longer. Its work goes on behind a look that gave up. */
-export const WORKER_DEADLINE_MS = 60_000;
-/** A site whose list keeps changing may not keep this tab reloading; the button still works. */
+const WORKER_DEADLINE_MS = 60_000;
+/** A site whose page keeps changing may not keep this tab reloading; the button still works. */
 export const MOST_OWN_RELOADS = 3;
 
 /** One message to the worker, with the port its answer comes back on. */
 export type AskWorker = (message: ReleaseRequestMessage, port: MessagePort) => void;
 
-/** This site's own file and nothing else: no cache, no credentials, and a redirect (to anywhere) is a failure. */
-export interface ListRequest {
+/** This site's own page and nothing else: no cache, no credentials, and a redirect (to anywhere) is a failure. */
+interface PageRequest {
   readonly cache: 'no-store';
   readonly credentials: 'omit';
   readonly redirect: 'error';
@@ -47,14 +49,14 @@ export interface ListRequest {
 }
 
 export interface AppSiteBrowser {
-  readonly fetch: (url: string, init: ListRequest) => Promise<Response>;
+  readonly fetch: (url: string, init: PageRequest) => Promise<Response>;
   /** The path of the module script this page was started with, `undefined` when there is none. */
   readonly script: () => string | undefined;
   /**
-   * The worker that will answer a reload, `undefined` when there is none and a reload reads the site itself. Asked of the
-   * REGISTRATION: a page loaded past its worker (a hard reload) has no controller, and its next load has one again.
+   * The worker that will answer a reload, `undefined` when there is none. `answersUs` is false on a page that was loaded
+   * past its worker (a hard reload): what we read then comes from the site, and is not what the next load gets.
    */
-  readonly worker: () => Promise<AskWorker | undefined>;
+  readonly worker: () => Promise<{ readonly ask: AskWorker; readonly answersUs: boolean } | undefined>;
   readonly storage: () => Pick<Storage, 'getItem' | 'setItem'>;
   readonly reload: () => void;
 }
@@ -103,51 +105,54 @@ async function readAtMost(answer: Response, most: number): Promise<Uint8Array | 
   return new Uint8Array(await new Blob(parts as BlobPart[]).arrayBuffer());
 }
 
-const reloadBringsIt = async (browser: AppSiteBrowser, signal: AbortSignal): Promise<boolean> => {
-  const ask = await browser.worker();
-  if (ask === undefined) return true;
-  return await new Promise(resolve => {
+/** Has the worker check the site and install what is new. Its answer is not needed: the page it then serves is the answer. */
+const checked = async (ask: AskWorker, signal: AbortSignal): Promise<void> => {
+  if (signal.aborted) return;
+  await new Promise<void>(resolve => {
     const channel = new MessageChannel();
     signal.addEventListener('abort', () => channel.port1.close(), { once: true });
-    channel.port1.onmessage = event => {
+    channel.port1.onmessage = () => {
       channel.port1.close();
-      const reply = parseReleaseReply(event.data);
-      const status = reply?.type === 'fy-release-outcome' ? reply.outcome?.status : undefined;
-      // The two answers that mean "what I serve IS what the site has now, and its signature is good".
-      resolve(status === 'current' || status === 'updated');
+      resolve();
     };
     ask({ type: 'fy-release-check' }, channel.port2);
   });
 };
 
+/** The path of the module script an app page starts, or `undefined` for a page that starts none. */
+const startScript = (page: string): string | undefined => {
+  for (const [tag] of page.matchAll(/<script\b[^>]*>/giu))
+    if (/\btype="module"/iu.test(tag)) return /\bsrc="(\/[^"/][^"]*)"/iu.exec(tag)?.[1];
+  return undefined;
+};
+
 const triedIn = (storage: Pick<Storage, 'getItem'>): readonly string[] =>
-  (storage.getItem(APP_STORAGE.reloadedFor) ?? '').split(' ').filter(commit => commit !== '');
+  (storage.getItem(APP_STORAGE.reloadedFor) ?? '').split(' ').filter(script => script !== '');
 
 export const appSite = (browser: AppSiteBrowser): AppSite => ({
   async look(left) {
-    const script = browser.script();
-    const bytes = await within(LIST_DEADLINE_MS, left, async signal => {
-      const answer = await browser.fetch(`/${RELEASE_MANIFEST_FILE}`, {
-        cache: 'no-store',
-        credentials: 'omit',
-        redirect: 'error',
-        signal,
-      });
-      return answer.ok ? await readAtMost(answer, LIST_MOST_BYTES) : undefined;
+    const own = browser.script();
+    if (own === undefined) return { kind: 'unknown' };
+    const found = await within(PAGE_DEADLINE_MS, left, async () => ({ worker: await browser.worker() }));
+    if (found === undefined || found.worker?.answersUs === false) return { kind: 'unknown' };
+    const { worker } = found;
+    // A check that failed or outlasted its time changes nothing: the page the worker serves now is still the answer.
+    if (worker !== undefined) await within(WORKER_DEADLINE_MS, left, async signal => await checked(worker.ask, signal));
+    const page = await within(PAGE_DEADLINE_MS, left, async signal => {
+      const request = { cache: 'no-store', credentials: 'omit', redirect: 'error', signal } as const;
+      const answer = await browser.fetch(APP_PAGE, request);
+      return answer.ok ? await readAtMost(answer, PAGE_MOST_BYTES) : undefined;
     });
-    const list = bytes === undefined ? null : parseReleaseManifest(bytes);
-    if (script === undefined || list === null) return { kind: 'unknown' };
-    if (Object.hasOwn(list.files, script.replace(/^\//u, ''))) return { kind: 'same' };
-    const ready =
-      (await within(WORKER_DEADLINE_MS, left, async signal => await reloadBringsIt(browser, signal))) === true;
-    return { kind: 'other', commit: list.commit, ready };
+    const script = page === undefined ? undefined : startScript(new TextDecoder().decode(page));
+    if (script === undefined) return { kind: 'unknown' };
+    return script === own ? { kind: 'same' } : { kind: 'other', script };
   },
-  reloadFor(commit) {
+  reloadFor(script) {
     try {
       const storage = browser.storage();
       const tried = triedIn(storage);
-      if (tried.includes(commit) || tried.length >= MOST_OWN_RELOADS) return false;
-      storage.setItem(APP_STORAGE.reloadedFor, [...tried, commit].join(' '));
+      if (tried.includes(script) || tried.length >= MOST_OWN_RELOADS) return false;
+      storage.setItem(APP_STORAGE.reloadedFor, [...tried, script].join(' '));
     } catch {
       return false; // Without the note a reload could repeat for ever; the button is still there.
     }
@@ -163,8 +168,11 @@ export const browserAppSite: AppSite = appSite({
     return source === undefined ? undefined : new URL(source, window.location.href).pathname;
   },
   worker: async () => {
-    const worker = (await globalThis.navigator?.serviceWorker?.getRegistration())?.active;
-    return worker == null ? undefined : (message, port) => worker.postMessage(message, [port]);
+    const container = globalThis.navigator?.serviceWorker;
+    const worker = (await container?.getRegistration())?.active;
+    return worker == null
+      ? undefined
+      : { ask: (message, port) => worker.postMessage(message, [port]), answersUs: container.controller !== null };
   },
   storage: () => window.sessionStorage,
   reload: () => window.location.reload(),
@@ -172,12 +180,12 @@ export const browserAppSite: AppSite = appSite({
 
 /**
  * What the page may say. `unknown`: nothing is known (not asked yet, no answer, or another app that a reload did not
- * bring). `not-yet`: the site still has this app. `still-not-yet`: the same, just now, because the person pressed.
+ * bring). `not-yet`: a reload brings this same app. `still-not-yet`: the same, just now, because the person pressed.
  */
 export type NewerApp = 'unknown' | 'not-yet' | 'still-not-yet';
 
 export interface NewerAppWatch {
-  /** Looks at once; nothing when a look is already running. */
+  /** Looks at once; a look that is already running answers for this press too. */
   lookNow(): void;
   stop(): void;
 }
@@ -188,7 +196,7 @@ export interface WatchTimer {
 }
 
 /**
- * Looks now and then every {@link LOOK_EVERY_MS}, and reloads when a reload is sure to bring another app. One look
+ * Looks now and then every {@link LOOK_EVERY_MS}, and reloads when a reload brings another app. One look
  * without an answer keeps the last word; a second one in a row takes it back, for by then it is no longer known.
  */
 export function watchForNewerApp(
@@ -199,8 +207,9 @@ export function watchForNewerApp(
   const left = new AbortController();
   let next: unknown;
   let looking = false;
+  let pressed = false;
   let unanswered = 0;
-  const look = async (pressed: boolean): Promise<void> => {
+  const look = async (): Promise<void> => {
     if (looking || left.signal.aborted) return;
     looking = true;
     timer.clear(next);
@@ -210,14 +219,18 @@ export function watchForNewerApp(
     unanswered = found.kind === 'unknown' ? unanswered + 1 : 0;
     if (found.kind === 'same') tell(pressed ? 'still-not-yet' : 'not-yet');
     else if (found.kind === 'other') {
-      if (found.ready && site.reloadFor(found.commit)) return;
+      if (site.reloadFor(found.script)) return;
       tell('unknown');
     } else if (pressed || unanswered > 1) tell('unknown');
-    next = timer.set(() => void look(false), LOOK_EVERY_MS);
+    pressed = false;
+    next = timer.set(() => void look(), LOOK_EVERY_MS);
   };
-  void look(false);
+  void look();
   return {
-    lookNow: () => void look(true),
+    lookNow: () => {
+      pressed = true;
+      void look();
+    },
     stop: () => {
       left.abort();
       timer.clear(next);

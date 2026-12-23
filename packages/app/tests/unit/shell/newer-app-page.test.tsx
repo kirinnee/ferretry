@@ -20,7 +20,6 @@ const settle = async (): Promise<void> => {
   for (let i = 0; i < 10; i += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
 };
 
-const HASH = 'A'.repeat(43);
 const realFetch = globalThis.fetch;
 const lists: DaemonList[] = [];
 afterEach(() => {
@@ -33,16 +32,9 @@ afterEach(() => {
 async function page(options: { readonly daemonBuild: number; readonly siteHas: string }) {
   let looks = 0;
   globalThis.fetch = (async (input: unknown) => {
-    if (String(input) !== '/release-manifest.json') return new Response('', { status: 404 });
+    if (String(input) !== '/app/') return new Response('', { status: 404 });
     looks += 1;
-    return Response.json({
-      version: '5.0.0',
-      commit: 'a'.repeat(40),
-      sequence: 7,
-      createdAt: '2026-12-23T00:00:00Z',
-      worker: 'sw.verified.js',
-      files: { 'sw.verified.js': HASH, [options.siteHas]: HASH },
-    });
+    return new Response(`<!doctype html><script type="module" crossorigin src="${options.siteHas}"></script>`);
   }) as unknown as typeof fetch;
   // Typed first, so the test page only names the script and never loads it.
   const script = document.createElement('script');
@@ -82,7 +74,7 @@ async function page(options: { readonly daemonBuild: number; readonly siteHas: s
 }
 
 test('the site still has this app: the page says so, and its button looks instead of reloading', async () => {
-  const { view, looks } = await page({ daemonBuild: 9, siteHas: 'assets/app-old.js' });
+  const { view, looks } = await page({ daemonBuild: 9, siteHas: '/assets/app-old.js' });
   expect(view.container.querySelector('h1')?.textContent).toBe('The new app is not here yet');
   expect(view.container.textContent).toContain('keeps looking and opens the new app');
   expect(view.container.textContent).not.toContain('A reload gets');
@@ -97,7 +89,7 @@ test('the site still has this app: the page says so, and its button looks instea
 });
 
 test('a machine that is OLDER than the app is not waited for: no look at the site', async () => {
-  const { view, looks } = await page({ daemonBuild: 1, siteHas: 'assets/app-old.js' });
+  const { view, looks } = await page({ daemonBuild: 1, siteHas: '/assets/app-old.js' });
   expect(view.container.querySelector('h1')?.textContent).toBe('Update laptop to keep using it');
   expect(looks()).toBe(0);
   await view.unmount();

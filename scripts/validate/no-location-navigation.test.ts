@@ -45,7 +45,7 @@ const PAGE_LOADS: Readonly<Record<string, PageLoad>> = {
   'packages/app/src/shell/newer-app.ts': {
     places: 1,
     reason:
-      'a machine newer than this app: a new document is the only way to run the new app, made once per release and only when the service worker has it installed',
+      'a machine newer than this app: a new document is the only way to run the new app, made once per app and only when a load is seen to bring it',
   },
   'packages/plugins/conversation/app/lazy-piece.tsx': {
     places: 1,

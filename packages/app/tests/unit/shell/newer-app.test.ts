@@ -10,34 +10,29 @@ import {
   watchForNewerApp,
 } from '../../../src/shell/newer-app.ts';
 
-const HASH = 'A'.repeat(43);
-const list = (commit: string, files: readonly string[]): string =>
-  JSON.stringify({
-    version: '5.0.0',
-    sequence: 7,
-    commit,
-    worker: 'sw.verified.js',
-    createdAt: '2026-12-23T00:00:00Z',
-    files: Object.fromEntries(['sw.verified.js', ...files].map(file => [file, HASH])),
-  });
-
-const OLD = 'a'.repeat(40);
-const NEW = 'b'.repeat(40);
+const OLD = '/assets/app-old.js';
+const NEW = '/assets/app-new.js';
+const page = (script: string): string =>
+  `<!doctype html><script src="/arrival.js"></script><script type="module" crossorigin src="${script}"></script>`;
 const here = (): AbortSignal => new AbortController().signal;
 /** Its answer comes a turn later, like a real worker's. */
 const workerSaying =
-  (status: unknown, heard: ReleaseRequestMessage[] = []): AskWorker =>
+  (answer: unknown, heard: ReleaseRequestMessage[] = []): AskWorker =>
   (message, port) => {
     heard.push(message);
     setTimeout(() => {
-      port.postMessage({ type: 'fy-release-outcome', outcome: status });
+      port.postMessage(answer);
       port.close();
     }, 0);
   };
 
 function site(
   answer: (signal: AbortSignal) => Response | Promise<Response>,
-  options: { readonly script?: string | undefined; readonly storage?: 'refused'; readonly worker?: AskWorker } = {},
+  options: {
+    readonly script?: string | undefined;
+    readonly storage?: 'refused';
+    readonly worker?: () => Promise<{ readonly ask: AskWorker; readonly answersUs: boolean } | undefined>;
+  } = {},
 ) {
   const kept = new Map<string, string>();
   const asked: unknown[] = [];
@@ -47,8 +42,8 @@ function site(
       asked.push([url, init.cache, init.credentials, init.redirect]);
       return await answer(init.signal);
     },
-    script: () => ('script' in options ? options.script : '/assets/index-old.js'),
-    worker: async () => options.worker,
+    script: () => ('script' in options ? options.script : OLD),
+    worker: options.worker ?? (async () => undefined),
     storage: () => {
       if (options.storage === 'refused') throw new Error('SecurityError');
       return { getItem: key => kept.get(key) ?? null, setItem: (key, value) => void kept.set(key, value) };
@@ -60,79 +55,110 @@ function site(
   return { made, asked, reloads: () => reloads };
 }
 
-describe('which app this site has', () => {
-  test('the list names the script this page runs: the same app, asked past every cache, without credentials or redirects', async () => {
-    const { made, asked } = site(() => new Response(list(OLD, ['index.html', 'assets/index-old.js'])));
+describe('which app a reload brings', () => {
+  test('the app page names the script this page runs: the same app, asked past every cache, without credentials or redirects', async () => {
+    const { made, asked } = site(() => new Response(page(OLD)));
     expect(await made.look(here())).toEqual({ kind: 'same' });
-    expect(asked).toEqual([['/release-manifest.json', 'no-store', 'omit', 'error']]);
+    expect(asked).toEqual([['/app/', 'no-store', 'omit', 'error']]);
   });
 
-  test('another app, and no worker: a reload reads the site, so it is ready', async () => {
-    const { made } = site(() => new Response(list(NEW, ['index.html', 'assets/index-new.js'])));
-    expect(await made.look(here())).toEqual({ kind: 'other', commit: NEW, ready: true });
+  test('it names another script: another app', async () => {
+    expect(await site(() => new Response(page(NEW))).made.look(here())).toEqual({ kind: 'other', script: NEW });
   });
 
-  test('another app is ready only when the worker has verified and installed what the site has', async () => {
+  test('the page is read only after the worker has checked, so what it serves by then is the answer', async () => {
     const heard: ReleaseRequestMessage[] = [];
-    for (const [outcome, ready] of [
-      [{ status: 'updated' }, true],
-      [{ status: 'current' }, true],
-      [{ status: 'unreachable' }, false],
-      [{ status: 'unverified' }, false],
-      [{ status: 'refused', refusal: 'hash-mismatch', hadRelease: true }, false],
-      [null, false],
-      ['nonsense', false],
-    ] as const) {
-      const { made } = site(() => new Response(list(NEW, ['index.html'])), { worker: workerSaying(outcome, heard) });
-      expect([outcome, await made.look(here())]).toEqual([outcome, { kind: 'other', commit: NEW, ready }]);
-    }
-    expect(new Set(heard.map(message => message.type))).toEqual(new Set(['fy-release-check']));
+    let serves = OLD;
+    const { made } = site(() => new Response(page(serves)), {
+      worker: async () => ({
+        answersUs: true,
+        ask: (message, port) => {
+          setTimeout(() => {
+            serves = NEW; // Installed just before it answers.
+            workerSaying({ type: 'fy-release-outcome', outcome: { status: 'updated' } }, heard)(message, port);
+          }, 0);
+        },
+      }),
+    });
+    expect(await made.look(here())).toEqual({ kind: 'other', script: NEW });
+    expect(heard).toEqual([{ type: 'fy-release-check' }]);
   });
 
-  test('a page instead of a list, an error, a list without end, no connection and no script of ours say nothing', async () => {
+  test('whatever the worker says, a release it does not serve is not claimed: an old check, a refusal, an error', async () => {
+    for (const said of [
+      { type: 'fy-release-outcome', outcome: { status: 'current' } },
+      { type: 'fy-release-outcome', outcome: { status: 'refused', refusal: 'hash-mismatch', hadRelease: true } },
+      null,
+    ]) {
+      const { made } = site(() => new Response(page(OLD)), {
+        worker: async () => ({ answersUs: true, ask: workerSaying(said) }),
+      });
+      expect(await made.look(here())).toEqual({ kind: 'same' });
+    }
+  });
+
+  test('a page loaded past its worker reads the site, not what its next load gets: it says nothing', async () => {
+    const { made, asked } = site(() => new Response(page(NEW)), {
+      worker: async () => ({ answersUs: false, ask: workerSaying(null) }),
+    });
+    expect(await made.look(here())).toEqual({ kind: 'unknown' });
+    expect(asked).toEqual([]);
+  });
+
+  test('another page, an error, a page without end, no connection and no script of ours say nothing', async () => {
     const endless = new ReadableStream<Uint8Array>({
       pull: controller => controller.enqueue(new Uint8Array(512 * 1024)),
     });
     for (const { made } of [
-      site(() => new Response('<!doctype html>')),
-      site(() => new Response(list(NEW, ['index.html']), { status: 500 })),
+      site(() => new Response('<!doctype html><script src="/arrival.js"></script>')),
+      site(() => new Response(page('https://elsewhere.test/app.js'))),
+      site(() => new Response(page('//elsewhere.test/app.js'))),
+      site(() => new Response(page(NEW), { status: 503 })),
       site(() => new Response(endless)),
       site(() => Promise.reject(new Error('offline'))),
-      site(() => new Response(list(NEW, ['index.html'])), { script: undefined }),
+      site(() => new Response(page(NEW)), { script: undefined }),
+      site(() => new Response(page(NEW)), { worker: () => Promise.reject(new Error('SecurityError')) }),
     ])
       expect(await made.look(here())).toEqual({ kind: 'unknown' });
   });
 
-  test('leaving the page ends a request that never answers, and a worker that never answers', async () => {
+  test('leaving the page ends a request that never answers', async () => {
+    const started = Promise.withResolvers<void>();
     let ended = false;
-    const silent = site(
+    const { made } = site(
       signal =>
         new Promise(() => {
           signal.addEventListener('abort', () => {
             ended = true;
           });
+          started.resolve();
         }),
     );
     const left = new AbortController();
-    const looked = silent.made.look(left.signal);
-    await Promise.resolve();
+    const looked = made.look(left.signal);
+    await started.promise;
     left.abort();
     expect(await looked).toEqual({ kind: 'unknown' });
     expect(ended).toBe(true);
-
-    const asked = Promise.withResolvers<void>();
-    const mute = site(() => new Response(list(NEW, ['index.html'])), { worker: () => asked.resolve() });
-    const leaving = new AbortController();
-    const waiting = mute.made.look(leaving.signal);
-    await asked.promise;
-    leaving.abort();
-    expect(await waiting).toEqual({ kind: 'other', commit: NEW, ready: false });
   });
 
-  test('it reloads once for one release, also when two take turns, and never without end', () => {
+  test('leaving the page while its worker is looked up asks that worker nothing, and reads no page', async () => {
+    const lookup = Promise.withResolvers<{ readonly ask: AskWorker; readonly answersUs: boolean }>();
+    const heard: ReleaseRequestMessage[] = [];
+    const { made, asked } = site(() => new Response(page(NEW)), { worker: () => lookup.promise });
+    const left = new AbortController();
+    const looked = made.look(left.signal);
+    left.abort();
+    lookup.resolve({ answersUs: true, ask: workerSaying(null, heard) });
+    expect(await looked).toEqual({ kind: 'unknown' });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect([heard, asked]).toEqual([[], []]);
+  });
+
+  test('it reloads once for one app, also when two take turns, and never without end', () => {
     const { made, reloads } = site(() => new Response(''));
-    expect([OLD, NEW, OLD, NEW].map(commit => made.reloadFor(commit))).toEqual([true, true, false, false]);
-    for (let i = 0; i < 20; i += 1) made.reloadFor(String(i).padStart(40, '0'));
+    expect([OLD, NEW, OLD, NEW].map(script => made.reloadFor(script))).toEqual([true, true, false, false]);
+    for (let i = 0; i < 20; i += 1) made.reloadFor(`/assets/app-${i}.js`);
     expect(reloads()).toBe(MOST_OWN_RELOADS);
   });
 
@@ -145,7 +171,7 @@ describe('which app this site has', () => {
 
 const SAME: SiteApp = { kind: 'same' };
 const UNKNOWN: SiteApp = { kind: 'unknown' };
-const other = (ready: boolean): SiteApp => ({ kind: 'other', commit: NEW, ready });
+const OTHER: SiteApp = { kind: 'other', script: NEW };
 
 function watched(answers: (SiteApp | Promise<SiteApp>)[], reloadWorks = true) {
   const told: string[] = [];
@@ -157,8 +183,8 @@ function watched(answers: (SiteApp | Promise<SiteApp>)[], reloadWorks = true) {
       looks += 1;
       return (await answers.shift()) ?? UNKNOWN;
     },
-    reloadFor: commit => {
-      reloadedFor.push(commit);
+    reloadFor: script => {
+      reloadedFor.push(script);
       return reloadWorks;
     },
   };
@@ -179,13 +205,11 @@ function watched(answers: (SiteApp | Promise<SiteApp>)[], reloadWorks = true) {
 }
 
 describe('waiting for the new app', () => {
-  test('it says the app is not here, looks again, and reloads once a reload is sure to bring another', async () => {
-    const w = watched([SAME, other(false), other(true)]);
+  test('it says the app is not here, looks again, and reloads once a reload brings another', async () => {
+    const w = watched([SAME, SAME, OTHER]);
     await w.settle();
-    expect(w.told).toEqual(['not-yet']);
     await w.later();
-    // The site has it, the worker has not installed it: a reload now would bring the old app, so none is made.
-    expect([w.told, w.reloadedFor]).toEqual([['not-yet', 'unknown'], []]);
+    expect([w.told, w.reloadedFor]).toEqual([['not-yet', 'not-yet'], []]);
     await w.later();
     expect(w.reloadedFor).toEqual([NEW]);
     expect(w.timers).toHaveLength(2); // The page is leaving: no further look.
@@ -202,29 +226,32 @@ describe('waiting for the new app', () => {
     expect(w.told).toEqual(['not-yet', 'unknown', 'not-yet']);
   });
 
-  test('a press looks at once and says so, and never starts a second look beside a running one', async () => {
+  test('a press looks at once and is answered, and a running look answers for it instead of a second one', async () => {
     const slow = Promise.withResolvers<SiteApp>();
-    const w = watched([SAME, slow.promise]);
+    const w = watched([SAME, SAME, slow.promise, SAME]);
     await w.settle();
     w.watch.lookNow();
-    w.watch.lookNow();
-    await w.settle();
-    expect(w.looks()).toBe(2);
-    slow.resolve(SAME);
     await w.settle();
     expect(w.told).toEqual(['not-yet', 'still-not-yet']);
-    expect(w.reloadedFor).toEqual([]);
+    await w.later(); // A look by the clock is running when the person presses.
+    w.watch.lookNow();
+    expect(w.looks()).toBe(3);
+    slow.resolve(SAME);
+    await w.settle();
+    expect(w.told).toEqual(['not-yet', 'still-not-yet', 'still-not-yet']);
+    await w.later();
+    expect(w.told.at(-1)).toBe('not-yet'); // The press is answered once.
   });
 
   test('another app that a reload already tried: no claim, and still looking', async () => {
-    const w = watched([other(true)], false);
+    const w = watched([OTHER], false);
     await w.settle();
     expect(w.told).toEqual(['unknown']);
     expect(w.timers).toHaveLength(1);
   });
 
   test('a page that was left neither speaks, reloads nor looks again', async () => {
-    const w = watched([other(true)]);
+    const w = watched([OTHER]);
     w.watch.stop();
     await w.settle();
     w.watch.lookNow();

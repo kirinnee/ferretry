@@ -58,7 +58,7 @@ export interface StopFacts {
   readonly sameVersion?: string;
   /** For `needs-reload`: both sides are ONE build (equal stamps) yet disagree on a contract: a bug, not fixed by reload or update. */
   readonly sameBuild?: true;
-  /** For `needs-reload`: this site was asked and still has the app this page runs (`newer-app.ts`): a reload brings the same one. */
+  /** For `needs-reload`: a reload was seen to bring the app this page runs again (`newer-app.ts`). */
   readonly newerApp?: 'not-yet' | 'still-not-yet';
 }
 
@@ -193,8 +193,8 @@ export function describeStop(facts: StopFacts): MachineStop {
         return {
           kind: 'needs-reload',
           headline: 'The new app is not here yet',
-          why: `${name} is already newer than the app on this site, so a reload would bring this same app again.`,
-          next: `${facts.newerApp === 'still-not-yet' ? 'Looked just now: still not here. ' : ''}This page keeps looking and opens the new app when it is there. If that takes longer than half an hour, ${name} may run a build that this site does not have.`,
+          why: `${name} is newer than this app, and a reload would bring this same app again for now.`,
+          next: `${facts.newerApp === 'still-not-yet' ? 'Looked just now: still not here. ' : ''}This page keeps looking and opens the new app when it is there. If that takes longer than half an hour, ${name} may run a build that has no app on this site.`,
           primary: { action: 'look', label: 'Look now' },
           reference: buildReference(facts.detail),
         };

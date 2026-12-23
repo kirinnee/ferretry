@@ -59,13 +59,11 @@ const transport = new FakeTransport(request => {
 
 if (state === 'app-not-here-yet') {
   const script = document.querySelector<HTMLScriptElement>('script[type="module"][src]');
-  const own = new URL(script?.src ?? '/scene.js', window.location.href).pathname.slice(1);
-  const hash = 'A'.repeat(43);
-  const list = { version: '5.0.0', commit: 'a'.repeat(40), sequence: 7, createdAt: '2026-12-23T00:00:00Z' };
+  const own = new URL(script?.src ?? '/scene.js', window.location.href).pathname;
   const real = window.fetch.bind(window);
   const answered = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
-    String(input) === '/release-manifest.json'
-      ? Response.json({ ...list, worker: 'sw.verified.js', files: { 'sw.verified.js': hash, [own]: hash } })
+    String(input) === '/app/'
+      ? new Response(`<!doctype html><script type="module" src="${own}"></script>`)
       : await real(input, init);
   window.fetch = answered as typeof window.fetch;
 }
