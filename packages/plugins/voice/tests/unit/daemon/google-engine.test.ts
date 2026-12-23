@@ -977,6 +977,10 @@ describe('V-U2-r7 RED→GREEN: saved files are not a working engine, so a failed
         expect(files.has(SPEECH[0]?.role ?? '')).toBe(true); // every file is saved, which is exactly what must not read as a working engine
         expect(view.state).toBe('failed');
         expect(view.failure?.code).toBe(code);
+        // The line says what to do; what the engine itself said waits behind the (i).
+        expect(view.failure?.sentence).toContain('Try again');
+        expect(view.failure?.sentence).not.toContain('worker would not start');
+        expect(view.failure?.detail).toContain('worker would not start');
         expect(view.runtime).toBeUndefined();
         expect(await admits(engine)).toBe(false);
       }
@@ -1163,13 +1167,19 @@ describe('V-U2-r8 RED→GREEN: an Install ends ready only on an engine that load
     const files = new Files();
     const options: Opts = { files, script: { probeFails: 'no libEGL' }, wasmLoadFails: WORKER_FAILS };
     const { engine } = rig(options);
-    expect((await install(engine)).state).toBe('failed');
+    const first = await install(engine);
+    expect(first.state).toBe('failed');
+    // Nothing works: every reason is kept behind the (i), Google's and the built-in engine's own.
+    expect(first.failure?.detail).toContain('no libEGL');
+    expect(first.failure?.detail).toContain(WORKER_FAILS);
+    expect(first.failure?.sentence).not.toContain('libEGL');
     options.wasmLoadFails = undefined;
     options.script = undefined;
     options.notFound = 'mediapipe.whl';
     const view = await install(engine);
     expect(view.state).toBe('ready');
     expect(view.runtime?.sentence).toContain('The last Install did not finish');
+    expect(view.runtime?.detail).toContain('no libEGL');
     expect(await expectAdmissionIffTurnOpens(engine, 'healed')).toBe(true);
   });
 });

@@ -68,9 +68,11 @@ const SENTENCES: Record<VoiceEngineFailureCode, string> = {
   hash_mismatch: 'A downloaded voice file was not the file this version expects, so nothing was kept. Try again.',
   write_failed: 'The reply voice could not be saved on this machine. Check its free disk space and try again.',
   no_disk: 'This machine does not have enough free disk space for the reply voice.',
-  no_memory: 'This machine does not have enough free memory to load the reply voice right now.',
+  no_memory:
+    'This machine does not have enough free memory to load the reply voice right now. Close something and try again.',
   cancelled: CANCELLED_SENTENCE,
-  load_failed: 'The reply voice is saved but could not start with these files.',
+  load_failed:
+    'The reply voice is saved but could not start with these files. Try again, or remove it and install again.',
 };
 
 interface Loaded {
@@ -261,6 +263,13 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
           this.failure = {
             code,
             sentence: code === 'no_disk' && error instanceof Error ? error.message : SENTENCES[code],
+            // What the engine itself said (a library name, a path) waits behind the (i), with why the fast engine is not the one that runs.
+            ...detailOf([
+              error instanceof VoiceEngineError && error.cause === undefined ? undefined : reasonOf(error),
+              this.nativeFailure === undefined
+                ? undefined
+                : `The fast native engine could not start on ${this.parts.machine()} (${this.nativeFailure})`,
+            ]),
           };
           this.parts.log.warn('voice.reply.install_failed', { code });
         })

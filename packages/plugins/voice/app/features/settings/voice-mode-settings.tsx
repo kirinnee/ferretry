@@ -35,8 +35,6 @@ import './voice-settings.css';
 /** Megabytes as people count them (1,000,000 bytes), the way the download size is quoted. */
 const megabytes = (bytes: number): string => `${Math.round(bytes / 1_000_000).toLocaleString('en-US')} MB`;
 
-const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)} s`;
-
 function StateChip({ view }: { readonly view: VoiceEngineView }) {
   if (view.state === 'ready')
     return (
@@ -179,9 +177,7 @@ function VoiceModePanel({
           )}
           {view.state === 'ready' && (
             <p className="fy-vs-note" data-tone="ok" role="status" data-voice-engine-ready="">
-              {view.selfTest === undefined
-                ? `Installed on ${view.machine}.`
-                : `Installed on ${view.machine}. It loaded in ${seconds(view.selfTest.loadMs)} on its last start.`}
+              Installed on {view.machine}.
             </p>
           )}
           {view.state === 'ready' && view.runtime !== undefined && (

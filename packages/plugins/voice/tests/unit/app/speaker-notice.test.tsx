@@ -132,6 +132,17 @@ describe('the engine line in Settings › Voice mode (owner, 2026-12-22: "Google
     expect(panel.querySelector('[data-voice-technical-detail]')?.textContent).toContain('libEGL.so.1');
   });
 
+  test('how long it took to load is small print too: behind the (i), not beside "Installed on"', async () => {
+    const panel = await render(
+      false,
+      ready({ kind: 'wasm', threads: 1, sentence: 'Speech works on Studio Mac, with the built-in engine.' }),
+    );
+    expect(panel.querySelector('[data-voice-engine-ready]')?.textContent).toBe('Installed on Studio Mac.');
+    expect(panel.textContent).not.toContain('2.5 s');
+    await interact(() => openInfo(panel));
+    expect(panel.querySelector('[data-voice-engine-selftest]')?.textContent).toContain('2.5 s');
+  });
+
   test('the model name stays reachable behind the (i), not in the row', async () => {
     const panel = await render(false);
     expect(panel.textContent).not.toContain('Parakeet, native');

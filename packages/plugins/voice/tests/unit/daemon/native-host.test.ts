@@ -160,6 +160,9 @@ describe('the reply voice over a native host that crashes', () => {
     const view = await engine.view();
     expect(view.runtime?.kind).toBe('wasm');
     expect(view.runtime?.sentence).not.toContain('SIGSEGV');
+    // Given up: what runs now is the built-in engine, which did not stop.
+    expect(view.runtime?.sentence).not.toContain('stopped');
+    expect(view.runtime?.detail).not.toContain('built-in engine stopped');
     expect(view.runtime?.detail).toMatch(
       /could not start on Studio Mac \(it stopped 3 times in a row; the last time it crashed \(SIGSEGV\)\)/u,
     );
@@ -235,6 +238,9 @@ describe('the speech engine over a native host that crashes', () => {
     const view = await engine.view();
     expect(view.runtime?.kind).toBe('wasm');
     expect(view.runtime?.sentence).not.toContain('SIGSEGV');
+    // Given up: what runs now is the built-in engine, which did not stop.
+    expect(view.runtime?.sentence).not.toContain('stopped');
+    expect(view.runtime?.detail).not.toContain('built-in engine stopped');
     expect(view.runtime?.detail).toMatch(/it stopped 3 times in a row; the last time it crashed \(SIGSEGV\)/u);
     await engine.remove();
     expect((await engine.view()).runtime).toBeUndefined();

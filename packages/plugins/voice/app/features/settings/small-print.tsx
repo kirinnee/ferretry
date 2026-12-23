@@ -35,6 +35,11 @@ export function EngineSmallPrint({ view }: { readonly view: VoiceEngineView }) {
           </p>
         </div>
       ))}
+      {view.selfTest === undefined ? null : (
+        <p className="m-0" data-voice-engine-selftest="">
+          On its last start it loaded in {(view.selfTest.loadMs / 1000).toFixed(1)} s.
+        </p>
+      )}
       {view.speaker === undefined ? null : <ModelNotice speaker={view.speaker} />}
       <TechnicalDetail detail={view.failure?.detail ?? view.runtime?.detail} />
     </div>
