@@ -16,6 +16,7 @@ if (!existsSync(codexBinary)) throw new Error(`the pinned Codex is missing: ${co
 // ── the made-up model server (the shape protocol-turns.test.ts serves): every request gets one streamed reply
 const REPLY = 'SYNTHETIC-REPLY-HI';
 const prompts: string[] = [];
+const promptTimes: number[] = [];
 const model = Bun.serve({
   hostname: '127.0.0.1',
   port: 0,
@@ -24,6 +25,7 @@ const model = Bun.serve({
     if (request.method !== 'POST') return new Response('{}', { headers: { 'content-type': 'application/json' } });
     const body = (await request.json().catch(() => ({}))) as { input?: unknown[] };
     prompts.push(JSON.stringify(body.input ?? []));
+    promptTimes.push(Date.now());
     const n = prompts.length;
     const item = { type: 'message', id: `msg-${n}`, role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: REPLY, annotations: [] }] };
     const response = { id: `response-${n}`, object: 'response', created_at: 1, model: 'fake-model', status: 'completed', output: [item], usage: { input_tokens: 10, output_tokens: 2, total_tokens: 12 } };
@@ -240,6 +242,19 @@ if (loopN > 0) {
   const hits = (existsSync(logFile) ? readFileSync(logFile, 'utf8') : '').split('\n').filter(l => /did not get into its pane/iu.test(l));
   console.log(`DAEMON LOG: ${hits.length} 'did not get into its pane' line(s)`);
   for (const l of hits.slice(0, 6)) console.log(l.slice(0, 500));
+
+  {
+    // the line "typed and sent once ... nothing shows that it began": how often, and did the model server get a request in that start
+    const lf = join(HOME, 'logs', 'fyd.log');
+    const lines = (existsSync(lf) ? readFileSync(lf, 'utf8') : '').split('\n').filter(l => /typed and sent once|nothing shows that it began/iu.test(l));
+    console.log(`\nLINE "typed and sent once ... nothing shows that it began; it was not sent again": ${lines.length} time(s) in ${starts.length} starts (${lf})`);
+    for (const l of lines.slice(0, 10)) {
+      const at = Date.parse(/"at":"([^"]+)"/u.exec(l)?.[1] ?? '');
+      const win = starts.find(st => at >= st.reqAt - 200 && at <= st.reqAt + st.ms + 1500);
+      const asked = win === undefined ? -1 : promptTimes.filter(t => t >= win.reqAt && t <= win.reqAt + win.ms + 8000).length;
+      console.log(`  start ${win?.n ?? '?'}: start answered ${win?.status ?? '?'}, ${win?.ok ? 'reply in the transcript' : 'NO reply in the transcript'}, model-server requests during that start: ${asked < 0 ? '?' : asked}  | ${l.slice(0, 380)}`);
+    }
+  }
   await stopDaemon('SIGTERM');
   model.stop(true);
   process.exit(starts.some(x => !x.ok) ? 1 : 0);

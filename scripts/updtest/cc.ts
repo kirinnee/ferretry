@@ -19,6 +19,7 @@ const REPLY = 'SYNTHETIC-REPLY-HI-CC';
 const KEY = `made-up-key-${crypto.randomUUID()}`;
 
 // ── the made-up model server: /v1/messages (stream and not), everything else a small JSON
+const requestTimes: number[] = [];
 const requests: { path: string; stream: boolean; text: string }[] = [];
 const model = Bun.serve({
   hostname: '127.0.0.1',
@@ -29,6 +30,7 @@ const model = Bun.serve({
     const body = (await request.json().catch(() => ({}))) as { stream?: boolean; messages?: unknown[]; model?: string };
     const stream = body.stream === true;
     requests.push({ path: url.pathname, stream, text: JSON.stringify(body.messages ?? []).slice(0, 4000) });
+    requestTimes.push(Date.now());
     if (url.pathname.endsWith('/count_tokens')) return Response.json({ input_tokens: 10 });
     const id = `msg_${requests.length}`;
     const message = { id, type: 'message', role: 'assistant', model: body.model ?? 'fake-model', content: [{ type: 'text', text: REPLY }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 10, output_tokens: 5 } };
@@ -106,7 +108,7 @@ const rts = fy(tree, ['runtime', 'ls']);
 say(`runtimes:\n${rts.out.trim().slice(0, 600)}`);
 
 const transcriptText = (id: string): string => fy(tree, ['transcript', id, '--json', '--limit', '60']).out;
-const starts: { n: number; ms: number; status: string; replied: boolean; once: number }[] = [];
+const starts: { n: number; reqAt: number; ms: number; status: string; replied: boolean; once: number; ok: boolean }[] = [];
 for (let k = 1; k <= loopN; k++) {
   const t0 = Date.now();
   const res = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', mode: 'auto', runtime: 'cc-env', name: `CcLoop${k}`, prompt: 'hi' });
@@ -123,7 +125,7 @@ for (let k = 1; k <= loopN; k++) {
     }
     await call('POST', `/v1/ferrets/${id}/stop`, {});
   }
-  starts.push({ n: k, ms, status: res.status < 300 ? `HTTP ${res.status}` : `HTTP ${res.status} ${res.text.slice(0, 120)}`, replied, once });
+  starts.push({ n: k, reqAt: t0, ok: replied, ms, status: res.status < 300 ? `HTTP ${res.status}` : `HTTP ${res.status} ${res.text.slice(0, 120)}`, replied, once });
   say(`start ${k}/${loopN}: ${replied ? 'turn ran' : 'MISS'} arrived ${once}x, answered in ${ms} ms (${res.status})`);
   await sleep(300);
 }
@@ -146,6 +148,19 @@ for (const l of hits.slice(0, 6)) console.log(l.slice(0, 500));
 const asks = (existsSync(peekFile) ? readFileSync(peekFile, 'utf8') : '').split('\n--- ').filter(b => /theme|trust|Do you want|API key|Choose|Select|login|Login/iu.test(b)).slice(0, 3);
 console.log(`PANES THAT ASKED SOMETHING (theme, trust, key, login): ${asks.length}`);
 for (const b of asks) console.log(`--- ${b.slice(0, 700)}`);
+
+  {
+    // the line "typed and sent once ... nothing shows that it began": how often, and did the model server get a request in that start
+    const lf = join(HOME, 'logs', 'fyd.log');
+    const lines = (existsSync(lf) ? readFileSync(lf, 'utf8') : '').split('\n').filter(l => /typed and sent once|nothing shows that it began/iu.test(l));
+    console.log(`\nLINE "typed and sent once ... nothing shows that it began; it was not sent again": ${lines.length} time(s) in ${starts.length} starts (${lf})`);
+    for (const l of lines.slice(0, 10)) {
+      const at = Date.parse(/"at":"([^"]+)"/u.exec(l)?.[1] ?? '');
+      const win = starts.find(st => at >= st.reqAt - 200 && at <= st.reqAt + st.ms + 1500);
+      const asked = win === undefined ? -1 : requestTimes.filter(t => t >= win.reqAt && t <= win.reqAt + win.ms + 8000).length;
+      console.log(`  start ${win?.n ?? '?'}: start answered ${win?.status ?? '?'}, ${win?.ok ? 'reply in the transcript' : 'NO reply in the transcript'}, model-server requests during that start: ${asked < 0 ? '?' : asked}  | ${l.slice(0, 380)}`);
+    }
+  }
 console.log(`MODEL SERVER saw ${requests.length} requests (${requests.filter(q => q.stream).length} streamed)`);
 await stopDaemon('SIGTERM');
 model.stop(true);
