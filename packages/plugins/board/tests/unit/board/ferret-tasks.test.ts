@@ -1243,20 +1243,57 @@ describe("a ferret's done on the board", () => {
     });
     focus.focused.set('child', { id: 'F2' });
 
+    const lead = { kind: 'ferret', ferret: 'lead' } as const;
+
     // Act
     await subject.signalled('child', 'shipped it');
     const afterFirst = stored(ports, 'F2').work.stage;
-    await work.triage('F2' as TaskId, { triage: triage({ size: 'tiny' }) }, { kind: 'ferret', ferret: 'lead' });
+    await work.triage('F2' as TaskId, { triage: triage({ size: 'tiny' }) }, lead);
     const atWork = stored(ports, 'F2').work.stage;
-    await subject.signalled('child', 'shipped it');
+    // The lead does, word by word, what the notice told it: finish the task by stage (never `signal done`).
+    await work.move('F2' as TaskId, { stage: 'built' }, lead);
+    await work.move('F2' as TaskId, { stage: 'done' }, lead);
 
     // Assert
+    should(told[0]?.ferret).equal('lead');
     should(told[0]?.message).containEql('triage it with');
     should(told[0]?.message).containEql('fy task triage &F2 --kind');
-    should(told[0]?.message).containEql('then say done again');
+    should(told[0]?.message).containEql('fy task stage &F2 built');
+    should(told[0]?.message).containEql('fy task stage &F2 done');
+    should(told[0]?.message).containEql('Do not run `fy signal done`');
+    should(told[0]?.message).not.containEql('then say done again');
     should(afterFirst).equal('triage');
     should(atWork).equal('work');
     should(stored(ports, 'F2').work.stage).equal('done');
+  });
+
+  it('should word it as "say done again" for the ferret that said done itself, and the lead acting on a held child finishes it, not its own ask', async () => {
+    // Arrange
+    const told: { ferret: string; message: string; key: string }[] = [];
+    const ask = { text: 'fix the footer link', source: 'owner' };
+    const { subject, focus, ports, work } = build({
+      told,
+      cards: [
+        boardTask({ id: 'F1', owner: 'lead', assignee: 'lead', ask }),
+        boardTask({ id: 'F2', owner: 'lead', assignee: 'child', ask: AGENT_ASK, parent: { id: 'F1' } }),
+        boardTask({ id: 'F4', owner: 'solo', assignee: 'solo', ask }),
+      ],
+    });
+    focus.focused.set('child', { id: 'F2' });
+    focus.focused.set('solo', { id: 'F4' });
+    const lead = { kind: 'ferret', ferret: 'lead' } as const;
+
+    // Act
+    await subject.signalled('solo', 'shipped it');
+    await subject.signalled('child', 'shipped it');
+    await work.triage('F1' as TaskId, { triage: triage({ size: 'tiny' }) }, lead);
+    await work.move('F2' as TaskId, { stage: 'built' }, lead);
+    await work.move('F2' as TaskId, { stage: 'done' }, lead);
+
+    // Assert
+    should(told.find(each => each.ferret === 'solo')?.message).containEql('Then say done again (`fy signal done`)');
+    should(stored(ports, 'F2').work.stage).equal('done');
+    should(stored(ports, 'F1').work.stage).equal('work');
   });
 
   it('should not tell a task that waits in discovery, spec or plans, and say "needs its spec" to one triaged and still in New', async () => {

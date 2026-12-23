@@ -53,7 +53,7 @@ import { cycleCheck } from './blocks-service.ts';
 import { waitingOn } from './dependencies.ts';
 import { type Holds, holdsOf } from './holds.ts';
 import { isUntriaged, quickStart, quickStartRefusal } from './quick-path.ts';
-import { chainOf, holdSentence, isHisAsk, tinyAskPromotion } from './triage-first.ts';
+import { chainOf, holdSentence, isHisAsk, tinyAskPromotion, waitsSentence } from './triage-first.ts';
 import { admitted } from './stage-admission.ts';
 import {
   NEEDS_UNBLOCKED,
@@ -124,6 +124,8 @@ export class WorkService {
     private readonly host: WorkHost,
     /** Told after a move INTO `work` (any path: triage's route, discovery, plans, spec): the topic's own word is asked once there. */
     private readonly workStarted?: (task: Task, caller: BoardCaller) => Promise<void>,
+    /** Told when a task a helper holds under his ask could not start after the triage (it waits on another task): to its holder, with why. */
+    private readonly startRefused?: (task: Task, holder: string, sentence: string) => Promise<void>,
   ) {}
 
   /**
@@ -191,8 +193,7 @@ export class WorkService {
           // parent pointer or of an edge can release them.
           const triagedBlock: WorkBlock =
             born.length === 0 ? decided.value.work : { ...decided.value.work, made: born.map(made => made.id) };
-          // His own ask, triaged tiny / low risk / clear with no owner trigger, goes to work (the Board marks it quick). A NEW triage of
-          // his quick ask is the same judgement: still tiny, it stays at work; no longer, the quick mark goes and it takes a spec.
+          // His own ask, triaged tiny / low risk / clear with no owner trigger, goes to work (the Board marks it quick).
           // A ferret that triages a task nobody holds holds it from then on, as a quick start does (it shows in Doing, not Ready).
           const claimer = held.assignee === null && caller.kind === 'ferret' ? caller.ferret : null;
           const promotion = tinyAskPromotion(
@@ -452,7 +453,10 @@ export class WorkService {
   private async startHeldUnder(top: Task): Promise<void> {
     for (const child of await this.treeUnder(top)) {
       if (child.assignee === null || !isUntriaged(child)) continue;
-      await this.quickStart(child.id, { kind: 'daemon' }).catch(() => null);
+      await this.quickStart(child.id, { kind: 'daemon' }).catch(async (error: unknown) => {
+        const why = error instanceof BoardError ? error.message : 'it could not be started';
+        await this.startRefused?.(child, child.assignee ?? '', waitsSentence(child, why)).catch(() => undefined);
+      });
     }
   }
 

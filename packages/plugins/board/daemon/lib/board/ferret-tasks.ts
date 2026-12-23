@@ -525,6 +525,19 @@ export class FerretTasks {
   }
 
   /**
+   * What the reader does after the triage, worded for WHO reads it: the ferret that said done itself says it again; a lead reading
+   * about its helper finishes the task by stage (a `signal done` from a lead ends the lead and finishes the task it has in focus).
+   */
+  private doneAgain(kind: 'triage' | 'waits' | 'spec', task: Task, saidItself: boolean): string {
+    if (kind !== 'triage') return '';
+    const bin = this.ports.bin;
+    const ref = formatTaskRef(task);
+    return saidItself
+      ? ` Then say done again (\`${bin} signal done\`): until it is triaged the done is not kept.`
+      : ` Then finish ${ref} yourself: \`${bin} task stage ${ref} ${task.work.kind === 'make' ? 'built\` and then \`' + bin + ' task stage ' + ref + ' done' : 'done'}\`. Do not run \`${bin} signal done\`: it ends you and finishes the task you have in focus.`;
+  }
+
+  /**
    * A done on a task that is still in New moves nothing: say so to the ferret that signalled it or, for a
    * helper's task, to its owner, so it is never silent. Never rejects.
    */
@@ -535,7 +548,7 @@ export class FerretTasks {
       const to = task.owner === ferret ? ferret : task.owner;
       await this.ports.tell(
         to,
-        `${formatTaskRef(task)} is still in New, so ${ferret}'s done moves nothing${held.kind === 'spec' ? '' : ' yet'}. ${held.sentence}${held.kind === 'triage' ? ` Then say done again (\`${this.ports.bin} signal done\`): until it is triaged the done is not kept.` : ''}`,
+        `${formatTaskRef(task)} is still in New, so ${ferret}'s done moves nothing${held.kind === 'spec' ? '' : ' yet'}. ${held.sentence}${this.doneAgain(held.kind, task, to === ferret)}`,
         `still-new-${task.id}-${held.kind}`,
       );
     } catch (error) {

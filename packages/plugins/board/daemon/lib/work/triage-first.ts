@@ -59,8 +59,8 @@ export const triageFirstSentence = (top: Pick<Task, 'id'>): string =>
 
 /** Why a task is still in New, and what the reader does about it. */
 export interface NewHold {
-  /** `triage`: his ask nobody triaged. `spec`: triaged, but not at work: it needs its spec and a yes. */
-  readonly kind: 'triage' | 'spec';
+  /** `triage`: his ask nobody triaged. `waits`: held by a ferret under his triaged ask, it could not start (it waits on another task). `spec`: triaged, but not at work: it needs its spec and a yes. */
+  readonly kind: 'triage' | 'waits' | 'spec';
   /** One sentence for the ferret, its lead or the owner: why, and the command to run when there is one. */
   readonly sentence: string;
 }
@@ -74,16 +74,26 @@ export const heldInNew = (task: Task, chain: readonly Task[]): NewHold | undefin
   if (task.dropped !== null || task.work.stage !== 'triage') return undefined;
   const asked = needingTriage(chain);
   if (asked !== undefined) return { kind: 'triage', sentence: triageFirstSentence(asked) };
-  if (isUntriaged(task) || !chain.some(isHisAsk)) return undefined;
+  if (!chain.some(isHisAsk)) return undefined;
+  if (isUntriaged(task))
+    return task.assignee === null
+      ? undefined
+      : { kind: 'waits', sentence: waitsSentence(task, 'what it waits for is not finished') };
   return {
     kind: 'spec',
     sentence: `${formatTaskRef(task)} is triaged but not at work: it needs its spec and a yes before work starts, so a PR or a done does not move it.`,
   };
 };
 
+/** What the holder of a task that could not start reads: why it waits, and how it starts later (nothing retries by itself). */
+export const waitsSentence = (task: Pick<Task, 'id'>, why: string): string =>
+  `${formatTaskRef(task)} stays in New: ${why}. When what it waits for is finished, start it again (the Start button, or \`fy new --task ${formatTaskRef(task)} …\`).`;
+
 /** Why a start or claim on an UNTRIAGED `task` is held (his ask nobody triaged, above it or itself), else `undefined`. */
-export const holdSentence = (task: Task, chain: readonly Task[]): string | undefined =>
-  isUntriaged(task) ? heldInNew(task, chain)?.sentence : undefined;
+export const holdSentence = (task: Task, chain: readonly Task[]): string | undefined => {
+  const held = isUntriaged(task) ? heldInNew(task, chain) : undefined;
+  return held?.kind === 'triage' ? held.sentence : undefined;
+};
 
 /** {@link heldInNew} for a task read from the store: its chain by parent. */
 export const heldInNewIn = async (store: Pick<BoardStore, 'many'>, task: Task): Promise<NewHold | undefined> => {
