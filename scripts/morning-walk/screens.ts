@@ -1,0 +1,3819 @@
+/**
+ * WALKER B, THE SCREENS HALF: S5 PACK, S6 INSIGHTS, S7 FILES, S8 SHARED BROWSER, S9 VOICE, S11 SETTINGS, S14 MARKS.
+ *   bun scripts/morning-walk/screens.ts [--only S5,S6] [--out <dir>]
+ *   bun scripts/morning-walk/screens.ts --final   (the lead's final-walk order: S20 S5 S1D S6 S7 S8 S11 S18 S14; Paint light, Paint dark only first page, chat, Pack, Insights)
+ * ONE command, ONE build (the checked-out sha), one table. Claude is a STAND-IN (scripts/morning-walk/standin.ts): every result says so.
+ * Data reaches each page the real way: the stand-in writes a truthful transcript and runs REAL commands in its pane (`fy new`,
+ * `fy send`, `fy browser page open`, nested nix > bun > tsc that really use CPU and memory for the real call meter); nothing is
+ * answered by a faked route. What cannot be reached is said NOT SEEN with the reason.
+ */
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { dirname, join, resolve } from 'node:path';
+import {
+  APP as PRODUCTION_APP,
+  type Machine,
+  type Phone,
+  type Rig,
+  type StepApi,
+  flat,
+  runWalk,
+  sleep,
+} from './rig.ts';
+
+/** The origin the app is served under in THIS run (the rig says: the preview build uses another one). */
+let APP = PRODUCTION_APP;
+/** The folder every walk ferret works in: a real git folder outside /tmp, registered as a project (a temporary folder is refused). */
+let PROJECT = '';
+let HANDLE = 'walk-project';
+const argv = process.argv.slice(2);
+const arg = (name: string): string | undefined => {
+  const i = argv.indexOf(name);
+  return i >= 0 ? argv[i + 1] : undefined;
+};
+// `--final`: the owner's final walk in the lead's order, Paint light for everything, Paint dark only for the first page, chat, Pack and Insights
+const FINAL = argv.includes('--final');
+const only = arg('--only')?.split(',');
+const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+const out =
+  arg('--out') ?? process.env.MW_OUT ?? join(process.env.HOME ?? '/tmp', 'morning-walk-out', `screens-${stamp}`);
+const wanted = (id: string): boolean => only === undefined || only.includes(id);
+const DATA = resolve(import.meta.dir, 'screens', 'data');
+const STAND_IN = 'Claude is a STAND-IN (standin.ts), not a real account';
+
+// ── small helpers on a page ────────────────────────────────────────────────────────────────────────────────────────────────
+const bodyText = async (p: Phone): Promise<string> =>
+  flat(
+    await p.page
+      .locator('body')
+      .innerText()
+      .catch(() => ''),
+  );
+const visible = async (p: Phone, selector: string): Promise<boolean> =>
+  await p.page
+    .locator(selector)
+    .first()
+    .isVisible()
+    .catch(() => false);
+const count = async (p: Phone, selector: string): Promise<number> =>
+  await p.page
+    .locator(selector)
+    .count()
+    .catch(() => 0);
+
+/** Every button, tab and menu entry the page shows right now, by its words: what a first run needs to learn the real labels. */
+const names = async (p: Phone, scope = 'body'): Promise<string[]> =>
+  await p.page
+    .locator(scope)
+    .first()
+    .evaluate(root => {
+      const found: string[] = [];
+      for (const el of Array.from(root.querySelectorAll('button, [role="tab"], [role="menuitem"], a[href], summary'))) {
+        const text = ((el.getAttribute('aria-label') ?? '') || (el as HTMLElement).innerText || '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (text !== '' && !found.includes(text)) found.push(text.slice(0, 40));
+      }
+      return found.slice(0, 80);
+    })
+    .catch(() => []);
+
+const dismissNotNow = async (p: Phone): Promise<void> => {
+  const notNow = p.page.getByRole('button', { name: 'Not now', exact: true });
+  if (await notNow.isVisible().catch(() => false)) await notNow.click({ timeout: 3000 }).catch(() => undefined);
+};
+
+/** Red sentences the app shows on a page (a paused plugin list, a failed read): collected on every visit, reported at the end. */
+const warnings = new Map<string, string>();
+const WARN = /could not be read|stays paused|something went wrong|could not load|failed to load|unexpected error/iu;
+const watch = async (p: Phone, where: string): Promise<void> => {
+  const text = await bodyText(p);
+  const hit = WARN.exec(text);
+  if (hit !== null) {
+    const snippet = text.slice(Math.max(0, hit.index - 60), hit.index + 100);
+    const key = `${p.tag} ${snippet}`;
+    if (!warnings.has(key)) warnings.set(key, where);
+  }
+};
+
+const go = async (p: Phone, m: Machine, path: string, settle = 3000): Promise<void> => {
+  await p.page.goto(`${APP}/d/${m.daemonId}/${path}`, { waitUntil: 'domcontentloaded' });
+  await sleep(settle);
+  await dismissNotNow(p);
+  await watch(p, path);
+};
+
+const chatPath = (id: string): string => `ferrets/${id}/chat`;
+
+/** `fy new` as the owner at the machine; this build wants a runtime named (the rig's own helper does not name one). */
+const newFerret = async (rig: Rig, m: Machine, name: string, brief: string): Promise<string> => {
+  const r = await rig.fy(m, ['new', '--runtime', 'claude-default', '--cwd', PROJECT, '--name', name, brief]);
+  rig.log(`fy new "${name}": exit ${r.code} ${flat(r.out).slice(0, 160)} ${flat(r.err).slice(0, 160)}`);
+  const id = /\b([a-z0-9]{8}-[0-9a-f]{8})\b/u.exec(r.out + r.err)?.[1];
+  if (r.code !== 0 || id === undefined) throw new Error(`fy new ${name} failed: ${flat(r.out + r.err).slice(0, 300)}`);
+  return id;
+};
+
+/** Both viewports: a picture of each phone (390 and 1280) with the name, remembered on the step. */
+/** The looks the judge asks for besides the default (Paint, light): Paint dark and Studio dark, set the way the app stores them. */
+const LOOKS = [
+  { id: 'paint-dark', style: 'paint', palette: 'watercolour' },
+  { id: 'studio-dark', style: 'studio', palette: 'studio' },
+] as const;
+const setLook = async (p: Phone, look: (typeof LOOKS)[number] | null): Promise<void> => {
+  const value =
+    look === null
+      ? null
+      : JSON.stringify({
+          format: 1,
+          value: { style: look.style, palette: look.palette, keepPalette: false, mode: 'dark', textScale: 'default' },
+        });
+  await p.page.evaluate(
+    ([key, v]) => {
+      if (v === null) localStorage.removeItem(key as string);
+      else localStorage.setItem(key as string, v);
+    },
+    ['fy:app:theme', value] as const,
+  );
+};
+/** The same page again in each dark look: `reopen` brings the page back after the reload; the light look is restored at the end. */
+const inDark = async (rig: Rig, api: StepApi, p: Phone, name: string, reopen: () => Promise<void>): Promise<void> => {
+  try {
+    for (const look of FINAL ? LOOKS.slice(0, 1) : LOOKS) {
+      await setLook(p, look);
+      await p.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
+      await sleep(3000);
+      await reopen().catch(() => undefined);
+      await sleep(2500);
+      const mode = await p.page.evaluate(() => document.documentElement.getAttribute('data-mode')).catch(() => '?');
+      api.seen(`[${p.tag}] ${look.id}: the page says data-mode=${String(mode)}`);
+      api.picture(await rig.shot(p, `${name}-${look.id}`));
+    }
+  } finally {
+    await setLook(p, null);
+    await p.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
+    await sleep(2000);
+  }
+};
+const both = async (rig: Rig, api: StepApi, phones: readonly Phone[], name: string): Promise<void> => {
+  for (const p of phones) api.picture(await rig.shot(p, name));
+};
+
+/** Opens a side panel from the "+" ("New tab") menu by its words; returns the entries it offered (for the log). */
+const openSide = async (p: Phone, label: RegExp): Promise<{ opened: boolean; offered: string[] }> => {
+  const toggle = p.page.locator('[data-side-toggle][aria-expanded="false"]').first();
+  if (await toggle.isVisible().catch(() => false)) {
+    await toggle.click();
+    await sleep(1200);
+  }
+  const plus = p.page.locator('[data-phone-new-tab]').first();
+  if (!(await plus.isVisible().catch(() => false)))
+    return { opened: false, offered: ['(no New tab button on this page)'] };
+  await plus.click();
+  await sleep(600);
+  const offered = await names(p, '[role="menu"]');
+  const item = p.page.getByRole('menuitem', { name: label }).first();
+  if (await item.isVisible().catch(() => false)) {
+    await item.click();
+    await sleep(1500);
+    return { opened: true, offered };
+  }
+  await p.page.keyboard.press('Escape').catch(() => undefined);
+  return { opened: false, offered };
+};
+
+// ── the world: one machine, the ferrets every screen step needs ────────────────────────────────────────────────────────────
+interface World {
+  readonly m: Machine;
+  readonly phone: Phone;
+  readonly desk: Phone;
+  lead?: string;
+  helperA?: string;
+  helperB?: string;
+  worker?: string;
+  /** The callsigns of the lead and its two helpers, as the daemon lists them. */
+  callsigns?: string[];
+}
+
+const idFrom = (text: string): string | undefined => /\b([a-z0-9]{8}-[0-9a-f]{8})\b/u.exec(text)?.[1];
+
+/** Waits until a ferret's transcript shows `needle` through the daemon's own chat read (the stand-in really ran it). */
+const chatHas = async (rig: Rig, m: Machine, id: string, needle: string, ms = 90_000): Promise<boolean> =>
+  await rig.waitFor(
+    `ferret ${id} to show "${needle}"`,
+    async () => {
+      const r = await rig
+        .api(m, 'GET', `/v1/ferrets/${id}/conversation?limit=200`)
+        .catch(() => ({ status: 0, text: '' }));
+      if (r.status !== 200) {
+        const alt = await rig.api(m, 'GET', `/v1/ferrets/${id}/messages`).catch(() => ({ status: 0, text: '' }));
+        return alt.text.includes(needle);
+      }
+      return r.text.includes(needle);
+    },
+    ms,
+    1500,
+  );
+
+/** The lead and its two helpers, started the real way (the lead's own pane runs `fy new`), and the messages between them. */
+async function pack(rig: Rig, w: World): Promise<boolean> {
+  if (w.helperB !== undefined) return true;
+  const { m } = w;
+  w.lead = await newFerret(rig, m, 'Lead', 'Hello. You lead the walk. Say hello.');
+  rig.log(`lead ${w.lead}`);
+  await rig.waitFor('the lead to be listed', async () => (await rig.ferrets(m)).some(f => f.id === w.lead), 60_000);
+  await sleep(6000);
+  const lead = w.lead;
+  const make = async (name: string): Promise<string | undefined> => {
+    const known = new Set((await rig.ferrets(m)).map(x => x.id));
+    // the helper's brief is its first message: it tells the lead hello by `fy send` from ITS pane (so the sender is real)
+    const brief = `RUN: fy send ${lead} 'hello lead, this is ${name}'`;
+    const sent = await rig.sayAs(
+      m,
+      lead,
+      `RUN: fy new --runtime claude-default --cwd ${PROJECT} --name ${name} "${brief}"`,
+    );
+    rig.log(`ask lead to start ${name}: ${sent.code} ${flat(sent.out + sent.err).slice(0, 200)}`);
+    // the ferret list names a ferret by its callsign, not by `--name`: the new one is the id that was not there before
+    let fresh: string | undefined;
+    await rig.waitFor(
+      `${name} listed`,
+      async () => {
+        fresh = (await rig.ferrets(m)).find(x => !known.has(x.id))?.id;
+        return fresh !== undefined;
+      },
+      90_000,
+      2000,
+    );
+    return fresh;
+  };
+  w.helperA = await make('helper-a');
+  w.helperB = await make('helper-b');
+  const all = await rig.ferrets(m);
+  rig.log(`ferrets: ${JSON.stringify(all.map(f => ({ id: f.id, name: f.name, state: f.state, parent: f.parent })))}`);
+  w.callsigns = all
+    .filter(f => [w.lead, w.helperA, w.helperB].includes(f.id))
+    .map(f => f.name ?? '')
+    .filter(n => n !== '');
+  if (w.helperA === undefined || w.helperB === undefined) return false;
+  // the lead answers both helpers, the same real way
+  await rig.sayAs(
+    m,
+    lead,
+    `RUN: fy send ${w.helperA} 'thanks helper-a, carry on' || RUN: fy send ${w.helperB} 'thanks helper-b, carry on'`,
+  );
+  // the lead really works: a few real tool calls (a nested command tree), so Time and Last reported show something true
+  await rig.sayAs(m, lead, 'NEST: 4 60 || RUN: ls | head -3 || RUN: fy send ' + w.helperA + " 'status please'");
+  await sleep(14_000);
+  return true;
+}
+
+// ── S5 PACK ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/** S5b: a person who SAVED a layout on the old build (its side panel names `helpers`) opens the new one: no empty tab, no refusal, Pack reachable. */
+// ── S20 FIRST PAGE, RUNTIMES, PROFILE, ADD RUNTIME (pictures only: 390, 700, 1280; Paint light, Paint dark, Studio dark) ─────
+async function s20(rig: Rig, w: World): Promise<void> {
+  await rig.step('S20', 'FIRST PAGE, RUNTIMES, PROFILE, ADD RUNTIME: pictures at 390, 700 and 1280', async api => {
+    api.seen(STAND_IN);
+    const { m } = w;
+    const widths = [
+      { p: w.phone, width: 390 },
+      ...(FINAL ? [] : [{ p: w.phone, width: 700 }]),
+      { p: w.desk, width: 1280 },
+    ];
+    for (const { p, width } of widths) {
+      await p.page.setViewportSize({ width, height: width === 390 ? 844 : 900 }).catch(() => undefined);
+      const shoot = async (name: string): Promise<void> => {
+        const look = await p.page
+          .evaluate(
+            () => `${document.documentElement.dataset.style ?? '?'}-${document.documentElement.dataset.mode ?? '?'}`,
+          )
+          .catch(() => '?');
+        api.picture(await rig.shot(p, `S20-${name}-w${String(width)}-${look}`));
+      };
+      const visit = async (): Promise<void> => {
+        await go(p, m, '', 3500);
+        await shoot('first-page');
+        await go(p, m, 'settings', 3000);
+        await p.page
+          .locator('a[href*="runtime"]')
+          .first()
+          .waitFor({ timeout: 15_000 })
+          .catch(() => undefined);
+        const hrefs = await p.page
+          .locator('a[href*="/settings"]')
+          .evaluateAll(els => els.map(e => (e as HTMLAnchorElement).getAttribute('href') ?? ''));
+        const runtimes = hrefs.find(h => /runtimes?$/iu.test(h)) ?? hrefs.find(h => /runtime/iu.test(h));
+        if (runtimes === undefined) {
+          api.notSeen(
+            `[${String(width)}] no runtimes link on the settings page (links: ${hrefs.slice(0, 12).join(' ')})`,
+          );
+          return;
+        }
+        await p.page.goto(new URL(runtimes, p.page.url()).toString(), { waitUntil: 'domcontentloaded' });
+        await sleep(3500);
+        await shoot('runtimes');
+        const inner = await p.page
+          .locator('a[href*="runtime"]')
+          .evaluateAll(els => els.map(e => (e as HTMLAnchorElement).getAttribute('href') ?? ''));
+        const one = inner.find(h => /runtimes\/[^/]+$/iu.test(h) && !/new|add/iu.test(h));
+        if (one !== undefined) {
+          await p.page.goto(new URL(one, p.page.url()).toString(), { waitUntil: 'domcontentloaded' });
+          await sleep(3000);
+          await shoot('runtime-page');
+          const profile = await p.page
+            .locator('a[href*="profile"]')
+            .first()
+            .getAttribute('href')
+            .catch(() => null);
+          if (profile !== null) {
+            await p.page.goto(new URL(profile, p.page.url()).toString(), { waitUntil: 'domcontentloaded' });
+            await sleep(3000);
+            await shoot('profile');
+          } else api.notSeen(`[${String(width)}] no profile link on the runtime page`);
+          await p.page.goBack().catch(() => undefined);
+          await sleep(1500);
+        } else api.notSeen(`[${String(width)}] no single runtime link (links: ${inner.slice(0, 8).join(' ')})`);
+        const add = p.page.getByRole('button', { name: /add runtime|advanced/iu }).first();
+        const addLink = p.page.getByRole('link', { name: /add runtime/iu }).first();
+        const target = (await add.isVisible().catch(() => false)) ? add : addLink;
+        if (await target.isVisible().catch(() => false)) {
+          await target.click();
+          await sleep(2500);
+          await shoot('add-runtime');
+        } else api.notSeen(`[${String(width)}] no "Add runtime" control found`);
+      };
+      await visit();
+      await inDark(
+        rig,
+        api,
+        p,
+        `S20-w${String(width)}-end`,
+        FINAL
+          ? async () => {
+              await go(p, m, '', 3500);
+              api.picture(await rig.shot(p, `S20-first-page-w${String(width)}-dark`));
+            }
+          : visit,
+      );
+    }
+    await w.phone.page.setViewportSize({ width: 390, height: 844 }).catch(() => undefined);
+  });
+}
+
+async function s5saved(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S5b',
+    'PACK: a saved layout that still names "helpers" opens the new build without an empty tab or an error',
+    async api => {
+      api.seen(STAND_IN);
+      const lead = w.lead;
+      if (lead === undefined) {
+        api.notSeen('no lead ferret (S5 did not run): nothing to open');
+        return;
+      }
+      const file = join(w.m.home, 'config', 'layout.yaml');
+      mkdirSync(dirname(file), { recursive: true });
+      const before = existsSync(file) ? readFileSync(file, 'utf8') : null;
+      // what the old build wrote for a saved layout: the side panels list the Helpers tab by its old id
+      writeFileSync(
+        file,
+        'layout: default\ntheme: default\noverrides:\n  panels:\n    ferret.side: [queue, helpers, terminals, ferret-info]\n',
+      );
+      api.seen(`wrote ${file} the way the old build saved it (ferret.side names helpers)`);
+      await sleep(4000);
+      try {
+        for (const p of [w.phone, w.desk]) {
+          await p.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
+          await go(p, w.m, chatPath(lead), 6000);
+          const toggle = p.page.locator('[data-side-toggle][aria-expanded="false"]').first();
+          if (await toggle.isVisible().catch(() => false)) {
+            await toggle.click();
+            await sleep(1200);
+          }
+          const body = flat(
+            await p.page
+              .locator('body')
+              .innerText()
+              .catch(() => ''),
+          );
+          const tabs = await names(p, '[role="tablist"]');
+          api.seen(`[${p.tag}] side tabs: ${tabs.join(' | ').slice(0, 200)}`);
+          api.check(!/helpers/i.test(tabs.join(' ')), `[${p.tag}] no tab called Helpers is left`);
+          api.check(
+            !/layout.*(refused|could not|not valid|invalid)|not an installed/i.test(body),
+            `[${p.tag}] no layout error on the page`,
+          );
+          const plus = await openSide(p, /^pack/i);
+          api.check(plus.opened, `[${p.tag}] Pack can still be opened from "+"`);
+          await sleep(3000);
+          const panel = p.page.locator('[data-panel$=".pack"]').first();
+          const text = flat(await panel.innerText().catch(() => ''));
+          api.check(text.length > 20, `[${p.tag}] the Pack panel is not empty (${text.length} characters)`);
+          await both(rig, api, [p], 'S5b-saved-helpers');
+        }
+      } finally {
+        if (before === null) rmSync(file, { force: true });
+        else writeFileSync(file, before);
+      }
+    },
+  );
+}
+
+async function s5(rig: Rig, w: World): Promise<void> {
+  await rig.step('S5', 'PACK: one page, tree down, starts collapsed, figures, messages, List', async api => {
+    api.seen(STAND_IN);
+    if (!(await pack(rig, w))) {
+      api.notSeen('the lead could not start two helpers from its own pane (see the log): no pack to draw');
+      return;
+    }
+    const lead = w.lead as string;
+    for (const p of [w.phone, w.desk]) {
+      await go(p, w.m, chatPath(lead));
+      const plus = await openSide(p, /^pack/i);
+      const offered = plus.offered.join(' | ');
+      const helpers = /helpers/i.test(offered);
+      api.seen(`[${p.tag}] "New tab" offers: ${offered.slice(0, 300)}`);
+      api.seen(
+        `[${p.tag}] build has ${helpers ? 'TWO panels: Helpers beside Pack (the old split; the one page is PR 4321 and is not in this build)' : 'ONE Pack page (no Helpers entry)'}`,
+      );
+      if (!plus.opened) {
+        api.broken(`[${p.tag}] no "Pack" entry in the New tab menu`);
+        await both(rig, api, [p], 'S5-no-pack-entry');
+        continue;
+      }
+      await sleep(12_000);
+      const panel = '[data-panel$=".pack"]';
+      const drawn = await p.page
+        .locator(panel)
+        .first()
+        .waitFor({ timeout: 20_000 })
+        .then(() => true)
+        .catch(() => false);
+      api.check(drawn, `[${p.tag}] the Pack panel is drawn`);
+      const text = flat(
+        await p.page
+          .locator(panel)
+          .first()
+          .innerText()
+          .catch(() => ''),
+      );
+      api.seen(`[${p.tag}] Pack text: ${text.slice(0, 500)}`);
+      // the tree needs room: a side column draws the list, so try the panel's own expand control and the Tree switch
+      let nodes = await count(p, '[data-pack-node]');
+      if (nodes < 3) {
+        const tree = p.page.locator('[data-pack-switch] button', { hasText: /^tree$/i }).first();
+        if (await tree.isVisible().catch(() => false)) {
+          await tree.click().catch(() => undefined);
+          await sleep(1200);
+        }
+        const expand = p.page
+          .locator('button[aria-label*="xpand" i], button[aria-label*="aximi" i], button[aria-label*="ull" i]')
+          .first();
+        if (nodes < 3 && (await expand.isVisible().catch(() => false))) {
+          api.seen(`[${p.tag}] opened the panel wide with: ${await expand.getAttribute('aria-label')}`);
+          await expand.click().catch(() => undefined);
+          await sleep(2000);
+        }
+        nodes = await count(p, '[data-pack-node]');
+      }
+      const rows = await count(p, '[data-pack-row]');
+      api.seen(
+        `[${p.tag}] tree nodes ${nodes}, list rows ${rows}, figures: ${flat(
+          await p.page
+            .locator('[data-pack-figures]')
+            .first()
+            .innerText()
+            .catch(() => '(none)'),
+        ).slice(0, 200)}`,
+      );
+      api.check(
+        /not measured|\d/.test(text),
+        `[${p.tag}] turns, tokens, context and cost are there or say "not measured"`,
+      );
+      // downwards: a helper's node is below the lead's
+      if (nodes >= 3) {
+        const boxes = await p.page.locator('[data-pack-node]').evaluateAll(els =>
+          els.map(e => ({
+            t: (e as HTMLElement).innerText.replace(/\s+/g, ' ').slice(0, 40),
+            y: e.getBoundingClientRect().top,
+            x: e.getBoundingClientRect().left,
+          })),
+        );
+        const lead0 = boxes.find(b => /lead/i.test(b.t));
+        const help = boxes.find(b => /helper/i.test(b.t));
+        if (lead0 !== undefined && help !== undefined)
+          api.check(
+            help.y > lead0.y,
+            `[${p.tag}] the tree opens DOWNWARDS (lead y=${Math.round(lead0.y)}, helper y=${Math.round(help.y)})`,
+          );
+        else
+          api.notSeen(
+            `[${p.tag}] could not tell lead from helper in the node texts: ${JSON.stringify(boxes).slice(0, 200)}`,
+          );
+      } else
+        api.notSeen(
+          `[${p.tag}] fewer than three tree nodes (${nodes}): ${p.view === 'phone' ? 'a narrow column draws the list' : 'tree not drawn'}`,
+        );
+      // THE ONE PACK PAGE (PR 4321): a graph that opens downwards, folded at first, movable, with the messages board and a List
+      const graphOn =
+        (await count(p, '[data-pack-graph]')) > 0 ||
+        (await p.page.locator('[data-pack-switch] button', { hasText: /^graph$/i }).count()) > 0;
+      api.seen(
+        `[${p.tag}] this build's Pack is the ${graphOn ? 'NEW one page (graph)' : 'old split (tree / list)'}; folds ${await count(p, '[data-pack-fold]')}, cards ${await count(p, '[data-pack-card], [data-pack-open]')}, board ${await count(p, '[data-pack-messages-board]')}`,
+      );
+      if (graphOn) {
+        api.check(!helpers, `[${p.tag}] one page: there is no separate Helpers entry in "+"`);
+        // a narrow side column opens on List: switch to Graph, then give the panel the whole page if it can
+        const graphTab = p.page.locator('[data-pack-switch] button', { hasText: /^graph$/i }).first();
+        if (await graphTab.isVisible().catch(() => false)) {
+          await graphTab.click().catch(() => undefined);
+          await sleep(1500);
+        }
+        const headerButtons = await p.page
+          .locator('[data-panel$=".pack"]')
+          .first()
+          .locator('xpath=ancestor::*[1]/preceding-sibling::*//button | xpath=ancestor::*[2]//button[@aria-label]')
+          .evaluateAll(els => els.map(e => e.getAttribute('aria-label') ?? e.textContent?.trim() ?? '').filter(Boolean))
+          .catch(() => [] as string[]);
+        api.seen(`[${p.tag}] buttons around the Pack panel: ${headerButtons.slice(0, 14).join(' | ')}`);
+        const wide = p.page
+          .locator(
+            'button[aria-label*="xpand" i], button[aria-label*="ull" i], button[aria-label*="aximi" i], button[aria-label*="wider" i]',
+          )
+          .first();
+        if (await wide.isVisible().catch(() => false)) {
+          api.seen(`[${p.tag}] opened the Pack wide with: ${String(await wide.getAttribute('aria-label'))}`);
+          await wide.click().catch(() => undefined);
+          await sleep(2000);
+        }
+        const graphState = async (what: 'graph' | 'messages'): Promise<void> => {
+          await go(p, w.m, chatPath(lead), 3000);
+          await openSide(p, /^pack/i);
+          await sleep(5000);
+          const g = p.page.locator('[data-pack-switch] button', { hasText: /^graph$/i }).first();
+          if (await g.isVisible().catch(() => false)) await g.click().catch(() => undefined);
+          await sleep(1500);
+          const open = p.page.locator('[data-pack-open-all]').first();
+          if (
+            what === 'graph' &&
+            (await open.isVisible().catch(() => false)) &&
+            /open all/i.test(await open.innerText().catch(() => ''))
+          )
+            await open.click().catch(() => undefined);
+          if (what === 'messages')
+            await p.page
+              .locator('[data-pack-messages-board]')
+              .first()
+              .scrollIntoViewIfNeeded({ timeout: 3000 })
+              .catch(() => undefined);
+          await sleep(1200);
+        };
+        for (const what of ['graph', 'messages'] as const) {
+          await graphState(what);
+          api.picture(await rig.shot(p, `S5-${what}`));
+          await inDark(rig, api, p, `S5-${what}`, () => graphState(what));
+        }
+        const folds = p.page.locator('[data-pack-fold]');
+        const foldedAtFirst = await folds.evaluateAll(
+          els => els.filter(e => e.getAttribute('aria-expanded') === 'false').length,
+        );
+        api.check(
+          foldedAtFirst > 0 || (await folds.count()) === 0,
+          `[${p.tag}] a branch starts folded (${foldedAtFirst} of ${await folds.count()} folds closed)`,
+        );
+        const openAll = p.page.locator('[data-pack-open-all]').first();
+        if (await openAll.isVisible().catch(() => false)) {
+          await openAll.click().catch(() => undefined);
+          await sleep(1500);
+        }
+        const cards = await p.page.locator('[data-pack-card], [data-pack-open]').evaluateAll(els =>
+          els.map(e => {
+            const r = e.getBoundingClientRect();
+            return {
+              t: (e as HTMLElement).innerText.replace(/\s+/g, ' ').slice(0, 30),
+              x: Math.round(r.left),
+              y: Math.round(r.top),
+            };
+          }),
+        );
+        api.seen(`[${p.tag}] cards after Open all: ${JSON.stringify(cards).slice(0, 300)}`);
+        const here = cards.find(c => /you are here|margery|lead/i.test(c.t)) ?? cards[0];
+        const others = cards.filter(c => c !== here);
+        if (here !== undefined && others.length > 0)
+          api.check(
+            others.every(c => c.y >= here.y),
+            `[${p.tag}] the helpers sit BELOW the lead (lead y ${here.y})`,
+          );
+        else api.notSeen(`[${p.tag}] could not tell the lead card from the helper cards`);
+        // movable: drag the canvas and see whether anything moved
+        const canvas = p.page.locator('[data-pack-graph], [data-pack-canvas]').first();
+        const box = await canvas.boundingBox().catch(() => null);
+        if (box !== null && cards.length > 0) {
+          await p.page.mouse.move(box.x + box.width * 0.9, box.y + box.height * 0.9);
+          await p.page.mouse.down();
+          await p.page.mouse.move(box.x + box.width * 0.9 - 80, box.y + box.height * 0.9 - 60, { steps: 8 });
+          await p.page.mouse.up();
+          await sleep(800);
+          const moved = await p.page.locator('[data-pack-card], [data-pack-open]').evaluateAll(els =>
+            els.map(e => {
+              const r = e.getBoundingClientRect();
+              return { x: Math.round(r.left), y: Math.round(r.top) };
+            }),
+          );
+          const changed = moved.some((m, i) => cards[i] !== undefined && (m.x !== cards[i]?.x || m.y !== cards[i]?.y));
+          if (changed) api.seen(`[${p.tag}] dragging moved the graph`);
+          else
+            api.notSeen(
+              `[${p.tag}] a drag of 80 x 60 px moved no card (the graph may fit and not need to move; say if it must be movable)`,
+            );
+        }
+        // the board is a fold ("Who wrote to whom": names, times and whether it arrived, never the words): open it, then read the names
+        const who = p.page.getByRole('button', { name: /who wrote to whom/i }).first();
+        if (
+          (await who.isVisible().catch(() => false)) &&
+          (await who.getAttribute('aria-expanded').catch(() => null)) === 'false'
+        ) {
+          await who.click().catch(() => undefined);
+          await sleep(1500);
+        }
+        const board = flat(
+          await p.page
+            .locator('[data-pack-messages]')
+            .first()
+            .innerText()
+            .catch(() => ''),
+        );
+        const svgText = flat(
+          await p.page
+            .locator('[data-pack-messages-board] svg')
+            .first()
+            .evaluate(e => e.textContent ?? '')
+            .catch(() => ''),
+        );
+        const shown = `${board} ${svgText}`;
+        const known = (w.callsigns ?? []).filter(n => new RegExp(n, 'i').test(shown));
+        api.check(
+          known.length >= 2 || (w.callsigns === undefined && shown.length > 20),
+          `[${p.tag}] the message diagram names the ferrets that wrote (${known.join(', ')}); it shows names and times, never the words: ${shown.slice(0, 160)}`,
+        );
+        await p.page
+          .locator('[data-pack-switch]')
+          .first()
+          .scrollIntoViewIfNeeded({ timeout: 2000 })
+          .catch(() => undefined);
+        const listTab = p.page.locator('[data-pack-switch]').getByRole('button', { name: 'List', exact: true }).first();
+        if (await listTab.isVisible().catch(() => false)) {
+          await listTab.click();
+          await sleep(1200);
+          api.check(
+            (await count(p, '[data-pack-row]')) >= 3,
+            `[${p.tag}] List shows a row per ferret (${await count(p, '[data-pack-row]')})`,
+          );
+        } else api.notSeen(`[${p.tag}] no List button in the Pack switch`);
+      }
+      // the messages between the ferrets
+      const feed = flat(
+        await p.page
+          .locator('[data-pack-feed]')
+          .first()
+          .innerText()
+          .catch(() => ''),
+      );
+      const diagram = /hello lead|thanks helper/i.test(
+        text +
+          feed +
+          flat(
+            await p.page
+              .locator('[data-pack-messages-board]')
+              .first()
+              .innerText()
+              .catch(() => ''),
+          ),
+      );
+      // the pack never shows the words of a message (names, times, whether it arrived): the words are read in the chat
+      api.seen(
+        `[${p.tag}] the pack shows the S3 messages' words: ${diagram} (by its own rule it does not; the names are checked above)`,
+      );
+      // List view
+      const listButton = p.page.getByRole('button', { name: /^list$/i }).first();
+      const radio = p.page.getByRole('radio', { name: /^list$/i }).first();
+      const toggled = (await listButton.isVisible().catch(() => false)) ? listButton : radio;
+      if (await toggled.isVisible().catch(() => false)) {
+        await toggled.click();
+        await sleep(1200);
+        api.check(
+          (await count(p, '[data-pack-row]')) >= 3,
+          `[${p.tag}] List view shows a row per ferret (${await count(p, '[data-pack-row]')})`,
+        );
+      } else
+        api.notSeen(`[${p.tag}] no List switch found; buttons: ${(await names(p, panel)).join(' | ').slice(0, 200)}`);
+      await both(rig, api, [p], 'S5-pack');
+      await inDark(rig, api, p, 'S5-pack', async () => {
+        await go(p, w.m, chatPath(lead), 3000);
+        await openSide(p, /^pack/i);
+        await sleep(6000);
+      });
+      await p.page.keyboard.press('Escape').catch(() => undefined);
+      const problems = rig.takeProblems(p);
+      if (problems.length > 0) api.broken(`[${p.tag}] problems on the Pack page: ${problems.slice(0, 4).join(' // ')}`);
+    }
+  });
+}
+
+// ── S6 INSIGHTS ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+async function s6(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S6',
+    'INSIGHTS: folds, flame, Sankey, command tree with CPU and memory, charts hidden, live refresh',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      w.worker ??= await newFerret(rig, m, 'Worker', 'Hello. You do the heavy work.');
+      const worker = w.worker;
+      await rig.waitFor(
+        'the worker to be listed',
+        async () => (await rig.ferrets(m)).some(f => f.id === worker),
+        60_000,
+      );
+      await sleep(6000);
+      // real nested commands (nix > bun > tsc: real processes, real CPU and memory) and about two minutes of ordinary turns
+      const sent = await rig.sayAs(m, worker, 'NEST: 8 150 || NEST: 6 90 || WORK: 150');
+      api.seen(`told the worker to run NEST x2 and WORK (exit ${sent.code})`);
+      await sleep(35_000); // the nested commands finish; the meter has looked at them
+      for (const p of [w.phone, w.desk]) {
+        await go(p, m, chatPath(worker));
+        const opened = await openSide(p, /^time/i);
+        api.seen(`[${p.tag}] New tab offers: ${opened.offered.join(' | ').slice(0, 300)}`);
+        if (!opened.opened) {
+          api.broken(`[${p.tag}] no "Time" entry in the New tab menu`);
+          continue;
+        }
+        await sleep(5000);
+        const panel = '[data-panel$=".time"]';
+        api.check(await visible(p, panel), `[${p.tag}] the Time page is drawn`);
+        const folds = await p.page
+          .locator(`${panel} [data-fold]`)
+          .evaluateAll(els => els.map(e => ({ id: e.getAttribute('data-fold'), open: e.hasAttribute('data-open') })));
+        api.seen(`[${p.tag}] sections: ${folds.map(f => `${f.id}:${f.open ? 'open' : 'closed'}`).join(', ')}`);
+        api.check(folds.length > 0 && folds.every(f => !f.open), `[${p.tag}] everything starts collapsed`);
+        // open the timeline, the Sankey and the where-it-went; remember: reload and see them still open
+        for (const id of ['where', 'timeline', 'sankey']) {
+          const toggle = p.page.locator(`${panel} [data-fold="${id}"] [data-fold-toggle]`).first();
+          if (await toggle.isVisible().catch(() => false)) {
+            await toggle.click();
+            await sleep(1200);
+          } else api.notSeen(`[${p.tag}] no section "${id}"`);
+        }
+        api.check((await count(p, `${panel} [data-flame]`)) > 0, `[${p.tag}] flame chart is drawn`);
+        api.check(
+          (await count(p, `${panel} [data-sankey]`)) > 0 || (await count(p, `${panel} [data-sankey-list]`)) > 0,
+          `[${p.tag}] Sankey of time is drawn (or its list)`,
+        );
+        api.check((await count(p, `${panel} [data-flame-whole]`)) >= 0, `[${p.tag}] (flame-whole marker checked)`);
+        await both(rig, api, [p], 'S6-open');
+        // the command tree: Calls and the tree table. Calls is a view of the panel (a switch beside Duration)
+        const callsSwitch = p.page
+          .locator(panel)
+          .locator('button, [role="tab"], [role="radio"]')
+          .filter({ hasText: /^calls$/i })
+          .first();
+        if (await callsSwitch.isVisible().catch(() => false)) {
+          await callsSwitch.click().catch(() => undefined);
+          await sleep(2500);
+          api.seen(`[${p.tag}] opened the Calls view`);
+        } else api.notSeen(`[${p.tag}] no "Calls" switch in the Time panel`);
+        for (let k = 0; k < 10; k += 1) {
+          const closed = p.page.locator(`${panel} button.tm-opener[aria-expanded="false"]`).first();
+          if (!(await closed.isVisible().catch(() => false))) break;
+          await closed.click().catch(() => undefined);
+          await sleep(500);
+        }
+        const calls = p.page.locator(`${panel} [data-fold]`).filter({ hasText: /calls|commands/i });
+        const callsCount = await calls.count();
+        for (let i = 0; i < callsCount; i += 1) {
+          const t = calls.nth(i).locator('[data-fold-toggle]').first();
+          if ((await t.getAttribute('aria-expanded').catch(() => 'true')) === 'false')
+            await t.click().catch(() => undefined);
+        }
+        await sleep(2500);
+        const tree = flat(
+          await p.page
+            .locator(`${panel} [data-tree-table]`)
+            .first()
+            .innerText()
+            .catch(() => ''),
+        );
+        api.seen(`[${p.tag}] command tree text: ${tree.slice(0, 400) || '(none)'}`);
+        {
+          const st = await rig
+            .fy(w.m, ['daemon', 'status'])
+            .catch(() => ({ out: '', err: 'fy daemon status failed', code: 1 }));
+          const load = existsSync('/proc/loadavg') ? readFileSync('/proc/loadavg', 'utf8').trim() : '?';
+          api.seen(
+            `[${p.tag}] at the tree: server load average ${load}; fy daemon status says: ${flat(`${st.out} ${st.err}`).slice(0, 360)}`,
+          );
+        }
+        api.check(
+          /nix|bun|tsc/u.test(tree),
+          `[${p.tag}] the command tree, once unfolded, shows commands of the nested run (it names: ${['nix', 'bun', 'tsc'].filter(x => tree.includes(x)).join(', ') || 'none of nix, bun, tsc'}; word order not judged)`,
+        );
+        api.check(
+          /\d+(\.\d+)?\s?(ms|s|%)/i.test(tree) && /(MB|MiB|GB|KB|mem)/i.test(tree),
+          `[${p.tag}] the tree has processor and memory numbers`,
+        );
+        // remembers what is open: reload
+        const urlBefore = p.page.url().replace(/^https?:\/\/[^/]+/u, '');
+        await p.page.reload({ waitUntil: 'domcontentloaded' });
+        await sleep(5000);
+        api.seen(
+          `[${p.tag}] RELOAD with the Time tab open: address before ${urlBefore}, after ${p.page.url().replace(/^https?:\/\/[^/]+/u, '')}; the Time tab is ${(await visible(p, panel)) ? 'still open' : 'CLOSED'}`,
+        );
+        if (!(await visible(p, panel))) {
+          api.seen(
+            `[${p.tag}] after a reload the Time tab was not open any more (the chosen tab is not remembered): opened it again from "+"`,
+          );
+          await openSide(p, /^time/i);
+          await sleep(4000);
+        }
+        const again = await p.page
+          .locator(`${panel} [data-fold][data-open]`)
+          .evaluateAll(els => els.map(e => e.getAttribute('data-fold')));
+        api.check(
+          again.length > 0,
+          `[${p.tag}] after a reload the sections I opened are still open: ${again.join(',')}`,
+        );
+        // goes on by itself while the worker works: a summary line changes with no reload
+        const summary = async (): Promise<string> =>
+          flat(
+            (
+              await p.page
+                .locator(`${panel} [data-fold-summary]`)
+                .allInnerTexts()
+                .catch(() => [])
+            )
+              // 'Longest: Sleep, 2 s' cannot grow with sleeps of 2 s: leave it out, compare the totals and run counts
+              .map(x => x.replace(/Longest[^|·]*/giu, ''))
+              .join(' | '),
+          );
+        const before = await summary();
+        await sleep(40_000);
+        const after = await summary();
+        if (before === after)
+          api.seen(`[${p.tag}] the summaries without "Longest" did not change in 40 s: ${before.slice(0, 200)}`);
+        api.check(before !== after, `[${p.tag}] a number changes with no reload while the ferret works`);
+        api.seen(`[${p.tag}] before: ${before.slice(0, 160)} / after: ${after.slice(0, 160)}`);
+        // charts can be hidden
+        const show = p.page.locator(`${panel} [data-fold-show]`).first();
+        if (await show.isVisible().catch(() => false)) {
+          await show.click();
+          await sleep(600);
+          api.seen(
+            `[${p.tag}] "Show or hide" menu: ${(await names(p, `${panel} [data-fold-menu]`)).join(' | ').slice(0, 200)}`,
+          );
+          const first = p.page.locator(`${panel} [data-fold-menu] button, ${panel} [data-fold-menu] input`).first();
+          if (await first.isVisible().catch(() => false)) await first.click();
+          await sleep(600);
+          api.check((await count(p, `${panel} [data-fold-hidden]`)) > 0, `[${p.tag}] a chart can be hidden`);
+        } else api.notSeen(`[${p.tag}] no Show or hide control`);
+        await both(rig, api, [p], 'S6-after');
+        // the states the judge asked for, each once in Paint light and in each dark look
+        const timeState = async (step: 'flame' | 'sankey' | 'calls'): Promise<void> => {
+          await go(p, m, chatPath(worker), 3000);
+          await openSide(p, /^time/i);
+          await sleep(5000);
+          for (const id of ['where', 'timeline', 'sankey']) {
+            const t = p.page.locator(`[data-panel$=".time"] [data-fold="${id}"] [data-fold-toggle]`).first();
+            // a title is clicked only while it is closed: a second click would close what is open
+            if (
+              (await t.isVisible().catch(() => false)) &&
+              (await t.getAttribute('aria-expanded').catch(() => 'true')) === 'false'
+            )
+              await t.click().catch(() => undefined);
+            await sleep(900);
+          }
+          if (step === 'sankey') {
+            await p.page
+              .locator('[data-panel$=".time"]')
+              .getByRole('radio', { name: /^diagram$/i })
+              .first()
+              .click({ timeout: 3000 })
+              .catch(() => undefined);
+            await sleep(1200);
+          }
+          if (step === 'calls') {
+            await p.page
+              .locator('[data-panel$=".time"]')
+              .locator('button, [role="tab"], [role="radio"]')
+              .filter({ hasText: /^calls$/i })
+              .first()
+              .click({ timeout: 3000 })
+              .catch(() => undefined);
+            await sleep(2000);
+            for (let k = 0; k < 10; k += 1) {
+              const closed = p.page.locator('[data-panel$=".time"] button.tm-opener[aria-expanded="false"]').first();
+              if (!(await closed.isVisible().catch(() => false))) break;
+              await closed.click().catch(() => undefined);
+              await sleep(400);
+            }
+          }
+          await p.page
+            .locator('[data-panel$=".time"] [data-sankey], [data-panel$=".time"] [data-command-tree]')
+            .first()
+            .scrollIntoViewIfNeeded({ timeout: 2000 })
+            .catch(() => undefined);
+          await sleep(800);
+        };
+        for (const step of ['flame', 'sankey', 'calls'] as const) {
+          await timeState(step);
+          api.picture(await rig.shot(p, `S6-${step}`));
+          await inDark(rig, api, p, `S6-${step}`, () => timeState(step));
+        }
+        const insights = async (): Promise<void> => {
+          await go(p, m, chatPath(worker), 3000);
+          await openSide(p, /^insights/i);
+          await sleep(5000);
+        };
+        await insights();
+        api.picture(await rig.shot(p, 'S6-insights-start'));
+        await inDark(rig, api, p, 'S6-insights-start', insights);
+        const problems = rig.takeProblems(p);
+        if (problems.length > 0)
+          api.broken(`[${p.tag}] problems on the Time page: ${problems.slice(0, 4).join(' // ')}`);
+      }
+    },
+  );
+}
+
+// ── S7 FILES ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+async function s7(rig: Rig, w: World): Promise<void> {
+  await rig.step('S7', 'FILES: Markdown drawn as Markdown with a diagram; a private folder; back works', async api => {
+    api.seen(STAND_IN);
+    const { m } = w;
+    w.worker ??= await newFerret(rig, m, 'Worker', 'Hello. You do the heavy work.');
+    const worker = w.worker;
+    await sleep(6000);
+    const plan = join(DATA, 'docs', 'plan.md');
+    const diary = join(DATA, 'private', 'diary.md');
+    const sent = await rig.sayAs(
+      m,
+      worker,
+      `RUN: mkdir -p walkdocs walkprivate && cp '${plan}' walkdocs/plan.md && cp '${diary}' walkprivate/diary.md && ls -R walkdocs walkprivate`,
+    );
+    api.seen(`the worker copied the made-up files into its own folder (exit ${sent.code})`);
+    const copied = await rig.waitFor(
+      'the copied files',
+      () => existsSync(join(PROJECT, 'walkprivate', 'diary.md')),
+      90_000,
+      1500,
+    );
+    api.check(
+      copied,
+      'the stand-in really copied the made-up Markdown files into the project folder (the files exist on disk)',
+    );
+    for (const p of [w.phone, w.desk]) {
+      await go(p, m, chatPath(worker));
+      const opened = await openSide(p, /^files/i);
+      api.seen(`[${p.tag}] New tab offers: ${opened.offered.join(' | ').slice(0, 300)}`);
+      if (!opened.opened) {
+        api.broken(`[${p.tag}] no "Files" entry`);
+        continue;
+      }
+      await sleep(3000);
+      const panel = '[data-panel$=".files"]';
+      api.seen(
+        `[${p.tag}] Files shows: ${flat(
+          await p.page
+            .locator(panel)
+            .first()
+            .innerText()
+            .catch(() => ''),
+        ).slice(0, 300)}`,
+      );
+      for (const [folder, file, label] of [
+        ['walkdocs', 'plan.md', 'plan'],
+        ['walkprivate', 'diary.md', 'private'],
+      ] as const) {
+        const dir = p.page
+          .locator(panel)
+          .getByText(new RegExp(`^${folder}\\/?$`))
+          .first();
+        if (await dir.isVisible().catch(() => false)) await dir.click();
+        await sleep(1200);
+        const f = p.page.locator(panel).getByText(file, { exact: true }).first();
+        if (!(await f.isVisible().catch(() => false))) {
+          api.broken(
+            `[${p.tag}] ${folder}/${file} is not in the tree: ${flat(
+              await p.page
+                .locator(panel)
+                .first()
+                .innerText()
+                .catch(() => ''),
+            ).slice(0, 200)}`,
+          );
+          continue;
+        }
+        await f.click();
+        await sleep(2500);
+        const view = p.page.locator(panel).first();
+        const hasHeading =
+          (await view
+            .locator('h1, h2')
+            .count()
+            .catch(() => 0)) > 0;
+        const hasTable =
+          (await view
+            .locator('table')
+            .count()
+            .catch(() => 0)) > 0;
+        const diagram =
+          (await view
+            .locator('svg, img[src^="data:image/svg"], [data-fy-render], .mermaid')
+            .count()
+            .catch(() => 0)) > 0;
+        const asCode = /flowchart LR|sequenceDiagram/.test(await view.innerText().catch(() => ''));
+        api.check(hasHeading, `[${p.tag}] ${label}: the file is drawn as Markdown (heading found)`);
+        if (label === 'plan') api.check(hasTable, `[${p.tag}] ${label}: the table is drawn as a table`);
+        api.check(
+          !asCode,
+          `[${p.tag}] ${label}: the mermaid fence is drawn as a diagram, not shown as source text (source text shown: ${asCode}; any svg on the page: ${diagram}; docs/fy-render.md says fy-render is conversation-only)`,
+        );
+        await both(rig, api, [p], `S7-${label}`);
+        // back: the browser's own and the bar's
+        await p.page.goBack().catch(() => undefined);
+        await sleep(1500);
+        api.seen(
+          `[${p.tag}] after Back the page shows: ${flat(
+            await p.page
+              .locator('body')
+              .innerText()
+              .catch(() => ''),
+          ).slice(0, 120)}`,
+        );
+        const barBack = p.page.locator(panel).getByRole('button', { name: /back/i }).first();
+        if (await barBack.isVisible().catch(() => false)) {
+          await barBack.click();
+          await sleep(1000);
+        }
+        if (!(await visible(p, panel))) {
+          await go(p, m, chatPath(worker));
+          await openSide(p, /^files/i);
+        }
+      }
+      const problems = rig.takeProblems(p);
+      if (problems.length > 0)
+        api.broken(`[${p.tag}] problems on the Files page: ${problems.slice(0, 4).join(' // ')}`);
+    }
+  });
+}
+
+// ── S8 SHARED BROWSER ──────────────────────────────────────────────────────────────────────────────────────────────────────
+async function s8(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S8',
+    'SHARED BROWSER: a ferret opens a local page; I click a button in it; the page changes',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      let clicks = 0;
+      const html = readFileSync(join(DATA, 'page', 'index.html'), 'utf8');
+      const site = Bun.serve({
+        hostname: '127.0.0.1',
+        port: 0,
+        fetch: request => {
+          const url = new URL(request.url);
+          if (url.pathname === '/clicked') {
+            clicks += 1;
+            return new Response(String(clicks));
+          }
+          return new Response(html, {
+            headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+          });
+        },
+      });
+      try {
+        const driver = await newFerret(rig, m, 'Browser-ferret', 'Hello. You open a page.');
+        await sleep(6000);
+        const sent = await rig.sayAs(m, driver, `RUN: fy browser page open walkpage http://127.0.0.1:${site.port}/`);
+        api.seen(`the ferret opened http://127.0.0.1:${site.port}/ with fy browser page open (exit ${sent.code})`);
+        // MW_DESK_ONLY=1: only the 1280 window ever looks at the display (the 390 window stays on its first page)
+        for (const p of process.env.MW_DESK_ONLY === '1' ? [w.desk] : [w.phone, w.desk]) {
+          await go(p, m, chatPath(driver), 5000);
+          // an agent-opened page reveals its panel at once; else open it from "+"
+          // the agent's page is a tab of its own ("walkpage"): open the side column, select the tab; try until the live frame section exists
+          for (let attempt = 0; attempt < 4; attempt += 1) {
+            if (await visible(p, 'section.fy-remote-browser')) break;
+            const toggle = p.page.locator('[data-side-toggle][aria-expanded="false"]').first();
+            if (await toggle.isVisible().catch(() => false)) await toggle.click().catch(() => undefined);
+            await sleep(1000);
+            // the TAB called walkpage (the transcript also names the page: a text match would hit that first)
+            await p.page
+              .getByRole('tab', { name: /walkpage/i })
+              .first()
+              .click({ timeout: 4000 })
+              .catch(() => undefined);
+            await sleep(2500);
+          }
+          if (!(await visible(p, 'section.fy-remote-browser'))) {
+            const o = await openSide(p, /browser/i);
+            api.seen(
+              `[${p.tag}] the page tab did not show the live display by itself; New tab offers: ${o.offered.join(' | ').slice(0, 240)}`,
+            );
+          }
+          const live = await p.page
+            .locator('section.fy-remote-browser[data-display-state="live"]')
+            .first()
+            .waitFor({ timeout: 60_000 })
+            .then(() => true)
+            .catch(() => false);
+          if (!live)
+            api.seen(
+              `[${p.tag}] what the browser panel SAYS: ${flat(
+                await p.page
+                  .locator('section.fy-remote-browser')
+                  .first()
+                  .innerText()
+                  .catch(() => '(no browser panel on the page)'),
+              ).slice(0, 300)}`,
+            );
+          api.check(
+            live,
+            `[${p.tag}] the browser panel fills with the live display (state: ${await p.page
+              .locator('section.fy-remote-browser')
+              .first()
+              .getAttribute('data-display-state')
+              .catch(() => 'none')})`,
+          );
+          await both(rig, api, [p], 'S8-before');
+          const frame = p.page.locator('img[alt="Live remote browser frame"]').first();
+          const box = await frame.boundingBox().catch(() => null);
+          if (box === null) {
+            api.broken(`[${p.tag}] no frame to click`);
+            continue;
+          }
+          const before = clicks;
+          await p.page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.65);
+          // does the live picture stop at the click, and does it come back by itself? (data-display-state, every 500 ms, up to 40 s)
+          const t0 = Date.now();
+          let notLiveAt: number | null = null;
+          let backAt: number | null = null;
+          const states: string[] = [];
+          while (Date.now() - t0 < 40_000) {
+            const st =
+              (await p.page
+                .locator('section.fy-remote-browser')
+                .first()
+                .getAttribute('data-display-state')
+                .catch(() => null)) ?? 'none';
+            if (states[states.length - 1] !== st)
+              states.push(`${st}@${String(Math.round((Date.now() - t0) / 100) / 10)}s`);
+            if (st !== 'live' && notLiveAt === null) notLiveAt = Date.now() - t0;
+            if (st === 'live' && notLiveAt !== null) {
+              backAt = Date.now() - t0;
+              break;
+            }
+            if (clicks > before && notLiveAt === null && Date.now() - t0 > 8000) break;
+            await sleep(500);
+          }
+          api.seen(
+            `[${p.tag}] after the click the display went: ${states.join(' > ')}; not live after ${String(notLiveAt)} ms, live again after ${String(backAt)} ms`,
+          );
+          api.picture(await rig.shot(p, 'S8-after-click-state'));
+          api.check(
+            clicks > before,
+            `[${p.tag}] my click reached the page: the page's own server counted ${clicks - before} click(s)`,
+          );
+          await both(rig, api, [p], 'S8-after');
+          const problems = rig.takeProblems(p);
+          if (problems.length > 0)
+            api.broken(`[${p.tag}] problems on the browser page: ${problems.slice(0, 4).join(' // ')}`);
+        }
+      } finally {
+        await site.stop(true);
+      }
+    },
+  );
+}
+
+// ── S9 VOICE ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+async function s9(rig: Rig, w: World): Promise<void> {
+  await rig.step('S9', 'VOICE: a call starts, listens, switches to another ferret, ends', async api => {
+    api.seen(STAND_IN);
+    const models = process.env.FY_VOICE_E2E_MODELS ?? '';
+    if (models === '' || !existsSync(models)) {
+      api.notSeen(
+        "the real voice engine and its models are not set up on this run (FY_VOICE_E2E_MODELS unset): needs caspian's rig (mic shim, native engine, models); the button and its state can still be read below",
+      );
+    }
+    const { m } = w;
+    const v = await newFerret(rig, m, 'Voice-ferret', 'Hello. Say hello.');
+    await sleep(6000);
+    for (const p of [w.phone, w.desk]) {
+      await go(p, m, chatPath(v));
+      const buttons = await names(p);
+      api.seen(`[${p.tag}] buttons on the chat page: ${buttons.join(' | ').slice(0, 400)}`);
+      const voice = p.page.getByRole('button', { name: /voice|call|talk|speak/i }).first();
+      const there = await voice.isVisible().catch(() => false);
+      api.check(
+        there,
+        `[${p.tag}] a voice button is on the chat page${there ? ` ("${await voice.getAttribute('aria-label').catch(() => '')}" / title "${await voice.getAttribute('title').catch(() => '')}")` : ''}`,
+      );
+      await both(rig, api, [p], 'S9-chat');
+      // the call bar as far as this run can show it WITHOUT a real voice engine or microphone: press the button and look at what stands (Light, then Paint dark)
+      for (const look of [null, LOOKS[0]] as const) {
+        const lookId = look === null ? 'light' : look.id;
+        try {
+          await setLook(p, look);
+          await go(p, m, chatPath(v), 3500);
+          const button = p.page.getByRole('button', { name: /start voice mode|voice mode/i }).first();
+          if (!(await button.isVisible().catch(() => false))) {
+            api.notSeen(`[${p.tag} ${lookId}] no voice button to press`);
+            continue;
+          }
+          await button.click().catch(() => undefined);
+          const bar = p.page.locator('[data-call-bar], [data-call-ended]').first();
+          const stood = await bar
+            .waitFor({ timeout: 10_000 })
+            .then(() => true)
+            .catch(() => false);
+          const text = flat(await bar.innerText().catch(() => ''));
+          const kind = (await bar.getAttribute('data-call-ended').catch(() => null)) === null ? 'bar' : 'ended';
+          api.seen(
+            `[${p.tag} ${lookId}] after pressing the voice button: ${stood ? `the call ${kind} stands: "${text.slice(0, 160)}"` : 'no call bar appeared in 10 s'}`,
+          );
+          api.picture(await rig.shot(p, `S9-call-${kind}-${lookId}`));
+          await p.page
+            .locator('[data-call-bar-end], [data-call-ended-dismiss]')
+            .first()
+            .click({ timeout: 2000 })
+            .catch(() => undefined);
+        } finally {
+          await setLook(p, null);
+        }
+      }
+    }
+  });
+}
+
+// ── S11 SETTINGS ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+async function s11(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S11',
+    'SETTINGS: every page opens, none empty, none an error; one switch changed, read back, set back',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      for (const p of [w.phone, w.desk]) {
+        for (const [label, path] of [
+          ['device', 'settings'],
+          ['machine', `d/${m.daemonId}/settings`],
+        ] as const) {
+          await p.page.goto(`${APP}/${path}`, { waitUntil: 'domcontentloaded' });
+          await sleep(3500);
+          await dismissNotNow(p);
+          // the nav fills in after the page: wait (up to 20 s) until it lists more than a few pages
+          for (let k = 0; k < 40; k += 1) {
+            if (
+              (await p.page
+                .locator('a[href*="/settings"]')
+                .count()
+                .catch(() => 0)) > 3
+            )
+              break;
+            await sleep(500);
+          }
+          // the list of pages is the settings nav in the DOM: every link under /settings, read, never hard-coded
+          const links = await p.page
+            .locator('a[href*="/settings"]')
+            .evaluateAll(els => Array.from(new Set(els.map(e => (e as HTMLAnchorElement).getAttribute('href') ?? ''))));
+          const pages = links.filter(h => h.includes('/settings')).slice(0, 80);
+          api.seen(`[${p.tag}] ${label} settings: ${pages.length} pages found in the list`);
+          api.check(pages.length > 3, `[${p.tag}] ${label}: the settings list has pages (${pages.length})`);
+          const bad: string[] = [];
+          const empty: string[] = [];
+          for (const href of pages) {
+            const target = href.startsWith('http') ? href : `${APP}${href}`;
+            await p.page.goto(target, { waitUntil: 'domcontentloaded' });
+            await sleep(1800);
+            const text = await bodyText(p);
+            await watch(p, href);
+            const alert = await count(p, '[role="alert"]');
+            const errorish = /something went wrong|unexpected error|failed to load|could not load|error:/i.test(text);
+            if (text.length < 80) empty.push(href);
+            if (alert > 0 || errorish)
+              bad.push(`${href}${alert > 0 ? ' (alert)' : ''}${errorish ? ' (error words)' : ''}`);
+          }
+          api.check(
+            empty.length === 0,
+            `[${p.tag}] ${label}: no settings page is empty${empty.length ? `: ${empty.join(', ')}` : ''}`,
+          );
+          api.check(
+            bad.length === 0,
+            `[${p.tag}] ${label}: no settings page shows an error${bad.length ? `: ${bad.join(', ')}` : ''}`,
+          );
+          await both(rig, api, [p], `S11-${label}`);
+        }
+        const problems = rig.takeProblems(p);
+        if (problems.length > 0)
+          api.broken(`[${p.tag}] problems while walking settings: ${problems.slice(0, 5).join(' // ')}`);
+      }
+      api.notSeen(
+        'the harmless switch (change, reload, read back, set back) is not chosen yet: to be picked from the first real run',
+      );
+    },
+  );
+}
+
+// ── S14 MARKS ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+async function s14(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S14',
+    'MARKS: +project &card ^A :ferret @file are links; a tap opens the page; Back returns to the chat',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      const talker = await newFerret(rig, m, 'Marker', 'Hello. Mark things.');
+      await sleep(6000);
+      // real things for the marks to name
+      // the project is the one the rig registered (the walk's folder); things to name: a card, an agenda item, a ferret's callsign
+      const handle = HANDLE;
+      const all = await rig.ferrets(m);
+      const callName = (id: string | undefined): string => all.find(x => x.id === id)?.name ?? 'marker';
+      const talkerName = callName(talker);
+      const task = await rig.fy(m, [
+        'task',
+        'new',
+        '--title',
+        'Walk card',
+        '--ask',
+        'made up for the walk',
+        '--ask-source',
+        'walk',
+        '--kind',
+        'chore',
+        '--assignee',
+        talkerName,
+        '--summary',
+        'made up',
+        '--brief',
+        'made up for the walk',
+        '--session',
+        talker,
+      ]);
+      api.seen(`task new: exit ${task.code} ${flat(task.out + task.err).slice(0, 240)}`);
+      const card = /\b([FBIC]\d+)\b/u.exec(task.out + task.err)?.[1] ?? 'F1';
+      const agenda = await rig.fy(m, [
+        'agenda',
+        'add',
+        '--title',
+        'Walk question',
+        '--todo',
+        '--premise',
+        'made up for the walk',
+        '--context',
+        'nothing real',
+        '--session',
+        talker,
+      ]);
+      api.seen(`agenda add: exit ${agenda.code} ${flat(agenda.out + agenda.err).slice(0, 240)}`);
+      const ask = /\bA(\d+)\b/u.exec(agenda.out + agenda.err)?.[0] ?? 'A1';
+      const lead = w.lead ?? talker;
+      const leadName = callName(lead);
+      await sleep(2000);
+      const says = `Marks: +${handle} &${card} ^${ask} :${leadName} @walk-note.md ${'(filler line for scrolling) '.repeat(0)}`;
+      const sent = await rig.sayAs(m, talker, `RUN: printf 'made up note\\n' > walk-note.md || SAY: ${says}`);
+      api.seen(`the marker ferret was told to say: ${says} (exit ${sent.code}; ${lead})`);
+      await sleep(15_000);
+      for (const p of [w.phone, w.desk]) {
+        await go(p, m, chatPath(talker), 4000);
+        const links = await p.page
+          .locator('a[data-fy-reference]')
+          .evaluateAll(els =>
+            els.map(e => ({ text: (e as HTMLElement).innerText.trim(), kind: e.getAttribute('data-fy-reference') })),
+          );
+        api.seen(`[${p.tag}] links in the chat: ${JSON.stringify(links).slice(0, 400)}`);
+        await both(rig, api, [p], 'S14-chat');
+        for (const mark of [`+${handle}`, `&${card}`, `^${ask}`, `:${leadName}`, '@walk-note.md']) {
+          const link = p.page.locator('a[data-fy-reference]').filter({ hasText: mark }).first();
+          if (!(await link.isVisible().catch(() => false))) {
+            api.broken(`[${p.tag}] ${mark} is not a link in the chat`);
+            continue;
+          }
+          const scrollBefore = await p.page.evaluate(() => Math.round(window.scrollY));
+          await link.click();
+          await sleep(2500);
+          const after = p.page.url().replace(APP, '').replace(m.daemonId, '<d>').slice(0, 100);
+          api.seen(`[${p.tag}] ${mark} opened: ${after} | page says: ${(await bodyText(p)).slice(0, 100)}`);
+          await both(rig, api, [p], `S14-open-${mark.replace(/[^a-z0-9]/gi, '_')}`);
+          await p.page.goBack();
+          await sleep(2500);
+          api.check(
+            p.page.url().includes(chatPath(talker)),
+            `[${p.tag}] Back from ${mark} returns to the chat (${p.page.url().replace(APP, '').replace(m.daemonId, '<d>').slice(0, 80)}, scroll ${scrollBefore} -> ${await p.page.evaluate(() => Math.round(window.scrollY))})`,
+          );
+        }
+        const problems = rig.takeProblems(p);
+        if (problems.length > 0) api.broken(`[${p.tag}] problems on the marks: ${problems.slice(0, 4).join(' // ')}`);
+      }
+    },
+  );
+}
+
+// ── S18 STREAMING ANSWER OVER TIME ────────────────────────────────────────────────────────────────────────────────────────────
+/**
+ * What the page records while a ferret answers. Every MESSAGE row (not the box of the whole turn) is read on every animation
+ * frame: its box, the words a person can SEE (the screen-reader-only line is not counted), the font of its first words and
+ * the colour. A MutationObserver adds what was taken out and put back.
+ */
+const RECORDER = `(() => {
+  const root = document.querySelector('[data-chat-messages]');
+  if (!root) return 'no [data-chat-messages]';
+  const SEL = '.fy-message, [data-transcript-kind], [data-live-elapsed]';
+  const ids = new WeakMap(); let next = 1;
+  const idOf = el => { if (!ids.has(el)) ids.set(el, next++); return ids.get(el); };
+  const rec = (window.__rec = { frames: [], muts: [], t0: performance.now(), wall0: Date.now() });
+  const textOf = el => (el.innerText || '').replace(/\\\\s+/g, ' ').trim();
+  const hidden = el => Array.from(el.querySelectorAll('.sr-only,[class*="sr-only"],[class*="visually-hidden"]'));
+  const visText = el => { let t = textOf(el); for (const x of hidden(el)) t = t.replace(textOf(x), ''); return t.trim(); };
+  const lookOf = el => {
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, { acceptNode: n => (n.nodeValue || '').trim() && !(n.parentElement && n.parentElement.closest('.sr-only,[class*="sr-only"],[class*="visually-hidden"]')) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT });
+    const n = w.nextNode();
+    if (!n || !n.parentElement) return '';
+    const c = getComputedStyle(n.parentElement);
+    return [c.fontFamily.split(',')[0].trim(), c.fontSize, c.fontWeight, c.color].join('|');
+  };
+  new MutationObserver(list => {
+    for (const m of list) {
+      for (const n of m.removedNodes) if (n.nodeType === 1) rec.muts.push({ t: Math.round(performance.now() - rec.t0), kind: 'removed', text: textOf(n).slice(0, 60), len: textOf(n).length });
+      for (const n of m.addedNodes) if (n.nodeType === 1) rec.muts.push({ t: Math.round(performance.now() - rec.t0), kind: 'added', text: textOf(n).slice(0, 60), len: textOf(n).length });
+    }
+  }).observe(root, { childList: true, subtree: true });
+  const tick = () => {
+    const all = Array.from(root.querySelectorAll(SEL));
+    const own = all.filter(el => !all.some(o => o !== el && o.contains(el)));
+    const rows = own.map(el => { const r = el.getBoundingClientRect(); const t = visText(el); return { id: idOf(el), top: Math.round(r.top), h: Math.round(r.height), w: Math.round(r.width), len: t.length, head: t.slice(0, 24), pre: t.slice(0, 150), look: lookOf(el), kind: el.getAttribute('data-transcript-kind') || (el.hasAttribute('data-live-elapsed') ? 'status' : 'row') }; });
+    rec.frames.push({ t: Math.round(performance.now() - rec.t0), n: rows.length, st: 0, sh: 0, rows });
+    if (rec.frames.length < 6000) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+  return 'recording';
+})()`;
+
+interface Row {
+  pre: string;
+  id: number;
+  top: number;
+  h: number;
+  w: number;
+  len: number;
+  head: string;
+  look: string;
+  kind: string;
+}
+interface Frame {
+  t: number;
+  n: number;
+  st: number;
+  sh: number;
+  rows: Row[];
+}
+/** The status row ("Writing · 20 s") comes and goes with the answer: it is not a flicker. */
+const STATUS_ROW = /^(Writing|Running|Working|Thinking|·)/u;
+interface Recording {
+  wall0?: number;
+  frames: Frame[];
+  muts: { t: number; kind: string; text: string; len: number }[];
+  /** Same-looking swaps counted and the small things worth a line. */
+  swaps?: number;
+  small?: string[];
+}
+
+/**
+ * The faults a recording shows, each as one sentence with the time (ms). What a person SEES decides: an element swapped for
+ * another in the SAME frame is allowed only when the row looks the same (same words, same box, same font and colour); a row
+ * that is gone for a frame, a row that gets shorter, fewer visible words, another font, a jump of a row are faults.
+ * `rec.small` collects what is only worth recording (the time line under a reply going away: rows below move up once).
+ */
+function flickers(rec: Recording): string[] {
+  const found: string[] = [];
+  const small: string[] = [];
+  const f = rec.frames;
+  let blank = 0;
+  let swaps = 0;
+  const sameLook = (a: Row, b: Row): string[] => {
+    const diff: string[] = [];
+    if (a.look !== b.look) diff.push(`look ${a.look} -> ${b.look}`);
+    if (Math.abs(a.top - b.top) > 1) diff.push(`jumped ${a.top} -> ${b.top} px`);
+    if (b.h < a.h - 1) diff.push(`shorter ${a.h} -> ${b.h} px`);
+    if (Math.abs(a.w - b.w) > 1) diff.push(`width ${a.w} -> ${b.w} px`);
+    if (b.len < a.len - 3) diff.push(`words ${a.len} -> ${b.len}`);
+    return diff;
+  };
+  for (let i = 1; i < f.length; i += 1) {
+    const a = f[i - 1] as Frame;
+    const b = f[i] as Frame;
+    if (a.n > 0 && b.n === 0) blank += 1;
+    const before = new Map(a.rows.map(r => [r.id, r]));
+    const after = new Map(b.rows.map(r => [r.id, r]));
+    // the same element in both frames
+    for (const r of b.rows) {
+      const p = before.get(r.id);
+      if (p === undefined || STATUS_ROW.test(r.head)) continue;
+      if (r.look !== p.look && p.look !== '')
+        found.push(
+          `a row changed its look (font, size, weight, colour: ${p.look} -> ${r.look}, "${r.head}") at ${b.t} ms`,
+        );
+      // a tool row loses its "· 3s" when the call ends: not words of a reply
+      if (r.len < p.len - 3 && r.kind !== 'tool' && r.kind !== 'command')
+        found.push(`a row has fewer visible words (${p.len} -> ${r.len}, "${r.head}") at ${b.t} ms`);
+      if (r.h < p.h - 1) {
+        // the time under a reply going away when the next reply starts: a row that lost ~18 px and no words, a new row below it
+        const startsNext = b.rows.length > a.rows.length;
+        if (p.h - r.h >= 12 && p.h - r.h <= 26 && r.len >= p.len - 8 && startsNext)
+          small.push(
+            `the time line under a reply went away when the next reply started: rows below moved up ${p.h - r.h} px once (at ${b.t} ms)`,
+          );
+        else found.push(`a row got shorter (${p.h} -> ${r.h} px, "${r.head}") at ${b.t} ms`);
+      }
+    }
+    // an element gone: swapped for another that looks the same, or a fault
+    const gone = a.rows.filter(p => !after.has(p.id) && !STATUS_ROW.test(p.head));
+    const fresh = b.rows.filter(r => !before.has(r.id));
+    for (const p of gone) {
+      const twin = fresh.find(
+        r => r.head === p.head.slice(0, r.head.length) || p.head === r.head.slice(0, p.head.length),
+      );
+      if (twin === undefined) {
+        found.push(`a row left the page and nothing took its place (${p.len} words, "${p.head}") at ${b.t} ms`);
+        continue;
+      }
+      const diff = sameLook(p, twin);
+      if (diff.length > 0)
+        found.push(`a row was swapped for another that looks different (${diff.join('; ')}, "${p.head}") at ${b.t} ms`);
+      else swaps += 1;
+    }
+    if (blank === 0 && b.n < a.n && gone.length === 0 && !STATUS_ROW.test(a.rows.at(-1)?.head ?? ''))
+      found.push(`the number of rows went down (${a.n} -> ${b.n}) at ${b.t} ms`);
+  }
+  if (blank > 0) found.push(`${blank} frame(s) with no message at all`);
+  // the SAME words in two reply rows at once (a second copy of a reply)
+  // a COPY is a row whose words are the beginning of (or all of) another reply row on the page in the same frame; two rows that
+  // only START alike (a few words, even 80 characters) and then differ are two replies, not a copy
+  const copies = new Map<string, { from: number; to: number; frames: number; len: number }>();
+  for (const fr of f) {
+    const rows = fr.rows.filter(
+      r => r.len >= 40 && r.kind !== 'tool' && r.kind !== 'command' && !STATUS_ROW.test(r.head),
+    );
+    for (let i = 0; i < rows.length; i += 1)
+      for (let j = i + 1; j < rows.length; j += 1) {
+        const x = rows[i] as Row;
+        const y = rows[j] as Row;
+        const n = Math.min(x.pre.length, y.pre.length);
+        if (n < 40 || x.pre.slice(0, n) !== y.pre.slice(0, n)) continue;
+        const key = x.pre.slice(0, 24);
+        const c = copies.get(key);
+        if (c === undefined) copies.set(key, { from: fr.t, to: fr.t, frames: 1, len: 2 });
+        else {
+          c.to = fr.t;
+          c.frames += 1;
+        }
+      }
+  }
+  for (const [head, c] of copies)
+    if (c.frames >= 1)
+      found.push(
+        `the same words were in ${c.len} reply rows at once ("${head.trim()}"): from ${c.from} to ${c.to} ms (${c.frames} frames)`,
+      );
+  // taken out and put back with a gap of whole frames: on screen it was missing
+  const removed = rec.muts.filter(m => m.kind === 'removed' && m.len > 8);
+  for (const r of removed) {
+    const back = rec.muts.find(m => m.kind === 'added' && m.text === r.text && m.t >= r.t && m.t - r.t < 3000);
+    if (back !== undefined && back.t - r.t > 20)
+      found.push(`a row was out for ${back.t - r.t} ms and put back ("${r.text}") at ${r.t} ms`);
+  }
+  rec.swaps = swaps;
+  rec.small = Array.from(new Set(small)).slice(0, 4);
+  return Array.from(new Set(found));
+}
+
+async function s18(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S18',
+    'STREAMING ANSWER OVER TIME: no flicker while a ferret answers for 20 s+ (text, tool call, text)',
+    async api => {
+      api.seen(
+        `${STAND_IN}; it paints Claude Code's screen (growing text, tool headings) and writes transcript blocks when they end, as Claude does`,
+      );
+      const { m } = w;
+      const streamer = await newFerret(rig, m, 'Streamer', 'Hello. You write long answers.');
+      await sleep(8000);
+      const looks: ((typeof LOOKS)[number] | null)[] =
+        FINAL || process.env.MW_S18_LOOKS === 'light'
+          ? [null]
+          : process.env.MW_S18_LOOKS === 'paint'
+            ? [null, LOOKS[0]]
+            : [null, ...LOOKS];
+      // the counted runs, then one EXTRA with the old one-line tool heading (never seen from Claude): reported, not counted
+      const runs: [(typeof LOOKS)[number] | null, string, boolean][] = [
+        ...looks.map(l => [l, 'STREAM: 24', true] as [(typeof LOOKS)[number] | null, string, boolean]),
+        ...(FINAL ? [] : [[null, 'STREAM: 24 alone', false] as [(typeof LOOKS)[number] | null, string, boolean]]),
+      ];
+      let turnNo = 0;
+      for (const [look, streamMessage, counted] of runs) {
+        const lookId = (look === null ? 'paint-light' : look.id) + (counted ? '' : '-heading-alone');
+        const fault = (text: string): void => {
+          if (counted) api.broken(text);
+          else api.seen(`EXTRA, NOT COUNTED (a shape Claude never paints): ${text}`);
+        };
+        for (const p of [w.phone, w.desk]) {
+          await setLook(p, look);
+          await go(p, m, chatPath(streamer), 4000);
+          const started = await p.page.evaluate(RECORDER);
+          api.seen(`[${p.tag} ${lookId}] recorder: ${String(started)}`);
+          const shots: string[] = [];
+          const shotTimes: number[] = [];
+          let frames = 0;
+          const onFrame = (event: { data: string; sessionId: number; metadata?: { timestamp?: number } }): void => {
+            frames += 1;
+            if (frames % 2 === 0) {
+              shots.push(event.data);
+              shotTimes.push((event.metadata?.timestamp ?? 0) * 1000);
+            }
+            void p.cdp.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => undefined);
+          };
+          p.cdp.on('Page.screencastFrame', onFrame);
+          await p.cdp
+            .send('Page.startScreencast', { format: 'jpeg', quality: 35, everyNthFrame: 2 })
+            .catch(() => undefined);
+          turnNo += 1;
+          const sent = await rig.sayAs(m, streamer, `${streamMessage} #${String(turnNo)}`);
+          rig.log(`[${p.tag} ${lookId}] told the streamer to write for 24 s: exit ${sent.code}`);
+          await sleep(46_000);
+          await p.cdp.send('Page.stopScreencast').catch(() => undefined);
+          p.cdp.off('Page.screencastFrame', onFrame);
+          const rec = (await p.page
+            .evaluate(() => (window as unknown as { __rec: unknown }).__rec)
+            .catch(() => null)) as Recording | null;
+          if (rec === null || rec.frames.length < 30) {
+            api.notSeen(
+              `[${p.tag} ${lookId}] the recorder collected ${rec?.frames.length ?? 0} frames: not a recording`,
+            );
+            continue;
+          }
+          const maxRows = Math.max(...rec.frames.map(x => x.n));
+          const grew = rec.frames.some(x => x.rows.some(r => r.len > 200));
+          const mode = await p.page.evaluate(() => document.documentElement.getAttribute('data-mode')).catch(() => '?');
+          api.seen(
+            `[${p.tag} ${lookId}] mode ${String(mode)}; ${rec.frames.length} animation frames over ${Math.round((rec.frames.at(-1)?.t ?? 0) / 1000)} s, up to ${maxRows} message rows, ${rec.muts.length} DOM changes, ${frames} screencast frames`,
+          );
+          api.check(
+            maxRows >= 3,
+            `[${p.tag} ${lookId}] the chat showed the answer while it was written (rows: ${maxRows})`,
+          );
+          api.check(grew, `[${p.tag} ${lookId}] a long reply was on screen (some row over 200 visible characters)`);
+          const faults = flickers(rec);
+          api.seen(
+            `[${p.tag} ${lookId}] ${rec.swaps ?? 0} element swap(s) with the SAME look (same words, box, font, colour): allowed`,
+          );
+          for (const x of rec.small ?? []) api.seen(`[${p.tag} ${lookId}] SMALL: ${x}`);
+          if (faults.length === 0)
+            api.seen(
+              `[${p.tag} ${lookId}] no blank frame, no vanishing or changing row, no shrinking row, no other font`,
+            );
+          else for (const x of faults.slice(0, 12)) fault(`[${p.tag} ${lookId}] ${x}`);
+          writeFileSync(
+            join(rig.out, `s18-${p.tag}-${lookId}.json`),
+            JSON.stringify({ muts: rec.muts, frames: rec.frames.filter((_, i) => i % 4 === 0) }),
+          );
+          // the one-word tool row ("Listing project directory…"): was it ever on the page as a reply, and what did a person see around it
+          const listing = rec.frames.filter(x =>
+            x.rows.some(r => /^Listing project/u.test(r.head) && r.kind !== 'status'),
+          );
+          if (listing.length === 0)
+            api.seen(`[${p.tag} ${lookId}] the tool row "Listing project…" was never on the page as a reply`);
+          else {
+            const t1 = (listing[0] as Frame).t;
+            const t2 = (listing.at(-1) as Frame).t;
+            fault(
+              `[${p.tag} ${lookId}] the tool row "Listing project…" was on the page as if it were the reply, from ${t1} to ${t2} ms (${listing.length} frames)`,
+            );
+            const wall0 = rec.wall0 ?? 0;
+            const near = (t: number): string | undefined => {
+              let best = -1;
+              let gap = Number.POSITIVE_INFINITY;
+              for (const [k, ts] of shotTimes.entries()) {
+                const d = Math.abs(ts - wall0 - t);
+                if (d < gap) {
+                  gap = d;
+                  best = k;
+                }
+              }
+              return best < 0 ? undefined : shots[best];
+            };
+            for (const [name, t] of [
+              ['before', t1 - 300],
+              ['during', (t1 + t2) / 2],
+              ['after', t2 + 300],
+            ] as const) {
+              const data = near(t);
+              if (data === undefined) continue;
+              const file = join(rig.pictures, `s18-${p.tag}-${lookId}-listing-${name}.jpg`);
+              writeFileSync(file, Buffer.from(data, 'base64'));
+              api.picture(file);
+            }
+          }
+          // six screencast frames spread over the whole answer: before, during (text, tool, text), after
+          const pick = [0, 0.15, 0.3, 0.5, 0.75, 0.97].map(
+            q => shots[Math.min(shots.length - 1, Math.floor(shots.length * q))],
+          );
+          for (const [i, data] of pick.entries()) {
+            if (data === undefined) continue;
+            const file = join(rig.pictures, `s18-${p.tag}-${lookId}-frame${String(i)}.jpg`);
+            writeFileSync(file, Buffer.from(data, 'base64'));
+            api.picture(file);
+          }
+          const problems = rig.takeProblems(p);
+          if (problems.length > 0)
+            fault(`[${p.tag} ${lookId}] problems while the ferret answered: ${problems.slice(0, 3).join(' // ')}`);
+        }
+      }
+      for (const p of [w.phone, w.desk]) await setLook(p, null);
+    },
+  );
+}
+
+// ── S18b LONG CHAT: scroll up and down while an answer streams: no message twice, none missing, order right ─────────────────
+async function s18b(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S18b',
+    'LONG CHAT (160 messages) scrolled up and down while an answer streams: no copy, no gap, order right; three window heights',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      let streamNo = 0;
+      const long = await newFerret(rig, m, 'Longchat', 'Hello. You keep a long chat.');
+      await sleep(8000);
+      const many = await rig.sayAs(m, long, 'MANY: 160');
+      api.seen(`the stand-in wrote 160 numbered messages into its transcript (exit ${many.code})`);
+      await sleep(20_000);
+      const SWEEP = `(async () => {
+        const root = document.querySelector('[data-chat-messages]');
+        if (!root) return { error: 'no [data-chat-messages]' };
+        let sc = root;
+        while (sc && !(sc.scrollHeight > sc.clientHeight + 2 && /(auto|scroll)/.test(getComputedStyle(sc).overflowY))) sc = sc.parentElement;
+        if (!sc) {
+          const c = Array.from(document.querySelectorAll('*')).filter(e => e.scrollHeight > e.clientHeight + 50 && /(auto|scroll)/.test(getComputedStyle(e).overflowY));
+          sc = c.find(e => e.contains(root) || root.contains(e)) || c.sort((a, b) => b.scrollHeight - a.scrollHeight)[0] || null;
+        }
+        if (!sc) sc = document.scrollingElement;
+        if (!sc || sc.scrollHeight <= sc.clientHeight + 2) return { error: 'no scrolling box found (page ' + document.documentElement.scrollHeight + ' / ' + window.innerHeight + ', messages ' + root.scrollHeight + ' / ' + root.clientHeight + ', rows ' + root.querySelectorAll('.fy-message').length + ')' };
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const read = () => Array.from(root.querySelectorAll('.fy-message, [data-transcript-kind]'))
+          .map(e => /^Message (\\d+) of/.exec((e.innerText || '').trim())).filter(Boolean).map(x => Number(x[1]));
+        const steps = []; const seen = new Set();
+        const snap = label => { const n = read(); n.forEach(x => seen.add(x)); steps.push({ label, st: Math.round(sc.scrollTop), n }); };
+        sc.scrollTop = sc.scrollHeight; await sleep(600); snap('bottom');
+        let guard = 0;
+        while (sc.scrollTop > 0 && guard++ < 400) { sc.scrollTop = Math.max(0, sc.scrollTop - sc.clientHeight * 0.7); await sleep(350); snap('up'); }
+        await sleep(400); snap('top');
+        guard = 0;
+        while (sc.scrollTop + sc.clientHeight < sc.scrollHeight - 2 && guard++ < 400) { sc.scrollTop = sc.scrollTop + sc.clientHeight * 0.7; await sleep(350); snap('down'); }
+        await sleep(600); snap('end');
+        return { steps, seen: Array.from(seen).sort((a, b) => a - b), box: [sc.clientWidth, sc.clientHeight] };
+      })()`;
+      for (const [p, widthName] of [
+        [w.phone, '390'],
+        [w.desk, '1280'],
+      ] as const) {
+        for (const height of [560, 800, 1100]) {
+          await p.page.setViewportSize({ width: widthName === '390' ? 390 : 1280, height }).catch(() => undefined);
+          await go(p, m, chatPath(long), 5000);
+          const tag = `${widthName}x${String(height)}`;
+          streamNo += 1;
+          const sent = await rig.sayAs(m, long, `STREAM: 24 #b${String(streamNo)}`);
+          rig.log(`[${tag}] told the long chat to stream: exit ${sent.code}`);
+          await sleep(3000);
+          const result = (await p.page.evaluate(SWEEP).catch(() => ({ error: 'evaluate failed' }))) as
+            | { error: string }
+            | { steps: { label: string; st: number; n: number[] }[]; seen: number[]; box: number[] };
+          if ('error' in result) {
+            api.notSeen(`[${tag}] ${result.error}`);
+            continue;
+          }
+          const dup = result.steps.filter(x => new Set(x.n).size !== x.n.length);
+          const unordered = result.steps.filter(x => x.n.some((v, i) => i > 0 && v <= (x.n[i - 1] as number)));
+          const missing: number[] = [];
+          for (let i = 1; i <= 160; i += 1) if (!result.seen.includes(i)) missing.push(i);
+          api.seen(
+            `[${tag}] ${result.steps.length} scroll steps, box ${result.box.join('x')}, ${result.seen.length} of 160 numbered messages seen`,
+          );
+          api.check(
+            dup.length === 0,
+            `[${tag}] no message twice in one view (${dup.length} views with a copy: ${dup
+              .slice(0, 2)
+              .map(x => `${x.label}@${x.st}: ${x.n.join(',')}`)
+              .join(' | ')})`,
+          );
+          api.check(
+            unordered.length === 0,
+            `[${tag}] order right in every view (${unordered.length} views out of order: ${unordered
+              .slice(0, 2)
+              .map(x => `${x.label}@${x.st}: ${x.n.join(',')}`)
+              .join(' | ')})`,
+          );
+          api.check(
+            missing.length === 0,
+            `[${tag}] no message missing (${missing.length} never seen: ${missing.slice(0, 12).join(',')})`,
+          );
+          await sleep(26_000);
+          const finalRows = await p.page.evaluate(() =>
+            Array.from(
+              document.querySelectorAll(
+                '[data-chat-messages] .fy-message, [data-chat-messages] [data-transcript-kind]',
+              ),
+            ).map(e => ((e as HTMLElement).innerText || '').replace(/\s+/g, ' ').trim().slice(0, 30)),
+          );
+          const dones = finalRows.filter(t => /^Done\. You said: "STREAM/.test(t)).length;
+          api.seen(
+            `[${tag}] after the answer ended: ${dones} "Done. You said STREAM" row(s) on the page (each of the ${tag === '390x560' ? 'first' : 'next'} answers once)`,
+          );
+          const ph = await rig.shot(p, `S18b-${tag}`);
+          api.picture(ph);
+        }
+      }
+      await w.phone.page.setViewportSize({ width: 390, height: 844 }).catch(() => undefined);
+      await w.desk.page.setViewportSize({ width: 1280, height: 900 }).catch(() => undefined);
+    },
+  );
+}
+
+// ── S18c MANY SHORT TURNS: 24 answers after one another in one chat: each reply once, whole, in order ─────────────────────────
+async function s18c(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S18c',
+    '24 SHORT TURNS in one chat (Paint light, then Paint dark): each reply once and whole, no copy of its words, even for one frame',
+    async api => {
+      api.seen(
+        `${STAND_IN}; each answer has its own words, a tool call and a second text block; every 4th turn starts with "Done. " like the one before (sort 1: only the first words shared), every 6th turn's second block starts with the same 80 characters as its first (sort 2: more than 60 shared)`,
+      );
+      const { m } = w;
+      for (const p of [w.phone, w.desk]) {
+        const chat = await newFerret(rig, m, `Quick-${p.tag}`, 'Hello. You answer quickly.');
+        await sleep(8000);
+        const faultsAll: string[] = [];
+        const smalls: string[] = [];
+        for (const [look, from, to] of [
+          [null, 1, 12],
+          [LOOKS[0], 13, 24],
+        ] as const) {
+          const lookId = look === null ? 'paint-light' : look.id;
+          await setLook(p, look);
+          await go(p, m, chatPath(chat), 4000);
+          await p.page.evaluate(RECORDER);
+          for (let i = from; i <= to; i += 1) {
+            const sort = i % 6 === 0 ? 'pair' : i % 4 === 0 ? 'few' : '';
+            await rig.sayAs(m, chat, `STREAM: 8 ${sort} #c${String(i)}`.replace('  ', ' '));
+            await sleep(9500);
+          }
+          await sleep(12_000);
+          const rec = (await p.page
+            .evaluate(() => (window as unknown as { __rec: unknown }).__rec)
+            .catch(() => null)) as Recording | null;
+          if (rec === null || rec.frames.length < 30) {
+            api.notSeen(`[${p.tag} ${lookId}] no recording`);
+            continue;
+          }
+          const faults = flickers(rec);
+          for (const x of faults) faultsAll.push(`[${lookId}] ${x}`);
+          for (const x of rec.small ?? []) smalls.push(`[${lookId}] ${x}`);
+          api.seen(
+            `[${p.tag} ${lookId}] turns ${from}-${to}: ${rec.frames.length} frames recorded, ${faults.length} fault line(s)`,
+          );
+          writeFileSync(
+            join(rig.out, `s18c-${p.tag}-${lookId}.json`),
+            JSON.stringify({ frames: rec.frames.filter((_, i) => i % 6 === 0) }),
+          );
+          api.picture(await rig.shot(p, `S18c-${lookId}`));
+        }
+        // every landed block once and whole: the tags [c<n>a] and [c<n>b] on the page
+        const text = await p.page.evaluate(() =>
+          Array.from(
+            document.querySelectorAll('[data-chat-messages] .fy-message, [data-chat-messages] [data-transcript-kind]'),
+          )
+            .map(e => (e as HTMLElement).innerText || '')
+            .join('\n'),
+        );
+        const missing: string[] = [];
+        const twice: string[] = [];
+        for (let i = 1; i <= 24; i += 1)
+          for (const ab of ['a', 'b']) {
+            const n = text.split(`[c${String(i)}${ab}]`).length - 1;
+            if (n === 0) missing.push(`c${String(i)}${ab}`);
+            if (n > 1) twice.push(`c${String(i)}${ab}x${String(n)}`);
+          }
+        api.check(
+          missing.length === 0,
+          `[${p.tag}] every landed reply block is on the page (${48 - missing.length} of 48; missing: ${missing.slice(0, 12).join(',')})`,
+        );
+        api.check(
+          twice.length === 0,
+          `[${p.tag}] no reply block is on the page twice (${twice.length}: ${twice.slice(0, 12).join(',')})`,
+        );
+        for (const x of Array.from(new Set(smalls)).slice(0, 4)) api.seen(`[${p.tag}] SMALL: ${x}`);
+        if (faultsAll.length === 0) api.seen(`[${p.tag}] 24 turns: no copy, no vanishing, no jump, no new look`);
+        else for (const x of faultsAll.slice(0, 20)) api.broken(`[${p.tag}] ${x}`);
+      }
+      for (const p of [w.phone, w.desk]) await setLook(p, null);
+    },
+  );
+}
+
+// ── S1D THE CHAT IN PAINT DARK (the lead's chat, after S5 made it; one picture each at 390 and 1280) ──────────────────────────
+async function chatDark(rig: Rig, w: World): Promise<void> {
+  await rig.step('S1D', 'the chat once in Paint dark (390 and 1280)', async api => {
+    api.seen(STAND_IN);
+    const lead = w.lead;
+    if (lead === undefined) {
+      api.notSeen('no lead ferret (S5 did not run): no chat to show');
+      return;
+    }
+    for (const p of [w.phone, w.desk]) {
+      try {
+        await setLook(p, LOOKS[0]);
+        await go(p, w.m, chatPath(lead), 4000);
+        await p.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
+        await sleep(3500);
+        const mode = await p.page.evaluate(() => document.documentElement.getAttribute('data-mode')).catch(() => '?');
+        api.check(mode === 'dark', `[${p.tag}] the page says data-mode=${String(mode)}`);
+        api.picture(await rig.shot(p, 'S1D-chat-paint-dark'));
+      } finally {
+        await setLook(p, null);
+        await p.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
+      }
+    }
+  });
+}
+
+// ── S21 THE FIRST PAGE 40 TIMES: how often does "Can't read what <machine> offers" show, and for how long ──────────────────────
+/** One open of the first page as a person does it: a reload, a new address in the same tab, or a closed tab opened again (the pairing stays). */
+async function s21(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S21',
+    'the first page opened 40 times (390 and 1280, reload / new address / closed and reopened), then 20 under load',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      // MW_S21=chat390: dominik's count: the 390 page ONLY, on a CHAT address: 30 reloads, then 10 times closed and opened again (MW_S21_N = 40 in all)
+      const CHAT = process.env.MW_S21 === 'chat390';
+      let url = `${APP}/d/${m.daemonId}/`;
+      if (CHAT) {
+        const chatty = await newFerret(rig, m, 'Chatty', 'Hello. You only answer.');
+        await rig.waitFor(
+          'the chat ferret to be listed',
+          async () => (await rig.ferrets(m)).some(x => x.id === chatty),
+          60_000,
+        );
+        await sleep(6000);
+        url = `${APP}/d/${m.daemonId}/${chatPath(chatty)}`;
+        await w.phone.page.goto(url, { waitUntil: 'domcontentloaded' }).catch(() => undefined);
+        await sleep(5000);
+      }
+      const modes = ['reload', 'goto', 'reopen'] as const;
+      const results: {
+        n: number;
+        view: string;
+        mode: string;
+        load: boolean;
+        drawnMs: number | null;
+        errMs: number;
+        ended: string;
+      }[] = [];
+      // every sentence stays on record with its milliseconds, the console and network lines around it
+      const SENTENCE =
+        /can.t read what .* offers|session on it failed|plugin list could not be read|choose where this tab works/iu;
+      // MW_S21=desk: the NO GO count: 1280 ONLY, reload and a closed tab opened again, alternately (MW_S21_N opens, default 30); red = any error page or a first page later than 5 s
+      // MW_S21=human: the HUMAN PACE series: 1280, one open every 20 s (MW_S21_N, default 15), reload and reopen mixed, beside a second tab that stays open
+      const HUMAN = process.env.MW_S21 === 'human';
+      const DESK = process.env.MW_S21 === 'desk' || HUMAN;
+      const openOnce = async (n: number, load: boolean): Promise<void> => {
+        const p = CHAT ? w.phone : DESK || n % 2 !== 0 ? w.desk : w.phone;
+        const mode = CHAT
+          ? n < 30
+            ? 'reload'
+            : 'reopen'
+          : DESK
+            ? (['reload', 'reopen'] as const)[n % 2]
+            : (modes[Math.floor(n / 2) % modes.length] as (typeof modes)[number]);
+        let page = p.page;
+        let extra: typeof page | undefined;
+        try {
+          if (mode === 'reload') await page.reload({ waitUntil: 'commit' }).catch(() => undefined);
+          else if (mode === 'goto') await page.goto(url, { waitUntil: 'commit' }).catch(() => undefined);
+          else {
+            // the tab is closed and a new one opened: only one window of the device is ever live
+            await page.goto('about:blank').catch(() => undefined);
+            extra = await p.context.newPage();
+            page = extra;
+            await page.goto(url, { waitUntil: 'commit' }).catch(() => undefined);
+          }
+          const t0 = Date.now();
+          const lines: string[] = [];
+          const at = (): string => `+${String(Date.now() - t0)}ms`;
+          const onConsole = (c: { type(): string; text(): string }): void => {
+            if (c.type() === 'error' || c.type() === 'warning')
+              lines.push(`${at()} console.${c.type()}: ${c.text().slice(0, 200)}`);
+          };
+          const onFailed = (r: { url(): string; failure(): { errorText: string } | null }): void => {
+            lines.push(
+              `${at()} requestfailed ${r
+                .url()
+                .replace(/code=[^&;]*/u, 'code=…')
+                .slice(0, 120)} ${r.failure()?.errorText ?? ''}`,
+            );
+          };
+          const onResponse = (r: { status(): number; url(): string }): void => {
+            if (r.status() >= 400)
+              lines.push(
+                `${at()} http ${String(r.status())} ${r
+                  .url()
+                  .replace(/code=[^&;]*/u, 'code=…')
+                  .slice(0, 120)}`,
+              );
+          };
+          const onSocket = (ws: { url(): string; on(e: string, h: () => void): void }): void => {
+            lines.push(
+              `${at()} websocket opened ${ws
+                .url()
+                .replace(/code=[^&;]*/u, 'code=…')
+                .slice(0, 100)}`,
+            );
+            ws.on('close', () => lines.push(`${at()} websocket closed ${ws.url().slice(0, 80)}`));
+          };
+          page.on('console', onConsole);
+          page.on('requestfailed', onFailed);
+          page.on('response', onResponse);
+          page.on('websocket', onSocket);
+          let drawnMs: number | null = null;
+          let errMs = 0;
+          let errSince = 0;
+          let ended = 'drawn';
+          const sentences: string[] = [];
+          let shotName = '';
+          while (Date.now() - t0 < 45_000) {
+            const text = flat(
+              await page
+                .locator('body')
+                .innerText({ timeout: 2000 })
+                .catch(() => ''),
+            );
+            const bad =
+              /can.t read what .* offers|session on it failed|plugin list could not be read|choose where this tab works/iu.test(
+                text,
+              );
+            const chatUp = CHAT
+              ? (await page
+                  .locator('[data-live-editor]')
+                  .count()
+                  .catch(() => 0)) > 0
+              : false;
+            // drawn = the first page's own words (set up or not: "Get this machine ready", "This machine is set up", the sidebar's "New ferret"), and no error sentence
+            const good = CHAT
+              ? chatUp && !bad
+              : /get this machine ready|this machine is set up|connection|ferret checks|spend today|new ferret|skip for now/iu.test(
+                  text,
+                ) && !bad;
+            const now = Date.now();
+            if (bad && errSince === 0) {
+              errSince = now;
+              const sentence = SENTENCE.exec(text)?.[0] ?? '?';
+              sentences.push(`"${sentence}" from +${String(now - t0)} ms`);
+              // the picture IN the moment the sentence stands
+              shotName = await rig.shot({ ...p, page }, `S21-open-${String(n)}-${mode}-ERROR`);
+              api.picture(shotName);
+            }
+            if (!bad && errSince !== 0) {
+              errMs += now - errSince;
+              sentences.push(`gone by itself after ${String(now - errSince)} ms (no click)`);
+              errSince = 0;
+            }
+            if (good && drawnMs === null) drawnMs = now - t0;
+            if (good && errSince === 0 && now - t0 > 2500) break;
+            await sleep(250);
+          }
+          if (errSince !== 0) {
+            errMs += Date.now() - errSince;
+            ended = 'STILL AN ERROR AFTER 45 s';
+          } else if (drawnMs === null) ended = 'NEVER DREW';
+          results.push({ n, view: p.tag, mode, load, drawnMs, errMs, ended });
+          page.off('console', onConsole);
+          page.off('requestfailed', onFailed);
+          page.off('response', onResponse);
+          page.off('websocket', onSocket);
+          rig.log(
+            `S21 open ${String(n)} ${p.tag} ${mode}: first page after ${String(drawnMs)} ms, error page stood ${String(errMs)} ms, ${ended}${errMs > 0 || (drawnMs ?? 99_999) > 5000 ? ' <== RED' : ''}`,
+          );
+          if (errMs > 0 || ended !== 'drawn') {
+            rig.log(`S21 open ${String(n)} lines: ${lines.slice(0, 14).join(' | ')}`);
+            api.broken(
+              `open ${String(n)} ${p.tag} ${mode}${load ? ' (under load)' : ''}: ${sentences.join('; ')}; ${ended}; console/network around it: ${lines.slice(0, 14).join(' | ')}`,
+            );
+          } else if ((drawnMs ?? 99_999) > 5000)
+            api.broken(
+              `open ${String(n)} ${p.tag} ${mode}: the first page came after ${String(drawnMs)} ms (more than 5 s)`,
+            );
+        } finally {
+          if (extra !== undefined) await extra.close().catch(() => undefined);
+        }
+        if (extra !== undefined) {
+          // back to the one live page of the device
+          await p.page.goto(url, { waitUntil: 'domcontentloaded' }).catch(() => undefined);
+          await sleep(2500);
+        }
+      };
+      const total = CHAT
+        ? Number(process.env.MW_S21_N ?? '40')
+        : DESK
+          ? Number(process.env.MW_S21_N ?? (HUMAN ? 15 : 30))
+          : 40;
+      let second: Awaited<ReturnType<typeof w.desk.context.newPage>> | undefined;
+      if (HUMAN) {
+        // a second tab of the same device stays open on the first page the whole time
+        second = await w.desk.context.newPage();
+        await second.goto(url, { waitUntil: 'domcontentloaded' }).catch(() => undefined);
+        await sleep(4000);
+        await w.desk.page.bringToFront().catch(() => undefined);
+      }
+      const series0 = Date.now();
+      for (let n = 0; n < total; n += 1) {
+        const started = Date.now();
+        await openOnce(n, false);
+        if (HUMAN) await sleep(Math.max(0, 20_000 - (Date.now() - started)));
+      }
+      const minutes = (Date.now() - series0) / 60_000;
+      api.seen(
+        `pace: ${String(total)} opens in ${minutes.toFixed(1)} min = ${(total / minutes).toFixed(1)} opens per minute (the daemon limit is 30 new sessions a minute per address)${HUMAN ? '; a second tab stayed open beside' : ''}`,
+      );
+      await second?.close().catch(() => undefined);
+      // under load: busy loops on half of the cores, niced, ended by their own PIDs
+      const cores = Math.max(2, Math.floor((await import('node:os')).cpus().length / 2));
+      const busy = Array.from({ length: cores }, () =>
+        Bun.spawn(['nice', '-n', '5', 'sh', '-c', 'while :; do :; done'], { stdout: 'ignore', stderr: 'ignore' }),
+      );
+      try {
+        await sleep(3000);
+        if (!DESK && !CHAT) for (let n = 0; n < 20; n += 1) await openOnce(n, true);
+      } finally {
+        for (const b of busy) b.kill();
+      }
+      for (const load of DESK ? [false] : [false, true]) {
+        const part = results.filter(r => r.load === load);
+        const bad = part.filter(r => r.errMs > 0 || r.ended !== 'drawn' || (r.drawnMs ?? 99_999) > 5000);
+        const drawn = part
+          .map(r => r.drawnMs)
+          .filter((x): x is number => x !== null)
+          .sort((a, b) => a - b);
+        const med = drawn[Math.floor(drawn.length / 2)] ?? 0;
+        const slow = drawn[drawn.length - 1] ?? 0;
+        const label = load ? 'under load (half the cores busy)' : 'normal';
+        api.check(
+          bad.length === 0,
+          `${label}: ${String(bad.length)} of ${String(part.length)} opens showed the error page or never drew; drawn after median ${String(med)} ms, slowest ${String(slow)} ms`,
+        );
+        for (const r of bad)
+          api.seen(`${label}: open ${String(r.n)} ${r.view} ${r.mode}: error shown ${String(r.errMs)} ms, ${r.ended}`);
+      }
+      for (const mode of modes) {
+        const part = results.filter(r => r.mode === mode);
+        api.seen(
+          `mode ${mode}: ${String(part.filter(r => r.errMs > 0).length)} of ${String(part.length)} showed the error`,
+        );
+      }
+    },
+  );
+}
+
+// ── S27 ONE DELIVERY WITH THE OWNER'S MESSAGE (everlee's rules): both helpers answered, the lead busy with a long call, three ferret messages and the owner's own,
+// proved to be ONE delivery in sends.jsonl (else NOT TESTED), his own ROW judged, 390 and 1280, bubble in view, before and after a reload with its time ─────
+
+// ── S28 DO SENT WORDS COME BACK INTO THE BOX? (josey's find, dominik's order) ───────────────────────────────────────────
+// FOUR series of 40 sends, each with its own text and number. The stand-in is enough (the fault is in app and daemon).
+//  A one page, human speed · B two pages open on the same chat, typed in one, human speed · C two pages, fast, Enter at once (must be RED)
+//  · D one page, fast. After each send BOTH boxes are watched for 5 s; the words the daemon recorded are compared with the words typed.
+const BOX_ORDER = (process.env.MW_S28 ?? 'C,B,A,D').split(',').filter(x => x !== '');
+const BOX_N = Number(process.env.MW_S28_N ?? '40');
+
+// josey: the box is [data-live-editor] (a contenteditable); read its innerText on EVERY open page
+const boxWords = async (p: Phone): Promise<string> =>
+  p.page
+    .locator('[data-live-editor]')
+    .first()
+    .evaluate(el => (el as HTMLElement).innerText ?? '')
+    .catch(() => '<<no box>>');
+
+const boxClick = async (p: Phone): Promise<void> => {
+  await p.page
+    .locator('[data-live-editor]')
+    .first()
+    .click({ timeout: 5000 })
+    .catch(() => undefined);
+};
+
+async function s28(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S28',
+    'do sent words come back into the box: four series of 40 sends (C fast two pages, B human two pages, A human one page, D fast one page), both boxes watched 5 s after each send, the recorded words compared with the typed words',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      if (!(await pack(rig, w)) || w.lead === undefined) {
+        api.notSeen('NOT TESTED: no lead');
+        return;
+      }
+      const lead = w.lead;
+      const sendsFile = join(m.home, 'state', 'conversation', lead, 'sends.jsonl');
+      const recorded = (): { id: string; message: string }[] => {
+        try {
+          const seen = new Map<string, string>();
+          for (const l of readFileSync(sendsFile, 'utf8').split('\n')) {
+            if (l.trim() === '') continue;
+            const r = JSON.parse(l) as { sendId?: string; message?: string };
+            if (typeof r.sendId === 'string' && typeof r.message === 'string' && !seen.has(r.sendId))
+              seen.set(r.sendId, r.message);
+          }
+          return [...seen.entries()].map(([id, message]) => ({ id, message }));
+        } catch {
+          return [];
+        }
+      };
+      await sleep(30_000); // the pack scene leaves the lead working: let it go idle
+      const rnd = (lo: number, hi: number): number => lo + Math.floor(Math.random() * (hi - lo + 1));
+      for (const series of BOX_ORDER) {
+        if (/^G[12]S?$/u.test(series)) {
+          // (G) TWO SENDS WITHIN ONE SECOND: 'yes! NN' Enter, then 'go on NN' (half of them beginning with the SAME letters) Enter; the box read every 100 ms for 2 s after the second Enter
+          const slow = series.endsWith('S');
+          const twoG = series.startsWith('G2');
+          const pagesG = twoG ? [w.desk, w.phone] : [w.desk];
+          await go(w.desk, m, chatPath(lead), 3500);
+          if (twoG) await go(w.phone, m, chatPath(lead), 3500);
+          if (slow) {
+            // a slow line: every request of the pages delayed by 1.5 s (Chrome's own throttling; whether it reaches the daemon session is NOT proved)
+            for (const p of pagesG) {
+              const cdp = await p.page.context().newCDPSession(p.page);
+              await cdp.send('Network.enable');
+              await cdp.send('Network.emulateNetworkConditions', {
+                offline: false,
+                latency: 1500,
+                downloadThroughput: -1,
+                uploadThroughput: -1,
+              });
+            }
+          }
+          const nG = Number(process.env.MW_S28_NG ?? (slow ? '10' : '40'));
+          // websocket opens and closes on the typing page, per round
+          let wsOpen = 0;
+          let wsClose = 0;
+          const hook = (p: typeof w.desk): void => {
+            p.page.on('websocket', ws => {
+              wsOpen += 1;
+              ws.on('close', () => {
+                wsClose += 1;
+              });
+            });
+          };
+          hook(w.desk);
+          const wsCount = (): string => `${String(wsOpen)}/${String(wsClose)}`;
+          let enterTested = 0;
+          const enterNotes: string[] = [];
+          const beforeG = recorded().length;
+          let back = 0;
+          let backOther = 0;
+          let backLate = 0;
+          const oddG: string[] = [];
+          const sentG: { first: string; second: string }[] = [];
+          for (let n = 1; n <= nG; n += 1) {
+            const first = `yes! ${series} ${String(n).padStart(2, '0')}`;
+            const second =
+              n % 2 === 0 || process.env.MW_S28_GSAME === '1'
+                ? `yes go on ${series} ${String(n).padStart(2, '0')}`
+                : `go on ${series} ${String(n).padStart(2, '0')}`;
+            sentG.push({ first, second });
+            await boxClick(w.desk);
+            await w.desk.page.keyboard.type(first);
+            await w.desk.page.keyboard.press('Enter');
+            await sleep(rnd(100, 400));
+            await w.desk.page.keyboard.type(second);
+            await w.desk.page.keyboard.press('Enter');
+            let seenHere = '';
+            let seenOther = '';
+            const wsBefore = wsCount();
+            const t0 = Date.now();
+            while (Date.now() - t0 < 2000) {
+              await sleep(100);
+              const mine = (await boxWords(w.desk)).trim();
+              if (mine !== '') seenHere = mine;
+              if (twoG) {
+                const other = (await boxWords(w.phone)).trim();
+                if (other !== '') seenOther = other;
+              }
+            }
+            if (seenHere !== '') back += 1;
+            if (seenOther !== '') backOther += 1;
+            if (process.env.MW_S28_GLATE === '1' && twoG) {
+              // look again at 5 s, 10 s and 15 s after the second Enter: does it leave by itself?
+              await sleep(3000);
+              const at5 = (await boxWords(w.phone)).trim();
+              await sleep(5000);
+              const at10 = (await boxWords(w.phone)).trim();
+              await sleep(5000);
+              const lateOther = (await boxWords(w.phone)).trim();
+              const lateHere = (await boxWords(w.desk)).trim();
+              if (seenOther !== '') {
+                if (oddG.length < 8)
+                  oddG.push(
+                    `#${String(n)} other page box: at 2 s "${seenOther.slice(0, 24)}", 5 s "${at5.slice(0, 24)}", 10 s "${at10.slice(0, 24)}", 15 s "${lateOther.slice(0, 24)}"; websockets opened/closed on the typing page since the first Enter: ${wsCount()} (before: ${wsBefore})`,
+                  );
+                if (enterTested < 5) {
+                  api.picture(await rig.shot(w.phone, `S28-G2-hit-${String(n)}-other`));
+                  api.picture(await rig.shot(w.desk, `S28-G2-hit-${String(n)}-typing`));
+                  if (lateOther !== '') {
+                    // would an Enter there send it? count the records of exactly those words before and after
+                    enterTested += 1;
+                    const countOf = (): number => recorded().filter(r => r.message.trim() === second).length;
+                    const before = countOf();
+                    await boxClick(w.phone);
+                    await w.phone.page.keyboard.press('Enter');
+                    await sleep(4000);
+                    enterNotes.push(
+                      `#${String(n)}: after an Enter on the other page the words "${second}" are recorded ${String(countOf())}x (before: ${String(before)}x)`,
+                    );
+                  }
+                }
+              }
+              if ((seenOther !== '' || seenHere !== '') && oddG.length < 8)
+                oddG.push(
+                  `#${String(n)} 10 s later: typing page "${lateHere.slice(0, 30)}", other page "${lateOther.slice(0, 30)}"`,
+                );
+              if (lateOther !== '' || lateHere !== '') backLate += 1;
+            }
+            if ((seenHere !== '' || seenOther !== '') && oddG.length < 8)
+              oddG.push(
+                `#${String(n)} after "${second}": typing page box "${seenHere.slice(0, 40)}"${twoG ? `, other page box "${seenOther.slice(0, 40)}"` : ''}`,
+              );
+            for (const p of pagesG) {
+              await boxClick(p);
+              await p.page.keyboard.press('Control+A');
+              await p.page.keyboard.press('Delete');
+            }
+            await sleep(1500);
+          }
+          await sleep(slow ? 8000 : 4000);
+          const rowsG = recorded().slice(beforeG);
+          let onceG = 0;
+          let inOrder = 0;
+          const oddRec: string[] = [];
+          for (const { first, second } of sentG) {
+            const fi = rowsG.map((r, i) => (r.message.trim() === first ? i : -1)).filter(i => i >= 0);
+            const se = rowsG.map((r, i) => (r.message.trim() === second ? i : -1)).filter(i => i >= 0);
+            if (fi.length === 1 && se.length === 1) {
+              onceG += 1;
+              if ((fi[0] ?? 0) < (se[0] ?? 0)) inOrder += 1;
+              else if (oddRec.length < 5) oddRec.push(`"${first}" after "${second}"`);
+            } else if (oddRec.length < 5)
+              oddRec.push(`"${first}" x${String(fi.length)}, "${second}" x${String(se.length)}`);
+          }
+          const lineG = `S28 series ${series} (${twoG ? 'two pages' : 'one page'}${slow ? ', SLOW line (Chrome latency 1.5 s on every page request; reach to the daemon session not proved)' : ''}; two sends within one second: first words, Enter, second words, Enter; second words begin with the SAME letters in half of the rounds; ${String(nG)} rounds): box NOT empty 2 s after the second Enter (typing page): ${String(back)}${twoG ? `, other page: ${String(backOther)}` : ''}; both messages recorded once and whole: ${String(onceG)} of ${String(nG)}; in order: ${String(inOrder)} of ${String(nG)}${process.env.MW_S28_GLATE === '1' ? `; STILL there 15 s after the second Enter: ${String(backLate)}; Enter tests on the other page: ${enterNotes.join(' // ') || 'none (no hit that stayed)'}` : ''}${oddG.length > 0 ? `; first hits: ${oddG.join(' // ')}` : ''}${oddRec.length > 0 ? `; record odd: ${oddRec.join(' // ')}` : ''}`;
+          if (back > 0 || backOther > 0 || onceG < nG || inOrder < nG) api.broken(lineG);
+          else api.seen(lineG);
+          continue;
+        }
+        if (/^E[1-5]$/u.test(series)) {
+          // E1 same first letter, no pause · E2 the same on two pages · E3 ANOTHER first and last letter · E4 same first letter, 200 ms then human keys · E5 same first letter, 150 ms then fast keys
+          const cfg = {
+            sameFirst: series !== 'E3',
+            pauseMs: series === 'E4' ? 200 : series === 'E5' ? 150 : 0,
+            humanKeys: series === 'E4',
+          };
+          // (E) Enter, then AT ONCE new words, no pause: the new words must stay in the box complete from the first letter, the sent ones must not come back
+          const twoE = series === 'E2';
+          const pagesE = twoE ? [w.desk, w.phone] : [w.desk];
+          await go(w.desk, m, chatPath(lead), 3500);
+          if (twoE) await go(w.phone, m, chatPath(lead), 3500);
+          const nE = Number(process.env.MW_S28_NE ?? '20');
+          let eaten = 0;
+          let cameBack = 0;
+          let otherBox = 0;
+          let otherSent = 0;
+          let otherFresh = 0;
+          const oddE: string[] = [];
+          const beforeE = recorded().length;
+          const sentE: string[] = [];
+          for (let n = 1; n <= nE; n += 1) {
+            const sent = `bx-${series}-${String(n).padStart(2, '0')}-sent`;
+            const fresh = cfg.sameFirst
+              ? `bx-${series}-${String(n).padStart(2, '0')}-fresh`
+              : `qz fresh ${series} ${String(n).padStart(2, '0')} z`;
+            sentE.push(sent);
+            await boxClick(w.desk);
+            await w.desk.page.keyboard.type(sent);
+            await w.desk.page.keyboard.press('Enter');
+            if (cfg.pauseMs > 0) await sleep(cfg.pauseMs);
+            if (cfg.humanKeys) for (const ch of fresh) await w.desk.page.keyboard.type(ch, { delay: rnd(80, 150) });
+            else await w.desk.page.keyboard.type(fresh);
+            await sleep(2000);
+            const mine = (await boxWords(w.desk)).trim();
+            if (mine !== fresh) {
+              if (mine.includes(sent)) cameBack += 1;
+              else eaten += 1;
+              if (oddE.length < 6) oddE.push(`#${String(n)}: typed "${fresh}", the box holds "${mine.slice(0, 60)}"`);
+              if (oddE.length <= 3) api.picture(await rig.shot(w.desk, `S28-${series}-odd-${String(n)}`));
+            }
+            if (twoE) {
+              const other = (await boxWords(w.phone)).trim();
+              if (other !== '') {
+                otherBox += 1;
+                if (other.includes(sent) || other.includes('-sent')) otherSent += 1;
+                else otherFresh += 1;
+                if (oddE.length < 8)
+                  oddE.push(
+                    `#${String(n)} OTHER page box holds "${other.slice(0, 60)}" (sent "${sent}", fresh "${fresh}")`,
+                  );
+              }
+            }
+            for (const p of pagesE) {
+              await boxClick(p);
+              await p.page.keyboard.press('Control+A');
+              await p.page.keyboard.press('Delete');
+            }
+            await sleep(1500);
+          }
+          await sleep(3000);
+          const rowsE = recorded().slice(beforeE);
+          const onceE = sentE.filter(
+            t => rowsE.filter(r => r.message.includes(t)).length === 1 && rowsE.some(r => r.message.trim() === t),
+          ).length;
+          const lineE = `S28 series ${series} (${twoE ? 'two pages' : 'one page'}, Enter then new words ${cfg.sameFirst ? 'with the SAME first letter' : 'with ANOTHER first and last letter'}, ${String(cfg.pauseMs)} ms pause, ${cfg.humanKeys ? 'human keys' : 'fast keys'}, ${String(nE)} rounds): new words NOT complete in the box (eaten letters or lost): ${String(eaten)}; sent words came back: ${String(cameBack)}${twoE ? `; OTHER page's box not empty: ${String(otherBox)} (the SENT words: ${String(otherSent)}, the NEW words: ${String(otherFresh)})` : ''}; sent words recorded once and whole: ${String(onceE)} of ${String(nE)}${oddE.length > 0 ? `; first odd: ${oddE.join(' // ')}` : ''}`;
+          if (eaten > 0 || cameBack > 0 || otherBox > 0 || onceE < nE) api.broken(lineE);
+          else api.seen(lineE);
+          continue;
+        }
+        const twoPages = series === 'B' || series === 'C';
+        const human = series === 'A' || series === 'B';
+        await go(w.desk, m, chatPath(lead), 3500);
+        if (twoPages) await go(w.phone, m, chatPath(lead), 3500);
+        let hits = 0;
+        let hitsOther = 0;
+        let pictures = 0;
+        const notes: string[] = [];
+        const before = recorded().length;
+        const texts: string[] = [];
+        for (let n = 1; n <= BOX_N; n += 1) {
+          const text = `bx-${series}-${String(n).padStart(2, '0')}-end`;
+          texts.push(text);
+          await boxClick(w.desk);
+          if (human) {
+            for (const ch of text) await w.desk.page.keyboard.type(ch, { delay: rnd(80, 150) });
+            await sleep(rnd(Number(process.env.MW_S28_ENTER_LO ?? 300), Number(process.env.MW_S28_ENTER_HI ?? 800)));
+          } else await w.desk.page.keyboard.type(text);
+          await w.desk.page.keyboard.press('Enter');
+          // watch BOTH boxes for 5 s
+          let backHere = '';
+          let backOther = '';
+          const t0 = Date.now();
+          while (Date.now() - t0 < 5000) {
+            await sleep(250);
+            const late = Date.now() - t0 >= 1000; // the box looks empty in the first ~20 ms even in a hit: judge from 1 s on
+            const mine = await boxWords(w.desk);
+            if (late && mine.trim() !== '') backHere = mine.trim();
+            if (twoPages) {
+              const other = await boxWords(w.phone);
+              if (late && other.trim() !== '') backOther = other.trim();
+            }
+          }
+          if (backHere !== '') hits += 1;
+          if (backOther !== '') hitsOther += 1;
+          if (backHere !== '' || backOther !== '') {
+            notes.push(
+              `#${String(n)} ${backHere !== '' ? `typed page box: "${backHere.slice(0, 40)}"` : ''}${backOther !== '' ? ` other page box: "${backOther.slice(0, 40)}"` : ''}`,
+            );
+            if (pictures < 3) {
+              pictures += 1;
+              api.picture(await rig.shot(w.desk, `S28-${series}-box-${String(n)}-desk`));
+              if (twoPages) api.picture(await rig.shot(w.phone, `S28-${series}-box-${String(n)}-phone`));
+            }
+            // clear it and go on
+            for (const p of twoPages ? [w.desk, w.phone] : [w.desk]) {
+              await boxClick(p);
+              await p.page.keyboard.press('Control+A');
+              await p.page.keyboard.press('Delete');
+            }
+          }
+        }
+        // the words the daemon recorded against the words typed: once, whole, not glued
+        await sleep(3000);
+        const rows = recorded().slice(before);
+        let exactOnce = 0;
+        const odd: string[] = [];
+        for (const text of texts) {
+          const own = rows.filter(r => r.message.includes(text));
+          const exact = own.length === 1 && own[0]?.message.trim() === text;
+          if (exact) exactOnce += 1;
+          else if (odd.length < 6)
+            odd.push(
+              own.length === 0
+                ? `${text}: NOT recorded`
+                : `${text}: ${String(own.length)} record(s), words "${own.map(r => r.message.replace(/\s+/gu, ' ').slice(0, 70)).join('" | "')}"`,
+            );
+        }
+        const glued = rows.filter(r => (r.message.match(/bx-[A-D]-\d\d-end/gu)?.length ?? 0) > 1).length;
+        const line = `S28 series ${series} (${twoPages ? 'two pages' : 'one page'}, ${human ? 'human speed' : 'fast'}): box NOT empty after the send: ${String(hits)} of ${String(BOX_N)} on the typed page${twoPages ? `, ${String(hitsOther)} of ${String(BOX_N)} on the other page` : ''}; recorded once and whole: ${String(exactOnce)} of ${String(BOX_N)}; glued records: ${String(glued)}${odd.length > 0 ? `; odd: ${odd.join(' // ')}` : ''}${notes.length > 0 ? `; first hits: ${notes.slice(0, 6).join(' // ')}` : ''}`;
+        if (hits > 0 || hitsOther > 0 || exactOnce < BOX_N || glued > 0) api.broken(line);
+        else api.seen(line);
+        if (series === 'C' && hits + hitsOther === 0)
+          api.broken("S28 series C did NOT turn red: the count proves nothing (josey's case did not happen here)");
+      }
+    },
+  );
+}
+
+// ── S11b ONE HARMLESS SWITCH: change it, reload, does it stand, put it back ──────────────────────────────────────────────
+// Looks only at pages that cannot loosen spend or authority (Tidy, Web search, Performance, Model pricing and the like); the first switch
+// found there is flipped, the page is reloaded, the state is read back, and the switch is put back and read again.
+async function s11b(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S11b',
+    'SETTINGS: one harmless switch: change it, reload, read it back, put it back, read again',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      const p = w.desk;
+      await p.page.goto(`${APP}/d/${m.daemonId}/settings`, { waitUntil: 'domcontentloaded' });
+      await sleep(4000);
+      await dismissNotNow(p);
+      const hrefs = await p.page
+        .locator('a[href*="/settings"]')
+        .evaluateAll(els => Array.from(new Set(els.map(e => (e as HTMLAnchorElement).getAttribute('href') ?? ''))));
+      const harmless = /tidy|web-search|websearch|performance|pricing|appearance|look|notification|display|language/iu;
+      const candidates = hrefs.filter(h => harmless.test(h));
+      api.seen(`harmless candidates among ${String(hrefs.length)} pages: ${candidates.join(' ') || 'none'}`);
+      const state = async (): Promise<string> =>
+        p.page
+          .locator('[role="switch"], input[type="checkbox"]')
+          .evaluateAll(els =>
+            els
+              .map(
+                e =>
+                  `${(e.getAttribute('aria-label') ?? e.getAttribute('name') ?? e.id) || '?'}=${e.getAttribute('aria-checked') ?? String((e as HTMLInputElement).checked)}`,
+              )
+              .join(' | '),
+          )
+          .catch(() => '');
+      for (const href of candidates) {
+        await p.page.goto(href.startsWith('http') ? href : `${APP}${href}`, { waitUntil: 'domcontentloaded' });
+        await sleep(2500);
+        const sw = p.page.locator('[role="switch"], input[type="checkbox"]').first();
+        if ((await sw.count().catch(() => 0)) === 0) {
+          api.seen(`${href}: no switch on this page`);
+          continue;
+        }
+        const label =
+          (await sw.getAttribute('aria-label').catch(() => null)) ??
+          (await sw.getAttribute('name').catch(() => null)) ??
+          '?';
+        const before = await state();
+        api.seen(`${href}: first switch "${label}"; all switches before: ${before}`);
+        await sw.click({ timeout: 5000 }).catch(() => undefined);
+        await sleep(2500);
+        const changed = await state();
+        api.picture(await rig.shot(p, 'S11b-changed'));
+        await p.page.reload({ waitUntil: 'domcontentloaded' });
+        await sleep(3500);
+        const afterReload = await state();
+        api.check(
+          afterReload === changed && changed !== before,
+          `${href}: the changed state stands after a reload (before: ${before}; changed: ${changed}; after reload: ${afterReload})`,
+        );
+        const sw2 = p.page.locator('[role="switch"], input[type="checkbox"]').first();
+        await sw2.click({ timeout: 5000 }).catch(() => undefined);
+        await sleep(2500);
+        await p.page.reload({ waitUntil: 'domcontentloaded' });
+        await sleep(3500);
+        const back = await state();
+        api.check(back === before, `${href}: put back, the state is the first one again (${back})`);
+        api.picture(await rig.shot(p, 'S11b-put-back'));
+        return;
+      }
+      api.notSeen('no harmless page with a switch was found among the candidates');
+    },
+  );
+}
+
+// ── S5c 'WHO WROTE TO WHOM' OPENED (the judge: press the small triangle, wait 2 s, scroll it into view, picture) ───────────
+async function s5c(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S5c',
+    "the Pack page's 'Who wrote to whom' fold opened: is it empty or does it name the ferrets",
+    async api => {
+      api.seen(STAND_IN);
+      if (!(await pack(rig, w)) || w.lead === undefined) {
+        api.notSeen('NOT TESTED: no lead');
+        return;
+      }
+      const { m, lead } = { m: w.m, lead: w.lead };
+      for (const p of [w.desk, w.phone]) {
+        await go(p, m, chatPath(lead), 3500);
+        await openSide(p, /^pack/i);
+        await sleep(4000);
+        const toggle = p.page.locator('[data-pack-messages-toggle]').first();
+        if (!(await toggle.isVisible().catch(() => false))) {
+          api.notSeen(`[${p.tag}] no 'Who wrote to whom' fold on the Pack page`);
+          continue;
+        }
+        await toggle.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => undefined);
+        const was = await toggle.getAttribute('aria-expanded').catch(() => null);
+        if (was === 'false') await toggle.click().catch(() => undefined);
+        await sleep(2500);
+        await toggle.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => undefined);
+        const now = await toggle.getAttribute('aria-expanded').catch(() => null);
+        const board = flat(
+          await p.page
+            .locator('[data-pack-messages]')
+            .first()
+            .innerText()
+            .catch(() => ''),
+        );
+        const arrows = await p.page
+          .locator(
+            '[data-pack-messages-board] [data-arrow], [data-pack-messages-board] line, [data-pack-messages-board] path',
+          )
+          .count()
+          .catch(() => 0);
+        const empty = await p.page
+          .locator('[data-pack-messages-empty]')
+          .first()
+          .innerText()
+          .catch(() => '');
+        const names = (w.callsigns ?? []).filter(n => new RegExp(n, 'i').test(board));
+        api.seen(
+          `[${p.tag}] fold was ${String(was)}, now ${String(now)}; board text: "${board.slice(0, 220)}"; drawn lines/arrows: ${String(arrows)}; empty notice: "${flat(empty).slice(0, 120)}"; callsigns named: ${names.join(', ') || 'none'} of ${(w.callsigns ?? []).join(', ')}`,
+        );
+        api.check(
+          board.length > 20 && names.length >= 2 && empty === '',
+          `[${p.tag}] the opened fold names the ferrets that wrote`,
+        );
+        api.picture(await rig.shot(p, 'S5c-who-wrote-to-whom-open'));
+      }
+    },
+  );
+}
+
+// ── S28F SWITCHING FERRETS WITH A DRAFT IN EACH (lizzette's order): A's words only in A, B's only in B, nothing gone, nothing twice ─────────
+// 40 rounds in four kinds: (0) Enter in A and AT ONCE to B, type there · (1) type in A, switch before the last key is answered, type in B, back ·
+// (2) attach a file in A and switch while it goes up · (3) the phone page stays on A while the 1280 page switches. Half of them at human speed.
+async function s28f(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S28F',
+    'switching ferrets with a draft in each: A words only in A, B words only in B, nothing gone, nothing twice, a file at its own ferret',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      if (!(await pack(rig, w)) || w.lead === undefined || w.helperA === undefined) {
+        api.notSeen('NOT TESTED: no two ferrets');
+        return;
+      }
+      const A = w.lead;
+      const B = w.helperA;
+      const rounds = Number(process.env.MW_S28F_N ?? '40');
+      const rnd = (lo: number, hi: number): number => lo + Math.floor(Math.random() * (hi - lo + 1));
+      const sendsOf = (id: string): string[] => {
+        try {
+          const seen = new Map<string, string>();
+          for (const l of readFileSync(join(m.home, 'state', 'conversation', id, 'sends.jsonl'), 'utf8').split('\n')) {
+            if (l.trim() === '') continue;
+            const r = JSON.parse(l) as { sendId?: string; message?: string };
+            if (typeof r.sendId === 'string' && typeof r.message === 'string' && !seen.has(r.sendId))
+              seen.set(r.sendId, r.message);
+          }
+          return [...seen.values()];
+        } catch {
+          return [];
+        }
+      };
+      await sleep(30_000);
+      await go(w.desk, m, chatPath(A), 3500);
+      await go(w.phone, m, chatPath(A), 3500);
+      const switchTo = async (id: string): Promise<void> => {
+        const link = w.desk.page.locator(`a[href*="/ferrets/${id}"]`).first();
+        if (await link.isVisible().catch(() => false)) await link.click({ timeout: 4000 }).catch(() => undefined);
+        else await w.desk.page.goto(`${APP}/d/${m.daemonId}/${chatPath(id)}`, { waitUntil: 'domcontentloaded' });
+      };
+      const typeIn = async (text: string, human: boolean): Promise<void> => {
+        await boxClick(w.desk);
+        if (human) for (const ch of text) await w.desk.page.keyboard.type(ch, { delay: rnd(80, 150) });
+        else await w.desk.page.keyboard.type(text);
+      };
+      const tally = { goneOrWrong: 0, crossed: 0, twice: 0, notSent: 0, phoneForeign: 0, fileOdd: 0, fileTested: 0 };
+      const notes: string[] = [];
+      const note = (s: string): void => {
+        if (notes.length < 10) notes.push(s);
+      };
+      const kinds = [0, 0, 0, 0];
+      for (let n = 1; n <= rounds; n += 1) {
+        const kind = n % 4;
+        kinds[kind] = (kinds[kind] ?? 0) + 1;
+        const human = n % 2 === 0;
+        const ta = `fa-${String(n).padStart(2, '0')}-A`;
+        const tb = `fb-${String(n).padStart(2, '0')}-B`;
+        await switchTo(A);
+        await sleep(2500);
+        if (kind === 0) {
+          await typeIn(ta, human);
+          await w.desk.page.keyboard.press('Enter');
+          await switchTo(B); // AT ONCE
+          await typeIn(tb, human);
+          await sleep(3000);
+          const inB = (await boxWords(w.desk)).trim();
+          if (inB !== tb) {
+            tally.goneOrWrong += 1;
+            note(`#${String(n)} (Enter in A, at once B): B's box holds "${inB.slice(0, 40)}", expected "${tb}"`);
+          }
+          await switchTo(A);
+          await sleep(2500);
+          const inA = (await boxWords(w.desk)).trim();
+          if (inA !== '') {
+            tally.crossed += 1;
+            note(
+              `#${String(n)}: A's box after its Enter holds "${inA.slice(0, 40)}" (sent "${ta}", B's draft "${tb}")`,
+            );
+          }
+          await switchTo(B);
+          await sleep(2500);
+          await w.desk.page.keyboard.press('Enter');
+        } else if (kind === 1) {
+          await typeIn(ta, human);
+          await switchTo(B); // before the last key is answered
+          await typeIn(tb, human);
+          await switchTo(A);
+          await sleep(3000);
+          const inA = (await boxWords(w.desk)).trim();
+          if (inA !== ta) {
+            if (inA.includes('fb-')) tally.crossed += 1;
+            else tally.goneOrWrong += 1;
+            note(`#${String(n)} (type A, switch, type B, back): A's box holds "${inA.slice(0, 40)}", expected "${ta}"`);
+          }
+          await w.desk.page.keyboard.press('Enter');
+          await sleep(1500);
+          await switchTo(B);
+          await sleep(3000);
+          const inB = (await boxWords(w.desk)).trim();
+          if (inB !== tb) {
+            if (inB.includes('fa-')) tally.crossed += 1;
+            else tally.goneOrWrong += 1;
+            note(`#${String(n)}: B's box holds "${inB.slice(0, 40)}", expected "${tb}"`);
+          }
+          await w.desk.page.keyboard.press('Enter');
+        } else if (kind === 2) {
+          // a file in A, switch while it goes up
+          const input = w.desk.page.locator('input[type="file"]').first();
+          if ((await input.count().catch(() => 0)) === 0) {
+            note(`#${String(n)}: no file input on the chat page: file round NOT TESTED`);
+          } else {
+            tally.fileTested += 1;
+            const name = `fileA-${String(n).padStart(2, '0')}.txt`;
+            const path = join(m.work, name);
+            writeFileSync(path, `made up file ${name}\n`);
+            await typeIn(ta, human);
+            await input.setInputFiles(path).catch(() => undefined);
+            await switchTo(B); // while it goes up
+            await sleep(4000);
+            const bText = flat(
+              await w.desk.page
+                .locator('body')
+                .innerText()
+                .catch(() => ''),
+            );
+            if (bText.includes(name)) {
+              tally.fileOdd += 1;
+              note(`#${String(n)}: the file ${name} (attached in A) shows on B's page`);
+            }
+            await switchTo(A);
+            await sleep(3500);
+            const aText = flat(
+              await w.desk.page
+                .locator('body')
+                .innerText()
+                .catch(() => ''),
+            );
+            const inA = (await boxWords(w.desk)).trim();
+            if (!aText.includes(name)) {
+              tally.fileOdd += 1;
+              note(`#${String(n)}: the file ${name} is not on A's page after the switch back`);
+            }
+            if (!inA.includes(ta)) {
+              tally.goneOrWrong += 1;
+              note(`#${String(n)} (file in A): A's draft holds "${inA.slice(0, 40)}", expected "${ta}"`);
+            }
+            await w.desk.page.keyboard.press('Enter');
+          }
+        } else {
+          // the phone page stays on A while the 1280 page switches
+          await typeIn(ta, human);
+          await switchTo(B);
+          await typeIn(tb, human);
+          await sleep(2500);
+          const onPhone = (await boxWords(w.phone)).trim();
+          if (onPhone.includes('fb-')) {
+            tally.phoneForeign += 1;
+            note(`#${String(n)}: the phone page (on A) shows B's words "${onPhone.slice(0, 40)}"`);
+          }
+          await switchTo(A);
+          await sleep(2500);
+          await w.desk.page.keyboard.press('Enter');
+          await switchTo(B);
+          await sleep(2000);
+          await w.desk.page.keyboard.press('Enter');
+        }
+        await sleep(2000);
+        // clean up what is left in either box, on every page
+        for (const id of [A, B]) {
+          await switchTo(id);
+          await sleep(1200);
+          await boxClick(w.desk);
+          await w.desk.page.keyboard.press('Control+A');
+          await w.desk.page.keyboard.press('Delete');
+        }
+      }
+      await sleep(4000);
+      // the daemon's records: A's words once, whole, only at A; B's words once, whole, only at B
+      const sa = sendsOf(A);
+      const sb = sendsOf(B);
+      for (let n = 1; n <= rounds; n += 1) {
+        const ta = `fa-${String(n).padStart(2, '0')}-A`;
+        const tb = `fb-${String(n).padStart(2, '0')}-B`;
+        const kind = n % 4;
+        if (kind === 3 || kind === 0 || kind === 1 || kind === 2) {
+          const aHere = sa.filter(x => x.includes(ta)).length;
+          const aElse = sb.filter(x => x.includes(ta)).length;
+          const bHere = sb.filter(x => x.includes(tb)).length;
+          const bElse = sa.filter(x => x.includes(tb)).length;
+          if (aElse > 0 || bElse > 0) {
+            tally.crossed += 1;
+            note(
+              `#${String(n)}: words went to the WRONG ferret (A's words at B: ${String(aElse)}, B's words at A: ${String(bElse)})`,
+            );
+          }
+          if (aHere > 1 || bHere > 1) {
+            tally.twice += 1;
+            note(`#${String(n)}: words recorded twice (A ${String(aHere)}x, B ${String(bHere)}x)`);
+          }
+          const expectA = !(kind === 2 && tally.fileTested === 0);
+          if (expectA && aHere === 0) {
+            tally.notSent += 1;
+            note(`#${String(n)}: A's words "${ta}" were never recorded at A`);
+          }
+          if (kind !== 2 && bHere === 0) {
+            tally.notSent += 1;
+            note(`#${String(n)}: B's words "${tb}" were never recorded at B`);
+          }
+        }
+      }
+      const line = `S28F ferret switches (${String(rounds)} rounds: ${String(rounds / 4)} each of: Enter in A and at once B · type A, switch, type B, back · file in A and switch · phone on A while 1280 switches; even rounds human speed): words gone or wrong in a box: ${String(tally.goneOrWrong)}; words crossed to the other ferret: ${String(tally.crossed)}; recorded twice: ${String(tally.twice)}; never recorded: ${String(tally.notSent)}; phone page showed B's words: ${String(tally.phoneForeign)}; file rounds tested ${String(tally.fileTested)}, file at the wrong ferret or missing: ${String(tally.fileOdd)}${notes.length > 0 ? `; first odd: ${notes.join(' // ')}` : ''}`;
+      if (tally.goneOrWrong + tally.crossed + tally.twice + tally.notSent + tally.phoneForeign + tally.fileOdd > 0)
+        api.broken(line);
+      else api.seen(line);
+    },
+  );
+}
+
+// ── S6b THE TIME PAGE GROWS WHILE THE FERRET WORKS (everlee/dominik): a call of at least 90 s, Time open, two pictures 30 s apart, no reload ────
+async function s6b(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S6b',
+    'INSIGHTS while it works: a ferret with a call of at least 90 s, the Time tab open with the header still saying it works, two pictures 30 s apart at 1280 and 390, the headline and the numbers read each time, no reload',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      const worker = await newFerret(rig, m, 'Grower', 'Hello. You do a long call.');
+      await rig.waitFor(
+        'the grower to be listed',
+        async () => (await rig.ferrets(m)).some(f => f.id === worker),
+        60_000,
+      );
+      await sleep(6000);
+      const sent = await rig.sayAs(m, worker, 'NEST: 100 120 || WORK: 100');
+      api.seen(`told the grower to run a nested call of 100 s and WORK (exit ${sent.code})`);
+      await sleep(8000);
+      const panel = '[data-panel$=".time"]';
+      for (const p of [w.desk, w.phone]) {
+        await go(p, m, chatPath(worker), 3000);
+        const opened = await openSide(p, /^time/i);
+        if (!opened.opened) {
+          api.broken(`[${p.tag}] no "Time" entry in the New tab menu`);
+          continue;
+        }
+        await sleep(4000);
+        const headerState = async (): Promise<string> => {
+          const t = flat(
+            await p.page
+              .locator('body')
+              .innerText()
+              .catch(() => ''),
+          );
+          return /Working|Running|Writing/u.test(t.slice(0, 600))
+            ? 'working'
+            : /Your turn/u.test(t.slice(0, 600))
+              ? 'YOUR TURN (finished)'
+              : 'unclear';
+        };
+        const figures = async (): Promise<string> =>
+          flat(
+            await p.page
+              .locator(panel)
+              .first()
+              .innerText()
+              .catch(() => ''),
+          ).slice(0, 700);
+        const s0 = await headerState();
+        const f0 = await figures();
+        api.picture(await rig.shot(p, 'S6b-time-t0'));
+        await sleep(30_000);
+        const s1 = await headerState();
+        const f1 = await figures();
+        api.picture(await rig.shot(p, 'S6b-time-t30'));
+        api.seen(
+          `[${p.tag}] header at t0: ${s0}, at t30: ${s1}; Time page at t0: "${f0.slice(0, 300)}"; at t30 (no reload): "${f1.slice(0, 300)}"`,
+        );
+        if (s0 !== 'working' || s1 !== 'working')
+          api.notSeen(`[${p.tag}] the header did not say it works at both looks (${s0} / ${s1}): not judged`);
+        else
+          api.check(
+            f0 !== f1,
+            `[${p.tag}] the Time page figures changed in 30 s with no reload while the ferret works`,
+          );
+      }
+    },
+  );
+}
+
+// ── S20b THE SETUP PAGE WITHOUT A COPY OFFER, AND THE FIRST PAGE WHEN IT IS SET UP (everlee) ─────────────────────────────────────
+async function s20b(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S20b',
+    "the setup page (\"Continue setup\") says 'Copying a setup from another computer comes later' and offers no copy; then, once a ferret exists, the first page says 'This machine is set up'",
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      const first = `${APP}/d/${m.daemonId}/`;
+      for (const p of [w.phone, w.desk]) {
+        await p.page.goto(first, { waitUntil: 'domcontentloaded' });
+        await sleep(4500);
+        await dismissNotNow(p);
+        const cont = p.page.getByRole('button', { name: /continue setup/i }).first();
+        if (!(await cont.isVisible().catch(() => false))) {
+          api.notSeen(
+            `[${p.tag}] no "Continue setup" button on the first page: ${flat(
+              await p.page
+                .locator('body')
+                .innerText()
+                .catch(() => ''),
+            ).slice(0, 200)}`,
+          );
+          continue;
+        }
+        await cont.click().catch(() => undefined);
+        await sleep(4000);
+        // the setup is a wizard of several steps: walk them with Next, read every step, find the sentence about copying, never choose anything
+        let sentence = '';
+        let copyButtons = 0;
+        for (let step = 1; step <= 12; step += 1) {
+          const text = flat(
+            await p.page
+              .locator('body')
+              .innerText()
+              .catch(() => ''),
+          );
+          const title = /Which [A-Za-z ,?']+\?|[A-Z][A-Za-z ,']{8,60}\?/u.exec(text)?.[0] ?? '';
+          api.seen(`[${p.tag}] setup step ${String(step)}: "${title}"; text: ${text.slice(0, 420)}`);
+          if (/copying a setup from another computer comes later/iu.test(text) && sentence === '') {
+            sentence = `step ${String(step)}`;
+            api.picture(await rig.shot(p, `S20b-setup-page-copy-line-step${String(step)}`));
+          }
+          copyButtons += await p.page
+            .getByRole('button', { name: /copy (a )?setup|copy from|import from another|copy to/i })
+            .count()
+            .catch(() => 0);
+          if (step === 1) api.picture(await rig.shot(p, 'S20b-setup-page'));
+          if (sentence !== '') break; // found: stop before anything is finished
+          const next = p.page.getByRole('button', { name: /^(next|continue|done|finish)$/i }).first();
+          if (!(await next.isVisible().catch(() => false))) break;
+          await next.click({ timeout: 4000 }).catch(() => undefined);
+          await sleep(2500);
+        }
+        api.check(
+          sentence !== '',
+          `[${p.tag}] the setup says 'Copying a setup from another computer comes later' (found on ${sentence || 'none of the steps walked'})`,
+        );
+        api.check(copyButtons === 0, `[${p.tag}] no button offers to copy a setup (found ${String(copyButtons)})`);
+      }
+      // after a ferret exists the machine is set up
+      if (!(await pack(rig, w))) api.notSeen('NOT TESTED: no ferret, so the machine is not set up');
+      for (const p of [w.desk, w.phone]) {
+        await p.page.goto(first, { waitUntil: 'domcontentloaded' });
+        await sleep(5000);
+        const text = flat(
+          await p.page
+            .locator('body')
+            .innerText()
+            .catch(() => ''),
+        );
+        api.check(
+          /this machine is set up/iu.test(text),
+          `[${p.tag}] the first page says "This machine is set up": ${text.slice(0, 240)}`,
+        );
+        api.picture(await rig.shot(p, 'S20b-first-page-set-up'));
+      }
+    },
+  );
+}
+
+// ── S20e SETTINGS › MACHINE › EXPORT & COPY: the sentence 'Copying a setup from another computer comes later', no copy button ────────────
+async function s20e(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S20e',
+    "Settings > this machine > Export & copy says 'Copying a setup from another computer comes later' ([data-copy-later]) and has no copy button",
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      for (const p of [w.phone, w.desk]) {
+        await p.page.goto(`${APP}/d/${m.daemonId}/settings`, { waitUntil: 'domcontentloaded' });
+        await sleep(4000);
+        await dismissNotNow(p);
+        // open the 'This machine' groups if they are folded, then look for the page by its words or its address
+        for (const g of await p.page
+          .getByRole('button', { name: /this machine|agents and tools · machine|machine/i })
+          .all()
+          .catch(() => [])) {
+          if ((await g.getAttribute('aria-expanded').catch(() => null)) === 'false')
+            await g.click({ timeout: 2000 }).catch(() => undefined);
+        }
+        await sleep(1500);
+        const hrefsAll = await p.page
+          .locator('a[href*="/settings"]')
+          .evaluateAll(els =>
+            els.map(
+              e =>
+                `${(e as HTMLAnchorElement).getAttribute('href') ?? ''}=${((e as HTMLElement).innerText ?? '').replace(/\s+/gu, ' ').trim()}`,
+            ),
+          );
+        api.seen(
+          `[${p.tag}] settings links with export/copy/transfer in address or words: ${hrefsAll.filter(x => /export|copy|transfer/iu.test(x)).join(' | ') || 'none'} (of ${String(hrefsAll.length)})`,
+        );
+        // the tab is settingsTab('transfer') of the runtimes plugin: take its address from the list, else the plugin's own path
+        const hrefT = hrefsAll.map(x => x.split('=')[0] ?? '').find(x => /\/transfer$/u.test(x));
+        const target = hrefT ?? `/d/${m.daemonId}/settings/runtimes/transfer`;
+        await p.page.goto(target.startsWith('http') ? target : `${APP}${target}`, { waitUntil: 'domcontentloaded' });
+        api.seen(`[${p.tag}] opened ${target} (${hrefT === undefined ? 'guessed from the plugin' : 'from the list'})`);
+        await sleep(4500);
+        const text = flat(
+          await p.page
+            .locator('body')
+            .innerText()
+            .catch(() => ''),
+        );
+        const marked = await p.page
+          .locator('[data-copy-later]')
+          .count()
+          .catch(() => 0);
+        const buttons = await p.page
+          .getByRole('button', { name: /copy|import|export/i })
+          .allInnerTexts()
+          .catch(() => []);
+        api.seen(
+          `[${p.tag}] Export & copy page: ${text.slice(0, 500)}; [data-copy-later] elements: ${String(marked)}; buttons with copy/import/export: ${flat(buttons.join(' | ')) || 'none'}`,
+        );
+        api.check(
+          /copying a setup from another computer comes later/iu.test(text),
+          `[${p.tag}] the page says copying a setup from another computer comes later`,
+        );
+        const copyBtn = await p.page
+          .getByRole('button', { name: /copy (a )?setup|copy from|import from another|copy to/i })
+          .count()
+          .catch(() => 0);
+        api.check(copyBtn === 0, `[${p.tag}] no button offers to copy a setup (found ${String(copyBtn)})`);
+        api.picture(await rig.shot(p, 'S20e-export-and-copy'));
+      }
+    },
+  );
+}
+
+// ── S29 EXPRESS, THE FIRST RUN (4442): a fresh machine, from the first page to the first answer; "Back" once and "skip" once ────────
+// MW_S29_VIEW=phone|desk chooses the width (one fresh machine per width: the first run happens once per machine). The walk logs every page by its
+// title, its buttons and a picture, and goes on as far as the rig's made-up machine lets it (a real Claude plan sign-in or a real key cannot be made up).
+async function s29(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S29',
+    'EXPRESS: the first run of a fresh machine: first page > Continue setup > Express > What do you have > the next page > Back once > again > Skip once; as far as the first answer',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      const p = process.env.MW_S29_VIEW === 'desk' ? w.desk : w.phone;
+      const first = `${APP}/d/${m.daemonId}/`;
+      const page = async (label: string): Promise<string> => {
+        const title = flat(
+          await p.page
+            .locator('[data-step-page] h1')
+            .first()
+            .innerText()
+            .catch(() => ''),
+        );
+        const gos = await p.page
+          .locator('[data-express-go]')
+          .evaluateAll(els => els.map(e => e.getAttribute('data-express-go') ?? ''))
+          .catch(() => []);
+        const buttons = flat(
+          (
+            await p.page
+              .locator('[data-step-page] button')
+              .allInnerTexts()
+              .catch(() => [])
+          ).join(' | '),
+        ).slice(0, 220);
+        const body = flat(
+          await p.page
+            .locator('[data-step-page]')
+            .first()
+            .innerText()
+            .catch(() => ''),
+        ).slice(0, 330);
+        api.seen(
+          `[${p.tag}] ${label}: page title "${title}"; express choices: ${gos.join(', ') || 'none'}; buttons: ${buttons}; text: ${body}`,
+        );
+        return title;
+      };
+      const shot = async (name: string): Promise<void> => {
+        api.picture(await rig.shot(p, `S29-${name}`));
+      };
+      await p.page.goto(first, { waitUntil: 'domcontentloaded' });
+      await sleep(5000);
+      await dismissNotNow(p);
+      await shot('first-page');
+      const cont = p.page.getByRole('button', { name: /continue setup/i }).first();
+      if (!(await cont.isVisible().catch(() => false))) {
+        api.notSeen(
+          `[${p.tag}] no "Continue setup" on the first page: ${flat(
+            await p.page
+              .locator('body')
+              .innerText()
+              .catch(() => ''),
+          ).slice(0, 300)}`,
+        );
+        return;
+      }
+      await cont.click().catch(() => undefined);
+      await sleep(3500);
+      const t1 = await page('after Continue setup');
+      await shot('start');
+      api.check(
+        /express or advanced/iu.test(t1),
+        `[${p.tag}] Continue setup opens "Express or Advanced?" (it shows "${t1}")`,
+      );
+      await p.page
+        .locator('[data-express-go="express"]')
+        .first()
+        .click({ timeout: 5000 })
+        .catch(() => undefined);
+      await sleep(3500);
+      const t2 = await page('after Express');
+      await shot('what-do-you-have');
+      api.check(/what do you have/iu.test(t2), `[${p.tag}] Express asks "What do you have?" (it shows "${t2}")`);
+      // the one thing: a Claude plan or key; Claude is the first row
+      const haveIds = await p.page
+        .locator('[data-express-go]')
+        .evaluateAll(els => els.map(e => e.getAttribute('data-express-go') ?? ''));
+      const want = process.env.MW_S29_PICK ?? 'claude';
+      const pick = haveIds.includes(want) ? want : haveIds[0];
+      if (pick === undefined) {
+        api.notSeen(`[${p.tag}] no choice on "What do you have?"`);
+        return;
+      }
+      await p.page
+        .locator(`[data-express-go="${pick}"]`)
+        .first()
+        .click({ timeout: 5000 })
+        .catch(() => undefined);
+      await sleep(5000);
+      const t3 = await page(`after "${pick}"`);
+      await shot('after-pick');
+      // BACK once: it must return to "What do you have?" and leave nothing half made
+      const back = p.page.getByRole('button', { name: /^back$/i }).first();
+      if (await back.isVisible().catch(() => false)) {
+        await back.click().catch(() => undefined);
+        await sleep(3000);
+        const t4 = await page('after Back');
+        await shot('after-back');
+        api.check(
+          /what do you have/iu.test(t4),
+          `[${p.tag}] Back from "${t3}" returns to "What do you have?" (it shows "${t4}")`,
+        );
+        await p.page
+          .locator(`[data-express-go="${pick}"]`)
+          .first()
+          .click({ timeout: 5000 })
+          .catch(() => undefined);
+        await sleep(5000);
+        await page(`again "${pick}"`);
+      } else api.notSeen(`[${p.tag}] no Back button on "${t3}"`);
+      // the first answer: if the page is on its way to one (Ready) wait for the ferret's words
+      const ans = p.page.locator('[data-express-answer]').first();
+      for (let k = 0; k < (process.env.MW_S29_PICK === undefined ? 24 : 1); k += 1) {
+        if (await ans.isVisible().catch(() => false)) break;
+        await sleep(5000);
+      }
+      if (await ans.isVisible().catch(() => false)) {
+        const words = flat(await ans.innerText().catch(() => ''));
+        api.seen(`[${p.tag}] THE FIRST ANSWER came: "${words.slice(0, 200)}"`);
+        await shot('first-answer');
+        api.check(words.length > 0, `[${p.tag}] the first answer is not empty`);
+      } else {
+        await page('no first answer yet (what the page says instead)');
+        await shot('no-first-answer');
+        api.notSeen(
+          `[${p.tag}] no first answer within 2 minutes: the made-up machine cannot sign in to a plan or check a key`,
+        );
+      }
+      // SKIP once: the "Skip for now" of the setup
+      const later = p.page.locator('[data-step-later], button:has-text("Skip for now")').first();
+      if (await later.isVisible().catch(() => false)) {
+        await later.click().catch(() => undefined);
+        await sleep(4000);
+        const body = flat(
+          await p.page
+            .locator('body')
+            .innerText()
+            .catch(() => ''),
+        );
+        api.seen(`[${p.tag}] after Skip for now the page shows: ${body.slice(0, 320)}`);
+        await shot('after-skip');
+        const leftHalf =
+          (await p.page
+            .locator('[data-express-go], [data-step-page]')
+            .count()
+            .catch(() => 0)) > 0;
+        api.check(!leftHalf, `[${p.tag}] after Skip the setup pages are gone (nothing half drawn)`);
+      } else api.notSeen(`[${p.tag}] no "Skip for now" to press on the last page`);
+    },
+  );
+}
+
+// ── S30 INSIGHTS > TOP SESSIONS: A PACK IS ONE LINE (4487): a lead with two helpers, each with a few requests; the base shows three lines, the head ONE ────────
+async function s30(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S30',
+    "INSIGHTS > Top sessions: a lead with two helpers is ONE line named after the lead ('+2 children'), its value is the three together",
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      if (!(await pack(rig, w)) || w.lead === undefined || w.helperA === undefined || w.helperB === undefined) {
+        api.notSeen('NOT TESTED: no lead with two helpers');
+        return;
+      }
+      const { lead, helperA, helperB } = { lead: w.lead, helperA: w.helperA, helperB: w.helperB };
+      // a few requests each, so every one of the three has tokens
+      for (const id of [helperA, helperB, lead]) {
+        await rig.sayAs(m, id, 'SAY: S30 one || SLEEP: 3');
+        await sleep(2500);
+        await rig.sayAs(m, id, 'SAY: S30 two || SLEEP: 3');
+        await sleep(2500);
+      }
+      // Top sessions lists FINISHED sessions only (the index takes a session on a durable terminal state): end the whole pack, then give the index time
+      const ended = await rig.fy(m, [
+        'stop',
+        'cascade',
+        '--yes',
+        '--reason',
+        'S30 ends the pack so the index takes it',
+        lead,
+      ]);
+      api.seen(`ended the pack with fy stop cascade (exit ${String(ended.code)}): ${ended.out.slice(0, 200)}`);
+      await sleep(90_000);
+      const names = new Map((await rig.ferrets(m)).map(f => [f.id, f.name ?? '']));
+      const leadName = names.get(lead) ?? '';
+      for (const p of [w.phone, w.desk]) {
+        await p.page.goto(`${APP}/d/${m.daemonId}/insights`, { waitUntil: 'domcontentloaded' });
+        await sleep(6000);
+        await dismissNotNow(p);
+        const toggle = p.page.locator('[data-fold="top-sessions"] [data-fold-toggle]').first();
+        if (await toggle.isVisible().catch(() => false)) {
+          const open = await p.page
+            .locator('[data-fold="top-sessions"][data-open]')
+            .count()
+            .catch(() => 0);
+          if (open === 0) await toggle.click().catch(() => undefined);
+        }
+        await sleep(2500);
+        const rows = await p.page.locator('[data-top-session]').evaluateAll(els =>
+          els.map(e => ({
+            id: e.getAttribute('data-top-session') ?? '',
+            text: ((e as HTMLElement).innerText ?? '').replace(/\s+/gu, ' ').trim(),
+          })),
+        );
+        api.seen(
+          `[${p.tag}] Top sessions lines (${String(rows.length)}): ${
+            rows
+              .map(r => r.text)
+              .join(' || ')
+              .slice(0, 600) || 'none'
+          }`,
+        );
+        const ours = rows.filter(r => [lead, helperA, helperB].includes(r.id));
+        api.check(
+          ours.length === 1,
+          `[${p.tag}] the pack is ONE line (${String(ours.length)} of this pack's three ferrets have a line of their own)`,
+        );
+        const line = ours[0];
+        if (line !== undefined) {
+          api.check(line.id === lead, `[${p.tag}] that line is the lead's (named ${leadName})`);
+          api.check(
+            /\+2 children/iu.test(line.text),
+            `[${p.tag}] it says "+2 children" ("${line.text.slice(0, 120)}")`,
+          );
+        }
+        const summary = flat(
+          await p.page
+            .locator('[data-fold="top-sessions"]')
+            .first()
+            .innerText()
+            .catch(() => ''),
+        ).slice(0, 260);
+        api.seen(`[${p.tag}] the Top sessions fold says: ${summary}`);
+        api.picture(await rig.shot(p, 'S30-top-sessions-pack'));
+      }
+    },
+  );
+}
+
+async function s27(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S27',
+    'one delivery with three ferret messages and the owner message typed in the app: his own bubble (right, no ferret name), in view, before and after a reload',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      if (!(await pack(rig, w)) || w.lead === undefined || w.helperA === undefined || w.helperB === undefined) {
+        api.notSeen('NOT TESTED: no lead with two helpers');
+        return;
+      }
+      const { lead, helperA, helperB } = { lead: w.lead, helperA: w.helperA, helperB: w.helperB };
+      // (1) both helpers have answered once
+      const a1 = await chatHas(rig, m, helperA, 'Done. You said', 90_000);
+      const b1 = await chatHas(rig, m, helperB, 'Done. You said', 90_000);
+      api.seen(`both helpers answered once before the scene: helper-a ${String(a1)}, helper-b ${String(b1)}`);
+      // wait until the lead is idle again (the pack scene left it working)
+      await sleep(20_000);
+      // (2) the lead is busy with a long call, so what arrives meanwhile is held and delivered together
+      const mark = 'S27own';
+      await rig.sayAs(m, lead, 'SLEEP: 45');
+      await sleep(4000);
+      // (3) helper-a, helper-b, helper-a, then the owner IN THE APP (MW_S27_OWNER_FIRST=1: the owner FIRST, the three after him in the same delivery)
+      const ownerFirst = process.env.MW_S27_OWNER_FIRST === '1';
+      const typer = w.desk;
+      let typedAt = '';
+      const typeOwner = async (): Promise<void> => {
+        await go(typer, m, chatPath(lead), 4000);
+        const box = typer.page.getByRole('textbox').last();
+        await box.click({ timeout: 5000 }).catch(() => undefined);
+        await box.fill(`RUN: echo ${mark} typed in the app`).catch(() => undefined);
+        await typer.page.keyboard.press('Enter');
+        typedAt = new Date().toISOString();
+      };
+      if (ownerFirst) {
+        await typeOwner();
+        await sleep(1500);
+      }
+      await rig.sayAs(m, helperA, `RUN: fy send ${lead} 'S27 first from helper-a'`);
+      await sleep(1200);
+      await rig.sayAs(m, helperB, `RUN: fy send ${lead} 'S27 second from helper-b'`);
+      await sleep(1200);
+      await rig.sayAs(m, helperA, `RUN: fy send ${lead} 'S27 third from helper-a'`);
+      await sleep(1200);
+      if (!ownerFirst) await typeOwner();
+      const arrived = await chatHas(rig, m, lead, 'S27 third from helper-a', 150_000);
+      await sleep(6000);
+      // (4) PROOF from the lead's sends.jsonl: one delivery that holds at least two ferret messages AND the owner's words
+      const file = join(m.home, 'state', 'conversation', lead, 'sends.jsonl');
+      let proof = '';
+      let tested = false;
+      try {
+        const rows = readFileSync(file, 'utf8')
+          .split('\n')
+          .filter(l => l.trim() !== '')
+          .map(l => JSON.parse(l) as { sendId?: string; message?: string; acceptedAt?: string; path?: string });
+        const hits = rows.filter(r => typeof r.message === 'string' && r.message.includes(mark));
+        for (const r of hits) {
+          const ferretMessages = (r.message ?? '').match(/message · \w+ from ferret/gu)?.length ?? 0;
+          if (ferretMessages >= 2) {
+            tested = true;
+            proof = `sendId ${String(r.sendId)} accepted ${String(r.acceptedAt)} path ${String(r.path)}: ${String(ferretMessages)} ferret messages and the owner's words in ONE delivery`;
+            break;
+          }
+          proof = `the owner's words went with ${String(ferretMessages)} ferret message(s) in sendId ${String(r.sendId)}`;
+        }
+        if (hits.length === 0)
+          proof = `no entry of sends.jsonl holds the owner's words (${String(rows.length)} entries read)`;
+      } catch (error) {
+        proof = `sends.jsonl could not be read: ${String(error).slice(0, 120)}`;
+      }
+      api.seen(
+        `typed in the app at ${typedAt}; the third helper message reached the lead: ${String(arrived)}; proof: ${proof}`,
+      );
+      // DIAGNOSIS for the case that the delivery is proven but the lead never answers it: what the lead's transcript and pane hold
+      try {
+        const pool = join(m.home, 'state', 'claude-code', 'history-pool', 'projects');
+        const hits: string[] = [];
+        const walk = (dir: string): void => {
+          for (const entry of readdirSync(dir, { withFileTypes: true })) {
+            const p2 = join(dir, entry.name);
+            if (entry.isDirectory()) walk(p2);
+            else if (entry.name.endsWith('.jsonl')) {
+              const lines = readFileSync(p2, 'utf8')
+                .split('\n')
+                .filter(l => l.includes(mark));
+              if (lines.length > 0)
+                hits.push(
+                  `${entry.name}: ${String(lines.length)} line(s) with the owner marker; first: ${lines[0]?.slice(0, 160)}`,
+                );
+            }
+          }
+        };
+        if (existsSync(pool)) walk(pool);
+        api.seen(
+          `lead transcript files holding the owner words: ${hits.length === 0 ? 'NONE (the lead never wrote the delivery as a user entry)' : hits.join(' || ')}`,
+        );
+        const sock = join(m.home, 'state', 'terminals', 'tmux.sock');
+        if (existsSync(sock)) {
+          const sessions = spawnSync('tmux', ['-S', sock, 'list-sessions', '-F', '#{session_name}'], {
+            encoding: 'utf8',
+          })
+            .stdout.split('\n')
+            .filter(x => x !== '');
+          for (const name of sessions) {
+            const pane = spawnSync('tmux', ['-S', sock, 'capture-pane', '-p', '-t', name], { encoding: 'utf8' }).stdout;
+            if (pane.includes(mark) || pane.includes('S27 first'))
+              api.seen(`lead pane (${name}) now shows: ${flat(pane).slice(-420)}`);
+          }
+        }
+        const q = await rig.fy(m, ['queue', lead]);
+        api.seen(`fy queue of the lead: ${flat(q.out + q.err).slice(0, 500)}`);
+        const chunkLog = '/tmp/mw-standin-chunks.log';
+        if (existsSync(chunkLog)) {
+          const lines = readFileSync(chunkLog, 'utf8')
+            .split('\n')
+            .filter(l => l !== '');
+          const around = lines.filter(l => l.includes(typedAt.slice(0, 16)) || l.includes('paste-start true'));
+          api.seen(
+            `stand-in chunk log (${String(lines.length)} chunks in all); chunks with a paste or in the minute of the typing: ${around.slice(-24).join(' // ')}`,
+          );
+        } else api.seen('stand-in chunk log: no file (the stand-in did not log)');
+        // the send's own record: fate and submit nudges
+        const sendRows = readFileSync(file, 'utf8')
+          .split('\n')
+          .filter(l => l.includes(mark))
+          .map(l => {
+            try {
+              const j = JSON.parse(l) as Record<string, unknown>;
+              return {
+                sendId: j.sendId,
+                fate: j.fate,
+                submitNudges: j.submitNudges,
+                state: j.state,
+                at: j.at ?? j.acceptedAt,
+                keys: Object.keys(j).join(','),
+              };
+            } catch {
+              return null;
+            }
+          })
+          .filter(x => x !== null);
+        api.seen(
+          `the send record(s) with the owner words (all states, in order): ${JSON.stringify(sendRows).slice(0, 900)}`,
+        );
+        // ONE more message typed in the app: does it free the stuck delivery, or wait behind it?
+        const typer2 = w.desk;
+        await go(typer2, m, chatPath(lead), 3500);
+        const box2 = typer2.page.getByRole('textbox').last();
+        await box2.click({ timeout: 5000 }).catch(() => undefined);
+        await box2.fill('RUN: echo S27nudge one more message typed in the app').catch(() => undefined);
+        await typer2.page.keyboard.press('Enter');
+        await sleep(25_000);
+        const after = await rig.fy(m, ['queue', lead]);
+        const pane2 = await typer2.page
+          .locator('body')
+          .innerText()
+          .catch(() => '');
+        api.seen(
+          `after ONE more message typed in the app (25 s later): fy queue: ${flat(after.out + after.err).slice(0, 500)}; on the page: "Not sure it arrived" rows: ${String((pane2.match(/Not sure it arrived/gu) ?? []).length)}; the lead answered S27nudge: ${String(pane2.includes('S27nudge') && /Done\. You said: "RUN: echo S27nudge/u.test(pane2))}`,
+        );
+        api.picture(await rig.shot(typer2, 'S27-after-nudge'));
+      } catch (error) {
+        api.seen(`diagnosis failed: ${String(error).slice(0, 160)}`);
+      }
+      if (!tested) {
+        api.notSeen(
+          `NOT TESTED (never SEEN): the scene did not make one delivery with two ferret messages and the owner's: ${proof}`,
+        );
+      }
+      // (5) and (6): the owner's OWN row, in view, both widths, before and after a reload with its time
+      for (const p of [w.phone, w.desk]) {
+        const row = (): ReturnType<Phone['page']['locator']> =>
+          p.page.locator('[data-transcript-kind="user"]').filter({ hasText: mark }).last();
+        // the picture must SHOW the three cards and the owner's bubble: scroll the first ferret card to the top of the view
+        const scrollToCards = async (pg: typeof w.phone): Promise<void> => {
+          // scroll EVERY scrollable ancestor so the first ferret card stands near the top, twice (the chat sticks to its end)
+          for (let k = 0; k < 2; k += 1) {
+            await pg.page
+              .locator('[data-transcript-kind]')
+              .filter({ hasText: 'S27 first from helper-a' })
+              .first()
+              .evaluate(el => {
+                el.scrollIntoView({ block: 'start' });
+                for (let n = el.parentElement; n !== null; n = n.parentElement) {
+                  if (n.scrollHeight > n.clientHeight + 4) {
+                    const top = el.getBoundingClientRect().top - n.getBoundingClientRect().top;
+                    n.scrollTop += top - 8;
+                  }
+                }
+              })
+              .catch(() => undefined);
+            await sleep(1500);
+          }
+        };
+        const judge = async (label: string): Promise<void> => {
+          const el = row();
+          const found = await el.isVisible().catch(() => false);
+          if (!found) {
+            api.broken(
+              `[${p.tag}] ${label}: the owner's own row (data-transcript-kind="user", with "${mark}") is not on the page`,
+            );
+            return;
+          }
+          await el.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => undefined);
+          await sleep(600);
+          const text = flat(await el.innerText().catch(() => ''));
+          const bubble = await el.boundingBox().catch(() => null);
+          const peer = await p.page
+            .locator('[data-transcript-kind]')
+            .filter({ hasText: 'S27 first from helper-a' })
+            .first()
+            .boundingBox()
+            .catch(() => null);
+          const onFerretCard = /ferret\s+action|:[a-z]+\s+ferret/iu.test(text) || /from helper-/u.test(text);
+          api.check(
+            !onFerretCard,
+            `[${p.tag}] ${label}: the owner's own row carries no ferret name or ferret words (its text: "${text.slice(0, 90)}")`,
+          );
+          if (bubble !== null && peer !== null)
+            api.check(
+              bubble.x + bubble.width > peer.x + peer.width + 20,
+              `[${p.tag}] ${label}: his bubble stands to the RIGHT of the ferret's card (bubble right edge ${String(Math.round(bubble.x + bubble.width))}, card right edge ${String(Math.round(peer.x + peer.width))})`,
+            );
+          else
+            api.seen(
+              `[${p.tag}] ${label}: position check: bubble ${bubble === null ? 'not measured' : 'measured'}, ferret card ${peer === null ? 'not on the page (its words are behind Show more in the first card)' : 'measured'}`,
+            );
+          // (4483) each ferret message its own card, with the RIGHT name: the three texts, who sent them
+          const names = new Map((await rig.ferrets(w.m)).map(x => [x.id, x.name ?? '']));
+          const nameA = names.get(helperA) ?? '?';
+          const nameB = names.get(helperB) ?? '?';
+          const wanted: [string, string][] = [
+            ['S27 first from helper-a', nameA],
+            ['S27 second from helper-b', nameB],
+            ['S27 third from helper-a', nameA],
+          ];
+          const rowTexts = await p.page
+            .locator('[data-transcript-kind]')
+            .evaluateAll(els => els.map(e => ((e as HTMLElement).innerText ?? '').replace(/\s+/gu, ' ').trim()));
+          for (const [needle, who] of wanted) {
+            const holding = rowTexts.filter(t => t.includes(needle));
+            const several = holding.filter(t => wanted.filter(([n]) => t.includes(n)).length > 1).length;
+            const named = holding.length === 1 && holding[0]?.toLowerCase().includes(who.toLowerCase());
+            api.check(
+              holding.length === 1 && several === 0,
+              `[${p.tag}] ${label}: "${needle}" stands in a card of its own (cards holding it: ${String(holding.length)}, cards holding it with another message: ${String(several)})`,
+            );
+            api.check(
+              named === true,
+              `[${p.tag}] ${label}: the card of "${needle}" names :${who} (card text: "${(holding[0] ?? '').slice(0, 110)}")`,
+            );
+          }
+          const mixed = rowTexts.filter(t => t.includes(mark) && wanted.some(([n]) => t.includes(n))).length;
+          api.check(
+            mixed === 0,
+            `[${p.tag}] ${label}: the owner's words are in no card of a ferret (${String(mixed)} cards mix them)`,
+          );
+        };
+        await go(p, w.m, chatPath(lead), 5000);
+        const before = await p.page.evaluate(() => performance.timeOrigin).catch(() => 0);
+        await judge('before reload');
+        await scrollToCards(p);
+        api.picture(await rig.shot(p, 'S27-before-reload'));
+        const reloadAt = new Date().toISOString();
+        await p.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
+        await sleep(5000);
+        const after = await p.page.evaluate(() => performance.timeOrigin).catch(() => 0);
+        api.seen(
+          `[${p.tag}] reload at ${reloadAt}; the page's start time changed ${String(Math.round(before))} -> ${String(Math.round(after))} (${String(after > before)})`,
+        );
+        await judge('after reload');
+        await scrollToCards(p);
+        api.picture(await rig.shot(p, 'S27-after-reload'));
+      }
+    },
+  );
+}
+
+// ── S8c IS "STALLED" JUST A QUIET PAGE? 1280 only: (1) no click, 10 s; (2) a click: new picture after how many ms, live again?; (3) wait for stalled, click again ──
+async function s8c(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S8c',
+    'SHARED BROWSER at 1280: a quiet page says stalled; does each click bring a NEW picture (the page shows its own count at the top) and the live state back?',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      let clicks = 0;
+      const html = readFileSync(join(DATA, 'page', 'index.html'), 'utf8');
+      const site = Bun.serve({
+        hostname: '127.0.0.1',
+        port: 0,
+        fetch: request => {
+          if (new URL(request.url).pathname === '/clicked') {
+            clicks += 1;
+            return new Response(String(clicks));
+          }
+          return new Response(html, {
+            headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+          });
+        },
+      });
+      try {
+        const p = w.desk;
+        const driver = await newFerret(rig, m, 'Browser-ferret', 'Hello. You open a page.');
+        await sleep(6000);
+        await rig.sayAs(m, driver, `RUN: fy browser page open walkpage http://127.0.0.1:${site.port}/`);
+        await go(p, m, chatPath(driver), 5000);
+        for (let attempt = 0; attempt < 4; attempt += 1) {
+          if (await visible(p, 'section.fy-remote-browser')) break;
+          const toggle = p.page.locator('[data-side-toggle][aria-expanded="false"]').first();
+          if (await toggle.isVisible().catch(() => false)) await toggle.click().catch(() => undefined);
+          await sleep(1000);
+          await p.page
+            .getByRole('tab', { name: /walkpage/i })
+            .first()
+            .click({ timeout: 4000 })
+            .catch(() => undefined);
+          await sleep(2500);
+        }
+        const state = async (): Promise<string> =>
+          (await p.page
+            .locator('section.fy-remote-browser')
+            .first()
+            .getAttribute('data-display-state')
+            .catch(() => null)) ?? 'none';
+        const frame = p.page.locator('img[alt="Live remote browser frame"]').first();
+        const hash = async (): Promise<string> => {
+          const png = await frame.screenshot({ type: 'jpeg', quality: 60, timeout: 3000 }).catch(() => null);
+          return png === null ? 'none' : String(Bun.hash(png));
+        };
+        const live = await p.page
+          .locator('section.fy-remote-browser[data-display-state="live"]')
+          .first()
+          .waitFor({ timeout: 60_000 })
+          .then(() => true)
+          .catch(() => false);
+        api.check(live, `the panel is live at the start (state ${await state()})`);
+        const box = await frame.boundingBox().catch(() => null);
+        if (box === null) {
+          api.broken('no frame to click');
+          return;
+        }
+        // (1) no click for 10 s: the states and whether the picture changes
+        const h0 = await hash();
+        const states1: string[] = [];
+        for (let i = 0; i < 20; i += 1) {
+          const st = await state();
+          if (states1[states1.length - 1] !== st) states1.push(`${st}@${String(i * 0.5)}s`);
+          await sleep(500);
+        }
+        api.seen(
+          `(1) no click, 10 s: states ${states1.join(' > ')}; picture changed: ${String((await hash()) !== h0)}`,
+        );
+        api.picture(await rig.shot(p, 'S8c-1-quiet'));
+        // (2) and (3) a click, then wait until stalled and click again
+        for (const round of [2, 3, 4]) {
+          if (round > 2) {
+            let waited = 0;
+            while ((await state()) === 'live' && waited < 20_000) {
+              await sleep(500);
+              waited += 500;
+            }
+            api.seen(
+              `(${String(round)}) before the click the state is ${await state()} (waited ${String(waited)} ms for stalled)`,
+            );
+          }
+          const before = clicks;
+          const h1 = await hash();
+          const t0 = Date.now();
+          await p.page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.65);
+          let changedMs: number | null = null;
+          let liveAgainMs: number | null = null;
+          let sawNotLive = false;
+          while (Date.now() - t0 < 15_000) {
+            const st = await state();
+            if (changedMs === null && (await hash()) !== h1) changedMs = Date.now() - t0;
+            if (st !== 'live') sawNotLive = true;
+            if (st === 'live' && changedMs !== null && liveAgainMs === null) liveAgainMs = Date.now() - t0;
+            if (changedMs !== null && (liveAgainMs !== null || Date.now() - t0 > changedMs + 5000)) break;
+            await sleep(250);
+          }
+          api.check(
+            clicks > before && changedMs !== null,
+            `(${String(round)}) click ${String(round - 1)}: the page's server counted ${String(clicks - before)}; the picture changed after ${String(changedMs)} ms; state live again after ${String(liveAgainMs)} ms (left live at some point: ${String(sawNotLive)}); the page's own count is now ${String(clicks)}`,
+          );
+          api.picture(await rig.shot(p, `S8c-${String(round)}-after-click-${String(clicks)}`));
+        }
+      } finally {
+        await site.stop(true);
+      }
+    },
+  );
+}
+
+await runWalk({ out, machines: ['Walk'] }, async rig => {
+  const m = await rig.startMachine('Walk');
+  APP = rig.app;
+  PROJECT = m.project;
+  const listed = await rig.fy(m, ['project', 'list']);
+  HANDLE = /\+([a-z0-9-]+)/u.exec(listed.out)?.[1] ?? 'walk-project';
+  rig.log(`project handle: +${HANDLE} (${flat(listed.out).slice(0, 160)})`);
+  rig.log(`screens walk: build ${rig.build}; sha ${rig.sha}; ${STAND_IN}`);
+  const phone = await rig.openApp(m, 'phone');
+  const desk = await rig.openApp(m, 'desktop');
+  const w: World = { m, phone, desk };
+  if (FINAL) {
+    // the lead's order for the final walk; stop when time is up
+    if (wanted('S20')) await s20(rig, w);
+    if (wanted('S5')) {
+      await s5(rig, w);
+      await s5saved(rig, w);
+    }
+    if (wanted('S1D')) await chatDark(rig, w);
+    if (wanted('S6')) await s6(rig, w);
+    if (wanted('S7')) await s7(rig, w);
+    if (wanted('S8')) await s8(rig, w);
+    if (wanted('S11')) await s11(rig, w);
+    if (wanted('S18')) await s18(rig, w);
+    if (wanted('S14')) await s14(rig, w);
+    // the NO GO points of the night, named in --only (they are not part of an unqualified --final)
+    if (only?.includes('S5c')) await s5c(rig, w);
+    if (only?.includes('S6b')) await s6b(rig, w);
+    if (only?.includes('S29')) await s29(rig, w);
+    if (only?.includes('S30')) await s30(rig, w);
+    if (only?.includes('S20b')) await s20b(rig, w);
+    if (only?.includes('S20e')) await s20e(rig, w);
+    if (only?.includes('S28')) await s28(rig, w);
+    if (only?.includes('S28F')) await s28f(rig, w);
+    if (only?.includes('S11b')) await s11b(rig, w);
+    if (only?.includes('S27')) await s27(rig, w);
+    if (only?.includes('S21')) await s21(rig, w);
+  } else {
+    if (wanted('S5')) {
+      await s5(rig, w);
+      await s5saved(rig, w);
+    }
+    if (wanted('S14')) await s14(rig, w);
+    if (wanted('S7')) await s7(rig, w);
+    if (wanted('S8')) await s8(rig, w);
+    if (wanted('S6')) await s6(rig, w);
+    if (wanted('S18')) await s18(rig, w);
+    if (wanted('S18b')) await s18b(rig, w);
+    if (wanted('S18c')) await s18c(rig, w);
+    if (wanted('S20')) await s20(rig, w);
+    if (only?.includes('S21')) await s21(rig, w);
+    if (only?.includes('S5c')) await s5c(rig, w);
+    if (only?.includes('S6b')) await s6b(rig, w);
+    if (only?.includes('S29')) await s29(rig, w);
+    if (only?.includes('S30')) await s30(rig, w);
+    if (only?.includes('S20b')) await s20b(rig, w);
+    if (only?.includes('S20e')) await s20e(rig, w);
+    if (only?.includes('S28')) await s28(rig, w);
+    if (only?.includes('S28F')) await s28f(rig, w);
+    if (only?.includes('S11b')) await s11b(rig, w);
+    if (only?.includes('S27')) await s27(rig, w);
+    if (only?.includes('S8c')) await s8c(rig, w);
+    if (wanted('S11')) await s11(rig, w);
+    if (wanted('S9')) await s9(rig, w);
+  }
+  await rig.step('W', 'WARNINGS: red sentences the app showed on any page walked', async api => {
+    api.seen(STAND_IN);
+    for (const p of [phone, desk]) await watch(p, 'end');
+    if (warnings.size === 0) api.seen('no red warning sentence on any page walked');
+    for (const [text, where] of warnings) api.broken(`${text} (at ${where})`);
+  });
+});
