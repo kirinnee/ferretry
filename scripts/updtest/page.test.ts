@@ -73,7 +73,7 @@ fy(OLD, ['login', 'add', 'claude-code', '--id', 'page-env', '--no-sign-in', '--y
 const started = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: 'page-env', mode: 'auto', name: 'PageFerret', prompt: 'hi from the page test' });
 const ferretId = String(started.json?.id ?? '');
 say(`ferret ${ferretId} start HTTP ${started.status}`);
-const ag = fy(OLD, ['agenda', 'add', 'PAGE-TEST-AGENDA-ITEM: please read this', '--yes']);
+const ag = fy(OLD, ['agenda', 'add', '--title', 'PAGE-TEST-AGENDA-ITEM please read this', '--premise', 'a test item for the page check']);
 say(`agenda add -> ${ag.code} ${(ag.out + ag.err).slice(0, 120)}`);
 await sleep(8000);
 
@@ -95,7 +95,13 @@ await page.goto(`${siteOrigin}/pair`);
 await page.evaluate(f => { window.location.hash = f; }, `v1;url=${encodeURIComponent(daemonOrigin)};code=${body.code};fp=${fp}`);
 await page.getByRole('button', { name: 'Connect' }).click();
 const offer = page.locator('[data-first-passkey-offer]');
-await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 });
+try {
+  await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 });
+} catch (error) {
+  console.log(`PAIRING DID NOT FINISH: the page says: ${await text()}\n  console: ${logs.join(' | ')}`);
+  await shot('0-pairing-stuck');
+  throw error;
+}
 if (await offer.isVisible()) await page.getByRole('button', { name: 'Not now' }).click({ timeout: 10_000 });
 await page.locator('[data-paired-toast]').waitFor({ timeout: 60_000 });
 await page.getByRole('button', { name: 'Not now' }).first().click({ timeout: 3000 }).catch(() => undefined);
