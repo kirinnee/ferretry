@@ -1,6 +1,6 @@
 /**
  * "WHAT I NEED FROM YOU", the one part of an open ask the owner acts in: the ask in the raiser's words, then the OPTIONS BELOW it,
- * each one button that says what it means, the recommended one marked with its reason; then, quiet, Skip and one small "Later"
+ * each one button that says what it means, the recommended one marked with its reason; then, quiet, Skip (it stays open), one small "Later"
  * menu with the times. Both kinds of ask draw this one part: a plain ask's answers and an agenda round's choices.
  */
 
@@ -17,8 +17,6 @@ export interface AskChoice {
   readonly recommended?: boolean;
   /** The main answer of an ask that recommends nothing (Done, Got it): drawn filled. */
   readonly primary?: boolean;
-  /** Sort quickly: the way a finger (or arrow key) gives this answer, drawn on its button so the direction is never a guess. */
-  readonly arrow?: '←' | '↑' | '→' | undefined;
   readonly onPress: () => void;
 }
 
@@ -35,6 +33,9 @@ export const SNOOZES: readonly { readonly label: string; readonly ms: number }[]
   { label: 'In 4 hours', ms: 4 * HOUR },
   { label: 'Tomorrow', ms: 24 * HOUR },
 ];
+
+/** The button that was pressed is gone, so the focus goes to the harmless answer. */
+const focusOnce = (button: HTMLButtonElement | null): void => button?.focus({ preventScroll: true });
 
 function LaterMenu({ items, disabled }: { readonly items: readonly AskLater[]; readonly disabled: boolean }) {
   const trigger = useRef<HTMLButtonElement | null>(null);
@@ -85,8 +86,15 @@ export interface AskNeedProps {
   readonly owned?: ReactNode;
   /** Puts a quote of the ask into the composer, as every other part does. */
   readonly onAsk?: (() => void) | undefined;
+  /** Goes on and leaves it open: nothing is sent. */
   readonly onSkip?: (() => void) | undefined;
+  /** Closes it unanswered, once the owner has said so a second time. */
+  readonly onNotNeeded?: (() => void) | undefined;
+  /** The version on screen: "Close it without an answer?" is only ever asked about these words. */
+  readonly version?: number | undefined;
   readonly later?: readonly AskLater[];
+  /** Sort quickly: every option is the same size, one under the other, the pick only a small badge (a short Yes / No row too). */
+  readonly equal?: boolean | undefined;
   /** One line under the options: what to type first, that it was sent, or the machine's refusal. */
   readonly note?: ReactNode;
 }
@@ -101,11 +109,17 @@ export function AskNeed({
   owned,
   onAsk,
   onSkip,
+  onNotNeeded,
+  version = 0,
   later = [],
+  equal = false,
   note,
 }: AskNeedProps) {
+  /** "Not needed" was pressed on this version: the item is closed by the next press, and a rewrite takes the question away. */
+  const [sureOf, setSureOf] = useState<number | null>(null);
+  const sure = onNotNeeded !== undefined && !disabled && sureOf === version;
   /** Answers that say what they mean are a list, one under the other; bare ones (Yes, No) stay on one row. */
-  const listed = choices.some(choice => choice.detail !== undefined) || choices.length > 3;
+  const listed = equal || choices.some(choice => choice.detail !== undefined) || choices.length > 3;
   return (
     <section aria-label="What I need from you" className="fy-ask-need" data-ask-answer="">
       <div className="fy-ask-part__head">
@@ -148,11 +162,6 @@ export function AskNeed({
                   <span className="fy-ask-choice__top">
                     <span className="fy-ask-choice__label">{choice.label}</span>
                     {choice.recommended === true ? <span className="fy-ask-choice__mark">Recommended</span> : null}
-                    {choice.arrow === undefined ? null : (
-                      <span aria-hidden="true" className="fy-ask-choice__arrow" data-arrow={choice.arrow}>
-                        {choice.arrow}
-                      </span>
-                    )}
                   </span>
                   {choice.detail === undefined ? null : <span className="fy-ask-choice__detail">{choice.detail}</span>}
                 </span>
@@ -167,15 +176,41 @@ export function AskNeed({
         </p>
       )}
       {note}
-      {onSkip === undefined && later.length === 0 ? null : (
+      {sure ? (
+        <div className="fy-ask-page__tools" data-ask-closing="">
+          <p className="fy-ask-page__line" role="status">
+            Close it without an answer?
+          </p>
+          <Button
+            data-ask-close-it=""
+            onClick={() => {
+              setSureOf(null);
+              onNotNeeded();
+            }}
+            size="sm"
+            type="button"
+          >
+            Close it
+          </Button>
+          <Button
+            data-ask-keep=""
+            onClick={() => setSureOf(null)}
+            ref={focusOnce}
+            size="sm"
+            type="button"
+            variant="quiet"
+          >
+            Keep it open
+          </Button>
+        </div>
+      ) : onSkip === undefined && onNotNeeded === undefined && later.length === 0 ? null : (
         <div className="fy-ask-page__tools">
           {onSkip === undefined ? null : (
             <Button
-              busy={pressed === 'skip'}
               data-ask-skip=""
-              disabled={disabled}
               onClick={onSkip}
               size="sm"
+              title="Go on. It stays open."
               type="button"
               variant="quiet"
             >
@@ -183,6 +218,19 @@ export function AskNeed({
             </Button>
           )}
           {later.length === 0 ? null : <LaterMenu disabled={disabled} items={later} />}
+          {onNotNeeded === undefined ? null : (
+            <Button
+              data-ask-not-needed=""
+              disabled={disabled}
+              onClick={() => setSureOf(version)}
+              size="sm"
+              title="Close it without an answer."
+              type="button"
+              variant="quiet"
+            >
+              Not needed
+            </Button>
+          )}
         </div>
       )}
     </section>
