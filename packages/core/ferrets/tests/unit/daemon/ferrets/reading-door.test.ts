@@ -53,7 +53,9 @@ describe('an ARCHIVED ferret', () => {
   });
 
   test('the harness the record names is the one asked (a ferret whose harness is off answers 503)', async () => {
-    const f = archivedFixture({ harness: 'not-installed' });
+    const f = archivedFixture();
+    // The harness plugin is off: the ports know no harness under the record's key.
+    Object.assign(f.service.core.ports, { harness: () => undefined });
     const reading = (await f.service.reading(f.id))!;
     await expect(reading.transcriptBytes!()).rejects.toMatchObject({ status: 503, code: 'plugin_unavailable' });
     await expect(reading.transcript.read()).rejects.toMatchObject({ status: 503, code: 'plugin_unavailable' });
@@ -125,7 +127,7 @@ describe('a HELD ferret', () => {
   test('a caller that may not touch it is refused 403, and an off harness answers 503', async () => {
     const f = additivesFixture();
     await expect(f.service.reading(f.id, 'stranger' as never)).rejects.toMatchObject({ status: 403 });
-    f.registry.put({ ...f.registry.get(f.id)!, harness: 'not-installed' });
+    Object.assign(f.service.core.ports, { harness: () => undefined });
     const reading = (await f.service.reading(f.id))!;
     await expect(reading.transcriptBytes!()).rejects.toMatchObject({ status: 503, code: 'plugin_unavailable' });
   });
