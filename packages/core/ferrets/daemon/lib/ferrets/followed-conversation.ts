@@ -58,6 +58,8 @@ export interface FollowedConversationDeps {
     change: FollowedRecordChange,
   ) => Promise<boolean>;
   readonly history: (ferret: FerretId, type: string, data: Readonly<Record<string, unknown>>) => Promise<void>;
+  /** Whether this ferret's own journal says it was in `conversation` (a `session.conversation_followed` from it or to it). */
+  readonly heldBefore: (ferret: FerretId, conversation: string) => Promise<boolean>;
   /** The injected clock: a wait of this many milliseconds. */
   readonly sleep: (ms: number) => Promise<void>;
   readonly warn?: (sentence: string) => void;
@@ -137,6 +139,11 @@ export class FollowedConversations {
       await this.#refuse(ferret, reported, proof.why);
       return 'not-followed';
     }
+    // "The held one came from it" is not "it was this ferret's": the source of a fork is another ferret's conversation.
+    if (proof.back === true && !(await this.deps.heldBefore(ferret, reported).catch(() => false))) {
+      await this.#refuse(ferret, reported, 'nothing says that this ferret was in that earlier conversation');
+      return 'not-followed';
+    }
     return await this.deps.exclusive(
       ferret,
       async () => await this.#switch(ferret, reported, first, harness, { cleared: proof.cleared, size: proof.size }),
@@ -150,7 +157,7 @@ export class FollowedConversations {
     first: FerretRecord,
     harness: Pick<Harness, 'followedConversation'>,
   ): Promise<
-    | { readonly proved: true; readonly cleared: boolean; readonly size: number }
+    | { readonly proved: true; readonly cleared: boolean; readonly size: number; readonly back?: true }
     | { readonly proved: false; readonly why: string }
   > {
     // Ends inside: after the last wait of FOLLOW_RETRY_MS there is no `wait` left, and the answer is returned as it is.

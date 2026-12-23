@@ -398,7 +398,7 @@ describe('Claude switches conversation inside a running ferret', () => {
       const size = (await readFile(poolFile(SOURCE))).byteLength;
 
       // Not `missing`: the old file says nothing about where it came from, and is not waited for.
-      expect(await proof(harness, SOURCE, NEW_ID)).toEqual({ proved: true, cleared: true, size });
+      expect(await proof(harness, SOURCE, NEW_ID)).toEqual({ proved: true, cleared: true, back: true, size });
       expect(await said(harness)).toContain('user3');
       expect(await harness.followConversation('mover' as FerretId, SOURCE)).toBe(true);
       expect(await said(harness)).toContain('user2');
@@ -418,6 +418,44 @@ describe('Claude switches conversation inside a running ferret', () => {
 
       await writeConversation(NEW_ID, copied());
       expect(await proof(harness, SOURCE, NEW_ID)).toMatchObject({ proved: true, cleared: true });
+    });
+
+    test('is only a word about where the held one came from: a Ferretry fork names its source so, marked `back` for Ferrets to judge', async () => {
+      const harness = await wentOnIn(NEW_ID, [{ id: SOURCE, via: 'clear' }]);
+      // A fork of ANOTHER ferret's conversation: the carried records under the new id, the source named on the environment line.
+      await writeConversation(NEW_ID, [
+        ...carried(),
+        { ...turn(4, 'user'), sessionId: NEW_ID, forkedFrom: { sessionId: SOURCE } },
+      ]);
+
+      expect(await proof(harness, SOURCE, NEW_ID)).toMatchObject({ proved: true, back: true });
+      // A step forward is never marked so.
+      await writeConversation(LATER, [derived(LATER, [{ id: NEW_ID, via: 'clear' }])]);
+      expect(await proof(harness, LATER, NEW_ID)).toEqual({ proved: true, cleared: true, size: expect.any(Number) });
+    });
+
+    test('is not asked for an old file that is odd: a record of another conversation, an unreadable mark, an odd lineage', async () => {
+      const harness = await wentOnIn(NEW_ID, [{ id: SOURCE, via: 'clear' }]);
+      const odd: readonly (readonly unknown[])[] = [
+        [...owned, { ...turn(9, 'user'), sessionId: THIRD }],
+        [...owned, { ...turn(9, 'user'), forkedFrom: { sessionId: 7 } }],
+        [...owned, { ...turn(9, 'user'), forkedFrom: { sessionId: THIRD } }, { ...turn(10, 'user'), forkedFrom: null }],
+        [{ ...derived(SOURCE, [{ id: THIRD, via: 'clear' }]), v: 2 }, ...owned],
+        [{ type: 'derived-from', v: 1, sessionId: SOURCE, sessions: [{ id: THIRD }] }, ...owned],
+        [{ type: 'derived-from', v: 1, sessionId: SOURCE, sessions: [{ id: 7, via: 'clear' }] }, ...owned],
+      ];
+      for (const records of odd) {
+        await writeConversation(SOURCE, records);
+        expect(await proof(harness, SOURCE, NEW_ID)).toMatchObject(refused);
+      }
+      // An old file that itself came from somewhere else, in good shape, is the ordinary case of a longer chain.
+      for (const records of [
+        [derived(SOURCE, [{ id: THIRD, via: 'clear' }]), ...owned],
+        [...owned, { ...turn(9, 'user'), forkedFrom: { sessionId: THIRD } }],
+      ]) {
+        await writeConversation(SOURCE, records);
+        expect(await proof(harness, SOURCE, NEW_ID)).toMatchObject({ proved: true, back: true });
+      }
     });
 
     test('and a /clear after that is followed like any other', async () => {

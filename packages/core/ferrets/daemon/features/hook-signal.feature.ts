@@ -1,11 +1,14 @@
 import { milliseconds } from '@ferretry/std';
-import { FerretSignal, type RunnerHandle } from '../../contract/index.ts';
+import { FerretHistoryFiles, FerretSignal, type RunnerHandle } from '../../contract/index.ts';
 import { FollowedConversations } from '../lib/ferrets/followed-conversation.ts';
 import { harnessFrom } from '../lib/harnesses.ts';
 import { HOOK_CONVERSATION_LIMIT, HookSignalLimiter } from '../lib/hook-signal/limiter.ts';
 import { hookSignalRoutes } from '../lib/runtime/mounts/hook-signal.ts';
 import { callerFerret } from './caller.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
+
+/** How much of the journal's end is asked whether the ferret was in a conversation: a line older than that is a "no". */
+const JOURNAL_WINDOW_BYTES = 4 * 1024 * 1024;
 
 /**
  * A harness's own hook reports about its ferret (Claude's `Stop`, `Notification`, `PreCompact`; Codex's next): a fact the
@@ -40,6 +43,14 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     recordFollowed: async (ferret, from, to, change) =>
       await service.recordFollowedConversation(ferret, from, to, change),
     history: f.appendHistory,
+    heldBefore: async (ferret, conversation) => {
+      const journal = await kernel.state.tail(FerretHistoryFiles, { maxBytes: JOURNAL_WINDOW_BYTES, name: ferret });
+      return journal.records.some(({ type, data }) => {
+        if (type !== 'session.conversation_followed') return false;
+        const { from, to } = data as { readonly from?: unknown; readonly to?: unknown };
+        return from === conversation || to === conversation;
+      });
+    },
     sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
     warn: sentence => f.log.warn(sentence),
   });

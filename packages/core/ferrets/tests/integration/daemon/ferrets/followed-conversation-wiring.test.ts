@@ -6,7 +6,7 @@ import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import type { ApiRequest, CallStanding } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { type TestHost, testHost } from '@ferretry/kernel/testing';
-import { type FerretId, Harnesses, Runners } from '../../../../contract/index.ts';
+import { type ConversationFollowProof, type FerretId, Harnesses, Runners } from '../../../../contract/index.ts';
 import { ConversationLeaseFiles } from '../../../../contract/state.ts';
 import { FAKE_HARNESS_FACTS, FakeHarness, FakeRunner } from '../../../../contract/testing/index.ts';
 import ferrets from '../../../../daemon/index.ts';
@@ -53,6 +53,7 @@ const runnerPlugin = (runner: FakeRunner) =>
   );
 
 const OLD = '0b7e4c1a-1d2f-4c3b-9a8e-7f6d5c4b3a21';
+const SOURCE = '55555555-5555-4555-8555-555555555555';
 
 /** A harness that writes a real conversation id on a start (the fake's own ids are no uuid, so nothing could hold a lease of them). */
 class ConversationHarness extends FakeHarness {
@@ -70,9 +71,10 @@ async function boot() {
   const runner = new FakeRunner();
   const asked: { reported: string; bound: string }[] = [];
   const homes: string[] = [];
+  const control = { proof: { proved: true, cleared: false, size: 10 } as ConversationFollowProof };
   harness.followedConversation = async ({ reported, bound }) => {
     asked.push({ reported, bound });
-    return { proved: true, cleared: false, size: 10 };
+    return control.proof;
   };
   harness.followConversation = async (_ferret, conversation) => {
     homes.push(conversation);
@@ -120,7 +122,7 @@ async function boot() {
       ? undefined
       : (JSON.parse(new TextDecoder().decode(bytes)) as { holder: { pid: number; session: string } });
   };
-  return { host, harness, runner, asked, homes, start, conversationOf, report, until, lease, journal, events };
+  return { host, harness, runner, control, asked, homes, start, conversationOf, report, until, lease, journal, events };
 }
 
 describe('a hook report of another conversation, over the daemon as wired', () => {
@@ -142,6 +144,24 @@ describe('a hook report of another conversation, over the daemon as wired', () =
     expect(w.lease(NEW)?.holder.session).toBe(ferret);
     expect(w.lease(NEW)?.holder.pid).not.toBe(process.pid);
     expect(w.lease(NEW)?.holder.pid).toBeGreaterThanOrEqual(1000);
+  });
+
+  test('the way back is taken onto a conversation the ferret’s own journal names, and never onto another ancestor', async () => {
+    const w = await boot();
+    const ferret = await w.start('/work/a');
+    expect((await w.report(ferret, NEW)).status).toBe(202);
+    await w.until(async () => (await w.journal(ferret)).includes('session.conversation_followed'));
+    w.control.proof = { proved: true, cleared: true, back: true, size: 10 };
+
+    // The source of a fork: the lineage names it, no record in the registry does, and this ferret was never in it.
+    expect((await w.report(ferret, SOURCE)).status).toBe(202);
+    await w.until(async () => (await w.journal(ferret)).includes('session.conversation_not_followed'));
+    expect(await w.conversationOf(ferret)).toBe(NEW);
+    expect(w.lease(SOURCE)).toBeUndefined();
+
+    expect((await w.report(ferret, OLD)).status).toBe(202);
+    await w.until(async () => (await w.conversationOf(ferret)) === OLD);
+    expect(await w.conversationOf(ferret)).toBe(OLD);
   });
 
   test('another ferret’s record that names the conversation refuses it, however well it is proved', async () => {

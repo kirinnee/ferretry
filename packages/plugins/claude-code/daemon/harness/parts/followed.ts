@@ -37,9 +37,9 @@ async function frontOf(root: RootHandle, named: HomeConversation, id: string) {
 }
 
 /**
- * Whether `reported` is a conversation this ferret was in BEFORE the held one (`/clear`, then `/resume` back onto the old one):
- * the same judgment asked the other way round. The HELD conversation's own file says it came from the reported one, by steps
- * this ferret takes itself. Nothing is remembered for it; any doubt, a held file that is gone or unreadable included, is no.
+ * Whether the held conversation came from `reported` (`/clear`, then `/resume` back onto the old one): the same judgment asked
+ * the other way round, of the HELD conversation's own file. It does not say that `reported` was this ferret's (a fork's source
+ * is another's), so the answer is marked `back` and Ferrets asks its journal. Any doubt, a held file that is gone included, is no.
  */
 async function wentBack(root: RootHandle, named: HomeConversation, reported: string, bound: string): Promise<boolean> {
   const held = await frontOf(root, named, bound).catch(() => undefined);
@@ -67,7 +67,8 @@ export const followedPart = (core: ClaudeCore): Serves<'followedConversation' | 
       const judged = judgeFollowed({ records: front.records, reported, bound });
       if (judged.proved) return { proved: true, cleared: judged.cleared, size: front.size };
       // What was said in the held conversation since then is not in the older one, so an earlier conversation is not counted.
-      if (await wentBack(root, named, reported, bound)) return { proved: true, cleared: true, size: front.size };
+      if (judged.unnamed === true && (await wentBack(root, named, reported, bound)))
+        return { proved: true, cleared: true, back: true, size: front.size };
       // A file with no complete record yet, or with no word yet on where it came from, is still being started: looked at again,
       // not refused for good. A file longer than the window has its front written for good, so waiting changes nothing there.
       return refused(judged.why, (judged.pending === true || front.records.length === 0) && front.whole);

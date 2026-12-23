@@ -33,9 +33,12 @@ export type FollowJudgement =
       readonly why: string;
       /** Nothing in the window says where the file came from YET: Claude may not have written its lineage line, so look again. */
       readonly pending?: true;
+      /** The file is in good shape and only does not name the held conversation: it may be an EARLIER one (the way back). */
+      readonly unnamed?: true;
     };
 
 const no = (why: string): FollowJudgement => ({ proved: false, why });
+const unnamed = (why: string): FollowJudgement => ({ proved: false, why, unnamed: true });
 
 /**
  * The steps a ferret takes itself. `background` (a `/fork` outside its pane), anything unknown or an odd entry is no. `resume`
@@ -85,7 +88,10 @@ function judgeLineage(record: Record<string, unknown>, reported: string, bound: 
     steps.push({ id, via });
   }
   const from = steps.findIndex(step => step.id === bound);
-  if (from < 0) return no('the file was not derived from this ferret’s conversation');
+  if (from < 0) {
+    const why = 'the file was not derived from this ferret’s conversation';
+    return steps.every(step => typeof step.id === 'string' && typeof step.via === 'string') ? unnamed(why) : no(why);
+  }
   const taken = steps.slice(from);
   if (!taken.every(step => typeof step.via === 'string' && OWN_STEPS.has(step.via)))
     return no(
@@ -112,14 +118,19 @@ export function judgeFollowed(input: {
   const derived = records.find(record => record.type === 'derived-from');
   if (derived !== undefined) return judgeLineage(derived, reported, bound);
   let namesBound = false;
+  let namesOther = false;
   for (const record of records) {
     const from = forkedFromOf(record);
     if (from === undefined) return no('a record of the file carries a mark that cannot be read');
     if (from === bound) namesBound = true;
-    else if (from !== null) return no('the file was carried from a conversation that is not this ferret’s');
+    else if (from !== null) namesOther = true;
+  }
+  if (namesOther) {
+    const why = 'the file was carried from a conversation that is not this ferret’s';
+    return namesBound ? no(why) : unnamed(why);
   }
   if (namesBound) return { proved: true, cleared: false };
   // Here no record carries a mark (one that names another conversation was refused above): complete records and no lineage line and no mark at all, so the file is still being started (the lineage line may come after
   // the first records), or an older Claude's /clear, which never says. The retry looks again; ten seconds later it is "no".
-  return { proved: false, why: 'the file does not say where it came from yet', pending: true };
+  return { proved: false, why: 'the file does not say where it came from yet', pending: true, unnamed: true };
 }
