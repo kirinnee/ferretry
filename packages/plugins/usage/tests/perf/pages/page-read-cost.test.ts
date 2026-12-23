@@ -7,7 +7,11 @@
  *   - cold: reads until the answer stops changing (the first time anybody looks);
  *   - unchanged: the median of five reads when nothing was written meanwhile (what a timer costs on an idle ferret);
  *   - update: after a few new records were appended, the CPU from the append until an answer shows them (one event's worth).
- * It asserts nothing about speed: it says. `FY_PAGES_MIB` sets the large size (200).
+ * The clean way: `computedAt` is left out of the comparison (it is in every answer, so "the answer stopped changing" never held), the
+ * process is waited on until it is quiet before the unchanged reads, and only the fleet the chosen pages read is built (the 20 running
+ * and 500 ended ferrets only for Insights and Usage). A fourth number is a request that names the tag of the answer it holds
+ * (`tagged`: its status and CPU; a page without a tag says so).
+ * It asserts nothing about speed: it says. `FY_PAGES_MIB` sets the large size (200); `FY_PAGE=context,pack` picks pages.
  */
 import { appendFile, mkdtemp, open, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -124,6 +128,20 @@ interface Page {
   readonly query?: Record<string, string>;
 }
 
+const chosen = (process.env.FY_PAGE ?? '').split(',').filter(name => name !== '');
+const fleetNeeded = chosen.length === 0 || chosen.some(name => name === 'insights' || name === 'usage');
+
+/** Waits until the process has been idle (under 25 ms of CPU in half a second) six times running, or two minutes. */
+async function quiet(): Promise<void> {
+  let calm = 0;
+  const since = performance.now();
+  while (calm < 6 && performance.now() - since < 120_000) {
+    const before = process.cpuUsage();
+    await new Promise(resolve => setTimeout(resolve, 500));
+    calm = cpuMs(before) < 25 ? calm + 1 : 0;
+  }
+}
+
 async function measure(mib: number): Promise<unknown> {
   const root = await mkdtemp(join(tmpdir(), 'page-cost-'));
   const bigPath = join(root, 'big.jsonl');
@@ -143,7 +161,7 @@ async function measure(mib: number): Promise<unknown> {
       login: 'work',
       createdAt: stamp(0),
     });
-  for (let n = 0; n < 20; n += 1)
+  for (let n = 0; n < (fleetNeeded ? 20 : 0); n += 1)
     fake.add({
       id: ferretId(`other-${String(n)}`),
       harness: 'claude-code',
@@ -151,7 +169,7 @@ async function measure(mib: number): Promise<unknown> {
       login: 'work',
       createdAt: stamp(0),
     });
-  for (let n = 0; n < 500; n += 1)
+  for (let n = 0; n < (fleetNeeded ? 500 : 0); n += 1)
     fake.add({
       id: ferretId(`end-${String(n)}`),
       harness: 'claude-code',
@@ -212,9 +230,12 @@ async function measure(mib: number): Promise<unknown> {
     { name: 'insights', path: '/v1/usage/insights', query: { q: 'sum(cost_usd) by (day)', running: 'true' } },
     { name: 'usage', path: '/v1/usage' },
   ];
+  /** The tag of the last read: a page with one is at rest (nothing left to read), whatever the clock draws in a live lane. */
+  let lastTag: string | undefined;
   const read = async (page: Page): Promise<string> => {
     const response = await h.request('GET', page.path, page.query === undefined ? {} : { query: page.query });
-    return JSON.stringify(response.json());
+    lastTag = response.headers.get('etag');
+    return JSON.stringify(response.json(), (key, value: unknown) => (key === 'computedAt' ? undefined : value));
   };
   const result: Record<string, unknown> = {};
   try {
@@ -225,7 +246,7 @@ async function measure(mib: number): Promise<unknown> {
       if (cost.coverage.pending === 0) break;
       await new Promise(resolve => setTimeout(resolve, 25));
     }
-    for (const page of pages) {
+    for (const page of pages.filter(item => chosen.length === 0 || chosen.includes(item.name))) {
       // cold: until the answer stops changing for two reads in a row.
       const coldStart = process.cpuUsage();
       const wall = performance.now();
@@ -234,19 +255,35 @@ async function measure(mib: number): Promise<unknown> {
       let rounds = 0;
       while (steady < 2 && rounds < 120) {
         const body = await read(page);
-        steady = body === last ? steady + 1 : 0;
+        steady = body === last || lastTag !== undefined ? steady + 1 : 0;
         last = body;
         rounds += 1;
       }
       const coldMs = cpuMs(coldStart);
       const coldWallMs = performance.now() - wall;
-      // unchanged: five reads with nothing written.
+      // unchanged: five reads with nothing written, once the process is quiet.
+      await quiet();
       const idle: number[] = [];
       for (let n = 0; n < 5; n += 1) {
         const before = process.cpuUsage();
         await read(page);
         idle.push(cpuMs(before));
       }
+      // tagged: the same read naming the tag of the answer it holds; a page with no tag says so.
+      const tagged = await h.request('GET', page.path, page.query === undefined ? {} : { query: page.query });
+      const etag = tagged.headers.get('etag');
+      const held: number[] = [];
+      let heldStatus = 0;
+      if (etag !== undefined)
+        for (let n = 0; n < 5; n += 1) {
+          const before = process.cpuUsage();
+          const response = await h.request('GET', page.path, {
+            ...(page.query === undefined ? {} : { query: page.query }),
+            headers: { 'if-none-match': etag },
+          });
+          held.push(cpuMs(before));
+          heldStatus = response.status;
+        }
       // update: append a few records, then read until the answer shows them.
       const before = process.cpuUsage();
       await appendFile(bigPath, cycle(bigCycles) + cycle(bigCycles + 1));
@@ -265,6 +302,8 @@ async function measure(mib: number): Promise<unknown> {
         coldWallMs: round(coldWallMs),
         coldRounds: rounds,
         unchangedCpuMs: round(median(idle)),
+        taggedCpuMs: etag === undefined ? 'no tag' : round(median(held)),
+        taggedStatus: etag === undefined ? 'no tag' : heldStatus,
         updateCpuMs: round(updateMs),
         updateShowedChange: changed,
         updateReads: tries,
@@ -285,5 +324,6 @@ test('what one read of each usage page costs the daemon, for a 1 MB and a large 
   console.log(`page-read-cost ${JSON.stringify({ size: 'small', ...(small as object) })}`);
   const large = await measure(Number(process.env.FY_PAGES_MIB ?? 200));
   console.log(`page-read-cost ${JSON.stringify({ size: 'large', ...(large as object) })}`);
-  for (const run of [small, large]) expect(Object.keys((run as { pages: object }).pages)).toHaveLength(6);
+  for (const run of [small, large])
+    expect(Object.keys((run as { pages: object }).pages)).toHaveLength(chosen.length === 0 ? 6 : chosen.length);
 }, 3_000_000);
