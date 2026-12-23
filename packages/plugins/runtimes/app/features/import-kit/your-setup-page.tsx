@@ -22,7 +22,7 @@ import { COPY_LATER, COPY_OFFERED } from '../fleet/setup/copy-offered.ts';
 import { CopySettings } from '../fleet/setup/copy-settings.tsx';
 import { type AccountChanges, useAccountChanges } from '../fleet/shell/apply-change-panel.tsx';
 import { readMachine } from '../fleet/shell/apply-change.ts';
-import { FoundList } from './found-list.tsx';
+import { FoundList, LeftBehindList } from './found-list.tsx';
 import { ImportPartialNote } from './import-partial.tsx';
 import { plural } from './mapping-words.ts';
 import { useApplyImport } from './use-apply-import.ts';
@@ -137,6 +137,12 @@ function ToolChoiceList({
         onChange={id => onChange({ ...choice, mode: id === 'choose' || id === 'fresh' ? id : 'everything' })}
         groups={[{ id: model.harness, label: model.label, options }]}
       />
+      {/* Next brings everything at once, so what does not come is said here too; Choose says it in its own list. */}
+      {choice.mode !== 'everything' || model.leftAlone.said.length === 0 ? null : (
+        <ul className="m-0 flex list-none flex-col gap-2 p-0" data-your-setup-left-behind={model.harness}>
+          <LeftBehindList said={model.leftAlone.said} />
+        </ul>
+      )}
     </section>
   );
 }
