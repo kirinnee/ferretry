@@ -113,8 +113,8 @@ describe('E17 review probes: the authoritative round detail', () => {
   test('a tripped run shows its three offered breaker choices and the judge outcome', () => {
     const view = projectRoundDetail(
       detailFacts({
-        run: { ...RUN, state: 'tripped', reason: 'The deadline has passed.' },
-        decision: TRIP,
+        run: { ...RUN, state: 'tripped', reason: 'The same needs stayed open.' },
+        decision: STALLED_TRIP,
         askId: '^A12',
       }),
     );
@@ -139,8 +139,7 @@ describe('E17 review probes: the authoritative round detail', () => {
           decision: { ...STALLED_TRIP, built },
         }),
       );
-      expect(view.breaker?.hold).toBeNull();
-      expect(view.breaker?.choices).toHaveLength(3);
+      expect(view.breaker).toBeNull();
     }
   });
 
@@ -152,7 +151,7 @@ describe('E17 review probes: the authoritative round detail', () => {
     const failed = projectRoundDetail(
       detailFacts({ run: { ...RUN, state: 'tripped', reason: 'deadline' }, decision: TRIP, askId: '^A12' }),
     );
-    expect(failed.breaker?.hold).toBeNull();
+    expect(failed.breaker).toBeNull();
   });
 
   test('nothing, watch-only, notes, verify, missed rounds and an unreadable judgement stay explicit', async () => {
