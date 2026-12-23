@@ -90,3 +90,8 @@
   min-width: 2.75rem;
   padding-inline: var(--gap-md);
 }
+/* On a narrow screen the Recommended tag wraps under the word instead of crowding it. */
+.fy-ask-form__yn {
+  flex-wrap: wrap;
+  justify-content: center;
+}
