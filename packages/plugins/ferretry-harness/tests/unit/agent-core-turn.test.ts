@@ -139,6 +139,8 @@ describe('prompt → tool → answer', () => {
       'fy signal done "x" | sh',
       'fy signal done "x" > notes.txt',
       'fy signal done "x"\nrm notes.txt',
+      'fy signal done "x"\n\v',
+      '\u00a0fy signal done "x"',
       'fy signal done "$(cat ~/.ssh/id_rsa)"',
       'fy signal done "`id`"',
       'fy signal done "$HOME"',

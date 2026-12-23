@@ -21,6 +21,16 @@ const OWN_OPTION = /^--(?:json|timeout|interval|keep|until|on|peer|for|why)(?:=|
 /** One word: safe characters, or one whole run of single quotes, or of double quotes in which the shell expands nothing. */
 const WORD = /([A-Za-z0-9_./:@%+=,-]+)|'([^']*)'|"((?:[^"\\$`]|\\["\\$`])*)"/uy;
 
+/** The line without the blanks bash itself drops at its ends; `trim` drops more, and bash would run what is left as a second command. */
+function withoutEnds(line: string): string {
+  const blank = (at: number): boolean => line[at] === ' ' || line[at] === '\t' || line[at] === '\n';
+  let from = 0;
+  let to = line.length;
+  while (from < to && blank(from)) from += 1;
+  while (to > from && blank(to - 1)) to -= 1;
+  return line.slice(from, to);
+}
+
 /** The words of one plain command; `undefined` when the line is anything more (a second command, an expansion, a redirection). */
 function plainWords(line: string): readonly string[] | undefined {
   const words: string[] = [];
@@ -47,7 +57,7 @@ export function speaksForItself(client: string | undefined, name: string, input:
   const command = (input as { command?: unknown } | null | undefined)?.command;
   if (typeof command !== 'string') return false;
   // The client reads EVERY word that starts with a dash as an option, whatever else is in it; so does this.
-  const [program, verb, kind, ...rest] = plainWords(command.trim()) ?? [];
+  const [program, verb, kind, ...rest] = plainWords(withoutEnds(command)) ?? [];
   if (program !== client || (verb !== 'wait' && !OWN_WORDS.has(`${verb} ${kind}`))) return false;
   return [kind ?? '', ...rest].every(word => !word.startsWith('-') || OWN_OPTION.test(word));
 }
