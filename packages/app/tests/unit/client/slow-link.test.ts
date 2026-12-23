@@ -48,7 +48,13 @@ describe('jitter is one small pure rule', () => {
 describe('the re-read backoff', () => {
   test('waits a random part of its step (red on base: the whole 2 s)', async () => {
     const transport = flaky(1);
-    const client = new DaemonClient({ transport, surfaces: CORE, rereadAfterMs: [2_000], random: () => 0 });
+    const client = new DaemonClient({
+      transport,
+      surfaces: CORE,
+      rereadAfterMs: [2_000],
+      random: () => 0,
+      openingGraceMs: 0,
+    });
     await client.start();
     expect(client.inventory?.kind).toBe('unreadable');
     await until(() => client.inventory?.kind === 'read', 'the jittered re-read', 1_200);
@@ -60,7 +66,7 @@ describe('the re-read backoff', () => {
 describe('an unreadable list is asked again at once', () => {
   test('when the device comes back online (retryNow), not after the rest of the backoff', async () => {
     const transport = flaky(1);
-    const client = new DaemonClient({ transport, surfaces: CORE, rereadAfterMs: [60_000] });
+    const client = new DaemonClient({ transport, surfaces: CORE, rereadAfterMs: [60_000], openingGraceMs: 0 });
     await client.start();
     expect(client.inventory?.kind).toBe('unreadable');
     client.retryNow();
@@ -71,7 +77,7 @@ describe('an unreadable list is asked again at once', () => {
 
   test('when the feed reopens', async () => {
     const transport = flaky(1);
-    const client = new DaemonClient({ transport, surfaces: CORE, rereadAfterMs: [60_000] });
+    const client = new DaemonClient({ transport, surfaces: CORE, rereadAfterMs: [60_000], openingGraceMs: 0 });
     await client.start();
     client.forPackage('kernel').subscribe({ name: 'kernel.plugins-changed' } as never, () => {});
     transport.openFeed();
