@@ -1893,9 +1893,9 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         const status = async (): Promise<string> => {
           const st = await rig.api(m, 'GET', '/v1/config/status');
           const bud = await rig.api(m, 'GET', '/v1/usage/budgets');
-          const held = /"held"\s*:\s*\[\s*\{|"state"\s*:\s*"held"/u.test(st.text);
-          const lim = /"limits"\s*:\s*(\{[^]*?\}\s*\}\s*\})/u.exec(bud.text)?.[1] ?? '';
-          return `held: ${held}; limits in effect: ${lim.slice(0, 120)}`;
+          const pend = /"pending"\s*:\s*(\[[^\]]*\])/u.exec(st.text)?.[1] ?? '(no pending list)';
+          const lim = /"limits"\s*:\s*(\{"walk":\{[^}]*\}\}\})/u.exec(bud.text)?.[1] ?? '';
+          return `pending changes: ${pend.replace(/\s+/gu, ' ').slice(0, 200)}; limits in effect: ${lim.slice(0, 120)}`;
         };
         const tight = await rig.fy(m, ['login', 'budget', 'walk', '--daily-trigger', '5', '--daily-hard', '10']);
         api.seen(`budget set: exit ${tight.code}`);
