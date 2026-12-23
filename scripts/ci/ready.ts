@@ -22,6 +22,7 @@
  * Exit 0 ONLY when every part that must run ran to its end and was green. A part with no result (never started, killed, crashed)
  * is red. A red part does not stop the others. A preflight that exits 0 without printing its READY line is red too.
  */
+import { createHash } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { cpus, loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -51,6 +52,8 @@ export interface Part {
   readonly dropEnv?: readonly string[];
   /** Why it runs (SIT: which file asked). */
   readonly note?: string;
+  /** The part is NOT run: the quick gates passed it on this very head a few minutes ago (see `quickGatesReuse`). The table says so. */
+  readonly reused?: true;
 }
 
 export interface Result {
@@ -128,6 +131,94 @@ const broken = (id: string, title: string, why: string): Part => ({
   note: why,
 });
 
+/** A part the quick gates already passed on this very head: it runs nothing, says so in its log, and the table names how old the proof is. */
+const reusedPart = (id: string, title: string, minutesAgo: number): Part => {
+  const words = `reused: quick gates, ${String(minutesAgo)} min ago, same head and tree`;
+  return {
+    id,
+    title,
+    start: 'beside',
+    command: ['bash', '-c', `echo "✅ ${words}"`],
+    mustSay: /✅ reused: quick gates/u,
+    note: words,
+    reused: true,
+  };
+};
+
+const sameList = (a: readonly string[] | undefined, b: readonly string[]): boolean =>
+  a !== undefined && a.length === b.length && a.every((id, i) => id === b[i]);
+
+/** The hooks the quick gates ran for tsc and for knip: reuse is only for exactly these lists; a hook list that changed is run as today. */
+export const QUICK_ALONE: readonly string[] = ['typecheck'];
+export const QUICK_FULL: readonly string[] = ['a-deadcode', 'a-deadcode-production'];
+
+/** How old a quick-gates proof may be. */
+export const QUICK_MAX_AGE_S = 15 * 60;
+
+export type Reuse =
+  | { readonly reuse: true; readonly minutesAgo: number }
+  | { readonly reuse: false; readonly why: string };
+
+/**
+ * Whether tsc and both knips need not run again: rami's `quick_gates` (speed/rounds/quick-gates.sh) writes ONE line into the checkout's own
+ * git dir when typecheck, a-deadcode and a-deadcode-production all passed on a head with nothing changed or untracked:
+ * `<head sha> <tree sha> <epoch s> typecheck,a-deadcode,a-deadcode-production bun.lock=<sha256> hooks=<sha256 of .pre-commit-config.yaml>`.
+ * It is deleted at the start of every quick-gates run, so a red run leaves none. The answer is yes only when EVERY one of these holds (read NOW):
+ * the file has exactly that one line; its head is HEAD and its tree is HEAD's tree; the tree is clean now; it is not older than 15 minutes
+ * and not from the future; bun.lock and the hook config hash the same as then (and exist); the old way (`FY_READY_SERIAL=1`) is not asked
+ * and `FY_READY_REUSE` is not `0`. Any doubt is "no", with the reason: the parts then run as before.
+ */
+export const quickGatesReuse = (input: {
+  readonly file: string | undefined;
+  readonly head: string;
+  readonly tree: string;
+  readonly clean: boolean;
+  readonly lockSum: string | undefined;
+  readonly cfgSum: string | undefined;
+  readonly nowS: number;
+  readonly env: Readonly<Record<string, string | undefined>>;
+}): Reuse => {
+  const no = (why: string): Reuse => ({ reuse: false, why });
+  if (input.env.FY_READY_REUSE === '0') return no('FY_READY_REUSE=0');
+  if (input.env.FY_READY_SERIAL === '1') return no('FY_READY_SERIAL=1 is the old way: every part runs');
+  if (input.file === undefined) return no('no quick-gates proof file');
+  const lines = input.file.split('\n').filter(line => line !== '');
+  if (lines.length !== 1) return no('the proof file is not one line');
+  const match =
+    /^([0-9a-f]{40}) ([0-9a-f]{40}) (\d+) typecheck,a-deadcode,a-deadcode-production bun\.lock=([0-9a-f]{64}) hooks=([0-9a-f]{64})$/u.exec(
+      lines[0] ?? '',
+    );
+  if (match === null) return no("the proof line is not the quick gates' own");
+  const [, head, tree, epoch, lock, cfg] = match;
+  if (head !== input.head) return no('the proof is for another head');
+  if (tree !== input.tree) return no('the proof is for another tree');
+  if (!input.clean) return no('the tree has changes or untracked files now');
+  const age = input.nowS - Number(epoch);
+  if (age < 0 || age >= QUICK_MAX_AGE_S)
+    return no(`the proof is ${String(Math.round(age / 60))} min old (or from the future)`);
+  if (input.lockSum === undefined || input.lockSum !== lock) return no('bun.lock changed since');
+  if (input.cfgSum === undefined || input.cfgSum !== cfg) return no('the hook config changed since');
+  return { reuse: true, minutesAgo: Math.floor(age / 60) };
+};
+
+/** The package a file belongs to (`packages/core/<id>`, `packages/plugins/<id>`, or `packages/<name>`), when it is under packages. */
+export const packageOf = (file: string): string | undefined =>
+  /^(packages\/(?:core|plugins)\/[^/]+|packages\/[^/]+)\//u.exec(file)?.[1];
+
+/**
+ * For a "green only alone" line of the preflight: is a test of it in a file this change touches, or in a package it touches? That is the
+ * one case where "load, not the change" may be wrong (a race or a tight limit the change brought in shows only under load), so the table says
+ * "in your change, look at it". `undefined` when it is neither (or the diff could not be read).
+ */
+export const lookAtIt = (line: string, changed: readonly string[] | undefined): string | undefined => {
+  if (changed === undefined) return undefined;
+  const files = [...line.matchAll(/(\S+) › /gu)].map(match => match[1] ?? '');
+  const touched = new Set(changed.map(packageOf).filter((p): p is string => p !== undefined));
+  if (files.some(file => changed.includes(file))) return 'in your change (this file changed), look at it';
+  if (files.some(file => touched.has(packageOf(file) ?? '\0'))) return 'in a package your change touches, look at it';
+  return undefined;
+};
+
 /** The parts of one run, from the hooks CI keeps in `gate-hooks.ts` (`alone`, `full`) and the changed files. A list or a diff that could not be read is `undefined`. */
 export const planParts = (input: {
   readonly alone: readonly string[] | undefined;
@@ -139,6 +230,8 @@ export const planParts = (input: {
   readonly preflightArgs: readonly string[];
   /** The host's compile target for the SIT binary (`COMPILE_TARGETS`), when a compile script changed. */
   readonly compileTarget?: string;
+  /** The quick gates' proof, when `quickGatesReuse` accepted it: tsc and knip are then not run again (and the table says how old it is). */
+  readonly reuse?: { readonly minutesAgo: number };
 }): readonly Part[] => {
   /** Every hook of a list through CI's own runner; one red hook does not stop the next, and the part is red if any was. */
   const chain = (ids: readonly string[]): readonly string[] => [
@@ -149,22 +242,24 @@ export const planParts = (input: {
     ...ids,
   ];
   const hookPart = (id: string, name: string, list: readonly string[] | undefined, own: Partial<Part> = {}): Part =>
-    list === undefined || list.length === 0
-      ? broken(
-          id,
-          name,
-          `the hook list for ${name} could not be read or is empty (bun scripts/ci/gate-hooks.ts): it cannot be judged`,
-        )
-      : {
-          id,
-          title: `${name} (${list.join(', ')})`,
-          start: 'beside',
-          command: chain(list),
-          mustNotSay: SKIPPED_LINE,
-          env: { SKIP: '', READY_VERBOSE: '1' },
-          dropEnv: ['CI', 'PRE_COMMIT_COLOR'],
-          ...own,
-        };
+    input.reuse !== undefined && sameList(list, id === 'tsc' ? QUICK_ALONE : QUICK_FULL)
+      ? reusedPart(id, `${name} (${(list ?? []).join(', ')})`, input.reuse.minutesAgo)
+      : list === undefined || list.length === 0
+        ? broken(
+            id,
+            name,
+            `the hook list for ${name} could not be read or is empty (bun scripts/ci/gate-hooks.ts): it cannot be judged`,
+          )
+        : {
+            id,
+            title: `${name} (${list.join(', ')})`,
+            start: 'beside',
+            command: chain(list),
+            mustNotSay: SKIPPED_LINE,
+            env: { SKIP: '', READY_VERBOSE: '1' },
+            dropEnv: ['CI', 'PRE_COMMIT_COLOR'],
+            ...own,
+          };
   const reason = input.forceSit
     ? 'FY_READY_SIT=1'
     : input.changed === undefined
@@ -605,11 +700,50 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
   return finish();
 };
 
+/** The sha-256 of a file's bytes, `undefined` when it cannot be read. */
+const sumOf = (file: string): string | undefined => {
+  try {
+    return createHash('sha256').update(readFileSync(file)).digest('hex');
+  } catch {
+    return undefined;
+  }
+};
+
+/** Reads what `quickGatesReuse` needs from the checkout it runs in (the working directory), NOW; every read that fails is "no". */
+export const reuseNow = (env: Readonly<Record<string, string | undefined>> = process.env): Reuse => {
+  const head = sh(['git', 'rev-parse', 'HEAD'])?.trim();
+  const tree = sh(['git', 'rev-parse', 'HEAD^{tree}'])?.trim();
+  const gitDir = sh(['git', 'rev-parse', '--absolute-git-dir'])?.trim();
+  const status = sh(['git', 'status', '--porcelain']);
+  if (head === undefined || tree === undefined || gitDir === undefined || status === undefined)
+    return { reuse: false, why: 'git could not be read' };
+  let file: string | undefined;
+  try {
+    file = readFileSync(join(gitDir, 'quick-gates-green'), 'utf8');
+  } catch {
+    file = undefined;
+  }
+  return quickGatesReuse({
+    file,
+    head,
+    tree,
+    clean: status.trim() === '',
+    lockSum: sumOf('bun.lock'),
+    cfgSum: sumOf('.pre-commit-config.yaml'),
+    nowS: Math.floor(Date.now() / 1000),
+    env,
+  });
+};
+
 const main = async (): Promise<number> => {
+  const changed = changedFiles();
+  const reuse = reuseNow();
+  if (!reuse.reuse && reuse.why !== 'no quick-gates proof file') console.log(`quick gates not reused: ${reuse.why}`);
   const parts = planParts({
     alone: listOf('alone'),
     full: listOf('full'),
-    changed: changedFiles(),
+    changed,
+    ...(reuse.reuse ? { reuse: { minutesAgo: reuse.minutesAgo } } : {}),
     sitSources: sitSources(),
     forceSit: process.env.FY_READY_SIT === '1',
     preflightArgs: process.argv.slice(2),
@@ -641,7 +775,12 @@ const main = async (): Promise<number> => {
     );
   if (run.greenAlone.length > 0)
     console.log(
-      `Red beside others, GREEN when run again alone (load, not the change; both results are in the preflight log):\n${run.greenAlone.map(line => `   - ${line}`).join('\n')}`,
+      `Red beside others, GREEN when run again alone (load, not the change; both results are in the preflight log):\n${run.greenAlone
+        .map(line => {
+          const look = lookAtIt(line, changed);
+          return `   - ${line}${look === undefined ? '' : `  <-- ${look}`}`;
+        })
+        .join('\n')}`,
     );
   if (run.notJudged.length > 0)
     console.log(`NOT judged here (the preflight's own list):\n${run.notJudged.map(line => `   - ${line}`).join('\n')}`);
@@ -649,11 +788,15 @@ const main = async (): Promise<number> => {
     `load: 1-minute maximum ${run.loadMax.toFixed(1)} on ${String(cores)} cores; least free memory ${run.memMinGb === undefined ? 'unknown' : `${run.memMinGb.toFixed(1)} GB`}; slow-file gate reds ${String(run.slowFiles.length)}; whole run ${String(run.seconds)} s; ${groupsWords(process.env)}; logs ${run.dir}`,
   );
   for (const line of run.slowFiles) console.log(`   slow file: ${line}`);
+  const look = run.greenAlone.filter(line => lookAtIt(line, changed) !== undefined).length;
+  const reused = parts.filter(part => part.reused === true).map(part => part.id);
   console.log(
-    run.verdict.ok && (run.notJudged.length > 0 || run.greenAlone.length > 0)
+    run.verdict.ok && (run.notJudged.length > 0 || run.greenAlone.length > 0 || reused.length > 0)
       ? `${run.verdict.last} (${[
           run.notJudged.length > 0 ? `${String(run.notJudged.length)} not judged` : '',
           run.greenAlone.length > 0 ? `${String(run.greenAlone.length)} group(s) green only alone` : '',
+          look > 0 ? `${String(look)} of them in your change, look at it` : '',
+          reused.length > 0 ? `${reused.join(' + ')} reused from the quick gates` : '',
         ]
           .filter(word => word !== '')
           .join(', ')})`

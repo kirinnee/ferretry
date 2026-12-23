@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -17,6 +18,10 @@ import {
   slowFilesOf,
   freeGbOf,
   greenAloneOf,
+  lookAtIt,
+  packageOf,
+  quickGatesReuse,
+  reuseNow,
   stateOf,
 } from './ready.ts';
 
@@ -533,5 +538,160 @@ describe('what the table keeps beside the seconds', () => {
       freeGb: () => (free -= 30),
     });
     expect(ran.memMinGb).toBeLessThan(60);
+  });
+});
+
+describe('"green only alone" in your own change says so', () => {
+  const line =
+    'unit group a: green alone, red beside others: packages/plugins/board/tests/unit/work/x.test.ts › it (first run: red; alone: 3 tests, all green)';
+
+  test('a package is the first two path parts under packages/core and packages/plugins, one part under the others', () => {
+    expect(packageOf('packages/plugins/board/daemon/a.ts')).toBe('packages/plugins/board');
+    expect(packageOf('packages/core/ferrets/contract/b.ts')).toBe('packages/core/ferrets');
+    expect(packageOf('packages/app/src/c.ts')).toBe('packages/app');
+    expect(packageOf('scripts/ci/ready.ts')).toBeUndefined();
+  });
+
+  test('the test file itself is in the diff: look at it', () => {
+    expect(lookAtIt(line, ['packages/plugins/board/tests/unit/work/x.test.ts'])).toContain('this file changed');
+  });
+
+  test('another file of the same package is in the diff: look at it', () => {
+    expect(lookAtIt(line, ['packages/plugins/board/daemon/work.ts'])).toContain('package your change touches');
+  });
+
+  test('a test in a package the diff does not touch is load, not your change: nothing is said', () => {
+    expect(lookAtIt(line, ['packages/plugins/warden/daemon/a.ts', 'scripts/ci/ready.ts'])).toBeUndefined();
+  });
+
+  test('a diff that could not be read says nothing (it never claims a test is yours)', () => {
+    expect(lookAtIt(line, undefined)).toBeUndefined();
+  });
+
+  test('every case of a line with several is looked at', () => {
+    const many =
+      'unit group a: green alone, red beside others: packages/core/kernel/tests/unit/a.test.ts › one; packages/plugins/board/tests/unit/b.test.ts › two (first run: red)';
+    expect(lookAtIt(many, ['packages/plugins/board/daemon/x.ts'])).toBeDefined();
+  });
+});
+
+describe('tsc and both knips the quick gates just passed are not run again', () => {
+  const head = 'a'.repeat(40);
+  const tree = 'b'.repeat(40);
+  const lock = 'c'.repeat(64);
+  const cfg = 'd'.repeat(64);
+  const now = 1_800_000_000;
+  const fileAt = (
+    age: number,
+    over: Partial<Record<'head' | 'tree' | 'gates' | 'lock' | 'cfg', string>> = {},
+  ): string =>
+    `${over.head ?? head} ${over.tree ?? tree} ${String(now - age)} ${over.gates ?? 'typecheck,a-deadcode,a-deadcode-production'} bun.lock=${over.lock ?? lock} hooks=${over.cfg ?? cfg}\n`;
+  const good = { file: fileAt(240), head, tree, clean: true, lockSum: lock, cfgSum: cfg, nowS: now, env: {} };
+
+  test('same head and tree, clean, 4 minutes old, the same lock and hook config: reused, and its age is named', () => {
+    expect(quickGatesReuse(good)).toEqual({ reuse: true, minutesAgo: 4 });
+  });
+
+  test('every doubt is "run as today": no file, another head, another tree, a dirty tree, an old or future proof, a changed lock or hook config', () => {
+    const no = (over: Partial<typeof good>): boolean => quickGatesReuse({ ...good, ...over }).reuse;
+    expect(no({ file: undefined })).toBe(false);
+    expect(no({ file: fileAt(240, { head: 'e'.repeat(40) }) })).toBe(false);
+    expect(no({ file: fileAt(240, { tree: 'e'.repeat(40) }) })).toBe(false);
+    expect(no({ clean: false })).toBe(false);
+    expect(no({ file: fileAt(15 * 60) })).toBe(false);
+    expect(no({ file: fileAt(-5) })).toBe(false);
+    expect(no({ lockSum: 'e'.repeat(64) })).toBe(false);
+    expect(no({ lockSum: undefined })).toBe(false);
+    expect(no({ cfgSum: 'e'.repeat(64) })).toBe(false);
+    expect(no({ cfgSum: undefined })).toBe(false);
+    expect(no({ file: fileAt(240, { gates: 'typecheck' }) })).toBe(false);
+    expect(no({ file: `${fileAt(240)}${fileAt(240)}` })).toBe(false);
+    expect(no({ file: 'garbage\n' })).toBe(false);
+  });
+
+  test('FY_READY_REUSE=0 and the old way (FY_READY_SERIAL=1) never reuse', () => {
+    expect(quickGatesReuse({ ...good, env: { FY_READY_REUSE: '0' } }).reuse).toBe(false);
+    expect(quickGatesReuse({ ...good, env: { FY_READY_SERIAL: '1' } }).reuse).toBe(false);
+  });
+
+  test('the plan: tsc and knip become reused parts that run nothing, say how old the proof is, and a changed hook list is run as today', async () => {
+    const base = {
+      alone: ['typecheck'],
+      full: ['a-deadcode', 'a-deadcode-production'],
+      preflightArgs: [],
+      changed: [],
+      forceSit: false,
+    };
+    const parts = planParts({ ...base, reuse: { minutesAgo: 4 } });
+    const tsc = parts.find(p => p.id === 'tsc');
+    const knip = parts.find(p => p.id === 'knip');
+    expect(tsc?.reused).toBe(true);
+    expect(knip?.reused).toBe(true);
+    expect(tsc?.note).toBe('reused: quick gates, 4 min ago, same head and tree');
+    const ran = await runParts(
+      [part('preflight', 'echo "✅ READY: ok"', { mustSay: /✅ READY/u }), ...parts.filter(p => p.reused === true)],
+      rig(),
+    );
+    expect(ran.verdict.ok).toBe(true);
+    expect(ran.verdict.table).toContain('reused: quick gates, 4 min ago');
+    const other = planParts({ ...base, alone: ['typecheck', 'another-hook'], reuse: { minutesAgo: 4 } });
+    expect(other.find(p => p.id === 'tsc')?.reused).toBeUndefined();
+    expect(planParts(base).find(p => p.id === 'tsc')?.reused).toBeUndefined();
+  });
+
+  test('THE PLANT: a change after the proof was written makes the checkout dirty, so reuse is refused and the part runs and goes RED', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ready-reuse-'));
+    const git = (...args: string[]): string => {
+      const done = Bun.spawnSync(['git', '-C', dir, ...args], { stdout: 'pipe', stderr: 'pipe' });
+      return done.stdout.toString().trim();
+    };
+    git('init', '-q');
+    git('config', 'user.email', 'r@example.test');
+    git('config', 'user.name', 'r');
+    writeFileSync(join(dir, 'bun.lock'), 'lock');
+    writeFileSync(join(dir, '.pre-commit-config.yaml'), 'hooks');
+    writeFileSync(join(dir, 'a.ts'), 'export const a: number = 1;\n');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'one');
+    const sum = (text: string): string => createHash('sha256').update(text).digest('hex');
+    const proof = `${git('rev-parse', 'HEAD')} ${git('rev-parse', 'HEAD^{tree}')} ${String(Math.floor(Date.now() / 1000) - 60)} typecheck,a-deadcode,a-deadcode-production bun.lock=${sum('lock')} hooks=${sum('hooks')}\n`;
+    writeFileSync(join(dir, '.git', 'quick-gates-green'), proof);
+    const here = process.cwd();
+    process.chdir(dir);
+    try {
+      expect(reuseNow({})).toEqual({ reuse: true, minutesAgo: 1 });
+      // the plant: a type error after the file was written
+      writeFileSync(join(dir, 'a.ts'), 'export const a: number = "x";\n');
+      const refused = reuseNow({});
+      expect(refused.reuse).toBe(false);
+      // so the plan keeps the real tsc part, and a failing hook is red, not "reused green"
+      const base = {
+        alone: ['typecheck'],
+        full: ['a-deadcode', 'a-deadcode-production'],
+        preflightArgs: [],
+        changed: [],
+        forceSit: false,
+      };
+      const plan = planParts({ ...base, ...(refused.reuse ? { reuse: { minutesAgo: 1 } } : {}) });
+      expect(plan.find(p => p.id === 'tsc')?.reused).toBeUndefined();
+      const ran = await runParts(
+        [
+          part('preflight', 'echo "✅ READY: ok"', { mustSay: /✅ READY/u }),
+          part('tsc', 'echo "error TS2322"; exit 1'),
+        ],
+        rig(),
+      );
+      expect(ran.verdict.red).toEqual(['tsc']);
+      // an untracked file refuses it too, and a deleted proof file does as well
+      git('checkout', '--', 'a.ts');
+      expect(reuseNow({}).reuse).toBe(true);
+      writeFileSync(join(dir, 'new.ts'), 'x');
+      expect(reuseNow({}).reuse).toBe(false);
+      rmSync(join(dir, 'new.ts'));
+      rmSync(join(dir, '.git', 'quick-gates-green'));
+      expect(reuseNow({}).reuse).toBe(false);
+    } finally {
+      process.chdir(here);
+    }
   });
 });
