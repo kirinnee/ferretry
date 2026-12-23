@@ -11,6 +11,20 @@ export interface WheelIo {
   readonly now: () => number;
 }
 
+/** The page's position once it has moved off `from`, or `from` itself after `limit` ms of looking every 40 ms. */
+export const waitForMove = async (
+  io: Pick<WheelIo, 'position' | 'pause'>,
+  from: number,
+  limit: number,
+): Promise<number> => {
+  let at = from;
+  for (let waited = 0; waited < limit && at === from; waited += 40) {
+    await io.pause(40);
+    at = await io.position();
+  }
+  return at;
+};
+
 /**
  * ONE WHEEL POINT: wheel down, then up if down did nothing, and WAIT FOR THE EFFECT, not for a clock: the page moves some frames later,
  * which on a loaded machine is more than any fixed wait. A page that never moves waits the whole patience and stays where it was
@@ -27,10 +41,7 @@ export const probeWheel = async (
     if (at !== from) break;
     const sent = io.now();
     await io.wheel(step);
-    for (let waited = 0; waited < patience && at === from; waited += 40) {
-      await io.pause(40);
-      at = await io.position();
-    }
+    at = await waitForMove(io, from, patience);
     if (at !== from) tookMs = Math.round(io.now() - sent);
   }
   return { at, tookMs };

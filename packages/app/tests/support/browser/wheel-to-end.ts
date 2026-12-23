@@ -7,7 +7,7 @@
  * Neither shows in `scrollWidth`, and neither shows with a script that sets `scrollTop`: only a real wheel over the content does.
  */
 import type { Page } from 'playwright-core';
-import { firstStuckShare, probeWheel } from '../wheel-probe.ts';
+import { firstStuckShare, probeWheel, waitForMove } from '../wheel-probe.ts';
 
 export interface WheelEnd {
   /** How far the wheel moved the page, in pixels, summed over every scroller. 0 is a page that does not scroll. */
@@ -25,6 +25,10 @@ export interface WheelEnd {
 
 /** How long a wheel may take to move a page before it is called stuck (a real page answers in a few frames; a loaded machine in a few seconds). */
 const PATIENCE_MS = 3_000;
+/** How long the first wheel of a run may take to move the page before the run says it moved nothing. */
+const FIRST_TURN_MS = 1_000;
+/** How long the page may stay still before it is taken to have stopped moving. */
+const SETTLE_MS = 600;
 /** A wheel that took longer than this to move the page is printed, so the next red explains itself. */
 const SLOW_MS = 400;
 
@@ -81,6 +85,10 @@ export const wheelToEnd = async (tab: Page, options: { readonly patienceMs?: num
       ? spots
       : [{ x: (tab.viewportSize()?.width ?? 390) / 2, y: (tab.viewportSize()?.height ?? 420) / 2 }];
   let at = await position(tab);
+  const pageIo = {
+    position: async () => await position(tab),
+    pause: async (ms: number) => await tab.waitForTimeout(ms),
+  };
   /** Wheel one way over one spot until nothing moves; the distance it went. */
   const run = async (spot: { x: number; y: number }, step: number): Promise<number> => {
     await tab.mouse.move(spot.x, spot.y);
@@ -88,8 +96,8 @@ export const wheelToEnd = async (tab: Page, options: { readonly patienceMs?: num
     const from = at;
     for (let turn = 0; turn < 80 && still < 2; turn += 1) {
       await tab.mouse.wheel(0, step);
-      await tab.waitForTimeout(90);
-      const now = await position(tab);
+      // The first turn of a run waits for the page to answer at all (a slow page is not a page that does not scroll); the next ones follow it.
+      const now = await waitForMove(pageIo, at, turn === 0 ? FIRST_TURN_MS : 90);
       still = now === at ? still + 1 : 0;
       at = now;
     }
@@ -140,6 +148,13 @@ export const wheelToEnd = async (tab: Page, options: { readonly patienceMs?: num
   if (stuckShare !== null) stuck = Math.round(stuckShare * 100) + ' % down the window (waited ' + patience + ' ms)';
   for (const spot of places) travelled += await run(spot, 600);
   if (travelled === 0) for (const spot of places) travelled += await run(spot, -600);
+  // A page that answers late is still moving when the wheel stops: let what it was sent land before the end of the page is judged.
+  for (let settle = 0; settle < 10; settle += 1) {
+    const landed = await waitForMove(pageIo, at, SETTLE_MS);
+    if (landed === at) break;
+    travelled += Math.abs(landed - at);
+    at = landed;
+  }
   const end = await tab.evaluate(() => {
     let lastBottom = 0;
     let last = '';

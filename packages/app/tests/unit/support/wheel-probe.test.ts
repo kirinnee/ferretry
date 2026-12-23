@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { firstStuckShare, probeWheel, type WheelIo } from '../../support/wheel-probe.ts';
+import { firstStuckShare, probeWheel, type WheelIo, waitForMove } from '../../support/wheel-probe.ts';
 
 /** A pretend page: its position moves `answersAfterMs` after a wheel (never, when null), on a pretend clock the pauses advance. */
 const pretendPage = (answersAfterMs: number | null) => {
@@ -52,6 +52,22 @@ describe('probeWheel: a slow page is not a stuck page', () => {
     expect(result.at).toBe(0);
     expect(result.tookMs).toBeNull();
     expect(page.pauses.reduce((sum, ms) => sum + ms, 0)).toBeGreaterThanOrEqual(600);
+  });
+});
+
+describe('waitForMove: looks every 40 ms and gives up at the limit', () => {
+  it('returns the new position as soon as the page has moved', async () => {
+    const page = pretendPage(100);
+    expect(await waitForMove(page.io, 0, 1_000)).toBe(0);
+    await page.io.wheel(120);
+    const moved = await waitForMove(page.io, 0, 1_000);
+    expect(moved).toBe(120);
+  });
+
+  it('gives back where it started when nothing moves within the limit, after looking limit / 40 times', async () => {
+    const page = pretendPage(null);
+    expect(await waitForMove(page.io, 0, 400)).toBe(0);
+    expect(page.pauses).toHaveLength(10);
   });
 });
 
