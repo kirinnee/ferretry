@@ -400,7 +400,11 @@ function SessionCostBody({
         return { status: 'not-counted', ferret: money.ownRunning ? 'running' : 'ended', routeAnswered: true };
       const ready = {
         status: 'ready',
-        cost: shown === undefined ? undefined : sessionCost(shown, [], false),
+        // An ended row of a ferret that has been resumed describes the run before: its split, tokens and context are not shown beside the live money.
+        cost:
+          shown === undefined || (money.ownRunning && shown.state !== 'running')
+            ? undefined
+            : sessionCost(shown, [], false),
         money,
         live: money.running || shown?.state === 'running',
         mayHaveArchived: startedLongAgo(shown),

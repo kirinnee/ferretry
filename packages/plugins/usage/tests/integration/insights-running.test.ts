@@ -11,6 +11,7 @@ import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import { testHost } from '@ferretry/kernel/testing';
 import type { ContextEventPage } from '@ferretry/plugin-conversation/contract';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
+import type { ModelPriceCatalog } from '@ferretry/plugin-logins/contract';
 import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import { ok } from '@ferretry/std';
 import { type AnalyticsResponse, LiveCostSchema } from '../../contract/index.ts';
@@ -31,7 +32,31 @@ const PAGE: ContextEventPage = {
 
 const RUNNING = 60;
 
-async function boot(running: number, ended: number, config: Record<string, unknown> = {}) {
+/** The one model the invented transcript names, priced: $3 per million uncached input, $15 per million output. */
+const PRICES: readonly ModelPriceCatalog[] = [
+  {
+    id: 'anthropic',
+    claude: {
+      models: [
+        {
+          id: 'sonnet-x',
+          price: {
+            provider: 'anthropic',
+            input: 3,
+            output: 15,
+            cacheRead: 0.3,
+            cacheWrite5m: 3.75,
+            cacheWrite1h: 6,
+            source: 'https://prices.example.test/catalog',
+            verified: '2026-01-01',
+          },
+        },
+      ],
+    },
+  },
+];
+
+async function boot(running: number, ended: number, config: Record<string, unknown> = {}, priced = false) {
   const ferrets = new FakeFerrets();
   for (let n = 0; n < running; n += 1)
     ferrets.add({ id: ferretId(`run-${String(n)}`), state: 'working', login: 'work' });
@@ -44,9 +69,11 @@ async function boot(running: number, ended: number, config: Record<string, unkno
       return ok(options?.from === undefined || options.from === 0 ? PAGE : { ...PAGE, from: options.from, events: [] });
     },
   };
+  const logins = fakeLogins([sampleLogin('work')]);
+  if (priced) logins.setModelPrices(PRICES);
   const h = await testHost({
     plugins: [usage],
-    fakes: { ferrets, conversation, logins: fakeLogins([sampleLogin('work')]), vault: new FakeVault() },
+    fakes: { ferrets, conversation, logins, vault: new FakeVault() },
     ...(Object.keys(config).length === 0 ? {} : { config }),
   });
   return { h, ferrets, reads };
@@ -255,9 +282,12 @@ describe("one running ferret's own page (GET /v1/usage/insights?session=<id>&run
   };
 
   test('shows the SAME number as the Info panel (the cost route) and the budget for the same ferret at the same moment', async () => {
-    const w = await boot(1, 0, {
-      'usage.yaml': { budgets: { work: { daily: { trigger: 5000, hard: 10000 } } }, timeZone: 'UTC' },
-    });
+    const w = await boot(
+      1,
+      0,
+      { 'usage.yaml': { budgets: { work: { daily: { trigger: 5000, hard: 10000 } } }, timeZone: 'UTC' } },
+      true,
+    );
     await costRead(w);
     await w.h.runJob('usage-budget');
     await new Promise(resolve => setTimeout(resolve, 30));
@@ -281,7 +311,7 @@ describe("one running ferret's own page (GET /v1/usage/insights?session=<id>&run
   });
 
   test("NAMES the children of a parent with two children (one ended) and the page's sum is the cost route's, to the micro-dollar", async () => {
-    const w = await boot(0, 0);
+    const w = await boot(0, 0, {}, true);
     w.ferrets.add({ id: ferretId('lead'), state: 'working', login: 'work' });
     w.ferrets.add({ id: ferretId('kid-a'), state: 'working', login: 'work', parent: ferretId('lead') });
     w.ferrets.add({ id: ferretId('kid-b'), state: 'stopped', login: 'work', parent: ferretId('lead') });

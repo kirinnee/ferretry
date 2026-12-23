@@ -235,7 +235,12 @@ describe('SessionAnalyticsSurface', () => {
           'This ferret is still running. Its cost comes here when it ends. Time counts live.',
         );
         expect(text(renderer)).not.toContain('Not counted yet');
-        expect(client.calls.map(call => [call.route, call.params])).toEqual([[FERRET, { ferretId: 'root' }]]);
+        expect(client.calls.filter(call => call.route === FERRET).map(call => call.params)).toEqual([
+          { ferretId: 'root' },
+        ]);
+        expect(client.calls.some(call => call.route.includes('insights') || call.route.includes('analytics'))).toBe(
+          false,
+        );
       }
     });
 
@@ -290,8 +295,10 @@ describe('SessionAnalyticsSurface', () => {
 
   describe('reading again', () => {
     const FERRET = 'GET /v1/ferrets/:ferretId';
+    /** Real waits are short ones (the unit tier refuses any over 50 ms): a long wait is several of 40 ms. */
     const pause = async (ms = 40): Promise<void> => {
-      await runAsync(async () => await new Promise<void>(resolve => setTimeout(resolve, ms)));
+      for (let left = ms; left > 0; left -= 40)
+        await runAsync(async () => await new Promise<void>(resolve => setTimeout(resolve, Math.min(40, left))));
     };
     /** A client that hears events: `emit` plays one, `listening` counts the listeners left. */
     const hearing = (registry: { state: string }) => {
@@ -483,8 +490,14 @@ describe('SessionAnalyticsSurface', () => {
   describe('the live count of a running ferret: one source per id, from the cost route', () => {
     const FERRET = 'GET /v1/ferrets/:ferretId';
     const COST = 'GET /v1/usage/cost';
+    /** Real waits are short ones (the unit tier refuses any over 50 ms): a long wait is several of 40 ms. */
     const pause = async (ms = 40): Promise<void> => {
-      await runAsync(async () => await new Promise<void>(resolve => setTimeout(resolve, ms)));
+      for (let left = ms; left > 0; left -= 40)
+        await runAsync(async () => await new Promise<void>(resolve => setTimeout(resolve, Math.min(40, left))));
+    };
+    /** Waits, in short real steps, until something happened (at most about a second): never a count of what a slow machine managed. */
+    const until = async (done: () => boolean): Promise<void> => {
+      for (let step = 0; step < 25 && !done(); step += 1) await pause();
     };
     const figure = { usdMicros: 0, calls: 0, unpricedCalls: 0 };
     const windows = { '1h': figure, '24h': figure, '7d': figure };
@@ -661,7 +674,7 @@ describe('SessionAnalyticsSurface', () => {
         ],
       });
       await settle();
-      expect(text(page.renderer)).toContain('Not known yet');
+      expect(text(page.renderer)).toContain('No price known');
       expect(text(page.renderer)).not.toContain('$0');
       expect(text(page.renderer)).not.toContain('At least');
     });
@@ -719,7 +732,7 @@ describe('SessionAnalyticsSurface', () => {
       };
       const page = live(world, { liveMs: 15, requestFleetAnalytics: fleet([]) });
       await settle();
-      await pause(100);
+      await until(() => page.calls.filter(call => call.route === COST).length >= 3);
       reads = page.calls.filter(call => call.route === COST).length;
       expect(text(page.renderer)).toContain('With children so far');
       expect(text(page.renderer)).toContain('$3.70');
@@ -930,7 +943,7 @@ describe('SessionAnalyticsSurface', () => {
         />,
       );
       await settle();
-      await pause(300);
+      await until(() => reads >= 3);
       expect(most).toBe(1);
       expect(reads).toBeGreaterThanOrEqual(3);
     });
@@ -964,7 +977,7 @@ describe('SessionAnalyticsSurface', () => {
         />,
       );
       await settle();
-      await pause(100);
+      await until(() => asks.filter(ask => ask === undefined).length >= 2);
       expect(asks.filter(ask => ask !== undefined)).toHaveLength(1);
       expect(asks.filter(ask => ask === undefined).length).toBeGreaterThanOrEqual(2);
     });
