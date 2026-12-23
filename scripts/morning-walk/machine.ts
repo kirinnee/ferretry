@@ -1088,7 +1088,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           (process.argv.includes('--s20') ? process.argv[process.argv.indexOf('--s20') + 1] : undefined) ??
           process.env.MW_S20 ??
           'both'; // lead | owner | both: which column of the early-send table to run
-        const KIND = COL === 'blocker' ? 'blocker' : 'action'; // the kind of the lead's fy send: a blocker is not held
+        const KIND = COL === 'blocker' || COL === 'ob' ? 'blocker' : 'action'; // the kind of the lead's fy send: a blocker is not held
         const dir = join(rig.work, 'early');
         mkdirSync(dir, { recursive: true });
         const script = join(dir, 'early.sh');
@@ -1143,7 +1143,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
             );
           const finished = Date.now();
           // the OWNER column: "+ New ferret" in the app, Start, then a message typed in that ferret's chat d s after the click
-          for (let r = 1; (COL === 'owner' || COL === 'both') && r <= 3; r++) {
+          for (let r = 1; (COL === 'owner' || COL === 'both' || COL === 'ob') && r <= 3; r++) {
             const name = `Owner ${d}-${r}`;
             const first = `Say hello, first task ${d}-${r}.`;
             const later = `owner early ${d}-${r}`;

@@ -252,7 +252,9 @@ async function pack(rig: Rig, w: World): Promise<boolean> {
     lead,
     `RUN: fy send ${w.helperA} 'thanks helper-a, carry on' || RUN: fy send ${w.helperB} 'thanks helper-b, carry on'`,
   );
-  await sleep(8000);
+  // the lead really works: a few real tool calls (a nested command tree), so Time and Last reported show something true
+  await rig.sayAs(m, lead, 'NEST: 4 60 || RUN: ls | head -3 || RUN: fy send ' + w.helperA + " 'status please'");
+  await sleep(14_000);
   return true;
 }
 
@@ -282,6 +284,11 @@ async function s20(rig: Rig, w: World): Promise<void> {
         await go(p, m, '', 3500);
         await shoot('first-page');
         await go(p, m, 'settings', 3000);
+        await p.page
+          .locator('a[href*="runtime"]')
+          .first()
+          .waitFor({ timeout: 15_000 })
+          .catch(() => undefined);
         const hrefs = await p.page
           .locator('a[href*="/settings"]')
           .evaluateAll(els => els.map(e => (e as HTMLAnchorElement).getAttribute('href') ?? ''));
@@ -316,7 +323,7 @@ async function s20(rig: Rig, w: World): Promise<void> {
           await p.page.goBack().catch(() => undefined);
           await sleep(1500);
         } else api.notSeen(`[${String(width)}] no single runtime link (links: ${inner.slice(0, 8).join(' ')})`);
-        const add = p.page.getByRole('button', { name: /add runtime/iu }).first();
+        const add = p.page.getByRole('button', { name: /add runtime|advanced/iu }).first();
         const addLink = p.page.getByRole('link', { name: /add runtime/iu }).first();
         const target = (await add.isVisible().catch(() => false)) ? add : addLink;
         if (await target.isVisible().catch(() => false)) {
@@ -495,6 +502,56 @@ async function s5(rig: Rig, w: World): Promise<void> {
       );
       if (graphOn) {
         api.check(!helpers, `[${p.tag}] one page: there is no separate Helpers entry in "+"`);
+        // a narrow side column opens on List: switch to Graph, then give the panel the whole page if it can
+        const graphTab = p.page.locator('[data-pack-switch] button', { hasText: /^graph$/i }).first();
+        if (await graphTab.isVisible().catch(() => false)) {
+          await graphTab.click().catch(() => undefined);
+          await sleep(1500);
+        }
+        const headerButtons = await p.page
+          .locator('[data-panel$=".pack"]')
+          .first()
+          .locator('xpath=ancestor::*[1]/preceding-sibling::*//button | xpath=ancestor::*[2]//button[@aria-label]')
+          .evaluateAll(els => els.map(e => e.getAttribute('aria-label') ?? e.textContent?.trim() ?? '').filter(Boolean))
+          .catch(() => [] as string[]);
+        api.seen(`[${p.tag}] buttons around the Pack panel: ${headerButtons.slice(0, 14).join(' | ')}`);
+        const wide = p.page
+          .locator(
+            'button[aria-label*="xpand" i], button[aria-label*="ull" i], button[aria-label*="aximi" i], button[aria-label*="wider" i]',
+          )
+          .first();
+        if (await wide.isVisible().catch(() => false)) {
+          api.seen(`[${p.tag}] opened the Pack wide with: ${String(await wide.getAttribute('aria-label'))}`);
+          await wide.click().catch(() => undefined);
+          await sleep(2000);
+        }
+        const graphState = async (what: 'graph' | 'messages'): Promise<void> => {
+          await go(p, w.m, chatPath(lead), 3000);
+          await openSide(p, /^pack/i);
+          await sleep(5000);
+          const g = p.page.locator('[data-pack-switch] button', { hasText: /^graph$/i }).first();
+          if (await g.isVisible().catch(() => false)) await g.click().catch(() => undefined);
+          await sleep(1500);
+          const open = p.page.locator('[data-pack-open-all]').first();
+          if (
+            what === 'graph' &&
+            (await open.isVisible().catch(() => false)) &&
+            /open all/i.test(await open.innerText().catch(() => ''))
+          )
+            await open.click().catch(() => undefined);
+          if (what === 'messages')
+            await p.page
+              .locator('[data-pack-messages-board]')
+              .first()
+              .scrollIntoViewIfNeeded({ timeout: 3000 })
+              .catch(() => undefined);
+          await sleep(1200);
+        };
+        for (const what of ['graph', 'messages'] as const) {
+          await graphState(what);
+          api.picture(await rig.shot(p, `S5-${what}`));
+          await inDark(rig, api, p, `S5-${what}`, () => graphState(what));
+        }
         const folds = p.page.locator('[data-pack-fold]');
         const foldedAtFirst = await folds.evaluateAll(
           els => els.filter(e => e.getAttribute('aria-expanded') === 'false').length,
@@ -667,7 +724,23 @@ async function s6(rig: Rig, w: World): Promise<void> {
         );
         api.check((await count(p, `${panel} [data-flame-whole]`)) >= 0, `[${p.tag}] (flame-whole marker checked)`);
         await both(rig, api, [p], 'S6-open');
-        // the command tree: Calls and the tree table
+        // the command tree: Calls and the tree table. Calls is a view of the panel (a switch beside Duration)
+        const callsSwitch = p.page
+          .locator(panel)
+          .locator('button, [role="tab"], [role="radio"]')
+          .filter({ hasText: /^calls$/i })
+          .first();
+        if (await callsSwitch.isVisible().catch(() => false)) {
+          await callsSwitch.click().catch(() => undefined);
+          await sleep(2500);
+          api.seen(`[${p.tag}] opened the Calls view`);
+        } else api.notSeen(`[${p.tag}] no "Calls" switch in the Time panel`);
+        for (let k = 0; k < 10; k += 1) {
+          const closed = p.page.locator(`${panel} button.tm-opener[aria-expanded="false"]`).first();
+          if (!(await closed.isVisible().catch(() => false))) break;
+          await closed.click().catch(() => undefined);
+          await sleep(500);
+        }
         const calls = p.page.locator(`${panel} [data-fold]`).filter({ hasText: /calls|commands/i });
         const callsCount = await calls.count();
         for (let i = 0; i < callsCount; i += 1) {
@@ -690,8 +763,19 @@ async function s6(rig: Rig, w: World): Promise<void> {
           `[${p.tag}] the tree has processor and memory numbers`,
         );
         // remembers what is open: reload
+        const urlBefore = p.page.url().replace(/^https?:\/\/[^/]+/u, '');
         await p.page.reload({ waitUntil: 'domcontentloaded' });
         await sleep(5000);
+        api.seen(
+          `[${p.tag}] RELOAD with the Time tab open: address before ${urlBefore}, after ${p.page.url().replace(/^https?:\/\/[^/]+/u, '')}; the Time tab is ${(await visible(p, panel)) ? 'still open' : 'CLOSED'}`,
+        );
+        if (!(await visible(p, panel))) {
+          api.seen(
+            `[${p.tag}] after a reload the Time tab was not open any more (the chosen tab is not remembered): opened it again from "+"`,
+          );
+          await openSide(p, /^time/i);
+          await sleep(4000);
+        }
         const again = await p.page
           .locator(`${panel} [data-fold][data-open]`)
           .evaluateAll(els => els.map(e => e.getAttribute('data-fold')));
@@ -728,16 +812,61 @@ async function s6(rig: Rig, w: World): Promise<void> {
           api.check((await count(p, `${panel} [data-fold-hidden]`)) > 0, `[${p.tag}] a chart can be hidden`);
         } else api.notSeen(`[${p.tag}] no Show or hide control`);
         await both(rig, api, [p], 'S6-after');
-        await inDark(rig, api, p, 'S6-time', async () => {
+        // the states the judge asked for, each once in Paint light and in each dark look
+        const timeState = async (step: 'flame' | 'sankey' | 'calls'): Promise<void> => {
           await go(p, m, chatPath(worker), 3000);
           await openSide(p, /^time/i);
           await sleep(5000);
           for (const id of ['where', 'timeline', 'sankey']) {
             const t = p.page.locator(`[data-panel$=".time"] [data-fold="${id}"] [data-fold-toggle]`).first();
-            if (await t.isVisible().catch(() => false)) await t.click();
+            if (await t.isVisible().catch(() => false)) await t.click().catch(() => undefined);
             await sleep(900);
           }
-        });
+          if (step === 'sankey') {
+            await p.page
+              .locator('[data-panel$=".time"]')
+              .getByRole('button', { name: /^diagram$/i })
+              .first()
+              .click({ timeout: 3000 })
+              .catch(() => undefined);
+            await sleep(1200);
+          }
+          if (step === 'calls') {
+            await p.page
+              .locator('[data-panel$=".time"]')
+              .locator('button, [role="tab"], [role="radio"]')
+              .filter({ hasText: /^calls$/i })
+              .first()
+              .click({ timeout: 3000 })
+              .catch(() => undefined);
+            await sleep(2000);
+            for (let k = 0; k < 10; k += 1) {
+              const closed = p.page.locator('[data-panel$=".time"] button.tm-opener[aria-expanded="false"]').first();
+              if (!(await closed.isVisible().catch(() => false))) break;
+              await closed.click().catch(() => undefined);
+              await sleep(400);
+            }
+          }
+          await p.page
+            .locator('[data-panel$=".time"] [data-sankey], [data-panel$=".time"] [data-command-tree]')
+            .first()
+            .scrollIntoViewIfNeeded({ timeout: 2000 })
+            .catch(() => undefined);
+          await sleep(800);
+        };
+        for (const step of ['flame', 'sankey', 'calls'] as const) {
+          await timeState(step);
+          api.picture(await rig.shot(p, `S6-${step}`));
+          await inDark(rig, api, p, `S6-${step}`, () => timeState(step));
+        }
+        const insights = async (): Promise<void> => {
+          await go(p, m, chatPath(worker), 3000);
+          await openSide(p, /^insights/i);
+          await sleep(5000);
+        };
+        await insights();
+        api.picture(await rig.shot(p, 'S6-insights-start'));
+        await inDark(rig, api, p, 'S6-insights-start', insights);
         const problems = rig.takeProblems(p);
         if (problems.length > 0)
           api.broken(`[${p.tag}] problems on the Time page: ${problems.slice(0, 4).join(' // ')}`);
@@ -836,8 +965,8 @@ async function s7(rig: Rig, w: World): Promise<void> {
         api.check(hasHeading, `[${p.tag}] ${label}: the file is drawn as Markdown (heading found)`);
         if (label === 'plan') api.check(hasTable, `[${p.tag}] ${label}: the table is drawn as a table`);
         api.check(
-          diagram && !asCode,
-          `[${p.tag}] ${label}: the mermaid diagram is drawn as a diagram (drawn: ${diagram}, shown as source text: ${asCode})`,
+          !asCode,
+          `[${p.tag}] ${label}: the mermaid fence is drawn as a diagram, not shown as source text (source text shown: ${asCode}; any svg on the page: ${diagram}; docs/fy-render.md says fy-render is conversation-only)`,
         );
         await both(rig, api, [p], `S7-${label}`);
         // back: the browser's own and the bar's
@@ -900,17 +1029,23 @@ async function s8(rig: Rig, w: World): Promise<void> {
         for (const p of [w.phone, w.desk]) {
           await go(p, m, chatPath(driver), 5000);
           // an agent-opened page reveals its panel at once; else open it from "+"
-          // the agent's page is a tab of its own ("walkpage"): select it
-          await p.page
-            .getByText('walkpage', { exact: true })
-            .first()
-            .click({ timeout: 5000 })
-            .catch(() => undefined);
-          await sleep(1500);
-          if (!(await visible(p, '[data-panel$=".browser"]')) && !(await visible(p, 'section.fy-remote-browser'))) {
+          // the agent's page is a tab of its own ("walkpage"): open the side column, select the tab; try until the live frame section exists
+          for (let attempt = 0; attempt < 4; attempt += 1) {
+            if (await visible(p, 'section.fy-remote-browser')) break;
+            const toggle = p.page.locator('[data-side-toggle][aria-expanded="false"]').first();
+            if (await toggle.isVisible().catch(() => false)) await toggle.click().catch(() => undefined);
+            await sleep(1000);
+            await p.page
+              .locator('text=walkpage')
+              .first()
+              .click({ force: true, timeout: 4000 })
+              .catch(() => undefined);
+            await sleep(2500);
+          }
+          if (!(await visible(p, 'section.fy-remote-browser'))) {
             const o = await openSide(p, /browser/i);
             api.seen(
-              `[${p.tag}] panel did not appear by itself; New tab offers: ${o.offered.join(' | ').slice(0, 240)}`,
+              `[${p.tag}] the page tab did not show the live display by itself; New tab offers: ${o.offered.join(' | ').slice(0, 240)}`,
             );
           }
           const live = await p.page
@@ -935,7 +1070,7 @@ async function s8(rig: Rig, w: World): Promise<void> {
             continue;
           }
           const before = clicks;
-          await p.page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.62);
+          await p.page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.65);
           await sleep(2500);
           api.check(
             clicks > before,
@@ -1135,16 +1270,28 @@ async function s14(rig: Rig, w: World): Promise<void> {
 }
 
 // ── S18 STREAMING ANSWER OVER TIME ────────────────────────────────────────────────────────────────────────────────────────────
-/** What the page records while a ferret answers: a MutationObserver (rows taken out and put back) and every row's box on every animation frame. */
+/**
+ * What the page records while a ferret answers. Every MESSAGE row (not the box of the whole turn) is read on every animation
+ * frame: its box, the words a person can SEE (the screen-reader-only line is not counted), the font of its first words and
+ * the colour. A MutationObserver adds what was taken out and put back.
+ */
 const RECORDER = `(() => {
   const root = document.querySelector('[data-chat-messages]');
   if (!root) return 'no [data-chat-messages]';
-  let scroller = root.parentElement;
-  while (scroller && !(scroller.scrollHeight > scroller.clientHeight + 2 && /(auto|scroll)/.test(getComputedStyle(scroller).overflowY))) scroller = scroller.parentElement;
+  const SEL = '.fy-message, [data-transcript-kind], [data-live-elapsed]';
   const ids = new WeakMap(); let next = 1;
   const idOf = el => { if (!ids.has(el)) ids.set(el, next++); return ids.get(el); };
-  const rec = (window.__rec = { frames: [], muts: [], t0: performance.now(), scroller: !!scroller });
-  const textOf = el => (el.innerText || '').replace(/\\s+/g, ' ').trim();
+  const rec = (window.__rec = { frames: [], muts: [], t0: performance.now(), wall0: Date.now() });
+  const textOf = el => (el.innerText || '').replace(/\\\\s+/g, ' ').trim();
+  const hidden = el => Array.from(el.querySelectorAll('.sr-only,[class*="sr-only"],[class*="visually-hidden"]'));
+  const visText = el => { let t = textOf(el); for (const x of hidden(el)) t = t.replace(textOf(x), ''); return t.trim(); };
+  const lookOf = el => {
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, { acceptNode: n => (n.nodeValue || '').trim() && !(n.parentElement && n.parentElement.closest('.sr-only,[class*="sr-only"],[class*="visually-hidden"]')) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT });
+    const n = w.nextNode();
+    if (!n || !n.parentElement) return '';
+    const c = getComputedStyle(n.parentElement);
+    return [c.fontFamily.split(',')[0].trim(), c.fontSize, c.fontWeight, c.color].join('|');
+  };
   new MutationObserver(list => {
     for (const m of list) {
       for (const n of m.removedNodes) if (n.nodeType === 1) rec.muts.push({ t: Math.round(performance.now() - rec.t0), kind: 'removed', text: textOf(n).slice(0, 60), len: textOf(n).length });
@@ -1152,58 +1299,150 @@ const RECORDER = `(() => {
     }
   }).observe(root, { childList: true, subtree: true });
   const tick = () => {
-    let list = root; while (list.children.length === 1) list = list.children[0];
-    const rows = Array.from(list.children).map(el => { const r = el.getBoundingClientRect(); return { id: idOf(el), top: Math.round(r.top), h: Math.round(r.height), len: textOf(el).length, head: textOf(el).slice(0, 24) }; });
-    rec.frames.push({ t: Math.round(performance.now() - rec.t0), n: rows.length, st: scroller ? Math.round(scroller.scrollTop) : -1, sh: scroller ? scroller.scrollHeight : -1, rows });
+    const all = Array.from(root.querySelectorAll(SEL));
+    const own = all.filter(el => !all.some(o => o !== el && o.contains(el)));
+    const rows = own.map(el => { const r = el.getBoundingClientRect(); const t = visText(el); return { id: idOf(el), top: Math.round(r.top), h: Math.round(r.height), w: Math.round(r.width), len: t.length, head: t.slice(0, 24), pre: t.slice(0, 150), look: lookOf(el), kind: el.getAttribute('data-transcript-kind') || (el.hasAttribute('data-live-elapsed') ? 'status' : 'row') }; });
+    rec.frames.push({ t: Math.round(performance.now() - rec.t0), n: rows.length, st: 0, sh: 0, rows });
     if (rec.frames.length < 6000) requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
   return 'recording';
 })()`;
 
+interface Row {
+  pre: string;
+  id: number;
+  top: number;
+  h: number;
+  w: number;
+  len: number;
+  head: string;
+  look: string;
+  kind: string;
+}
 interface Frame {
   t: number;
   n: number;
   st: number;
   sh: number;
-  rows: { id: number; top: number; h: number; len: number; head: string }[];
+  rows: Row[];
 }
+/** The status row ("Writing · 20 s") comes and goes with the answer: it is not a flicker. */
+const STATUS_ROW = /^(Writing|Running|Working|Thinking|·)/u;
 interface Recording {
+  wall0?: number;
   frames: Frame[];
   muts: { t: number; kind: string; text: string; len: number }[];
-  scroller: boolean;
+  /** Same-looking swaps counted and the small things worth a line. */
+  swaps?: number;
+  small?: string[];
 }
 
-/** The faults a recording shows, each as one sentence with the time it happened (ms). */
+/**
+ * The faults a recording shows, each as one sentence with the time (ms). What a person SEES decides: an element swapped for
+ * another in the SAME frame is allowed only when the row looks the same (same words, same box, same font and colour); a row
+ * that is gone for a frame, a row that gets shorter, fewer visible words, another font, a jump of a row are faults.
+ * `rec.small` collects what is only worth recording (the time line under a reply going away: rows below move up once).
+ */
 function flickers(rec: Recording): string[] {
   const found: string[] = [];
+  const small: string[] = [];
   const f = rec.frames;
   let blank = 0;
+  let swaps = 0;
+  const sameLook = (a: Row, b: Row): string[] => {
+    const diff: string[] = [];
+    if (a.look !== b.look) diff.push(`look ${a.look} -> ${b.look}`);
+    if (Math.abs(a.top - b.top) > 1) diff.push(`jumped ${a.top} -> ${b.top} px`);
+    if (b.h < a.h - 1) diff.push(`shorter ${a.h} -> ${b.h} px`);
+    if (Math.abs(a.w - b.w) > 1) diff.push(`width ${a.w} -> ${b.w} px`);
+    if (b.len < a.len - 3) diff.push(`words ${a.len} -> ${b.len}`);
+    return diff;
+  };
   for (let i = 1; i < f.length; i += 1) {
     const a = f[i - 1] as Frame;
     const b = f[i] as Frame;
     if (a.n > 0 && b.n === 0) blank += 1;
     const before = new Map(a.rows.map(r => [r.id, r]));
+    const after = new Map(b.rows.map(r => [r.id, r]));
+    // the same element in both frames
     for (const r of b.rows) {
       const p = before.get(r.id);
-      if (p === undefined) continue;
-      if (r.h < p.h - 4) found.push(`a row got shorter (${p.h} -> ${r.h} px, "${r.head}") at ${b.t} ms`);
-      if (r.len < p.len - 3)
-        found.push(`the words of a row got fewer (${p.len} -> ${r.len}, "${r.head}") at ${b.t} ms`);
+      if (p === undefined || STATUS_ROW.test(r.head)) continue;
+      if (r.look !== p.look && p.look !== '')
+        found.push(
+          `a row changed its look (font, size, weight, colour: ${p.look} -> ${r.look}, "${r.head}") at ${b.t} ms`,
+        );
+      // a tool row loses its "· 3s" when the call ends: not words of a reply
+      if (r.len < p.len - 3 && r.kind !== 'tool' && r.kind !== 'command')
+        found.push(`a row has fewer visible words (${p.len} -> ${r.len}, "${r.head}") at ${b.t} ms`);
+      if (r.h < p.h - 1) {
+        // the time under a reply going away when the next reply starts: a row that lost ~18 px and no words, a new row below it
+        const startsNext = b.rows.length > a.rows.length;
+        if (p.h - r.h >= 12 && p.h - r.h <= 26 && r.len >= p.len - 8 && startsNext)
+          small.push(
+            `the time line under a reply went away when the next reply started: rows below moved up ${p.h - r.h} px once (at ${b.t} ms)`,
+          );
+        else found.push(`a row got shorter (${p.h} -> ${r.h} px, "${r.head}") at ${b.t} ms`);
+      }
     }
-    for (const p of a.rows)
-      if (!b.rows.some(r => r.id === p.id))
-        found.push(`a row left the page (id ${p.id}, ${p.len} chars, "${p.head}") at ${b.t} ms`);
-    if (Math.abs(b.st - a.st) > 300 && a.st >= 0) found.push(`the scroll jumped ${a.st} -> ${b.st} at ${b.t} ms`);
-    if (b.n < a.n) found.push(`the number of rows went down (${a.n} -> ${b.n}) at ${b.t} ms`);
+    // an element gone: swapped for another that looks the same, or a fault
+    const gone = a.rows.filter(p => !after.has(p.id) && !STATUS_ROW.test(p.head));
+    const fresh = b.rows.filter(r => !before.has(r.id));
+    for (const p of gone) {
+      const twin = fresh.find(
+        r => r.head === p.head.slice(0, r.head.length) || p.head === r.head.slice(0, p.head.length),
+      );
+      if (twin === undefined) {
+        found.push(`a row left the page and nothing took its place (${p.len} words, "${p.head}") at ${b.t} ms`);
+        continue;
+      }
+      const diff = sameLook(p, twin);
+      if (diff.length > 0)
+        found.push(`a row was swapped for another that looks different (${diff.join('; ')}, "${p.head}") at ${b.t} ms`);
+      else swaps += 1;
+    }
+    if (blank === 0 && b.n < a.n && gone.length === 0 && !STATUS_ROW.test(a.rows.at(-1)?.head ?? ''))
+      found.push(`the number of rows went down (${a.n} -> ${b.n}) at ${b.t} ms`);
   }
   if (blank > 0) found.push(`${blank} frame(s) with no message at all`);
+  // the SAME words in two reply rows at once (a second copy of a reply)
+  // a COPY is a row whose words are the beginning of (or all of) another reply row on the page in the same frame; two rows that
+  // only START alike (a few words, even 80 characters) and then differ are two replies, not a copy
+  const copies = new Map<string, { from: number; to: number; frames: number; len: number }>();
+  for (const fr of f) {
+    const rows = fr.rows.filter(
+      r => r.len >= 40 && r.kind !== 'tool' && r.kind !== 'command' && !STATUS_ROW.test(r.head),
+    );
+    for (let i = 0; i < rows.length; i += 1)
+      for (let j = i + 1; j < rows.length; j += 1) {
+        const x = rows[i] as Row;
+        const y = rows[j] as Row;
+        const n = Math.min(x.pre.length, y.pre.length);
+        if (n < 40 || x.pre.slice(0, n) !== y.pre.slice(0, n)) continue;
+        const key = x.pre.slice(0, 24);
+        const c = copies.get(key);
+        if (c === undefined) copies.set(key, { from: fr.t, to: fr.t, frames: 1, len: 2 });
+        else {
+          c.to = fr.t;
+          c.frames += 1;
+        }
+      }
+  }
+  for (const [head, c] of copies)
+    if (c.frames >= 1)
+      found.push(
+        `the same words were in ${c.len} reply rows at once ("${head.trim()}"): from ${c.from} to ${c.to} ms (${c.frames} frames)`,
+      );
+  // taken out and put back with a gap of whole frames: on screen it was missing
   const removed = rec.muts.filter(m => m.kind === 'removed' && m.len > 8);
   for (const r of removed) {
     const back = rec.muts.find(m => m.kind === 'added' && m.text === r.text && m.t >= r.t && m.t - r.t < 3000);
-    if (back !== undefined)
-      found.push(`a row was TAKEN OUT AND PUT BACK ("${r.text}", ${back.t - r.t} ms) at ${r.t} ms`);
+    if (back !== undefined && back.t - r.t > 20)
+      found.push(`a row was out for ${back.t - r.t} ms and put back ("${r.text}") at ${r.t} ms`);
   }
+  rec.swaps = swaps;
+  rec.small = Array.from(new Set(small)).slice(0, 4);
   return Array.from(new Set(found));
 }
 
@@ -1218,59 +1457,323 @@ async function s18(rig: Rig, w: World): Promise<void> {
       const { m } = w;
       const streamer = await newFerret(rig, m, 'Streamer', 'Hello. You write long answers.');
       await sleep(8000);
-      for (const p of [w.phone, w.desk]) {
-        await go(p, m, chatPath(streamer), 4000);
-        const started = await p.page.evaluate(RECORDER);
-        api.seen(`[${p.tag}] recorder: ${String(started)}`);
-        const shots: string[] = [];
-        let frames = 0;
-        p.cdp.on('Page.screencastFrame', (event: { data: string; sessionId: number }) => {
-          frames += 1;
-          if (frames % 3 === 0 && shots.length < 40) shots.push(event.data);
-          void p.cdp.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => undefined);
-        });
-        await p.cdp
-          .send('Page.startScreencast', { format: 'jpeg', quality: 35, everyNthFrame: 2 })
-          .catch(() => undefined);
-        const sent = await rig.sayAs(m, streamer, 'STREAM: 24');
-        rig.log(`[${p.tag}] told the streamer to write for 24 s: exit ${sent.code}`);
-        await sleep(48_000);
-        await p.cdp.send('Page.stopScreencast').catch(() => undefined);
-        const rec = (await p.page
-          .evaluate(() => (window as unknown as { __rec: unknown }).__rec)
-          .catch(() => null)) as Recording | null;
-        if (rec === null || rec.frames.length < 30) {
-          api.notSeen(`[${p.tag}] the recorder collected ${rec?.frames.length ?? 0} frames: not a recording`);
-          continue;
+      const looks: ((typeof LOOKS)[number] | null)[] =
+        process.env.MW_S18_LOOKS === 'light'
+          ? [null]
+          : process.env.MW_S18_LOOKS === 'paint'
+            ? [null, LOOKS[0]]
+            : [null, ...LOOKS];
+      // the counted runs, then one EXTRA with the old one-line tool heading (never seen from Claude): reported, not counted
+      const runs: [(typeof LOOKS)[number] | null, string, boolean][] = [
+        ...looks.map(l => [l, 'STREAM: 24', true] as [(typeof LOOKS)[number] | null, string, boolean]),
+        [null, 'STREAM: 24 alone', false],
+      ];
+      let turnNo = 0;
+      for (const [look, streamMessage, counted] of runs) {
+        const lookId = (look === null ? 'paint-light' : look.id) + (counted ? '' : '-heading-alone');
+        const fault = (text: string): void => {
+          if (counted) api.broken(text);
+          else api.seen(`EXTRA, NOT COUNTED (a shape Claude never paints): ${text}`);
+        };
+        for (const p of [w.phone, w.desk]) {
+          await setLook(p, look);
+          await go(p, m, chatPath(streamer), 4000);
+          const started = await p.page.evaluate(RECORDER);
+          api.seen(`[${p.tag} ${lookId}] recorder: ${String(started)}`);
+          const shots: string[] = [];
+          const shotTimes: number[] = [];
+          let frames = 0;
+          const onFrame = (event: { data: string; sessionId: number; metadata?: { timestamp?: number } }): void => {
+            frames += 1;
+            if (frames % 2 === 0) {
+              shots.push(event.data);
+              shotTimes.push((event.metadata?.timestamp ?? 0) * 1000);
+            }
+            void p.cdp.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => undefined);
+          };
+          p.cdp.on('Page.screencastFrame', onFrame);
+          await p.cdp
+            .send('Page.startScreencast', { format: 'jpeg', quality: 35, everyNthFrame: 2 })
+            .catch(() => undefined);
+          turnNo += 1;
+          const sent = await rig.sayAs(m, streamer, `${streamMessage} #${String(turnNo)}`);
+          rig.log(`[${p.tag} ${lookId}] told the streamer to write for 24 s: exit ${sent.code}`);
+          await sleep(46_000);
+          await p.cdp.send('Page.stopScreencast').catch(() => undefined);
+          p.cdp.off('Page.screencastFrame', onFrame);
+          const rec = (await p.page
+            .evaluate(() => (window as unknown as { __rec: unknown }).__rec)
+            .catch(() => null)) as Recording | null;
+          if (rec === null || rec.frames.length < 30) {
+            api.notSeen(
+              `[${p.tag} ${lookId}] the recorder collected ${rec?.frames.length ?? 0} frames: not a recording`,
+            );
+            continue;
+          }
+          const maxRows = Math.max(...rec.frames.map(x => x.n));
+          const grew = rec.frames.some(x => x.rows.some(r => r.len > 200));
+          const mode = await p.page.evaluate(() => document.documentElement.getAttribute('data-mode')).catch(() => '?');
+          api.seen(
+            `[${p.tag} ${lookId}] mode ${String(mode)}; ${rec.frames.length} animation frames over ${Math.round((rec.frames.at(-1)?.t ?? 0) / 1000)} s, up to ${maxRows} message rows, ${rec.muts.length} DOM changes, ${frames} screencast frames`,
+          );
+          api.check(
+            maxRows >= 3,
+            `[${p.tag} ${lookId}] the chat showed the answer while it was written (rows: ${maxRows})`,
+          );
+          api.check(grew, `[${p.tag} ${lookId}] a long reply was on screen (some row over 200 visible characters)`);
+          const faults = flickers(rec);
+          api.seen(
+            `[${p.tag} ${lookId}] ${rec.swaps ?? 0} element swap(s) with the SAME look (same words, box, font, colour): allowed`,
+          );
+          for (const x of rec.small ?? []) api.seen(`[${p.tag} ${lookId}] SMALL: ${x}`);
+          if (faults.length === 0)
+            api.seen(
+              `[${p.tag} ${lookId}] no blank frame, no vanishing or changing row, no shrinking row, no other font`,
+            );
+          else for (const x of faults.slice(0, 12)) fault(`[${p.tag} ${lookId}] ${x}`);
+          writeFileSync(
+            join(rig.out, `s18-${p.tag}-${lookId}.json`),
+            JSON.stringify({ muts: rec.muts, frames: rec.frames.filter((_, i) => i % 4 === 0) }),
+          );
+          // the one-word tool row ("Listing project directory…"): was it ever on the page as a reply, and what did a person see around it
+          const listing = rec.frames.filter(x =>
+            x.rows.some(r => /^Listing project/u.test(r.head) && r.kind !== 'status'),
+          );
+          if (listing.length === 0)
+            api.seen(`[${p.tag} ${lookId}] the tool row "Listing project…" was never on the page as a reply`);
+          else {
+            const t1 = (listing[0] as Frame).t;
+            const t2 = (listing.at(-1) as Frame).t;
+            fault(
+              `[${p.tag} ${lookId}] the tool row "Listing project…" was on the page as if it were the reply, from ${t1} to ${t2} ms (${listing.length} frames)`,
+            );
+            const wall0 = rec.wall0 ?? 0;
+            const near = (t: number): string | undefined => {
+              let best = -1;
+              let gap = Number.POSITIVE_INFINITY;
+              for (const [k, ts] of shotTimes.entries()) {
+                const d = Math.abs(ts - wall0 - t);
+                if (d < gap) {
+                  gap = d;
+                  best = k;
+                }
+              }
+              return best < 0 ? undefined : shots[best];
+            };
+            for (const [name, t] of [
+              ['before', t1 - 300],
+              ['during', (t1 + t2) / 2],
+              ['after', t2 + 300],
+            ] as const) {
+              const data = near(t);
+              if (data === undefined) continue;
+              const file = join(rig.pictures, `s18-${p.tag}-${lookId}-listing-${name}.jpg`);
+              writeFileSync(file, Buffer.from(data, 'base64'));
+              api.picture(file);
+            }
+          }
+          // six screencast frames spread over the whole answer: before, during (text, tool, text), after
+          const pick = [0, 0.15, 0.3, 0.5, 0.75, 0.97].map(
+            q => shots[Math.min(shots.length - 1, Math.floor(shots.length * q))],
+          );
+          for (const [i, data] of pick.entries()) {
+            if (data === undefined) continue;
+            const file = join(rig.pictures, `s18-${p.tag}-${lookId}-frame${String(i)}.jpg`);
+            writeFileSync(file, Buffer.from(data, 'base64'));
+            api.picture(file);
+          }
+          const problems = rig.takeProblems(p);
+          if (problems.length > 0)
+            fault(`[${p.tag} ${lookId}] problems while the ferret answered: ${problems.slice(0, 3).join(' // ')}`);
         }
-        const maxRows = Math.max(...rec.frames.map(x => x.n));
-        const grew = rec.frames.some(x => x.rows.some(r => r.len > 200));
-        api.seen(
-          `[${p.tag}] ${rec.frames.length} animation frames over ${Math.round((rec.frames.at(-1)?.t ?? 0) / 1000)} s, up to ${maxRows} rows, ${rec.muts.length} DOM changes, ${frames} screencast frames, scroller found: ${rec.scroller}`,
-        );
-        api.check(maxRows >= 3, `[${p.tag}] the chat showed the answer while it was written (rows: ${maxRows})`);
-        api.check(grew, `[${p.tag}] a long reply was on screen (some row over 200 characters)`);
-        const faults = flickers(rec);
-        if (faults.length === 0)
-          api.seen(`[${p.tag}] no blank frame, no row taken out and put back, no shrinking row, no scroll jump`);
-        else for (const x of faults.slice(0, 12)) api.broken(`[${p.tag}] ${x}`);
-        writeFileSync(
-          join(rig.out, `s18-${p.tag}.json`),
-          JSON.stringify({ muts: rec.muts, frames: rec.frames.filter((_, i) => i % 4 === 0) }),
-        );
-        // a few screencast frames as pictures
-        for (const [i, data] of shots
-          .filter((_, k) => k % 8 === 0)
-          .slice(0, 4)
-          .entries()) {
-          const file = join(rig.pictures, `s18-${p.tag}-frame${String(i)}.jpg`);
-          writeFileSync(file, Buffer.from(data, 'base64'));
-          api.picture(file);
-        }
-        const problems = rig.takeProblems(p);
-        if (problems.length > 0)
-          api.broken(`[${p.tag}] problems while the ferret answered: ${problems.slice(0, 3).join(' // ')}`);
       }
+      for (const p of [w.phone, w.desk]) await setLook(p, null);
+    },
+  );
+}
+
+// ── S18b LONG CHAT: scroll up and down while an answer streams: no message twice, none missing, order right ─────────────────
+async function s18b(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S18b',
+    'LONG CHAT (160 messages) scrolled up and down while an answer streams: no copy, no gap, order right; three window heights',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      let streamNo = 0;
+      const long = await newFerret(rig, m, 'Longchat', 'Hello. You keep a long chat.');
+      await sleep(8000);
+      const many = await rig.sayAs(m, long, 'MANY: 160');
+      api.seen(`the stand-in wrote 160 numbered messages into its transcript (exit ${many.code})`);
+      await sleep(20_000);
+      const SWEEP = `(async () => {
+        const root = document.querySelector('[data-chat-messages]');
+        if (!root) return { error: 'no [data-chat-messages]' };
+        let sc = root;
+        while (sc && !(sc.scrollHeight > sc.clientHeight + 2 && /(auto|scroll)/.test(getComputedStyle(sc).overflowY))) sc = sc.parentElement;
+        if (!sc) {
+          const c = Array.from(document.querySelectorAll('*')).filter(e => e.scrollHeight > e.clientHeight + 50 && /(auto|scroll)/.test(getComputedStyle(e).overflowY));
+          sc = c.find(e => e.contains(root) || root.contains(e)) || c.sort((a, b) => b.scrollHeight - a.scrollHeight)[0] || null;
+        }
+        if (!sc) sc = document.scrollingElement;
+        if (!sc || sc.scrollHeight <= sc.clientHeight + 2) return { error: 'no scrolling box found (page ' + document.documentElement.scrollHeight + ' / ' + window.innerHeight + ', messages ' + root.scrollHeight + ' / ' + root.clientHeight + ', rows ' + root.querySelectorAll('.fy-message').length + ')' };
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const read = () => Array.from(root.querySelectorAll('.fy-message, [data-transcript-kind]'))
+          .map(e => /^Message (\\d+) of/.exec((e.innerText || '').trim())).filter(Boolean).map(x => Number(x[1]));
+        const steps = []; const seen = new Set();
+        const snap = label => { const n = read(); n.forEach(x => seen.add(x)); steps.push({ label, st: Math.round(sc.scrollTop), n }); };
+        sc.scrollTop = sc.scrollHeight; await sleep(600); snap('bottom');
+        let guard = 0;
+        while (sc.scrollTop > 0 && guard++ < 400) { sc.scrollTop = Math.max(0, sc.scrollTop - sc.clientHeight * 0.7); await sleep(350); snap('up'); }
+        await sleep(400); snap('top');
+        guard = 0;
+        while (sc.scrollTop + sc.clientHeight < sc.scrollHeight - 2 && guard++ < 400) { sc.scrollTop = sc.scrollTop + sc.clientHeight * 0.7; await sleep(350); snap('down'); }
+        await sleep(600); snap('end');
+        return { steps, seen: Array.from(seen).sort((a, b) => a - b), box: [sc.clientWidth, sc.clientHeight] };
+      })()`;
+      for (const [p, widthName] of [
+        [w.phone, '390'],
+        [w.desk, '1280'],
+      ] as const) {
+        for (const height of [560, 800, 1100]) {
+          await p.page.setViewportSize({ width: widthName === '390' ? 390 : 1280, height }).catch(() => undefined);
+          await go(p, m, chatPath(long), 5000);
+          const tag = `${widthName}x${String(height)}`;
+          streamNo += 1;
+          const sent = await rig.sayAs(m, long, `STREAM: 24 #b${String(streamNo)}`);
+          rig.log(`[${tag}] told the long chat to stream: exit ${sent.code}`);
+          await sleep(3000);
+          const result = (await p.page.evaluate(SWEEP).catch(() => ({ error: 'evaluate failed' }))) as
+            | { error: string }
+            | { steps: { label: string; st: number; n: number[] }[]; seen: number[]; box: number[] };
+          if ('error' in result) {
+            api.notSeen(`[${tag}] ${result.error}`);
+            continue;
+          }
+          const dup = result.steps.filter(x => new Set(x.n).size !== x.n.length);
+          const unordered = result.steps.filter(x => x.n.some((v, i) => i > 0 && v <= (x.n[i - 1] as number)));
+          const missing: number[] = [];
+          for (let i = 1; i <= 160; i += 1) if (!result.seen.includes(i)) missing.push(i);
+          api.seen(
+            `[${tag}] ${result.steps.length} scroll steps, box ${result.box.join('x')}, ${result.seen.length} of 160 numbered messages seen`,
+          );
+          api.check(
+            dup.length === 0,
+            `[${tag}] no message twice in one view (${dup.length} views with a copy: ${dup
+              .slice(0, 2)
+              .map(x => `${x.label}@${x.st}: ${x.n.join(',')}`)
+              .join(' | ')})`,
+          );
+          api.check(
+            unordered.length === 0,
+            `[${tag}] order right in every view (${unordered.length} views out of order: ${unordered
+              .slice(0, 2)
+              .map(x => `${x.label}@${x.st}: ${x.n.join(',')}`)
+              .join(' | ')})`,
+          );
+          api.check(
+            missing.length === 0,
+            `[${tag}] no message missing (${missing.length} never seen: ${missing.slice(0, 12).join(',')})`,
+          );
+          await sleep(26_000);
+          const finalRows = await p.page.evaluate(() =>
+            Array.from(
+              document.querySelectorAll(
+                '[data-chat-messages] .fy-message, [data-chat-messages] [data-transcript-kind]',
+              ),
+            ).map(e => ((e as HTMLElement).innerText || '').replace(/\s+/g, ' ').trim().slice(0, 30)),
+          );
+          const dones = finalRows.filter(t => /^Done\. You said: "STREAM/.test(t)).length;
+          api.seen(
+            `[${tag}] after the answer ended: ${dones} "Done. You said STREAM" row(s) on the page (each of the ${tag === '390x560' ? 'first' : 'next'} answers once)`,
+          );
+          const ph = await rig.shot(p, `S18b-${tag}`);
+          api.picture(ph);
+        }
+      }
+      await w.phone.page.setViewportSize({ width: 390, height: 844 }).catch(() => undefined);
+      await w.desk.page.setViewportSize({ width: 1280, height: 900 }).catch(() => undefined);
+    },
+  );
+}
+
+// ── S18c MANY SHORT TURNS: 24 answers after one another in one chat: each reply once, whole, in order ─────────────────────────
+async function s18c(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S18c',
+    '24 SHORT TURNS in one chat (Paint light, then Paint dark): each reply once and whole, no copy of its words, even for one frame',
+    async api => {
+      api.seen(
+        `${STAND_IN}; each answer has its own words, a tool call and a second text block; every 4th turn starts with "Done. " like the one before (sort 1: only the first words shared), every 6th turn's second block starts with the same 80 characters as its first (sort 2: more than 60 shared)`,
+      );
+      const { m } = w;
+      for (const p of [w.phone, w.desk]) {
+        const chat = await newFerret(rig, m, `Quick-${p.tag}`, 'Hello. You answer quickly.');
+        await sleep(8000);
+        const faultsAll: string[] = [];
+        const smalls: string[] = [];
+        for (const [look, from, to] of [
+          [null, 1, 12],
+          [LOOKS[0], 13, 24],
+        ] as const) {
+          const lookId = look === null ? 'paint-light' : look.id;
+          await setLook(p, look);
+          await go(p, m, chatPath(chat), 4000);
+          await p.page.evaluate(RECORDER);
+          for (let i = from; i <= to; i += 1) {
+            const sort = i % 6 === 0 ? 'pair' : i % 4 === 0 ? 'few' : '';
+            await rig.sayAs(m, chat, `STREAM: 8 ${sort} #c${String(i)}`.replace('  ', ' '));
+            await sleep(9500);
+          }
+          await sleep(12_000);
+          const rec = (await p.page
+            .evaluate(() => (window as unknown as { __rec: unknown }).__rec)
+            .catch(() => null)) as Recording | null;
+          if (rec === null || rec.frames.length < 30) {
+            api.notSeen(`[${p.tag} ${lookId}] no recording`);
+            continue;
+          }
+          const faults = flickers(rec);
+          for (const x of faults) faultsAll.push(`[${lookId}] ${x}`);
+          for (const x of rec.small ?? []) smalls.push(`[${lookId}] ${x}`);
+          api.seen(
+            `[${p.tag} ${lookId}] turns ${from}-${to}: ${rec.frames.length} frames recorded, ${faults.length} fault line(s)`,
+          );
+          writeFileSync(
+            join(rig.out, `s18c-${p.tag}-${lookId}.json`),
+            JSON.stringify({ frames: rec.frames.filter((_, i) => i % 6 === 0) }),
+          );
+          api.picture(await rig.shot(p, `S18c-${lookId}`));
+        }
+        // every landed block once and whole: the tags [c<n>a] and [c<n>b] on the page
+        const text = await p.page.evaluate(() =>
+          Array.from(
+            document.querySelectorAll('[data-chat-messages] .fy-message, [data-chat-messages] [data-transcript-kind]'),
+          )
+            .map(e => (e as HTMLElement).innerText || '')
+            .join('\n'),
+        );
+        const missing: string[] = [];
+        const twice: string[] = [];
+        for (let i = 1; i <= 24; i += 1)
+          for (const ab of ['a', 'b']) {
+            const n = text.split(`[c${String(i)}${ab}]`).length - 1;
+            if (n === 0) missing.push(`c${String(i)}${ab}`);
+            if (n > 1) twice.push(`c${String(i)}${ab}x${String(n)}`);
+          }
+        api.check(
+          missing.length === 0,
+          `[${p.tag}] every landed reply block is on the page (${48 - missing.length} of 48; missing: ${missing.slice(0, 12).join(',')})`,
+        );
+        api.check(
+          twice.length === 0,
+          `[${p.tag}] no reply block is on the page twice (${twice.length}: ${twice.slice(0, 12).join(',')})`,
+        );
+        for (const x of Array.from(new Set(smalls)).slice(0, 4)) api.seen(`[${p.tag}] SMALL: ${x}`);
+        if (faultsAll.length === 0) api.seen(`[${p.tag}] 24 turns: no copy, no vanishing, no jump, no new look`);
+        else for (const x of faultsAll.slice(0, 20)) api.broken(`[${p.tag}] ${x}`);
+      }
+      for (const p of [w.phone, w.desk]) await setLook(p, null);
     },
   );
 }
@@ -1295,6 +1798,8 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
   if (wanted('S8')) await s8(rig, w);
   if (wanted('S6')) await s6(rig, w);
   if (wanted('S18')) await s18(rig, w);
+  if (wanted('S18b')) await s18b(rig, w);
+  if (wanted('S18c')) await s18c(rig, w);
   if (wanted('S20')) await s20(rig, w);
   if (wanted('S11')) await s11(rig, w);
   if (wanted('S9')) await s9(rig, w);

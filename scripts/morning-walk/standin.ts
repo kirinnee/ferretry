@@ -130,7 +130,7 @@ const paint = (): void => {
   const height = process.stdout.rows ?? 30;
   const rule = '─'.repeat(columns());
   const foot = ['  ⏵⏵ auto mode on (shift+tab to cycle)'];
-  const box = wrapped('❯ ', typed.replaceAll('\n', ' '));
+  const box = wrapped('❯ ', typed);
   const queueRows =
     queued.length === 0 ? [] : [...queued.flatMap(q => wrapped('❯ ', q)), '  ctrl+x ctrl+s to send now', ''];
   const bottom = [...queueRows, status, rule, ...box, rule, ...foot];
@@ -311,22 +311,42 @@ const words = (n: number, from: number): string =>
  * tool call (its heading, then a result), a second tool row that reads like words ("Listing project directory…"), then more text.
  * The transcript gets each block only when it ENDS (a text record, a tool_use, its tool_result); the growing part is on the pane only.
  */
-const stream = async (messageId: string, seconds: number): Promise<void> => {
+let streamNo = 0;
+/**
+ * `variant`: `few` = the replies of this turn START with the same few words as other turns ("Done. …"), `pair` = the turn's second
+ * block starts with the same 80 characters as its first. `tag` is put at the end of each block, so a landed block can be counted whole.
+ */
+const stream = async (
+  messageId: string,
+  seconds: number,
+  alone = false,
+  variant: 'unique' | 'few' | 'pair' = 'unique',
+  tag = '',
+): Promise<void> => {
+  // every streamed answer has its OWN words (a counter shifts the sentence), so the same words in two rows at once is a copy, never an earlier turn
+  streamNo += 1;
+  const base = streamNo * 7;
   const part = (seconds * 1000) / 4;
-  const growth = async (total: number, from: number, ms: number): Promise<string> => {
+  const growth = async (total: number, from: number, ms: number, prefix = '', suffix = ''): Promise<string> => {
     const end = Date.now() + ms;
     let count = 0;
     while (Date.now() < end) {
       count = Math.min(total, count + 5);
-      liveRows = wrapped('● ', words(count, from));
+      liveRows = wrapped('● ', prefix + words(count, from));
       status = '✻ Writing… (5s · esc to interrupt)';
       paint();
       await sleep(550);
     }
     liveRows = [];
-    return words(total, from);
+    return prefix + words(total, from) + suffix;
   };
-  const first = await growth(60, 0, part);
+  const first = await growth(
+    60,
+    base,
+    part,
+    variant === 'few' ? `Done. ${streamNo} ` : `Answer ${streamNo}. `,
+    tag === '' ? '' : ` [${tag}a]`,
+  );
   sayBlock(messageId, first, 'tool_use');
   const tool = `toolu_${crypto.randomUUID().replaceAll('-', '').slice(0, 20)}`;
   assistant(
@@ -344,7 +364,8 @@ const stream = async (messageId: string, seconds: number): Promise<void> => {
   liveRows = [];
   pushRows(['● Bash(ls -la)', `  ⎿  ${(out.split('\n')[0] ?? '').slice(0, 60)}`]);
   // a running tool Claude names with words, no parentheses
-  liveRows = ['● Listing project directory…'];
+  // Claude always paints a result row under a running heading; `alone` is the OLD shape (never seen from Claude), kept as an extra
+  liveRows = alone ? ['● Listing project directory…'] : ['● Listing project directory…', '  ⎿  $ ls -la'];
   status = '✻ Running… (3s · esc to interrupt)';
   paint();
   await sleep(part / 2);
@@ -358,7 +379,17 @@ const stream = async (messageId: string, seconds: number): Promise<void> => {
   );
   toolResult(tool2, 'Made-up README text');
   pushRows(['● Read(README.md)', '  ⎿  Read 1 line']);
-  const second = await growth(70, 20, part);
+  const second = await growth(
+    70,
+    base + 20,
+    part,
+    variant === 'pair'
+      ? `${first.slice(0, 80)} then ${streamNo} `
+      : variant === 'few'
+        ? `Done. ${streamNo}b `
+        : `Then ${streamNo}. `,
+    tag === '' ? '' : ` [${tag}b]`,
+  );
   sayBlock(messageId, second, 'end_turn');
 };
 
@@ -391,7 +422,7 @@ const turn = async (message: string): Promise<void> => {
     .map(line => line.trim())
     .filter(Boolean);
   const signal = /run: (fy signal done "[^"]*")/iu.exec(expand(message))?.[1];
-  const directives = lines.filter(line => /^(RUN|WRITE|ASK|SLEEP|NEST|WORK|SAY|STREAM):/u.test(line));
+  const directives = lines.filter(line => /^(RUN|WRITE|ASK|SLEEP|NEST|WORK|SAY|STREAM|MANY):/u.test(line));
   thinking(
     messageId,
     `The person wrote: "${message.slice(0, 160)}". I will answer in plain words and do what they asked.`,
@@ -443,8 +474,29 @@ const turn = async (message: string): Promise<void> => {
         await bash(id, `echo round ${round}; sleep 2`, `Round ${round}`);
         sayBlock(id, `Round ${round} done (${inTokens} in / ${outTokens} out so far).`, 'end_turn');
       }
+    } else if (kind === 'MANY') {
+      // a long history: n separate assistant messages, numbered, written at once (a chat of a long working day)
+      const n = Math.max(1, Math.min(2000, Number(body) || 160));
+      for (let i = 1; i <= n; i += 1) {
+        const id = `msg_${crypto.randomUUID().replaceAll('-', '').slice(0, 20)}`;
+        assistant(
+          id,
+          {
+            type: 'text',
+            text: `Message ${String(i).padStart(3, '0')} of ${String(n)}: ordinary words so the list is long enough to scroll.`,
+          },
+          'end_turn',
+          20,
+        );
+      }
     } else if (kind === 'STREAM') {
-      await stream(messageId, Math.max(20, Number(body) || 24));
+      await stream(
+        messageId,
+        Math.max(6, Number(body.split(' ')[0]) || 24),
+        /\balone\b/u.test(body),
+        /\bpair\b/u.test(body) ? 'pair' : /\bfew\b/u.test(body) ? 'few' : 'unique',
+        /#(\S+)/u.exec(body)?.[1] ?? '',
+      );
     } else if (kind === 'SAY') {
       said = body;
     } else if (kind === 'ASK') {
@@ -453,13 +505,9 @@ const turn = async (message: string): Promise<void> => {
   }
   if (signal !== undefined) {
     sayBlock(messageId, `I am ${MODEL} (a stand-in for the morning walk, not a real model).`, 'tool_use');
-    // `fy signal` wants the ferret's own id: the pane's FY_SESSION_ID when it has one, else the id in the brief's path
-    const own = process.env.FY_SESSION_ID ?? /sessions\/([a-z0-9]+-[a-f0-9]+)\/turns\//u.exec(message)?.[1];
-    await bash(
-      messageId,
-      own !== undefined && !signal.includes('--session') ? `${signal} --session ${own}` : signal,
-      'Signal done',
-    );
+    // exactly what a real ferret does: the plain command in its own pane. A stand-in never repairs what the daemon owes (the pane's
+    // FY_SESSION_ID): if the command fails, its text is shown in the chat as the tool's error result.
+    await bash(messageId, signal, 'Signal done');
     status = '';
     paint();
     return;
@@ -545,7 +593,7 @@ if (process.stdin.isTTY) {
       }
       const ch = text[i] as string;
       if (ch === '\r' || ch === '\n') {
-        if (pasting) typed += ' ';
+        if (pasting) typed += '\n';
         else {
           const line = typed;
           typed = '';
