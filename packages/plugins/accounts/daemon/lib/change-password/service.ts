@@ -311,7 +311,7 @@ export class PasswordChanges {
       ].join('\n'),
       howToResolve: HOW_TO,
     });
-    if (!raised.ok) return { status: 'stopped', why: raised.message.slice(0, 600) };
+    if (!raised.ok) return { status: 'stopped', why: clipAtWord(raised.message, 600) };
     this.#held.set(id, {
       card: {
         id,

@@ -1,5 +1,5 @@
 import { describe, it } from 'bun:test';
-import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
+import { checkNoticeWords, StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import should from 'should';
 import { deviceCodeAskWords } from '../../../../contract/routes/device-codes.ts';
 import { phoneApprovalWords } from '../../../../contract/routes/phone-approval.ts';
@@ -102,7 +102,7 @@ describe('the words of an approval', () => {
       ferretDoes: words.ferretDoes,
       agentName: approval.agentName,
       why: words.agendaWhy,
-      context: [`Asked by ${approval.agentName}.`, `The sign-in is ${words.place}.`, words.warning].join('\n'),
+      context: [`Asked by ${approval.agentName}.`, words.placeLine, words.warning].join('\n'),
       howToResolve: 'h',
     });
     const held = first(store);
@@ -141,6 +141,24 @@ describe('the words of an approval', () => {
       howToResolve: 'Open the request and answer yes or no.',
     });
     should(first(store)?.title).equal('Willow needs your OK to sign in');
+  });
+
+  it('should keep a registry request within 50 characters for a ferret named with the most letters a name keeps', async () => {
+    const { store, view: asks } = view();
+    const callsign = 'a'.repeat(22);
+    await new JustInTimeGrantAsksAdapter(new SignInApprovalAsks(asks, async () => callsign), asks).raise('f1', {
+      profile: 'work',
+      root: `si_${'b'.repeat(16)}` as never,
+      episode: '1-0',
+      generation: 0,
+      ferretDoes: 'needs access to a registry',
+      why: 'A yes sends the saved token to registry.example.com, for up to 8 hours.',
+      context: 'Browser profile: work\nRegistry: registry.example.com',
+      howToResolve: 'Open the request and answer yes or no.',
+    });
+    const held = first(store);
+    should(held?.title.length).be.belowOrEqual(50);
+    checkNoticeWords({ title: held?.title ?? '', why: held?.why ?? '', context: held?.context });
   });
 
   it('should say a forgotten link with the whole site in the details, never the account', async () => {

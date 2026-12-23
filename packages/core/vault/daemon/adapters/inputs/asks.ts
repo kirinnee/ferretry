@@ -8,7 +8,7 @@ import {
   RequestIdSchema,
   RequestLine,
   clipAtWord,
-  clipText,
+  clipLines,
   unstorablePath,
   UNSTORABLE_TEXT_MESSAGE,
   oneOffRows,
@@ -122,7 +122,7 @@ const wordsOf = (card: Pick<InputCard, 'title' | 'ask'>): { title: string; why: 
   return {
     title: titleOf(card.title),
     why: why || 'Input request',
-    ...(why === ask ? {} : { whole: clipText(ask, 2_048) }),
+    ...(why === ask ? {} : { whole: clipAtWord(ask, 2_048) }),
   };
 };
 
@@ -200,7 +200,7 @@ export class InputAsksAdapter implements InputAgendaPort {
         {
           title: HAND_OVER_TITLE,
           why: clipAtWord(line, NOTICE_LINE_LENGTH),
-          ...(clipAtWord(line, NOTICE_LINE_LENGTH) === oneLine(line) ? {} : { context: clipText(line.trim(), 2_048) }),
+          ...(clipAtWord(line, NOTICE_LINE_LENGTH) === oneLine(line) ? {} : { context: clipLines(line, 2_048) }),
           about: { kind: 'ferret', ref: sessionId },
           urgency: BLOCKING_URGENCY,
           raisedBy: 'daemon',
