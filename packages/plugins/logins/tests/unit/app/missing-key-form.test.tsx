@@ -246,6 +246,33 @@ describe('a login whose key is missing', () => {
     await view.unmount();
   });
 
+  it('takes "Key saved." away as the next key is sent, so it never stands beside a refusal', async () => {
+    const { view, c, paste } = await page({
+      [LIST]: loginList(glm(['GLM_WORK', 'SECOND'], false)),
+      [HELD]: held(),
+      [FILE]: (call: Call) => {
+        if ((call.body as { name: string }).name === 'GLM_WORK') return {};
+        throw Object.assign(new Error('x'), { status: 400, code: 'bad', message: 'The body is not understood' });
+      },
+    });
+    const send = async (name: string) => {
+      await paste(KEY, name);
+      const press = () => c.querySelector<HTMLButtonElement>(`[data-login-missing-key="${name}"] [data-change-submit]`);
+      await until(() => press()?.disabled === false, 'Save key, ready');
+      await interact(() => press()?.click());
+    };
+    await send('GLM_WORK');
+    await until(() => c.querySelector('[data-login-key-saved]') !== null, 'the answer');
+    await send('SECOND');
+    await until(() => c.querySelector('[data-change-refusal]') !== null, 'the refusal');
+
+    expect(c.querySelector('[data-change-refusal]')?.textContent).toBe(
+      'The body is not understood. To try again, paste the key again.',
+    );
+    expect(c.querySelector('[data-login-key-saved]')).toBeNull();
+    await view.unmount();
+  });
+
   it('asks for each missing key by name, and for none when all are there', async () => {
     const two = await page({ [LIST]: loginList(glm(['GLM_WORK', 'SECOND'], false)) });
     const boxes = Array.from(two.c.querySelectorAll('[data-login-missing-key]'));

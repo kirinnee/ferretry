@@ -65,7 +65,7 @@ export function PasteVariables({ client, presets, onBack, onContinue }: PasteVar
         if ((await saveSecret(client, name, value, replace)) === 'exists') {
           setHeld(now => [...(now ?? []), name]);
           setRefusal(
-            `${name} was saved from somewhere else just now, so it stays as it is. Replace it below, or continue.`,
+            `${name} is already in the secret store, so the pasted key was not saved. Press Continue to keep the one there, or tick Replace first.`,
           );
           setSaving(false);
           return;
@@ -145,7 +145,7 @@ export function PasteVariables({ client, presets, onBack, onContinue }: PasteVar
         </span>
       </div>
       <div>
-        <Button type="button" data-paste-read="" disabled={!paste.filled} onClick={read}>
+        <Button type="button" data-paste-read="" disabled={!paste.filled || saving} onClick={read}>
           Read
         </Button>
       </div>

@@ -26,7 +26,8 @@ type MissingKeyFormProps = Omit<MissingKeyFormsProps, 'environment'> & {
   readonly label: string;
   /** The login has a Test, and this is the last key it lacks. */
   readonly testable: boolean;
-  readonly onDone: (sentence: string) => void;
+  /** What a save ended with; `null` as one starts, so no older answer stands beside it. */
+  readonly onDone: (sentence: string | null) => void;
 };
 
 function MissingKeyForm({
@@ -51,6 +52,7 @@ function MissingKeyForm({
     inFlight.current = true;
     setSaving(true);
     setRefusal(null);
+    onDone(null);
     let sent = false;
     try {
       let held = (await heldSecretNames(client)).has(name);
@@ -75,7 +77,8 @@ function MissingKeyForm({
       );
       await reload();
     } catch (error) {
-      setRefusal(sent ? `${refusalSentence(error)} To try again, paste the key again.` : refusalSentence(error));
+      const said = refusalSentence(error);
+      setRefusal(sent ? `${/[.!?]$/u.test(said) ? said : `${said}.`} To try again, paste the key again.` : said);
     } finally {
       inFlight.current = false;
       setSaving(false);
