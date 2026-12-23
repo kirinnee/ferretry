@@ -48,7 +48,9 @@ const server = Bun.serve({
     if (body.stream !== true) return Response.json({ ...message, content: [{ type: 'text', text: REPLY }], stop_reason: 'end_turn' });
     const ev: [string, unknown][] = [['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }]];
     if (wantsHelper) {
-      const command = `echo "WHEN $(date +%T)"; echo "FY_HOME=$FY_HOME"; if [ -n "\${FY_URL:-}" ]; then echo "FY_URL=$FY_URL"; else echo FY_URL=not-set; fi; if [ -n "\${FY_SESSION_TOKEN:-}" ]; then echo FY_SESSION_TOKEN=set; else echo FY_SESSION_TOKEN=not-set; fi; echo "FY_PORT=\${FY_PORT:-not-set}"; echo "COMMAND_V_FY=$(command -v fy || echo none)"; echo "DAEMON_PORT_OF_THIS_RIG=${process.env.UT_PORT ?? '?'}"; echo '-- 1. FY_URL FIRST:'; FY_URL=http://127.0.0.1:${process.env.UT_PORT ?? '?'} ${helperFy} new --mode auto --runtime ${currentRuntime} --name helperU-${currentRuntime} 'helper-hi'; echo "FY_NEW_URL_EXIT=$?"; echo "WHEN $(date +%T)"; echo '-- terminal slots (this ferret):'; FY_URL=http://127.0.0.1:${process.env.UT_PORT ?? '?'} ${helperFy} terminal slots; echo "TERMINAL_EXIT=$?"; echo '-- agenda items (this lead):'; FY_URL=http://127.0.0.1:${process.env.UT_PORT ?? '?'} ${helperFy} agenda ls --session ${helperLeadId}; echo "AGENDA_EXIT=$?"; ${process.env.UT_NOPLAIN === '1' ? '' : `PF=/tmp/ut-plain-$(date +%s%N).txt; ( timeout 85 ${helperFy} new --mode auto --runtime ${currentRuntime} --name helperP-${currentRuntime} 'helper-hi-plain' > $PF 2>&1; echo "PLAIN_EXIT=$?" >> $PF ) & sleep 60; echo '-- 2. PLAIN fy new (default address, token set), words after 60 s:'; cat $PF;`} echo "WHEN $(date +%T)"`;
+      const command0 = `echo "WHEN $(date +%T)"; echo "FY_HOME=$FY_HOME"; if [ -n "\${FY_URL:-}" ]; then echo "FY_URL=$FY_URL"; else echo FY_URL=not-set; fi; if [ -n "\${FY_SESSION_TOKEN:-}" ]; then echo FY_SESSION_TOKEN=set; else echo FY_SESSION_TOKEN=not-set; fi; echo "FY_PORT=\${FY_PORT:-not-set}"; echo "COMMAND_V_FY=$(command -v fy || echo none)"; echo "DAEMON_PORT_OF_THIS_RIG=${process.env.UT_PORT ?? '?'}"; echo '-- 1. FY_URL FIRST:'; FY_URL=http://127.0.0.1:${process.env.UT_PORT ?? '?'} ${helperFy} new --mode auto --runtime ${currentRuntime} --name helperU-${currentRuntime} 'helper-hi'; echo "FY_NEW_URL_EXIT=$?"; echo "WHEN $(date +%T)"; echo '-- terminal slots (this ferret):'; FY_URL=http://127.0.0.1:${process.env.UT_PORT ?? '?'} ${helperFy} terminal slots; echo "TERMINAL_EXIT=$?"; echo '-- agenda items (this lead):'; FY_URL=http://127.0.0.1:${process.env.UT_PORT ?? '?'} ${helperFy} agenda ls --session ${helperLeadId}; echo "AGENDA_EXIT=$?"; ${process.env.UT_NOPLAIN === '1' ? '' : `PF=/tmp/ut-plain-$(date +%s%N).txt; ( timeout 85 ${helperFy} new --mode auto --runtime ${currentRuntime} --name helperP-${currentRuntime} 'helper-hi-plain' > $PF 2>&1; echo "PLAIN_EXIT=$?" >> $PF ) & sleep 60; echo '-- 2. PLAIN fy new (default address, token set), words after 60 s:'; cat $PF;`} echo "WHEN $(date +%T)"`;
+      const outFile = join(process.env.UT_ROOT ?? '/tmp', `helper-${helperLeadId.slice(0, 12)}-${Date.now()}.txt`);
+      const command = `{ ${command0} ; } > ${outFile} 2>&1; echo "full output in ${outFile}"; head -c 700 ${outFile}`;
       helperCommand = command;
       helperAt = Date.now();
       ev.push(
@@ -114,7 +116,7 @@ if (process.env.UT_WORKON === '1') {
   console.log(`[Work ON before] plugin on board -> ${w.code}: ${(w.out + w.err).replace(/\s+/g, ' ').slice(0, 160)}`);
   await stopDaemon('SIGTERM');
   const up2 = await startDaemon('swap-old2', OLD);
-  console.log(`[Work ON before] daemon restarted ready=${up2.ready}; board status: ${(fy(OLD, ['board', 'status']).out).replace(/\s+/g, ' ').slice(0, 160)}`);
+  console.log(`[Work ON before] daemon restarted ready=${up2.ready}; board status: ${(() => { const b = fy(OLD, ['board', 'status']); return b.out + b.err; })().replace(/\s+/g, ' ').slice(0, 160)}`);
 }
 const ferretsA: Record<string, string> = {};
 const rows: Record<string, Record<string, string>> = {};
@@ -140,7 +142,7 @@ for (const [preset, secret] of Object.entries(PRESETS)) {
     const lb = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: rt?.name ?? id, mode: 'auto', prompt: 'hi-L' });
     leadsBefore[preset] = String(lb.json?.id ?? '');
     await sleep(9000);
-    const ag = fy(OLD, ['agenda', 'add', '--session', leadsBefore[preset] as string, '-k', 'yesno', '--title', 'Round item from before the swap', '--premise', 'Kept over the update?', '--context', 'Raised by the rig before the daemon swap']);
+    const ag = fy(OLD, ['agenda', 'add', '--session', leadsBefore[preset] as string, '-k', 'yesno', '--title', 'Round item from before the swap', '--premise', 'Kept over the update?', '--context', 'Raised by the rig before the daemon swap', 'Kept over the update?']);
     console.log(`[lead from before] ${preset}: lead ${lb.status} id ${leadsBefore[preset]}; agenda add -> ${ag.code}: ${(ag.out + ag.err).replace(/\s+/g, ' ').slice(0, 140)}`);
   }
   if (process.env.UT_HELPERBA === '1') {
