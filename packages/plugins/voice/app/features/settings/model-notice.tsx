@@ -1,5 +1,5 @@
 /**
- * The credit and licence of a model the machine fetches (the speaker recognition model), shown where Settings › Voice names it. The
+ * The credit and licence of a model the machine fetches (the speaker recognition model), kept behind the (i) of the row that names it. The
  * words are the machine's own (`speaker.notice` of the engine view, which the daemon takes from `SPEAKER_NOTICE`): this renders them
  * and retypes nothing. Every `https://` address in it becomes a link that opens in a new tab; the rest stays text.
  */
@@ -26,7 +26,7 @@ function piecesOf(notice: string): readonly Piece[] {
 
 export function ModelNotice({ speaker }: { readonly speaker: NonNullable<VoiceEngineView['speaker']> }) {
   return (
-    <p className="fy-vs-note" data-voice-model-notice="speaker">
+    <p className="m-0 break-words" data-voice-model-notice="speaker">
       {piecesOf(speaker.notice).map(piece =>
         piece.link ? (
           <a

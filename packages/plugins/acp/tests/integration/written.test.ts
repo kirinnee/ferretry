@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { RunnerHandle } from '@ferretry/core-ferrets/contract';
-import { ACP_TRANSCRIPTS } from '../../contract/index.ts';
+import { ACP_PENDING, ACP_TRANSCRIPTS } from '../../contract/index.ts';
 import { FERRET, until, type World, world } from '../support/world.ts';
 
 /** `AcpApi.written`: the runner says when nothing more will be written to a record file, the late final reply included. */
@@ -41,6 +41,39 @@ describe('a ferret whose conversation log cannot be written', () => {
     const records = [...(await w.state.records(ACP_TRANSCRIPTS, name)).records] as { kind: string; text?: string }[];
     expect(records.map(record => record.kind)).toEqual(['user', 'turn', 'assistant', 'turn']);
     expect(records.some(record => record.kind === 'gap')).toBe(false);
+  });
+});
+
+describe('a message whose agent ends before it was handed over', () => {
+  test('is never written as received: the record is what proves a message arrived', async () => {
+    const w = await world();
+    worlds.push(w);
+    // The turn is noted down before the prompt is sent, on a disk that answers only after the agent has died.
+    const write = w.state.write.bind(w.state);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    (w.state as { write: unknown }).write = async (...args: Parameters<typeof write>) => {
+      if (args[0].name === ACP_PENDING.name) await held;
+      return await write(...args);
+    };
+    const started = await w.runner.start(await w.spec({ prompts: [[{ update: chunk('hello') }]] }));
+    if (!started.ok) throw new Error(w.logLines());
+    const { handle } = started.value;
+    handles.push([w, handle]);
+    await w.runner.deliver(handle, { text: 'delete nothing, please' });
+    // Busy at once, though nothing is recorded yet: a second message is not typed over the first.
+    expect((await w.runner.look(handle))?.working).toBe(true);
+    process.kill(-(w.pids()[0] as number), 'SIGKILL');
+    await until(async () => !(await w.runner.alive(handle)));
+    release();
+    await w.runner.stop(handle, 'polite');
+
+    expect(await w.methods()).not.toContain('session/prompt');
+    const records = await w.records();
+    expect(records.filter(record => record.kind === 'user')).toEqual([]);
+    expect(records.at(-1)).toMatchObject({ kind: 'turn', state: 'aborted', cause: 'agent-exited' });
   });
 });
 
