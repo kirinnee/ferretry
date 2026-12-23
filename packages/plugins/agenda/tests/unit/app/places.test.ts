@@ -127,16 +127,27 @@ describe('the answer a row gives in place', () => {
     expect(inPlaceAnswer(row(4, { type: 'permission', raiser: 'ferret-1', raisedBy: 'agent' }))?.label).toBe('Approve');
   });
 
+  it('allows by raiser AND type: warden’s machine-pressure task says Open, its move proposal answers', () => {
+    expect(opensInstead(row(1, { type: 'task', raiser: 'warden', raisedBy: 'daemon' }))).toBe('Open');
+    expect(inPlaceAnswer(row(2, { type: 'permission', raiser: 'warden', raisedBy: 'daemon' }))?.label).toBe('Approve');
+    expect(inPlaceAnswer(row(3, { type: 'notice', raiser: 'warden', raisedBy: 'daemon' }))?.label).toBe('Got it');
+  });
+
   describe('over every raiser of an ask (an allow list: a raiser nobody thought of says Open)', () => {
     // Plugin ids that raise asks today (rg "asks.raise" under packages/plugins and core), each with the proof it acts or not.
     const ACTING = ['tools', 'warden', 'board', 'conversation', 'git-accounts', 'create'];
     const NOT_ACTING = ['accounts', 'mcp', 'plugin-host', 'loops', 'browsers', 'access', 'vault', 'a-new-plugin'];
 
-    it('answers in place for a raiser that acts, with the proof named', () => {
+    it('answers in place for a raiser that acts on that kind of ask, with the proof named, and says Open for a kind it does not', () => {
       for (const raiser of ACTING) {
-        expect(RAISERS_THAT_ACT[raiser]).toMatch(/\.ts:\d+/u);
-        expect(inPlaceAnswer(row(1, { type: 'permission', raiser, raisedBy: 'daemon' }))?.label).toBe('Approve');
-        expect(opensInstead(row(1, { type: 'permission', raiser, raisedBy: 'daemon' }))).toBeUndefined();
+        const acts = RAISERS_THAT_ACT[raiser];
+        expect(acts?.proof).toMatch(/\.ts:\d+/u);
+        if (acts?.types.includes('permission') === true) {
+          expect(inPlaceAnswer(row(1, { type: 'permission', raiser, raisedBy: 'daemon' }))?.label).toBe('Approve');
+          expect(opensInstead(row(1, { type: 'permission', raiser, raisedBy: 'daemon' }))).toBeUndefined();
+        }
+        // No acting raiser acts on a bare task (a "Done" that records nothing).
+        expect(opensInstead(row(2, { type: 'task', raiser, raisedBy: 'daemon' }))).toBe('Open');
       }
     });
 

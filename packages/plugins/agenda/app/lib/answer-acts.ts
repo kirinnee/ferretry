@@ -7,24 +7,52 @@
  */
 import type { AskRow } from '../../contract/index.ts';
 
-/** Raisers whose answer is read and acted on, with the proof. */
-export const RAISERS_THAT_ACT: Readonly<Record<string, string>> = {
-  tools: 'plugins/tools/daemon/index.ts:192 registerSource apply',
-  warden: 'plugins/warden/daemon/features/050-moves.feature.ts:212 registerSource (moves a ferret to another login)',
-  board: 'plugins/board/daemon/index.ts:109 registerSource apply: world.applyAnswer',
-  conversation:
-    'plugins/conversation/daemon/features/questions.feature.ts:181 registerSource (a ferret\u2019s question; its task kind does not)',
-  'git-accounts': 'plugins/git-accounts/daemon/features/merge-consent/resolver.ts:285 registerSource (merge consent)',
-  create: 'plugins/create/daemon/lib/spend.ts:199-238 reads approve/reject from the answers feed (a dear paid call)',
+/** A raiser whose answer acts: the kinds of ask it acts on, and the code that reads the answer. */
+export interface ActingRaiser {
+  readonly types: readonly AskRow['type'][];
+  readonly proof: string;
+}
+
+const QUESTION_TYPES: readonly AskRow['type'][] = [
+  'permission',
+  'agenda',
+  'choice',
+  'yesno',
+  'review',
+  'reply',
+  'form',
+];
+
+/** Raisers whose answer is read and acted on, BY KIND of ask too (allow by raiser AND type): any other kind of theirs says Open. */
+export const RAISERS_THAT_ACT: Readonly<Record<string, ActingRaiser>> = {
+  tools: { types: ['permission'], proof: 'plugins/tools/daemon/index.ts:192 registerSource apply' },
+  warden: {
+    types: ['permission', 'choice'],
+    proof:
+      'plugins/warden/daemon/features/050-moves.feature.ts:212 registerSource (move proposals); its machine-pressure task (machine-pressure-notice.ts:96-103) acts on nothing',
+  },
+  board: { types: ['agenda'], proof: 'plugins/board/daemon/index.ts:109 registerSource apply: world.applyAnswer' },
+  conversation: {
+    types: QUESTION_TYPES,
+    proof:
+      'plugins/conversation/daemon/features/questions.feature.ts:181 registerSource (a ferret\u2019s question; its task kind does not)',
+  },
+  'git-accounts': {
+    types: ['yesno', 'permission'],
+    proof: 'plugins/git-accounts/daemon/features/merge-consent/resolver.ts:285 registerSource (merge consent)',
+  },
+  create: {
+    types: ['permission'],
+    proof: 'plugins/create/daemon/lib/spend.ts:199-238 reads approve/reject from the answers feed (a dear paid call)',
+  },
 };
 
 /**
  * Whether answering this row from the list does something: an ask a FERRET raised itself goes to that ferret (`raisedBy: 'agent'`),
- * and a plugin's ask acts only when that plugin is on {@link RAISERS_THAT_ACT}. Conversation's `task` ask (a terminal question)
- * is not its question kind: its Done changes nothing.
+ * and a plugin's ask acts only when that plugin is on {@link RAISERS_THAT_ACT} FOR THAT KIND of ask.
  */
 export const actsOnAnswer = (row: Pick<AskRow, 'raisedBy' | 'raiser' | 'type'>): boolean => {
   if (row.raisedBy === 'agent') return true;
   if (row.raiser === undefined || !Object.hasOwn(RAISERS_THAT_ACT, row.raiser)) return false;
-  return !(row.raiser === 'conversation' && row.type === 'task');
+  return RAISERS_THAT_ACT[row.raiser]?.types.includes(row.type) === true;
 };
