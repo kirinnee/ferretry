@@ -423,6 +423,19 @@ describe('a daemon that goes away after the ferret was read', () => {
     expect(done.err.join()).not.toContain('to be finished');
   });
 
+  test('V-wait an answer the daemon gave to the words read, a 503 included, is not a restart: it keeps its own sentence', async () => {
+    const done = at({ state: 'stopped', finishedAt: FINISHED });
+    const answered = Object.assign(new Error('the summary is unreadable'), {
+      status: 503,
+      code: 'result_unreadable',
+      away: true,
+    });
+    const w = world([done], false, [], answered);
+    await w.controller.wait('lead', {});
+    expect([w.code(), w.out]).toEqual([0, ['lead is stopped']]);
+    expect(w.err).toEqual(['fy wait: the ferret’s result could not be read; ask it, or read its chat']);
+  });
+
   test('V-wait the words are read once, at the end: a read that meets the restart changes neither the state nor the exit code', async () => {
     const done = at({ state: 'stopped', finishedAt: FINISHED });
     for (const meeting of [away(), Object.assign(new Error('updated'), { updated: true })]) {
