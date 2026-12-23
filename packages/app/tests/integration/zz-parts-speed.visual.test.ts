@@ -70,7 +70,9 @@ it(`parts speed ${LABEL} r${ROUND}`, async () => {
       kind: 'type',
     },
   ];
+  const only = process.env.FY_SPEED_ONLY ?? '';
   for (const sc of scenarios) {
+    if (only !== '' && sc.name !== only) continue;
     const ctx = await browser.newContext({
       viewport: { width: sc.width, height: 800 },
       deviceScaleFactor: sc.dsf,
