@@ -130,11 +130,9 @@ export function pathTo(
 
 /** What each level steps in by when the tree is drawn downwards. */
 export const INDENT = 32;
-const MAX_INDENT_LEVELS = 6;
+const MAX_INDENT_LEVELS = 3;
 /** A card never gets narrower than this when it is stepped in. */
 const MIN_CARD_W = 160;
-/** In the grid a card steps in at most this many levels (a level 3 card is already at the minimum width and ends at the column's edge). */
-const GRID_INDENT_LEVELS = 3;
 /** A stepped-in card keeps the right edge of its column: it starts `INDENT` further in per level and so is that much narrower. */
 const cardWidth = (level: number, base = CARD_W): number =>
   Math.max(MIN_CARD_W, base - Math.min(level, MAX_INDENT_LEVELS) * INDENT);
@@ -300,7 +298,7 @@ function arranged(
         const { id, rel } = walk.pop() as { id: string; rel: number };
         const node = stand(
           id,
-          x0 + Math.min(rel, GRID_INDENT_LEVELS) * INDENT,
+          x0 + Math.min(rel, MAX_INDENT_LEVELS) * INDENT,
           at,
           depthOf.get(id) ?? 0,
           isMore(id),

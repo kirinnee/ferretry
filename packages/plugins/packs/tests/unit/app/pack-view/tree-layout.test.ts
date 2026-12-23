@@ -420,7 +420,7 @@ describe('the same tree drawn downwards, for a narrow canvas', () => {
     // ...and a chip's link is an arrow straight down into the next one, not a tick that points back over it.
     expect(laid.links.find(link => link.to === 'f-bea')?.d).toMatch(/^M\d+ [\d.]+V[\d.]+$/u);
     expect(layoutTree(above.root, above.nodes, new Set(above.nodes.keys()), 3, above.here, 390).cut).toBe(4);
-    // A deep chain stops stepping in after six levels, so a card never leaves the phone's width for ever.
+    // A deep chain stops stepping in after three levels, so a card never leaves the phone's width for ever.
     const deep = Array.from({ length: 12 }, (_, index) => `d${index}`);
     const nodes = new Map(
       deep.map((id, index) => [
@@ -429,7 +429,7 @@ describe('the same tree drawn downwards, for a narrow canvas', () => {
       ]),
     );
     const chain = layoutTree('d0', nodes, new Set(deep), undefined, undefined, 390);
-    expect(Math.max(...chain.nodes.map(node => node.x))).toBe(16 + 6 * INDENT);
+    expect(Math.max(...chain.nodes.map(node => node.x))).toBe(16 + 3 * INDENT);
   });
   it('opens at the top when "you are here" and two cards more fit, else with "you are here" at the top', () => {
     const table = abovePack();
