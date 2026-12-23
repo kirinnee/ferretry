@@ -4,7 +4,7 @@
  *
  *   ?style=<pack>   the style (default studio)        ?mode=light|dark        ?rows=<n>   how many ferrets (default 40)
  *   ?width=<css>    the drawer's width (default 280px; 390 for a phone page)
- *   ?pane=1         the OPEN side pane instead of the drawer: the real `PanelSlot` of the ferret's side column (`fy-ferret-side`), one panel on show
+ *   ?pane=1         the OPEN side pane (at 390px: a phone, the slot alone) instead of the drawer: the real `PanelSlot` of the ferret's side column (`fy-ferret-side`), one panel on show
  *                   that holds a button and a panel at its edges (the Info and Files panels' shape)
  */
 import { deviceControls, PanelSlot } from '@ferretry/app';
@@ -65,6 +65,7 @@ const SidePanelView = () => (
   </div>
 );
 const pane = params.get('pane') === '1';
+const phone = params.get('width') === '390px';
 const screens = [{ plugin: 'ferrets', id: 'ferrets', path: 'ferrets', label: 'Ferrets' }];
 window.history.pushState(null, '', '/d/alpha/ferrets');
 
@@ -74,9 +75,10 @@ createRoot(document.getElementById('root') as HTMLElement).render(
       <div style={{ display: 'flex', height: '100vh' }}>
         {pane ? (
           <div
-            className="fy-ferret-side"
+            // Beside the chat (wide) the column is `fy-ferret-side`; on a phone the slot fills the host with no column around it.
+            className={phone ? undefined : 'fy-ferret-side'}
             data-pane-box=""
-            style={{ width: params.get('width') ?? '400px', minWidth: 0 }}
+            style={{ display: 'flex', flexDirection: 'column', width: params.get('width') ?? '400px', minWidth: 0 }}
           >
             <PanelSlot
               daemon="alpha"
