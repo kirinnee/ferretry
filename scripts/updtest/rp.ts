@@ -347,7 +347,7 @@ if (ROWS.includes('p')) {
       const sn = s.split('\n').slice(-22).join(' / ').replace(/\s+/g, ' ').trim();
       if (sn !== lastSnap && snaps.length < 6) { lastSnap = sn; snaps.push(`@${t}s: ${sn.slice(0, 900)}`); }
       const st = await call('GET', `/v1/ferrets/${id}`);
-      const keys = Object.entries((st.json ?? {}) as Record<string, unknown>).filter(([k, v]) => /turn|wait|attention|need|input|phase|activity|question/i.test(k) && (typeof v === 'string' || typeof v === 'boolean' || typeof v === 'number')).map(([k, v]) => `${k}=${String(v)}`).join(',');
+      const keys = (() => { try { const d = JSON.parse(readFileSync(join(HOME, 'state/ferrets/sessions', id, 'state.json'), 'utf8')) as Record<string, unknown>; return Object.entries(d).filter(([k, v]) => /turn|permission|prompt|dialog|needs/i.test(k) && v !== undefined).map(([k, v]) => `${k}=${JSON.stringify(v).slice(0, 60)}`).join(','); } catch { return 'no state.json'; } })();
       if (t % 10 === 0 || t < 12 || t === holdS || (q && questionAt === t)) line.push(`${t}s state=${String(st.json?.state)} [${keys}] question=${q} marker=${existsSync(marker)} reports=[${minePerm(id)}]`);
     }
     for (const sn of snaps) out(`  [${label}] pane ${sn}`);
