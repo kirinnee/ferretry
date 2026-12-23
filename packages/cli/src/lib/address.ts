@@ -3,7 +3,12 @@
  * The loopback rule is copied from today's `protocol/address.ts`, whole-domain rule intact; the recorded bind is the
  * kernel's run record (`DAEMON_RUN_FILE`), read through the kernel's own schema and address function.
  */
-import { type DaemonRun, DaemonRunSchema, recordedBindAddress } from '@ferretry/kernel/contract';
+import {
+  type DaemonRun,
+  DaemonRunSchema,
+  NO_DAEMON_FOR_HOME_CODE,
+  recordedBindAddress,
+} from '@ferretry/kernel/contract';
 import { ShellError } from './errors.ts';
 
 /** Whether `FY_URL` names the daemon: then the address is that one, whatever home this `fy` resolved. */
@@ -82,13 +87,12 @@ export function parseDaemonRun(documentText: string | undefined): DaemonRun | un
   }
 }
 
-/** The `code` of {@link NoDaemonForHome}: how `classifyUnreachable` (restart.ts) recognises it without a class import. */
-export const NO_DAEMON_FOR_HOME_CODE = 'NoDaemonForHome';
-
 /** A home the operator NAMED (`FY_HOME`), and the command that starts its daemon, spelled with this binary's own name. */
 export interface NamedHome {
   readonly home: string;
   readonly startCommand: string;
+  /** Present, and true, in a ferret's own pane: it is never told to start a daemon or to name another address. */
+  readonly ferret?: true;
 }
 
 /**
@@ -96,15 +100,21 @@ export interface NamedHome {
  * port. The well-known 7457 is some OTHER home's daemon (on a shared machine, the owner's), so nothing is dialled.
  */
 export class NoDaemonForHome extends ShellError {
-  /** Read by the restart wait: a home with no recorded address is a daemon that is away, so it is waited for. */
+  /** Read by the restart wait through the kernel's `classifyUnreachable`: a home with no recorded address is a daemon that is away, so it is waited for. */
   readonly code = NO_DAEMON_FOR_HOME_CODE;
-  /** `startCommand` is the real verb (`fy daemon start`, the binary taken from identity), never a spelling of ours. */
+  /**
+   * `startCommand` is the real verb (`fy daemon start`, the binary taken from identity), never a spelling of ours. A
+   * ferret (`ferret`) is told only what is wrong and to tell its lead or the owner: the daemon is not its to start.
+   */
   constructor(
     readonly home: string,
     startCommand: string,
+    ferret = false,
   ) {
     super(
-      `no daemon running for ${home}: it has not recorded an address (it may still be starting), and its configuration names no port; start this home's daemon with \`${startCommand}\`, or set FY_URL to name one`,
+      ferret
+        ? `no address is recorded for ${home}: its daemon may still be starting; try again in a moment. Tell your lead or the owner.`
+        : `no daemon running for ${home}: it has not recorded an address (it may still be starting), and its configuration names no port; start this home's daemon with \`${startCommand}\`, or set FY_URL to name one`,
     );
     this.name = 'NoDaemonForHome';
   }
@@ -131,7 +141,8 @@ export function resolveDaemonUrl(
   // A configured 0 asks the OS for a port: there is nothing to dial until the daemon records the one it got. Dial the
   // port that cannot answer, never 7457, which is another home's daemon.
   if (homePort !== undefined) return recordedBindAddress({ host: LOOPBACK, port: homePort });
-  if (explicitHome !== undefined) throw new NoDaemonForHome(explicitHome.home, explicitHome.startCommand);
+  if (explicitHome !== undefined)
+    throw new NoDaemonForHome(explicitHome.home, explicitHome.startCommand, explicitHome.ferret === true);
   return DEFAULT_DAEMON_URL;
 }
 
