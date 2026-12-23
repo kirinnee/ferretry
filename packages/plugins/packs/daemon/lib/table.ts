@@ -2,7 +2,7 @@
  * THE PACK TABLE A LEAD READS (`GET /v1/ferrets/:ferretId/pack`, `fy pack`; docs/pack-mode.md). Today's subtree table.
  *
  * Everything here is read from facts the caller hands in — the ferrets Ferrets holds, each one's sitrep lines and its
- * open blockers — in ONE pass, at most {@link PackTableLimits.concurrency} reads at once. THE EXCERPTS ARE MASKED WHOLE
+ * open blockers, and what each last sent the asking ferret (`sent`: ONE queue read for the whole table) — in ONE pass, at most {@link PackTableLimits.concurrency} reads at once. THE EXCERPTS ARE MASKED WHOLE
  * BEFORE THEY ARE CUT, in one redaction batch per table, and a redactor that fails withholds every excerpt
  * ({@link readPackTable}). Nothing here reads a secret store itself: `redact` is the kernel's `Redaction.read`.
  *
@@ -20,6 +20,7 @@ import {
   type PackTable,
 } from '../../contract/index.ts';
 import { mapBounded } from './bounded.ts';
+import type { LastSent } from './last-sent.ts';
 import { type PackFigures, spendOf, unreadWhy } from './figures.ts';
 
 /** One member of the pack, in tree order. */
@@ -175,18 +176,33 @@ interface LastCandidate {
   readonly text: string;
 }
 
-/** The newer of a ferret's non-card sitrep lines, in full; a note wins a tie. */
-function newestLine(ferret: FerretSummary, lines: readonly SitrepLine[]): LastCandidate | undefined {
+/**
+ * What a ferret itself reported: a line kind that says what it wrote. A task line is its task, not a report; a `turn` line
+ * is the daemon's ("2 messages are waiting to be typed", "Waiting on your answer") and not something the ferret said.
+ */
+const isReport = (line: SitrepLine): boolean => line.kind !== 'card' && line.kind !== 'task' && line.kind !== 'turn';
+
+/**
+ * The newest of a ferret's own reports, in full: its reporting sitrep lines and the newest message it sent the asking ferret
+ * (`sent`); a note wins a tie.
+ */
+function newestLine(
+  ferret: FerretSummary,
+  lines: readonly SitrepLine[],
+  sent: LastSent | undefined,
+): LastCandidate | undefined {
   // A line with no time of its own is dated by when the ferret last changed state.
   const changed = InstantSchema.safeParse(ferret.stateAt);
+  const said: LastCandidate[] = sent === undefined ? [] : [{ at: sent.at, source: 'message', text: sent.text }];
   return lines
-    .filter(line => line.kind !== 'card' && line.text.trim() !== '')
+    .filter(line => isReport(line) && line.text.trim() !== '')
     .flatMap((line): LastCandidate[] => {
       const at = line.at ?? (changed.success ? changed.data : undefined);
       return at === undefined
         ? []
         : [{ at, source: line.kind === 'note' ? ('note' as const) : ('message' as const), text: line.text }];
     })
+    .concat(said)
     .reduce<LastCandidate | undefined>(
       (best, next) =>
         best === undefined ||
@@ -293,6 +309,12 @@ export interface PackTableReads {
    * A refusal cuts the line of ancestors there. Absent, every ancestor is shown (a person's table).
    */
   mayShowAbove?(ferret: string): boolean;
+  /**
+   * The newest message each of these members sent the ASKING ferret (the owner's view: the pack's root), in ONE read for the whole
+   * table (`lastSentBy` over that one ferret's queue). A member it does not list sent none. It is asked only for the members that
+   * get an excerpt, and a rejection reads as none: the note and the sitrep lines still say what they can.
+   */
+  sent?(members: readonly string[]): Promise<ReadonlyMap<string, LastSent>>;
   readonly nowMs: number;
   readonly endedWindowMs?: number;
 }
@@ -375,10 +397,18 @@ export async function readPackTable(
     members.filter(({ ferret }) => mayRead(ferret.id)),
   );
   let remaining = limits.textBytes;
+  // What each member sent the asking ferret: one read, for the members that get an excerpt and are in the pack (not above it).
+  const reporters = members.flatMap(({ ferret }, index) =>
+    eligible.has(index) && index < facts.members.length ? [ferret.id] : [],
+  );
+  const sentBy: ReadonlyMap<string, LastSent> =
+    reads.sent === undefined || reporters.length === 0
+      ? new Map()
+      : await reads.sent(reporters).catch((): ReadonlyMap<string, LastSent> => new Map());
   const candidates = members.map((member, index) => {
     // What a ferret above said is not shown: only names, ids, states and figures, like the rest of what a caller may see of it.
     if (!eligible.has(index) || index >= facts.members.length) return undefined;
-    const candidate = newestLine(member.ferret, sitreps[index]?.lines ?? []);
+    const candidate = newestLine(member.ferret, sitreps[index]?.lines ?? [], sentBy.get(member.ferret.id));
     if (candidate === undefined) return undefined;
     const bytes = new TextEncoder().encode(candidate.text).length;
     if (bytes > limits.rowBytes || bytes > remaining) return undefined;

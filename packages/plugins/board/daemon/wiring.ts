@@ -80,6 +80,7 @@ import {
 } from './lib/board/index.ts';
 import type { ArchivedBoards } from './lib/board/archived.ts';
 import { admitNamedTask } from './lib/board/start-hooks.ts';
+import { ownNoteLine } from './lib/board/own-note-line.ts';
 import { workLaneName } from '../contract/index.ts';
 import { prOf } from './lib/board/task-pr.ts';
 import { WorkOutcomes } from './lib/work/work-outcomes.ts';
@@ -713,7 +714,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     lines: async ferret => {
       const held = await heldBy(ferret);
       if (held.length === 0) return [];
-      return held.map(task => {
+      const note = ownNoteLine(ferret, held);
+      const tasks = held.map(task => {
         const lane = workLaneName(task.laneId);
         const pr = prOf(prHistory(task));
         return {
@@ -724,6 +726,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
           ...(pr === undefined ? {} : { pr }),
         };
       });
+      return note === undefined ? tasks : [...tasks, note];
     },
     heldBy,
     orphanedCards: async () => {
