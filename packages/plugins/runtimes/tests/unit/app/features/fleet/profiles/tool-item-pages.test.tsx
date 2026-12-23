@@ -190,17 +190,22 @@ describe('a tool’s own settings and hooks are saved in their own file', () => 
     expect(sent(files, PUT)).toEqual([]);
   });
 
-  it('a name whose removal still waits for the owner is not free: it is off the disk and still in effect', async () => {
+  it.each([
+    [
+      'whose removal still waits',
+      'pending',
+      'my-hooks, for Codex, still waits to be deleted. Confirm that first, or choose another name.',
+    ],
+    ['whose file cannot be read', 'invalid', 'my-hooks, for Codex, is there but cannot be read. Choose another name.'],
+  ])('a name %s is not free: it is off the disk and still in effect', async (_what, state, words) => {
     const machine = scriptedMachine({ catalog: withHooks() });
     const path = 'codex/hooks/my-hooks.yaml';
     const files = withFiles(machine, {
-      reads: { [path]: { path, exists: false, text: SCHEMA_LINE, etag: 'absent', state: 'pending' } },
+      reads: { [path]: { path, exists: false, text: SCHEMA_LINE, etag: 'absent', state } },
     });
     const root = await open(machine, files);
     await writeNew(root, 'my-hooks');
-    expect(text(root, '[data-component-problem]')).toBe(
-      'my-hooks, for Codex, still waits to be deleted. Confirm that first, or choose another name.',
-    );
+    expect(text(root, '[data-component-problem]')).toBe(words);
     expect(document.querySelector('[data-config-editor-text]')).toBeNull();
   });
 

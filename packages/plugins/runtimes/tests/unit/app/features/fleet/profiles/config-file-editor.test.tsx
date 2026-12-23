@@ -197,6 +197,8 @@ describe('Edit as YAML over the kernel’s /v1/config/file', () => {
   it.each([
     ['somebody else made meanwhile', { exists: true, text: TEXT, etag: 'e1', state: 'ok' }],
     ['whose removal waits', { exists: false, text: '', etag: 'absent', state: 'pending' }],
+    ['that cannot be read', { exists: false, text: '', etag: 'absent', state: 'invalid' }],
+    ['of a state nobody named', { exists: false, text: '', etag: 'absent' }],
   ])('never opens a file %s as a new one', async (_what, read) => {
     const calls: Call[] = [];
     mounted = await mountSettled(
@@ -208,7 +210,7 @@ describe('Edit as YAML over the kernel’s /v1/config/file', () => {
         onClose={() => {}}
       />,
     );
-    expect(document.body.textContent).toContain(`${PATH} exists already. Close this and choose another name.`);
+    expect(document.body.textContent).toContain(`${PATH} is taken already. Close this and choose another name.`);
     expect(document.querySelector('[data-config-editor-text]')).toBeNull();
   });
 
