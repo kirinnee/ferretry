@@ -1,6 +1,7 @@
 import '../../../../support/app/dom.ts';
 import { describe, expect, it } from 'bun:test';
 import { InstantSchema } from '@ferretry/std';
+import { NeedsBoard, useNeedsTotal } from '@ferretry/app';
 import { auditShortId, FULL_DEVICE_GRANTS } from '@ferretry/core-gate/contract';
 import type { PairedDevice, PairedDevicesView } from '../../../../../contract/index.ts';
 import {
@@ -210,9 +211,12 @@ describe('the new-device notice', () => {
     await until(() => shown.container.querySelector('[data-new-device]') !== null, 'the notice');
     const notices = [...shown.container.querySelectorAll('[data-new-device]')];
     expect(notices.map(notice => notice.getAttribute('data-new-device'))).toEqual([did('phone')]);
-    expect(notices[0]?.textContent).toContain(
-      `A device calling itself ${label('phone', 'Pixel 8')} was paired with workstation 5 minutes ago (`,
-    );
+    expect(shown.container.querySelector('.fy-need')?.textContent).toContain('Pixel 8 was added');
+    expect(shown.container.querySelector('.fy-need')?.textContent).toContain('Paired 5 minutes ago.');
+    expect([...shown.container.querySelectorAll('.fy-need button')].map(button => button.textContent)).toEqual([
+      'That was me',
+      'Remove it',
+    ]);
     await shown.unmount();
   });
 
@@ -240,7 +244,7 @@ describe('the new-device notice', () => {
     await until(() => shown.container.querySelectorAll('[data-new-device]').length === 2, 'two notices');
     await interact(() =>
       must(
-        shown.container.querySelector<HTMLButtonElement>(`[data-new-device="${did('tablet')}"] [data-new-device-mine]`),
+        shown.container.querySelector<HTMLButtonElement>(`[data-new-device-mine="${did('tablet')}"]`),
         'mine',
       ).click(),
     );
@@ -263,18 +267,11 @@ describe('the new-device notice', () => {
     await interact(() =>
       must(shown.container.querySelector<HTMLButtonElement>('[data-new-device-remove]'), 'remove').click(),
     );
-    await until(() => shown.container.querySelector('[data-new-device-removed]') !== null, 'the confirmation');
+    await until(() => alphaMachine.revoked.length === 1, 'the removal');
+    await until(() => shown.container.querySelector('[data-new-device]') === null, 'the line to go');
     expect(alphaMachine.revoked).toEqual([did('phone')]);
-    expect(shown.container.querySelector('[data-new-device]')).toBeNull();
-    expect(shown.container.textContent).toContain(
-      `${label('phone', 'Pixel 8')} was removed. It can no longer reach workstation.`,
-    );
     // Ids the list no longer has are dropped, so the stored set stays bounded by the devices that exist.
     expect(storedAlpha(storage)).toEqual([]);
-    await interact(() =>
-      must(shown.container.querySelector<HTMLButtonElement>('[data-new-device-dismiss]'), 'dismiss').click(),
-    );
-    expect(shown.container.querySelector('[data-new-device-removed]')).toBeNull();
     await shown.unmount();
   });
 
@@ -304,7 +301,7 @@ describe('the new-device notice', () => {
       release();
       await hold;
     });
-    await until(() => shown.container.querySelector('[data-new-device-removed]') !== null, 'the confirmation');
+    await until(() => alphaMachine.revoked.length === 1, 'the removal');
     expect(alphaMachine.revoked).toEqual([did('phone')]);
     await shown.unmount();
   });
@@ -321,13 +318,11 @@ describe('the new-device notice', () => {
     );
     await interact(() =>
       must(
-        shown.container.querySelector<HTMLButtonElement>(
-          `[data-new-device="${did('tablet')}"] [data-new-device-remove]`,
-        ),
+        shown.container.querySelector<HTMLButtonElement>(`[data-new-device-remove="${did('tablet')}"]`),
         'remove',
       ).click(),
     );
-    await until(() => shown.container.querySelector('[data-new-device-removed]') !== null, 'the confirmation');
+    await until(() => alphaMachine.revoked.length === 1, 'the removal');
     const left = [...shown.container.querySelectorAll('[data-new-device]')].map(n => n.getAttribute('data-new-device'));
     expect(left).toEqual([did('phone')]);
     expect(storedAlpha(storage)).toEqual([]);
@@ -353,7 +348,7 @@ describe('the new-device notice', () => {
     );
     await until(() => shown.container.querySelector('[data-new-device-failure]') !== null, 'the failure');
     expect(shown.container.querySelector('[data-new-device-failure]')?.textContent).toBe(
-      `${label('phone', 'Pixel 8')} could not be removed: The machine refused.`,
+      'Pixel 8 could not be removed: The machine refused.',
     );
     expect(shown.container.querySelector('[data-new-device]')).not.toBeNull();
     // Answering it clears the failure along with the notice.
@@ -378,7 +373,6 @@ describe('the new-device notice', () => {
       />,
     );
     await until(() => shown.container.querySelectorAll('[data-new-device]').length === 3, 'every notice');
-    expect(shown.container.textContent).toContain('was paired with https://beta.example.test');
     // A look that showed nothing marks nothing; one that showed the phone's pairing — and an id the
     // notice never read — marks the phone alone. The stranger, whose pairing was not shown, stays news.
     await interact(() => announceDevicesLooked(alpha.daemonId, []));
@@ -475,7 +469,7 @@ describe('the new-device notice', () => {
     await interact(() =>
       must(shown.container.querySelector<HTMLButtonElement>('[data-new-device-remove]'), 'remove').click(),
     );
-    await until(() => shown.container.querySelector('[data-new-device-removed]') !== null, 'the confirmation');
+    await until(() => requests.length === 2, 'the removal');
     expect(requests).toEqual(['GET /v1/pair/devices', `DELETE /v1/pair/devices/${did('phone')}`]);
     await shown.unmount();
   });
@@ -507,7 +501,7 @@ describe('the new-device notice', () => {
 
   it('uses the browser store and clock by default', async () => {
     const shown = await mount(<NewDeviceNotices connections={[alpha]} clients={pool({ alpha: 'unreachable' })} />);
-    expect(shown.container.querySelector('[data-new-device-notices]')).not.toBeNull();
+    expect(shown.container.querySelector('[data-new-device]')).toBeNull();
     await shown.unmount();
   });
 });
@@ -539,90 +533,60 @@ describe('the default refresh schedule', () => {
   });
 });
 
-describe('the new-device notice on a phone', () => {
-  /** Layout reads `innerWidth`; every phone case sets it and puts it back. */
-  const onPhone = async (body: () => Promise<void>): Promise<void> => {
-    const original = Object.getOwnPropertyDescriptor(window, 'innerWidth');
-    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 });
-    try {
-      await body();
-    } finally {
-      if (original) Object.defineProperty(window, 'innerWidth', original);
-      else Reflect.deleteProperty(window as unknown as Record<string, unknown>, 'innerWidth');
-    }
-  };
-  const phoneNotice = async (alphaMachine: Machine) => {
-    const shown = await mount(
-      <NewDeviceNotices
-        connections={[alpha]}
-        clients={pool({ alpha: alphaMachine })}
-        storage={memory(seenAlpha('old', 'me'))}
-        now={now}
-      />,
-    );
-    await until(() => shown.container.querySelector('[data-new-device-compact]') !== null, 'the one-line notice');
-    return shown;
-  };
-  const review = (): HTMLButtonElement =>
-    must(document.querySelector('[data-new-device-review]'), 'the Review button') as HTMLButtonElement;
-  const sheet = (): HTMLElement =>
-    must(document.getElementById(review().getAttribute('aria-controls') ?? ''), 'the review sheet') as HTMLElement;
+describe('the new-device lines on a computer’s first page', () => {
+  function Count() {
+    const { count, reading } = useNeedsTotal();
+    return <p data-count>{reading ? 'reading' : String(count)}</p>;
+  }
+  const counted = (shown: { readonly container: HTMLElement }): string | null | undefined =>
+    shown.container.querySelector('[data-count]')?.textContent;
+  const board = (clients: NewDeviceNoticeClients, storage: DevicesLookedStorage) => (
+    <NeedsBoard>
+      <Count />
+      <NewDeviceNotices connections={[alpha]} clients={clients} storage={storage} now={now} />
+    </NeedsBoard>
+  );
 
-  it('is one row naming the device, with the sentence and its actions one tap away in a sheet', async () => {
-    await onPhone(async () => {
-      const alphaMachine = machine([device('me', ago(MINUTE)), device('phone', ago(5 * MINUTE), 'Pixel 8')]);
-      const shown = await phoneNotice(alphaMachine);
-      const row = must(
-        shown.container.querySelector('[data-new-device-compact]'),
-        'the one-line notice',
-      ) as HTMLElement;
-      expect(row.textContent).toBe('New device paired: “Pixel 8”Review');
-      expect(row.getAttribute('role')).toBe('status');
-      expect(row.hasAttribute('data-kb-hide')).toBe(true);
-      // The actions live only in the sheet, which is closed.
-      expect(row.querySelector('[data-new-device-mine], [data-new-device-remove]')).toBeNull();
-      expect(document.getElementById(review().getAttribute('aria-controls') ?? '')).toBeNull();
-
-      await interact(() => review().click());
-      expect(sheet().getAttribute('aria-modal')).toBe('true');
-      expect(sheet().textContent).toContain(`A device calling itself ${label('phone', 'Pixel 8')} was paired with`);
-
-      await interact(() =>
-        (
-          must(sheet().querySelector('[data-new-device-remove]'), 'Remove it in the sheet') as HTMLButtonElement
-        ).click(),
-      );
-      await until(() => alphaMachine.revoked.length === 1, 'the removal');
-      expect(alphaMachine.revoked).toEqual([did('phone')]);
-      await until(() => shown.container.querySelector('[data-new-device-removed]') !== null, 'the removed row');
-      expect(shown.container.querySelector('[data-new-device-compact]')).toBeNull();
-      await shown.unmount();
-    });
+  it('says it is reading until the list is read, then counts one line per device nobody has seen', async () => {
+    const alphaMachine = machine([device('phone', ago(5 * MINUTE)), device('tablet', ago(2 * MINUTE))]);
+    let open: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => (open = resolve));
+    const inner = pool({ alpha: alphaMachine });
+    const held: NewDeviceNoticeClients = {
+      client: async connection => {
+        await gate;
+        return await inner.client(connection);
+      },
+    };
+    const shown = await mount(board(held, memory(seenAlpha())));
+    expect(counted(shown)).toBe('reading');
+    await interact(async () => open());
+    await until(() => counted(shown) === '2', 'two lines');
+    expect(shown.container.querySelectorAll('.fy-need')).toHaveLength(2);
+    await shown.unmount();
   });
 
-  it('closes its sheet when the keyboard comes up', async () => {
-    await onPhone(async () => {
-      const shown = await phoneNotice(machine([device('me', ago(MINUTE)), device('phone', ago(5 * MINUTE))]));
-      await interact(() => review().click());
-      expect(sheet().getAttribute('aria-modal')).toBe('true');
-      try {
-        await interact(() => document.documentElement.setAttribute('data-keyboard', 'open'));
-        expect(sheet().getAttribute('aria-modal')).toBeNull();
-      } finally {
-        document.documentElement.removeAttribute('data-keyboard');
-      }
-      // Dismissed through the sheet's own path as well.
-      await interact(() => review().click());
-      await interact(() =>
-        (
-          must(
-            document.querySelector('[aria-label="Dismiss the new device notice"]'),
-            'the sheet backdrop',
-          ) as HTMLButtonElement
-        ).click(),
-      );
-      expect(sheet().getAttribute('aria-modal')).toBeNull();
-      await shown.unmount();
-    });
+  it('counts none when nothing is new, and none when the machine cannot be read', async () => {
+    const quiet = await mount(board(pool({ alpha: machine([device('old', ago(3 * DAY))]) }), memory(seenAlpha('old'))));
+    await until(() => counted(quiet) === '0', 'none');
+    expect(quiet.container.querySelector('.fy-need')).toBeNull();
+    await quiet.unmount();
+    const unreachable = await mount(board(pool({ alpha: 'unreachable' }), memory(seenAlpha())));
+    await until(() => counted(unreachable) === '0', 'none, unread');
+    await unreachable.unmount();
+  });
+
+  it('puts the words who, how and when under the name, with both buttons', async () => {
+    const pixel = { ...device('phone', ago(20 * DAY), 'Pixel 8a'), pairedOver: 'relay' as const };
+    const shown = await mount(board(pool({ alpha: machine([pixel]) }), memory(seenAlpha())));
+    await until(() => counted(shown) === '1', 'one line');
+    const need = shown.container.querySelector('.fy-need');
+    expect(need?.textContent).toContain('Pixel 8a was added');
+    expect(need?.textContent).toContain('Paired over the relay 20 days ago.');
+    expect([...(need?.querySelectorAll('button') ?? [])].map(button => button.textContent)).toEqual([
+      'That was me',
+      'Remove it',
+    ]);
+    await shown.unmount();
   });
 });

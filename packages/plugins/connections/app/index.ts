@@ -2,8 +2,10 @@ import {
   type BackgroundViewProps,
   type ConnectPorts,
   daemonOfClient,
+  daemonSettingsHref,
   pairAgainHref,
   provideToShell,
+  QuietFact,
   useOptionalRouter,
   usePairedDaemons,
 } from '@ferretry/app';
@@ -15,7 +17,7 @@ import { memberCarriers } from './carriers/member-carriers.ts';
 import { CarrierRouter } from './carriers/router.ts';
 import { bundledRelayDirectory, documentRelayDiscovery, relayReadFailed } from './discovery/hosted-relay.ts';
 import { ActiveCarrierCard } from './features/carrier/active-carrier-card.tsx';
-import { CarrierInUse } from './features/carrier/carrier-in-use.tsx';
+import { connectionFootFact } from './features/connection/connection-home.ts';
 import { ConnectionStatsBlock } from './features/carrier/connection-stats-block.tsx';
 import { DeviceConnectionPanel } from './features/carrier/device-connection-panel.tsx';
 import { CarrierDropLog, browserCarrierDropEnvironment } from './lib/carrier-drops.ts';
@@ -298,28 +300,14 @@ export function buildConnectionsApp(
     useEffect(() => {
       if (daemonId !== undefined) void tunnelSwitch?.refresh({ daemonId });
     }, []);
-    // What is carrying the connection now, beside what was asked for: with "Default (tunnel, then relay)" ticked while the direct
-    // address carries (the relay could not be reached), the two differ, and only the measurement is the answer.
-    const heard = useSyncExternalStore(measurements.subscribe.bind(measurements), () =>
-      daemonId === undefined ? undefined : measurements.choice(daemonId),
-    );
-    const outage = useSyncExternalStore(
-      listener =>
-        health === undefined || daemonId === undefined ? () => undefined : health.subscribe(daemonId, listener),
-      () => (health === undefined || daemonId === undefined ? UNMEASURED_HEALTH : health.state(daemonId)),
-    );
-    const storedDaemons = usePairedDaemons();
-    // The current stored publication says why the relay is off: the owner's own switch hides the line, another reason names its cause.
-    const offReason = daemonId === undefined ? undefined : relayOffReason(storedDaemons, daemonId);
-    const measured = useMemo(() => withoutRelayBlame(heard, offReason), [heard, offReason]);
     if (daemonId === undefined) return null;
-    const relayFallback = relayLineSaid(measurements.relayFallback?.(daemonId), offReason);
     return createElement(
       'div',
       { className: 'flex min-w-0 flex-col gap-8', 'data-connection-preference': '' },
-      createElement(CarrierInUse, { choice: measured, health: outage, relayFallback }),
-      // The same live figures the machine's Connection card holds, reachable here whatever the machine's page shows
-      // (a machine still in setup draws only its setup rail on its home page, never its Connection card).
+      // What is carrying the connection now, and its Details, outage, "Retry now" and "Pair again": this page is where the first
+      // page's connection fact leads.
+      createElement(ConnectionCard),
+      // The live figures, drawn open here whatever the machine's page shows.
       stats === undefined
         ? null
         : createElement(ConnectionStatsBlock, {
@@ -349,7 +337,7 @@ export function buildConnectionsApp(
       }),
     );
   }
-  function Panel() {
+  function ConnectionCard() {
     const carriers = useCarriers();
     const heard = useSyncExternalStore(measurements.subscribe.bind(measurements), () =>
       daemonId === undefined ? undefined : measurements.choice(daemonId),
@@ -394,15 +382,42 @@ export function buildConnectionsApp(
         ? {}
         : { onPairAgain: () => router.navigate(pairAgainHref(daemonId, 'unreachable')) }),
       relayAdvertised: carriers.some(c => c.kind === 'relay'),
-      ...(stats === undefined
-        ? {}
-        : { stats: { source: stats, ...(measureLoss === undefined ? {} : { loss: measureLoss }) } }),
       ...(daemonId === undefined ? {} : { daemon: daemonId }),
       ...(relayFallback === undefined ? {} : { relayFallback }),
     });
   }
+  /** `home.foot`: one quiet fact about how this device reaches the machine; it says nothing until a carrier has been measured. */
+  function ConnectionFoot() {
+    const heard = useSyncExternalStore(measurements.subscribe.bind(measurements), () =>
+      daemonId === undefined ? undefined : measurements.choice(daemonId),
+    );
+    const storedDaemons = usePairedDaemons();
+    const offReason = daemonId === undefined ? undefined : relayOffReason(storedDaemons, daemonId);
+    const measured = useMemo(() => withoutRelayBlame(heard, offReason), [heard, offReason]);
+    const outage = useSyncExternalStore(
+      listener =>
+        health === undefined || daemonId === undefined ? () => undefined : health.subscribe(daemonId, listener),
+      () => (health === undefined || daemonId === undefined ? UNMEASURED_HEALTH : health.state(daemonId)),
+    );
+    if (daemonId === undefined) return null;
+    const fact = connectionFootFact({
+      choice: measured,
+      health: outage,
+      relayFallback: relayLineSaid(measurements.relayFallback?.(daemonId), offReason),
+    });
+    return fact === undefined
+      ? null
+      : createElement(
+          QuietFact,
+          { tone: fact.tone, to: daemonSettingsHref(daemonId, manifest.id, 'connection') },
+          fact.words,
+        );
+  }
   // `connection` is drawn from `shell.deviceSettings` (no machine), never from a machine's half, so this entry draws nothing.
-  return { panels: { carrier: Panel, connection: () => null }, settings: { connection: Preference } };
+  return {
+    panels: { 'connection-foot': ConnectionFoot, connection: () => null },
+    settings: { connection: Preference },
+  };
 }
 
 /**

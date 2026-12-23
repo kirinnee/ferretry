@@ -1,8 +1,6 @@
 /**
- * What the ferret-checks strip says, worked out without a browser.
- *
- * The strip is quiet by design, so every judgement it makes about severity lives here where it can be proved,
- * rather than being buried in a ternary inside JSX.
+ * What the ferret checks say of themselves (a computer's first page, the Warden's own words), worked out without a
+ * browser, so every judgement about severity lives here where it can be proved rather than inside JSX.
  *
  * It speaks the Warden page's vocabulary (`warden-vocabulary.ts`): plain chips,
  * never raw flag codes, and the triage actually in effect.
@@ -11,15 +9,13 @@
 import type {
   WardenAccount,
   WardenCap,
-  WardenFlag,
   WardenFailoverAccountView,
   WardenLogin,
   WardenOpenNotice,
   WardenStatusView,
   WardenTriageReason,
 } from '../../wire.ts';
-import { displayCallsign } from '../../lib/callsign.ts';
-import { FLAG_CHIPS, layersLabel } from './warden-vocabulary.ts';
+import { layersLabel } from './warden-vocabulary.ts';
 
 const NO_CREDENTIALS = /credentials rejected|no credentials/iu;
 
@@ -64,16 +60,6 @@ export const wardenWaitingNotices = (status: Pick<WardenStatusView, 'notices'>):
   (status.notices ?? []).filter(notice => notice.needsOwner);
 
 /**
- * The notices that wait on the owner as ONE strip sentence (the owner's view only): the first title, and how many more.
- * Nothing when none waits or the daemon did not read them.
- */
-export const wardenOpenNoticesLine = (status: Pick<WardenStatusView, 'notices'>): string | undefined => {
-  const [first, ...more] = wardenWaitingNotices(status);
-  if (first === undefined) return undefined;
-  return more.length === 0 ? first.title : `${first.title} (+${more.length} more)`;
-};
-
-/**
  * The account chip label: the login's name as the owner wrote it. A login is named by its owner, so no
  * prefix is noise — trimming one only ever fit somebody's own wrapper naming.
  */
@@ -103,55 +89,17 @@ export const wardenLoginProblem = (
   return `Unknown login '${accounts[0]?.agent}'`;
 };
 
-/** `healthy`, or the daemon's own stated reason — never an invented one. */
-export const wardenAccountTitle = (account: Pick<WardenFailoverAccountView, 'eligible' | 'reason'>): string =>
-  account.eligible ? 'healthy' : (account.reason ?? 'ineligible');
-
-export interface WardenFlagDigest {
-  readonly count: number;
-  readonly clean: boolean;
-  /** At most three plain chips, then `+n`. A strip is a glance, not a report. */
-  readonly summary: string;
-  /** One `chip: who` line per flag, for the hover title. */
-  readonly detail: string;
-}
-
-const flagSubject = (flag: WardenFlag): string =>
-  displayCallsign(flag.name) === '' ? flag.ferret : displayCallsign(flag.name);
-
-export const wardenFlagDigest = (flags: readonly WardenFlag[]): WardenFlagDigest => {
-  const count = flags.length;
-  const head = [...new Set(flags.map(flag => FLAG_CHIPS[flag.kind].label))];
-  return {
-    count,
-    clean: count === 0,
-    summary: `${head.slice(0, 3).join(', ')}${head.length > 3 ? ` +${head.length - 3}` : ''}`,
-    detail: flags.map(flag => `${FLAG_CHIPS[flag.kind].label}: ${flagSubject(flag)}`).join('\n'),
-  };
-};
-
 /**
- * How many ferrets wait on the owner, from the status alone: an action a verdict asked for that the
+ * The ferrets that wait on the owner, from the status alone: an action a verdict asked for that the
  * owner has not let the Warden take, and a flag nothing is investigating or has cleared. The Warden page
  * reads the full "who needs you" feed; the strip only has the status, so this is its honest subset.
  */
-export const wardenNeedsYouCount = (status: WardenStatusView): number => {
+export const wardenNeedsYouFerrets = (status: WardenStatusView): readonly string[] => {
   const watched = new Set(status.investigations.filter(entry => entry.state !== 'done').map(entry => entry.target));
   const blessed = new Set(status.blessings.map(blessing => blessing.ferret));
   const ferrets = new Set(status.actions.filter(entry => entry.outcome === 'held').map(entry => entry.ferret));
   for (const flag of status.flags) if (!watched.has(flag.ferret) && !blessed.has(flag.ferret)) ferrets.add(flag.ferret);
-  return ferrets.size;
-};
-
-/**
- * What the strip says of the flags, in whose voice. The owner is told who needs THEM; a ferret's view (the only one
- * that carries `wardenRunning`) is about its own work, so it is never told that nobody needs "you".
- */
-export const wardenNeedsLabel = (status: WardenStatusView, needs: number, reporting: boolean): string => {
-  const ferretView = status.wardenRunning !== undefined;
-  if (needs > 0) return ferretView ? `${needs} flagged for your work` : `${needs} need you`;
-  if (!reporting) return 'no evidence yet';
-  return ferretView ? 'no flags for your work' : 'nobody needs you';
+  return [...ferrets];
 };
 
 /**

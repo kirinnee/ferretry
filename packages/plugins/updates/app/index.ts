@@ -6,7 +6,7 @@ import manifest from '../manifest.ts';
 import { whatsNewCommands } from './commands.ts';
 import { lazyComponent } from './lazy.ts';
 
-type ViewName = 'updates-settings' | 'behind-panel' | 'whats-new-panel';
+type ViewName = 'updates-settings' | 'updates-home' | 'whats-new-panel';
 
 /**
  * A view module (React), loaded on first use. The specifier is a Vite dynamic-import variable (`./views/*.tsx`), which
@@ -35,7 +35,7 @@ const installToast = lazyComponent<BackgroundViewProps>(
 
 /**
  * Updates' app half: its Settings tab (how this daemon was installed, whether it is behind, the update and the
- * automatic-install switch), the `behind` notice on the daemon-status panel, "What's new" (a Settings › This device
+ * automatic-install switch), its two places on a computer's first page (the update that is ready, and the version at the foot), "What's new" (a Settings › This device
  * panel that owns the release-notes sheet, and the command bar entry that opens it), and the offer to install Ferretry
  * as an app — a `device.settings` panel and a `background` toast over the shell's install prompt.
  */
@@ -49,9 +49,13 @@ export default provideToShell(
         }),
       },
       panels: {
-        behind: lazyComponent<PanelProps>(async () => {
-          const view = await loadView('behind-panel');
-          return (view.createPanel as (client: unknown) => AppComponent<PanelProps>)(client);
+        'updates-needs': lazyComponent<PanelProps>(async () => {
+          const view = await loadView('updates-home');
+          return (view.createNeedsPanel as (client: unknown) => AppComponent<PanelProps>)(client);
+        }),
+        'updates-foot': lazyComponent<PanelProps>(async () => {
+          const view = await loadView('updates-home');
+          return (view.createFootPanel as (client: unknown) => AppComponent<PanelProps>)(client);
         }),
         'install-app': notDrawnPerDaemon,
         // Drawn from `shell.deviceSettings` below (no machine), never from a machine's half.

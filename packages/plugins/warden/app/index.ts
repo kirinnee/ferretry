@@ -5,7 +5,7 @@ import manifest from '../manifest.ts';
 import { wardenCommands } from './command-bar.ts';
 import { lazyComponent } from './lazy.ts';
 
-type ViewName = 'warden-screen' | 'warden-settings' | 'warden-dashboard' | 'warden-ferret' | 'warden-onboarding';
+type ViewName = 'warden-screen' | 'warden-settings' | 'warden-home' | 'warden-ferret' | 'warden-onboarding';
 
 /**
  * A view module (React), loaded on first use. The specifier is a Vite dynamic-import variable (`./views/*.tsx`), which
@@ -21,8 +21,8 @@ const viewOf = <Props>(name: ViewName, factory: string, client: PluginClient): A
 
 /**
  * Warden's app half: the `warden` page (live status, flags, verdicts, the report dialog, action statistics, "leave it
- * alone" and "investigate"), the `warden` Settings tab, and the ferrets dashboard's pack-health strip and recent
- * verdicts (`daemon.status` panels), and its two contributions to Ferrets' pages: what the Warden said about a ferret
+ * alone" and "investigate"), the `warden` Settings tab, and its two places on a computer's first page (the ferrets that wait on the owner, and when they were last checked),
+ * and its two contributions to Ferrets' pages: what the Warden said about a ferret
  * (`ferret-warden`, a `ferret.side` panel) and "Ask the Warden to investigate now…" (`ask-warden-row`, a
  * `ferrets.actions-row` panel). The views are React and load on first use (`./lazy.ts`).
  */
@@ -31,8 +31,8 @@ export default provideToShell(
     build: ({ client }) => ({
       screens: { warden: viewOf<ScreenProps>('warden-screen', 'createWardenScreen', client) },
       panels: {
-        'warden-strip': viewOf<PanelProps>('warden-dashboard', 'createWardenStripPanel', client),
-        'warden-verdicts': viewOf<PanelProps>('warden-dashboard', 'createWardenVerdictsPanel', client),
+        'warden-needs': viewOf<PanelProps>('warden-home', 'createWardenNeedsPanel', client),
+        'warden-foot': viewOf<PanelProps>('warden-home', 'createWardenFootPanel', client),
         'ferret-warden': viewOf<PanelProps>('warden-ferret', 'createWardenFerretPanel', client),
         'ferret-why': viewOf<PanelProps>('warden-ferret', 'createWardenWhyPanel', client),
         'ask-warden-row': viewOf<PanelProps>('warden-ferret', 'createAskWardenPanel', client),

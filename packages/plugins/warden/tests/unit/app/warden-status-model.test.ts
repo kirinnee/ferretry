@@ -2,13 +2,10 @@ import { InstantSchema } from '@ferretry/std';
 import { describe, expect, it } from 'bun:test';
 import type { WardenLogin } from '../../../app/wire.ts';
 import {
-  wardenAccountLabel,
-  wardenAccountTitle,
-  wardenFlagDigest,
   wardenExhaustionLabel,
   wardenInvestigationHead,
   wardenLoginProblem,
-  wardenNeedsYouCount,
+  wardenNeedsYouFerrets,
   wardenPacedUntil,
   wardenSelfWatchLine,
   wardenTriageLabel,
@@ -72,74 +69,8 @@ describe('wardenExhaustionLabel', () => {
   });
 });
 
-describe('wardenAccountLabel and wardenAccountTitle', () => {
-  it('names the login as its owner wrote it, never trimming a prefix off', () => {
-    expect(wardenAccountLabel({ agent: 'claude-default' })).toBe('claude-default');
-    expect(wardenAccountLabel({ agent: 'claude-auto-review' })).toBe('claude-auto-review');
-    expect(wardenAccountLabel({ agent: 'codex-default' })).toBe('codex-default');
-    expect(wardenAccountLabel({ agent: 'gemini-sol' })).toBe('gemini-sol');
-  });
-
-  it('uses the daemon’s own stated reason and never invents one', () => {
-    expect(wardenAccountTitle({ eligible: true })).toBe('healthy');
-    expect(wardenAccountTitle({ eligible: false, reason: 'demoted' })).toBe('demoted');
-    expect(wardenAccountTitle({ eligible: false })).toBe('ineligible');
-  });
-});
-
-describe('wardenFlagDigest', () => {
-  it('reads clean with nothing to say when there are no flags', () => {
-    expect(wardenFlagDigest([])).toEqual({ count: 0, clean: true, summary: '', detail: '' });
-  });
-
-  it('should name each flag by a plain chip and callsign, falling back to the ferret id', () => {
-    // Arrange
-    const flags = [
-      wardenFlag({ name: 'ms-98', ferret: 'sess-1' }),
-      wardenFlag({ kind: 'sus_thinking', ferret: 'sess-2' }),
-    ];
-
-    // Act
-    const digest = wardenFlagDigest(flags);
-
-    // Assert
-    expect(digest.detail).toBe('pane lost: Ms-98\nlong think: sess-2');
-  });
-
-  it('should cap the glance at three distinct chips and count the rest', () => {
-    // Arrange
-    const flags = [
-      wardenFlag({ kind: 'dead_monitor' }),
-      wardenFlag({ kind: 'sus_thinking' }),
-      wardenFlag({ kind: 'sus_subprocess' }),
-      wardenFlag({ kind: 'quota_reset_passed' }),
-      wardenFlag({ kind: 'bootstrap_degraded' }),
-    ];
-
-    // Act
-    const digest = wardenFlagDigest(flags);
-
-    // Assert
-    expect(digest.summary).toBe('pane lost, long think, long command +2');
-    expect(digest.count).toBe(5);
-    expect(digest.clean).toBe(false);
-  });
-
-  it('should say a repeated kind once and add no overflow marker', () => {
-    // Arrange
-    const flags = [wardenFlag(), wardenFlag(), wardenFlag()];
-
-    // Act
-    const digest = wardenFlagDigest(flags);
-
-    // Assert
-    expect(digest.summary).toBe('pane lost');
-    expect(digest.count).toBe(3);
-  });
-});
-
-describe('wardenNeedsYouCount', () => {
-  it('should count held actions and flags nothing investigates or cleared, once per ferret', () => {
+describe('wardenNeedsYouFerrets', () => {
+  it('should name the ferrets with a held action or a flag nothing investigates or cleared, once each', () => {
     // Arrange
     const status = wardenStatus({
       flags: [
@@ -160,10 +91,10 @@ describe('wardenNeedsYouCount', () => {
     });
 
     // Act
-    const count = wardenNeedsYouCount(status);
+    const ferrets = wardenNeedsYouFerrets(status);
 
     // Assert
-    expect(count).toBe(2);
+    expect(ferrets).toEqual(['held', 'flagged']);
   });
 });
 

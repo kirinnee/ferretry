@@ -1,6 +1,7 @@
 /**
- * ONE DISMISSIBLE LINE after pairing: this device holds no passkey for this machine, and Settings →
- * Security is where to add one (`docs/design/zero-trust.md` B2).
+ * ONE DISMISSIBLE LINE in "Needs you" after pairing (`home.needs`): this device holds no passkey for this machine, and
+ * Settings → Security is where to add one (`docs/design/zero-trust.md` B2). "Add" goes there; "Not now" puts it away on
+ * this device. It is a line, not a banner: it claims no turn in the shell's banner queue.
  *
  * Read ONCE per machine load, with no timer: a nudge that polled would re-ask the machine for a fact
  * that only changes when somebody acts. It is shown only where the press would work — a machine whose
@@ -9,8 +10,9 @@
  * storage that is allowed to throw.
  */
 
-import { useBanner } from '@ferretry/app';
-import { Fingerprint, X } from 'lucide-react';
+import { NeedLine, useNeeds } from '@ferretry/app';
+import { Button } from '@ferretry/app/ui';
+import { Fingerprint } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import {
@@ -40,7 +42,13 @@ export interface PasskeyNudgeProps {
 export function PasskeyNudge(props: PasskeyNudgeProps) {
   // A TEST MACHINE HAS NO PASSKEY to nudge toward, and reads nothing from the machine to find out.
   const machineSkips = usePasskeysSkipped(props.connection.daemonId);
-  return (props.passkeysSkipped ?? machineSkips) ? null : <PasskeyNudgeLine {...props} />;
+  return (props.passkeysSkipped ?? machineSkips) ? <NoPasskeyNeed /> : <PasskeyNudgeLine {...props} />;
+}
+
+/** A machine that asks no passkey has nothing to nudge toward: the page is told so, not left waiting. */
+function NoPasskeyNeed() {
+  useNeeds('access.unlock', 0);
+  return null;
 }
 
 function PasskeyNudgeLine({
@@ -54,12 +62,15 @@ function PasskeyNudgeLine({
   const createClient = injectedClient ?? routedClient;
   const [dismissed, setDismissed] = useState(() => passkeyNudgeDismissed(storage(), connection.daemonId));
   const [wanted, setWanted] = useState(false);
+  /** The one read has answered (or failed, which stays quiet). */
+  const [checked, setChecked] = useState(false);
   // When the open window closes, as the machine said it; the minutes left are counted when the line is drawn.
   const [closesAt, setClosesAt] = useState<string | undefined>(undefined);
 
   useEffect(() => {
     let current = true;
     setWanted(false);
+    setChecked(false);
     setClosesAt(undefined);
     const already = passkeyNudgeDismissed(storage(), connection.daemonId);
     setDismissed(already);
@@ -70,48 +81,41 @@ function PasskeyNudgeLine({
         if (!current) return;
         setWanted(view.passkeys.length === 0 && view.registration !== 'closed');
         setClosesAt(view.registration === 'closed' ? undefined : view.registrationClosesAt);
+        setChecked(true);
       })
       // A machine that cannot answer, or answers something else, is a nudge that stays quiet.
-      .catch(() => undefined);
+      .catch(() => {
+        if (current) setChecked(true);
+      });
     return () => {
       current = false;
     };
   }, [connection, createClient, storage]);
 
-  // One banner at a time (`@ferretry/app` banner queue): the nudge waits while a more important one is up.
-  const { turn } = useBanner(String(connection.daemonId), 'passkey', wanted && !dismissed);
-  if (!wanted || dismissed || !turn) return null;
+  // Never a number before the one read has answered; a read that failed, or a dismissal, is none.
+  useNeeds('access.unlock', dismissed ? 0 : !checked ? undefined : wanted ? 1 : 0);
+  if (!wanted || dismissed) return null;
   const left = registrationMinutesLeft(closesAt, now());
   return (
-    <div
-      role="status"
-      data-passkey-nudge={String(connection.daemonId)}
-      className="mx-auto mt-2 flex w-full max-w-[1320px] min-w-0 items-center gap-2 rounded-control border border-border-strong bg-surface-2 px-3 py-1"
+    <NeedLine
+      icon={<Fingerprint size={17} />}
+      title={<span data-passkey-nudge={String(connection.daemonId)}>Add a passkey for this device</span>}
+      tone="accent"
+      why={`It unlocks this computer when you open it from somewhere else.${left === null ? '' : ` The window to add one has ${left}.`}`}
     >
-      <Fingerprint size={16} className="shrink-0 text-accent" aria-hidden="true" />
-      <p className="m-0 min-w-0 flex-1 text-cell leading-base text-fg">
-        This device has no passkey for this machine yet{left === null ? '' : ` — the window to add one has ${left}`}.{' '}
-        <button
-          type="button"
-          data-passkey-nudge-open=""
-          onClick={onOpenSecurity}
-          className="min-h-[44px] bg-transparent p-0 text-left font-semibold text-accent underline"
-        >
-          Add a passkey
-        </button>
-      </p>
-      <button
-        type="button"
-        aria-label="Dismiss this reminder"
+      <Button data-passkey-nudge-open="" onClick={onOpenSecurity}>
+        Add
+      </Button>
+      <Button
         data-passkey-nudge-dismiss=""
         onClick={() => {
           dismissPasskeyNudge(storage(), connection.daemonId);
           setDismissed(true);
         }}
-        className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-control text-muted hover:bg-surface hover:text-fg"
+        variant="quiet"
       >
-        <X size={16} aria-hidden="true" />
-      </button>
-    </div>
+        Not now
+      </Button>
+    </NeedLine>
   );
 }

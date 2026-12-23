@@ -4,6 +4,7 @@ import {
   daemonSettingsHref,
   type PairedDaemon,
   useEveryDaemon,
+  useNeeds,
   useOptionalRouter,
   usePairedDaemons,
 } from '@ferretry/app';
@@ -19,6 +20,7 @@ import { SecurityLogSurface } from './features/settings/security-log-settings.ts
 import { SecuritySurface } from './features/settings/security-settings.tsx';
 import {
   MachinesNotificationsSettings,
+  NotificationsOffNeed,
   NotificationsOffPanel,
 } from './features/settings/machine-notifications-settings.tsx';
 import type { MachineSource } from './hooks/use-machines-notifications.ts';
@@ -78,19 +80,31 @@ export function securityLogTab(client: PluginClient, useMachine: typeof useMachi
 }
 
 /**
- * `daemon.status` › new-devices: "a new device was paired with this machine", told to every other device (today's
- * `NewDeviceNotices`, one machine at a time because the half is built per machine). Reads this machine's device list
+ * `home.needs` › new-devices: "a new device was paired with this machine", told to every other device (one line per
+ * device, one machine at a time because the half is built per machine). Reads this machine's device list
  * through Access's own client; a read that fails says nothing.
  */
+/** A page that is told there is nothing to say, so it does not go on waiting for a line that cannot come. */
+function NothingToSay({ id }: { readonly id: string }) {
+  useNeeds(id, 0);
+  return null;
+}
+
+const NoDevicesToSay = () => <NothingToSay id="access.new-devices" />;
+
 export function newDevicesPanel(client: PluginClient) {
   const clients = { client: async () => pairingClientOf(client) };
   return function NewDevicesPanel() {
     const connection = useMachineOf();
-    return connection === undefined ? null : <NewDeviceNotices connections={[connection]} clients={clients} />;
+    return connection === undefined ? (
+      <NoDevicesToSay />
+    ) : (
+      <NewDeviceNotices connections={[connection]} clients={clients} />
+    );
   };
 }
 
-/** `daemon.status` › unlock: the one dismissible line asking for a passkey on a machine with none (P130). */
+/** `home.needs` › unlock: the one dismissible line asking for a passkey on a machine with none (P130). */
 export function unlockPanel(client: PluginClient, useMachine: typeof useMachineOf = useMachineOf) {
   const clients = async () => pairingClientOf(client);
   return function UnlockPanel() {
@@ -100,7 +114,9 @@ export function unlockPanel(client: PluginClient, useMachine: typeof useMachineO
       if (connection !== undefined)
         router?.navigate(daemonSettingsHref(connection.daemonId, SECURITY_TAB.plugin, SECURITY_TAB.tab));
     }, [connection, router]);
-    return connection === undefined ? null : (
+    return connection === undefined ? (
+      <NothingToSay id="access.unlock" />
+    ) : (
       <PasskeyNudge connection={connection} onOpenSecurity={openSecurity} createClient={clients} />
     );
   };
@@ -158,9 +174,9 @@ export function agendaNotificationsOffPanel(client: PluginClient) {
   };
 }
 
-/** `daemon.status` › notifications-off: one line when this machine has no device enrolled anywhere to push to. */
+/** `home.needs` › notifications-off: one line when this machine has no device enrolled anywhere to push to. */
 export function notificationsOffPanel(client: PluginClient) {
   return function NotificationsOff() {
-    return <NotificationsOffPanel client={client} />;
+    return <NotificationsOffNeed client={client} />;
   };
 }
