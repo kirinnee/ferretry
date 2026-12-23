@@ -272,12 +272,10 @@ export function realisedEdits(
     }
     const harness = runtimeHarness(next, runtime);
     // A generated profile that is named after its model says which one; the built-in one follows what the login is pinned to.
-    const model =
-      harness === undefined
-        ? undefined
-        : profile === builtinProfileName(harness)
-          ? derived.pinnedModelOf(runtime.credential as string, harness)
-          : next.components.modelSets[profile]?.default;
+    const builtIn = harness !== undefined && profile === builtinProfileName(harness);
+    const model = builtIn
+      ? derived.pinnedModelOf(runtime.credential as string, harness)
+      : next.components.modelSets[profile]?.default;
     const why = harness === undefined ? undefined : derived.refusedFor(runtime.credential as string, harness);
     if (why !== undefined) refused.push(`${name}: ${why}`);
     if (harness === undefined || model === undefined) {
