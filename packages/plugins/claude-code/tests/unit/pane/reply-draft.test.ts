@@ -310,4 +310,41 @@ describe('a running call headed by its own description', () => {
     expect(pane('notice-above-composer-effort')).toContain('◐ medium · /effort');
     expect(parseClaudeReply(pane('notice-above-composer-effort'), 64)).toBe(table);
   });
+
+  it('is not words before its `⎿` row is drawn either: a live group that begins with thinking (real frames)', () => {
+    expect(pane('thinking-group-marker-on')).toContain('● Thinking for 12s, running 1 shell command…');
+    expect(parseClaudeReply(pane('thinking-group-marker-on'), 120)).toBeUndefined();
+    expect(pane('thinking-group-marker-off')).toContain('\n  Thinking for 12s, running 1 shell command…');
+    expect(parseClaudeReply(pane('thinking-group-marker-off'), 120)).toBeUndefined();
+    expect(of('● Thinking for 1s…')).toBeUndefined();
+    expect(of('● Words first.', '', '  Thinking for 1m 2s, running 1 shell command…')).toBe('Words first.');
+    expect(of('● Thinking for a second, I would keep it.')).toBe('Thinking for a second, I would keep it.');
+  });
+
+  it('reads a group that wraps in a narrow pane as one row', () => {
+    const wrapped = [
+      '  Searched for 2 patterns, read 1 file, listed 1 directory,',
+      '  ran 3 shell commands · 2 failed',
+    ];
+    expect(of('● Words first.', '', ...wrapped)).toBe('Words first.');
+    expect(of('● Words first.', '', ...wrapped, '', '  And the answer.')).toBe('Words first.\n\nAnd the answer.');
+    expect(
+      of('● Searching for 2 patterns, reading 1 file, listing 1', '  directory, running 3 shell commands…'),
+    ).toBeUndefined();
+  });
+
+  it("never reads Claude's own news, drawn with a reply's marker, as the reply (real frames)", () => {
+    expect(pane('notice-background-command')).toContain(
+      '● Background command "Wait in the background" completed (exit code 0)',
+    );
+    expect(parseClaudeReply(pane('notice-background-command'), 120)).toBeUndefined();
+    expect(pane('notice-agent-finished')).toContain('● Agent "Explore the repo" finished');
+    expect(parseClaudeReply(pane('notice-agent-finished'), 120)).toBeUndefined();
+    expect(pane('notice-agents-launched')).toContain('● 2 background agents launched');
+    expect(parseClaudeReply(pane('notice-agents-launched'), 120)).toBeUndefined();
+    expect(of('● Background command "Wait in the', '  background" failed with exit code 1')).toBeUndefined();
+    expect(of('● Agent "Explore" finished, and it found two bugs.')).toBe(
+      'Agent "Explore" finished, and it found two bugs.',
+    );
+  });
 });

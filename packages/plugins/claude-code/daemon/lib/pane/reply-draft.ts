@@ -42,13 +42,22 @@ const COLLAPSED_GROUP = new RegExp(
   `^(?:${THOUGHT}|(?:Searched for|Read|Ran|Listed|Fetched|Wrote|Edited|Updated) ${COUNTED})(?:, (?:searched for|read|ran|listed|fetched|wrote|edited|updated) ${COUNTED})*(?: · .+)?$`,
   'u',
 );
-/** A live group (`Searching for 2 patterns, reading 1 file · 2s…`, `Reading 2 files…`, `Searching for 2 patterns… · 2s…`): the measured clauses and a tail. */
+/**
+ * A live group (`Searching for 2 patterns, reading 1 file · 2s…`, `Reading 2 files…`, `Searching for 2 patterns… · 2s…`,
+ * `Thinking for 12s, running 1 shell command…`, `Thinking for 1s…`): the measured clauses and a tail.
+ */
 const LIVE_GROUP = new RegExp(
-  `^(?:Searching for|Reading|Running|Fetching|Listing|Writing|Updating) ${COUNTED}(?:, (?:searching for|reading|running|fetching|listing|writing|updating) ${COUNTED})*(?:(?:…|\\.\\.\\.)(?: · (?:\\d+[hms] ?)+…?)?| · (?:\\d+[hms] ?)+…?)$`,
+  `^(?:Thinking for (?:\\d+[hms] ?)+|(?:Searching for|Reading|Running|Fetching|Listing|Writing|Updating) ${COUNTED})(?:, (?:searching for|reading|running|fetching|listing|writing|updating) ${COUNTED})*(?:(?:…|\\.\\.\\.)(?: · (?:\\d+[hms] ?)+…?)?| · (?:\\d+[hms] ?)+…?)$`,
   'u',
 );
 /** The two other measured one-row statuses: `Waiting · 7s` and `Calling deploy…`. */
 const STATUS_ROW = /^(?:Waiting · (?:\d+[hms] ?)+|Calling \S+…)$/u;
+/**
+ * Claude's own news, drawn with the same marker as a reply: `Background command "Wait" completed (exit code 0)`, `Agent "Explore
+ * the repo" finished · 4s`, `2 background agents launched (↓ to manage)`. Such a block holds no words of the ferret.
+ */
+const NOTICE =
+  /^(?:Background command ".+" (?:completed|failed|stopped|killed|was)\b|Agent ".+" (?:finished|completed|failed|stopped|was stopped)(?:$|:| · | \()|\d+ background agents? launched\b)/u;
 /** The columns Claude indents a block's rows by (the marker and its space). */
 const BLOCK_INDENT = 2;
 
@@ -87,6 +96,9 @@ function paragraphsOf(rows: readonly string[]): readonly (readonly string[])[] {
 const isStatusRow = (row: string): boolean =>
   EXPAND_HINT.test(row) || STATUS_ROW.test(row) || LIVE_GROUP.test(row) || COLLAPSED_GROUP.test(row);
 
+/** A paragraph's rows as the one line Claude wrapped them from. */
+const unwrapped = (paragraph: readonly string[]): string => paragraph.map(row => row.trim()).join(' ');
+
 /**
  * The rows of a paragraph that are the assistant's words, and whether a tool's own rows ended it. THE BLOCK RULE: a row that
  * opens like a call (`Web Search(`, `Bash(`, `server - tool (MCP)(`) begins a tool's heading; from that row on nothing of the
@@ -96,6 +108,8 @@ const isStatusRow = (row: string): boolean =>
  * after it stay. Unsure means no draft: the final reply still lands from the transcript.
  */
 function splitToolRows(paragraph: readonly string[]): { readonly words: readonly string[]; readonly tool: boolean } {
+  // A group longer than the pane is wide wraps, so the paragraph is also read as the one row it was.
+  if (isStatusRow(unwrapped(paragraph))) return { words: [], tool: false };
   const words: string[] = [];
   for (const line of paragraph) {
     const row = line.trim();
@@ -130,8 +144,10 @@ export function parseClaudeReply(screen: string, columns: number): string | unde
   // blinks, so the same call is a block of its own in one frame and rows of the words block above it in the next. Both read
   // as nothing: a call starts only after those words are finished, and a finished block is the transcript's to show.
   if (block.some(row => RESULT_ROW.test(row))) return undefined;
+  const paragraphs = paragraphsOf(block);
+  if (paragraphs[0] !== undefined && NOTICE.test(unwrapped(paragraphs[0]))) return undefined;
   const words: string[] = [];
-  for (const paragraph of paragraphsOf(block)) {
+  for (const paragraph of paragraphs) {
     const { words: kept, tool } = splitToolRows(paragraph);
     if (kept.length > 0) {
       if (words.length > 0) words.push('');
