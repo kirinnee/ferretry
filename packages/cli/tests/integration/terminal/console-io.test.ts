@@ -4,6 +4,9 @@ import should from 'should';
 import { ConsoleIo, whenWritten } from '../../../src/adapters/terminal/console-io.ts';
 
 /** The real terminal port, against the process's own streams: stdout is the answer, stderr everything else. */
+// A limit no test run would reach: a wait that ends is ended by a write finishing, never by this.
+const LIMIT = 600_000;
+
 describe('ConsoleIo', () => {
   // Every integration file shares this process, so the streams must be left exactly as they were found.
   const original = {
@@ -61,25 +64,21 @@ describe('ConsoleIo', () => {
 
     new ConsoleIo().out('a big answer');
     let settled = false;
-    const waiting = whenWritten(5_000).then(() => {
+    const waiting = whenWritten(LIMIT).then(() => {
       settled = true;
     });
     await Bun.sleep(20);
     should(settled).be.false();
-    const startedAt = performance.now();
     callbacks[0]?.();
     callbacks[0]?.(); // a callback called twice counts once
     await waiting;
     should(settled).be.true();
-    should(performance.now() - startedAt).be.below(1_000); // ended by the callback, not by the limit
 
     out.mockImplementation(() => {
       throw failure('EPIPE');
     });
     new ConsoleIo().out('cut');
-    const before = performance.now();
-    await whenWritten(5_000); // the write that threw is not waited for
-    should(performance.now() - before).be.below(1_000);
+    await whenWritten(LIMIT); // the write that threw is not waited for
   });
 
   it('does not wait for a stderr write that threw, and lets the failure through', async () => {
@@ -89,9 +88,7 @@ describe('ConsoleIo', () => {
     restores.push(() => err.mockRestore());
 
     should(() => new ConsoleIo().err('note\n')).throw('stderr is closed');
-    const before = performance.now();
-    await whenWritten(5_000);
-    should(performance.now() - before).be.below(1_000);
+    await whenWritten(LIMIT);
   });
 
   /** An error as the stream reports it: a message and a `code`. */
