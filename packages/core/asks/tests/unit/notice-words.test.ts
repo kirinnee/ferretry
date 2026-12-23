@@ -79,6 +79,16 @@ describe('a list row is never cut within a word', () => {
     expect(summaryOf('One sentence only.')).toBe('One sentence only.');
   });
 
+  test('the summary is plain text: the marks around code are gone, the code stays', () => {
+    expect(summaryOf('It wants to change `.claude/settings.json`.\n- Folder: `/work/app`')).toBe(
+      'It wants to change .claude/settings.json.',
+    );
+    // Marks go before the cut, so none is left open by it.
+    const long = summaryOf(`Run ${'`fy show A1` or '.repeat(20)}`);
+    expect(long).not.toContain('`');
+    expect(long.length).toBeLessThanOrEqual(160);
+  });
+
   test('a row over its size shrinks the summary, then the title, at words', () => {
     const row = {
       id: 'A1',
