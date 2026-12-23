@@ -686,7 +686,11 @@ admin token. In order:
    the daemon's public `GET /v1/health` once per daemon per process. If it lists `session.credential.1`,
    every request carries `Authorization: Bearer fys_…` and `~/.ferretry/api-token` is **never opened**. This
    holds with or without `FY_SESSION_ID`: a ferret that drops its session id is still itself.
-3. **Otherwise** → the admin token from `api-token`, plus `x-ferretry-session-id` inside a pane, as before.
+3. **Inside a ferret with neither** → `fy` refuses in one sentence and sends nothing. Any one variable a launch leaves is enough to
+   know (`FY_SESSION_ID`, `FY_SESSION_MODE`, `FY_SUB_FERRET`, `FY_QUESTION_FILE`, `FY_MEDIA_DIR`, or a credential variable with something
+   else in it), because a harness may drop some of them from its agent's shell. It stops an accident, not intent: a command
+   that clears them all is a person's shell again.
+4. **Otherwise**, a person's own shell → the admin token.
 
 - **A refusal is the answer.** Against a daemon that offers the credential, `403 owner_only`, `404` and `5xx`
   are reported as they are; `fy` never tries again with the admin token. A `401` earns one fresh health
