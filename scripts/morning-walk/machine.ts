@@ -1543,7 +1543,24 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         const st = await rig.api(m, 'GET', '/v1/config/status');
         for (const held of (JSON.parse(st.text) as { pending?: { path: string; etag: string }[] }).pending ?? [])
           await rig.api(m, 'POST', '/v1/config/confirm', { path: held.path, etag: held.etag });
-        await sleep(5000);
+        await sleep(3000);
+        const card = await rig.fy(m, ['login', 'add', 'claude-code', '--id', 'studio', '--label', 'Studio Claude']);
+        api.seen(`login add claude-code: exit ${card.code} ${flat(card.out + card.err).slice(0, 300)}`);
+        const rt = await rig.fy(m, [
+          'runtime',
+          'add',
+          'glmrt',
+          '--login',
+          'glmwalk',
+          '--harness',
+          'claude-code',
+          '--profile',
+          'walk-plain',
+        ]);
+        api.seen(
+          `runtime add glmrt (on the login without its key): exit ${rt.code} ${flat(rt.out + rt.err).slice(0, 300)}`,
+        );
+        await sleep(3000);
         for (const [label, args] of [
           ['runtime ls', ['runtime', 'ls']],
           ['login ls', ['login', 'ls']],
@@ -1582,6 +1599,27 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           for (const path of ['/settings/logins', '/settings/runtimes/logins', '/settings/accounts/logins']) {
             const t = await at(ph, path, 'S43-logins-try');
             if (/glmwalk|GLM/u.test(t)) break;
+          }
+        }
+        for (const ph of both) {
+          await ph.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/settings/logins`, {
+            waitUntil: 'domcontentloaded',
+          });
+          await sleep(4000);
+          for (const name of ['Studio Claude', 'glmwalk']) {
+            await ph.page
+              .getByText(name, { exact: false })
+              .first()
+              .click({ timeout: 6000 })
+              .catch(e => rig.log(`open card ${name}: ${String(e).slice(0, 80)}`));
+            await sleep(3500);
+            const t = flat(await bodyText(ph));
+            api.seen(
+              `[${ph.tag}] login page of ${name} (${ph.page.url().replace(m.daemonId, '<d>')}): ${t.slice(0, 900)}`,
+            );
+            api.picture(await rig.shot(ph, `S43-login-${name.split(' ')[0]}`));
+            await ph.page.goBack({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
+            await sleep(2500);
           }
         }
         for (const ph of both) {
