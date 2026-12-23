@@ -10,10 +10,15 @@ const fresh = { missingMarker: false, declaredWait: false, idle: false };
 const at = (overrides: Partial<FerretSummary>) => sessionView({ id: 'lead', ...overrides });
 const decide = (
   ferret: FerretSummary,
-  extra: { marker?: { path: string; present: boolean }; expired?: boolean } = {},
+  extra: { marker?: { path: string; present: boolean }; expired?: boolean; gapOver?: boolean } = {},
 ) =>
   decideWait(
-    { ferret, expired: extra.expired ?? false, ...(extra.marker === undefined ? {} : { marker: extra.marker }) },
+    {
+      ferret,
+      expired: extra.expired ?? false,
+      ...(extra.gapOver === true ? { gapOver: true } : {}),
+      ...(extra.marker === undefined ? {} : { marker: extra.marker }),
+    },
     fresh,
   ).outcome;
 const FINISHED = '2026-11-06T09:00:00.000Z' as FerretSummary['finishedAt'];
@@ -22,6 +27,34 @@ describe('what a poll decides', () => {
   test('V-wait a ferret that said done settles; one stopped without saying it ended', () => {
     expect(decide(at({ state: 'stopped', finishedAt: FINISHED }))).toEqual({ kind: 'settled', reason: 'completed' });
     expect(decide(at({ state: 'stopped' }))).toEqual({ kind: 'ended', state: 'stopped' });
+  });
+
+  test('V-wait a stop whose cause says completed, with no finishedAt yet, is a done still being written: it keeps waiting, silently', () => {
+    const closing = at({ state: 'stopped', cause: { kind: 'completed' } });
+    expect(decide(closing)).toEqual({ kind: 'keep-waiting' });
+    expect(decide(closing, { marker: { path: 'out.md', present: false } })).toEqual({ kind: 'keep-waiting' });
+    // The caller's own deadline still wins, and a marker that is there still settles.
+    expect(decide(closing, { expired: true })).toEqual({ kind: 'timed-out', state: 'stopped' });
+    expect(decide(closing, { marker: { path: 'out.md', present: true } })).toEqual({
+      kind: 'settled',
+      reason: 'marker',
+    });
+    // Past the bound the gap is today's answer.
+    expect(decide(closing, { gapOver: true })).toEqual({ kind: 'ended', state: 'stopped' });
+    expect(decide(closing, { gapOver: true, marker: { path: 'out.md', present: false } })).toEqual({
+      kind: 'ended',
+      state: 'stopped',
+      marker: 'out.md',
+    });
+  });
+
+  test('V-wait a stop with any other cause, or none, answers at once; one that finished settles', () => {
+    expect(decide(at({ state: 'stopped', cause: { kind: 'stopped' } }))).toEqual({ kind: 'ended', state: 'stopped' });
+    expect(decide(at({ state: 'stopped' }))).toEqual({ kind: 'ended', state: 'stopped' });
+    expect(decide(at({ state: 'stopped', cause: { kind: 'completed' }, finishedAt: FINISHED }))).toEqual({
+      kind: 'settled',
+      reason: 'completed',
+    });
   });
 
   test('V-wait a working ferret keeps the wait going, and so does an idle one between turns (C-38)', () => {
@@ -203,6 +236,36 @@ describe('the wait loop', () => {
     await expect(world([]).controller.wait('lead', { interval: 1.5 })).rejects.toThrow(
       '--interval must be a positive integer',
     );
+  });
+});
+
+describe('the gap between stopped and finished', () => {
+  const closing = at({ state: 'stopped', cause: { kind: 'completed' } });
+  const finished = at({ state: 'stopped', cause: { kind: 'completed' }, finishedAt: FINISHED });
+  const words: FerretResultRead = { id: 'lead' as never, state: 'stopped', finished: true, summary: 'Fixed it.' };
+
+  test('V-wait the gap closes: it looks again soon, and the result is read once, after it closes', async () => {
+    const w = world([closing, closing, finished], false, [], words);
+    await w.controller.wait('lead', {});
+    expect([w.code(), w.out, w.err]).toEqual([0, ['lead is stopped\n\nFixed it.'], []]);
+    expect([w.slept, w.resultReads]).toEqual([[300, 300], ['lead']]);
+  });
+
+  test('V-wait a gap that never closes ends as it always did, after the bound and no read', async () => {
+    const w = world([closing]);
+    await w.controller.wait('lead', {});
+    expect(w.code()).toBe(1);
+    expect(w.err.join('')).toContain('ended as stopped without saying it was done');
+    expect(w.slept.reduce((sum, ms) => sum + ms, 0)).toBeGreaterThanOrEqual(15_000);
+    expect(w.slept.reduce((sum, ms) => sum + ms, 0)).toBeLessThan(16_000);
+    expect(w.resultReads).toEqual([]);
+  });
+
+  test('V-wait the caller’s --timeout is never passed by the gap', async () => {
+    const w = world([closing]);
+    await w.controller.wait('lead', { timeout: 1 });
+    expect(w.code()).toBe(124);
+    expect(w.slept.reduce((sum, ms) => sum + ms, 0)).toBe(1_000);
   });
 });
 
