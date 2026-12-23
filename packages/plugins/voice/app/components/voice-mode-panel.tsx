@@ -107,7 +107,7 @@ import {
   turnInFlight,
   withRestartNote,
 } from '../lib/voice-mode/turn-loss.ts';
-import { readVoiceEngine } from '../features/settings/voice-engine-api.ts';
+import { readVoiceEngine, warmVoice } from '../features/settings/voice-engine-api.ts';
 import { afterStopped, createWorkStop, useInterruptTurn } from '../lib/voice-mode/interrupt-turn.ts';
 import { displayLevel, unitRms } from '../lib/voice-mode/mic-level.ts';
 import { useVoiceMode, type VoiceModeStore } from '../lib/voice-mode/voice-mode-store.ts';
@@ -176,7 +176,9 @@ export function VoiceModeSlot({
           onDismiss={() => store.dismiss(ferretId)}
           // Speech is ready: voice mode starts by itself (the person pressed Talk to get here), unless they have moved on.
           onReady={() => {
-            if (startsItself()) store.start(ferretId, state.offer?.machine ?? state.machine);
+            if (!startsItself()) return;
+            if (client.call !== undefined) warmVoice({ call: client.call });
+            store.start(ferretId, state.offer?.machine ?? state.machine);
           }}
           startsItself={startsItself}
           sentence={state.notice}
