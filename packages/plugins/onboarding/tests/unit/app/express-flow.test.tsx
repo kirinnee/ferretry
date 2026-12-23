@@ -54,6 +54,13 @@ const routed = (
   call: ((route: string, init: { params?: object } = {}) =>
     answer(route, () => client.call(route as never, init as never), init)) as unknown as Call['call'],
 });
+const gate = () => {
+  let release = (): void => {};
+  const open = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  return { open, release };
+};
 /** The same machine on a line that can go down. */
 const cut = (client: Call) => {
   const line = { down: false, client };
@@ -337,6 +344,92 @@ describe('Express, as the person meets it', () => {
     await draw(fake);
     await turns(40);
     await press('[data-step-back]');
+    await turns(40);
+    expect(fake.stops).toEqual(['f1']);
+    expect([[...fake.logins], [...fake.secrets]]).toEqual([['deepseek'], ['DEEPSEEK_API_KEY']]);
+    expect(sessionStorage.getItem(TRIES)).toBeNull();
+  });
+
+  it('Back during a slow install blocks nothing: a key tried next still goes through', async () => {
+    const machine = helloMachine();
+    const install = gate();
+    await draw({
+      client: routed(machine.client, async (route, next) => {
+        if (route === 'POST /v1/runtimes/machine/tools/install') await install.open;
+        return next();
+      }),
+    });
+    await press('[data-express-go="express"]');
+    await press('[data-express-go="claude"]');
+    await press('[data-step-next]');
+    await turns();
+    await press('[data-step-back]');
+    install.release();
+    await turns();
+    await press('[data-express-go="deepseek"]');
+    await turns();
+    await paste(KEY);
+    await turns(40);
+    expect(text()).toContain('Your key works');
+    expect([[...machine.logins], [...machine.secrets]]).toEqual([['deepseek'], ['DEEPSEEK_API_KEY']]);
+  });
+
+  it('Try again waits until the ferret that failed has really stopped, and starts none while it cannot', async () => {
+    const fake = helloMachine({ hello: 'reported' });
+    fake.logins.add('deepseek');
+    fake.secrets.add('DEEPSEEK_API_KEY');
+    sessionStorage.setItem(PLACE, JSON.stringify(READY));
+    let stop = gate();
+    let refuses = true;
+    await draw({
+      client: routed(fake.client, async (route, next) => {
+        if (route !== 'POST /v1/ferrets/:ferretId/stop') return next();
+        await stop.open;
+        if (refuses) throw new Error('not now');
+        return next();
+      }),
+    });
+    await turns(40);
+    await press('[data-step-next]');
+    await turns(40);
+    expect(fake.starts).toHaveLength(1);
+    stop.release();
+    await turns(40);
+    // It could not be ended: the page says so, and no second one runs beside it.
+    expect(fake.starts).toHaveLength(1);
+    expect(find('[data-express-problem]')?.textContent).toContain('could not be stopped');
+    refuses = false;
+    stop = gate();
+    stop.release();
+    await press('[data-step-next]');
+    await turns(40);
+    expect(fake.stops).toEqual(['f1']);
+    expect(fake.starts).toHaveLength(2);
+  });
+
+  it('a login whose own ferret cannot be stopped yet is not taken for somebody else’s', async () => {
+    const fake = helloMachine({ hello: 'reported' });
+    fake.logins.add('deepseek');
+    fake.secrets.add('DEEPSEEK_API_KEY');
+    sessionStorage.setItem(PLACE, JSON.stringify(READY));
+    let refuses = true;
+    await draw({
+      client: routed(fake.client, async (route, next) => {
+        if (route === 'POST /v1/ferrets/:ferretId/stop' && refuses) throw new Error('not now');
+        return next();
+      }),
+    });
+    await turns(40);
+    await press('[data-step-next]');
+    await turns(40);
+    await press('[data-step-back]');
+    await turns(40);
+    expect([[...fake.logins], [...fake.secrets]]).toEqual([['deepseek'], ['DEEPSEEK_API_KEY']]);
+    expect(sessionStorage.getItem(TRIES)).toContain('DEEPSEEK_API_KEY');
+    refuses = false;
+    await press('[data-express-go="deepseek"]');
+    await turns();
+    await paste('sk-made-up-second-key');
     await turns(40);
     expect(fake.stops).toEqual(['f1']);
     expect([[...fake.logins], [...fake.secrets]]).toEqual([['deepseek'], ['DEEPSEEK_API_KEY']]);

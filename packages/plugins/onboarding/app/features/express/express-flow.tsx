@@ -66,6 +66,7 @@ const STANDING_WAIT_MS = 10_000;
 const KEY_MS = 90_000;
 const TOOL_MS = 600_000;
 const HELLO_MS = 240_000;
+const STILL_RUNS = 'The first ferret could not be stopped yet, so no second one is started. Try again.';
 
 const placeKey = (daemon: string): string => `fy:onboarding:express:${daemon}`;
 const tab = (): Storage | undefined => {
@@ -114,12 +115,13 @@ export function ExpressFlow({ client, machine, onAdvanced, onDone }: ExpressFlow
     if (to !== undefined) go(to);
   }, [go, place]);
   // One clean-up at a time; the first one is for what a reload left behind.
-  const tidying = useRef<Promise<void>>(Promise.resolve());
+  const tidying = useRef<Promise<unknown>>(Promise.resolve());
   const tidy = useCallback<Tidy>(
     left => {
       const before = left === undefined ? undefined : left.run.settled.then(() => leaveTry(left.id));
-      tidying.current = tidying.current.then(() => before).then(() => tidyUp(client, daemon));
-      return tidying.current;
+      const now = tidying.current.then(() => before).then(() => tidyUp(client, daemon));
+      tidying.current = now;
+      return now;
     },
     [client, daemon],
   );
@@ -168,9 +170,11 @@ export function ExpressFlow({ client, machine, onAdvanced, onDone }: ExpressFlow
 /**
  * Takes away what every left try made (`express-tidy.ts`). A try whose work may still be going is handed over with it: it is taken away once
  * that work has ended, so nothing it does late is missed, and whatever is tried next waits for that. Never fails; what could not go now goes
- * the next time.
+ * the next time. Answers whether a ferret that was given up may still run.
+ *
+ * A run never calls this by itself once it may have been handed over: it would wait for its own end. It waits for a clean-up asked before it.
  */
-type Tidy = (left?: { readonly id: string; readonly run: Run<unknown> }) => Promise<void>;
+type Tidy = (left?: { readonly id: string; readonly run: Run<unknown> }) => Promise<boolean>;
 
 interface At<Name extends Place['at']> {
   readonly client: PluginClient;
@@ -264,10 +268,11 @@ function Plan({ client, daemon, place, go, back, tidy }: At<'plan'>): ReactNode 
     setProblem(undefined);
     setState({ kind: 'getting-ready', words: installed === true ? 'Starting…' : `Installing ${TOOL_NAME[tool]}…` });
     const id = crypto.randomUUID();
+    const cleared = tidy();
     startTry(daemon, { id });
     const run = runFor(client, TOOL_MS, async line => {
+      await cleared;
       await getTool(line, tool);
-      await tidy();
       const name = await signInLogin(line, tool, names => noteTry(daemon, { id, ...names }));
       login.current = name;
       return startSignIn(line, tool, name, started => noteTry(daemon, { id, flow: started }));
@@ -356,8 +361,9 @@ function Key({
         if (owner.id !== have.id) setSwitchedFrom(have.name);
         if (again || owner.id !== have.id || tool !== place.tool) go({ at: 'key', have: owner.id, tool });
         const id = crypto.randomUUID();
+        const cleared = tidy();
         const run = runFor(client, KEY_MS, async line => {
-          await tidy();
+          await cleared;
           return takeKey(line, owner, tool, key, names => startTry(daemon, { id, ...names }));
         });
         const answer = await run.answer.catch(
@@ -474,6 +480,9 @@ function Ready({
     const run = async (): Promise<void> => {
       setProblem(undefined);
       setStep('tool');
+      // The ferret of the last try ends first: two never run beside each other.
+      if (await runFor(client, KEY_MS, () => tidy()).answer) throw new Error(STILL_RUNS);
+      if (!live) return;
       await runFor(client, TOOL_MS, line => getTool(line, place.tool)).answer;
       if (!live) return;
       setStep('answer');
@@ -496,7 +505,7 @@ function Ready({
     return () => {
       live = false;
     };
-  }, [client, daemon, have, place.login, place.tool, attempt]);
+  }, [client, daemon, have, place.login, place.tool, tidy, attempt]);
   const done = useRef(onDone);
   done.current = onDone;
   const ferret = answer?.ferret;
