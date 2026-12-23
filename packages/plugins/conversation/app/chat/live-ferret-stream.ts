@@ -24,7 +24,9 @@
  *
  * A stream that ends is opened again after a pause unless the daemon refused it (`1008`, `4403`): a refusal is not a
  * drop, and dialling again would only be refused again. While there is no stream a compaction can no longer be
- * vouched for, so it is withdrawn from the sample rather than left saying "Compacting" forever.
+ * vouched for, so it is withdrawn from the sample rather than left saying "Compacting" forever. The live text stays: a drop
+ * says nothing about the reply. The new stream names the draft again from its start, or stays silent about it for
+ * {@link RESUMED_DRAFT_MS}, and then it ended while the stream was away. A refusal clears it at once.
  */
 import { useEffect, useMemo, useRef } from 'react';
 import { createLiveActivityHub, type LiveActivityFeed } from '@ferretry/app';
@@ -43,6 +45,12 @@ const EVENTS_SOCKET = 'GET /v1/events';
 
 /** The pause before a dropped stream is opened again. */
 const LIVE_STREAM_RETRY_MS = 5_000;
+
+/**
+ * How long a reopened stream may say nothing about the draft the chat still shows before it counts as over. The daemon asks
+ * for the draft about every 150 ms, so a reply still being written is named well inside it.
+ */
+const RESUMED_DRAFT_MS = 2_000;
 
 /** Close codes that are the daemon (or the carrier) saying no, not a drop. */
 const REFUSAL_CLOSE_CODES: ReadonlySet<number> = new Set([1008, 4403]);
@@ -107,7 +115,7 @@ export function openLiveFerretStream(
 ): () => void {
   if (client.socket === undefined) return () => undefined;
   let stopped = false;
-  /** The one draft this chat holds; a new stream starts every draft over at `from: 0`, so a drop clears it. */
+  /** The one draft this chat holds, kept through a drop; the new stream starts it over at `from: 0`. */
   let draft: HeldDraft | null = null;
   const setDraft = (next: HeldDraft | null): void => {
     if (next === draft) return;
@@ -116,9 +124,12 @@ export function openLiveFerretStream(
   };
   let closeStream: (() => void) | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const open = (): void => {
+  /** Runs from a reopened stream's first frame until it names a draft. */
+  let resumed: ReturnType<typeof setTimeout> | undefined;
+  const open = (reopened: boolean): void => {
     if (stopped || client.socket === undefined) return;
     let ended = false;
+    let unconfirmed = reopened;
     const socket = client.socket(
       EVENTS_SOCKET,
       {},
@@ -126,6 +137,12 @@ export function openLiveFerretStream(
         onFrame: data => {
           if (stopped) return;
           const frame = readLiveFrame(data, ferretId);
+          if (frame.kind === 'draft') clearTimeout(resumed);
+          else if (unconfirmed && draft !== null && draft.ended !== true)
+            resumed = setTimeout(() => {
+              if (draft !== null) setDraft({ ...draft, ended: true, endedAt: Date.now() });
+            }, RESUMED_DRAFT_MS);
+          unconfirmed = false;
           if (frame.kind === 'live') hub.publish(frame.live);
           else if (frame.kind === 'transcript' || frame.kind === 'reset') listeners.transcript();
           else if (frame.kind === 'draft') setDraft(reduceDraft(draft, frame.draft, Date.now()));
@@ -134,16 +151,20 @@ export function openLiveFerretStream(
           if (ended) return;
           ended = true;
           closeStream = undefined;
+          clearTimeout(resumed);
           if (stopped) return;
-          setDraft(null);
           // No stream, no vouching for a compaction that was running when it ended.
           const last = hub.current();
           if (last?.compaction !== undefined) {
             const { compaction: _withdrawn, ...rest } = last;
             hub.publish(rest);
           }
-          if (code !== undefined && REFUSAL_CLOSE_CODES.has(code)) return;
-          timer = setTimeout(open, LIVE_STREAM_RETRY_MS);
+          if (code !== undefined && REFUSAL_CLOSE_CODES.has(code)) {
+            setDraft(null);
+            return;
+          }
+          if (draft !== null && draft.ended !== true) setDraft({ ...draft, dropped: true });
+          timer = setTimeout(() => open(true), LIVE_STREAM_RETRY_MS);
         },
       },
       { sessionId: ferretId, from: 'now', live: '1', transcript: '1', draft: SESSION_DRAFT_STREAM_FLAG },
@@ -153,10 +174,11 @@ export function openLiveFerretStream(
       socket.close();
     };
   };
-  open();
+  open(false);
   return () => {
     stopped = true;
     clearTimeout(timer);
+    clearTimeout(resumed);
     closeStream?.();
   };
 }
@@ -165,7 +187,7 @@ export function openLiveFerretStream(
  * Opens the live stream for `ferretId` while the chat is on screen, and returns the feed the page reads. `onTranscript`
  * is called for each "the transcript moved" frame (the chat nudges its refresh); it is read fresh, so a caller may pass
  * a new function every render. `onDraft` hears the reply draft the chat holds each time a frame changes it (and `null` when
- * the ferret changes or the stream drops, since a new stream starts every draft over at `from: 0`); it is read fresh too. A client that opens no live stream (`socket` absent) gives a feed that never says anything.
+ * the ferret changes or the stream is refused); it is read fresh too. A client that opens no live stream (`socket` absent) gives a feed that never says anything.
  */
 export function useLiveFerretStream(
   client: PluginClient,
