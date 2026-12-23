@@ -60,7 +60,10 @@ const StartedSchema = z.object({ id: z.string().min(1) });
 const RowsSchema = z.object({
   rows: z.array(z.object({ kind: z.string(), text: z.string().optional() })),
 });
-const FerretNameSchema = z.object({ config: z.object({ callsign: z.string().optional() }) });
+const FerretSchema = z.object({
+  config: z.object({ callsign: z.string().optional() }),
+  turnState: z.string().optional(),
+});
 
 const NO_ANSWER = 'This computer did not answer. Check that it is awake, then try again.';
 const UNREADABLE = 'This computer answered something this page does not understand. Reload the page, then try again.';
@@ -131,15 +134,23 @@ const loginsOf = async (client: Client) =>
 export const readPrefixes = async (client: Client): Promise<readonly KeyPrefixes[]> =>
   (await presetsOf(client)).map(preset => ({ id: preset.id, keyPrefixes: preset.detect?.keyPrefixes ?? [] }));
 
+/** What one accepted key made on the machine. */
+export interface MadeByKey {
+  readonly login?: string | undefined;
+  readonly secret?: string | undefined;
+}
+/** Takes a login and its key away again. What cannot be taken away is left: it is listed in Settings. */
+export async function takeBack(client: Client, made: MadeByKey): Promise<void> {
+  if (made.login !== undefined)
+    await changeLogin(client, { kind: 'login.remove', id: made.login }).catch(() => undefined);
+  if (made.secret !== undefined)
+    await client.call('DELETE /v1/secrets/:name', { params: { name: made.secret } }).catch(() => undefined);
+}
+
 /** Files the key, makes its login for one tool and asks the provider about it. Never throws; never says the key. */
 export async function takeKey(client: Client, have: Have, tool: ExpressTool, key: string): Promise<KeyAnswer> {
   let secret: string | undefined;
   let login: string | undefined;
-  const takeBack = async (): Promise<void> => {
-    if (login !== undefined) await changeLogin(client, { kind: 'login.remove', id: login }).catch(() => undefined);
-    if (secret !== undefined)
-      await client.call('DELETE /v1/secrets/:name', { params: { name: secret } }).catch(() => undefined);
-  };
   try {
     const [presets, logins, held] = await Promise.all([
       presetsOf(client),
@@ -169,7 +180,7 @@ export async function takeKey(client: Client, have: Have, tool: ExpressTool, key
     );
     // A provider with no free check is not a bad key: the first answer is the check then.
     if (!test.ok && test.code !== 'not_testable' && test.code !== 'consent_required') {
-      await takeBack();
+      await takeBack(client, { login, secret });
       return test.code === 'rejected' || test.code === 'malformed'
         ? { kind: 'refused' }
         : { kind: 'failed', words: test.message };
@@ -178,9 +189,9 @@ export async function takeKey(client: Client, have: Have, tool: ExpressTool, key
       list => leftWords(list.find(item => item.id === id)?.usage),
       () => undefined,
     );
-    return { kind: 'works', login: id, ...(left === undefined ? {} : { left }) };
+    return { kind: 'works', login: id, secret: name, ...(left === undefined ? {} : { left }) };
   } catch (cause) {
-    await takeBack();
+    await takeBack(client, { login, secret });
     // A sentence that carries the key back is never shown, whoever wrote it.
     const words = wordsOf(cause);
     return { kind: 'failed', words: words.includes(key) ? NO_ANSWER : words };
@@ -371,6 +382,8 @@ async function projectFolder(client: Client): Promise<string> {
 export interface FirstAnswer {
   readonly ferret: string;
   readonly name: string | undefined;
+  /** The runtime it answered on, by the name the Runtimes page shows and can change. */
+  readonly runtime: string;
   readonly words: string;
 }
 
@@ -399,8 +412,12 @@ export async function sayHello(
       headers: { 'x-fy-request-id': requestId },
     }),
   ).id;
+  const ferretNow = async () =>
+    FerretSchema.parse(await client.call('GET /v1/ferrets/:ferretId', { params: { ferretId: ferret }, quiet: true }));
   const words = await until(
     async () => {
+      // Its words count once its turn is over: what it says on the way ("I will read the task first") is not the answer.
+      const over = (await ferretNow()).turnState !== 'working';
       const { rows } = RowsSchema.parse(
         await client.call('GET /v1/ferrets/:ferretId/conversation-rows', {
           params: { ferretId: ferret },
@@ -414,15 +431,15 @@ export async function sayHello(
         .filter(row => row.kind === 'assistant-text')
         .at(-1)
         ?.text?.trim();
-      return said === undefined || said === '' ? undefined : said;
+      return !over || said === undefined || said === '' ? undefined : said;
     },
     1_000,
     ANSWER_MS,
   );
   if (words === undefined) throw new Error(`${have.name} did not answer within 3 minutes. Try again.`);
-  const name = await client.call('GET /v1/ferrets/:ferretId', { params: { ferretId: ferret }, quiet: true }).then(
-    answer => FerretNameSchema.parse(answer).config.callsign,
+  const name = await ferretNow().then(
+    now => now.config.callsign,
     () => undefined,
   );
-  return { ferret, name, words };
+  return { ferret, name, runtime: runtime.name, words };
 }
