@@ -610,6 +610,39 @@ describe('a settings component whose text is saved with the change', () => {
   });
 });
 
+describe('what a change asks the person to confirm', () => {
+  const asked = async (paths: readonly string[]) => {
+    const first = world();
+    const { service } = world({
+      overrides: {
+        document: async () => ({
+          ...(await first.deps.document()),
+          documents: () => paths.map(path => ({ path: `/fy/config/${path}`, content: 'text: words\n', mode: 0o600 })),
+        }),
+      },
+    });
+    const staged = await service.propose(REMOVE);
+    const opened: unknown[] = [];
+    await service.apply(staged.id, OWNER, undefined, {
+      open: (kind, needsOwnConfirmation) => {
+        opened.push([kind, needsOwnConfirmation]);
+        return undefined;
+      },
+    });
+    return opened;
+  };
+
+  it('should ask when any file it writes is an instructions item, which would otherwise be held and not written at all', async () => {
+    should(await asked(['instructions/my-words.yaml'])).deepEqual([[REMOVE.kind, true]]);
+    should(await asked(['profiles/Default.yaml', 'instructions/my-words.yaml'])).deepEqual([[REMOVE.kind, true]]);
+  });
+
+  it('should ask nothing for a change that writes no instructions item', async () => {
+    for (const paths of [[], ['profiles/instructions.yaml'], ['model-sets/my-models.yaml', 'runtimes/second.yaml']])
+      should(await asked(paths)).deepEqual([[REMOVE.kind, false]]);
+  });
+});
+
 describe('how an apply ends', () => {
   it('should report a rolled-back apply as an outcome rather than a throw', async () => {
     const { service } = world({
