@@ -10,7 +10,6 @@ import {
   viewRevealing,
   cardInView,
   COL_GAP,
-  RAIL_X,
   holdCard,
   keepInView,
   viewFollowing,
@@ -31,6 +30,9 @@ import {
 import { abovePack, bigPack, mockupPack } from '../../support/pack-fixtures.ts';
 
 /** The whole tree, every card open, unless an open set is named. */
+/** Where the rail leaves a card, from its left edge. */
+const RAIL_X = 24;
+
 const layoutOf = (table = mockupPack(), limit?: number, open?: ReadonlySet<string>, width = 900) => {
   const tree = treeOf(membersOf(table));
   return layoutTree(tree.root, tree.nodes, open ?? new Set(tree.nodes.keys()), limit, tree.root, width);

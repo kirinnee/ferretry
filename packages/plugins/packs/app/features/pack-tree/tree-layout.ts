@@ -136,7 +136,7 @@ const MIN_CARD_W = 160;
 /** A stepped-in card keeps the right edge of its column: it starts `INDENT` further in per level and so is that much narrower. */
 const cardWidth = (level: number): number => Math.max(MIN_CARD_W, CARD_W - Math.min(level, MAX_INDENT_LEVELS) * INDENT);
 /** Where the rail leaves a card, from its left edge: the +N/− hangs under the card at this x. */
-export const RAIL_X = 24;
+const RAIL_X = 24;
 
 /**
  * Lays out the tree under `root`, TOP-ALIGNED: a parent stands level with its FIRST child and the others go down from there, so
