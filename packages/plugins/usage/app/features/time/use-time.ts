@@ -104,17 +104,29 @@ export function useTimeAnalysis(
   ferret: string,
   shown: boolean,
   pollMs: number | undefined = undefined,
+  /** Ask for the exact sum too: only while a section that draws it is open. */
+  breakdown = false,
 ) {
   const load = useCallback(
-    async (signal: AbortSignal) => await fetchTime(client, ferret, undefined, signal),
-    [client, ferret],
+    async (signal: AbortSignal) => await fetchTime(client, ferret, undefined, signal, breakdown),
+    [client, ferret, breakdown],
   );
   return useLiveRead(ferret, load, timeLive, shown, pollMs);
 }
 
 /** The pack under one ferret, read only while it is asked for (`shown`). */
-export function usePackAnalysis(client: UsageClient, ferret: string, shown: boolean, pollMs?: number) {
-  const load = useCallback(async (signal: AbortSignal) => await fetchPack(client, ferret, signal), [client, ferret]);
+export function usePackAnalysis(
+  client: UsageClient,
+  ferret: string,
+  shown: boolean,
+  pollMs?: number,
+  /** Ask for each lane's exact sum too: only while a section that draws it is open. */
+  breakdown = false,
+) {
+  const load = useCallback(
+    async (signal: AbortSignal) => await fetchPack(client, ferret, signal, breakdown),
+    [client, ferret, breakdown],
+  );
   return useLiveRead(ferret, load, packLive, shown, pollMs);
 }
 

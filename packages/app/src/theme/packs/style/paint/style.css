@@ -44,9 +44,9 @@
     background:
       linear-gradient(
         180deg,
-        color-mix(in srgb, var(--hill-far) 65%, transparent) 18%,
-        color-mix(in srgb, var(--hill-mid) 65%, transparent) 55%,
-        color-mix(in srgb, var(--hill-near) 65%, transparent) 100%
+        color-mix(in srgb, var(--hill-far) 69%, transparent) 18%,
+        color-mix(in srgb, var(--hill-mid) 69%, transparent) 55%,
+        color-mix(in srgb, var(--hill-near) 69%, transparent) 100%
       ),
       var(--pp-grain) 0 0 / var(--pp-grain-size),
       var(--pp-mottle) 0 0 / 512px,
@@ -72,9 +72,9 @@
     background:
       linear-gradient(
         180deg,
-        color-mix(in srgb, var(--hill-far) 65%, transparent) 18%,
-        color-mix(in srgb, var(--hill-mid) 65%, transparent) 55%,
-        color-mix(in srgb, var(--hill-near) 65%, transparent) 100%
+        color-mix(in srgb, var(--hill-far) 69%, transparent) 18%,
+        color-mix(in srgb, var(--hill-mid) 69%, transparent) 55%,
+        color-mix(in srgb, var(--hill-near) 69%, transparent) 100%
       ),
       var(--pp-grain) 0 0 / var(--pp-grain-size),
       var(--pp-mottle) 0 0 / 512px,
@@ -297,23 +297,19 @@
 [data-style='paint'][data-mode='dark'] .fy-drawer--overlay:where(:not([data-swatch]:not([data-style='paint']) *)) {
   background-color: var(--bg);
 }
-/* the page's text stands on a veil of the page colour: a glowing palette (Mesh, Aurora, Afterglow) keeps its light low on the page and under the hills, not under small text; the veil fades out towards the hills, so the sky keeps its colour */
-[data-style='paint'] .fy-frame:not([data-chat-chrome]) .fy-main:where(:not([data-swatch]:not([data-style='paint']) *)) {
-  background-image: linear-gradient(
-    color-mix(in srgb, var(--bg) 28%, transparent),
-    color-mix(in srgb, var(--bg) 28%, transparent) 40%,
-    transparent 90%
-  );
+/* THE TEXT VEIL: the palette says how much of the page colour covers its own light behind small text (`--veil`): none for Watercolour, whose sky is calm, a good half
+   for the glowing palettes (Mesh, Aurora, Afterglow), a little for the rest. A flat veil to the foot of the page, the chat included (the chat's soft paper below adds to it). */
+[data-style='paint'] .fy-frame .fy-main:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  background-image: linear-gradient(var(--veil), var(--veil));
 }
 /* the soft paper: behind the chat's own text the ground is veiled, so the grain there is half as loud */
 [data-style='paint'] .fy-frame[data-chat-chrome] .fy-main:where(:not([data-swatch]:not([data-style='paint']) *)) {
   background-color: color-mix(in srgb, var(--bg) 42%, transparent);
 }
 
-/* THE EDGE, for any box: `class="pp-edge"` (set `--pp-fill` to the paper colour; the default is the surface). The edge lies INSIDE the box (a transparent
-   border of the box's own width, strips drawn from the border-box edge), so nothing moves and no outer room is needed. */
+/* THE EDGE, for any box: `class="pp-edge"` (`--pp-fill`, the paper colour, is a token with its own default in base-style.css: set it from any rule of your own). The edge lies INSIDE the box (a transparent
+   border of the box's own width, strips drawn from the border-box edge), so nothing moves and no outer room is needed. The paper covers the padding box and lies over the strokes, so of the 3px stroke only the width of the box's own border shows (1px today). The edge sets no box-shadow: a control's focus ring is one. */
 [data-style='paint'] .pp-edge:where(:not([data-swatch]:not([data-style='paint']) *)) {
-  --pp-fill: linear-gradient(var(--surface), var(--surface));
   border-color: transparent;
   border-radius: var(--pp-cut-lg);
   background:
@@ -327,7 +323,6 @@
     var(--pp-bb) 0 100% / 100% var(--pp-ew) no-repeat border-box,
     var(--pp-bl) 0 0 / var(--pp-ew) 100% no-repeat border-box,
     var(--pp-br) 100% 0 / var(--pp-ew) 100% no-repeat border-box;
-  box-shadow: none;
 }
 
 /* PLAIN WHERE ASKED: less transparency, more contrast, forced colours. No tiles, plain edges. */

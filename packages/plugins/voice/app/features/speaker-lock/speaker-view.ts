@@ -9,7 +9,8 @@ import {
   SPEAKER_ASK_SENTENCE,
   SPEAKER_DROP_CODES,
   type SpeakerAnswer,
-  type SpeakerDropCode,
+  ECHO_DROP_CODE,
+  type NotSentCode,
   type SpeakerSnapshot,
 } from '../../../contract/index.ts';
 
@@ -28,7 +29,8 @@ const RELEARN_SENTENCE = 'Learning your voice — say a sentence';
 export const UNAVAILABLE_SENTENCE = "Speaker lock can't run on this machine, so every voice is heard.";
 
 /** Why, on the chip of a turn that was not sent. */
-export const NOT_SENT_LABELS: Readonly<Record<SpeakerDropCode, string>> = {
+export const NOT_SENT_LABELS: Readonly<Record<NotSentCode, string>> = {
+  [ECHO_DROP_CODE]: 'not sent, sounded like the reply',
   [SPEAKER_DROP_CODES.other]: 'not sent, another voice',
   [SPEAKER_DROP_CODES.unsure]: 'not sent, too short',
 };
@@ -84,4 +86,4 @@ export function speakerView(
 }
 
 /** The label for a turn that was not sent, from the code the machine gave. */
-export const notSentLabel = (code: SpeakerDropCode): string => NOT_SENT_LABELS[code];
+export const notSentLabel = (code: NotSentCode): string => NOT_SENT_LABELS[code];

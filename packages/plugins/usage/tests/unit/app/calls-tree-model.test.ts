@@ -336,6 +336,7 @@ describe('the table of kinds', () => {
     );
     expect(row(rows, 'typecheck|direnv>bash>nix>bun>short').time).toBe('–'); // the meter's own words never show a time
     expect(row(rows, 'typecheck|direnv>bash>nix>bun>short').own).toBe('–'); // nor an itself
+    expect(row(rows, 'typecheck|direnv>bash>nix>bun>short')).toMatchObject({ sharePct: '–', ownFrac: 0, waitFrac: 0 }); // by time no share and no bar, never "0%"
     // a parent no stack names has no numbers of its own: a dash, never "under 1 s"
     const parent = treeTable(
       treeOf(group([node(['nix', 'bun'], { cpuMs: 5_000, seenMs: 9_000, selfMs: 9_000 })])),
@@ -599,6 +600,57 @@ describe('the table of kinds', () => {
         close();
       }
     }
+  });
+});
+
+describe('"other programs" has a measured time, only "too quick to see" has none', () => {
+  // an unlisted program takes most of the time: 7 s of the 10 s, nix 2 s, bash 1 s
+  const tree = treeOf(
+    group([
+      node(['bash'], { selfMs: 1_000, seenMs: 10_000, cpuMs: 100 }),
+      node(['bash', 'other'], { selfMs: 7_000, seenMs: 7_000, cpuMs: 500 }),
+      node(['bash', 'nix'], { selfMs: 2_000, seenMs: 2_000, cpuMs: 300 }),
+    ]),
+  );
+  const shares = (rows: readonly TreeRow[]): number[] =>
+    rows.filter(each => each.kind === 'program').map(each => Number.parseInt(each.sharePct, 10));
+
+  it('by program, by time: it stands on top with its itself, percent and bar, and the percents add up to 100%', () => {
+    const rows = programTable(tree, 'time', new Set());
+    expect(ids(rows).slice(0, 3)).toEqual(['word:other', 'word:nix', 'word:bash']);
+    expect(row(rows, 'word:other')).toMatchObject({ label: 'Other programs', sharePct: '70%', ownFrac: 0.7 });
+    expect(nbsp(row(rows, 'word:other').own)).toBe('7 s');
+    expect(shares(rows).reduce((total, each) => total + each, 0)).toBe(100);
+    const opened = programTable(tree, 'time', open('word:other'));
+    expect(row(opened, 'word:other|build')).toMatchObject({ own: row(rows, 'word:other').own, sharePct: '70%' });
+  });
+
+  it('by kind of work, by time: its row shows its itself, its percent and its bar like any program', () => {
+    const rows = treeTable(tree, 'time', new Set(), true);
+    const other = row(rows, 'build|bash>other');
+    expect(nbsp(other.own)).toBe('7 s');
+    expect(nbsp(other.time)).toBe('7 s');
+    expect(other.sharePct).toBe('70%');
+    expect(other.ownFrac).toBe(0.7);
+  });
+
+  it('never opens the sentence and is never named the biggest program there', () => {
+    expect(nbsp(treeSentence(tree))).toBe('Builds took 10 s: nix itself about 2 s, bash 1 s.');
+    expect(nbsp(treeSentence(tree, filter({ program: 'other' })))).not.toContain('other itself');
+  });
+
+  it('a row that is "too quick to see" still has no itself, no time, no share and no bar by time', () => {
+    const quick = treeOf(
+      group([node(['bash', 'short'], { selfMs: 0, seenMs: 0, cpuMs: 5 }), node(['bash'], { selfMs: 4_000 })]),
+    );
+    const rows = programTable(quick, 'time', new Set());
+    expect(row(rows, 'word:short')).toMatchObject({ own: '–', sharePct: '–', ownFrac: 0 });
+    expect(row(treeTable(quick, 'time', new Set(), true), 'build|bash>short')).toMatchObject({
+      time: '–',
+      own: '–',
+      sharePct: '–',
+      ownFrac: 0,
+    });
   });
 });
 

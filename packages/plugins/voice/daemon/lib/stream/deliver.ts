@@ -188,12 +188,13 @@ export class Deliverer {
   }
 
   /** A turn ended unsent: a dropped one says why (a code, never a word, so a lost "Stop." is diagnosable); a waiting note may go. */
-  notSent(outcome: TurnOutcome): void {
+  notSent(outcome: TurnOutcome, facts: Readonly<Record<string, string | number | boolean>> = {}): void {
     if (outcome.outcome === 'dropped')
       this.host.parts.log.info('voice.stream.dropped', {
         stream: this.host.parts.streamId,
         turn: outcome.turn,
         code: outcome.code ?? '',
+        ...facts,
       });
     this.noteSoon(0);
   }
