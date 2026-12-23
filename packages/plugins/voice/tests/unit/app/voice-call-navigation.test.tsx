@@ -756,4 +756,53 @@ describe('the call bar: every refused turn, its 6 s, its press, and a dropped co
     expect(q('.fy-call-bar__state')?.textContent).toBe('Reconnecting');
     expect(q('[data-call-bar-note="outcome"]')).toBeNull();
   });
+
+  test('a turn that was SENT with That was me stays sent when the machine stops repeating the claim', async () => {
+    const r = await away();
+    await refuse(r, 'other_speaker');
+    await click('[data-call-bar-claim]');
+    const last = { turn: 0, outcome: 'dropped' as const, code: 'other_speaker' };
+    await frame(r, {
+      state: 'listening',
+      turn: 1,
+      last,
+      speaker: { lock: 'locked', claims: [{ turn: 0, outcome: 'sent', sendId: 'stream-1:0' }] },
+    });
+    // two seconds on, the machine no longer shows the claim's result, but `last` is still the refusal
+    await frame(r, { state: 'listening', turn: 1, last, speaker: { lock: 'locked' } });
+    await settle();
+    expect(refused()).toBeNull();
+    expect(q('[data-call-bar-claim]')).toBeNull();
+    expect(r.store.get(A).drafts.some(draft => draft.notSent !== undefined)).toBe(false);
+  });
+
+  test.each(['other_speaker', 'speaker_unsure', 'echo'])(
+    'a refused turn (%s) with a chip never says "No words that time." afterwards',
+    async code => {
+      const r = await away();
+      await refuse(r, code);
+      expect(refused()).not.toBeNull();
+      await clockWait(6_500);
+      await frame(r, { state: 'listening', turn: 1, last: { turn: 0, outcome: 'dropped', code } });
+      await settle();
+      expect(q('[data-call-bar-note="outcome"]')).toBeNull();
+      await interact(() => r.store.setMuted(A, true));
+      await settle();
+      expect(q('[data-call-bar-note="outcome"]')).toBeNull();
+    },
+  );
+
+  test('a dismissed failure on one stream is not hidden when the same failure comes on the next one', async () => {
+    const r = await away();
+    const fail = () =>
+      frame(r, { state: 'listening', turn: 1, last: { turn: 1, outcome: 'failed', code: 'engine_behind' } });
+    await fail();
+    expect(q('[data-call-bar-note="outcome"]')).not.toBeNull();
+    await click('[data-call-bar-note-dismiss]');
+    expect(q('[data-call-bar-note="outcome"]')).toBeNull();
+    await frame(r, { state: 'listening', turn: 0 }); // a new stream: the turns count from 0 again
+    await fail();
+    await settle();
+    expect(q('[data-call-bar-note="outcome"]')).not.toBeNull();
+  });
 });
