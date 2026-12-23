@@ -5,6 +5,7 @@ import { describe, expect, it } from 'bun:test';
 import { agoWords, wardenFootFact, wardenHomeNeeds } from '../../../app/features/warden/warden-home-model.ts';
 import { createWardenFootPanel, createWardenNeedsPanel } from '../../../app/views/warden-home.tsx';
 import { createWardenHomeStore, wardenHomeStore } from '../../../app/lib/warden-home-read.ts';
+import { FLAG_CHIPS } from '../../../app/features/warden/warden-vocabulary.ts';
 import { wardenAction, wardenConfig, wardenFlag, wardenStatus } from '../../support/app/warden.ts';
 
 ensureDom();
@@ -48,8 +49,44 @@ describe('wardenHomeNeeds', () => {
     const lines = wardenHomeNeeds(wardenStatus({ flags: [wardenFlag({ kind: 'agent_frozen', name: 'docs-sweep' })] }));
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatchObject({ kind: 'ferret', title: 'Docs-Sweep looks stuck' });
-    expect(lines[0]?.why).toContain('frozen');
-    expect(lines[0]?.why).not.toContain('agent_frozen');
+    expect(lines[0]?.why).toBe('It has stopped responding.');
+  });
+
+  it('says what is wrong in one plain sentence per kind, with the time where the flag has it', () => {
+    const say = (flag: Parameters<typeof wardenFlag>[0], now = NOW) =>
+      wardenHomeNeeds(wardenStatus({ flags: [wardenFlag(flag)] }), now)[0]?.why;
+    expect(say({ kind: 'report_overdue', idleMinutes: 180 })).toBe('It has not answered its lead for 3 hours.');
+    expect(say({ kind: 'agent_frozen', since: '2026-07-31T11:40:00.000Z' })).toBe('It has not moved for 20 minutes.');
+    expect(say({ kind: 'dead_monitor' })).toBe('Its terminal is gone.');
+    expect(say({ kind: 'input_stuck' })).toBe('A message to it was never sent.');
+    expect(say({ kind: 'sus_thinking', idleMinutes: 90 })).toBe('It has been thinking for 2 hours.');
+  });
+
+  it('never uses a chip word, "flagged" or a raw code, whatever the kind', () => {
+    for (const kind of Object.keys(FLAG_CHIPS) as (keyof typeof FLAG_CHIPS)[]) {
+      const why = wardenHomeNeeds(wardenStatus({ flags: [wardenFlag({ kind, idleMinutes: 200 })] }))[0]?.why;
+      if (kind === 'unattended_question') continue;
+      expect(why).toMatch(/^[A-Z].*\.$/u);
+      expect(why).not.toMatch(/flagged|_/iu);
+    }
+  });
+
+  it('falls back to the flag’s own detail only when it reads as a plain sentence, for a kind it has no words for', () => {
+    const odd = (detail: string) =>
+      wardenHomeNeeds(wardenStatus({ flags: [wardenFlag({ kind: 'brand_new_kind' as never, detail })] }))[0]?.why;
+    expect(odd('Its disk quota ran out.')).toBe('Its disk quota ran out.');
+    expect(odd('no_monitor attached')).toBe('Nothing is looking into it.');
+  });
+
+  it('never gives a question nobody answered a line, and does not count it (Agenda and Asks say it)', () => {
+    const status = wardenStatus({
+      flags: [
+        wardenFlag({ kind: 'unattended_question', ferret: 'asking' }),
+        wardenFlag({ ferret: 'lost', name: 'lost' }),
+      ],
+    });
+    expect(wardenHomeNeeds(status).map(line => line.title)).toEqual(['Lost looks stuck']);
+    expect(wardenHomeNeeds(wardenStatus({ flags: [wardenFlag({ kind: 'unattended_question' })] }))).toEqual([]);
   });
 
   it('says a held action waits for the owner’s OK', () => {
@@ -103,11 +140,21 @@ describe('wardenFootFact', () => {
     });
   });
 
-  it('warns, in other words, when they are off, late or never checked', () => {
+  it('is the owner’s choice, not amber, when they switched the checks off', () => {
     expect(wardenFootFact(wardenStatus({ config: wardenConfig({ enabled: false }) }), NOW)).toEqual({
-      tone: 'warn',
+      tone: 'ok',
       words: 'Ferret checks are off',
     });
+  });
+
+  it('says when it last checked while only a deciding step is off, and warns, in other words, when late or never checked', () => {
+    const deciding = wardenStatus({ lastSweepAt: SWEPT });
+    expect(
+      wardenFootFact(
+        { ...deciding, triage: { ...deciding.triage, jev: { configured: true, active: false, reason: 'disabled' } } },
+        NOW,
+      ),
+    ).toEqual({ tone: 'ok', words: 'Ferrets checked 1 min ago' });
     expect(
       wardenFootFact(wardenStatus({ lastSweepAt: SWEPT, selfWatch: { state: 'overloaded' } as never }), NOW),
     ).toEqual({

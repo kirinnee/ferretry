@@ -73,9 +73,11 @@ interface Machine {
 }
 
 /** A pool whose machines answer from a table, and record every removal. */
-const pool = (machines: Record<string, Machine | 'unreachable'>): NewDeviceNoticeClients => ({
+const pool = (machines: Record<string, Machine | 'unreachable' | 'refused'>): NewDeviceNoticeClients => ({
   client: async connection => {
     const machine = machines[String(connection.daemonId)];
+    if (machine === 'refused')
+      throw Object.assign(new Error('this device may not read the device list'), { status: 403 });
     if (machine === undefined || machine === 'unreachable') throw new Error('unreachable');
     const client: PairingClient = {
       request: (async (path: string, _schema: unknown, init?: RequestInit) => {
@@ -535,9 +537,16 @@ describe('the default refresh schedule', () => {
 
 describe('the new-device lines on a computer’s first page', () => {
   function Count() {
-    const { count, reading } = useNeedsTotal();
-    return <p data-count>{reading ? 'reading' : String(count)}</p>;
+    const { count, reading, failed } = useNeedsTotal();
+    return (
+      <>
+        <p data-count>{reading ? 'reading' : String(count)}</p>
+        <p data-failed>{failed.join(',')}</p>
+      </>
+    );
   }
+  const failedOf = (shown: { readonly container: HTMLElement }): string | null | undefined =>
+    shown.container.querySelector('[data-failed]')?.textContent;
   const counted = (shown: { readonly container: HTMLElement }): string | null | undefined =>
     shown.container.querySelector('[data-count]')?.textContent;
   const board = (clients: NewDeviceNoticeClients, storage: DevicesLookedStorage) => (
@@ -566,14 +575,26 @@ describe('the new-device lines on a computer’s first page', () => {
     await shown.unmount();
   });
 
-  it('counts none when nothing is new, and none when the machine cannot be read', async () => {
+  it('counts none when nothing is new', async () => {
     const quiet = await mount(board(pool({ alpha: machine([device('old', ago(3 * DAY))]) }), memory(seenAlpha('old'))));
     await until(() => counted(quiet) === '0', 'none');
     expect(quiet.container.querySelector('.fy-need')).toBeNull();
+    expect(failedOf(quiet)).toBe('');
     await quiet.unmount();
+  });
+
+  it('says it could not check devices when the machine could not be asked, so the page never says nothing needs you', async () => {
     const unreachable = await mount(board(pool({ alpha: 'unreachable' }), memory(seenAlpha())));
-    await until(() => counted(unreachable) === '0', 'none, unread');
+    await until(() => failedOf(unreachable) === 'devices', 'the failure');
+    expect(counted(unreachable)).toBe('0');
     await unreachable.unmount();
+  });
+
+  it('answers none, with no failure, when the machine REFUSES this device the list', async () => {
+    const refused = await mount(board(pool({ alpha: 'refused' }), memory(seenAlpha())));
+    await until(() => counted(refused) === '0', 'none, refused');
+    expect(failedOf(refused)).toBe('');
+    await refused.unmount();
   });
 
   it('puts the words who, how and when under the name, with both buttons', async () => {

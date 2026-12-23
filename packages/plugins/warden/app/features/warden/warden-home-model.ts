@@ -10,10 +10,8 @@ import {
   wardenLoginProblem,
   wardenNeedsYouFerrets,
   wardenSelfWatchLine,
-  wardenTriageLabel,
   wardenWaitingNotices,
 } from './warden-status-model.ts';
-import { FLAG_CHIPS } from './warden-vocabulary.ts';
 
 /** At most this many ferrets and notices are drawn; the rest are one line that says how many. */
 export const WARDEN_HOME_MAX_LINES = 4;
@@ -34,6 +32,48 @@ export type WardenHomeNeed =
       readonly title: string;
       readonly why: string;
     };
+
+/** "3 hours", "20 minutes": how long, from what the flag carries (minutes idle, else when it began). */
+const spanOf = (flag: WardenFlag, now: number): string | undefined => {
+  const minutes =
+    flag.idleMinutes ?? (flag.since === undefined ? undefined : Math.floor((now - Date.parse(flag.since)) / 60_000));
+  if (minutes === undefined || !Number.isFinite(minutes) || minutes < 1) return undefined;
+  const count = (n: number, unit: string): string => `${n} ${unit}${n === 1 ? '' : 's'}`;
+  if (minutes < 60) return count(Math.round(minutes), 'minute');
+  const hours = Math.round(minutes / 60);
+  return hours < 48 ? count(hours, 'hour') : count(Math.round(hours / 24), 'day');
+};
+
+/** What is wrong with a ferret, in one plain sentence per kind, with the time where the flag has it. */
+const FLAG_SENTENCES: Readonly<Record<WardenAnomalyKind, (span: string | undefined) => string>> = {
+  sus_thinking: span =>
+    span === undefined ? 'It has been thinking for a very long time.' : `It has been thinking for ${span}.`,
+  sus_subprocess: span =>
+    span === undefined ? 'A command of it has run for a very long time.' : `A command of it has run for ${span}.`,
+  agent_frozen: span => (span === undefined ? 'It has stopped responding.' : `It has not moved for ${span}.`),
+  unattended_question: () => 'It asked a question nobody has answered.',
+  dead_monitor: () => 'Its terminal is gone.',
+  quota_reset_passed: () => 'Its login has room again, but it has not started.',
+  provider_unavailable: () => 'The service it runs on is not answering.',
+  abandoned_wreckage: () => 'It stopped and left its work half done.',
+  declared_wait_overdue: () => 'It said it would wait, and the wait has run out.',
+  peer_wait_unanswerable: () => 'It waits for a ferret that cannot answer.',
+  bootstrap_degraded: () => 'It did not start up properly.',
+  owner_request: () => 'You asked the Warden to look at it.',
+  orphaned_card: () => 'Its task has no ferret working on it.',
+  report_overdue: span =>
+    span === undefined ? 'It has not answered its lead.' : `It has not answered its lead for ${span}.`,
+  input_stuck: () => 'A message to it was never sent.',
+  inbox_stuck: () => 'Messages to it are not being read.',
+};
+
+/** A sentence for the flag; for a kind the table does not know, the flag's own detail when it reads as a plain sentence. */
+const flagWords = (flag: WardenFlag | undefined, now: number): string => {
+  if (flag === undefined) return 'Nothing is looking into it.';
+  const say = FLAG_SENTENCES[flag.kind] as ((span: string | undefined) => string) | undefined;
+  if (say !== undefined) return say(spanOf(flag, now));
+  return /^[A-Z][^_]{8,}[.!]$/u.test(flag.detail) ? flag.detail : 'Nothing is looking into it.';
+};
 
 const nameOf = (flag: WardenFlag | undefined): string =>
   flag === undefined ? 'A ferret' : displayCallsign(flag.name) || flag.label || 'A ferret';
@@ -73,7 +113,7 @@ const selfTrouble = (status: WardenStatusView): WardenHomeNeed | undefined => {
 };
 
 /** The lines of "Needs you": ferrets that wait on the owner, open machine notices, then the Warden's own trouble. */
-export const wardenHomeNeeds = (status: WardenStatusView): readonly WardenHomeNeed[] => {
+export const wardenHomeNeeds = (status: WardenStatusView, now: number = Date.now()): readonly WardenHomeNeed[] => {
   const items: WardenHomeNeed[] = [];
   for (const ferret of wardenNeedsYouFerrets(status)) {
     const flag = status.flags.find(entry => entry.ferret === ferret);
@@ -84,11 +124,7 @@ export const wardenHomeNeeds = (status: WardenStatusView): readonly WardenHomeNe
       ferret,
       tone: 'warn',
       title: held ? `${nameOf(flag)} waits for your OK` : `${nameOf(flag)} looks stuck`,
-      why: held
-        ? 'The Warden wants to act on it, and needs you to say yes.'
-        : flag === undefined
-          ? 'Nothing is looking into it.'
-          : `Flagged: ${FLAG_CHIPS[flag.kind].label}. Nothing is looking into it.`,
+      why: held ? 'The Warden wants to act on it, and needs you to say yes.' : flagWords(flag, now),
     });
   }
   for (const notice of wardenWaitingNotices(status))
@@ -139,8 +175,8 @@ export interface WardenFootFact {
 
 /** The one quiet fact: when the ferrets were last checked, or in plain words why they are not. */
 export const wardenFootFact = (status: WardenStatusView, now: number): WardenFootFact => {
-  if (!status.config.enabled || wardenTriageLabel(status) === 'Off')
-    return { tone: 'warn', words: 'Ferret checks are off' };
+  // The owner switched the checks off (`triage` says "Off" only for this switch, never for one layer): their choice, so not amber.
+  if (!status.config.enabled) return { tone: 'ok', words: 'Ferret checks are off' };
   const watch = wardenSelfWatchLine(status);
   if (watch !== undefined)
     return { tone: 'warn', words: watch.alarming ? 'Ferret checks are not running well' : 'Ferret checks are late' };

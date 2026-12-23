@@ -164,13 +164,19 @@ function NothingToSay() {
  * The same fact as a LINE in "Needs you" on a computer's first page (`home.needs`): no device is enrolled anywhere to be pushed
  * to. It claims no turn in the banner queue, but it respects the banner's own dismissal ("Not now" here is the banner's X
  * there), so putting it away in either place puts it away in both. Silent exactly when the banner is: while the machine has
- * not answered, when it cannot be asked, and when some device is enrolled.
+ * not answered, when it refuses this device, and when some device is enrolled. A machine that could not be asked is NOT
+ * "nothing": the page is told it could not check notifications.
  */
 function OffNeed({ daemon, notification }: { readonly daemon: string; readonly notification: MachineNotification }) {
   const { dismissed, dismiss } = useBanner(daemon, 'notifications', false);
   const checking = notification.rows.some(row => row.status === 'checking');
   const off = machinesOffEverywhere(notification.rows).length > 0;
-  useNeeds('access.notifications-off', checking ? undefined : dismissed || !off ? 0 : 1);
+  // A machine that could not be asked is "could not check"; one that refuses this device, or predates push, is none.
+  const failed = notification.rows.some(row => row.status === 'offline') && !notification.readRefused;
+  useNeeds(
+    'access.notifications-off',
+    checking ? undefined : failed ? { failed: 'notifications' } : dismissed || !off ? 0 : 1,
+  );
   if (checking || dismissed || !off) return null;
   return (
     <NeedLine

@@ -8,14 +8,13 @@
 
 import type {
   WardenAccount,
+  WardenAnomalyKind,
   WardenCap,
   WardenFailoverAccountView,
   WardenLogin,
   WardenOpenNotice,
   WardenStatusView,
-  WardenTriageReason,
 } from '../../wire.ts';
-import { layersLabel } from './warden-vocabulary.ts';
 
 const NO_CREDENTIALS = /credentials rejected|no credentials/iu;
 
@@ -94,11 +93,19 @@ export const wardenLoginProblem = (
  * owner has not let the Warden take, and a flag nothing is investigating or has cleared. The Warden page
  * reads the full "who needs you" feed; the strip only has the status, so this is its honest subset.
  */
+/**
+ * A question nobody answered is already said where the person answers it (Agenda, Asks), so the Warden never says it a
+ * second time on the first page, and it is not counted here.
+ */
+const SAID_ELSEWHERE = 'unattended_question' satisfies WardenAnomalyKind;
+
 export const wardenNeedsYouFerrets = (status: WardenStatusView): readonly string[] => {
   const watched = new Set(status.investigations.filter(entry => entry.state !== 'done').map(entry => entry.target));
   const blessed = new Set(status.blessings.map(blessing => blessing.ferret));
   const ferrets = new Set(status.actions.filter(entry => entry.outcome === 'held').map(entry => entry.ferret));
-  for (const flag of status.flags) if (!watched.has(flag.ferret) && !blessed.has(flag.ferret)) ferrets.add(flag.ferret);
+  for (const flag of status.flags)
+    if (flag.kind !== SAID_ELSEWHERE && !watched.has(flag.ferret) && !blessed.has(flag.ferret))
+      ferrets.add(flag.ferret);
   return [...ferrets];
 };
 
@@ -110,43 +117,4 @@ export const wardenPacedUntil = (status: Pick<WardenStatusView, 'spend'>, cap: W
   const { spend } = status;
   if (spend === undefined || !(spend.capsPaced ?? []).includes(cap)) return undefined;
   return spend.pacedUntil === undefined ? 'the next hour' : `${spend.pacedUntil.slice(11, 16)} UTC`;
-};
-
-/** Why a layer the owner switched on is off right now, in a few words. */
-const LAYER_OFF: Readonly<Record<Exclude<WardenTriageReason, 'configured' | 'disabled'>, string>> = {
-  jev_cap: 'Jev cap hit',
-  investigation_cap: 'LLM cap hit',
-  no_login: 'no login',
-};
-
-/**
- * The same, for a view with NO amounts (a ferret's): it cannot tell the day's cap from this hour's share, so it says
- * only what is true of either — paused — and never that a cap is "hit".
- */
-const LAYER_PAUSED: Readonly<Record<keyof typeof LAYER_OFF, string>> = {
-  jev_cap: 'Jev paused',
-  investigation_cap: 'full checks paused',
-  no_login: 'no login',
-};
-
-/**
- * The layers in effect, and any the owner switched on that are off now and why: `Rules + Jev + LLM`,
- * `Rules + LLM (Jev cap hit)`, `Rules only (no login)`, `Off`.
- */
-export const wardenTriageLabel = (status: WardenStatusView): string => {
-  const { triage } = status;
-  if (!status.config.enabled || triage.jev.reason === 'disabled' || triage.llm.reason === 'disabled') return 'Off';
-  const label = layersLabel({ jev: triage.jev.active, llm: triage.llm.active });
-  const paced = (reason: keyof typeof LAYER_OFF): string | undefined => {
-    const cap = reason === 'jev_cap' ? 'jev' : reason === 'investigation_cap' ? 'investigation' : undefined;
-    const until = cap === undefined ? undefined : wardenPacedUntil(status, cap);
-    return until === undefined
-      ? undefined
-      : `${cap === 'jev' ? 'Jev' : 'full checks'} paused until ${until.replace(' UTC', '')}`;
-  };
-  const off = [triage.jev, triage.llm]
-    .map(layer => layer.reason)
-    .filter((reason): reason is keyof typeof LAYER_OFF => reason in LAYER_OFF)
-    .map(reason => paced(reason) ?? (status.spend === undefined ? LAYER_PAUSED : LAYER_OFF)[reason]);
-  return off.length === 0 ? label : `${label} (${off.join(', ')})`;
 };
