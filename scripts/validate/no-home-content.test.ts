@@ -155,7 +155,7 @@ test('a commit made with git commit-tree, then pushed to a bare repository, is r
   const sha = git(w, 'commit-tree', tree, '-p', base, '-m', 'made without hooks');
   const run = guard(w, ['--push', 'origin'], { stdin: refLine('refs/heads/tmp/x', sha, 'refs/heads/tmp/x') });
   expect(run.code).toBe(1);
-  expect(run.out).toContain(`notes.txt:1 (commit ${sha.slice(0, 10)})`);
+  expect(run.out).toContain(`notes.txt:1 (${sha.slice(0, 10)})`);
   noLeak(run);
 });
 
