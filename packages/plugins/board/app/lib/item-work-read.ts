@@ -77,23 +77,46 @@ const keep = (keeper: ReadKeeper, key: string): void => {
   keeper.setItem(INDEX, JSON.stringify(list.slice(-KEPT)));
 };
 
+/**
+ * What this device knew of the spec when it was drawn, so the tab only says what is true:
+ *  - `first`   it never read this task's spec here;
+ *  - `again`   it read THIS version here before (`before` is the older copy it was compared with then, if there was one);
+ *  - `newer`   it read an older version here: `before` is that copy;
+ *  - `none`    nothing is known (no storage, no machine, a record it cannot read, or a version older than the one read): the tab says nothing.
+ */
+export type ReadNote =
+  | { readonly kind: 'first' }
+  | { readonly kind: 'again'; readonly before: SpecRead | null }
+  | { readonly kind: 'newer'; readonly before: SpecRead }
+  | { readonly kind: 'none' };
+
+const NONE: ReadNote = { kind: 'none' };
+
 export const noteRead = (
   keeper: ReadKeeper | null,
   daemon: string | undefined,
   task: string,
   read: SpecRead,
-): SpecRead | null => {
-  if (keeper === null || daemon === undefined || daemon === '') return null;
+): ReadNote => {
+  if (keeper === null || daemon === undefined || daemon === '') return NONE;
   const key = keyOf(daemon, task);
   let entry: Entry | null = null;
   try {
     entry = entryOf(keeper.getItem(key));
   } catch {
-    return null;
+    return NONE;
   }
-  if (entry !== null && entry.read.version === read.version) return entry.before;
-  // An older version than the one already read (a spec that went back) compares with nothing and overwrites nothing.
-  if (entry !== null && entry.read.version > read.version) return null;
+  if (entry !== null && entry.read.version === read.version) {
+    // Opening the same version again still counts for the tasks kept.
+    try {
+      keep(keeper, key);
+    } catch {
+      // A refused store costs only the order of the kept tasks.
+    }
+    return { kind: 'again', before: entry.before };
+  }
+  // An older version than the one already read (a spec that went back) says nothing and overwrites nothing.
+  if (entry !== null && entry.read.version > read.version) return NONE;
   const next: Entry = { read, before: entry === null ? null : entry.read };
   try {
     keeper.setItem(key, JSON.stringify(next));
@@ -101,5 +124,5 @@ export const noteRead = (
   } catch {
     // A full or refused store only costs the comparison next time.
   }
-  return next.before;
+  return entry === null ? { kind: 'first' } : { kind: 'newer', before: entry.read };
 };
