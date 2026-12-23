@@ -6,13 +6,16 @@
  * after a click inside the page (SPA navigation) and after a new message typed in the chat; then the page is reloaded and read again.
  * Needs UT_CBIN_OLD / UT_CBIN_NEW (compiled fy/fyd of both builds), run from the OLD tree (cwd) so its app builds.
  */
+import { test } from 'bun:test';
 import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { BIN, HOME, PORT, PROJ, call, fy, prepWorld, say, sleep, startDaemon, stopDaemon, TREES } from './lib.ts';
 
-const OLD = process.argv[2] ?? '';
-const NEW = process.argv[3] ?? '';
+
+test('a page of the OLD build kept open across the update', async () => {
+const OLD = process.env.UT_OLD ?? '';
+const NEW = process.env.UT_NEW ?? '';
 const cbOld = process.env.UT_CBIN_OLD as string;
 const cbNew = process.env.UT_CBIN_NEW as string;
 const out = join(process.env.UT_ROOT ?? '/tmp', 'shots');
@@ -61,7 +64,7 @@ const siteOrigin = `http://127.0.0.1:${site.port}`;
 say(`OLD app served at ${siteOrigin}`);
 
 const up = await startDaemon('page-old', OLD);
-if (!up.ready) { say(`OLD DAEMON DID NOT START: ${up.log}`); process.exit(2); }
+if (!up.ready) { say(`OLD DAEMON DID NOT START: ${up.log}`); throw new Error('daemon did not start'); }
 const daemonOrigin = `http://127.0.0.1:${PORT}`;
 await call('PATCH', '/v1/security', { unlockOnOpen: false });
 // a login + a ferret with a real conversation + an agenda item
@@ -164,4 +167,5 @@ await browser.close();
 await stopDaemon('SIGTERM');
 await site.stop();
 model.stop(true);
-process.exit(0);
+
+}, 1_500_000);
