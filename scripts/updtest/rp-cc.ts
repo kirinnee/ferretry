@@ -23,7 +23,7 @@ const KEY = `made-up-key-${crypto.randomUUID()}`;
 const NSLEEP = Number(process.env.UT_NSLEEP ?? '8');
 
 // ---------------- the made-up model server
-type Req = { at: number; nested: boolean; k: number; kind: string; n: number; first: string; prompt: string; stream: boolean };
+type Req = { tool?: string; at: number; nested: boolean; k: number; kind: string; n: number; first: string; prompt: string; stream: boolean };
 const reqs: Req[] = [];
 const flatText = (c: unknown): string => (typeof c === 'string' ? c : Array.isArray(c) ? c.map(b => (b?.type === 'text' ? String(b.text) : '')).join('\n') : '');
 const hasToolResult = (c: unknown): boolean => Array.isArray(c) && c.some(b => b?.type === 'tool_result');
@@ -58,7 +58,7 @@ const server = Bun.serve({
     else if (/NEST/.test(prompt)) { kind = 'NEST'; if (k === 0) command = 'echo "NEST-BEFORE $(date +%T) claude=$(command -v claude)"; claude -p "say hi" < /dev/null 2>&1 | head -5; echo "NEST-AFTER $(date +%T)"'; else if (k <= NSLEEP) command = 'sleep 4'; }
     else if (/PERM (\w+)/.test(prompt)) { kind = 'PERM'; if (k === 0) command = `echo ran >> ${process.env.UT_ROOT}/marker-${/PERM (\w+)/.exec(prompt)?.[1]}`; }
     else if (/SLOW(\d+)/.test(prompt)) { kind = 'SLOW'; if (k < Number(/SLOW(\d+)/.exec(prompt)?.[1])) command = 'sleep 4'; }
-    reqs.push({ at: Date.now(), nested, k, kind, n: msgs.length, first: firstText.slice(0, 30), prompt: prompt.slice(-60), stream });
+    reqs.push({ at: Date.now(), nested, k, kind, n: msgs.length, first: firstText.slice(0, 30), prompt: prompt.slice(-60), stream, tool: k >= 1 ? JSON.stringify(msgs[msgs.length - 1]?.content ?? '').slice(0, 400) : '' });
     const ev: [string, unknown][] = [['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }]];
     if (command !== '') ev.push(['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: `toolu_${Date.now()}_${k}`, name: 'Bash', input: {} } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ command, description: 'rig work', timeout: 120000 }) } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 5 } }]);
     else ev.push(['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: reply } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 5 } }]);
@@ -129,7 +129,8 @@ const claudeArgs = (id: string): string => {
 let proxy: ReturnType<typeof startProxy> | undefined;
 const proxyOn = (): void => { proxy = startProxy(HOME); };
 const proxyOff = (): void => { proxy?.stop(); proxy = undefined; };
-const mine = (id: string): { kind: string; status: number | undefined; at: number }[] => { const t = envOfFerret(id)?.FY_SESSION_TOKEN; return t === undefined ? [] : (proxy?.seen ?? []).filter(s => s.tok === tokHash(t)).map(s => ({ kind: s.kind, status: s.status, at: s.at })); };
+const tokCache = new Map<string, string>();
+const mine = (id: string): { kind: string; status: number | undefined; at: number }[] => { const live = envOfFerret(id)?.FY_SESSION_TOKEN; if (live !== undefined) tokCache.set(id, live); const t = live ?? tokCache.get(id); return t === undefined ? [] : (proxy?.seen ?? []).filter(s => s.tok === tokHash(t)).map(s => ({ kind: s.kind, status: s.status, at: s.at })); };
 const kinds = (id: string): string => { const m = mine(id); const c: Record<string, number> = {}; for (const r of m) { const key = `${r.kind}:${r.status ?? 'none'}`; c[key] = (c[key] ?? 0) + 1; } return `${m.length} report(s) ${JSON.stringify(c)}`; };
 const startCC = async (name: string, prompt: string, runtime = 'cc-env'): Promise<string> => {
   for (let i = 0; i < 4; i++) { const r = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', mode: 'auto', runtime, name, prompt }); if (r.status < 300) return String(r.json?.id ?? ''); await sleep(6000); }
@@ -204,7 +205,9 @@ if (ROWS.includes('r10')) {
   out(`  RESULT after the nested one ended while the outer turn still ran: ${during.length} samples, states seen ${JSON.stringify(states)}; the state before the nested one began: ${JSON.stringify([...new Set(samples.filter(s => !s.nestedSeen).map(s => s.state))])}`);
   out(`  reports (kind:status @ seconds from start): ${mine(id).map(m => `${m.kind}:${m.status ?? 'none'}@${Math.round((m.at - t0) / 1000)}`).join(', ') || 'none'}`);
   out(`  nested program output in the outer's tool result: ${/NEST-AFTER/.test(transcriptOf(id)) ? 'seen in the chat' : 'NOT seen in the chat'}; nested model requests: ${reqs.filter(r => r.nested).length}`);
+  out(`  the tool result the outer turn got back from the nested call: ${reqs.find(r => r.kind === 'NEST' && r.k === 1)?.tool ?? '(none)'}`);
   await waitReply(id, 'MK-N1', 70);
+  for (let i = 0; i < 9; i++) { const r = await record(id); out(`  after the reply, +${i * 2}s state=${r.state} (${r.fields.split(' ').filter(x => x.startsWith('stateAt')).join('')}); reports ${mine(id).map(m => `${m.kind}@${Math.round((m.at - t0) / 1000)}`).join(',')}`); await sleep(2000); }
   await snap(id, 'outer turn finished', ['MK-N1']);
   // stop + resume in the middle of a second long turn
   const id2 = id;
