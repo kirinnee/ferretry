@@ -85,8 +85,8 @@ interface Open {
   readonly lines: string[];
 }
 
-/** The text cut at its headings. A text with no heading is one section with no name; an empty text has none. */
-export const splitSections = (markdown: string): readonly SpecSection[] => {
+/** The text cut at its headings, before places are worked out. */
+const scan = (markdown: string): readonly Open[] => {
   const opened: Open[] = [];
   let fence: Fence | null = null;
   let inComment = false;
@@ -114,8 +114,16 @@ export const splitSections = (markdown: string): readonly SpecSection[] => {
     if (heading?.[2] !== undefined) opened.push({ heading: heading[2], level: heading[1]?.length ?? 1, lines: [line] });
     else put(line);
   }
-  // A spec with exactly ONE `#` title keeps it out of every place: a new title must not make every section new and removed.
-  const titleOnly = opened.filter(section => section.level === 1).length === 1;
+  return opened;
+};
+
+const titles = (opened: readonly Open[]): number => opened.filter(section => section.level === 1).length;
+
+/**
+ * The sections with their places. A spec with exactly ONE `#` title keeps it out of every place (a new title must not make every section
+ * new and removed), but its words still count as its body: a changed title is a change.
+ */
+const build = (opened: readonly Open[], titleOnly: boolean): readonly SpecSection[] => {
   const path: { readonly level: number; readonly words: string }[] = [];
   const counts = new Map<string, number>();
   const sections: SpecSection[] = [];
@@ -133,19 +141,35 @@ export const splitSections = (markdown: string): readonly SpecSection[] => {
     sections.push({
       heading: section.heading,
       text,
-      body: (section.level === 0 ? text : section.lines.slice(1).join('\n')).trim(),
+      body: (section.level === 0
+        ? text
+        : `${isTitle ? `${section.heading.trim()}\n` : ''}${section.lines.slice(1).join('\n')}`
+      ).trim(),
       place: `${named} #${count}`,
     });
   }
   return sections;
 };
 
+/** The text cut at its headings. A text with no heading is one section with no name; an empty text has none. */
+export const splitSections = (markdown: string): readonly SpecSection[] => {
+  const opened = scan(markdown);
+  return build(opened, titles(opened) === 1);
+};
+
 /** Each section of `after`, marked against `before`; with no older text every section is plain (nothing to compare with). */
 export const diffSections = (before: string | null, after: string): SpecDiff => {
-  const now = splitSections(after);
-  if (before === null) return { sections: now.map(section => ({ ...section, change: 'same' as const })), removed: [] };
+  const scanned = scan(after);
+  if (before === null) {
+    const plain = build(scanned, titles(scanned) === 1);
+    return { sections: plain.map(section => ({ ...section, change: 'same' as const })), removed: [] };
+  }
+  const scannedBefore = scan(before);
+  // "Exactly one title" is decided for BOTH texts together: a second title on one side only must not move the first one into the path.
+  const titleOnly = titles(scanned) === 1 && titles(scannedBefore) === 1;
+  const now = build(scanned, titleOnly);
   const old = new Map<string, SpecSection>();
-  for (const section of splitSections(before)) old.set(section.place, section);
+  for (const section of build(scannedBefore, titleOnly)) old.set(section.place, section);
   const seen = new Set<string>();
   const sections = now.map((section): ChangedSection => {
     seen.add(section.place);

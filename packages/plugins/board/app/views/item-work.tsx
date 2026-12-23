@@ -32,7 +32,7 @@ import { TaskEmbed } from './embed.tsx';
 import { termedProse } from './prose.tsx';
 import type { BoardRuntime } from './runtime.ts';
 
-/** What the Agenda hands the panel, written out as it names it (`AgendaItemWorkSlotProps`; a test pairs the two). */
+/** What the Agenda hands the panel, written out as it names it (`AgendaItemWorkSlotProps`). Board imports nothing of Agenda's, and `item-work-pairing.test.ts` pairs the two. */
 export interface ItemWorkProps {
   readonly item: string;
   readonly task: string;
