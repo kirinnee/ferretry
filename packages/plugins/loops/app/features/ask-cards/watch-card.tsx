@@ -64,7 +64,7 @@ function WatchUnreadable({ task, why }: { readonly task: string; readonly why: s
       data-watch-state="unreadable"
     >
       <h3 className="fy-ask-card__title">This watch could not be read</h3>
-      <p className="fy-ask-card__line" role="alert">
+      <p className="fy-ask-card__refused" role="alert">
         {why}
       </p>
       <p className="fy-ask-card__line">To see it and approve it from a terminal, type:</p>
@@ -168,7 +168,9 @@ function WatchBody({
       data-digest={row.digest}
       data-watch-state={settled ?? 'waiting'}
     >
-      <h3 className="fy-ask-card__title">Approve a watch on {card.task}?</h3>
+      <h3 className="fy-ask-card__title">
+        {settled === undefined ? `Approve a watch on ${card.task}?` : `The watch on ${card.task}`}
+      </h3>
       <p className="fy-ask-card__line">
         Once approved, it runs this on this machine every time it is due, with no further ask.
       </p>

@@ -55,7 +55,7 @@
 .fy-ask-card__fact {
   display: grid;
   min-width: 0;
-  grid-template-columns: minmax(6.5rem, max-content) minmax(0, 1fr);
+  grid-template-columns: 12rem minmax(0, 1fr);
   gap: var(--gap-sm);
   font-size: var(--text-sm);
 }
