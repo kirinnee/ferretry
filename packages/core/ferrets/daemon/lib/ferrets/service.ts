@@ -52,7 +52,7 @@ import type { FerretLaunchLeases } from './launch-leases.ts';
 import { type FollowedRecordChange, withFollowedConversation } from './followed-record.ts';
 import { withLaunch } from './launch-evidence.ts';
 import { beforePane, type LaunchGuard, type LaunchSteps, paneOpened, paneVariables, released } from './launch-steps.ts';
-import { paneEnvironment } from './pane-env.ts';
+import { paneEnvironment, partEnvironment } from './pane-env.ts';
 import type { SessionCutOffMark } from '../tokens/cut-off-mark.ts';
 import { type BoundRemote, type MachineSeat, resumeOnMachine, startOnMachine, stopOnMachine } from '../remote/index.ts';
 import { ambiguousAgentAddressMessage, resolveAgentAddress } from '../../../contract/agent-address.ts';
@@ -3293,7 +3293,7 @@ export class FerretsService
     >
   > {
     const env: Record<string, string> = { ...login, ...modeSwitchDefaults(mode) };
-    for (const part of parts) if (part.kind === 'env' || part.kind === 'shell') Object.assign(env, part.env);
+    for (const part of parts) Object.assign(env, partEnvironment(part));
     // What a plugin gives THIS pane (the Git account's ssh-agent and git settings): judged by name, refused naming the plugin.
     // A `pathPrepend` goes in front of the PATH this pane ALREADY has (a login's, or a shell part's: the devshell's tools), and only
     // when it has none, in front of the daemon's own.
@@ -3322,7 +3322,9 @@ export class FerretsService
     // Feature pane variables are last; refuse an incompletely registered launch.
     const steps = this.ports.launchSteps;
     if (steps !== undefined && !steps.sealed()) return err(LAUNCH_STEPS_UNSEALED);
-    Object.assign(env, await paneVariables(steps?.stores() ?? [], ferret));
+    const located = await paneVariables(steps?.stores() ?? [], ferret);
+    if (!located.ok) return located;
+    Object.assign(env, located.value);
     reserveForLogin(env, login, loginOwnedEnv); // the login's value or none, whoever wrote it above
     await this.ports.recordLaunchSecrets?.(ferret, secretReferencesIn(JSON.stringify([parts, env])));
     // THE PROGRAM THIS LAUNCH RUNS, told to the Vault so a secret a reference resolves to is asked its own program limit.

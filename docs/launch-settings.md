@@ -245,12 +245,12 @@ used to be read at the old file for good: a sent message never counted as read a
 Claude does this at its screen "This session belongs to another account" > Copy and continue and at `/clear`. Each writes a
 NEW `<new id>.jsonl` in the SAME project folder whose first records include a lineage line (measured on Claude 2.1.353):
 `{"type":"derived-from","v":1,"sessionId":"<new id>","sessions":[{"type":"claude_code_session","id":"<earlier>","via":"<how>"},…]}`,
-oldest first. `via` is `clear` for a `/clear`, `branch` for Copy and continue (`fork` and `compact` entries can follow), and `background`
+oldest first. `via` is `clear` for a `/clear`, `branch` for Copy and continue (`fork` and `compact` entries can follow), `resume` for a conversation that was resumed before (it repeats that conversation's own id), and `background`
 for a `/fork` that runs in the background. The ferret's own hooks report the id Claude hands them (`SessionStart` for every
 source and `UserPromptSubmit`, below), and Ferrets follows it only on **proof by lineage**: the file is a plain file (never a link)
 in the same project folder, every record in the front of it names that id, and its FIRST `derived-from` line has `v` 1 and
 that id as `sessionId`, lists the conversation Ferrets holds, and every entry from the held conversation's first place to the
-end has a `via` in {`clear`, `branch`, `fork`, `compact`}. A `background` step, an unknown `via` or an odd shape is "no". A file with
+end has a `via` in {`clear`, `branch`, `fork`, `compact`, `resume`}. A `background` step, an unknown `via` or an odd shape is "no". A file with
 no `derived-from` line at all (an older Claude) is proved only by the old mark: every carried record says
 `forkedFrom: {sessionId: <held id>}`. Time proves nothing: a file that merely began after the launch is not this ferret's. A file whose complete records say nothing yet about where it came from (no lineage line and no mark) is still being started: the proof answers "not there yet", so the ten-second retry looks again and nothing is journalled early.
 Only the front of the file is read (4 MiB), and any doubt, error or odd shape is "no". The proof also says whether a `clear`
@@ -269,7 +269,7 @@ id is being retried is not lost: it is looked at once more when the first ends. 
 `CLAUDE_JOB_DIR` (the pane never has it); every report command, state reports such as `Stop` included, sends nothing at all when it
 is set, so a background copy's turn is never taken for the ferret's.
 **Declared gaps:** `/resume` onto an OLDER conversation inside Claude is not followed, because nothing proves that
-conversation was this ferret's; on an older Claude that writes no lineage line, `/clear` is not followed either (nothing in
+conversation was this ferret's (its file does not list the held one); a Claude that writes no lineage line (seen on 2.1.353 with no login and a stand-in model) has its `/clear` refused after ten seconds; on an older Claude that writes no lineage line, `/clear` is not followed either (nothing in
 its new file names the old one), and its messages keep being read from the conversation Ferretry holds. After a daemon restart
 the "done" memory is gone: the next report re-checks the home and the leases once (the follow journal line may then be missing for a switch a crash cut short).
 

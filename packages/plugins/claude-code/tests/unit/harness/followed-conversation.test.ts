@@ -72,6 +72,23 @@ describe('a lineage line (Claude 2.1.353)', () => {
       expect(judge([derived([step(BOUND, 'clear'), step(MIDDLE, via)])])).toEqual(no);
   });
 
+  test('proves a copy and a /clear of a conversation that was resumed before: Claude lists the resume as a step of its own', () => {
+    expect(judge([derived([step(BOUND, 'resume'), step(BOUND, 'compact'), step(BOUND, 'branch')])])).toEqual({
+      proved: true,
+      cleared: false,
+    });
+    expect(judge([derived([step(BOUND, 'resume'), step(BOUND, 'clear')])])).toEqual({ proved: true, cleared: true });
+  });
+
+  test('a resume opens no other door: a stranger’s, an older own conversation without the held one, a background copy after it', () => {
+    expect(judge([derived([step(THIRD, 'resume')])])).toEqual(no);
+    expect(judge([derived([step(THIRD, 'resume'), step(THIRD, 'clear')])])).toEqual(no);
+    // The person's /resume onto an earlier conversation: its own file lists only itself (and what came before it).
+    expect(judge([derived([step(NEW, 'resume')])])).toEqual(no);
+    expect(judge([derived([step(MIDDLE, 'clear'), step(NEW, 'resume')])])).toEqual(no);
+    expect(judge([derived([step(BOUND, 'resume'), step(BOUND, 'background')])])).toEqual(no);
+  });
+
   test('is refused when the held conversation is not in it', () => {
     expect(judge([derived([step(THIRD, 'branch')])])).toEqual(no);
     expect(judge([derived([])])).toEqual(no);
