@@ -48,10 +48,13 @@ export function budgetNoticeText(notice: BudgetNotice, cli: string, machine: str
           `Could not stop yet (tried again every minute): ${notice.failed.map(session => `:${session.name}`).join(', ')}.`,
         ];
   const reset = budgetResetWords(notice.resetsAtMs, zone ?? notice.timeZone, notice.period);
-  const next =
-    notice.stopped.length + notice.failed.length === 0
-      ? `Start new work on another login, such as ${notice.alternative ?? 'one within its budget'}.`
-      : `To carry on now, start the same work on another login${notice.alternative === undefined ? '' : `, such as ${notice.alternative}`}. Ferretry does not move them for you.`;
+  // The way on is the FIRST sentence, complete with its end inside 160 characters: Agenda › Updates shows only that much of the
+  // body, folded to one line (core Asks' `summaryOf`). The numbers, the ferrets and the commands follow; the reset is said once.
+  const other = `another login${notice.alternative === undefined ? '' : `, such as ${notice.alternative}`}`;
+  const ferretsAffected = notice.stopped.length + notice.failed.length > 0;
+  const wayOn = ferretsAffected
+    ? `To carry on now, start the same work on ${other}, or raise the limit. It resets ${reset}.`
+    : `Start new work on ${other}, or raise the limit. It resets ${reset}.`;
   return {
     ref: budgetNoticeRef(notice),
     title: `${notice.login} hit its ${usdWords(notice.hardUsd)} ${notice.period} spend limit`,
@@ -59,10 +62,10 @@ export function budgetNoticeText(notice: BudgetNotice, cli: string, machine: str
     resets: reset,
     summary: `${notice.login} spent ${spent}.`,
     body: [
+      wayOn,
       `Login "${notice.login}" spent ${spent}.${lateWords} ${stoppedWords}`,
       ...failedWords,
-      `The budget resets ${reset}.`,
-      next,
+      ...(ferretsAffected ? ['Ferretry does not move them for you.'] : []),
       `Or wait for the reset and resume them with \`${cli} resume <id>\`.`,
       `Or raise the limit: \`${cli} login budget ${notice.login} --${notice.period}-hard <amount>\` (a raise waits for your confirmation).`,
     ].join('\n'),
