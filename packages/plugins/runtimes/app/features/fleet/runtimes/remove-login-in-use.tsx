@@ -9,7 +9,7 @@
 import { Loading } from '@ferretry/app/ui';
 import type { LoginView } from '@ferretry/plugin-logins/contract';
 import { useCallback, useEffect, useId, useState } from 'react';
-import type { AccountChangeView, MachineView } from '../../../../contract/index.ts';
+import type { AccountChangeView, MachineView, RuntimeView } from '../../../../contract/index.ts';
 import type { RuntimesClient } from '../../../lib/client.ts';
 import { loginWords } from '../../../lib/login-words.ts';
 import { runtimeWords } from '../../../lib/runtime-words.ts';
@@ -63,6 +63,8 @@ export function RemoveLoginInUse({ client, loginId, name, onRemoved, onKeep }: R
   const [staged, setStaged] = useState<AccountChangeView | null>(null);
   // What the daemon said when the move landed and the removal did not: kept on screen after the page is read again.
   const [said, setSaid] = useState<string | null>(null);
+  // The page could not be read again: what is on screen may be old, so no choice can be made until it is read.
+  const [unread, setUnread] = useState(false);
 
   const load = useCallback(async (): Promise<Read | null> => {
     try {
@@ -100,29 +102,51 @@ export function RemoveLoginInUse({ client, loginId, name, onRemoved, onKeep }: R
   const ready = allChosen(rows, choices) && (!needsDefault || defaultPick !== '');
   const selectId = useId();
 
-  const stage = async (): Promise<void> => {
-    setSaid(null);
-    const result = await changes.stage(removalChange(loginId, rows, choices, needsDefault ? defaultPick : undefined));
-    if (result.kind === 'staged') {
-      setStaged(result.staged);
+  const rowsOf = (fresh: Read): readonly RuntimeView[] => {
+    const there = fresh.data.credentials.logins.find(each => each.id === loginId);
+    return there === undefined ? [] : runtimesOnLogin(there, fresh.data.runtimes.runtimes);
+  };
+  /** Keep only the choices that still fit what was just read; a read that failed switches the choices off. */
+  const refit = (fresh: Read | null): void => {
+    setUnread(fresh === null);
+    if (fresh === null) {
+      setSaid('The page could not be read again, so what you see may be old. Read it again before you choose.');
       return;
     }
-    // Refused (another device may have added a runtime, or a login changed): read again, keep only the choices that
-    // still fit, and ask anew for the rest. The refusal stays on screen as the daemon said it.
-    const fresh = await load();
-    if (fresh === null) return;
-    const freshLogin = fresh.data.credentials.logins.find(each => each.id === loginId);
-    const freshRows = freshLogin === undefined ? [] : runtimesOnLogin(freshLogin, fresh.data.runtimes.runtimes);
     const freshNames = loginWords(fresh.data.runtimes.runtimes, fresh.data.credentials.logins, true);
     setChoices(
       stillFit(
-        freshRows,
+        rowsOf(fresh),
         fresh.data.credentials.logins,
         loginId,
         choices,
         each => freshNames.get(each.id)?.name ?? each.id,
       ),
     );
+  };
+
+  const stage = async (): Promise<void> => {
+    setSaid(null);
+    // Read right before staging: a runtime another device added, removed or gave the same name again is not guessed at.
+    const before = await load();
+    if (before === null) {
+      refit(null);
+      return;
+    }
+    const was = new Set(rows.map(row => row.id));
+    const now = rowsOf(before);
+    if (now.length !== was.size || now.some(row => !was.has(row.id))) {
+      refit(before);
+      setSaid('The runtimes on this login changed while you were looking. Check your choices again.');
+      return;
+    }
+    const result = await changes.stage(removalChange(loginId, rows, choices, needsDefault ? defaultPick : undefined));
+    if (result.kind === 'staged') {
+      setStaged(result.staged);
+      return;
+    }
+    // Refused: read again, keep only the choices that still fit, and ask anew for the rest. The refusal stays as the daemon said it.
+    refit(await load());
   };
 
   /** What is true now, read from the page again after the apply did not remove the login. */
@@ -171,6 +195,7 @@ export function RemoveLoginInUse({ client, loginId, name, onRemoved, onKeep }: R
     setSaid(`${daemon === '' ? '' : `${daemon.replace(/[.\s]+$/u, '')}. `}${sayWhatIsTrue(before, fresh, held)}`);
     // Read again and the login is gone: the page says so; the card is told what the read showed, not what the answer said.
     if (fresh !== null && !fresh.data.credentials.logins.some(each => each.id === loginId)) onRemoved();
+    else refit(fresh);
   };
   const keep = (): void => {
     changes.clear();
@@ -190,6 +215,14 @@ export function RemoveLoginInUse({ client, loginId, name, onRemoved, onKeep }: R
     );
   if (read === null) return <Loading compact kind="page" label="Checking which runtimes use this login…" />;
 
+  // Which of the MOVED runtimes could start afterwards, from the daemon's own dry run (preview.runtimes[].launch).
+  const movedRuntimes =
+    staged?.change.kind === 'credential.remove' ? Object.keys(staged.change.switchRuntimes ?? {}) : [];
+  const afterwards = (staged?.preview.kind === 'apply' ? staged.preview.runtimes : []).filter(each =>
+    movedRuntimes.includes(each.name),
+  );
+  const stuck = afterwards.filter(each => !each.launch.available);
+
   if (staged !== null)
     return (
       <div role="alert" className="flex w-full flex-col gap-3" data-login-remove-in-use="staged">
@@ -202,6 +235,26 @@ export function RemoveLoginInUse({ client, loginId, name, onRemoved, onKeep }: R
             <li key={sentence}>• {sentence}</li>
           ))}
         </ul>
+        {afterwards.length === 0 ? null : (
+          <ul className="m-0 flex list-none flex-col gap-1 p-0 text-cell leading-base" data-login-remove-launch="">
+            {afterwards.map(each => (
+              <li
+                key={each.name}
+                className={each.launch.available ? 'text-muted' : 'text-err'}
+                data-login-remove-launch-row={each.name}
+              >
+                {words.get(each.name)?.name ?? each.name}:{' '}
+                {each.launch.available ? 'can start after the move.' : each.launch.reason}
+              </li>
+            ))}
+          </ul>
+        )}
+        {stuck.length === 0 ? null : (
+          <p role="alert" className="m-0 text-cell leading-base text-err" data-login-remove-stuck="">
+            {stuck.length === 1 ? 'That runtime' : 'Those runtimes'} could not start on the login you picked. Change
+            your choices: pick another login, or remove {stuck.length === 1 ? 'it' : 'them'} too.
+          </p>
+        )}
         <p className="m-0 text-cell leading-base text-muted" data-login-remove-order="">
           The runtimes are changed first. If the login then cannot be removed, that change stays.
         </p>
@@ -213,6 +266,7 @@ export function RemoveLoginInUse({ client, loginId, name, onRemoved, onKeep }: R
           refusal={changes.refusal}
           submitLabel="Remove login"
           variant="danger"
+          disabled={stuck.length > 0}
           onSubmit={() => void remove()}
         >
           <Button type="button" disabled={changes.busy} data-login-remove-keep="" onClick={keep}>
@@ -263,7 +317,7 @@ export function RemoveLoginInUse({ client, loginId, name, onRemoved, onKeep }: R
                     id={`${selectId}-${row.name}`}
                     label={`What happens to ${label}`}
                     value={keyOf(choices.get(row.id))}
-                    disabled={changes.busy}
+                    disabled={changes.busy || unread}
                     onChange={value => {
                       changes.clear();
                       const next = new Map(choices);
@@ -331,12 +385,17 @@ export function RemoveLoginInUse({ client, loginId, name, onRemoved, onKeep }: R
         <Button
           type="button"
           variant="primary"
-          disabled={!ready || changes.busy}
+          disabled={!ready || changes.busy || unread}
           data-login-remove-check=""
           onClick={() => void stage()}
         >
           {changes.busy ? 'Checking…' : 'Check what this does'}
         </Button>
+        {unread ? (
+          <Button type="button" data-login-remove-reread="" onClick={() => void load().then(fresh => refit(fresh))}>
+            Read again
+          </Button>
+        ) : null}
         <Button type="button" data-login-remove-keep="" onClick={keep}>
           Keep it
         </Button>

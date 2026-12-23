@@ -371,6 +371,105 @@ describe('removing a login a runtime still uses', () => {
     expect(check(view.view).disabled).toBe(true);
   });
 
+  const proposeWith = (runtimes: unknown[]) => (call: Call) => ({
+    ...stagedFrom(call),
+    summary: 'Remove login Claude · work',
+    consequences: [SENTENCE],
+    preview: { kind: 'apply', operations: [], documents: [], runtimes },
+  });
+
+  it('a moved runtime that could not start afterwards is said before the red button, and the button stays off', async () => {
+    const view = await open({
+      data: { credentials: logins(work(['claude-work']), spare), runtimes: catalog(onLogin('claude-work')) },
+      routes: {
+        [PROPOSE]: proposeWith([
+          {
+            name: 'claude-work',
+            harness: 'claude-code',
+            launch: { available: false, reason: 'Login claude-spare serves none of the models Claude · work uses.' },
+          },
+        ]),
+      },
+    });
+    await chooseStarting(box(view.view, 'claude-work'), 'Move to');
+    await click(view.view.container, '[data-login-remove-check]');
+    expect(said(view.view)).toContain('Login claude-spare serves none of the models Claude · work uses.');
+    expect(view.view.container.querySelector('[data-login-remove-stuck]')).not.toBeNull();
+    expect(
+      must(view.view.container.querySelector<HTMLButtonElement>('[data-change-submit]'), 'the red button').disabled,
+    ).toBe(true);
+  });
+
+  it('a moved runtime that can start is said so, and the red button is on', async () => {
+    const view = await open({
+      data: { credentials: logins(work(['claude-work']), spare), runtimes: catalog(onLogin('claude-work')) },
+      routes: {
+        [PROPOSE]: proposeWith([{ name: 'claude-work', harness: 'claude-code', launch: { available: true } }]),
+      },
+    });
+    await chooseStarting(box(view.view, 'claude-work'), 'Move to');
+    await click(view.view.container, '[data-login-remove-check]');
+    expect(said(view.view)).toContain('can start after the move.');
+    expect(
+      must(view.view.container.querySelector<HTMLButtonElement>('[data-change-submit]'), 'the red button').disabled,
+    ).toBe(false);
+  });
+
+  it('a same-name runtime that is a new one is not staged: it stops with a sentence and asks again', async () => {
+    const view = await open({
+      data: { credentials: logins(work(['claude-work']), spare), runtimes: catalog(onLogin('claude-work')) },
+    });
+    await chooseStarting(box(view.view, 'claude-work'), 'Move to');
+    // Another device removed it and made one by the same name: a new id.
+    view.state.runtimes = catalog({ ...onLogin('claude-work'), id: 'rt-new-id' });
+    await click(view.view.container, '[data-login-remove-check]');
+    expect(view.calls.some(call => call.route === PROPOSE)).toBe(false);
+    expect(said(view.view)).toContain('changed while you were looking');
+    expect(shown(view.view, 'claude-work')).toContain('Choose');
+  });
+
+  it('a page that cannot be read again switches the choices off until it is read', async () => {
+    let reads = 0;
+    const view = await open({
+      data: { credentials: logins(work(['claude-work']), spare), runtimes: catalog(onLogin('claude-work')) },
+      routes: {
+        'GET /v1/logins': () => {
+          reads += 1;
+          if (reads > 1) throw new Error('the connection dropped');
+          return logins(work(['claude-work']), spare);
+        },
+      },
+    });
+    await chooseStarting(box(view.view, 'claude-work'), 'Move to');
+    await click(view.view.container, '[data-login-remove-check]');
+    expect(view.calls.some(call => call.route === PROPOSE)).toBe(false);
+    expect(check(view.view).disabled).toBe(true);
+    expect(view.view.container.querySelector('[data-login-remove-reread]')).not.toBeNull();
+    expect((box(view.view, 'claude-work') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('after a refused apply the choices that no longer fit are cleared', async () => {
+    const holder: { view?: Awaited<ReturnType<typeof open>> } = {};
+    const view = await open({
+      data: { credentials: logins(work(['claude-work']), spare), runtimes: catalog(onLogin('claude-work')) },
+      routes: {
+        [APPLY]: () => {
+          if (holder.view !== undefined)
+            holder.view.state.credentials = logins(
+              work(['claude-work']),
+              credential({ id: 'claude-spare', label: 'spare', ...withStatus('needs_sign_in') }),
+            );
+          throw refused('The login could not be removed.');
+        },
+      },
+    });
+    holder.view = view;
+    await chooseStarting(box(view.view, 'claude-work'), 'Move to');
+    await click(view.view.container, '[data-login-remove-check]');
+    await click(view.view.container, '[data-change-submit]');
+    expect(shown(view.view, 'claude-work')).toContain('Choose');
+  });
+
   it('keeps the login when asked', async () => {
     const view = await open({
       data: { credentials: logins(work(['claude-work']), spare), runtimes: catalog(onLogin('claude-work')) },
