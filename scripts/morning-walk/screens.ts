@@ -3491,12 +3491,18 @@ async function s31(rig: Rig, w: World): Promise<void> {
           .first()
           .click({ timeout: 3000 })
           .catch(() => undefined);
-        // the lead's row is folded over its helpers: open it so the helper that NEEDS YOU is in the list
-        for (const g of await pg.page
-          .locator('[aria-expanded="false"]')
-          .all()
-          .catch(() => [])) {
-          await g.click({ timeout: 1500 }).catch(() => undefined);
+        // the lead's row is folded over its helpers: open ITS chevron (not the list's "..." menu), so the helper that NEEDS YOU is in the list
+        await pg.page.keyboard.press('Escape').catch(() => undefined);
+        const lead = pg.page.getByText('Lead', { exact: true }).first();
+        for (let up = 1; up <= 4; up += 1) {
+          const folded = lead
+            .locator(`xpath=ancestor::*[${String(up)}]`)
+            .locator('[aria-expanded="false"]')
+            .first();
+          if ((await folded.count().catch(() => 0)) > 0) {
+            await folded.click({ timeout: 1500 }).catch(() => undefined);
+            break;
+          }
         }
         await sleep(1200);
       };
