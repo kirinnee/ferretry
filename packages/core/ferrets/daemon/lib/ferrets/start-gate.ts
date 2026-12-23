@@ -189,7 +189,7 @@ export function createStartGate(deps: StartGateDeps): StartGate {
           if (!unlaunched) launchedHere.delete(ferret);
           // Ended `start_failed` with no handle: its launch never ran. A replay says so, never "started".
           if (record.state === 'stopped' && record.cause?.kind === 'start_failed' && record.handle === undefined)
-            return err({ code: 'failed', reason: NEVER_RAN });
+            return err({ code: 'failed', reason: NEVER_RAN, over: true });
           // Past its launch (working, stopped), or its handle is kept: this id has its ferret.
           if (!unlaunched) return ok({ ferret, replayed: true });
           // Waiting for the machine: it has its ferret and its place in line, and only the line starts it.

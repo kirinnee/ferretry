@@ -364,7 +364,7 @@ describe('a request id whose ferret is gone or never ran', () => {
 
     const replay = await w.gate.start(REQUEST, ORIGIN, { principal: P, requestId: 'cut', digest: D1 });
 
-    expect(!replay.ok && replay.error.code).toBe('failed');
+    expect(!replay.ok && replay.error).toMatchObject({ code: 'failed', over: true });
     expect(w.spawned).toEqual([]);
   });
 
