@@ -9,6 +9,7 @@ import { opensRequestModal, requestsOf } from '../../lib/places.ts';
 import type { ShownAskList } from '../../hooks/use-ask-list.ts';
 import { askAge } from '../../lib/ask-time.ts';
 import { PlaceStatus } from './place-status.tsx';
+import { SortButton } from './sort-button.tsx';
 
 const waiting = (at: string): string => {
   const age = askAge(at);
@@ -18,14 +19,18 @@ const waiting = (at: string): string => {
 export function RequestsPlace({
   open,
   onRequest,
+  onSort,
 }: {
   readonly open: ShownAskList;
   /** Opens one Request: the shared modal, or the ask's page. The caller knows the machine. */
   readonly onRequest: (row: AskRow) => void;
+  /** Opens the card deck over the open Requests. */
+  readonly onSort: (rows: readonly AskRow[]) => void;
 }) {
   const rows = requestsOf(open.list.rows);
   return (
     <section aria-label="Requests" className="fy-places__section" data-place-body="requests">
+      <SortButton onSort={() => onSort(rows)} rows={rows.length} />
       <PlaceStatus
         empty="No Requests. Nothing is stopped, waiting on you."
         list={open.list}

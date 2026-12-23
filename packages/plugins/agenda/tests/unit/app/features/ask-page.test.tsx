@@ -777,14 +777,18 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     const table = setup(later);
     const root = await open(table, 'A9');
 
-    expect([...root.querySelectorAll('button')].map(button => button.textContent)).not.toContain('In 1 hour');
+    // ONE Later per item: the round's own Later button is not drawn beside the clock, and the clock sends a time.
+    expect([...root.querySelectorAll('button')].map(button => button.textContent)).not.toContain('Later');
     expect(root.querySelector('[data-ask-later]')).not.toBeNull();
-    await click(root, { text: 'Later' });
+    await click(root, '[data-ask-later]');
 
     expect(answers(table)).toHaveLength(1);
-    expect(answers(table)[0]?.body).toEqual({ etag: 'etag-1', reply: { type: 'later' } });
+    expect(answers(table)[0]?.body).toMatchObject({
+      etag: 'etag-1',
+      reply: { type: 'later', until: expect.any(String) },
+    });
     expect(table.world.daemon.asked.some(each => each.route === 'POST /v1/machine/agenda')).toBe(false);
-    expect(root.querySelector('[data-ask-sent]')?.textContent).toBe('Sent');
+    expect(root.querySelector('[data-ask-later-bar]')?.textContent).toContain('Back at');
   });
 
   it('the clock parks a choice round with the round’s etag and a time, says Back at, and Undo unsnoozes', async () => {
@@ -799,6 +803,11 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(new Date(sent.reply.until).getHours()).toBe(9);
     expect(left).toBe(0);
     expect(root.querySelector('[data-ask-later-bar]')?.textContent).toContain('Back at 9:00 AM');
+    // Undo of an agenda object goes by the owner's own machine route: the ferret's route refuses the generic snooze verb on an agenda.
+    await click(root, '[data-ask-undo]');
+    const machine = table.world.daemon.asked.filter(each => each.route === 'POST /v1/machine/agenda');
+    expect(machine.map(each => each.body)).toEqual([{ action: 'unsnooze', id: 'A9' }]);
+    expect(root.querySelector('[data-ask-later-bar]')).toBeNull();
   });
 
   it('answers a got-it round, draws a form in the page, and says when the round cannot be read', async () => {
