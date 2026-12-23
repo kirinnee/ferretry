@@ -39,8 +39,10 @@ export const VoiceRuntimeSchema = z.strictObject({
    * library sizes its own pool and has no setting for it: no number is claimed that nothing sets.
    */
   threads: z.number().int().positive().optional(),
-  /** One plain sentence: what runs, and when it is the slower one, why. */
+  /** One quiet, plain sentence: what runs. No library name, no path, no error text (those are `detail`). */
   sentence: z.string().min(1).max(400),
+  /** The raw reason behind the sentence (why another engine took over, what stopped it), for the (i) and the log, never for the line. */
+  detail: z.string().min(1).max(600).optional(),
   /**
    * Present when this machine runs the slower engine only because it was installed that way (no native engine was ever
    * tried): the bytes Install would download to switch. Absent when native is running or has already failed here.
@@ -48,6 +50,20 @@ export const VoiceRuntimeSchema = z.strictObject({
   upgradeBytes: z.number().int().positive().optional(),
 });
 export type VoiceRuntime = z.infer<typeof VoiceRuntimeSchema>;
+
+/**
+ * The query a page adds to every request that answers with an engine or reply voice view when it understands the fields an older
+ * page does not (`detail`, `measured`): `?detail=1`. Without it the answer holds none of them (the schemas are strict).
+ */
+export const VOICE_DETAIL_QUERY = 'detail';
+
+/** Why an install or a load stopped: a plain sentence saying what to do, and the raw reason behind it for the (i). */
+export const VoiceFailureSchema = z.strictObject({
+  code: VoiceEngineFailureCodeSchema,
+  sentence: z.string().min(1).max(400),
+  detail: z.string().min(1).max(600).optional(),
+});
+export type VoiceFailure = z.infer<typeof VoiceFailureSchema>;
 
 /** One self-test: the model loaded and decoded one second of silence. */
 export const VoiceEngineSelfTestSchema = z.strictObject({
@@ -73,8 +89,10 @@ export const VoiceEngineChoiceSchema = z.strictObject({
       z.strictObject({
         id: VoiceGoogleChoiceSchema,
         label: z.string().min(1).max(60),
-        /** One plain line: the download, the memory and the accuracy, with where the numbers were measured. */
+        /** One plain line to choose by: the download, the memory and how accurate, in words. */
         description: z.string().min(1).max(300),
+        /** The measured numbers behind that line (word errors, memory, where they were measured), shown behind the (i). */
+        measured: z.string().min(1).max(400).optional(),
         /** The model's credit and licence, and who built this file (CC-BY-4.0 asks for it), shown with the option. */
         credit: z.string().min(1).max(400),
         /** This model's own download, in bytes (the library is shared). */
@@ -97,7 +115,7 @@ export const VoiceEngineViewSchema = z.strictObject({
   doneBytes: z.number().int().nonnegative(),
   /** Whether the models are in memory now. They are unloaded after ten idle minutes. */
   loaded: z.boolean(),
-  failure: z.strictObject({ code: VoiceEngineFailureCodeSchema, sentence: z.string().min(1).max(400) }).optional(),
+  failure: VoiceFailureSchema.optional(),
   selfTest: VoiceEngineSelfTestSchema.optional(),
   /** Which engine runs the models; present once they are installed. */
   runtime: VoiceRuntimeSchema.optional(),

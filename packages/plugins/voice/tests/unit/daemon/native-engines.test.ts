@@ -242,7 +242,7 @@ describe('the reply voice, native first', () => {
     const view = ReplyVoiceViewSchema.parse(await engine.view());
     expect(view.state).toBe('ready');
     expect(view.runtime).toMatchObject({ kind: 'native', threads: 4 });
-    expect(view.runtime?.sentence).toContain('native engine');
+    expect(view.runtime?.sentence).toContain('fast engine');
     // The library comes first and is tried before the 326 MB model is downloaded.
     expect(requested.slice(0, 3)).toEqual(TARGET.files.map(file => file.url));
     // The proof is not a use: the voice is unloaded at once, and a native one is asked to free its models before its thread ends.
@@ -298,8 +298,9 @@ describe('the reply voice, native first', () => {
     expect(view.state).toBe('ready');
     expect(view.runtime?.kind).toBe('wasm');
     expect(view.runtime?.threads).toBe(1);
-    expect(view.runtime?.sentence).toContain('could not start');
-    expect(view.runtime?.sentence).toContain('libstdc++.so.6');
+    expect(view.runtime?.detail).toContain('could not start');
+    expect(view.runtime?.detail).toContain('libstdc++.so.6');
+    expect(view.runtime?.sentence).not.toContain('libstdc++');
     expect(view.runtime?.upgradeBytes).toBeUndefined();
     expect(requested).not.toContain(REPLY_FP32.url);
     expect(requested).toContain(REPLY_CATALOG.find(f => f.role === 'model')?.url as string);
@@ -320,7 +321,7 @@ describe('the reply voice, native first', () => {
     const view = await engine.view();
     expect(view.state).toBe('ready');
     expect(view.runtime?.kind).toBe('wasm');
-    expect(view.runtime?.sentence).toContain('the graph would not build');
+    expect(view.runtime?.detail).toContain('the graph would not build');
     expect(files.has('model-fp32')).toBe(false);
     expect(requests.map(r => (r.kind === 'load' ? `load:${r.engine}` : r.kind))).toEqual([
       'probe',
@@ -372,7 +373,7 @@ describe('the reply voice, native first', () => {
     const view = await engine.view();
     expect(view.state).toBe('ready');
     expect(view.runtime?.kind).toBe('wasm');
-    expect(view.runtime?.sentence).toContain('no native engine for test-x64');
+    expect(view.runtime?.detail).toContain('no native engine for test-x64');
     expect(view.runtime?.upgradeBytes).toBeUndefined();
     expect(requested.sort()).toEqual(REPLY_CATALOG.map(file => file.url).sort());
     expect(view.sizeBytes).toBe(total(REPLY_CATALOG));
@@ -430,7 +431,7 @@ describe('the reply voice, native first', () => {
     const view = await engine.view();
     expect(view.state).toBe('ready');
     expect(view.runtime?.kind).toBe('wasm');
-    expect(view.runtime?.sentence).toContain('the graph would not build');
+    expect(view.runtime?.detail).toContain('the graph would not build');
     expect(view.runtime?.upgradeBytes).toBeUndefined();
     expect(requests.map(r => (r.kind === 'load' ? `load:${r.engine}` : r.kind))).toContain('load:wasm');
   });
@@ -555,7 +556,7 @@ describe('the speech engine, native first', () => {
     await engine.settled();
     const view = await engine.view();
     expect(view.runtime?.kind).toBe('wasm');
-    expect(view.runtime?.sentence).toContain('could not start');
+    expect(view.runtime?.detail).toContain('could not start');
     for (const file of TARGET.files) expect(files.has(file.role)).toBe(false);
     expect(files.has('sherpa-wasm')).toBe(true);
     const load = requests.find(r => r.kind === 'load');
@@ -581,7 +582,7 @@ describe('the speech engine, native first', () => {
     const view = await engine.view();
     expect(view.state).toBe('ready');
     expect(view.runtime?.kind).toBe('wasm');
-    expect(view.runtime?.sentence).toContain('the graph would not build');
+    expect(view.runtime?.detail).toContain('the graph would not build');
     for (const file of TARGET.files) expect(files.has(file.role)).toBe(false);
     expect(requests.map(r => (r.kind === 'load' ? `load:${r.engine}` : r.kind))).toEqual([
       'probe',
@@ -615,7 +616,7 @@ describe('the speech engine, native first', () => {
     expect((await restarted.engine.transcribe(new Float32Array(16_000))).text).toBe('hello');
     const view = await restarted.engine.view();
     expect(view.runtime?.kind).toBe('wasm');
-    expect(view.runtime?.sentence).toContain('were not the pinned ones');
+    expect(view.runtime?.detail).toContain('were not the pinned ones');
     expect(both.files.has('libonnxruntime.so')).toBe(false);
     expect(restarted.requests.filter(r => r.kind === 'load').map(r => (r as { engine: string }).engine)).toEqual([
       'wasm',
@@ -647,7 +648,7 @@ describe('the speech engine, native first', () => {
     const view = await failing.engine.view();
     expect(view.state).toBe('ready');
     expect(view.runtime?.kind).toBe('wasm');
-    expect(view.runtime?.sentence).toContain('the graph would not build');
+    expect(view.runtime?.detail).toContain('the graph would not build');
     expect(view.runtime?.upgradeBytes).toBeUndefined();
   });
 
@@ -667,7 +668,7 @@ describe('the speech engine, native first', () => {
     await engine.settled();
     const view = await engine.view();
     expect(view.runtime?.kind).toBe('wasm');
-    expect(view.runtime?.sentence).toContain('no native engine for test-x64');
+    expect(view.runtime?.detail).toContain('no native engine for test-x64');
     expect(requests.map(r => r.kind)).toEqual(['load', 'transcribe']);
   });
 });
@@ -693,7 +694,7 @@ describe('every native load is hashed, and Switch works on a loaded WebAssembly 
     expect(files.has('libonnxruntime.so')).toBe(false);
     const view = await engine.view();
     expect(view.runtime?.kind).toBe('wasm');
-    expect(view.runtime?.sentence).toContain('were not the pinned ones');
+    expect(view.runtime?.detail).toContain('were not the pinned ones');
   });
 
   test('reply voice: the swapped library alone is refused with hash_mismatch and nothing is loaded', async () => {
@@ -719,7 +720,7 @@ describe('every native load is hashed, and Switch works on a loaded WebAssembly 
     const view = await engine.view();
     expect(view.state).toBe('ready');
     expect(view.runtime?.kind).toBe('native');
-    expect(view.runtime?.sentence).toContain('native engine');
+    expect(view.runtime?.sentence).toContain('fast engine');
     expect(loadsOf(requests)).toEqual(['wasm', 'native']);
     for (const file of TARGET.files) expect(files.has(file.role)).toBe(true);
     expect(files.has('model-fp32')).toBe(true);
