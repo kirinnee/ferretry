@@ -239,7 +239,8 @@ const paneAsk = async (p: { sock: string; target: string }, text: string): Promi
   Bun.spawnSync(['tmux', '-S', p.sock, 'send-keys', '-t', p.target, 'Enter']);
   const t0 = Date.now();
   while (Date.now() - t0 < 30_000) { await sleep(200); const t = shot(p); if (nModel > asked && /Ask Codex to do anything/.test(t) && !/Working \(/.test(t)) break; }
-  return `model asked ${nModel - asked} times; a question stood in the pane after 8 s: ${q}; pane error text: ${PANE_ERR.test(s)}`;
+  const mk = join(process.env.UT_ROOT ?? '.', `marker-${text.split(' ')[1] ?? 'x'}`);
+  return `model asked ${nModel - asked} times; a question stood in the pane after 8 s: ${q}; pane error text: ${PANE_ERR.test(s)}; after my Enter the command ran: ${existsSync(mk)}`;
 };
 if (ROWS.includes('r9')) {
   out('\n=== ROW 9: the daemon is AWAY while a Codex ferret ends turns, compacts, asks a permission');
@@ -247,6 +248,7 @@ if (ROWS.includes('r9')) {
   const up9 = await startDaemon('rp9', TREE);
   proxyOn();
   out(`  daemon started (ready=${up9.ready}); look-through ON`);
+  { const cur = await call('GET', '/v1/config/file?path=harness-codex.yaml'); const put = await call('PUT', '/v1/config/file', { path: 'harness-codex.yaml', text: 'permissionMode: auto\n', etag: cur.json?.etag ?? '' }); await call('POST', '/v1/config/confirm', {}).catch(() => undefined); out(`  permissionMode auto (so Codex asks): HTTP ${put.status}`); }
   await sleep(14_000);
   const id = await startCodex('R9', 'hi');
   for (let i = 0; i < 40 && !transcript(id).includes('SYNTHETIC-REPLY'); i++) await sleep(1000);
