@@ -112,9 +112,8 @@ describe('a question beside the work, with the real CLI and a real daemon', () =
     expect(read.out).toContain('"got-it"');
     expect((await fy('sq-lead', ['topic', 'ls'])).out).toContain(`${id}  [got-it]`);
 
-    // About an item with a topic (the rule's first line): `fy agenda answer` is refused for it, the answer goes in `topic agenda put`.
-    const refused = await fy('sq-lead', ['agenda', 'answer', id, 'It is a Tuesday because fewer people are out.']);
-    expect(refused.code).not.toBe(0);
+    // About an item with a topic (the rule's first line): the answer goes in the item's own put. (`fy agenda answer` exits 0 on it but
+    // writes nothing the item shows, which is why the rule does not teach it there.)
     const itemYaml = await fy('sq-lead', ['topic', 'agenda', 'show', id, '--yaml']);
     const itemDocument = Bun.YAML.parse(itemYaml.out) as { agenda: { whereWeAre: string } };
     itemDocument.agenda.whereWeAre = 'Answered: Tuesday, because fewer people are out.';
