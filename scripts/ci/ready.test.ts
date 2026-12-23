@@ -1,8 +1,18 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtempSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hasRoom, judge, type Part, planParts, runParts, sitReason, stateOf } from './ready.ts';
+import {
+  COMPILE_SCRIPTS,
+  hasRoom,
+  judge,
+  notJudgedOf,
+  type Part,
+  planParts,
+  runParts,
+  sitReason,
+  stateOf,
+} from './ready.ts';
 
 const sh = (script: string): readonly string[] => ['bash', '-c', script];
 const part = (id: string, script: string, over: Partial<Part> = {}): Part => ({
@@ -37,7 +47,8 @@ describe('the parts of one run', () => {
     for (const file of [
       'packages/cli/src/x.ts',
       'packages/plugins/tidy/tests/sit/a.sit.test.ts',
-      'scripts/compile.sh',
+      'scripts/release/compile.sh',
+      'scripts/release/compile-executable.ts',
     ]) {
       const asked = planParts({ ...base, changed: [file], forceSit: false }).find(p => p.id === 'sit');
       expect(asked?.command).toEqual(['./scripts/ci/test.sh', 'sit']);
@@ -50,6 +61,116 @@ describe('the parts of one run', () => {
   test('start beside the groups only while the 1-minute load is below the cores', () => {
     expect(hasRoom(3.9, 4)).toBe(true);
     expect(hasRoom(4, 4)).toBe(false);
+  });
+});
+
+describe('what can make a part vanish', () => {
+  const base = { changed: ['docs/a.md'], forceSit: false, preflightArgs: [] };
+  const run = (parts: readonly Part[], id: string) =>
+    runParts(
+      parts.filter(p => p.id === id),
+      rig(),
+    );
+
+  test('the compile scripts are the real ones, and they exist', () => {
+    for (const file of ['scripts/release/compile.sh', 'scripts/release/compile-executable.ts']) {
+      expect(COMPILE_SCRIPTS.test(file)).toBe(true);
+      expect(existsSync(join(import.meta.dir, '../..', file))).toBe(true);
+    }
+    expect(sitReason(['scripts/release/compile.sh'])).toBe('scripts/release/compile.sh');
+  });
+
+  test('a hook list that could not be read makes tsc and knip RED, never skipped', async () => {
+    for (const [alone, full] of [
+      [undefined, ['k']],
+      [['t'], undefined],
+      [[], ['k']],
+      [['t'], []],
+    ] as const) {
+      const parts = planParts({ ...base, alone, full });
+      const gone = parts.filter(
+        p =>
+          (p.id === 'tsc' && (alone === undefined || alone.length === 0)) ||
+          (p.id === 'knip' && (full === undefined || full.length === 0)),
+      );
+      expect(gone).toHaveLength(1);
+      expect(gone[0]?.skipped).toBeUndefined();
+      const ran = await runParts(gone, rig());
+      expect(ran.verdict.ok).toBe(false);
+      expect(ran.verdict.table).toContain('could not be read or is empty');
+    }
+  });
+
+  test('a diff that cannot be read makes SIT RED, never "not asked"', async () => {
+    const parts = planParts({ ...base, changed: undefined, alone: ['t'], full: ['k'] });
+    const ran = await run(parts, 'sit');
+    expect(ran.verdict.last).toBe('READY: RED (sit)');
+    expect(ran.verdict.table).toContain('could not be read');
+  });
+
+  test('tsc, knip and SIT start without CI (typecheck.sh takes its slot only then), and with SKIP cleared', () => {
+    const parts = planParts({ ...base, changed: ['packages/cli/x.ts'], alone: ['t'], full: ['k'] });
+    for (const id of ['tsc', 'knip', 'sit']) {
+      const p = parts.find(x => x.id === id);
+      expect(p?.dropEnv).toEqual(['CI']);
+      expect(p?.env?.SKIP).toBe('');
+    }
+    expect(parts.find(x => x.id === 'sit')?.env?.CODEX_SIT_REQUIRED).toBe('1');
+    expect(parts.find(x => x.id === 'preflight')?.env?.SKIP).toBe('');
+  });
+
+  test('SIT is compiled first when a compile script changed', () => {
+    const parts = planParts({
+      ...base,
+      changed: ['scripts/release/compile.sh'],
+      alone: ['t'],
+      full: ['k'],
+      compileTarget: 'linux-x64-baseline',
+    });
+    const sit = parts.find(x => x.id === 'sit');
+    expect(sit?.title).toBe('SIT (compiled first)');
+    expect(sit?.command?.join(' ')).toContain(
+      'COMPILE_TARGETS=linux-x64-baseline ./scripts/release/compile.sh && ./scripts/ci/test.sh sit',
+    );
+  });
+
+  test('a hook the caller turned off (exit 0, "Skipped") is RED', async () => {
+    const parts = planParts({ ...base, alone: ['t'], full: ['k'] }).map(p =>
+      p.id === 'tsc'
+        ? { ...p, command: sh('echo "typecheck....Skipped"') }
+        : { ...p, command: sh('true'), mustNotSay: undefined },
+    );
+    const ran = await runParts(
+      parts.filter(p => p.id === 'tsc'),
+      rig(),
+    );
+    expect(ran.verdict.last).toBe('READY: RED (tsc)');
+    expect(ran.verdict.table).toContain('a hook was turned off');
+  });
+
+  test('a green preflight that lists what it did not judge hands the list on', async () => {
+    const log = [
+      '✅ READY for what it judges (38 static gate(s)). ⚠️  NOT everything in this diff is judged:',
+      '   - a.ts is not judged by anything here',
+      '   - changed test b.test.ts: ledger not judged',
+      'Not judged here: tsc',
+    ].join('\n');
+    expect(notJudgedOf(log)).toEqual([
+      'a.ts is not judged by anything here',
+      'changed test b.test.ts: ledger not judged',
+    ]);
+    expect(notJudgedOf('✅ READY: every gate passed')).toEqual([]);
+    const ran = await runParts(
+      [part('preflight', `printf '%s\\n' ${JSON.stringify(log)}`, { mustSay: /✅ READY/u })],
+      rig(),
+    );
+    expect(ran.verdict.ok).toBe(true);
+    expect(ran.notJudged).toHaveLength(2);
+  });
+
+  test('the tests SIT skipped are named', async () => {
+    const ran = await runParts([part('sit', 'echo "(skip) the compiled fyd check"; echo "(pass) other"')], rig());
+    expect(ran.sitSkipped).toEqual(['(skip) the compiled fyd check']);
   });
 });
 

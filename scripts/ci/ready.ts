@@ -21,6 +21,7 @@
 import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { cpus, loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { readDiff } from './preflight.ts';
 
 export type State = 'green' | 'red' | 'killed' | 'not-run' | 'skipped';
 
@@ -35,6 +36,12 @@ export interface Part {
   readonly skipped?: string;
   /** A line the log must contain for a zero exit to count (the preflight's READY line). */
   readonly mustSay?: RegExp;
+  /** A line the log must NOT contain for a zero exit to count (a hook the caller's `SKIP` turned off says "Skipped" and exits 0). */
+  readonly mustNotSay?: RegExp;
+  /** Added to the part's environment. */
+  readonly env?: Readonly<Record<string, string>>;
+  /** Taken out of the part's environment (`CI`: typecheck.sh takes its one-at-a-time slot only when it is empty). */
+  readonly dropEnv?: readonly string[];
   /** Why it runs (SIT: which file asked). */
   readonly note?: string;
 }
@@ -49,26 +56,36 @@ export interface Result {
   readonly waited?: number;
   /** True when the log held the line the part must say. */
   readonly said?: boolean;
+  /** True when the log held a line the part must not say. */
+  readonly saidTooMuch?: boolean;
 }
 
 /** The file that makes the SIT lane run, or undefined: packages/cli, a SIT test, or a compile script. */
+export const COMPILE_SCRIPTS = /^scripts\/release\/compile(\.sh|-executable\.ts)$/u;
 export const sitReason = (changed: readonly string[]): string | undefined =>
   changed.find(
-    file =>
-      /^packages\/cli\//u.test(file) ||
-      /\.sit\.test\.[cm]?[jt]sx?$/u.test(file) ||
-      /^scripts\/compile[^/]*(\/|\.)/u.test(file),
+    file => /^packages\/cli\//u.test(file) || /\.sit\.test\.[cm]?[jt]sx?$/u.test(file) || COMPILE_SCRIPTS.test(file),
   );
 
-/** The parts of one run, from the hooks CI keeps in `gate-hooks.ts` (`alone`, `full`) and the changed files. */
+/** A part that cannot be decided is RED, never skipped: it fails at once and says why. */
+const broken = (id: string, title: string, why: string): Part => ({
+  id,
+  title,
+  start: 'beside',
+  command: ['bash', '-c', `echo "❌ ${why.replaceAll('"', "'")}"; exit 1`],
+  note: why,
+});
+
+/** The parts of one run, from the hooks CI keeps in `gate-hooks.ts` (`alone`, `full`) and the changed files. A list or a diff that could not be read is `undefined`. */
 export const planParts = (input: {
-  readonly alone: readonly string[];
-  readonly full: readonly string[];
-  readonly changed: readonly string[];
+  readonly alone: readonly string[] | undefined;
+  readonly full: readonly string[] | undefined;
+  readonly changed: readonly string[] | undefined;
   readonly forceSit: boolean;
   readonly preflightArgs: readonly string[];
+  /** The host's compile target for the SIT binary (`COMPILE_TARGETS`), when a compile script changed. */
+  readonly compileTarget?: string;
 }): readonly Part[] => {
-  const sit = input.forceSit ? 'FY_READY_SIT=1' : sitReason(input.changed);
   /** Every hook of a list through CI's own runner; one red hook does not stop the next, and the part is red if any was. */
   const chain = (ids: readonly string[]): readonly string[] => [
     'bash',
@@ -77,6 +94,50 @@ export const planParts = (input: {
     'ready',
     ...ids,
   ];
+  const hookPart = (id: string, name: string, list: readonly string[] | undefined): Part =>
+    list === undefined || list.length === 0
+      ? broken(
+          id,
+          name,
+          `the hook list for ${name} could not be read or is empty (bun scripts/ci/gate-hooks.ts): it cannot be judged`,
+        )
+      : {
+          id,
+          title: `${name} (${list.join(', ')})`,
+          start: 'beside',
+          command: chain(list),
+          mustNotSay: /Skipped/u,
+          env: { SKIP: '' },
+          dropEnv: ['CI'],
+        };
+  const reason = input.forceSit ? 'FY_READY_SIT=1' : input.changed === undefined ? undefined : sitReason(input.changed);
+  const compile = input.changed?.some(file => COMPILE_SCRIPTS.test(file)) === true;
+  const sit: Part =
+    input.changed === undefined && !input.forceSit
+      ? broken('sit', 'SIT', 'the diff could not be read, so it is not known whether SIT is asked')
+      : reason === undefined
+        ? {
+            id: 'sit',
+            title: 'SIT',
+            start: 'beside',
+            skipped: 'not asked: no packages/cli, *.sit.test or compile script in the diff',
+          }
+        : {
+            id: 'sit',
+            title: compile ? 'SIT (compiled first)' : 'SIT',
+            start: 'beside',
+            command: compile
+              ? [
+                  'bash',
+                  '-c',
+                  `COMPILE_TARGETS=${input.compileTarget ?? 'linux-x64-baseline'} ./scripts/release/compile.sh && ./scripts/ci/test.sh sit`,
+                ]
+              : ['./scripts/ci/test.sh', 'sit'],
+            note: `asked by ${reason}`,
+            // Without CI: with CI=true two SIT files demand a compiled daemon in dist/bin. The pinned Codex is still required.
+            env: { SKIP: '', CODEX_SIT_REQUIRED: '1' },
+            dropEnv: ['CI'],
+          };
   return [
     {
       id: 'preflight',
@@ -84,21 +145,11 @@ export const planParts = (input: {
       start: 'now',
       command: ['bun', 'scripts/ci/preflight.ts', ...input.preflightArgs],
       mustSay: /✅ READY/u,
+      env: { SKIP: '' },
     },
-    input.alone.length === 0
-      ? { id: 'tsc', title: 'tsc', start: 'beside', skipped: 'the hook list names no alone hook' }
-      : { id: 'tsc', title: `tsc (${input.alone.join(', ')})`, start: 'beside', command: chain(input.alone) },
-    input.full.length === 0
-      ? { id: 'knip', title: 'knip', start: 'beside', skipped: 'the hook list names no full hook' }
-      : { id: 'knip', title: `knip (${input.full.join(', ')})`, start: 'beside', command: chain(input.full) },
-    sit === undefined
-      ? {
-          id: 'sit',
-          title: 'SIT',
-          start: 'beside',
-          skipped: 'not asked: no packages/cli, *.sit.test or compile script in the diff',
-        }
-      : { id: 'sit', title: 'SIT', start: 'beside', command: ['./scripts/ci/test.sh', 'sit'], note: `asked by ${sit}` },
+    hookPart('tsc', 'tsc', input.alone),
+    hookPart('knip', 'knip', input.full),
+    sit,
   ];
 };
 
@@ -109,6 +160,7 @@ export const stateOf = (part: Part, result: Result | undefined): State => {
   if (result.signal !== undefined) return 'killed';
   if (result.code !== 0) return 'red';
   if (part.mustSay !== undefined && result.said !== true) return 'red';
+  if (result.saidTooMuch === true) return 'red';
   return 'green';
 };
 
@@ -135,7 +187,12 @@ export const judge = (parts: readonly Part[], results: ReadonlyMap<string, Resul
       part.note,
       state === 'skipped' ? part.skipped : undefined,
       result?.waited !== undefined ? `waited ${String(result.waited)} s: server full` : undefined,
-      state === 'red' && result?.code === 0 ? 'exit 0 but its READY line is missing' : undefined,
+      state === 'red' && result?.code === 0 && result.saidTooMuch === true
+        ? 'exit 0 but its log says Skipped: a hook was turned off'
+        : undefined,
+      state === 'red' && result?.code === 0 && result.saidTooMuch !== true
+        ? 'exit 0 but its READY line is missing'
+        : undefined,
       state === 'red' && result?.code !== undefined && result.code !== 0 ? `exit ${String(result.code)}` : undefined,
       state === 'killed' ? `signal ${result?.signal ?? '?'}` : undefined,
     ].filter(Boolean);
@@ -157,6 +214,19 @@ export const judge = (parts: readonly Part[], results: ReadonlyMap<string, Resul
   };
 };
 
+/** The lines a green preflight lists after "NOT everything in this diff is judged". */
+export const notJudgedOf = (log: string): readonly string[] => {
+  const lines = log.split('\n');
+  const at = lines.findIndex(line => line.includes('NOT everything in this diff is judged'));
+  if (at < 0) return [];
+  const list: string[] = [];
+  for (const line of lines.slice(at + 1)) {
+    if (!line.startsWith('   - ')) break;
+    list.push(line.slice(5));
+  }
+  return list;
+};
+
 /** Whether a part that may start beside the groups can start now: the 1-minute load is below the cores. */
 export const hasRoom = (load1: number, cores: number): boolean => load1 < cores;
 
@@ -168,24 +238,36 @@ const tail = (file: string, lines: number): string => {
   }
 };
 
-const sh = (args: readonly string[]): string => {
+/** One command; `undefined` when it fails, so a failure is never read as an empty answer. */
+const sh = (args: readonly string[]): string | undefined => {
   const run = Bun.spawnSync([...args], { stdout: 'pipe', stderr: 'pipe' });
-  return run.exitCode === 0 ? run.stdout.toString() : '';
+  return run.exitCode === 0 ? run.stdout.toString() : undefined;
 };
 
-/** The files this diff changes (the preflight's own base), for the SIT decision only. */
-const changedFiles = (): readonly string[] => {
-  const base = process.env.FY_PREFLIGHT_BASE ?? 'origin/rebuild/5.0-after';
-  const mergeBase = sh(['git', 'merge-base', base, 'HEAD']).trim();
-  return mergeBase === ''
-    ? []
-    : sh(['git', 'diff', '--name-only', `${mergeBase}...HEAD`])
-        .split('\n')
-        .filter(Boolean);
+/**
+ * The files this diff changes, for the SIT decision: the preflight's own `readDiff` over the base it reads, fetched the way it fetches
+ * (a named FY_PREFLIGHT_BASE is used as given; otherwise origin/rebuild/5.0-after is refreshed). `undefined` when the diff cannot be read:
+ * SIT is then a red part, never "not asked".
+ */
+const changedFiles = (): readonly string[] | undefined => {
+  const named = process.env.FY_PREFLIGHT_BASE;
+  const base = named ?? 'origin/rebuild/5.0-after';
+  if (named === undefined) sh(['git', 'fetch', '--quiet', 'origin', 'rebuild/5.0-after']);
+  else if (sh(['git', 'rev-parse', '--verify', '--quiet', `${base}^{commit}`]) === undefined)
+    sh(['git', 'fetch', '--quiet', 'origin']);
+  const diff = readDiff(base);
+  return diff.ok ? [...diff.changed, ...diff.deleted] : undefined;
 };
 
-const listOf = (mode: 'alone' | 'full'): readonly string[] =>
-  sh(['bun', 'scripts/ci/gate-hooks.ts', mode]).split('\n').filter(Boolean);
+/** The hooks of one of `gate-hooks.ts`'s lists; `undefined` when the script failed (never an empty list that reads as "nothing to run"). */
+const listOf = (mode: 'alone' | 'full'): readonly string[] | undefined =>
+  sh(['bun', 'scripts/ci/gate-hooks.ts', mode])?.split('\n').filter(Boolean);
+
+/** The host's compile target name for `COMPILE_TARGETS` (the SIT binary). */
+const compileTarget = (): string => {
+  const arch = process.arch === 'arm64' ? 'arm64' : 'x64-baseline';
+  return `${process.platform === 'darwin' ? 'darwin' : 'linux'}-${arch}`;
+};
 
 export interface RunOptions {
   /** Where this run's own log folder is made (a fresh `ready-XXXXXX` inside it). */
@@ -203,6 +285,10 @@ export interface Run {
   readonly verdict: Verdict;
   readonly loadMax: number;
   readonly seconds: number;
+  /** What a green preflight said it did NOT judge (its `   - ` lines): READY says how many. */
+  readonly notJudged: readonly string[];
+  /** The tests SIT skipped, by name (`(skip)` lines of its log). */
+  readonly sitSkipped: readonly string[];
 }
 
 /** Runs the parts side by side and judges them. Never throws for a part: a part that cannot start or dies is a red row. */
@@ -230,8 +316,15 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
     options.log(`▶️  ${part.id} starts${waited === undefined ? '' : ` (after ${String(waited)} s: server full)`}`);
     let child: ReturnType<typeof Bun.spawn>;
     try {
+      const env: Record<string, string | undefined> = {
+        ...process.env,
+        FY_CI_SETUP_DONE: '1',
+        CI: 'true',
+        ...part.env,
+      };
+      for (const name of part.dropEnv ?? []) delete env[name];
       child = Bun.spawn([...part.command], {
-        env: { ...process.env, FY_CI_SETUP_DONE: '1', CI: 'true' },
+        env,
         stdout: fd,
         stderr: fd,
       });
@@ -253,6 +346,7 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
           seconds,
           ...(waited === undefined ? {} : { waited }),
           said: part.mustSay === undefined ? true : part.mustSay.test(readFileSync(log, 'utf8')),
+          saidTooMuch: part.mustNotSay === undefined ? false : part.mustNotSay.test(readFileSync(log, 'utf8')),
         });
         options.log(
           `${code === 0 && (signal === undefined || signal === null) ? '✅' : '❌'} ${part.id} ended in ${String(seconds)} s`,
@@ -294,7 +388,25 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
     );
   const seconds = Math.round((Date.now() - started) / 1000);
   writeFileSync(join(dir, 'verdict.txt'), `${verdict.last}\n`);
-  return { dir, verdict, loadMax, seconds };
+  const logOf = (id: string): string => {
+    try {
+      return readFileSync(join(dir, `${id}.log`), 'utf8');
+    } catch {
+      return '';
+    }
+  };
+  return {
+    dir,
+    verdict,
+    loadMax,
+    seconds,
+    notJudged: results.has('preflight') ? notJudgedOf(logOf('preflight')) : [],
+    sitSkipped: results.has('sit')
+      ? logOf('sit')
+          .split('\n')
+          .filter(line => line.startsWith('(skip)'))
+      : [],
+  };
 };
 
 const main = async (): Promise<number> => {
@@ -304,6 +416,7 @@ const main = async (): Promise<number> => {
     changed: changedFiles(),
     forceSit: process.env.FY_READY_SIT === '1',
     preflightArgs: process.argv.slice(2),
+    compileTarget: compileTarget(),
   });
   const cores = cpus().length;
   const run = await runParts(parts, {
@@ -314,10 +427,23 @@ const main = async (): Promise<number> => {
     log: line => console.log(line),
   });
   console.log(`\n${run.verdict.table}`);
+  if (run.sitSkipped.length > 0)
+    console.log(
+      `SIT skipped ${String(run.sitSkipped.length)} test(s):\n${run.sitSkipped
+        .slice(0, 30)
+        .map(line => `   ${line}`)
+        .join('\n')}`,
+    );
+  if (run.notJudged.length > 0)
+    console.log(`NOT judged here (the preflight's own list):\n${run.notJudged.map(line => `   - ${line}`).join('\n')}`);
   console.log(
     `load: 1-minute maximum ${run.loadMax.toFixed(1)} on ${String(cores)} cores; whole run ${String(run.seconds)} s; logs ${run.dir}`,
   );
-  console.log(run.verdict.last);
+  console.log(
+    run.verdict.ok && run.notJudged.length > 0
+      ? `${run.verdict.last} (${String(run.notJudged.length)} not judged)`
+      : run.verdict.last,
+  );
   return run.verdict.ok ? 0 : 1;
 };
 
