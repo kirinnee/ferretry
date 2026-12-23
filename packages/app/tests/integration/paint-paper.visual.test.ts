@@ -57,6 +57,9 @@ const collect = (): Item[] => {
     range.selectNodeContents(el);
     const r = range.getBoundingClientRect();
     if (r.width < 2 || r.height < 2 || r.right <= 0 || r.bottom <= 0 || r.left >= width || r.top >= height) continue;
+    // text under another box (a scrim, an open drawer) is not what a person reads here
+    const top = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+    if (top !== null && top !== el && !el.contains(top) && !top.contains(el)) continue;
     const m = /rgba?\(([\d.]+)[ ,]+([\d.]+)[ ,]+([\d.]+)(?:[ ,/]+([\d.]+))?\)/u.exec(style.color);
     if (m === null) continue;
     out.push({

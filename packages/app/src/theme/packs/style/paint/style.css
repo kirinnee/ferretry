@@ -48,7 +48,7 @@
         color-mix(in srgb, var(--hill-mid) 55%, transparent) 55%,
         color-mix(in srgb, var(--hill-near) 55%, transparent) 100%
       ),
-      var(--pp-grain) 0 0 / 256px,
+      var(--pp-grain) 0 0 / var(--pp-grain-size),
       var(--pp-mottle) 0 0 / 512px,
       linear-gradient(180deg, var(--hill-far) 18%, var(--hill-mid) 55%, var(--hill-near) 100%);
     background-blend-mode: normal, overlay, overlay, normal;
@@ -76,7 +76,7 @@
         color-mix(in srgb, var(--hill-mid) 55%, transparent) 55%,
         color-mix(in srgb, var(--hill-near) 55%, transparent) 100%
       ),
-      var(--pp-grain) 0 0 / 256px,
+      var(--pp-grain) 0 0 / var(--pp-grain-size),
       var(--pp-mottle) 0 0 / 512px,
       linear-gradient(
         180deg,
@@ -159,6 +159,8 @@
   --pp-cut-lg: 20px 15px 22px 13px / 15px 21px 13px 19px;
   --pp-stroke: 26px 9px 28px 12px / 22px 14px 24px 10px;
   --pp-ew: 3px;
+  /* the grain is as coarse on every screen: one tile pixel is about two device pixels (a 3x phone shows it smaller, not as blocks) */
+  --pp-grain-size: 256px;
   /* the brush: heavy where it was set down, dry where it lifts, every end runs out over about 56px */
   --pp-bt: linear-gradient(
     90deg,
@@ -225,6 +227,12 @@
     color-mix(in srgb, var(--pp-ink) 72%, transparent) 100%
   );
 }
+@media (min-resolution: 2.5dppx) {
+  :root[data-style='paint'],
+  [data-swatch][data-style='paint'] {
+    --pp-grain-size: 170px;
+  }
+}
 :root[data-style='paint'][data-mode='dark'],
 [data-swatch][data-style='paint'][data-mode='dark'] {
   --pp-grain: url('./grain-dark.webp');
@@ -239,7 +247,7 @@
     radial-gradient(52% 30% at 88% 46%, color-mix(in srgb, var(--hill-mid, var(--accent)) 9%, transparent), transparent),
     var(--body-wash), var(--surface-mesh);
   background-size:
-    256px 256px,
+    var(--pp-grain-size) var(--pp-grain-size),
     512px 512px,
     auto,
     auto,
@@ -261,7 +269,7 @@
 [data-style='paint'] .fy-phone-title:where(:not([data-swatch]:not([data-style='paint']) *)) {
   background-color: var(--surface);
   background-image: var(--pp-grain), var(--pp-mottle);
-  background-size: 256px, 512px;
+  background-size: var(--pp-grain-size), 512px;
   background-blend-mode: overlay, overlay;
 }
 [data-style='paint'] .fy-drawer:where(:not([data-swatch]:not([data-style='paint']) *)) {
@@ -274,7 +282,7 @@
       color-mix(in srgb, var(--warn-bg) 44%, transparent) 55%,
       color-mix(in srgb, var(--hill-mid, var(--accent)) 31%, transparent)
     );
-  background-size: 256px, 1024px, auto;
+  background-size: var(--pp-grain-size), 1024px, auto;
   background-position:
     0 0,
     137px 211px,

@@ -233,6 +233,7 @@ const STYLE_ONLY_TOKENS = [
   'pp-cut-lg',
   'pp-ew',
   'pp-fill',
+  'pp-grain-size',
   'pp-grain',
   'pp-ink',
   'pp-mottle',
