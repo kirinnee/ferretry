@@ -44,8 +44,9 @@ interface Lane {
 }
 
 const LANE_CACHE_LIMITS = { lanes: 400, bytes: 8 * 1024 * 1024 } as const;
-/** A cost that could not be read is tried again at most this often per ferret: a failed try forgets Context's fold and reads the whole transcript. */
+/** A cost Context answered 'unreadable' twice in a row is tried again at most this often per ferret: a failed try forgets its fold and reads the whole transcript. */
 const COST_RETRY_MS = 60_000;
+const COST_FAILURES_KEPT = 400;
 const SPAN_BYTES = 120;
 const CELL_BYTES = 600;
 
@@ -194,8 +195,8 @@ export class TimePackAnalyzer {
   readonly #cache: LaneCache;
   /** The answers whose every lane was read to its end and priced from a cost read to its end. */
   readonly #whole = new WeakSet<TimePack>();
-  /** When each ferret's cost last failed to read (cleared by a read that worked). */
-  readonly #costFailedAt = new Map<string, number>();
+  /** Each ferret's cost that answered 'unreadable': when, and how many times in a row (cleared by a read that worked; the newest few hundred are kept). */
+  readonly #costFailed = new Map<string, { at: number; streak: number }>();
   constructor(private readonly deps: TimePackDeps) {
     this.#cache = deps.cache ?? new LaneCache();
     deps.onInvalidated?.(ferret => this.#cache.delete(ferret));
@@ -365,13 +366,17 @@ export class TimePackAnalyzer {
       return { status: 'unread', live: false, lane: undefined };
     try {
       const advanced = await analyzer.advance(member.id, budget);
-      const failedAt = this.#costFailedAt.get(member.id);
-      const paused = failedAt !== undefined && this.deps.nowMs() - failedAt < COST_RETRY_MS;
+      const failed = this.#costFailed.get(member.id);
+      const paused = failed !== undefined && failed.streak >= 2 && this.deps.nowMs() - failed.at < COST_RETRY_MS;
       const cost = paused ? undefined : await analyzer.cost(member.id, budget);
       const priced = cost !== undefined && cost.status !== 'unreadable';
       if (!paused) {
-        if (priced) this.#costFailedAt.delete(member.id);
-        else this.#costFailedAt.set(member.id, this.deps.nowMs());
+        this.#costFailed.delete(member.id);
+        if (cost?.status === 'unreadable') {
+          this.#costFailed.set(member.id, { at: this.deps.nowMs(), streak: (failed?.streak ?? 0) + 1 });
+          const oldest = this.#costFailed.keys().next().value;
+          if (this.#costFailed.size > COST_FAILURES_KEPT && oldest !== undefined) this.#costFailed.delete(oldest);
+        }
       }
       if (advanced.status === 'unreadable') return { status: 'unreadable', live: false, lane: undefined };
       const live = !stopped && advanced.status === 'read';

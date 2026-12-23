@@ -198,46 +198,76 @@ describe('the pack timeline', () => {
     expect(answer.lanes[2]?.depth).toBe(2);
   });
 
-  test('a stopped ferret whose cost could not be read is not kept: the number shows once it reads, and a cost that never reads is tried once a minute', async () => {
-    const { analyzer } = rig([lead, { id: 'a', parent: 'lead', born: 60, length: 300, done: 360 }]);
-    let at = T0 + 10_000_000;
-    let failing = true;
-    const tries = new Map<string, number>();
-    const pack = new TimePackAnalyzer({
-      analyzer: {
-        gated: async work => await analyzer.gated(work),
-        advance: async (ferret, budget) => await analyzer.advance(ferret, budget),
-        fileState: async (ferret, from) => await analyzer.fileState(ferret, from),
-        cost: async (ferret, budget) => {
-          tries.set(ferret, (tries.get(ferret) ?? 0) + 1);
-          return failing
-            ? { status: 'unreadable', note: undefined, fold: undefined as never }
-            : await analyzer.cost(ferret, budget);
+  describe('a cost that could not be read', () => {
+    /** A pack whose cost read answers as told: 'unreadable' (Context could not read it) or 'missing' (the prices could not be read). */
+    function costRig(helpers: number) {
+      const members: Member[] = [
+        lead,
+        { id: 'run', parent: 'lead', born: 10, length: 300, state: 'working' },
+        ...Array.from({ length: helpers }, (_, i) => ({
+          id: `h${String(i)}`,
+          parent: 'lead',
+          born: 20 + i,
+          length: 300,
+          done: 400,
+        })),
+      ];
+      const { analyzer, listed } = rig(members);
+      const clock = { at: T0 + 10_000_000 };
+      const mode = { is: 'ok' as 'ok' | 'unreadable' | 'missing' };
+      const tries = new Map<string, number>();
+      const pack = new TimePackAnalyzer({
+        analyzer: {
+          gated: async work => await analyzer.gated(work),
+          advance: async (ferret, budget) => await analyzer.advance(ferret, budget),
+          fileState: async (ferret, from) => await analyzer.fileState(ferret, from),
+          cost: async (ferret, budget) => {
+            tries.set(ferret, (tries.get(ferret) ?? 0) + 1);
+            if (mode.is === 'missing') return undefined;
+            return mode.is === 'unreadable'
+              ? { status: 'unreadable', note: undefined, fold: undefined as never }
+              : await analyzer.cost(ferret, budget);
+          },
         },
-      },
-      get: async id =>
-        id === 'lead' ? summaryOf(lead) : summaryOf({ id: 'a', parent: 'lead', born: 60, length: 300, done: 360 }),
-      list: async () => [summaryOf(lead), summaryOf({ id: 'a', parent: 'lead', born: 60, length: 300, done: 360 })],
-      rates: async () => CATALOG,
-      nowMs: () => at,
-    });
-    const lane = async () => {
-      const answer = await pack.analyze('lead' as FerretId, all);
-      return { answer, lane: answer.lanes.find(each => each.ferret === 'a') };
-    };
-    expect((await lane()).lane?.usdMicros).toBeNull();
-    for (const step of [1_000, 30_000]) {
-      at += step;
-      const again = await lane();
-      expect(pack.whole(again.answer)).toBe(false);
+        get: async id => listed.find(each => each.id === id),
+        list: async () => listed,
+        rates: async () => CATALOG,
+        nowMs: () => clock.at,
+      });
+      /** Looks again after `seconds`; the cells of the lanes that show a price. */
+      const look = async (seconds: number) => {
+        clock.at += seconds * 1_000;
+        const answer = await pack.analyze('lead' as FerretId, all);
+        return answer.lanes.filter(lane => typeof lane.usdMicros === 'number').map(lane => lane.ferret);
+      };
+      return { mode, tries, look };
     }
-    expect(tries.get('a')).toBe(1);
-    at += 60_000;
-    await lane();
-    expect(tries.get('a')).toBe(2);
-    failing = false;
-    at += 60_000;
-    expect(typeof (await lane()).lane?.usdMicros).toBe('number');
+
+    test('once is not kept: a running and a stopped ferret show the number at the next look', async () => {
+      const { mode, look } = costRig(1);
+      mode.is = 'unreadable';
+      expect(await look(0)).toEqual([]);
+      mode.is = 'ok';
+      expect((await look(5)).sort()).toEqual(['h0', 'lead', 'run']);
+    });
+
+    test('never readable: tried at once, at the next look, then once a minute', async () => {
+      const { mode, tries, look } = costRig(1);
+      mode.is = 'unreadable';
+      for (const seconds of [0, 5, 20, 30]) await look(seconds);
+      expect(tries.get('h0')).toBe(2);
+      await look(10);
+      expect(tries.get('h0')).toBe(3);
+    });
+
+    test('prices that could not be read are never paused: a full pack of 40 is back at the next look', async () => {
+      const { mode, tries, look } = costRig(38);
+      mode.is = 'missing';
+      for (const seconds of [0, 5, 5]) await look(seconds);
+      expect(tries.get('h37')).toBe(3);
+      mode.is = 'ok';
+      expect(await look(5)).toHaveLength(40);
+    });
   });
 
   test('THE TRAP: a second request reads nothing of 40 ended helpers, and one that was resumed is read again', async () => {
