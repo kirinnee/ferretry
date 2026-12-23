@@ -1384,6 +1384,30 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
             .replace(/.*MCP sign_in/u, 'MCP sign_in')
             .slice(0, 2500)} || ${flat(readFileSync(out2, 'utf8')).slice(0, 1200)}`,
         );
+        {
+          const ask = /request (A\d+)/u.exec(readFileSync(out2, 'utf8'))?.[1];
+          if (ask !== undefined) {
+            const yes = await rig.fy(m, ['agenda', 'done', ask, '--yes']);
+            api.seen(
+              `the account question ${ask} answered yes by the owner: exit ${yes.code} ${flat(yes.out + yes.err).slice(0, 160)}`,
+            );
+            const sf2 = join(dir, 'steps2.json');
+            writeFileSync(sf2, JSON.stringify([['sign_in', { tool: 'gh', terminal: 'dev' }]]));
+            const out3 = join(dir, 'flow2.txt');
+            await rig.sayAs(
+              m,
+              id,
+              `RUN: sh -c 'cd ${m.project}; bun ${probe} file ${sf2} > ${out3} 2>&1; echo FLOWDONE >> ${out3}'`,
+            );
+            await rig.waitFor(
+              'flow2',
+              () => existsSync(out3) && readFileSync(out3, 'utf8').includes('FLOWDONE'),
+              100_000,
+              1500,
+            );
+            api.seen(`second sign_in: ${flat(readFileSync(out3, 'utf8')).slice(0, 500)}`);
+          }
+        }
         await sleep(4000);
         for (const p of both) {
           await p.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/`, { waitUntil: 'domcontentloaded' });
@@ -1398,6 +1422,52 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           api.seen(`[${p.tag}] agenda first view: ${t.slice(t.indexOf('Requests'), t.indexOf('Requests') + 500)}`);
           api.picture(await rig.shot(p, 'S40-agenda'));
         }
+      },
+    );
+
+  // ── S41: an import no longer says "not signed in" of a login that is (4518) ──────────────────────────────────────────────────
+  if (wanted('S41'))
+    await rig.step(
+      'S41',
+      `IMPORT SAYS SIGNED IN: fy daemon import codex / claude with a made-up host login (${STANDIN})`,
+      async api => {
+        const userHome = join(m.parent, 'user-home');
+        mkdirSync(join(userHome, '.codex'), { recursive: true });
+        mkdirSync(join(userHome, '.claude'), { recursive: true });
+        writeFileSync(
+          join(userHome, '.codex', 'auth.json'),
+          JSON.stringify({ OPENAI_API_KEY: 'sk-walk-made-up-0000' }),
+        );
+        writeFileSync(
+          join(userHome, '.claude', '.credentials.json'),
+          JSON.stringify({
+            claudeAiOauth: {
+              accessToken: 'walk-made-up',
+              refreshToken: 'walk-made-up',
+              expiresAt: Date.now() + 86_400_000,
+              scopes: ['user:inference'],
+              subscriptionType: 'max',
+            },
+          }),
+        );
+        const bin = join(m.parent, 'codexshim');
+        mkdirSync(bin, { recursive: true });
+        writeFileSync(join(bin, 'codex'), '#!/bin/sh\necho "codex-cli 0.0.0-walk"\n', { mode: 0o755 });
+        for (const [h, name] of [
+          ['codex', 'walkcodex'],
+          ['claude', 'walkclaude'],
+        ] as const) {
+          const scan = await rig.fy(m, ['runtime', 'scan']);
+          api.seen(`scan before ${h}: ${flat(scan.out + scan.err).slice(0, 500)}`);
+          const r = await rig.fy(m, ['daemon', 'import', h, '--name', name]);
+          const text = flat(r.out + r.err);
+          api.seen(`fy daemon import ${h}: exit ${r.code}: ${text.slice(0, 900)}`);
+          api.seen(
+            `import ${h} says 'not signed in yet': ${/not signed in yet/u.test(text)}; says 'cannot tell yet': ${/cannot tell yet/u.test(text)}; says 'signed in': ${/signed in on this machine|is signed in/u.test(text)}`,
+          );
+        }
+        const ls = await rig.fy(m, ['login', 'ls']);
+        api.seen(`fy login ls: ${flat(ls.out + ls.err).slice(0, 500)}`);
       },
     );
 
