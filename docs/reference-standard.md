@@ -191,6 +191,8 @@ never rewritten.
 | `%terminal:` | That exact terminal instance's workspace tab, opened if it is not open                                            |
 | `%browser:`  | That page's workspace tab, opened if it is not open, with the page in view                                        |
 
+**The line travels the whole way.** A proved `@file:40` or `@file:40-60` is handed to `ferrets.file-open` as `open(ferretId, path, { line, endLine? })` (`openReferencedFile`, one opener for the chat and an agenda item), through the open request to the Files tab's `selectionFromReference`, which marks the lines and scrolls them into view (a Markdown file shows its numbered source while lines are selected; the clear-line button is the way back to the formatted view). The third argument is optional both ways: an older provider ignores it and opens the file at the top, an older caller sends none. `?file=<path>&line=<n>&endLine=<m>` in an address does the same. A file that is being edited keeps its editor and its text: the lines are remembered and marked when the edit ends.
+
 The `^attention` reference kind keeps its name in the grammar and in the proof table below; it points at the
 agenda (renamed in a later release).
 
