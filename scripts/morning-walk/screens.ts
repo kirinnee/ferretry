@@ -5873,6 +5873,47 @@ async function s45(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S46 TRAIN D D7 rest: the Agenda part of Settings (the swipes) at 1280 in light and dark, and at 390 in dark ──────────────────────────────────────────────
+async function s46(rig: Rig, w: World): Promise<void> {
+  await rig.step('S46', 'TRAIN D D7 rest: Settings, the swipes: 1280 light, 1280 dark, 390 dark', async api => {
+    api.seen(STAND_IN);
+    const sha = (process.env.MW_SHA10 ?? 'unknownsha').slice(0, 10);
+    const dir = join(process.env.MW_OUT ?? '.', 'pictures');
+    mkdirSync(dir, { recursive: true });
+    const { m } = w;
+    for (const [p, look] of [
+      [w.desk, null],
+      [w.desk, LOOKS[0]],
+      [w.phone, LOOKS[0]],
+    ] as const) {
+      const dark = look !== null;
+      await setLook(p, look);
+      await go(p, m, 'settings', 4500);
+      const target = p.page.getByText(/show Skip and Later as/u).first();
+      let found = (await target.count().catch(() => 0)) > 0;
+      for (let k = 0; k < 12 && !found; k += 1) {
+        await p.page.mouse.move(p.tag.includes('1280') ? 760 : 195, 500);
+        await p.page.mouse.wheel(0, 900);
+        await sleep(500);
+        found = (await target.count().catch(() => 0)) > 0 && (await target.isVisible().catch(() => false));
+      }
+      if (found) {
+        await target.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => undefined);
+        await sleep(900);
+        const width = p.tag.includes('1280') ? '1280' : '390';
+        const file = join(dir, `${sha}-D7-settings-swipes-${width}${dark ? '-dark' : ''}.jpg`);
+        await p.page.screenshot({ path: file, type: 'jpeg', quality: 90 }).catch(() => undefined);
+        rig.log(`picture ${file}`);
+        api.picture(file);
+        api.seen(`[${p.tag}${dark ? ' dark' : ''}] the swipes' settings are on the page`);
+      } else
+        api.notSeen(`[${p.tag}${dark ? ' dark' : ''}] the line "show Skip and Later as" was not reached by scrolling`);
+    }
+    await setLook(w.phone, null);
+    await setLook(w.desk, null);
+  });
+}
+
 async function s27(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S27',
@@ -6298,6 +6339,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S43')) await s43(rig, w);
     if (only?.includes('S44')) await s44(rig, w);
     if (only?.includes('S45')) await s45(rig, w);
+    if (only?.includes('S46')) await s46(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
     if (only?.includes('S33')) await s33(rig, w);
@@ -6338,6 +6380,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S43')) await s43(rig, w);
     if (only?.includes('S44')) await s44(rig, w);
     if (only?.includes('S45')) await s45(rig, w);
+    if (only?.includes('S46')) await s46(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
     if (only?.includes('S33')) await s33(rig, w);
