@@ -247,7 +247,7 @@ if (process.env.UT_VOICE === '1') {
   out('\n=== VOICE TRAP, step 1 (on the NEW build): voice.yaml written with keywordSpotter:false contextTerms:false sendShortWords:true (made-up values)');
   out('  fy config check -> exit ' + chk.code + ': ' + (chk.out + chk.err).replace(/\s+/g, ' ').slice(0, 500));
   out('  doctor lines naming voice/config: ' + (dr.out + dr.err).split('\n').filter(l => /voice|config|held|refus/i.test(l)).join(' | ').replace(/\s+/g, ' ').slice(0, 500));
-  const rd = fy(TREE, ['config', 'show', 'voice']);
+  const rd = fy(TREE, ['config', 'show', 'voice.yaml']);
   out('  fy config read voice -> ' + rd.code + ': ' + (rd.out + rd.err).replace(/\s+/g, ' ').slice(0, 300));
 }
 
@@ -338,7 +338,7 @@ if (process.env.UT_VOICE === '1') {
   const vf2 = join(HOME, 'config', 'voice.yaml');
   const dr2 = fy(TREE, ['doctor']);
   const chk2 = fy(TREE, ['config', 'check']);
-  const rd2 = fy(TREE, ['config', 'show', 'voice']);
+  const rd2 = fy(TREE, ['config', 'show', 'voice.yaml']);
   const st2 = fy(TREE, ['config', 'status']);
   out('  fy config status on the old build -> ' + (st2.out + st2.err).replace(/\s+/g, ' ').slice(0, 500));
   out('  fy doctor full voice mentions: ' + ((dr2.out + dr2.err).match(/[^\n]*voice[^\n]*/gi) ?? ['(none)']).join(' | ').replace(/\s+/g, ' ').slice(0, 400));
