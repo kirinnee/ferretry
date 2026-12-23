@@ -9,6 +9,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import {
   APP as PRODUCTION_APP,
@@ -4384,6 +4385,154 @@ async function s36(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S37 A REAL-LOOKING ASK (everlee): title of 9 words, two sentences about it, 9 background lines, a "Where we are" tab, three options with a line each, one recommended with a reason, one more tab ──
+async function s37(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S37',
+    'TRAIN A: one full-size made-up ask (long background, two tabs, three options, one recommended): first screen, scrolled to the options, a 390x500 window with half a sentence in the box; light, dark, 390 then 1280',
+    async api => {
+      api.seen(STAND_IN);
+      const sha = (process.env.MW_SHA10 ?? 'unknownsha').slice(0, 10);
+      const dir = join(process.env.MW_OUT ?? '.', 'pictures');
+      mkdirSync(dir, { recursive: true });
+      const { m } = w;
+      if (!(await pack(rig, w)) || w.helperA === undefined) {
+        api.notSeen('NOT TESTED: no ferret to ask from');
+        return;
+      }
+      const helperA = w.helperA;
+      const title = 'Which of three made-up colours should the walk use';
+      const tmp = join(tmpdir(), `s37-${String(process.pid)}`);
+      mkdirSync(tmp, { recursive: true });
+      const where = join(tmp, 'where.md');
+      const extraTab = join(tmp, 'tab.md');
+      writeFileSync(
+        where,
+        '## Where we are now\n\nThe made-up walk has three finished page drafts, one in each colour.\n\n- The blue draft passed every made-up check.\n- The green draft passed all but one.\n- The red draft has not been looked at yet.\n\nNothing real is being decided; this text exists so the page has a second tab to read.\n',
+      );
+      writeFileSync(
+        extraTab,
+        '## What each colour costs\n\n| Colour | Made-up cost | Made-up risk |\n|---|---|---|\n| Blue | one hour | low |\n| Green | two hours | medium |\n| Red | three hours | high |\n\nAll numbers are invented for the walk.\n',
+      );
+      const bg = Array.from(
+        { length: 9 },
+        (_, i) =>
+          `Background line ${String(i + 1)}: a made-up fact about the three page drafts that reads like a real one and is long enough to wrap on a phone`,
+      );
+      const r = await rig.fy(m, [
+        'agenda',
+        'add',
+        '--title',
+        title,
+        '--kind',
+        'choice',
+        '--ask',
+        'Pick the colour the made-up walk page should use from now on.',
+        '--premise',
+        'The made-up walk page needs one main colour before it can be finished.',
+        '--premise',
+        'Three drafts exist and each one is complete enough to ship.',
+        ...bg.flatMap(l => ['--context', l]),
+        '-o',
+        'Blue: the calm colour, readable in light and dark, the one the earlier made-up pages use',
+        '-o',
+        'Green: the fresh colour, a little harder to read in dark, one extra hour of work',
+        '-o',
+        'Red: the loud colour, draws the eye first, three hours of work and the highest made-up risk',
+        '--recommend',
+        'Blue',
+        '--recommend-why',
+        'it reads best in both light and dark and costs the least made-up time',
+        '--where-file',
+        where,
+        '--tab-file',
+        `Costs=${extraTab}`,
+        '--session',
+        helperA,
+      ]);
+      rig.log(`S37 agenda add: exit ${String(r.code)} ${flat(r.out + r.err).slice(0, 240)}`);
+      api.seen(`agenda add (the long ask): exit ${String(r.code)} ${flat(r.out + r.err).slice(0, 200)}`);
+      if (r.code !== 0) {
+        api.broken(`the long ask could not be raised: ${flat(r.out + r.err).slice(0, 240)}`);
+        return;
+      }
+      await sleep(6000);
+      const snap = async (p: Phone, scene: string, dark: boolean, tag = ''): Promise<void> => {
+        const width = p.tag.includes('1280') ? '1280' : '390';
+        const file = join(dir, `${sha}-P1-${scene}-${width}${tag}${dark ? '-dark' : ''}.jpg`);
+        await p.page.screenshot({ path: file, type: 'jpeg', quality: 90 }).catch(() => undefined);
+        rig.log(`picture ${file}`);
+        api.picture(file);
+      };
+      for (const look of [null, LOOKS[0]] as const) {
+        const dark = look !== null;
+        for (const p of [w.phone, w.desk]) {
+          await setLook(p, look);
+          await go(p, m, 'agenda', 4500);
+          await p.page
+            .getByText(/^Inbox/u)
+            .first()
+            .click({ timeout: 2500 })
+            .catch(() => undefined);
+          await sleep(1000);
+          const row = p.page.getByText(title, { exact: true }).first();
+          if ((await row.count().catch(() => 0)) === 0) {
+            api.notSeen(`[${p.tag}] ${dark ? 'dark' : 'light'}: the long ask is not in the Inbox`);
+            continue;
+          }
+          await row.click({ timeout: 3000 }).catch(() => undefined);
+          await sleep(2800);
+          await snap(p, 'ask-real-a-first-screen', dark);
+          const tabs = await p.page
+            .getByRole('tab')
+            .evaluateAll(els => els.map(e => (e.textContent ?? '').trim()))
+            .catch(() => [] as string[]);
+          api.seen(`[${p.tag}] ${dark ? 'dark' : 'light'}: tabs on the ask page: ${tabs.join(' | ')}`);
+          // (b) scrolled to the options
+          await p.page
+            .getByRole('button', { name: /^Blue/u })
+            .first()
+            .scrollIntoViewIfNeeded({ timeout: 3000 })
+            .catch(() => undefined);
+          await sleep(900);
+          await snap(p, 'ask-real-b-options', dark);
+          // the other tabs
+          for (const t of tabs.slice(0, 4)) {
+            if (/^(ask|background)$/iu.test(t)) continue;
+            await p.page
+              .getByRole('tab', { name: t })
+              .first()
+              .click({ timeout: 2000 })
+              .catch(() => undefined);
+            await sleep(900);
+            await snap(
+              p,
+              `ask-real-tab-${t
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/gu, '-')
+                .slice(0, 20)}`,
+              dark,
+            );
+          }
+          // (c) a 390x500 window with half a sentence in the box
+          if (p === w.phone) {
+            await p.page.setViewportSize({ width: 390, height: 500 }).catch(() => undefined);
+            await sleep(900);
+            const box = p.page.getByRole('textbox').last();
+            await box.click({ timeout: 2500 }).catch(() => undefined);
+            await box.fill('I think the blue one is the right pick because').catch(() => undefined);
+            await sleep(700);
+            await snap(p, 'ask-real-c-keyboard-window', dark);
+            await box.fill('').catch(() => undefined);
+            await p.page.setViewportSize({ width: 390, height: 844 }).catch(() => undefined);
+            await sleep(500);
+          }
+        }
+      }
+    },
+  );
+}
+
 async function s27(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S27',
@@ -4800,6 +4949,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S29')) await s29(rig, w);
     if (only?.includes('S31')) await s31(rig, w);
     if (only?.includes('S36')) await s36(rig, w);
+    if (only?.includes('S37')) await s37(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
     if (only?.includes('S33')) await s33(rig, w);
@@ -4831,6 +4981,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S29')) await s29(rig, w);
     if (only?.includes('S31')) await s31(rig, w);
     if (only?.includes('S36')) await s36(rig, w);
+    if (only?.includes('S37')) await s37(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
     if (only?.includes('S33')) await s33(rig, w);
