@@ -124,8 +124,8 @@ describe('usage#0 pages keep today’s pace while a ferret runs, the event feed 
     expect(await reads(false)).toBeGreaterThanOrEqual(2);
   });
 
-  it('the Info card: a running ferret keeps its 10 s, and a card where nothing runs waits the minute', async () => {
-    const reads = async (state: string): Promise<number> => {
+  it('the Info card: a running ferret keeps its 10 s, and a card where nothing runs waits the minute once the daemon has spoken', async () => {
+    const reads = async (state: string, daemonSpoke: boolean): Promise<number> => {
       let calls = 0;
       const feed = withFeed({
         call: async () => {
@@ -135,12 +135,30 @@ describe('usage#0 pages keep today’s pace while a ferret runs, the event feed 
       });
       const Card = () => <p>{useLiveSpend(feed.client, 'f1').kind}</p>;
       const view = await mountOpened(<Card />);
+      // The daemon says "something moved" once: from then on it is known to speak, and an idle card may rest a minute.
+      if (daemonSpoke) feed.fire();
       await page.wait(10_500);
       await view.unmount();
       return calls;
     };
-    expect(await reads('working')).toBeGreaterThanOrEqual(2);
-    expect(await reads('stopped')).toBe(1);
+    expect(await reads('working', true)).toBeGreaterThanOrEqual(2);
+    // The first read and the one the event asked for (2.5 s later); then the minute.
+    expect(await reads('stopped', true)).toBe(2);
+  });
+
+  it('the Info card on an OLDER daemon (the feed is live, no event ever comes): never slower than today, so an idle card still reads every 10 s', async () => {
+    let calls = 0;
+    const feed = withFeed({
+      call: async () => {
+        calls += 1;
+        return cost('stopped');
+      },
+    });
+    const Card = () => <p>{useLiveSpend(feed.client, 'f1').kind}</p>;
+    const view = await mountOpened(<Card />);
+    await page.wait(10_500);
+    await view.unmount();
+    expect(calls).toBeGreaterThanOrEqual(2);
   });
 
   it('the Info card in a hidden tab reads nothing, however often the daemon speaks', async () => {
