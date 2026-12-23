@@ -26,7 +26,7 @@ export class AnalyticsMergeError extends Error {
  * Every measure field of an aggregate row, DERIVED from the schema rather than listed: a measure the
  * protocol grows is merged the day it lands, instead of being silently dropped from a fleet view.
  */
-const NOT_MEASURES = new Set(['labels', 'sessions', 'rates', 'costGaps']);
+const NOT_MEASURES = new Set(['labels', 'sessions', 'runningSessions', 'rates', 'costGaps']);
 const MEASURE_KEYS = Object.keys(AnalyticsAggregateResultSchema.shape).filter(
   key => !NOT_MEASURES.has(key),
 ) as AnalyticsMeasureKey[];
@@ -110,9 +110,16 @@ function mergeRow(
   aggregation: AnalyticsAggregation,
 ): AnalyticsAggregateResult {
   const sessions = left.sessions + right.sessions;
-  // Rates are percentages OF SESSIONS, so they weigh by sessions; every row has at least one.
-  const rate = (key: keyof AnalyticsAggregateResult['rates']) =>
-    (left.rates[key] * left.sessions + right.rates[key] * right.sessions) / sessions;
+  // Rates are percentages OF ENDED SESSIONS (a running ferret is in no divisor), so they weigh by those; a side with none has no rate.
+  const leftEnded = left.sessions - (left.runningSessions ?? 0);
+  const rightEnded = right.sessions - (right.runningSessions ?? 0);
+  const rate = (key: keyof AnalyticsAggregateResult['rates']): number | null => {
+    const a = left.rates[key];
+    const b = right.rates[key];
+    if (a === null || b === null) return a ?? b;
+    return (a * leftEnded + b * rightEnded) / (leftEnded + rightEnded);
+  };
+  const running = (left.runningSessions ?? 0) + (right.runningSessions ?? 0);
   const measures = Object.fromEntries(
     MEASURE_KEYS.map(key => [
       key,
@@ -123,6 +130,7 @@ function mergeRow(
   return {
     labels: left.labels,
     sessions,
+    ...(running === 0 ? {} : { runningSessions: running }),
     rates: { stall: rate('stall'), failure: rate('failure'), completion: rate('completion') },
     ...measures,
     ...(costGaps === undefined ? {} : { costGaps }),

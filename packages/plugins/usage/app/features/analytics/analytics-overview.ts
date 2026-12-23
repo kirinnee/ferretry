@@ -137,6 +137,10 @@ export interface OverviewRow {
   readonly turns: number | null;
   readonly activeMs: number | null;
   readonly wallMs: number | null;
+  /** The row's figures are a floor ("at least": part of the session could not be counted exactly). */
+  readonly atLeast: boolean;
+  /** The ferret is still running: a row made when the question was asked, not final (an ended ferret's row is). */
+  readonly running: boolean;
 }
 
 /** The last path segment of a working directory: the project a person would name. */
@@ -182,6 +186,8 @@ export const overviewRow = (row: AnalyticsRawSession, machine: OverviewMachine):
   turns: row.turns,
   activeMs: row.activeDurationMs,
   wallMs: row.durationMs,
+  running: row.state === 'running',
+  atLeast: row.atLeast === true,
 });
 
 /** Every figure for a set of sessions, each with the count of sessions it could not include. */
@@ -290,6 +296,8 @@ export interface OverviewBucket {
   /** The day, or the Monday that starts the week. */
   readonly key: string;
   readonly totals: OverviewTotals;
+  /** The part of `totals` that is still running: the same figures over the running rows only. */
+  readonly live: OverviewTotals;
   /** Some machine could list this bucket only in part, so its figures are a lower bound. */
   readonly partial: boolean;
   /** The daemon's own session count where a read was partial, which the listed rows fall short of. */
@@ -311,6 +319,8 @@ export interface OverviewTopSession {
   readonly runtime: string | null;
   readonly project: string | null;
   readonly model: string | null;
+  /** Some session of the tree holds figures that are a floor. */
+  readonly atLeast: boolean;
   readonly children: number;
   /** Whether the pack's lead has a row in this answer. Without it the line takes no name, runtime, model or project from a helper. */
   readonly rootCounted: boolean;
@@ -320,6 +330,8 @@ export interface OverviewTopSession {
 export interface AnalyticsOverview {
   readonly days: readonly OverviewBucket[];
   readonly totals: OverviewTotals;
+  /** The part of `totals` that is still running. */
+  readonly live: OverviewTotals;
   /** Days some machine listed in part. */
   readonly partialDays: number;
   readonly rows: readonly OverviewRow[];
@@ -358,6 +370,7 @@ export const analyticsOverview = (
     return {
       key: day,
       totals: overviewTotals(listed),
+      live: overviewTotals(listed.filter(row => row.running)),
       partial: counted.length > 0,
       countedSessions: listed.length + short,
     };
@@ -366,6 +379,7 @@ export const analyticsOverview = (
   return {
     days: buckets,
     totals: overviewTotals(inWindow),
+    live: overviewTotals(inWindow.filter(row => row.running)),
     partialDays: buckets.filter(bucket => bucket.partial).length,
     rows: inWindow,
     topSessions: overviewTopSessions(inWindow),
@@ -382,6 +396,7 @@ export const overviewWeeks = (
   return [...weeks.entries()].map(([key, members]) => ({
     key,
     totals: overviewTotals(rowsByWeek.get(key) ?? []),
+    live: overviewTotals((rowsByWeek.get(key) ?? []).filter(row => row.running)),
     partial: members.some(member => member.partial),
     countedSessions: members.reduce((sum, member) => sum + member.countedSessions, 0),
   }));
@@ -432,6 +447,7 @@ const overviewTopSessions = (rows: readonly OverviewRow[]): readonly OverviewTop
       project: root?.project ?? null,
       model: root?.model ?? null,
       rootCounted: root !== undefined,
+      atLeast: members.some(member => member.atLeast),
       children: members.filter(member => member.id !== first.tree).length,
       totals: overviewTotals(members),
     };

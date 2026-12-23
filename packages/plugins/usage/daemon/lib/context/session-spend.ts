@@ -160,6 +160,31 @@ export class SessionSpendReader {
     return out;
   }
 
+  /**
+   * {@link SessionSpendReader.peek}, with what {@link SessionSpendReader.readWhole} also tells of a finished read: the one model, whether the
+   * read went to the END of what there is (a floor, not an unfinished read), a pause at a record that is not whole, and a tool's usage
+   * report. Memory only, like `peek`: a running ferret and an ended one are then made into a row by the SAME rule.
+   */
+  peekWhole(sessions: readonly string[], generations?: ReadonlyMap<string, string>): ReadonlyMap<string, WholeSpend> {
+    const out = new Map<string, WholeSpend>();
+    for (const [session, spend] of this.peek(sessions, generations)) {
+      const entry = this.#entries.get(session);
+      // Only the entry's own figures carry its extras; a placeholder ('not read yet') carries none.
+      if (entry === undefined || entry.spend !== spend) {
+        out.set(session, { spend, model: undefined });
+        continue;
+      }
+      out.set(session, {
+        spend,
+        model: entry.model,
+        ...(entry.toEnd === true || entry.paused === true ? { toEnd: true } : {}),
+        ...(entry.paused === true ? { again: true } : {}),
+        ...(entry.toolReport === true ? { toolReport: true } : {}),
+      });
+    }
+    return out;
+  }
+
   /** The cost cells of a session as last read (memory only, nothing is queued); `undefined` when it has not been read. */
   windowsOf(session: string): SessionWindows | undefined {
     return this.#entries.get(session)?.windows;
