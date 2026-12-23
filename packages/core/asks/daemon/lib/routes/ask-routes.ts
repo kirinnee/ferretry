@@ -47,6 +47,7 @@ import {
   type RaiseInput,
 } from '../../../contract/v2/index.ts';
 import { lintAgendaWriting } from '../agenda/writing-lint.ts';
+import { nearItem, nearSentence } from '../near.ts';
 import type { AsksService } from '../service.ts';
 import { AskUnavailableError } from '../store/ports.ts';
 import type { AskDb } from '../store/rows.ts';
@@ -63,6 +64,9 @@ export interface AskRouteContext {
   readonly focus: { focusOf(ferret: string): Promise<{ readonly id: string } | null> };
   readonly reach: FerretReach;
 }
+
+/** The kinds of a ferret's own that a near check compares. */
+const NEAR_COMPARED: ReadonlySet<AskKind> = new Set<AskKind>(['choice', 'yesno', 'form', 'reply']);
 
 /** How many closed asks a board read carries (v4's `MAX_AGENDA_RESOLUTIONS`). */
 const CLOSED_LIMIT = 100;
@@ -622,7 +626,20 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
         task === undefined ? { kind: 'ferret', ref: ferret } : ({ kind: 'task', ref: task } as RaiseInput['about']),
       ...(caller === undefined ? { raisedBy: 'human' } : { raisedBy: 'agent', from: caller }),
     } as RaiseInput;
+    // A ferret's question or update that repeats an open one is refused with the command that rewrites it; `--new --reason` passes.
+    // Notices, approvals, inputs, tasks and reviews are never compared, and a plugin's raise (a raise key) never comes through here.
+    if (caller !== undefined && request.newItem === undefined && NEAR_COMPARED.has(kind)) {
+      const verdict = nearItem(
+        { title: input.title, ask: request.why, from: caller, card: task },
+        await service.nearOpen(caller, task),
+      );
+      if (verdict !== undefined)
+        throw new NoEffectError(400, nearSentence(verdict, `^${verdict.item.id}`), 'near_item');
+    }
     const ref = await asks.raise(input, meta);
+    // The reason it is a new one is the first thing said on it.
+    if (caller !== undefined && request.newItem !== undefined)
+      await service.noteAsk(ref, request.newItem.reason, { requestId: `${meta.requestId}:new`, by: caller });
     const snapshot = await snapshotFor(call, ferret);
     const created = snapshot.items.find(each => each.id === ref);
     const warnings = created === undefined || caller === undefined ? [] : lintAgendaWriting(created);

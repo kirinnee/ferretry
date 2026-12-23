@@ -322,7 +322,9 @@ describe('a Vault input card (the same test as the v1 path, on the real store)',
 describe('the brief, the focus and the ferret’s own words', () => {
   test('the short title is the heading, the one-line ask opens what the owner is to do, and a notice keeps its words', async () => {
     const raise = async (over: Record<string, unknown>) => {
-      const board = AgendaSnapshotSchema.parse(jsonBody(await send(FERRET, agentIn(FERRET), { ...ADD, ...over })));
+      const board = AgendaSnapshotSchema.parse(
+        jsonBody(await send(FERRET, agentIn(FERRET), { ...ADD, newItem: { reason: 'fixture' }, ...over })),
+      );
       const made = board.items.toSorted((a, b) => Number(b.id.slice(1)) - Number(a.id.slice(1)))[0];
       return await rig
         .service()

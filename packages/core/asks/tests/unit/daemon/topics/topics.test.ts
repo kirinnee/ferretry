@@ -73,7 +73,7 @@ const CHOICE = {
 };
 
 const makeTopic = async (who = agentIn(LEAD), topic: object = TOPIC): Promise<{ id: string; etag: string }> => {
-  const made = await send('POST', '/v1/topics', who, { topic });
+  const made = await send('POST', '/v1/topics', who, { topic, newItem: { reason: 'fixture' } });
   expect([made.status, made.status === 200 ? '' : made.body]).toEqual([200, '']);
   return jsonBody(made) as { id: string; etag: string };
 };
@@ -108,8 +108,20 @@ describe('a topic', () => {
 
   test('is created once per request id; another payload under it is refused', async () => {
     const id = crypto.randomUUID();
-    const first = await send('POST', '/v1/topics', agentIn(LEAD), { topic: TOPIC }, { 'x-fy-request-id': id });
-    const again = await send('POST', '/v1/topics', agentIn(LEAD), { topic: TOPIC }, { 'x-fy-request-id': id });
+    const first = await send(
+      'POST',
+      '/v1/topics',
+      agentIn(LEAD),
+      { topic: TOPIC, newItem: { reason: 'fixture' } },
+      { 'x-fy-request-id': id },
+    );
+    const again = await send(
+      'POST',
+      '/v1/topics',
+      agentIn(LEAD),
+      { topic: TOPIC, newItem: { reason: 'fixture' } },
+      { 'x-fy-request-id': id },
+    );
     expect(jsonBody(again)).toEqual(jsonBody(first));
     const other = await send(
       'POST',

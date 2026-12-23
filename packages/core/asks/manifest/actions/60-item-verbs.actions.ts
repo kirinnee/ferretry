@@ -63,6 +63,8 @@ const ADD_OPTIONS: readonly VerbOptionDecl[] = [
   { flag: '--by <time>', help: 'when it is needed: ISO, "in 3h" or a clock time like 17:00' },
   { flag: '--task <task>', help: 'the board task this item belongs to (F18 or &F18)' },
   { flag: '--offer-close', help: 'give the owner a "Done · closes <task>" button' },
+  { flag: '--new', help: 'this is a different question from the near open item that refused it (needs --reason)' },
+  { flag: '--reason <why>', help: 'with --new: why it is a different question; shown on the item' },
   { flag: '--stage <stage>', help: 'what it needs from the owner now: explainer, question, plan, tracker or test' },
   { flag: '--json-file <path>', help: 'read these fields as JSON from a file, or - for stdin' },
 ];
