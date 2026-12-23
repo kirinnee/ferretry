@@ -1404,12 +1404,13 @@ export class FerretsService
   /**
    * A launch a restart cut off, whose pane the runner PROVED gone, is settled `stopped` in the registry (the interrupted-launch pass
    * recorded the session document failed; a message to the ferret reads the registry, which would otherwise say `starting` for
-   * ever). On the ferret's own queue, and only a record still `starting`: one that moved on meanwhile is left as it is.
+   * ever). On the ferret's own queue, and only a record still `starting` that no change of THIS process (at or after `bootedAtMs`)
+   * has touched: one that was started or resumed meanwhile, or moved on, is left as it is.
    */
-  async settleInterruptedStart(id: FerretId): Promise<void> {
+  async settleInterruptedStart(id: FerretId, bootedAtMs: number): Promise<void> {
     await this.serial.run(id, async () => {
       const current = this.registry.get(id);
-      if (current === undefined || current.state !== 'starting') return;
+      if (current === undefined || current.state !== 'starting' || Date.parse(current.stateAt) >= bootedAtMs) return;
       await this.settle(current, 'stopped', 'stopped', { kind: 'start_failed' });
     });
   }
