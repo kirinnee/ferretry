@@ -35,7 +35,7 @@ Every piece of work from the agenda becomes a spec and runs through the same loo
 
 ## A question he asks beside the work
 
-- About an item: answer on it (`fy agenda answer A12 "<words>"`).
+- About an item: answer in it. On a topic: `fy topic agenda put`, the answer in `whereWeAre`; no topic: `fy agenda answer A12 "<words>"`.
 - Beside the work: answer in the chat AND raise ONE item with action Got it: on its topic `fy topic agenda new` (`rounds: [{action: {type: got-it}, after}]`), else `fy agenda add -k info`.
 - Over three sentences: the long part in a page of the topic (`fy topic put`); the item says it in one or two.
 - A quick word back ("yes, done") needs no item.

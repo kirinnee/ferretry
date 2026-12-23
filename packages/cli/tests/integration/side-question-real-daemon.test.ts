@@ -59,7 +59,15 @@ describe('a question beside the work, with the real CLI and a real daemon', () =
     const rule = await readFile(ASKS_RULE, 'utf8');
     const section = rule.slice(rule.indexOf('## A question he asks beside the work'), rule.indexOf('## Never stale'));
     expect(section.length).toBeGreaterThan(0);
-    for (const word of ['Got it', 'fy topic agenda new', 'fy topic put', 'fy agenda add -k info', 'page'])
+    for (const word of [
+      'Got it',
+      'fy topic agenda put',
+      'fy agenda answer',
+      'fy topic agenda new',
+      'fy topic put',
+      'fy agenda add -k info',
+      'page',
+    ])
       expect(section).toContain(word);
   });
 
@@ -104,10 +112,24 @@ describe('a question beside the work, with the real CLI and a real daemon', () =
     expect(read.out).toContain('"got-it"');
     expect((await fy('sq-lead', ['topic', 'ls'])).out).toContain(`${id}  [got-it]`);
 
-    // Answering on an item that is already open (the rule's first line): the command is run and its outcome shown.
-    await fy('sq-lead', ['agenda', 'answer', id, 'It is a Tuesday because fewer people are out.']);
+    // About an item with a topic (the rule's first line): `fy agenda answer` is refused for it, the answer goes in `topic agenda put`.
+    const refused = await fy('sq-lead', ['agenda', 'answer', id, 'It is a Tuesday because fewer people are out.']);
+    expect(refused.code).not.toBe(0);
+    const itemYaml = await fy('sq-lead', ['topic', 'agenda', 'show', id, '--yaml']);
+    const itemDocument = Bun.YAML.parse(itemYaml.out) as { agenda: { whereWeAre: string } };
+    itemDocument.agenda.whereWeAre = 'Answered: Tuesday, because fewer people are out.';
+    const answered = await fy('sq-lead', [
+      'topic',
+      'agenda',
+      'put',
+      id,
+      '--file',
+      await file('a2.yaml', Bun.YAML.stringify(itemDocument)),
+    ]);
+    expect(answered.code).toBe(0);
+    expect((await fy('owner', ['topic', 'agenda', 'show', id])).out).toContain('Answered: Tuesday');
 
-    // The owner acknowledges it: it closes and leaves the list.
+    // He can still answer the item afterwards: the owner acknowledges it and it leaves the list.
     const etag = /^etag: (\S+)/mu.exec((await fy('sq-lead', ['topic', 'agenda', 'show', id, '--yaml'])).out)?.[1] ?? '';
     const ack = await fy('owner', ['topic', 'agenda', 'answer', id, '--etag', etag, '--reply', 'got-it']);
     expect(ack.code).toBe(0);
@@ -128,7 +150,11 @@ describe('a question beside the work, with the real CLI and a real daemon', () =
       'Tuesday, because fewer people are out.',
     ]);
     expect(loose.code).toBe(0);
-    expect((await fy('sq-lead', ['agenda', 'ls'])).out).toContain('Why a Tuesday');
+    const looseId = idOf(loose.out);
+    expect((await fy('sq-lead', ['agenda', 'ls'])).out).toContain('Tuesday, because fewer people are out.');
+    // With no topic, `fy agenda answer` is the command, and it is accepted.
+    const looseAnswer = await fy('sq-lead', ['agenda', 'answer', looseId, 'And Thursday clashes with the offsite.']);
+    expect(looseAnswer.code).toBe(0);
 
     console.log(transcript.join('\n\n'));
   });
