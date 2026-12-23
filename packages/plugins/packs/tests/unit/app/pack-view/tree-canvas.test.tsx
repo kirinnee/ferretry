@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, jest } from 'bun:test';
+import { rememberOwn } from '../../support/own-property.ts';
 import { act, type ReactElement } from 'react';
 import { DRAG_SLOP, isDrag, twoFingerStep } from '../../../../app/lib/touch-gesture.ts';
 import { type Mounted, mount } from '../../support/dom.ts';
@@ -503,16 +504,18 @@ describe('folding', () => {
 });
 
 describe('a narrow canvas and a touch screen', () => {
-  const original = HTMLElement.prototype.getBoundingClientRect;
+  const restoreMedia = rememberOwn(window, 'matchMedia');
+  const restoreRect = rememberOwn(HTMLElement.prototype, 'getBoundingClientRect');
+  const originalRect = HTMLElement.prototype.getBoundingClientRect;
   afterEach(() => {
-    HTMLElement.prototype.getBoundingClientRect = original;
-    (window as unknown as { matchMedia?: unknown }).matchMedia = undefined;
+    restoreRect();
+    restoreMedia();
   });
   const widthOf = (width: number) => {
     HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
       return this.classList.contains('fy-pk-surface')
         ? ({ width, height: 500, left: 0, top: 0, right: width, bottom: 500, x: 0, y: 0 } as DOMRect)
-        : original.call(this);
+        : originalRect.call(this);
     };
   };
   it('draws one column under 560 px, and a grid of columns from there', async () => {
@@ -622,12 +625,14 @@ describe('the "+6 waiting" node', () => {
 });
 
 describe('what a real browser found', () => {
+  const restoreRect = rememberOwn(HTMLElement.prototype, 'getBoundingClientRect');
   const originalRect = HTMLElement.prototype.getBoundingClientRect;
-  const innerHeight = window.innerHeight;
+  const restoreHeight = rememberOwn(window, 'innerHeight');
+  const restoreMedia = rememberOwn(window, 'matchMedia');
   afterEach(() => {
-    HTMLElement.prototype.getBoundingClientRect = originalRect;
-    (window as unknown as { matchMedia?: unknown }).matchMedia = undefined;
-    Object.defineProperty(window, 'innerHeight', { value: innerHeight, configurable: true });
+    restoreRect();
+    restoreMedia();
+    restoreHeight();
   });
   const sized = (width: number, height: number) => {
     HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
@@ -852,6 +857,7 @@ describe('the "+6 waiting" node once it is open', () => {
 
 describe('a canvas whose width settles after the first drawing', () => {
   it('opens again for the width it ends up with, until the reader moves', async () => {
+    const restoreRect = rememberOwn(HTMLElement.prototype, 'getBoundingClientRect');
     const originalRect = HTMLElement.prototype.getBoundingClientRect;
     let width = 1_248;
     HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
@@ -871,7 +877,7 @@ describe('a canvas whose width settles after the first drawing', () => {
       });
       expect(parts(view).transform()).not.toBe(first);
     } finally {
-      HTMLElement.prototype.getBoundingClientRect = originalRect;
+      restoreRect();
     }
   });
 });
@@ -899,8 +905,9 @@ describe('folding the waiting ferrets again', () => {
 
 describe('the columns follow the canvas width the browser measures, also later', () => {
   it('has 4 columns at 1248 px and 3 once the right column has taken its part (884 px), by the resize observer alone', async () => {
+    const restoreRect = rememberOwn(HTMLElement.prototype, 'getBoundingClientRect');
     const originalRect = HTMLElement.prototype.getBoundingClientRect;
-    const originalObserver = (globalThis as { ResizeObserver?: unknown }).ResizeObserver;
+    const restoreObserver = rememberOwn(globalThis, 'ResizeObserver');
     let width = 1_248;
     const watchers: (() => void)[] = [];
     (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class {
@@ -925,8 +932,8 @@ describe('the columns follow the canvas width the browser measures, also later',
       });
       expect(parts(view).surface.getAttribute('data-columns')).toBe('3');
     } finally {
-      HTMLElement.prototype.getBoundingClientRect = originalRect;
-      (globalThis as { ResizeObserver?: unknown }).ResizeObserver = originalObserver;
+      restoreRect();
+      restoreObserver();
     }
   });
 });
@@ -944,11 +951,12 @@ describe('opening a branch on a mouse screen', () => {
 });
 
 describe('what britni found in the tall canvas', () => {
+  const restoreRect = rememberOwn(HTMLElement.prototype, 'getBoundingClientRect');
   const originalRect = HTMLElement.prototype.getBoundingClientRect;
-  const originalScroll = HTMLElement.prototype.scrollIntoView;
+  const restoreScroll = rememberOwn(HTMLElement.prototype, 'scrollIntoView');
   afterEach(() => {
-    HTMLElement.prototype.getBoundingClientRect = originalRect;
-    HTMLElement.prototype.scrollIntoView = originalScroll;
+    restoreRect();
+    restoreScroll();
   });
   const sized = (box: () => { width: number; top: number }) => {
     HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
