@@ -237,6 +237,18 @@ function pathWithoutStateHome(path: string, stateHome: string): string {
 }
 
 /**
+ * On a Mac, `path` with Homebrew's folders last, where it lacks them. The service definition keeps the
+ * `PATH` of the moment it is written: on one that got Homebrew (then git, tmux or node) a minute later, the daemon would not
+ * find them until somebody wrote the definition again. Last, so nothing that is found today is found elsewhere.
+ */
+function pathWithBrewFolders(path: string, platform: string): string {
+  if (platform !== 'darwin') return path;
+  const folders = ['/usr/local/bin', '/opt/homebrew/bin'];
+  const entries = path.split(':');
+  return [...entries, ...folders.filter(folder => !entries.includes(folder))].join(':');
+}
+
+/**
  * Derives every daemon-control path from captured inputs.
  *
  * The state home is resolved the same way the daemon resolves its own, because `FY_HOME` is the
@@ -283,7 +295,7 @@ export function resolveDaemonLayout(input: DaemonEnvironmentInput): DaemonLayout
     stateArtifactRoot,
     logDirectory,
     logFile: join(logDirectory, `${daemonName}.log`),
-    searchPath: pathWithoutStateHome(input.searchPath, stateHome),
+    searchPath: pathWithBrewFolders(pathWithoutStateHome(input.searchPath, stateHome), input.platform),
     locale: daemonLocale(input.platform, input.locale ?? {}),
     systemdUnitName,
     systemdUnitFile,

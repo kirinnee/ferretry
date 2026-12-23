@@ -1,4 +1,5 @@
-import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { afterAll, describe, expect, setDefaultTimeout, test as bunTest } from 'bun:test';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn, type Subprocess } from 'bun';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -71,10 +72,59 @@ const SEE_MS = 45_000;
 // A real daemon boot, a real tmux and a real pane: far past bun's 5 s default.
 setDefaultTimeout(150_000);
 
-const cleanups: (() => Promise<void> | void)[] = [];
+type Cleanup = () => Promise<void> | void;
+const fileCleanups: Cleanup[] = [];
+/** The cleanups of the case now running, so a case's daemon is stopped when THAT case ends, not when the file does. */
+const ofThisCase = new AsyncLocalStorage<Cleanup[]>();
+const cleanups = { push: (clean: Cleanup): void => void (ofThisCase.getStore() ?? fileCleanups).push(clean) };
 afterAll(async () => {
-  for (const clean of cleanups.reverse()) await clean();
+  for (const clean of fileCleanups.reverse()) await clean();
 });
+
+/**
+ * AT MOST `DAEMON_SLOTS` CASES (so daemons) ARE ALIVE AT ONCE — the memory of the 16 GB CI runner. Every case owns a whole
+ * daemon, tmux server and provider, and bun starts the cases of a `describe.concurrent` together (up to 20), so a dozen
+ * daemons alive at once had the kernel's out-of-memory killer end the test process (run 51234297248). A case takes a slot
+ * before it starts and gives it back, in a `finally`, after ITS OWN daemon is stopped; a case that boots two daemons one
+ * after the other holds one slot. The wait for a slot is not part of a case's own `CASE_MS`: the race below starts when the
+ * slot is taken, and bun's own timeout is only a backstop that is far longer than a queue of cases can take.
+ */
+const DAEMON_SLOTS = 4;
+const CASE_MS = 150_000;
+let slotsTaken = 0;
+const waitingForSlot: (() => void)[] = [];
+async function withSlot<T>(run: () => Promise<T>): Promise<T> {
+  while (slotsTaken >= DAEMON_SLOTS) await new Promise<void>(resolve => waitingForSlot.push(resolve));
+  slotsTaken += 1;
+  try {
+    return await run();
+  } finally {
+    slotsTaken -= 1;
+    waitingForSlot.shift()?.();
+  }
+}
+
+/** `test`, but holding a daemon slot from the case's start to the stop of its daemon. */
+function test(name: string, body: () => Promise<void> | void): void {
+  bunTest(
+    name,
+    () =>
+      withSlot(async () => {
+        const own: Cleanup[] = [];
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const tooLong = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`the case ran past ${String(CASE_MS)} ms`)), CASE_MS);
+        });
+        try {
+          await ofThisCase.run(own, () => Promise.race([Promise.resolve().then(body), tooLong]));
+        } finally {
+          clearTimeout(timer);
+          for (const clean of own.reverse()) await clean();
+        }
+      }),
+    CASE_MS * 10,
+  );
+}
 
 interface Daemon {
   readonly home: string;
@@ -923,7 +973,7 @@ function loopbackClient(daemon: Daemon): FerretsClient {
 // CI and its `-c model_providers` route is not what the harness launches with.)
 const realClaude = Bun.which('claude');
 describe('a ferret authenticates end to end with the REAL claude binary (merge bar 7, case b)', () => {
-  test.skipIf(realClaude === null)(
+  bunTest.skipIf(realClaude === null)(
     '(b) Claude env login on the real claude: the first request reaches the fake provider with the Bearer token',
     async () => {
       const provider = startFakeProvider(FAKE_TOKEN);
@@ -943,5 +993,5 @@ describe('a ferret authenticates end to end with the REAL claude binary (merge b
       ).toBe(true);
     },
   );
-  if (realClaude === null) test('(b) real claude case skipped: no `claude` binary on PATH', () => {});
+  if (realClaude === null) bunTest('(b) real claude case skipped: no `claude` binary on PATH', () => {});
 });

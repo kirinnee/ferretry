@@ -8,7 +8,7 @@ import { MACHINES_SECTION } from './features/fleet/shell/machine-route.ts';
 
 type SettingsView = 'runtimes-settings' | 'profiles-settings' | 'model-sets-settings' | 'agents-settings';
 type StepView = 'setup-transfer';
-type PanelView = 'runtime-picker' | 'account-picker-panels' | 'add-runtime-panel';
+type PanelView = 'runtime-picker' | 'account-picker-panels' | 'missing-tool' | 'add-runtime-panel';
 
 /**
  * A view module (React), loaded on first use. The specifier is a Vite dynamic-import variable (`./views/*.tsx`).
@@ -59,6 +59,16 @@ const importWizard = (client: LiveRuntimesClient): AppComponent<SettingsProps> =
     (await import('./features/import-wizard/import-step.tsx')).createImportStep(client),
   );
 
+/** The install a sign-in offers when its tool is not on the machine (Logins' `logins.missing-tool` slot). */
+const missingToolPanel = (client: LiveRuntimesClient): AppComponent<PanelProps> =>
+  lazyComponent<PanelProps>(async () =>
+    (
+      (await loadView('missing-tool')).createMissingToolPanel as (
+        client: LiveRuntimesClient,
+      ) => AppComponent<PanelProps>
+    )(client),
+  );
+
 const accountPanel = (
   client: LiveRuntimesClient,
   factory: 'createNewFerretAccountPanel' | 'createMoveAccountPanel',
@@ -95,6 +105,7 @@ export default provideToShell(
         'new-ferret-account': accountPanel(client, 'createNewFerretAccountPanel'),
         'move-account': accountPanel(client, 'createMoveAccountPanel'),
         'add-runtime': addRuntimePanel(client),
+        'missing-tool': missingToolPanel(client),
         // The first-run "Bring your setup over?" page, only for its own step.
         'onboarding-your-setup': forSubject('runtimes.your-setup', yourSetupPanel(client)),
       },
