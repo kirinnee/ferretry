@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, jest } from 'bun:test';
 import { act, type ReactElement } from 'react';
 import { DRAG_SLOP, isDrag, twoFingerStep } from '../../../../app/lib/touch-gesture.ts';
 import { type Mounted, mount } from '../../support/dom.ts';
@@ -19,6 +19,7 @@ let view: Mounted | null = null;
 afterEach(async () => {
   await view?.unmount();
   view = null;
+  jest.useRealTimers();
 });
 
 const tree = treeOf(membersOf(mockupPack()));
@@ -48,10 +49,19 @@ const canvas = (extra: Partial<Parameters<typeof TreeCanvas>[0]> = {}, calls?: C
   />
 );
 
-const pointer = (target: Element, type: string, id: number, x: number, y: number, pointerType = 'mouse') =>
-  target.dispatchEvent(
-    new window.PointerEvent(type, { bubbles: true, clientX: x, clientY: y, pointerId: id, pointerType, button: 0 }),
-  );
+/** A mouse that is dragging has its button down: `buttons` is 1 until it is let go. */
+const pointer = (target: Element, type: string, id: number, x: number, y: number, pointerType = 'mouse') => {
+  const event = new window.PointerEvent(type, {
+    bubbles: true,
+    clientX: x,
+    clientY: y,
+    pointerId: id,
+    pointerType,
+    button: 0,
+  });
+  if (pointerType === 'mouse' && type !== 'pointerup') Object.defineProperty(event, 'buttons', { value: 1 });
+  return target.dispatchEvent(event);
+};
 const parts = (root: Mounted) => {
   const surface = root.container.querySelector('.fy-pk-surface') as HTMLElement;
   return {
@@ -665,6 +675,7 @@ describe('what a real browser found', () => {
     expect(surface).toBeDefined();
   });
   it('does not keep swallowing clicks after a touch drag (a touch drag sends none), not after a key and not after a moment', async () => {
+    jest.useFakeTimers();
     let clicks = 0;
     view = await mount(
       canvas({
@@ -690,7 +701,9 @@ describe('what a real browser found', () => {
     await click(link());
     expect(clicks).toBe(1);
     await drag(21);
-    await new Promise(resolve => setTimeout(resolve, 120));
+    await act(async () => {
+      jest.advanceTimersByTime(120);
+    });
     await click(link());
     expect(clicks).toBe(2);
     // Straight after a drag the click is its tail and is swallowed.
@@ -810,5 +823,52 @@ describe('the "+6 waiting" node once it is open', () => {
     expect(card('f-mara').getAttribute('aria-expanded')).toBe('true');
     await click(card('more:f-mara'));
     expect(calls.toggled).toEqual(['more:f-mara']);
+  });
+});
+
+describe('a canvas whose width settles after the first drawing', () => {
+  it('opens again for the width it ends up with, until the reader moves', async () => {
+    const originalRect = HTMLElement.prototype.getBoundingClientRect;
+    let width = 1_248;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      return this.classList.contains('fy-pk-surface')
+        ? ({ width, height: 500, left: 0, top: 0, right: width, bottom: 500, x: 0, y: 0 } as DOMRect)
+        : originalRect.call(this);
+    };
+    try {
+      const wide = treeOf(membersOf(bigPack(30, 0)));
+      view = await mount(
+        canvas({ nodes: wide.nodes, root: wide.root, here: wide.root, open: new Set([wide.root as string]) }),
+      );
+      const first = parts(view).transform();
+      width = 700;
+      await act(async () => {
+        window.dispatchEvent(new window.Event('resize'));
+      });
+      expect(parts(view).transform()).not.toBe(first);
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = originalRect;
+    }
+  });
+});
+
+describe('folding the waiting ferrets again', () => {
+  it('brings the chip into view and keeps the focus on it', async () => {
+    const tail = (open: boolean) => {
+      const nodes = new Map(tree.nodes);
+      const mara = nodes.get('f-mara') as { member: never; children: string[] };
+      nodes.set('f-mara', { ...mara, children: ['f-tobi', 'more:f-mara'] } as never);
+      nodes.set('more:f-mara', {
+        member: tree.nodes.get('f-odo')?.member as never,
+        children: [],
+        more: { count: 3, word: 'waiting', parent: 'f-mara', open },
+      });
+      return nodes;
+    };
+    const open = new Set(['f-mara']);
+    view = await mount(canvas({ nodes: tail(true), open }));
+    await click(parts(view).card('more:f-mara'));
+    await view.render(canvas({ nodes: tail(false), open }));
+    expect(document.activeElement).toBe(parts(view).card('more:f-mara'));
   });
 });

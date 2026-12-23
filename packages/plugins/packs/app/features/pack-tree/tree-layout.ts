@@ -10,7 +10,7 @@ import { type PackNode, toneOf } from '../../lib/pack-model.ts';
 export const CARD_W = 256;
 export const CARD_H = 100;
 /** The gap between two columns holds the line and the fold button that sits on the card's right edge. */
-export const COL_GAP = 64;
+export const COL_GAP = 44;
 const ROW_GAP = 12;
 export const PAD = 16;
 
@@ -190,7 +190,8 @@ export function layoutTree(
     } else slot.set(top.id, slot.get(children[0] as string) as number);
   }
   const isMore = (id: string): boolean => nodes.get(id)?.more !== undefined;
-  if (direction === 'down') return downward(order, depthOf, chips, isMore, kids, wanted.size - drawn.size);
+  if (direction === 'down')
+    return downward(order, depthOf, chips, isMore, kids, wanted.size - drawn.size, depthOf.get(here ?? '') ?? 0);
   // A column is as wide as what stands in it: the chain above is chips, the rest cards.
   const columns = Math.max(...order.map(id => depthOf.get(id) ?? 0)) + 1;
   const colX: number[] = [];
@@ -249,7 +250,8 @@ export function layoutTree(
 /**
  * THE SAME TREE DRAWN DOWNWARDS, for a narrow canvas: one card under the other in tree order, each level stepped in by `INDENT`, the
  * rail running down the left of a parent's children and a short tick into each card. The ferrets above are chips in the lines over
- * "you are here".
+ * "you are here"; they and "you are here" stand at the left edge, NOT stepped in (the levels count from "you are here"), so the deepest
+ * levels keep room on a 390 px screen.
  */
 function downward(
   order: readonly string[],
@@ -258,6 +260,7 @@ function downward(
   isMore: (id: string) => boolean,
   kids: (id: string) => readonly string[],
   cut: number,
+  hereDepth: number,
 ): TreeLayout {
   let cursor = PAD;
   const laid = order.map((id): LaidNode => {
@@ -271,7 +274,7 @@ function downward(
       more,
       w: chip || more ? CHIP_W : CARD_W,
       h: chip || more ? CHIP_H : CARD_H,
-      x: PAD + Math.min(depth, MAX_INDENT_LEVELS) * INDENT,
+      x: PAD + Math.min(Math.max(0, depth - hereDepth), MAX_INDENT_LEVELS) * INDENT,
       y: cursor,
     };
     cursor += node.h + ROW_GAP;
@@ -287,9 +290,19 @@ function downward(
     const last = children[children.length - 1];
     if (last === undefined) continue;
     const railX = parent.x + INDENT / 2;
-    rails.push({ from: parent.id, d: `M${railX} ${parent.y + parent.h}V${last.y + last.h / 2}` });
+    // A child that stands as far left as its parent (the chain of ferrets above, then "you are here"): an arrow straight down into it.
+    const stepped = children.filter(child => child.x > railX);
+    if (stepped.length > 0)
+      rails.push({ from: parent.id, d: `M${railX} ${parent.y + parent.h}V${last.y + last.h / 2}` });
     for (const child of children)
-      links.push({ from: parent.id, to: child.id, d: `M${railX} ${child.y + child.h / 2}H${child.x - 1}` });
+      links.push({
+        from: parent.id,
+        to: child.id,
+        d:
+          child.x > railX
+            ? `M${railX} ${child.y + child.h / 2}H${child.x - 1}`
+            : `M${railX} ${parent.y + parent.h}V${child.y - 1}`,
+      });
   }
   return {
     nodes: laid,
@@ -341,8 +354,9 @@ const MARGIN = 16;
 /**
  * The view a tree OPENS at (and "Back to You are here" returns to): the whole tree when it fits at life size, else life size on
  * the asked ferret (`hereId`), in the middle of the window's height, and sideways so that it AND the ferret that started it are in
- * view (the starter's left edge at the window's left edge) — or, when both do not fit, the asked ferret's right edge at the
- * window's right edge.
+ * view: "you are here" AND its first child, whole; and as many of the ferrets above as then fit (the topmost one's left edge at the
+ * window's left edge when everything fits, else the first child's right edge at the window's right edge, so the ferrets above slide out
+ * at the LEFT and never the children at the right). "You are here" itself is never pushed out at the left.
  */
 export function openView(
   layout: TreeLayout,
@@ -375,11 +389,17 @@ export function openView(
 function openX(layout: TreeLayout, width: number, lead: LaidNode | undefined, scale: number): number {
   if (layout.width * scale <= width) return Math.max(0, (width - layout.width * scale) / 2);
   if (lead === undefined) return 0;
-  const from = layout.links.find(link => link.to === lead.id)?.from;
-  const starter = layout.nodes.find(node => node.id === from);
-  const left = (starter ?? lead).x;
-  const right = lead.x + lead.w;
-  return (right - left) * scale + 2 * MARGIN <= width ? MARGIN - left * scale : width - MARGIN - right * scale;
+  let top = lead;
+  for (;;) {
+    const up = layout.nodes.find(node => node.id === layout.links.find(link => link.to === top.id)?.from);
+    if (up === undefined) break;
+    top = up;
+  }
+  const firstChild = layout.nodes.find(node => node.id === layout.links.find(link => link.from === lead.id)?.to);
+  const right = (firstChild ?? lead).x + (firstChild ?? lead).w;
+  const everything = MARGIN - top.x * scale;
+  const slid = width - MARGIN - right * scale;
+  return Math.max((right - top.x) * scale + 2 * MARGIN <= width ? everything : slid, MARGIN - lead.x * scale);
 }
 
 /** Zooms by `factor` keeping the layout point under `anchor` (viewport coordinates) where it is. */
@@ -441,7 +461,7 @@ export function viewFollowing(layout: TreeLayout, view: View, viewport: Size, id
 
 /**
  * After a branch opens: the view moves just far enough that its FIRST child is wholly on screen, and no farther. The card that
- * was pressed (`keepId`) stays on screen too when both fit side by side; when they do not (a phone), the child wins.
+ * was pressed (`keepId`) stays on screen too, whole, with a margin at its left; when both do not fit side by side it stays whole anyway.
  */
 export function viewRevealing(layout: TreeLayout, view: View, viewport: Size, id: string, keepId: string): View {
   const child = layout.nodes.find(candidate => candidate.id === id);
@@ -449,7 +469,8 @@ export function viewRevealing(layout: TreeLayout, view: View, viewport: Size, id
   const followed = viewFollowing(layout, view, viewport, id);
   if (child === undefined || keep === undefined) return followed;
   const span = (child.x + child.w - keep.x) * view.scale + 2 * MARGIN;
-  if (span > viewport.width) return followed;
+  // Both do not fit (a narrow window, a deep level): the pressed card stays WHOLE at the left edge, and the child as far as it shows.
+  if (span > viewport.width) return { ...followed, x: MARGIN - keep.x * view.scale };
   // The pressed card's left edge must stay in (x at least this), and the child's right edge must come in (x at most that).
   const least = MARGIN - keep.x * view.scale;
   const most = viewport.width - MARGIN - (child.x + child.w) * view.scale;

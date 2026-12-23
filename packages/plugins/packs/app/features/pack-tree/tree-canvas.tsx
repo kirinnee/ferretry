@@ -107,6 +107,7 @@ export function TreeCanvas({
   const frame = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(420);
+  const [width, setWidth] = useState(0);
   const [view, setView] = useState<View>({ x: 0, y: 0, scale: 1 });
   const viewRef = useRef(view);
   viewRef.current = view;
@@ -114,7 +115,8 @@ export function TreeCanvas({
   layoutRef.current = layout;
   const size = useCallback((): Size => {
     const box = frame.current?.getBoundingClientRect();
-    return { width: box?.width ?? 0, height: box?.height ?? height };
+    // The height is the state (what the frame is drawn at next), never the DOM's, which still shows the last drawing's.
+    return { width: box?.width ?? 0, height };
   }, [height]);
   // HEIGHT: a wide canvas is the window minus what stands above it (at least 420 px) and no taller than the tree itself; a phone's is at most
   // 60 % of the window, so a strip of page is always left to hold.
@@ -134,6 +136,7 @@ export function TreeCanvas({
         setDirection(next);
       }
       setTouch(touch);
+      setWidth(Math.round(width));
       setHeight(
         Math.round(
           phone ? Math.min(treeHeight, window_ * 0.6) : Math.min(treeHeight, Math.max(420, window_ - top - 56)),
@@ -145,9 +148,13 @@ export function TreeCanvas({
     return () => window.removeEventListener('resize', measure);
   }, [treeHeight]);
   /** Every move goes through here, so none can leave the window without a card. */
+  // Once the reader has moved the view (or asked for one), the canvas no longer re-opens it by itself when its own height settles.
+  const userMoved = useRef(false);
   const move = useCallback(
-    (next: (current: View) => View): void =>
-      setView(current => keepInView(current, next(current), layoutRef.current, size())),
+    (next: (current: View) => View): void => {
+      userMoved.current = true;
+      setView(current => keepInView(current, next(current), layoutRef.current, size()));
+    },
     [size],
   );
   const opened = useRef(false);
@@ -165,18 +172,29 @@ export function TreeCanvas({
     if (box.width <= 0 || layout.nodes.length === 0 || !opened.current) return;
     setView(current => (cardInView(layout, current, box) ? current : openView(layout, box, here, direction)));
   }, [layout, size, here, direction]);
-  const back = useCallback(
-    () => setView(openView(layoutRef.current, size(), here, direction)),
-    [size, here, direction],
-  );
-  const fit = useCallback(() => setView(fitView(layoutRef.current, size())), [size]);
+  // The height is measured after the first drawing, so the opening view is made again, once it has settled, until the reader moves.
+  useEffect(() => {
+    if (!opened.current || userMoved.current || measuredDirection.current !== direction) return;
+    // The new height is the state, not yet the DOM: the view is made for it.
+    setView(openView(layoutRef.current, { width: width > 0 ? width : size().width, height }, here, direction));
+  }, [height, width, size, here, direction]);
+  const back = useCallback(() => {
+    userMoved.current = true;
+    setView(openView(layoutRef.current, size(), here, direction));
+  }, [size, here, direction]);
+  const fit = useCallback(() => {
+    userMoved.current = true;
+    setView(fitView(layoutRef.current, size()));
+  }, [size]);
   const middle = (): Point => {
     const box = size();
     return { x: box.width / 2, y: box.height / 2 };
   };
 
   // FOLDING keeps the pressed card where it is on the screen.
-  const hold = useRef<{ id: string; x: number; y: number; before?: ReadonlySet<string> } | undefined>(undefined);
+  const hold = useRef<{ id: string; x: number; y: number; before?: ReadonlySet<string>; chip?: string } | undefined>(
+    undefined,
+  );
   const toggle = useCallback(
     (id: string): void => {
       // Unfolding the waiting ones holds the parent they hang from, not the chip that is about to go.
@@ -188,8 +206,16 @@ export function TreeCanvas({
         holding === id || folded?.open === true
           ? undefined
           : new Set(layoutRef.current.nodes.map(candidate => candidate.id));
+      userMoved.current = true;
       if (node !== undefined)
-        hold.current = { id: holding, x: node.x, y: node.y, ...(before === undefined ? {} : { before }) };
+        hold.current = {
+          id: holding,
+          x: node.x,
+          y: node.y,
+          ...(before === undefined ? {} : { before }),
+          // Folding the waiting ones again brings the chip itself into view (and keeps the focus on it).
+          ...(folded?.open === true ? { chip: id } : {}),
+        };
       onToggle(id);
     },
     [onToggle, nodes],
@@ -200,11 +226,11 @@ export function TreeCanvas({
     hold.current = undefined;
     const node = layout.nodes.find(candidate => candidate.id === held.id);
     if (node === undefined) return;
-    const child = layout.links.find(
-      link => link.from === held.id && (held.before === undefined || !held.before.has(link.to)),
-    )?.to;
+    const child =
+      held.chip ??
+      layout.links.find(link => link.from === held.id && (held.before === undefined || !held.before.has(link.to)))?.to;
     // The chip that had the focus is gone: the first ferret it folded in has it now.
-    if (held.before !== undefined && child !== undefined)
+    if ((held.before !== undefined || held.chip !== undefined) && child !== undefined)
       frame.current
         ?.querySelector<HTMLElement>(`[data-pack-node="${CSS.escape(child)}"]`)
         ?.focus({ preventScroll: true });
@@ -333,6 +359,7 @@ export function TreeCanvas({
   const onFocus = (event: React.FocusEvent): void => {
     const id = (event.target as HTMLElement).getAttribute('data-pack-node');
     if (id === null || (lastInput.current !== 'key' && !focusVisible(event.target as HTMLElement))) return;
+    userMoved.current = true;
     setView(current => viewFollowing(layoutRef.current, current, size(), id));
   };
   const onKeyDown = (event: KeyboardEvent): void => {
