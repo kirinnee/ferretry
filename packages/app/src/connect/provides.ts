@@ -103,6 +103,11 @@ export interface CarrierDialer {
 export interface CarrierControl {
   /** The request paths that are carrier control, matched exactly. */
   readonly paths: readonly string[];
+  /**
+   * Whether one more request rides this lane right now: asked per request, for a request that is control only while the
+   * chosen carrier cannot carry it (the unlock of a machine whose lock keeps that carrier from being introduced).
+   */
+  readonly rides?: (daemon: PairedDaemon, method: string, path: string) => boolean;
   /** A dial over the introducing carriers only, or `undefined` when none reaches this daemon. */
   dial(daemon: PairedDaemon): CarrierDial | undefined;
 }

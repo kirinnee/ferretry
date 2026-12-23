@@ -23,6 +23,12 @@ export type IntroducerRequest = (path: string, init?: RequestInit) => Promise<Re
 /** The routes an introducer request may name, by `<method> <path>`. */
 const INTRODUCED_ROUTES: ReadonlySet<string> = new Set(['GET /v1/tunnel', 'PUT /v1/tunnel', 'POST /v1/webrtc/offer']);
 
+/**
+ * The refusal code of a machine that wants its unlock (Gate's `UNLOCK_REQUIRED_CODE`). Matched by value: Connections' app
+ * half does not consume Gate's contract; its test refuses with Gate's own constant.
+ */
+const UNLOCK_REQUIRED_CODE = 'unlock_required';
+
 /** Said when a request names a route that is not carrier control. */
 const NOT_INTRODUCED = 'only carrier-control routes may be asked over an introducer';
 
@@ -32,9 +38,9 @@ const jsonResponse = (body: unknown, status: number): Response =>
 /**
  * A client's call, as the response the daemon gave. An answer comes back with the status the daemon gave it (a `202` held
  * for the owner stays a `202`; a refusal carries the daemon's own sentence in `error`); a call that never got an
- * answer rejects, as a failed request does.
+ * answer rejects, as a failed request does. `answered` is told whether the machine refused it for want of an unlock.
  */
-function introducerRequest(client: PluginClient): IntroducerRequest {
+function introducerRequest(client: PluginClient, answered: (locked: boolean) => void): IntroducerRequest {
   return async (path, init = {}) => {
     const method = (init.method ?? 'GET').toUpperCase();
     const route = `${method} ${path}`;
@@ -48,12 +54,18 @@ function introducerRequest(client: PluginClient): IntroducerRequest {
       };
       // The daemon's own status goes back with its body: a `202` (a tunnel switch held for the owner) is not a `200`.
       // A client that can only hand over the body (`call`) has no status to keep, so its answer is a 200.
-      if (client.callWithStatus === undefined) return jsonResponse(await client.call(route, call), 200);
+      if (client.callWithStatus === undefined) {
+        const answer = await client.call(route, call);
+        answered(false);
+        return jsonResponse(answer, 200);
+      }
       const answer = await client.callWithStatus(route, call);
+      answered(false);
       return jsonResponse(answer.body, answer.status);
     } catch (error) {
       // A refusal is the daemon's answer; anything else (a carrier that ended, a deadline) is no answer at all.
       if (error instanceof DaemonCallError && error.carrier !== true) {
+        answered(error.code === UNLOCK_REQUIRED_CODE);
         return jsonResponse({ error: error.message, code: error.code }, error.status);
       }
       throw error;
@@ -64,6 +76,8 @@ function introducerRequest(client: PluginClient): IntroducerRequest {
 /** The clients Connections' half holds, per paired daemon. */
 export class IntroducerRegistry {
   readonly #clients = new Map<string, PluginClient>();
+  /** The machines that refused their last introducer request because this device has not unlocked them. */
+  readonly #locked = new Set<string>();
 
   /** Holds `client` for `daemonId` until the returned release; a later attach for the same daemon replaces it. */
   attach(daemonId: string, client: PluginClient): () => void {
@@ -95,6 +109,15 @@ export class IntroducerRegistry {
   /** The request for this daemon, or `undefined` while no half of Connections holds a client for it. */
   request(daemonId: string): IntroducerRequest | undefined {
     const client = this.#clients.get(daemonId);
-    return client === undefined ? undefined : introducerRequest(client);
+    if (client === undefined) return undefined;
+    return introducerRequest(client, locked => {
+      if (locked) this.#locked.add(daemonId);
+      else this.#locked.delete(daemonId);
+    });
+  }
+
+  /** Whether the machine's lock is what keeps a carrier from being introduced: what it answered last, never a guess. */
+  locked(daemonId: string): boolean {
+    return this.#locked.has(daemonId);
   }
 }

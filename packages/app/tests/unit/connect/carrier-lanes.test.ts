@@ -68,6 +68,22 @@ describe('the carrier-control lane', () => {
     expect(carried.slice(-2)).toEqual(['main closed', 'control closed']);
   });
 
+  test('a request the carrier says rides the lane now does, asked per request; a later one rides the main lane again', async () => {
+    const carried: string[] = [];
+    let locked = true;
+    const lanes = new ControlLaneTransport(
+      recording('main', carried),
+      new Set(['/v1/tunnel']),
+      () => recording('control', carried),
+      (method, path) => locked && method === 'POST' && path === '/v1/unlock',
+    );
+    await lanes.request({ method: 'POST', path: '/v1/unlock' });
+    await lanes.request({ method: 'GET', path: '/v1/unlock' });
+    locked = false;
+    await lanes.request({ method: 'POST', path: '/v1/unlock' });
+    expect(carried).toEqual(['control POST /v1/unlock', 'main GET /v1/unlock', 'main POST /v1/unlock']);
+  });
+
   test('R634 a control request with no introducer to ride is refused with today’s sentence, never sent elsewhere', async () => {
     const carried: string[] = [];
     const lanes = new ControlLaneTransport(recording('main', carried), new Set(['/v1/tunnel']), () => undefined);

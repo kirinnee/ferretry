@@ -120,6 +120,27 @@ export const WITHDRAWN_CARRIER_REASON = 'this rendezvous is not named in the car
 const CONTROL_PATHS: readonly string[] = Object.freeze(['/v1/tunnel', '/v1/webrtc/offer']);
 
 /**
+ * EVERY REQUEST AN UNLOCK NEEDS, and nothing else: Access's `unlockCeremony`, what its prompt reads, and the plugin list. A locked
+ * machine refuses the WebRTC offer and the tunnel lookup, so under "WebRTC only" and "Tunnel only" the unlock would wait
+ * for the carrier that waits for the unlock. While that is so these ride {@link CarrierRouter.control}, the way the
+ * offer went. Each is a route the machine already answers before an unlock.
+ */
+const UNLOCK_REQUESTS: ReadonlySet<string> = new Set([
+  // The shell lends the prompt no client before it has read which plugins run there: without it no press sends anything.
+  'GET /v1/plugins',
+  // How long the unlock lasts, and whether this device holds a passkey or may add its first one.
+  'GET /v1/security',
+  'GET /v1/passkeys',
+  // The unlock, and the report of a passkey sheet that failed.
+  'POST /v1/unlock/options',
+  'POST /v1/unlock',
+  'POST /v1/passkeys/failure',
+  // A device with no passkey adds its first one in the same press.
+  'POST /v1/passkeys/options',
+  'POST /v1/passkeys',
+]);
+
+/**
  * How long one tunnel lookup's answer stands before a walk may ask again (R636).
  *
  * Every panel of an open page walks on its own, and under "Tunnel only" with the tunnel down each of them would ask the
@@ -185,6 +206,8 @@ export interface CarrierRouterDependencies extends CarrierSocketDependencies {
    * and WebRTC's signalling. `undefined` while no half of Connections holds a client for that machine.
    */
   readonly introduce?: (daemonId: string) => IntroducerRequest | undefined;
+  /** Whether the machine refused its last introducer request because this device has not unlocked it. Absent: never. */
+  readonly introducerLocked?: (daemonId: string) => boolean;
   /** Told a tunnel a lookup found, so the stored set keeps it for the next load (R635). */
   readonly learned?: (daemonId: string, tunnel: TunnelCarrier) => void;
   /** Whether the machine itself said its tunnel is switched off — the reason "Tunnel only" names first. */
@@ -521,8 +544,20 @@ export class CarrierRouter {
       id: 'connections',
       order: 0,
       dial: daemon => this.dial(daemon),
-      control: { paths: CONTROL_PATHS, dial: daemon => this.control(daemon) },
+      control: {
+        paths: CONTROL_PATHS,
+        rides: (daemon, method, path) => this.#unlocksOverIntroducer(daemon.daemon, method, path),
+        dial: daemon => this.control(daemon),
+      },
     };
+  }
+
+  /** An unlock request, under a choice that has no way to the machine until the machine is unlocked. */
+  #unlocksOverIntroducer(daemonId: string, method: string, path: string): boolean {
+    if (!UNLOCK_REQUESTS.has(`${method} ${path}`)) return false;
+    const preference = this.#preference(daemonId);
+    if (preference !== 'webrtc' && preference !== 'tunnel') return false;
+    return this.deps.introducerLocked?.(daemonId) === true;
   }
 
   /**
@@ -1044,7 +1079,11 @@ export class CarrierRouter {
     if (held !== undefined && now - held.at < TUNNEL_LOOKUP_REUSE_MS) return await held.answer;
     const answer = this.#readTunnel(request).catch(() => undefined);
     entry.lookup = { at: now, answer };
-    return await answer;
+    const found = await answer;
+    // A locked machine's refusal is not an answer about its tunnel: it is asked again as soon as it is unlocked.
+    if (found === undefined && this.deps.introducerLocked?.(daemon.daemon) === true && entry.lookup?.answer === answer)
+      entry.lookup = undefined;
+    return found;
   }
 
   async #readTunnel(request: IntroducerRequest): Promise<TunnelCarrier | undefined> {
