@@ -681,6 +681,29 @@ describe('the machine agent browser — a person and an agent at once', () => {
     screen.detach();
   });
 
+  it('should let a press through on a page nobody ever laid out, whatever size its picture says', async () => {
+    // Arrange
+    const { tabs, service } = harness();
+    await service.act('s1', { action: 'new-page' });
+    const screen = await attach(service, 's1', () => undefined);
+
+    // Act
+    await service.dispatchHumanInput(
+      's1',
+      { kind: 'mouse', type: 'mousePressed', x: 1, y: 2 },
+      screen.viewer,
+      undefined,
+      {
+        width: 1024,
+        height: 768,
+      },
+    );
+
+    // Assert — there is no recorded size for the picture to disagree with
+    should(tabs.inputs).have.length(1);
+    screen.detach();
+  });
+
   it('should not drop a key or text because of the size of a picture', async () => {
     // Arrange
     const { tabs, service } = harness();

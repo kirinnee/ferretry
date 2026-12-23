@@ -836,8 +836,9 @@ export class BrowserSessionService implements BrowserSubsystem {
     // would land on something else in it, so it is dropped (as for a page id), never moved. A screen that names none (an older app) is
     // counted as before.
     if (layout !== undefined && input.kind === 'mouse') {
-      const now = run.viewports.get(pageId) ?? DEFAULT_BROWSER_VIEWPORT;
-      if (now.width !== layout.width || now.height !== layout.height) {
+      // A page nobody ever laid out has no size on record (it is as the browser opened it), so there is nothing a press could disagree with.
+      const now = run.viewports.get(pageId);
+      if (now !== undefined && (now.width !== layout.width || now.height !== layout.height)) {
         // A release the page is waiting for is sent where the press was last seen, so no button is left down; anything else is dropped.
         const held = screen.heldPointer;
         if (input.type === 'mouseReleased' && held !== undefined) {
