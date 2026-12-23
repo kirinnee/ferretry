@@ -23,6 +23,12 @@ export interface SessionMoney {
   readonly childrenPartial: boolean;
   /** How many members (this ferret included) have no figure yet. */
   readonly unseen: number;
+  /** This ferret made calls and none had a price: there is no price to count with, which is not the same as not counted yet. */
+  readonly ownNoPrice: boolean;
+  /** No member has a price and some made calls without one. */
+  readonly totalNoPrice: boolean;
+  /** Something is still settling: a member not read yet or only in part, or this ferret ended with no final row yet. Read again soon. */
+  readonly settling: boolean;
   /** Something of this tree is still running: every figure is "so far". */
   readonly running: boolean;
   /** This ferret itself is still running. */
@@ -38,6 +44,11 @@ const known = (member: CostSession): boolean => {
   if (kind === 'unpriced') return false;
   return !(kind === 'none' && member.status === 'partial');
 };
+
+/** The member made calls and not one had a price. */
+const unpricedCalls = (member: CostSession): boolean =>
+  member.total !== null &&
+  figureKind({ calls: member.total.calls, unpricedCalls: member.total.unpricedCalls }) === 'unpriced';
 
 const floored = (member: CostSession): boolean =>
   member.total !== null &&
@@ -68,51 +79,81 @@ const figureOf = (
   return last === undefined ? { micros: null, floor: false } : { micros: last, floor: true };
 };
 
-/**
- * The money of `id` and everything under it, ONE entry per id. `own` is the better figure of this ferret when the caller has one (an
- * ended ferret's final row of the index: exact, where the route's is a fold). `previous` is what each id showed last: an id the route
- * cannot state now keeps it, said as a floor, so a total never falls when a member ends. `undefined` when the route does not name
- * the ferret at all.
- */
-export const sessionMoney = (
-  cost: LiveCost,
-  id: string,
-  own?: Figure,
-  previous?: ReadonlyMap<string, number>,
+/** What the caller knows besides the cost route's answer. */
+export interface MoneyHints {
+  /** This ferret's better figure when it has one (an ended ferret's final row of the index: exact, where the route's is a fold). */
+  readonly own?: Figure;
+  /** What each id showed last: an id nothing can state now keeps it, as a floor, so a total never falls. A 0 is never kept. */
+  readonly previous?: ReadonlyMap<string, number>;
   /** The FINAL rows of the index below this ferret (ended, from `{tree=<id>}`): they beat the route's total for a ferret it names as ended, and add the ones it cannot name (archived). */
-  finalRows: ReadonlyMap<string, number | null> = new Map(),
-): SessionMoney | undefined => {
+  readonly finalRows?: ReadonlyMap<string, number | null>;
+  /** The tree read failed or was cut: archived ferrets may be missing, so the total is a floor. */
+  readonly treeIncomplete?: boolean;
+}
+
+/**
+ * The money of `id` and everything under it, ONE entry per id. `undefined` when the route does not name the ferret at all.
+ */
+export const sessionMoney = (cost: LiveCost, id: string, hints: MoneyHints = {}): SessionMoney | undefined => {
+  const { own, previous, finalRows = new Map<string, number | null>(), treeIncomplete = false } = hints;
   const self = cost.sessions.find(member => String(member.id) === id);
   if (self === undefined) return undefined;
   const others = cost.sessions.filter(member => member !== self);
   const mine = figureOf(self, own, previous);
   // Ended and no final row yet: the route's total may have been read while it still worked, so the last requests can be missing.
-  const mineFloor = mine.floor || (own === undefined && self.state === 'stopped' && mine.micros !== null);
+  const mineFinalMissing = own === undefined && self.state === 'stopped';
+  const mineFloor = mine.floor || (mineFinalMissing && mine.micros !== null);
   const named = new Set(cost.sessions.map(member => String(member.id)));
   const rest = others.map(member => {
     const row = member.state === 'stopped' ? finalRows.get(String(member.id)) : undefined;
     const better = row === undefined || row === null ? undefined : { micros: row, floor: false };
     return { member, figure: figureOf(member, better, previous) };
   });
-  // Ended ferrets the route cannot name (archived 72 hours after they ended) stand for themselves by their rows.
-  const archived = [...finalRows].filter(([rowId]) => rowId !== id && !named.has(rowId));
-  for (const [rowId, micros] of archived)
-    rest.push({ member: { id: rowId } as unknown as CostSession, figure: { micros, floor: false } });
+  // Ended ferrets the route cannot name (archived 72 hours after they ended) stand for themselves by their rows; a row with no
+  // price keeps the last figure, as a floor.
+  const standing: { readonly id: string; readonly figure: Figure }[] = [];
+  for (const [rowId, micros] of finalRows) {
+    if (rowId === id || named.has(rowId)) continue;
+    const last = previous?.get(rowId);
+    standing.push({
+      id: rowId,
+      figure:
+        micros !== null
+          ? { micros, floor: false }
+          : last === undefined
+            ? { micros: null, floor: false }
+            : { micros: last, floor: true },
+    });
+  }
+  // An id shown before that neither the route nor a row states now (archived between two reads, a tree read that failed): it stays
+  // with its last figure, as a floor, so the sum does not fall without a word.
+  for (const [lastId, last] of previous ?? [])
+    if (lastId !== id && !named.has(lastId) && !finalRows.has(lastId))
+      standing.push({ id: lastId, figure: { micros: last, floor: true } });
+  const everyone = [...rest.map(each => ({ id: String(each.member.id), figure: each.figure })), ...standing];
   const childrenPartial = cost.coverage.omitted > 0 || cost.coverage.notAsked > 0;
-  const unseen = (mine.micros === null ? 1 : 0) + rest.filter(each => each.figure.micros === null).length;
-  const parts = [mine, ...rest.map(each => each.figure)].flatMap(figure =>
+  const unseen = (mine.micros === null ? 1 : 0) + everyone.filter(each => each.figure.micros === null).length;
+  const parts = [mine, ...everyone.map(each => each.figure)].flatMap(figure =>
     figure.micros === null ? [] : [figure.micros],
   );
+  const settling =
+    mineFinalMissing ||
+    unseen > 0 ||
+    cost.sessions.some(member => member.status === 'pending' || member.status === 'partial');
   return {
     ownMicros: mine.micros,
     ownFloor: mineFloor,
     totalMicros: parts.length === 0 ? null : parts.reduce((sum, micros) => sum + micros, 0),
-    totalFloor: mineFloor || unseen > 0 || rest.some(each => each.figure.floor) || childrenPartial,
-    children: rest.length,
+    totalFloor:
+      mineFloor || unseen > 0 || everyone.some(each => each.figure.floor) || childrenPartial || treeIncomplete,
+    children: everyone.length,
     childrenPartial,
     unseen,
+    settling,
+    ownNoPrice: mine.micros === null && unpricedCalls(self),
+    totalNoPrice: parts.length === 0 && cost.sessions.some(unpricedCalls),
     running: cost.sessions.some(member => member.state !== 'stopped'),
     ownRunning: self.state !== 'stopped',
-    micros: new Map([[id, mine.micros], ...rest.map(each => [String(each.member.id), each.figure.micros] as const)]),
+    micros: new Map([[id, mine.micros], ...everyone.map(each => [each.id, each.figure.micros] as const)]),
   };
 };

@@ -86,9 +86,8 @@ export interface SessionAnalyticsSurfaceProps {
 
 /** At most one read per this long on events: a burst of them is one read. */
 const REREAD_MS = 2_500;
-/** A ferret that is running is read again this long AFTER the last read ended; one that ended but is not indexed yet, less often. */
+/** A ferret that is running is read again this long AFTER the last read ended; one that is only settling (ended, children pending), three times as long (30 s). */
 const LIVE_POLL_MS = 10_000;
-const ENDING_POLL_MS = 30_000;
 
 /** The scrolling content only; the side pane owns the titlebar and close chrome. */
 export function SessionAnalyticsSurface({
@@ -136,7 +135,12 @@ type CostState =
   | { readonly status: 'loading' }
   | { readonly status: 'error'; readonly error: string }
   /** Not in the index and no figure from the cost route. `ferret`: running, ended, or that this page could not tell. */
-  | { readonly status: 'not-counted'; readonly ferret: 'running' | 'ended' | 'unknown' }
+  | {
+      readonly status: 'not-counted';
+      readonly ferret: 'running' | 'ended' | 'unknown';
+      /** The cost route answered (it is reading this ferret now), so the page can say its cost is being read. */
+      readonly routeAnswered: boolean;
+    }
   /**
    * Counted. `row` is the ferret's own row of the index (its tokens, model split and context; absent while it has none).
    * `money` is the money of the ferret and everything under it, ONE source per id (see `sessionMoney`); absent only when the
@@ -228,6 +232,7 @@ function SessionCostBody({
   const onScreenNow = useRef(onScreen);
   onScreenNow.current = onScreen;
   const missed = useRef(false);
+  const wasHidden = useRef(false);
   const waiting = useRef<(() => void) | undefined>(undefined);
   const reading = useRef(false);
   const again = useRef(false);
@@ -254,8 +259,14 @@ function SessionCostBody({
     }, rereadMs);
   }, [readAgain, rereadMs]);
   useEffect(() => {
-    if (!onScreen || !missed.current) return;
+    if (!onScreen) {
+      wasHidden.current = true;
+      return;
+    }
+    // Shown again after being hidden: read at once, not after another wait.
+    if (!missed.current && !wasHidden.current) return;
     missed.current = false;
+    wasHidden.current = false;
     readAgain();
   }, [onScreen, readAgain]);
   useEffect(() => {
@@ -272,14 +283,20 @@ function SessionCostBody({
     };
   }, [client, sessionId, wake]);
 
+  const settlingMs = liveMs * 3;
+  const settlingMs = liveMs * 3;
   const pollMs =
     state.status === 'ready' && state.live
       ? liveMs
       : state.status === 'not-counted' && state.ferret === 'running'
         ? liveMs
         : state.status === 'not-counted' && state.ferret === 'ended'
-          ? ENDING_POLL_MS
-          : undefined;
+          ? settlingMs
+          : state.status === 'ready' && state.money?.settling === true
+            ? settlingMs
+            : state.status === 'error'
+              ? settlingMs
+              : undefined;
   useEffect(() => {
     if (pollMs === undefined || !onScreen) return;
     return browserClock.after(readAgain, pollMs);
@@ -288,6 +305,7 @@ function SessionCostBody({
   // What the page showed last, so a figure never falls to nothing when a read cannot state it (said as "at least").
   const lastRow = useRef<AnalyticsRawSession | undefined>(undefined);
   const lastMicros = useRef(new Map<string, number>());
+  const lastReady = useRef<Extract<CostState, { status: 'ready' }> | undefined>(undefined);
 
   useEffect(() => {
     let current = true;
@@ -337,18 +355,27 @@ function SessionCostBody({
       const money =
         cost === undefined
           ? undefined
-          : sessionMoney(
-              cost,
-              sessionId,
-              final ? { micros: usable.equivalentApiCostUsdMicros, floor: false } : undefined,
-              lastMicros.current,
-              below,
-            );
+          : sessionMoney(cost, sessionId, {
+              ...(final ? { own: { micros: usable.equivalentApiCostUsdMicros, floor: false } } : {}),
+              previous: lastMicros.current,
+              finalRows: below,
+              treeIncomplete: tree === undefined || (tree.kind === 'raw' && tree.truncated),
+            });
       if (money !== undefined)
-        for (const [id, micros] of money.micros) if (micros !== null) lastMicros.current.set(id, micros);
+        // A 0 is never remembered: it would come back as a floor of "at least $0.00".
+        for (const [id, micros] of money.micros) if (micros !== null && micros > 0) lastMicros.current.set(id, micros);
       if (money === undefined) {
         // The cost route could not answer: the row and its tree, as the page always read them.
-        if (shown === undefined) return { status: 'not-counted', ferret: await ferretStateOf(client, sessionId) };
+        // The route failed for a round: money shown before stays, said as "at least", and the page goes on reading as it did. The
+        // rows and their tree are the fallback only when the route never answered.
+        const before = lastReady.current;
+        if (before?.money !== undefined)
+          return {
+            ...before,
+            money: { ...before.money, ownFloor: before.money.ownMicros !== null, totalFloor: true },
+          };
+        if (shown === undefined)
+          return { status: 'not-counted', ferret: await ferretStateOf(client, sessionId), routeAnswered: false };
         return {
           status: 'ready',
           cost: sessionCost(
@@ -362,14 +389,16 @@ function SessionCostBody({
         };
       }
       if (shown === undefined && money.ownMicros === null)
-        return { status: 'not-counted', ferret: money.ownRunning ? 'running' : 'ended' };
-      return {
+        return { status: 'not-counted', ferret: money.ownRunning ? 'running' : 'ended', routeAnswered: true };
+      const ready = {
         status: 'ready',
         cost: shown === undefined ? undefined : sessionCost(shown, [], false),
         money,
         live: money.running || shown?.state === 'running',
         mayHaveArchived: shown !== undefined && startedLongAgo(shown),
-      };
+      } as const;
+      lastReady.current = ready;
+      return ready;
     };
     load()
       .then(
@@ -382,6 +411,7 @@ function SessionCostBody({
           // first read that fails says so.
           if (isGrantRefusal(reason)) {
             lastRow.current = undefined;
+            lastReady.current = undefined;
             lastMicros.current.clear();
             setState({ status: 'error', error: analyticsErrorMessage(reason) });
             return;
@@ -416,7 +446,11 @@ function SessionCostBody({
       <div className="justify-self-end">
         <DataViewSwitch />
       </div>
-      <div aria-live="polite" aria-busy={state.status === 'loading'} className="grid min-w-0 gap-md">
+      <div
+        aria-live={state.status === 'ready' ? 'off' : 'polite'}
+        aria-busy={state.status === 'loading'}
+        className="grid min-w-0 gap-md"
+      >
         {state.status === 'loading' && <Loading kind="panel" label="Reading this session's cost…" />}
         {state.status === 'error' && (
           <p role="alert" className="m-0 text-meta text-err">
@@ -427,7 +461,9 @@ function SessionCostBody({
           <>
             <p className="m-0 text-cell text-muted" data-not-counted={state.ferret}>
               {state.ferret === 'running'
-                ? 'This ferret is still running. Its cost comes here when it ends. Time counts live.'
+                ? state.routeAnswered
+                  ? 'This ferret is still running. Its cost is being read. Time counts live.'
+                  : 'This ferret is still running. Its cost comes here when it ends. Time counts live.'
                 : state.ferret === 'ended'
                   ? 'Not counted yet. It comes with the next read.'
                   : 'Not counted yet. Whether this ferret is still running could not be read.'}
@@ -491,8 +527,12 @@ function CostFigure({
 }
 
 /** A sum of money in words: "At least" when it leaves something out, "Not known yet" when no priced call stands behind it. */
-const moneyWords = (micros: number | null, floor: boolean): string =>
-  micros === null ? 'Not known yet' : `${floor ? 'At least ' : ''}${formatUsd(micros)}`;
+const moneyWords = (micros: number | null, floor: boolean, noPrice = false): string => {
+  // A 0 that is only a floor says nothing: "At least $0.00" is no figure. Calls with no price are said as that, not as unread.
+  if (micros === null || (floor && micros === 0)) return noPrice ? 'No price known' : 'Not known yet';
+  if (floor && micros < 10_000) return 'Less than $0.01 so far';
+  return `${floor ? 'At least ' : ''}${formatUsd(micros)}`;
+};
 
 function SessionCostFigures({
   cost,
@@ -537,7 +577,7 @@ function SessionCostFigures({
                   ? 'Not known yet'
                   : 'Unpriced'
                 : formatUsd(own)
-              : moneyWords(own, money.ownFloor)
+              : moneyWords(own, money.ownFloor, money.ownNoPrice)
           }
           note={
             session === undefined || session.tokens === null
@@ -551,7 +591,7 @@ function SessionCostFigures({
           value={
             money === undefined
               ? formatUsd(cost?.withChildrenMicros ?? 0)
-              : moneyWords(money.totalMicros, money.totalFloor)
+              : moneyWords(money.totalMicros, money.totalFloor, money.totalNoPrice)
           }
           note={`${childrenCount}${childrenPartial ? '+' : ''} child${childrenCount === 1 ? '' : 'ren'}${
             unseen > 0 ? `, ${unseen} not counted yet` : ''
@@ -560,11 +600,12 @@ function SessionCostFigures({
         />
       </div>
       {cost !== undefined &&
+        cost.session.equivalentApiCostUsdMicros !== null &&
         (cool ? (
           <>
             <CostDonut
               childrenPartial={cost.childrenPartial}
-              label="Equivalent cost by model"
+              label="This ferret by model"
               shares={cost.models}
               unpriced={cost.unpriced}
             />
@@ -578,7 +619,7 @@ function SessionCostFigures({
             />
           </>
         ) : (
-          <CostSplit label="Equivalent cost by model" shares={cost.models} unpriced={cost.unpriced} />
+          <CostSplit label="This ferret by model" shares={cost.models} unpriced={cost.unpriced} />
         ))}
       {treeSo && (
         <p className="m-0 text-meta text-muted" data-live-note="">
@@ -587,7 +628,7 @@ function SessionCostFigures({
             : 'A ferret under this one is still running, so the total grows. It is read again by itself.'}
         </p>
       )}
-      {money !== undefined && mayHaveArchived && (
+      {(money === undefined || mayHaveArchived) && (
         <p className="m-0 text-2xs text-muted" data-archived-note="">
           Helpers archived earlier are not counted here.
         </p>

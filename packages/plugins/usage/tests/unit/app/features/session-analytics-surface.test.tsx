@@ -561,6 +561,7 @@ describe('SessionAnalyticsSurface', () => {
         row: ReturnType<typeof rawRow> | undefined;
         members: readonly Member[];
         coverage?: Record<string, number>;
+        failCost?: boolean;
       },
       extra: Partial<Parameters<typeof SessionAnalyticsSurface>[0]> = {},
       connection = daemonA,
@@ -569,7 +570,10 @@ describe('SessionAnalyticsSurface', () => {
       const asks: unknown[] = [];
       const base = fakeClient({
         [FERRET]: { id: 'root', name: 'Marin', state: 'working' },
-        [COST]: () => liveCost(world.members, world.coverage),
+        [COST]: () => {
+          if (world.failCost === true) throw new DaemonResponseError(503, 'busy');
+          return liveCost(world.members, world.coverage);
+        },
       });
       const heard = hearingOver(base);
       const renderer = mount(
@@ -746,8 +750,100 @@ describe('SessionAnalyticsSurface', () => {
     it('says a ferret the route does not name or has not read is not counted yet, with the Time link', async () => {
       const page = live({ row: undefined, members: [{ id: 'root', state: 'working', micros: null }] });
       await settle();
-      expect(text(page.renderer)).toContain('This ferret is still running. Its cost comes here when it ends.');
+      expect(text(page.renderer)).toContain('This ferret is still running. Its cost is being read.');
+      expect(text(page.renderer)).not.toContain('comes here when it ends');
       expect(page.renderer.root.findAll(node => node.props['data-open-time'] === '')).toHaveLength(1);
+    });
+
+    it('keeps what it showed, as at least, when the cost route fails for one round (with a child, and with an ended parent)', async () => {
+      const world: { row: ReturnType<typeof rawRow> | undefined; members: readonly Member[]; failCost?: boolean } = {
+        row: RUNNING_ROW,
+        members: [ROOT_WORKING, KID_WORKING],
+      };
+      const page = live(world);
+      await settle();
+      expect(text(page.renderer)).toContain('$3.50');
+      world.failCost = true;
+      page.heard.emit(FerretsChanged, { ferret: 'root', generation: 1 });
+      await pause();
+      expect(text(page.renderer)).toContain('At least $3.50');
+      expect(text(page.renderer)).toContain('1 child');
+      expect(text(page.renderer)).toContain('With children so far');
+      // The parent has ended and a child still runs: the page goes on saying so, and goes on reading.
+      const ended: { row: ReturnType<typeof rawRow> | undefined; members: readonly Member[]; failCost?: boolean } = {
+        row: ENDED_ROW,
+        members: [{ id: 'root', state: 'stopped', micros: 2_700_000 }, KID_WORKING],
+      };
+      const second = live(ended, { liveMs: 15 });
+      await settle();
+      ended.failCost = true;
+      const before = second.calls.filter(call => call.route === COST).length;
+      await pause(120);
+      expect(text(second.renderer)).toContain('With children so far');
+      expect(second.calls.filter(call => call.route === COST).length).toBeGreaterThan(before);
+    });
+
+    it('keeps a child that the route no longer names (archived between two reads), as at least', async () => {
+      const world = {
+        row: RUNNING_ROW as ReturnType<typeof rawRow> | undefined,
+        members: [ROOT_WORKING, KID_WORKING] as readonly Member[],
+      };
+      const page = live(world);
+      await settle();
+      expect(text(page.renderer)).toContain('$3.50');
+      world.members = [ROOT_WORKING];
+      page.heard.emit(InsightsChanged, {});
+      await pause();
+      expect(text(page.renderer)).toContain('At least $3.50');
+      expect(text(page.renderer)).toContain('1 child');
+    });
+
+    it('never turns a zero into At least $0.00: a true 0 stays 0, a partial read after it is not known yet', async () => {
+      const world = {
+        row: RUNNING_ROW as ReturnType<typeof rawRow> | undefined,
+        members: [{ id: 'root', state: 'working', micros: 0, calls: 0 }] as readonly Member[],
+      };
+      const page = live(world);
+      await settle();
+      expect(text(page.renderer)).toContain('$0.00');
+      world.members = [{ id: 'root', state: 'working', status: 'partial', micros: 0, calls: 0 }];
+      page.heard.emit(FerretsChanged, { ferret: 'root', generation: 2 });
+      await pause();
+      expect(text(page.renderer)).toContain('Not known yet');
+      expect(text(page.renderer)).not.toContain('At least $0.00');
+    });
+
+    it('keeps reading an ended lead whose children are pending until they are read', async () => {
+      const world = {
+        row: ENDED_ROW as ReturnType<typeof rawRow> | undefined,
+        members: [
+          { id: 'root', state: 'stopped', micros: 2_700_000 },
+          { id: 'kid-a', state: 'stopped', micros: null },
+          { id: 'kid-b', state: 'stopped', micros: null },
+        ] as readonly Member[],
+      };
+      const page = live(world, { liveMs: 15 });
+      await settle();
+      expect(text(page.renderer)).toContain('At least $2.70');
+      expect(text(page.renderer)).toContain('2 not counted yet');
+      world.members = [
+        { id: 'root', state: 'stopped', micros: 2_700_000 },
+        { id: 'kid-a', state: 'stopped', micros: 300_000 },
+        { id: 'kid-b', state: 'stopped', micros: 200_000 },
+      ];
+      await pause(200);
+      expect(text(page.renderer)).toContain('$3.20');
+      expect(text(page.renderer)).not.toContain('At least');
+    });
+
+    it('says calls with no price are no price known, not not counted yet', async () => {
+      const page = live({
+        row: RUNNING_ROW,
+        members: [{ id: 'root', state: 'working', micros: 0, calls: 3, unpriced: 3 }],
+      });
+      await settle();
+      expect(text(page.renderer)).toContain('No price known');
+      expect(text(page.renderer)).not.toContain('Not known yet');
     });
 
     it('is one read at a time, and a slow read still updates: the timer counts from the END of a read', async () => {

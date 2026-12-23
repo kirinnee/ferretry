@@ -297,7 +297,7 @@ describe("one running ferret's own page (GET /v1/usage/insights?session=<id>&run
     await w.h.stop();
   });
 
-  test("measures the daemon's cost of the page's WHOLE chain with 60 running ferrets at its 5 s rhythm, beside the Time panel's", async () => {
+  test("measures the daemon's cost of the page's WHOLE chain with 60 running ferrets at its 10 s rhythm, beside the Time panel's", async () => {
     const w = await boot(RUNNING, 0);
     await costRead(w);
     const chain = async (): Promise<number> => {
@@ -320,9 +320,9 @@ describe("one running ferret's own page (GET /v1/usage/insights?session=<id>&run
     };
     const page = await median(chain);
     const time = await median(timeRead);
-    // The page asks every 5 s while the ferret runs: 12 polls a minute. Time asks at the same rhythm.
+    // The page asks every 10 s while the ferret runs (counted from the end of a read): 6 polls a minute.
     console.log(
-      `@@ 60 running ferrets, 5 s rhythm: the page's chain ${page.toFixed(1)} ms per poll = ${(page * 12).toFixed(0)} ms per minute; Time's read ${time.toFixed(1)} ms per poll = ${(time * 12).toFixed(0)} ms per minute (medians of 21)`,
+      `@@ 60 running ferrets, 10 s rhythm: the page's chain ${page.toFixed(1)} ms per poll = ${(page * 6).toFixed(0)} ms per minute; Time's read ${time.toFixed(1)} ms per poll = ${(time * 6).toFixed(0)} ms per minute (medians of 21)`,
     );
     expect(page).toBeLessThan(500);
     await w.h.stop();
