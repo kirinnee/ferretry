@@ -688,9 +688,28 @@ describe('a claim whose process has ended', () => {
     let held = false;
     let first: Promise<unknown> = new Promise(() => undefined);
     let second: Promise<unknown> = new Promise(() => undefined);
-    const slow = faultingDisk(world.disk, async call => {
-      if (!gating || held || call !== 'identity') return;
+    let identityAsked: () => void = () => undefined;
+    const asked = new Promise<void>(resolve => {
+      identityAsked = resolve;
+    });
+    let removes = 0;
+    const slow = faultingDisk(world.disk, async (call, args) => {
+      if (!gating) return;
+      // The second release unlinks its token file after the first one already did, and the disk answers it is already gone (as it
+      // does when the two unlinks overlap).
+      if (call === 'remove' && String(args[0]).includes('claim-')) {
+        removes += 1;
+        if (removes === 2) {
+          await new Promise(resolve => setTimeout(resolve, 25));
+          throw Object.assign(new Error('ENOENT: no such file or directory, unlink'), { code: 'ENOENT' });
+        }
+      }
+      // The release that found its token already taken looks at the lock's name last: it waits until the other one is
+      // asking whose folder this is, so the other has read what it recorded before this one ends.
+      if (call === 'lstat' && args[0] === lockOf(world.fleet)) await asked;
+      if (call !== 'identity' || held) return;
       held = true;
+      identityAsked();
       // The first release to ask whose folder this is waits until the OTHER release of the same claim has fully finished.
       await Promise.race([first, second]);
     });
