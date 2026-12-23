@@ -56,6 +56,15 @@ export class SampleBuffer {
     return found === undefined ? undefined : found.unit + (index - found.at) / UNIT_SAMPLES;
   }
 
+  /**
+   * Where the newest stretch that does not follow on from the one before it begins (a mute leaves one: its units never reach the
+   * buffer), or `undefined` when the buffer is one unbroken stretch.
+   */
+  lastGap(): number | undefined {
+    const last = this.placed.at(-1);
+    return last === undefined || last.at <= 0 ? undefined : last.at;
+  }
+
   /** A copy of `[from, to)`. */
   slice(from: number, to: number = this.used): Float32Array {
     return this.data.slice(Math.max(0, from), Math.min(this.used, to));

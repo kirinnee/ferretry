@@ -4062,8 +4062,19 @@ describe('the voice stream: a late turn (one engine thread shared by the pause c
   });
 
   test('a FINAL decode that fails keeps the sound that came after it: that is a new sentence, and it is sent whole', async () => {
-    // The first sentence's final decode (5.6 s of sound) never answers; the second sentence (3 s) is said while it hangs.
-    const r = await lane(ms => (ms >= 5_000 ? 10 * 60_000 : 50));
+    // The first sentence's final decode (5.6 s of sound) never answers; the second sentence (3 s) is said while it hangs. Only that
+    // decode hangs: the pause check (detectSpeech) is a different call and still answers.
+    const r = await rig({
+      engine: {
+        detectSpeech: async samples => fakeSpans(samples),
+        transcribe: async samples =>
+          samples.length >= 5_000 * 16
+            ? await new Promise(() => undefined)
+            : { text: `heard ${Math.round(samples.length / 16)}`, decodeMs: 1, realTimeFactor: 0 },
+      },
+    });
+    r.start(chat);
+    await r.talk(1_500);
     await r.talk(5_000, { loud: true });
     await r.talk(1_500);
     await r.talk(3_000, { loud: true });
@@ -4090,14 +4101,14 @@ describe('the voice stream: a late turn (one engine thread shared by the pause c
 
   test('sound that would overflow the cap fails the turn: it is never sent with a hole', async () => {
     let calls = 0;
-    let release: (() => void) | undefined;
+    const releases: (() => void)[] = [];
     const r = await rig({
       engine: {
         detectSpeech: async samples => {
           calls += 1;
           if (calls === 1 || calls === 2) return fakeSpans(samples);
           await new Promise<void>(resolve => {
-            release ??= resolve;
+            releases.push(resolve);
           });
           return fakeSpans(samples);
         },
@@ -4106,7 +4117,9 @@ describe('the voice stream: a late turn (one engine thread shared by the pause c
     r.start(chat);
     await r.talk(1_500);
     for (let at = 0; at < 150_000; at += 200) await r.talk(200, { loud: true });
-    release?.();
+    for (const release of releases.splice(0)) release();
+    await r.talk(5_000);
+    for (const release of releases.splice(0)) release();
     await r.talk(5_000);
     expect(r.sent).toEqual([]);
     expect(failureCodes(r)).toContain('engine_behind');

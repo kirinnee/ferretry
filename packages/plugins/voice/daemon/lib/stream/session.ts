@@ -673,9 +673,11 @@ export class VoiceStream implements SocketHandler {
     this.dropStream();
     this.failures += 1;
     this.words = undefined;
-    if (this.phase !== 'working') this.samples.dropBefore(options.through ?? this.samples.length);
-    // A mute since the turn was last looked at ended the sentence: what comes after it is whole, so nothing is skipped.
-    this.headless = (options.skip ?? this.phase === 'hearing') && this.uplink.mutes === this.mutesSeen;
+    // A mute since the turn was last looked at ended the sentence: what comes after it is a new one, kept whole and never skipped.
+    const muted = this.uplink.mutes !== this.mutesSeen;
+    const newSentence = muted && !this.uplink.muted ? this.samples.lastGap() : undefined;
+    if (this.phase !== 'working') this.samples.dropBefore(options.through ?? newSentence ?? this.samples.length);
+    this.headless = (options.skip ?? this.phase === 'hearing') && !muted;
     this.mutesSeen = this.uplink.mutes;
     this.overflowed = false;
     this.finalSince = undefined;
