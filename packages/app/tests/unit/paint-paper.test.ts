@@ -65,12 +65,36 @@ describe('Paint, the paper', () => {
 
   it('under reduced transparency, more contrast and forced colours there are no tiles and the edges are plain', () => {
     const block =
-      /@media \(prefers-reduced-transparency: reduce\), \(prefers-contrast: more\), \(forced-colors: active\) \{([\s\S]*)\n\}\n?$/u.exec(
+      /@media \(prefers-reduced-transparency: reduce\), \(prefers-contrast: more\), \(forced-colors: active\) \{([\s\S]*?)\n\}\n/u.exec(
         css,
       )?.[1];
     expect(block).toBeDefined();
     expect(block).toMatch(/body\s*\{\s*background-image: none,/u);
     expect(block).toMatch(/\.pp-edge[^{]*\{\s*border: 1px solid var\(--border-strong\)/u);
     expect(block).not.toContain('--pp-grain');
+  });
+  it('the first run: edges inside the box, calm fill under words, grain at the rim, plain where asked, disabled left alone', () => {
+    const rules = (head: RegExp): string[] =>
+      [...css.replace(/\/\*[\s\S]*?\*\//gu, '').matchAll(/([^{}]+)\{([^{}]*)\}/gu)]
+        .filter(m => head.test(m[1] ?? ''))
+        .map(m => m[2] ?? '');
+    const cards = rules(/fy-cc__card, \.fy-cl__list/u)[0] ?? '';
+    // the card's edge is its own border, made transparent: the width is never written, so nothing moves
+    expect(cards).toContain('border-color: transparent');
+    expect(cards).not.toMatch(/border(-width)?:\s*\S*px/u);
+    // the plain control edge is the floor under the brush; the grain tile lies only on that edge layer (border-box), never on the fill
+    expect(cards).toContain('linear-gradient(var(--pp-base), var(--pp-base)) border-box');
+    expect(cards).toMatch(/var\(--pp-grain\) 0 0 \/ 256px border-box/u);
+    expect(cards).not.toMatch(/var\(--pp-(?:grain|mottle)\)[^,]*padding-box/u);
+    // a disabled card and a disabled or busy button get no paint, and the pills are not in this block at all
+    expect(css).toMatch(/\.fy-cc__card, \.fy-cl__list\):not\(\[aria-disabled='true'\]\)/u);
+    expect(css).toMatch(/\.kt-btn\[data-variant='primary'\]:not\(:disabled, \[aria-disabled='true'\]\)/u);
+    expect(css).not.toMatch(/fy-cl__pill[^{]*\{[^}]*pp-/u);
+    // the button's grain is a rim: the flat colour layer is 10px smaller than the button
+    expect(css).toContain('calc(100% - 10px) calc(100% - 10px)');
+    // plain under reduced transparency / more contrast / forced colours, written last in the file
+    const tail = css.slice(css.lastIndexOf('PLAIN WHERE ASKED'));
+    expect(tail).toMatch(/fy-cc__card, \.fy-cl__list[\s\S]*border-color: var\(--border-strong\)/u);
+    expect(tail).toMatch(/fy-sp-progress__segment[\s\S]*background-image: none/u);
   });
 });
