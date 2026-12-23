@@ -26,7 +26,7 @@ beforeAll(async () => {
     activity: ((key: string) =>
       activity.get(key) ?? (key === 'loops' ? { active: async () => [] } : 'unavailable')) as never,
   });
-  call = routeDispatcher(topicRoutes(topics));
+  call = routeDispatcher(topicRoutes(topics, undefined, false));
 });
 afterAll(async () => await rig.dispose());
 

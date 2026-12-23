@@ -37,7 +37,7 @@ beforeAll(async () => {
     publish: { changed: payload => void rig.published.changed.push(payload) },
     activity: ((key: string) => (key === 'loops' ? { active: async () => [] } : { runningOn: async () => 0 })) as never,
   });
-  call = routeDispatcher(topicRoutes(topics));
+  call = routeDispatcher(topicRoutes(topics, undefined, false));
 });
 afterAll(async () => await rig.dispose());
 

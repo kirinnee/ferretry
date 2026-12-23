@@ -76,6 +76,7 @@ import type { AsksService } from '../service.ts';
 import { type AsksStorePort, unwrap } from '../store/ports.ts';
 import { planAskRow } from '../store/queries.ts';
 import type { NearCandidate } from '../near.ts';
+import { changedAnything, stillTrueProblem, unchangedFields } from '../unchanged.ts';
 import { type AskDb, idNumber, idText, waitingOf } from '../store/rows.ts';
 import { insertMessage } from '../store/statements.ts';
 import {
@@ -228,11 +229,24 @@ export class TopicsService {
 
   /** The open topics `by` raised (index `asks_raiser`), newest first, at most 50: what a near check compares a new topic with. */
   async nearTopics(by: string): Promise<readonly NearCandidate[]> {
-    const rows = await this.deps.store.rows<{ id: number; title: string; why: string; raiser: string }>({
-      sql: "SELECT id, title, why, raiser FROM asks WHERE raiser = ? AND state = 'open' AND kind = 'topic' ORDER BY id DESC LIMIT 50",
-      params: [by],
+    return await this.nearOpen(by, 'topic', undefined);
+  }
+
+  /** The open topics or agendas `by` raised (agendas: only on the topic named), newest first, at most 50. */
+  async nearOpen(by: string, kind: 'topic' | 'agenda', topic: string | undefined): Promise<readonly NearCandidate[]> {
+    const rows = await this.deps.store.rows<{
+      id: number;
+      title: string;
+      why: string;
+      raiser: string;
+      topic_id: number | null;
+    }>({
+      sql: "SELECT a.id, a.title, a.why, a.raiser, o.topic_id FROM asks a LEFT JOIN ask_objects o ON o.ask_id = a.id WHERE a.raiser = ? AND a.state = 'open' AND a.kind = ? ORDER BY a.id DESC LIMIT 50",
+      params: [by, kind],
     });
-    return rows.map(row => ({ id: idText(row.id), title: row.title, ask: row.why, from: row.raiser, card: undefined }));
+    return rows
+      .filter(row => topic === undefined || (row.topic_id !== null && idText(row.topic_id) === topic))
+      .map(row => ({ id: idText(row.id), title: row.title, ask: row.why, from: row.raiser, card: topic }));
   }
 
   /** Creates an agenda on a topic: the topic must exist and be open, and the writer is the owner, the topic's lead or the topic's own raiser. */
@@ -452,6 +466,7 @@ export class TopicsService {
     ref: AskRef,
     input: AgendaReplace,
     meta: RequestMeta,
+    options: { readonly ferret?: boolean } = {},
   ): Promise<{ readonly etag: string; readonly changed: boolean }> {
     const parsed = AgendaReplaceSchema.parse(input);
     const { requestId } = RequestMetaSchema.parse(meta);
@@ -475,6 +490,25 @@ export class TopicsService {
           throw new AskRefusedError('the topic of an agenda cannot change', 'invalid');
         const stored = JSON.parse(object.body_json) as StoredAgenda;
         const answered = row.state === 'answered';
+        if (options.ferret === true) {
+          // A ferret's whole write names what it left as it was: an empty part is "left out" (never compared, never named).
+          const was = { premise: row.why, context: row.context ?? '', whereWeAre: stored.whereWeAre };
+          const now = {
+            premise: parsed.agenda.premise,
+            context: parsed.agenda.context,
+            whereWeAre: parsed.agenda.whereWeAre,
+          };
+          const unchanged = unchangedFields(was, now);
+          const changed =
+            changedAnything(was, now) ||
+            row.title !== parsed.agenda.title ||
+            JSON.stringify(stored.rounds) !== JSON.stringify(parsed.agenda.rounds) ||
+            JSON.stringify(stored.links) !== JSON.stringify(parsed.agenda.links);
+          const claimed = parsed.stillTrue ?? [];
+          const unsaid = stillTrueProblem(unchanged, claimed, changed, 'fy', ref);
+          if (unsaid !== undefined)
+            throw new AskRefusedError(unsaid.replace(' agenda put ', ' topic agenda put '), 'invalid');
+        }
         const problem = threadProblem(stored.rounds, answered, parsed.agenda.rounds);
         if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
         // A Request's expiry, default, yes and match are checked against EVERY round written, not only the first.

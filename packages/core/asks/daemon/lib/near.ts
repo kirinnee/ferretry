@@ -126,13 +126,14 @@ export function nearSentence(
   verdict: NearVerdict,
   ref: string,
   binary = 'fy',
-  noun: 'item' | 'topic' = 'item',
+  noun: 'item' | 'topic' | 'agenda' = 'item',
 ): string {
   const id = ref.replace(/^\^/u, '');
   const what = `${ref} «${verdict.item.title}», which is open`;
-  const read = noun === 'topic' ? 'topic show' : 'agenda show';
-  const write = noun === 'topic' ? 'topic put' : 'agenda put';
-  const again = noun === 'topic' ? 'run topic new again' : 'add it again';
+  const read = noun === 'topic' ? 'topic show' : noun === 'agenda' ? 'topic agenda show' : 'agenda show';
+  const write = noun === 'topic' ? 'topic put' : noun === 'agenda' ? 'topic agenda put' : 'agenda put';
+  const again =
+    noun === 'topic' ? 'run topic new again' : noun === 'agenda' ? 'run topic agenda new again' : 'add it again';
   if (verdict.own)
     return `This looks like ${what}: rewrite it instead (${binary} ${read} ${id} --yaml > f; edit f; ${binary} ${write} ${id} --file f). If it is a different ${noun === 'topic' ? 'topic' : 'question'}: ${again} with --new --reason "<why>".`;
   return `This looks like ${what}, and it is ${verdict.item.from ?? 'another ferret'}'s: you cannot rewrite it. Tell them (${binary} send ${verdict.item.from ?? '<ferret>'} "…"). If yours is different: ${again} with --new --reason "<why>".`;

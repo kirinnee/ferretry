@@ -25,12 +25,11 @@ beforeAll(async () => {
 });
 afterAll(async () => await rig.dispose());
 
-// The shared test dispatcher adds a fixture reason to every topic create; `x-test-near` turns the real rule back on.
 const create = async (who: object, title: string, body: Record<string, unknown> = {}) =>
   await call({
     method: 'POST',
     path: '/v1/topics',
-    headers: { ...who, 'x-test-near': 'on' } as never,
+    headers: who as never,
     body: JSON.stringify({ topic: { title, premise: 'Why it exists.', tabs: [] }, ...body }),
   });
 

@@ -51,6 +51,8 @@ export function topicRoutes(
   /** What makes an agenda: the topics service itself, or the Requests service that joins a Request to the one already raised for its problem. */
   create: (caller: string, body: AgendaCreate, meta: RequestMeta) => Promise<object> = (caller, body, meta) =>
     service.createAgenda(caller, body, meta),
+  /** The near check and the still-true check on a ferret's writes. On unless a rig that writes the same thing many times says `false`. */
+  checks = true,
 ) {
   const guarded =
     (handle: (call: Call) => Promise<ApiResponse>): RouteHandler =>
@@ -69,7 +71,7 @@ export function topicRoutes(
       const by = actorId(call);
       // A ferret's topic that repeats one of its own open topics is refused with the command that rewrites it; `--new --reason` passes.
       // The owner and the plugins (which never come through this route) are not compared.
-      if (!isOwner(by) && body.newItem === undefined) {
+      if (checks && !isOwner(by) && body.newItem === undefined) {
         const verdict = nearItem(
           { title: body.topic.title, ask: body.topic.premise, from: by, card: undefined },
           await service.nearTopics(by),
@@ -113,7 +115,17 @@ export function topicRoutes(
     }),
     'POST /v1/agendas': guarded(async call => {
       const body = await parseBody(call.request, AgendaCreateSchema);
-      return jsonResponse(await create('asks', body, { requestId: requestIdOf(call), by: actorId(call) }));
+      const by = actorId(call);
+      if (checks && !isOwner(by) && body.newItem === undefined) {
+        const verdict = nearItem(
+          { title: body.agenda.title, ask: body.agenda.premise, from: by, card: body.agenda.topic },
+          await service.nearOpen(by, 'agenda', body.agenda.topic),
+        );
+        if (verdict !== undefined)
+          throw new AskRefusedError(nearSentence(verdict, `^${verdict.item.id}`, 'fy', 'agenda'), 'invalid');
+      }
+      const { newItem: _newItem, ...created } = body;
+      return jsonResponse(await create('asks', created, { requestId: requestIdOf(call), by }));
     }),
     'GET /v1/agendas': guarded(async call => {
       const topic = queryValue(call.request, 'topic');
@@ -156,10 +168,13 @@ export function topicRoutes(
     'PUT /v1/agendas/:id': guarded(async call => {
       const body = await parseBody(call.request, AgendaReplaceSchema);
       return jsonResponse(
-        await service.replaceAgenda('asks', pathId(call) as never, body, {
-          requestId: requestIdOf(call),
-          by: actorId(call),
-        }),
+        await service.replaceAgenda(
+          'asks',
+          pathId(call) as never,
+          body,
+          { requestId: requestIdOf(call), by: actorId(call) },
+          { ferret: checks && !isOwner(actorId(call)) },
+        ),
       );
     }),
     'POST /v1/agendas/:id/answer': guarded(async call => {

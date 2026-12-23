@@ -42,7 +42,7 @@ beforeAll(async () => {
         ? { runningOn: (id: string, watches?: readonly string[]) => board.runningOn(id, watches) }
         : { active: async () => watching }) as never,
   });
-  call = routeDispatcher(topicRoutes(topics));
+  call = routeDispatcher(topicRoutes(topics, undefined, false));
 });
 afterAll(async () => await rig.dispose());
 
@@ -230,7 +230,7 @@ describe('an agenda round is open, answering, then answered (class A)', () => {
       publish: { changed: () => undefined },
       activity: (() => 'unavailable') as never,
     });
-    const route = routeDispatcher(topicRoutes(mine));
+    const route = routeDispatcher(topicRoutes(mine, undefined, false));
     const post = (method: string, path: string, payload: unknown, who: never = agentIn(LEAD) as never) =>
       route({ method, path, query: [], headers: who, body: JSON.stringify(payload) });
     const t = jsonBody(await post('POST', '/v1/topics', { topic: TOPIC, newItem: { reason: 'fixture' } })) as {
