@@ -469,7 +469,7 @@
   border-radius: var(--pp-cut);
 }
 
-/* 5. FERRET ROWS: the chosen one is one brush stroke with an open end (a light wash behind the words, the pigment at the rim, a few
+/* 5. FERRET ROWS: the chosen one is one brush stroke with an open end (the wash runs out softly over its last fifth, to about half, not to nothing: the pin and the menu at the right end are read on it, and the palettes whose selection is dark (Neo, Contrast) lose 4.5:1 under a wash that fades fully; measured: the weakest end is 5.41 in dark Neo; a light wash behind the words, the pigment at the rim, a few
    short marks above and below the text that fade); hover is a thinner wash; Needs you is a warm stroke; the status dot a flat dab. */
 [data-style='paint'] .fy-sbar__session:where(:not([data-swatch]:not([data-style='paint']) *)) {
   border-radius: var(--pp-cut);
@@ -502,7 +502,12 @@
       color-mix(in srgb, var(--nav-sel-edge, var(--accent)) 33%, transparent) 55%,
       transparent 90%
     ),
-    linear-gradient(94deg, var(--nav-sel-bg, var(--accent-soft)) 0%, var(--nav-sel-bg, var(--accent-soft)) 100%);
+    linear-gradient(
+      94deg,
+      var(--nav-sel-bg, var(--accent-soft)) 0%,
+      var(--nav-sel-bg, var(--accent-soft)) 80%,
+      color-mix(in srgb, var(--nav-sel-bg, var(--accent-soft)) 55%, transparent) 100%
+    );
   background-size:
     5px 100%,
     44% 2px,
