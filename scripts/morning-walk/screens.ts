@@ -239,7 +239,7 @@ async function s5(rig: Rig, w: World): Promise<void> {
         await both(rig, api, [p], 'S5-no-pack-entry');
         continue;
       }
-      await sleep(4000);
+      await sleep(12_000);
       const panel = '[data-panel$=".pack"]';
       const drawn = await p.page
         .locator(panel)
@@ -256,7 +256,24 @@ async function s5(rig: Rig, w: World): Promise<void> {
           .catch(() => ''),
       );
       api.seen(`[${p.tag}] Pack text: ${text.slice(0, 500)}`);
-      const nodes = await count(p, '[data-pack-node]');
+      // the tree needs room: a side column draws the list, so try the panel's own expand control and the Tree switch
+      let nodes = await count(p, '[data-pack-node]');
+      if (nodes < 3) {
+        const tree = p.page.locator('[data-pack-switch] button', { hasText: /^tree$/i }).first();
+        if (await tree.isVisible().catch(() => false)) {
+          await tree.click().catch(() => undefined);
+          await sleep(1200);
+        }
+        const expand = p.page
+          .locator('button[aria-label*="xpand" i], button[aria-label*="aximi" i], button[aria-label*="ull" i]')
+          .first();
+        if (nodes < 3 && (await expand.isVisible().catch(() => false))) {
+          api.seen(`[${p.tag}] opened the panel wide with: ${await expand.getAttribute('aria-label')}`);
+          await expand.click().catch(() => undefined);
+          await sleep(2000);
+        }
+        nodes = await count(p, '[data-pack-node]');
+      }
       const rows = await count(p, '[data-pack-row]');
       api.seen(
         `[${p.tag}] tree nodes ${nodes}, list rows ${rows}, figures: ${flat(
@@ -319,6 +336,7 @@ async function s5(rig: Rig, w: World): Promise<void> {
       } else
         api.notSeen(`[${p.tag}] no List switch found; buttons: ${(await names(p, panel)).join(' | ').slice(0, 200)}`);
       await both(rig, api, [p], 'S5-pack');
+      await p.page.keyboard.press('Escape').catch(() => undefined);
       const problems = rig.takeProblems(p);
       if (problems.length > 0) api.broken(`[${p.tag}] problems on the Pack page: ${problems.slice(0, 4).join(' // ')}`);
     }
@@ -494,7 +512,10 @@ async function s7(rig: Rig, w: World): Promise<void> {
         ['walkdocs', 'plan.md', 'plan'],
         ['walkprivate', 'diary.md', 'private'],
       ] as const) {
-        const dir = p.page.locator(panel).getByText(folder, { exact: true }).first();
+        const dir = p.page
+          .locator(panel)
+          .getByText(new RegExp(`^${folder}\\/?$`))
+          .first();
         if (await dir.isVisible().catch(() => false)) await dir.click();
         await sleep(1200);
         const f = p.page.locator(panel).getByText(file, { exact: true }).first();
