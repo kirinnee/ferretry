@@ -501,10 +501,15 @@ describe('deadlines', () => {
         ended = true;
       });
       expect(await pending).toBeInstanceOf(ChildStopped);
+      // Work that comes after the stop began (an install cleaning up behind itself) is told so, and starts nothing.
+      expect(() => open(host)).toThrow(ChildStopped);
+      const late = host.bulk.hash({ dir: '/x', name: 'y', bytes: 1, sha256: 'z' });
+      expect(await failureOf(late)).toBeInstanceOf(ChildStopped);
       await Bun.sleep(100);
       expect(ended).toBe(false);
       release();
       await ending;
+      await Bun.sleep(100);
       expect(alive(old)).toBe(false);
       expect(started).toEqual([old]);
     });
