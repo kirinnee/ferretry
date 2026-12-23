@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
 import type { ReactElement } from 'react';
 import { renderToString } from 'react-dom/server';
-import type { StreamSnapshot } from '../../../contract/index.ts';
+import { STREAM_CLOSES, type StreamSnapshot } from '../../../contract/index.ts';
 import type { VoicePluginClient } from '../../../app/shell-voice.ts';
 import { VoiceModeButton } from '../../../app/components/voice-mode-button.tsx';
 import { VoiceModeSlot } from '../../../app/components/voice-mode-panel.tsx';
@@ -327,7 +327,7 @@ describe('voice mode in front of the composer', () => {
       const r = rig();
       mounted = await mount(tree(r));
       await start(r);
-      await interact(() => r.listeners().onClose('closed', code));
+      await interact(() => r.listeners().onClose(code === 4429 ? STREAM_CLOSES.busy.reason : 'closed', code));
       expect(r.store.get('ferret-1')).toMatchObject({ active: true, notice: null });
       expect(r.store.get('ferret-1').status.sentence).toBe('Reconnecting…');
     },

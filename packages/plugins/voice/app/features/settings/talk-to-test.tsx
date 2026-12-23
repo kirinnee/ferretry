@@ -6,6 +6,7 @@
 import { Mic, Square } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { StreamSnapshot, StreamState } from '../../../contract/index.ts';
+import { TOO_MANY_CONNECTIONS, tooManyConnections } from '../../lib/stream/end-sentence.ts';
 import { browserMic } from '../../lib/stream/mic-source.ts';
 import { testClassOf } from '../../lib/voice-mode/link-switch.ts';
 import {
@@ -114,6 +115,7 @@ export function TalkToTest({ machine, client: injected, createMic = browserMic, 
           setRunning(false);
           setState(null);
           if (ended.sentence !== undefined) setProblem(ended.sentence);
+          else if (tooManyConnections(ended)) setProblem(`${TOO_MANY_CONNECTIONS} Try again in a minute.`);
           else if (ended.code !== 1000 && ended.code !== undefined) setProblem(refusalSentence(ended.code, machine));
         },
         onMicFailed: () => setProblem('The microphone could not be opened. Allow it for this site and try again.'),
