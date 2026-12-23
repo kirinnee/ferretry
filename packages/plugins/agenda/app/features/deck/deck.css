@@ -58,7 +58,7 @@
   border-radius: var(--radius-input);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--fg);
-  font-size: 1.125rem;
+  font-size: 1rem;
   font-weight: 600;
   line-height: 1.25;
   /* One or two lines, cut at a word, never against the screen's edge. */
@@ -123,6 +123,10 @@
 }
 
 /* The bar under the count: what just happened, and the two things the owner can still do about a Later. */
+/* The words of the bar take the first row; Change and Undo stand together on the next. */
+.fy-deck__bar-note > span {
+  flex: 1 0 100%;
+}
 /* Change and Undo are buttons, thumb-sized, not words. */
 .fy-deck__bar-note .kt-btn {
   min-height: 2.75rem;
@@ -145,16 +149,12 @@
   margin: 0;
 }
 
-/* The surface the deck focuses by itself (after a card, after a Later) shows no ring: it was focused by the program, not by a key. Every control inside keeps its own. */
-.fy-deck[tabindex='-1']:focus,
-.fy-deck [data-deck-focus][tabindex='-1']:focus {
+/* The deck's own box never wears an outline: not when the program focuses it (after a card, after a Later), not after an arrow key. Every control inside keeps its own ring. */
+.fy-deck:focus,
+.fy-deck:focus-visible,
+.fy-deck [data-deck-focus]:focus,
+.fy-deck [data-deck-focus]:focus-visible {
   outline: none;
-}
-
-/* The card is round on all four corners: the phone's flat top belongs to a page, not to a card in a deck. */
-.fy-deck .kt-panel.fy-ask-sheet {
-  border-width: var(--stroke-panel);
-  border-radius: var(--radius-panel);
 }
 
 /* The deck has its own X (always on); the page's is switched off while a card is inert. */
