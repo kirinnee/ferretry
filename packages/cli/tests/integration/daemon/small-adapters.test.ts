@@ -136,6 +136,17 @@ describe('a home a killed first boot left behind', () => {
     }
   });
 
+  it('should call it unclaimed, never empty, when a folder in it cannot be read', async () => {
+    if (process.getuid?.() === 0) return; // root reads a 0000 folder
+    const home = await leftover();
+    await chmod(join(home, 'config'), 0o000);
+    try {
+      should(await homeMarker.inspect(home)).equal('unclaimed');
+    } finally {
+      await chmod(join(home, 'config'), 0o700);
+    }
+  });
+
   it('should keep calling it unclaimed, with the older-home sentence, when anything else is in it', async () => {
     const elsewhere = await temp();
     const cases: Record<string, (home: string) => Promise<void>> = {
