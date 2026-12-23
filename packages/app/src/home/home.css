@@ -194,6 +194,9 @@
 .fy-needs .fy-hm {
   padding-bottom: 4px;
 }
+.fy-needs .fy-hm__note {
+  padding-bottom: 10px;
+}
 .fy-needs .fy-need {
   border-top: 1px solid var(--border-soft);
 }
@@ -219,6 +222,10 @@
   color: var(--accent);
 }
 .fy-need__title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   font-size: var(--hm-row);
   font-weight: var(--weight-strong);
   line-height: 1.35;
@@ -430,5 +437,12 @@
   }
   .fy-hm-ferret {
     min-height: 52px;
+  }
+}
+
+/* Two bars beside each other in a narrow card: both say their reset on its own line, so no pair stands uneven. */
+@container fy-home (max-width: 899px) {
+  .fy-hm__logins .fy-usage-bar__words {
+    flex-direction: column;
   }
 }
