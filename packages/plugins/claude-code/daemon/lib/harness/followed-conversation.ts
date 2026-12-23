@@ -17,7 +17,8 @@
  * An older Claude writes no such record: its Copy and continue marks every carried record `forkedFrom: {sessionId}`, and that
  * naming the held conversation is the proof. Nothing proves a `/clear` on such a Claude (a new file with no mark at all), so
  * it is not followed. Everything else is "no": a mark naming ANOTHER conversation, a record of another `sessionId`, a line
- * that does not parse, an odd shape. A `/resume` onto an older conversation inside Claude matches neither and is not followed.
+ * that does not parse, an odd shape. A `/resume` BACK onto an earlier conversation of the ferret matches neither; the part then
+ * asks this same judgment the other way round (the held conversation's file, and whether it came from the reported one).
  */
 
 /** Why a file was not taken: one plain sentence, journalled once per id. */

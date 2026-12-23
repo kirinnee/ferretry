@@ -309,6 +309,58 @@ describe('a ferret whose harness went on in another conversation by itself', () 
     expect(w.only('session.conversation_not_followed')).toHaveLength(1);
   });
 
+  test('a late report of the old conversation moves the record back, and the next report of the new one sets it right: nothing doubled, no lease lost', async () => {
+    const w = world();
+    await w.runningOn();
+    expect(await w.follower.follow(w.id, NEW)).toBe('followed');
+
+    expect(await w.follower.follow(w.id, OLD)).toBe('followed');
+    expect(w.asked.at(-1)).toEqual({ reported: OLD, bound: NEW });
+    expect([w.recorded(), w.control.home]).toEqual([OLD, OLD]);
+    expect(w.holder(OLD)).toMatchObject({ session: w.id, pid: 1001 });
+    expect(w.holder(NEW)).toBeUndefined();
+
+    expect(await w.follower.follow(w.id, NEW)).toBe('followed');
+    expect(await w.follower.follow(w.id, NEW)).toBe('same');
+    expect([w.recorded(), w.control.home]).toEqual([NEW, NEW]);
+    expect(w.holder(NEW)).toMatchObject({ session: w.id, pid: 1001 });
+    expect(w.holder(OLD)).toBeUndefined();
+    expect(w.only('session.conversation_followed').map(event => event.data)).toEqual([
+      { from: OLD, to: NEW },
+      { from: NEW, to: OLD },
+      { from: OLD, to: NEW },
+    ]);
+    expect(w.only('session.conversation_not_followed')).toEqual([]);
+  });
+
+  test('is not taken back to an earlier conversation that another ferret’s record names or another live writer holds', async () => {
+    const named = world();
+    const running = await named.runningOn();
+    expect(await named.follower.follow(named.id, NEW)).toBe('followed');
+    named.registry.put({ ...running, id: ferretId('other'), name: 'other', state: 'stopped', handle: undefined });
+    expect(await named.follower.follow(named.id, OLD)).toBe('not-followed');
+
+    const held = world();
+    await held.runningOn();
+    expect(await held.follower.follow(held.id, NEW)).toBe('followed');
+    await held.store.claim(
+      {
+        harness: 'claude',
+        conversation: ConversationIdSchema.parse(OLD),
+        holder: { pid: process.pid, session: 'a-terminal' },
+      },
+      async () => 'live',
+    );
+    expect(await held.follower.follow(held.id, OLD)).toBe('not-followed');
+
+    for (const w of [named, held]) {
+      expect([w.recorded(), w.control.home]).toEqual([NEW, NEW]);
+      expect(w.holder(NEW)).toMatchObject({ session: w.id, pid: 1001 });
+      expect(w.only('session.conversation_not_followed')).toHaveLength(1);
+    }
+    expect(held.holder(OLD)?.session).toBe('a-terminal');
+  });
+
   test('is looked at again for about ten seconds when its file is not there yet, and followed when it shows up', async () => {
     const w = world([MISSING, MISSING, YES]);
     await w.runningOn();

@@ -241,7 +241,7 @@ next launch".
 
 **A Claude ferret that goes on in another conversation by itself is followed.** The ferret's reader opens the conversation
 its home names, and only a launch writes that name, so a ferret whose Claude moves to another conversation while it runs
-used to be read at the old file for good: a sent message never counted as read and was typed again, up to four times.
+used to be read at the old file for good: a sent message never counted as read and could be typed a second time.
 Claude does this at its screen "This session belongs to another account" > Copy and continue and at `/clear`. Each writes a
 NEW `<new id>.jsonl` in the SAME project folder whose first records include a lineage line (measured on Claude 2.1.353):
 `{"type":"derived-from","v":1,"sessionId":"<new id>","sessions":[{"type":"claude_code_session","id":"<earlier>","via":"<how>"},…]}`,
@@ -268,8 +268,13 @@ id is being retried is not lost: it is looked at once more when the first ends. 
 **A background copy says nothing:** Claude's `/fork` runs outside the pane WITH the ferret's hooks and credential, and sets
 `CLAUDE_JOB_DIR` (the pane never has it); every report command, state reports such as `Stop` included, sends nothing at all when it
 is set, so a background copy's turn is never taken for the ferret's.
-**Declared gaps:** `/resume` onto an OLDER conversation inside Claude is not followed, because nothing proves that
-conversation was this ferret's (its file does not list the held one); a Claude that writes no lineage line (seen on 2.1.353 with no login and a stand-in model) has its `/clear` refused after ten seconds; on an older Claude that writes no lineage line, `/clear` is not followed either (nothing in
+**Back onto an earlier conversation of its own** (`/clear`, then `/resume` of the old one in the same pane) is proved the other
+way round: the file of the conversation Ferrets HOLDS lists the reported one, and every step from there to its end is one of
+the same five. The reported file must be a plain file in the project folder too, and the record and lease rules above hold. A
+report of the old conversation that arrives late, after the new one was followed, therefore moves the record back until the
+next report of the new one moves it forward again.
+**Declared gaps:** `/resume` onto a conversation that is not in the held one's lineage is not followed, because nothing proves
+it was this ferret's; a Claude that writes no lineage line (seen on 2.1.353 with no login and a stand-in model) has its `/clear` refused after ten seconds; on an older Claude that writes no lineage line, `/clear` is not followed either (nothing in
 its new file names the old one), and its messages keep being read from the conversation Ferretry holds. After a daemon restart
 the "done" memory is gone: the next report re-checks the home and the leases once (the follow journal line may then be missing for a switch a crash cut short).
 

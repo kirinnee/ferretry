@@ -3,7 +3,7 @@
  *
  * A ferret's reader opens the conversation the record names, and only a LAUNCH writes that name. When the harness itself
  * goes on in ANOTHER conversation while running (Claude's "Copy and continue" screen, `/clear`), Ferretry kept reading the
- * old file: a sent message never counted as read and was typed again, up to four times, and the ferret looked stalled.
+ * old file: a sent message never counted as read, could be typed a second time (`DELIVERY_RESENDS`), and the ferret looked stalled.
  *
  * The harness's own hook reports the id it is in (`conversation-seen`, `FerretSignalRequestSchema`). Here that report is
  * JUDGED, never believed:
