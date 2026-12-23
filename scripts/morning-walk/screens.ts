@@ -4066,7 +4066,19 @@ async function s36(rig: Rig, w: World): Promise<void> {
           `Point ${String(i + 1)}: a made-up fact that runs on for a while so that the page has to wrap it over several lines on a phone and still read well`,
       );
       const add = async (title: string, extra: string[]): Promise<string> => {
-        const r = await rig.fy(m, ['agenda', 'add', '--title', title, '--session', helperA, ...extra]);
+        const r = await rig.fy(m, [
+          'agenda',
+          'add',
+          '--title',
+          title,
+          '--session',
+          helperA,
+          '--premise',
+          'made up for the walk',
+          '--context',
+          'nothing real, a made-up fact',
+          ...extra,
+        ]);
         rig.log(`agenda add "${title}": exit ${String(r.code)} ${flat(r.out + r.err).slice(0, 200)}`);
         return /\bA(\d+)\b/u.exec(r.out + r.err)?.[0] ?? '';
       };
