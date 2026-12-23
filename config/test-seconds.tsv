@@ -1,3 +1,4 @@
+# The three files of PR 4577 (mcp-app.mount 7.8, mcp-app.security 17.1, plugin-frame.security 8.0) are the median of THREE server runs of the time the FILE took (their cases run beside each other now); CI measures them at the next refresh and is the number that counts.
 # Measured test seconds per file: tier <TAB> seconds <TAB> file. scripts/ci/test-seconds.ts reads it.
 # A group's wall time is the sum of its files' test seconds (one bun process runs them one after another), so the groups of
 # config/test-groups.json are balanced on these numbers and group-files.sh FAILS a group over 780 s, naming it.
@@ -6000,7 +6001,7 @@ int	8.6	packages/app/tests/integration/onboarding-e2e-pair-end.visual.test.ts
 int	21.0	packages/app/tests/integration/onboarding-e2e.visual.test.ts
 int	12.1	packages/app/tests/integration/phone-list-scroll.visual.test.ts
 int	3.1	packages/app/tests/integration/pairing-code-leak.visual.test.ts
-int	11.7	packages/app/tests/integration/plugin-frame.security.test.ts
+int	8.0	packages/app/tests/integration/plugin-frame.security.test.ts
 int	0.4	packages/app/tests/integration/plugin-panel.visual.test.ts
 int	12.7	packages/app/tests/integration/project-setup-resume.visual.test.ts
 int	1.4	packages/app/tests/integration/real-registry/app-session-teardown.test.ts
@@ -6835,8 +6836,8 @@ int	3.8	packages/plugins/conversation/tests/integration/app/hypermedia-fy-render
 int	1.0	packages/plugins/conversation/tests/integration/app/image-viewer.visual.test.ts
 int	2.1	packages/plugins/conversation/tests/integration/app/large-media.visual.test.ts
 int	2.7	packages/plugins/conversation/tests/integration/app/lazy-piece-failure.visual.test.ts
-int	14.4	packages/plugins/conversation/tests/integration/app/mcp-app.mount.test.ts
-int	19.7	packages/plugins/conversation/tests/integration/app/mcp-app.security.test.ts
+int	7.8	packages/plugins/conversation/tests/integration/app/mcp-app.mount.test.ts
+int	17.1	packages/plugins/conversation/tests/integration/app/mcp-app.security.test.ts
 int	2.4	packages/plugins/conversation/tests/integration/app/new-ferret-continue.visual.test.ts
 int	0.5	packages/plugins/conversation/tests/integration/app/question-drawer.visual.test.ts
 int	1.4	packages/plugins/conversation/tests/integration/app/send-handover.visual.test.ts
