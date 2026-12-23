@@ -652,6 +652,7 @@ export class SpeechEngine implements VoiceEngineApi {
         throwIfCancelled(signal);
         await this.proveItLoads(kind);
       },
+      retrying: reason => this.parts.log.warn('voice.engine.native_retry', { reason }),
       dropNative: async () => {
         await this.unloadIfFree();
         for (const file of this.nativeAddonFiles) await files.remove(file);

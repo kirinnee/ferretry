@@ -357,10 +357,12 @@ interface ChannelState {
  *   misses in a row, across engines, restart the whole host. A bulk call's miss ends only that call.
  * - A host that dies (a fault, the system's out-of-memory kill) ends every channel at once, each with the same sentence, and
  *   the next use starts a new host. The daemon is not touched.
- * - A host with nothing open for {@link HOST_IDLE_MS} is ended, so an idle machine holds none.
+ * - A host with nothing open for {@link HOST_IDLE_MS} is ended, so an idle machine holds none; a use while it is still ending starts a new one.
  */
 export class VoiceHost {
   private process: HostProcess | undefined;
+  /** An idle host on its way out: it takes nothing more, so it is no longer {@link process}, and {@link terminate} still waits for it. */
+  private leaving: Promise<void> | undefined;
   private readonly channels = new Map<number, ChannelState>();
   private nextChannel = 1;
   private misses = 0;
@@ -484,7 +486,7 @@ export class VoiceHost {
   async terminate(): Promise<void> {
     this.cancelIdle?.();
     this.cancelIdle = undefined;
-    await this.process?.terminate();
+    await Promise.all([this.process?.terminate(), this.leaving]);
   }
 
   private async bulkCall<Answer extends object = object>(
@@ -558,7 +560,13 @@ export class VoiceHost {
     const proc = this.process;
     this.cancelIdle = this.parts.clock.after(milliseconds(this.parts.idleMs ?? HOST_IDLE_MS), () => {
       this.cancelIdle = undefined;
-      if (this.channels.size === 0 && this.bulkBusy === 0 && this.process === proc) void proc.terminate();
+      if (this.channels.size > 0 || this.bulkBusy > 0 || this.process !== proc) return;
+      // Let go of FIRST: it needs a moment to end, and a use in that moment starts a new host instead of being told "it stopped".
+      this.process = undefined;
+      const leaving = proc.terminate().finally(() => {
+        if (this.leaving === leaving) this.leaving = undefined;
+      });
+      this.leaving = leaving;
     });
   }
 }
