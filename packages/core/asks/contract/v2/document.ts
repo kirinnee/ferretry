@@ -48,7 +48,7 @@ export const MAX_DOCUMENT_FILE_BYTES =
   YAML_ROOM * UTF8_BYTES_PER_CHAR * (wordChars + optionChars + fieldChars + tabChars);
 
 /**
- * AN AGENDA ITEM AS ONE EDITABLE DOCUMENT (`fy agenda show <id> --yaml` / `fy agenda patch <id> --file`).
+ * AN AGENDA ITEM AS ONE EDITABLE DOCUMENT (`fy agenda show <id> --yaml` / `fy agenda put <id> --file`).
  *
  * It is exactly what the store holds of what a person writes: the words, the options or fields and the tabs in
  * order (the urgency is the item's own and a patch keeps it). Nothing derived (no state, no history, no who raised it), so a patch cannot say what it must not. `etag` is the
