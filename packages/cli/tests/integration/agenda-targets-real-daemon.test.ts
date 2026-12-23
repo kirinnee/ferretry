@@ -130,7 +130,15 @@ describe('fy agenda show --yaml and patch: the item is one file the raiser edits
           .replace('title: Patch me', 'title: Patched title')
           .replace('tabs: []', 'tabs:\n  - name: Notes\n    body: edited in a file'),
       );
-      const patched = await daemon.fy('p1', ['agenda', 'put', item.id, '--file', edited, '--still-true', 'premise']);
+      const patched = await daemon.fy('p1', [
+        'agenda',
+        'put',
+        item.id,
+        '--file',
+        edited,
+        '--still-true',
+        'premise,context',
+      ]);
       expect(patched.code, patched.err).toBe(0);
       should(patched.out).containEql('written');
       const after = (await daemon.fy('p1', ['agenda', 'show', item.id, '--yaml'])).out;
@@ -139,7 +147,7 @@ describe('fy agenda show --yaml and patch: the item is one file the raiser edits
       // The file read before the edit is stale now: refused, and nothing changes.
       const old = join(dir, 'old.yaml');
       await writeFile(old, shown.out.replace('title: Patch me', 'title: From the old read'));
-      const stale = await daemon.fy('p1', ['agenda', 'put', item.id, '--file', old, '--still-true', 'premise']);
+      const stale = await daemon.fy('p1', ['agenda', 'put', item.id, '--file', old, '--still-true', 'premise,context']);
       should(stale.code).equal(1);
       should(stale.err).containEql('changed since you read it');
       should((await daemon.fy('p1', ['agenda', 'show', item.id, '--yaml'])).out).equal(after);
