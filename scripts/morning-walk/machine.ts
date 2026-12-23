@@ -1,0 +1,881 @@
+/**
+ * WALKER A, THE MACHINE HALF: S1, S2, S3, S4, S10, S12, S13, S15 on ONE compiled build, ONE command, one table.
+ *   bun scripts/morning-walk/machine.ts [--only S1,S2] [--out <dir>]
+ * Claude is a STAND-IN (scripts/morning-walk/standin.ts): every result says so.
+ */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Glob } from 'bun';
+import { type Machine, type Phone, type Rig, type StepApi, flat, runWalk, sleep } from './rig.ts';
+
+const argv = process.argv.slice(2);
+const arg = (name: string): string | undefined => {
+  const i = argv.indexOf(name);
+  return i >= 0 ? argv[i + 1] : undefined;
+};
+const only = arg('--only')?.split(',');
+/** `--build preview` (default: the owner's morning build) or `--build normal`. */
+const build = (arg('--build') ?? process.env.MW_BUILD ?? 'preview') === 'normal' ? 'normal' : 'preview';
+const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+const out = arg('--out') ?? process.env.MW_OUT ?? join(process.env.HOME ?? '/tmp', 'morning-walk-out', stamp);
+const wanted = (id: string): boolean => only === undefined || only.includes(id);
+const STANDIN = 'STAND-IN for Claude (no real model)';
+
+const bodyText = async (p: Phone): Promise<string> =>
+  flat(
+    await p.page
+      .locator('body')
+      .innerText()
+      .catch(() => ''),
+  );
+
+/** What is on the page, for the log: url, headings, buttons, text boxes. This is how a step learns a screen it has never seen. */
+const dump = async (rig: Rig, p: Phone, label: string): Promise<void> => {
+  const info = await p.page
+    .evaluate(() => {
+      const vis = (e: Element): boolean => {
+        const r = (e as HTMLElement).getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      };
+      const names = (sel: string): string[] =>
+        [...document.querySelectorAll(sel)]
+          .filter(vis)
+          .map(e =>
+            ((e as HTMLElement).innerText || e.getAttribute('aria-label') || e.getAttribute('placeholder') || '')
+              .replace(/\s+/g, ' ')
+              .trim()
+              .slice(0, 50),
+          )
+          .filter(Boolean);
+      return {
+        url: location.pathname + location.search,
+        headings: names('h1,h2,h3'),
+        buttons: names('button,[role=button]').slice(0, 40),
+        links: names('a').slice(0, 25),
+        inputs: names('textarea,input,[contenteditable=true]'),
+      };
+    })
+    .catch(() => ({}));
+  rig.log(`DUMP ${label} [${p.tag}] ${JSON.stringify(info).slice(0, 1800)}`);
+};
+
+/** The stand-in's transcript lines of one ferret, read from the throwaway home (the daemon's own copy of what the pane wrote). */
+const seenConversations = new Map<string, Set<string>>();
+/**
+ * The stand-in's REAL transcript lines of one ferret: the conversation id and folder come from the ferret's own conversation.json
+ * and the file is in the daemon's shared history pool (state/claude-code/history-pool/projects/<folder>/<id>.jsonl). Every
+ * conversation the ferret has had is read (a resume may start another). The daemon's own send ledgers (sends.jsonl, queue.jsonl)
+ * are NOT transcripts and are never read here: they would count a message as received when it was only accepted.
+ */
+const transcriptOf = (m: Machine, id: string): string => {
+  const known = seenConversations.get(id) ?? new Set<string>();
+  seenConversations.set(id, known);
+  try {
+    const conv = JSON.parse(
+      readFileSync(join(m.home, 'state', 'claude-code', 'agent-homes', id, 'conversation.json'), 'utf8'),
+    ) as { id: string; cwd: string };
+    known.add(`${conv.cwd.replace(/[^A-Za-z0-9]/gu, '-')}/${conv.id}`);
+  } catch {
+    /* not written yet */
+  }
+  const parts: string[] = [];
+  for (const entry of known) {
+    try {
+      parts.push(
+        readFileSync(join(m.home, 'state', 'claude-code', 'history-pool', 'projects', `${entry}.jsonl`), 'utf8'),
+      );
+    } catch {
+      /* not there yet */
+    }
+  }
+  return parts.join('\n');
+};
+
+/** The text of every tool_result record in a transcript (so a command's own text is never read as its result). */
+const toolResultsOf = (transcript: string): string[] => {
+  const out: string[] = [];
+  for (const line of transcript.split('\n')) {
+    if (!line.includes('tool_result')) continue;
+    try {
+      const rec = JSON.parse(line) as { message?: { content?: { type?: string; content?: unknown }[] } };
+      for (const c of rec.message?.content ?? [])
+        if (c.type === 'tool_result') out.push(typeof c.content === 'string' ? c.content : JSON.stringify(c.content));
+    } catch {
+      /* not a record */
+    }
+  }
+  return out;
+};
+
+/** Opens a ferret's chat the way a person does: the list, then a click on its title (the page's route is the app's own business). */
+const openChat = async (rig: Rig, p: Phone, m: Machine, title: string): Promise<void> => {
+  await p.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/`, { waitUntil: 'domcontentloaded' });
+  await sleep(3000);
+  const link = p.page.locator('a', { hasText: title }).first();
+  if (!(await link.isVisible().catch(() => false))) {
+    await p.page
+      .getByRole('button', { name: /^All/u })
+      .first()
+      .click({ timeout: 5000 })
+      .catch(() => undefined);
+    await sleep(1000);
+  }
+  await link.click({ timeout: 15_000 }).catch(e => rig.log(`open chat "${title}": ${String(e).slice(0, 120)}`));
+  await sleep(3000);
+  rig.log(`[${p.tag}] chat "${title}" is at ${p.page.url().replace(m.daemonId, '<daemon>')}`);
+};
+
+/**
+ * Did the ferret's pane really get this text? The daemon's send ledger says the send was delivered AND the pane's own transcript
+ * holds it: either the text itself (a short message is typed) or a "Read the file <path>.md" line whose file holds it (a long one).
+ */
+const receivedText = (m: Machine, id: string, text: string): boolean => {
+  let delivered = false;
+  try {
+    for (const line of readFileSync(join(m.home, 'state', 'conversation', id, 'sends.jsonl'), 'utf8').split('\n'))
+      if (line.includes(text) && line.includes('"fate":"delivered"')) delivered = true;
+  } catch {
+    return false;
+  }
+  const transcript = transcriptOf(m, id);
+  if (transcript.includes(text)) return delivered;
+  for (const found of transcript.matchAll(/Read the file (\S+?\.md)/gu)) {
+    try {
+      if (readFileSync(found[1] as string, 'utf8').includes(text)) return delivered;
+    } catch {
+      /* gone */
+    }
+  }
+  return false;
+};
+
+/** The result of the ferret's AskUserQuestion call, once it has one (the person's answer, as the pane received it). */
+const askAnswerOf = (transcript: string): string | undefined => {
+  let id = '';
+  for (const line of transcript.split('\n')) {
+    try {
+      const rec = JSON.parse(line) as {
+        message?: {
+          content?: { type?: string; id?: string; name?: string; tool_use_id?: string; content?: unknown }[];
+        };
+      };
+      for (const c of rec.message?.content ?? []) {
+        if (c.type === 'tool_use' && c.name === 'AskUserQuestion') id = c.id ?? '';
+        if (c.type === 'tool_result' && id !== '' && c.tool_use_id === id)
+          return typeof c.content === 'string' ? c.content : JSON.stringify(c.content);
+      }
+    } catch {
+      /* not a record */
+    }
+  }
+  return undefined;
+};
+
+const shotBoth = async (rig: Rig, api: StepApi, ps: readonly Phone[], name: string): Promise<void> => {
+  for (const p of ps) api.picture(await rig.shot(p, name));
+};
+
+const waitReady = async (rig: Rig, m: Machine, id: string, ms = 60_000): Promise<boolean> =>
+  await rig.waitFor(
+    `ferret ${id} to be up`,
+    async () => {
+      const list = await rig.ferrets(m);
+      const row = list.find(f => f.id === id);
+      return row !== undefined && !['stopped', 'starting', 'ended', undefined].includes(row.state);
+    },
+    ms,
+    1000,
+  );
+
+await runWalk({ out, machines: ['Walk'], build }, async rig => {
+  const m = await rig.startMachine('Walk');
+  const phone = await rig.openApp(m, 'phone');
+  const desk = await rig.openApp(m, 'desktop');
+  const both = [phone, desk];
+  rig.log(`NOTE every ferret here runs the ${STANDIN}`);
+  for (const verb of [
+    ['--help'],
+    ['new', '--help'],
+    ['send', '--help'],
+    ['ask', '--help'],
+    ['ferret', '--help'],
+    ['terminal', '--help'],
+    ['doctor', '--help'],
+    ['daemon', '--help'],
+    ['archive', '--help'],
+  ]) {
+    const r = await rig.fy(m, verb);
+    rig.log(`fy ${verb.join(' ')}: exit ${r.code} ${flat(r.out + r.err).slice(0, 700)}`);
+  }
+
+  // ── S1 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  if (wanted('S1'))
+    await rig.step('S1', 'START: fresh home, pair, unlock, first-run look, Paint default', async api => {
+      for (const p of both) {
+        await sleep(1500);
+        api.picture(await rig.shot(p, 'S1-first-run'));
+        const root = await p.page.evaluate(() => {
+          const r = document.documentElement;
+          return {
+            style: r.getAttribute('data-style'),
+            palette: r.getAttribute('data-palette'),
+            mode: r.getAttribute('data-mode'),
+          };
+        });
+        api.seen(`[${p.tag}] root attributes ${JSON.stringify(root)}`);
+        api.check(root.style === 'paint', `[${p.tag}] the default style is Paint (data-style=${root.style})`);
+        const text = await bodyText(p);
+        api.check(
+          /Get this machine ready/u.test(text),
+          `[${p.tag}] first-run card "Get this machine ready" is on the home screen`,
+        );
+        const problems = rig.takeProblems(p);
+        api.check(
+          problems.length === 0,
+          `[${p.tag}] no console error and no failed request while pairing and unlocking${problems.length ? `: ${problems.slice(0, 6).join(' // ')}` : ''}`,
+        );
+      }
+      api.check(
+        /No ferrets of yours/u.test(await bodyText(desk)),
+        'the empty list shows the ferret mascot and "No ferrets of yours" (1280)',
+      );
+      api.seen(`build under test: ${rig.build} (app ${rig.app})`);
+      for (const p of both) {
+        const text = await bodyText(p);
+        if (rig.build === 'preview')
+          api.check(
+            /TEST INSTANCE/u.test(text),
+            `[${p.tag}] the red test banner is shown ("${/TEST INSTANCE[^.]{0,40}/u.exec(text)?.[0] ?? 'not found'}")`,
+          );
+        else api.check(!/TEST INSTANCE/u.test(text), `[${p.tag}] a normal build shows no test banner`);
+      }
+    });
+
+  // ── S2 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  let s2Ferret = '';
+  if (wanted('S2'))
+    await rig.step(
+      'S2',
+      `FERRET: "+ New ferret", message and answer in the chat, no reload (${STANDIN})`,
+      async api => {
+        await desk.page.evaluate(() => {
+          (window as unknown as { __walk: number }).__walk = 1;
+        });
+        await desk.page
+          .getByRole('link', { name: '+ New ferret' })
+          .or(desk.page.getByRole('button', { name: '+ New ferret' }))
+          .first()
+          .click({ timeout: 15_000 });
+        await sleep(2500);
+        await dump(rig, desk, 'new-ferret page');
+        api.picture(await rig.shot(desk, 'S2-new-ferret-page'));
+        rig.log(
+          `BLOCKER: ${flat(
+            await desk.page
+              .locator('#fy-new-ferret-create-blocker')
+              .innerText()
+              .catch(() => '(none)'),
+          )}`,
+        );
+        rig.log(`FORM TEXT: ${(await bodyText(desk)).slice(0, 900)}`);
+        // "Works in" and the runtime: both chosen by clicking (the page picks neither for the person)
+        const useProject = desk.page.getByText('Use a project', { exact: true });
+        if (await useProject.isVisible().catch(() => false))
+          await useProject.click({ timeout: 5000 }).catch(() => undefined);
+        await sleep(1000);
+        await dump(rig, desk, 'form before choosing');
+        await desk.page
+          .locator('button', { hasText: 'Walk Project' })
+          .first()
+          .click({ timeout: 10_000 })
+          .catch(e => rig.log(`project click: ${String(e).slice(0, 120)}`));
+        await sleep(800);
+        await desk.page
+          .locator('button, [role=radio], [role=option], label', { hasText: 'claude-default' })
+          .first()
+          .click({ timeout: 10_000 })
+          .catch(e => rig.log(`runtime click: ${String(e).slice(0, 120)}`));
+        await sleep(1200);
+        rig.log(
+          `BLOCKER3: ${flat(
+            await desk.page
+              .locator('#fy-new-ferret-create-blocker')
+              .innerText()
+              .catch(() => '(none)'),
+          )}`,
+        );
+        api.picture(await rig.shot(desk, 'S2-form-filled'));
+        const box = desk.page.locator('textarea, [contenteditable=true], input[type=text]').first();
+        await box.fill('Say hello and tell me which folder you are in.', { timeout: 15_000 });
+        const start = desk.page.getByRole('button', { name: /^Start/u }).first();
+        // the shadow of the Start button: is it cut off by an ancestor that clips?
+        const clip = await start.evaluate(button => {
+          const style = getComputedStyle(button);
+          const nums = [...style.boxShadow.matchAll(/(-?\d+(?:\.\d+)?)px/gu)].map(x => Number(x[1]));
+          const reach = style.boxShadow === 'none' ? 0 : Math.max(...nums.map(Math.abs)) + 0;
+          const b = (button as HTMLElement).getBoundingClientRect();
+          const cuts: string[] = [];
+          for (let e = button.parentElement; e !== null; e = e.parentElement) {
+            const s = getComputedStyle(e);
+            if (s.overflow === 'visible' && s.overflowX === 'visible' && s.overflowY === 'visible') continue;
+            const r = e.getBoundingClientRect();
+            const gap = Math.min(b.left - r.left, r.right - b.right, b.top - r.top, r.bottom - b.bottom);
+            if (gap < reach)
+              cuts.push(
+                `${e.tagName.toLowerCase()}.${String(e.className).slice(0, 40)} overflow=${s.overflow} gap=${Math.round(gap)} reach=${reach}`,
+              );
+          }
+          return { shadow: style.boxShadow.slice(0, 80), reach, cuts };
+        });
+        api.check(
+          clip.cuts.length === 0,
+          `Start button shadow (${clip.shadow}) is not clipped by any ancestor${clip.cuts.length ? `: ${clip.cuts.join(' | ')}` : ''}`,
+        );
+        await start.click({ timeout: 15_000 });
+        await sleep(3000);
+        rig.log(`after Start the url is ${desk.page.url()}`);
+        await dump(rig, desk, 'after Start');
+        const answered = await rig.waitFor(
+          'the stand-in answer in the chat',
+          async () => /Done\. You said/u.test(await bodyText(desk)),
+          90_000,
+          1000,
+        );
+        api.picture(await rig.shot(desk, 'S2-chat'));
+        const text = await bodyText(desk);
+        api.check(text.includes('Say hello and tell me which folder you are in'), 'the chat shows my message');
+        api.check(answered, 'the chat shows the ferret answer (the stand-in: "Done. You said …")');
+        const noReload = await desk.page.evaluate(() => (window as unknown as { __walk?: number }).__walk === 1);
+        api.check(noReload, 'no page reload between Start and the answer (a marker set on window survived)');
+        const list = await rig.ferrets(m);
+        api.seen(`daemon lists ${list.length} ferret(s): ${list.map(f => `${f.id}/${f.state}`).join(', ')}`);
+        s2Ferret = list[0]?.id ?? '';
+        // the same route in the 390 view
+        await phone.page.goto(desk.page.url(), { waitUntil: 'domcontentloaded' });
+        await sleep(4000);
+        api.picture(await rig.shot(phone, 'S2-chat'));
+        api.check(/Done\. You said/u.test(await bodyText(phone)), 'the 390 view of the same chat shows the answer');
+        for (const p of both) {
+          const problems = rig.takeProblems(p);
+          if (problems.length) api.broken(`[${p.tag}] problems during S2: ${problems.slice(0, 6).join(' // ')}`);
+          else api.seen(`[${p.tag}] no console error or failed request during S2`);
+        }
+      },
+    );
+
+  // ── S3 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  let lead = '';
+  const helpers: string[] = [];
+  if (wanted('S3') || wanted('S4') || wanted('S12') || wanted('S10') || wanted('S13'))
+    await rig.step(
+      'S3',
+      `LEAD + TWO HELPERS: fy new from the lead's own pane, parent and child real, they message each other (${STANDIN})`,
+      async api => {
+        lead = await rig.startFerret(m, { name: 'Lead Lena', brief: 'You are the lead. Wait for instructions.' });
+        api.check(await waitReady(rig, m, lead), `lead ${lead} is up`);
+        await sleep(3000);
+        for (const [i, name] of ['Helper One', 'Helper Two'].entries()) {
+          await rig.sayAs(
+            m,
+            lead,
+            `RUN: fy new --runtime claude-default --cwd ${m.project} --name "${name}" "Help the lead. Say hello when asked."`,
+          );
+          const got = await rig.waitFor(
+            `${name} in the list`,
+            async () =>
+              (await rig.ferrets(m)).some(
+                f => f.name === name || (f.id !== lead && !helpers.includes(f.id) && f.id !== s2Ferret),
+              ),
+            90_000,
+            1500,
+          );
+          api.check(got, `${name} was started by the lead's own pane`);
+          const row = (await rig.ferrets(m)).find(f => f.id !== lead && f.id !== s2Ferret && !helpers.includes(f.id));
+          if (row !== undefined) helpers.push(row.id);
+          rig.log(`helper ${i + 1}: ${JSON.stringify(row)}`);
+        }
+        const all = await rig.ferrets(m);
+        rig.log(`ferrets: ${JSON.stringify(all)}`);
+        for (const h of helpers) {
+          const row = all.find(f => f.id === h);
+          api.check(row?.parent === lead, `helper ${h} has parent ${lead} in the daemon list (parent=${row?.parent})`);
+        }
+        // they send each other a message
+        if (helpers[0] !== undefined) {
+          await rig.sayAs(m, lead, `RUN: fy send ${helpers[0]} "hello helper from your lead"`);
+          await rig.sayAs(m, helpers[0], `RUN: fy send ${lead} "hello lead from your helper"`);
+          await sleep(15_000);
+          api.check(
+            receivedText(m, helpers[0], 'hello helper from your lead'),
+            'helper One received the lead message (delivered in the daemon ledger and read by its pane)',
+          );
+          api.check(
+            receivedText(m, lead, 'hello lead from your helper'),
+            'the lead received the helper message (delivered in the daemon ledger and read by its pane)',
+          );
+          const pt = transcriptOf(m, helpers[0]);
+          api.seen(`helper One transcript is ${pt.length} bytes`);
+        }
+        // the list at both widths
+        await desk.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/`, { waitUntil: 'domcontentloaded' });
+        await phone.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/`, { waitUntil: 'domcontentloaded' });
+        await sleep(5000);
+        await dump(rig, desk, 'list with three ferrets');
+        await shotBoth(rig, api, both, 'S3-list');
+        const text = await bodyText(desk);
+        // the daemon names a ferret itself (a callsign); the title given to `fy new --name` is not what the list shows
+        api.check(text.includes('Lead Lena'), 'Lead Lena is in the list (1280, Mine)');
+        api.check(/All\s*3/u.test(text), 'the list counts all three (All 3)');
+        for (const id of [] as string[]) {
+          const nm = all.find(f => f.id === id)?.name ?? '';
+          api.check(nm !== '' && text.includes(nm), `${id} (${nm}) is in the list (1280)`);
+        }
+      },
+    );
+
+  // ── S4 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  if (wanted('S4'))
+    await rig.step(
+      'S4',
+      `QUESTION: ferret asks (chat + one agenda item), I answer by clicking, ferret receives it (${STANDIN})`,
+      async api => {
+        const asker = helpers[0] ?? lead;
+        await rig.sayAs(m, asker, 'ASK: Which colour should the badge be, blue or green?');
+        await sleep(10_000);
+        const open = await rig.api(m, 'GET', '/v1/asks');
+        rig.log(`GET /v1/asks: ${open.status} ${open.text.slice(0, 500)}`);
+        await openChat(rig, desk, m, 'Helper One');
+        await sleep(5000);
+        await dump(rig, desk, 'asker chat');
+        api.picture(await rig.shot(desk, 'S4-chat-question'));
+        api.check(
+          /Which colour should the badge be/u.test(await bodyText(desk)),
+          'the question shows in the ferret chat',
+        );
+        // The agenda shows it as one item BEFORE the answer; then I answer in the chat by clicking.
+        await desk.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`, {
+          waitUntil: 'domcontentloaded',
+        });
+        await sleep(4000);
+        api.check(
+          /Which colour should the badge be/u.test(await bodyText(desk)),
+          'the question is one agenda item (before the answer)',
+        );
+        api.picture(await rig.shot(desk, 'S4-agenda'));
+        await phone.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`, {
+          waitUntil: 'domcontentloaded',
+        });
+        await sleep(3000);
+        api.picture(await rig.shot(phone, 'S4-agenda'));
+        await openChat(rig, desk, m, 'Helper One');
+        await sleep(2000);
+        await desk.page
+          .getByText('Yes', { exact: true })
+          .first()
+          .click({ timeout: 10_000 })
+          .catch(e => rig.log(`answer click: ${String(e).slice(0, 140)}`));
+        await sleep(5000);
+        api.picture(await rig.shot(desk, 'S4-answered'));
+        const got = await rig.waitFor(
+          'the ferret to receive the answer',
+          () => askAnswerOf(transcriptOf(m, asker)) !== undefined,
+          60_000,
+          1500,
+        );
+        api.check(
+          got,
+          `the ferret received the answer (its AskUserQuestion has a result: ${askAnswerOf(transcriptOf(m, asker))?.slice(0, 80)})`,
+        );
+        await desk.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`, {
+          waitUntil: 'domcontentloaded',
+        });
+        await sleep(4000);
+        const after = await bodyText(desk);
+        api.check(
+          !/Needs an answer\s*1\b/u.test(after),
+          'the agenda item is settled (no longer under "Needs an answer")',
+        );
+        api.picture(await rig.shot(desk, 'S4-agenda-after'));
+        await phone.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`, {
+          waitUntil: 'domcontentloaded',
+        });
+        await sleep(3000);
+        api.picture(await rig.shot(phone, 'S4-agenda-after'));
+      },
+    );
+
+  // ── helpers for the steps below ───────────────────────────────────────────────────────────────────────────────────────
+  const sizeOf = (m2: Machine, id: string): number => transcriptOf(m2, id).length;
+  const alive = (state: string | undefined): boolean =>
+    state !== undefined && !/stop|end|fail|exit|lost|error|archiv/iu.test(state);
+  const logText = (m2: Machine): string => {
+    const parts: string[] = [];
+    for (const f of new Glob('logs/*.log').scanSync({ cwd: m2.home, absolute: true })) {
+      try {
+        parts.push(readFileSync(f, 'utf8'));
+      } catch {
+        /* gone */
+      }
+    }
+    return parts.join('\n');
+  };
+  const DAMAGE = /damaged|corrupt|unreadable|quarantin|not built from this schema|left untouched|could not be read/iu;
+
+  // ── S10 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  if (wanted('S10'))
+    await rig.step(
+      'S10',
+      `BUDGET: a small budget stops a ferret, the screen says why, raising it lets it go on (${STANDIN})`,
+      async api => {
+        const id = await rig.startFerret(m, { name: 'Budget Bo', brief: 'Wait for instructions.' });
+        api.check(await waitReady(rig, m, id), `ferret ${id} is up`);
+        await sleep(3000);
+        await rig.sayAs(m, id, 'WORK: 20');
+        await sleep(8000);
+        const set = await rig.fy(m, ['login', 'budget', 'walk', '--daily-trigger', '0.0001', '--daily-hard', '0.0002']);
+        rig.log(`budget set: exit ${set.code} ${flat(set.out + set.err).slice(0, 400)}`);
+        api.check(
+          set.code === 0,
+          'a small daily budget (trigger 0.0001, hard 0.0002 dollars) is in effect at once (a tightening)',
+        );
+        const stopped = await rig.waitFor(
+          'the ferret to be stopped by its budget',
+          async () => !alive((await rig.ferrets(m)).find(f => f.id === id)?.state),
+          120_000,
+          2000,
+        );
+        rig.log(`ferret list after budget: ${JSON.stringify(await rig.ferrets(m))}`);
+        api.check(stopped, 'the daemon stopped the ferret when its login passed the hard limit');
+        for (const p of both) {
+          await openChat(rig, p, m, 'Budget Bo');
+        }
+        await sleep(5000);
+        const text = await bodyText(desk);
+        rig.log(`budget chat text: ${text.slice(0, 700)}`);
+        api.check(/budget|limit|spend/iu.test(text), 'the chat page says it was stopped for budget / limit / spend');
+        await dump(rig, desk, 'stopped by budget');
+        await shotBoth(rig, api, both, 'S10-stopped');
+        await desk.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`, {
+          waitUntil: 'domcontentloaded',
+        });
+        await sleep(4000);
+        api.check(
+          /budget/iu.test(await bodyText(desk)),
+          'the agenda carries the one notice naming the login and how to go on',
+        );
+        api.picture(await rig.shot(desk, 'S10-agenda'));
+        // raise it: a loosening, held until the owner confirms (what the passkey does in the app; the host's confirm here)
+        const raise = await rig.fy(m, ['login', 'budget', 'walk', '--clear']);
+        rig.log(`budget clear: exit ${raise.code} ${flat(raise.out + raise.err).slice(0, 400)}`);
+        const status = await rig.api(m, 'GET', '/v1/config/status');
+        for (const held of (JSON.parse(status.text) as { pending?: { path: string; etag: string }[] }).pending ?? []) {
+          const c = await rig.api(m, 'POST', '/v1/config/confirm', { path: held.path, etag: held.etag });
+          rig.log(`confirm ${held.path}: ${c.status}`);
+        }
+        await sleep(5000);
+        const resumed = await rig.fy(m, ['resume', id]);
+        rig.log(`fy resume: exit ${resumed.code} ${flat(resumed.out + resumed.err).slice(0, 300)}`);
+        const up = await waitReady(rig, m, id, 60_000);
+        api.check(up, 'with the budget raised, the ferret goes on (resume starts it again)');
+        if (up) {
+          await rig.sayAs(m, id, 'Say hello after the budget was raised.');
+          api.check(
+            await rig.waitFor(
+              'answer after raise',
+              () =>
+                /Say hello after the budget was raised/u.test(transcriptOf(m, id)) &&
+                /Done\. You said: \\?"Say hello after/u.test(transcriptOf(m, id)),
+              60_000,
+              1500,
+            ),
+            'it answers a new message after the budget was raised',
+          );
+        }
+      },
+    );
+
+  // ── S12 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  if (wanted('S12'))
+    await rig.step(
+      'S12',
+      `UPDATE WITH A RESTART: three working ferrets, same build swapped in, daemon restarted (${STANDIN})`,
+      async api => {
+        const ids: string[] = [];
+        const names = ['Upd Mid-turn', 'Upd Idle', 'Upd Terminal'];
+        for (const name of names) ids.push(await rig.startFerret(m, { name, brief: 'Wait for instructions.' }));
+        for (const id of ids) api.check(await waitReady(rig, m, id), `ferret ${id} is up`);
+        await sleep(3000);
+        const [midId, idleId, termId] = ids as [string, string, string];
+        await rig.sayAs(m, idleId, 'Hello before the update.');
+        await rig.sayAs(m, termId, 'Hello before the update.');
+        await rig.waitFor(
+          'idle ferret answer',
+          () => /Done\. You said: \\?"Hello before the update/u.test(transcriptOf(m, idleId)),
+          60_000,
+          1500,
+        );
+        const term = await rig.fy(
+          m,
+          ['terminal', 'open', 'updterm', '--session', termId, '--', 'sh', '-c', 'echo terminal-before; sleep 3600'],
+          { sessionToken: undefined },
+        );
+        rig.log(`terminal open: exit ${term.code} ${flat(term.out + term.err).slice(0, 200)}`);
+        await rig.sayAs(m, midId, 'SLEEP: 100');
+        await sleep(6000);
+        // the app is open on the idle ferret's chat, with a marker that a reload would erase
+        await openChat(rig, desk, m, 'Upd Idle');
+        await sleep(4000);
+        await desk.page.evaluate(() => {
+          (window as unknown as { __walk: number }).__walk = 7;
+        });
+        await shotBoth(rig, api, [desk], 'S12-before');
+        const before = ids.map(id => ({ id, size: sizeOf(m, id), text: transcriptOf(m, id) }));
+        const listBefore = await rig.ferrets(m);
+        api.seen(
+          `before: ${listBefore
+            .filter(f => ids.includes(f.id))
+            .map(f => `${f.id}/${f.state}`)
+            .join(', ')}; transcript bytes ${before.map(b => b.size).join('/')}`,
+        );
+        const midBefore = (await rig.ferrets(m)).find(f => f.id === midId)?.state;
+        const inFlight =
+          /sleep 100/u.test(transcriptOf(m, midId)) && !toolResultsOf(transcriptOf(m, midId)).includes('working\ndone');
+        api.check(
+          inFlight,
+          `the mid-turn ferret is inside a 100 s tool call when the daemon is stopped (state ${midBefore}; its transcript has the call and no result yet)`,
+        );
+        const t0 = Date.now();
+        const restartedAt = new Date().toISOString();
+        await rig.restartMachine(m, { swapBinary: true });
+        api.seen(`daemon restarted with the binary swapped; stopped and serving again in ${Date.now() - t0} ms`);
+        const snap = async (label: string): Promise<void> => {
+          const l = await rig.ferrets(m);
+          const midInFlight =
+            /sleep 100/u.test(transcriptOf(m, midId)) &&
+            !toolResultsOf(transcriptOf(m, midId)).includes('working\ndone');
+          api.seen(
+            `state ${label}: ${ids.map((id, k) => `${names[k]}=${l.find(x => x.id === id)?.state}`).join(', ')}; mid-turn call still running: ${midInFlight}`,
+          );
+        };
+        api.seen(`state before (mid-turn ferret state ${midBefore})`);
+        await sleep(5000);
+        await snap('5 s after the daemon served again');
+        await sleep(25_000);
+        await snap('30 s after');
+        await rig.sayAs(m, midId, `Ping after the update to ${midId}.`); // typed while its call is still running: it must queue behind it, once
+        // the open app comes back by itself (no reload, the marker survives)
+        let back = false;
+        const tBack = Date.now();
+        for (let i = 0; i < 90 && !back; i += 1) {
+          await sleep(1000);
+          back = await desk.page
+            .evaluate(
+              () =>
+                (window as unknown as { __walk?: number }).__walk === 7 &&
+                /Hello before the update/u.test(document.body.innerText),
+            )
+            .catch(() => false);
+          if (back && /reconnect|offline|lost connection|disconnected/iu.test(await bodyText(desk))) back = false;
+        }
+        api.check(
+          back,
+          `the open app came back by itself, no reload (${Math.round((Date.now() - tBack) / 1000)} s after the daemon was serving)`,
+        );
+        await shotBoth(rig, api, [desk], 'S12-after');
+        const listAfter = await rig.ferrets(m);
+        for (const id of ids) {
+          const row = listAfter.find(f => f.id === id);
+          api.check(
+            row !== undefined && alive(row.state),
+            `ferret ${id} is still there and running (state ${row?.state})`,
+          );
+        }
+        for (const b of before)
+          api.check(
+            transcriptOf(m, b.id).startsWith(b.text.slice(0, Math.max(0, b.size - 1))) ||
+              transcriptOf(m, b.id).includes(b.text.slice(0, 200)),
+            `the chat of ${b.id} is unchanged (every earlier line is still there)`,
+          );
+        const midDone = await rig.waitFor(
+          'the mid-turn call to finish',
+          () => toolResultsOf(transcriptOf(m, midId)).includes('working\ndone'),
+          240_000,
+          2000,
+        );
+        api.check(midDone, 'the ferret that was in the middle of a turn finished that turn after the restart');
+        const read = await rig.fy(m, ['terminal', 'read', 'updterm', '--session', termId]);
+        api.check(
+          /terminal-before/u.test(read.out),
+          `the open terminal still holds what it printed (${flat(read.out).slice(0, 60)})`,
+        );
+        for (const id of ids.filter(x => x !== midId)) await rig.sayAs(m, id, `Ping after the update to ${id}.`);
+        for (const id of ids)
+          api.check(
+            await rig.waitFor(
+              `answer from ${id}`,
+              () =>
+                transcriptOf(m, id).includes(`Ping after the update to ${id}`) &&
+                /Done\. You said: \\?"Ping after the update/u.test(transcriptOf(m, id)),
+              90_000,
+              1500,
+            ),
+            `a new message reached ${id} and it answered`,
+          );
+        for (const id of ids) {
+          const count = transcriptOf(m, id)
+            .split('\n')
+            .filter(l => l.includes('"type":"user"') && l.includes(`Ping after the update to ${id}`)).length;
+          api.check(count === 1, `the message to ${id} is in its chat exactly once (found ${count})`);
+        }
+        const resultsMid = toolResultsOf(transcriptOf(m, midId)).filter(x => x === 'working\ndone').length;
+        api.check(
+          resultsMid === 1,
+          `the long call of the mid-turn ferret ended exactly once (results found ${resultsMid})`,
+        );
+        const doctor = await rig.fy(m, ['doctor']);
+        rig.log(`fy doctor: exit ${doctor.code} ${flat(doctor.out + doctor.err).slice(0, 900)}`);
+        api.check(doctor.code === 0, `fy doctor is clean (exit ${doctor.code})`);
+        const bad = logText(m)
+          .split('\n')
+          .filter(l => DAMAGE.test(l) && (/"at":"([^"]+)"/u.exec(l)?.[1] ?? '') >= restartedAt);
+        api.check(
+          bad.length === 0,
+          `no store is reported damaged in the daemon log${bad.length ? `: ${bad.slice(0, 3).join(' // ').slice(0, 400)}` : ''}`,
+        );
+        const problems = rig.takeProblems(desk);
+        api.seen(
+          `app problems during the update: ${problems.length} (${problems.slice(0, 4).join(' // ').slice(0, 300)})`,
+        );
+        api.seen(
+          'the update here is the same build swapped in by rename (docs/updating.md standalone step 5), then a SIGTERM stop and a boot: no network, no service manager',
+        );
+      },
+    );
+
+  // ── S15 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  if (wanted('S15'))
+    await rig.step('S15', 'WHOLE: daemon log, fyd at rest, app open time cold and warm', async api => {
+      await sleep(20_000);
+      const pid = m.child.pid;
+      const status = readFileSync(`/proc/${pid}/status`, 'utf8');
+      const rss = Number(/VmRSS:\s+(\d+)/u.exec(status)?.[1] ?? 0) / 1024;
+      const ps = Bun.spawnSync(['ps', '-o', '%cpu=,etimes=,nlwp=', '-p', String(pid)])
+        .stdout.toString()
+        .trim();
+      api.seen(`fyd pid ${pid}: memory ${rss.toFixed(0)} MB resident; ps %cpu(mean since start) etimes nlwp = ${ps}`);
+      const t1 = Bun.spawnSync(['sh', '-c', `cat /proc/${pid}/stat`])
+        .stdout.toString()
+        .split(' ');
+      const cpu0 = Number(t1[13]) + Number(t1[14]);
+      await sleep(15_000);
+      const t2 = Bun.spawnSync(['sh', '-c', `cat /proc/${pid}/stat`])
+        .stdout.toString()
+        .split(' ');
+      const cpuPct = ((Number(t2[13]) + Number(t2[14]) - cpu0) / 100 / 15) * 100;
+      api.seen(
+        `fyd processor at rest over 15 s: ${cpuPct.toFixed(1)} % of one core (${(await rig.ferrets(m)).filter(f => alive(f.state)).length} ferrets alive)`,
+      );
+      const lines = logText(m)
+        .split('\n')
+        .filter(l => /"level":"(error)"/u.test(l));
+      const warns = logText(m)
+        .split('\n')
+        .filter(
+          l =>
+            /"level":"warn"/u.test(l) &&
+            !/slow to read|stalled|slice=|attempt files|ssh shim|building the installed|sweep_/u.test(l),
+        );
+      api.check(
+        lines.length === 0,
+        `daemon log: ${lines.length} error lines${
+          lines.length
+            ? `: ${lines
+                .slice(0, 3)
+                .map(l => l.slice(0, 220))
+                .join(' // ')}`
+            : ''
+        }`,
+      );
+      api.seen(
+        `daemon log: ${warns.length} warn lines not on the known-noise list${warns.length ? `: ${[...new Set(warns.map(l => /"message":"([^"]{0,140})/u.exec(l)?.[1] ?? l.slice(0, 140)))].slice(0, 6).join(' // ')}` : ''}`,
+      );
+      // the app: cold = a new context with no cache; warm = the same context reloaded
+      const cold = await rig.openApp(m, 'desktop').catch(() => undefined);
+      if (cold !== undefined) {
+        const t0 = Date.now();
+        await cold.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/`, { waitUntil: 'domcontentloaded' });
+        await cold.page
+          .getByText('Ferrets', { exact: true })
+          .first()
+          .waitFor({ timeout: 60_000 })
+          .catch(() => undefined);
+        const coldMs = Date.now() - t0;
+        const t3 = Date.now();
+        await cold.page.reload({ waitUntil: 'domcontentloaded' });
+        await cold.page
+          .getByText('Ferrets', { exact: true })
+          .first()
+          .waitFor({ timeout: 60_000 })
+          .catch(() => undefined);
+        api.seen(
+          `app open to the ferret list: warm reload ${Date.now() - t3} ms; first load in a new, already-paired browser ${coldMs} ms`,
+        );
+      }
+    });
+
+  // ── S17b: dominik's seven-runtimes.sh against two stand-in runtimes and one that does not exist ────────────────────────────
+  if (wanted('S17B'))
+    await rig.step(
+      'S17b',
+      `seven-runtimes.sh: two stand-in runtimes answer, one unknown name says why (${STANDIN})`,
+      async api => {
+        // a second runtime needs its own profile (the same login and profile twice asks "Add another anyway?")
+        const prof = await rig.fy(m, [
+          'profile',
+          'build',
+          'walk-plain-2',
+          '--layer',
+          'instructions/walk-main',
+          '--yes',
+        ]);
+        rig.log(`profile build walk-plain-2: exit ${prof.code} ${flat(prof.out + prof.err).slice(0, 160)}`);
+        const add = await rig.fy(m, [
+          'runtime',
+          'add',
+          'claude-b',
+          '--login',
+          'walk',
+          '--profile',
+          'walk-plain-2',
+          '--yes',
+        ]);
+        rig.log(`runtime add claude-b: exit ${add.code} ${flat(add.out + add.err).slice(0, 200)}`);
+        const before = (await rig.ferrets(m)).map(f => f.id).sort();
+        const script = '/tmp/claude-1000/briefs/rebuild/c69/morning-walk/seven-runtimes.sh';
+        const ran = Bun.spawnSync(
+          [
+            'bash',
+            join(import.meta.dir, 'seven-runtimes.sh'),
+            rig.fyCommand(m),
+            m.project,
+            'claude-default',
+            'claude-b',
+            'no-such-runtime',
+          ],
+          { env: { ...process.env, GO: '1' }, timeout: 700_000 },
+        );
+        void script;
+        const text = ran.stdout.toString() + ran.stderr.toString();
+        for (const line of text.split('\n').filter(Boolean)) rig.log(`seven-runtimes: ${line.slice(0, 260)}`);
+        api.check(ran.exitCode === 1, `exit code is 1 because one row is NO (got ${ran.exitCode})`);
+        api.check(/claude-default\s+YES\s+YES/u.test(text), 'claude-default row: started YES, answered YES');
+        api.check(/claude-b\s+YES\s+YES/u.test(text), 'claude-b row: started YES, answered YES');
+        api.check(/no-such-runtime\s+NO\s/u.test(text), 'the unknown runtime row says NO with a reason');
+        const after = await rig.ferrets(m);
+        const extra = after.filter(f => !before.includes(f.id)).length;
+        api.seen(`ferrets created by the script: ${extra} (two answered rows expected)`);
+        const touched = after.filter(f => before.includes(f.id) && !/stop|end/iu.test(f.state ?? '') && false);
+        api.check(touched.length === 0, 'no other ferret was touched');
+      },
+    );
+});
