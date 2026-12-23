@@ -5,7 +5,7 @@ import { StreamTimeout } from './refusals.ts';
 import { SECOND } from './samples.ts';
 
 /** What a turn's final decode may take before the turn is given up, whatever its length: a late turn is sent late, not lost. */
-const FINAL_BASE_MS = 20_000;
+export const FINAL_BASE_MS = 20_000;
 
 /** What a turn's end may take: a base, and half the turn's own length again. */
 const finalBudget = (samples: number): number => FINAL_BASE_MS + ((samples / SECOND) * 1000) / 2;

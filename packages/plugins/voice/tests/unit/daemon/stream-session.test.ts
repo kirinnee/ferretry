@@ -3944,16 +3944,23 @@ describe('the voice stream: a late turn (one engine thread shared by the pause c
     return waited;
   };
 
-  for (const ratio of [0.36, 0.6, 1.0, 1.5, 2.0, 3.0]) {
-    test(`ratio ${ratio}: a 5 s sentence is sent once, whole, however late`, async () => {
+  /** Decode time over sound time -> how long after the last word the one 5 s sentence is sent (within 1.2 s: the loop steps 200 ms). */
+  const WAITS: readonly (readonly [number, number])[] = [
+    [0.36, 3_800],
+    [0.6, 4_800],
+    [1.0, 10_000],
+    [1.5, 10_800],
+    [2.0, 16_200],
+    [3.0, 29_000],
+  ];
+  for (const [ratio, expected] of WAITS) {
+    test(`ratio ${ratio}: a 5 s sentence is sent once, whole, about ${expected / 1000} s after its last word`, async () => {
       const r = await lane(ms => ms * ratio);
       const waited = await sentence(r, 5_000);
-      console.info(
-        `@@late ratio=${ratio} sound=${JSON.stringify(soundOf(r))} waitedMs=${waited} failures=${failureCodes(r).join()}`,
-      );
       expect(failureCodes(r)).toEqual([]);
       expect(r.sent).toHaveLength(1);
       expect(soundOf(r)[0]).toBeGreaterThanOrEqual(5_000);
+      expect(Math.abs(waited - expected)).toBeLessThanOrEqual(1_200);
     });
   }
 
@@ -3963,7 +3970,6 @@ describe('the voice stream: a late turn (one engine thread shared by the pause c
     await r.talk(2_000);
     await r.talk(5_000, { loud: true });
     await r.talk(40_000);
-    console.info(`@@late two sentences sound=${JSON.stringify(soundOf(r))} failures=${failureCodes(r).join()}`);
     expect(failureCodes(r)).toEqual([]);
     expect(r.sent).toHaveLength(2);
     expect(soundOf(r).every(ms => ms >= 5_000)).toBe(true);
@@ -3975,9 +3981,6 @@ describe('the voice stream: a late turn (one engine thread shared by the pause c
     await r.talk(2_500);
     await r.talk(7_000, { loud: true });
     await r.talk(40_000);
-    console.info(
-      `@@late 7 s during a 9 s final sound=${JSON.stringify(soundOf(r))} failures=${failureCodes(r).join()}`,
-    );
     expect(failureCodes(r)).toEqual([]);
     expect(r.sent).toHaveLength(2);
     expect(soundOf(r)[1]).toBeGreaterThanOrEqual(7_000);
@@ -3987,7 +3990,6 @@ describe('the voice stream: a late turn (one engine thread shared by the pause c
     const r = await lane((_ms, nth) => (nth === 2 ? 25_000 : 100));
     await r.talk(30_000, { loud: true });
     await r.talk(10_000);
-    console.info(`@@late stuck 25 s sound=${JSON.stringify(soundOf(r))} failures=${failureCodes(r).join()}`);
     expect(r.sent).toEqual([]); // not even the end of the sentence, which is a sentence without its beginning
     expect(failureCodes(r)).toContain('engine_behind');
     await r.talk(3_000, { loud: true });
@@ -4000,7 +4002,6 @@ describe('the voice stream: a late turn (one engine thread shared by the pause c
   test('more than 20 s of only silence waiting is not a lost turn: it is nothing, and the next sentence is whole', async () => {
     let hold: (() => void) | undefined;
     let armed = false;
-    let clock: Clock | undefined;
     const r = await rig({
       engine: {
         detectSpeech: async samples => {
@@ -4014,8 +4015,6 @@ describe('the voice stream: a late turn (one engine thread shared by the pause c
         },
       },
     });
-    clock = r.clock as unknown as Clock;
-    void clock;
     r.start(chat);
     await r.talk(1_500);
     armed = true;
@@ -4029,10 +4028,10 @@ describe('the voice stream: a late turn (one engine thread shared by the pause c
     expect(r.sent).toHaveLength(1);
   });
 
-  test('a person who goes on speaking while the check is late: no pause between = ONE message, a pause between = two, in order', async () => {
+  test('a person who goes on speaking while the check is late, with no pause between, is ONE message', async () => {
     const r = await lane(ms => ms * 1.5);
     await r.talk(4_000, { loud: true });
-    await r.talk(300); // under the 0.5 s a Quick pause needs? it is a pause only if it reaches 0.5 s
+    await r.talk(300); // under the 0.5 s a Quick pause needs: not a pause
     await r.talk(4_000, { loud: true });
     await r.talk(40_000);
     expect(failureCodes(r)).toEqual([]);
@@ -4140,5 +4139,110 @@ describe('the voice stream: a late turn (one engine thread shared by the pause c
     await sentence(r, 5_000);
     expect(r.sent).toHaveLength(1);
     expect(r.snapshots().some(item => item.behind === true)).toBe(false);
+  });
+
+  /** As `lane`, and `held.detect` holds the NEXT pause check (detectSpeech) for that many ms of the one thread. */
+  const laneHeld = async (share: (soundMs: number, nth: number) => number) => {
+    const held = { detect: 0 };
+    let clock: Clock | undefined;
+    let tail: Promise<unknown> = Promise.resolve();
+    let nth = 0;
+    const onThread = async <T>(ms: number, value: () => T): Promise<T> => {
+      const run = tail.then(async () => {
+        if (ms > 0) await new Promise<void>(resolve => (clock as Clock).after(ms as never, resolve));
+        return value();
+      });
+      tail = run.then(
+        () => undefined,
+        () => undefined,
+      );
+      return await run;
+    };
+    const r = await rig({
+      engine: {
+        detectSpeech: async samples => {
+          const ms = held.detect;
+          held.detect = 0;
+          return await onThread(ms, () => fakeSpans(samples));
+        },
+        transcribe: async samples => {
+          nth += 1;
+          const soundMs = Math.round(samples.length / 16);
+          const ms = Math.round(share(soundMs, nth));
+          return await onThread(ms, () => ({ text: `heard ${soundMs}`, decodeMs: ms, realTimeFactor: 1 }));
+        },
+      },
+    });
+    clock = r.clock as unknown as Clock;
+    r.start(chat);
+    await r.talk(1_500);
+    return { r, held };
+  };
+  /** Speaks until a turn has been given up (the engine is stuck 25 s in its second decode). */
+  const untilGivenUp = async (r: Rig): Promise<void> => {
+    for (let at = 0; at < 60_000 && !r.snapshots().some(item => item.last?.outcome === 'failed'); at += 200)
+      await r.talk(200, { loud: true });
+  };
+
+  test('after a give-up, a whole new sentence is sent even when the next look is slow (the skip ends at the first pause, not at the end of the last voice)', async () => {
+    const { r, held } = await laneHeld((_ms, nth) => (nth === 2 ? 25_000 : 100));
+    await untilGivenUp(r);
+    held.detect = 7_000; // the next look takes 7 s: the rest of the old sentence, a pause and the new sentence all wait in the buffer
+    await r.talk(1_000, { loud: true });
+    await r.talk(1_500);
+    await r.talk(3_000, { loud: true });
+    await r.talk(11_000);
+    expect(failureCodes(r)).toContain('engine_behind');
+    expect(r.sent).toHaveLength(1);
+    expect(soundOf(r)[0]).toBeGreaterThanOrEqual(3_000);
+    expect(soundOf(r)[0]).toBeLessThan(4_500);
+  });
+
+  test('after a give-up, a whole new sentence is sent when the look is quick (control)', async () => {
+    const { r } = await laneHeld((_ms, nth) => (nth === 2 ? 25_000 : 100));
+    await untilGivenUp(r);
+    await r.talk(1_000, { loud: true });
+    await r.talk(1_500);
+    await r.talk(3_000, { loud: true });
+    await r.talk(11_000);
+    expect(r.sent).toHaveLength(1);
+    expect(soundOf(r)[0]).toBeGreaterThanOrEqual(3_000);
+    expect(soundOf(r)[0]).toBeLessThan(4_500);
+  });
+
+  test('a mute and an unmute that both fall inside one wait end the skipped sentence: the 20 s sentence after them is whole', async () => {
+    const { r } = await laneHeld((_ms, nth) => (nth === 2 ? 25_000 : 100));
+    await r.talk(8_000, { loud: true });
+    await r.talk(80, { control: 'muted' });
+    await r.talk(1_000, { control: 'muted' });
+    await r.talk(80, { control: 'unmuted' });
+    await r.talk(20_000, { loud: true });
+    await r.talk(30_000);
+    expect(r.sent).toHaveLength(1);
+    expect(soundOf(r)[0]).toBeGreaterThanOrEqual(20_000);
+  });
+
+  test('150 s of silence behind a stuck look is not a refusal: the good 3 s sentence after it is sent', async () => {
+    const { r, held } = await laneHeld(() => 100);
+    held.detect = 150_000;
+    await r.talk(152_000);
+    await r.talk(3_000, { loud: true });
+    await r.talk(8_000);
+    expect(failureCodes(r)).toEqual([]);
+    expect(r.sent).toHaveLength(1);
+    expect(soundOf(r)[0]).toBeGreaterThanOrEqual(3_000);
+  }, 60_000);
+
+  test('the two sentences said during one long final decode go as ONE message after the first (nothing is lost)', async () => {
+    const { r } = await laneHeld(ms => (ms > 4_900 && ms < 6_500 ? 14_000 : 100));
+    await r.talk(5_000, { loud: true });
+    await r.talk(1_500);
+    await r.talk(3_000, { loud: true });
+    await r.talk(2_000);
+    await r.talk(3_000, { loud: true });
+    await r.talk(40_000);
+    expect(failureCodes(r)).toEqual([]);
+    expect(r.sent).toHaveLength(2);
+    expect(soundOf(r)[1]).toBeGreaterThanOrEqual(8_000);
   });
 });
