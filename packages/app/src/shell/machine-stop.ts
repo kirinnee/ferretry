@@ -58,6 +58,8 @@ export interface StopFacts {
   readonly sameVersion?: string;
   /** For `needs-reload`: both sides are ONE build (equal stamps) yet disagree on a contract: a bug, not fixed by reload or update. */
   readonly sameBuild?: true;
+  /** For `needs-reload`: this site was asked and still has the app this page runs, so a reload brings the same one. */
+  readonly appNotOutYet?: true;
 }
 
 export interface MachineStop {
@@ -187,6 +189,15 @@ export function describeStop(facts: StopFacts): MachineStop {
           primary: { action: 'reload', label: 'Reload' },
           reference: buildReference(facts.detail),
         };
+      if (facts.appNotOutYet === true)
+        return {
+          kind: 'needs-reload',
+          headline: 'The new app is on its way',
+          why: `${name} is already newer than the app on this site, so a reload would bring this same app again. The new one usually follows within 15 minutes.`,
+          next: 'You can leave this page open: it looks again by itself and opens the new app when it is there.',
+          primary: { action: 'reload', label: 'Look now' },
+          reference: buildReference(facts.detail),
+        };
       return {
         kind: 'needs-reload',
         headline: `This app needs a reload to use ${name}`,
@@ -259,6 +270,13 @@ export function stopOf(runtime: ShellRuntime, daemon: string): StopFacts | undef
  * link named (the stop belongs to a machine other than the selected one).
  */
 export const STOP_SETTINGS_HREF = '/settings?from=stop';
+
+/**
+ * Whether these facts are the machine being newer than this app, which a newer app from this site repairs. Not when both
+ * are one build, and not when nothing says which side is older: no newer app need ever come then.
+ */
+export const waitsForNewerApp = (facts: StopFacts): boolean =>
+  facts.kind === 'needs-reload' && facts.sameBuild === undefined && facts.sameVersion === undefined;
 
 /** Whether this address is the stop page's own link, which the recovery page must not redirect away from. */
 export const cameFromStop = (search: string): boolean => new URLSearchParams(search).get('from') === 'stop';
