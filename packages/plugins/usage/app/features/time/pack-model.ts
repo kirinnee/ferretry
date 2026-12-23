@@ -266,3 +266,22 @@ export function handoffDiagram(pack: TimePack, clock: (offset: number) => string
       .map(lane => lane.name),
   };
 }
+
+/** The closed line of the pack's timeline: how many ferrets, over how long. */
+export function packTimelineSummary(pack: TimePack, unit: 'time' | 'cost'): string {
+  const ferrets = `${String(pack.lanesTotal)} ferrets`;
+  return unit === 'time'
+    ? `${ferrets} over ${formatDuration(pack.wallMs)}`
+    : `${ferrets}, a bar each, as wide as their cost`;
+}
+
+/** The closed line of the table: how many rows. */
+export const packTableSummary = (pack: TimePack): string =>
+  `${String(pack.lanes.length)} ferrets, one row each${pack.lanes.length < pack.lanesTotal ? ` (of ${String(pack.lanesTotal)})` : ''}`;
+
+/** The closed line of who handed what to whom: how many handoffs. */
+export function handoffSummary(pack: TimePack): string {
+  const diagram = handoffDiagram(pack, () => '');
+  const arrows = diagram.arrows.length + diagram.hiddenArrows;
+  return `${String(arrows)} ${arrows === 1 ? 'handoff' : 'handoffs'} between ${String(diagram.ferrets.length + diagram.hiddenFerrets)} ferrets`;
+}

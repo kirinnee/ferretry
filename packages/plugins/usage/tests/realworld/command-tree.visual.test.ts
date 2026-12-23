@@ -1,7 +1,8 @@
 /**
- * A picture run by hand, NOT part of CI (so the browser-test cap stays): `FY_CMDTREE_SHOTS_DIR=<dir> bun test --config=bunfig.int.toml --timeout 120000
- * packages/plugins/usage/tests/realworld/command-tree.visual.test.ts` on a test server. What a unit test can prove (closed draws nothing, the filter keeps
- * what is under a hit, the empty sentence) is in tests/unit/app; the sideways check stays here.
+ * A picture run: it runs in the nightly realworld tier or by hand, not on a pull request (so the browser-test cap stays):
+ * `FY_CMDTREE_SHOTS_DIR=<dir> bun test --config=bunfig.realworld.toml --timeout 120000 packages/plugins/usage/tests/realworld/command-tree.visual.test.ts`
+ * on a test server. What a unit test can prove (closed draws nothing, the filter keeps what is under a hit, the empty sentence) is in
+ * tests/unit/app; the sideways check stays here.
  *
  * The Command tree on a phone and on a desktop, in Studio and in Paint with Watercolour, light and dark: nothing runs off the side, the tree opens, and the views and the filter work. */
 import { describe, expect, it } from 'bun:test';
