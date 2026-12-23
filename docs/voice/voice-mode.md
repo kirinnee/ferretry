@@ -24,7 +24,9 @@ What is still drawn beside the composer, and only when it is needed: **a notice*
 - **The call bar** shows on every page that is not the call's chat: one row under the top bar, in the page's flow (it covers nothing), with the ferret's name and one word for what the call is doing (Starting, Listening, Speaking, Working, Muted, Mic paused, Asks you, Connecting), which opens that chat again; **Mute mic**; **End call**.
 - **One call at a time.** Talk on another ferret while a call is on asks "End it and start one here?" first. The call also ends when its machine is unpaired or voice is no longer allowed on it, and when its ferret is removed (the machine answers "not found" for it twice; a lost connection or an old machine's missing route ends nothing): the microphone is released and the bar says why. Any call that ends by itself with a notice keeps that notice in the bar until it is dismissed. A page reload ends it.
 - **Pressing it** is `app/components/begin-talk.ts`, the same function the notice's **Retry** runs. It reads `GET /v1/voice/engine`:
-  speech **ready** → voice mode starts; **not installed** → **Talk starts the install** (`POST /v1/voice/engine/install`, owner decision
+  speech **ready** → voice mode starts, and the call tells the machine once to load its models (`POST /v1/voice/warm`, voice.use, answers
+  202 and never an error the person sees; it ends with the call): the stream opens only after the browser has its answer about the microphone, and the load must not
+  wait for that; unused, the models leave memory after their 10 idle minutes; **not installed** → **Talk starts the install** (`POST /v1/voice/engine/install`, owner decision
   D2, 2026-12-12) and the notice above the composer (`app/components/speech-install-offer.tsx`) shows the size (about 700 MB) and the machine's
   progress, then **starts voice mode by itself** the moment speech is ready; an install that **failed** says why and offers Try again; the
   machine **cannot be reached** → one sentence ("<machine> cannot be reached. Voice mode listens on your machine only, so nothing was
