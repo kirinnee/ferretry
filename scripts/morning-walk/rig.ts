@@ -541,8 +541,25 @@ export async function startRig(options: RigOptions): Promise<Rig> {
       etag,
     });
     log(`instructions write: ${wrote.status}`);
+    // The owner's machine has a model list (the catalog downloaded); a test server has no network. A model set gives the runtime the
+    // same: a list with one model, so the New-ferret form can offer the runtime (no model list = "Start ferret" stays off).
+    const ms = await api(machine, 'PUT', '/v1/config/file', {
+      path: 'model-sets/walk-models.yaml',
+      text: 'models:\n  - claude-sonnet-5-5\ndefault: claude-sonnet-5-5\n',
+      etag: '',
+    });
+    log(`model set write: ${ms.status} ${ms.text.slice(0, 120)}`);
     for (const args of [
-      ['profile', 'build', 'walk-plain', '--layer', 'instructions/walk-main', '--yes'],
+      [
+        'profile',
+        'build',
+        'walk-plain',
+        '--layer',
+        'instructions/walk-main',
+        '--layer',
+        'model-sets/walk-models',
+        '--yes',
+      ],
       ['runtime', 'add', 'claude-default', '--login', 'walk', '--profile', 'walk-plain', '--yes'],
     ]) {
       const done = await fy(machine, args);

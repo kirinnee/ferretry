@@ -3,7 +3,7 @@
  *   bun scripts/morning-walk/machine.ts [--only S1,S2] [--out <dir>]
  * Claude is a STAND-IN (scripts/morning-walk/standin.ts): every result says so.
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Glob } from 'bun';
 import { type Machine, type Phone, type Rig, type StepApi, flat, runWalk, sleep } from './rig.ts';
@@ -129,6 +129,20 @@ const openChat = async (rig: Rig, p: Phone, m: Machine, title: string): Promise<
  * Did the ferret's pane really get this text? The daemon's send ledger says the send was delivered AND the pane's own transcript
  * holds it: either the text itself (a short message is typed) or a "Read the file <path>.md" line whose file holds it (a long one).
  */
+/** Everything a ferret's pane was given: its transcript plus the message files it was told to read. */
+const allTextOf = (m: Machine, id: string): string => {
+  const tr = transcriptOf(m, id);
+  let all = tr;
+  for (const found of tr.matchAll(/Read the file (\S+?\.md)/gu)) {
+    try {
+      all += '\n' + readFileSync(found[1] as string, 'utf8');
+    } catch {
+      /* gone */
+    }
+  }
+  return all;
+};
+
 const receivedText = (m: Machine, id: string, text: string): boolean => {
   let delivered = false;
   try {
@@ -954,6 +968,195 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
       },
     );
 
+  // ── S20: a lead speaks to a helper right after "fy new" ───────────────────────────────────────────────────────────────
+  if (wanted('S20'))
+    await rig.step(
+      'S20',
+      `EARLY SEND: a lead starts a helper with fy new, then fy send after 0/2/5/8/15 s, three fresh helpers each (${STANDIN})`,
+      async api => {
+        const el = await rig.startFerret(m, { name: 'Early Lead', brief: 'You are the lead. Wait for instructions.' });
+        api.check(await waitReady(rig, m, el), `the lead ${el} is up`);
+        await sleep(8000);
+        const dir = join(rig.work, 'early');
+        mkdirSync(dir, { recursive: true });
+        const script = join(dir, 'early.sh');
+        writeFileSync(
+          script,
+          [
+            '#!/bin/sh',
+            'd=$1; r=$2; out=$3; proj=$4',
+            'n=$(fy new --runtime claude-default --cwd "$proj" --name "Early $d-$r" "Help the lead. Say hello when asked." 2>&1)',
+            'id=$(printf "%s" "$n" | grep -o "mx[a-z0-9]*-[a-z0-9]*" | head -1)',
+            'echo "new: $n" > "$out"',
+            'sleep "$d"',
+            'st=$(fy status "$id" 2>&1 | head -2 | tr "\\n" " ")',
+            'echo "state at send: $st" >> "$out"',
+            's=$(fy send "$id" "early $d-$r" 2>&1); c=$?',
+            'echo "send exit $c: $s" >> "$out"',
+            'echo finished >> "$out"',
+            '',
+          ].join('\n'),
+        );
+        const rows: string[] = [];
+        const ownerRows: { d: number; r: number; name: string; later: string; first: string; told: string }[] = [];
+        for (const d of [0, 2, 5, 8, 15]) {
+          const outs = [1, 2, 3].map(r => join(dir, `out-${d}-${r}.txt`));
+          for (const [i, o] of outs.entries())
+            await rig.sayAs(m, el, `RUN: sh -c 'sh ${script} ${d} ${i + 1} ${o} ${m.project} > /dev/null 2>&1 &'`);
+          await rig.waitFor(
+            `delay ${d}: the three scripts to finish`,
+            () => outs.every(o => existsSync(o) && readFileSync(o, 'utf8').includes('finished')),
+            120_000,
+            1500,
+          );
+          const finished = Date.now();
+          // the OWNER column: "+ New ferret" in the app, Start, then a message typed in that ferret's chat d s after the click
+          for (let r = 1; r <= 3; r++) {
+            const name = `Owner ${d}-${r}`;
+            const first = `Say hello, first task ${d}-${r}.`;
+            const later = `owner early ${d}-${r}`;
+            let told = '';
+            try {
+              await desk.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/new`, {
+                waitUntil: 'domcontentloaded',
+              });
+              await sleep(2500);
+              const useProject = desk.page.getByText('Use a project', { exact: true });
+              if (await useProject.isVisible().catch(() => false))
+                await useProject.click({ timeout: 5000 }).catch(() => undefined);
+              await desk.page
+                .locator('button', { hasText: 'Walk Project' })
+                .first()
+                .click({ timeout: 8000 })
+                .catch(() => undefined);
+              await desk.page
+                .locator('button, [role=radio], [role=option], label', { hasText: 'claude-default' })
+                .first()
+                .click({ timeout: 8000 })
+                .catch(() => undefined);
+              await desk.page
+                .locator('textarea, [contenteditable=true], input[type=text]')
+                .first()
+                .fill(first, { timeout: 10_000 });
+              await desk.page
+                .getByRole('button', { name: /^Start/u })
+                .first()
+                .click({ timeout: 10_000 });
+              const t0 = Date.now();
+              await desk.page.waitForURL(/\/ferrets\//u, { timeout: 20_000 }).catch(() => undefined);
+              await sleep(Math.max(0, d * 1000 - (Date.now() - t0)));
+              const composer = desk.page.locator('textarea:visible, [contenteditable=true]:visible').last();
+              await composer.fill(later, { timeout: 10_000 });
+              await composer.press('Enter');
+              await sleep(4000);
+              const body = await bodyText(desk);
+              told = /fail|could not|not start|error/iu.exec(body)?.[0] ?? '';
+              if (r === 1) api.picture(await rig.shot(desk, `S20-owner-${d}s`));
+            } catch (e) {
+              told = `rig: ${String(e).slice(0, 100)}`;
+            }
+            ownerRows.push({ d, r, name, later, first, told });
+          }
+          await sleep(Math.max(0, 75_000 - (Date.now() - finished))); // the hold of a ferret-to-ferret message is 60 s: look after it
+          const list = await rig.ferrets(m);
+          for (const [i, o] of outs.entries()) {
+            const said = existsSync(o) ? flat(readFileSync(o, 'utf8')) : 'no output';
+            const row = list.find(f => f.name === `Early ${d}-${i + 1}`);
+            let ledger = 'no helper found';
+            let times = 0;
+            if (row !== undefined) {
+              const text = `early ${d}-${i + 1}`;
+              const queue = (() => {
+                try {
+                  return readFileSync(join(m.home, 'state', 'conversation', row.id, 'queue.jsonl'), 'utf8');
+                } catch {
+                  return '';
+                }
+              })();
+              const mine = queue.split('\n').filter(l => l.includes(text));
+              const id = /"id":"([^"]+)"/u.exec(mine[0] ?? '')?.[1];
+              const moves = queue
+                .split('\n')
+                .filter(l => id !== undefined && l.includes(id) && l.includes('"kind":"moved"'));
+              ledger =
+                moves
+                  .map(
+                    l =>
+                      /"state":"([a-z]+)"/u.exec(l)?.[1] +
+                      (/"failure":"([^"]+)"/u.exec(l)?.[1] ? ` (${/"failure":"([^"]+)"/u.exec(l)?.[1]})` : ''),
+                  )
+                  .join(' > ') || (mine.length > 0 ? 'queued only' : 'never queued');
+              const tr = transcriptOf(m, row.id);
+              times = tr.split(text).length - 1;
+              for (const found of tr.matchAll(/Read the file (\S+?\.md)/gu)) {
+                try {
+                  times += readFileSync(found[1] as string, 'utf8').split(text).length - 1;
+                } catch {
+                  /* gone */
+                }
+              }
+            }
+            const line = `delay ${d} s #${i + 1}: SENDER SAW: ${said.slice(0, 230)} | MESSAGE: ${ledger.slice(0, 160)} | in the helper's pane ${times}x`;
+            rig.log(line);
+            rows.push(line);
+            api.seen(line);
+          }
+        }
+        // the owner column's ends
+        await sleep(15_000);
+        const list2 = await rig.ferrets(m);
+        for (const o of ownerRows) {
+          const ferret = list2.find(
+            f =>
+              f.id !== el &&
+              f.state !== undefined &&
+              transcriptOf(m, f.id).includes(o.first.slice(0, 20)) &&
+              /Owner/u.test(f.name ?? '') &&
+              f.name?.includes(`${o.d}-${o.r}`),
+          );
+          const byText = list2.find(f => allTextOf(m, f.id).includes(o.first));
+          const row = ferret ?? byText;
+          let ledger = 'no ferret found';
+          let times = 0;
+          let order = '';
+          if (row !== undefined) {
+            const queue = (() => {
+              try {
+                return readFileSync(join(m.home, 'state', 'conversation', row.id, 'queue.jsonl'), 'utf8');
+              } catch {
+                return '';
+              }
+            })();
+            const mine = queue.split('\n').filter(l => l.includes(o.later));
+            const id = /"id":"([^"]+)"/u.exec(mine[0] ?? '')?.[1];
+            const moves = queue
+              .split('\n')
+              .filter(l => id !== undefined && l.includes(id) && l.includes('"kind":"moved"'));
+            ledger =
+              moves
+                .map(
+                  l =>
+                    /"state":"([a-z]+)"/u.exec(l)?.[1] +
+                    (/"failure":"([^"]+)"/u.exec(l)?.[1] ? ` (${/"failure":"([^"]+)"/u.exec(l)?.[1]})` : ''),
+                )
+                .join(' > ') || (mine.length > 0 ? 'queued only' : 'never queued');
+            const all = allTextOf(m, row.id);
+            times = all.split(o.later).length - 1;
+            order =
+              all.indexOf(o.first) >= 0 && all.indexOf(o.later) >= 0
+                ? all.indexOf(o.first) < all.indexOf(o.later)
+                  ? 'after the first task'
+                  : 'BEFORE the first task'
+                : 'order unknown';
+          }
+          const line = `OWNER in the app, ${o.d} s after Start #${o.r}: PAGE SAID: ${o.told === '' ? 'nothing about a failure' : o.told} | MESSAGE: ${ledger.slice(0, 160)} | in the ferret's pane ${times}x, ${order}`;
+          rig.log(line);
+          api.seen(line);
+        }
+        api.seen(`rows: ${rows.length} lead + ${ownerRows.length} owner`);
+      },
+    );
+
   // ── S19 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
   if (wanted('S19'))
     await rig.step(
@@ -1046,7 +1249,9 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           'profile',
           'build',
           'walk-plain-2',
+          'instructions/walk-main',
           '--layer',
+          'model-sets/walk-models',
           'instructions/walk-main',
           '--yes',
         ]);
