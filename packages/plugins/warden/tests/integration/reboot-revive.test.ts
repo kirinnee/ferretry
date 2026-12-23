@@ -330,7 +330,9 @@ for (const hasLead of [true, false])
     } else {
       const open = (await w.asks.find({ state: ['open'] })).rows;
       expect(open).toHaveLength(1);
-      expect(JSON.stringify(open)).toContain('its work folder is missing');
+      expect(JSON.stringify(await Promise.all(open.map(row => w.asks.show(row.id))))).toContain(
+        'its work folder is missing',
+      );
     }
   });
 

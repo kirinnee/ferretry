@@ -1514,7 +1514,7 @@ describe('N: transcript-loop words through the durable outbox', () => {
       const sentence =
         'child seems to repeat the same failing step: Bash [MASKED], 5 times since 10:00; Warden did nothing.';
       if (destination === 'lead') should(h.nudges[0]?.message).equal(sentence);
-      else should(h.notes[0]?.why).containEql(sentence);
+      else should(h.notes[0]?.why).containEql(sentence.replace('child', 'A ferret'));
       const replacement = new WardenLeadTeller(h.ports);
       should(await replacement.tell(loop)).equal('already');
       await replacement.reconcile();
