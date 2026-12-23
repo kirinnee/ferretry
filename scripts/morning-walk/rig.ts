@@ -591,7 +591,8 @@ export async function startRig(options: RigOptions): Promise<Rig> {
         FY_PORT: build === 'preview' ? '7457' : '0',
         ...(build === 'preview' ? { FY_PREVIEW_INSTANCE: '1' } : {}),
         LANG: 'C.UTF-8',
-        FY_MODEL_CATALOG: 'off',
+        // the model list is downloaded as on the owner's machine (with it off the new-ferret form says "No model list for Claude Code yet" and cannot start)
+        ...(process.env.MW_CATALOG_OFF === '1' ? { FY_MODEL_CATALOG: 'off' } : {}),
         FY_LOCAL_MODELS: 'off',
         FY_RELAY_DIRECTORY_ORIGIN: 'off',
         FY_UPDATE_CHECK: 'off',
@@ -987,6 +988,12 @@ export async function runWalk(options: RigOptions, main: (rig: Rig) => Promise<v
   } finally {
     if (rig !== undefined) {
       console.log(rig.report());
+      // one short line per note: the server's log tail cuts a long line, and the table row is one long line
+      for (const s of rig.results) {
+        console.log(`RESULT ${s.id} ${s.verdict} (${s.seconds} s) ${s.name.slice(0, 80)}`);
+        for (const n of s.notes) console.log(`  ${n.slice(0, 330)}`);
+        if (s.pictures.length) console.log(`  pictures: ${s.pictures.join(' ')}`);
+      }
       if (rig.results.length === 0) {
         console.log('NO STEP RAN: an empty result is "not run", never a pass.');
         process.exitCode = 1;

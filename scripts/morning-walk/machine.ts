@@ -186,13 +186,13 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         await sleep(1000);
         await dump(rig, desk, 'form before choosing');
         await desk.page
-          .getByRole('button', { name: /^Walk Project/u })
+          .locator('button', { hasText: 'Walk Project' })
           .first()
           .click({ timeout: 10_000 })
           .catch(e => rig.log(`project click: ${String(e).slice(0, 120)}`));
         await sleep(800);
         await desk.page
-          .getByRole('button', { name: /^claude-default/u })
+          .locator('button, [role=radio], [role=option], label', { hasText: 'claude-default' })
           .first()
           .click({ timeout: 10_000 })
           .catch(e => rig.log(`runtime click: ${String(e).slice(0, 120)}`));
@@ -324,8 +324,11 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         await dump(rig, desk, 'list with three ferrets');
         await shotBoth(rig, api, both, 'S3-list');
         const text = await bodyText(desk);
-        for (const n of ['Lead Lena', 'Helper One', 'Helper Two'])
-          api.check(text.includes(n), `${n} is in the list (1280)`);
+        // the daemon names a ferret itself (a callsign); the title given to `fy new --name` is not what the list shows
+        for (const id of [lead, ...helpers]) {
+          const nm = all.find(f => f.id === id)?.name ?? '';
+          api.check(nm !== '' && text.includes(nm), `${id} (${nm}) is in the list (1280)`);
+        }
       },
     );
 
@@ -364,4 +367,295 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         api.picture(await rig.shot(phone, 'S4-agenda'));
       },
     );
+
+  // ── helpers for the steps below ───────────────────────────────────────────────────────────────────────────────────────
+  const sizeOf = (m2: Machine, id: string): number => transcriptOf(m2, id).length;
+  const alive = (state: string | undefined): boolean =>
+    state !== undefined && !/stop|end|fail|exit|lost|error|archiv/iu.test(state);
+  const logText = (m2: Machine): string => {
+    const parts: string[] = [];
+    for (const f of new Glob('logs/*.log').scanSync({ cwd: m2.home, absolute: true })) {
+      try {
+        parts.push(readFileSync(f, 'utf8'));
+      } catch {
+        /* gone */
+      }
+    }
+    return parts.join('\n');
+  };
+  const DAMAGE = /damaged|corrupt|unreadable|quarantin|not built from this schema|left untouched|could not be read/iu;
+
+  // ── S10 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  if (wanted('S10'))
+    await rig.step(
+      'S10',
+      `BUDGET: a small budget stops a ferret, the screen says why, raising it lets it go on (${STANDIN})`,
+      async api => {
+        const id = await rig.startFerret(m, { name: 'Budget Bo', brief: 'Wait for instructions.' });
+        api.check(await waitReady(rig, m, id), `ferret ${id} is up`);
+        await sleep(3000);
+        await rig.sayAs(m, id, 'WORK: 20');
+        await sleep(8000);
+        const set = await rig.fy(m, ['login', 'budget', 'walk', '--daily-trigger', '0.0001', '--daily-hard', '0.0002']);
+        rig.log(`budget set: exit ${set.code} ${flat(set.out + set.err).slice(0, 400)}`);
+        api.check(
+          set.code === 0,
+          'a small daily budget (trigger 0.0001, hard 0.0002 dollars) is in effect at once (a tightening)',
+        );
+        const stopped = await rig.waitFor(
+          'the ferret to be stopped by its budget',
+          async () => !alive((await rig.ferrets(m)).find(f => f.id === id)?.state),
+          120_000,
+          2000,
+        );
+        rig.log(`ferret list after budget: ${JSON.stringify(await rig.ferrets(m))}`);
+        api.check(stopped, 'the daemon stopped the ferret when its login passed the hard limit');
+        for (const p of both) {
+          await p.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/ferrets/${id}`, {
+            waitUntil: 'domcontentloaded',
+          });
+        }
+        await sleep(5000);
+        const text = await bodyText(desk);
+        rig.log(`budget chat text: ${text.slice(0, 700)}`);
+        api.check(/budget|limit|spend/iu.test(text), 'the chat page says it was stopped for budget / limit / spend');
+        await dump(rig, desk, 'stopped by budget');
+        await shotBoth(rig, api, both, 'S10-stopped');
+        await desk.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`, {
+          waitUntil: 'domcontentloaded',
+        });
+        await sleep(4000);
+        api.check(
+          /budget/iu.test(await bodyText(desk)),
+          'the agenda carries the one notice naming the login and how to go on',
+        );
+        api.picture(await rig.shot(desk, 'S10-agenda'));
+        // raise it: a loosening, held until the owner confirms (what the passkey does in the app; the host's confirm here)
+        const raise = await rig.fy(m, ['login', 'budget', 'walk', '--clear']);
+        rig.log(`budget clear: exit ${raise.code} ${flat(raise.out + raise.err).slice(0, 400)}`);
+        const status = await rig.api(m, 'GET', '/v1/config/status');
+        for (const held of (JSON.parse(status.text) as { pending?: { path: string; etag: string }[] }).pending ?? []) {
+          const c = await rig.api(m, 'POST', '/v1/config/confirm', { path: held.path, etag: held.etag });
+          rig.log(`confirm ${held.path}: ${c.status}`);
+        }
+        await sleep(5000);
+        const resumed = await rig.fy(m, ['resume', id]);
+        rig.log(`fy resume: exit ${resumed.code} ${flat(resumed.out + resumed.err).slice(0, 300)}`);
+        const up = await waitReady(rig, m, id, 60_000);
+        api.check(up, 'with the budget raised, the ferret goes on (resume starts it again)');
+        if (up) {
+          await rig.sayAs(m, id, 'Say hello after the budget was raised.');
+          api.check(
+            await rig.waitFor(
+              'answer after raise',
+              () =>
+                /Say hello after the budget was raised/u.test(transcriptOf(m, id)) &&
+                /Done\. You said: "Say hello after/u.test(transcriptOf(m, id)),
+              60_000,
+              1500,
+            ),
+            'it answers a new message after the budget was raised',
+          );
+        }
+      },
+    );
+
+  // ── S12 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  if (wanted('S12'))
+    await rig.step(
+      'S12',
+      `UPDATE WITH A RESTART: three working ferrets, same build swapped in, daemon restarted (${STANDIN})`,
+      async api => {
+        const ids: string[] = [];
+        const names = ['Upd Mid-turn', 'Upd Idle', 'Upd Terminal'];
+        for (const name of names) ids.push(await rig.startFerret(m, { name, brief: 'Wait for instructions.' }));
+        for (const id of ids) api.check(await waitReady(rig, m, id), `ferret ${id} is up`);
+        await sleep(3000);
+        const [midId, idleId, termId] = ids as [string, string, string];
+        await rig.sayAs(m, idleId, 'Hello before the update.');
+        await rig.sayAs(m, termId, 'Hello before the update.');
+        await rig.waitFor(
+          'idle ferret answer',
+          () => /Done\. You said: "Hello before the update/u.test(transcriptOf(m, idleId)),
+          60_000,
+          1500,
+        );
+        const term = await rig.fy(
+          m,
+          ['terminal', 'open', 'updterm', '--session', termId, '--', 'sh', '-c', 'echo terminal-before; sleep 3600'],
+          { sessionToken: undefined },
+        );
+        rig.log(`terminal open: exit ${term.code} ${flat(term.out + term.err).slice(0, 200)}`);
+        await rig.sayAs(m, midId, 'SLEEP: 90');
+        await sleep(6000);
+        // the app is open on the idle ferret's chat, with a marker that a reload would erase
+        await desk.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/ferrets/${idleId}`, {
+          waitUntil: 'domcontentloaded',
+        });
+        await sleep(4000);
+        await desk.page.evaluate(() => {
+          (window as unknown as { __walk: number }).__walk = 7;
+        });
+        await shotBoth(rig, api, [desk], 'S12-before');
+        const before = ids.map(id => ({ id, size: sizeOf(m, id), text: transcriptOf(m, id) }));
+        const listBefore = await rig.ferrets(m);
+        api.seen(
+          `before: ${listBefore
+            .filter(f => ids.includes(f.id))
+            .map(f => `${f.id}/${f.state}`)
+            .join(', ')}; transcript bytes ${before.map(b => b.size).join('/')}`,
+        );
+        const midBefore = (await rig.ferrets(m)).find(f => f.id === midId)?.state;
+        api.check(alive(midBefore), `the mid-turn ferret is working before the update (state ${midBefore})`);
+        const t0 = Date.now();
+        await rig.restartMachine(m, { swapBinary: true });
+        api.seen(`daemon restarted with the binary swapped; stopped and serving again in ${Date.now() - t0} ms`);
+        // the open app comes back by itself (no reload, the marker survives)
+        let back = false;
+        const tBack = Date.now();
+        for (let i = 0; i < 90 && !back; i += 1) {
+          await sleep(1000);
+          back = await desk.page
+            .evaluate(
+              () =>
+                (window as unknown as { __walk?: number }).__walk === 7 &&
+                /Hello before the update/u.test(document.body.innerText),
+            )
+            .catch(() => false);
+          if (back && /reconnect|offline|lost connection|disconnected/iu.test(await bodyText(desk))) back = false;
+        }
+        api.check(
+          back,
+          `the open app came back by itself, no reload (${Math.round((Date.now() - tBack) / 1000)} s after the daemon was serving)`,
+        );
+        await shotBoth(rig, api, [desk], 'S12-after');
+        const listAfter = await rig.ferrets(m);
+        for (const id of ids) {
+          const row = listAfter.find(f => f.id === id);
+          api.check(
+            row !== undefined && alive(row.state),
+            `ferret ${id} is still there and running (state ${row?.state})`,
+          );
+        }
+        for (const b of before)
+          api.check(
+            transcriptOf(m, b.id).startsWith(b.text.slice(0, Math.max(0, b.size - 1))) ||
+              transcriptOf(m, b.id).includes(b.text.slice(0, 200)),
+            `the chat of ${b.id} is unchanged (every earlier line is still there)`,
+          );
+        const midDone = await rig.waitFor(
+          'the mid-turn call to finish',
+          () => /working[\s\S]*done/u.test(transcriptOf(m, midId)),
+          120_000,
+          2000,
+        );
+        api.check(midDone, 'the ferret that was in the middle of a turn finished that turn after the restart');
+        const read = await rig.fy(m, ['terminal', 'read', 'updterm', '--session', termId]);
+        api.check(
+          /terminal-before/u.test(read.out),
+          `the open terminal still holds what it printed (${flat(read.out).slice(0, 60)})`,
+        );
+        for (const id of ids) await rig.sayAs(m, id, `Ping after the update to ${id}.`);
+        for (const id of ids)
+          api.check(
+            await rig.waitFor(
+              `answer from ${id}`,
+              () =>
+                transcriptOf(m, id).includes(`Ping after the update to ${id}`) &&
+                /Done\. You said: "Ping after the update/u.test(transcriptOf(m, id)),
+              90_000,
+              1500,
+            ),
+            `a new message reached ${id} and it answered`,
+          );
+        const doctor = await rig.fy(m, ['doctor']);
+        rig.log(`fy doctor: exit ${doctor.code} ${flat(doctor.out + doctor.err).slice(0, 900)}`);
+        api.check(doctor.code === 0, `fy doctor is clean (exit ${doctor.code})`);
+        const bad = logText(m)
+          .split('\n')
+          .filter(l => DAMAGE.test(l));
+        api.check(
+          bad.length === 0,
+          `no store is reported damaged in the daemon log${bad.length ? `: ${bad.slice(0, 3).join(' // ').slice(0, 400)}` : ''}`,
+        );
+        const problems = rig.takeProblems(desk);
+        api.seen(
+          `app problems during the update: ${problems.length} (${problems.slice(0, 4).join(' // ').slice(0, 300)})`,
+        );
+        api.seen(
+          'the update here is the same build swapped in by rename (docs/updating.md standalone step 5), then a SIGTERM stop and a boot: no network, no service manager',
+        );
+      },
+    );
+
+  // ── S15 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  if (wanted('S15'))
+    await rig.step('S15', 'WHOLE: daemon log, fyd at rest, app open time cold and warm', async api => {
+      await sleep(20_000);
+      const pid = m.child.pid;
+      const status = readFileSync(`/proc/${pid}/status`, 'utf8');
+      const rss = Number(/VmRSS:\s+(\d+)/u.exec(status)?.[1] ?? 0) / 1024;
+      const ps = Bun.spawnSync(['ps', '-o', '%cpu=,etimes=,nlwp=', '-p', String(pid)])
+        .stdout.toString()
+        .trim();
+      api.seen(`fyd pid ${pid}: memory ${rss.toFixed(0)} MB resident; ps %cpu(mean since start) etimes nlwp = ${ps}`);
+      const t1 = Bun.spawnSync(['sh', '-c', `cat /proc/${pid}/stat`])
+        .stdout.toString()
+        .split(' ');
+      const cpu0 = Number(t1[13]) + Number(t1[14]);
+      await sleep(15_000);
+      const t2 = Bun.spawnSync(['sh', '-c', `cat /proc/${pid}/stat`])
+        .stdout.toString()
+        .split(' ');
+      const cpuPct = ((Number(t2[13]) + Number(t2[14]) - cpu0) / 100 / 15) * 100;
+      api.seen(
+        `fyd processor at rest over 15 s: ${cpuPct.toFixed(1)} % of one core (${(await rig.ferrets(m)).filter(f => alive(f.state)).length} ferrets alive)`,
+      );
+      const lines = logText(m)
+        .split('\n')
+        .filter(l => /"level":"(error)"/u.test(l));
+      const warns = logText(m)
+        .split('\n')
+        .filter(
+          l =>
+            /"level":"warn"/u.test(l) &&
+            !/slow to read|stalled|slice=|attempt files|ssh shim|building the installed|sweep_/u.test(l),
+        );
+      api.check(
+        lines.length === 0,
+        `daemon log: ${lines.length} error lines${
+          lines.length
+            ? `: ${lines
+                .slice(0, 3)
+                .map(l => l.slice(0, 220))
+                .join(' // ')}`
+            : ''
+        }`,
+      );
+      api.seen(
+        `daemon log: ${warns.length} warn lines not on the known-noise list${warns.length ? `: ${[...new Set(warns.map(l => /"message":"([^"]{0,140})/u.exec(l)?.[1] ?? l.slice(0, 140)))].slice(0, 6).join(' // ')}` : ''}`,
+      );
+      // the app: cold = a new context with no cache; warm = the same context reloaded
+      const cold = await rig.openApp(m, 'desktop').catch(() => undefined);
+      if (cold !== undefined) {
+        const t0 = Date.now();
+        await cold.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/`, { waitUntil: 'domcontentloaded' });
+        await cold.page
+          .getByText('Ferrets', { exact: true })
+          .first()
+          .waitFor({ timeout: 60_000 })
+          .catch(() => undefined);
+        const coldMs = Date.now() - t0;
+        const t3 = Date.now();
+        await cold.page.reload({ waitUntil: 'domcontentloaded' });
+        await cold.page
+          .getByText('Ferrets', { exact: true })
+          .first()
+          .waitFor({ timeout: 60_000 })
+          .catch(() => undefined);
+        api.seen(
+          `app open to the ferret list: warm reload ${Date.now() - t3} ms; first load in a new, already-paired browser ${coldMs} ms`,
+        );
+      }
+    });
 });
