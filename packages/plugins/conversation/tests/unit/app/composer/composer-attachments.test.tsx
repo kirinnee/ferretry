@@ -20,7 +20,7 @@ import {
   UPLOAD_DEFERRED_COPY,
   UPLOAD_QUEUED_COPY,
 } from '../../../../app/composer/attachments.ts';
-import { daemonConnection, DaemonCallError } from '../../../../app/composer/seam.ts';
+import { daemonConnection, DaemonCallError, daemonFerretKey } from '../../../../app/composer/seam.ts';
 import { DaemonDraftStore, type DraftStorage } from '../../../../app/composer/drafts.ts';
 import { composerQuoteTarget, writeMdComposePref } from '@ferretry/app';
 import { fakeClient } from '../../../support/app/fake-client.ts';
@@ -271,6 +271,61 @@ describe('composer attachments', () => {
     cancelWorks = true;
     expect(await target?.discardFiles?.('item-4')).toBe('discarded');
     run(() => composer.unmount());
+  });
+
+  test('the owner is never locked out: a second Send goes anyway, and a held record the machine does not know ends by itself', async () => {
+    const sent: { message: string }[] = [];
+    const known = false;
+    const { composer, strip, form } = mountComposer({
+      upload: async file => view('att_1', file),
+      api: {
+        send: async (_id: string, request: unknown) => {
+          sent.push(request as { message: string });
+          if (sent.length === 1) throw new Error('the link dropped');
+          return { disposition: 'queued' } as never;
+        },
+        cancelSend: async () => {
+          if (known) return {} as never;
+          throw new DaemonCallError(404, 'not_found', 'no such send');
+        },
+      },
+    });
+    await attachOne(composer, strip);
+    const target = composerQuoteTarget(scope);
+    expect((await target?.sendFiles?.('Files for my answer to ^A9, which follows.', 'item-5'))?.kind).toBe('refused');
+    run(() =>
+      composer.root
+        .findByType('textarea')
+        .props.onChange({ currentTarget: { value: 'hello', selectionStart: 5, selectionEnd: 5 } }),
+    );
+    // First press: says why, and what a second press does.
+    await runAsync(async () => form().props.onSubmit({ preventDefault() {} }));
+    expect(sent).toHaveLength(1);
+    expect(JSON.stringify(composer.toJSON())).toContain('Press Send again to send this message anyway');
+    // Second press: goes, and may then send the files twice (said plainly).
+    await runAsync(async () => form().props.onSubmit({ preventDefault() {} }));
+    expect(sent.map(each => each.message).at(-1)).toContain('hello');
+    run(() => composer.unmount());
+    // A record from before a reload that the machine knows nothing of ends by itself on the next press.
+    const key = `${daemonFerretKey(scope)}\u0000item-6`;
+    globalThis.localStorage.setItem(
+      'fy.files-first.v1',
+      JSON.stringify({ [key]: { id: 'ff-gone', message: 'm', attachmentIds: ['att_1'] } }),
+    );
+    const second = mountComposer({
+      upload: async file => view('att_1', file),
+      api: {
+        send: async () => ({ disposition: 'queued' }) as never,
+        cancelSend: async () => {
+          throw new DaemonCallError(404, 'not_found', 'no such send');
+        },
+      },
+    });
+    const out = await composerQuoteTarget(scope)?.sendFiles?.('x', 'item-6');
+    expect(out?.kind).toBe('refused');
+    expect(JSON.stringify(out)).toContain('knows no such');
+    expect(globalThis.localStorage.getItem('fy.files-first.v1') ?? '{}').not.toContain('ff-gone');
+    run(() => second.composer.unmount());
   });
 
   test('files whose send fails stay in the box and nothing is said to have gone', async () => {

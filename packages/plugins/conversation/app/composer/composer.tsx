@@ -148,6 +148,16 @@ const holdsFilesFirst = (scopeKey: string): boolean => {
     return false;
   }
 };
+/** The owner's own override: every record of this daemon+ferret goes, held or not. */
+const releaseFilesFirst = (scopeKey: string): void => {
+  for (const key of [...pendingFilesFirst.keys()]) if (key.startsWith(`${scopeKey}\u0000`)) forgetFilesFirst(key);
+  try {
+    const all = JSON.parse(globalThis.localStorage?.getItem(FILES_FIRST_STORE) ?? '{}') as Record<string, unknown>;
+    for (const key of Object.keys(all)) if (key.startsWith(`${scopeKey}\u0000`)) forgetFilesFirst(key);
+  } catch {
+    // Nothing readable: nothing to release.
+  }
+};
 const forgetFilesFirst = (key: string): void => {
   pendingFilesFirst.delete(key);
   writeFilesFirst(key, undefined);
@@ -611,6 +621,8 @@ export function Composer({
     setError(error.recovered === undefined ? null : { text: error.recovered, outage: false });
   }, [connectionLive, error]);
   const submitLock = useRef(false);
+  /** The scope whose held files message the last blocked Send already named: the next press goes anyway. */
+  const fenceWarned = useRef<string | null>(null);
   const fieldId = useId();
   // A reader preference, not daemon data: it changes only how this browser
   // edits a draft, so a daemon switch must not change the editor chrome.
@@ -781,7 +793,9 @@ export function Composer({
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const holdsMore = useRef(false);
-  const discardFilesNow = useRef<(item: string) => Promise<'discarded' | 'unknown'>>(async () => 'discarded');
+  const discardFilesNow = useRef<(item: string, force?: boolean) => Promise<'discarded' | 'unknown'>>(
+    async () => 'discarded',
+  );
   const sendFilesNow = useRef<(message: string, item: string) => Promise<FilesFirst>>(async () => ({ kind: 'none' }));
   // Every file the box shows, the ones another of the owner's devices put in it included.
   holdsMore.current = sharedItems.entries.length > 0 || location !== null;
@@ -800,7 +814,7 @@ export function Composer({
             draft: () => draftRef.current,
             holdsMore: () => holdsMore.current,
             sendFiles: (message, item) => sendFilesNow.current(message, item),
-            discardFiles: item => discardFilesNow.current(item),
+            discardFiles: (item, force) => discardFilesNow.current(item, force),
             replaceDraft: appNote.around(next => {
               // A quote or an "Add to chat" delivery is a reader who is about to
               // TYPE. Landing them in normal mode would answer their next letter
@@ -981,10 +995,16 @@ export function Composer({
    * they were sent from; files added meanwhile are theirs to send next.
    */
   /** The owner's own "Discard": the held message is cancelled under its id and the record goes; only then may an answer go. */
-  discardFilesNow.current = async (item: string): Promise<'discarded' | 'unknown'> => {
+  discardFilesNow.current = async (item: string, force = false): Promise<'discarded' | 'unknown'> => {
     const key = `${daemonFerretKey(scope)}\u0000${item}`;
     const held = pendingFilesFirst.get(key) ?? readFilesFirst(key);
     if (held === undefined) return 'discarded';
+    // "Send without waiting": the owner lets the record go though the machine cannot say; the files may then arrive twice.
+    if (force) {
+      await outbox?.cancel(held.id).catch(() => undefined);
+      forgetFilesFirst(key);
+      return 'discarded';
+    }
     // Only a CONFIRMED cancel lets the record go: taken back before it left this device, or cancelled by the machine under that id. Anything
     // else (it left, and the machine will not or cannot say) keeps the record, and with it the block on answering.
     if ((await outbox?.cancel(held.id)) === 'cancelled') {
@@ -1029,13 +1049,33 @@ export function Composer({
         // A record from before a reload: it is settled only through the device outbox, which holds the whole frozen body under that id.
         // Never rebuilt from the id alone: with no entry and no proof, it stays unresolved and no answer goes.
         await outbox?.load();
-        if (outbox === null || !outbox.has(batch.id))
+        if (outbox === null || !outbox.has(batch.id)) {
+          // No entry on this device any more: the machine is asked under that id. "I know no such send" (404), or a cancel it confirms, ends the
+          // record by itself; anything else leaves it unresolved, with the owner's way out (Discard, or "Send without waiting").
+          try {
+            if (api?.cancelSend !== undefined) await api.cancelSend(ferretId, batch.id);
+            else throw new Error('the machine cannot be asked');
+            forgetFilesFirst(key);
+            return {
+              kind: 'refused',
+              words: 'The earlier files message was taken back. Press your answer again to send the files.',
+            };
+          } catch (cause) {
+            if (cause instanceof DaemonCallError && cause.status === 404) {
+              forgetFilesFirst(key);
+              return {
+                kind: 'refused',
+                words: 'The machine knows no such files message. Press your answer again to send the files.',
+              };
+            }
+          }
           return {
             kind: 'refused',
             held: true,
             words:
-              'A files message from before cannot be confirmed any more, so nothing was answered. Discard it (the files stay in the box), or check the ferret first.',
+              'A files message from before cannot be confirmed any more, so nothing was answered. Discard it (the files stay in the box), send without waiting, or check the ferret first.',
           };
+        }
         pendingFilesFirst.set(key, batch);
       }
       if (batch === undefined) {
@@ -1106,11 +1146,17 @@ export function Composer({
     if (!canSubmit || submitLock.current || sentFrom.current === draft) return;
     // A files message that may not have arrived is still this box's: an ordinary Send never sends its chips a second time.
     if (holdsFilesFirst(daemonFerretKey(scope))) {
-      setError({
-        text: 'A files message for an answer is still waiting or unconfirmed. Answer from the ask, or discard that message there, before sending anything else here.',
-        outage: false,
-      });
-      return;
+      // The first press says why and what a second press does; the second goes anyway (the owner is never locked out of the box).
+      if (fenceWarned.current !== daemonFerretKey(scope)) {
+        fenceWarned.current = daemonFerretKey(scope);
+        setError({
+          text: 'A files message for an answer may not have arrived yet. Press Send again to send this message anyway: the files of that message may then arrive twice.',
+          outage: false,
+        });
+        return;
+      }
+      fenceWarned.current = null;
+      releaseFilesFirst(daemonFerretKey(scope));
     }
     // The word a phone keyboard is still composing is part of the message: the composition ends here,
     // and when that changed the text this press goes once the composer holds it (the effect below).

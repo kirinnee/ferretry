@@ -96,7 +96,7 @@ export interface ComposerQuoteTarget extends DaemonFerretScope {
    * message), also after a reopen or with every chip taken out; only the files of that batch leave the box.
    */
   /** The owner's own "Discard" of a held files message for `item`: cancelled under its id, the record gone. */
-  readonly discardFiles?: (item: string) => Promise<'discarded' | 'unknown'>;
+  readonly discardFiles?: (item: string, force?: boolean) => Promise<'discarded' | 'unknown'>;
   readonly sendFiles?: (message: string, item: string) => Promise<FilesFirst>;
   /**
    * Replace the draft, then focus and put the caret at the end of it. With `{ focus: false }` the draft changes and NOTHING else

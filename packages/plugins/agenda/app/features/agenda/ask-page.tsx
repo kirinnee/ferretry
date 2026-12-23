@@ -496,6 +496,24 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
               Discard the files message
             </Button>
           ) : null}
+          {filesHeld ? (
+            <Button
+              data-ask-send-without-waiting=""
+              size="sm"
+              type="button"
+              variant="quiet"
+              onClick={() => {
+                void composer()
+                  ?.discardFiles?.(id, true)
+                  .then(() => {
+                    setFilesHeld(false);
+                    setHint('Done: press your answer again. The files may arrive twice, once for each try.');
+                  });
+              }}
+            >
+              Send without waiting
+            </Button>
+          ) : null}
         </p>
       )}
       {phase.kind === 'sending' ? (
