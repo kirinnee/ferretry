@@ -583,9 +583,8 @@ export function CopySettings({
     <div className="flex min-w-0 flex-col gap-4" data-copy-source="">
       {compact ? null : (
         <p className="m-0 text-cell leading-base text-muted">
-          {machineName} receives a copy of the instructions, skills, settings and hooks of the machine you pick, so only
-          pick one whose setup you’re happy for {machineName} to see. A sign-in never leaves it, and no API key is
-          carried.
+          {machineName} receives a copy of the instructions, skills and settings of the machine you pick, so only pick
+          one whose setup you’re happy for {machineName} to see. A sign-in never leaves it, and no API key is carried.
         </p>
       )}
       {sources.length === 0 ? (

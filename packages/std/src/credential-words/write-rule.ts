@@ -224,17 +224,6 @@ function walkDocument(
   }
 }
 
-/**
- * `clonedFromKey` holds an origin key: 16 random bytes in base32 that name one item across two machines (a copied setup).
- * It ends in "key" and reads as random, but it opens nothing. Only a value of exactly that form is spared: in a parsed file
- * only the file's own top-level field (the same name in an `env` map, say, is judged like any other), in raw text the line
- * that holds that field and nothing else.
- */
-const ORIGIN_KEY_FIELD = 'clonedFromKey';
-const ORIGIN_KEY = /^[a-z2-7]{26}$/u;
-const isOriginKey = (name: PathStep | undefined, value: string): boolean =>
-  name === ORIGIN_KEY_FIELD && ORIGIN_KEY.test(value);
-
 /** Every string in `document` that looks like a raw secret, by path. */
 export function findRawSecrets(document: unknown): readonly SecretFinding[] {
   const findings: SecretFinding[] = [];
@@ -247,12 +236,7 @@ export function findRawSecrets(document: unknown): readonly SecretFinding[] {
       return false;
     }
     // The nearest KEY names the value — an item in a list under `api_keys:` is still a key.
-    if (
-      typeof value === 'string' &&
-      !(path.length === 1 && isOriginKey(path[0], value)) &&
-      looksLikeRawSecret(nearest, value)
-    )
-      findings.push({ path: [...path] });
+    if (typeof value === 'string' && looksLikeRawSecret(nearest, value)) findings.push({ path: [...path] });
     return undefined;
   });
   return findings;
@@ -454,8 +438,7 @@ export function rawTextSecretLine(text: string): number | undefined {
     const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
     if (looksLikeRawSecret(undefined, line)) return index + 1;
     const pair = keyValueOfLine(line);
-    if (pair !== undefined && !isOriginKey(pair.key, pair.value) && looksLikeRawSecret(pair.key, pair.value))
-      return index + 1;
+    if (pair !== undefined && looksLikeRawSecret(pair.key, pair.value)) return index + 1;
   }
   return undefined;
 }

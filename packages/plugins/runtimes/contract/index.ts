@@ -212,6 +212,7 @@ export const RUNTIME_ITEMS = configDef(
     schema: RuntimeFileSchema,
     axis: 'configure',
     loosens: runtimeFileLoosens,
+    originKey: true,
   }),
 );
 
@@ -223,6 +224,7 @@ export const PROFILE_ITEMS = configDef(
     schema: ProfileFileSchema,
     axis: 'configure',
     loosens: neverLoosens,
+    originKey: true,
   }),
 );
 
@@ -252,6 +254,7 @@ export const INSTRUCTION_ITEMS = configDef(
     schema: InstructionsFileSchema,
     axis: 'configure',
     loosens: instructionsItemHeld,
+    originKey: true,
   }),
 );
 
@@ -263,6 +266,7 @@ export const MODEL_SET_ITEMS = configDef(
     schema: ModelSetFileSchema,
     axis: 'configure',
     loosens: neverLoosens,
+    originKey: true,
   }),
 );
 

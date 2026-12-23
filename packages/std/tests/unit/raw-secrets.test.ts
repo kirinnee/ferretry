@@ -221,22 +221,6 @@ describe('shannonEntropy', () => {
 });
 
 describe('findRawSecrets', () => {
-  it('should spare the origin key a copied setup stamps on a file, and nothing else that borrows its name or its form', () => {
-    const key = 'k7m2q9x4w8z3p5t6r2n7v4b5ha'.replaceAll('9', '7').replaceAll('8', '6');
-    const found = (document: unknown) => findRawSecrets(document).map(finding => finding.path.join('.'));
-
-    found({ clonedFrom: 'old-computer', clonedFromKey: key }).should.deepEqual([]);
-    // Deeper down the same name is an ordinary field; another form is not an origin key; another name is a credential's.
-    found({ env: { clonedFromKey: key } }).should.deepEqual(['env.clonedFromKey']);
-    found({ clonedFromKey: 'xK9mQ2pL7wR4tY8uE3nB6vC1' }).should.deepEqual(['clonedFromKey']);
-    found({ clonedFromKey: `sk-ant-api03-${key}` }).should.deepEqual(['clonedFromKey']);
-    found({ clonedFromKey: [key] }).should.deepEqual(['clonedFromKey.0']);
-    found({ apiKey: key }).should.deepEqual(['apiKey']);
-    // The raw text is read line by line: the field's own line is spared, and only for a value of that form.
-    should(rawTextSecretLine(`harness: claude\nclonedFromKey: ${key}\n`)).equal(undefined);
-    should(rawTextSecretLine('clonedFromKey: xK9mQ2pL7wR4tY8uE3nB6vC1\n')).equal(1);
-  });
-
   it('should answer nothing for a document with no secret in it', () => {
     // Arrange
     const input = {

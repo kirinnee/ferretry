@@ -13,7 +13,9 @@ setDefaultTimeout(240_000);
  * that it lands.
  */
 /** Key logins made from a preset: the address and the models sit in the login's own file, and have to travel with it. */
-const KEY_LOGINS = [
+const KEY_LOGINS: readonly { id: string; preset: string; halves?: readonly string[]; env: Record<string, string> }[] = [
+  // For one tool only, as the app adds it, from a provider that offers more: only that tool's key travels.
+  { id: 'claude-router', preset: 'openrouter', halves: ['claude-code'], env: {} },
   { id: 'claude-zai-glm', preset: 'zai-glm', env: { ANTHROPIC_BASE_URL: 'https://api.z.ai/api/anthropic' } },
   {
     id: 'claude-gateway',
@@ -55,7 +57,7 @@ beforeAll(async () => {
     JSON.stringify({ mcpServers: { charts: { type: 'http', url: 'https://mcp.example.test/charts' } } }),
   );
   await apply(from, { kind: 'setup.import', include: ['claude-code'] });
-  for (const { id, preset, env } of KEY_LOGINS) {
+  for (const { id, preset, env, halves } of KEY_LOGINS) {
     await ok(from, 'POST', '/v1/secrets', { name: secretOf(id), value: 'sk-made-up-not-real' });
     const login = await ok(from, 'POST', '/v1/logins/changes', {
       kind: 'login.add',
@@ -63,6 +65,7 @@ beforeAll(async () => {
       harness: 'claude-code',
       store: 'environment',
       preset,
+      ...(halves === undefined ? {} : { halves }),
       env: { ...env, ANTHROPIC_AUTH_TOKEN: `\${secret:${secretOf(id)}}`, ANTHROPIC_API_KEY: '' },
     });
     await ok(from, 'POST', `/v1/logins/changes/${login.id as string}/apply`, {});
@@ -107,15 +110,60 @@ describe('copying a setup to an empty computer (SIT)', () => {
     expect(await skill(to)).toBe(await skill(from));
     expect(answer.summary).not.toContain('Not ');
     expect(await names(to)).toEqual(before);
-    // Each login is the file it was there, but for the line that says where it came from.
+    // Each login is the file it was there.
     for (const { id } of KEY_LOGINS) {
       const file = async (daemon: FreshDaemon) =>
         Bun.YAML.parse(await readFile(path.join(daemon.home, 'config/logins', `${id}.yaml`), 'utf8')) as Record<
           string,
           unknown
         >;
-      const { origin: _origin, ...landed } = await file(to);
-      expect(landed).toEqual(await file(from));
+      expect(await file(to)).toEqual(await file(from));
     }
+  });
+
+  it('lands a second time beside the first, with nothing signed in between', async () => {
+    const exported = await ok(from, 'GET', '/v1/runtimes/export');
+    const bundle: CloneBundle = CloneBundleSchema.parse({ ...exported, machine: 'old-computer' });
+    const request = reviewRequest({
+      bundle,
+      source: { daemonId: bundle.daemon, name: 'old-computer' },
+      targetName: 'new-computer',
+      settings: [],
+    });
+    const review = CloneReviewSchema.parse(await ok(to, 'POST', '/v1/runtimes/clone/review', request));
+    const before = await names(to);
+    const answer = await apply(to, copyChange({ review, request, choices: { mode: 'alongside', skip: [] } }));
+
+    expect(answer.outcome).toBe('executed');
+    expect(await names(to)).toEqual(expect.arrayContaining(before));
+    expect((await names(to)).length).toBeGreaterThan(before.length);
+  });
+
+  it('says that a changed MCP server stays as it is here, and keeps saying so', async () => {
+    const file = path.join(from.home, 'config/mcp');
+    const [name] = (await Array.fromAsync(new Bun.Glob('*.yaml').scan(file))).filter(one => !one.includes('schema'));
+    const at = path.join(file, name as string);
+    await writeFile(at, (await readFile(at, 'utf8')).replace('/charts', '/charts-2'));
+    const reviewed = async () => {
+      const exported = await ok(from, 'GET', '/v1/runtimes/export');
+      const bundle: CloneBundle = CloneBundleSchema.parse({ ...exported, machine: 'old-computer' });
+      const request = reviewRequest({
+        bundle,
+        source: { daemonId: bundle.daemon, name: 'old-computer' },
+        targetName: 'new-computer',
+        settings: [],
+      });
+      const review = CloneReviewSchema.parse(await ok(to, 'POST', '/v1/runtimes/clone/review', request));
+      return { review, item: review.items.find(item => item.kind === 'mcp') };
+    };
+    let seen = await reviewed();
+    for (let tries = 0; seen.item === undefined && tries < 40; tries += 1) {
+      await Bun.sleep(250);
+      seen = await reviewed();
+    }
+
+    expect(seen.item?.note).toContain('cannot change one that is already here yet');
+    expect(seen.item?.choice).not.toBe('take');
+    expect((await reviewed()).item).toEqual(seen.item);
   });
 });

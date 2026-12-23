@@ -214,6 +214,8 @@ export interface CloneOptions {
   readonly mode: CloneMode;
   /** The target's name, for the sentences. */
   readonly machine: string;
+  /** The MCP servers, skills, tool settings and hooks here are another plugin's files: Replace leaves them where they are. */
+  readonly ownedElsewhere?: boolean;
   /** The harnesses installed on the target (E29). */
   readonly installed: readonly HarnessKind[];
   /** Skill items the target's store already holds: they are kept, never overwritten. */
@@ -419,7 +421,10 @@ export function planClone(target: AccountModel, offered: CloneBundle, options: C
   const base: AccountModel = replace
     ? {
         ...target,
-        components: { instructions: {}, mcp: {}, skills: {}, settings: {}, hooks: {}, modelSets: {} },
+        components:
+          options.ownedElsewhere === true
+            ? { ...target.components, instructions: {}, modelSets: {} }
+            : { instructions: {}, mcp: {}, skills: {}, settings: {}, hooks: {}, modelSets: {} },
         profiles: {},
         runtimes: {},
         advanced: { ...target.advanced, commands: [] },
@@ -691,7 +696,10 @@ export function planClone(target: AccountModel, offered: CloneBundle, options: C
     },
     removed: replace
       ? {
-          components: countComponents(target.components, COMPONENT_KINDS),
+          components: countComponents(
+            target.components,
+            options.ownedElsewhere === true ? ['instructions', 'modelSets'] : COMPONENT_KINDS,
+          ),
           profiles: Object.keys(target.profiles).length,
           runtimes: Object.keys(target.runtimes).length,
         }

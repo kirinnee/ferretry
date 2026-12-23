@@ -2660,3 +2660,57 @@ describe('the three-way table for every kind (design §3)', () => {
     }
   }
 });
+
+describe('an MCP server another plugin holds', () => {
+  const server = (args: string[]) => ({ command: 'npx', args });
+  const bundleAt = (mcp: Record<string, unknown>) =>
+    bundleOf({}, { components: { mcp }, keys: { 'mcp/notes': KEY_NOTES, 'mcp/extra': KEY_MAIN } });
+  const analysed = (theirs: Record<string, unknown>, ownedElsewhere: boolean) => {
+    const first = bundleAt({ notes: server(['old']) });
+    const target = parseAccountModel({
+      version: 1,
+      credentials: { 'claude-you': { harness: 'claude', store: 'ferretry', label: 'you' } },
+      components: { mcp: { notes: { ...server(['old']), ...FROM, clonedFromKey: KEY_NOTES } } },
+    });
+    const base = applyCloneToBase(EMPTY_CLONE_BASE, {
+      source: SOURCE,
+      at: AT,
+      replace: true,
+      copied: cloneBaseEntries(first, first, new Map()),
+      sourceKeys: new Set(cloneOriginKeys(first).values()),
+      model: target,
+    });
+    return analyseCloneUpdate(
+      inputOf({}, {}, undefined, {
+        bundle: bundleAt(theirs),
+        target,
+        targetFiles: [],
+        base: cloneBaseFor(base, SOURCE),
+        ownedElsewhere,
+      }),
+    );
+  };
+  const itemOf = (analysis: ReturnType<typeof analysed>, ref: string) =>
+    reviewCloneUpdate(analysis).items.find(item => item.ref === ref);
+
+  it('says that a copy cannot change it, writes nothing for it, and refuses the choice to take it', () => {
+    const analysis = analysed({ notes: server(['new']) }, true);
+
+    should(itemOf(analysis, 'mcp/notes')).containEql({ outcome: 'theirs', choice: 'keep' });
+    should(itemOf(analysis, 'mcp/notes')?.note).match(/cannot change one that is already here yet/u);
+    should(planCloneUpdate(analysis, { decisions: {} }).done.taken).not.containEql('mcp/notes');
+    should(() => planCloneUpdate(analysis, { decisions: { 'mcp/notes': 'take' } })).throw(CloneRefusal);
+  });
+
+  it('is never removed by a copy either, and a new one is still added', () => {
+    const analysis = analysed({ extra: server(['x']) }, true);
+
+    should(itemOf(analysis, 'mcp/notes')).containEql({ outcome: 'gone', choice: 'keep' });
+    should(() => planCloneUpdate(analysis, { decisions: { 'mcp/notes': 'remove' } })).throw(CloneRefusal);
+    should(itemOf(analysis, 'mcp/extra')?.choice).equal('add');
+  });
+
+  it('is taken as before on a machine that holds it itself', () => {
+    should(itemOf(analysed({ notes: server(['new']) }, false), 'mcp/notes')?.choice).equal('take');
+  });
+});

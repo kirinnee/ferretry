@@ -1059,6 +1059,8 @@ no file holds and no route returns.
 - **What a copy does not carry:** hooks, runtimes of tools other than Claude Code and Codex, and the Warden, Voice and Lessons
   settings. Each one stays behind and is named with its reason, before anything is written. Skills, MCP servers and tool
   settings are handed to the plugin that owns them, as an import does; what is built in is used as it is and never written.
+  A skill's file that looks like it holds a key stays behind too. A copy adds such parts and never changes or removes one that
+  is here already: a repeat copy says so on the item, and Replace leaves them where they are.
 - **Copy settings from another machine** (Settings › a machine › Runtimes › Export & copy, and New machine setup's
   _Start from…_ step) runs in the browser, which holds both pairings. It reads `warden.yaml`, `learning.yaml`
   and `voice.yaml` from the source with `GET /v1/config/file`. **A first copy writes each here with

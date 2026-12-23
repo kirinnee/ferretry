@@ -4002,6 +4002,7 @@ describe('the clone.import executor, what another plugin owns', () => {
         store: 'environment',
         label: 'chores',
         preset: 'zai-glm',
+        halves: ['claude-code'],
         env: { ANTHROPIC_AUTH_TOKEN: '${secret:ZAI}' },
       },
     ]);
@@ -4014,6 +4015,32 @@ describe('the clone.import executor, what another plugin owns', () => {
     should(written.profiles.work?.layers).eql(['mcp/notes', 'skills/mine', 'settings/quiet']);
     // The skill and the hook are nobody's file under the fleet: the owner installs the one, the other stays behind.
     should(documents.map(document => document.path).filter(path => /beans|guard/u.test(path))).eql([]);
+  });
+
+  it('should record only what landed: a part its owner refused, and a hook, are offered again', async () => {
+    const door = reportingOwners(write =>
+      write.kind === 'mcp' ? { outcome: 'refused', reason: 'it is taken' } : { outcome: 'written' },
+    );
+    const { service, applied, state } = world({
+      overrides: { components: door.components },
+      catalog: { loginChanges: fakeLoginChanges() },
+    });
+    door.bind(state);
+    state.emails = async () => [];
+    const key = (letter: string) => letter.repeat(26);
+    const keys = { 'mcp/notes': key('a'), 'skills/mine': key('b'), 'hooks/guard': key('c'), 'profile/work': key('d') };
+    const change = { kind: 'clone.import', mode: 'alongside', bundle: { ...everyKind(), keys } } as Extract<
+      AccountChange,
+      { kind: 'clone.import' }
+    >;
+    await service.executors.clone.describe(change);
+    await service.executors.clone.execute(change);
+
+    const record = (applied[0]?.documents ?? []).find(document => document.path === BASE_PATH)?.content ?? '';
+    should(record).containEql(key('b'));
+    should(record).containEql(key('d'));
+    should(record).not.containEql(key('a'));
+    should(record).not.containEql(key('c'));
   });
 
   it('should use Ferretry’s own built-in parts as they are, never a second copy of them', async () => {

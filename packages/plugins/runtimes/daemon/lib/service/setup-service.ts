@@ -151,7 +151,7 @@ import { assertMayFileSecrets, reusableSecrets, secretSentences, uniqueByName } 
 import { type ToolInstallOutcome, type ToolInstallPreview, ToolInstallRefusal } from './tool-install.ts';
 import type { ToolInstallProgress } from './tool-install.ts';
 import { setupRefusalCodeOf, toolOutcomeOnWire } from './tool-install-wire.ts';
-import { copiedLogin, importLoginEnvs, type LoginEnvPlan, loginEnvPlanOf, tickedEnvOf } from './setup-login-env.ts';
+import { loginsToCreate, importLoginEnvs, type LoginEnvPlan, loginEnvPlanOf, tickedEnvOf } from './setup-login-env.ts';
 
 // ── Refusals ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -378,6 +378,23 @@ interface Composed extends LoginEnvPlan {
 }
 
 // ── The service ──────────────────────────────────────────────────────────────────────────────────
+
+/** The record a copy leaves, told the origin keys of what did not land. */
+interface CopyRecord {
+  readonly path: string;
+  readonly content: (left: ReadonlySet<string>) => string;
+}
+
+/** The origin keys of the named components (`kind/name`) of a copy's model. */
+const keysOf = (model: AccountModel, references: ReadonlySet<string>): ReadonlySet<string> =>
+  new Set(
+    Object.entries(model.components).flatMap(([kind, entries]) =>
+      Object.entries(entries as Readonly<Record<string, { readonly clonedFromKey?: string }>>).flatMap(
+        ([name, item]) =>
+          references.has(`${kind}/${name}`) && item.clonedFromKey !== undefined ? [item.clonedFromKey] : [],
+      ),
+    ),
+  );
 
 export class FleetSetupService {
   /** The fingerprint each staged change was described with, keyed by the staged change itself. */
@@ -934,6 +951,7 @@ export class FleetSetupService {
       plan = planClone(reading.model, bundle, {
         mode: change.mode,
         machine,
+        ownedElsewhere: this.deps.components !== undefined,
         installed: HARNESSES.filter(harness => catalog.locate(harness) !== undefined),
         existingSkillItems: await this.deps.skillItems(),
         existingSecrets: await this.deps.secrets.names().catch(() => []),
@@ -951,12 +969,7 @@ export class FleetSetupService {
     }
     // The record of what was copied rides this batch, so it can never claim a copy that did not land.
     const { record, unreadable } = await this.#cloneBaseDocument(change, plan, source);
-    const { documents, ...handed } = await this.#forOwners(
-      reading,
-      plan.model,
-      plan.files,
-      record === undefined ? [] : [record],
-    );
+    const { documents, ...handed } = await this.#forOwners(reading, plan.model, plan.files, record);
     const busiest = plan.slots.toSorted((left, right) => right.runtimes.length - left.runtimes.length)[0];
     const reused = plan.logins.filter(login => login.outcome === 'matched').map(login => login.name);
     return {
@@ -995,7 +1008,7 @@ export class FleetSetupService {
     reading: AccountDocumentReading,
     next: AccountModel,
     files: readonly CloneFile[],
-    records: readonly { readonly path: string; readonly content: string }[],
+    record: CopyRecord | undefined,
     removals: readonly string[] = [],
     touched: readonly string[] = [],
   ): Promise<{
@@ -1005,10 +1018,12 @@ export class FleetSetupService {
     readonly lines: readonly string[];
     readonly digests: readonly string[];
   }> {
+    const recorded = (left: ReadonlySet<string>) =>
+      record === undefined ? [] : [{ path: record.path, content: record.content(keysOf(next, left)) }];
     if (this.deps.components === undefined)
       return {
         model: next,
-        documents: await this.#documents(reading, next, files, records, removals),
+        documents: await this.#documents(reading, next, files, recorded(new Set()), removals),
         fields: {},
         lines: [],
         digests: [],
@@ -1027,11 +1042,17 @@ export class FleetSetupService {
       assetFiles: prefix => carried.filter(asset => asset.path.startsWith(prefix)),
       touched,
       ...(this.deps.catalog.kits === undefined ? {} : { kits: this.deps.catalog.kits() }),
-      documents: async composed => await this.#documents(reading, composed, written, records, removals),
+      // The record claims only what landed: a part its owner refused, and a hook, is offered again by the next copy.
+      documents: async (composed, outcome) =>
+        await this.#documents(
+          reading,
+          composed,
+          written,
+          recorded(new Set([...outcome.refused, ...hooks.map(([name]) => `hooks/${name}`)])),
+          removals,
+        ),
     });
-    const newLogins = Object.entries(model.credentials).flatMap(([id, login]) =>
-      before.credentials[id] === undefined ? [copiedLogin(id, login)] : [],
-    );
+    const newLogins = loginsToCreate(before, model);
     return {
       model,
       documents,
@@ -1145,6 +1166,7 @@ export class FleetSetupService {
       target: reading.model,
       bundle,
       machine,
+      ownedElsewhere: this.deps.components !== undefined,
       ...(request.names === undefined ? {} : { sourceName: request.names.source }),
       ...(source === undefined ? {} : { source }),
       ...(base === undefined ? {} : { base }),
@@ -1333,30 +1355,33 @@ export class FleetSetupService {
       configWrites.push({ path: file.path, text: file.text, etag, put: settingsFiles.write.bind(settingsFiles) });
     }
     const path = this.#cloneBasePath();
+    const recordedSource = found.source;
+    const at = instantFromEpochMs(this.deps.catalog.now());
     const record =
-      found.source === undefined || (plan.sourceKeys.size === 0 && Object.keys(settingsPlan.recorded).length === 0)
+      recordedSource === undefined || (plan.sourceKeys.size === 0 && Object.keys(settingsPlan.recorded).length === 0)
         ? undefined
         : {
             path,
-            content: serializeCloneBase(
-              applyCloneToBase(found.record, {
-                source: found.source,
-                at: instantFromEpochMs(this.deps.catalog.now()),
-                replace: !found.known,
-                copied: plan.base,
-                sourceKeys: plan.sourceKeys,
-                model: nextModel,
-                settled: new Set(plan.settled),
-                settings: settingsPlan.recorded,
-              }),
-            ),
+            content: (left: ReadonlySet<string>) =>
+              serializeCloneBase(
+                applyCloneToBase(found.record, {
+                  source: recordedSource,
+                  at,
+                  replace: !found.known,
+                  copied: plan.base.filter(entry => !left.has(entry.key)),
+                  sourceKeys: plan.sourceKeys,
+                  model: nextModel,
+                  settled: new Set(plan.settled),
+                  settings: settingsPlan.recorded,
+                }),
+              ),
           };
     const removals = plan.removals.map(file => this.#removableAsset(file));
     const { documents, ...handed } = await this.#forOwners(
       reading,
       nextModel,
       plan.files,
-      record === undefined ? [] : [record],
+      record,
       removals,
       plan.done.taken,
     );
@@ -1394,7 +1419,7 @@ export class FleetSetupService {
     plan: ClonePlan,
     source: ReturnType<typeof cloneSourceIdentity>,
   ): Promise<{
-    readonly record?: { readonly path: string; readonly content: string };
+    readonly record?: CopyRecord;
     readonly unreadable?: string;
   }> {
     if (source === undefined || plan.sourceKeys.size === 0) return {};
@@ -1406,15 +1431,19 @@ export class FleetSetupService {
     } catch {
       return { unreadable: CLONE_BASE_FILE };
     }
-    const next = applyCloneToBase(parseCloneBase(stored), {
-      source,
-      at: instantFromEpochMs(this.deps.catalog.now()),
-      replace: change.mode === 'replace',
-      copied: plan.base,
-      sourceKeys: plan.sourceKeys,
-      model: plan.model,
-    });
-    return { record: { path, content: serializeCloneBase(next) } };
+    const at = instantFromEpochMs(this.deps.catalog.now());
+    const content = (left: ReadonlySet<string>): string =>
+      serializeCloneBase(
+        applyCloneToBase(parseCloneBase(stored), {
+          source,
+          at,
+          replace: change.mode === 'replace',
+          copied: plan.base.filter(entry => !left.has(entry.key)),
+          sourceKeys: plan.sourceKeys,
+          model: plan.model,
+        }),
+      );
+    return { record: { path, content } };
   }
 
   /**
