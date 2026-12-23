@@ -9,11 +9,13 @@
  *
  * ONE CALL AT A TIME. The voice-mode store is per ferret; the board ends any other call the moment one starts.
  */
+import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import type { ConversationComposerProps } from '@ferretry/plugin-conversation/contract';
 import type { VoiceModeStore } from '../../lib/voice-mode/voice-mode-store.ts';
 import type { VoicePluginClient } from '../../shell-voice.ts';
+import { callNameOf, readCallNameFacts } from './call-name.ts';
 
-type CallClient = Pick<VoicePluginClient, 'socket'> & Partial<Pick<VoicePluginClient, 'call'>>;
+type CallClient = Pick<VoicePluginClient, 'socket'> & Partial<Pick<VoicePluginClient, 'call' | 'subscribe'>>;
 export type CallTurn = ConversationComposerProps['turn'];
 
 /** Where a ferret's call would run: its machine and this plugin's client there. */
@@ -30,6 +32,14 @@ export interface LiveCall extends CallSeat {
 interface CallView {
   readonly element: HTMLElement;
   readonly turn: CallTurn | undefined;
+  /**
+   * Who the call is with, in words: the ferret's callsign, else its task's name, else its id. ONE place for the bar, the question
+   * before a second call, the lock-screen words and the screen reader, so a page that never loaded the chat still has it. It is
+   * read when a surface seats the ferret (the chat draws its Talk button), long before the bar can show.
+   */
+  readonly name: (ferretId: string) => string;
+  /** Keeps the name current while a call is on: read now, and again whenever Ferrets says this ferret changed (a rename). Returns how to stop. */
+  readonly followName: (ferretId: string, client: CallClient) => () => void;
 }
 
 /** The end-of-turn reading of the call, as the host runs it: how to stop what is being read, `null` while nothing is. */
@@ -62,6 +72,8 @@ export function createCallBoard(voiceMode: VoiceModeStore): CallBoard {
   const views = new Map<string, CallView>();
   const readings = new Map<string, CallReading>();
   const holders = new Map<string, number>();
+  const names = new Map<string, string>();
+  const reads = new Map<string, number>();
   const listeners = new Set<() => void>();
   let live: LiveCall | undefined;
   let ended: LiveCall | undefined;
@@ -88,6 +100,18 @@ export function createCallBoard(voiceMode: VoiceModeStore): CallBoard {
     for (const id of older) voiceMode.end(id);
     tell();
   };
+  /** One read of the ferret's name; of several in flight only the newest lands, so an old answer never undoes a rename. */
+  const readName = async (ferretId: string, client: CallClient): Promise<void> => {
+    if (client.call === undefined) return;
+    const mine = (reads.get(ferretId) ?? 0) + 1;
+    reads.set(ferretId, mine);
+    const facts = await readCallNameFacts({ call: client.call }, ferretId);
+    if (facts === undefined || reads.get(ferretId) !== mine) return;
+    const name = callNameOf(ferretId, facts);
+    if (names.get(ferretId) === name) return;
+    names.set(ferretId, name);
+    tell();
+  };
   voiceMode.subscribe(look);
   return {
     voiceMode,
@@ -101,6 +125,7 @@ export function createCallBoard(voiceMode: VoiceModeStore): CallBoard {
       const known = seats.get(ferretId);
       if (known?.daemon === seat.daemon && known.client === seat.client) return;
       seats.set(ferretId, seat);
+      void readName(ferretId, seat.client);
       look();
     },
     live: () => live,
@@ -138,5 +163,14 @@ export function createCallBoard(voiceMode: VoiceModeStore): CallBoard {
       tell();
     },
     reading: ferretId => readings.get(ferretId),
+    name: ferretId => names.get(ferretId) ?? ferretId,
+    followName: (ferretId, client) => {
+      void readName(ferretId, client);
+      return (
+        client.subscribe?.(FerretsChanged, change => {
+          if (change.ferret === ferretId) void readName(ferretId, client);
+        }) ?? (() => undefined)
+      );
+    },
   };
 }

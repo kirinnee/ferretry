@@ -50,8 +50,11 @@
   min-height: max(var(--target-floor, 0px), 44px);
   min-width: 44px;
 }
+/* End call is the design system's filled red button (`variant="destructive"`, set in call-bar.tsx): no rule here recolours it, so
+   no state or theme can turn it grey as the old `color: var(--err)` on a ghost button was. The extra gap keeps a tap meant for
+   Mute from landing on it. */
 :root .fy-call-bar__end {
-  color: var(--err);
+  margin-inline-start: var(--gap-sm);
 }
 .fy-call-ask {
   display: flex;

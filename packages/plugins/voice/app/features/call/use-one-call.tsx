@@ -40,6 +40,14 @@ export function useOneCall({
   const ask =
     other === null
       ? null
-      : createPortal(<EndCallAsk onCancel={() => setOther(null)} onConfirm={confirm} other={other} />, document.body);
+      : createPortal(
+          <EndCallAsk
+            name={board?.name(other) ?? other}
+            onCancel={() => setOther(null)}
+            onConfirm={confirm}
+            other={other}
+          />,
+          document.body,
+        );
   return { start, ask };
 }
