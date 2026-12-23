@@ -2485,6 +2485,224 @@ async function s5c(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S28F SWITCHING FERRETS WITH A DRAFT IN EACH (lizzette's order): A's words only in A, B's only in B, nothing gone, nothing twice ─────────
+// 40 rounds in four kinds: (0) Enter in A and AT ONCE to B, type there · (1) type in A, switch before the last key is answered, type in B, back ·
+// (2) attach a file in A and switch while it goes up · (3) the phone page stays on A while the 1280 page switches. Half of them at human speed.
+async function s28f(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S28F',
+    'switching ferrets with a draft in each: A words only in A, B words only in B, nothing gone, nothing twice, a file at its own ferret',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      if (!(await pack(rig, w)) || w.lead === undefined || w.helperA === undefined) {
+        api.notSeen('NOT TESTED: no two ferrets');
+        return;
+      }
+      const A = w.lead;
+      const B = w.helperA;
+      const rounds = Number(process.env.MW_S28F_N ?? '40');
+      const rnd = (lo: number, hi: number): number => lo + Math.floor(Math.random() * (hi - lo + 1));
+      const sendsOf = (id: string): string[] => {
+        try {
+          const seen = new Map<string, string>();
+          for (const l of readFileSync(join(m.home, 'state', 'conversation', id, 'sends.jsonl'), 'utf8').split('\n')) {
+            if (l.trim() === '') continue;
+            const r = JSON.parse(l) as { sendId?: string; message?: string };
+            if (typeof r.sendId === 'string' && typeof r.message === 'string' && !seen.has(r.sendId))
+              seen.set(r.sendId, r.message);
+          }
+          return [...seen.values()];
+        } catch {
+          return [];
+        }
+      };
+      await sleep(30_000);
+      await go(w.desk, m, chatPath(A), 3500);
+      await go(w.phone, m, chatPath(A), 3500);
+      const switchTo = async (id: string): Promise<void> => {
+        const link = w.desk.page.locator(`a[href*="/ferrets/${id}"]`).first();
+        if (await link.isVisible().catch(() => false)) await link.click({ timeout: 4000 }).catch(() => undefined);
+        else await w.desk.page.goto(`${APP}${chatPath(id)}`, { waitUntil: 'domcontentloaded' });
+      };
+      const typeIn = async (text: string, human: boolean): Promise<void> => {
+        await boxClick(w.desk);
+        if (human) for (const ch of text) await w.desk.page.keyboard.type(ch, { delay: rnd(80, 150) });
+        else await w.desk.page.keyboard.type(text);
+      };
+      const tally = { goneOrWrong: 0, crossed: 0, twice: 0, notSent: 0, phoneForeign: 0, fileOdd: 0, fileTested: 0 };
+      const notes: string[] = [];
+      const note = (s: string): void => {
+        if (notes.length < 10) notes.push(s);
+      };
+      const kinds = [0, 0, 0, 0];
+      for (let n = 1; n <= rounds; n += 1) {
+        const kind = n % 4;
+        kinds[kind] = (kinds[kind] ?? 0) + 1;
+        const human = n % 2 === 0;
+        const ta = `fa-${String(n).padStart(2, '0')}-A`;
+        const tb = `fb-${String(n).padStart(2, '0')}-B`;
+        await switchTo(A);
+        await sleep(2500);
+        if (kind === 0) {
+          await typeIn(ta, human);
+          await w.desk.page.keyboard.press('Enter');
+          await switchTo(B); // AT ONCE
+          await typeIn(tb, human);
+          await sleep(3000);
+          const inB = (await boxWords(w.desk)).trim();
+          if (inB !== tb) {
+            tally.goneOrWrong += 1;
+            note(`#${String(n)} (Enter in A, at once B): B's box holds "${inB.slice(0, 40)}", expected "${tb}"`);
+          }
+          await switchTo(A);
+          await sleep(2500);
+          const inA = (await boxWords(w.desk)).trim();
+          if (inA !== '') {
+            tally.crossed += 1;
+            note(
+              `#${String(n)}: A's box after its Enter holds "${inA.slice(0, 40)}" (sent "${ta}", B's draft "${tb}")`,
+            );
+          }
+          await switchTo(B);
+          await sleep(2500);
+          await w.desk.page.keyboard.press('Enter');
+        } else if (kind === 1) {
+          await typeIn(ta, human);
+          await switchTo(B); // before the last key is answered
+          await typeIn(tb, human);
+          await switchTo(A);
+          await sleep(3000);
+          const inA = (await boxWords(w.desk)).trim();
+          if (inA !== ta) {
+            if (inA.includes('fb-')) tally.crossed += 1;
+            else tally.goneOrWrong += 1;
+            note(`#${String(n)} (type A, switch, type B, back): A's box holds "${inA.slice(0, 40)}", expected "${ta}"`);
+          }
+          await w.desk.page.keyboard.press('Enter');
+          await sleep(1500);
+          await switchTo(B);
+          await sleep(3000);
+          const inB = (await boxWords(w.desk)).trim();
+          if (inB !== tb) {
+            if (inB.includes('fa-')) tally.crossed += 1;
+            else tally.goneOrWrong += 1;
+            note(`#${String(n)}: B's box holds "${inB.slice(0, 40)}", expected "${tb}"`);
+          }
+          await w.desk.page.keyboard.press('Enter');
+        } else if (kind === 2) {
+          // a file in A, switch while it goes up
+          const input = w.desk.page.locator('input[type="file"]').first();
+          if ((await input.count().catch(() => 0)) === 0) {
+            note(`#${String(n)}: no file input on the chat page: file round NOT TESTED`);
+          } else {
+            tally.fileTested += 1;
+            const name = `fileA-${String(n).padStart(2, '0')}.txt`;
+            const path = join(m.work, name);
+            writeFileSync(path, `made up file ${name}\n`);
+            await typeIn(ta, human);
+            await input.setInputFiles(path).catch(() => undefined);
+            await switchTo(B); // while it goes up
+            await sleep(4000);
+            const bText = flat(
+              await w.desk.page
+                .locator('body')
+                .innerText()
+                .catch(() => ''),
+            );
+            if (bText.includes(name)) {
+              tally.fileOdd += 1;
+              note(`#${String(n)}: the file ${name} (attached in A) shows on B's page`);
+            }
+            await switchTo(A);
+            await sleep(3500);
+            const aText = flat(
+              await w.desk.page
+                .locator('body')
+                .innerText()
+                .catch(() => ''),
+            );
+            const inA = (await boxWords(w.desk)).trim();
+            if (!aText.includes(name)) {
+              tally.fileOdd += 1;
+              note(`#${String(n)}: the file ${name} is not on A's page after the switch back`);
+            }
+            if (!inA.includes(ta)) {
+              tally.goneOrWrong += 1;
+              note(`#${String(n)} (file in A): A's draft holds "${inA.slice(0, 40)}", expected "${ta}"`);
+            }
+            await w.desk.page.keyboard.press('Enter');
+          }
+        } else {
+          // the phone page stays on A while the 1280 page switches
+          await typeIn(ta, human);
+          await switchTo(B);
+          await typeIn(tb, human);
+          await sleep(2500);
+          const onPhone = (await boxWords(w.phone)).trim();
+          if (onPhone.includes('fb-')) {
+            tally.phoneForeign += 1;
+            note(`#${String(n)}: the phone page (on A) shows B's words "${onPhone.slice(0, 40)}"`);
+          }
+          await switchTo(A);
+          await sleep(2500);
+          await w.desk.page.keyboard.press('Enter');
+          await switchTo(B);
+          await sleep(2000);
+          await w.desk.page.keyboard.press('Enter');
+        }
+        await sleep(2000);
+        // clean up what is left in either box, on every page
+        for (const id of [A, B]) {
+          await switchTo(id);
+          await sleep(1200);
+          await boxClick(w.desk);
+          await w.desk.page.keyboard.press('Control+A');
+          await w.desk.page.keyboard.press('Delete');
+        }
+      }
+      await sleep(4000);
+      // the daemon's records: A's words once, whole, only at A; B's words once, whole, only at B
+      const sa = sendsOf(A);
+      const sb = sendsOf(B);
+      for (let n = 1; n <= rounds; n += 1) {
+        const ta = `fa-${String(n).padStart(2, '0')}-A`;
+        const tb = `fb-${String(n).padStart(2, '0')}-B`;
+        const kind = n % 4;
+        if (kind === 3 || kind === 0 || kind === 1 || kind === 2) {
+          const aHere = sa.filter(x => x.includes(ta)).length;
+          const aElse = sb.filter(x => x.includes(ta)).length;
+          const bHere = sb.filter(x => x.includes(tb)).length;
+          const bElse = sa.filter(x => x.includes(tb)).length;
+          if (aElse > 0 || bElse > 0) {
+            tally.crossed += 1;
+            note(
+              `#${String(n)}: words went to the WRONG ferret (A's words at B: ${String(aElse)}, B's words at A: ${String(bElse)})`,
+            );
+          }
+          if (aHere > 1 || bHere > 1) {
+            tally.twice += 1;
+            note(`#${String(n)}: words recorded twice (A ${String(aHere)}x, B ${String(bHere)}x)`);
+          }
+          const expectA = !(kind === 2 && tally.fileTested === 0);
+          if (expectA && aHere === 0) {
+            tally.notSent += 1;
+            note(`#${String(n)}: A's words "${ta}" were never recorded at A`);
+          }
+          if (kind !== 2 && bHere === 0) {
+            tally.notSent += 1;
+            note(`#${String(n)}: B's words "${tb}" were never recorded at B`);
+          }
+        }
+      }
+      const line = `S28F ferret switches (${String(rounds)} rounds: ${String(rounds / 4)} each of: Enter in A and at once B · type A, switch, type B, back · file in A and switch · phone on A while 1280 switches; even rounds human speed): words gone or wrong in a box: ${String(tally.goneOrWrong)}; words crossed to the other ferret: ${String(tally.crossed)}; recorded twice: ${String(tally.twice)}; never recorded: ${String(tally.notSent)}; phone page showed B's words: ${String(tally.phoneForeign)}; file rounds tested ${String(tally.fileTested)}, file at the wrong ferret or missing: ${String(tally.fileOdd)}${notes.length > 0 ? `; first odd: ${notes.join(' // ')}` : ''}`;
+      if (tally.goneOrWrong + tally.crossed + tally.twice + tally.notSent + tally.phoneForeign + tally.fileOdd > 0)
+        api.broken(line);
+      else api.seen(line);
+    },
+  );
+}
+
 async function s27(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S27',
@@ -2846,6 +3064,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     // the NO GO points of the night, named in --only (they are not part of an unqualified --final)
     if (only?.includes('S5c')) await s5c(rig, w);
     if (only?.includes('S28')) await s28(rig, w);
+    if (only?.includes('S28F')) await s28f(rig, w);
     if (only?.includes('S11b')) await s11b(rig, w);
     if (only?.includes('S27')) await s27(rig, w);
     if (only?.includes('S21')) await s21(rig, w);
@@ -2865,6 +3084,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S21')) await s21(rig, w);
     if (only?.includes('S5c')) await s5c(rig, w);
     if (only?.includes('S28')) await s28(rig, w);
+    if (only?.includes('S28F')) await s28f(rig, w);
     if (only?.includes('S11b')) await s11b(rig, w);
     if (only?.includes('S27')) await s27(rig, w);
     if (only?.includes('S8c')) await s8c(rig, w);
