@@ -278,7 +278,7 @@ export const CLAUDE_CODE_SETTINGS = configDef(
  * `config/claude-code/hooks/<name>.yaml`. `loosens: neverLoosens` keeps the OWNER's own ways in as they are (the Harness page,
  * `fy harness claude-code hooks add`: a passkey on each would be a new prompt). A hook is a command run in every ferret that
  * names it, so an AGENT's add or change, and a text that reached the disk unacknowledged, is HELD for the owner
- * (`heldForAgents`: `hooksItemAgentHeld`), as a Codex hook is. Taking hooks away is never held.
+ * (`heldForAgents`: `hooksItemAgentHeld`), as a Codex hook is. Taking hooks away waits too (a hook can be a guard).
  */
 export const CLAUDE_CODE_HOOKS = configDef(
   defineConfig({

@@ -71,7 +71,12 @@ export function hooksItemAgentHeld(before: HooksItem | undefined, after: HooksIt
     }
   }
   const lead = before === undefined ? 'a new' : 'a changed';
-  const lines = events.flatMap(([event, entries]) => entries.map(entry => ({ event, commands: commandsOf(entry) })));
+  // Only what is new or changed is named; an entry the owner already approved is not repeated.
+  const approved = (event: string, entry: unknown): boolean =>
+    (before?.hooks[event] ?? []).some(old => JSON.stringify(old) === JSON.stringify(entry));
+  const lines = events.flatMap(([event, entries]) =>
+    entries.filter(entry => !approved(event, entry)).map(entry => ({ event, commands: commandsOf(entry) })),
+  );
   const words = lines.map(
     ({ event, commands }) =>
       `on ${event}: ${commands.length === 0 ? 'a hook this machine cannot describe' : commands.map(command => `\`${cut(command, COMMAND_SHOWN)}\``).join(' and ')}`,

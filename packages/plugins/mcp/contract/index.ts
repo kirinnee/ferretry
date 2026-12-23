@@ -124,7 +124,7 @@ export const MCP_PAYLOADS_STATE = defineState({ name: 'payloads', path: 'payload
  * `config/mcp/<name>.yaml`. An edit loosens nothing the OWNER's own ways in need asked (`loosens: neverLoosens`: the app's
  * MCP page, `fy mcp add`, an import and a catalogue install write on the owner's behalf, and a passkey on each would be a
  * new prompt). It does start a program in every ferret that uses the server, so an AGENT's add or change, and a text that
- * reached the disk unacknowledged, is HELD for the owner (`heldForAgents`: `mcpItemAgentHeld`). A removal is never held.
+ * reached the disk unacknowledged, is HELD for the owner (`heldForAgents`: `mcpItemAgentHeld`). Every add or change waits; removing a server is the one change that passes.
  */
 export const MCP_CONFIG = configDef(
   defineConfig({

@@ -1191,12 +1191,18 @@ differ from the two above in WHO is held. The owner's ways in are many and must 
 page, `fy mcp add`, `fy harness claude-code hooks add`, an import, a catalogue or registry install), and a rule in the file's
 `loosens` would put a passkey on each of them from a paired device. So these two keep `loosens: neverLoosens` and say their hold in
 the def's `heldForAgents`, which the kernel asks ONLY of an agent's write (`config_write`, `byAgent`), of a whole text saved over a file
-with something already waiting, and of a text that reached the disk unacknowledged (a hand edit, a copied file, a ferret's shell);
-never of the owner's own write, of a plugin's write on the owner's behalf, or of a removal. A held edit says what will start: the
-command and its arguments, an address's scheme and host only, the NAMES of the environment variables set (never a value), the hook's
-event and command, and where it applies; the Request names the file. A change that only takes hooks, variables or the `everywhere`
-switch away is not held. Files already there stay in effect: a file is judged against its accepted record, so nothing old is held at
-an update. What else in a ferret's reach can start a program and is **not** held, each a declared GAP, is listed below.
+with something already waiting, a text that reached the disk unacknowledged (a hand edit, a copied file, a ferret's shell), and
+of a plugin's write whose ambient call is **not proved to be a person** (a ferret's own credential through `fy mcp add`, a job with no
+call in progress, a judge that cannot answer all count as a ferret); never of the owner's own write (a route Gate admitted as a
+person's, which says so with `byPerson`) or of a plugin's write on a person's behalf. **Every change by an agent waits**: any change of
+an MCP server (a removed variable, `everywhere` on or off, a scope, a pin), and any change of a Claude Code hook **including taking
+hooks away** — a hook can be a guard (a PreToolUse check), so deleting the file or taking an entry out loosens (owner correction
+2026-12-23). Only the very same text, a description or label, and removing an MCP server pass at once. The words are run through the
+kernel's own masking (`credential-words`) before anyone reads them; words it will not clear are replaced by the program and the
+file. A held edit says what will start: the command and its arguments, an address's scheme and host only, the NAMES of the
+environment variables set (never a value), the hook's event and command, and where it applies; the Request names the file. A held
+removal or edit leaves the last approved version in effect, so a launch (new ferret, restart, revive) still carries the guard.
+Files already there stay in effect: a file is judged against its accepted record, so nothing old is held at an update. What else in a ferret's reach can start a program and is **not** held, each a declared GAP, is listed below.
 
 `agenda.yaml` also holds `deadlineWarnHours`, which before 5.0 lived in `daemon.json`, out of an agent's reach. It
 only moves when a deadline warning buzzes: no spend and no authority, so an agent may change it.
