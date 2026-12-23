@@ -269,9 +269,16 @@ export class PacedLoop {
   }
 }
 
-/** Whether this client hears the daemon's events right now: the feed is live and the client can listen. */
+/**
+ * The clients whose daemon has been HEARD saying "something moved" at least once. A live feed alone proves nothing: an OLDER daemon
+ * keeps the feed live and never says it, and a page that rested a minute on it would be slower than today for ever. Until the first
+ * event of this kind, a page keeps today's rhythm.
+ */
+const heardFrom = new WeakSet<object>();
+
+/** Whether this client hears the daemon's events right now: the feed is live, the client can listen, and its daemon has spoken. */
 export const feedConnected = (client: Pick<UsageClient, 'subscribe' | 'feed'>): boolean =>
-  client.subscribe !== undefined && client.feed?.isLive() === true;
+  client.subscribe !== undefined && client.feed?.isLive() === true && heardFrom.has(client);
 
 /**
  * Lets `loop` hear the daemon's "something moved" event and the feed going live or dropping. A client without a feed (a test, the
@@ -279,7 +286,13 @@ export const feedConnected = (client: Pick<UsageClient, 'subscribe' | 'feed'>): 
  */
 export function listenFor(client: Pick<UsageClient, 'subscribe' | 'feed'>, loop: PacedLoop): () => void {
   const stops: (() => void)[] = [];
-  if (client.subscribe !== undefined) stops.push(client.subscribe(FiguresChanged, () => loop.event()));
+  if (client.subscribe !== undefined)
+    stops.push(
+      client.subscribe(FiguresChanged, () => {
+        heardFrom.add(client);
+        loop.event();
+      }),
+    );
   if (client.feed !== undefined)
     stops.push(
       client.feed.subscribeLive(live => {
