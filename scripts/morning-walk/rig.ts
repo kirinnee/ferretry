@@ -625,7 +625,7 @@ export async function startRig(options: RigOptions): Promise<Rig> {
     },
 
     async startFerret(machine, o) {
-      const args = ['new', '--name', o.name, o.brief];
+      const args = ['new', '--runtime', 'claude-default', '--name', o.name, o.brief];
       const r = await fy(machine, args, o.sessionToken === undefined ? undefined : { sessionToken: o.sessionToken });
       log(`fy new "${o.name}": exit ${r.code} ${flat(r.out).slice(0, 160)} ${flat(r.err).slice(0, 160)}`);
       if (r.code !== 0) throw new Error(`fy new failed: ${flat(r.out + r.err).slice(0, 300)}`);

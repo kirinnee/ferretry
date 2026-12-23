@@ -160,6 +160,31 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         await sleep(2500);
         await dump(rig, desk, 'new-ferret page');
         api.picture(await rig.shot(desk, 'S2-new-ferret-page'));
+        rig.log(
+          `BLOCKER: ${flat(
+            await desk.page
+              .locator('#fy-new-ferret-create-blocker')
+              .innerText()
+              .catch(() => '(none)'),
+          )}`,
+        );
+        rig.log(`FORM TEXT: ${(await bodyText(desk)).slice(0, 900)}`);
+        await desk.page
+          .getByRole('button', { name: 'Choose a folder' })
+          .click({ timeout: 10_000 })
+          .catch(e => rig.log(`choose folder click: ${String(e).slice(0, 100)}`));
+        await sleep(2000);
+        await dump(rig, desk, 'after Choose a folder');
+        rig.log(
+          `DIALOG: ${flat(
+            await desk.page
+              .locator('[role=dialog]')
+              .first()
+              .innerText()
+              .catch(() => '(no dialog)'),
+          ).slice(0, 700)}`,
+        );
+        api.picture(await rig.shot(desk, 'S2-choose-folder'));
         const box = desk.page.locator('textarea, [contenteditable=true], input[type=text]').first();
         await box.fill('Say hello and tell me which folder you are in.', { timeout: 15_000 });
         const start = desk.page.getByRole('button', { name: /^Start/u }).first();
@@ -230,7 +255,11 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         api.check(await waitReady(rig, m, lead), `lead ${lead} is up`);
         await sleep(3000);
         for (const [i, name] of ['Helper One', 'Helper Two'].entries()) {
-          await rig.sayAs(m, lead, `RUN: fy new --name "${name}" "Help the lead. Say hello when asked."`);
+          await rig.sayAs(
+            m,
+            lead,
+            `RUN: fy new --runtime claude-default --name "${name}" "Help the lead. Say hello when asked."`,
+          );
           const got = await rig.waitFor(
             `${name} in the list`,
             async () =>
