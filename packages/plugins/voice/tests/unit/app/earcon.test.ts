@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createEarcons, type EarconContext } from '../../../app/lib/voice-mode/earcon.ts';
+import { MIN_SPEECH_MS } from '../../../daemon/lib/engine/spans.ts';
 
 /** V-4: two short, quiet sounds. Fired once per turn, never while muted, never when switched off. */
 
@@ -105,6 +106,39 @@ describe('earcons', () => {
     expect(r.ticks).toHaveLength(0); // that turn's moment has passed
     r.earcons.turnState(2, 'working');
     expect(r.ticks).toHaveLength(1);
+  });
+
+  test('the person can be heard: one tick, only once real sound leaves the page AND the machine listens, once per stream', () => {
+    const r = rig();
+    r.earcons.micHearing('starting');
+    r.earcons.turnState(0, 'loading');
+    r.earcons.turnState(0, 'listening');
+    expect(r.ticks).toHaveLength(0); // the machine is ready, the microphone is not
+    r.earcons.micHearing('open');
+    expect(r.ticks).toHaveLength(1);
+    r.earcons.micHearing('muted');
+    r.earcons.micHearing('open');
+    r.earcons.turnState(1, 'hearing');
+    expect(r.ticks).toHaveLength(1);
+
+    const loading = rig();
+    loading.earcons.turnState(0, 'loading');
+    loading.earcons.micHearing('open');
+    expect(loading.ticks).toHaveLength(0); // the microphone is open, the machine still loads
+    loading.earcons.turnState(0, 'listening');
+    expect(loading.ticks).toHaveLength(1);
+
+    const off = rig({ enabled: false });
+    off.earcons.turnState(0, 'listening');
+    off.earcons.micHearing('open');
+    expect(off.ticks).toHaveLength(0);
+  });
+
+  test('a tick is shorter than the least speech the detector reports, so it is never a turn', () => {
+    const r = rig();
+    r.earcons.turnState(0, 'listening');
+    r.earcons.micHearing('open');
+    expect((r.ticks[0]?.seconds ?? 1) * 1000).toBeLessThan(MIN_SPEECH_MS);
   });
 
   test('the switch: off is silent, and it is read each time', () => {

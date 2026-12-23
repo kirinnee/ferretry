@@ -48,6 +48,10 @@ export interface PackCredentialFacts {
         readonly level: 'ok' | 'over_trigger' | 'over_hard';
         readonly daily?: BudgetPeriodFacts | undefined;
         readonly weekly?: BudgetPeriodFacts | undefined;
+        /** Some use is not counted: what the budget shows is a floor. */
+        readonly partial?: true | undefined;
+        /** Requests with no price: what the budget shows is then a floor too. */
+        readonly unpriced?: number | undefined;
       }
     | undefined;
 }

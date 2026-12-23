@@ -18,8 +18,8 @@ function EarconRow() {
     <SettingRow
       settingId="voice-mode-sounds"
       name="Sounds"
-      hint="A soft tick when your ferret starts on what you said"
-      explanation="Two short, quiet sounds: one when the machine has heard you and starts working, and one when the first spoken line starts. They never play while you are muted. This is this device's choice only."
+      hint="A soft tick when you can talk, and when your ferret starts on what you said"
+      explanation="Short, quiet sounds: one when a call can hear you, one when the machine has heard you and starts working, and one when the first spoken line starts. They never play while you are muted. This is this device's choice only."
       control={labelId => (
         <SettingSwitch
           checked={settings.voiceModeSounds}
@@ -66,9 +66,11 @@ function EarconListener({ ferretId, stream, store }: PanelSlotProps & { readonly
       muted: () => live.current.muted,
     });
     const offState = stream.onTurnState(earcons.turnState);
+    const offHearing = stream.onHearing(earcons.micHearing);
     const offLine = stream.onFirstLine(() => earcons.firstLine());
     return () => {
       offState();
+      offHearing();
       offLine();
     };
   }, [stream]);

@@ -1,12 +1,16 @@
 /**
- * EARCONS (V-4): two short, quiet sounds that say "the machine heard you" without a word. One when the machine's state for
- * the turn first turns `working` (it set that at the pause, before the decode), one when the first spoken line starts.
- * Both are made in WebAudio (no file), at most once per turn each, and never while Mute is on or Sounds is off.
+ * EARCONS (V-4): short, quiet sounds that say where a call is without a word. One when the person can be heard for the first time on a
+ * stream (the machine listens AND real sound has left the page), one when the machine's state for the turn first turns `working` (it
+ * set that at the pause, before the decode), one when the first spoken line starts. All are the same tick at another pitch, made in
+ * WebAudio (no file): the first once per stream, the others at most once per turn, and never while Mute is on or Sounds is off. A tick
+ * is far shorter than the least speech the machine's detector reports (`MIN_SPEECH_MS`), so it is never a turn of its own.
  *
  * The sound comes from ONE audio context made inside the tap that starts voice mode (`unlockVoiceOutput`, `lib/stream/media-output.ts`, which also plays it through one `<audio>` element): a browser, iOS
  * above all, lets sound start only from a gesture. Everything else here is plain functions over a context handed in, so a
  * suite stands in a fake.
  */
+
+import type { MicHearing } from '../stream/mic-types.ts';
 
 /** The slice of the browser's audio this file touches. */
 export interface EarconContext {
@@ -35,6 +39,7 @@ export interface EarconContext {
 const EARCON_SECONDS = 0.12;
 /** The loudest sample of an earcon: 0.125 of full scale is -18 dBFS. */
 const EARCON_PEAK = 0.125;
+const READY_HZ = 660;
 const HEARD_HZ = 880;
 const SPEAKING_HZ = 1175;
 const ATTACK_SECONDS = 0.008;
@@ -51,6 +56,8 @@ export interface EarconDeps {
 }
 
 export interface Earcons {
+  /** Whether real sound leaves the page is now `hearing`: sounds once, when it does and the machine listens. */
+  micHearing(hearing: MicHearing): void;
   /** The machine's state for `turn` is now `state`: sounds once, the first time a turn turns `working`. */
   turnState(turn: number, state: string): void;
   /** The first sound of a reply line started: sounds once for the turn in progress. */
@@ -60,6 +67,9 @@ export interface Earcons {
 /** One stream's earcons. Make a new one per stream: the turn it has already sounded for belongs to that stream. */
 export function createEarcons(deps: EarconDeps): Earcons {
   let turn = -1;
+  let machineReady = false;
+  let micOpen = false;
+  let readySounded = false;
   let heardSounded = false;
   let speakingSounded = false;
   const newTurn = (next: number): void => {
@@ -80,8 +90,19 @@ export function createEarcons(deps: EarconDeps): Earcons {
       // A sound that cannot be made is not worth ending a conversation for.
     }
   };
+  const ready = (): void => {
+    if (readySounded || !machineReady || !micOpen) return;
+    readySounded = true;
+    sound(READY_HZ);
+  };
   return {
+    micHearing(hearing) {
+      micOpen = hearing === 'open';
+      ready();
+    },
     turnState(next, state) {
+      machineReady = state !== 'loading';
+      ready();
       if (state !== 'working') return;
       newTurn(next);
       if (heardSounded) return;
