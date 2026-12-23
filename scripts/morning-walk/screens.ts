@@ -4033,6 +4033,345 @@ async function s35(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S36 TRAIN A, my rows P1-P3: the Agenda page in every state, Skip / Later / X / half-written words, Logins + Paint + link to Secrets ─────────────────────────
+async function s36(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S36',
+    'TRAIN A P1-P3: Agenda page (empty, question, approval, choice, reply, long, none) at 390 then 1280 in light and dark; Skip, Later, X, half-written words; Logins page, Paint, link to Secrets',
+    async api => {
+      api.seen(STAND_IN);
+      const sha = (process.env.MW_SHA10 ?? 'unknownsha').slice(0, 10);
+      const dir = join(process.env.MW_OUT ?? '.', 'pictures');
+      mkdirSync(dir, { recursive: true });
+      const { m } = w;
+      if (!(await pack(rig, w)) || w.helperA === undefined) {
+        api.notSeen('NOT TESTED: no ferret to ask from');
+        return;
+      }
+      const helperA = w.helperA;
+      // pictures: <sha>-<row>-<scene>-<width>[-dark].jpg, taken the moment the scene stands
+      const snap = async (p: Phone, row: string, scene: string, dark: boolean, full = false): Promise<void> => {
+        const width = p.tag.includes('1280') ? '1280' : '390';
+        const file = join(dir, `${sha}-${row}-${scene}-${width}${dark ? '-dark' : ''}.jpg`);
+        await p.page.screenshot({ path: file, type: 'jpeg', quality: 90, fullPage: full }).catch(() => undefined);
+        rig.log(`picture ${file}`);
+        api.picture(file);
+      };
+      const pageOf = async (p: Phone, path: string, settle = 4500): Promise<void> => {
+        await go(p, m, path, settle);
+      };
+      const longLines = Array.from(
+        { length: 14 },
+        (_, i) =>
+          `Point ${String(i + 1)}: a made-up fact that runs on for a while so that the page has to wrap it over several lines on a phone and still read well`,
+      );
+      const add = async (title: string, extra: string[]): Promise<string> => {
+        const r = await rig.fy(m, ['agenda', 'add', '--title', title, '--session', helperA, ...extra]);
+        rig.log(`agenda add "${title}": exit ${String(r.code)} ${flat(r.out + r.err).slice(0, 200)}`);
+        return /\bA(\d+)\b/u.exec(r.out + r.err)?.[0] ?? '';
+      };
+      const ids = new Map<string, string>();
+      for (const look of [null, LOOKS[0]] as const) {
+        const dark = look !== null;
+        for (const p of [w.phone, w.desk]) await setLook(p, look);
+        // P1a: NONE AT ALL (before any item exists), only in the first pass
+        if (!dark) {
+          for (const p of [w.phone, w.desk]) {
+            for (const tab of ['inbox', 'requests'] as const) {
+              await pageOf(p, `agenda`);
+              await p.page
+                .getByRole('link', { name: new RegExp(tab, 'iu') })
+                .first()
+                .click({ timeout: 2500 })
+                .catch(() => undefined);
+              await sleep(1200);
+              await snap(p, 'P1', `agenda-none-${tab}`, false);
+            }
+          }
+          // the items: every kind a person meets
+          ids.set(
+            'question',
+            await add('Walk question', [
+              '--kind',
+              'yesno',
+              '--ask',
+              'Should the walk go on?',
+              '--premise',
+              'made up for the walk',
+              '--context',
+              'nothing real',
+            ]),
+          );
+          ids.set(
+            'approval',
+            await add('Walk approval', [
+              '--kind',
+              'permission',
+              '--ask',
+              'May the walk run a made-up command?',
+              '--up',
+              'Approve once',
+              '--premise',
+              'made up for the walk',
+            ]),
+          );
+          ids.set(
+            'choice',
+            await add('Walk choice', [
+              '--kind',
+              'choice',
+              '--ask',
+              'Which of the three made-up colours?',
+              '-o',
+              'Blue: calm',
+              '-o',
+              'Green: fresh',
+              '-o',
+              'Red: loud',
+              '--recommend',
+              'Blue',
+              '--recommend-why',
+              'it reads best',
+            ]),
+          );
+          ids.set(
+            'reply',
+            await add('Walk reply', [
+              '--kind',
+              'reply',
+              '--ask',
+              'Tell the walk what to call the made-up thing',
+              '--premise',
+              'made up for the walk',
+            ]),
+          );
+          ids.set(
+            'long',
+            await add('Walk long one', [
+              '--kind',
+              'yesno',
+              '--ask',
+              'A long made-up question: should the walk read the whole of it before it answers?',
+              ...longLines.flatMap(l => ['--context', l]),
+              ...longLines.slice(0, 4).flatMap(l => ['--premise', l]),
+            ]),
+          );
+          ids.set(
+            'later',
+            await add('Walk to snooze', ['--kind', 'yesno', '--ask', 'A made-up question to put off until later?']),
+          );
+          ids.set('skip', await add('Walk to skip', ['--kind', 'yesno', '--ask', 'A made-up question to skip?']));
+          await sleep(6000);
+        }
+        for (const p of [w.phone, w.desk]) {
+          // every ask page: the first screen as it opens, and the whole of it if longer
+          for (const [kind, title] of [
+            ['question', 'Walk question'],
+            ['approval', 'Walk approval'],
+            ['choice', 'Walk choice'],
+            ['reply', 'Walk reply'],
+            ['long', 'Walk long one'],
+          ] as const) {
+            await pageOf(p, 'agenda');
+            await p.page
+              .getByText(/^Inbox/u)
+              .first()
+              .click({ timeout: 2500 })
+              .catch(() => undefined);
+            await sleep(1000);
+            const row = p.page.getByText(title, { exact: true }).first();
+            if ((await row.count().catch(() => 0)) === 0) {
+              api.notSeen(`[${p.tag}] ${dark ? 'dark' : 'light'}: the row "${title}" is not in the Inbox`);
+              continue;
+            }
+            await row.click({ timeout: 3000 }).catch(() => undefined);
+            await sleep(2500);
+            await snap(p, 'P1', `ask-${kind}`, dark);
+            const tall = await p.page
+              .evaluate(() => document.documentElement.scrollHeight > window.innerHeight + 40)
+              .catch(() => false);
+            if (tall) await snap(p, 'P1', `ask-${kind}-whole`, dark, true);
+          }
+          // the list in each filter
+          for (const tab of ['Requests', 'Inbox'] as const) {
+            await pageOf(p, 'agenda');
+            await p.page
+              .getByRole('link', { name: new RegExp(tab, 'iu') })
+              .first()
+              .click({ timeout: 2500 })
+              .catch(() => undefined);
+            await sleep(1200);
+            await snap(p, 'P1', `agenda-${tab.toLowerCase()}`, dark);
+            if (tab === 'Inbox') {
+              for (const f of ['Updates', 'Later', 'Done']) {
+                await p.page
+                  .getByText(new RegExp(`^${f}$`, 'u'))
+                  .first()
+                  .click({ timeout: 2000 })
+                  .catch(() => undefined);
+                await sleep(900);
+                await snap(p, 'P1', `agenda-inbox-${f.toLowerCase()}`, dark);
+              }
+              await p.page
+                .getByText(/^Needs an answer/u)
+                .first()
+                .click({ timeout: 2000 })
+                .catch(() => undefined);
+              await sleep(700);
+            }
+          }
+        }
+        if (dark) continue;
+        // P2: Skip, Later, X, half-written words stay (390 and 1280, light only)
+        for (const p of [w.phone, w.desk]) {
+          const t = p.tag;
+          // half-written words stay: type, leave the page, come back, reload
+          await pageOf(p, 'agenda');
+          await p.page
+            .getByText(/^Inbox/u)
+            .first()
+            .click({ timeout: 2500 })
+            .catch(() => undefined);
+          await sleep(900);
+          await p.page
+            .getByText('Walk reply', { exact: true })
+            .first()
+            .click({ timeout: 3000 })
+            .catch(() => undefined);
+          await sleep(2000);
+          const box = p.page.getByRole('textbox').first();
+          const words = `half written words ${t.includes('1280') ? 'desk' : 'phone'}`;
+          await box.fill(words).catch(() => undefined);
+          await snap(p, 'P2', 'half-written-typed', false);
+          await pageOf(p, 'ferrets', 2500);
+          await p.page.goBack({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
+          await sleep(2500);
+          const afterBack = await p.page
+            .getByRole('textbox')
+            .first()
+            .inputValue()
+            .catch(() => '');
+          api.check(
+            afterBack === words,
+            `[${t}] P2: the half-written words are still in the box after leaving and coming Back ("${afterBack.slice(0, 40)}")`,
+          );
+          await p.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
+          await sleep(3500);
+          const afterReload = await p.page
+            .getByRole('textbox')
+            .first()
+            .inputValue()
+            .catch(() => '');
+          api.seen(`[${t}] P2: after a reload the box holds "${afterReload.slice(0, 40)}" (typed "${words}")`);
+          await snap(p, 'P2', 'half-written-after-return', false);
+          // Later (snooze) and Skip on their own items
+          for (const [title, button, scene] of [
+            ['Walk to snooze', /^(Later|1 hour|Tomorrow|Snooze)/iu, 'later'],
+            ['Walk to skip', /^Skip$/u, 'skip'],
+          ] as const) {
+            await pageOf(p, 'agenda');
+            await p.page
+              .getByText(/^Inbox/u)
+              .first()
+              .click({ timeout: 2500 })
+              .catch(() => undefined);
+            await sleep(900);
+            await p.page
+              .getByText(title, { exact: true })
+              .first()
+              .click({ timeout: 3000 })
+              .catch(() => undefined);
+            await sleep(2000);
+            const names = await p.page
+              .getByRole('button')
+              .evaluateAll(els => els.map(e => (e.textContent ?? '').trim()).filter(Boolean))
+              .catch(() => [] as string[]);
+            api.seen(`[${t}] P2 ${scene}: buttons on the ask page: ${names.join(' | ').slice(0, 300)}`);
+            await snap(p, 'P2', `${scene}-before`, false);
+            const hit = p.page.getByRole('button', { name: button }).first();
+            if ((await hit.count().catch(() => 0)) === 0) {
+              api.notSeen(`[${t}] P2: no "${scene}" button found (buttons: ${names.join(' | ').slice(0, 160)})`);
+              continue;
+            }
+            await hit.click({ timeout: 3000 }).catch(() => undefined);
+            await sleep(2500);
+            await snap(p, 'P2', `${scene}-after`, false);
+            api.seen(
+              `[${t}] P2 ${scene}: pressed; page says: ${flat(
+                await p.page
+                  .locator('body')
+                  .innerText()
+                  .catch(() => ''),
+              ).slice(0, 200)}`,
+            );
+          }
+          // X: the banner's close button, when the page offers one
+          await pageOf(p, 'agenda', 3000);
+          await p.page
+            .evaluate(() => {
+              for (const k of Object.keys(localStorage))
+                if (/notif|banner|dismiss/iu.test(k)) localStorage.removeItem(k);
+            })
+            .catch(() => undefined);
+          await p.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
+          await sleep(3500);
+          const x = p.page.getByRole('button', { name: /^(close|dismiss|×|✕|x)$/iu }).first();
+          const hasX = (await x.count().catch(() => 0)) > 0;
+          await snap(p, 'P2', 'x-before', false);
+          if (hasX) {
+            await x.click({ timeout: 2500 }).catch(() => undefined);
+            await sleep(1200);
+            await snap(p, 'P2', 'x-after', false);
+            api.seen(`[${t}] P2 X: the banner's close button pressed`);
+          } else api.notSeen(`[${t}] P2 X: no close button on the page (the notification banner was not there)`);
+        }
+      }
+      // P3: Logins without the line (4576), Paint (4543), the link to Secrets (4549)
+      for (const look of [null, LOOKS[0]] as const) {
+        const dark = look !== null;
+        for (const p of [w.phone, w.desk]) {
+          await setLook(p, look);
+          await pageOf(p, 'settings/logins', 4500).catch(() => undefined);
+          let body = flat(
+            await p.page
+              .locator('body')
+              .innerText()
+              .catch(() => ''),
+          );
+          if (!/login/iu.test(body)) {
+            await pageOf(p, 'settings', 3500);
+            await p.page
+              .getByText(/logins/iu)
+              .first()
+              .click({ timeout: 2500 })
+              .catch(() => undefined);
+            await sleep(2500);
+            body = flat(
+              await p.page
+                .locator('body')
+                .innerText()
+                .catch(() => ''),
+            );
+          }
+          api.seen(`[${p.tag}] ${dark ? 'dark' : 'light'} P3 Logins page says: ${body.slice(0, 420)}`);
+          await snap(p, 'P3', 'logins', dark);
+          const sec = p.page.getByRole('link', { name: /secrets/iu }).first();
+          const hasSecrets = (await sec.count().catch(() => 0)) > 0;
+          api.seen(
+            `[${p.tag}] ${dark ? 'dark' : 'light'} P3: a link to Secrets on the Logins page: ${hasSecrets ? 'yes' : 'NO'}`,
+          );
+          if (hasSecrets && !dark) {
+            await sec.click({ timeout: 2500 }).catch(() => undefined);
+            await sleep(2500);
+            api.seen(`[${p.tag}] P3: the Secrets link goes to ${p.page.url().replace(/fy_daemon_[^/]+/u, '<daemon>')}`);
+            await snap(p, 'P3', 'secrets-link-target', false);
+          }
+        }
+      }
+    },
+  );
+}
+
 async function s27(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S27',
@@ -4448,6 +4787,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S6b')) await s6b(rig, w);
     if (only?.includes('S29')) await s29(rig, w);
     if (only?.includes('S31')) await s31(rig, w);
+    if (only?.includes('S36')) await s36(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
     if (only?.includes('S33')) await s33(rig, w);
@@ -4478,6 +4818,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S6b')) await s6b(rig, w);
     if (only?.includes('S29')) await s29(rig, w);
     if (only?.includes('S31')) await s31(rig, w);
+    if (only?.includes('S36')) await s36(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
     if (only?.includes('S33')) await s33(rig, w);
