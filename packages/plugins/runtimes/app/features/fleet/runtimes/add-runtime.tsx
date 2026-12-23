@@ -93,6 +93,9 @@ const profileModel = (profile: LayeredProfileView, data: MachineData): string | 
   return found?.detail.kind === 'modelSets' ? found.detail.default : undefined;
 };
 
+/** Ferretry's own agent is not offered (2026-12-23) until its shell is held to less than the owner's rights: empty this to offer it again. */
+const HELD_BACK: ReadonlySet<string> = new Set(['ferretry-free', 'ferretry-strict']);
+
 interface ModelChoice {
   readonly id: string;
   readonly label?: string | undefined;
@@ -120,7 +123,9 @@ export function AddRuntimeForm({
   const listed = runtimes.filter(runtime => !unasked.has(runtime.name));
   const words = runtimeWords(listed, logins, runtimes);
 
-  const registered = new Set(machine?.tools.map(tool => tool.harness) ?? HARNESSES);
+  const registered = new Set(
+    (machine?.tools.map(tool => tool.harness) ?? HARNESSES).filter(key => !HELD_BACK.has(key)),
+  );
   // Claude first, then Codex, then the keys only another harness can use.
   const ordered = HARNESSES.flatMap(harness => logins.filter(item => item.harness === harness));
   const credentials: readonly PickableLogin[] = [

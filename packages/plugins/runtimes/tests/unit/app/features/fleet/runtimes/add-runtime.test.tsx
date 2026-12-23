@@ -812,6 +812,24 @@ describe('Add runtime: a login that drives both CLIs', () => {
     expect(submit(view.container).disabled).toBe(false);
   });
 
+  it('never offers Ferretry’s own agent, though the machine and the login have it', async () => {
+    const own = ['ferretry-free', 'ferretry-strict'] as const;
+    const tools = [
+      ...machine({}).tools,
+      ...own.map(harness => ({ harness, label: harness, installed: true })),
+    ] as unknown as MachineView['tools'];
+    const withOwn: MachineData = {
+      ...DUAL_DATA,
+      credentials: credentialsOf(CREDENTIALS.logins[0] as unknown as Record<string, unknown>, {
+        ...DUAL,
+        harnesses: ['claude-code', ...own],
+      }),
+    };
+    const view = await mountHost({ data: withOwn, machine: machine({ tools }) });
+    await pickLogin(view.container, 'deepseek', withOwn);
+    expect(harnessesOf(view.container)).toEqual(['claude-code']);
+  });
+
   it('says under each harness what it is', async () => {
     const view = await mountHost({ data: DUAL_DATA });
     await pickLogin(view.container, 'deepseek', DUAL_DATA);
