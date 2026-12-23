@@ -66,12 +66,19 @@ export function RepoFilesAskView({
   if (done !== undefined)
     return (
       <Said>
-        {done.resumed === 0 ? 'Approved. Nothing was waiting to start.' : repoFilesApprovedWords(done.resumed)}
+        {done.resumed === 0
+          ? 'Approved for this repository. No waiting ferret was started just now.'
+          : repoFilesApprovedWords(done.resumed)}
       </Said>
     );
   if (unread !== undefined && read === undefined) {
     if (refusalCode(unread) === 'not-found')
-      return <Said context={context}>This ferret is gone, so there is nothing left to approve.</Said>;
+      return (
+        <Said context={context}>
+          The ferret this request was raised for is gone. Another ferret may still wait for the same files: approve them
+          from that ferret’s MCP panel.
+        </Said>
+      );
     return (
       <section
         className="kt-panel flex min-w-0 flex-col gap-sm p-panel"

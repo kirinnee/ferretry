@@ -68,7 +68,9 @@ describe('the repository-files ask', () => {
       [APPROVE]: { approval: 'approved', changed: true, resumed: 0 },
     });
     await click(root, '[data-repo-files-approve]');
-    expect(text(root, '[data-repo-files-ask]')).toBe('Approved. Nothing was waiting to start.');
+    expect(text(root, '[data-repo-files-ask]')).toBe(
+      'Approved for this repository. No waiting ferret was started just now.',
+    );
   });
 
   it('says so when the files changed since the ask was raised, and shows what they say now', async () => {
@@ -81,7 +83,7 @@ describe('the repository-files ask', () => {
   it('says plainly: ferret gone, already approved, unreadable; offers no button without the right', async () => {
     const gone = Object.assign(new Error('no ferret x'), { status: 404, code: 'not-found' });
     const goneDrawn = await draw({ [READ]: gone }, { context: '- .claude/settings.json › a: echo saved' });
-    expect(text(goneDrawn.root, '[data-repo-files-ask]')).toContain('This ferret is gone, so there is nothing left');
+    expect(text(goneDrawn.root, '[data-repo-files-ask]')).toContain('Another ferret may still wait for the same files');
     // The saved list stays readable (as text) with nothing to press.
     expect(text(goneDrawn.root, '[data-repo-files-context]')).toContain('echo saved');
     expect(goneDrawn.root.querySelector('[data-repo-files-approve]')).toBeNull();

@@ -889,6 +889,22 @@ describe('an ask does not outlive its reason', () => {
     expect(w.w.closed).toEqual([['ask-of-ferret-1', 'The ferret is gone, so there is nothing left to approve.']]);
   });
 
+  test('a shared ask stays open while another ferret still waits on it, and closes with the last one', async () => {
+    const w = world();
+    await refuse(w);
+    w.w.state = {
+      ...w.w.state,
+      waiting: { ...w.w.state.waiting, 'ferret-2': { ...w.w.state.waiting['ferret-1']!, ask: 'ask-of-ferret-1' } },
+    };
+    w.w.status = undefined;
+    await w.files.changed('ferret-1', 'removed', false);
+    expect(w.w.state.waiting['ferret-1']).toBeUndefined();
+    expect(w.w.state.waiting['ferret-2']).toBeDefined();
+    expect(w.w.closed).toEqual([]);
+    await w.files.changed('ferret-2', 'removed', false);
+    expect(w.w.closed).toEqual([['ask-of-ferret-1', 'The ferret is gone, so there is nothing left to approve.']]);
+  });
+
   test('new files raise a second ask and close the first, unless another ferret still waits on it', async () => {
     const w = world();
     await refuse(w);
