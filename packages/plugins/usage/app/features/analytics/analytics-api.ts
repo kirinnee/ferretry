@@ -17,7 +17,7 @@ const assertScopeDaemon = (daemon: DaemonConnection, scope: DaemonSessionScope):
 const insightsRead = async (
   client: UsageClient,
   query: Record<string, string>,
-  quiet = false,
+  quiet: boolean,
 ): Promise<AnalyticsResponse> =>
   normalizeAnalyticsResponse(
     AnalyticsResponseSchema.parse(await client.call(INSIGHTS_ROUTE, { query, ...(quiet ? { quiet: true } : {}) })),
@@ -26,7 +26,8 @@ const insightsRead = async (
 /**
  * Reads one insights query from the daemon the client belongs to.
  *
- * `quiet`: a read the page makes on its own (the overview, on its rhythm): a passkey prompt waits for something the person does.
+ * `quiet` (the default): a read the page makes on its own (the overview, on its rhythm) never raises a passkey prompt, which waits for
+ * something the person does. A person's own Run of a query passes `false`.
  *
  * `timeZone` is the IANA zone whose calendar the daemon counts `day` and `week` in; without it the answer
  * is UTC's.
@@ -35,7 +36,7 @@ export const fetchAnalytics = async (
   client: UsageClient,
   query?: string,
   timeZone?: string,
-  quiet = false,
+  quiet = true,
 ): Promise<AnalyticsResponse> => {
   const search: Record<string, string> = {};
   if (query?.trim()) search.q = query.trim();
@@ -60,5 +61,5 @@ export const fetchSessionAnalytics = async (
   const search: Record<string, string> = {};
   if (query?.trim()) search.q = query.trim();
   search.session = scope.sessionId;
-  return await insightsRead(client, search);
+  return await insightsRead(client, search, true);
 };

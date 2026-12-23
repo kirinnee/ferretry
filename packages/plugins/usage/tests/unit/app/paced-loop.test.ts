@@ -263,8 +263,8 @@ describe('usage#0 the paced loop', () => {
       l.resume();
     }
     await m.advance(2_500);
-    // 30 s of flapping: at most one read per 2.5 s (12) plus the first.
-    expect(r.starts.length).toBeLessThanOrEqual(13);
+    // 32.5 s of flapping: at most one read per 2.5 s (13) plus the first.
+    expect(r.starts.length).toBeLessThanOrEqual(14);
     for (let at = 1; at < r.starts.length; at += 1)
       expect((r.starts[at] ?? 0) - (r.starts[at - 1] ?? 0)).toBeGreaterThanOrEqual(EVENT_GAP_MS);
   });
@@ -282,6 +282,7 @@ describe('usage#0 the paced loop', () => {
       clock: m.clock,
     });
     l.start();
+    await m.settle();
     await m.advance(FAILED_RETRY_MS);
     expect(starts).toEqual([0, FAILED_RETRY_MS]);
     await m.advance(CONNECTED_FALLBACK_MS - 1);
