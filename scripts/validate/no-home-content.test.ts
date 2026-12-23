@@ -479,7 +479,7 @@ test('the pre-commit pre-push hook mode reads the ref pair pre-commit hands it, 
   expect(run.out).toContain('d.md:1');
   expect(guard(w, ['--pre-push-env'], { env: env(dirty, dirty) })).toEqual({ code: 0, out: '' });
   expect(guard(w, ['--pre-push-env'], { env: env(ZERO, base) })).toEqual({ code: 0, out: '' });
-  expect(guard(w, ['--pre-push-env'])).toEqual({ code: 0, out: '' });
+  expect(guard(w, ['--pre-push-env']).code).toBe(2); // nothing to tell what is pushed: it cannot judge
 });
 
 test('a repo file with a line over the limit is said, not passed in silence', () => {
@@ -546,4 +546,154 @@ test('a commit message file is judged (comment lines are not), as the commit-msg
   expect(run.out).toContain('commit-message:3');
   noLeak(run);
   expect(guard(w, ['--message-file', join(dirname(w.repo), 'NO-SUCH-FILE')]).code).toBe(2);
+});
+
+// ---- a REAL `git push` through the real pre-commit (what a hook sees in life, not our own --push mode) ----
+
+const realPush = (w: World): void => {
+  put(
+    join(w.repo, '.pre-commit-config.yaml'),
+    [
+      'repos:',
+      '  - repo: local',
+      '    hooks:',
+      '      - id: home-content',
+      '        name: home content',
+      `        entry: ${process.execPath} ${SCRIPT} --pre-push-env`,
+      '        language: system',
+      '        stages: [pre-push]',
+      '        always_run: true',
+      '        pass_filenames: false',
+      '',
+    ].join('\n'),
+  );
+  const env = { ...baseEnv(w.home), PRE_COMMIT_HOME: join(dirname(w.repo), 'pre-commit-home') };
+  const done = Bun.spawnSync(['pre-commit', 'install', '--hook-type', 'pre-push'], { cwd: w.repo, env });
+  if (done.exitCode !== 0) throw new Error(`pre-commit install failed: ${done.stderr.toString()}`);
+};
+
+const push = (w: World, ...args: string[]): Run => {
+  const env = { ...baseEnv(w.home), PRE_COMMIT_HOME: join(dirname(w.repo), 'pre-commit-home') };
+  const done = Bun.spawnSync(['git', 'push', ...args], { cwd: w.repo, env, stdout: 'pipe', stderr: 'pipe' });
+  return { code: done.exitCode ?? -1, out: `${done.stdout.toString()}${done.stderr.toString()}` };
+};
+
+const remoteRefs = (w: World): string =>
+  Bun.spawnSync(['git', 'for-each-ref', '--format=%(refname)'], {
+    cwd: w.bare,
+    env: baseEnv(w.home),
+    stdout: 'pipe',
+  }).stdout.toString();
+
+/** A repository with the real pre-push hook installed, one public commit on origin, and a home that holds COPIED. */
+const hooked = (): { w: World; base: string } => {
+  const w = world();
+  homeFile(w, '.claude/CLAUDE.md', `${COPIED}\n`);
+  const base = commit(w, { 'README.md': 'hello\n' });
+  realPush(w);
+  expect(push(w, '-q', 'origin', 'main').code).toBe(0);
+  return { w, base };
+};
+
+const parentless = (w: World, text: string): string => {
+  const blob = Bun.spawnSync(['git', 'hash-object', '-w', '--stdin'], {
+    cwd: w.repo,
+    env: baseEnv(w.home),
+    stdin: new Blob([text]),
+    stdout: 'pipe',
+  })
+    .stdout.toString()
+    .trim();
+  const tree = Bun.spawnSync(['git', 'mktree'], {
+    cwd: w.repo,
+    env: baseEnv(w.home),
+    stdin: new Blob([`100644 blob ${blob}\tnotes.txt\n`]),
+    stdout: 'pipe',
+  })
+    .stdout.toString()
+    .trim();
+  return git(w, 'commit-tree', tree, '-m', 'parentless');
+};
+
+test('REAL push: a commit without a parent, and a push by address, are judged (the hook sees no TO_REF there)', () => {
+  const { w } = hooked();
+  const orphan = parentless(w, `${COPIED}\n`);
+  const refused = push(w, 'origin', `${orphan}:refs/heads/tmp/orphan`);
+  expect(refused.code).not.toBe(0);
+  expect(refused.out).toContain('this line stands in your own ~/.claude/CLAUDE.md');
+  expect(remoteRefs(w)).not.toContain('tmp/orphan');
+  noLeak(refused);
+  // by address: a copied line in a new commit is refused, and an old public line elsewhere in the history is not judged again
+  commit(w, { 'dirty.md': `${COPIED}\n` });
+  const byAddress = push(w, w.bare, 'HEAD:refs/heads/tmp/addr');
+  expect(byAddress.code).not.toBe(0);
+  expect(byAddress.out).toContain('dirty.md:1');
+  git(w, 'reset', '-q', '--hard', 'HEAD~1');
+  commit(w, { 'fine.md': 'a perfectly ordinary and original sentence about nothing\n' });
+  expect(push(w, '-q', w.bare, 'HEAD:refs/heads/tmp/addr-ok').code).toBe(0);
+});
+
+test('REAL push: the message of a pushed tag and a message line that starts with # are judged', () => {
+  const { w } = hooked();
+  const clean = commit(
+    w,
+    { 'a.md': 'an ordinary file with entirely harmless words in it\n' },
+    'a short and harmless subject',
+  );
+  git(w, 'tag', '-a', '-m', `release\n\n${COPIED}`, 'v1', clean);
+  const tag = push(w, 'origin', 'v1');
+  expect(tag.code).not.toBe(0);
+  expect(tag.out).toContain('tag-message:3');
+  expect(remoteRefs(w)).not.toContain('refs/tags/v1');
+  noLeak(tag);
+  git(w, 'tag', '-a', '-m', `# release\n\n# ${COPIED}`, 'v2', clean);
+  expect(push(w, 'origin', 'v2').code).not.toBe(0);
+  git(w, 'tag', '-d', 'v1', 'v2');
+  const hashed = commit(
+    w,
+    { 'b.md': 'another ordinary file with entirely harmless words\n' },
+    `subject\n\n# ${COPIED}`,
+  );
+  const refused = push(w, 'origin', `${hashed}:refs/heads/tmp/hash`);
+  expect(refused.code).not.toBe(0);
+  expect(refused.out).toContain('commit-message:3');
+  noLeak(refused);
+});
+
+test('the hook mode: a tip from the local ref when TO_REF is unset, a delete is only a zero sha, and nothing to tell what is pushed is exit 2', () => {
+  const w = world();
+  homeFile(w, '.claude/CLAUDE.md', `${COPIED}\n`);
+  commit(w, { 'README.md': 'hello\n' });
+  const dirty = commit(w, { 'd.md': `${COPIED}\n` });
+  const run = guard(w, ['--pre-push-env'], { env: { PRE_COMMIT_LOCAL_BRANCH: dirty, PRE_COMMIT_REMOTE_NAME: w.bare } });
+  expect(run.code).toBe(1);
+  expect(run.out).toContain('d.md:1');
+  expect(guard(w, ['--pre-push-env'], { env: { PRE_COMMIT_TO_REF: ZERO } })).toEqual({ code: 0, out: '' });
+  expect(guard(w, ['--pre-push-env']).code).toBe(2);
+});
+
+test('a home folder that cannot be read is said; a ref to a plain file object is exit 2; a message file stops at the scissors line', () => {
+  const w = world();
+  homeFile(w, '.claude/CLAUDE.md', `${COPIED}\n`);
+  const target = join(dirname(w.repo), 'a-plain-file');
+  put(target, 'x\n');
+  symlinkSync(target, join(w.home, '.claude/hooks')); // a "folder" that is not one: reading it fails with ENOTDIR
+  const base = commit(w, { 'README.md': 'hello\n' });
+  const blob = Bun.spawnSync(['git', 'hash-object', '-w', '--stdin'], {
+    cwd: w.repo,
+    env: baseEnv(w.home),
+    stdin: new Blob(['x\n']),
+    stdout: 'pipe',
+  })
+    .stdout.toString()
+    .trim();
+  const run = guard(w, ['--push', 'origin'], { stdin: refLine('refs/heads/x', blob, 'refs/heads/x') });
+  expect(run.code).toBe(2);
+  expect(run.out).toContain('not compared: ~/.claude/hooks (cannot be read)');
+  expect(base).not.toBe('');
+  const file = join(dirname(w.repo), 'MSG2');
+  put(file, `fix: something small\n\n# ------------------------ >8 ------------------------\n${COPIED}\n`);
+  expect(guard(w, ['--message-file', file]).code).toBe(0);
+  put(file, `fix: ${COPIED}\n\n# ------------------------ >8 ------------------------\n`);
+  expect(guard(w, ['--message-file', file]).code).toBe(1);
 });
