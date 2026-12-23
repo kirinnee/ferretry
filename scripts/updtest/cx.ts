@@ -73,7 +73,14 @@ trust_level = "trusted"
 );
 // A host sign-in the import can see: a made-up key, never a real login.
 writeFileSync(join(codexHome, 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'synthetic-not-a-real-key' }), { mode: 0o600 });
-if (!existsSync(join(BIN, 'codex'))) symlinkSync(codexBinary, join(BIN, 'codex'));
+if (process.env.UT_SHIM === '1') {
+  // A thin look-through: logs what the program was started with (is stdin a terminal, TERM, argv) and then execs the REAL pinned Codex.
+  writeFileSync(
+    join(BIN, 'codex'),
+    `#!/bin/sh\n{ echo "--- $(date +%T) argv: $0 $*"; if [ -t 0 ]; then echo stdin-is-a-tty; else echo stdin-is-NOT-a-tty; fi; ls -l /proc/$/fd/0 /proc/$/fd/1 /proc/$/fd/2; echo "TERM=$TERM CODEX_HOME=$CODEX_HOME HOME=$HOME"; } >> ${process.env.UT_ROOT}/shim.log 2>&1\nexec ${codexBinary} "$@"\n`,
+    { mode: 0o755 },
+  );
+} else if (!existsSync(join(BIN, 'codex'))) symlinkSync(codexBinary, join(BIN, 'codex'));
 chmodSync(join(BIN, 'codex'), 0o755);
 
 const rows: { how: string; perm: string; id: string; started: string; typed: string; reply: string; state: string; verdict: string; note: string }[] = [];

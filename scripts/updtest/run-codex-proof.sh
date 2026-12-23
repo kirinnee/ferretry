@@ -12,3 +12,4 @@ exec > >(tee "$UT_ROOT/report.txt") 2>&1
 echo "##### CODEX PROOF $NAME tree=$KEY sha=$(git -C $UT_TREES/wt-$KEY rev-parse HEAD)"
 cd "$UT_TREES/wt-$KEY" && direnv exec . bun "$HERE/cx.ts" "$KEY" 2>&1 | grep -av '^direnv' | cut -c1-400
 echo "exit ${PIPESTATUS[0]}"
+[ -f "$UT_ROOT/shim.log" ] && { echo "##### shim.log"; head -60 "$UT_ROOT/shim.log"; }
