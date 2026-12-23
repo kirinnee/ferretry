@@ -281,7 +281,7 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   `config/test-groups.json` are never touched); run it BY HAND (nothing calls it yet: it must first run the gates itself and write nothing when one is red, a follow-up) after a landing and whenever `segment-budget.ts` says the
   newest round is older than 7 days (said out loud, never red). Why: on 2026-12-23 a stale table predicted int job a at 7.7 min while GitHub measured 4.9 to 5.4;
   141 of the 152 s gap was one group's stale rows. Every round now prints **predicted beside real** at its judges (`segment-budget.ts report <segment>`, the step
-  "Predicted against real"), and a unit test holds the prediction within half a minute of the recorded rounds' median.
+  "Predicted against real"), and a unit test holds the prediction within half a minute of the recorded rounds' median. **A file with `.concurrent` counts the time the FILE took** (bun's own file-level suite time in the JUnit, never more than the sum of its cases), not its longest case: the longest case dropped every serial case of a file that mixes both, and 28 s of the browser files' seconds were hidden that way until 2026-12-23 (`junitSeconds` in `scripts/ci/test-seconds.ts`).
 - **`tsc` runs alone in Static (2026-12-22).** `Static Checks` died twice (trains 16 and 17) with `tsc` "Killed", exit 137: `tsc` over this workspace
   peaks at 10-11 GB cold (3-6 GB incremental), and `quick.sh --static` ran it as one of the parallel `gates` hooks beside the format and build parts.
   The `typecheck` hook is now its own static part (`scripts/ci/gate-hooks.ts alone`, `pre-commit.sh typecheck`), run after the pool has finished and before

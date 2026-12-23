@@ -47,10 +47,18 @@ export const normalize = (file: string, cwd = process.cwd()): string => {
 export const runsConcurrently = (file: string): boolean =>
   existsSync(file) && /\b(?:test|it|describe)\.concurrent\b/u.test(readFileSync(file, 'utf8'));
 
+const attributesOf = (raw: string): Record<string, string> =>
+  Object.fromEntries([...raw.matchAll(/([a-z]+)="([^"]*)"/g)].map(attr => [attr[1] ?? '', decode(attr[2] ?? '')]));
+
 /**
- * Seconds per test file from one JUnit report: the sum of its `<testcase time>` values, keyed by the case's `file`. A file that runs
- * its tests CONCURRENTLY (release-guards*.test.ts: 850 s of cases, ~75 s of wall) counts its LONGEST case instead, the time its tests
- * overlap into: the gate and the group balance judge wall time, not the sum of overlapping times (CI practice run 50965651651).
+ * Seconds per test file from one JUnit report: the sum of its `<testcase time>` values, keyed by the case's `file`.
+ *
+ * A file that runs its tests CONCURRENTLY (release-guards*.test.ts: 850 s of cases, ~75 s of wall) cannot be summed: its cases overlap.
+ * It counts the time the FILE really took, which bun's own JUnit gives: the `<testsuite name=FILE file=FILE time=...>` of the file
+ * (the elapsed time of the whole file, setup and teardown included), never more than the sum of its cases. Counting only its LONGEST
+ * case, as this did until 2026-12-23, drops every serial case of a file that mixes the two: 28 s of the 446 browser seconds were
+ * hidden that way in 7 files (identities-parallel-chrome 20.1 counted against 36.8 elapsed). A report without a file-level time (a
+ * hand-made one) falls back to the longest case. A file that does not run concurrently is the plain sum.
  */
 export const junitSeconds = (
   xml: string,
@@ -59,17 +67,25 @@ export const junitSeconds = (
 ): Map<string, number> => {
   const out = new Map<string, number>();
   const longest = new Map<string, number>();
+  const elapsed = new Map<string, number>();
+  for (const match of xml.matchAll(/<testsuite\b([^>]*?)\/?>/g)) {
+    const attrs = attributesOf(match[1] ?? '');
+    const seconds = Number(attrs.time);
+    // the FILE's own suite: bun names it with the file's path; a `describe` suite carries its title in `name`
+    if (attrs.file && attrs.name === attrs.file && attrs.time !== undefined && Number.isFinite(seconds))
+      elapsed.set(normalize(attrs.file, cwd), seconds);
+  }
   for (const match of xml.matchAll(/<testcase\b([^>]*?)\/?>/g)) {
-    const attrs = Object.fromEntries(
-      [...(match[1] ?? '').matchAll(/([a-z]+)="([^"]*)"/g)].map(attr => [attr[1] ?? '', decode(attr[2] ?? '')]),
-    );
+    const attrs = attributesOf(match[1] ?? '');
     const seconds = Number(attrs.time);
     if (!attrs.file || !Number.isFinite(seconds)) continue;
     const file = normalize(attrs.file, cwd);
     out.set(file, (out.get(file) ?? 0) + seconds);
     longest.set(file, Math.max(longest.get(file) ?? 0, seconds));
   }
-  for (const file of out.keys()) if (concurrent(file)) out.set(file, longest.get(file) ?? 0);
+  for (const file of out.keys())
+    if (concurrent(file))
+      out.set(file, Math.min(out.get(file) ?? 0, Math.max(longest.get(file) ?? 0, elapsed.get(file) ?? 0)));
   return out;
 };
 
