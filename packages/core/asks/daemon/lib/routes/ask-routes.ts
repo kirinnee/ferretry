@@ -47,7 +47,6 @@ import {
   type RaiseInput,
 } from '../../../contract/v2/index.ts';
 import { lintAgendaWriting } from '../agenda/writing-lint.ts';
-import { nearItem, nearSentence } from '../near.ts';
 import type { AsksService } from '../service.ts';
 import { AskUnavailableError } from '../store/ports.ts';
 import type { AskDb } from '../store/rows.ts';
@@ -67,6 +66,8 @@ export interface AskRouteContext {
   readonly near?: boolean;
 }
 
+/** The kinds that ask the owner something: a bare done on one nobody answered is refused. */
+const QUESTION_KINDS: ReadonlySet<string> = new Set(['choice', 'yesno', 'form', 'reply', 'review']);
 /** The kinds of a ferret's own that a near check compares. */
 const NEAR_COMPARED: ReadonlySet<AskKind> = new Set<AskKind>(['choice', 'yesno', 'form', 'reply']);
 
@@ -492,6 +493,8 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
       howToResolve?: string;
       context?: string;
       options?: unknown;
+      kind?: string;
+      fields?: unknown;
     };
     const row = shown(found);
     const then: AskDb = {
@@ -502,6 +505,9 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
       how_to_resolve: c.howToResolve ?? row.how_to_resolve,
       context: c.context ?? row.context,
       options_json: c.options === undefined ? row.options_json : JSON.stringify(c.options),
+      // Each version is drawn as the shape it had: a version that says its kind keeps it after the item was finished into a Got it.
+      kind: (c.kind ?? row.kind) as AskDb['kind'],
+      fields_json: c.fields === undefined ? row.fields_json : c.fields === null ? null : JSON.stringify(c.fields),
     };
     const latest = (await asks.child(id as never, 'versions', { limit: 200 })).rows.at(-1)?.v ?? number;
     const closed = found.row.state !== 'open' && number === latest;
@@ -565,21 +571,37 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
         if (!own)
           throw new NoEffectError(403, 'only the ferret that raised an item finishes it with --result', 'forbidden');
         await service.finish(ref, request.result, meta);
-      } else if (own)
+      } else if (own) {
+        // A bare done on a question nobody answered is not a finish: it says what came out, or why it is withdrawn. A finished item
+        // waits for the owner's Got it, so a retry of done never removes it.
+        if (QUESTION_KINDS.has(target.kind) && target.state === 'open' && (request.note ?? '').trim() === '')
+          throw new NoEffectError(
+            400,
+            'nobody answered this: say what came out (fy agenda done <id> --result "<what came out>") or why you take it back (--reason "<why>")',
+            'needs_result',
+          );
         await asks.close(
           ref,
           { reason: 'withdrawn', ...(request.note === undefined ? {} : { note: request.note }) },
           meta,
         );
-      else await asks.answer(ref, answerOf(request.response, request.note, request.askVersion), meta);
+      } else await asks.answer(ref, answerOf(request.response, request.note, request.askVersion), meta);
     } else if (request.action === 'dismiss') {
       const closing = {
         reason: own ? ('withdrawn' as const) : ('dismissed' as const),
         ...(request.note === undefined ? {} : { note: request.note }),
       };
       if (request.askVersion === undefined) await asks.close(ref, closing, meta);
-      else if (!(await asks.closeIfRevision(ref, request.askVersion, closing, meta)).consumed)
-        throw new NoEffectError(409, 'the item changed since you read it: read it again, then dismiss', 'ask_changed');
+      else if (!(await asks.closeIfRevision(ref, request.askVersion, closing, meta)).consumed) {
+        // Not closed by THIS call: either the item moved (refused), or it is already closed, which a replay of a lost response is.
+        const now = await service.row(request.id);
+        if (now === undefined || now.state === 'open')
+          throw new NoEffectError(
+            409,
+            'the item changed since you read it: read it again, then dismiss',
+            'ask_changed',
+          );
+      }
     } else if (request.action === 'snooze') {
       await asks.snooze(ref, { until: InstantSchema.parse(request.until) }, meta);
     } else {
@@ -635,20 +657,14 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
         task === undefined ? { kind: 'ferret', ref: ferret } : ({ kind: 'task', ref: task } as RaiseInput['about']),
       ...(caller === undefined ? { raisedBy: 'human' } : { raisedBy: 'agent', from: caller }),
     } as RaiseInput;
-    // A ferret's question or update that repeats an open one is refused with the command that rewrites it; `--new --reason` passes.
-    // Notices, approvals, inputs, tasks and reviews are never compared, and a plugin's raise (a raise key) never comes through here.
-    if (ctx.near !== false && caller !== undefined && request.newItem === undefined && NEAR_COMPARED.has(kind)) {
-      const verdict = nearItem(
-        { title: input.title, ask: request.why, from: caller, card: task },
-        await service.nearOpen(caller, task),
-      );
-      if (verdict !== undefined)
-        throw new NoEffectError(400, nearSentence(verdict, `^${verdict.item.id}`), 'near_item');
-    }
-    const ref = await asks.raise(input, meta);
-    // The reason it is a new one is the first thing said on it.
-    if (caller !== undefined && request.newItem !== undefined)
-      await service.noteAsk(ref, request.newItem.reason, { requestId: `${meta.requestId}:new`, by: caller });
+    // A ferret's question or update that repeats an open one is refused by the service with the command that rewrites it; `--new --reason`
+    // passes and the reason is stored with the item. Notices, approvals, inputs, tasks and reviews are never compared, and a plugin's raise
+    // (a raise key) never comes through here.
+    const near =
+      ctx.near !== false && caller !== undefined && NEAR_COMPARED.has(kind)
+        ? { card: task, ...(request.newItem === undefined ? {} : { reason: request.newItem.reason }) }
+        : undefined;
+    const ref = await service.raise('asks', input, meta, near);
     const snapshot = await snapshotFor(call, ferret);
     const created = snapshot.items.find(each => each.id === ref);
     const warnings = created === undefined || caller === undefined ? [] : lintAgendaWriting(created);

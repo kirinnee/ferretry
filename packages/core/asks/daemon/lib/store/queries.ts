@@ -112,18 +112,18 @@ export const planTabPart = (id: number, at: number, from: number, size: number):
 });
 
 /** The kinds a near check compares: a ferret's question or update. A notice, an approval, an input, a task and a review are never compared. */
-const NEAR_KINDS = "('choice', 'yesno', 'form', 'reply', 'agenda')";
+const NEAR_KINDS = "('choice', 'yesno', 'form', 'reply')";
 const NEAR_COLUMNS = 'SELECT id, kind, title, why, from_ferret, about_kind, about_ref FROM asks';
 
 /** The open items a ferret raised (index `asks_ferret`), newest first, at most `limit`. */
 export const planNearOwn = (ferret: string, limit: number): Plan => ({
-  sql: `${NEAR_COLUMNS} WHERE from_ferret = ? AND state IN ('open', 'answered') AND kind IN ${NEAR_KINDS} ORDER BY raised_at DESC LIMIT ?`,
+  sql: `${NEAR_COLUMNS} WHERE from_ferret = ? AND raised_by = 'agent' AND raise_key IS NULL AND state = 'open' AND kind IN ${NEAR_KINDS} ORDER BY raised_at DESC LIMIT ?`,
   params: [ferret, limit],
 });
 
 /** The open items about one card, of any ferret (index `asks_about`). */
 export const planNearCard = (card: string, limit: number): Plan => ({
-  sql: `${NEAR_COLUMNS} WHERE about_kind = 'task' AND about_ref = ? AND state IN ('open', 'answered') AND kind IN ${NEAR_KINDS} ORDER BY raised_at DESC LIMIT ?`,
+  sql: `${NEAR_COLUMNS} WHERE about_kind = 'task' AND about_ref = ? AND raised_by = 'agent' AND raise_key IS NULL AND state = 'open' AND kind IN ${NEAR_KINDS} ORDER BY raised_at DESC LIMIT ?`,
   params: [card, limit],
 });
 

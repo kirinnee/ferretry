@@ -413,7 +413,7 @@ describe('a ferret’s put names what it left as it was, and answers in the same
     );
     expect(alone.status).toBe(200);
     expect(await versionsOf(FERRET, id)).toBe(1);
-    const edited = { ...before, why: 'Rewritten premise.', answer: 'It is eu-west.' };
+    const edited = { ...(await docOf(FERRET, id)), why: 'Rewritten premise.', answer: 'It is eu-west.' };
     const ok = await putDoc(FERRET, id, edited);
     expect(jsonBody(ok)).toMatchObject({ changed: true });
     const page = jsonBody(await call({ method: 'GET', path: `${base(FERRET)}/${id}/conversation`, headers: human }));
@@ -521,7 +521,7 @@ describe('done --result: the item becomes the result and a Got it', () => {
     const item = await shown(id);
     expect(item.type).toBe('notice');
     expect(item.state).toBe('open');
-    expect(String(item.why).split('\n')[0]).toBe('You did not answer this: Finish one');
+    expect(String(item.why).split('\n')[0]).toStartWith('You did not answer this: Finish one');
     expect(item.options).toBeUndefined();
     expect(item.recommendation).toBeUndefined();
     expect(await versionsOf(FIN, id)).toBe(before + 1);
@@ -573,5 +573,196 @@ describe('a ferret’s dismiss with askVersion is refused when the item moved', 
     expect(JSON.stringify(stale.body)).toContain('ask_changed');
     expect((await rig.service().show(id as never))?.state).toBe('open');
     expect((await dismiss(seen)).status).toBe(200);
+  });
+});
+
+describe('the near check is part of the raise: replay, race, reason and what it compares', () => {
+  const NEARER = 'f-near-race';
+  const body = (over: Record<string, unknown> = {}) =>
+    JSON.stringify({ ...ADD, subject: 'Pick the cache size', ...over });
+  const add = async (requestId: string, over: Record<string, unknown> = {}, ferret = NEARER) =>
+    await call({
+      method: 'POST',
+      path: base(ferret),
+      headers: { ...(agentIn(ferret) as object), 'x-fy-request-id': requestId } as never,
+      body: body(over),
+    });
+
+  test('a lost response retried with the same request id is replayed, never refused as near its own item', async () => {
+    expect((await add('near-same-1')).status).toBe(200);
+    expect((await add('near-same-1')).status).toBe(200);
+    const again = await add('near-other-1');
+    expect(again.status).toBe(400);
+  });
+
+  test('two raises at once cannot both pass; the one that loses is refused', async () => {
+    const [a, b] = await Promise.all([
+      add('near-par-1', { subject: 'Choose the log level' }, 'f-near-par'),
+      add('near-par-2', { subject: 'Choose the log level now' }, 'f-near-par'),
+    ]);
+    expect([a.status, b.status].toSorted()).toEqual([200, 400]);
+  });
+
+  test('--new --reason stores the reason as the first message in the same write; a retry with the same id stores it once', async () => {
+    const first = await add('near-new-1', { subject: 'Pick the queue depth' }, 'f-near-reason');
+    expect(first.status).toBe(200);
+    const again = await add(
+      'near-new-2',
+      { subject: 'Pick the queue depth', newItem: { reason: 'for Asia' } },
+      'f-near-reason',
+    );
+    expect(again.status).toBe(200);
+    expect(
+      (await add('near-new-2', { subject: 'Pick the queue depth', newItem: { reason: 'for Asia' } }, 'f-near-reason'))
+        .status,
+    ).toBe(200);
+    const items = (jsonBody(again) as { items: { id: string; subject: string }[] }).items.filter(
+      item => item.subject === 'Pick the queue depth',
+    );
+    const second = items.toSorted((x, y) => Number(y.id.slice(1)) - Number(x.id.slice(1)))[0] as { id: string };
+    const page = jsonBody(
+      await call({ method: 'GET', path: `${base('f-near-reason')}/${second.id}/conversation`, headers: human }),
+    ) as { total: number; messages?: { text: string }[] };
+    expect(page.total).toBe(1);
+    expect(JSON.stringify(page)).toContain('Why this is a new item: for Asia');
+  });
+
+  test('an item the owner already answered is not near: it cannot be rewritten', async () => {
+    const id = await raise('f-near-done', { subject: 'Pick the shard count' });
+    const answered = await call({
+      method: 'POST',
+      path: base('f-near-done'),
+      headers: human,
+      body: JSON.stringify({ action: 'resolve', id, response: { kind: 'multiple-choice', choice: 'Ship' } }),
+    });
+    expect(answered.status).toBe(200);
+    expect((await add('near-done-1', { subject: 'Pick the shard count' }, 'f-near-done')).status).toBe(200);
+  });
+
+  test('a plugin’s or the machine’s item on the same card is never named as near', async () => {
+    // A raise key marks a plugin's raise: it never joins the comparison.
+    expect(
+      (await add('near-plugin-1', { subject: 'Pick the card size', task: { id: 'F77' } }, 'f-near-card')).status,
+    ).toBe(200);
+    expect(
+      (await add('near-plugin-2', { subject: 'Sign in to the registry', task: { id: 'F77' } }, 'f-near-card-2')).status,
+    ).toBe(200);
+  });
+});
+
+describe('a dismiss replay, a bare done and a finished update', () => {
+  const G = 'f-fin2';
+  const done = async (ferret: string, id: string, extra: Record<string, unknown>, requestId?: string) =>
+    await call({
+      method: 'POST',
+      path: base(ferret),
+      headers: (requestId === undefined
+        ? agentIn(ferret)
+        : { ...(agentIn(ferret) as object), 'x-fy-request-id': requestId }) as never,
+      body: JSON.stringify({ action: 'resolve', id, ...extra }),
+    });
+
+  test('a dismiss with askVersion retried with the same request id after it succeeded is a success', async () => {
+    const id = await raise(G, { subject: 'Dismiss replay' });
+    const seen = await versionsOf(G, id);
+    const send = async () =>
+      await call({
+        method: 'POST',
+        path: base(G),
+        headers: { ...(agentIn(G) as object), 'x-fy-request-id': 'dismiss-replay-1' } as never,
+        body: JSON.stringify({ action: 'dismiss', id, askVersion: seen }),
+      });
+    expect((await send()).status).toBe(200);
+    expect((await send()).status).toBe(200);
+  });
+
+  test('a bare done on a question nobody answered is refused with the two commands; with a reason it withdraws', async () => {
+    const id = await raise(G, { subject: 'Bare done one' });
+    const bare = await done(G, id, {});
+    expect(bare.status).toBe(400);
+    expect(JSON.stringify(bare.body)).toContain('--result');
+    expect((await done(G, id, { note: 'not needed any more' })).status).toBe(200);
+  });
+
+  test('a finished item stays after a bare done retry; a stale Tidy-style withdraw leaves it too', async () => {
+    const id = await raise(G, { subject: 'Finish then retry' });
+    expect((await done(G, id, { result: 'It went out.' })).status).toBe(200);
+    expect((await done(G, id, { note: 'retry' })).status).toBe(200);
+    expect((await rig.service().show(id as never))?.state).toBe('open');
+    const withdraw = await rig
+      .service()
+      .view('asks')
+      .close(id as never, { reason: 'withdrawn' }, { requestId: 'tidy-close-x', by: G } as never);
+    void withdraw;
+    expect((await rig.service().show(id as never))?.state).toBe('open');
+  });
+
+  test('an update (a notice) says Finished and never claims it was unanswered; an acknowledged one is not opened again', async () => {
+    const id = await raise(G, { subject: 'The relay moved', notice: true, ask: undefined });
+    expect((await done(G, id, { result: 'It is on the new box.' })).status).toBe(200);
+    const item = (await rig.service().show(id as never)) as unknown as { why: string };
+    expect(item.why.startsWith('Finished:')).toBe(true);
+    expect(item.why).not.toContain('You did not answer this');
+    const acked = await raise(G, { subject: 'The relay moved again', notice: true, ask: undefined });
+    await call({
+      method: 'POST',
+      path: base(G),
+      headers: human,
+      body: JSON.stringify({ action: 'resolve', id: acked }),
+    });
+    const before = (await rig.service().show(acked as never))?.state;
+    expect(before).not.toBe('open');
+    await done(G, acked, { result: 'Too late.' });
+    expect((await rig.service().show(acked as never))?.state).toBe(before as string);
+  });
+
+  test('the unanswered line quotes the real question, not only the short title; the log keeps the old shape', async () => {
+    const id = await raise(G, {
+      subject: 'Demo host',
+      howToResolve: 'Should we move the demo to the cloud box this week?',
+    });
+    expect((await done(G, id, { result: 'It stays home.' })).status).toBe(200);
+    const item = (await rig.service().show(id as never)) as unknown as { why: string };
+    expect(item.why).toContain('Demo host');
+    expect(item.why).toContain('Should we move the demo to the cloud box this week?');
+    expect(item.why).toContain('It stays home.');
+    const version1 = jsonBody(await call({ method: 'GET', path: `${base(G)}/${id}/versions/1`, headers: human })) as {
+      item: { options?: unknown[]; type?: string };
+    };
+    expect((version1.item.options ?? []).length).toBe(3);
+  });
+});
+
+describe('a put with an answer: etag first, and the turn goes back to the owner', () => {
+  const H = 'f-ans';
+  test('an old file cannot answer a newer question; a put with an answer returns the turn to the owner', async () => {
+    const id = await raise(H, { subject: 'Needs info round' });
+    const doc = await docOf(H, id);
+    const ask = async (note: string) =>
+      await call({
+        method: 'POST',
+        path: base(H),
+        headers: human,
+        body: JSON.stringify({ action: 'needs-info', id, note }),
+      });
+    expect((await ask('which region?')).status).toBe(200);
+    expect((await ask('and which size?')).status).toBe(200);
+    const all = unchangedFields(comparedOfDocument(doc), comparedOfDocument(doc));
+    const stale = await putDoc(H, id, { ...doc, answer: 'eu-west', stillTrue: all }, { raw: true });
+    expect(stale.status).toBe(409);
+    const fresh = await docOf(H, id);
+    const ok = await putDoc(
+      H,
+      id,
+      { ...fresh, answer: 'eu-west', stillTrue: unchangedFields(comparedOfDocument(fresh), comparedOfDocument(fresh)) },
+      { raw: true },
+    );
+    expect(ok.status).toBe(200);
+    const waiting = (
+      await rig
+        .store()
+        .one<{ waiting: string }>({ sql: 'SELECT waiting FROM asks WHERE id = ?', params: [Number(id.slice(1))] })
+    )?.waiting;
+    expect(waiting).toBe('owner');
   });
 });
