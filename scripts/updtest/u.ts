@@ -145,7 +145,7 @@ const snap = async (label: string): Promise<void> => {
   const ag = fy(TREE, ['agenda', 'open']);
   out(`  agenda open: exit ${ag.code}: ${(ag.out + ag.err).replace(/\s+/g, ' ').slice(0, 200)}`);
   const dr = fy(TREE, ['doctor']);
-  out(`  fy doctor: exit ${dr.code}: ${(dr.out + dr.err).replace(/\s+/g, ' ').slice(0, 260)}`);
+  out(`  fy doctor: exit ${dr.code}: ${(dr.out + dr.err).replace(/\s+/g, ' ').slice(0, 1200)}`);
 };
 await snap('BEFORE the swap (old build, mid-turn ferrets still working)');
 
