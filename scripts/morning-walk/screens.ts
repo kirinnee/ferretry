@@ -5914,6 +5914,80 @@ async function s46(rig: Rig, w: World): Promise<void> {
   });
 }
 
+// ── S47 TRAIN D D7 (4616): "Compact memory at…" in a ferret's Options menu: a size the harness does not use is SAID ("(not used)" and the daemon's sentence) ──────
+async function s47(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S47',
+    'TRAIN D 4616: Options > Compact memory at…, on a ferret started with --compact-at 100k (a stand-in Claude on an unknown window: the size is not used and is said); 390 then 1280',
+    async api => {
+      api.seen(STAND_IN);
+      const sha = (process.env.MW_SHA10 ?? 'unknownsha').slice(0, 10);
+      const dir = join(process.env.MW_OUT ?? '.', 'pictures');
+      mkdirSync(dir, { recursive: true });
+      const { m } = w;
+      const r = await rig.fy(m, [
+        'new',
+        '--runtime',
+        'claude-default',
+        '--cwd',
+        m.project,
+        '--name',
+        'Sizer',
+        '--compact-at',
+        '100k',
+        'Wait for instructions.',
+      ]);
+      rig.log(`fy new Sizer --compact-at 100k: exit ${String(r.code)} ${flat(r.out + r.err).slice(0, 200)}`);
+      const id = /\b([a-z0-9]{8}-[0-9a-f]{8})\b/u.exec(r.out + r.err)?.[1];
+      if (r.code !== 0 || id === undefined) {
+        api.notSeen(`NOT TESTED: the ferret was not started: ${flat(r.out + r.err).slice(0, 200)}`);
+        return;
+      }
+      await sleep(15000);
+      const read = await rig.fy(m, ['compact-at', id]);
+      api.seen(`fy compact-at ${id}: exit ${String(read.code)} ${flat(read.out + read.err).slice(0, 360)}`);
+      for (const p of [w.phone, w.desk]) {
+        const width = p.tag.includes('1280') ? '1280' : '390';
+        await go(p, m, `ferrets/${id}/chat`, 5000);
+        const opt = p.page.getByRole('button', { name: 'Options' }).first();
+        await opt.click({ timeout: 3000 }).catch(() => undefined);
+        await sleep(1200);
+        const cm = p.page.getByRole('button', { name: /Compact memory at/u }).first();
+        if ((await cm.count().catch(() => 0)) === 0) {
+          api.notSeen(`[${p.tag}] no "Compact memory at…" button in the Options menu`);
+          continue;
+        }
+        const f1 = join(dir, `${sha}-D7-compact-at-menu-${width}.jpg`);
+        await p.page.screenshot({ path: f1, type: 'jpeg', quality: 90 }).catch(() => undefined);
+        rig.log(`picture ${f1}`);
+        api.picture(f1);
+        api.seen(`[${p.tag}] the button reads: ${flat(await cm.innerText().catch(() => ''))}`);
+        await cm.click({ timeout: 3000 }).catch(() => undefined);
+        await sleep(1800);
+        const f2 = join(dir, `${sha}-D7-compact-at-form-${width}.jpg`);
+        await p.page.screenshot({ path: f2, type: 'jpeg', quality: 90 }).catch(() => undefined);
+        rig.log(`picture ${f2}`);
+        api.picture(f2);
+        api.seen(
+          `[${p.tag}] the form: ${flat(
+            await p.page
+              .locator('[data-compact-at-panel]')
+              .innerText()
+              .catch(() => ''),
+          ).slice(0, 460)}`,
+        );
+        const note = flat(
+          await p.page
+            .locator('[data-compact-at-note]')
+            .innerText()
+            .catch(() => ''),
+        );
+        api.seen(`[${p.tag}] the daemon's note: ${note.slice(0, 300) || '(none shown)'}`);
+      }
+    },
+  );
+}
+
 async function s27(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S27',
@@ -6340,6 +6414,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S44')) await s44(rig, w);
     if (only?.includes('S45')) await s45(rig, w);
     if (only?.includes('S46')) await s46(rig, w);
+    if (only?.includes('S47')) await s47(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
     if (only?.includes('S33')) await s33(rig, w);
@@ -6381,6 +6456,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S44')) await s44(rig, w);
     if (only?.includes('S45')) await s45(rig, w);
     if (only?.includes('S46')) await s46(rig, w);
+    if (only?.includes('S47')) await s47(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
     if (only?.includes('S33')) await s33(rig, w);
