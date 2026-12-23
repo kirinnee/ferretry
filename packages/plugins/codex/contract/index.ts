@@ -12,6 +12,7 @@ import {
   type Loosens,
 } from '@ferretry/kernel/contract';
 import { z } from 'zod';
+import { settingsItemAgentHeld } from './agent-hold.ts';
 import { configDef } from './config-def.ts';
 import {
   DiscoverySchema,
@@ -312,6 +313,7 @@ export const CODEX_SETTINGS = configDef(
     schema: SettingsItemSchema,
     axis: 'configure',
     loosens: settingsItemLoosens,
+    heldForAgents: settingsItemAgentHeld,
   }),
 );
 
