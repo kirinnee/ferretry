@@ -7,7 +7,7 @@ import {
   planSelfCheck,
   type SelfCheckInput,
 } from '../../../../../daemon/lib/session/health/self-check.ts';
-import { type SessionHealthObservation } from '../../../../../daemon/lib/session/health/types.ts';
+import type { SessionHealthObservation } from '../../../../../daemon/lib/session/health/types.ts';
 
 const SETTINGS = defaultSessionHealthSettings;
 const AT = '2026-07-31T10:00:00.000Z';

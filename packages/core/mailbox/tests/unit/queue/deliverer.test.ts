@@ -16,8 +16,8 @@ import {
   type QueueDeliverySettings,
 } from '../../../daemon/lib/queue/deliverer.ts';
 import { foldQueue, type QueueEvent } from '../../../contract/index.ts';
-import { type LedgerFate as SendFate } from '../../../contract/index.ts';
-import { type SendPaneObservation, type SendTarget } from '../../../contract/index.ts';
+import type { LedgerFate as SendFate } from '../../../contract/index.ts';
+import type { SendPaneObservation, SendTarget } from '../../../contract/index.ts';
 import { parseSessionId, type SessionId } from '../../../contract/index.ts';
 
 const ID = parseSessionId('session-1');

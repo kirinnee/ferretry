@@ -748,7 +748,7 @@ describe('two slots sharing a parse never draw a reading the slot did not last a
 });
 
 describe('a rewrite answered as plain text never draws an older reading (E20 round 7, #2)', () => {
-  const over = (): string => `# Plan\n${'\`[x]\` '.repeat(51)}`;
+  const over = (): string => `# Plan\n${'`[x]` '.repeat(51)}`;
   const drawnSource = (slot: { drawn: Reading | undefined }): string =>
     slot.drawn?.kind === 'rich' ? slot.drawn.source : '';
 
