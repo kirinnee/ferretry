@@ -46,6 +46,7 @@ const resume = async (w: World, message?: string) =>
   await w.service.resume(ID, message, { origin: PERSON_ORIGIN, automatic: true });
 
 const typed = (w: World) => w.runner.deliveries.map(delivery => delivery.delivery.text);
+const queued = (w: World) => w.runner.queued.map(held => held.text);
 const first = (w: World) => turnFileInstruction(turnFile(w, ID, 1));
 
 describe('a refused start gets its first message once, when it finally starts', () => {
@@ -83,7 +84,8 @@ describe('a refused start gets its first message once, when it finally starts', 
     expect((await resume(w, 'Also check the readme.')).ok).toBe(true);
 
     expect(gate.asked()).toBe(2);
-    expect(typed(w)).toEqual([first(w), turnFileInstruction(turnFile(w, ID, 2))]);
+    expect(typed(w)).toEqual([first(w)]);
+    expect(queued(w)).toEqual([turnFileInstruction(turnFile(w, ID, 2))]);
     expect(await readFile(turnFile(w, ID, 2), 'utf8')).toContain('Also check the readme.');
   });
 
@@ -99,7 +101,8 @@ describe('a refused start gets its first message once, when it finally starts', 
     expect(await w.files.port.turns?.(ID, { strict: true })).toHaveLength(1);
 
     expect((await resume(w, 'Also check the readme.')).ok).toBe(true);
-    expect(typed(w)).toEqual([first(w), turnFileInstruction(turnFile(w, ID, 2))]);
+    expect(typed(w)).toEqual([first(w)]);
+    expect(queued(w)).toEqual([turnFileInstruction(turnFile(w, ID, 2))]);
   });
 
   test('5 approve and Resume at the same moment: once', async () => {
@@ -184,7 +187,7 @@ describe('a doubt types nothing of the first task', () => {
     const w = await world();
     refusing(w, 1);
     await startRefused(w);
-    await w.files.port.writeTurn?.(ID, 'A person wrote this.', { kind: 'person' } as never);
+    await w.files.port.writeTurn?.(ID, 'A person wrote this.', { kind: 'owner' } as never);
     expect((await resume(w)).ok).toBe(true);
     expect(typed(w)).not.toContain(first(w));
   });
