@@ -26,13 +26,13 @@ elif [[ ${1:-} == --judge ]]; then
 fi
 
 # THE STATIC PARTS IN TWO LEGS (.github/workflows/ci.yaml `static`, matrix `part: [a, b]`; scripts/ci/static-split.test.ts holds the
-# lists below to the workflow). Leg a = typecheck then build (tsc alone: the only leg that mounts the tsc cache); leg b = format and
-# gates in a pool, then guards. `--static --list` prints one line per leg (`<leg>: <parts>`) and nothing else: no install, no run.
+# lists below to the workflow). Leg a = typecheck, then build, then guards, one at a time (tsc alone: the only leg that mounts the tsc cache; guards opens the
+# whole tree's TypeScript program and timed out at 180 s, with one OOM kill, on a 4x8: first CI run, 2026-12-23); leg b = format and gates in a pool. `--static --list` prints one line per leg (`<leg>: <parts>`) and nothing else: no install, no run.
 # Every part is in exactly one leg; the legs together are the list `--static` ran before the split (format gates typecheck build guards).
 static_a_pool=()
-static_a_alone=(typecheck build)
+static_a_alone=(typecheck build guards)
 static_b_pool=(format gates)
-static_b_alone=(guards)
+static_b_alone=()
 # The names on one line, single-spaced even when a pool is empty (leg a has none).
 join_parts() {
   local IFS=" "
