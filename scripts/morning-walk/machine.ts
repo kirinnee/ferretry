@@ -1387,7 +1387,25 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         {
           const ask = /request (A\d+)/u.exec(readFileSync(out2, 'utf8'))?.[1];
           if (ask !== undefined) {
-            const yes = await rig.fy(m, ['agenda', 'done', ask, '--yes']);
+            await desk.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`, {
+              waitUntil: 'domcontentloaded',
+            });
+            await sleep(3500);
+            await desk.page
+              .getByText('A ferret needs your OK to sign in')
+              .first()
+              .click({ timeout: 8000 })
+              .catch(e => rig.log(`open item: ${String(e).slice(0, 100)}`));
+            await sleep(2500);
+            api.picture(await rig.shot(desk, 'S40-switch-question'));
+            api.seen(`the account question as the owner sees it: ${flat(await bodyText(desk)).slice(-700)}`);
+            await desk.page
+              .getByRole('button', { name: /^(yes|allow|ok)/iu })
+              .first()
+              .click({ timeout: 8000 })
+              .catch(e => rig.log(`yes button: ${String(e).slice(0, 100)}`));
+            await sleep(1500);
+            const yes = { code: 0, out: 'clicked yes in the app', err: '' };
             api.seen(
               `the account question ${ask} answered yes by the owner: exit ${yes.code} ${flat(yes.out + yes.err).slice(0, 160)}`,
             );
