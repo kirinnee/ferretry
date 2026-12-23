@@ -15,6 +15,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect, test } from 'bun:test';
+import { testDaemon } from '../../../../core/kernel/testing/test-daemon.ts';
 
 const binary = process.env.CODEX_SIT_BINARY;
 const REPO = resolve(import.meta.dir, '../../../../..');
@@ -128,9 +129,11 @@ test.skipIf(binary === undefined || !existsSync(binary ?? ''))(
     });
 
     const log = join(ROOT, 'daemon.log');
-    const daemon = Bun.spawn(['setsid', process.execPath, join(REPO, 'packages/core/kernel/host/fyd.ts')], {
+    // Offline, and gone when this test process is, even if it is killed before its teardown.
+    const launch = testDaemon(join(REPO, 'packages/core/kernel/host/fyd.ts'));
+    const daemon = Bun.spawn(['setsid', ...launch.cmd], {
       cwd: REPO,
-      env,
+      env: { ...env, ...launch.env },
       stdin: 'ignore',
       stdout: Bun.file(log),
       stderr: Bun.file(log),
