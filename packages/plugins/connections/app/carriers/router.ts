@@ -49,6 +49,7 @@ import type { MachineRtt } from '../lib/machine-rtt.ts';
 import { keptTunnel, type TunnelCarrier } from '../lib/tunnel-switch.ts';
 import type { WebRtcDialer } from '../lib/webrtc-carrier.ts';
 import { deferredSocket } from './deferred-socket.ts';
+import { ProvingPlaces } from './proving-places.ts';
 import type { CarrierDropLog } from '../lib/carrier-drops.ts';
 import {
   type CarriedChoice,
@@ -483,6 +484,7 @@ export class CarrierRouter {
   /** Each machine's record as it was stored at its last rewalk: a transport keeps the one it was made with. */
   readonly #records = new Map<string, PairedDaemon>();
   readonly #dial: (url: string) => ReturnType<ReturnType<typeof createBrowserRelayDial>>;
+  readonly #places: ProvingPlaces;
 
   /**
    * The hosted address once the directory answered, only to LABEL a published relay as Ferretry's. The wire names no
@@ -501,6 +503,7 @@ export class CarrierRouter {
 
   constructor(private readonly deps: CarrierRouterDependencies) {
     this.#dial = createBrowserRelayDial({ openSocket: deps.openSocket, after: deps.after });
+    this.#places = new ProvingPlaces(deps);
     this.#labelled = deps.hostedRelay().then(
       url => {
         this.#hostedLabel = url;
@@ -771,7 +774,8 @@ export class CarrierRouter {
     if (url === null) return { kind: 'untried', method, detail: 'this daemon fingerprint cannot address a session' };
     const leg: WalkLeg = {
       method,
-      open: () => this.#dial(url),
+      // The relay counts by daemon, not by address, and refuses in words: only a direct or tunnel address has places.
+      open: () => (method.kind === 'relay' ? this.#dial(url) : this.#places.dial(url, () => this.#dial(url))),
       // A tunnel is a remote carrier like the relay, not a LAN address: it gets the direct cap, never the 4 s direct floor.
       deadlineMs:
         method.kind === 'relay'

@@ -10,6 +10,10 @@ export interface RelayCarrierSocket extends RelayClientSocket {
   onText: ((text: string) => void) | null;
   onBinary: ((bytes: Uint8Array) => void) | null;
   onClose: ((code: number, reason: string) => void) | null;
+  /** Said when a socket that had to wait for its place is dialled (`proving-places.ts`); never by one dialled at once. */
+  onDial?: (() => void) | null;
+  /** Told by the session once the daemon accepted it on this socket. */
+  proved?(): void;
 }
 export type RelayDial = (url: string) => RelayCarrierSocket;
 export interface BrowserSocket {
