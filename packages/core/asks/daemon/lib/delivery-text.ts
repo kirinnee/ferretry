@@ -25,10 +25,10 @@ export function deliveryText(
       ? [
           formWords(
             fields,
-            Object.entries(answer.values).map(([id, picked]) => ({
-              id,
-              picked: typeof picked === 'string' ? picked : [...picked],
-            })),
+            // A blank single value is a field left empty (the daemon accepts it as that), so it is no answer here.
+            Object.entries(answer.values)
+              .filter(([, picked]) => typeof picked !== 'string' || picked.trim() !== '')
+              .map(([id, picked]) => ({ id, picked: typeof picked === 'string' ? picked : [...picked] })),
           ),
         ]
       : Object.entries(answer.values ?? {}).map(

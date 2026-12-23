@@ -65,6 +65,18 @@ test('a pick-many lists its picks and nothing answered at all still names every 
   );
 });
 
+test('an explicitly blank value is a field left empty, not a line with nothing after it', () => {
+  expect(
+    deliveryText(
+      '^A5',
+      'Night',
+      { effect: 'done', values: { region: '  ', alerts: [], restart: 'Yes' } },
+      'host',
+      FORM,
+    ),
+  ).toBe('The owner answered ^A5 (Night): done\n1. Region: (skipped)\n2. Alerts: (skipped)\n3. Restart: Yes');
+});
+
 test('an item with no form, or fields given to a reply with no values, is byte for byte as before', () => {
   expect(deliveryText('^A3', 'Pick', { effect: 'choose', choice: 'Blue' }, 'host', FORM)).toBe(
     deliveryText('^A3', 'Pick', { effect: 'choose', choice: 'Blue' }, 'host'),

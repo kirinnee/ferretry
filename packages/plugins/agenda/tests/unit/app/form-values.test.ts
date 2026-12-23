@@ -63,6 +63,27 @@ describe('what is kept', () => {
     expect(restoreDraft(rewritten, kept)).toEqual({ draft: { region: 'EU' }, changed: true });
   });
 
+  it('treats an option whose label stayed but whose meaning changed as another option', () => {
+    const before = [
+      {
+        id: 'pick',
+        type: 'one',
+        label: 'Which?',
+        options: [{ label: 'Use existing', description: 'the old bucket' }, { label: 'New' }],
+      },
+    ] as unknown as readonly FormField[];
+    const after = [
+      {
+        id: 'pick',
+        type: 'one',
+        label: 'Which?',
+        options: [{ label: 'Use existing', description: 'the staging bucket' }, { label: 'New' }],
+      },
+    ] as unknown as readonly FormField[];
+    const kept = readKept(keepForm(before, { pick: 'Use existing' }));
+    expect(restoreDraft(after, kept)).toEqual({ draft: {}, changed: true });
+  });
+
   it('says nothing changed when nothing had been answered', () => {
     const kept = readKept(keepForm(FIELDS, {}));
     expect(restoreDraft(FIELDS.slice(0, 2), kept).changed).toBe(false);
