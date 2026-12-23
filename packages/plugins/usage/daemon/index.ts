@@ -230,6 +230,9 @@ export default implementDaemon(manifest, {
     let pauseRecordDamaged = false;
     const budget = new BudgetService({
       config: async () => {
+        // The zone the owner's device reported is read here, on the first tick, so the sentences built without waiting (a pause, a
+        // refused start) can word an end in it. Display only: no budget boundary reads it.
+        await reminderZone.reported();
         const file = kernel.config.file(USAGE_CONFIG);
         return {
           ...(file?.timeZone === undefined ? {} : { timeZone: file.timeZone }),
@@ -265,6 +268,7 @@ export default implementDaemon(manifest, {
           notice,
           'fy',
           (await needs.logins.list().catch(() => undefined))?.machine ?? 'this machine',
+          await reminderZone.reported(),
         );
         // THE OWNER'S ONE NOTICE: an Asks notice kept under the ref for life, so a retry or a restart never says it twice
         // (a failed raise throws: nothing is told yet, and the next tick tries again). Asks is a core piece: only a bare test
@@ -451,7 +455,9 @@ export default implementDaemon(manifest, {
     const pauseOf = (login: string): LoginPause | undefined => {
       const pause = budget.holds()[login];
       const id = LoginIdSchema.safeParse(login);
-      return pause === undefined || !id.success ? undefined : { login: id.data, pause, phrase: pausePhrase(pause) };
+      return pause === undefined || !id.success
+        ? undefined
+        : { login: id.data, pause, phrase: pausePhrase(pause, reminderZone.reportedNow()) };
     };
     const budgetsView = async (): Promise<BudgetsView> => {
       // What is IN EFFECT comes from the kernel (the version in effect of usage.yaml), with the etag of the text on disk; the
@@ -736,7 +742,11 @@ export default implementDaemon(manifest, {
           const login = input.login;
           if (login === undefined) return { allow: true };
           const pause = budget.holds()[login];
-          if (pause !== undefined) return { allow: false, reason: `login "${login}" is paused: ${pausePhrase(pause)}` };
+          if (pause !== undefined)
+            return {
+              allow: false,
+              reason: `login "${login}" is paused: ${pausePhrase(pause, reminderZone.reportedNow())}`,
+            };
           if (pauseRecordDamaged && kernel.config.file(USAGE_CONFIG)?.budgets?.[login] !== undefined) {
             return {
               allow: false,

@@ -172,7 +172,10 @@ export default implementCli(manifest, {
                       null,
                       2,
                     )
-                  : `${id}: ${budgetWords(current)}.${standing?.pause === undefined ? '' : ` Paused: ${standing.pause.phrase}.`} What it spent: \`${BINARY_NAME} login check ${id}\`.${
+                  : `${id}: ${budgetWords(current)}.${standing?.pause === undefined ? '' : ` Paused: ${standing.pause.phrase}.`}${
+                      // `login ls` shows what it spent for every login; `login check` answers "nothing to check" for one made from environment variables. No budget, no spend to point at.
+                      current === undefined ? '' : ` What it spent: \`${BINARY_NAME} login ls\`.`
+                    }${
                       waitingNow.length === 0
                         ? ''
                         : `\n${waitingInTerminal({ file: USAGE_FILE, binary: BINARY_NAME, sentences: waitingNow })}`
