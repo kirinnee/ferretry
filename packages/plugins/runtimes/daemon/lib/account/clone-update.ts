@@ -1099,6 +1099,7 @@ export function reviewCloneUpdate(analysis: CloneAnalysis): CloneReview {
           }
         : {}),
       ...(wanted === undefined ? {} : { needs: [...wanted] }),
+      ...(item.blocked !== undefined && item.target !== undefined ? { stays: true as const } : {}),
       ...(item.note === undefined ? {} : { note: item.note }),
     });
   }
@@ -1599,7 +1600,11 @@ export function planCloneUpdate(analysis: CloneAnalysis, choices: CloneUpdateCho
     same: analysis.same,
     runnables,
     notCopied: bundle.notCopied,
-    base: cloneBaseEntries(bundle, bundle, new Map([...analysis.input.logins.matched, ...loginFor])),
+    // What a copy cannot change stays recorded as it was, so the next copy says the same of it again.
+    base: cloneBaseEntries(bundle, bundle, new Map([...analysis.input.logins.matched, ...loginFor])).filter(
+      entry =>
+        !analysis.items.some(item => item.key === entry.key && item.blocked !== undefined && item.target !== undefined),
+    ),
     sourceKeys: new Set(analysis.keys.values()),
     settled,
   };

@@ -11,15 +11,25 @@ import {
   type ProfileComponentSource,
   projectComponent,
 } from '@ferretry/plugin-runtimes/contract';
-import { looksLikeRawSecret, rawTextHoldsSecret } from '@ferretry/std/credential-words';
+import {
+  isPemBegin,
+  knownShapeRanges,
+  looksLikeRawSecret,
+  netrcPasswordRanges,
+  urlPasswordCuts,
+} from '@ferretry/std/credential-words';
 import type { SkillsItem } from '../../contract/index.ts';
 import { MAX_INSTALLED_BYTES, MAX_INSTALLED_FILE_BYTES, MAX_INSTALLED_FILES, type SkillStore } from './skill-store.ts';
 
 /** Folders of other programs inside a skill: never the skill's own text. */
 const NOT_THE_SKILL = new Set(['.git', '.system', 'node_modules']);
 
-/** A name and what a script, a note or a settings file gives it: `API_KEY=…`, `token: …`, `"apiKey": "…"`. */
-const GIVEN = /([\w.-]{1,80})["']?\s{0,4}[:=]\s{0,4}["']?([^\s"',;`]{8,512})/gu;
+/**
+ * A name and the plain word a script, a note or a settings file gives it: `API_KEY=…`, `token: …`, `"apiKey": "…"`. A word
+ * with a digit and nothing code is made of, so `key = item.get(…)` in a script is no key. Linear: one class, bounded.
+ */
+const GIVEN =
+  /([\w.-]{1,80})["']?\s{0,4}[:=]\s{0,4}["']?(?=[A-Za-z0-9+/_=-]{0,512}\d)([A-Za-z0-9+/_=-]{16,512})(?=["'`;,\s]|$)/gu;
 
 /** The text of a file, or nothing when its bytes are not text. */
 function textOf(bytes: Uint8Array): string | undefined {
@@ -30,8 +40,18 @@ function textOf(bytes: Uint8Array): string | undefined {
   }
 }
 
+/** What makes a text a `.netrc`: a host and a login. Only there is a word after `password` one, not prose. */
+const NETRC = /\bmachine\s{1,20}\S{1,255}\s{1,20}login\s/u;
+
+/**
+ * Whether a file holds a key. Precise on purpose: what is found is left out of the copy, so the scanner that hides text on a
+ * page, which stars a word too many rather than one too few, would leave out whole skills for a sentence about passwords.
+ */
 const holdsKey = (text: string): boolean =>
-  rawTextHoldsSecret(text) ||
+  knownShapeRanges(text).length > 0 ||
+  urlPasswordCuts(text).length > 0 ||
+  (NETRC.test(text) && netrcPasswordRanges(text).length > 0) ||
+  text.split('\n').some(isPemBegin) ||
   [...text.matchAll(GIVEN)].some(([, name, value]) => looksLikeRawSecret(name, value ?? ''));
 
 /**

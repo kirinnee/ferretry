@@ -318,7 +318,9 @@ export function CopySettings({
     const showSettings = updating || review.mode === 'first';
     const undecided = [
       ...(updating
-        ? review.items.filter(item => item.outcome === 'both' && !decided.has(item.ref)).map(item => item.ref)
+        ? review.items
+            .filter(item => item.outcome === 'both' && item.stays !== true && !decided.has(item.ref))
+            .map(item => item.ref)
         : []),
       ...(showSettings ? undecidedKeys(review, pick) : []),
     ];
@@ -488,7 +490,7 @@ export function CopySettings({
                 {
                   id: 'replace' as const,
                   title: review.mode === 'update' ? 'Start over (Replace)' : 'Replace',
-                  detail: `Replace what ${machineName} has with the copy. Its logins stay.`,
+                  detail: `Replace the runtimes, profiles and instructions ${machineName} has with the copy. Its logins, MCP servers, skills and tool settings stay.`,
                 },
               ]}
             />

@@ -5,7 +5,7 @@
  */
 import type { AccountModel } from '../account/schema.ts';
 import type { LoginEnvImportApi, LoginEnvImportOutcome } from '@ferretry/plugin-logins/contract';
-import { displayNameOf, supportedKinds } from '../harness-kind.ts';
+import { displayNameOf } from '../harness-kind.ts';
 import type { ImportedLoginEnv } from '../account/import.ts';
 import type { HarnessKind } from '../manifest.ts';
 import { labelTaken } from '../../../contract/index.ts';
@@ -24,7 +24,7 @@ interface PlannedLogin {
   /** What a copy brings with a login (an import names none of it): its shown name, and what a key login is made from. */
   readonly label?: string;
   readonly preset?: string;
-  /** With a preset: the tools the login is for. Without it Logins makes one for every tool the preset offers. */
+  /** With a preset: the one tool the login was made for. Without it Logins makes one for every tool the preset offers. */
   readonly halves?: readonly HarnessKind[];
   readonly env?: Readonly<Record<string, string>>;
   readonly cloudCredential?: string;
@@ -46,10 +46,9 @@ function copiedLogin(id: string, login: AccountModel['credentials'][string]): Pl
       ? {}
       : {
           preset: login.preset,
-          halves: [
-            login.harness,
-            ...supportedKinds().filter(kind => kind !== login.harness && login[kind] !== undefined),
-          ],
+          // Variables outside any tool's half are a login made for one tool. One made for all of them names none, and gets
+          // back the halves Runtimes never sees too (GitHub Copilot, OpenCode).
+          ...(login.claude === undefined && login.codex === undefined ? { halves: [login.harness] } : {}),
         }),
     ...(Object.keys(env).length === 0 ? {} : { env }),
     ...(login.cloudCredential === undefined ? {} : { cloudCredential: login.cloudCredential }),

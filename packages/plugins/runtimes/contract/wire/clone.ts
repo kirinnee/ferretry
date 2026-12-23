@@ -97,6 +97,8 @@ export const CloneReviewItemSchema = z.strictObject({
   needs: z.array(z.string()).optional(),
   /** A reason worth saying: a probable match, a duplicated link, a part that could not be compared. */
   note: z.string().optional(),
+  /** A repeat copy cannot write this one, whatever is chosen: it stays as it is here, and `note` says why. */
+  stays: z.literal(true).optional(),
 });
 export type CloneReviewItem = z.infer<typeof CloneReviewItemSchema>;
 

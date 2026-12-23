@@ -85,19 +85,36 @@ describe('the folder of an installed skill, for a copy to another machine', () =
     const key = `sk-ant-api03-${made.repeat(2)}`;
     const folder = await installedFolder(
       storeOf({
-        'SKILL.md': 'Tidy.',
+        'SKILL.md': 'Tidy. Set API_KEY=your-key-goes-here first.',
+        'code.py': 'key = item.get("sha256_of_the_first_part")',
         'run.sh': `curl -H "x-api-key: ${key}"`,
         '.env': `API_KEY=${made.slice(0, 24)}`,
       }),
       'tidy',
     );
 
-    expect(folder?.files.map(file => file.path)).toEqual(['SKILL.md']);
+    expect(folder?.files.map(file => file.path)).toEqual(['SKILL.md', 'code.py']);
     expect(folder?.skipped).toEqual([
       { path: 'run.sh', reason: 'it looks like it holds a key, and a key never travels' },
       { path: '.env', reason: 'it looks like it holds a key, and a key never travels' },
     ]);
     expect(JSON.stringify(folder)).not.toContain(made.slice(0, 6));
+  });
+
+  it('leaves a private key, a .netrc and an address with a password, and keeps a text that only speaks of them', async () => {
+    const word = ['Tidy', 'Notes', '2026'].join('-');
+    const folder = await installedFolder(
+      storeOf({
+        'SKILL.md': 'Password rotation: ask for the password account first. Private keys stay home.',
+        id: ['-----BEGIN', 'OPENSSH PRIVATE KEY-----\nabcd\n-----END', 'OPENSSH PRIVATE KEY-----'].join(' '),
+        '.netrc': `machine example.test\n  login me\n  password ${word}\n`,
+        'db.sh': `psql postgres://me:${word}@example.test/db`,
+      }),
+      'tidy',
+    );
+
+    expect(folder?.files.map(file => file.path)).toEqual(['SKILL.md']);
+    expect(folder?.skipped.map(file => file.path)).toEqual(['id', '.netrc', 'db.sh']);
   });
 
   it('is bounded: a file that is too large stays, and past the file limit nothing more is read', async () => {

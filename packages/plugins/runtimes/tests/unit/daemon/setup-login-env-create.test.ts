@@ -91,7 +91,7 @@ describe('the logins a copy creates', () => {
     ]);
   });
 
-  it('asks for the tools a preset login has there, not for every one its preset offers', () => {
+  it('asks for the one tool a preset login was made for, and names none for one made for all', () => {
     const key = { ANTHROPIC_AUTH_TOKEN: '${secret:OR}' };
     const created = loginsToCreate(
       modelOf({}),
@@ -107,6 +107,6 @@ describe('the logins a copy creates', () => {
       }),
     );
 
-    should(created.map(login => login.halves)).eql([['claude'], ['claude', 'codex']]);
+    should(created.map(login => login.halves)).eql([['claude'], undefined]);
   });
 });

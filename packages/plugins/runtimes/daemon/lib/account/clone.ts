@@ -318,6 +318,8 @@ export interface ClonePlan {
   };
   /** Replace only: what the target lost first. */
   readonly removed: { readonly components: number; readonly profiles: number; readonly runtimes: number };
+  /** {@link CloneOptions.ownedElsewhere}, for the sentence of a Replace. */
+  readonly ownedElsewhere: boolean;
   readonly notCopied: readonly { readonly path: string; readonly reason: string }[];
   /** Every copied component that runs something here, under the name it lands with. */
   readonly runnables: readonly CloneRunnable[];
@@ -704,6 +706,7 @@ export function planClone(target: AccountModel, offered: CloneBundle, options: C
           runtimes: Object.keys(target.runtimes).length,
         }
       : { components: 0, profiles: 0, runtimes: 0 },
+    ownedElsewhere: options.ownedElsewhere === true,
     notCopied: bundle.notCopied,
     runnables: cloneRunnables(bundle).map(runnable => {
       const reference = componentNames.get(runnable.reference) as string;
@@ -800,7 +803,7 @@ export function describeClone(
   const lines: string[] = [];
   if (plan.removed.runtimes + plan.removed.profiles + plan.removed.components > 0) {
     lines.push(
-      `Replaces what ${machine} has: ${plural(plan.removed.components, 'component')}, ${plural(plan.removed.profiles, 'profile')} and ${plural(plan.removed.runtimes, 'runtime')} go first. Its logins stay.`,
+      `Replaces what ${machine} has: ${plural(plan.removed.components, 'component')}, ${plural(plan.removed.profiles, 'profile')} and ${plural(plan.removed.runtimes, 'runtime')} go first. Its logins${plan.ownedElsewhere ? ', MCP servers, skills and tool settings' : ''} stay.`,
     );
   }
   lines.push(

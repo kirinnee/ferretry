@@ -435,6 +435,33 @@ describe('copy settings: every item, login and mode is the person’s choice (v4
     });
   });
 
+  it('a repeat copy: what it cannot change says so before the click, and asks nothing', async () => {
+    const { root, calls } = await toReview(
+      review({
+        mode: 'update',
+        items: [
+          {
+            ...PROFILE,
+            ref: 'mcp/notes',
+            kind: 'mcp' as const,
+            outcome: 'both' as const,
+            choice: undefined as never,
+            stays: true as const,
+            note: 'A copy cannot change one that is already here yet.',
+          },
+          { ...PROFILE, outcome: 'theirs' as const, choice: 'take' as const },
+        ],
+      }),
+    );
+    const item = must(root.querySelector('[data-copy-item="mcp/notes"]'), 'the server');
+    expect(item.textContent).toContain('Stays as it is here');
+    expect(item.textContent).toContain('A copy cannot change one');
+    expect(item.querySelectorAll('input')).toHaveLength(0);
+    expect(root.querySelector<HTMLButtonElement>('[data-copy-stage]')?.disabled).toBe(false);
+    await stage(root);
+    expect(sentChange(calls)).toMatchObject({ decisions: { 'mcp/notes': 'keep', 'profile/dev': 'take' } });
+  });
+
   it('a repeat copy: the person picks which login here a sign-in uses', async () => {
     const { root, calls } = await toReview(
       review({

@@ -2698,7 +2698,11 @@ describe('an MCP server another plugin holds', () => {
 
     should(itemOf(analysis, 'mcp/notes')).containEql({ outcome: 'theirs', choice: 'keep' });
     should(itemOf(analysis, 'mcp/notes')?.note).match(/cannot change one that is already here yet/u);
-    should(planCloneUpdate(analysis, { decisions: {} }).done.taken).not.containEql('mcp/notes');
+    should(itemOf(analysis, 'mcp/notes')?.stays).be.true();
+    const plan = planCloneUpdate(analysis, { decisions: {} });
+    should(plan.done.taken).not.containEql('mcp/notes');
+    // The record keeps what it held of it, so the next copy says the same again.
+    should(plan.base.map(entry => entry.key)).not.containEql(KEY_NOTES);
     should(() => planCloneUpdate(analysis, { decisions: { 'mcp/notes': 'take' } })).throw(CloneRefusal);
   });
 
