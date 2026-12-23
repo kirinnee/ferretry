@@ -302,6 +302,12 @@ describe('runtimeModels', () => {
     it('should not weigh the settings where a flag makes Claude Code read none of the person’s own', () => {
       for (const flags of [['--setting-sources=project'], ['--setting-sources', 'project,local']])
         should(read(resolved({ model: 'haiku' }, undefined, flags))).eql({ fixedModel: null, settingsModel: 'haiku' });
+      // Their settings' own variable is left out with them; a flag or a variable of the login still counts.
+      const theirs = { env: { [M]: 'haiku' } };
+      const out = '--setting-sources=project';
+      should(read(resolved(theirs, undefined, [out]))).eql({ fixedModel: null });
+      should(read(resolved(theirs, undefined, [out]), login({ [M]: 'of-login' }))).eql({ fixedModel: 'of-login' });
+      should(read(resolved(theirs, undefined, [out, '--model=of-flag']))).eql({ fixedModel: 'of-flag' });
       for (const flags of [['--setting-sources=user,project'], ['--setting-sources', 'user']])
         should(read(resolved({ model: 'haiku' }, undefined, flags))).eql({ settingsModel: 'haiku' });
     });

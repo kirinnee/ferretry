@@ -255,15 +255,15 @@ export const ownModelsOf = (
   bodies: SettingsBodies | undefined,
   credential?: Parameters<typeof credentialVariables>[0],
 ): Pick<RuntimeModelsInput, 'fixedModel' | 'settingsModel'> => {
+  const unread = resolved !== undefined && leavesOutTheirs(resolved.flags);
   const fixed =
     (resolved === undefined
       ? undefined
       : (flagValue(resolved.flags, '--model') ??
-        settingAt(resolved, bodies, ['env', CLAUDE_MODEL]) ??
+        (unread ? undefined : settingAt(resolved, bodies, ['env', CLAUDE_MODEL])) ??
         resolved.env[CLAUDE_MODEL]?.value)) ??
     (credential === undefined ? undefined : credentialVariables(credential)[CLAUDE_MODEL]);
-  const unknown = resolved !== undefined && leavesOutTheirs(resolved.flags);
-  const fixedModel = fixed === undefined || fixed === '' ? (unknown ? null : undefined) : (modelName(fixed) ?? null);
+  const fixedModel = fixed === undefined || fixed === '' ? (unread ? null : undefined) : (modelName(fixed) ?? null);
   const settingsModel = resolved === undefined ? undefined : modelName(settingAt(resolved, bodies, ['model']));
   return {
     ...(fixedModel === undefined ? {} : { fixedModel }),
