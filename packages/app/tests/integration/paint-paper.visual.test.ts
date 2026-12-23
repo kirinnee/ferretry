@@ -210,3 +210,58 @@ describe('the painted paper costs no readability', () => {
           }
         });
 });
+
+/**
+ * EVERY PALETTE, because Paint wears any of them and a glowing one (Mesh, Aurora, Afterglow) puts its light under small text: on a
+ * phone's ferret list, the dimmest block of text in each palette, light and dark, still reads (mean 4.5:1, worst pixel 3:1).
+ */
+const PALETTES = [
+  'afterglow',
+  'aurora',
+  'briefing',
+  'contrast',
+  'geist',
+  'hacker',
+  'mesh',
+  'mission',
+  'neo',
+  'studio',
+  'vaporwave',
+  'vintage',
+  'watercolour',
+] as const;
+
+describe('Paint keeps small text readable in every palette', () => {
+  for (const palette of PALETTES)
+    for (const mode of ['light', 'dark'] as const)
+      it.concurrent(`${palette}, ${mode}, the ferret list on a phone`, async () => {
+        const context = await browser.newContext({
+          viewport: { width: 390, height: 844 },
+          deviceScaleFactor: 1,
+          colorScheme: mode,
+        });
+        const tab = await context.newPage();
+        try {
+          await tab.goto(`${origin}/d/ws/ferrets?style=paint&palette=${palette}&mode=${mode}`);
+          await tab.waitForSelector('[data-sbar-session]', { timeout: 30_000 });
+          await tab.addStyleTag({ content: durianStyles });
+          await settled(tab, { within: 30_000 });
+          const items = await tab.evaluate(collect);
+          expect(items.length, 'the page has text to measure').toBeGreaterThan(5);
+          await tab.addStyleTag({ content: KILL_TEXT });
+          await tab.waitForTimeout(150);
+          const stats = await tab.evaluate(measure, { png: await photograph(tab), items });
+          const misses = items.flatMap((item, i) => {
+            const s = stats[i] as Stat;
+            const bar = item.size >= 24 || (item.size >= 18.66 && item.weight >= 700) ? 3 : 4.5;
+            return [
+              ...(s.mean < bar ? [`${item.tag} "${item.text}": mean ${s.mean.toFixed(2)}, wants ${bar}`] : []),
+              ...(s.worst < 3 ? [`${item.tag} "${item.text}": worst pixel ${s.worst.toFixed(2)}, wants 3`] : []),
+            ];
+          });
+          expect(misses).toEqual([]);
+        } finally {
+          await context.close();
+        }
+      });
+});
