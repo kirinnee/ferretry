@@ -42,10 +42,11 @@ const model = Bun.serve({
     void flat; void url;
     let item: Record<string, unknown>;
     if (wantsPerm) {
+      const marker = `${process.env.UT_ROOT}/marker-${/PERM (\w+)/.exec(lastUser)?.[1] ?? 'x'}`;
       const name = [...toolNames].find(t => /^shell$|shell_command|exec_command/.test(t)) ?? 'shell';
-      const args = name === 'shell' ? { command: ['bash', '-lc', 'touch /tmp/rp-perm-probe'], with_escalated_permissions: true, justification: 'rig: asks the person' }
-        : name === 'exec_command' ? { cmd: 'touch /tmp/rp-perm-probe', sandbox_permissions: 'require_escalated', justification: 'rig: asks the person' }
-          : { command: 'touch /tmp/rp-perm-probe', with_escalated_permissions: true, justification: 'rig: asks the person' };
+      const args = name === 'shell' ? { command: ['bash', '-lc', `touch ${marker}`], with_escalated_permissions: true, justification: 'rig: asks the person' }
+        : name === 'exec_command' ? { cmd: `touch ${marker}`, sandbox_permissions: 'require_escalated', justification: 'rig: asks the person' }
+          : { command: `touch ${marker}`, with_escalated_permissions: true, justification: 'rig: asks the person' };
       item = { type: 'function_call', id: `fc-${n}`, call_id: `call-${n}`, name, arguments: JSON.stringify(args), status: 'completed' };
     } else item = { type: 'message', id: `msg-${n}`, role: 'assistant', status: 'completed', content: [{ type: 'output_text', text, annotations: [] }] };
     const response = { id: `response-${n}`, object: 'response', created_at: 1, model: 'fake-model', status: 'completed', output: [item], usage: { input_tokens: 10, output_tokens: 2, total_tokens: 12 } };
@@ -292,6 +293,55 @@ if (ROWS.includes('r9')) {
     await sleep(4000);
     out(`  D  daemon answering again: seconds ${stats(d)}; reports since the unmute ${mine().filter(s => !s.muted).map(s => `${s.kind}:${s.status}`).join(', ')}`);
   }
+}
+
+// ================= p: permission questions — a mode that asks, and the usual mode of a new ferret
+const setMode = async (perm: 'skip' | 'auto'): Promise<void> => {
+  const cur = await call('GET', '/v1/config/file?path=harness-codex.yaml');
+  const put = await call('PUT', '/v1/config/file', { path: 'harness-codex.yaml', text: `permissionMode: ${perm}\n`, etag: cur.json?.etag ?? '' });
+  await call('POST', '/v1/config/confirm', {}).catch(() => undefined);
+  out(`  permissionMode ${perm}: HTTP ${put.status}`);
+};
+if (ROWS.includes('p')) {
+  out('\n=== ROW P: a Codex permission question (hooks on, look-through on)');
+  await stopDaemon('SIGTERM');
+  const upP = await startDaemon('rpp', TREE);
+  proxyOn();
+  out(`  daemon started (ready=${upP.ready})`);
+  const minePerm = (id: string): string => (proxy?.seen ?? []).filter(s => s.tok === tokHash(envOfFerret(id)?.FY_SESSION_TOKEN ?? '')).map(s => `${s.kind}:${s.status}`).join(', ');
+  const scenario = async (label: string, mode: 'skip' | 'auto', holdS: number, answer: 'yes' | 'no' | 'none'): Promise<void> => {
+    await setMode(mode);
+    const tag = label.replace(/\W/g, '');
+    const marker = join(process.env.UT_ROOT ?? '.', `marker-${tag}`);
+    const id = await startCodex(`P-${tag}`, `PERM ${tag}`);
+    const p0 = Date.now();
+    let pane: { sock: string; target: string } | undefined;
+    const line: string[] = [];
+    let questionAt = -1;
+    for (let t = 0; t <= holdS; t += 2) {
+      while (Date.now() - p0 < t * 1000) await sleep(100);
+      pane ??= paneOf(id);
+      const s = pane === undefined ? '' : shot(pane);
+      const q = /Would you like to run|Yes, proceed|\(y\)|approve|Allow/i.test(s) && !/Ask Codex to do anything/.test(s.split('\n').slice(-6).join('\n'));
+      if (q && questionAt < 0) questionAt = t;
+      const st = await call('GET', `/v1/ferrets/${id}`);
+      if (t % 10 === 0 || t === holdS || (q && questionAt === t)) line.push(`${t}s state=${String(st.json?.state)} question=${q} marker=${existsSync(marker)} reports=[${minePerm(id)}]`);
+    }
+    out(`  [${label}] mode ${mode}: timeline ${line.join(' | ')}`);
+    if (pane !== undefined) out(`  [${label}] pane tail at ${holdS}s: ${shot(pane).split('\n').slice(-12).join(' / ').replace(/\s+/g, ' ').slice(0, 520)}`);
+    if (answer !== 'none' && pane !== undefined) {
+      Bun.spawnSync(['tmux', '-S', pane.sock, 'send-keys', '-t', pane.target, ...(answer === 'yes' ? ['y'] : ['n'])]);
+      await sleep(1200);
+      Bun.spawnSync(['tmux', '-S', pane.sock, 'send-keys', '-t', pane.target, 'Enter']);
+      await sleep(9000);
+      const st = await call('GET', `/v1/ferrets/${id}`);
+      out(`  [${label}] after answering ${answer.toUpperCase()}: marker (command ran) = ${existsSync(marker)}; state=${String(st.json?.state)}; reports=[${minePerm(id)}]; pane tail: ${shot(pane).split('\n').slice(-8).join(' / ').replace(/\s+/g, ' ').slice(0, 360)}`);
+    }
+  };
+  await scenario('askNo', 'auto', 60, 'no');
+  await scenario('askYes', 'auto', 14, 'yes');
+  await scenario('usualMode', 'skip', 20, 'none');
+  proxyOff();
 }
 out('\nRP DONE');
 model.stop(true);
