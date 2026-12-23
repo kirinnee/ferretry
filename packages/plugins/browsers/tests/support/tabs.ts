@@ -31,6 +31,7 @@ export function cleanNavigation(address: string, at = 0): NavigationEvidence {
     linked: false,
     watchedSince: at,
     documentAt: at,
+    documents: 1,
     totals: { links: {}, lost: 0 },
   };
 }

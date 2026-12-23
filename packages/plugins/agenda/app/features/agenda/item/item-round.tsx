@@ -22,7 +22,10 @@ const REFRESH_MS = 20_000;
 export interface ItemRoundProps {
   readonly runtime: AgendaRuntime;
   readonly read: AgendaRound;
+  /** The ticks and the fields are off. */
   readonly disabled: boolean;
+  /** The buttons that answer are off (also while a read is under way); default `disabled`. */
+  readonly sendDisabled?: boolean | undefined;
   readonly pressed: string | null;
   readonly onAnswer: (round: AgendaRound, reply: AgendaRoundReply) => void;
   /** Reads the round again. */
@@ -97,6 +100,7 @@ function Parts({
   runtime,
   read,
   disabled,
+  sendDisabled,
   pressed,
   onAnswer,
   onRefresh,
@@ -113,6 +117,7 @@ function Parts({
     <ItemParts
       daemon={runtime.connection.daemonId}
       disabled={disabled}
+      sendDisabled={sendDisabled}
       onAnswer={onAnswer}
       onAsk={onAsk}
       onRefresh={onRefresh}

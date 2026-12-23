@@ -15,6 +15,7 @@ export function ItemTodo({
   ticks,
   canTick,
   disabled,
+  open,
   pressed,
   onAnswer,
   wordsStay,
@@ -24,6 +25,8 @@ export function ItemTodo({
   readonly ticks: ItemTicks;
   readonly canTick: boolean;
   readonly disabled: boolean;
+  /** The round is open: a closed to-do keeps its ticks and its count but has no button to press. */
+  readonly open: boolean;
   readonly pressed: string | null;
   readonly onAnswer: (round: AgendaRound, reply: AgendaRoundReply) => void;
   /** Words wait in the message box: they are not sent with this. */
@@ -86,17 +89,19 @@ export function ItemTodo({
             Your words in the message box are not sent with a to-do. They stay there.
           </p>
         ) : null}
-        <Button
-          busy={working || pressed === 'form' || pressed === 'got-it'}
-          className="fy-item__main"
-          data-item-finish=""
-          disabled={disabled || !canTick}
-          onClick={() => void finish()}
-          type="button"
-          variant="primary"
-        >
-          {everyOne ? 'Finish the list' : 'Mark all as done'}
-        </Button>
+        {open ? (
+          <Button
+            busy={working || pressed === 'form' || pressed === 'got-it'}
+            className="fy-item__main"
+            data-item-finish=""
+            disabled={disabled || !canTick}
+            onClick={() => void finish()}
+            type="button"
+            variant="primary"
+          >
+            {everyOne ? 'Finish the list' : 'Mark all as done'}
+          </Button>
+        ) : null}
       </div>
     </section>
   );

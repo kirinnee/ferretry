@@ -81,7 +81,7 @@ describe('the speaker model notice in Settings › Voice mode', () => {
 });
 
 const RAW =
-  'Google\'s speech engine could not start on Studio Mac (Failed to open library "/home/erng/.ferretry/state/voice/models/libmediapipe": libEGL.so.1: cannot open shared object file).';
+  'Google\'s speech engine could not start on Studio Mac (Failed to open library "/home/ada/.ferretry/state/voice/models/libmediapipe": libEGL.so.1: cannot open shared object file).';
 
 const openInfo = (panel: HTMLElement): void =>
   (panel.querySelector('[data-setting-row="Speech on this machine"] [data-setting-info]') as HTMLElement).click();

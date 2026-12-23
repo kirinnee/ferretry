@@ -6,7 +6,7 @@ import type { FirstTaskRecovery } from './service.ts';
  * The one line a restart says about a ferret's possibly lost first task: fixed words naming the reason, the ferret's id and
  * nothing of its task or prompt. EVERY outcome is listed (a new one cannot be added without saying what it prints): `null` is
  * the ordinary case that says nothing — a settled first task, a ferret with no first task of its own to recover (a later turn, a
- * person's turn one), and a ferret that is not a working one with a pane.
+ * person's turn one). Every skip says why.
  */
 const WORDS: Readonly<Record<FirstTaskRecovery, readonly ['info' | 'warn', string] | null>> = {
   typed: ['info', 'a restart typed the first task a crash had left untyped'],
@@ -21,10 +21,18 @@ const WORDS: Readonly<Record<FirstTaskRecovery, readonly ['info' | 'warn', strin
     'a restart left the first task alone: this launch is not the ferret\u2019s first of a new conversation',
   ],
   unreadable: ['warn', 'a restart left the first task alone: reading it or who wrote it failed'],
-  stopping: ['info', 'a restart left the first task alone: the daemon is stopping, nothing was typed'],
+  stopping: [
+    'info',
+    'a restart left the first task alone: a stop was seen before the write boundary, nothing was typed',
+  ],
+  'not-running': [
+    'info',
+    'a restart left the first task alone: the ferret is not running (gone, or neither working nor idle)',
+  ],
+  'no-pane': ['info', 'a restart left the first task alone: the ferret has no pane to type into'],
+  unavailable: ['warn', 'a restart left the first task alone: this daemon has no way to read a first task back'],
   settled: null,
   'no-task': null,
-  skipped: null,
 };
 
 export function logFirstTaskRecovery(

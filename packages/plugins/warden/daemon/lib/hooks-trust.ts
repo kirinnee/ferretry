@@ -32,11 +32,20 @@ export const hooksTrustRef = (login: string): string => `${REF_PREFIX}${login.re
 /** What the owner is told: what is asked, why it matters, and the exact way to answer it in Codex itself. */
 export function hooksTrustAsk(login: string): MachineRaise {
   return {
-    title: `Trust Ferretry's hooks in Codex? (login ${login})`,
-    subject: `Codex is waiting for you to trust Ferretry's hooks on login ${login}`,
-    why: "Codex does not run Ferretry's hooks until a person trusts them in Codex's own screen. Until then the signals those hooks send (a turn ended, it is waiting for you) are lost. Warden never answers that screen with a yes for you. Your yes counts for that one Codex session only: Ferretry does not yet know whether it carries to the other ferrets on this login. Look at the hooks Codex shows before you trust them.",
+    title: 'Codex asks you one question before it starts',
+    subject: 'Codex asks you one question before it starts',
+    why: "Open the ferret's terminal and answer it. Until then Ferretry cannot hear that ferret.",
+    context: [
+      `Login: \`${login}\``,
+      "Codex wants to know whether you trust Ferretry's hooks (the small programs that tell Ferretry a turn ended or a ferret is waiting).",
+      'Until then the signals the hooks send (a turn ended, a ferret is waiting for you) are lost.',
+      'Ferretry never answers that screen with a yes for you.',
+      'Your yes counts for that one Codex session only. Ferretry does not yet know whether it carries to the other ferrets on this login.',
+      'Look at the hooks Codex shows before you trust them.',
+      'This stays until you dismiss it. If you dismiss it and a Codex ferret on this login shows that screen on a later day, it comes back.',
+    ].join('\n'),
     howToResolve:
-      'Start a Codex ferret on this login that you drive yourself. At its start Codex shows "Hooks need review": read the hooks it lists, then press 2, "Trust all and continue", if you trust them. In a Codex that is already running, type /hooks to review them there. This stays until you dismiss it; if you dismiss it and a Codex ferret on this login shows that screen on a later day, it is raised again.',
+      'Start a Codex ferret on this login that you drive yourself. At its start Codex shows "Hooks need review": read the hooks it lists, then press 2, "Trust all and continue", if you trust them. In a Codex that is already running, type `/hooks` to review them there.',
     notice: true,
   };
 }
