@@ -60,6 +60,24 @@ export function isMissingToolSlotProps(props: unknown): props is MissingToolSlot
 }
 
 /**
+ * THE SLOT LOGINS OFFERS ON A LOGIN'S OWN PAGE FOR WHAT CAN USE IT. Which harnesses are on the machine, and what each is called there,
+ * is Runtimes' to say, so the page hands over the keys and Runtimes draws the line; with Runtimes off nothing can use a login.
+ */
+export const WORKS_WITH_SLOT = 'logins.works-with' as const;
+
+/** What the works-with slot hands its panels. */
+export interface WorksWithSlotProps {
+  /** The keys of the harnesses that can use the login (`claude-code`, `codex`, `opencode`). */
+  readonly harnesses: readonly string[];
+}
+
+export function isWorksWithSlotProps(props: unknown): props is WorksWithSlotProps {
+  if (typeof props !== 'object' || props === null) return false;
+  const { harnesses } = props as Record<string, unknown>;
+  return Array.isArray(harnesses) && harnesses.every(each => typeof each === 'string');
+}
+
+/**
  * THE TWO SLOTS LOGINS FILLS IN A HARNESS'S FIRST-RUN SEGMENT (r10 O7/O10).
  *
  * One per tool that has an own sign-in flow (`claude-code.sign-in`, `codex.sign-in`), mounted inline by Onboarding's

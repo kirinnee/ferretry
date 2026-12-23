@@ -6,6 +6,7 @@ import {
   LoginsPort,
   LoginsUsedBy,
   MISSING_TOOL_SLOT,
+  WORKS_WITH_SLOT,
 } from '@ferretry/plugin-logins/contract';
 import { LoginPaused, LoginResumed, UsagePort } from '@ferretry/plugin-usage/contract';
 import {
@@ -516,6 +517,8 @@ export default definePlugin({
       panel(MOVE_ACCOUNT_SLOT, { id: 'move-account', order: 10 }),
       // On a sign-in that found no tool to run (Logins offers the slot): installs it there, so nobody has to go back a page.
       panel(MISSING_TOOL_SLOT, { id: 'missing-tool', order: 10 }),
+      // On a login's own page (Logins offers the slot): which harnesses can use it.
+      panel(WORKS_WITH_SLOT, { id: 'works-with', order: 10 }),
       // The first-run "Bring your setup over?" page (Onboarding's steps screen offers this slot): what Claude Code and Codex
       // hold on this computer (one choice per ticked tool) and, first, a copy from another machine. "Agent controls" is in
       // Settings only (r10 O8, decision D1).

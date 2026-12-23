@@ -13,9 +13,7 @@ import type { LoginView } from './wire.ts';
 const baseName = (login: LoginView): string =>
   login.store === 'environment'
     ? (login.environment?.preset?.label ?? 'API key')
-    : login.harness === 'codex'
-      ? 'ChatGPT'
-      : (harnessWords(login.harness)?.short ?? login.harness);
+    : (harnessWords(login.harness)?.account ?? login.harness);
 
 /**
  * Short names for a list of logins, in the same order. Two logins that would read the same get a number, so one is never

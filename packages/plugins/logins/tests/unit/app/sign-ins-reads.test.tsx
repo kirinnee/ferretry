@@ -154,7 +154,7 @@ describe('the Sign-ins list', () => {
     await view.unmount();
   });
 
-  it('lists a login that drives both CLIs once, in its own group, with the tools it works with on its page', async () => {
+  it('lists a login that drives both CLIs once, in its own group', async () => {
     const dual = login({ id: 'deepseek', store: 'environment', email: undefined, harnesses: ['claude-code', 'codex'] });
     const view = await open([login({ id: 'claude' }), dual]);
     const c = view.container;
@@ -166,8 +166,6 @@ describe('the Sign-ins list', () => {
     expect(c.querySelectorAll('[data-login-row="deepseek"]')).toHaveLength(1);
     await click(c.querySelector('[data-login-row="deepseek"]'), 'the row');
     expect(text(c, 'h3')).toBe('Claude · API key');
-    await until(() => c.querySelector('[data-login-works-with]') !== null, 'the works-with line');
-    expect(text(c, '[data-login-works-with]')).toBe('Works with: Claude Code and Codex');
     await view.unmount();
   });
 

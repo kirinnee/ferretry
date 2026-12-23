@@ -8,12 +8,11 @@
  * changes the machine ends in a `ChangeApplyPanel`, so a caller that may not change it is told why before it clicks.
  */
 
-import { WorksWith } from './works-with.tsx';
 import { Loading } from '@ferretry/app/ui';
 import { daemonOfClient, PanelSlot, useSlotHasUsablePanels } from '@ferretry/app';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useState } from 'react';
-import { LOGIN_METER_SLOT, type LoginView } from '../../contract/index.ts';
+import { LOGIN_METER_SLOT, type LoginView, WORKS_WITH_SLOT } from '../../contract/index.ts';
 import { renewalWords } from '../../contract/renewal-words.ts';
 import { AccountStatus, ProviderQuota } from '../components/account-status.tsx';
 import { harnessName } from '../../contract/harness-words.ts';
@@ -266,7 +265,9 @@ function LoginPage({ login, machineName, client, reload, onBack, now, clock, pol
         <div className="mt-2">
           <LoginBadges login={login} />
         </div>
-        <WorksWith login={login} client={client} />
+        {daemon === undefined ? null : (
+          <PanelSlot daemon={daemon} slot={WORKS_WITH_SLOT} props={{ harnesses: login.harnesses }} />
+        )}
       </div>
 
       <div className="fy-lg-group" data-login-status={word}>
