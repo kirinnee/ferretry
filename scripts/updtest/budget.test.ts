@@ -219,6 +219,10 @@ test('a budget stops the ferrets on its login', async () => {
   }
   if (page !== undefined) {
     try {
+      await page.getByText('Updates', { exact: true }).first().click({ timeout: 8000 });
+      await sleep(2500);
+      await page.screenshot({ path: join(shots, '3a-updates.png') });
+      console.log(`PAGE 3a-updates: ${flat(await page.evaluate(() => document.body.innerText)).slice(0, 1200)}\n`);
       await page.getByText(/spend limit/u).first().click({ timeout: 8000 });
       await sleep(3000);
       await page.screenshot({ path: join(shots, '3b-notice-open.png'), fullPage: true });
