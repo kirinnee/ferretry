@@ -77,6 +77,8 @@ const PERSON_GAIN = Number(process.env.FY_VOICE_BARGE_PERSON_GAIN ?? '0.5');
 type Person = (typeof PEOPLE)[number];
 /** How many times each case runs (`FY_VOICE_BARGE_RUNS`, default 1): a run's outcome varies with real-time scheduling. */
 const RUNS = Math.max(1, Number(process.env.FY_VOICE_BARGE_RUNS ?? '1'));
+/** The speed of the reply's voice (`replyVoice.speed`; `FY_REPLY_SPEED`, default 1.0). The person's own lines are always made at 1.0. */
+const REPLY_SPEED = Number(process.env.FY_REPLY_SPEED ?? '1');
 const repeat = <T>(cases: readonly T[]): T[] => cases.flatMap(each => Array.from({ length: RUNS }, () => each));
 
 const realClock = {
@@ -132,6 +134,7 @@ interface Run {
 describe.skipIf(!ASKED)('the reply heard back through the real canceller and the real recogniser', () => {
   let speech: SpeechEngine;
   let reply: ReplyVoiceEngine;
+  let speed = REPLY_SPEED;
   /** Each line's samples, 16 kHz. */
   let lines: Float32Array[] = [];
   const voices = new Map<string, Float32Array>();
@@ -154,6 +157,7 @@ describe.skipIf(!ASKED)('the reply heard back through the real canceller and the
       clock: { after: () => () => undefined },
       machine: () => 'this box',
       start: () => nativeHost('reply') as ReplyThread,
+      speed: () => speed,
       log,
       catalog: REPLY_FILES,
     });
@@ -163,7 +167,9 @@ describe.skipIf(!ASKED)('the reply heard back through the real canceller and the
       expect((await engine.view()).state).toBe('ready');
     }
     lines = [];
+    speed = REPLY_SPEED;
     for (const line of REPLY) lines.push((await reply.speak(line)).samples);
+    speed = 1;
     for (const each of PEOPLE)
       if (!voices.has(each.text)) voices.set(each.text, (await reply.speak(each.text)).samples);
     await reply.unload();

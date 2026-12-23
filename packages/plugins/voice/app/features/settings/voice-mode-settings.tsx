@@ -14,6 +14,7 @@ import type { VoiceEngineView, VoiceGoogleChoice } from '../../../contract/index
 import { type DaemonConnection, SettingGroup, SettingRow } from '../../shell-voice.ts';
 import { useDaemonClient } from '../../lib/voice-store.tsx';
 import { PauseRow } from './pause-row.tsx';
+import { ReplySpeedRow } from './reply-speed-row.tsx';
 import { ShortWordsRow } from './short-words-row.tsx';
 import { SlotOutlet, voiceModeSettingsRows } from '../../lib/voice-mode/slots.tsx';
 import { HeldPick, MachineEngineChoice, saveMachineEngine } from './machine-engine-choice.tsx';
@@ -251,6 +252,7 @@ function VoiceModePanel({
         speechReady={view.state === 'ready'}
         hear={hear}
       />
+      <ReplySpeedRow client={client} elevenlabs={source.lastInEffect === 'elevenlabs'} />
       <PauseRow />
       <ShortWordsRow client={client} />
       <SlotOutlet props={{}} registry={voiceModeSettingsRows} />

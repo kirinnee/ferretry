@@ -236,7 +236,7 @@ function Supported({
         </SettingRow>
 
         <SettingRow
-          name="Speed"
+          name="This device's voice"
           hint="Slower to faster"
           wide
           control={labelId => (
