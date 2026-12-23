@@ -682,6 +682,39 @@ describe('a claim whose process has ended', () => {
     expect((await readdir(world.fleet)).filter(name => name.startsWith('.fy-fleet-apply'))).toEqual([]);
   });
 
+  it('removes the emptied folder even when the other of two releases of one claim finishes while this one checks the folder is its own', async () => {
+    const world = await fleetWorld();
+    let gating = false;
+    let held = false;
+    let first: Promise<unknown> = new Promise(() => undefined);
+    let second: Promise<unknown> = new Promise(() => undefined);
+    const slow = faultingDisk(world.disk, async call => {
+      if (!gating || held || call !== 'identity') return;
+      held = true;
+      // The first release to ask whose folder this is waits until the OTHER release of the same claim has fully finished.
+      await Promise.race([first, second]);
+    });
+    const holder = applyClaimFor(slow, manifestOf(world.fleet), {
+      run: 'live-run',
+      graceMs: 0,
+      now: () => 0,
+      sleep: async () => undefined,
+      waitMs: 50,
+      pollMs: 10,
+    });
+    const token = await holder.acquire();
+    gating = true;
+
+    first = holder.release(token);
+    second = holder.release(token);
+    const both = await Promise.all([first, second]);
+
+    // The release that found its token already taken may say the folder is still there (it was, a moment before the other one
+    // removed it); the folder itself must be gone, and only that one answer may name it.
+    expect(both.filter(left => left !== undefined).length).toBeLessThanOrEqual(1);
+    expect((await readdir(world.fleet)).filter(name => name.startsWith('.fy-fleet-apply'))).toEqual([]);
+  });
+
   it("leaves a malformed lock exactly as it is: a link at the name, and a link as the claim's token file", async () => {
     const world = await fleetWorld();
     await mkdir(join(world.fleet, 'elsewhere'));
