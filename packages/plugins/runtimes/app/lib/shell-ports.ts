@@ -3,7 +3,7 @@
  * copy each (never the whole file) until that owner publishes them through a contract.
  */
 
-import type { GrantRefusal, RuntimeView } from '../../contract/index.ts';
+import type { GrantRefusal } from '../../contract/index.ts';
 
 // ─── GAP(access): `grantGuidance` (the grant vocabulary's sentences) is in the Access app half ─────────────────────
 
@@ -23,8 +23,7 @@ export const fleetRefusalExplanation = (refusal: GrantRefusal): string => {
   }
 };
 
-// ─── GAP(ferrets): `FleetApplyAuthority` and `runtimeNameProblem` are in the unplaced fleet UI (apply-change.ts, ───
-// ─── runtimes-model.ts) ────────────────────────────────────────────────────────────────────────────────────────────
+// ─── GAP(ferrets): `FleetApplyAuthority` is in the unplaced fleet UI (apply-change.ts) ──────────────────────
 
 /** What this browser may do with a change on this machine, from the machine view's `authority`. */
 export type FleetApplyAuthority =
@@ -41,41 +40,3 @@ export type FleetApplyAuthority =
    * the strength of no answer at all.
    */
   | { readonly kind: 'unreadable' };
-
-export interface NameProblem {
-  readonly message: string;
-  /** A name that would work, offered as "Use <suggestion>". */
-  readonly suggestion?: string;
-}
-
-const NAME_PATTERN = /^[A-Za-z0-9-]+$/u;
-
-/** The first free `<base>`, `<base>-2`, `<base>-3`, … */
-const uniqueName = (base: string, taken: ReadonlySet<string>): string => {
-  if (!taken.has(base)) return base;
-  let index = 2;
-  while (taken.has(`${base}-${String(index)}`)) index += 1;
-  return `${base}-${String(index)}`;
-};
-
-/** Letters, digits and dashes only, lower case. */
-const slug = (value: string): string =>
-  value
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/gu, '-')
-    .replace(/^-+|-+$/gu, '');
-
-/** Why a runtime name cannot be used, or `null` (R1, E16). */
-export const runtimeNameProblem = (
-  name: string,
-  runtimes: readonly RuntimeView[],
-  machineName: string,
-): NameProblem | null => {
-  const taken = new Set(runtimes.map(runtime => runtime.name));
-  if (name === '') return { message: 'Give the runtime a name.' };
-  if (!NAME_PATTERN.test(name))
-    return { message: 'Use only letters, digits and dashes.', suggestion: uniqueName(slug(name) || 'runtime', taken) };
-  if (taken.has(name))
-    return { message: `${name} is already a runtime on ${machineName}.`, suggestion: uniqueName(name, taken) };
-  return null;
-};

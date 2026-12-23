@@ -1,7 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import { isSlotName } from '@ferretry/app';
 import { dependenciesOf, panelsInSlot } from '@ferretry/app/testing';
-import { isMissingToolSlotProps, LOGINS_CONTRIBUTED_SLOTS, MISSING_TOOL_SLOT } from '../../../contract/index.ts';
+import {
+  isMissingToolSlotProps,
+  isWorksWithSlotProps,
+  LOGINS_CONTRIBUTED_SLOTS,
+  MISSING_TOOL_SLOT,
+  WORKS_WITH_SLOT,
+} from '../../../contract/index.ts';
 
 /**
  * Logins fills the two slots Runtimes' Add runtime page offers. Logins imports nothing of Runtimes, so the names are
@@ -40,5 +46,15 @@ describe('the slot a sign-in offers when its tool is not on the machine', () => 
     for (const missing of Object.keys(props))
       expect(isMissingToolSlotProps({ ...props, [missing]: undefined })).toBe(false);
     expect(isMissingToolSlotProps(null)).toBe(false);
+  });
+});
+
+describe('the slot a login’s page offers for what can use it', () => {
+  test('Runtimes fills it, from the keys alone', () => {
+    expect(isSlotName(WORKS_WITH_SLOT)).toBe(true);
+    expect(panelsInSlot(WORKS_WITH_SLOT)).toEqual(['runtimes.works-with']);
+    expect(isWorksWithSlotProps({ harnesses: ['codex'] })).toBe(true);
+    for (const wrong of [null, {}, { harnesses: 'codex' }, { harnesses: [1] }])
+      expect(isWorksWithSlotProps(wrong)).toBe(false);
   });
 });

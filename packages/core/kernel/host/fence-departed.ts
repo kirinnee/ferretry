@@ -10,11 +10,27 @@ const SHARD_BYTES = Number(SHARD_ROWS) * (ROW_BYTES + 256);
 const DEPARTED_FAILURE =
   'Cannot verify or preserve state/kernel/fence-departed.json; all fenced file reads, including public work/project files and private openings, are refused. For EACCES, check ownership and permissions of state/kernel and its ledger files first. Stop the daemon, restore this checkpoint from a trusted backup with its shards, then restart; see docs/grants.md.';
 const DIRTY_FAILURE =
-  'Unfinished save at state/kernel/fence-departed.dirty; all fenced file reads, including public work/project files and private openings, are refused. Stop the daemon and quarantine all old served trees (including external work/project roots), then establish a clean state home. There is no automatic identity-recovery tool. Only after that recovery remove state/kernel/fence-departed.dirty and restart; see docs/grants.md. A declaration-only look cannot recover moved identities.';
+  'Unfinished save at state/kernel/fence-departed.dirty, and that file cannot be read or is damaged; all fenced file reads, including public work/project files and private openings, are refused. Restart once: a marker that can be read is finished by itself. If this stays, stop the daemon and quarantine all old served trees (including external work/project roots), then establish a clean state home. There is no automatic identity-recovery tool. Only after that recovery remove state/kernel/fence-departed.dirty and restart; see docs/grants.md. A declaration-only look cannot recover moved identities.';
 const SAVE_FAILURE =
   'Cannot finish saving state/kernel/fence-departed.json; the dirty marker is set and all fenced file reads are refused. Restore storage before restarting so this process can save its retained observations. For EACCES, check ownership and permissions first. If already restarted, follow the dirty-start quarantine steps in docs/grants.md.';
 const MARKER_FAILURE =
   'Cannot flush state/kernel/fence-departed.dirty; unsaved sightings are retained only in memory and fenced reads are refused. A total write fault followed by restart can lose them; restore storage before restarting. For EACCES, check ownership and permissions first. See docs/grants.md.';
+
+/** Said in the log when a start finds a save a crash had cut off, BEFORE it is finished: the marker held every entry of it. */
+const REPLAYED =
+  'A save of the private-file list was cut off (a crash, a hard stop or a power loss). Every entry of it was kept in state/kernel/fence-departed.dirty and is being saved again; none is lost.';
+/** The same for a marker that names no entry (an older build wrote it): what it cannot know is said, never hidden. */
+const REBUILT =
+  'A save of the private-file list was cut off, and the marker state/kernel/fence-departed.dirty does not name every entry it held (an older build wrote it, or an entry could not be written). The list is being rebuilt from the private files on disk now. The limit: a private file first seen in that save AND moved out of its place before this start is not known to be private; if you moved one, delete it or move it back. This note is kept in state/kernel/fence-departed.limit.txt. See docs/grants.md.';
+/** On disk before a process that could not read its marker saves anything: a crash then must not look like nothing was lost. */
+const UNSURE =
+  'The marker state/kernel/fence-departed.dirty could not be read at a start, so what that start saw could only be kept beside it. The limit: a private file first seen then AND moved out of its place before a later start is not known to be private if that save was cut off too; if you moved one, delete it or move it back. See docs/grants.md.';
+/** The marker of an older build, byte for byte: it says that a save was under way and nothing else. This build never writes it. */
+const OLDER_MARKER = '{"format":1}';
+/** Far above any save (about 1,500,000 entries). Past it the save is refused, and the marker already there keeps its entries. */
+const MARKER_BYTES = 256 * 1024 * 1024;
+
+const STOPPING = 'The daemon is stopping, so no private place is looked at any more.';
 
 /** Fixed diagnostics only: never forward filesystem error text, private paths or history bytes. */
 export function departedFailureSentence(error: unknown): string | undefined {
@@ -28,12 +44,17 @@ const RELEASE = new FinalizationRegistry<Map<string, OpenedFile>>(held => {
   for (const file of held.values()) void file.close().catch(() => undefined);
 });
 
+/** Told what a start found cut off; `limited` when something about it cannot be known, so no log level hides it. */
+export type PrivateRecoveryLog = (sentence: string, limited: boolean) => void;
+
 /** Exact identity history: unlink proofs compact churn; moves persist, without a device-wide overflow refusal. */
-export function departedStore(fs: HostFs, home: string) {
+export function departedStore(fs: HostFs, home: string, tell: PrivateRecoveryLog = () => undefined, open = true) {
   const folderPath = join(home, 'state/kernel');
   const path = join(folderPath, 'fence-departed.json');
   const shards = join(folderPath, 'fence-departed');
   const dirtyPath = join(folderPath, 'fence-departed.dirty');
+  // For a person, never read back: the limit of a rebuilt list, on disk before the marker that proves it goes.
+  const limitPath = join(folderPath, 'fence-departed.limit.txt');
   // The old bounded file remains an immutable base. Each changed identity overrides it in one bounded shard.
   const checkpointLimit = 262_144;
   const maxBytes = 64 * 1024 * 1024;
@@ -46,9 +67,15 @@ export function departedStore(fs: HostFs, home: string) {
   const sideRows = new Map<string, Map<string, IndexedPlace>>();
   const sideSaved = new Map<string, string>();
   const epoch = crypto.randomUUID().replaceAll('-', '');
+  /** After {@link settle}: the process is about to exit, so a look that comes now is refused before it can begin a save. */
+  let stopped = !open;
   let started = false;
   let dirtyStart = false;
   let marked = false;
+  /** What the marker on disk says, so a save with more entries than it names writes it again before anything else. */
+  let markerText: string | undefined;
+  /** The save being finished was cut off with a marker that names no entry: kept in the marker until that save is whole. */
+  let unnamed = false;
   let newSightings = false;
   const witnesses = new Map<string, OpenedFile>();
   let witnessCeiling = 8;
@@ -65,6 +92,13 @@ export function departedStore(fs: HostFs, home: string) {
     const row = [String(place.device), String(place.inode), String(place.birthNs ?? 0n), relative(home, place.path)];
     if (Buffer.byteLength(JSON.stringify(row)) > ROW_BYTES) throw new Error();
     return row;
+  };
+  const writable = (place: IndexedPlace): boolean => {
+    try {
+      return rowOf(place).length > 0;
+    } catch {
+      return false;
+    }
   };
   const checksum = (places: unknown, closed: unknown): string =>
     createHash('sha256').update(JSON.stringify({ places, closed })).digest('hex');
@@ -101,24 +135,75 @@ export function departedStore(fs: HostFs, home: string) {
       birthNs = BigInt(row[2]);
     return { key: keyOf({ device, inode }), device, inode, birthNs, path: join(home, row[3]) };
   };
-  const read = async (name: string, limit: number): Promise<unknown> => {
+  /**
+   * The marker names every entry the save under way must not lose, so a start after a crash can finish that save itself.
+   * It is written whole (temp file, flush, rename) before anything it covers, and read back only when its checksum holds.
+   */
+  const markerOf = (changes: ReadonlyMap<string, IndexedPlace | undefined>): string => {
+    const rows: (readonly string[])[] = [];
+    let some = unnamed;
+    for (const place of changes.values()) {
+      if (place === undefined) continue;
+      if (writable(place)) rows.push(rowOf(place));
+      else some = true; // The save itself refuses this entry; the marker keeps every other one and says that one is missing.
+    }
+    const text = JSON.stringify({ unnamed: some, places: rows, checksum: checksum(rows, some) });
+    if (Buffer.byteLength(text) > MARKER_BYTES) throw new Error();
+    return text;
+  };
+  /** The entries of a marker found at start, and whether it (or the one it replaced) named none. Throws when it is damaged. */
+  const markedPlaces = async (): Promise<{ readonly unnamed: boolean; readonly places: readonly IndexedPlace[] }> => {
+    // Two names: a crash between giving the marker its name and removing the temp one it was written under.
+    const text = await readBounded(dirtyPath, MARKER_BYTES, 2);
+    markerText = text;
+    if (text === OLDER_MARKER) return { unnamed: true, places: [] };
+    const saved = JSON.parse(text) as {
+      unnamed?: unknown;
+      places?: unknown;
+      checksum?: unknown;
+    } | null;
+    if (
+      saved === null ||
+      typeof saved.unnamed !== 'boolean' ||
+      !Array.isArray(saved.places) ||
+      saved.checksum !== checksum(saved.places, saved.unnamed)
+    )
+      throw new Error();
+    return { unnamed: saved.unnamed, places: saved.places.map(placeOf) };
+  };
+  /** A sighting beside what is held for the same object: the older origin stays, and a birth time they do not agree on is unknown (stricter). */
+  const joined = (before: IndexedPlace | undefined, place: IndexedPlace): IndexedPlace =>
+    before === undefined
+      ? place
+      : { ...before, birthNs: before.birthNs && before.birthNs === place.birthNs ? before.birthNs : 0n };
+  const readBounded = async (name: string, limit: number, links = 1): Promise<string> => {
     const file = await fs.openRead(name);
     try {
-      if (file.identity.kind !== 'file' || file.identity.links !== 1 || file.identity.size > limit) throw new Error();
+      if (file.identity.kind !== 'file' || file.identity.links > links || file.identity.size > limit) throw new Error();
       const bytes = await file.read(limit + 1);
       if (bytes.length > limit) throw new Error();
-      return JSON.parse(new TextDecoder().decode(bytes));
+      return new TextDecoder().decode(bytes);
     } finally {
       await file.close();
     }
   };
+  const read = async (name: string, limit: number): Promise<unknown> => JSON.parse(await readBounded(name, limit));
   const load = async (): Promise<void> => {
     if (!started) {
-      // An unreadable marker may already cover lost observations. Never erase that uncertainty in this epoch.
-      dirtyStart = await fs.identity(dirtyPath).then(
-        id => id !== undefined,
-        () => true,
-      );
+      // A marker this start cannot read whole may cover lost observations. Never erase that uncertainty in this epoch.
+      try {
+        if ((await fs.identity(dirtyPath)) !== undefined) {
+          const found = await markedPlaces();
+          // Held as pending and with the marker still armed: a crash before the next save ends finds the same entries again.
+          for (const place of found.places) pending.set(place.key, joined(pending.get(place.key), place));
+          marked = true;
+          newSightings = true;
+          unnamed = found.unnamed;
+          tell(unnamed ? REBUILT : REPLAYED, unnamed);
+        }
+      } catch {
+        dirtyStart = true;
+      }
       started = true;
     }
     if (dirtyStart) throw Object.assign(new Error(DIRTY_FAILURE), { code: 'FENCE_DIRTY' });
@@ -275,13 +360,23 @@ export function departedStore(fs: HostFs, home: string) {
       const mark = async (): Promise<void> => {
         if (synced || (!newSightings && !marked)) return;
         try {
-          if (!marked) {
+          const text = markerOf(changes);
+          if (!marked || (!dirtyStart && text !== markerText)) {
             if (dirtyStart) {
-              // Exclusive creation preserves an existing epoch even when its startup lookup failed.
-              await fs.writeNew(dirtyPath, '{"format":1}', 0o600).catch((error: unknown) => {
+              // This marker is never written again in this process, so it says itself that entries may be missing from it.
+              await fs.writeAtomic(limitPath, `${UNSURE}\n`, 0o600);
+              await parent.sync();
+              // Whole or not at all, and exclusive: an epoch already there stays even when its startup lookup failed.
+              const temp = `${dirtyPath}.${epoch}.tmp`;
+              await fs.unlink(temp).catch(() => undefined);
+              unnamed = true;
+              await fs.writeNew(temp, markerOf(changes), 0o600);
+              await fs.link(temp, dirtyPath).catch((error: unknown) => {
                 if ((error as { code?: string }).code !== 'EEXIST') throw error;
               });
-            } else await fs.writeAtomic(dirtyPath, '{"format":1}', 0o600);
+              await fs.unlink(temp);
+            } else await fs.writeAtomic(dirtyPath, text, 0o600);
+            markerText = text;
           }
           marked = true;
           await parent.sync();
@@ -296,11 +391,17 @@ export function departedStore(fs: HostFs, home: string) {
       };
       const clean = async (): Promise<void> => {
         if (!marked || dirtyStart) return;
+        if (unnamed) {
+          await fs.writeAtomic(limitPath, `${REBUILT}\n`, 0o600);
+          await parent.sync();
+        }
         await fs.unlink(dirtyPath).catch((error: unknown) => {
           if ((error as { code?: string }).code !== 'ENOENT') throw error;
         });
         // The name is already gone even if its directory flush fails: the next save must create it again.
         marked = false;
+        markerText = undefined;
+        unnamed = false;
         await parent.sync();
       };
       await mark();
@@ -311,7 +412,8 @@ export function departedStore(fs: HostFs, home: string) {
           // Bootstrap once in one bounded checkpoint; subsequent observations write only changed shards.
           const first = [...(known?.values() ?? [])];
           const text = first.length <= checkpointLimit ? checkpoint(first) : '';
-          if (corrupt.size === 0 && text !== '' && Buffer.byteLength(text) <= maxBytes) {
+          // Only while no shard says anything: a shard overrides the checkpoint, so an older row there would win at the next start.
+          if (corrupt.size === 0 && pages.size === 0 && text !== '' && Buffer.byteLength(text) <= maxBytes) {
             await write(path, text);
             for (const place of first) checkpointKeys.add(place.key);
             await parent.sync();
@@ -429,13 +531,28 @@ export function departedStore(fs: HostFs, home: string) {
           code: newSightings ? (marked ? 'FENCE_UNSAVED' : 'FENCE_MARKER') : 'FENCE_DEPARTED',
         });
   const store = {
-    /** Shutdown waits for queued saves; a failed save retains its marker and its original refusal. */
+    /**
+     * Shutdown waits for every queued save, also one queued while it waited, and then lets none begin: the process exits
+     * next, and a save it cuts off is a crash. A failed save retains its marker and its original refusal.
+     */
     async settle(): Promise<void> {
-      await tail;
+      for (let last: Promise<unknown> | undefined; last !== tail; ) {
+        last = tail;
+        await last;
+      }
+      store.stop();
+    },
+    stop(): void {
+      stopped = true;
+    },
+    /** The next start on the same disk object (a test, a restart inside one process) saves again. */
+    reopen(): void {
+      stopped = false;
     },
     /** Only after a kernel deletion of this exact, last-linked object; an absent old path is never proof. */
     forget(identity: FileIdentity): Promise<void> {
       const run = tail.then(async () => {
+        if (stopped) throw new Error(STOPPING);
         const key = keyOf(identity),
           before = known?.get(key);
         if (
@@ -465,6 +582,7 @@ export function departedStore(fs: HostFs, home: string) {
       readonly closed: ReadonlySet<bigint>;
     }> {
       const run = tail.then(async () => {
+        if (stopped) throw new Error(STOPPING);
         try {
           if (!witnessSized) {
             const soft = await fs.descriptorLimit?.().catch(() => undefined);
@@ -480,16 +598,7 @@ export function departedStore(fs: HostFs, home: string) {
             // A failed look still saw these private objects: persist them before returning the refusal.
             for (const place of places) {
               newSightings = true;
-              const before = pending.get(place.key);
-              pending.set(
-                place.key,
-                before === undefined
-                  ? place
-                  : {
-                      ...before,
-                      birthNs: before.birthNs && before.birthNs === place.birthNs ? before.birthNs : 0n,
-                    },
-              );
+              pending.set(place.key, joined(pending.get(place.key), place));
             }
             await save(pending, true);
             pending.clear();
@@ -499,7 +608,14 @@ export function departedStore(fs: HostFs, home: string) {
           const changes = pending;
           for (const [key, place] of changes) {
             if (place === undefined) known.delete(key);
-            else known.set(key, place);
+            else {
+              // Kept from a refused look or a cut-off save: it adds to the ledger, it never replaces a stricter entry. Only two
+              // KNOWN birth times that differ prove another object under a reused number: the one held is gone, the new one counts.
+              const before = known.get(key);
+              const kept = before !== undefined && !sameBirth(before, place) ? place : joined(before, place);
+              known.set(key, kept);
+              changes.set(key, kept);
+            }
           }
           const live = new Map(places.map(place => [place.key, place]));
           for (const [key, file] of witnesses) {
@@ -527,8 +643,9 @@ export function departedStore(fs: HostFs, home: string) {
             if (previous !== undefined && sameBirth(previous, place)) {
               if (!witnesses.has(place.key) && witnesses.size < witnessCeiling && witnessBudget-- > 0)
                 await witness(place);
-              if (previous.path !== place.path && sameCollection(previous.path, place.path)) {
-                const moved = { ...previous, path: place.path };
+              const moved = { ...previous, path: place.path };
+              // A new path that cannot be written waits: the entry held keeps the file private, and stays named in the marker.
+              if (previous.path !== place.path && sameCollection(previous.path, place.path) && writable(moved)) {
                 known.set(place.key, moved);
                 changes.set(place.key, moved);
               }
