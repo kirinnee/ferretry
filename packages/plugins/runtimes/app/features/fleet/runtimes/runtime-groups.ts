@@ -10,15 +10,10 @@
 import { loginWords } from '../../../lib/login-words.ts';
 import type { LoginView } from '@ferretry/plugin-logins/contract';
 import { isSupportedHarnessKey } from '../../../../contract/harness-words.ts';
-import {
-  type MachineView,
-  type RuntimeView,
-  isMachineMadeRuntimeName,
-  profileDisplayName,
-  runtimeToolName,
-} from '../../../../contract/index.ts';
+import type { MachineView, RuntimeView } from '../../../../contract/index.ts';
 import { runtimeUnavailableReason } from '../../../lib/account-picker-catalog.ts';
 import { madeByFerretry, notChosen } from '../../../lib/chosen-runtimes.ts';
+import { toolTitle } from '../../../lib/tool-title.ts';
 import { isDefaultRuntime } from './default-runtime-model.ts';
 import { harnessInstalled } from './runtimes-model.ts';
 
@@ -70,16 +65,6 @@ export interface LoginCards {
 }
 
 const isOff = ({ runtime }: LoginTool): boolean => runtime.disabled !== undefined;
-
-const toolTitle = (runtime: RuntimeView, onLogin: readonly RuntimeView[]): string => {
-  const tool = runtimeToolName(runtime);
-  if (!isMachineMadeRuntimeName(runtime) && runtime.namedByOwner === true) return `${tool} · ${runtime.name}`;
-  const twins = onLogin.filter(other => runtimeToolName(other) === tool);
-  if (twins.length < 2) return tool;
-  const profile = profileDisplayName(runtime.profile);
-  // Two on one profile have nothing but their names to tell them apart.
-  return `${tool} · ${twins.filter(other => other.profile === runtime.profile).length > 1 ? runtime.name : profile}`;
-};
 
 /** Every runtime once, under its login. The default leads its card and its card leads; else the daemon's own order. */
 export const loginCards = (

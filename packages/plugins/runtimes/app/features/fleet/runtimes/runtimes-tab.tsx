@@ -11,6 +11,7 @@
  */
 
 import { loginWords } from '../../../lib/login-words.ts';
+import { toolTitle } from '../../../lib/tool-title.ts';
 import { Fold, Loading } from '@ferretry/app/ui';
 import { daemonHomeHref } from '@ferretry/app';
 import {
@@ -19,7 +20,6 @@ import {
   profileDisplayName,
   RUNTIMES_PAGE,
   runtimeAccounts,
-  runtimeToolName,
   terminalSignInWords,
 } from '../../../../contract/index.ts';
 import { ChevronLeft, ChevronRight, Lock, Plus } from 'lucide-react';
@@ -149,7 +149,8 @@ function RuntimePage({
   const canLaunch = online && runtime.launch.available;
   const signInWords = terminalSignInWords(runtime.credential.store, word);
   const login = loginWords(data.runtimes.runtimes, data.credentials.logins).get(runtime.credential.id);
-  const spoken = `${login?.name ?? runtime.credential.id} in ${runtimeToolName(runtime)}`;
+  const title = toolTitle(runtime, data.runtimes.runtimes);
+  const spoken = `${login?.name ?? runtime.credential.id} in ${title}`;
   return (
     <section className="flex min-w-0 flex-col gap-4" data-runtime-page={runtime.name}>
       <div>
@@ -166,7 +167,7 @@ function RuntimePage({
         </Button>
         <h3 className="m-0 mt-2 break-words text-title font-semibold text-fg" data-runtime-title="">
           {login?.name}
-          <span className="block text-ui font-normal text-muted">in {runtimeToolName(runtime)}</span>
+          <span className="block text-ui font-normal text-muted">in {title}</span>
         </h3>
         <p className="m-0 mt-1 flex items-center gap-2 text-cell text-muted">
           <AccountStatus word={word} showLabel {...(signInWords === undefined ? {} : { label: signInWords })} />

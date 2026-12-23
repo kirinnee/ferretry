@@ -24,9 +24,9 @@ import {
   type RuntimeView,
   runtimeAccountsFrom,
   runtimeDisplayName,
-  runtimeToolName,
 } from '../../contract/index.ts';
 import { isSupportedHarnessKey, unsupportedHarnessSentence } from '../../contract/harness-words.ts';
+import { toolTitle } from './tool-title.ts';
 import { notChosen } from './chosen-runtimes.ts';
 import { type LoginWords, loginWords } from './login-words.ts';
 import type { RuntimesClient } from './client.ts';
@@ -122,7 +122,7 @@ export const pickerAccount = (
   wrapper: runtime.wrapper,
   displayName: runtimeDisplayName(runtime, others, accounts),
   ...loginWordsOf(loginNames.get(runtime.credential.id) ?? { name: runtime.credential.id }),
-  toolName: runtimeToolName(runtime),
+  toolName: toolTitle(runtime, others),
   kind: runtime.harness,
   ...(runtime.harnessDisplayName === undefined ? {} : { harnessDisplayName: runtime.harnessDisplayName }),
   credentialId: runtime.credential.id,

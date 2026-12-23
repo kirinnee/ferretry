@@ -19,9 +19,9 @@ import {
   type ComponentKind,
   type LayeredProfileView,
   profileDisplayName,
-  runtimeToolName,
 } from '../../../../contract/index.ts';
 import { loginWords } from '../../../lib/login-words.ts';
+import { toolTitle } from '../../../lib/tool-title.ts';
 import { useEffect, useId, useState } from 'react';
 import { Button, SelectBox } from '../../../ui.ts';
 import { type AccountCatalog, allComponents, useAccountCatalog } from '../components/account-catalog.ts';
@@ -255,7 +255,7 @@ function DetailPage(props: DetailProps) {
     const runtime = catalog.runtimes.runtimes.find(each => each.name === name);
     return runtime === undefined
       ? name
-      : `${logins.get(runtime.credential.id)?.name ?? name} in ${runtimeToolName(runtime)}`;
+      : `${logins.get(runtime.credential.id)?.name ?? name} in ${toolTitle(runtime, catalog.runtimes.runtimes)}`;
   };
   return (
     <>
