@@ -575,8 +575,8 @@ The report hooks are in the `fixed-layer` fingerprint, so a ferret launched befo
 Declared gaps: no `toolUseId` (Claude's `Notification` hook carries none, and `PermissionRequest` and `UserPromptSubmit`
 are not used yet), nothing is stored, and the Warden's detectors do not yet read the report as proof (it only brings the
 sweep forward). **Codex sends `turn-done`, `waiting-permission` and both compaction kinds** from four hooks that
-Ferretry approves in the launch command, on Codex 0.170 or newer once that executable has passed a check, so not in the first
-launch after a daemon start or a Codex update ([harness-dialogs.md](harness-dialogs.md)); it has no idle hook. The route,
+Ferretry approves in the launch command, on Codex 0.170 or newer once that executable has passed a check, so not in a
+launch in the daemon's first seconds or the first one after a Codex update ([harness-dialogs.md](harness-dialogs.md)); it has no idle hook. The route,
 the kinds and the Warden side here are the shared half.
 
 ## Declared gaps

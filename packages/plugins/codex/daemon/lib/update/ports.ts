@@ -23,8 +23,8 @@ export type HarnessStartupCheck = { readonly ok: true } | { readonly ok: false; 
 /**
  * ASKING THE CODEX BINARY ABOUT ITSELF — the one place this daemon runs `codex` outside a session.
  *
- * Only when somebody looks (Settings, `fy harness codex status`) or after an update, never at boot and never on a
- * timer. A launch's optional capability read is background-only. Each run has a throwaway `HOME` and a proxy that goes nowhere, so neither question can read a login or reach
+ * Only when somebody looks (Settings, `fy harness codex status`) or after an update, never on a timer. A launch's optional
+ * capability read is background-only; it is also made once, a few seconds after the daemon starts, for the first launch's sake. Each run has a throwaway `HOME` and a proxy that goes nowhere, so neither question can read a login or reach
  * the network.
  */
 export interface HarnessProbe {

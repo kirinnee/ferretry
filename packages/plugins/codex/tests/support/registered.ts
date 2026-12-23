@@ -35,6 +35,8 @@ export function registeredCodex(proxyStart?: SpawnPort['start'], clock?: KernelP
   let sleepFree = false;
   let nowMs = 0;
   let codexMissing = false;
+  /** The version the located Codex prints; absent, it can be neither identified nor read. */
+  let codexVersion: string | undefined;
   /** Every ferret home's `sessions` is a link into the history pool, so a launch is pooled (`CODEX_SQLITE_HOME`). */
   let sessionsPooled = false;
   /** The history pool is gone from now on (a record that says pooled can no longer be placed). */
@@ -206,6 +208,14 @@ export function registeredCodex(proxyStart?: SpawnPort['start'], clock?: KernelP
             stdout: queueAnswer.stdout,
           };
         }
+        const about: Record<string, string> = {
+          realpath: '/opt/bin/codex',
+          uname: 'Linux',
+          stat: '1:2:100:2026-12-20 01:00:00.000000001 +0000:2026-12-20 01:00:00.000000002 +0000',
+          '/opt/bin/codex': `codex-cli ${codexVersion ?? ''}`,
+        };
+        if (codexVersion !== undefined && about[program] !== undefined)
+          return { exitCode: 0, signal: null, stderr: '', stdout: about[program] };
         return {
           exitCode: 0,
           signal: null,
@@ -322,6 +332,10 @@ export function registeredCodex(proxyStart?: SpawnPort['start'], clock?: KernelP
     base,
     onSleep: (fn: () => void) => {
       sleepAction = fn;
+    },
+    /** The located Codex can be identified and prints this version. */
+    codexPrints: (version: string) => {
+      codexVersion = version;
     },
     /** Let the clock's sleep return at once (the catalog child's reaping grace sleeps). */
     freeSleep: () => {

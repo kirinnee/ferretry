@@ -75,6 +75,9 @@ const PIN_REFRESH_DELAY = seconds(30);
  * The read is one short child (about a second; the app-server exchange is capped at 10 s), so it does not need to wait.
  */
 const CATALOG_BOOT_DELAY = seconds(5);
+/** The job that asks the Codex on this host about Ferretry's report hooks, so that already the first ferret carries them. */
+const HOOKS_CHECK_JOB = 'codex-report-hooks-check';
+const HOOKS_CHECK_DELAY = seconds(5);
 
 export default implementDaemon(manifest, {
   build(ctx) {
@@ -225,6 +228,16 @@ export default implementDaemon(manifest, {
       id: CATALOG_JOB,
       schedule: { onceAfterStart: true, delay: CATALOG_BOOT_DELAY },
       run: async signal => await catalog.refresh(signal),
+    });
+    // The answer is kept by `probe` per executable, exactly as when a launch asks: this only asks before the first one does.
+    // The child runs on in the background; a check that could not be made is made again by a later launch.
+    kernel.jobs.add({
+      id: HOOKS_CHECK_JOB,
+      schedule: { onceAfterStart: true, delay: HOOKS_CHECK_DELAY },
+      run: async () => {
+        const location = await locate();
+        if (location.outcome === 'located') await probe.launchVersion(location.path, kernel.clock);
+      },
     });
 
     const start: typeof service.start = async request => {

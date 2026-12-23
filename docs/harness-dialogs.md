@@ -56,8 +56,9 @@ into each launch on Codex 0.170 or newer as one `-c hooks={…}` flag, and the s
 - **Asked first, per Codex executable.** The entry's form is Codex's own and undocumented. So once per executable, in the
   background (`daemon/adapters/report-hooks-check.ts`), Ferretry asks it (`hooks/list`, a home of the check's own with no
   login in it, every proxy pointed at nothing) whether it trusts exactly our four and not a stranger's hook beside them. Until
-  the answer is yes a launch carries none of the four; a no is said once in the log and is final for that executable. So the
-  first Codex ferret after a daemon start or a Codex update starts without them.
+  the answer is yes a launch carries none of the four; a no is said once in the log and is final for that executable. The
+  daemon asks a few seconds after it starts, so that already the first Codex ferret has them. A ferret started in those few
+  seconds, or first after a Codex update, starts without them.
 
 Declared limit: the hash covers our text, not the `curl` it runs. The text looks in `/usr/bin`, `/bin` and NixOS's system folder
 first, which only an administrator can write, and then on the ferret's `PATH`. On a machine with no `curl` in those folders, a
