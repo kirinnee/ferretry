@@ -139,6 +139,68 @@ describe('a start the machine cannot take yet waits in line', () => {
 });
 
 describe('its turn comes', () => {
+  test('a decision is remembered before a visible queue entry can be released while its journal write is pending', async () => {
+    const { f, decides } = lineFixture();
+    const journal = Promise.withResolvers<void>();
+    const unblocked = Promise.withResolvers<void>();
+    const releasing = Promise.withResolvers<void>();
+    let writing = false;
+    f.ports.history = async (_id, kind) => {
+      if (kind !== 'start.queued') return;
+      writing = true;
+      journal.resolve();
+      await unblocked.promise;
+    };
+    const harness = Object.assign(f.harness, {
+      runnerFor: async () => {
+        if (writing) releasing.resolve();
+        return 'tmux' as const;
+      },
+    });
+    f.ports.harness = () => harness;
+    const started = f.service.start(ASK, AGENT_ORIGIN);
+    await journal.promise;
+    const released = f.service.releaseQueued(ferretId('kid1'));
+    await releasing.promise; // runner selection follows the decision, before its serial launch waits for the journal
+    const decisionsBeforeJournal = decides();
+    unblocked.resolve();
+    expect((await started).ok).toBe(true);
+    expect((await released)?.result.ok).toBe(true);
+    expect(decisionsBeforeJournal).toBe(1);
+    expect(f.runner.starts).toBe(1);
+  });
+
+  test('a stop clears decision words immediately and a fast-mode retry cannot restore them after cancellation', async () => {
+    const { f, line } = lineFixture();
+    await f.service.start({ ...ASK, options: { fast: true } }, AGENT_ORIGIN);
+    const restored = new FerretsService(f.registry, f.tokens, f.ports);
+    restored.bindStartLine(line);
+    const entered = Promise.withResolvers<void>();
+    const unblock = Promise.withResolvers<void>();
+    let calls = 0;
+    let retryWait: unknown = 'not retried';
+    f.ports.decide = async () => {
+      if (++calls === 1) {
+        entered.resolve();
+        await unblock.promise;
+        return { allow: false, code: 'fast_unverified', reason: 'fast cannot be verified' };
+      }
+      retryWait = waitingOf(f, 'kid1');
+      return { allow: true };
+    };
+    const released = restored.releaseQueued(ferretId('kid1'));
+    await entered.promise;
+    await restored.stop(ferretId('kid1'), 'now', 'cancel while deciding');
+    const stopped = f.registry.summary(ferretId('kid1'));
+    unblock.resolve();
+    await released;
+    expect(stopped?.state).toBe('stopped');
+    expect(stopped?.waiting).toBeUndefined();
+    expect(retryWait).toBeUndefined();
+    expect(waitingOf(f, 'kid1')).toBeUndefined();
+    expect(f.runner.starts).toBe(0);
+  });
+
   for (const outcome of ['started', 'refused', 'launch-failed', 'thrown', 'stopped'] as const) {
     test(`a restored release keeps its queue words during the decision and clears them when ${outcome}`, async () => {
       const { f, line, files, machine } = lineFixture();

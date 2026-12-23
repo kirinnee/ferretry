@@ -11,7 +11,7 @@ import { PackFerrets } from '../../../../plugins/packs/daemon/adapters/ferrets.t
 import { startDecision } from '../../../../plugins/packs/daemon/lib/hooks.ts';
 import { additivesFixture } from '../unit/daemon/ferrets/additives-fixture.ts';
 
-const [directory, action, harness = 'claude-code'] = process.argv.slice(2);
+const [directory, action, harness = 'claude-code', scenario] = process.argv.slice(2);
 if (directory === undefined || action === undefined) throw new Error('missing lifecycle arguments');
 const id = ferretId('waiting-helper');
 const f = additivesFixture({ state: 'working' });
@@ -19,6 +19,17 @@ const packs = new PackFerrets(() => f.api);
 let decides = 0;
 let reads = 0;
 let refused = false;
+let checked: Pick<StartDecideInput, 'harness' | 'runtime' | 'login'> | undefined;
+const restoring = action === 'release' || action === 'refuse' || action === 'different-child';
+if (scenario !== undefined) {
+  f.ports.defaultRuntime = async () => (restoring ? 'new-default' : 'old-default');
+  f.ports.runtimeStart = async runtime => ({
+    ok: true,
+    harness: scenario === 'binding' && restoring ? 'codex' : harness,
+    login: scenario === 'binding' && restoring ? 'new-login' : 'old-login',
+    ...(scenario === 'alias' && runtime === 'work' ? { runtime: restoring ? 'new-id' : 'stable-id' } : {}),
+  });
+}
 const gate = new LaunchGate({
   source: {
     facts: async () => {
@@ -39,6 +50,7 @@ f.ports.stateHomeHolding = async () => undefined;
 f.ports.machineHold = () => ({ reason: 'memory', holdStarts: true, shedOptional: true });
 f.ports.decide = async (input: StartDecideInput) => {
   decides += 1;
+  checked = { harness: input.harness, runtime: input.runtime, login: input.login };
   const decision = await gate.decide(input);
   if (!decision.allow) return decision;
   return startDecision(await packs.parent('fern', input.ferret), {
@@ -70,15 +82,14 @@ const line = new StartLine({
   now: () => T0,
 });
 f.service.bindStartLine(line);
-if (action === 'release' || action === 'refuse' || action === 'different-child') {
+if (restoring) {
   f.registry.put(FerretRecordSchema.parse(JSON.parse(await readFile(recordFile, 'utf8'))));
   await line.rebuild([id]);
 } else {
   const queued = await f.service.start(
     {
       folder: '/work',
-      harness,
-      runtime: 'work',
+      ...(scenario === 'default' ? {} : scenario === undefined ? { harness, runtime: 'work' } : { runtime: 'work' }),
       by: 'ferret',
       parent: ferretId('fern'),
       options: { model: 'm', compactAt: 200_000 },
@@ -99,6 +110,15 @@ console.log(
     decides,
     reads,
     starts: f.runner.starts,
+    checked,
+    identity:
+      f.harness.launched[0] === undefined
+        ? undefined
+        : {
+            harness: f.harness.launched[0].harness,
+            runtime: f.harness.launched[0].runtime,
+            login: f.harness.launched[0].login,
+          },
     parts: f.harness.launched[0]?.parts ?? [],
     state: f.registry.get(id)?.state,
     result: result?.result,

@@ -3,9 +3,16 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-async function step(directory: string, action: string, harness: string) {
+async function step(directory: string, action: string, harness: string, scenario?: string) {
   const child = Bun.spawn(
-    [process.execPath, join(import.meta.dir, '../../support/queued-launch-process.ts'), directory, action, harness],
+    [
+      process.execPath,
+      join(import.meta.dir, '../../support/queued-launch-process.ts'),
+      directory,
+      action,
+      harness,
+      ...(scenario === undefined ? [] : [scenario]),
+    ],
     {
       stdout: 'pipe',
       stderr: 'pipe',
@@ -24,12 +31,51 @@ async function step(directory: string, action: string, harness: string) {
     reads: number;
     starts: number;
     parts: { kind: string; at?: number }[];
+    checked?: { harness: string; runtime?: string; login?: string };
+    identity?: { harness: string; runtime?: string; login?: string };
     state: string;
     queue: number;
     result?: { ok: boolean; error?: { code: string; reason: string } };
     history: { type: string; data: { reason?: string } }[];
   };
 }
+
+for (const scenario of ['default', 'alias']) {
+  test(`a changed ${scenario} keeps the canonical runtime admitted before the process restart`, async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'fy-queued-binding-'));
+    try {
+      await step(directory, 'queue', 'claude-code', scenario);
+      const result = await step(directory, 'release', 'claude-code', scenario);
+      const identity = {
+        harness: 'claude-code',
+        runtime: scenario === 'default' ? 'old-default' : 'stable-id',
+        login: 'old-login',
+      };
+      expect(result).toMatchObject({
+        decides: 1,
+        reads: 1,
+        starts: 1,
+        result: { ok: true },
+        checked: identity,
+        identity,
+      });
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+}
+
+test('a changed harness/login binding is refused plainly instead of checking one identity and launching another', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'fy-queued-binding-refusal-'));
+  try {
+    await step(directory, 'queue', 'claude-code', 'binding');
+    const result = await step(directory, 'release', 'claude-code', 'binding');
+    expect(result).toMatchObject({ starts: 0, state: 'stopped', result: { ok: false, error: { code: 'refused' } } });
+    expect(result.result?.error?.reason).toContain('runs the codex harness, not claude-code');
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 test('a different starting child still fills the parent width when the restored queued start is re-decided', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'fy-queued-width-'));
