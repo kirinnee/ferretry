@@ -7,7 +7,8 @@ import { foldFromSpend } from '../../../daemon/lib/analytics/spend-fold.ts';
  * made-up session: two requests of two lines each (the fold counts a request once), under one prompt.
  */
 
-const read = (over: Partial<Extract<SessionSpend, { status: 'read' }>> = {}): SessionSpend => ({
+type Measured = Extract<SessionSpend, { readonly turns: number }>;
+const read = (over: Partial<Measured> = {}): Measured => ({
   status: 'read',
   turns: 1,
   calls: 2,
@@ -57,10 +58,12 @@ describe('the Insights row from Context’s fold', () => {
     expect(refused(undefined)).toBe('transcript_unresolved');
     expect(refused({ spend: { status: 'pending', note: 'later' }, model: undefined })).toBe('transcript_unresolved');
     expect(refused({ spend: { status: 'unreadable', note: 'gone' }, model: undefined })).toBe('transcript_unreadable');
-    expect(refused({ spend: { ...read(), status: 'partial' }, model: undefined })).toBe('transcript_unreadable');
+    expect(refused({ spend: { ...read(), status: 'partial' as const }, model: undefined })).toBe(
+      'transcript_unreadable',
+    );
     expect(refused({ spend: read({ calls: 0 }), model: undefined })).toBe('no_usage_evidence');
     // A fold that cannot split the cache writes from the input is not guessed at.
-    const { cacheWriteInputTokens: _write, ...unsplit } = read() as Extract<SessionSpend, { status: 'read' }>;
-    expect(refused({ spend: unsplit as SessionSpend, model: undefined })).toBe('ambiguous_token_accounting');
+    const { cacheWriteInputTokens: _write, ...unsplit } = read();
+    expect(refused({ spend: unsplit, model: undefined })).toBe('ambiguous_token_accounting');
   });
 });

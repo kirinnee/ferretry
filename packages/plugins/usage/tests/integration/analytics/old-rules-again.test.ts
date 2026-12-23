@@ -66,6 +66,8 @@ const world = (
   parts: {
     listed: readonly AnalyticsIngestCandidate[];
     archived?: readonly string[];
+    /** The archived ferrets cannot be read back (their folders are there, the read answers nothing). */
+    archiveUnread?: true;
     spend: () => WholeSpend | undefined;
   },
 ) => {
@@ -77,7 +79,7 @@ const world = (
       archived: () => parts.archived ?? [],
       candidate: async id => {
         read.push(id);
-        return candidate(id, '2026-12-20T01:00:00.000Z');
+        return parts.archiveUnread === true ? undefined : candidate(id, '2026-12-20T01:00:00.000Z');
       },
     },
     folds: { foldFor: async (_id, aliasGroups) => foldFromSpend(parts.spend(), aliasGroups) },
@@ -176,10 +178,14 @@ describe('an answer over rows counted the old way', () => {
     const database = await seeded();
     // A third session, counted by this build, in an earlier period.
     const early = { ...candidate('new-1', '2026-12-10T01:00:00.000Z'), createdAt: '2026-12-10T00:00:00.000Z' };
-    const mixed = world(database, { listed: [early], archived: ['old-1', 'old-2'], spend: () => RIGHT });
-    // Only the early session is read again here: the old two wait (their ferrets are archived and `archived` names none).
-    const idle = world(database, { listed: [early], archived: [], spend: () => RIGHT });
-    await idle.service.ingest();
+    // Only the early session is counted by this build here: the old two wait (their archived ferrets cannot be read back).
+    const mixed = world(database, {
+      listed: [early],
+      archived: ['old-1', 'old-2'],
+      archiveUnread: true,
+      spend: () => RIGHT,
+    });
+    await mixed.service.ingest();
     expect(mixed.service.read().status.notCountedAgain).toBe(2);
     const { rows, now } = mixed.service.read();
     expect(
