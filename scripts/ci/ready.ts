@@ -22,10 +22,11 @@
  * Exit 0 ONLY when every part that must run ran to its end and was green. A part with no result (never started, killed, crashed)
  * is red. A red part does not stop the others. A preflight that exits 0 without printing its READY line is red too.
  */
-import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { cpus, loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { groupsWords, readDiff } from './preflight.ts';
+import { QUIET, QUIET_WAITS, groupsWords, readDiff } from './preflight.ts';
+import { BUN_TEST_FILE, sitFiles } from './sit-halves.ts';
 
 export type State = 'green' | 'red' | 'killed' | 'not-run' | 'skipped';
 
@@ -83,9 +84,33 @@ export const slotWaitOf = (log: string): SlotWait | undefined => {
 
 /** The file that makes the SIT lane run, or undefined: packages/cli, a SIT test, or a compile script. */
 export const COMPILE_SCRIPTS = /^scripts\/release\/compile(\.sh|-executable\.ts)$/u;
-export const sitReason = (changed: readonly string[]): string | undefined =>
+/**
+ * A SIT file is every file under a package's `/tests/sit/` folder that Bun takes as a test file, whatever its name. The rule has ONE owner,
+ * `scripts/ci/sit-halves.ts` (`sitFiles`, `BUN_TEST_FILE`), which CI deals the SIT jobs from: this is the same test for ONE path, not a second rule.
+ */
+export const isSitFile = (file: string): boolean =>
+  file.startsWith('packages/') && file.includes('/tests/sit/') && BUN_TEST_FILE.test(file);
+
+/** A file under a package's `tests/support/`, which the tests of every tier import. */
+const isSupportFile = (file: string): boolean => /^packages\/.*\/tests\/support\//u.test(file);
+
+/**
+ * The file that makes the SIT lane run, or undefined: packages/cli, a SIT test file, a compile script, or a changed support file that one of
+ * the SIT files (`sit`: path -> text) imports (by its path below `tests/support/`, extension left off).
+ */
+export const sitReason = (
+  changed: readonly string[],
+  sit: ReadonlyMap<string, string> = new Map(),
+): string | undefined =>
   changed.find(
-    file => /^packages\/cli\//u.test(file) || /\.sit\.test\.[cm]?[jt]sx?$/u.test(file) || COMPILE_SCRIPTS.test(file),
+    file =>
+      /^packages\/cli\//u.test(file) ||
+      isSitFile(file) ||
+      COMPILE_SCRIPTS.test(file) ||
+      (isSupportFile(file) &&
+        [...sit.values()].some(text =>
+          text.includes(file.replace(/^.*\/tests\//u, '').replace(/\.[cm]?[jt]sx?$/u, '')),
+        )),
   );
 
 /**
@@ -109,6 +134,8 @@ export const planParts = (input: {
   readonly full: readonly string[] | undefined;
   readonly changed: readonly string[] | undefined;
   readonly forceSit: boolean;
+  /** The SIT files of the checkout (path -> text): only read to tell whether a changed support file is imported by one of them. */
+  readonly sitSources?: ReadonlyMap<string, string>;
   readonly preflightArgs: readonly string[];
   /** The host's compile target for the SIT binary (`COMPILE_TARGETS`), when a compile script changed. */
   readonly compileTarget?: string;
@@ -138,8 +165,13 @@ export const planParts = (input: {
           dropEnv: ['CI', 'PRE_COMMIT_COLOR'],
           ...own,
         };
-  const reason = input.forceSit ? 'FY_READY_SIT=1' : input.changed === undefined ? undefined : sitReason(input.changed);
-  const compile = input.changed?.some(file => COMPILE_SCRIPTS.test(file)) === true;
+  const reason = input.forceSit
+    ? 'FY_READY_SIT=1'
+    : input.changed === undefined
+      ? undefined
+      : sitReason(input.changed, input.sitSources);
+  // SIT is compiled first whenever it runs, as CI's SIT leg is (it needs the compile job's binaries): no SIT file is run "softer" for lack of one.
+  const compile = reason !== undefined;
   const sit: Part =
     input.changed === undefined && !input.forceSit
       ? broken('sit', 'SIT', 'the diff could not be read, so it is not known whether SIT is asked')
@@ -148,7 +180,8 @@ export const planParts = (input: {
             id: 'sit',
             title: 'SIT',
             start: 'beside',
-            skipped: 'not asked: no packages/cli, *.sit.test or compile script in the diff',
+            skipped:
+              'not asked: no packages/cli, tests/sit file, support file a SIT file imports, or compile script in the diff',
           }
         : {
             id: 'sit',
@@ -247,6 +280,19 @@ export const judge = (parts: readonly Part[], results: ReadonlyMap<string, Resul
   };
 };
 
+/** The groups the preflight found red beside others and green when run again alone (its `⚠️  N group(s) were red beside others and GREEN alone` block). */
+export const greenAloneOf = (log: string): readonly string[] => {
+  const lines = log.split('\n');
+  const at = lines.findIndex(line => /group\(s\) were red beside others and GREEN alone/u.test(line));
+  if (at < 0) return [];
+  const list: string[] = [];
+  for (const line of lines.slice(at + 1)) {
+    if (!line.startsWith('   - ')) break;
+    list.push(line.slice(5));
+  }
+  return list;
+};
+
 /** The lines a green preflight lists after "NOT everything in this diff is judged". */
 export const notJudgedOf = (log: string): readonly string[] => {
   const lines = log.split('\n');
@@ -313,6 +359,19 @@ const changedFiles = (): readonly string[] | undefined => {
   return diff.ok ? [...diff.changed, ...diff.deleted] : undefined;
 };
 
+/** The text of every SIT file of this checkout, read only when a changed file under tests/support might be imported by one. */
+const sitSources = (): ReadonlyMap<string, string> => {
+  const texts = new Map<string, string>();
+  for (const file of sitFiles('.')) {
+    try {
+      texts.set(file, readFileSync(file, 'utf8'));
+    } catch {
+      // a listed file that cannot be read cannot import anything; the SIT lane itself still runs if the file itself changed
+    }
+  }
+  return texts;
+};
+
 /** The hooks of one of `gate-hooks.ts`'s lists; `undefined` when the script failed (never an empty list that reads as "nothing to run"). */
 const listOf = (mode: 'alone' | 'full'): readonly string[] | undefined =>
   sh(['bun', 'scripts/ci/gate-hooks.ts', mode])?.split('\n').filter(Boolean);
@@ -354,6 +413,8 @@ export interface Run {
   readonly seconds: number;
   /** What a green preflight said it did NOT judge (its `   - ` lines): READY says how many. */
   readonly notJudged: readonly string[];
+  /** Groups red beside others and green alone: what load did, said at the end so that nobody reads it as a clean run. */
+  readonly greenAlone: readonly string[];
   /** The tests SIT skipped, by name (`(skip)` lines of its log). */
   readonly sitSkipped: readonly string[];
 }
@@ -373,6 +434,8 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
   for (const part of parts) if (part.command === undefined) options.log(`➖ ${part.id}: ${part.skipped ?? ''}`);
 
   const results = new Map<string, Result>();
+  /** Parts that could not even start: they leave no result, and count as ended for the preflight that waits to be alone. */
+  const notStarted = new Set<string>();
   const running = new Map<string, Promise<void>>();
   let loadMax = 0;
   let memMin: number | undefined;
@@ -394,9 +457,14 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
         ...process.env,
         FY_CI_SETUP_DONE: '1',
         CI: 'true',
+        // Where the preflight and this run talk about the one thing they must agree on: when a red group may be run again ALONE (see below).
+        ...(options.serial === true ? {} : { FY_READY_QUIET_DIR: dir }),
         ...part.env,
       };
       for (const name of part.dropEnv ?? []) delete env[name];
+      // The old way has nothing beside the preflight: even a variable this process itself inherited (a check run inside a check, a test of this
+      // file inside the preflight of another) must not tell it to wait for a quiet that no one writes.
+      if (options.serial === true) delete env.FY_READY_QUIET_DIR;
       child = Bun.spawn([...part.command], {
         env,
         stdout: fd,
@@ -406,6 +474,7 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
       // A part that cannot even start leaves no result: the table says NOT RUN and the run is red.
       closeSync(fd);
       options.log(`❌ ${part.id} could not start: ${error instanceof Error ? error.message : String(error)}`);
+      notStarted.add(part.id);
       return;
     }
     running.set(
@@ -455,6 +524,7 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
       slowFiles: results.has('preflight') ? slowFilesOf(logOf('preflight')) : [],
       seconds,
       notJudged: results.has('preflight') ? notJudgedOf(logOf('preflight')) : [],
+      greenAlone: results.has('preflight') ? greenAloneOf(logOf('preflight')) : [],
       sitSkipped: results.has('sit')
         ? logOf('sit')
             .split('\n')
@@ -487,30 +557,50 @@ export const runParts = async (parts: readonly Part[], options: RunOptions): Pro
   if (early.length > 0 && first !== undefined) await Bun.sleep(options.firstGapMs ?? 3000);
   if (first !== undefined) launch(first, undefined);
   let sawFull = false;
+  let lastLook = 0;
   // The others start beside the groups while the server has room (looked at at every look, one start per look, since a start changes
   // the load), and in any case the moment the groups end.
   const waiting = parts.filter(
     part =>
       (part.start === 'beside' || (part.start === 'first' && !early.includes(part))) && part.command !== undefined,
   );
+  // A RED GROUP IS RUN AGAIN ALONE (scripts/ci/rerun-alone.ts), and "alone" means nothing else of this check runs beside it. The preflight writes
+  // QUIET_WAITS when it has such a group; from then on the parts that were waiting for room start at once (the preflight is idle, so the room is
+  // there), and QUIET is written when every other part has ended. A check with no red group never writes either file, so it adds no second.
+  const quietWaits = join(dir, QUIET_WAITS);
+  const quiet = join(dir, QUIET);
+  const watcher = setInterval(() => {
+    if (!existsSync(quietWaits) || existsSync(quiet)) return;
+    const others = parts.filter(part => part.command !== undefined && part.id !== first?.id);
+    // A part that could not even start is as ended as one that ran to its end: waiting for it would hold the preflight for its whole limit.
+    if (waiting.length === 0 && others.every(part => results.has(part.id) || notStarted.has(part.id)))
+      writeFileSync(quiet, '');
+  }, 500);
   while (waiting.length > 0) {
     const load = options.load();
     sample();
     const groups = first === undefined ? undefined : running.get(first.id);
-    const groupsDone = first === undefined || groups === undefined || results.has(first.id);
+    const groupsDone =
+      first === undefined || groups === undefined || results.has(first.id) || existsSync(join(dir, QUIET_WAITS));
     const waited = sawFull ? Math.round((Date.now() - t0) / 1000) : undefined;
+    const lookNow = Date.now() - lastLook >= options.lookMs;
     if (groupsDone) for (const part of waiting.splice(0)) launch(part, waited);
-    else if (hasRoom(load, options.cores)) {
-      const next = waiting.shift();
-      if (next !== undefined) launch(next, waited);
-    } else sawFull = true;
-    if (waiting.length > 0) await Promise.race([Bun.sleep(options.lookMs), groups ?? Bun.sleep(options.lookMs)]);
+    else if (lookNow) {
+      lastLook = Date.now();
+      if (hasRoom(load, options.cores)) {
+        const next = waiting.shift();
+        if (next !== undefined) launch(next, waited);
+      } else sawFull = true;
+    }
+    // A short wait, so that the preflight's "I need to be alone" is answered in a second; the looks themselves stay every `lookMs`.
+    if (waiting.length > 0) await Promise.race([Bun.sleep(Math.min(options.lookMs, 1000)), groups ?? Bun.sleep(1000)]);
   }
   const sampler = setInterval(sample, options.lookMs);
   try {
     await Promise.all(running.values());
   } finally {
     clearInterval(sampler);
+    clearInterval(watcher);
   }
   return finish();
 };
@@ -520,6 +610,7 @@ const main = async (): Promise<number> => {
     alone: listOf('alone'),
     full: listOf('full'),
     changed: changedFiles(),
+    sitSources: sitSources(),
     forceSit: process.env.FY_READY_SIT === '1',
     preflightArgs: process.argv.slice(2),
     compileTarget: compileTarget(),
@@ -548,6 +639,10 @@ const main = async (): Promise<number> => {
         .map(line => `   ${line}`)
         .join('\n')}`,
     );
+  if (run.greenAlone.length > 0)
+    console.log(
+      `Red beside others, GREEN when run again alone (load, not the change; both results are in the preflight log):\n${run.greenAlone.map(line => `   - ${line}`).join('\n')}`,
+    );
   if (run.notJudged.length > 0)
     console.log(`NOT judged here (the preflight's own list):\n${run.notJudged.map(line => `   - ${line}`).join('\n')}`);
   console.log(
@@ -555,8 +650,13 @@ const main = async (): Promise<number> => {
   );
   for (const line of run.slowFiles) console.log(`   slow file: ${line}`);
   console.log(
-    run.verdict.ok && run.notJudged.length > 0
-      ? `${run.verdict.last} (${String(run.notJudged.length)} not judged)`
+    run.verdict.ok && (run.notJudged.length > 0 || run.greenAlone.length > 0)
+      ? `${run.verdict.last} (${[
+          run.notJudged.length > 0 ? `${String(run.notJudged.length)} not judged` : '',
+          run.greenAlone.length > 0 ? `${String(run.greenAlone.length)} group(s) green only alone` : '',
+        ]
+          .filter(word => word !== '')
+          .join(', ')})`
       : run.verdict.last,
   );
   return run.verdict.ok ? 0 : 1;
