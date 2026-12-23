@@ -291,6 +291,8 @@ export function VoiceModeSession({
   useEffect(() => echoSession(counts => console.info('[voice-mode] echo', counts)), []);
   // The person's Mute is the shared session's, so a stream reopened under the same session keeps it.
   const { muted: userMuted, replyMuted } = useVoiceMode(store, ferretId);
+  const userMutedNow = useRef(userMuted);
+  userMutedNow.current = userMuted;
   /** Whether the machine has a turn in flight (the person talking, or their words being finished), from its last snapshot. */
   const [inFlight, setInFlight] = useState(false);
   const [behind, setBehind] = useState(false);
@@ -536,6 +538,8 @@ export function VoiceModeSession({
     setDrafts([]);
     const mic = createMic();
     micRef.current = mic;
+    // The new connection starts with the Mute that is on screen now; later changes are told below, once each.
+    applied.current = userMutedNow.current;
     const opened = openVoiceStream(
       client,
       {
@@ -681,6 +685,7 @@ export function VoiceModeSession({
         },
       },
       {
+        muted: userMutedNow.current,
         ...(player === undefined ? {} : { player }),
         // Talking over the machine's voice stops it. Under the phone's own voice the page hears the real sound (`local`) while
         // zeros go upstream; the same 300 ms of speech stops it once the echo check has passed.
@@ -751,7 +756,7 @@ export function VoiceModeSession({
     if (reading) setInterrupted(false);
   }, [reading]);
 
-  // The machine is told once per change; the first unit of a stream starts unmuted.
+  // The machine is told once per change; a new connection was told what is on screen when it was opened.
   useEffect(() => {
     if (applied.current === muted) return;
     applied.current = muted;

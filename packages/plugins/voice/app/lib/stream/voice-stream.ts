@@ -116,6 +116,11 @@ export interface VoiceStreamEvents {
 }
 
 export interface VoiceStreamOptions {
+  /**
+   * Whether the person has the microphone muted NOW: the microphone starts so, from its first unit. Every connection has a new
+   * microphone that knows nothing of the last one, so a chat that is not told starts MUTED. A test or a dictation has no Mute on screen: live.
+   */
+  readonly muted?: boolean;
   /** Where the machine's sound is played. Required for a stream that asked for the reply voice. */
   readonly player?: ReplyPlayer;
   /** Milliseconds, monotonic. A suite supplies its own. */
@@ -249,6 +254,10 @@ export function openVoiceStream(
   const words = new WordsAssembler();
   let echo: string | undefined;
   let control: StreamControl = 'none';
+  if (options.muted ?? start.purpose === 'chat') {
+    control = 'muted';
+    mic.setMuted(true);
+  }
   let unitsSent = 0;
   let sentBytes = 0;
   let receivedBytes = 0;
