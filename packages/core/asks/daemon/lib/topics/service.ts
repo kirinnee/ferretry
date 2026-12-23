@@ -202,7 +202,12 @@ interface StoredAgenda {
 interface CreateOptions {
   readonly wake?: number | undefined;
   readonly raiseKey?: string | undefined;
-  readonly near?: { readonly reason: string | undefined; readonly sentence: () => Promise<string | undefined> };
+  readonly near?: {
+    readonly reason: string | undefined;
+    readonly sentence: () => Promise<string | undefined>;
+    /** What else is compared with it besides the writer's own items: the topic an agenda is on. Creates on it go one at a time. */
+    readonly scope?: string;
+  };
 }
 
 export class TopicsService {
@@ -263,21 +268,23 @@ export class TopicsService {
     return await this.nearOpen(by, 'topic', undefined);
   }
 
-  /** The open topics or agendas `by` raised (agendas: only on the topic named), newest first, at most 50. */
+  /**
+   * What a new topic or agenda of `by` may repeat. Topics: its own open ones. Agendas: the open ferret-made agendas of ANY ferret on the topic
+   * (the topic is in the query, so nothing is cut before the topic is looked at). A plugin's or the machine's agenda is never compared.
+   */
   async nearOpen(by: string, kind: 'topic' | 'agenda', topic: string | undefined): Promise<readonly NearCandidate[]> {
-    const rows = await this.deps.store.rows<{
-      id: number;
-      title: string;
-      why: string;
-      raiser: string;
-      topic_id: number | null;
-    }>({
-      sql: "SELECT a.id, a.title, a.why, a.raiser, o.topic_id FROM asks a LEFT JOIN ask_objects o ON o.ask_id = a.id WHERE a.raiser = ? AND a.state = 'open' AND a.kind = ? ORDER BY a.id DESC LIMIT 50",
-      params: [by, kind],
-    });
-    return rows
-      .filter(row => topic === undefined || (row.topic_id !== null && idText(row.topic_id) === topic))
-      .map(row => ({ id: idText(row.id), title: row.title, ask: row.why, from: row.raiser, card: topic }));
+    const rows = await this.deps.store.rows<{ id: number; title: string; why: string; raiser: string }>(
+      kind === 'agenda' && topic !== undefined
+        ? {
+            sql: "SELECT a.id, a.title, a.why, a.raiser FROM asks a JOIN ask_objects o ON o.ask_id = a.id WHERE o.topic_id = ? AND a.kind = 'agenda' AND a.state = 'open' AND a.raised_by = 'agent' AND a.raise_key IS NULL ORDER BY a.id DESC LIMIT 50",
+            params: [Number(topic.slice(1))],
+          }
+        : {
+            sql: "SELECT id, title, why, raiser FROM asks WHERE raiser = ? AND kind = ? AND state = 'open' AND raised_by = 'agent' AND raise_key IS NULL ORDER BY id DESC LIMIT 50",
+            params: [by, kind],
+          },
+    );
+    return rows.map(row => ({ id: idText(row.id), title: row.title, ask: row.why, from: row.raiser, card: topic }));
   }
 
   /** Creates an agenda on a topic: the topic must exist and be open, and the writer is the owner, the topic's lead or the topic's own raiser. */
@@ -341,6 +348,7 @@ export class TopicsService {
         ? {
             near: {
               reason: parsed.newItem?.reason,
+              scope: agenda.topic,
               sentence: async () => {
                 const verdict = nearItem(
                   { title: agenda.title, ask: agenda.premise, from: by, card: agenda.topic },
@@ -1196,7 +1204,10 @@ export class TopicsService {
         return made;
       })) as { id: AskId; etag: string };
     // A ferret's creates go one at a time, so two at once cannot both pass the near check before either is written.
-    return options.near === undefined ? await run() : await this.#creates.run(by, run);
+    const near = options.near;
+    if (near === undefined) return await run();
+    const byFerret = async () => await this.#creates.run(`ferret:${by}`, run);
+    return near.scope === undefined ? await byFerret() : await this.#creates.run(`topic:${near.scope}`, byFerret);
   }
 
   /** The one INSERT of an object; `undefined` when a statement's guard refused it (the ferret's cap, or a key somebody took first). */

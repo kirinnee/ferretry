@@ -107,12 +107,11 @@ describe('a file written by the program of today', () => {
     expect(done.status).toBe(200);
     const item = (await rig.service().show('A1' as never)) as unknown as {
       why: string;
-      finished?: { answered: boolean };
       state: string;
     };
     expect(item.state).toBe('open');
     expect(item.why).toContain('You chose Home server');
-    expect(item.finished).toEqual({ answered: true });
+    expect(await rig.service().finishedAmong(['A1', 'A2'] as never)).toEqual(['A1'] as never);
     expect(await type('A1')).toBe('notice');
   });
 

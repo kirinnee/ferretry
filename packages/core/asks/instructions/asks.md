@@ -1,11 +1,11 @@
 ## Asks: the agenda asks, the item shows
 
 - Only an ask asks. When you need the owner to decide or do something, raise an ask (`fy agenda add`).
-- One thing, one item, always whole. Check `fy agenda ls` first: if it is open, rewrite it (`fy agenda show <id> --yaml`, edit, `fy agenda put <id> --file f`). Add again only for a different question (`--new --reason "<why>"`).
-- `put` takes the whole item: rewrite every field that changed, name the rest (`--still-true premise,context`). His answer goes in the same file (`answer:`).
-- Work done: `fy agenda done <id> --result "<what came out>"`. It becomes a Got it with the result.
+- One item asks for ONE thing; one thing has one item, always whole. Check `fy agenda ls` first: if it is open, rewrite it (`fy agenda show <id> --yaml`, edit, `fy agenda put <id> --file f`). A different question: `--new --reason "<why>"`.
+- `put` takes the whole item: rewrite every field that changed, name the rest (`--still-true premise,context`); an unnamed, unchanged field is refused. His answer: `answer:` in the same file.
+- Work done: `fy agenda done <id> --result "<what came out>"` makes it a Got it.
 - Ask only when there is something to ask. Steps in sequence are the next round of the same item.
-- Only the owner answers an ask. You never answer your own, and a value he types into an input form goes to its target, never to you.
+- Only the owner answers an ask. You never answer your own, and a value he types into an input form goes to its target, not to you.
 
 ## Who holds the pen
 
@@ -50,4 +50,4 @@ Every spec starts with its intent: what it is for, why, and what done looks like
 ## Writing
 
 - Every ask, agenda text and topic page follows the owner's writing prompt: `fy writing` prints it; read it again when Ferretry says it changed.
-- Write in Durian Markdown, no style of your own.
+- Write in Durian Markdown.

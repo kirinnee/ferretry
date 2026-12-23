@@ -340,6 +340,7 @@ export class AsksService {
       // read-scoped: none — AskSearch opens the vault's read scope itself and answers masked text only
       search: (query, options) => this.#search.search(query, options),
       show: ref => this.show(ref),
+      finishedAmong: refs => this.finishedAmong(refs),
       child: ((ref: AskRef, which: AskChild, query?: AskChildQuery) =>
         this.child(ref, which, query)) as AsksApiV2['child'],
     };
@@ -370,12 +371,21 @@ export class AsksService {
       throw new AskRefusedError('a standing ask is a notice or a task', 'invalid');
     if (near?.reason !== undefined && !storableText(near.reason))
       throw new AskRefusedError(UNSTORABLE_TEXT_MESSAGE, 'invalid');
-    const digest = digestOf('raise', [parsed, raiseKey ?? null, mode ?? null, near?.reason ?? null]);
+    // The digest of a raise with no reason is exactly the one the program of today wrote, so a retry of a lost response still matches it.
+    const digest = digestOf(
+      'raise',
+      near?.reason === undefined
+        ? [parsed, raiseKey ?? null, mode ?? null]
+        : [parsed, raiseKey ?? null, mode ?? null, near.reason],
+    );
     const run = async (): Promise<AskRef> =>
       (await this.#once(by, requestId, digest, () =>
         this.#raise(by, requestId, digest, parsed, raiseKey, mode, near),
       )) as AskRef;
-    return near === undefined ? await run() : await this.#raises.run(by, run);
+    if (near === undefined) return await run();
+    // One at a time per ferret and per card (the card first, always), so two ferrets on one card cannot both pass the check.
+    const byFerret = async (): Promise<AskRef> => await this.#raises.run(`ferret:${by}`, run);
+    return near.card === undefined ? await byFerret() : await this.#raises.run(`card:${near.card}`, byFerret);
   }
 
   notify(caller: string, input: NoticeInput, meta: RaiseMeta): Promise<AskRef> {
@@ -1584,11 +1594,24 @@ export class AsksService {
     if (!parsed.success) return undefined;
     const row = await this.#deps.store.ask(idNumber(parsed.data));
     if (row === undefined) return undefined;
-    const full = toFull(row, this.#deps.clock.now());
-    if (row.kind !== 'notice' || row.state !== 'open') return full;
-    const last = await this.#deps.store.rows<{ content_json: string }>(planLastVersion(row.id));
-    const mark = finishedOf(last[0]?.content_json);
-    return mark === undefined ? full : { ...full, finished: mark };
+    return toFull(row, this.#deps.clock.now());
+  }
+
+  /**
+   * Which of these asks are open notices their ferret finished (they wait for the owner's Got it). Read by Tidy through this port only:
+   * no list row, no `show` and no wire shape carries the fact, so an older app parses every page and every ask as before.
+   */
+  async finishedAmong(refs: readonly AskRef[]): Promise<readonly AskRef[]> {
+    const found: AskRef[] = [];
+    for (const ref of refs.slice(0, 200)) {
+      const parsed = AskIdSchema.safeParse(ref);
+      if (!parsed.success) continue;
+      const row = await this.#deps.store.ask(idNumber(parsed.data));
+      if (row === undefined || row.kind !== 'notice' || row.state !== 'open') continue;
+      const last = await this.#deps.store.rows<{ content_json: string }>(planLastVersion(row.id));
+      if (finishedOf(last[0]?.content_json) !== undefined) found.push(ref);
+    }
+    return found;
   }
 
   /**
