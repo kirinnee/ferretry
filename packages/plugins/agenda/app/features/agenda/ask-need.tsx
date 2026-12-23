@@ -105,7 +105,8 @@ export function AskNeed({
   note,
 }: AskNeedProps) {
   /** Answers that say what they mean are a list, one under the other; bare ones (Yes, No) stay on one row. */
-  const listed = choices.some(choice => choice.detail !== undefined) || choices.length > 3;
+  const listed =
+    choices.some(choice => choice.detail !== undefined || choice.arrow !== undefined) || choices.length > 3;
   return (
     <section aria-label="What I need from you" className="fy-ask-need" data-ask-answer="">
       <div className="fy-ask-part__head">

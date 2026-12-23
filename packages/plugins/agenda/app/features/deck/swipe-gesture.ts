@@ -35,7 +35,9 @@ export const startsOnInteractive = (target: EventTarget | null): boolean =>
 export const ownsKeys = (target: EventTarget | null): boolean =>
   target instanceof HTMLElement &&
   (target.isContentEditable ||
-    target.closest('input, textarea, select, [contenteditable="true"], [role="menu"], [role="listbox"]') !== null);
+    target.closest(
+      'input, textarea, select, [contenteditable="true"], [role="menu"], [role="menuitem"], [role="listbox"], [role="dialog"], [role="slider"]',
+    ) !== null);
 
 export type Lock = 'sideways' | 'vertical';
 

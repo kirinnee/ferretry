@@ -4,12 +4,14 @@
  * the owner leaves (X, the page, a hidden tab) or gives the next answer; Undo sends none. Pure machinery: the clock and the
  * send are injected, so every path is proved without waiting.
  *
- * The words typed with the answer leave the message box when the answer is held and come back through `restore` on Undo, on a
- * refusal and when nobody knows whether the answer arrived — the caller owns that, this file only says which of the three it was.
+ * A held answer carries no words (a card is swiped only when its message box is empty), so there is nothing to give back: `restore`
+ * only says which of three things happened — Undo, a refusal, or "nobody knows whether it arrived".
  */
 
 /** How long an answer waits, undoable, before it is sent. */
 export const UNDO_WINDOW_MS = 5_000;
+/** The most that leaving waits for an answer the device cannot store (a round's reply has no outbox). */
+export const LEAVE_WAIT_MS = 5_000;
 
 /** What the machine said: it has the answer, or maybe it has (the line dropped): the owner is told, never retried silently. */
 export type SendOutcome = 'sent' | 'maybe';
@@ -23,9 +25,12 @@ export type Returned =
 export interface HeldAnswer {
   /** The words the owner sees: "Sent: Home server". */
   readonly sentence: string;
-  /** Sends it to the machine. Called at most once. Rejects with the machine's own sentence. */
-  readonly send: () => Promise<SendOutcome>;
-  /** The card is back with its words (and the box with what was typed). */
+  /**
+   * Sends it to the machine. Called at most once. `stored` is called when the device has taken the answer over (the outbox has it, so
+   * a closed tab no longer loses it); an answer with no outbox never calls it. Rejects with the machine's own sentence.
+   */
+  readonly send: (stored: () => void) => Promise<SendOutcome>;
+  /** The item is back with its card. */
   readonly restore: (returned: Returned) => void;
   /** The machine took it. */
   readonly settled?: (outcome: SendOutcome) => void;
@@ -46,31 +51,45 @@ export interface UndoHold {
   readonly hold: (answer: HeldAnswer) => void;
   /** Takes the waiting answer back, unsent. `false` when nothing waits (or it is already on its way). */
   readonly undo: () => boolean;
-  /** Sends the waiting answer now. Resolves when the machine has answered (or at once when nothing waits). */
+  /** Sends the waiting answer now. Resolves when EVERY answer in flight has been answered by the machine. */
   readonly flush: () => Promise<void>;
+  /**
+   * Sends the waiting answer now and resolves as soon as every answer in flight is stored on this device, or settled — or after `ms`,
+   * whichever comes first. `'late'`: the time ran out with an answer neither stored nor settled (the item may still be open).
+   */
+  readonly leave: (ms?: number) => Promise<'done' | 'late'>;
   /** The sentence of the answer in the window, or `undefined`. */
   readonly waiting: () => string | undefined;
   /** Called on every change of what waits. */
   readonly subscribe: (listener: () => void) => () => void;
 }
 
+interface Flight {
+  readonly run: Promise<void>;
+  readonly stored: Promise<void>;
+}
+
 export const createUndoHold = (clock: HoldClock = REAL_CLOCK, windowMs: number = UNDO_WINDOW_MS): UndoHold => {
   let held: { answer: HeldAnswer; timer: unknown } | undefined;
-  const sending = new Set<Promise<void>>();
+  const flights = new Set<Flight>();
   const listeners = new Set<() => void>();
   const tell = (): void => {
     for (const listener of [...listeners]) listener();
   };
 
   /** Takes the waiting answer out of the window (so it can never be sent twice) and sends it. */
-  const sendHeld = (): Promise<void> => {
+  const sendHeld = (): void => {
     const taken = held;
-    if (taken === undefined) return Promise.all([...sending]).then(() => undefined);
+    if (taken === undefined) return;
     held = undefined;
     clock.clear(taken.timer);
     tell();
-    const run = taken.answer
-      .send()
+    let markStored: () => void = () => undefined;
+    const stored = new Promise<void>(resolve => {
+      markStored = resolve;
+    });
+    const run: Promise<void> = taken.answer
+      .send(markStored)
       .then(
         outcome => {
           if (outcome === 'maybe') taken.answer.restore({ why: 'maybe' });
@@ -85,15 +104,20 @@ export const createUndoHold = (clock: HoldClock = REAL_CLOCK, windowMs: number =
                 : 'The machine did not take that answer.',
           }),
       )
-      .finally(() => sending.delete(run));
-    sending.add(run);
-    return run;
+      .finally(() => {
+        markStored();
+        flights.delete(flight);
+      });
+    const flight: Flight = { run, stored };
+    flights.add(flight);
   };
+
+  const allSettled = (): Promise<void> => Promise.all([...flights].map(flight => flight.run)).then(() => undefined);
 
   return {
     hold: answer => {
-      void sendHeld();
-      held = { answer, timer: clock.set(() => void sendHeld(), windowMs) };
+      sendHeld();
+      held = { answer, timer: clock.set(sendHeld, windowMs) };
       tell();
     },
     undo: () => {
@@ -105,7 +129,21 @@ export const createUndoHold = (clock: HoldClock = REAL_CLOCK, windowMs: number =
       taken.answer.restore({ why: 'undo' });
       return true;
     },
-    flush: sendHeld,
+    flush: () => {
+      sendHeld();
+      return allSettled();
+    },
+    leave: async (ms = LEAVE_WAIT_MS) => {
+      sendHeld();
+      const all = Promise.all([...flights].map(flight => flight.stored)).then((): 'done' => 'done');
+      let timer: unknown;
+      const late = new Promise<'late'>(resolve => {
+        timer = clock.set(() => resolve('late'), ms);
+      });
+      const result = await Promise.race([all, late]);
+      clock.clear(timer);
+      return result;
+    },
     waiting: () => held?.answer.sentence,
     subscribe: listener => {
       listeners.add(listener);
