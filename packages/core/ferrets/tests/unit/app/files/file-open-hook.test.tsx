@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, setSystemTime } from 'bun:test';
 import { FERRETS_PROVIDED_APP_HOOKS, FERRETS_FILE_OPEN_HOOK, isFerretsFileOpen } from '../../../../contract/index.ts';
 import { createFileOpen } from '../../../../app/features/files/file-open-hook.ts';
 import { useFileOpenRequest } from '../../../../app/features/files/open-request.ts';
@@ -61,6 +61,25 @@ describe('ferrets.file-open', () => {
     });
     expect(answer).toBeFalse();
     expect(shown(renderer)).toBe('-');
+  });
+
+  it('should be heard by a panel that mounts because of the click, and not by one that mounts long after', () => {
+    // A Files pane that was never shown is mounted BY the click that asks for the file: its first render comes after the request.
+    run(() => {
+      createFileOpen(client).open('f9', 'src/late.ts', { line: 3 });
+    });
+    const soon = render(<Listener ferretId="f9" />);
+    expect(shown(soon)).toBe('src/late.ts');
+    run(() => {
+      soon.unmount();
+    });
+    setSystemTime(new Date(Date.now() + 10_000));
+    try {
+      const later = render(<Listener ferretId="f9" />);
+      expect(shown(later)).toBe('none');
+    } finally {
+      setSystemTime();
+    }
   });
 
   it('should drop a leading ./ and never ask another ferret panel', () => {
