@@ -37,6 +37,8 @@ import {
   AskNotFoundError,
   AskQueryError,
   AskRefusedError,
+  DEFAULT_HOW_TO_RESOLVE,
+  MAX_WHY,
   NOTICE_BUZZ_URGENCY,
   WARDEN_RAISER,
   AskDocumentSchema,
@@ -300,6 +302,26 @@ function contextOf(request: Extract<AgendaActionRequest, { action: 'add' }>): { 
     request.stillOpen === undefined ? undefined : `Still open: ${request.stillOpen}`,
   ].filter((part): part is string => part !== undefined && part.trim() !== '');
   return parts.length === 0 ? {} : { context: parts.join('\n\n') };
+}
+
+/**
+ * The heading and the ask. A v2 ask has one title, so the item's short `--title` (its topic) is the title and the one-line ask, which
+ * is a sentence, opens what the owner is asked to do. A notice asks nothing, and an item with no title of its own (an older client)
+ * has only the one line: both keep it as the title.
+ */
+function headingOf(
+  kind: AskKind,
+  request: Extract<AgendaActionRequest, { action: 'add' }>,
+): { title: string; howToResolve: string } {
+  const title = request.title?.trim() ?? '';
+  if (kind === 'notice' || title === '' || title === request.subject)
+    return { title: request.subject, howToResolve: request.howToResolve };
+  const how = request.howToResolve === DEFAULT_HOW_TO_RESOLVE ? [] : [request.howToResolve];
+  const howToResolve = [request.subject, ...how].join('\n\n');
+  // No word of either is cut: instructions that leave no room for the ask keep it as the title.
+  return howToResolve.length > MAX_WHY
+    ? { title: request.subject, howToResolve: request.howToResolve }
+    : { title, howToResolve };
 }
 
 /** The ferret's own tabs, with the main tab and the full picture written as the first two. */
@@ -592,9 +614,8 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     const task = request.task?.id ?? focused?.id;
     const input: RaiseInput = {
       kind,
-      title: request.subject,
+      ...headingOf(kind, request),
       why: request.why,
-      howToResolve: request.howToResolve,
       ...contextOf(request),
       ...(request.recommendation === undefined
         ? {}
