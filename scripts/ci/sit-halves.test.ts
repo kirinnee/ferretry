@@ -3,7 +3,18 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { deal, HALVES, ISOLATED, parseSeconds, problems, sitFiles, TABLE } from './sit-halves.ts';
+import {
+  deal,
+  HALVES,
+  HEAVY_TABLE,
+  ISOLATED,
+  missingRows,
+  parseHeavy,
+  parseSeconds,
+  problems,
+  sitFiles,
+  TABLE,
+} from './sit-halves.ts';
 
 // SIT runs as two halves (the jobs `SIT (a)` and `SIT (b)`). A file in NO half is a SIT test that runs nowhere and still reads green,
 // so these tests hold the halves to the whole list, the whole list to what Bun would really collect, and the CI wiring to both.
@@ -182,4 +193,30 @@ test('the files that run in a process of their own are in exactly one half, and 
   expect(tails.flatMap(t => t.lines).sort(), 'every isolated file runs once').toEqual(
     ISOLATED.map(file => `./${file}`).sort(),
   );
+});
+
+const heavy = parseHeavy(readFileSync(join(ROOT, HEAVY_TABLE), 'utf8'));
+
+test('the memory-heavy files are dealt 3 and 3 (never more than half of them in one half), whatever their seconds', () => {
+  expect(heavy.length, 'the heavy table names files').toBeGreaterThan(1);
+  const halves = deal(whole, seconds, heavy);
+  expect(problems(halves, whole, heavy)).toEqual([]);
+  for (const half of HALVES) {
+    expect(halves[half].filter(file => heavy.includes(file)).length, `half ${half}`).toBeLessThanOrEqual(
+      Math.ceil(heavy.length / 2),
+    );
+  }
+  // all in one half is what a deal by seconds alone can do (the train 24l shape): the check names it
+  const piled = { a: [] as string[], b: [...whole] };
+  expect(problems(piled, whole, heavy).join('\n')).toContain('memory-heavy files');
+});
+
+test('every SIT file has a row in the seconds table, and every heavy row names a SIT file', () => {
+  expect(missingRows(whole, seconds)).toEqual([]);
+  expect(missingRows([...whole, 'packages/plugins/new/tests/sit/new.sit.test.ts'], seconds)).toEqual([
+    `${TABLE} has no row for packages/plugins/new/tests/sit/new.sit.test.ts`,
+  ]);
+  expect(problems(deal(whole, seconds, heavy), whole, [...heavy, 'packages/gone/tests/sit/gone.sit.test.ts'])).toEqual([
+    `${HEAVY_TABLE} names packages/gone/tests/sit/gone.sit.test.ts, which is not a SIT file`,
+  ]);
 });

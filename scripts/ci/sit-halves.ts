@@ -22,6 +22,14 @@ import { join } from 'node:path';
 export const HALVES = ['a', 'b'] as const;
 type Half = (typeof HALVES)[number];
 export const TABLE = 'config/sit-seconds.tsv';
+export const HEAVY_TABLE = 'config/sit-heavy.tsv';
+
+/** The files named in `config/sit-heavy.tsv` (first column of every non-comment line). */
+export const parseHeavy = (text: string): string[] =>
+  text
+    .split('\n')
+    .filter(line => line.trim() !== '' && !line.startsWith('#'))
+    .map(line => line.split('\t')[0]!);
 
 /**
  * THE FILES THAT RUN IN A PROCESS OF THEIR OWN. These two boot TWO compiled daemons at once and move several 1 MB chunks between them
@@ -67,13 +75,26 @@ export const sitFiles = (root: string): string[] => {
 };
 
 /** Deal the files into the halves, longest first to the lighter one. Pure and total: every file lands in exactly one half. */
-export const deal = (files: readonly string[], seconds: ReadonlyMap<string, number>): Record<Half, string[]> => {
+export const deal = (
+  files: readonly string[],
+  seconds: ReadonlyMap<string, number>,
+  heavy: readonly string[] = [],
+): Record<Half, string[]> => {
   const known = files.map(file => seconds.get(file)).filter((value): value is number => value !== undefined);
   const mean = known.length === 0 ? 0 : known.reduce((a, b) => a + b, 0) / known.length;
   const weight = (file: string): number => seconds.get(file) ?? mean;
   const halves: Record<Half, string[]> = { a: [], b: [] };
   const load: Record<Half, number> = { a: 0, b: 0 };
-  for (const file of [...files].sort((x, y) => weight(y) - weight(x) || x.localeCompare(y))) {
+  const count: Record<Half, number> = { a: 0, b: 0 };
+  const byWeight = (x: string, y: string): number => weight(y) - weight(x) || x.localeCompare(y);
+  // THE HEAVY FILES FIRST, to the half holding fewer of them (ties: the lighter half), so no half holds more than half of them.
+  for (const file of files.filter(name => heavy.includes(name)).sort(byWeight)) {
+    const half: Half = count.b < count.a || (count.b === count.a && load.b < load.a) ? 'b' : 'a';
+    halves[half].push(file);
+    count[half] += 1;
+    load[half] += weight(file);
+  }
+  for (const file of files.filter(name => !heavy.includes(name)).sort(byWeight)) {
     const half: Half = load.b < load.a ? 'b' : 'a';
     halves[half].push(file);
     load[half] += weight(file);
@@ -82,8 +103,16 @@ export const deal = (files: readonly string[], seconds: ReadonlyMap<string, numb
   return halves;
 };
 
+/** Every SIT file needs a row in `config/sit-seconds.tsv`: a file without one weighed the table's mean (tools-hand-over, 25 s, weighed 6 s) and was dealt as a light one. */
+export const missingRows = (whole: readonly string[], seconds: ReadonlyMap<string, number>): string[] =>
+  whole.filter(file => !seconds.has(file)).map(file => `${TABLE} has no row for ${file}`);
+
 /** What is wrong with a deal against the whole list (empty = right): a file in no half, in two, or a half that is empty. */
-export const problems = (halves: Record<Half, readonly string[]>, whole: readonly string[]): string[] => {
+export const problems = (
+  halves: Record<Half, readonly string[]>,
+  whole: readonly string[],
+  heavy: readonly string[] = [],
+): string[] => {
   const out: string[] = [];
   const seen = new Map<string, Half>();
   for (const half of HALVES) {
@@ -96,6 +125,13 @@ export const problems = (halves: Record<Half, readonly string[]>, whole: readonl
   }
   for (const file of whole) if (!seen.has(file)) out.push(`${file} is in no half`);
   for (const file of seen.keys()) if (!whole.includes(file)) out.push(`${file} is dealt but is not a SIT file`);
+  for (const file of heavy)
+    if (!whole.includes(file)) out.push(`${HEAVY_TABLE} names ${file}, which is not a SIT file`);
+  for (const half of HALVES) {
+    const held = halves[half].filter(file => heavy.includes(file)).length;
+    if (held > Math.ceil(heavy.length / 2))
+      out.push(`half ${half} holds ${held} of the ${heavy.length} memory-heavy files (${HEAVY_TABLE})`);
+  }
   return out;
 };
 
@@ -103,13 +139,15 @@ const main = (): number => {
   const [command] = process.argv.slice(2);
   const whole = sitFiles('.');
   const seconds = existsSync(TABLE) ? parseSeconds(readFileSync(TABLE, 'utf8')) : new Map<string, number>();
-  const halves = deal(whole, seconds);
+  const heavy = existsSync(HEAVY_TABLE) ? parseHeavy(readFileSync(HEAVY_TABLE, 'utf8')) : [];
+  const halves = deal(whole, seconds, heavy);
+  const wrongDeal = (): string[] => [...problems(halves, whole, heavy), ...missingRows(whole, seconds)];
   if (command === 'list') {
     console.log(whole.map(file => `./${file}`).join('\n'));
     return 0;
   }
   if (command === 'check') {
-    const wrong = problems(halves, whole);
+    const wrong = wrongDeal();
     for (const line of wrong) console.error(`❌ SIT halves: ${line}`);
     if (wrong.length === 0)
       console.log(
@@ -118,7 +156,7 @@ const main = (): number => {
     return wrong.length === 0 ? 0 : 1;
   }
   if (command === 'a' || command === 'b') {
-    const wrong = problems(halves, whole);
+    const wrong = wrongDeal();
     if (wrong.length > 0) {
       for (const line of wrong) console.error(`❌ SIT halves: ${line}`);
       return 1;
@@ -132,7 +170,7 @@ const main = (): number => {
     return 0;
   }
   if (command === 'a-tail' || command === 'b-tail') {
-    const wrong = problems(halves, whole);
+    const wrong = wrongDeal();
     if (wrong.length > 0) {
       for (const line of wrong) console.error(`❌ SIT halves: ${line}`);
       return 1;
