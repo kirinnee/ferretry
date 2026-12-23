@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from 'bun:test';
-import { fakeConversation } from '../../../../../plugins/conversation/contract/testing/index.ts';
 import { fakeLogins, sampleLogin } from '../../../../../plugins/logins/contract/testing/index.ts';
 import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
 import { RUNTIME_START_KEY, RuntimeStart, Logins, Runners } from '../../../../ferrets/contract/index.ts';
@@ -63,6 +62,8 @@ const world = async () => {
     plugins: [
       real('ferrets'),
       real('usage'),
+      // The budget counts what Context reads from the transcript, through the real Conversation.
+      real('conversation'),
       real('claude-code'),
       // The login kind that holds "work" (the real Logins half needs the machine's sign-in files; this is its provider only).
       implementDaemon(
@@ -119,7 +120,6 @@ const world = async () => {
       gate: new FakeGate(),
       vault,
       asks: new StubAsksV2(),
-      conversation: fakeConversation(),
       logins: fakeLogins([sampleLogin('work')]),
     },
   });
