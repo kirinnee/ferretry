@@ -432,7 +432,7 @@
   border-color: var(--warn);
   box-shadow: 0 0 0 2px var(--warn);
 }
-/* On a touch screen the button is still drawn 24 px; its PRESS area is 44 wide and 28 high: 10 px to each side, from the card's foot
+/* On a touch screen the button is still drawn 24 px; its PRESS area is about 42 x 26 (as measured; 44 x 28 less the button's own edge): 10 px to each side, from the card's foot
    down to where the card below begins (28 px under a card with ferrets under it). It reaches over neither card, so a tap on the
    lowest line of either still opens that card. */
 /* (`.fy-pk-card .fy-pk-fold` is one class more than the design system's `:root button` 44 px floor, which would otherwise win.) */
