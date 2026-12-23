@@ -316,7 +316,7 @@ test('an item rewritten in the middle of a drag is not put off', async () => {
   await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
   await sleep(2_000);
   for (let step = 0; step < 8 && (await title()) !== 'Fruit for the picnic'; step += 1) {
-    await page.locator('[data-ask-skip]').click();
+    await drag('[data-deck] [data-ask-why], [data-deck] [data-agenda-after], [data-deck] [data-agenda-round] p, [data-deck] [data-agenda-round] h2', -200, 0);
     await sleep(500);
   }
   expect(await title()).toBe('Fruit for the picnic');
@@ -394,12 +394,12 @@ test('Later works on an agenda round (a choice and a got-it); Undo wakes it; Cha
   ] as const) {
     for (let step = 0; step < 12 && (await title()) !== name; step += 1) {
       await sleep(700);
-      await page.locator('[data-ask-skip]').click();
+      await drag('[data-deck] [data-ask-why], [data-deck] [data-agenda-after], [data-deck] [data-agenda-round] p, [data-deck] [data-agenda-round] h2', -200, 0);
       await sleep(700);
     }
     expect(await title()).toBe(name);
     await sleep(700);
-    await drag('[data-deck] [data-agenda-after]', 200, 0);
+    await drag('[data-deck] [data-ask-why], [data-deck] [data-agenda-after], [data-deck] [data-agenda-round] p, [data-deck] [data-agenda-round] h2', 200, 0);
     await laterBar().waitFor({ timeout: 10_000 });
     await sleep(1_500);
     expect(
