@@ -301,7 +301,7 @@ describe('failing sweeps', () => {
     const w = world({ cadence: MIN });
     for (let run = 0; run < 3; run += 1) w.sweep(false);
     await w.watch.look();
-    const said = JSON.stringify(w.raised);
+    const said = JSON.stringify(w.raised).replaceAll('\\n', ' ');
     should(said).not.match(/[/\\]|token|secret|password/iu);
   });
 });

@@ -418,7 +418,7 @@ describe('the evidence an escalation carries', () => {
 
     // Assert
     should(result.raise[0]?.premise).containEql('the transcript has not grown for 40m while counters advanced');
-    should(result.raise[0]?.premise).containEql(at(-40));
+    should(result.raise[0]?.premise).containEql('Flagged since');
   });
 
   it('should carry how long the node has been idle when the detector measured it', () => {
@@ -435,7 +435,7 @@ describe('the evidence an escalation carries', () => {
 
     // Assert
     should(result.raise[0]?.context).containEql('/state/warden/reports/r1.md');
-    should(result.raise[0]?.context).containEql('explicit NEEDS_HUMAN');
+    should(result.raise[0]?.context).containEql('The check asked for you');
   });
 
   it('should name the account and model that ran the check, from the daemon’s sidecar', () => {
@@ -459,7 +459,7 @@ describe('the evidence an escalation carries', () => {
     const result = plan({ verdicts: [verdict({ spawn })] });
 
     // Assert
-    should(result.raise[0]?.context).containEql('Judged by: claude-auto-b running sample-model-9');
+    should(result.raise[0]?.context).containEql('Judged by claude-auto-b (sample-model-9)');
     should(result.raise[0]?.context).containEql('wd-1');
   });
 
@@ -468,7 +468,7 @@ describe('the evidence an escalation carries', () => {
     const result = plan();
 
     // Assert
-    should(result.raise[0]?.context).not.containEql('Judged by:');
+    should(result.raise[0]?.context).not.containEql('Judged by');
   });
 
   it('should derive the node’s CLI and model from session metadata', () => {

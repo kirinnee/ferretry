@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import type { WardenAction } from '../../daemon/lib/protocol.ts';
 import should from 'should';
+import { zonedWords } from '@ferretry/std';
 import {
   isWardenEscalationItem,
   parseWardenEscalationSourceRef,
@@ -178,17 +179,17 @@ describe('a notification the Warden’s own state raises', () => {
       subjectKey: 's1|warden:ask:sus_thinking',
       source: 'agent-raised',
       sourceRef: 'warden:ask:sus_thinking',
-      title: 'atlas may be stuck thinking',
-      subject: ':atlas may be stuck thinking. Open it and decide what it needs.',
-      why: 'Jev looked and was not sure what to do (42% sure).',
+      title: 'Atlas may be stuck thinking',
+      subject: 'Atlas may be stuck thinking',
+      why: 'Warden took a first look and could not settle it. Please have a look.',
       notice: true,
       ping: true,
       reason: 'jev',
       waitingSince: at(-40),
     });
     should(actual?.premise).equal(
-      '- Ferret: :atlas on kirin-box — session s1, CLI claude-auto-a, model sample-model-2, status thinking.\n' +
-        `- Seen (sus_thinking): the transcript has not grown for 40m. Anomalous since ${at(-40)}.`,
+      '- Ferret: :atlas on kirin-box — session `s1`, CLI claude-auto-a, model sample-model-2, status thinking.\n' +
+        `- Seen: the transcript has not grown for 40m. Flagged since ${zonedWords(Date.parse(at(-40)), 'America/Los_Angeles', true)}.`,
     );
     should(actual?.context).equal(
       '- Jev looked and was not sure what to do (42% sure).\n' +
@@ -202,7 +203,7 @@ describe('a notification the Warden’s own state raises', () => {
 
   it('should leave the machine out when it has no name', () => {
     // Act / Assert
-    should(plan({ machine: undefined }).raise[0]?.premise).startWith('- Ferret: :atlas — session s1');
+    should(plan({ machine: undefined }).raise[0]?.premise).startWith('- Ferret: :atlas — session `s1`');
   });
 
   it('should keep the title and the summary inside a push, however long the name', () => {
@@ -307,7 +308,7 @@ describe('a notification the Warden’s own state raises', () => {
     const actual = plan({ routes: [{ anomaly: anomaly(), reason: { kind: 'held', action } }] }).raise[0];
 
     // Assert
-    should(actual?.context).containEql('- Report: /r.md');
+    should(actual?.context).containEql('- Report: `/r.md`');
     should(actual?.howToResolve).containEql('The Warden recommends restarting it, with its conversation intact.');
     should(actual).not.have.property('terms');
   });
@@ -355,7 +356,7 @@ describe('a notification the Warden’s own state raises', () => {
     should(full?.context).containEql('Warden check `w1`, claude-auto-b / sample-model-9, finished ');
     should(full?.context).containEql('- Report: `/r.md`');
     should(agentOnly?.context).containEql('Warden check `w1`, claude-auto-b, finished');
-    should(anonymous?.context).containEql('Warden session w1, finished unknown.');
+    should(anonymous?.context).containEql('Warden check `w1`.');
   });
 
   it('should date an undated flag by its evidence, then the sweep, then the beginning of time', () => {
@@ -625,8 +626,8 @@ describe('a fault that names several ferrets', () => {
     should(actual).match({
       reason: 'needs_human',
       reportPath: '/fleet.md',
-      why: 'A warden judged this node and asked for a human.',
     });
+    should(actual?.context).containEql('A warden judged this node and asked for a human.');
   });
 });
 
