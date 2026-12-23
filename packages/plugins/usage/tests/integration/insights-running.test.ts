@@ -116,6 +116,33 @@ describe('GET /v1/usage/insights?running=true over the real index', () => {
     await w.h.stop();
   });
 
+  test('gives an app of the build before no null rate and no running count: only an answer to running=true carries them', async () => {
+    // Arrange: a group of ONLY running ferrets (the day they started) and ended ones the same day in another group
+    const w = await boot(5, 2);
+    await w.h.runJob('usage-ingest');
+    await costRead(w);
+
+    // Act
+    const plain = await insights(w, 'count by (state)', false);
+    const asked = await insights(w, 'count by (state)');
+
+    // Assert: without the parameter every rate is a number, no group names a running count and no field of running appears anywhere
+    if (plain.kind !== 'aggregate') throw new Error('expected aggregate');
+    expect(plain.results.map(row => row.labels.state)).toEqual(['ended']);
+    for (const row of plain.results) {
+      expect(Object.keys(row)).not.toContain('runningSessions');
+      for (const rate of Object.values(row.rates)) expect(typeof rate).toBe('number');
+    }
+    expect(JSON.stringify(plain)).not.toContain('runningSessions');
+    expect(JSON.stringify(plain)).not.toContain('"running"');
+    // With it: the group of running ferrets has no rate (null, never 0) and says how many of its sessions run
+    if (asked.kind !== 'aggregate') throw new Error('expected aggregate');
+    const running = asked.results.find(row => row.labels.state === 'running');
+    expect(running?.rates).toEqual({ stall: null, failure: null, completion: null });
+    expect(running?.runningSessions).toBe(5);
+    await w.h.stop();
+  });
+
   test('splits running from ended by the state label', async () => {
     const w = await boot(4, 2);
     await w.h.runJob('usage-ingest');
