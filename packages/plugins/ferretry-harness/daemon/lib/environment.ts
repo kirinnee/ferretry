@@ -13,6 +13,8 @@ export const SETTABLE_NAMES: readonly string[] = [
  * Inherited variables the agent must never see: somebody else's credential or another route. The login's own variables
  * (`ANTHROPIC_*`, `OPENAI_*`, a preset's key) are NOT here: the Vault puts them in the child, and unsetting one would unsign
  * every ferret. `FY_TOKEN` is the owner's own credential; the agent runs as no owner (its slim entry refuses it as well).
+ * A development shell's variables reach a launch unjudged, so the ones that would move the ferret are here too: another daemon's
+ * address, the older name of the ferret's credential (a launch mints only `FY_SESSION_TOKEN`), and the file every bash reads first.
  */
 const UNSET = [
   'FY_TOKEN',
@@ -23,6 +25,9 @@ const UNSET = [
   'CLAUDE_CONFIG_DIR',
   'CLAUDECODE',
   'CODEX_HOME',
+  'FY_URL',
+  'FY_SESSION_BOARD_CAPABILITY',
+  'BASH_ENV',
 ] as const satisfies readonly string[];
 
 /** A canonical absolute path: the only spelling a launch word may take, so no flag, space-trick or `..` rides in it. */

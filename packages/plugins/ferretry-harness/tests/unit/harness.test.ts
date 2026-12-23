@@ -377,6 +377,8 @@ for (const [key, mode, name, permissions] of [
         expect(unset).not.toContain(kept);
       expect(unset).toContain('FY_TOKEN');
       expect(unset).toContain('GH_TOKEN');
+      // What a development shell could set to move the ferret to another daemon, or run before its every command.
+      for (const moved of ['FY_URL', 'FY_SESSION_BOARD_CAPABILITY', 'BASH_ENV']) expect(unset).toContain(moved);
       // Every `-u` is followed by a bare name, and every word before the program is `env`, a `-u` pair or an assignment.
       const program = command.indexOf(FY);
       for (const [index, word] of command.slice(1, program).entries())
