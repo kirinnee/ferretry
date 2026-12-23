@@ -2,17 +2,25 @@
  * A SPEC SPLIT INTO ITS SECTIONS, and what changed in each since an older text of it. Pure: no clock, no storage, no drawing.
  *
  * A section starts at a Markdown heading (`#` to `######`, outside a fenced block) and runs to the next one; what comes before the first
- * heading is the opening section with no name. Sections are matched by their heading's words (case and spacing ignored), so a section that
- * moved is not "changed", one whose body differs is, and one the older text did not have is "new". A heading only the older text had is
- * "removed". The daemon carries the text of the CURRENT version only, so the older text is whatever the reader last read (see
- * `item-work-read.ts`): this file never asks where it came from.
+ * heading is the opening section with no name. The rules are the ones the daemon reads a spec with (`contract/work/spec.ts`): lines end in
+ * `\n` or `\r\n` (the text is compared with the line ends made equal), and a fence closes only on its own sign at its own length or longer,
+ * so a longer fence can show a shorter one and a heading shown inside a code block is never a heading.
+ *
+ * A section is matched by its PLACE: the headings above it plus its own words (case and spacing ignored) and how many times that same place
+ * came before it, so two `### Files` under two parents are two sections and a section that moved is "new" and "removed", never "changed".
+ * One whose body differs is "changed", one the older text did not have is "new", one only the older text had is "removed". The daemon carries
+ * the text of the CURRENT version only, so the older text is whatever the reader last read (see `item-work-read.ts`).
  */
 
 export interface SpecSection {
   /** The heading's words (`''` for the opening section). */
   readonly heading: string;
-  /** The section's text, heading line included, as written. */
+  /** The section's text, heading line included, as written (line ends made `\n`). */
   readonly text: string;
+  /** The text under the heading line: what a change is measured on, so a heading written in another case is not a change. */
+  readonly body: string;
+  /** Where the section is: the headings above it, its own and its count, lower-cased. Two sections never share one. */
+  readonly place: string;
 }
 
 type SectionChange = 'same' | 'new' | 'changed';
@@ -27,41 +35,88 @@ export interface SpecDiff {
   readonly removed: readonly string[];
 }
 
-const HEADING = /^ {0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$/;
-const FENCE = /^ {0,3}(```|~~~)/;
+const HEADING = /^ {0,3}(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$/;
+const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+
+interface Fence {
+  readonly char: string;
+  readonly length: number;
+}
+
+/** A fence closes only on its own sign, at its own length or longer, with nothing after it but spaces. */
+const closes = (line: string, fence: Fence): boolean => {
+  const found = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+  return found?.[1] !== undefined && found[1].startsWith(fence.char) && found[1].length >= fence.length;
+};
+
+const words = (text: string): string => text.toLowerCase().replace(/\s+/g, ' ').trim();
+
+interface Open {
+  readonly heading: string;
+  readonly level: number;
+  readonly lines: string[];
+}
 
 /** The text cut at its headings. A text with no heading is one section with no name; an empty text has none. */
 export const splitSections = (markdown: string): readonly SpecSection[] => {
-  const sections: { heading: string; lines: string[] }[] = [];
-  let fenced = false;
-  for (const line of markdown.split('\n')) {
-    if (FENCE.test(line)) fenced = !fenced;
-    const heading = fenced ? null : HEADING.exec(line);
-    if (heading !== null) sections.push({ heading: heading[1] ?? '', lines: [line] });
-    else if (sections.length === 0) sections.push({ heading: '', lines: [line] });
-    else sections[sections.length - 1]?.lines.push(line);
+  const opened: Open[] = [];
+  let fence: Fence | null = null;
+  const put = (line: string): void => {
+    if (opened.length === 0) opened.push({ heading: '', level: 0, lines: [] });
+    opened[opened.length - 1]?.lines.push(line);
+  };
+  for (const line of markdown.split(/\r?\n/)) {
+    if (fence !== null) {
+      if (closes(line, fence)) fence = null;
+      put(line);
+      continue;
+    }
+    const opener = FENCE_OPEN.exec(line);
+    // A backtick fence's info string may not hold a backtick; otherwise it is not a fence.
+    if (opener?.[1] !== undefined && !(opener[1].startsWith('`') && (opener[2] ?? '').includes('`'))) {
+      fence = { char: opener[1].slice(0, 1), length: opener[1].length };
+      put(line);
+      continue;
+    }
+    const heading = HEADING.exec(line);
+    if (heading?.[2] !== undefined) opened.push({ heading: heading[2], level: heading[1]?.length ?? 1, lines: [line] });
+    else put(line);
   }
-  return sections
-    .map(section => ({ heading: section.heading, text: section.lines.join('\n').trim() }))
-    .filter(section => section.text !== '');
+  const path: { readonly level: number; readonly words: string }[] = [];
+  const counts = new Map<string, number>();
+  const sections: SpecSection[] = [];
+  for (const section of opened) {
+    const text = section.lines.join('\n').trim();
+    if (text === '') continue;
+    while (path.length > 0 && (path[path.length - 1]?.level ?? 0) >= section.level) path.pop();
+    const above = path.map(entry => entry.words).join(' / ');
+    const here = words(section.heading);
+    const named = `${above} / ${here}`;
+    const count = (counts.get(named) ?? 0) + 1;
+    counts.set(named, count);
+    if (section.level > 0) path.push({ level: section.level, words: here });
+    sections.push({
+      heading: section.heading,
+      text,
+      body: (section.level === 0 ? text : section.lines.slice(1).join('\n')).trim(),
+      place: `${named} #${count}`,
+    });
+  }
+  return sections;
 };
-
-/** A heading as a key: case and runs of spaces do not make a different section. */
-const keyOf = (heading: string): string => heading.toLowerCase().replace(/\s+/g, ' ').trim();
 
 /** Each section of `after`, marked against `before`; with no older text every section is plain (nothing to compare with). */
 export const diffSections = (before: string | null, after: string): SpecDiff => {
   const now = splitSections(after);
   if (before === null) return { sections: now.map(section => ({ ...section, change: 'same' as const })), removed: [] };
   const old = new Map<string, SpecSection>();
-  for (const section of splitSections(before)) old.set(keyOf(section.heading), section);
+  for (const section of splitSections(before)) old.set(section.place, section);
   const seen = new Set<string>();
   const sections = now.map((section): ChangedSection => {
-    const key = keyOf(section.heading);
-    seen.add(key);
-    const was = old.get(key);
-    return { ...section, change: was === undefined ? 'new' : was.text === section.text ? 'same' : 'changed' };
+    seen.add(section.place);
+    const was = old.get(section.place);
+    return { ...section, change: was === undefined ? 'new' : was.body === section.body ? 'same' : 'changed' };
   });
-  const removed = [...old].filter(([key]) => !seen.has(key)).map(([, section]) => section.heading || 'The opening');
+  const removed = [...old].filter(([place]) => !seen.has(place)).map(([, section]) => section.heading || 'the opening');
   return { sections, removed };
 };

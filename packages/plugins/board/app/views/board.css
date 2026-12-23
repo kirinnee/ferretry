@@ -1573,11 +1573,19 @@
   overflow-wrap: anywhere;
 }
 .fy-item-work__newer {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: var(--gap-xs) 0;
+  background: var(--bg, Canvas);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--gap-xs) var(--gap-sm);
   color: inherit;
+}
+.fy-item-work__approve-wait {
+  min-height: 44px;
 }
 .fy-item-work__text {
   display: flex;
