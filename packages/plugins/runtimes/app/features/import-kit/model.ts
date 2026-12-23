@@ -17,6 +17,7 @@ import {
   type ToolInstallPlan,
   type AccountChange,
 } from '../../../contract/index.ts';
+import { countedThing, HOOKS_STAY, type LeftBehind, leftBehindOf } from '../../../contract/left-behind.ts';
 import { buildImportChange } from './change.ts';
 import { becomes, GITHUB_TOKEN_NAMES } from './mapping-words.ts';
 import { harnessName, harnessWords, supportedHarnessKeys } from '../../../contract/harness-words.ts';
@@ -70,9 +71,16 @@ export interface UpdateItem {
 
 /** What the wizard says it does NOT take, as fixed lines. */
 export interface LeftAlone {
-  readonly hooks: number;
+  /** What the machine says it does not bring, each with its count and why (`contract/left-behind.ts`). */
+  readonly said: readonly LeftBehind[];
   readonly projectFolders: number;
 }
+
+/** The machine's own list; a machine older than the list still says how many hooks it found. */
+const saidLeftBehind = (scan: SetupScan, harness: HarnessKey, hooks: number): readonly LeftBehind[] => {
+  const said = scan.notes.flatMap(note => (note.harness === harness ? (leftBehindOf(note.text) ?? []) : []));
+  return said.length > 0 || hooks === 0 ? said : [{ what: countedThing('Hooks', hooks), why: HOOKS_STAY }];
+};
 
 type ToolStage = 'not-installed' | 'needs-sign-in' | 'ready';
 
@@ -227,7 +235,10 @@ export function toolModel(harness: HarnessKey, scan: SetupScan, version: string 
     email: found?.account.email ?? null,
     install: tool !== undefined && !tool.installed ? tool.install : null,
     groups,
-    leftAlone: { hooks: found?.settings?.hooks ?? 0, projectFolders: found?.projectInstructions?.length ?? 0 },
+    leftAlone: {
+      said: saidLeftBehind(scan, harness, found?.settings?.hooks ?? 0),
+      projectFolders: found?.projectInstructions?.length ?? 0,
+    },
     suggestedName: suggested ?? `${harness}-default`,
     duplicateOf: scan.duplicates.find(entry => entry.harness === harness)?.existing ?? null,
     problems: found?.problems ?? [],

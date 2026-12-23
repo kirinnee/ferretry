@@ -228,6 +228,19 @@ describe('the choice', () => {
     );
   });
 
+  it('says what stays behind before Next brings everything: beside that choice, in the list under Choose, and not for Start fresh', async () => {
+    const { root } = await open(routes(scanOf({ claude: CLAUDE_FULL })));
+    const beside = '[data-your-setup-left-behind="claude-code"]';
+    expect(root.querySelector(beside)?.textContent).toContain('Not brought over: Hooks (3)');
+    await choose(root, 'claude-code', 'choose');
+    expect(root.querySelector(beside)).toBeNull();
+    expect(root.querySelector('[data-found-list] [data-found-fixed="left-behind"]')?.textContent).toContain(
+      'Hooks (3)',
+    );
+    await choose(root, 'claude-code', 'fresh');
+    expect(root.querySelector('[data-found-fixed="left-behind"]')).toBeNull();
+  });
+
   it('Choose opens the checklist inline, every item ticked, and Bring everything closes it again', async () => {
     const { root } = await open(routes(scanOf({ claude: CLAUDE_FULL })));
     expect(root.querySelector('[data-found-list]')).toBeNull();
