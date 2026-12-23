@@ -943,7 +943,8 @@ A held edit no longer waits for a ferret to tell the owner. The daemon raises ON
   sweep matches the key by its prefix and keeps the latest. The ferret is told "The owner has been asked" only when that is true.
 - **THE ASK APPROVES NOTHING.** Answering the agenda item never confirms or discards. The Requests screen shows an entry for
   the held change: **Allow** calls `POST /v1/config/confirm` and **Refuse** calls `POST /v1/config/discard`, so Allow gets
-  exactly the Gate check and `loosen-config` passkey Settings › Files gets. A stale etag says the change moved and reads again.
+  exactly the Gate check and `loosen-config` passkey Settings › Files gets. The entry asks for that passkey
+  itself, right after the press and before anything is sent: a background view's client never raises the prompt. A stale etag says the change moved and reads again.
   An agent credential confirms and discards nothing, and no route takes an Asks answer to either.
 - **When Asks is off,** nothing is raised, and a ferret's `config_write` answer keeps telling it to ask the owner itself.
 
