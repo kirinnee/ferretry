@@ -86,6 +86,9 @@ about to end) always stay: nobody else says them.
 The notices of Warden about a ferret are lines of Agenda too, except about a ferret one of Warden own lines names (`NeedsSaid.about`): some
 have no flag behind them, and nobody else says them.
 
+With Agenda off, Accounts' phone approvals and device codes are read from its own routes (`without-agenda.tsx`): both are notices, which
+the machine's count of what waits leaves out, and both run out within minutes.
+
 ## Requests on opening
 
 The page must open in fewer than 38 requests. Panels of one plugin share reads: one `GET /v1/ferrets` per client (the list and the

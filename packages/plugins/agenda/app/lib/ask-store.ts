@@ -140,7 +140,7 @@ export class AskStore {
         async ({ page, unchanged }) => {
           if (!this.#current(daemon, generation)) return;
           const now = this.list(daemon, query);
-          // A `304` against a live list: what is held is what the machine says, so nothing is replaced and nothing redraws.
+          // A `304` against a live list: what is held is what the machine says, so no row is replaced; only when it was confirmed (`readAt`) moves.
           if (unchanged && !now.held && now.next !== undefined && !now.failed)
             return void this.#set(key, { ...now, reading: false, readAt: this.now() });
           if (page.reset === true) return void (await this.#reread(daemon, client, query, generation));

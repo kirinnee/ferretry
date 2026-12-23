@@ -8,6 +8,7 @@
  * - EVERY CARD OPENS WITH ONE LINE saying which ferret wants which account, on which site and profile. Its words are facts
  *   the daemon told this app (an approval, an account list), never the ask's text. A fact that cannot be read now (the
  *   machine wants the owner's unlock) leaves its part out: the line still names the ferret, and the card inside says why.
+ * - WITH AGENDA OFF there is no such list: phone approvals and device codes are read from Accounts' own routes (`without-agenda.tsx`).
  * - A PHONE APPROVAL is rank 0 (it expires in seconds, like a typed code); a recipe or a key can wait (rank 1).
  *
  * The client is the shell's BACKGROUND client for this machine: it never raises a passkey prompt by itself. Task plans and
@@ -54,6 +55,7 @@ import { signInGrantKind } from './sign-in-grant-kind.tsx';
 import { passwordChangeKind } from './password-change-kind.tsx';
 import { signInStopKind } from './sign-in-stop-kind.tsx';
 import { sshGrantKind } from './ssh-grant-kind.tsx';
+import { cardsWithoutAgenda, pluginIsPaused } from './without-agenda.tsx';
 import { RecipeProposalHost } from './recipe-proposal-host.tsx';
 
 type KindClient = AccountsClient & Partial<Pick<PluginClient, 'subscribe'>>;
@@ -129,7 +131,14 @@ export function signInRequestKind(client: KindClient, addKey?: AccountsPasskeys[
   };
   return {
     list: async () => {
-      const page = await client.call(REQUEST_LIST_ROUTE, { query: REQUEST_LIST_QUERY, quiet: true });
+      let page: unknown;
+      try {
+        page = await client.call(REQUEST_LIST_ROUTE, { query: REQUEST_LIST_QUERY, quiet: true });
+      } catch (reason) {
+        // Agenda is off on this machine, so its list is not served: the cards nothing else would say are read from Accounts' own routes.
+        if (pluginIsPaused(reason)) return await cardsWithoutAgenda(client);
+        throw reason;
+      }
       const ours = await Promise.all(
         accountsRows(page).map(async (row): Promise<Listed | undefined> => {
           const ref = requestCardOf(await keyOf(row.ask).catch(() => undefined));

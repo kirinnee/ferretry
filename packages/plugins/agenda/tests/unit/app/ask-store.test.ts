@@ -100,13 +100,16 @@ describe('the held page', () => {
     expect(store.list(D, AGENDA_QUERY).held).toBe(false);
   });
 
-  it('keeps a live list on a 304, changing nothing', async () => {
+  it('keeps a live list on a 304, changing nothing but when it was confirmed', async () => {
     const world = askWorld({ '': page([row(1)]) });
     const store = new AskStore();
     await store.read(D, world.client(), AGENDA_QUERY);
     const before = store.list(D, AGENDA_QUERY);
     await store.read(D, world.client(), AGENDA_QUERY);
-    expect(store.list(D, AGENDA_QUERY)).toEqual(before);
+    const after = store.list(D, AGENDA_QUERY);
+    expect(after).toEqual({ ...before, readAt: after.readAt });
+    expect(after.rows).toBe(before.rows);
+    expect(after.readAt).toBeGreaterThanOrEqual(before.readAt ?? Number.POSITIVE_INFINITY);
   });
 
   it('reads again from page one when the machine says reset', async () => {
