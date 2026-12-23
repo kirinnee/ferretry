@@ -236,6 +236,10 @@ describe('what a finished ferret reported (fy wait prints its result)', () => {
     await ended.controller.wait('lead', {});
     const slow = world([at({ state: 'working' })]);
     await slow.controller.wait('lead', { timeout: 2, interval: 1 });
+    // A deliverable that appeared while the ferret still works settles the wait with nothing finished to read.
+    const marker = world([at({ state: 'working' })], true);
+    await marker.controller.wait('lead', { untilMarker: 'out.md' });
+    expect([marker.resultReads, marker.code()]).toEqual([[], 0]);
     expect([ended.resultReads, slow.resultReads, ended.out, ended.code(), slow.code()]).toEqual([
       [],
       [],

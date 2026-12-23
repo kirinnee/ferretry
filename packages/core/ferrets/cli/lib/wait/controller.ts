@@ -92,7 +92,8 @@ export class WaitController {
     signal?: AbortSignal,
   ): Promise<void> {
     if (ferret !== undefined) {
-      const words = outcome.kind === 'settled' ? await this.#words(ferret.id, signal) : undefined;
+      const words =
+        outcome.kind === 'settled' && ferret.state === 'stopped' ? await this.#words(ferret.id, signal) : undefined;
       if (options.json === true)
         this.out.success(JSON.stringify(words === undefined ? ferret : { ...ferret, result: words }));
       else
