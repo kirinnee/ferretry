@@ -31,17 +31,29 @@ import {
 import { fetchAnalytics, fetchSessionAnalytics } from './analytics-api.ts';
 import { CostSplit, UnpricedChip } from './analytics-cost-rows.tsx';
 import { CostDonut, TokensDonut } from './analytics-cool.tsx';
-import type { AnalyticsRequest } from './analytics-custom-query.tsx';
 import { formatTokens, formatUsd } from './analytics-overview.ts';
 import { analyticsErrorMessage } from './analytics-response-view.tsx';
 import { analyticsIdQuery } from './session-analytics-query.ts';
 import { type SessionCost, sessionCost, sessionTreeMatcher } from './session-cost.ts';
+
+/** What a read asks beyond its query: `running` adds the ferrets running now, as rows made when it is asked. */
+export interface SessionAnalyticsAsk {
+  readonly running?: boolean;
+}
 
 /** Injectable request seam for the session-scoped read. */
 export type SessionAnalyticsRequest = (
   daemon: DaemonConnection,
   scope: DaemonSessionScope,
   query?: string,
+  ask?: SessionAnalyticsAsk,
+) => Promise<AnalyticsResponse>;
+
+/** Injectable read of the session's tree (a fleet query). */
+export type SessionFleetRequest = (
+  daemon: DaemonConnection,
+  query?: string,
+  ask?: SessionAnalyticsAsk,
 ) => Promise<AnalyticsResponse>;
 
 /** Shows this ferret's Time panel beside its chat: `daemon` is the machine, `ferret` the one this pane is about. */
@@ -61,17 +73,22 @@ export interface SessionAnalyticsSurfaceProps {
   /** Injectable for deterministic render and screenshot harnesses. */
   readonly requestAnalytics?: SessionAnalyticsRequest;
   /** Injectable fleet read used for the session's tree. */
-  readonly requestFleetAnalytics?: AnalyticsRequest;
+  readonly requestFleetAnalytics?: SessionFleetRequest;
   /** Injectable: opens this ferret's Time panel. Defaults to the workspace's own side-panel request. */
   readonly openTime?: OpenTime;
   /** Injectable: whether the layout places Time beside this ferret. Defaults to the layout's own answer. */
   readonly timePlaced?: boolean;
   /** Injectable: the least wait between two reads made on events (many events at once are one read). */
   readonly rereadMs?: number;
+  /** Injectable: how often a ferret that is running is read again (the Time panel's own live rhythm). */
+  readonly liveMs?: number;
 }
 
 /** At most one read per this long on events: a burst of them is one read. */
 const REREAD_MS = 2_500;
+/** A ferret that is running is read again this often, as the Time panel does; one that ended but is not indexed yet, less often. */
+const LIVE_POLL_MS = 5_000;
+const ENDING_POLL_MS = 30_000;
 
 /** The scrolling content only; the side pane owns the titlebar and close chrome. */
 export function SessionAnalyticsSurface({
@@ -83,16 +100,17 @@ export function SessionAnalyticsSurface({
   openTime = openTimePanel,
   timePlaced,
   rereadMs = REREAD_MS,
+  liveMs = LIVE_POLL_MS,
 }: SessionAnalyticsSurfaceProps) {
   // Time is offered only where the layout places it: a link to a panel that is not there would do nothing.
   const placed = useSlotPanels('ferret.side').some(panel => panel.plugin === 'usage' && panel.id === 'time');
   // Through the shell's per-daemon client by default.
   const requestAnalytics = useMemo<SessionAnalyticsRequest>(
-    () => injected ?? ((daemon, target, query) => fetchSessionAnalytics(daemon, client, target, query)),
+    () => injected ?? ((daemon, target, query, ask) => fetchSessionAnalytics(daemon, client, target, query, ask)),
     [client, injected],
   );
-  const requestFleet = useMemo<AnalyticsRequest>(
-    () => injectedFleet ?? ((_daemon, query) => fetchAnalytics(client, query)),
+  const requestFleet = useMemo<SessionFleetRequest>(
+    () => injectedFleet ?? ((_daemon, query, ask) => fetchAnalytics(client, query, undefined, ask)),
     [client, injectedFleet],
   );
   return (
@@ -108,6 +126,7 @@ export function SessionAnalyticsSurface({
         openTime={openTime}
         timePlaced={timePlaced ?? placed}
         rereadMs={rereadMs}
+        liveMs={liveMs}
       />
     </div>
   );
@@ -118,7 +137,11 @@ type CostState =
   | { readonly status: 'error'; readonly error: string }
   /** Not in the index. `ferret` says what the registry says of it: running, ended, or that this page could not tell. */
   | { readonly status: 'not-counted'; readonly ferret: 'running' | 'ended' | 'unknown' }
-  | { readonly status: 'ready'; readonly cost: SessionCost };
+  /**
+   * Counted. `live`: the ferret is still running, so every figure is "so far". `unseen`: running ferrets of its tree that are not
+   * counted yet or only read in part, so a total over the tree is a floor ("at least").
+   */
+  | { readonly status: 'ready'; readonly cost: SessionCost; readonly live: boolean; readonly unseen: number };
 
 /**
  * What the registry says of this ferret: running (any state but stopped), ended, or unknown when the read fails or the
@@ -135,6 +158,18 @@ const ferretStateOf = async (client: UsageClient, ferretId: string): Promise<'ru
   }
 };
 
+/** The daemon's word for a cost it could not state because the transcript was not read to its end. */
+const NOT_READ_GAP = 'transcript_incomplete';
+
+/** One read of the ferret's cost, which fills the cache a running ferret's row is made from. A failure is no news: the next read tries again. */
+const warmCost = async (client: UsageClient, ferretId: string): Promise<void> => {
+  try {
+    await client.call('GET /v1/usage/cost', { query: { under: ferretId }, quiet: true });
+  } catch {
+    /* the answer is read again anyway */
+  }
+};
+
 const rawRows = (response: AnalyticsResponse): readonly AnalyticsRawSession[] =>
   response.kind === 'raw' ? response.results : [];
 
@@ -148,8 +183,10 @@ function SessionCostBody({
   openTime,
   timePlaced,
   rereadMs,
+  liveMs,
 }: {
   readonly connection: DaemonConnection;
+  readonly liveMs: number;
   readonly client: UsageClient;
   readonly openTime: OpenTime;
   readonly timePlaced: boolean;
@@ -201,16 +238,60 @@ function SessionCostBody({
     };
   }, [client, sessionId, wake]);
 
+  // While the ferret runs the page is read again at the Time panel's rhythm, and nothing is read while it is hidden.
+  const pollMs =
+    state.status === 'ready' && state.live
+      ? liveMs
+      : state.status === 'not-counted' && state.ferret === 'running'
+        ? liveMs
+        : state.status === 'not-counted' && state.ferret === 'ended'
+          ? ENDING_POLL_MS
+          : undefined;
+  useEffect(() => {
+    if (pollMs === undefined || !visible) return;
+    return browserClock.after(() => setRound(previous => previous + 1), pollMs);
+  }, [pollMs, round, state, visible]);
+
   useEffect(() => {
     let current = true;
     const load = async (): Promise<CostState> => {
-      const own = await requestAnalytics(connection, { daemonId, sessionId }, analyticsIdQuery(sessionId));
-      const session = rawRows(own).find(row => row.id === sessionId);
+      const target = { daemonId, sessionId };
+      const query = analyticsIdQuery(sessionId);
+      // Ask for the ferrets running now. A daemon from before the parameter refuses it (400): then the read is made without it and
+      // a running ferret has only the sentence, never a figure.
+      let askRunning = true;
+      const readOwn = async (): Promise<AnalyticsResponse> => {
+        if (!askRunning) return await requestAnalytics(connection, target, query);
+        try {
+          return await requestAnalytics(connection, target, query, { running: true });
+        } catch (reason) {
+          if ((reason as { readonly status?: unknown } | null)?.status !== 400) throw reason;
+          askRunning = false;
+          return await requestAnalytics(connection, target, query);
+        }
+      };
+      let own = await readOwn();
+      let session = rawRows(own).find(row => row.id === sessionId);
+      // A running ferret nobody has read yet is not counted: one read of its cost fills the cache the answer is made from, once.
+      if (session === undefined && askRunning && (own.running?.notCounted ?? 0) > 0) {
+        await warmCost(client, sessionId);
+        own = await readOwn();
+        session = rawRows(own).find(row => row.id === sessionId);
+      }
       if (session === undefined) return { status: 'not-counted', ferret: await ferretStateOf(client, sessionId) };
-      const tree = await requestFleet(connection, sessionTreeMatcher(session));
+      // Ended and not indexed yet: a row stands for it with its figures unknown; it is said as not counted, never as zero.
+      if (session.state === 'ended' && session.tokens === null && session.costGap === NOT_READ_GAP)
+        return { status: 'not-counted', ferret: 'ended' };
+      const tree = await requestFleet(
+        connection,
+        sessionTreeMatcher(session),
+        askRunning ? { running: true } : undefined,
+      );
       return {
         status: 'ready',
         cost: sessionCost(session, rawRows(tree), tree.kind === 'raw' && tree.truncated),
+        live: session.state === 'running',
+        unseen: (tree.running?.notCounted ?? 0) + (tree.running?.partlyRead ?? 0),
       };
     };
     load().then(
@@ -269,7 +350,7 @@ function SessionCostBody({
             )}
           </>
         )}
-        {state.status === 'ready' && <SessionCostFigures cost={state.cost} />}
+        {state.status === 'ready' && <SessionCostFigures cost={state.cost} live={state.live} unseen={state.unseen} />}
       </div>
       <RouteLink
         to={link}
@@ -307,9 +388,21 @@ function CostFigure({
   );
 }
 
-function SessionCostFigures({ cost }: { readonly cost: SessionCost }) {
+function SessionCostFigures({
+  cost,
+  live,
+  unseen,
+}: {
+  readonly cost: SessionCost;
+  readonly live: boolean;
+  readonly unseen: number;
+}) {
   const cool = useDataView() === 'cool';
   const own = cost.session.equivalentApiCostUsdMicros;
+  // A running ferret's figures are "so far"; a total over its tree is a FLOOR ("at least") when a child has no price or is not
+  // counted yet. Unknown is never shown as 0.
+  const atLeast = live && (cost.unpriced > 0 || unseen > 0);
+  const so = live ? ' so far' : '';
   const facts = [
     ...(cost.session.contextEndPercent === null ? [] : [`Context at ${Math.round(cost.session.contextEndPercent)}%`]),
     ...(cost.session.turns === null ? [] : [`${cost.session.turns} turns`]),
@@ -319,15 +412,19 @@ function SessionCostFigures({ cost }: { readonly cost: SessionCost }) {
     <>
       <div className="grid grid-cols-2 gap-px overflow-hidden rounded-panel border border-border bg-border">
         <CostFigure
-          label="This session"
-          value={own === null ? 'Unpriced' : formatUsd(own)}
-          note={cost.session.tokens === null ? 'Tokens not counted' : `${formatTokens(cost.session.tokens)} tokens`}
+          label={`This session${so}`}
+          value={own === null ? (live ? 'Not known yet' : 'Unpriced') : formatUsd(own)}
+          note={
+            cost.session.tokens === null ? 'Tokens not counted' : `${formatTokens(cost.session.tokens)} tokens${so}`
+          }
           unpriced={0}
         />
         <CostFigure
-          label="With children"
-          value={formatUsd(cost.withChildrenMicros)}
-          note={`${cost.children}${cost.childrenPartial ? '+' : ''} child${cost.children === 1 ? '' : 'ren'}`}
+          label={`With children${so}`}
+          value={`${atLeast ? 'At least ' : ''}${formatUsd(cost.withChildrenMicros)}`}
+          note={`${cost.children}${cost.childrenPartial ? '+' : ''} child${cost.children === 1 ? '' : 'ren'}${
+            unseen > 0 ? `, ${unseen} running not counted yet` : ''
+          }`}
           unpriced={cost.unpriced}
         />
       </div>
@@ -350,6 +447,11 @@ function SessionCostFigures({ cost }: { readonly cost: SessionCost }) {
         </>
       ) : (
         <CostSplit label="Equivalent cost by model" shares={cost.models} unpriced={cost.unpriced} />
+      )}
+      {live && (
+        <p className="m-0 text-meta text-muted" data-live-note="">
+          This ferret is still running, so these figures grow. They update by themselves.
+        </p>
       )}
       {facts.length > 0 && <p className="m-0 text-meta text-muted">{facts.join(' · ')}</p>}
       <p className="m-0 text-2xs text-muted">

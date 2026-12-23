@@ -85,6 +85,30 @@ const fleet =
     return rawResponse(rows, query, truncated);
   };
 
+/** A client that hears events, and answers the registry from `registry()`. */
+const hearingFor = (registry: () => { state: string }) => {
+  const base = fakeClient({
+    'GET /v1/ferrets/:ferretId': () => ({ id: 'root', name: 'Marin', ...registry() }),
+    'GET /v1/usage/cost': { v: 1 },
+  });
+  const listeners = new Map<string, Set<(payload: unknown) => void>>();
+  const client = Object.assign(base, {
+    subscribe: (event: { readonly name: string }, listener: (payload: unknown) => void) => {
+      const set = listeners.get(event.name) ?? new Set();
+      set.add(listener);
+      listeners.set(event.name, set);
+      return () => set.delete(listener);
+    },
+  });
+  return {
+    client,
+    emit: (event: { readonly name: string }, payload: unknown) =>
+      run(() => {
+        for (const listener of [...(listeners.get(event.name) ?? [])]) listener(payload);
+      }),
+  };
+};
+
 describe('SessionAnalyticsSurface', () => {
   it('answers this session and with children first, then the model split and context facts', async () => {
     const calls: string[] = [];
@@ -457,6 +481,221 @@ describe('SessionAnalyticsSurface', () => {
         expect(text(renderer)).toContain('This ferret is still running.');
         expect(renderer.root.findAll(node => node.props['data-open-time'] === '')).toHaveLength(0);
       }
+    });
+  });
+
+  describe('the live count of a running ferret', () => {
+    const FERRET = 'GET /v1/ferrets/:ferretId';
+    const COST = 'GET /v1/usage/cost';
+    const pause = async (ms = 40): Promise<void> => {
+      await runAsync(async () => await new Promise<void>(resolve => setTimeout(resolve, ms)));
+    };
+    const RUNNING_ROW = rawRow({
+      id: 'root',
+      tree: 'root',
+      state: 'running',
+      equivalentApiCostUsdMicros: 2_500_000,
+      tokens: 4_000,
+    });
+    const withRunning = (
+      response: AnalyticsResponse,
+      counts: Partial<NonNullable<AnalyticsResponse['running']>> = {},
+    ) =>
+      ({
+        ...response,
+        running: { running: 1, counted: 1, partlyRead: 0, notCounted: 0, ending: 0, ...counts },
+      }) as AnalyticsResponse;
+    const mountLive = (
+      own: (call: number, ask: unknown) => AnalyticsResponse | Promise<AnalyticsResponse>,
+      tree: (ask: unknown) => AnalyticsResponse = () => withRunning(rawResponse([RUNNING_ROW], undefined)),
+      extra: Partial<Parameters<typeof SessionAnalyticsSurface>[0]> = {},
+    ) => {
+      const asks: unknown[] = [];
+      const treeAsks: unknown[] = [];
+      const client = fakeClient({
+        [FERRET]: { id: 'root', name: 'Marin', state: 'working' },
+        [COST]: { v: 1 },
+      });
+      const element = (
+        <SessionAnalyticsSurface
+          connection={daemonA}
+          client={client}
+          scope={scope}
+          requestAnalytics={async (_daemon, _target, _query, ask) => {
+            asks.push(ask);
+            return await own(asks.length, ask);
+          }}
+          requestFleetAnalytics={async (_daemon, _query, ask) => {
+            treeAsks.push(ask);
+            return tree(ask);
+          }}
+          timePlaced
+          rereadMs={5}
+          liveMs={1_000_000}
+          {...extra}
+        />
+      );
+      return { renderer: mount(element), asks, treeAsks, client };
+    };
+
+    it('asks for the running ferrets and says every figure is so far', async () => {
+      const live = mountLive(() => withRunning(rawResponse([RUNNING_ROW], undefined)));
+      await settle();
+      const shown = text(live.renderer);
+      expect(shown).toContain('This session so far');
+      expect(shown).toContain('With children so far');
+      expect(shown).toContain('$2.50');
+      expect(shown).toContain('tokens so far');
+      expect(shown).toContain('This ferret is still running, so these figures grow.');
+      expect(live.asks).toEqual([{ running: true }]);
+      expect(live.treeAsks).toEqual([{ running: true }]);
+    });
+
+    it('says AT LEAST when a running child is not counted yet or has no price, never a smaller number as if it were whole', async () => {
+      const unseen = mountLive(
+        () => withRunning(rawResponse([RUNNING_ROW], undefined)),
+        () => withRunning(rawResponse([RUNNING_ROW], undefined), { running: 2, notCounted: 1 }),
+      );
+      await settle();
+      expect(text(unseen.renderer)).toContain('At least $2.50');
+      expect(text(unseen.renderer)).toContain('1 running not counted yet');
+      const unpriced = rawRow({
+        id: 'kid',
+        parent: 'root',
+        tree: 'root',
+        state: 'running',
+        equivalentApiCostUsdMicros: null,
+      });
+      const kid = mountLive(
+        () => withRunning(rawResponse([RUNNING_ROW], undefined)),
+        () => withRunning(rawResponse([RUNNING_ROW, unpriced], undefined), { running: 2 }),
+      );
+      await settle();
+      expect(text(kid.renderer)).toContain('At least $2.50');
+    });
+
+    it('says a cost that is not known yet is not known, never $0', async () => {
+      const row = rawRow({
+        id: 'root',
+        tree: 'root',
+        state: 'running',
+        equivalentApiCostUsdMicros: null,
+        tokens: null,
+      });
+      const live = mountLive(
+        () => withRunning(rawResponse([row], undefined)),
+        () => withRunning(rawResponse([row], undefined)),
+      );
+      await settle();
+      expect(text(live.renderer)).toContain('Not known yet');
+      expect(text(live.renderer)).toContain('Tokens not counted');
+      expect(text(live.renderer)).not.toContain('$0.00');
+    });
+
+    it('reads the cost of a running ferret once when it is not counted, then asks again and shows it', async () => {
+      const live = mountLive(call =>
+        call === 1
+          ? withRunning(rawResponse([], undefined), { counted: 0, notCounted: 1 })
+          : withRunning(rawResponse([RUNNING_ROW], undefined)),
+      );
+      await settle();
+      expect(live.client.calls.filter(call => call.route === COST).map(call => call.query)).toEqual([
+        { under: 'root' },
+      ]);
+      expect(text(live.renderer)).toContain('This session so far');
+    });
+
+    it('falls back for a daemon that refuses the question, with the honest sentence for a running ferret', async () => {
+      const live = mountLive(async (_call, ask) => {
+        if (ask !== undefined) throw new DaemonResponseError(400, 'unknown insights parameter running');
+        return rawResponse([], undefined);
+      });
+      await settle();
+      expect(live.asks).toEqual([{ running: true }, undefined]);
+      expect(text(live.renderer)).toContain('This ferret is still running. Its cost comes here when it ends.');
+      expect(text(live.renderer)).not.toContain('so far');
+    });
+
+    it('says a ferret that ended and is not indexed yet comes with the next read, and gives no figures', async () => {
+      const ending = rawRow({
+        id: 'root',
+        tree: 'root',
+        state: 'ended',
+        tokens: null,
+        equivalentApiCostUsdMicros: null,
+        costGap: 'transcript_incomplete',
+      });
+      const live = mountLive(() =>
+        withRunning(rawResponse([ending], undefined), { running: 0, counted: 0, ending: 1 }),
+      );
+      await settle();
+      expect(text(live.renderer)).toContain('Not counted yet. It comes with the next read.');
+      expect(text(live.renderer)).not.toContain('so far');
+    });
+
+    it('turns into the ended row without a gap when the ferret ends, and counts it once', async () => {
+      let ended = false;
+      const endedRow = rawRow({
+        id: 'root',
+        tree: 'root',
+        state: 'ended',
+        equivalentApiCostUsdMicros: 2_700_000,
+        tokens: 4_200,
+      });
+      const world = hearingFor(() => ({ state: ended ? 'stopped' : 'working' }));
+      const renderer = mount(
+        <SessionAnalyticsSurface
+          connection={daemonA}
+          client={world.client}
+          scope={scope}
+          requestAnalytics={async () =>
+            ended ? rawResponse([endedRow], undefined) : withRunning(rawResponse([RUNNING_ROW], undefined))
+          }
+          requestFleetAnalytics={async () =>
+            ended ? rawResponse([endedRow], undefined) : withRunning(rawResponse([RUNNING_ROW], undefined))
+          }
+          timePlaced
+          rereadMs={5}
+          liveMs={1_000_000}
+        />,
+      );
+      await settle();
+      expect(text(renderer)).toContain('$2.50');
+      ended = true;
+      world.emit(FerretsChanged, { ferret: 'root', generation: 1, state: 'stopped' });
+      await pause();
+      expect(text(renderer)).toContain('$2.70');
+      expect(text(renderer)).not.toContain('$2.50');
+      expect(text(renderer)).not.toContain('so far');
+      expect(renderer.root.findAll(node => node.props['data-cost-figure'] === 'This session')).toHaveLength(1);
+    });
+
+    it('is read again while the ferret runs, and not once it has ended', async () => {
+      let reads = 0;
+      mountLive(
+        () => {
+          reads += 1;
+          return withRunning(rawResponse([RUNNING_ROW], undefined));
+        },
+        undefined,
+        { liveMs: 15 },
+      );
+      await settle();
+      await pause(120);
+      expect(reads).toBeGreaterThanOrEqual(3);
+      let endedReads = 0;
+      const endedRow = rawRow({ id: 'root', tree: 'root', state: 'ended' });
+      mountLive(
+        () => {
+          endedReads += 1;
+          return rawResponse([endedRow], undefined);
+        },
+        () => rawResponse([endedRow], undefined),
+        { liveMs: 15 },
+      );
+      await settle();
+      await pause(120);
+      expect(endedReads).toBe(1);
     });
   });
 
