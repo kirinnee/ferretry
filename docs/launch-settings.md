@@ -293,6 +293,8 @@ profile (`selectedComponents`); instructions need no harness-specific form, so t
   profile), from the files as they are in effect (a broken file keeps its last good version). Nothing is stored. An edit therefore
   reaches the NEXT launch: a running ferret needs one **Restart CLI**. No "Restart needed" mark is raised for it (that needs a stored
   section in the launch record; a declared gap).
+  A restarted Codex ferret reads the new rules, its old ones still stand further up in the conversation (Codex replays the
+  resumed conversation's history).
 - **Order**: Ferretry's own sections, then every plugin's parts (Lessons' included), then the profile's items last (contribution
   order 90; the default is 50). Inside the profile: its layers' order, a `profile/<base>` layer expanded where it stands, an item
   named twice once, a text that two items hold once.
