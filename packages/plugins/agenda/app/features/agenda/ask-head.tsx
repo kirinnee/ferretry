@@ -1,4 +1,4 @@
-/** THE HEAD OF AN OPEN ASK: its topic (two lines at most), an X that closes it, and under it, small, who asks and since when. */
+/** THE HEAD OF AN OPEN ASK: its topic (two lines at most), an X that closes it, and under it, small, a state that matters. */
 
 import { X } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
