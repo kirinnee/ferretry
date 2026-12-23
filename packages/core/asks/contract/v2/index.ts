@@ -15,6 +15,7 @@ export { clipText, unstorablePath, UNSTORABLE_TEXT_MESSAGE } from './text.ts';
 export * from './page.ts';
 export * from './item-page.ts';
 export * from './receipts.ts';
+export { ferretInTitle, idInWords, NOTICE_LINE_LENGTH, NOTICE_TITLE_LENGTH } from './notice-words.ts';
 export * from './search.ts';
 export * from './sources.ts';
 export * from './state.ts';
@@ -87,3 +88,4 @@ export { agendaNotificationPath, requestNotificationPath } from '../snapshot/not
 
 // What Ferrets' `agenda.context` taker names (the hook's own file stays in the contract folder A1 keeps).
 export type { AgendaContextSession, AgendaFerretsContext } from '../context.ts';
+export { clipLines } from './clip-lines.ts';

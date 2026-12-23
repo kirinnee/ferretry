@@ -34,9 +34,9 @@
  *
  * Pure but for its ports.
  */
+import { ferretInTitle } from '@ferretry/core-asks/contract/v2';
 import { displayCallsign, harnessProductName, type RecordedFamily } from '@ferretry/core-ferrets/contract';
 import { z } from 'zod';
-import { clipAtWord, MAX_AGENDA_DETAIL_LENGTH, MAX_AGENDA_SUBJECT_LENGTH } from './protocol.ts';
 import type { MachineMembersStore } from './machine-notices.ts';
 import { SerialQueue } from './serial-queue.ts';
 
@@ -126,25 +126,30 @@ export interface DialogNotice {
 const KIND_SLUG = /^[a-z][a-z0-9-]{0,39}$/;
 
 /**
- * The notice for one dialog: FIXED words only — the ferret, the dialog kind, the harness, and that its terminal holds
+ * The notice for one dialog: FIXED words only — the ferret, the screen kind, the program, and that its terminal holds
  * the screen. It carries no pane text (see {@link WatchedDialogSchema}); the notice stands on the ferret's own board
- * (`ref.ferret`), which is the link to the ferret and its terminal.
+ * (`ref.ferret`), which is the link to the ferret and its terminal. The title says who waits (`subject` is the title); the
+ * first line of `why` says what to do; the kind and the program are details. The first `context` line is ``Screen: `<kind>` ``:
+ * `isTeachable` reads it.
  */
 export function dialogNotice(watched: WatchedDialog): DialogNotice {
   const { dialog, sessionId } = watched;
-  const name = whoOf(watched);
-  const harness = dialog.harness === undefined ? 'its harness' : harnessProductName(dialog.harness);
+  const name = ferretInTitle(whoOf(watched));
+  const program = dialog.harness === undefined ? 'its program' : harnessProductName(dialog.harness);
   const kind = KIND_SLUG.test(dialog.kind) ? dialog.kind : 'other';
-  const said = `${name} is waiting on a ${kind} prompt in ${harness}`;
   return {
     sessionId,
     dialogId: dialog.id,
     ref: dialogNoticeRef(dialog.id),
-    subject: clipAtWord(said, MAX_AGENDA_SUBJECT_LENGTH),
-    why: clipAtWord(`${said}; open its terminal to read and choose.`, MAX_AGENDA_DETAIL_LENGTH),
-    howToResolve:
-      'Open the ferret’s terminal, read the screen and choose. The Warden never chooses one for you. This notice closes itself when the screen is gone.',
-    context: `Harness dialog (${kind}) seen on ${name}.`,
+    subject: `${name} is waiting for ${kind === 'permission' ? 'permission' : 'your choice'}`,
+    why: `${name} is stopped on a screen. Open its terminal, read it and choose.`,
+    howToResolve: 'Open the ferret’s terminal, read the screen and choose.',
+    context: [
+      `Screen: \`${kind}\``,
+      `Program: ${program}`,
+      'Ferretry never chooses for you.',
+      'This notice closes itself when the screen is gone.',
+    ].join('\n'),
   };
 }
 

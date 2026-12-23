@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import should from 'should';
+import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import type { WatchedDialog } from '../../daemon/lib/dialog-watch.ts';
 import {
   apartFromHooksReview,
@@ -83,11 +84,28 @@ describe('the notice about Codex trusting Ferretry’s hooks', () => {
 
   it('should say the yes counts for that one Codex session, and that the notice stays until it is dismissed', () => {
     const ask = hooksTrustAsk('me@x');
-    should(ask.why).match(/that one Codex session only/u);
-    should(ask.why).match(/Look at the hooks Codex shows before you trust them/u);
+    should(ask.title).equal('Codex asks you one question before it starts');
+    should(ask.context).match(/that one Codex session only/u);
+    should(ask.context).match(/Look at the hooks Codex shows before you trust them/u);
+    should(ask.context).match(/stays until you dismiss it/u);
+    should(ask.context).not.match(/closes by itself/u);
     should(ask.howToResolve).match(/read the hooks it lists/u);
-    should(ask.howToResolve).match(/stays until you dismiss it/u);
-    should(ask.howToResolve).not.match(/closes by itself/u);
+    checkNoticeWords({
+      title: ask.title ?? '',
+      why: ask.why,
+      context: [ask.subject, ask.context].join('\n\n'),
+      howToResolve: ask.howToResolve,
+    });
+    const worst = hooksTrustAsk('a-very-long-login-name-that-keeps-going@example.test-and-more-and-more');
+    checkNoticeWords({
+      title: worst.title ?? '',
+      why: worst.why,
+      context: [worst.subject, worst.context].join('\n\n'),
+      howToResolve: worst.howToResolve,
+    });
+    // The whole login is the first line of the details, however long it is.
+    const login = 'a-very-long-login-name-that-keeps-going@example.test-and-more-and-more';
+    should(worst.context?.split('\n')[0]).equal(`Login: \`${login}\``);
     should(hooksTrustRef('a b/c')).equal('warden:hooks-trust:a_b_c');
   });
 

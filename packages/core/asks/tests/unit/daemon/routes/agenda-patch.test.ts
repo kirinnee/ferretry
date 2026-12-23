@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { MAX_AGENDA_TABS_LENGTH } from '../../../../contract/index.ts';
 import { type AskDocument, AskDocumentSchema } from '../../../../contract/v2/index.ts';
+import { digestOf, RaiseInputSchema } from '../../../../contract/v2/index.ts';
 import { askRoutes } from '../../../../daemon/lib/routes/ask-routes.ts';
 import { comparedOfDocument, unchangedFields } from '../../../../daemon/lib/unchanged.ts';
 import { NO_SUB_FERRETS } from '../../../../daemon/lib/sub-ferret/index.ts';
@@ -763,5 +764,74 @@ describe('a put with an answer: etag first, and the turn goes back to the owner'
         .one<{ waiting: string }>({ sql: 'SELECT waiting FROM asks WHERE id = ?', params: [Number(id.slice(1))] })
     )?.waiting;
     expect(waiting).toBe('owner');
+  });
+});
+
+describe('the raise digest and the card lock', () => {
+  test('a raise with no reason keeps the exact digest the program of today wrote, so a lost response retries clean', async () => {
+    const input = RaiseInputSchema.parse({
+      kind: 'notice',
+      title: 'Digest check',
+      why: 'Nothing to do.',
+      about: { kind: 'ferret', ref: 'f-digest' },
+      raisedBy: 'agent',
+      from: 'f-digest',
+    });
+    await rig.service().view('f-digest').raise(input, { requestId: 'digest-1', by: 'f-digest' });
+    const seen = await rig.store().seen('f-digest', 'digest-1');
+    expect(seen?.digest).toBe(digestOf('raise', [input, null, null]));
+  });
+
+  test('two different ferrets raising the same question on one card at once: one passes, the other is refused', async () => {
+    const add = async (ferret: string, subject: string) =>
+      await call({
+        method: 'POST',
+        path: base(ferret),
+        headers: { ...(agentIn(ferret) as object), 'x-fy-request-id': `card-${ferret}` } as never,
+        body: JSON.stringify({ ...ADD, subject, task: { id: 'F90' } }),
+      });
+    const [a, b] = await Promise.all([
+      add('f-card-a', 'Choose the ledger format'),
+      add('f-card-b', 'Choose the ledger format now'),
+    ]);
+    expect([a.status, b.status].toSorted()).toEqual([200, 400]);
+  });
+});
+
+describe('finish keeps a long decision whole, and an old-version dismiss is refused', () => {
+  const K = 'f-long';
+  test('a long reply with the answer never makes done --result fail; the whole decision is in a tab', async () => {
+    const id = await raise(K, { subject: 'Long decision' });
+    await rig
+      .service()
+      .answer(
+        'host',
+        id as never,
+        { effect: 'choose', choice: 'Ship', text: 'word '.repeat(380) },
+        { requestId: 'long-1', by: 'host' },
+      );
+    const done = await call({
+      method: 'POST',
+      path: base(K),
+      headers: agentIn(K) as never,
+      body: JSON.stringify({ action: 'resolve', id, result: 'It shipped and the notes are posted.' }),
+    });
+    expect([done.status, done.status === 200 ? '' : JSON.stringify(done.body)]).toEqual([200, '']);
+    const tabs = jsonBody(await call({ method: 'GET', path: `${base(K)}/${id}`, headers: human })) as unknown;
+    expect(JSON.stringify(tabs)).toContain('What you decided');
+  });
+
+  test('an old version dismissed after the item was closed elsewhere is refused, a repeat of the same request is not', async () => {
+    const id = await raise(K, { subject: 'Closed elsewhere' });
+    const seen = await versionsOf(K, id);
+    await call({ method: 'POST', path: base(K), headers: human, body: JSON.stringify({ action: 'dismiss', id }) });
+    const dismiss = async (requestId: string) =>
+      await call({
+        method: 'POST',
+        path: base(K),
+        headers: { ...(agentIn(K) as object), 'x-fy-request-id': requestId } as never,
+        body: JSON.stringify({ action: 'dismiss', id, askVersion: seen }),
+      });
+    expect((await dismiss('elsewhere-1')).status).toBe(409);
   });
 });

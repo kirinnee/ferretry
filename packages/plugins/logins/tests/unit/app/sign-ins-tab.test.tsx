@@ -689,6 +689,7 @@ describe('the add-login panel', () => {
     expect(calls.find(call => call.route === 'POST /v1/secrets')?.body).toEqual({
       name: 'ZAI_API_KEY',
       value: 'sk-zai-very-secret',
+      onlyNew: true,
     });
     expect(JSON.stringify(calls.filter(call => call.route !== 'POST /v1/secrets'))).not.toContain('sk-zai-very-secret');
     expect(view.container.innerHTML).not.toContain('sk-zai-very-secret');

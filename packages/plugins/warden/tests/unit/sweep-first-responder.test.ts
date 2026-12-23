@@ -174,7 +174,7 @@ describe('Jev acting as first responder', () => {
     ]);
     // The held act is a real Warden card, recommending the act it holds.
     should(feed.items.map(item => item.raisedByName)).deepEqual(['Warden']);
-    should(subject.raises.at(-1)?.request).match({ reason: 'held', subject: /The Warden recommends stopping it/u });
+    should(subject.raises.at(-1)?.request).match({ reason: 'held', context: /The Warden recommends stopping it/u });
   });
 
   it('should leave a flag Jev is not sure of to the owner when investigations are off', async () => {

@@ -149,7 +149,11 @@ export default implementCli(manifest, {
           const quiet = itemVerbs(
             {
               ...ctx,
-              io: { ...io, err: (message: string) => void held.push(message) },
+              // a plain pair of functions: the shell's io may be an object whose methods a spread would drop
+              io: {
+                out: (message: string) => io.out(message),
+                err: (message: string) => void held.push(message),
+              } as typeof io,
               ...(readOnce === undefined ? {} : { readText: readOnce }),
             },
             (...deps) => new AsksController(...deps),
