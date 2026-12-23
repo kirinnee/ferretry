@@ -44,9 +44,9 @@
     background:
       linear-gradient(
         180deg,
-        color-mix(in srgb, var(--hill-far) 55%, transparent) 18%,
-        color-mix(in srgb, var(--hill-mid) 55%, transparent) 55%,
-        color-mix(in srgb, var(--hill-near) 55%, transparent) 100%
+        color-mix(in srgb, var(--hill-far) 65%, transparent) 18%,
+        color-mix(in srgb, var(--hill-mid) 65%, transparent) 55%,
+        color-mix(in srgb, var(--hill-near) 65%, transparent) 100%
       ),
       var(--pp-grain) 0 0 / var(--pp-grain-size),
       var(--pp-mottle) 0 0 / 512px,
@@ -72,9 +72,9 @@
     background:
       linear-gradient(
         180deg,
-        color-mix(in srgb, var(--hill-far) 55%, transparent) 18%,
-        color-mix(in srgb, var(--hill-mid) 55%, transparent) 55%,
-        color-mix(in srgb, var(--hill-near) 55%, transparent) 100%
+        color-mix(in srgb, var(--hill-far) 65%, transparent) 18%,
+        color-mix(in srgb, var(--hill-mid) 65%, transparent) 55%,
+        color-mix(in srgb, var(--hill-near) 65%, transparent) 100%
       ),
       var(--pp-grain) 0 0 / var(--pp-grain-size),
       var(--pp-mottle) 0 0 / 512px,
@@ -291,10 +291,15 @@
 }
 [data-style='paint'][data-mode='dark']
   .fy-drawer:not(.fy-drawer--overlay):where(:not([data-swatch]:not([data-style='paint']) *)) {
-  background: transparent;
+  /* the page's own ground, veiled: a glowing palette's light lies under small text here, so the page colour covers part of it (and half the grain) */
+  background: color-mix(in srgb, var(--bg) 65%, transparent);
 }
 [data-style='paint'][data-mode='dark'] .fy-drawer--overlay:where(:not([data-swatch]:not([data-style='paint']) *)) {
   background-color: var(--bg);
+}
+/* the page's text stands on a veil of the page colour: a glowing palette (Mesh, Aurora, Afterglow) keeps its light in the margins and under the hills, not under small text */
+[data-style='paint'] .fy-frame:not([data-chat-chrome]) .fy-main:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  background-color: color-mix(in srgb, var(--bg) 30%, transparent);
 }
 /* the soft paper: behind the chat's own text the ground is veiled, so the grain there is half as loud */
 [data-style='paint'] .fy-frame[data-chat-chrome] .fy-main:where(:not([data-swatch]:not([data-style='paint']) *)) {
