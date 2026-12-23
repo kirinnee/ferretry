@@ -5206,6 +5206,76 @@ async function s41(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S42 TRAIN B V8b (4576): a made-up login that is SHARED WITH THE TERMINAL (store: host): the list line and the login's own page ───────────────────────────
+async function s42(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S42',
+    'TRAIN B V8b: a made-up login shared with the terminal (store: host): the line "Shared with the claude command" on the list and on its page, "Sign out", the status line; 390 then 1280, light',
+    async api => {
+      api.seen(STAND_IN);
+      const sha = (process.env.MW_SHA10 ?? 'unknownsha').slice(0, 10);
+      const dir = join(process.env.MW_OUT ?? '.', 'pictures');
+      mkdirSync(dir, { recursive: true });
+      const { m } = w;
+      // the made-up host login: a file of the config folder, store: host (nothing is read from any real sign-in)
+      const file = join(m.home, 'config', 'logins', 'sharedhost.yaml');
+      mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+      writeFileSync(file, 'harness: claude-code\nstore: host\n', { mode: 0o600 });
+      api.seen('a made-up login of the kind store: host was written as a config file (logins/sharedhost.yaml)');
+      await sleep(8000);
+      for (const p of [w.phone, w.desk]) {
+        const wd = p.tag.includes('1280') ? '1280' : '390';
+        const snap = async (scene: string): Promise<void> => {
+          const f = join(dir, `${sha}-V8-${scene}-${wd}.jpg`);
+          await p.page.screenshot({ path: f, type: 'jpeg', quality: 90 }).catch(() => undefined);
+          rig.log(`picture ${f}`);
+          api.picture(f);
+        };
+        await setLook(p, null);
+        await go(p, m, 'settings/logins', 5000);
+        const listText = flat(
+          await p.page
+            .locator('body')
+            .innerText()
+            .catch(() => ''),
+        );
+        const shared = /shared with the claude command/iu.test(listText);
+        api.seen(
+          `[${p.tag}] the Logins list says "Shared with the claude command": ${shared ? 'YES' : 'no'}; text: ${listText.slice(0, 420)}`,
+        );
+        await snap('logins-list-host');
+        const card = p.page.getByText('sharedhost', { exact: false }).first();
+        if ((await card.count().catch(() => 0)) === 0) {
+          api.notSeen(`[${p.tag}] the host login (sharedhost) is not on the list`);
+          continue;
+        }
+        const openBtn = card
+          .locator('xpath=ancestor::*[.//*[normalize-space(text())="Open"]][1]')
+          .getByText(/^Open$/u)
+          .first();
+        await openBtn.click({ timeout: 3000 }).catch(() => undefined);
+        await sleep(2500);
+        await snap('login-page-host');
+        const pageText = flat(
+          await p.page
+            .locator('body')
+            .innerText()
+            .catch(() => ''),
+        );
+        api.seen(`[${p.tag}] the host login's own page: ${pageText.slice(0, 520)}`);
+        const signOut =
+          (await p.page
+            .getByRole('button', { name: /sign out/iu })
+            .count()
+            .catch(() => 0)) > 0;
+        api.seen(
+          `[${p.tag}] a "Sign out" button on its page: ${signOut ? 'YES' : 'no'}; the line "Shared with the claude command" on its page: ${/shared with the claude command/iu.test(pageText) ? 'YES' : 'no'}`,
+        );
+      }
+    },
+  );
+}
+
 async function s27(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S27',
@@ -5627,6 +5697,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S39')) await s39(rig, w);
     if (only?.includes('S40')) await s40(rig, w);
     if (only?.includes('S41')) await s41(rig, w);
+    if (only?.includes('S42')) await s42(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
     if (only?.includes('S33')) await s33(rig, w);
@@ -5663,6 +5734,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S39')) await s39(rig, w);
     if (only?.includes('S40')) await s40(rig, w);
     if (only?.includes('S41')) await s41(rig, w);
+    if (only?.includes('S42')) await s42(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
     if (only?.includes('S33')) await s33(rig, w);
