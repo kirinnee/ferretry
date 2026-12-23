@@ -1,4 +1,5 @@
 import { NeedsBoard, useNeedsTotal } from '@ferretry/app';
+import { InstantSchema } from '@ferretry/std';
 import { ensureDom, interact, mount } from '@ferretry/app/testing';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { describe, expect, it } from 'bun:test';
@@ -100,7 +101,7 @@ describe('wardenHomeNeeds', () => {
       title: id,
       why: 'Less than 1 GB is free.',
       howToResolve: 'Free some.',
-      since: '2026-07-31T10:00:00.000Z',
+      since: InstantSchema.parse('2026-07-31T10:00:00.000Z'),
       needsOwner,
     });
     const lines = wardenHomeNeeds(

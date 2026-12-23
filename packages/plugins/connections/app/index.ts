@@ -5,7 +5,6 @@ import {
   daemonSettingsHref,
   pairAgainHref,
   provideToShell,
-  QuietFact,
   useOptionalRouter,
   usePairedDaemons,
 } from '@ferretry/app';
@@ -17,6 +16,7 @@ import { memberCarriers } from './carriers/member-carriers.ts';
 import { CarrierRouter } from './carriers/router.ts';
 import { bundledRelayDirectory, documentRelayDiscovery, relayReadFailed } from './discovery/hosted-relay.ts';
 import { ActiveCarrierCard } from './features/carrier/active-carrier-card.tsx';
+import { ConnectionFootView } from './features/connection/connection-foot-view.tsx';
 import { connectionFootFact } from './features/connection/connection-home.ts';
 import { ConnectionStatsBlock } from './features/carrier/connection-stats-block.tsx';
 import { DeviceConnectionPanel } from './features/carrier/device-connection-panel.tsx';
@@ -407,11 +407,10 @@ export function buildConnectionsApp(
     });
     return fact === undefined
       ? null
-      : createElement(
-          QuietFact,
-          { tone: fact.tone, to: daemonSettingsHref(daemonId, manifest.id, 'connection') },
-          fact.words,
-        );
+      : createElement(ConnectionFootView, {
+          fact,
+          to: daemonSettingsHref(daemonId, manifest.id, 'connection'),
+        });
   }
   // `connection` is drawn from `shell.deviceSettings` (no machine), never from a machine's half, so this entry draws nothing.
   return {
