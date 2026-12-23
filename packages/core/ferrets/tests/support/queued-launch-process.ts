@@ -7,12 +7,15 @@ import { QueuedStartSchema } from '../../contract/state/start-queue.state.ts';
 import { ferretId, T0 } from '../../contract/testing/index.ts';
 import { StartLine } from '../../daemon/lib/ferrets/start-line.ts';
 import { LaunchGate } from '../../../../plugins/runtimes/daemon/lib/launch-gate.ts';
+import { PackFerrets } from '../../../../plugins/packs/daemon/adapters/ferrets.ts';
+import { startDecision } from '../../../../plugins/packs/daemon/lib/hooks.ts';
 import { additivesFixture } from '../unit/daemon/ferrets/additives-fixture.ts';
 
 const [directory, action, harness = 'claude-code'] = process.argv.slice(2);
 if (directory === undefined || action === undefined) throw new Error('missing lifecycle arguments');
 const id = ferretId('waiting-helper');
 const f = additivesFixture({ state: 'working' });
+const packs = new PackFerrets(() => f.api);
 let decides = 0;
 let reads = 0;
 let refused = false;
@@ -36,7 +39,13 @@ f.ports.stateHomeHolding = async () => undefined;
 f.ports.machineHold = () => ({ reason: 'memory', holdStarts: true, shedOptional: true });
 f.ports.decide = async (input: StartDecideInput) => {
   decides += 1;
-  return await gate.decide(input);
+  const decision = await gate.decide(input);
+  if (!decision.allow) return decision;
+  return startDecision(await packs.parent('fern', input.ferret), {
+    maxDepth: 2,
+    interactiveChildren: 1,
+    autoChildren: 1,
+  });
 };
 f.ports.launchParts = () => [{ id: 'runtimes', item: gate.parts }];
 const queueFile = join(directory, 'start-queue.json');
@@ -61,7 +70,7 @@ const line = new StartLine({
   now: () => T0,
 });
 f.service.bindStartLine(line);
-if (action === 'release' || action === 'refuse') {
+if (action === 'release' || action === 'refuse' || action === 'different-child') {
   f.registry.put(FerretRecordSchema.parse(JSON.parse(await readFile(recordFile, 'utf8'))));
   await line.rebuild([id]);
 } else {
@@ -77,6 +86,10 @@ if (action === 'release' || action === 'refuse') {
     AGENT_ORIGIN,
   );
   if (!queued.ok) throw new Error(queued.error.reason);
+}
+if (action === 'different-child') {
+  const parent = f.registry.get(ferretId('fern'))!;
+  f.registry.put({ ...parent, id: ferretId('another-child'), parent: parent.id, role: 'helper', state: 'starting' });
 }
 refused = action === 'refuse';
 const result = action === 'queue' ? undefined : await f.service.releaseQueued(id);

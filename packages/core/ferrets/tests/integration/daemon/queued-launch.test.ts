@@ -30,6 +30,24 @@ async function step(directory: string, action: string, harness: string) {
   };
 }
 
+test('a different starting child still fills the parent width when the restored queued start is re-decided', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'fy-queued-width-'));
+  try {
+    await step(directory, 'queue', 'claude-code');
+    const result = await step(directory, 'different-child', 'claude-code');
+    expect(result).toMatchObject({
+      decides: 1,
+      starts: 0,
+      state: 'stopped',
+      queue: 0,
+      result: { ok: false, error: { code: 'refused' } },
+    });
+    expect(result.result?.error?.reason).toContain('already has 1 running helper');
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 for (const harness of ['claude-code', 'codex', 'other-harness']) {
   test(`${harness}: a queued start crosses a process restart and checks today's publication before launching`, async () => {
     const directory = await mkdtemp(join(tmpdir(), 'fy-queued-launch-'));
@@ -54,7 +72,9 @@ for (const harness of ['claude-code', 'codex', 'other-harness']) {
       const reason =
         harness === 'claude-code'
           ? 'the published runtimes could not be read, so runtime work was not started: its compaction trigger cannot be checked against its model'
-          : "200k is larger than this model's 128k window, so it could never trigger. Pick 128k or less.";
+          : harness === 'codex'
+            ? "200k is larger than this model's 121,600 window, so it could never trigger. Pick 121,600 or less."
+            : "200k is larger than this model's 128k window, so it could never trigger. Pick 128k or less.";
       expect(second).toMatchObject({
         decides: 1,
         reads: 1,

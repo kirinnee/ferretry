@@ -1,9 +1,16 @@
 import { describe, expect, test } from 'bun:test';
 import type { MachineHold } from '@ferretry/kernel/contract';
-import { AGENT_ORIGIN, type FerretId, PERSON_ORIGIN, type StartRequest } from '../../../../contract/index.ts';
+import {
+  AGENT_ORIGIN,
+  type FerretId,
+  LaunchPartsRefusal,
+  PERSON_ORIGIN,
+  type StartRequest,
+} from '../../../../contract/index.ts';
 import type { QueuedStart } from '../../../../contract/state/start-queue.state.ts';
 import { ferretId, T0 } from '../../../../contract/testing/index.ts';
 import { StartLine } from '../../../../daemon/lib/ferrets/start-line.ts';
+import { FerretsService } from '../../../../daemon/lib/ferrets/service.ts';
 import type { StartAdmission } from '../../../../daemon/lib/ferrets/start-admission.ts';
 import { additivesFixture } from './additives-fixture.ts';
 
@@ -132,6 +139,41 @@ describe('a start the machine cannot take yet waits in line', () => {
 });
 
 describe('its turn comes', () => {
+  for (const outcome of ['started', 'refused', 'launch-failed', 'thrown', 'stopped'] as const) {
+    test(`a restored release keeps its queue words during the decision and clears them when ${outcome}`, async () => {
+      const { f, line, files, machine } = lineFixture();
+      await f.service.start(ASK, AGENT_ORIGIN);
+      machine.now = OPEN;
+      const restored = new FerretsService(f.registry, f.tokens, f.ports);
+      restored.bindStartLine(line);
+      f.ports.decide = async () => {
+        expect(waitingOf(f, 'kid1')?.condition).toBe('waiting for memory: you are next');
+        expect(line.size()).toBe(0); // it has left the order, so the next start cannot take it again
+        if (outcome === 'thrown') throw new Error('the decision source failed');
+        if (outcome === 'refused') return { allow: false, reason: 'no longer admitted' };
+        if (outcome === 'stopped') await restored.stop(ferretId('kid1'), 'now', 'cancelled during release');
+        return { allow: true };
+      };
+      if (outcome === 'launch-failed')
+        f.ports.launchParts = () => [
+          {
+            id: 'required',
+            item: {
+              required: true,
+              parts: async () => {
+                throw new LaunchPartsRefusal('launch refused');
+              },
+            },
+          },
+        ];
+      const done = await restored.releaseQueued(ferretId('kid1'));
+      expect(done?.result.ok).toBe(outcome === 'started');
+      expect(waitingOf(f, 'kid1')).toBeUndefined();
+      expect(files.size).toBe(0);
+      expect(f.registry.get(ferretId('kid1'))?.state).toBe(outcome === 'started' ? 'working' : 'stopped');
+    });
+  }
+
   test('released: it is launched, leaves the line and its words, and is not decided twice', async () => {
     const { f, line, files, machine, decides } = lineFixture();
     await f.service.start(ASK, AGENT_ORIGIN);
