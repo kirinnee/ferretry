@@ -101,6 +101,8 @@ export async function rig(
     decode?: () => Promise<void>;
     /** The switch "Send short words too" and what the ferret is doing (default: none, so every turn is sent). */
     shortWords?: StreamParts['shortWords'];
+    /** Where words that could not go are kept (default: nowhere). */
+    kept?: StreamParts['kept'];
     /** What the ferret's mailbox answers (default: accepted); every attempt is recorded in `sentIds` first. */
     send?: (
       message: string,
@@ -162,6 +164,7 @@ export async function rig(
     ...('speaker' in options && options.speaker !== undefined ? { speaker: options.speaker } : {}),
     ...(options.prints === undefined ? {} : { prints: options.prints }),
     ...(options.shortWords === undefined ? {} : { shortWords: options.shortWords }),
+    ...(options.kept === undefined ? {} : { kept: options.kept }),
     clock,
     downstream,
     streamId: 'spk123',
