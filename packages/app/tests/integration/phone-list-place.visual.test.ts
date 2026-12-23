@@ -229,4 +229,38 @@ describe('the phone list keeps its place after a chat', () => {
       await close();
     }
   });
+
+  it.concurrent('a chat from a link, then its neighbours: the list stays where the first return put it', async () => {
+    // Left at the foot, then a chat opened from a link: the first return brings that ferret into sight, and every later return keeps that place.
+    const seed = JSON.stringify({
+      order: ['list:ws', 'chat:["ws","fx12"]'],
+      places: { 'list:ws': { top: 1320 }, 'chat:["ws","fx12"]': { top: 0, atLatest: true } },
+    });
+    const { tab, problems, close } = await open(
+      '/d/ws/ferrets/fx12/chat?crowd=40&theme=studio-light&scroll=real',
+      seed,
+    );
+    try {
+      await tab.waitForSelector('[data-composer-send]', { timeout: 30_000 });
+      await settled(tab, { within: 30_000 });
+      await viaMenu(tab);
+      await ready(tab);
+      await tab.evaluate(() => new Promise(done => setTimeout(done, 1200)));
+      const first = await place(tab);
+      expect(await inSight(tab, 'fx12'), 'the ferret just left is in sight').toBe(true);
+      for (let neighbour = 0; neighbour < 2; neighbour += 1) {
+        const row = (await place(tab)).first ?? '';
+        await toChat(tab, row);
+        await viaMenu(tab);
+        await ready(tab);
+        await tab.evaluate(() => new Promise(done => setTimeout(done, 1200)));
+        const again = await place(tab);
+        expect(again.first, 'the same row on every return').toBe(first.first);
+        expect(Math.abs(again.top - first.top)).toBeLessThanOrEqual(2);
+      }
+      expect(problems).toEqual([]);
+    } finally {
+      await close();
+    }
+  });
 });
