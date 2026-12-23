@@ -9,6 +9,7 @@ import { useAskBeforeLeaving } from '../compose/unsaved-guard.tsx';
 import { AppearanceSettingsBody, DeviceSettingsBody } from './device-settings-page.tsx';
 import { Link } from './link.tsx';
 import { SettingsNav } from './settings-nav.tsx';
+import { SettingsOfflineLine } from './settings-offline-line.tsx';
 import { PanelTitleContext } from '../compose/panel-title.ts';
 import {
   APPEARANCE_TAB,
@@ -278,6 +279,9 @@ export function DaemonSettingsPage({
           <section ref={pageRef} className="fy-settings-page" aria-label={choice.tab.label} tabIndex={-1}>
             {/* The shell owns the panel's heading, for EVERY tab at EVERY width: one h2 from the tab's own label (a tab draws none). */}
             <h2 className="fy-settings-title">{choice.tab.label}</h2>
+            {online || paired === undefined || scopeOf(choice.tab) === 'device' ? null : (
+              <SettingsOfflineLine machine={daemonTitle(paired)} onLookAgain={() => runtime.retryReads()} />
+            )}
             <PanelTitleContext.Provider value={choice.tab.label}>
               <PluginView daemon={daemon} plugin={choice.tab.plugin} section="settings" id={choice.tab.id} props={{}} />
             </PanelTitleContext.Provider>

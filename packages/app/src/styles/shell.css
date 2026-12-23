@@ -1048,3 +1048,14 @@
   min-height: calc(var(--fy-text-scale, 1) * 22rem);
   min-width: 0;
 }
+
+/* The one line over a settings page while its machine is away: the sentence, then the way out beside it. */
+.fy-settings-offline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.fy-settings-offline .fy-shell-line {
+  margin: 0;
+}

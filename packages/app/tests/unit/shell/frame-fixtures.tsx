@@ -130,6 +130,8 @@ export interface BootOptions {
   readonly shape?: ShapeMemory;
   /** Machines are paired before the first render unless a test pairs them later. */
   readonly pairLater?: boolean;
+  /** What every read other than the plugin list, health and grants gets: no answer ever (the machine is away), or an error. */
+  readonly reads?: 'never' | 'error';
 }
 
 /**
@@ -172,6 +174,8 @@ export async function bootApp(options: BootOptions) {
         if (request.path === '/v1/health') return json({ protocol: 1, version: '5.0.0' });
         if (machine.locked) return json(UNLOCK_BODY, 401);
         if (request.path === '/v1/grants') return json(grants(!machine.viewOnly));
+        if (options.reads === 'never') return new Promise<TransportAnswer>(() => undefined);
+        if (options.reads === 'error') return json({ error: 'the machine could not read that' }, 500);
         const answer = machine.answers.get(`${request.method} ${request.path}`);
         return json(answer ?? { ok: true });
       }),
