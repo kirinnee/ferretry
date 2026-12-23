@@ -305,6 +305,34 @@ describe('runtimeRefusal', () => {
     should(floorOf({ unpriced: 2 })).match(/spent at least \$41\.20 of its/u);
   });
 
+  it('should say when a login is back in the owner’s reported zone, else the budget’s, else UTC (named)', () => {
+    const held = runtime('claude-main', { catalogId: 'anthropic', choices: [choice('opus', 'Opus')] });
+    const period = {
+      trigger: 40,
+      spentUsd: 41.2,
+      level: 'over_trigger' as const,
+      startsAt: '2026-10-30T07:00:00.000Z',
+      resetsAt: '2026-10-31T07:00:00.000Z',
+    };
+    const message = (budget: object, reportedZone?: string) =>
+      runtimeRefusal(
+        held,
+        'opus',
+        facts({
+          runtimes: [held],
+          credentials: [
+            credential('claude-main-login', { budget: { level: 'over_trigger', daily: period, ...budget } as never }),
+          ],
+          tools: [claudeTool],
+          ...(reportedZone === undefined ? {} : { reportedZone }),
+        }),
+      )?.message;
+    should(message({ timeZone: 'America/Los_Angeles' }, 'Asia/Singapore')).endWith('back at Sat 3:00 PM GMT+8');
+    should(message({ timeZone: 'America/Los_Angeles' })).endWith('back at Sat 12:00 AM PDT');
+    should(message({})).endWith('back at Sat 7:00 AM UTC');
+    should(message({}, 'America/Los_Angeles')).endWith('back at Sat 12:00 AM PDT');
+  });
+
   it('should say a switched-off runtime is disabled when it somehow still reads as launchable', () => {
     // Arrange
     const off = runtime('claude-main', { disabled: { source: 'login' } });

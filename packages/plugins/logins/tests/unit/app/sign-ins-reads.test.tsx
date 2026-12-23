@@ -236,7 +236,11 @@ describe('a login’s page', () => {
     const auto = login({ id: 'claude-glm', email: undefined, usedBy: ['claude-glm'], usedByDerived: ['claude-glm'] });
     const view = await open([auto]);
     await click(view.container.querySelector('[data-login-row="claude-glm"]'), 'the row');
-    expect(text(view.container, '[data-login-used-by]')).toBe('Used by 1 runtime (made automatically): claude-glm');
+    // It is called what the login is called; the stored name stays one hover away.
+    expect(text(view.container, '[data-login-used-by]')).toBe(
+      `Used by 1 runtime (made automatically): ${text(view.container, 'h3')}`,
+    );
+    expect(view.container.querySelector('[data-login-used-by]')?.getAttribute('title')).toBe('claude-glm');
     await view.unmount();
   });
 
@@ -256,7 +260,8 @@ describe('a login’s page', () => {
     expect(view.container.textContent).toContain('No runtime uses this login yet.');
     expect(view.container.querySelector('[data-login-actions]')).toBeNull();
     expect(view.container.querySelector('[data-login-status] [data-login-usage]')).toBeNull();
-    expect(view.container.querySelector('[data-login-sign-in]')).not.toBeNull();
+    // The panel is headed by the name the page has, never by the tool alone.
+    expect(text(view.container, '[data-login-sign-in] p')).toBe(`Sign in to ${text(view.container, 'h3')}`);
     await view.unmount();
   });
 });
