@@ -20,7 +20,7 @@ const show = (r: { code: number; out: string; err: string }): string => (r.out +
 const FYV = (cb: string) => (args: string[], input?: string) => { process.env.UT_CBIN = cb; return fy(TREE, args, input); };
 const useBuild = (cb: string): void => { process.env.UT_CBIN = cb; rmSync(join(BIN, 'fy'), { force: true }); symlinkSync(join(cb, 'fy'), join(BIN, 'fy')); };
 const device = (args: string[]): string => {
-  const r = run([process.execPath, join(HERE, 'device2.ts'), ...args, ...(args.length < 2 ? [TREE] : [])], { cwd: join(process.env.UT_TREES ?? '/home/kirin/updtest', `wt-${TREE}`), env: { ...envFor(), PATH: `${BIN}:/usr/bin:/bin:${process.execPath.replace(/\/bun$/, '')}`, UT_ROOT: U, UT_PORT: process.env.UT_PORT ?? '7457', ...(process.env.UT_APP_ORIGIN === undefined ? {} : { UT_APP_ORIGIN: process.env.UT_APP_ORIGIN }), UT_TREES: process.env.UT_TREES ?? '/home/kirin/updtest' }, timeoutMs: 120_000 });
+  const r = run([process.execPath, join(HERE, 'device2.ts'), ...args, ...(args.length < 2 ? [TREE] : [])], { cwd: join(process.env.UT_TREES ?? '/home/kirin/updtest', `wt-${TREE}`), env: { ...envFor(), PATH: `${BIN}:/usr/bin:/bin:${process.execPath.replace(/\/bun$/, '')}`, UT_ROOT: U, UT_PORT: process.env.UT_PORT ?? '7457', ...(process.env.UT_FORM ? { UT_FORM: process.env.UT_FORM } : {}), ...(process.env.UT_APP_ORIGIN === undefined ? {} : { UT_APP_ORIGIN: process.env.UT_APP_ORIGIN }), UT_TREES: process.env.UT_TREES ?? '/home/kirin/updtest' }, timeoutMs: 120_000 });
   return (r.out + r.err).split('\n').filter(l => l.trim() !== '' && !/^direnv|agent-env/.test(l)).map(l => '    ' + l.slice(0, 700)).join('\n');
 };
 

@@ -65,7 +65,7 @@ const hostLink = (): { hash: string; words: string } => {
   return { hash: m === undefined || m === null ? '' : m[0].slice(m[0].indexOf('#') + 1), words: all.replace(/\s+/g, ' ').replace(/#v1\S*/g, '#<link>').slice(0, 420) };
 };
 const mint = async (): Promise<string> => {
-  const minted = await call('POST', '/v1/pair/code', {});
+  const minted = await call('POST', '/v1/pair/code', process.env.UT_FORM ? { form: process.env.UT_FORM } : {});
   const body = JSON.parse(minted.text) as { code: string; pairUrl?: string };
   const frag = new URL(body.pairUrl as string).hash.slice(1);
   const fp = new Map(frag.split(';').slice(1).map(p => [p.slice(0, p.indexOf('=')), p.slice(p.indexOf('=') + 1)])).get('fp') ?? '';
@@ -180,6 +180,14 @@ await look(p1, '1  OLD address after the move (P1 reloaded)', 'B1-old-address-af
 await press(p1, /unlock|passkey|confirm|continue|add|retry/i, '1b OLD address: pressed the main button', 'B1b-old-address-pressed');
 await press(p1, /add a passkey/i, '1c OLD address: pressed Add a passkey (inside the 10 minutes)', 'B1c-old-address-add-passkey');
 
+if (process.env.UT_ONLY === 'oldphone') {
+  out(`\n######## UT_ONLY=oldphone: device form ${process.env.UT_FORM ?? 'laptop'}; reading the old-address page and the machine once more`);
+  await sleep(4000);
+  await look(p1, '1d OLD address, a few seconds later', 'B1d-old-address-later');
+  const h = await call('GET', '/v1/pair/devices'); out(`  devices as the machine lists them: ${h.text.replace(/\s+/g, ' ').slice(0, 500)}`);
+  await browser.close(); await stopDaemon('SIGTERM').catch(() => undefined); site.stop();
+  throw new Error('OLDPHONE DONE');
+}
 // ===== C: the NEW address
 out(`\n######## C: the NEW address ${NEW}`);
 const p2 = await newDevice(NEW, 'phone', 'P2');

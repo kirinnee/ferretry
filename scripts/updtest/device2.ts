@@ -32,7 +32,7 @@ const sh = (data: Buffer | string): Buffer => createHash('sha256').update(data).
 const words = (value: unknown): string => (typeof value === 'string' ? value : JSON.stringify(value ?? null)).replace(/\s+/g, ' ').slice(0, 420);
 
 async function pair(): Promise<void> {
-  const mint = await call('POST', '/v1/pair/code', { grants: 'full' });
+  const mint = await call('POST', '/v1/pair/code', { grants: 'full', ...(process.env.UT_FORM ? { form: process.env.UT_FORM } : {}) });
   if ((mint.status !== 200 && mint.status !== 201) || typeof mint.json?.code !== 'string') throw new Error(`mint answered ${mint.status}: ${mint.text.replace(/"code":"[^"]*"/u, '"code":"<hidden>"').slice(0, 300)}`);
   const daemonId = String(mint.json.daemonId);
   const pairKey = await globalThis.crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);

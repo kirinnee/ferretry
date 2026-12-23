@@ -3,7 +3,7 @@
 set -u
 KEY=$1; VAR=$2; NAME=$3
 HERE=$(cd "$(dirname "$0")" && pwd)
-export UT_TREES=${UT_TREES:-/home/kirin/updtest} UT_TREE_KEY=$KEY UT_SMOKE=${UT_SMOKE:-0} UT_ONLY=${UT_ONLY:-}
+export UT_TREES=${UT_TREES:-/home/kirin/updtest} UT_TREE_KEY=$KEY UT_SMOKE=${UT_SMOKE:-0} UT_ONLY=${UT_ONLY:-} UT_FORM=${UT_FORM:-}
 export UT_ROOT=$UT_TREES/runs/$NAME UT_PORT=7457 UT_VARIANT=$VAR UT_FAKE_FROM=$KEY UT_TERM=xterm-256color UT_SH=dash
 [ -e "$UT_ROOT" ] && { echo "run folder exists: $UT_ROOT"; exit 2; }
 mkdir -p "$UT_ROOT"
