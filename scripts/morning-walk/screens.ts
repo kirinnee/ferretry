@@ -2962,7 +2962,7 @@ async function s20b(rig: Rig, w: World): Promise<void> {
       api.seen(STAND_IN);
       const { m } = w;
       const first = `${APP}/d/${m.daemonId}/`;
-      for (const p of [w.desk, w.phone]) {
+      for (const p of [w.phone, w.desk]) {
         await p.page.goto(first, { waitUntil: 'domcontentloaded' });
         await sleep(4500);
         await dismissNotNow(p);
@@ -2980,23 +2980,38 @@ async function s20b(rig: Rig, w: World): Promise<void> {
         }
         await cont.click().catch(() => undefined);
         await sleep(4000);
-        const text = flat(
-          await p.page
-            .locator('body')
-            .innerText()
-            .catch(() => ''),
-        );
-        api.seen(`[${p.tag}] setup page text: ${text.slice(0, 700)}`);
+        // the setup is a wizard of several steps: walk them with Next, read every step, find the sentence about copying, never choose anything
+        let sentence = '';
+        let copyButtons = 0;
+        for (let step = 1; step <= 12; step += 1) {
+          const text = flat(
+            await p.page
+              .locator('body')
+              .innerText()
+              .catch(() => ''),
+          );
+          const title = /Which [A-Za-z ,?']+\?|[A-Z][A-Za-z ,']{8,60}\?/u.exec(text)?.[0] ?? '';
+          api.seen(`[${p.tag}] setup step ${String(step)}: "${title}"; text: ${text.slice(0, 420)}`);
+          if (/copying a setup from another computer comes later/iu.test(text) && sentence === '') {
+            sentence = `step ${String(step)}`;
+            api.picture(await rig.shot(p, `S20b-setup-page-copy-line-step${String(step)}`));
+          }
+          copyButtons += await p.page
+            .getByRole('button', { name: /copy (a )?setup|copy from|import from another|copy to/i })
+            .count()
+            .catch(() => 0);
+          if (step === 1) api.picture(await rig.shot(p, 'S20b-setup-page'));
+          if (sentence !== '') break; // found: stop before anything is finished
+          const next = p.page.getByRole('button', { name: /^(next|continue|done|finish)$/i }).first();
+          if (!(await next.isVisible().catch(() => false))) break;
+          await next.click({ timeout: 4000 }).catch(() => undefined);
+          await sleep(2500);
+        }
         api.check(
-          /copying a setup from another computer comes later/iu.test(text),
-          `[${p.tag}] the setup page says copying a setup from another computer comes later`,
+          sentence !== '',
+          `[${p.tag}] the setup says 'Copying a setup from another computer comes later' (found on ${sentence || 'none of the steps walked'})`,
         );
-        const copyButtons = await p.page
-          .getByRole('button', { name: /copy (a )?setup|copy from|import from another|copy to/i })
-          .count()
-          .catch(() => 0);
         api.check(copyButtons === 0, `[${p.tag}] no button offers to copy a setup (found ${String(copyButtons)})`);
-        api.picture(await rig.shot(p, 'S20b-setup-page'));
       }
       // after a ferret exists the machine is set up
       if (!(await pack(rig, w))) api.notSeen('NOT TESTED: no ferret, so the machine is not set up');
