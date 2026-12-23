@@ -349,3 +349,32 @@ test('a STOPPED ferret with a cache write is read to its end once, then never ag
     await w.h.stop();
   }
 }, 120_000);
+
+// A stopped ferret read at a moment its login history cannot be read puts its money on no login: that read must not settle it, or the
+// money stays gone until the ferret runs again. It is read again once the history can be read, and the money comes back.
+test('a stopped ferret read while its login history is unreadable is not settled: the money comes back', async () => {
+  const requests = (n: number): TurnUsage[] =>
+    Array.from({ length: n }, (_unused, k) => ({ ...turn(k + 1), inputTokens: 1_000, cacheWriteTokens: 10 }));
+  const w = await boot([{ id: 'ferret', state: 'working', turns: requests(3) }]);
+  try {
+    await tick(w, 4);
+    const [summary] = await w.fake.list();
+    if (summary === undefined) throw new Error('no ferret');
+    // It spends 7 more requests and stops; the next read finds its login history unreadable (the fake answers none).
+    await w.h.clock.advance(20_000);
+    w.fake.setTurnUsage(ferretId('ferret'), requests(10));
+    w.fake.add({
+      ...summary,
+      state: 'stopped',
+      stateAt: instantFromEpochMs(Date.parse(String(w.h.clock.now()))),
+    } as never);
+    const history = w.fake.loginTimeline.bind(w.fake);
+    Object.assign(w.fake, { loginTimeline: async () => undefined });
+    await tick(w, 2);
+    Object.assign(w.fake, { loginTimeline: history });
+    // The history reads again: within 20 minutes the money of all ten requests ($0.03, shown to the cent) is on its login.
+    expect(await tick(w, 20)).toBeCloseTo(0.03, 2);
+  } finally {
+    await w.h.stop();
+  }
+}, 120_000);

@@ -2,7 +2,7 @@ import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
 import type { AnalyticsPricingRate, SessionSpend } from '../../../contract/index.ts';
 import type { WholeSpend } from '../analytics/spend-fold.ts';
 import { costOfFolds } from './figures.ts';
-import type { Budget, FoldReads } from './fold-reads.ts';
+import { type Budget, type FoldReads, HISTORY_NOT_KNOWN } from './fold-reads.ts';
 import type { FerretFold } from './fold-state.ts';
 
 /**
@@ -339,7 +339,14 @@ export class SessionSpendReader {
       },
       checkedAt,
       recheckMs,
-      toEnd: whole || (!read.limited && !read.stalled && !lostProgress && fold.offset >= fold.size),
+      // READ TO ITS END, though a floor, but never while the launch history was not known: that read must be made again.
+      toEnd:
+        whole ||
+        (!read.limited &&
+          !read.stalled &&
+          !lostProgress &&
+          fold.offset >= fold.size &&
+          !HISTORY_NOT_KNOWN.has(fold.launchesWhy ?? '')),
     });
     // A bite that stopped short continues behind everything else asked for.
     if (again && !whole && read.limited && !read.stalled && progressed) this.#enqueue(session);
