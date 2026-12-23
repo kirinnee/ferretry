@@ -90,6 +90,13 @@ function register({
           midTurn: ferret.state === 'working',
         };
       },
+      // Whether it is resumed by itself at the reset, asked again every time the words are made (a hold can appear between two looks).
+      resumes: async sessionId => {
+        const ferret = await ferrets.get(sessionId as FerretId).catch(() => undefined);
+        if (ferret === undefined || autoMoveService === undefined) return undefined;
+        const config = parseStoredWardenConfig(await configStore.read()).config;
+        return await autoMoveService.resumesItself(sessionId, ferret.mode ?? 'interactive', config);
+      },
       // The login the mover's own ranking would pick for it now (the first ready one), or none.
       candidate: async sessionId => {
         const ferret = await ferrets.get(sessionId as FerretId).catch(() => undefined);

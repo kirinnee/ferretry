@@ -49,6 +49,9 @@ const requestIdOf = (verb: string, ...parts: readonly unknown[]): string =>
 /** The longest the ferret's name is waited for: a raise is never held up, or failed, by a name that is slow to read. */
 const NAME_WAIT_MS = 1_500;
 
+/** As far as an id that begins in the title can reach: the title's length and the longest id (64 of a digest). */
+const LOOK_AHEAD = NOTICE_TITLE_LENGTH + 64;
+
 /** Words the owner should not meet in a title or first line: an id, or a command in backticks. */
 const unclean = (text: string): boolean => idInWords(text) !== undefined || text.includes('`');
 
@@ -66,8 +69,9 @@ const titleOf = (question: Pick<Question, 'text' | 'header'>): string => {
     : text === ''
       ? 'A question for you'
       : text;
-  if (!unclean(topic)) return topic;
-  return header !== '' && !unclean(header) ? header : 'A question for you';
+  // Looked for in the words BEFORE the cut: half an id is still an id to the owner, and no longer has an id's shape.
+  if (!unclean(topic) && !unclean(question.text.slice(0, LOOK_AHEAD))) return topic;
+  return header !== '' && !unclean(question.header ?? '') ? header : 'A question for you';
 };
 
 /**
