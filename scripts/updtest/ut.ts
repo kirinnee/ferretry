@@ -311,7 +311,21 @@ async function inventory(label: string, tree: TreeKey): Promise<Inv> {
   }
   const first = list[0]?.id ?? '';
   fyJson('agenda.open', ['agenda', 'ls', '--session', first, '--json']);
-  fyJson('agenda.history', ['agenda', 'history', '--session', first, '--json']);
+  {
+    // `agenda ls` and `agenda history` answer with the same document: the open items in `items` and the done ones in `resolved`
+    const r = fy(tree, ['agenda', 'history', '--session', first, '--json']);
+    let resolved: unknown[] = [];
+    let open: unknown[] = [];
+    try {
+      const doc = JSON.parse(r.out) as { items?: unknown[]; resolved?: unknown[] };
+      resolved = doc.resolved ?? [];
+      open = doc.items ?? [];
+    } catch {
+      /* none */
+    }
+    put('agenda.history (resolved items only)', resolved.length, JSON.stringify(resolved), r.code === 0 ? undefined : r.out.slice(0, 100));
+    put('agenda.history (open items, same as ls)', open.length, JSON.stringify(open), r.code === 0 ? undefined : r.out.slice(0, 100));
+  }
   {
     // `login ls --json` carries volatile fields (checked-at, usage): hash only the stable ones
     const r = fy(tree, ['login', 'ls', '--json']);
@@ -503,7 +517,11 @@ async function main(): Promise<void> {
       // report <snapshotFolderBeforeTheUpdate> <startIso>: the one table of every store, and every line that says a store is damaged
       const before = a ?? '';
       const startIso = b ?? '1970-01-01T00:00:00Z';
-      const logText = existsSync(join(HOME, 'logs/fyd.log')) ? readFileSync(join(HOME, 'logs/fyd.log'), 'utf8') : '';
+      const logPath = join(HOME, 'logs/fyd.log');
+      const logText = existsSync(logPath) ? readFileSync(logPath, 'utf8') : '';
+      const allLines = logText.split('\n').filter(l => l.length > 0);
+      const searched = allLines.filter(l => (/"at":"([^"]+)"/u.exec(l)?.[1] ?? '') >= startIso).length;
+      console.log(`\nDAMAGE SEARCH read ${logPath}: ${allLines.length} lines in the file, ${searched} of them since ${startIso} searched (words: could not be opened, StoreDamaged, damaged, not built from this schema, too_old, lower_format, upgrade_failed, could not read)`);
       const bad = logText.split('\n').filter(l => (/"at":"([^"]+)"/u.exec(l)?.[1] ?? '') >= startIso && /(could not be opened|StoreDamaged|damaged|not built from this schema|too_old|lower_format|upgrade_failed|could not read)/iu.test(l));
       console.log(`\nSTORES REPORTED DAMAGED OR UNREADABLE IN THE BOOT LOG SINCE ${startIso}: ${new Set(bad.map(l => /"message":"([^"]{0,90})/u.exec(l)?.[1] ?? l.slice(0, 90))).size === 0 ? 'none' : ''}`);
       for (const m of new Set(bad.map(l => l.replace(/"at":"[^"]+",/u, '').slice(0, 330)))) console.log(`  ${m}`);
