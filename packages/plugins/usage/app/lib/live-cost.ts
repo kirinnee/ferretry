@@ -7,9 +7,10 @@
 import { useEffect, useState } from 'react';
 import { type CostFigure, type CostSession, costWords, type LiveCost, LiveCostSchema } from '../../contract/index.ts';
 import { usdText } from '../features/context/format.ts';
+import { feedConnected, listenFor, PacedLoop, readFailed, readOk, restingWait } from '../features/live/paced-loop.ts';
 import type { UsageClient } from '../shell.ts';
 
-/** How often the figures are read again while the card is open. */
+/** How often the figures are read again while the card is open and the event feed is not connected. */
 const LIVE_COST_POLL_MS = 10_000;
 
 export type LiveSpend =
@@ -42,24 +43,44 @@ export function useLiveSpend(client: UsageClient, subject: string | undefined): 
   const [spend, setSpend] = useState<LiveSpend>({ kind: 'loading' });
   useEffect(() => {
     if (subject === undefined) return;
-    const abort = new AbortController();
-    const read = (): void => {
-      fetchLiveCost(client, subject, abort.signal).then(
-        cost => {
-          if (!abort.signal.aborted)
-            setSpend({ kind: 'read', cost, own: cost.sessions.find(session => String(session.id) === subject) });
-        },
-        () => {
-          if (!abort.signal.aborted) setSpend({ kind: 'unavailable' });
-        },
-      );
-    };
     setSpend({ kind: 'loading' });
-    read();
-    const timer = setInterval(read, LIVE_COST_POLL_MS);
+    let running = true;
+    // One loop reads for this card: the daemon's "something moved" event brings the next read forward (at most one per 2.5 s, and
+    // never over 2 % of the time spent reading). Events only make it faster: the timer is today's 10 s while a ferret runs, and a
+    // minute only where nothing runs and the feed is connected.
+    const loop = new PacedLoop({
+      costly: true,
+      // Events only make the card FASTER: while a ferret runs the timer keeps today's 10 s, and the slow minute is for a card where
+      // nothing runs.
+      fallbackMs: () =>
+        restingWait({
+          running,
+          connected: feedConnected(client),
+          runningMs: LIVE_COST_POLL_MS,
+          idleMs: LIVE_COST_POLL_MS,
+        }),
+      read: async signal => {
+        try {
+          const cost = await fetchLiveCost(client, subject, signal);
+          if (signal.aborted) return readOk(false, false);
+          running = cost.sessions.some(session => session.state !== 'stopped');
+          setSpend(previous =>
+            previous.kind === 'read' && JSON.stringify(previous.cost) === JSON.stringify(cost)
+              ? previous
+              : { kind: 'read', cost, own: cost.sessions.find(session => String(session.id) === subject) },
+          );
+        } catch {
+          if (!signal.aborted) setSpend({ kind: 'unavailable' });
+          return readFailed;
+        }
+        return readOk(true, false);
+      },
+    });
+    loop.start();
+    const stop = listenFor(client, loop);
     return () => {
-      abort.abort();
-      clearInterval(timer);
+      stop();
+      loop.stop();
     };
   }, [client, subject]);
   return spend;

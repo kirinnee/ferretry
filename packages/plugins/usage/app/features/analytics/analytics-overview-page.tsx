@@ -15,9 +15,15 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 
 import { useOptionalRouter } from '@ferretry/app';
 import { Fold, FoldControls, FoldPage, RouteLink, useDataView, useDocumentVisible } from '@ferretry/app/ui';
+import { type DaemonConnection, daemonFerretPath, type UsageClient } from '../../shell.ts';
 import type { LiveCost } from '../../../contract/index.ts';
 import { budgetAmountWords } from '../../../contract/budget.ts';
-import { type DaemonConnection, daemonFerretPath } from '../../shell.ts';
+import { listenFor, PacedLoop, readFailed, readOk } from '../live/paced-loop.ts';
+
+/** One whole Insights read is about 583 KB (32 requests, measured in docs/insights-refresh.md). */
+const INSIGHTS_WHOLE_BYTES = 583_000;
+/** What events may add a minute to what the page reads on its own: 10 % of one whole read. */
+const INSIGHTS_EVENT_BYTES_PER_MINUTE = INSIGHTS_WHOLE_BYTES / 10;
 import { Segmented } from '../../shell/segmented.tsx';
 import { MetricSplit } from './analytics-cost-rows.tsx';
 import { SplitDonut } from './analytics-cool.tsx';
@@ -250,6 +256,8 @@ export interface AnalyticsOverviewPageProps {
   readonly requestCost?: CostRequest;
   /** The IANA zone days are counted in; absent, UTC. The daemon is asked in the same zone. */
   readonly timeZone?: string;
+  /** This daemon's client, for its "something moved" event: the page then reads at once-ish (never over once per 2.5 s) and keeps its slow timer. */
+  readonly events?: Pick<UsageClient, 'subscribe' | 'feed'>;
 }
 
 export function AnalyticsOverviewPage({
@@ -259,6 +267,7 @@ export function AnalyticsOverviewPage({
   timeZone,
   requestCommands,
   requestCost,
+  events,
 }: AnalyticsOverviewPageProps) {
   const [range, setRange] = useState<AnalyticsRange>(DEFAULT_ANALYTICS_RANGE);
   const [bucketing, setBucketing] = useState<AnalyticsBucketing>('day');
@@ -365,28 +374,74 @@ export function AnalyticsOverviewPage({
     inflight.current = { key: refreshKey, done };
     return done;
   }, [range, readCosts, readWindow, refreshKey, timeZone]);
+  // "Running now" alone: one cheap read of what the running ferrets cost (/v1/usage/cost), no day of figures.
+  const runningBytes = useRef(0);
+  const refreshRunning = useCallback(async (): Promise<boolean> => {
+    if (requestCost === undefined) return false;
+    const key = refreshKeyRef.current;
+    const read = await readCosts();
+    // How much this read brought: the loop spaces the next one by it (its allowance is a part of one whole read a minute).
+    runningBytes.current = JSON.stringify(read ?? []).length;
+    if (!visibleRef.current || refreshKeyRef.current !== key) return false;
+    let changed = false;
+    setCosts(previous => {
+      changed = JSON.stringify(previous) !== JSON.stringify(read);
+      return changed ? read : previous;
+    });
+    return changed;
+  }, [readCosts, requestCost]);
   useEffect(() => {
     if (!ready || !visible) return;
     let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const arm = (delay: number): void => {
-      timer = setTimeout(() => {
-        void refreshNow().then(() => {
-          if (!stopped) arm(OVERVIEW_REFRESH_MS);
-        });
-      }, delay);
+    let stops: (() => void)[] = [];
+    let loops: PacedLoop[] = [];
+    // TWO loops read for this page, because one whole read of it is heavy (about 32 requests and 580 KB). The whole read keeps
+    // today's timer (60 s) and hears NO event, never sooner. The daemon's "something moved" event (a ferret that runs moved) reads
+    // only the "Running now" line.
+    const begin = (afterMs: number): void => {
+      if (stopped) return;
+      const whole = new PacedLoop({
+        costly: true,
+        fallbackMs: () => OVERVIEW_REFRESH_MS,
+        read: async () => {
+          try {
+            await refreshNow();
+            return readOk(true, false);
+          } catch {
+            return readFailed;
+          }
+        },
+      });
+      // No timer of its own: the whole read above renews the line every minute. Events only bring it forward, and what they may add is
+      // 10 % of one whole read a minute (one "Running now" read with 60 running ferrets is about 36 KB).
+      const running = new PacedLoop({
+        costly: true,
+        eventBytesPerMinute: INSIGHTS_EVENT_BYTES_PER_MINUTE,
+        fallbackMs: () => undefined,
+        read: async () => {
+          try {
+            const changed = await refreshRunning();
+            return { ...readOk(changed, false), bytes: runningBytes.current };
+          } catch {
+            return readFailed;
+          }
+        },
+      });
+      whole.start(afterMs);
+      // The first look at the running ferrets comes with the whole read; this loop waits for its first event.
+      running.listen();
+      loops = [whole, running];
+      if (events !== undefined) stops = [listenFor(events, running)];
     };
     const waiting = inflight.current;
-    if (waiting === null) arm(refreshDelay(loadedAt.current, nowRef.current().getTime()));
-    else
-      void waiting.done.then(() => {
-        if (!stopped) arm(refreshDelay(loadedAt.current, nowRef.current().getTime()));
-      });
+    if (waiting === null) begin(refreshDelay(loadedAt.current, nowRef.current().getTime()));
+    else void waiting.done.then(() => begin(refreshDelay(loadedAt.current, nowRef.current().getTime())));
     return () => {
       stopped = true;
-      clearTimeout(timer);
+      for (const stop of stops) stop();
+      for (const loop of loops) loop.stop();
     };
-  }, [ready, visible, refreshNow]);
+  }, [ready, visible, refreshNow, refreshRunning, events]);
 
   const answered = useMemo(
     () => reads.flatMap(outcome => (outcome.status === 'answered' ? [outcome.value] : [])),

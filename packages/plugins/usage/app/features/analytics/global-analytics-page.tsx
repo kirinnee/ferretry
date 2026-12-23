@@ -97,6 +97,11 @@ export function GlobalAnalyticsPage({
   // daemon groups and filters `day`/`week` on the same calendar the page draws.
   const { choice: zoneChoice, zone, setChoice: chooseZone } = useInsightsTimeZone();
   const requestAnalytics = useMemo<AnalyticsRequest>(
+    // The query page is a person's own Run: it may ask for an unlock. The overview reads on its own rhythm, quietly.
+    () => withRunningFallback(injected ?? ((_daemon, query, ask) => fetchAnalytics(client, query, zone, ask, false))),
+    [client, injected, zone],
+  );
+  const overviewRequest = useMemo<AnalyticsRequest>(
     () => withRunningFallback(injected ?? ((_daemon, query, ask) => fetchAnalytics(client, query, zone, ask))),
     [client, injected, zone],
   );
@@ -186,11 +191,12 @@ export function GlobalAnalyticsPage({
             <AnalyticsOverviewPage
               key={machineKey}
               machines={machines}
-              requestAnalytics={requestAnalytics}
+              requestAnalytics={overviewRequest}
               requestCommands={requestCommands}
               requestCost={requestCost}
               now={now ?? browserClock.now}
               timeZone={zone}
+              events={client}
             />
           </div>
         </main>
