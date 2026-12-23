@@ -1,0 +1,7 @@
+set -eu
+bun plant-helper.ts
+[ -d /home/kirin/voice-models-native ] || cp -r /home/kirin/voice-models /home/kirin/voice-models-native
+MODELS=/home/kirin/voice-models-native bun fetch-models.ts 2>&1 | tail -3
+COMPILE_TARGETS=linux-x64-baseline COMPILE_OUTDIR=dist/bin scripts/release/compile.sh 2>&1 | tail -1
+echo "PROOF|sha=$(git rev-parse --short HEAD) width=${RIG_WIDTH:-1280} host=$(hostname) load=$(cut -d' ' -f1-3 /proc/loadavg)"
+FY_VOICE_E2E_MODELS=/home/kirin/voice-models-native FY_VOICE_E2E_FYD=$PWD/dist/bin/fyd-linux-x64-baseline RIG_MODE=proof RIG_WIDTH=${RIG_WIDTH:-1280} bun test --config=bunfig.realworld.toml --timeout 6000000 packages/app/tests/realworld/zz-voice-proof.realworld.test.ts 2>&1 | grep -E "^(PROOF|SETUP)\||\(pass\)|\(fail\)|error:" | cut -c1-600 || true
