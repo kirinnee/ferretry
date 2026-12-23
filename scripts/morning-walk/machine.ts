@@ -593,6 +593,189 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
       },
     );
 
+  // ── S4W: a question in plain words with WORK OFF (no agenda, no board): how the owner uses 5.0 now ─────────────────────────────
+  if (wanted('S4W'))
+    await rig.step(
+      'S4W',
+      `QUESTION WITH WORK OFF: a ferret ends its turn with a question in words; the owner sees it, answers in the chat once; fy agenda add says what (${STANDIN})`,
+      async api => {
+        const status = await rig.fy(m, ['daemon', 'status']);
+        rig.log(`fy daemon status: exit ${status.code} ${flat(status.out + status.err).slice(0, 700)}`);
+        const plug = await rig.fy(m, ['plugins']);
+        rig.log(`fy plugins: exit ${plug.code} ${flat(plug.out + plug.err).slice(0, 500)}`);
+        const agendaLs = await rig.fy(m, ['agenda', 'ls']);
+        rig.log(
+          `host fy agenda ls (work off): exit ${agendaLs.code} ${flat(agendaLs.out + agendaLs.err).slice(0, 300)}`,
+        );
+        const asker = await rig.startFerret(m, {
+          name: 'Words Asker',
+          brief: 'You are the lead. Wait for instructions.',
+        });
+        api.check(await waitReady(rig, m, asker), `the ferret ${asker} is up`);
+        await sleep(8000);
+        // (1) it ends its turn with a question in plain words
+        await rig.sayAs(m, asker, 'SAY: Which colour should the badge be, blue or green? Tell me and I will go on.');
+        await rig.waitFor(
+          'the ferret to end its turn',
+          async () => /Which colour should the badge be/u.test(allTextOf(m, asker)),
+          60_000,
+          1500,
+        );
+        await sleep(6000);
+        const row = (await rig.ferrets(m)).find(f => f.id === asker);
+        rig.log(
+          `the asking ferret's record: state ${row?.state} waiting=${JSON.stringify((row as { waiting?: unknown } | undefined)?.waiting ?? null)}`,
+        );
+        await desk.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/`, { waitUntil: 'domcontentloaded' });
+        await sleep(4500);
+        await dump(rig, desk, 'list with a ferret that asked in words');
+        const listText = await bodyText(desk);
+        api.seen(`the list text near the asker: ${listText.slice(0, 380)}`);
+        api.picture(await rig.shot(desk, 'S4W-list-waiting'));
+        await phone.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/`, { waitUntil: 'domcontentloaded' });
+        await sleep(4000);
+        api.picture(await rig.shot(phone, 'S4W-list-waiting'));
+        await openChat(rig, desk, m, 'Words Asker');
+        await sleep(3000);
+        api.check(
+          /Which colour should the badge be/u.test(await bodyText(desk)),
+          'the owner sees the question in the ferret chat',
+        );
+        api.picture(await rig.shot(desk, 'S4W-chat-question'));
+        await phone.page.goto(desk.page.url(), { waitUntil: 'domcontentloaded' });
+        await sleep(4000);
+        api.picture(await rig.shot(phone, 'S4W-chat-question'));
+        // (2) he answers in the chat
+        const composer = desk.page.locator('textarea:visible, [contenteditable=true]:visible').last();
+        await composer.fill('Blue please', { timeout: 10_000 });
+        await composer.press('Enter');
+        await sleep(3000);
+        api.picture(await rig.shot(desk, 'S4W-chat-answered'));
+        const goes = await rig.waitFor(
+          'the ferret to answer and go on',
+          () => /Done\. You said: \\?"Blue please/u.test(transcriptOf(m, asker)),
+          90_000,
+          1500,
+        );
+        const times = userTurnsOf(m, asker).filter(t => t.includes('Blue please')).length;
+        api.check(
+          goes && times === 1,
+          `the answer "Blue please" reached the ferret exactly once and it went on (typed ${times}x, answered: ${goes})`,
+        );
+        // (3) fy agenda add with the agenda off: what does the ferret get
+        await rig.sayAs(
+          m,
+          asker,
+          'RUN: fy agenda add --title "Badge colour" --premise "p" --context "c" --option Blue --option Green "Which colour?"',
+        );
+        await rig.waitFor(
+          'the agenda command result',
+          () => toolResultsOf(transcriptOf(m, asker)).length >= 2,
+          60_000,
+          1500,
+        );
+        const results = toolResultsOf(transcriptOf(m, asker));
+        rig.log(`tool results in the asker's transcript: ${JSON.stringify(results.map(x => x.slice(0, 260)))}`);
+        const last = results.at(-1) ?? '';
+        api.seen(
+          `WHAT THE FERRET GOT from 'fy agenda add' with the agenda off: ${flat(last).slice(0, 300) || '(empty)'}`,
+        );
+        const host = await rig.fy(m, [
+          'agenda',
+          'add',
+          '--title',
+          'x',
+          '--premise',
+          'p',
+          '--context',
+          'c',
+          'Which colour?',
+        ]);
+        api.seen(`same command from the host: exit ${host.code} ${flat(host.out + host.err).slice(0, 260)}`);
+        // (3b) the question with its buttons: in that ferret's chat above the text box, under "Waiting on you", and in 'fy ask'
+        await sleep(6000);
+        const asks = await rig.fy(m, ['ask']);
+        api.seen(`host 'fy ask' lists: exit ${asks.code} ${flat(asks.out + asks.err).slice(0, 300)}`);
+        await rig.sayAs(m, asker, 'RUN: fy ask');
+        await sleep(8000);
+        rig.log(`the ferret's own 'fy ask': ${flat(toolResultsOf(transcriptOf(m, asker)).at(-1) ?? '').slice(0, 300)}`);
+        await openChat(rig, desk, m, 'Words Asker');
+        await sleep(3500);
+        await dump(rig, desk, 'chat with the buttons question');
+        const withButtons = await bodyText(desk);
+        api.check(
+          /Blue/u.test(withButtons) && /Green/u.test(withButtons),
+          'the question with its two buttons stands in the ferret chat (Blue and Green)',
+        );
+        api.picture(await rig.shot(desk, 'S4W-chat-buttons'));
+        await phone.page.goto(desk.page.url(), { waitUntil: 'domcontentloaded' });
+        await sleep(4000);
+        api.picture(await rig.shot(phone, 'S4W-chat-buttons'));
+        const waitingLink = desk.page.getByText('Waiting on you', { exact: false }).first();
+        await waitingLink
+          .click({ timeout: 6000 })
+          .catch(e => rig.log(`Waiting on you click: ${String(e).slice(0, 100)}`));
+        await sleep(3500);
+        await dump(rig, desk, 'Waiting on you');
+        api.check(
+          /Which colour|Badge colour/u.test(await bodyText(desk)),
+          "the question is also under 'Waiting on you'",
+        );
+        api.picture(await rig.shot(desk, 'S4W-waiting-on-you'));
+        await openChat(rig, desk, m, 'Words Asker');
+        await sleep(2500);
+        await desk.page
+          .getByRole('button', { name: 'Blue', exact: true })
+          .last()
+          .click({ timeout: 8000 })
+          .catch(async () => {
+            await desk.page
+              .getByText('Blue', { exact: true })
+              .last()
+              .click({ timeout: 6000 })
+              .catch(e => rig.log(`Blue click: ${String(e).slice(0, 100)}`));
+          });
+        await sleep(5000);
+        api.picture(await rig.shot(desk, 'S4W-chat-after-click'));
+        const buttonsGot = await rig.waitFor(
+          'the ferret to get the click',
+          () => userTurnsOf(m, asker).some(t => /chose\s+Blue|Blue/u.test(t) && /owner answered|chose/iu.test(t)),
+          60_000,
+          1500,
+        );
+        const clicks = userTurnsOf(m, asker).filter(t => /owner answered|chose/iu.test(t) && /Blue/u.test(t)).length;
+        api.check(
+          buttonsGot && clicks === 1,
+          `one click answered: the ferret got "Blue" exactly once (found ${clicks})`,
+        );
+        rig.log(
+          `asker turns mentioning chose/answered: ${JSON.stringify(
+            userTurnsOf(m, asker)
+              .filter(t => /owner answered|chose/iu.test(t))
+              .map(t => t.slice(0, 200)),
+          )}`,
+        );
+        // (4) the instructions the daemon gave this ferret
+        const home = join(m.home, 'state', 'claude-code', 'agent-homes', asker);
+        const doc = (() => {
+          try {
+            return readFileSync(join(home, 'CLAUDE.md'), 'utf8');
+          } catch {
+            return '';
+          }
+        })();
+        const lines = doc.split('\n').filter(l => /ask|owner|agenda|question/iu.test(l));
+        rig.log(`CLAUDE.md of the ferret: ${doc.length} bytes; lines about asking: ${lines.length}`);
+        for (const l of lines.slice(0, 14)) rig.log(`INSTRUCTION LINE: ${l.slice(0, 300)}`);
+        api.seen(
+          `instruction lines about asking the owner (${lines.length}): ${lines
+            .slice(0, 5)
+            .map(l => l.slice(0, 200))
+            .join(' || ')}`,
+        );
+      },
+    );
+
   // ── S10 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
   if (wanted('S10'))
     await rig.step(
