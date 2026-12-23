@@ -650,6 +650,8 @@
   [data-style='paint']
     .fy-sbar__session:hover:not([aria-current]):where(:not([data-swatch]:not([data-style='paint']) *)),
   [data-style='paint']
+    .fy-sbar__session[data-sbar-needs-you]:not([aria-current]):where(:not([data-swatch]:not([data-style='paint']) *)),
+  [data-style='paint'][data-mode='dark']
     .fy-sbar__session[data-sbar-needs-you]:not([aria-current]):where(:not([data-swatch]:not([data-style='paint']) *)) {
     background-image: none;
   }

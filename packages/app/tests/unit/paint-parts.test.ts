@@ -111,6 +111,13 @@ describe('Paint on the parts', () => {
     expect(css).toContain('top: calc(6px - (var(--pp-ew) - var(--hm-stroke, 1px)));');
   });
 
+  it('the dark Needs-you rule has its plain twin, as specific as itself (the plain look must win in dark too)', () => {
+    const plainBlock = css.slice(css.indexOf('PLAIN WHERE ASKED, for the parts'));
+    expect(plainBlock).toMatch(
+      /\[data-style='paint'\]\[data-mode='dark'\]\s*\.fy-sbar__session\[data-sbar-needs-you\][^{]*\{\s*background-image:\s*none;/u,
+    );
+  });
+
   it('holds no colour literal and no pseudo-element of its own', () => {
     expect(css).not.toMatch(/#[0-9a-f]{3,8}\b|\brgba?\(\s*[\d.]/iu);
     expect(css.replace(/\/\*[\s\S]*?\*\//gu, '')).not.toMatch(/\.(?:kt-|fy-)[a-z_-]+::(?:before|after)/u);
