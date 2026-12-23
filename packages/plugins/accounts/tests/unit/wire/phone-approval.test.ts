@@ -173,6 +173,7 @@ describe('the words of an approve-on-phone card', () => {
       ferretDoes: 'needs a phone approval',
       agendaWhy: 'Approve only if you expected a sign-in on company.okta.com.',
       place: 'on company.okta.com',
+      placeLine: 'The sign-in is on company.okta.com.',
     });
   });
 
@@ -226,6 +227,14 @@ describe('the words of an approve-on-phone card', () => {
     const words = phoneApprovalWords({ surface: 'browser', origin: 'https://login.microsoftonline.com' });
     expect(words.who).toBe("a sign-in Ferretry doesn't know, on login.microsoftonline.com");
     expect(words.agendaWhy).toBe('Approve only if you expected a sign-in on login.microsoftonline.com.');
+    expect(words.placeLine).toBe('Ferretry does not know this sign-in, on login.microsoftonline.com.');
+  });
+
+  it('should say a known sign-in in one details line that never holds the account label or username', () => {
+    const words = phoneApprovalWords(APPROVAL);
+    expect(words.placeLine).toBe('The sign-in is on company.okta.com.');
+    expect(words.placeLine).not.toContain('ClickUp');
+    expect(words.placeLine).not.toContain('a@gmail.com');
   });
 
   it('should carry no push line at all: the lock screen says one plain sentence of its own (owner ruling 17 Dec 2026)', () => {

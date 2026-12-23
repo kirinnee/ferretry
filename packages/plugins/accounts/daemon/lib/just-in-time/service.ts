@@ -264,7 +264,7 @@ export class JustInTimeGrants {
       root: chain.root,
       episode,
       generation: this.#generation(ferret, chain.profile, key),
-      ferretDoes: chain.registry === undefined ? 'needs your OK to sign in' : 'needs your OK for a registry',
+      ferretDoes: chain.registry === undefined ? 'needs your OK to sign in' : 'needs access to a registry',
       // A registry is a destination for a saved token: the owner must see all of it, so it is whole in the first detail.
       why:
         chain.registry === undefined

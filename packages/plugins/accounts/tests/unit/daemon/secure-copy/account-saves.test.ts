@@ -1,4 +1,6 @@
 import { describe, it } from 'bun:test';
+import { ferretInTitle } from '@ferretry/core-asks/contract/v2';
+import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import should from 'should';
 import type { AuditEntry } from '../../../../daemon/lib/local-ports.ts';
 import type { CopySaveView, SaveCopyRequest } from '../../../../contract/routes/index.ts';
@@ -641,5 +643,24 @@ describe("the owner's choice on the card", () => {
     const [bare] = await noHost.saves.list();
     should(bare?.choices.canCreate).equal(false);
     should(await refused(noHost.saves.save(bare?.id as string, { account: 'new' }))).containEql('came from');
+  });
+});
+
+describe('the words of the ask to save a copy', () => {
+  it('should be understandable for the longest site, account name and field, whoever the ferret is', async () => {
+    const host = `${'a'.repeat(60)}.${'b'.repeat(60)}.example.com`;
+    const name = Array.from({ length: 30 }, (_, index) => `account${String(index)}`).join(' ');
+    for (const to of [{ name }, {}]) {
+      const w = world({ from: `https://${host}/keys` });
+      await w.saves.raise(FERRET, 'key' as never, to);
+      const words = w.raised[0]?.raise;
+      should(words).not.equal(undefined);
+      for (const callsign of [undefined, 'a'.repeat(22)])
+        checkNoticeWords({
+          title: `${ferretInTitle(callsign)} ${words?.ferretDoes ?? ''}`,
+          why: words?.why ?? '',
+          context: words?.context ?? '',
+        });
+    }
   });
 });

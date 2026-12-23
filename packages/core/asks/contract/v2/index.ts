@@ -14,7 +14,7 @@ export * from './reconcile-one-off.ts';
 export { clipText, unstorablePath, UNSTORABLE_TEXT_MESSAGE } from './text.ts';
 export * from './page.ts';
 export * from './receipts.ts';
-export { FERRET_ID_SHAPE, ferretInTitle, NOTICE_LINE_LENGTH, NOTICE_TITLE_LENGTH } from './notice-words.ts';
+export { ferretInTitle, idInWords, NOTICE_LINE_LENGTH, NOTICE_TITLE_LENGTH } from './notice-words.ts';
 export * from './search.ts';
 export * from './sources.ts';
 export * from './state.ts';

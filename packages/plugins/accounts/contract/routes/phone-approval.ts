@@ -245,6 +245,8 @@ export interface PhoneApprovalWords {
   readonly agendaWhy: string;
   /** The place whole ("on company.okta.com", "in a terminal"): the first detail of the item, where `agendaWhy` may have cut it. */
   readonly place: string;
+  /** The whole details line about the sign-in: "The sign-in is on okta.com." or, when Ferretry does not know it, "Ferretry does not know this sign-in, on okta.com." Never the account. */
+  readonly placeLine: string;
 }
 
 /** What a card says under a number read from the element the ferret pointed at. */
@@ -325,5 +327,6 @@ export function phoneApprovalWords(
     ferretDoes: 'needs a phone approval',
     agendaWhy: `Approve only if you expected a sign-in ${terminal || host === undefined ? place : `on ${clipAtWord(host, 70)}`}.`,
     place,
+    placeLine: account === undefined ? `Ferretry does not know this sign-in, ${place}.` : `The sign-in is ${place}.`,
   };
 }

@@ -360,9 +360,11 @@ describe('without a grant the owner is asked, once, for this merge', () => {
     await w.consent.decide(target({ title: 'Fix the thing' }));
     const [ask] = [...w.store.asks.values()];
     expect(ask?.full.title).toBe('Willow wants to merge acme/app#12');
-    expect(ask?.full.why).toBe('“Fix the thing” in acme/app#12. Yes lets only this one merge through.');
-    expect(ask?.full.context?.split('\n')[0]).toBe('Pull request: acme/app#12');
-    expect(ask?.full.context).toContain(`\`${target().headSha}\``);
+    expect(ask?.full.why.split('\n')[0]).toBe('“Fix the thing” in acme/app#12. Yes lets only this one merge through.');
+    // The details are points under the first line, in `why` itself (the ask page draws no context).
+    expect(ask?.full.why.split('\n')[1]).toBe('- Pull request: acme/app#12');
+    expect(ask?.full.why).toContain(`- Commit: \`${target().headSha}\``);
+    expect(ask?.full.context).toBeUndefined();
   });
 
   test('a 39-character owner and a 100-character repository: the number survives, the whole place is in the first detail', async () => {
@@ -373,8 +375,8 @@ describe('without a grant the owner is asked, once, for this merge', () => {
     expect(ask?.full.title).toMatch(/^Willow wants to merge r+….*#1234$|^Willow wants to merge r+…#1234$/u);
     expect(ask?.full.title.length).toBeLessThanOrEqual(50);
     expect(ask?.full.title.endsWith('#1234')).toBe(true);
-    expect(ask?.full.why.length).toBeLessThanOrEqual(160);
-    expect(ask?.full.context?.split('\n')[0]).toBe(`Pull request: ${repo}#1234`);
+    expect(ask?.full.why.split('\n')[0]?.length).toBeLessThanOrEqual(160);
+    expect(ask?.full.why.split('\n')[1]).toBe(`- Pull request: ${repo}#1234`);
   });
 
   test('a repository name that fits is kept whole with its owner dropped first', async () => {
@@ -1484,14 +1486,18 @@ describe('a direct push to the default branch asks the owner about that push (D1
     expect(w.asked).toEqual([]);
     const [ask] = [...w.store.asks.values()];
     expect(ask?.full.title).toBe('Willow wants to merge by pushing to main');
-    expect(ask?.full.why).toBe('No pull request: pushes to main of acme/app. Yes lets only this one push through.');
+    expect(ask?.full.why.split('\n')[0]).toBe(
+      'No pull request: pushes to main of acme/app. Yes lets only this one push through.',
+    );
+    expect(ask?.full.why).toContain('- From `');
+    expect(ask?.full.context).toBeUndefined();
   });
 
   test('deleting the branch is asked in those words', async () => {
     const w = world();
     await w.consent.decidePush(push({ newSha: '0'.repeat(40) }));
     expect([...w.store.asks.values()][0]?.full.title).toContain('by deleting main');
-    expect([...w.store.asks.values()][0]?.full.why).toBe(
+    expect([...w.store.asks.values()][0]?.full.why.split('\n')[0]).toBe(
       'No pull request: deletes main of acme/app. Yes lets only this one deletion through.',
     );
   });

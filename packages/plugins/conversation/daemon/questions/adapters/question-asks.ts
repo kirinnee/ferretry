@@ -9,8 +9,8 @@ import {
   agendaFormProblems,
   clipAtWord,
   clipLines,
-  FERRET_ID_SHAPE,
   ferretInTitle,
+  idInWords,
   MAX_WHY,
   NOTICE_LINE_LENGTH,
   NOTICE_TITLE_LENGTH,
@@ -50,7 +50,7 @@ const requestIdOf = (verb: string, ...parts: readonly unknown[]): string =>
 const NAME_WAIT_MS = 1_500;
 
 /** Words the owner should not meet in a title or first line: an id, or a command in backticks. */
-const unclean = (text: string): boolean => FERRET_ID_SHAPE.test(text) || text.includes('`');
+const unclean = (text: string): boolean => idInWords(text) !== undefined || text.includes('`');
 
 /**
  * The card's title is the TOPIC: the question itself, cut at a word to a title's length. When the harness gave the question a short

@@ -102,12 +102,12 @@ describe('the card a question is', () => {
     // The title is the topic: the question, cut at a word. The first line says who asks; the whole question is the context.
     expect(raised[0]?.title.length).toBeLessThanOrEqual(50);
     expect(raised[0]?.title.endsWith('long…')).toBe(true);
-    const first = (raised[0] as { why: string }).why;
+    const [first = '', second] = (raised[0] as { why: string }).why.split('\n');
     expect(first.length).toBeLessThanOrEqual(160);
     expect(first.startsWith('A ferret asks: long long')).toBe(true);
     expect(first.endsWith('long…')).toBe(true);
     // The first line is cut, so the whole question follows it in why (the page draws why); the details repeat nothing.
-    expect(first.split('\n')[1]).toBe('');
+    expect(second).toBe('');
     expect((raised[0] as { why: string }).why.endsWith('long end')).toBe(true);
     expect(raised[0]?.context).toBeUndefined();
 
@@ -178,6 +178,9 @@ describe('who the card says is waiting', () => {
     expect(card.context).toBeUndefined();
     await asks.raise('mxzj6ovx-050525da', question('call_2', { text, header: 'Cleanup' }));
     expect((raised[1] as unknown as { title: string }).title).toBe('Cleanup');
+    // A commit is an id too.
+    await asks.raise('mxzj6ovx-050525da', question('call_3', { text: 'Merge 3f9c2ab71d04 now?' }));
+    expect((raised[2] as unknown as { title: string }).title).toBe('A question for you');
   });
 
   test('a question too long even for why keeps the whole of it in the details', async () => {

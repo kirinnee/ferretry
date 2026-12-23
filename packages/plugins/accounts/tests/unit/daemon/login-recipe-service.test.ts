@@ -5,6 +5,8 @@
  */
 
 import { describe, it } from 'bun:test';
+import { ferretInTitle } from '@ferretry/core-asks/contract/v2';
+import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import should from 'should';
 import type { LoginRecipeProposal, SignInSummary } from '../../../contract/routes/index.ts';
 import { LoginRecipeService, type RecipeAgendaPort } from '../../../daemon/lib/secrets/login-recipes.ts';
@@ -460,5 +462,22 @@ describe('the owner answering a proposal', () => {
     await should(w.service.decideSignIn(GITHUB_SIGN_IN, 'rp_00000000000000ff', 'approve')).be.rejectedWith(
       'no such proposal',
     );
+  });
+});
+
+describe('the words of the recipe proposal ask', () => {
+  it('should be understandable for the longest place, whoever the ferret is', async () => {
+    const domain = `${'a'.repeat(60)}.${'b'.repeat(60)}.example.com`;
+    const w = world({ signIns: [withRecipe({ place: { kind: 'site', domains: [domain], match: [domain] } })] });
+    await w.service.propose('session-1', { signIn: GITHUB_SIGN_IN }, 'Click Continue.', 'the button moved');
+    const words = w.calls.cards[0] as { ferretDoes: string; why: string; context: string; howToResolve: string };
+    should(words).not.equal(undefined);
+    for (const callsign of [undefined, 'a'.repeat(22)])
+      checkNoticeWords({
+        title: `${ferretInTitle(callsign)} ${words.ferretDoes}`,
+        why: words.why,
+        context: words.context,
+        howToResolve: words.howToResolve,
+      });
   });
 });

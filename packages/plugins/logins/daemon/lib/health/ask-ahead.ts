@@ -24,7 +24,8 @@
 import {
   type AsksApiV2,
   type AskRef,
-  clipText,
+  clipAtWord,
+  clipLines,
   type EndReason,
   type RequestMeta,
   signInProblemKey,
@@ -256,8 +257,8 @@ export class AskAhead implements RenewalGroup {
     try {
       const raised = await asks.raiseRequest(
         {
-          title: clipText(words.title, 240),
-          premise: clipText(words.premise, 2_048),
+          title: clipAtWord(words.title, 240),
+          premise: clipLines(words.premise, 2_048),
           context,
           round: {
             action: { type: 'got-it' },

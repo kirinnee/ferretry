@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
-import { noticeWords } from '../../daemon/lib/notice-words.ts';
+import { limitTitle, noticeWords } from '../../daemon/lib/notice-words.ts';
 
 const BODY = [
   'To carry on now, start the same work on another login, such as claude-second-account-with-a-long-name, or raise the limit of this login, or wait for it to reset. It resets Thu, Dec 24, 10:00 AM PST.',
@@ -21,4 +21,14 @@ test('the first line of the body is the why, cut at a word; every other line is 
 test('a body of one short line has no details, and a body of one long word is cut where it stands, never dropped', () => {
   expect(noticeWords('Nothing to do.')).toEqual({ why: 'Nothing to do.' });
   expect(noticeWords('x'.repeat(400)).why.length).toBeLessThanOrEqual(160);
+});
+
+test('a title that fits stays; the longest login name is cut and the title still says what happened', () => {
+  expect(limitTitle('work hit its $60.00 daily spend limit', 'work', 'daily')).toBe('work hit its $60.00 daily spend limit');
+  for (const period of ['daily', 'weekly'] as const) {
+    const login = 'a-login-with-a-very-long-name-'.padEnd(64, 'x');
+    const title = limitTitle(`${login} hit its $60.00 ${period} spend limit`, login, period);
+    expect(title).toEndWith(` hit its ${period} spend limit`);
+    checkNoticeWords({ title, ...noticeWords(BODY) });
+  }
 });
