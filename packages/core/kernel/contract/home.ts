@@ -24,6 +24,13 @@ export const HOME_SCAFFOLDING_FILES = ['run/daemon.lock'] as const;
 /** The largest the lock file may be and still be ours: it holds no state, so a bigger one is somebody's file. */
 export const HOME_LOCK_MAX_BYTES = 65_536;
 
+/**
+ * The temp file `writeAtomic` leaves at the top of the home when a boot is killed between writing it and renaming it
+ * over `home.json` (`home.json.<random>.tmp`): a few hundred bytes of ours, never anybody's file.
+ */
+export const HOME_JSON_TEMP = /^home\.json\.[A-Za-z0-9_-]+\.tmp$/;
+export const HOME_JSON_TEMP_MAX_BYTES = 4096;
+
 /** The most entries a probe looks at inside a home with no `home.json`; more than this is not scaffolding. */
 export const HOME_SCAN_LIMIT = 200;
 
@@ -66,19 +73,21 @@ const NOT_A_HOME_SENTENCE = (home: string): string =>
   'If it is a Ferretry 5 home whose home.json was lost, restore home.json from a backup.';
 
 /**
- * Whether everything inside is a folder or the lock file this daemon makes itself: a first boot killed before it wrote
+ * Whether everything inside is a folder, the lock file or the `home.json` temp file this daemon makes itself: a first boot killed before it wrote
  * `home.json` left exactly that, and nothing of anybody's. A link, an unknown name or a file anywhere else is not.
  */
 function onlyOurScaffolding(entries: readonly HomeEntry[] | 'too-many' | undefined): boolean {
   if (entries === undefined || entries === 'too-many') return false;
   const folders: readonly string[] = HOME_SCAFFOLDING_FOLDERS;
   const files: readonly string[] = HOME_SCAFFOLDING_FILES;
+  const smallFile = (entry: HomeEntry, cap: number): boolean =>
+    entry.kind === 'file' && (entry.size ?? Number.POSITIVE_INFINITY) <= cap;
   return entries.every(entry =>
     entry.kind === 'directory'
       ? folders.includes(entry.path)
-      : entry.kind === 'file' &&
-        files.includes(entry.path) &&
-        (entry.size ?? Number.POSITIVE_INFINITY) <= HOME_LOCK_MAX_BYTES,
+      : files.includes(entry.path)
+        ? smallFile(entry, HOME_LOCK_MAX_BYTES)
+        : HOME_JSON_TEMP.test(entry.path) && smallFile(entry, HOME_JSON_TEMP_MAX_BYTES),
   );
 }
 

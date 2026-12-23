@@ -60,6 +60,13 @@ describe('a home with nothing but our own scaffolding is empty', () => {
     expect((await decide(more)).kind).toBe('create');
   });
 
+  test('the home.json temp file a kill in writeAtomic leaves, beside the lock and folders: created', async () => {
+    const home = await homeWith(SCAFFOLDING);
+    await writeFile(join(home, 'run/daemon.lock'), '');
+    await writeFile(join(home, 'home.json.683458cc-162f-4e9c-a0a4-2b3d9d048263.tmp'), '{\n  "format": 1,\n');
+    expect((await decide(home)).kind).toBe('create');
+  });
+
   test('openHome on that home sets it up: home.json is written and the folders are kept', async () => {
     const home = await homeWith(SCAFFOLDING);
     const outcome = await openHome(fs, home, 'fyd 5.0.0', NOW);
@@ -142,6 +149,21 @@ describe('anything else keeps the refusal', () => {
     await refused(home);
   });
 
+  test('a temp file that is not the home.json one: another name, a folder, a link, too big, or in a folder', async () => {
+    const elsewhere = await homeWith([]);
+    const named = async (name: string, make: (path: string) => Promise<void>) => {
+      const home = await homeWith(SCAFFOLDING);
+      await make(join(home, name));
+      await refused(home);
+    };
+    await named('home.json.abc.bak', path => writeFile(path, ''));
+    await named('other.json.abc.tmp', path => writeFile(path, ''));
+    await named('home.json.abc.tmp', path => mkdir(path));
+    await named('home.json.abc.tmp', path => symlink(join(elsewhere, 'x'), path));
+    await named('home.json.abc.tmp', path => writeFile(path, Buffer.alloc(4097)));
+    await named('logs/home.json.abc.tmp', path => writeFile(path, ''));
+  });
+
   test('more than 200 entries is not scaffolding, however empty', async () => {
     const home = await homeWith(['config']);
     for (let n = 0; n < 201; n += 1) await mkdir(join(home, `config/d${n}`));
@@ -184,6 +206,14 @@ describe('decideHome on facts alone', () => {
     expect(at(lock(0))).toBe('create');
     expect(at(lock(65_537))).toBe('refuse');
     expect(at(lock())).toBe('refuse');
+    const temp = (size?: number) => ({
+      path: 'home.json.a1-b2.tmp',
+      kind: 'file' as const,
+      ...(size === undefined ? {} : { size }),
+    });
+    expect(at(temp(120))).toBe('create');
+    expect(at(temp(4097))).toBe('refuse');
+    expect(at(temp())).toBe('refuse');
   });
   test('a probe that did not look (no entries) is a refusal, as before', () => {
     expect(decideHome('/h', { kind: 'no-home-json' }).kind).toBe('refuse');
