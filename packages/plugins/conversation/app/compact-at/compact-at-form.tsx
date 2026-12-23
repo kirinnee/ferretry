@@ -37,6 +37,7 @@ export interface CompactAtSaved {
 export function CompactAtForm({
   current,
   following,
+  unused,
   window,
   host,
   save,
@@ -45,6 +46,8 @@ export function CompactAtForm({
   readonly current: CompactAt | undefined;
   /** What it uses now when it has none of its own — the login's default, or Auto. */
   readonly following: CompactAt;
+  /** Why its own value is not used, when its last launch left it out: said for as long as that value is the one chosen. */
+  readonly unused?: string;
   /** The model's window, when known, for the custom box's hint. */
   readonly window: number | undefined;
   readonly host: CompactAtFormHost;
@@ -166,7 +169,7 @@ export function CompactAtForm({
         {current === undefined && following !== 'auto'
           ? `Following this login’s default (${describeCompactAt(following)}). `
           : ''}
-        Takes effect when the ferret restarts.
+        {unchanged && unused !== undefined ? unused : 'Takes effect when the ferret restarts.'}
       </p>
       <FormFailure message={failure} />
       <FormFoot disabled={unchanged} onCancel={host.close} submitLabel="Save" submitting={submitting} />
