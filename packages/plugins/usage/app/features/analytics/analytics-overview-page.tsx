@@ -728,6 +728,7 @@ function TopSessionRow({
     ...(showMachine ? [session.machine] : []),
     session.model,
     ...(session.children > 0 ? [`+${session.children} child${session.children === 1 ? '' : 'ren'}`] : []),
+    ...(session.rootCounted ? [] : ['its own cost is not counted here']),
   ].filter((part): part is string => part !== null);
   return (
     <li className="border-t border-border-soft first:border-t-0">

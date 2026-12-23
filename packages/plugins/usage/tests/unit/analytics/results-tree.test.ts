@@ -92,11 +92,14 @@ describe('queryAnalyticsRecords with a tree reader', () => {
     expect(lines).toEqual([['lead', 2]]);
   });
 
-  it('finds a ferret nobody lists by its own id', () => {
-    const only = [row('x', 'ghost', 5)];
-    const result = queryAnalyticsRecords(only, 'tokens {tree=="x"}', { index, tree: treeReader(only) });
+  it('finds a ferret nobody lists by its own id, and its helpers by their lead that has no row', () => {
+    const only = [row('x', 'ghost', 5), row('y', 'ghost', 6)];
+    const tree = treeReader(only);
+    const own = queryAnalyticsRecords(only, 'tokens {tree=="x"}', { index, tree });
+    const pack = queryAnalyticsRecords(only, 'sum(tokens) by (tree) {tree=="ghost"}', { index, tree });
 
-    expect(result.kind === 'raw' ? result.results.map(r => r.id) : []).toEqual(['x']);
+    expect(own.kind === 'raw' ? own.results.map(r => r.id) : []).toEqual(['x']);
+    expect(pack.kind === 'aggregate' ? pack.results.map(r => [r.labels.tree, r.sessions]) : []).toEqual([['ghost', 2]]);
   });
 
   it('does not change the total: grouping by tree only regroups the same sessions', () => {

@@ -15,6 +15,7 @@ import { daemonConnection } from '../support/shell.ts';
 import { daemonSessionScope } from '../support/shell.ts';
 import { render, RouterProvider, run, runAsync } from '@ferretry/app/testing';
 import { DaemonResponseError } from '../support/shell.ts';
+import { sessionTreeMatcher } from '../../../../app/features/analytics/session-cost.ts';
 import { rawResponse, rawRow } from '../support/analytics-rows.ts';
 
 /** The reads these suites inject are their own; a call that reached this client is a failure. */
@@ -171,6 +172,13 @@ describe('SessionAnalyticsSurface', () => {
     );
     await settle();
     expect(text(one)).toContain('1 child');
+  });
+
+  it("opens a helper's own subtree, never the pack: the matcher names the session, not the root its row carries", () => {
+    const helper = rawRow({ id: 'a', tree: 'root', parent: 'root' });
+
+    expect(sessionAnalyticsLinkQuery(helper)).toBe('sum by (model) {tree=="a"}');
+    expect(sessionTreeMatcher(helper)).toBe('{tree=="a"}');
   });
 
   it('says a session that is not indexed yet is not counted, and still links to Analytics', async () => {

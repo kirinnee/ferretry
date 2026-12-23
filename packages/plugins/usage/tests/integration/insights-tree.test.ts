@@ -32,23 +32,25 @@ const PAGE: ContextEventPage = {
 /** The registry as it is after the archive pass: archived ferrets are no longer LISTED, but the lineage still knows them. */
 class ArchivingFerrets extends FakeFerrets {
   readonly #archived = new Set<string>();
+  /** When set, the registry cannot list: an Insights read must then answer from the index's rows alone. */
+  listFails = false;
   archive(...ids: string[]): void {
     for (const id of ids) this.#archived.add(id);
   }
   override async list(filter?: Parameters<FakeFerrets['list']>[0]): Promise<readonly FerretSummary[]> {
+    if (this.listFails) throw new Error('the registry cannot list now');
     return (await super.list(filter)).filter(ferret => !this.#archived.has(ferret.id));
   }
 }
 
 const PACK = ['lead', 'mid', 'leaf', 'sib'] as const;
-const EVERYONE = [...PACK, 'alone', 'orphan'] as const;
 
 async function boot() {
   const ferrets = new ArchivingFerrets();
-  const add = (id: string, parent?: string): void => {
+  const add = (id: string, parent?: string, state: 'stopped' | 'working' = 'stopped'): void => {
     ferrets.add({
       id: ferretId(id),
-      state: 'stopped',
+      state,
       login: 'work',
       ...(parent === undefined ? {} : { parent: ferretId(parent) }),
     });
@@ -60,6 +62,20 @@ async function boot() {
   add('alone');
   // A parent the registry never heard of: the ferret stands as the root of what is known.
   add('orphan', 'ghost');
+  // A lead that is running now, with two ended helpers.
+  add('runlead', undefined, 'working');
+  add('rh1', 'runlead');
+  add('rh2', 'runlead');
+  // A lead archived before the index wrote its row: no row, and not on the live list.
+  add('lead2');
+  add('l2a', 'lead2');
+  add('l2b', 'lead2');
+  ferrets.archive('lead2');
+  // A ferret missing in the MIDDLE of a chain: lead3 > gone > kid, "gone" in no row and not listed.
+  add('lead3');
+  add('gone', 'lead3');
+  add('kid', 'gone');
+  ferrets.archive('gone');
   const conversation = {
     ...fakeConversation(),
     events: async (_ferret: string, options?: { from?: number }) =>
@@ -105,8 +121,12 @@ describe('GET /v1/usage/insights, tree, over a real registry with parents and ch
 
     expect(sorted(lines(answer))).toEqual([
       ['alone', 1],
+      ['ghost', 1],
+      ['gone', 1],
       ['lead', 4],
-      ['orphan', 1],
+      ['lead2', 2],
+      ['lead3', 1],
+      ['runlead', 2],
     ]);
     await w.h.stop();
   });
@@ -124,14 +144,51 @@ describe('GET /v1/usage/insights, tree, over a real registry with parents and ch
     await w.h.stop();
   });
 
-  test("answers {tree=<id>} exactly as the registry's mayTouch does, for every ferret", async () => {
+  test("answers {tree=<id>} exactly as the registry's mayTouch does, for every ferret and every lead without a row", async () => {
     const w = await boot();
+    const rows = idsOf(await w.ask('tokens'));
 
-    for (const root of EVERYONE) {
+    for (const root of [...rows, 'lead2', 'gone', 'runlead']) {
       const found = idsOf(await w.ask(`tokens {tree=="${root}"}`));
-      const expected = EVERYONE.filter(id => w.ferrets.mayTouch(ferretId(root), ferretId(id))).sort();
+      const expected = rows.filter(id => w.ferrets.mayTouch(ferretId(root), ferretId(id))).sort();
       expect(found).toEqual(expected);
     }
+    await w.h.stop();
+  });
+
+  test('keeps the helpers of a running lead that has no row of its own as one pack', async () => {
+    const w = await boot();
+
+    expect(idsOf(await w.ask('tokens {tree=="runlead"}'))).toEqual(['rh1', 'rh2']);
+    expect(lines(await w.ask('sum(tokens) by (tree) {tree=="runlead"}'))).toEqual([['runlead', 2]]);
+    await w.h.stop();
+  });
+
+  test('keeps the helpers of a lead that has no row at all and is not listed: one line named after it, found by its id', async () => {
+    const w = await boot();
+
+    expect(lines(await w.ask('sum(tokens) by (tree) {tree=="lead2"}'))).toEqual([['lead2', 2]]);
+    expect(idsOf(await w.ask('tokens {tree=="lead2"}'))).toEqual(['l2a', 'l2b']);
+    await w.h.stop();
+  });
+
+  test('keeps a helper below a ferret missing in the middle of its chain for the lead above it, by the lineage index', async () => {
+    const w = await boot();
+
+    expect(idsOf(await w.ask('tokens {tree=="lead3"}'))).toEqual(['kid', 'lead3']);
+    // The value of tree is the highest ancestor the rows and the list could reach: the missing ferret.
+    expect(lines(await w.ask('sum(tokens) by (tree) {tree=="kid"}'))).toEqual([['gone', 1]]);
+    await w.h.stop();
+  });
+
+  test('still answers, from the rows alone, when the registry cannot list', async () => {
+    const w = await boot();
+    const normal = sorted(lines(await w.ask('sum(tokens) by (tree)')));
+
+    w.ferrets.listFails = true;
+    const answer = await w.ask('sum(tokens) by (tree)');
+
+    expect(sorted(lines(answer))).toEqual(normal);
     await w.h.stop();
   });
 
@@ -183,6 +240,8 @@ describe('GET /v1/usage/insights, tree, over a real registry with parents and ch
     const w = await boot();
 
     expect(idsOf(await w.ask('tokens {tree=="orphan"}'))).toEqual(['orphan']);
+    // ... and by the parent it names, which is in no row and no list: it still ends the chain.
+    expect(idsOf(await w.ask('tokens {tree=="ghost"}'))).toEqual(['orphan']);
     await w.h.stop();
   });
 });

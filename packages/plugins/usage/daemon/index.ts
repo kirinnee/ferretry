@@ -643,12 +643,19 @@ export default implementDaemon(manifest, {
             live,
             // The pack of a ferret is read from the registry's live list AND the index's rows (which keep `parent` after a helper is
             // archived), narrowed to what this caller may read; a ferret caller is in its own pack even when it has no row yet.
-            [
-              ...(await needs.ferrets.list())
-                .filter(ferret => lineage?.mayRead(ferret.id) ?? true)
-                .map(ferret => ({ id: ferret.id as string, parent: (ferret.parent as string | undefined) ?? null })),
-              ...(caller === undefined ? [] : [{ id: caller as string, parent: null }]),
-            ],
+            {
+              // A registry that cannot list now: the rows alone still answer (they keep `parent`).
+              members: [
+                ...(await needs.ferrets.list().catch(() => [] as readonly FerretSummary[]))
+                  .filter(ferret => lineage?.mayRead(ferret.id) ?? true)
+                  .map(ferret => ({ id: ferret.id as string, parent: (ferret.parent as string | undefined) ?? null })),
+                ...(caller === undefined ? [] : [{ id: caller as string, parent: null }]),
+              ],
+              canSee: (id: string) => lineage?.mayRead(id) ?? true,
+              touches: (ancestor: string, ferret: string) =>
+                (lineage?.mayRead(ancestor) ?? true) &&
+                needs.ferrets.mayTouch(ancestor as FerretId, ferret as FerretId),
+            },
           );
         },
         'PATCH /v1/usage/budget': async call => await budgetSaveRoute(call.request),

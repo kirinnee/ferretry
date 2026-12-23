@@ -34,11 +34,45 @@ describe('treeReader', () => {
     expect(tree.rootOf('helper')).toBe('new-lead');
   });
 
-  it('stops at a parent nobody lists: the ferret is the root of what is known', () => {
-    const tree = treeReader([{ id: 'orphan', parent: 'ghost' }]);
+  it('ends the chain with a parent nobody lists: a lead whose row was never written is still the root of its helpers', () => {
+    const tree = treeReader([
+      { id: 'h1', parent: 'ghost' },
+      { id: 'h2', parent: 'ghost' },
+      { id: 'g1', parent: 'h1' },
+    ]);
 
-    expect(tree.rootOf('orphan')).toBe('orphan');
-    expect(tree.chainOf('orphan')).toEqual(['orphan']);
+    expect(tree.chainOf('h1')).toEqual(['h1', 'ghost']);
+    expect(tree.rootOf('h2')).toBe('ghost');
+    expect(tree.rootOf('g1')).toBe('ghost');
+    expect(tree.holds('ghost', 'g1')).toBe(true);
+    expect(tree.holds('h1', 'g1')).toBe(true);
+    expect(tree.holds('h1', 'h2')).toBe(false);
+  });
+
+  it('does not end a chain at a parent the reader may not read: a ferret caller never sees its own lead as the root', () => {
+    const tree = treeReader(
+      [
+        { id: 'mid', parent: 'lead' },
+        { id: 'leaf', parent: 'mid' },
+      ],
+      { canSee: id => id !== 'lead' },
+    );
+
+    expect(tree.rootOf('leaf')).toBe('mid');
+    expect(tree.rootOf('mid')).toBe('mid');
+    expect(tree.holds('lead', 'leaf')).toBe(false);
+  });
+
+  it('closes a hole in the middle for the matcher with the lineage index: a ferret in no row and no list', () => {
+    // lead > gone > kid: "gone" has neither a row nor a place in the list, so the walk ends there ...
+    const touches = (ancestor: string, ferret: string): boolean => ancestor === 'lead' && ferret === 'kid';
+    const tree = treeReader([{ id: 'lead' }, { id: 'kid', parent: 'gone' }], { touches });
+
+    expect(tree.rootOf('kid')).toBe('gone');
+    // ... and {tree=lead} still keeps the kid, because the index says the lead started it.
+    expect(tree.holds('lead', 'kid')).toBe(true);
+    expect(tree.holds('lead', 'lead')).toBe(true);
+    expect(tree.holds('kid', 'lead')).toBe(false);
   });
 
   it('stands an id nobody listed for itself, so {tree=<own id>} still finds it', () => {

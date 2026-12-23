@@ -132,7 +132,7 @@ function matches(
   const values = labelValues(record, timeZone);
   return parsed.matchers.every(matcher => {
     // `{tree=<id>}` is the ferret <id> and everything below it, whoever the pack's root is (the VALUE of `tree` is the root).
-    if (matcher.label === 'tree' && tree !== undefined) return tree.chainOf(record.id).includes(matcher.value);
+    if (matcher.label === 'tree' && tree !== undefined) return tree.holds(matcher.value, record.id);
     const value = values[matcher.label];
     if (value === null) return false;
     return matcher.wildcard ? glob(value, matcher.value) : value === matcher.value;

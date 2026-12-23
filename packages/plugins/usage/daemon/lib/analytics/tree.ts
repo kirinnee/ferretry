@@ -1,15 +1,15 @@
 /**
- * THE TREE OF A SESSION, at question time (docs/insights-query.md, "tree"). Nothing is stored and nothing is written into an old row:
+ * THE TREE OF A SESSION, at question time (docs/insights-query.md, "Packs"). Nothing is stored and nothing is written into an old row:
  * an answer reads the ferrets it already holds, the index's rows (which keep `parent` for good, archived and ended ferrets too)
  * and the registry's live list, and walks `parent` over both. That is what keeps a pack whole after its helpers leave the live list
  * 72 hours after their end (docs/session-archive.md): the rows are still there.
  *
- *   value  `tree`        = the ROOT of the pack: the highest ancestor the answer can read. `sum by (tree)` groups by it.
- *   matcher `{tree=<id>}` = that ferret and everything below it (its own subtree, not the whole pack): <id> is in the ferret's chain.
+ *   value   `tree`        = the ROOT of the pack: the highest ancestor the answer can read. `sum by (tree)` groups by it.
+ *   matcher `{tree=<id>}` = that ferret and everything below it (its own subtree, not the whole pack): see {@link TreeReader.holds}.
  *
- * A chain is bounded ({@link MAX_TREE_DEPTH}); a cycle or a chain past the bound, an id nobody listed and a parent nobody listed all
- * end the walk without a throw: the ferret stands for the part of the chain that is known (a cycle or a runaway chain: for itself).
- * The walk goes only through ids in the set it was given, so a caller that was handed only what it may read never sees a root above it.
+ * A parent that is in no row and not in the registry's list still ENDS the chain (it is the root of what is known): a lead whose row was
+ * never written, or that is archived, must not cut its helpers into single lines. A cycle or a chain past {@link MAX_TREE_DEPTH} never
+ * throws or hangs: the ferret stands for itself. A caller that may not read a parent never gets it as a root ({@link TreeOptions.canSee}).
  */
 
 /** The longest chain walked: the registry's own lineage limit is far lower; this only keeps a corrupt parent link from looping. */
@@ -22,35 +22,56 @@ export interface TreeMember {
   readonly parent?: string | null;
 }
 
+export interface TreeOptions {
+  /**
+   * Whether the reader may name this id as the end of a chain when the id itself is in no row and no list. Absent: any id. A ferret
+   * caller passes what it may read, so its own lead never shows as the root of its pack.
+   */
+  readonly canSee?: (id: string) => boolean;
+  /**
+   * Whether `ancestor` started `ferret` according to somebody who knows ferrets that are in no row and no list (the lineage index's
+   * `mayTouch`): closes the hole of a ferret missing in the MIDDLE of a chain, for the matcher only. The caller has checked it may read
+   * `ancestor`.
+   */
+  readonly touches?: (ancestor: string, ferret: string) => boolean;
+}
+
 export interface TreeReader {
   /** The ferret and the ones above it, nearest first, ending at the root; just `[id]` when nothing above it is known. */
   chainOf(id: string): readonly string[];
-  /** The root of the pack the ferret belongs to: the highest ancestor in the set; the ferret itself when alone. */
+  /** The root of the pack the ferret belongs to: the highest ancestor the walk reached; the ferret itself when alone. */
   rootOf(id: string): string;
+  /** Whether `{tree=<ancestor>}` keeps this ferret: it is `ancestor` or below it, by the chain or by the lineage index. */
+  holds(ancestor: string, ferret: string): boolean;
 }
 
 /**
  * A reader over the ferrets given. A ferret listed twice keeps the FIRST parent it was listed with, so the registry's live list goes
- * before the index's rows (the registry is the newer word). Parents that are not themselves listed are ignored.
+ * before the index's rows (the registry is the newer word).
  */
-export function treeReader(members: Iterable<TreeMember>): TreeReader {
+export function treeReader(members: Iterable<TreeMember>, options: TreeOptions = {}): TreeReader {
   const parents = new Map<string, string | undefined>();
   for (const member of members) {
     if (parents.has(member.id)) continue;
-    parents.set(
-      member.id,
-      member.parent === null || member.parent === undefined || member.parent === '' ? undefined : member.parent,
-    );
+    const parent = member.parent;
+    parents.set(member.id, parent === null || parent === undefined || parent === '' ? undefined : parent);
   }
   const chains = new Map<string, readonly string[]>();
   const walk = (id: string): readonly string[] => {
     const chain = [id];
     const seen = new Set<string>([id]);
-    for (let at = parents.get(id); at !== undefined && parents.has(at); at = parents.get(at)) {
+    let at = parents.get(id);
+    while (at !== undefined) {
       // A cycle or a runaway chain: no throw and no hang, the ferret stands for itself.
       if (seen.has(at) || chain.length >= MAX_TREE_DEPTH) return [id];
+      if (!parents.has(at)) {
+        // A parent in no row and no list ends the chain as the root, when the reader may name it.
+        if (options.canSee === undefined || options.canSee(at)) chain.push(at);
+        break;
+      }
       seen.add(at);
       chain.push(at);
+      at = parents.get(at);
     }
     return chain;
   };
@@ -61,5 +82,9 @@ export function treeReader(members: Iterable<TreeMember>): TreeReader {
     chains.set(id, made);
     return made;
   };
-  return { chainOf, rootOf: id => chainOf(id).at(-1) ?? id };
+  return {
+    chainOf,
+    rootOf: id => chainOf(id).at(-1) ?? id,
+    holds: (ancestor, ferret) => chainOf(ferret).includes(ancestor) || (options.touches?.(ancestor, ferret) ?? false),
+  };
 }

@@ -9,7 +9,7 @@ import { AnalyticsQueryError, parseAnalyticsQuery, scopeAnalyticsQuery } from '.
 import { queryAnalyticsRecords } from '../lib/analytics/results.ts';
 import { type JoinRunningInput, joinRunning } from '../lib/analytics/running.ts';
 import { isTimeZone } from '../lib/analytics/time-zone.ts';
-import { type TreeMember, treeReader } from '../lib/analytics/tree.ts';
+import { type TreeMember, type TreeOptions, treeReader } from '../lib/analytics/tree.ts';
 
 /**
  * The insights read: one bounded PromQL-like query over every finished ferret the daemon has INGESTED into its index.
@@ -93,6 +93,11 @@ export function wantsRunning(request: ApiRequest): boolean {
   return true;
 }
 
+/** What `tree` is read from besides the index's rows: the registry's live list and the caller's reach. */
+export interface InsightsTree extends TreeOptions {
+  readonly members: readonly TreeMember[];
+}
+
 /** What the running ferrets are joined from: everything in {@link JoinRunningInput} but the index's own rows and clock. */
 export type InsightsLive = Omit<JoinRunningInput, 'rows' | 'now'>;
 
@@ -155,8 +160,9 @@ function narrowedTo(read: AnalyticsIndexRead, lineage: InsightsLineage): Analyti
  * `live` is the running ferrets, already narrowed to what the caller may read, and is given only for a question that asked for
  * them (`wantsRunning`): the rows are then the index's plus theirs, joined so a ferret is running OR ended, never both.
  *
- * `registry` is the ferrets the registry lists now (id and parent), ALREADY narrowed to what the caller may read: with the rows, which
- * keep `parent` for good, it is what `tree` is read from (daemon/lib/analytics/tree.ts). A caller never sees a root above what it may read.
+ * `registry.members` is the ferrets the registry lists now (id and parent), ALREADY narrowed to what the caller may read: with the rows,
+ * which keep `parent` for good, it is what `tree` is read from (daemon/lib/analytics/tree.ts). `canSee` and `touches` are the caller's
+ * reach: a ferret never sees a root above what it may read.
  */
 export function insightsAnswer(
   subsystem: InsightsSubsystem,
@@ -164,7 +170,7 @@ export function insightsAnswer(
   machine: string | null,
   lineage?: InsightsLineage,
   live?: InsightsLive,
-  registry: readonly TreeMember[] = [],
+  registry: InsightsTree = { members: [] },
 ): ApiResponse {
   const source = queryText(request);
   const timeZone = timeZoneOf(request);
@@ -182,7 +188,7 @@ export function insightsAnswer(
       index: read.status,
       now: read.now,
       machine,
-      tree: treeReader([...registry, ...rows]),
+      tree: treeReader([...registry.members, ...rows], registry),
       ...(timeZone === undefined ? {} : { timeZone }),
       ...(joined === undefined ? {} : { running: joined.running }),
     });
