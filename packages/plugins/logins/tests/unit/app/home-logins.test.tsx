@@ -373,7 +373,7 @@ describe('What is left (home.left)', () => {
     const budget = { timeZone: 'UTC', timeZoneSet: true, level: 'over_hard', unpriced: 0, measured: true };
     const { view, text } = await left(loginList(used('held', 10, undefined, { budget })));
     await settle();
-    expect(text()).toContain('paused by your limit');
+    expect(text()).toContain('Paused by your limit');
     await view.unmount();
   });
 });
