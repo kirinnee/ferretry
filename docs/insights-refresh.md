@@ -27,6 +27,15 @@ rhythm, what the page does with an answer, and the measurement that chose the rh
 - **Query page.** "Keep it fresh" is a switch, off at the start. On, the answer on screen is asked again on the same rhythm,
   quietly, never over a run the reader started; a failed read keeps the answer and says since when.
 
+## Events (usage.figures-changed)
+
+The daemon says "something a usage page shows moved" with one empty event (`usage.figures-changed`, no ferret id, at most one per
+2.5 s for the whole machine, and only while some usage page read in the last 90 s). **On the Insights overview it moves only the
+"Running now" line**: the event reads `GET /v1/usage/cost` and nothing else. **The whole read stays on its 60 s timer and hears no
+event**, never sooner (one whole read is about 32 requests and 583 KB, and `usage.insights-changed` also comes from passes that
+wrote nothing). Events only ever make a page faster: where a ferret on the page runs, the timer keeps today's rhythm, feed or not.
+The loop, its spacing and the rules a page cannot forget (hidden, failed, partial) are `app/features/live/paced-loop.ts`.
+
 ## Running now
 
 The line on top of the overview ("Running now: 5 ferrets, ~$12.40 so far. They join the numbers below when they end.") reads

@@ -14,11 +14,19 @@ const assertScopeDaemon = (daemon: DaemonConnection, scope: DaemonSessionScope):
   if (daemon.daemonId !== scope.daemonId) throw new Error('insights scope must belong to the requested daemon');
 };
 
-const insightsRead = async (client: UsageClient, query: Record<string, string>): Promise<AnalyticsResponse> =>
-  normalizeAnalyticsResponse(AnalyticsResponseSchema.parse(await client.call(INSIGHTS_ROUTE, { query })));
+const insightsRead = async (
+  client: UsageClient,
+  query: Record<string, string>,
+  quiet = false,
+): Promise<AnalyticsResponse> =>
+  normalizeAnalyticsResponse(
+    AnalyticsResponseSchema.parse(await client.call(INSIGHTS_ROUTE, { query, ...(quiet ? { quiet: true } : {}) })),
+  );
 
 /**
  * Reads one insights query from the daemon the client belongs to.
+ *
+ * `quiet`: a read the page makes on its own (the overview, on its rhythm): a passkey prompt waits for something the person does.
  *
  * `timeZone` is the IANA zone whose calendar the daemon counts `day` and `week` in; without it the answer
  * is UTC's.
@@ -27,11 +35,12 @@ export const fetchAnalytics = async (
   client: UsageClient,
   query?: string,
   timeZone?: string,
+  quiet = false,
 ): Promise<AnalyticsResponse> => {
   const search: Record<string, string> = {};
   if (query?.trim()) search.q = query.trim();
   if (timeZone) search.tz = timeZone;
-  return await insightsRead(client, search);
+  return await insightsRead(client, search, quiet);
 };
 
 /**

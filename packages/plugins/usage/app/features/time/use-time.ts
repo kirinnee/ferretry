@@ -3,7 +3,7 @@ import { isGrantRefusal } from '@ferretry/kernel/manifest';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TimeAnalysis, TimeCalls, TimePack, TimePackCalls } from '../../../contract/index.ts';
 import { callRefusal, type UsageClient } from '../../shell.ts';
-import { CONNECTED_FALLBACK_MS, feedConnected, listenFor, PacedLoop } from '../live/paced-loop.ts';
+import { feedConnected, listenFor, PacedLoop, readFailed, readOk, restingWait } from '../live/paced-loop.ts';
 import { sameAnswer } from '../live/same-answer.ts';
 import {
   fetchCalls,
@@ -75,14 +75,21 @@ function useLiveRead<T>(
     const loop = new PacedLoop({
       costly: held === undefined,
       fallbackMs: () =>
+        // Events only make a page FASTER: while a ferret on it runs the timer keeps today's rhythm, feed or no feed (a long command
+        // writes no line, so no event); the slow minute is for a page where nothing runs.
         pollMs ??
-        (events !== undefined && feedConnected(events) ? CONNECTED_FALLBACK_MS : live ? LIVE_POLL_MS : IDLE_POLL_MS),
+        restingWait({
+          running: live,
+          connected: events !== undefined && feedConnected(events),
+          runningMs: LIVE_POLL_MS,
+          idleMs: IDLE_POLL_MS,
+        }),
       read: async signal => {
         const press = round !== pressedRound.current;
         pressedRound.current = round;
         try {
           const analysis = await load(signal, press);
-          if (signal.aborted) return { changed: false };
+          if (signal.aborted) return readOk(false);
           const before = latest.current?.key === key ? latest.current.analysis : undefined;
           const changed = held === undefined ? before === undefined || !sameAnswer(before, analysis) : !held(analysis);
           latest.current = { key, analysis, readAt: Date.now() };
@@ -94,24 +101,24 @@ function useLiveRead<T>(
             setRead(current =>
               current.kind === 'ready' && current.since === undefined ? current : { kind: 'ready', analysis },
             );
-          return { changed };
+          return readOk(changed);
         } catch (error: unknown) {
-          if (signal.aborted) return { changed: false };
+          if (signal.aborted) return readOk(false);
           const refusal = timeRefusal(error);
           // A right TAKEN AWAY (the grant) means what was read may not stay on screen: the sentence replaces it. A failure of any
           // other kind, an unlock that ran out included, keeps the page and says since when.
           if (isGrantRefusal(error)) {
             latest.current = undefined;
             setRead({ kind: 'refused', ...refusal });
-            return { changed: true, failed: true };
+            return readFailed;
           }
           const page = latest.current?.key === key ? latest.current : undefined;
           // A busy daemon is asked again; the page it had stays up meanwhile, unmarked: it is a moment, not a fault.
-          if (refusal.busy && page !== undefined) return { changed: true, failed: true };
+          if (refusal.busy && page !== undefined) return readFailed;
           // One failed read keeps the last good page and says since when it is old. The error page is for one never read.
           if (page !== undefined) setRead({ kind: 'ready', analysis: page.analysis, since: page.readAt });
           else setRead({ kind: 'refused', ...refusal });
-          return { changed: true, failed: true };
+          return readFailed;
         }
       },
     });

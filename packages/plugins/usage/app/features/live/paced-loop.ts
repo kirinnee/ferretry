@@ -3,14 +3,21 @@
  *
  * A page reads when it opens and then reads again: on a SLOW timer while the event feed is connected (the fallback, 60 s: it also
  * keeps the daemon's interest in this page alive), on today's rhythm while it is not, and at once-ish when an event says that
- * something a usage page shows moved. The rules a page cannot get wrong, because they are here once:
+ * something a usage page shows moved. The rules a page cannot get wrong, because they are here once, and a page is made to say
+ * the rest: every read answers `changed`, `failed` AND `partial` (all three required, so none can be forgotten), and the loop
+ * watches the page's visibility itself, so no page can forget that either.
  *
  *  - at most ONE read in flight; events that come meanwhile ask for ONE more read after it;
- *  - at most one read per `gap` for events: 2.5 s, 5 s once two event reads in a row found nothing new (the ferret this page shows
- *    is quiet and another one moves), back to 2.5 s when one finds something; and for a page whose reads are not cheap, never
- *    less than 50 times what the last read took (so a 22 ms read comes at most every 2.5 s, a 300 ms one every 15 s);
- *  - a stopped loop (the page is hidden, closed, or shows another ferret) reads nothing, hears nothing, holds no timer.
+ *  - at most one read per `gap` after the START of the last read: 2.5 s, 5 s once two event reads in a row found nothing new (the
+ *    ferret this page shows is quiet and another one moves), back to 2.5 s when one finds something; and for a page whose reads
+ *    are not cheap, never less than 50 times what the last read took (capped at 60 s, a prompt is not reading time);
+ *  - a read that failed, was busy or came back partial is asked again in 5 s, feed or no feed;
+ *  - the feed coming back reads once, by the same gap, so a feed that flaps cannot make a read each time;
+ *  - a hidden page (or a stopped loop: closed, or showing another ferret) reads nothing, hears nothing, holds no timer, and when it
+ *    is seen again reads once.
  */
+import { FiguresChanged } from '../../../contract/index.ts';
+import type { UsageClient } from '../../shell.ts';
 
 export const EVENT_GAP_MS = 2_500;
 export const QUIET_GAP_MS = 5_000;
@@ -25,8 +32,17 @@ export const MAX_SPACING_MS = 60_000;
 /** After a read that failed, was busy or came back partial the page asks again at today's pace, feed or no feed. */
 export const FAILED_RETRY_MS = 5_000;
 
-import { FiguresChanged, type InsightsChanged } from '../../../contract/index.ts';
-import type { UsageClient } from '../../shell.ts';
+/**
+ * HOW LONG A PAGE WAITS WHEN NO EVENT COMES. Events only make a page FASTER, never slower than today: while the answer says a
+ * ferret on the page runs, the wait is today's (`runningMs`), feed or no feed, because a long command writes no line and so no
+ * event; the slow minute is only for a page where nothing runs and the feed is connected; with no feed it is today's idle wait.
+ */
+export const restingWait = (page: {
+  readonly running: boolean;
+  readonly connected: boolean;
+  readonly runningMs: number;
+  readonly idleMs: number;
+}): number => (page.running ? page.runningMs : page.connected ? CONNECTED_FALLBACK_MS : page.idleMs);
 
 export interface LoopClock {
   readonly now: () => number;
@@ -41,28 +57,55 @@ export const realClock: LoopClock = {
   clearTimer: timer => clearTimeout(timer as ReturnType<typeof setTimeout>),
 };
 
+/** Whether the page can be seen, and when that changes. The default is the document's own. */
+export interface Visibility {
+  readonly hidden: () => boolean;
+  /** Told whenever the page is hidden or shown. Returns what undoes it. */
+  readonly onChange: (listener: () => void) => () => void;
+}
+
+export const documentVisibility: Visibility = {
+  hidden: () => typeof document !== 'undefined' && document.visibilityState === 'hidden',
+  onChange: listener => {
+    if (typeof document === 'undefined') return () => undefined;
+    document.addEventListener('visibilitychange', listener);
+    return () => document.removeEventListener('visibilitychange', listener);
+  },
+};
+
+/** What one read says of itself. A page names all three: none is optional. */
+export interface ReadOutcome {
+  /** False when the page already had this answer (a 304, or the same answer). */
+  readonly changed: boolean;
+  /** The read failed or the daemon was busy: asked again in 5 s whatever the feed does. */
+  readonly failed: boolean;
+  /** The answer is partial (the daemon cut its work short): asked again in 5 s, like a failure. */
+  readonly partial: boolean;
+  /** What the daemon says the read cost (ms). Absent: the time the read took, which counts a wait for an unlock too, so it is capped. */
+  readonly costMs?: number;
+}
+
+/** The three ways a read ends, so a page writes one word and not a record. */
+export const readOk = (changed: boolean, partial = false): ReadOutcome => ({ changed, failed: false, partial });
+export const readFailed: ReadOutcome = { changed: true, failed: true, partial: false };
+
 export interface PacedLoopOptions {
-  /** One read. `changed` is false when the page already had this answer (a 304, or the same answer). Rejections are the page's to say. */
-  readonly read: (signal: AbortSignal) => Promise<{
-    readonly changed: boolean;
-    /** The read failed, was busy or partial: asked again in 5 s whatever the feed does. */
-    readonly failed?: boolean;
-    /** What the daemon says the read cost (ms). Absent: the time the read took, which counts a wait for an unlock too, so it is capped. */
-    readonly costMs?: number;
-  }>;
+  /** One read. Rejections count as failed. */
+  readonly read: (signal: AbortSignal) => Promise<ReadOutcome>;
   /** The wait after a read when no event comes: today's rhythm, or the slow fallback while the feed is connected. */
   readonly fallbackMs: () => number;
   /** A page whose reads are not held (no "nothing changed" answer) keeps 50 x what a read took between reads. */
   readonly costly?: boolean;
-  /** The least wait between two reads an event asked for (2.5 s). A page whose reads are heavy asks for more (Insights: 15 s). */
-  readonly eventGapMs?: number;
   readonly clock?: LoopClock;
+  readonly visibility?: Visibility;
 }
 
 export class PacedLoop {
   readonly #options: PacedLoopOptions;
   readonly #clock: LoopClock;
+  readonly #visibility: Visibility;
   #controller: AbortController | undefined;
+  #stopSeeing: (() => void) | undefined;
   #timer: unknown;
   #timerDue = Number.POSITIVE_INFINITY;
   #inFlight = false;
@@ -70,7 +113,7 @@ export class PacedLoop {
   #startedAt = Number.NEGATIVE_INFINITY;
   #lastMs = 0;
   #quiet = 0;
-  #failed = false;
+  #retry = false;
   #reported: number | undefined;
   #byEvent = false;
   #timerByEvent = false;
@@ -78,18 +121,23 @@ export class PacedLoop {
   constructor(options: PacedLoopOptions) {
     this.#options = options;
     this.#clock = options.clock ?? realClock;
+    this.#visibility = options.visibility ?? documentVisibility;
   }
 
-  /** Reads now (or after `afterMs`, for a page whose data is fresh), and keeps reading. */
+  /** Reads now (or after `afterMs`, for a page whose data is fresh), and keeps reading. A hidden page reads when it is seen. */
   start(afterMs = 0): void {
     if (this.#controller !== undefined) return;
     this.#controller = new AbortController();
+    this.#stopSeeing = this.#visibility.onChange(() => this.#seen());
+    if (this.#visibility.hidden()) return;
     if (afterMs > 0) this.#arm(afterMs, false);
     else this.#run(false);
   }
 
   /** Ends everything: the read in flight is aborted, no timer is left. */
   stop(): void {
+    this.#stopSeeing?.();
+    this.#stopSeeing = undefined;
     this.#controller?.abort();
     this.#controller = undefined;
     this.#clear();
@@ -98,7 +146,7 @@ export class PacedLoop {
 
   /** An event said something moved. */
   event(): void {
-    if (this.#controller === undefined) return;
+    if (this.#controller === undefined || this.#visibility.hidden()) return;
     if (this.#inFlight) {
       this.#pending = true;
       return;
@@ -108,14 +156,9 @@ export class PacedLoop {
     if (this.#clock.now() + delay < this.#timerDue) this.#arm(delay, true);
   }
 
-  /** The event feed is back: one read at once, unless one is under way (then one follows it). */
+  /** The event feed is back: one read, by the same gap as any event (a feed that flaps one second in two cannot read each time). */
   resume(): void {
-    if (this.#controller === undefined) return;
-    if (this.#inFlight) {
-      this.#pending = true;
-      return;
-    }
-    this.#arm(0, true);
+    this.event();
   }
 
   /**
@@ -127,10 +170,25 @@ export class PacedLoop {
     this.#arm(Math.max(0, this.#startedAt + this.#options.fallbackMs() - this.#clock.now()), false);
   }
 
+  /** The page was hidden or shown. Hidden: no read, no timer. Shown: one read, by the gap. */
+  #seen(): void {
+    if (this.#controller === undefined) return;
+    if (this.#visibility.hidden()) {
+      this.#clear();
+      this.#pending = false;
+      return;
+    }
+    if (this.#inFlight) {
+      this.#pending = true;
+      return;
+    }
+    const delay = Math.max(0, this.#startedAt + this.#gap() - this.#clock.now());
+    this.#arm(delay, true);
+  }
+
   /** The least wait between two reads that an event asked for. */
   #gap(): number {
-    const own = this.#options.eventGapMs ?? EVENT_GAP_MS;
-    const base = this.#quiet >= 2 ? Math.max(QUIET_GAP_MS, own) : own;
+    const base = this.#quiet >= 2 ? QUIET_GAP_MS : EVENT_GAP_MS;
     return this.#options.costly === true ? Math.min(MAX_SPACING_MS, Math.max(base, COST_FACTOR * this.#lastMs)) : base;
   }
 
@@ -147,6 +205,7 @@ export class PacedLoop {
     this.#timer = this.#clock.setTimer(() => {
       this.#timer = undefined;
       this.#timerDue = Number.POSITIVE_INFINITY;
+      if (this.#visibility.hidden()) return;
       this.#run(byEvent);
     }, delayMs);
   }
@@ -162,29 +221,30 @@ export class PacedLoop {
       .read(controller.signal)
       .then(
         outcome => {
-          this.#failed = outcome.failed === true;
+          this.#retry = outcome.failed || outcome.partial;
           if (outcome.costMs !== undefined) this.#reported = outcome.costMs;
           // Only a read an EVENT asked for tells a quiet ferret from a moving one.
           if (this.#byEvent) this.#quiet = outcome.changed ? 0 : this.#quiet + 1;
           else if (outcome.changed) this.#quiet = 0;
         },
         () => {
-          this.#failed = true;
+          this.#retry = true;
         },
       )
       .finally(() => {
         // A failed read says nothing about what a read costs (it may be a wait for a prompt); the daemon's own figure, when the
         // answer carries one, beats the clock.
-        if (!this.#failed) this.#lastMs = this.#reported ?? this.#clock.now() - this.#startedAt;
+        if (!this.#retry) this.#lastMs = this.#reported ?? this.#clock.now() - this.#startedAt;
         this.#reported = undefined;
         this.#inFlight = false;
         if (controller.signal.aborted || this.#controller !== controller) return;
+        if (this.#visibility.hidden()) return;
         if (this.#pending) {
           this.#pending = false;
           this.#arm(Math.max(0, this.#startedAt + this.#gap() - this.#clock.now()), true);
         } else
           this.#arm(
-            this.#failed ? Math.min(FAILED_RETRY_MS, this.#options.fallbackMs()) : this.#options.fallbackMs(),
+            this.#retry ? Math.min(FAILED_RETRY_MS, this.#options.fallbackMs()) : this.#options.fallbackMs(),
             false,
           );
       });
@@ -199,17 +259,13 @@ export const feedConnected = (client: Pick<UsageClient, 'subscribe' | 'feed'>): 
  * Lets `loop` hear the daemon's "something moved" event and the feed going live or dropping. A client without a feed (a test, the
  * CLI) hears nothing and the loop keeps today's rhythm. Returns what undoes it.
  */
-export function listenFor(
-  client: Pick<UsageClient, 'subscribe' | 'feed'>,
-  loop: PacedLoop,
-  event: typeof FiguresChanged | typeof InsightsChanged = FiguresChanged,
-): () => void {
+export function listenFor(client: Pick<UsageClient, 'subscribe' | 'feed'>, loop: PacedLoop): () => void {
   const stops: (() => void)[] = [];
-  if (client.subscribe !== undefined) stops.push(client.subscribe(event as typeof FiguresChanged, () => loop.event()));
+  if (client.subscribe !== undefined) stops.push(client.subscribe(FiguresChanged, () => loop.event()));
   if (client.feed !== undefined)
     stops.push(
       client.feed.subscribeLive(live => {
-        // Back: one read at once (what moved while it was away is not told); dropped: today's rhythm within what is left of the wait.
+        // Back: one read, by the gap; dropped: today's rhythm within what is left of the wait.
         if (live) loop.resume();
         else loop.refresh();
       }),

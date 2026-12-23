@@ -198,11 +198,7 @@ describe('the usage figures event over the real daemon half', () => {
     append(...MORE);
     await h.runJob('usage-live');
     expect(said(h)).toHaveLength(0);
-    // A page reads: from now on the daemon looks at that ferret's fold.
-    await fetchContext(client, 'lead', 'self', { fresh: false, press: false });
-    await h.runJob('usage-live');
-    expect(said(h)).toHaveLength(0);
-    append(...MORE_STILL);
+    // A page reads: from now on the daemon looks at that ferret. The FIRST look is a move (a line may have landed since the page read).
     await fetchContext(client, 'lead', 'self', { fresh: false, press: false });
     await h.runJob('usage-live');
     expect(said(h)).toHaveLength(1);
@@ -210,25 +206,31 @@ describe('the usage figures event over the real daemon half', () => {
     expect(said(h)[0]?.payload).toEqual({});
     expect(FiguresChanged.schema.safeParse({}).success).toBe(true);
     expect(FiguresChanged.schema.safeParse({ ferrets: ['lead'] }).success).toBe(false);
+    // One more line is one more event.
+    await clock.advance(2_600);
+    append(...MORE_STILL);
+    await fetchContext(client, 'lead', 'self', { fresh: false, press: false });
+    await h.runJob('usage-live');
+    expect(said(h)).toHaveLength(2);
     // Moving again within 2.5 s is not said; after 2.5 s it is, once.
     append(user(500, 'Again.'), assistant(502, 'req-5', [{ type: 'text', text: 'Reply.' }], 0, 9_500));
     await fetchContext(client, 'lead', 'self', { fresh: false, press: false });
     await clock.advance(1_000);
     await h.runJob('usage-live');
-    expect(said(h)).toHaveLength(1);
+    expect(said(h)).toHaveLength(2);
     await clock.advance(1_600);
     await h.runJob('usage-live');
-    expect(said(h)).toHaveLength(2);
+    expect(said(h)).toHaveLength(3);
     await clock.advance(2_600);
     await h.runJob('usage-live');
-    expect(said(h)).toHaveLength(2);
+    expect(said(h)).toHaveLength(3);
     // Nobody reads for 90 s: the look ends, and what moves after is not said.
     await clock.advance(91_000);
     append(user(600, 'Late.'), assistant(602, 'req-6', [{ type: 'text', text: 'Reply.' }], 0, 9_900));
     await h.runJob('usage-live');
     await clock.advance(3_000);
     await h.runJob('usage-live');
-    expect(said(h)).toHaveLength(2);
+    expect(said(h)).toHaveLength(3);
     await h.stop();
   });
 
@@ -345,19 +347,36 @@ describe('the usage figures event over the real daemon half', () => {
     await h.stop();
   });
 
+  test('the cost card for one ferret (by id or by name) is interest in that ferret', async () => {
+    for (const under of ['lead', 'LEAD']) {
+      const { h, clock, append } = await boot();
+      expect((await h.request('GET', '/v1/usage/cost', { query: { under } })).status).toBe(200);
+      await h.runJob('usage-live');
+      const first = said(h).length;
+      expect(first).toBe(1);
+      await clock.advance(2_600);
+      append(...MORE);
+      await h.runJob('usage-live');
+      expect(said(h).length).toBe(first + 1);
+      await h.stop();
+    }
+  });
+
   test('any read of Insights, and of the cost card with no ferret named, is interest in every running ferret', async () => {
     for (const path of ['/v1/usage/insights', '/v1/usage/cost']) {
       const { h, clock, append } = await boot();
       expect((await h.request('GET', path)).status).toBe(200);
       await h.runJob('usage-live');
+      // The first look at the running ferrets is a move; then nothing moves and nothing is said.
+      expect(said(h)).toHaveLength(1);
       await clock.advance(2_600);
       await h.runJob('usage-live');
-      expect(said(h)).toHaveLength(0);
+      expect(said(h)).toHaveLength(1);
       // A transcript grows: every running ferret's file did, so the page that looks at all of them is told.
       append(...MORE);
       await clock.advance(2_600);
       await h.runJob('usage-live');
-      expect(said(h).length).toBeGreaterThan(0);
+      expect(said(h)).toHaveLength(2);
       await h.stop();
     }
   });

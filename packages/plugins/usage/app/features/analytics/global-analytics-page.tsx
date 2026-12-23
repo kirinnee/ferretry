@@ -99,6 +99,11 @@ export function GlobalAnalyticsPage({
     () => injected ?? ((_daemon, query) => fetchAnalytics(client, query, zone)),
     [client, injected, zone],
   );
+  // The overview reads on its own rhythm: quietly, so a background read never raises an unlock prompt.
+  const overviewRequest = useMemo<AnalyticsRequest>(
+    () => injected ?? ((_daemon, query) => fetchAnalytics(client, query, zone, true)),
+    [client, injected, zone],
+  );
   const requestCommands = useMemo<CommandRequest>(
     () => injectedCommands ?? ((_daemon, from, to) => fetchCommandInsights(client, { from, to, timeZone: zone })),
     [client, injectedCommands, zone],
@@ -184,7 +189,7 @@ export function GlobalAnalyticsPage({
             <AnalyticsOverviewPage
               key={machineKey}
               machines={machines}
-              requestAnalytics={requestAnalytics}
+              requestAnalytics={overviewRequest}
               requestCommands={requestCommands}
               requestCost={requestCost}
               now={now ?? browserClock.now}

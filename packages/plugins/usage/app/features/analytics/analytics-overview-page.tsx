@@ -16,11 +16,8 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useOptionalRouter } from '@ferretry/app';
 import { Fold, FoldControls, FoldPage, RouteLink, useDataView, useDocumentVisible } from '@ferretry/app/ui';
 import { type DaemonConnection, daemonFerretPath, type UsageClient } from '../../shell.ts';
-import { InsightsChanged, type LiveCost } from '../../../contract/index.ts';
-import { listenFor, PacedLoop } from '../live/paced-loop.ts';
-
-/** One whole Insights read is about 32 requests and 580 KB: an event asks for it at most this often. */
-const INSIGHTS_EVENT_GAP_MS = 15_000;
+import type { LiveCost } from '../../../contract/index.ts';
+import { listenFor, PacedLoop, readFailed, readOk } from '../live/paced-loop.ts';
 import { Segmented } from '../../shell/segmented.tsx';
 import { MetricSplit } from './analytics-cost-rows.tsx';
 import { SplitDonut } from './analytics-cool.tsx';
@@ -309,21 +306,20 @@ export function AnalyticsOverviewPage({
     let stopped = false;
     let stops: (() => void)[] = [];
     let loops: PacedLoop[] = [];
-    // TWO loops read for this page, because one whole read of it is heavy (about 32 requests and 580 KB). The whole read keeps its
-    // slow timer (60 s) and is asked for again when the daemon says a FINISHED ferret was counted (usage.insights-changed), never
-    // twice within 15 s. The daemon's "something moved" event (a ferret that runs moved) reads only the "Running now" line.
+    // TWO loops read for this page, because one whole read of it is heavy (about 32 requests and 580 KB). The whole read keeps
+    // today's timer (60 s) and hears NO event, never sooner. The daemon's "something moved" event (a ferret that runs moved) reads
+    // only the "Running now" line.
     const begin = (afterMs: number): void => {
       if (stopped) return;
       const whole = new PacedLoop({
         costly: true,
-        eventGapMs: INSIGHTS_EVENT_GAP_MS,
         fallbackMs: () => OVERVIEW_REFRESH_MS,
         read: async () => {
           try {
             await refreshNow();
-            return { changed: true };
+            return readOk(true);
           } catch {
-            return { changed: true, failed: true };
+            return readFailed;
           }
         },
       });
@@ -332,9 +328,9 @@ export function AnalyticsOverviewPage({
         fallbackMs: () => OVERVIEW_REFRESH_MS,
         read: async () => {
           try {
-            return { changed: await refreshRunning() };
+            return readOk(await refreshRunning());
           } catch {
-            return { changed: true, failed: true };
+            return readFailed;
           }
         },
       });
@@ -342,7 +338,7 @@ export function AnalyticsOverviewPage({
       // The first look at the running ferrets comes with the whole read; this loop waits for its first event or its own minute.
       running.start(OVERVIEW_REFRESH_MS);
       loops = [whole, running];
-      if (events !== undefined) stops = [listenFor(events, whole, InsightsChanged), listenFor(events, running)];
+      if (events !== undefined) stops = [listenFor(events, running)];
     };
     const waiting = inflight.current;
     if (waiting === null) begin(refreshDelay(loadedAt.current, nowRef.current().getTime()));

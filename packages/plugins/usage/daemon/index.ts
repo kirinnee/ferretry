@@ -617,7 +617,7 @@ export default implementDaemon(manifest, {
             const reference = queryValue(call.request, 'under');
             const address = reference === undefined ? undefined : await needs.ferrets.resolve(reference);
             if (address === undefined) figuresWatch.touchAll();
-            else if (address.kind === 'session') figuresWatch.touch(address.id);
+            else if (address.kind === 'ferret') figuresWatch.touch(address.id);
           }
           return answer;
         },

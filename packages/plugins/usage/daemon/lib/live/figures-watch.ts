@@ -42,12 +42,26 @@ export class FiguresWatch {
   #dirty = false;
   #announcedAt = Number.NEGATIVE_INFINITY;
   #passing = false;
+  #steady = 0;
+  #lastWall: number | undefined;
 
   constructor(private readonly deps: FiguresWatchDeps) {}
 
+  /**
+   * The time every distance here is counted in. It never goes back and never stands still when the machine's clock is set back:
+   * a step back counts as no time at all and the next step counts again (a clock set back an hour must not silence the watch for an
+   * hour). A step forward counts in full, which at worst lets an interest lapse early; the page's next read renews it.
+   */
+  #now(): number {
+    const wall = this.deps.nowMs();
+    if (this.#lastWall !== undefined) this.#steady += Math.max(0, wall - this.#lastWall);
+    this.#lastWall = wall;
+    return this.#steady;
+  }
+
   /** A page read this ferret (and so its helpers). */
   touch(ferret: string): void {
-    const now = this.deps.nowMs();
+    const now = this.#now();
     this.#roots.delete(ferret);
     // The oldest interest goes first when the list is full (a map keeps the order things were put in).
     if (this.#roots.size >= MAX_ROOTS)
@@ -70,12 +84,12 @@ export class FiguresWatch {
 
   /** A page read what every running ferret adds to (Insights with its running ferrets, Usage). */
   touchAll(): void {
-    this.#allAt = this.deps.nowMs();
+    this.#allAt = this.#now();
   }
 
   /** Anyone looking right now? */
   get watching(): boolean {
-    const now = this.deps.nowMs();
+    const now = this.#now();
     return now - this.#allAt < INTEREST_MS || [...this.#roots.values()].some(at => now - at < INTEREST_MS);
   }
 
@@ -84,7 +98,7 @@ export class FiguresWatch {
    * passed. Does nothing, and costs nothing, when nobody is looking. Never overlaps itself.
    */
   async tick(): Promise<void> {
-    const now = this.deps.nowMs();
+    const now = this.#now();
     for (const [ferret, at] of this.#roots) if (now - at >= INTEREST_MS) this.#roots.delete(ferret);
     if (!this.watching) {
       this.#last.clear();
@@ -98,15 +112,18 @@ export class FiguresWatch {
     try {
       const all = await this.deps.ferrets();
       const watched = new Map<string, FerretSummary>();
-      if (now - this.#allAt < INTEREST_MS)
-        for (const ferret of all) if (ferret.state === 'working') watched.set(ferret.id, ferret);
       const byId = new Map(all.map(ferret => [ferret.id as string, ferret]));
+      // The ferrets of the pages that are OPEN come first, so the page's own ferret never falls out of the cap behind the merely
+      // running ones.
       for (const root of this.#roots.keys()) {
         const summary = byId.get(root);
         if (summary === undefined) continue;
         watched.set(summary.id, summary);
         for (const member of packOf(summary, all)) watched.set(member.id, member);
       }
+      if (now - this.#allAt < INTEREST_MS)
+        for (const ferret of all)
+          if (ferret.state === 'working' && !watched.has(ferret.id)) watched.set(ferret.id, ferret);
       const ids = [...watched.keys()].slice(0, WATCH_LIMIT);
       const kept = new Set(ids);
       // A ferret that was looked at and no longer is (it left 'working', or the page moved on) was moving a moment ago: it is said
@@ -121,11 +138,11 @@ export class FiguresWatch {
         const seen = this.#last.has(id);
         const before = this.#last.get(id);
         const left = this.#settling.has(id);
-        // Moved: (a) it is settling after it was watched; (b) its file's name or size is not what the last look saw, or its state is
-        // not (a ferret that is "working" with a file that does not grow is not moving); (c) it cannot be read: said ONCE, when it
-        // becomes unreadable or at the first look, and never again while it stays so. A ferret first seen and readable is not a move
-        // (the page that asked has its figures).
-        const moved = left || (seen ? this.#states.get(id) !== state || before !== mark : mark === undefined);
+        // Moved: (a) it is settling after it was watched; (b) it is the FIRST look at it (a line may have landed between the page's
+        // read and this look, and a page that comes back after 90 s must be told what it missed: one extra read, a 304 for Context and
+        // Pack); (c) its file's name or size, or its state, is not what the last look saw. A ferret that cannot be read is a move only
+        // when it BECOMES unreadable (or at the first look), never again while it stays so.
+        const moved = left || !seen || this.#states.get(id) !== state || before !== mark;
         if (!left) {
           this.#last.set(id, mark);
           this.#states.set(id, state);
@@ -139,9 +156,9 @@ export class FiguresWatch {
           this.#states.delete(id);
         } else this.#settling.set(id, passes - 1);
       }
-      if (this.#dirty && this.deps.nowMs() - this.#announcedAt >= ANNOUNCE_GAP_MS) {
+      if (this.#dirty && this.#now() - this.#announcedAt >= ANNOUNCE_GAP_MS) {
         this.#dirty = false;
-        this.#announcedAt = this.deps.nowMs();
+        this.#announcedAt = this.#now();
         this.deps.announce();
       }
     } finally {

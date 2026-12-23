@@ -3,7 +3,7 @@ import { useDocumentVisible } from '@ferretry/app/ui';
 import { isGrantRefusal } from '@ferretry/kernel/manifest';
 import type { ContextAnalysis, ContextScope } from '../../../contract/index.ts';
 import { callRefusal, type UsageClient } from '../../shell.ts';
-import { CONNECTED_FALLBACK_MS, feedConnected, listenFor, PacedLoop } from '../live/paced-loop.ts';
+import { listenFor, PacedLoop, readFailed, readOk } from '../live/paced-loop.ts';
 import { fetchContext } from './context-api.ts';
 
 export type ContextRead =
@@ -59,7 +59,8 @@ export function useContextAnalysis(client: UsageClient, ferret: string, scope: C
     // One loop reads for this page: the daemon's "something moved" event asks for the next read (one at a time, at most one per
     // 2.5 s, 5 s once two in a row found nothing new), and the timer is the fallback: 60 s while events arrive, 5 s while not.
     const loop = new PacedLoop({
-      fallbackMs: () => (feedConnected(client) ? CONNECTED_FALLBACK_MS : 5_000),
+      // Events only make the page FASTER: the timer keeps today's 5 s (a held read that finds nothing new is a 304, 3 to 23 ms).
+      fallbackMs: () => 5_000,
       read: async signal => {
         const fresh = round.fresh && freshRound.current !== round.n;
         if (fresh) freshRound.current = round.n;
@@ -67,14 +68,15 @@ export function useContextAnalysis(client: UsageClient, ferret: string, scope: C
         pressedRound.current = round.n;
         try {
           const { value: analysis, unchanged } = await fetchContext(client, ferret, scope, { fresh, press }, signal);
-          if (signal.aborted) return { changed: false };
+          if (signal.aborted) return readOk(false);
           const readAt = Date.now();
           latest.current = { key, analysis, unchanged, readAt };
           // An unchanged answer is the SAME object: its sections are not drawn again, so an open one, the scroll and the focus stay.
           setRead({ kind: 'ready', analysis, unchanged, readAt });
-          return { changed: !unchanged };
+          // A PARTIAL answer (the daemon cut its work short) is read on after 5 s, like a failure.
+          return readOk(!unchanged, analysis.partial !== null);
         } catch (error: unknown) {
-          if (signal.aborted) return { changed: false };
+          if (signal.aborted) return readOk(false);
           const refusal = refusalSentence(error);
           const page = latest.current?.key === key ? latest.current : undefined;
           // A right taken away (the grant) means these numbers may not stay on screen. Anything else keeps them, an unlock that ran out
@@ -91,10 +93,10 @@ export function useContextAnalysis(client: UsageClient, ferret: string, scope: C
               readAt,
               ...(refusal.busy ? {} : { since: readAt }),
             });
-            return { changed: true, failed: true };
+            return readFailed;
           }
           setRead({ kind: 'refused', ...refusal });
-          return { changed: true, failed: true };
+          return readFailed;
         }
       },
     });

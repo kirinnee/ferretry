@@ -59,19 +59,36 @@ describe('usage#0 the figures watch', () => {
     expect(r.watch.watching).toBe(false);
   });
 
-  test('the first look is not a move; a changed stamp is, and it is said once', async () => {
+  test('the FIRST look is a move (a line may have landed since the page read), a changed mark is another, each said once', async () => {
     const r = rig([{ id: 'a' }]);
     r.marks.set('a', 's1');
     r.watch.touch('a');
     await r.watch.tick();
-    expect(r.told()).toBe(0);
+    expect(r.told()).toBe(1);
+    r.advance(ANNOUNCE_GAP_MS);
     await r.watch.tick();
-    expect(r.told()).toBe(0);
+    expect(r.told()).toBe(1);
     r.marks.set('a', 's2');
+    r.advance(ANNOUNCE_GAP_MS);
+    await r.watch.tick();
+    expect(r.told()).toBe(2);
+    r.advance(ANNOUNCE_GAP_MS);
+    await r.watch.tick();
+    expect(r.told()).toBe(2);
+  });
+
+  test('a page that comes back after 90 s is told once more at its first look', async () => {
+    const r = rig([{ id: 'a' }]);
+    r.marks.set('a', 's1');
+    r.watch.touch('a');
     await r.watch.tick();
     expect(r.told()).toBe(1);
+    r.advance(INTEREST_MS + 1_000);
     await r.watch.tick();
-    expect(r.told()).toBe(1);
+    r.marks.set('a', 's2');
+    r.watch.touch('a');
+    await r.watch.tick();
+    expect(r.told()).toBe(2);
   });
 
   test('at most one event per 2.5 s for the whole machine, and what moved meanwhile is said when the gap has passed', async () => {
@@ -114,17 +131,18 @@ describe('usage#0 the figures watch', () => {
     r.watch.touch('a');
     r.marks.set('a', 'm1');
     await r.watch.tick();
+    expect(r.told()).toBe(1);
     r.marks.set('a', undefined);
     r.advance(ANNOUNCE_GAP_MS);
     await r.watch.tick();
-    expect(r.told()).toBe(1);
-    r.advance(ANNOUNCE_GAP_MS);
-    await r.watch.tick();
-    expect(r.told()).toBe(1);
-    r.marks.set('a', 'm2');
+    expect(r.told()).toBe(2);
     r.advance(ANNOUNCE_GAP_MS);
     await r.watch.tick();
     expect(r.told()).toBe(2);
+    r.marks.set('a', 'm2');
+    r.advance(ANNOUNCE_GAP_MS);
+    await r.watch.tick();
+    expect(r.told()).toBe(3);
   });
 
   test('a page reading a ferret watches its helpers too, and nobody else', async () => {
@@ -180,19 +198,19 @@ describe('usage#0 the figures watch', () => {
       r.advance(ANNOUNCE_GAP_MS);
       await r.watch.tick();
     }
-    expect(r.told()).toBe(0);
+    expect(r.told()).toBe(1);
     // The turn ends: its state and its last line come inside one pass.
     rows[0] = { id: 'w', state: 'idle' };
     r.marks.set('w', 'size-180');
     r.advance(ANNOUNCE_GAP_MS);
     await r.watch.tick();
-    expect(r.told()).toBe(1);
+    expect(r.told()).toBe(2);
     // The state alone changes after the last line: that is a move too.
     rows[0] = { id: 'w', state: 'idle' };
     r.marks.set('w', 'size-181');
     r.advance(ANNOUNCE_GAP_MS);
     await r.watch.tick();
-    expect(r.told()).toBe(2);
+    expect(r.told()).toBe(3);
   });
 
   test('a ferret that stops being watched when it leaves working is said to have moved and is looked at once more after it settled', async () => {
@@ -201,25 +219,25 @@ describe('usage#0 the figures watch', () => {
     r.watch.touchAll();
     r.marks.set('w', 's1');
     await r.watch.tick();
-    expect(r.told()).toBe(0);
+    expect(r.told()).toBe(1);
     rows[0] = { id: 'w', state: 'idle' };
     r.advance(ANNOUNCE_GAP_MS);
     await r.watch.tick();
-    expect(r.told()).toBe(1);
+    expect(r.told()).toBe(2);
     // The next passes still look at it (it is not in the working list any more), then it is let go.
     r.looked.length = 0;
     r.advance(ANNOUNCE_GAP_MS);
     r.watch.touchAll();
     await r.watch.tick();
     expect(r.looked).toEqual(['w']);
-    expect(r.told()).toBe(2);
+    expect(r.told()).toBe(3);
     expect(SETTLE_PASSES).toBe(2);
     r.looked.length = 0;
     r.advance(ANNOUNCE_GAP_MS);
     r.watch.touchAll();
     await r.watch.tick();
     expect(r.looked).toEqual([]);
-    expect(r.told()).toBe(2);
+    expect(r.told()).toBe(3);
   });
 
   test('a state change alone is a move', async () => {
@@ -231,6 +249,36 @@ describe('usage#0 the figures watch', () => {
     r.advance(ANNOUNCE_GAP_MS);
     rows[0] = { id: 'a', state: 'stopped' };
     await r.watch.tick();
+    expect(r.told()).toBe(2);
+  });
+
+  test('a machine clock set back an hour does not silence the watch', async () => {
+    const r = rig([{ id: 'a' }]);
+    r.watch.touch('a');
+    r.marks.set('a', 's1');
+    await r.watch.tick();
     expect(r.told()).toBe(1);
+    r.advance(-3_600_000);
+    r.marks.set('a', 's2');
+    await r.watch.tick();
+    r.advance(ANNOUNCE_GAP_MS);
+    await r.watch.tick();
+    expect(r.told()).toBe(2);
+    // The interest still lapses 90 s after the last read, by the steady count, not by the wall.
+    r.advance(INTEREST_MS + 1_000);
+    expect(r.watch.watching).toBe(false);
+  });
+
+  test('the ferret of an open page is looked at before the merely running ones, whatever the cap', async () => {
+    const rows = [
+      ...Array.from({ length: WATCH_LIMIT + 20 }, (_, at) => ({ id: `run${String(at)}`, state: 'working' })),
+      { id: 'page', state: 'stopped' },
+    ];
+    const r = rig(rows);
+    r.watch.touchAll();
+    r.watch.touch('page');
+    await r.watch.tick();
+    expect(r.looked).toContain('page');
+    expect(r.looked).toHaveLength(WATCH_LIMIT);
   });
 });

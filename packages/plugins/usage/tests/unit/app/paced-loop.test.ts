@@ -8,7 +8,11 @@ import {
   MAX_SPACING_MS,
   PacedLoop,
   QUIET_GAP_MS,
+  readFailed,
+  readOk,
   realClock,
+  restingWait,
+  type Visibility,
 } from '../../../app/features/live/paced-loop.ts';
 
 /** A clock that only moves when told, with the timers it was given, in due order. */
@@ -64,7 +68,7 @@ function reads(m: ReturnType<typeof manual>, took = 0, answers: boolean[] = []) 
     most = Math.max(most, open);
     if (took > 0) await new Promise<void>(resolve => m.clock.setTimer(resolve, took));
     open -= 1;
-    return { changed: answers.shift() ?? true };
+    return readOk(answers.shift() ?? true);
   };
   return { read, starts, most: () => most };
 }
@@ -205,15 +209,15 @@ describe('usage#0 the paced loop', () => {
     const m = manual();
     const starts: number[] = [];
     const answers = [
-      { took: 30_000, outcome: { changed: true, failed: true } },
-      { took: 0, outcome: { changed: true } },
+      { took: 30_000, outcome: readFailed },
+      { took: 0, outcome: readOk(true) },
     ];
     const l = new PacedLoop({
       costly: true,
       fallbackMs: () => CONNECTED_FALLBACK_MS,
       read: async () => {
         starts.push(m.now());
-        const next = answers.shift() ?? { took: 0, outcome: { changed: true } };
+        const next = answers.shift() ?? { took: 0, outcome: readOk(true) };
         if (next.took > 0) await new Promise<void>(resolve => m.clock.setTimer(resolve, next.took));
         return next.outcome;
       },
@@ -248,28 +252,85 @@ describe('usage#0 the paced loop', () => {
     expect(rs.starts.length).toBeGreaterThanOrEqual(2);
   });
 
-  it('a page whose events are heavy (Insights) asks for at most one read per its own gap', async () => {
+  it('a feed that flaps cannot make a read each time: the loop gap holds after the START of the last read', async () => {
     const m = manual();
     const r = reads(m);
+    const l = loop(m, r);
+    l.start();
+    await m.settle();
+    for (let second = 1; second <= 30; second += 1) {
+      await m.advance(1_000);
+      l.resume();
+    }
+    await m.advance(2_500);
+    // 30 s of flapping: at most one read per 2.5 s (12) plus the first.
+    expect(r.starts.length).toBeLessThanOrEqual(13);
+    for (let at = 1; at < r.starts.length; at += 1)
+      expect((r.starts[at] ?? 0) - (r.starts[at - 1] ?? 0)).toBeGreaterThanOrEqual(EVENT_GAP_MS);
+  });
+
+  it('a PARTIAL answer is read on after 5 s, with the feed connected', async () => {
+    const m = manual();
+    const starts: number[] = [];
+    const answers = [readOk(true, true), readOk(true)];
     const l = new PacedLoop({
-      eventGapMs: 15_000,
       fallbackMs: () => CONNECTED_FALLBACK_MS,
-      read: r.read,
+      read: async () => {
+        starts.push(m.now());
+        return answers.shift() ?? readOk(true);
+      },
       clock: m.clock,
     });
     l.start();
-    await m.settle();
+    await m.advance(FAILED_RETRY_MS);
+    expect(starts).toEqual([0, FAILED_RETRY_MS]);
+    await m.advance(CONNECTED_FALLBACK_MS - 1);
+    expect(starts).toHaveLength(2);
+  });
+
+  it('a hidden page reads nothing, hears nothing and holds no timer; shown again it reads once', async () => {
+    const m = manual();
+    let hidden = true;
+    const listeners = new Set<() => void>();
+    const visibility: Visibility = {
+      hidden: () => hidden,
+      onChange: listener => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    };
+    const r = reads(m);
+    const l = new PacedLoop({ fallbackMs: () => 5_000, read: r.read, clock: m.clock, visibility });
+    l.start();
     l.event();
-    l.event();
-    await m.advance(14_999);
-    expect(r.starts).toEqual([0]);
-    await m.advance(1);
-    expect(r.starts).toEqual([0, 15_000]);
+    await m.advance(60_000);
+    expect(r.starts).toEqual([]);
+    expect(m.timers()).toBe(0);
+    hidden = false;
+    for (const listener of listeners) listener();
+    await m.advance(0);
+    expect(r.starts).toEqual([60_000]);
+    // Hidden again in the middle of the wait: the timer goes, nothing is read until it is seen.
+    hidden = true;
+    for (const listener of listeners) listener();
+    expect(m.timers()).toBe(0);
+    await m.advance(60_000);
+    expect(r.starts).toEqual([60_000]);
+    l.stop();
+    expect(listeners.size).toBe(0);
   });
 
   it('every distance is counted on the monotonic clock, never the wall clock', () => {
     const wall = Date.now();
     expect(Math.abs(realClock.now() - performance.now())).toBeLessThan(50);
     expect(realClock.now()).toBeLessThan(wall);
+  });
+
+  it('events only make a page faster: a page with a running ferret keeps today wait, feed or no feed; the minute is for a quiet one', () => {
+    const today = { runningMs: 5_000, idleMs: 30_000 };
+    expect(restingWait({ running: true, connected: true, ...today })).toBe(5_000);
+    expect(restingWait({ running: true, connected: false, ...today })).toBe(5_000);
+    expect(restingWait({ running: false, connected: true, ...today })).toBe(CONNECTED_FALLBACK_MS);
+    expect(restingWait({ running: false, connected: false, ...today })).toBe(30_000);
   });
 });

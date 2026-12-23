@@ -27,7 +27,7 @@ import { useUsage } from '../hooks/use-usage.ts';
 import { type LiveSpend, spendText, useLiveSpend } from '../lib/live-cost.ts';
 import type { DaemonUsageStore } from '../lib/usage-store.ts';
 import { browserClock, daemonInsightsPath, type UsageClient, useDaemonConnection } from '../shell.ts';
-import { LIVE_FALLBACK_MS, feedConnected, listenFor, PacedLoop } from '../features/live/paced-loop.ts';
+import { listenFor, PacedLoop, readFailed, readOk } from '../features/live/paced-loop.ts';
 import { quotaMoneyText, quotaResetsIn } from './quota-readout.tsx';
 
 /** This ferret's own analytics: the `ferret.side` panel Usage's manifest places beside the chat. */
@@ -56,22 +56,23 @@ function useLive(client: UsageClient, subject: string | undefined): Live {
     // One loop reads for this card, as the cost beside it does: the daemon's event asks for the next read, the timer is the fallback.
     const loop = new PacedLoop({
       costly: true,
-      fallbackMs: () => (feedConnected(client) ? LIVE_FALLBACK_MS : LIVE_POLL_MS),
+      // Events only make the card FASTER: its timer keeps today's 10 s.
+      fallbackMs: () => LIVE_POLL_MS,
       read: async signal => {
         try {
           const answer = await client.call('GET /v1/ferrets/:ferretId/live', {
             params: { ferretId: subject },
             signal,
           });
-          if (signal.aborted) return { changed: false };
+          if (signal.aborted) return readOk(false);
           const parsed = FerretLiveReadSchema.safeParse(answer);
           const next: Live = parsed.success ? { kind: 'read', read: parsed.data } : { kind: 'unavailable' };
           setLive(previous => (JSON.stringify(previous) === JSON.stringify(next) ? previous : next));
         } catch {
           if (!signal.aborted) setLive({ kind: 'unavailable' });
-          return { changed: true, failed: true };
+          return readFailed;
         }
-        return { changed: true };
+        return readOk(true);
       },
     });
     loop.start();
