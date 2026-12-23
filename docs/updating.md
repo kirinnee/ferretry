@@ -431,6 +431,12 @@ failing (`packages/protocol/src/lib/daemon-restart.ts`):
   wrong and to tell its lead or the owner. `fy mcp serve` words a `machine_updated` tool call as "these tools are from
   before the machine was updated; nothing was sent; trying again will not help; the tools come back when this ferret is
   restarted".
+- **`fy mcp serve` after an update.** A ferret keeps one tools server for its life, so after an update it is the old
+  build and refuses every call. It does not stay refused: it passes the harness's line to a fresh `fy mcp serve` found
+  on the pane's `PATH` and the same call is answered over the same line, also after a second update. Only when no fresh
+  one can be started (the `fy` on the PATH is still old, or it dies) does the call get the plain "these tools are from
+  before the machine was updated" answer, and the ferret must be restarted; a start is tried at most once in 30 s. The
+  contract is [agent-tools.md](agent-tools.md#the-tools-server-in-every-agent-runtime).
 - **`fy wait`** is a loop of short reads. The read that meets the restart waits like any call. If the daemon is
   still away after that, a wait that has read its ferret at least once goes on looking for up to **3 minutes** from
   the first look that failed (never past `--timeout`) and then continues as if nothing had happened; its journal

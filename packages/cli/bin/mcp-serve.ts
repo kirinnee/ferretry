@@ -19,7 +19,7 @@ import { daemonAddressing, openFerretConnection, restartWaiting } from '../src/a
 import { RunRecordDaemonHealth } from '../src/adapters/daemon/health.ts';
 import { ConsoleIo } from '../src/adapters/terminal/console-io.ts';
 import { serveHalf, toolDoor } from '../src/generated/slim.ts';
-import type { ClientDeps } from '../src/lib/client.ts';
+import { type ClientDeps, ensureAllowed } from '../src/lib/client.ts';
 import { paneCredential } from '../src/lib/credential.ts';
 import { mcpServeInvocation } from '../src/lib/entry/route.ts';
 import { unknownServeOption } from '../src/lib/entry/serve-guard.ts';
@@ -27,7 +27,8 @@ import { toolSurfaces } from '../src/lib/entry/tool-door.ts';
 import { EXIT, reportFailure, ShellError } from '../src/lib/errors.ts';
 import { resolveHome } from '../src/lib/home.ts';
 import { lazyClient } from '../src/lib/lazy-client.ts';
-import { withToolAnswers } from '../src/lib/tool-answers.ts';
+import { TOOL_MACHINE_UPDATED, TOOL_UNKNOWN, withToolAnswers } from '../src/lib/tool-answers.ts';
+import { buildRefusalOf, SUCCESSOR_ENV, successorCommand } from '../src/lib/tools-hand-over.ts';
 
 /** The plugin whose half this is: the id the guard checks first, with the tool's own owner. */
 const SERVE_PLUGIN = 'mcp';
@@ -104,7 +105,33 @@ export async function execute(argv: readonly string[]): Promise<number> {
       healthy: async () => (await liveness.probe()) !== undefined,
       channel: environment[await serveHalf.channelEnv()] === '1',
       // Which tools to list: the held plugin inventory says whether a package (Board, under the work switch) is on.
-      isOn: async plugin => (await (await deps()).inventory.current()).plugins.some(p => p.id === plugin && p.on),
+      isOn: async plugin => {
+        const held = await deps();
+        // A list asked of a process whose daemon is another build is a refusal like a call's: a fresh server lists instead.
+        await ensureAllowed(held, SERVE_PLUGIN).catch((error: unknown) => {
+          if (buildRefusalOf(error) !== undefined) throw error;
+        });
+        return (await held.inventory.current()).plugins.some(p => p.id === plugin && p.on);
+      },
+      // The machine updated under this process: its line is passed to a fresh `fy mcp serve` (see the hand-over in the plugin).
+      handOver: {
+        role: environment[SUCCESSOR_ENV] === '1' ? 'successor' : 'outer',
+        otherBuild: buildRefusalOf,
+        start: async () =>
+          (await import('../src/adapters/tools/successor-process.ts')).startSuccessor({
+            command: successorCommand(process.argv0, binary),
+            rest: invocation.rest,
+            environment,
+          }),
+        leave: exitNow,
+        plain: TOOL_MACHINE_UPDATED,
+        unknown: TOOL_UNKNOWN,
+        note: message => {
+          io.err(`${message}\n`);
+        },
+        sleep: async ms => await Bun.sleep(ms),
+        now: () => performance.now(),
+      },
     });
     // A non-zero end is the credential the daemon refused: the process ends NOW. Returning is not enough, because the
     // read of standard input Claude holds open would keep it alive until Claude closed it.

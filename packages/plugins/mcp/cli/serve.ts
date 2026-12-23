@@ -1,7 +1,17 @@
 import type { PluginClient, TerminalIo } from '@ferretry/kernel/manifest';
 import { serveMcpOverStdio } from './adapters/stdio.ts';
 import { ChannelPump } from './lib/serve/channel.ts';
+import {
+  EXIT_NOT_THE_BUILD,
+  EXIT_UPDATED_AGAIN,
+  HAND_BACK_PREFIX,
+  type Handshake,
+  type HandOver,
+  type HandOverShell,
+  methodOf,
+} from './lib/serve/hand-over.ts';
 import { clientChannelPort, clientToolsPort } from './lib/serve/port.ts';
+import type { Relay } from './lib/serve/relay.ts';
 import { McpServer } from './lib/serve/server.ts';
 
 /** The server name the runtimes register this server under (the fleet's fixed layer), and the name `initialize` says. */
@@ -39,6 +49,48 @@ export interface ServeContext {
    * cannot read it: every tool is then listed.
    */
   readonly isOn?: ((plugin: string) => Promise<boolean>) | undefined;
+  /**
+   * What lets this server pass its line on to a fresh one when the daemon is another build than this process (the machine
+   * was updated under a ferret that keeps one of these for its whole life). Absent where a build cannot start a process.
+   */
+  readonly handOver?: HandOverShell | undefined;
+}
+
+/**
+ * The hand-over this server holds: the cheap part here (recording the harness's handshake, the successor's way out), and
+ * the relay loaded on the first refusal that needs it, so an idle server never carries it.
+ */
+function handOverOf(shell: HandOverShell, write: (line: string) => void): HandOver {
+  const handshake: Handshake = {};
+  let relay: Relay | undefined;
+  let loading: Promise<Relay> | undefined;
+  // One relay however many refusals arrive together: the module loads once and the first caller makes it.
+  const relayOf = async (): Promise<Relay> => {
+    loading ??= import('./lib/serve/relay.ts').then(({ Relay: Made }) => {
+      relay = new Made(shell, write, handshake);
+      return relay;
+    });
+    return await loading;
+  };
+  const successor = shell.role === 'successor';
+  return {
+    noted: message => {
+      if (methodOf(message) === 'initialize') handshake.initialize = message;
+      else if (methodOf(message) === 'notifications/initialized') handshake.initialized = message;
+    },
+    wants: error => shell.otherBuild(error) !== undefined,
+    pass: async (error, message) => {
+      if (successor) {
+        // A successor starts no one: it hands what it refused back to the process that started it, and ends saying why.
+        const id = (message as { id?: unknown } | undefined)?.id;
+        shell.note(`${HAND_BACK_PREFIX}${JSON.stringify(id === undefined ? [] : [id])}`);
+        return await shell.leave(shell.otherBuild(error) === 'updated' ? EXIT_UPDATED_AGAIN : EXIT_NOT_THE_BUILD);
+      }
+      return await (await relayOf()).pass(message);
+    },
+    divert: line => relay?.divert(line) ?? false,
+    close: async () => await relay?.close(),
+  };
 }
 
 /** `input` until it ends or `ended` settles, whichever is first. Never waits on the source after `ended`. */
@@ -75,6 +127,7 @@ export async function serveTools({
   channel,
   generation,
   isOn,
+  handOver: shell,
 }: ServeContext): Promise<number> {
   if (stdin === undefined) {
     io.err('this build gives `mcp serve` no standard input to read.\n');
@@ -83,6 +136,7 @@ export async function serveTools({
   const write = (line: string): void => {
     io.out(line);
   };
+  const handOver = shell === undefined ? undefined : handOverOf(shell, write);
   const pump =
     sleep === undefined || channel !== true
       ? undefined
@@ -93,6 +147,9 @@ export async function serveTools({
           onError: message => {
             io.err(`${message}\n`);
           },
+          ...(handOver === undefined
+            ? {}
+            : { handedOver: async (error: unknown) => handOver.wants(error) && (await handOver.pass(error)) === true }),
         });
   // Set when the daemon refuses this ferret's credential: the input is then cut off so the server ends, and fails.
   let ended: (() => void) | undefined;
@@ -123,11 +180,16 @@ export async function serveTools({
           })
           .catch(() => undefined);
       },
+      handOver,
     ),
     endedBy(stdin(), revoked),
     write,
+    undefined,
+    handOver === undefined ? undefined : line => handOver.divert(line),
   );
   pump?.stop();
+  // The harness closed standard input: a fresh server it was handed over to ends with it, and no process is left behind.
+  await handOver?.close();
   // A server whose credential is gone exits non-zero, so Claude shows it as failed instead of a zombie that answers nothing.
   return credentialRevoked ? 1 : 0;
 }
