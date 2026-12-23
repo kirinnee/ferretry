@@ -432,8 +432,16 @@ async function loopbackOffer(): Promise<{
   await watch.gathered();
   const offer = peer.localDescription();
   if (offer === null) throw new Error('the browser peer produced no offer');
+  // Offer WITHOUT candidates: with them the daemon-side answerer starts its connectivity checks the moment it answers, and
+  // on a loaded runner they reach this stand-in before it has applied the answer, so it goes connecting -> failed -> closed
+  // by itself (int-after run 51204770498, rare). The answer carries the daemon's own candidates; the
+  // stand-in's address is learned from the checks, as a browser's would be.
+  const sdp = offer.sdp
+    .split('\r\n')
+    .filter(line => !line.startsWith('a=candidate') && !line.startsWith('a=end-of-candidates'))
+    .join('\r\n');
   return {
-    sdp: offer.sdp,
+    sdp,
     accept: async answer => {
       watch.answered(answer);
       await watch.opened(channel, 'fy-session');
