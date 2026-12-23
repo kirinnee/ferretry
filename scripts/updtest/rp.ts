@@ -257,6 +257,7 @@ if (ROWS.includes('r9')) {
     const a: number[] = [];
     for (let i = 0; i < 5; i++) a.push(await paneTurn(p, `hi A${i}`));
     await sleep(5000);
+    out(`  A  debug: proxy saw ${proxy?.seen.length ?? -1} hook reports in total, by credential: ${JSON.stringify((proxy?.seen ?? []).reduce<Record<string, number>>((m, s) => { m[s.tok] = (m[s.tok] ?? 0) + 1; return m; }, {}))}; this ferret's credential hash ${tokHash(envOfFerret(id)?.FY_SESSION_TOKEN ?? '')}; FY_HOME ${homeInPane(id)}`);
     out(`  A  daemon UP and answering: seconds per turn ${stats(a)}; reports seen ${mine().map(s => `${s.kind}:${s.status}`).join(', ')}`);
     // B: the daemon stopped for 60 s
     proxyOff();
