@@ -318,24 +318,32 @@ describe('Durian’s fixtures inside a transcript, under the real policy', () =>
 
   // The 91 fixtures are split into 4 tests (every 4th fixture each); a fixture has its own context and page. The four tests are
   // `it.concurrent`, so they overlap and the file takes the time of one quarter, and a failure names its fixtures. No fixture is dropped.
+  // Inside a quarter TWO fixtures are drawn at once (WIDE): each keeps its OWN context, page, request listener and report (see `open`),
+  // so a violation seen by one page is counted for that page's fixture alone, and every failure still names its fixture.
+  const WIDE = 2;
   for (const part of [0, 1, 2, 3])
     it.concurrent(`draws its quarter ${part + 1} of 4 of the fixtures with 0 CSP violations, 0 Trusted Types errors, 0 off-origin requests and no live author node`, async () => {
       const failures: string[] = [];
       const plain: string[] = [];
-      for (const { name } of FIXTURES.filter((_, index) => index % 4 === part)) {
-        const visit = await open(`fixture=${encodeURIComponent(name)}`);
-        try {
-          await exercise(visit.page);
-          await expectClean(visit, name);
-          if (await visit.page.evaluate(() => document.querySelector('[data-fy-plain-note]') !== null))
-            plain.push(name);
-        } catch (error) {
-          failures.push(`${name}: ${error instanceof Error ? error.message.slice(0, 400) : String(error)}`);
-        } finally {
-          await visit.close();
+      const queue = FIXTURES.filter((_, index) => index % 4 === part);
+      const drawNext = async (): Promise<void> => {
+        for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+          const { name } = next;
+          const visit = await open(`fixture=${encodeURIComponent(name)}`);
+          try {
+            await exercise(visit.page);
+            await expectClean(visit, name);
+            if (await visit.page.evaluate(() => document.querySelector('[data-fy-plain-note]') !== null))
+              plain.push(name);
+          } catch (error) {
+            failures.push(`${name}: ${error instanceof Error ? error.message.slice(0, 400) : String(error)}`);
+          } finally {
+            await visit.close();
+          }
         }
-      }
-      expect(failures).toEqual([]);
+      };
+      await Promise.all(Array.from({ length: WIDE }, drawNext));
+      expect(failures.sort()).toEqual([]);
       // Only a hostile fixture may be over a pre-parse limit: no fixture of the format is shown as plain text.
       expect(plain.filter(name => !name.startsWith('hostile/'))).toEqual([]);
     }, 300_000);
