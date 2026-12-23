@@ -213,6 +213,22 @@ describe('the sign-in card above a chat’s message box', () => {
     expect(card(view)).toBeNull();
   });
 
+  it('opens the small form: the card’s own title is the only one on screen, and what the sign-in covers comes last', async () => {
+    const w = world();
+    const flow = { ...claudeFlow('awaiting-code'), loginId: 'claude-work' };
+    w.at.routes = { [START]: flow, [FLOW]: flow };
+    const view = await show(w);
+    await press(view, 'Sign in');
+    const form = must(view.container.querySelector('[data-claude-login]'), 'the sign-in');
+    expect(must(form.querySelector('header'), 'its heading').className).toBe('sr-only');
+    expect(form.className).not.toContain('kt-panel');
+    expect(form.querySelector('.fy-sd-layout')?.hasAttribute('data-compact')).toBe(true);
+    const covers = must(form.querySelector('[data-sign-in-coverage]'), 'what it covers');
+    expect(covers.textContent).toContain('The login is kept on');
+    expect(form.querySelector('form')?.compareDocumentPosition(covers)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(form.textContent?.split('The login is kept on')).toHaveLength(2);
+  });
+
   it('starts no sign-in by itself when the login ends again after it was signed in here', async () => {
     const w = world();
     const flow = { ...claudeFlow('awaiting-code'), loginId: 'claude-work' };

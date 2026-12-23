@@ -2,10 +2,11 @@
  * Setting one login right, in place, wherever a chat asks for it: the sign-in or the key box of Settings › Logins, whichever
  * the login takes, mounted by the login itself. It holds no code, key or flow of its own.
  */
-import type { ReactNode } from 'react';
+import { type ReactNode, useRef } from 'react';
 import { loginNeed } from '../../contract/index.ts';
 import type { LoginView } from '../../contract/index.ts';
 import type { LoginsClient } from '../lib/client.ts';
+import { useKeepFieldInSight } from '../lib/keep-field-in-sight.ts';
 import { readLogins } from '../lib/logins-api.ts';
 import { refusedKey } from '../lib/logins-view.ts';
 import { Button, useChangeAuthority } from '../ui.ts';
@@ -44,23 +45,28 @@ export function LoginFix({
   pollMs,
 }: LoginFixProps): ReactNode {
   const authority = useChangeAuthority(client);
+  const box = useRef<HTMLDivElement>(null);
+  useKeepFieldInSight(box);
   if (login.store !== 'environment')
     // Whether it may start by itself is known once the grants are read; a mount before that would start it too early.
     return authority === null ? null : (
-      <LoginSignIn
-        autoStart={authority.kind !== 'refused'}
-        client={client}
-        login={login}
-        machineName={machineName}
-        onClose={onClose}
-        onSignedIn={onSignedIn}
-        title={name}
-        {...(pollMs === undefined ? {} : { pollMs })}
-      />
+      <div className="fy-lg-chat__fix" ref={box}>
+        <LoginSignIn
+          autoStart={authority.kind !== 'refused'}
+          client={client}
+          compact
+          login={login}
+          machineName={machineName}
+          onClose={onClose}
+          onSignedIn={onSignedIn}
+          title={name}
+          {...(pollMs === undefined ? {} : { pollMs })}
+        />
+      </div>
     );
   if (login.environment === undefined) return null;
   return (
-    <>
+    <div className="fy-lg-chat__fix" ref={box}>
       <MissingKeyForms
         authority={authority}
         client={client}
@@ -76,6 +82,6 @@ export function LoginFix({
       <Button type="button" variant="ghost" className="self-start" onClick={onClose}>
         Not now
       </Button>
-    </>
+    </div>
   );
 }
