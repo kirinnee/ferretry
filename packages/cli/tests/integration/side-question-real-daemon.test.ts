@@ -62,7 +62,10 @@ describe('a question beside the work, with the real CLI and a real daemon', () =
     for (const word of [
       'Got it',
       'fy topic agenda put',
-      'fy agenda answer',
+      'fy agenda show',
+      'fy agenda patch',
+      'whereWeAre',
+      'why',
       'fy topic agenda new',
       'fy topic put',
       'fy agenda add -k info',
@@ -112,8 +115,8 @@ describe('a question beside the work, with the real CLI and a real daemon', () =
     expect(read.out).toContain('"got-it"');
     expect((await fy('sq-lead', ['topic', 'ls'])).out).toContain(`${id}  [got-it]`);
 
-    // About an item with a topic (the rule's first line): the answer goes in the item's own put. (`fy agenda answer` exits 0 on it but
-    // writes nothing the item shows, which is why the rule does not teach it there.)
+    // About an item with a topic (the rule's first line): the answer goes in the item's own put (`fy agenda answer` stores a message
+    // the app does not draw, so the rule does not teach it).
     const itemYaml = await fy('sq-lead', ['topic', 'agenda', 'show', id, '--yaml']);
     const itemDocument = Bun.YAML.parse(itemYaml.out) as { agenda: { whereWeAre: string } };
     itemDocument.agenda.whereWeAre = 'Answered: Tuesday, because fewer people are out.';
@@ -134,6 +137,23 @@ describe('a question beside the work, with the real CLI and a real daemon', () =
     expect(ack.code).toBe(0);
     expect((await fy('sq-lead', ['topic', 'ls'])).out).not.toContain(`${id}  [got-it]`);
 
+    // He already answered it and asks about it again: the answer in `whereWeAre` AND ONE more Got-it round brings it back to his list.
+    const closedYaml = await fy('sq-lead', ['topic', 'agenda', 'show', id, '--yaml']);
+    const closed = Bun.YAML.parse(closedYaml.out) as { agenda: { whereWeAre: string; rounds: object[] } };
+    closed.agenda.whereWeAre = 'He asked again: Thursday clashes with the offsite.';
+    closed.agenda.rounds.push({ action: { type: 'got-it' }, after: 'Nothing; he can close it.' });
+    const again = await fy('sq-lead', [
+      'topic',
+      'agenda',
+      'put',
+      id,
+      '--file',
+      await file('a3.yaml', Bun.YAML.stringify(closed)),
+    ]);
+    expect(again.code, again.err + again.out).toBe(0);
+    expect((await fy('sq-lead', ['topic', 'ls'])).out).toContain(`${id}  [got-it]`);
+    expect((await fy('owner', ['topic', 'agenda', 'show', id])).out).toContain('Thursday clashes');
+
     // No topic to put it on: ONE `fy agenda add -k info` (Got it), still an item he can acknowledge.
     const loose = await fy('sq-lead', [
       'agenda',
@@ -151,9 +171,23 @@ describe('a question beside the work, with the real CLI and a real daemon', () =
     expect(loose.code).toBe(0);
     const looseId = idOf(loose.out);
     expect((await fy('sq-lead', ['agenda', 'ls'])).out).toContain('Tuesday, because fewer people are out.');
-    // With no topic, `fy agenda answer` is the command, and it is accepted.
-    const looseAnswer = await fy('sq-lead', ['agenda', 'answer', looseId, 'And Thursday clashes with the offsite.']);
-    expect(looseAnswer.code).toBe(0);
+    // He asks about it: the answer goes in `why` through `agenda show --yaml` and `agenda patch`, and HIS read of the item holds it.
+    const looseYaml = await fy('sq-lead', ['agenda', 'show', looseId, '--yaml']);
+    const looseDocument = Bun.YAML.parse(looseYaml.out) as { why: string };
+    looseDocument.why = 'Thursday clashes with the offsite.';
+    const patched = await fy('sq-lead', [
+      'agenda',
+      'patch',
+      looseId,
+      '--file',
+      await file('l.yaml', Bun.YAML.stringify(looseDocument)),
+    ]);
+    expect(patched.code, patched.err + patched.out).toBe(0);
+    expect((await fy('owner', ['agenda', 'show', looseId, '--session', 'sq-lead'])).out).toContain('Thursday clashes');
+    // He acknowledges it: it leaves his list.
+    const doneLoose = await fy('owner', ['agenda', 'done', looseId, '--session', 'sq-lead']);
+    expect(doneLoose.code, doneLoose.err + doneLoose.out).toBe(0);
+    expect((await fy('sq-lead', ['agenda', 'ls'])).out).not.toContain('Tuesday, because');
 
     console.log(transcript.join('\n\n'));
   });
