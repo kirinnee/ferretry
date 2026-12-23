@@ -116,6 +116,32 @@ describe('anything else keeps the refusal', () => {
     await refused(lockLinked);
   });
 
+  test('daemon.lock in the wrong place, as a folder, as a link, or over the size cap', async () => {
+    const elsewhere = await homeWith([]);
+    for (const where of ['logs/daemon.lock', 'daemon.lock', 'state/kernel/daemon.lock', 'run/sub/daemon.lock']) {
+      const home = await homeWith(['run', 'logs', 'state/kernel', 'run/sub']);
+      await writeFile(join(home, where), '');
+      await refused(home);
+    }
+    const linked = await homeWith(['run']);
+    await writeFile(join(elsewhere, 'real.lock'), '');
+    await symlink(join(elsewhere, 'real.lock'), join(linked, 'run/daemon.lock'));
+    await refused(linked);
+    const big = await homeWith(['run']);
+    await writeFile(join(big, 'run/daemon.lock'), Buffer.alloc(65_537));
+    await refused(big);
+    const atCap = await homeWith(['run']);
+    await writeFile(join(atCap, 'run/daemon.lock'), Buffer.alloc(65_536));
+    expect((await decide(atCap)).kind).toBe('create');
+  });
+
+  test("another file beside the lock in run/ is somebody's", async () => {
+    const home = await homeWith(['run']);
+    await writeFile(join(home, 'run/daemon.lock'), '');
+    await writeFile(join(home, 'run/other.pid'), '');
+    await refused(home);
+  });
+
   test('more than 200 entries is not scaffolding, however empty', async () => {
     const home = await homeWith(['config']);
     for (let n = 0; n < 201; n += 1) await mkdir(join(home, `config/d${n}`));
@@ -147,6 +173,18 @@ describe('a home with a home.json is read as before', () => {
 
 describe('decideHome on facts alone', () => {
   const folder = (path: string) => ({ path, kind: 'directory' as const });
+  test('the lock file counts only when its size is known and small', () => {
+    const lock = (size?: number) => ({
+      path: 'run/daemon.lock',
+      kind: 'file' as const,
+      ...(size === undefined ? {} : { size }),
+    });
+    const at = (entry: ReturnType<typeof lock>) =>
+      decideHome('/h', { kind: 'no-home-json', entries: [folder('run'), entry] }).kind;
+    expect(at(lock(0))).toBe('create');
+    expect(at(lock(65_537))).toBe('refuse');
+    expect(at(lock())).toBe('refuse');
+  });
   test('a probe that did not look (no entries) is a refusal, as before', () => {
     expect(decideHome('/h', { kind: 'no-home-json' }).kind).toBe('refuse');
   });

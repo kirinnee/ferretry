@@ -23,7 +23,7 @@ async function scanHome(fs: HostFs, home: string, top: readonly string[]): Promi
     const path = queue[next] as string;
     const info = await fs.lstat(`${home}/${path}`);
     if (info === undefined) continue; // gone while reading: another daemon is setting the home up, so it is not an entry
-    found.push({ path, kind: info.kind });
+    found.push(info.kind === 'file' ? { path, kind: info.kind, size: info.size } : { path, kind: info.kind });
     if (info.kind === 'directory') for (const name of await fs.list(`${home}/${path}`)) queue.push(`${path}/${name}`);
   }
   return found;

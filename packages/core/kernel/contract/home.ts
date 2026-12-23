@@ -21,6 +21,9 @@ export const HOME_SCAFFOLDING_FOLDERS = ['config', 'state', 'state/kernel', 'run
 /** The one file inside that scaffolding: the home lock (`run/daemon.lock`, §9.2), taken before `openHome` and carrying no state. */
 export const HOME_SCAFFOLDING_FILES = ['run/daemon.lock'] as const;
 
+/** The largest the lock file may be and still be ours: it holds no state, so a bigger one is somebody's file. */
+export const HOME_LOCK_MAX_BYTES = 65_536;
+
 /** The most entries a probe looks at inside a home with no `home.json`; more than this is not scaffolding. */
 export const HOME_SCAN_LIMIT = 200;
 
@@ -28,6 +31,8 @@ export const HOME_SCAN_LIMIT = 200;
 export interface HomeEntry {
   readonly path: string;
   readonly kind: 'directory' | 'file' | 'link' | 'other';
+  /** Bytes, for a file; absent for anything else. */
+  readonly size?: number;
 }
 
 /**
@@ -69,7 +74,11 @@ function onlyOurScaffolding(entries: readonly HomeEntry[] | 'too-many' | undefin
   const folders: readonly string[] = HOME_SCAFFOLDING_FOLDERS;
   const files: readonly string[] = HOME_SCAFFOLDING_FILES;
   return entries.every(entry =>
-    entry.kind === 'directory' ? folders.includes(entry.path) : entry.kind === 'file' && files.includes(entry.path),
+    entry.kind === 'directory'
+      ? folders.includes(entry.path)
+      : entry.kind === 'file' &&
+        files.includes(entry.path) &&
+        (entry.size ?? Number.POSITIVE_INFINITY) <= HOME_LOCK_MAX_BYTES,
   );
 }
 
