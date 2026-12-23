@@ -1881,6 +1881,67 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
       api.seen(
         `a process running a repository hook right now: ${hookRan === '' ? 'no' : 'yes (' + hookRan.split('\n').length + ')'}`,
       );
+      // the ferret's own MCP panel: is the line with Review still there, and does Approve THERE start it?
+      let waitId = '';
+      try {
+        waitId = /"waiting"\s*:\s*\{\s*"([^"]+)"/u.exec(readFileSync(catalogFile, 'utf8'))?.[1] ?? '';
+      } catch {
+        /* no catalog */
+      }
+      api.seen(`the waiting ferret's id: ${waitId === '' ? '(none)' : waitId}`);
+      if (waitId !== '') {
+        for (const ph of [phone, desk]) {
+          let found = false;
+          for (const tail of ['', '/chat', '/mcp', '/settings']) {
+            await ph.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/ferrets/${waitId}${tail}`, {
+              waitUntil: 'domcontentloaded',
+            });
+            await sleep(4500);
+            const region = ph.page.getByLabel('Repository files waiting for approval').first();
+            const seenRegion = await region.isVisible().catch(() => false);
+            api.seen(
+              `[${ph.tag}] ferret page '${tail}' (${ph.page.url().replace(m.daemonId, '<d>').slice(-60)}): region 'Repository files waiting for approval' visible: ${seenRegion}`,
+            );
+            if (seenRegion) {
+              found = true;
+              api.seen(
+                `[${ph.tag}] the region says: ${flat((await region.innerText().catch(() => '')) as string).slice(0, 400)}`,
+              );
+              api.picture(await rig.shot(ph, 'S52-mcp-panel'));
+              if (ph === desk) {
+                const review = region.getByRole('button', { name: /Review/u }).first();
+                await review.click({ timeout: 4000 }).catch(() => undefined);
+                await sleep(2000);
+                api.seen(`[desk] after Review: commands shown: ${/made-up-hook-one/u.test(await bodyText(ph))}`);
+                api.picture(await rig.shot(ph, 'S52-mcp-panel-review'));
+                const ap = region.getByRole('button', { name: /^Approve/u }).first();
+                const hasAp = await ap.isVisible().catch(() => false);
+                api.seen(`[desk] an Approve button in the panel: ${hasAp}`);
+                if (hasAp) {
+                  await ap.click({ timeout: 4000 }).catch(() => undefined);
+                  await sleep(3000);
+                  const pk = ph.page.getByRole('button', { name: /Use passkey/u }).first();
+                  if (await pk.isVisible().catch(() => false)) {
+                    api.seen('[desk] Approve in the panel opened a passkey window');
+                    await pk.click({ timeout: 4000 }).catch(() => undefined);
+                  }
+                  await sleep(20_000);
+                  api.picture(await rig.shot(ph, 'S52-mcp-panel-approved'));
+                  api.seen(`state/mcp/catalog.json AFTER Approve in the panel: ${readCatalog()}`);
+                  const fr = (await rig.ferrets(m)).find(f => f.id === waitId);
+                  api.seen(`that ferret after Approve in the panel: ${JSON.stringify(fr ?? null).slice(0, 200)}`);
+                  const hook = spawnSync('pgrep', ['-f', 'made-up-hook'], { encoding: 'utf8' }).stdout.trim();
+                  api.seen(
+                    `a process running a repository hook after the panel Approve: ${hook === '' ? 'no' : 'yes'}`,
+                  );
+                }
+              }
+              break;
+            }
+          }
+          if (!found) api.seen(`[${ph.tag}] no panel region found on the ferret's pages`);
+        }
+      }
     });
 
   // ── S53: the held change's ASK in the Agenda: its own page at 390, Allow on the page, 'Use default' on the list row ─────────────
