@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
+import type { FerretRecord } from '../../../../../contract/index.ts';
 import { ferretId } from '../../../../../contract/testing/index.ts';
-import { stateHomeStore } from '../../../../../daemon/features/state-home.feature.ts';
-import { LaunchStepRegistry, paneVariables } from '../../../../../daemon/lib/ferrets/launch-steps.ts';
+import { HOME_UNNAMED, stateHomeGuard, stateHomeStore } from '../../../../../daemon/features/state-home.feature.ts';
+import { beforePane, LaunchStepRegistry, paneVariables } from '../../../../../daemon/lib/ferrets/launch-steps.ts';
 
 describe('the home a ferret belongs to', () => {
   const store = (homeHolding: (path: string) => Promise<string | undefined>) =>
@@ -19,11 +20,16 @@ describe('the home a ferret belongs to', () => {
     expect(asked).toEqual(['/homes/five/state/sessions/f1/question-asked.json']);
   });
 
-  test('is left out, and the launch goes on, when the kernel cannot say it', async () => {
-    expect(await paneVariables([store(async () => undefined)], ferretId('f1'))).toEqual({});
-    const failing = store(async () => {
-      throw new Error('FIXTURE no fence');
+  test('a home that cannot be named refuses the start: the client in the pane would ask another daemon', async () => {
+    const guard = (homeHolding: (path: string) => Promise<string | undefined>) =>
+      beforePane([stateHomeGuard({ ownFile: ferret => `/homes/five/${ferret}`, homeHolding })], {
+        record: { id: ferretId('f1') } as FerretRecord,
+        conversation: undefined,
+      });
+    expect((await guard(async () => '/homes/five')).ok).toBe(true);
+    const refused = await guard(async () => {
+      throw new Error('FIXTURE_SECRET no fence');
     });
-    expect(await paneVariables([failing], ferretId('f1'))).toEqual({});
+    expect(refused).toEqual({ ok: false, error: { code: 'failed', reason: HOME_UNNAMED } });
   });
 });
