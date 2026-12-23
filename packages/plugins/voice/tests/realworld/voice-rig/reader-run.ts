@@ -34,7 +34,8 @@ export const wordsOf = (text: string): string[] =>
 /** Right: every word of the clip, in order, nothing else. */
 export function judge(messages: readonly string[], behind: boolean): Verdict {
   if (messages.length === 0) return behind ? 'not counted' : 'missing';
-  const heard = wordsOf(messages.join(' ')).join(' ');
+  // The host's own markers (`(voice mode on)` when a call starts, `(voice)` before what was said) are not words of the clip.
+  const heard = wordsOf(messages.join(' ').replaceAll(/\((?:voice mode on|voice)\)/gu, ' ')).join(' ');
   return heard === CLIP_WORDS ? 'right' : 'damaged';
 }
 
@@ -61,6 +62,10 @@ export function selfCheck(): void {
   ok(judge(['Please fix the login redirect, and run the tests again.'], false) === 'right', 'right');
   ok(judge(['Please fix the login and run the tests again'], false) === 'damaged', 'damaged');
   ok(judge([], false) === 'missing', 'missing');
+  ok(
+    judge(['(voice mode on) (voice) Please fix the login redirect, and run the tests again.'], false) === 'right',
+    'markers',
+  );
   ok(judge([], true) === 'not counted', 'not counted');
   ok(judge(['please fix the login redirect', 'and run the tests again'], false) === 'right', 'two messages');
   console.log('reader-run self-check: ok');
@@ -119,7 +124,13 @@ export async function main(): Promise<void> {
               onMicOpen: () => undefined,
               onConsole: text => {
                 if (text.includes('voice microphone reader')) lines.push(text);
-                if (everything.length < 30) everything.push(text.slice(0, 200));
+                if (
+                  everything.length < 30 &&
+                  !text.startsWith('rig: send') &&
+                  !text.includes('React DevTools') &&
+                  !text.includes('ScriptProcessorNode')
+                )
+                  everything.push(text.slice(0, 160));
               },
             });
           } finally {

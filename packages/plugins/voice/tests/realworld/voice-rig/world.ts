@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import type { SocketDownstream } from '@ferretry/kernel/contract';
 import { startShaper, type LinkProfile, type Shaper } from '../../../../../../scripts/test/shaper/index.ts';
-import { decodeDownlinkUnit, type LinkClass } from '../../../contract/index.ts';
+import { decodeDownlinkUnit, downlinkUnitBytesOf, type LinkClass } from '../../../contract/index.ts';
 import { realCodecs } from '../../support/daemon/stream-codec.ts';
 import type { KeywordThread, ReplyThread, SpeechThread } from '../../../daemon/lib/engine/ports.ts';
 import { SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
@@ -182,7 +182,11 @@ export const newNonce = (): string =>
 const RIG_CLASS: LinkClass = 'a';
 
 /** Reads a downlink frame of the class: its snapshot and the Opus packets of its audio area. */
-export const snapshotOf = (frame: Uint8Array, linkClass: LinkClass = RIG_CLASS) => decodeDownlinkUnit(linkClass, frame);
+export const snapshotOf = (frame: Uint8Array, linkClass?: LinkClass) =>
+  decodeDownlinkUnit(
+    linkClass ?? (['clean', 'a'] as const).find(known => downlinkUnitBytesOf(known) === frame.byteLength) ?? RIG_CLASS,
+    frame,
+  );
 
 /** What the stream logs (its own codes and counts, never a word), for a rig that keeps a log. */
 export type StreamLog = (message: string, fields?: Record<string, string | number | boolean>) => void;
@@ -398,6 +402,16 @@ export async function runPage(options: {
     options.onMicOpen();
     await Bun.sleep(options.seconds * 1000);
     await options.beforeEnd?.();
+    options.onConsole?.(
+      `panel: ${(
+        await tab
+          .locator('[data-voice-mode-controls]')
+          .innerText()
+          .catch(() => '(none)')
+      )
+        .replaceAll('\n', ' / ')
+        .slice(0, 200)}`,
+    );
     const log = (await tab.evaluate(() => (globalThis as unknown as { __rig: unknown }).__rig)) as RigLog;
     await tab
       .locator('[data-voice-mode-start]')
