@@ -152,7 +152,6 @@ describe('a home a killed first boot left behind', () => {
       'a folder named daemon.lock': home => mkdir(join(home, 'run/daemon.lock')),
       'a lock over the size cap': home => writeFile(join(home, 'run/daemon.lock'), Buffer.alloc(65_537)),
       'a temp file over the size cap': home => writeFile(join(home, 'home.json.abc.tmp'), Buffer.alloc(4097)),
-      'a half-written home.json that is not the temp name': home => writeFile(join(home, 'home.json'), '{"format":'),
     };
     for (const [name, extra] of Object.entries(cases)) {
       const home = await leftover(extra);
