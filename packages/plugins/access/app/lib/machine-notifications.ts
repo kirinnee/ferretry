@@ -9,11 +9,13 @@
  * Pure and total: facts in, rows out. Copied from today's PWA `lib/machine-notifications.ts`.
  */
 import type { PushDeviceView } from '../../contract/index.ts';
+import { isRefusedRead } from './read-refusal.ts';
 
 /** What one machine's push device list said, or why it said nothing. */
 export type MachinePushReading =
   | { readonly kind: 'devices'; readonly devices: readonly PushDeviceView[] }
-  | { readonly kind: 'offline' }
+  /** `refused`: the machine answered and does not let this device read it (as against not answering at all). */
+  | { readonly kind: 'offline'; readonly refused?: true }
   | { readonly kind: 'needs-update' };
 
 /** A daemon that predates push answers the push routes with one of these: "no such route". */
@@ -27,7 +29,8 @@ const statusOf = (error: unknown): number | undefined =>
 /** A failed device-list read as a reading: a missing route is an old daemon; anything else, an absent one. */
 export const readingFromFailure = (error: unknown): MachinePushReading => {
   const status = statusOf(error);
-  return status !== undefined && MISSING_ROUTE_STATUSES.has(status) ? { kind: 'needs-update' } : { kind: 'offline' };
+  if (status !== undefined && MISSING_ROUTE_STATUSES.has(status)) return { kind: 'needs-update' };
+  return isRefusedRead(error) ? { kind: 'offline', refused: true } : { kind: 'offline' };
 };
 
 export type MachineNotificationStatus = 'checking' | 'on' | 'off' | 'offline' | 'needs-update';

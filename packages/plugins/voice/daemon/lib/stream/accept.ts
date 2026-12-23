@@ -20,6 +20,8 @@ export interface VoiceStreamDeps {
   readonly speaker?: StreamParts['speaker'];
   /** The ferret's conversation terms, ready now (a snapshot, never fetched in a turn); absent in a suite. */
   readonly terms?: StreamParts['terms'];
+  /** What a turn that is only a noise is judged by: the person's switch and what the ferret is doing; absent in a suite. */
+  readonly shortWords?: StreamParts['shortWords'];
   readonly clock: Pick<Clock, 'nowMs' | 'every' | 'after'>;
   /** Read at each stream, so Conversation loading or unloading later is seen. `undefined` = Conversation is off. */
   readonly send: () => StreamParts['send'];
@@ -134,6 +136,7 @@ export function voiceStreamAccept(deps: VoiceStreamDeps): SocketAccept {
         speaker: deps.speaker,
         prints: registry.prints.forDevice(device, () => deps.clock.nowMs()),
         terms: deps.terms,
+        shortWords: deps.shortWords,
         clock: deps.clock,
         downstream,
         streamId,

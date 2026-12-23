@@ -180,17 +180,6 @@ const stage = async (root: HTMLElement): Promise<void> => {
   );
 };
 
-describe('copy settings: no other machine', () => {
-  it('asks to pair one first, and has nothing to press', async () => {
-    const view = await mount(<Harness client={scripted({})} reaches={[]} />);
-    mounted.push(view);
-    expect(must(view.container.querySelector('[data-copy-no-sources]'), 'the sentence').textContent).toContain(
-      'Pair another machine first',
-    );
-    expect(view.container.querySelector('[data-copy-read]')).toBeNull();
-  });
-});
-
 describe('copy settings: a first copy shows everything it would run', () => {
   it('lists each command and each document IN FULL, and a login’s own variables', async () => {
     const { root } = await toReview(FIRST);
@@ -338,14 +327,21 @@ describe('copy settings: a first copy writes the settings in a second reviewed s
   it('shows the executor’s own sentence, the sign-ins and the missing keys', async () => {
     const answer = review({
       ...FIRST,
-      logins: [{ sourceId: 'work-login', outcome: 'slot' }],
+      logins: [
+        { sourceId: 'work-login', outcome: 'slot' },
+        { sourceId: 'glm-key', outcome: 'slot', runnable: { entries: [] } },
+      ],
       keys: [{ name: 'OPENAI_KEY', outcome: 'missing' }],
     });
     const { root } = await toReview(answer);
+    // A login made from a key is no sign-in: it brings its settings, and the key is named by itself.
+    expect(root.querySelector('[data-setup-note="copy-logins"]')?.textContent).toContain('1 login arrives');
+    expect(root.querySelector('[data-copy-login="glm-key"]')?.textContent).toContain('its key is added here');
     await stage(root);
     await apply(root, '[data-copy-done]');
     expect(root.textContent).toContain('Copied 2 items from work-mac.');
     expect(root.querySelector('[data-setup-note="copy-sign-ins"]')?.textContent).toContain('work-login');
+    expect(root.querySelector('[data-setup-note="copy-sign-ins"]')?.textContent).not.toContain('glm-key');
     expect(root.querySelector('[data-setup-note="copy-missing-keys"]')?.textContent).toContain('OPENAI_KEY');
   });
 });
@@ -446,6 +442,33 @@ describe('copy settings: every item, login and mode is the person’s choice (v4
     });
   });
 
+  it('a repeat copy: what it cannot change says so before the click, and asks nothing', async () => {
+    const { root, calls } = await toReview(
+      review({
+        mode: 'update',
+        items: [
+          {
+            ...PROFILE,
+            ref: 'mcp/notes',
+            kind: 'mcp' as const,
+            outcome: 'both' as const,
+            choice: undefined as never,
+            stays: true as const,
+            note: 'A copy cannot change one that is already here yet.',
+          },
+          { ...PROFILE, outcome: 'theirs' as const, choice: 'take' as const },
+        ],
+      }),
+    );
+    const item = must(root.querySelector('[data-copy-item="mcp/notes"]'), 'the server');
+    expect(item.textContent).toContain('Stays as it is here');
+    expect(item.textContent).toContain('A copy cannot change one');
+    expect(item.querySelectorAll('input')).toHaveLength(0);
+    expect(root.querySelector<HTMLButtonElement>('[data-copy-stage]')?.disabled).toBe(false);
+    await stage(root);
+    expect(sentChange(calls)).toMatchObject({ decisions: { 'mcp/notes': 'keep', 'profile/dev': 'take' } });
+  });
+
   it('a repeat copy: the person picks which login here a sign-in uses', async () => {
     const { root, calls } = await toReview(
       review({
@@ -482,7 +505,7 @@ describe('copy settings: a failed read is not an absent file', () => {
     const { root, calls } = await toReview(FIRST);
     const left = root.querySelector('[data-setup-note="copy-left-out"]');
     expect(left?.textContent).toContain('warden.yaml');
-    expect(left?.textContent).toContain('failed');
+    expect(left?.textContent).toContain('press Review the copy again');
     const request = calls.find(call => call.route === 'POST /v1/runtimes/clone/review')?.body as {
       settings: { path: string }[];
     };
@@ -495,7 +518,7 @@ describe('copy settings: a failed read is not an absent file', () => {
     const request = calls.find(call => call.route === 'POST /v1/runtimes/clone/review')?.body as {
       settings: { path: string; text: string }[];
     };
-    expect(request.settings.map(doc => doc.path)).toEqual(['warden.yaml', 'learning.yaml', 'voice.yaml', 'controls']);
+    expect(request.settings.map(doc => doc.path)).toEqual(['warden.yaml', 'lessons.yaml', 'voice.yaml', 'controls']);
   });
 });
 

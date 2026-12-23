@@ -57,7 +57,7 @@ export default {
         warn: (message, fields) => engineLog.warn(message, fields),
       },
     });
-    kernel.lifecycle.onStop(() => void engine.unload());
+    kernel.lifecycle.onStop(() => void engine.unload('stopping'));
     f.late.engine = engine;
     return { routes: engineRoutes(engine), port: { engine } };
   },

@@ -137,7 +137,7 @@ function harnessToRun(login: LoginView, installed: readonly HarnessKind[] | unde
 }
 
 /** The longest a runtime name may be (`RuntimeNameSchema`). */
-const MAX_NAME = 64;
+export const MAX_NAME = 64;
 
 /** Five lowercase base-36 characters from a 32-bit FNV-1a of `text`: short, stable, and the same on every machine. */
 export function stableSuffix(text: string): string {
