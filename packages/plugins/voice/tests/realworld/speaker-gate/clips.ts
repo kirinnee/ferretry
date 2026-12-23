@@ -52,7 +52,10 @@ export const seconds = (clip: { readonly samples: Float32Array }): number => cli
  * Short utterances ("and then", "yes sir"): the stretches of a clip between pauses (>= 120 ms below -32 dB of the clip's loudest
  * window) that are 0.5-0.99 s long, with 60 ms of lead and tail. Real words from the same voice, found without a transcript.
  */
-export function shortSegments(clip: Clip): Clip[] {
+export const shortSegments = (clip: Clip): Clip[] => phraseSegments(clip, 0.5, 1);
+
+/** The same cut for phrases of `minS` up to (not including) `maxS` seconds: the reply cell's "yes do it", "no the other one". */
+export function phraseSegments(clip: Clip, minS: number, maxS: number): Clip[] {
   const windows = windowRms(clip.samples);
   const top = Math.max(0, ...windows);
   if (top === 0) return [];
@@ -65,7 +68,7 @@ export function shortSegments(clip: Clip): Clip[] {
     const from = Math.max(0, start * 320 - 960);
     const to = Math.min(clip.samples.length, endWindow * 320 + 960);
     const length = (to - from) / RATE;
-    if (start >= 0 && length >= 0.5 && length < 1)
+    if (start >= 0 && length >= minS && length < maxS)
       out.push({
         id: `${clip.id}@${String(out.length)}`,
         speaker: clip.speaker,

@@ -14,6 +14,7 @@ import { MONITOR_WINDOW_MS, type PageStamps, type RunScore, scoreRun, windowRms 
 import type { Loop, Tools } from '../aec-rig/audio-loop.ts';
 import type { Engines } from '../voice-rig/world.ts';
 import { RATE, addInto, atLevel } from './mix.ts';
+import { shifted } from './phrases.ts';
 import type { GateBridge } from './rig-bridge.ts';
 
 /** The reply of the AEC rig and 3423's echo gate (so the cells are comparable): a word alone, then three sentences. */
@@ -28,7 +29,14 @@ const REPLY = [
 const OPENING = 'Hello, this is me. I am starting a call now, and I will ask you to look at the build in a moment.';
 
 export interface BargeKind {
-  readonly id: 'other-over-reply' | 'owner-stop';
+  readonly id:
+    | 'other-over-reply'
+    | 'owner-stop'
+    /** The reply cell on the real-sound tier: the owner's phrase, a TV talking, both, and another voice's bare "Stop." over the reply. */
+    | 'owner-phrase-over-reply'
+    | 'tv-over-reply'
+    | 'both-over-reply'
+    | 'other-stop-over-reply';
   /** Seconds into the reply (from its first sound) at which the second voice's first sound lands. */
   readonly atS: number;
 }
@@ -36,6 +44,18 @@ export interface BargeKind {
 export const BARGE_CELLS: readonly BargeKind[] = [
   { id: 'other-over-reply', atS: 5.5 },
   { id: 'owner-stop', atS: 5.5 },
+  { id: 'owner-phrase-over-reply', atS: 5.5 },
+  { id: 'tv-over-reply', atS: 4 },
+  { id: 'both-over-reply', atS: 4 },
+  { id: 'other-stop-over-reply', atS: 5.5 },
+];
+
+/** The cells of the reply cell (the machine's reply is playing and something else is heard): scored by what became of every turn. */
+export const REPLY_CELLS: readonly BargeKind['id'][] = [
+  'owner-phrase-over-reply',
+  'tv-over-reply',
+  'both-over-reply',
+  'other-stop-over-reply',
 ];
 
 const onsetMs = (samples: Float32Array): number => {
@@ -93,6 +113,8 @@ export async function runBarge(options: {
   readonly kind: BargeKind;
   readonly run: number;
   readonly other: Float32Array;
+  /** A TV talking for several seconds (the reply cell's TV kinds). */
+  readonly tv?: Float32Array;
   readonly lock: 'on' | 'off';
   readonly log: (line: string) => void;
 }): Promise<BargeResult> {
@@ -106,7 +128,30 @@ export async function runBarge(options: {
   const openingEnd = 1.5 + opening.length / RATE;
   const writeAtS = openingEnd + 2;
   const replyFirstSoundS = writeAtS + 1.3;
-  const voice = options.kind.id === 'owner-stop' ? stop : atLevel(options.other.subarray(0, at(4)), -23);
+  const phraseOf = async (words: string): Promise<Float32Array> => await speak(words);
+  const tvBed = atLevel(options.tv ?? options.other.subarray(0, at(8)), -23 - 12);
+  const voice = await (async (): Promise<Float32Array> => {
+    switch (options.kind.id) {
+      case 'owner-stop':
+        return stop;
+      case 'owner-phrase-over-reply':
+        return await phraseOf('Yes, do it.');
+      case 'tv-over-reply':
+        return tvBed;
+      case 'both-over-reply': {
+        // The TV for the whole stretch, the owner's phrase 2 s into it.
+        const phrase = await phraseOf('No, the other one.');
+        const both = new Float32Array(Math.max(tvBed.length, at(2) + phrase.length));
+        addInto(both, tvBed, 0);
+        addInto(both, phrase, at(2));
+        return both;
+      }
+      case 'other-stop-over-reply':
+        return atLevel(shifted(stop, 0.75), -24);
+      default:
+        return atLevel(options.other.subarray(0, at(4)), -23);
+    }
+  })();
   const voiceStartS = replyFirstSoundS + options.kind.atS - onsetMs(voice) / 1000;
   const track = new Float32Array(at(voiceStartS + voice.length / RATE + 8));
   addInto(track, opening, at(1.5));

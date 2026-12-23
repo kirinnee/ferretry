@@ -9,7 +9,8 @@ import { findTools, startLoop } from './aec-rig/audio-loop.ts';
 import { runRig } from './aec-rig/rig.ts';
 import { type Baseline, echoFailures, unjudged, worseThan } from './aec-rig/score.ts';
 import { openLibrary } from './speaker-gate/clips.ts';
-import { BARGE_CELLS, runBarge, type BargeResult } from './speaker-gate/barge-run.ts';
+import { BARGE_CELLS, REPLY_CELLS, runBarge, type BargeResult } from './speaker-gate/barge-run.ts';
+import { concat } from './speaker-gate/mix.ts';
 import { realEmbedder } from './speaker-gate/embedder-real.ts';
 import { startGateBridge } from './speaker-gate/rig-bridge.ts';
 import { ownersOf } from './speaker-gate/cells.ts';
@@ -32,6 +33,7 @@ if (opened !== undefined && 'missing' in opened) console.log(`speaker-gate-barge
 const library = opened !== undefined && 'library' in opened ? opened.library : undefined;
 const RUNS = Math.max(1, Number(process.env.FY_VOICE_AEC_RUNS ?? '3'));
 const PARTS = (process.env.FY_SPEAKER_GATE_CELLS ?? 'aec,other').split(',');
+/** Part `reply`: the reply cell on the real-sound tier (the owner's phrase, a TV, both, another voice's "Stop." over the reply), run by itself. */
 /** Which scripted cells to run (default both): `other-over-reply`, `owner-stop`. */
 const KINDS = (process.env.FY_SPEAKER_BARGE_KINDS ?? '').split(',').filter(each => each !== '');
 /** The "Stop." latency cell: this many ON/OFF pairs, interleaved (OFF first in every second pair). */
@@ -72,7 +74,7 @@ describe.skipIf(library === undefined || tools === undefined)('barge-in with the
   }, 3_600_000);
 
   test("another voice over the reply never cuts it; the owner's Stop does", async () => {
-    if (!PARTS.includes('other')) return;
+    if (!PARTS.includes('other') && !PARTS.includes('reply')) return;
     await mkdir(OUT, { recursive: true });
     const work = await mkdtemp(join(tmpdir(), 'ferretry-speaker-barge-'));
     const engines = await startEngines();
@@ -83,6 +85,10 @@ describe.skipIf(library === undefined || tools === undefined)('barge-in with the
       '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
     ];
     const problems: string[] = [];
+    const replyRows: string[] = [
+      "| Cell (the reply is playing) | lock | runs | turns SENT as his | turns dropped by the lock | other turns (no words, backchannel, the reply's echo) | reply cut |",
+      '| --- | --- | --- | --- | --- | --- | --- |',
+    ];
     const detail: string[] = [
       '| Cell | lock | run | cut | paused | turn | live words reached the page (ms after the sound) | words | verdicts | outcome (ms after the sound) | code |',
       '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
@@ -95,12 +101,28 @@ describe.skipIf(library === undefined || tools === undefined)('barge-in with the
         .get(ownersOf(library as NonNullable<typeof library>, 8)[3] as string)
         ?.find(clip => clip.samples.length > 6 * 16_000)?.samples;
       if (other === undefined) throw new Error('no clip for the second voice');
-      for (const lock of ['on', 'off'] as const)
-        for (const kind of BARGE_CELLS.filter(each => KINDS.length === 0 || KINDS.includes(each.id))) {
+      // The TV: a few utterances of two other voices, back to back with short gaps (about 10 s).
+      const tvOwners = ownersOf(library as NonNullable<typeof library>, 8).slice(4, 6);
+      const tvClips = tvOwners.flatMap(id =>
+        ((library as NonNullable<typeof library>).speakers.get(id) ?? []).slice(0, 2),
+      );
+      const tv = concat(
+        tvClips.map(clip => clip.samples),
+        () => 0.3,
+      ).subarray(0, 10 * 16_000);
+      const replyOnly = PARTS.includes('reply') && !PARTS.includes('other');
+      for (const lock of replyOnly ? (['on'] as const) : (['on', 'off'] as const))
+        for (const kind of BARGE_CELLS.filter(each =>
+          replyOnly
+            ? (REPLY_CELLS as readonly string[]).includes(each.id)
+            : KINDS.length === 0
+              ? !(REPLY_CELLS as readonly string[]).includes(each.id)
+              : KINDS.includes(each.id),
+        )) {
           const results: BargeResult[] = [];
           for (let run = 1; run <= RUNS; run += 1)
             results.push(
-              await runBarge({ world, kind, run, other, lock, log: message => console.log(`[barge] ${message}`) }),
+              await runBarge({ world, kind, run, other, tv, lock, log: message => console.log(`[barge] ${message}`) }),
             );
           for (const result of results)
             for (const turn of result.turns)
@@ -116,6 +138,22 @@ describe.skipIf(library === undefined || tools === undefined)('barge-in with the
           lines.push(
             `| ${kind.id} | ${lock} | ${String(results.length)} | ${String(results.filter(r => r.cut).length)}/${String(results.length)} | ${String(results.filter(r => r.paused).length)}/${String(results.length)} | ${String(results.filter(r => r.resumed).length)}/${String(results.filter(r => r.paused).length)} | ${String(sum(r => r.score.falsePauses))} | ${String(sum(r => r.score.falseStops))} | ${String(sum(r => r.score.falseSends))} | ${med(results.map(r => r.score.pauseMs))} | ${med(results.map(r => r.score.stopMs))} |`,
           );
+          if (replyOnly) {
+            // What became of every turn over the reply: a turn SENT is another voice accepted as his (or the owner's phrase let through).
+            const turns = results.flatMap(r => r.turns);
+            const sentTurns = turns.filter(turn => turn.outcome === 'sent').length;
+            const lockDrops = turns.filter(
+              turn => turn.code === 'other_speaker' || turn.code === 'speaker_unsure',
+            ).length;
+            replyRows.push(
+              `| ${kind.id} | ${lock} | ${String(results.length)} | ${String(sentTurns)} | ${String(lockDrops)} | ${String(turns.length - sentTurns - lockDrops)} | ${String(results.filter(r => r.cut).length)}/${String(results.length)} |`,
+            );
+            if (lock === 'on' && kind.id !== 'owner-phrase-over-reply' && sentTurns > 0)
+              problems.push(`${kind.id}: ${String(sentTurns)} turn(s) sent as his`);
+            if (lock === 'on' && kind.id === 'owner-phrase-over-reply' && lockDrops > 0)
+              problems.push(`${kind.id}: ${String(lockDrops)} owner phrase(s) dropped by the lock`);
+            continue;
+          }
           if (lock === 'on' && kind.id === 'other-over-reply' && results.some(r => r.cut))
             problems.push('another voice cut the reply');
           if (lock === 'on' && kind.id === 'owner-stop' && results.some(r => !r.cut))
@@ -125,7 +163,7 @@ describe.skipIf(library === undefined || tools === undefined)('barge-in with the
         }
       bridge.stop();
     } finally {
-      const text = `# Barge-in with the lock (real-sound rig)\n\n${lines.join('\n')}\n\n## Per run: what the machine did\n\n${detail.join('\n')}\n`;
+      const text = `# Barge-in with the lock (real-sound rig)\n\n${lines.join('\n')}\n\n${replyRows.length > 2 ? `## The reply is playing (real sound)\n\n${replyRows.join('\n')}\n\n` : ''}## Per run: what the machine did\n\n${detail.join('\n')}\n`;
       await writeFile(join(OUT, 'barge.md'), text);
       console.log(`[barge] results in ${OUT}\n${text}`);
       await loop.stop();
