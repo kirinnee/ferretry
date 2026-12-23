@@ -39,13 +39,13 @@ const server = Bun.serve({
     if (lastUser.includes('tool_result')) marks.push('tool-result');
     seen.push({ at: Date.now(), model: String(body.model ?? '(none)'), marks, big: text.length > 1500 });
     const hasToolResult = lastUser.includes('tool_result');
-    if (hasToolResult) console.log('TOOL RESULT the lead got: ' + lastUser.replace(/\\n/g, ' ').slice(0, 600));
+    if (hasToolResult) console.log('TOOL RESULT the lead got: ' + lastUser.replace(/\\n/g, ' ').slice(0, 1800));
     const wantsHelper = text.includes('RUN-HELPER') && !hasToolResult && marks.includes('RUN-HELPER');
     const message = { id: `msg_${seen.length}`, type: 'message', role: 'assistant', model: body.model ?? 'fake', stop_sequence: null, usage: { input_tokens: 10, output_tokens: 5 } };
     if (body.stream !== true) return Response.json({ ...message, content: [{ type: 'text', text: REPLY }], stop_reason: 'end_turn' });
     const ev: [string, unknown][] = [['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }]];
     if (wantsHelper) {
-      const command = `${join(cbNew, 'fy')} new --mode auto --runtime ${currentRuntime} 'helper-hi'`;
+      const command = `echo "WHEN $(date +%T)"; echo "FY_HOME=$FY_HOME"; if [ -n "\${FY_URL:-}" ]; then echo "FY_URL=$FY_URL"; else echo FY_URL=not-set; fi; if [ -n "\${FY_SESSION_TOKEN:-}" ]; then echo FY_SESSION_TOKEN=set; else echo FY_SESSION_TOKEN=not-set; fi; echo "FY_PORT=\${FY_PORT:-not-set}"; ${join(cbNew, 'fy')} new --mode auto --runtime ${currentRuntime} --name helper-${currentRuntime} 'helper-hi'; echo "FY_NEW_EXIT=$?"; echo "WHEN $(date +%T)"`;
       helperCommand = command;
       helperAt = Date.now();
       ev.push(
@@ -168,11 +168,13 @@ for (const preset of Object.keys(PRESETS)) {
   at = Date.now();
   helperAt = 0;
   currentRuntime = name;
-  const h = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: name, mode: 'auto', prompt: 'hi-L' });
-  await sleep(9000);
+  const first = process.env.UT_HELPERMODE === 'first';
+  console.log(`[helper ${preset}] mode=${first ? 'FIRST TURN (the start prompt asks for it)' : 'LATER MESSAGE (after the first turn ended)'}; daemon address ${process.env.FY_URL ?? '(rig has no FY_URL)'} port ${process.env.UT_PORT ?? '?'}; now ${new Date().toISOString().slice(11, 19)}Z`);
+  const h = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: name, mode: 'auto', prompt: first ? 'RUN-HELPER please' : 'hi-L' });
+  await sleep(first ? 3000 : 9000);
   const leadId = String(h.json?.id ?? '');
   const leadFrom = Date.now();
-  const hs = fy(NEW, ['send', leadId, 'RUN-HELPER please']);
+  const hs = first ? { code: -1 } : fy(NEW, ['send', leadId, 'RUN-HELPER please']);
   await waitFor(() => helperAt > 0, 40_000);
   await sleep(12000);
   const helperReq = seen.filter(x => helperAt > 0 && x.at > helperAt && !x.marks.includes('tool-result'));
