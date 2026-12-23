@@ -145,6 +145,7 @@ const spend = (host: Awaited<ReturnType<typeof world>>, ferret: string): void =>
       uuid: randomUUID(),
       timestamp: at,
       message: {
+        id: `request-${randomUUID()}`,
         model: MODEL,
         content: [{ type: 'text', text: 'ok' }],
         usage: { input_tokens: inputTokens, output_tokens: outputTokens },

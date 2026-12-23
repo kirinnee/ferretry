@@ -156,6 +156,7 @@ test('M4 a Claude transcript with spend trips the daily budget; the same ferret 
         uuid: randomUUID(),
         timestamp: at,
         message: {
+          id: `request-${randomUUID()}`,
           model: MODEL,
           content: [{ type: 'text', text: 'ok' }],
           usage: { input_tokens: inputTokens, output_tokens: outputTokens },
