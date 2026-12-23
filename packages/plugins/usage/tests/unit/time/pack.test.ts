@@ -238,7 +238,7 @@ describe('the pack timeline', () => {
       const look = async (seconds: number) => {
         clock.at += seconds * 1_000;
         const answer = await pack.analyze('lead' as FerretId, all);
-        return answer.lanes.filter(lane => typeof lane.usdMicros === 'number').map(lane => lane.ferret);
+        return answer.lanes.filter(lane => typeof lane.usdMicros === 'number').map(lane => String(lane.ferret));
       };
       return { mode, tries, look };
     }
