@@ -7,7 +7,7 @@
  * A "delivery" = a model request whose newest user message is the pointer to turn-001.md carrying this round's mark (a second typing shows as a 2nd one).
  * A round whose kill came too late (A: first task already reached the model before the kill) is counted separately and NOT as a pass.
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { BIN, HOME, LOGS, PORT, PROJ, call, fy, prepWorld, say, sleep, startDaemon, stopDaemon, U } from './lib.ts';
 
@@ -70,7 +70,7 @@ if (!up.ready) { console.log('DAEMON DID NOT START'); process.exit(2); }
 await call('PATCH', '/v1/security', { unlockOnOpen: false });
 F(['secret', 'set', 'DEEPSEEK_API_KEY'], `sk-made-up-${crypto.randomUUID()}`);
 const la = F(['login', 'add', 'deepseek', '--id', 'l-deepseek', '--yes', '--env', `ANTHROPIC_BASE_URL=http://127.0.0.1:${server.port}`]);
-console.log(`login add -> ${la.code}`);
+console.log(`login add -> ${la.code}`); P(`login add ${la.code}`);
 const rts = F(['runtimes']);
 const rtName = ((rts.out + ' ' + rts.err).match(/\bl-deepseek[A-Za-z0-9._-]*/) ?? ['l-deepseek'])[0];
 console.log(`runtime used: ${rtName}`);
@@ -83,18 +83,20 @@ const logLines = (since: number): string[] => { try { return readFileSync(up.log
 
 interface Round { mode: string; n: number; killedAt: string; beforeKill: number; afterRestart: number; total: number; note: string; id: string }
 const rounds: Round[] = [];
+const P = (line: string): void => { appendFileSync(join(U, 'progress.txt'), `${new Date().toISOString().slice(11, 23)} ${line}\n`); };
 
 const doRound = async (mode: 'A' | 'B', n: number): Promise<void> => {
   const mark = `CRASH-${mode}-${n}`;
   const before = new Set(sessionIds());
   const t0 = Date.now();
   // fire the start; it returns only once typed, or fails when the daemon is killed
-  void call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: rtName, mode: 'auto', name: `c${mode}${n}`, prompt: `${mark} please answer ok` }).catch(() => undefined);
+  void call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: rtName, mode: 'auto', name: `c${mode}${n}`, prompt: `${mark} please answer ok` }).then(r => P(`${mark} start answered HTTP ${r.status} ${r.text.slice(0, 160)}`)).catch(e => P(`${mark} start call failed: ${String(e).slice(0, 100)}`));
+  P(`${mark} start sent`);
   let id = '';
   let killedAt = 'never';
   let ledgerAtKill = '';
   for (;;) {
-    if (Date.now() - t0 > 60_000) break;
+    if (Date.now() - t0 > 25_000) break;
     if (id === '') { id = sessionIds().find(s => !before.has(s)) ?? ''; if (id === '') { await sleep(3); continue; } }
     const led = ledger(id);
     if (mode === 'A' && running(id) && led.length === 0) { killedAt = `running, effects folder absent (${Date.now() - t0} ms after the request)`; break; }

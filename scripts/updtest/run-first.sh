@@ -16,5 +16,5 @@ if [ ! -x "$CB/fyd" ]; then
   for n in fy fyd fyd-browser-worker fyw; do [ -f "$CB/raw/$n-$TGT" ] && cp "$CB/raw/$n-$TGT" "$CB/$n" && chmod 755 "$CB/$n"; done
 fi
 export UT_CBIN_NEW=$CB
-cd "$UT_TREES/wt-$KEY" && direnv exec . bun "$HERE/first4494.ts" v5 "$KEY" 2>&1 | grep -a -v "^direnv"
+cd "$UT_TREES/wt-$KEY" && direnv exec . bun "$HERE/first4494.ts" v5 "$KEY" 2>&1
 echo "exit ${PIPESTATUS[0]}"
