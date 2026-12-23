@@ -853,6 +853,53 @@ describe('SessionAnalyticsSurface', () => {
       expect(text(page.renderer)).not.toContain('Not known yet');
     });
 
+    it('does not call a child whose calls have no price "not counted yet", and does not keep reading for it', async () => {
+      const page = live(
+        {
+          row: ENDED_ROW,
+          members: [
+            { id: 'root', state: 'stopped', micros: 2_700_000 },
+            { id: 'kid', state: 'stopped', micros: 0, calls: 2, unpriced: 2 },
+          ],
+        },
+        { liveMs: 15 },
+      );
+      await settle();
+      const first = page.calls.filter(call => call.route === COST).length;
+      await pause(150);
+      expect(text(page.renderer)).not.toContain('not counted yet');
+      expect(page.calls.filter(call => call.route === COST).length).toBe(first);
+    });
+
+    it('says a floor below one cent is not known yet, never a small number that could be far more', async () => {
+      const page = live({
+        row: RUNNING_ROW,
+        members: [ROOT_WORKING, { id: 'kid', state: 'working', micros: null }],
+      });
+      await settle();
+      const small = live({
+        row: RUNNING_ROW,
+        members: [
+          { id: 'root', state: 'working', micros: 4_000 },
+          { id: 'kid', state: 'working', micros: null },
+        ],
+      });
+      await settle();
+      expect(text(page.renderer)).toContain('At least $2.50');
+      expect(text(small.renderer)).toContain('Not known yet');
+      expect(text(small.renderer)).not.toContain('Less than');
+      expect(text(small.renderer)).not.toContain('At least $0.00');
+    });
+
+    it('opens Insights on THIS ferret and what is below it, not the whole pack of a helper', async () => {
+      const helper = rawRow({ id: 'root', tree: 'the-lead', state: 'running', equivalentApiCostUsdMicros: null });
+      const page = live({ row: helper, members: [ROOT_WORKING] });
+      await settle();
+      const link = page.renderer.root.find(node => node.type === 'a' && node.props['data-open-analytics'] === '');
+      expect(link.props.href).toContain(encodeURIComponent('{tree=="root"}'));
+      expect(link.props.href).not.toContain('the-lead');
+    });
+
     it('is one read at a time, and a slow read still updates: the timer counts from the END of a read', async () => {
       let open = 0;
       let most = 0;

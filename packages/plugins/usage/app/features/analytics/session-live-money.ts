@@ -130,9 +130,15 @@ export const sessionMoney = (cost: LiveCost, id: string, hints: MoneyHints = {})
   for (const [lastId, last] of previous ?? [])
     if (lastId !== id && !named.has(lastId) && !finalRows.has(lastId))
       standing.push({ id: lastId, figure: { micros: last, floor: true } });
-  const everyone = [...rest.map(each => ({ id: String(each.member.id), figure: each.figure })), ...standing];
+  const everyone = [
+    ...rest.map(each => ({ id: String(each.member.id), figure: each.figure, noPrice: unpricedCalls(each.member) })),
+    ...standing.map(each => ({ ...each, noPrice: false })),
+  ];
   const childrenPartial = cost.coverage.omitted > 0 || cost.coverage.notAsked > 0;
-  const unseen = (mine.micros === null ? 1 : 0) + everyone.filter(each => each.figure.micros === null).length;
+  // A member that made calls and none had a price is read and counted: it has no price, it is not "not counted yet".
+  const unseen =
+    (mine.micros === null && !unpricedCalls(self) ? 1 : 0) +
+    everyone.filter(each => each.figure.micros === null && !each.noPrice).length;
   const parts = [mine, ...everyone.map(each => each.figure)].flatMap(figure =>
     figure.micros === null ? [] : [figure.micros],
   );

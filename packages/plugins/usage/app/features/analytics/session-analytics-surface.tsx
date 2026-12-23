@@ -291,7 +291,6 @@ function SessionCostBody({
   }, [client, sessionId, wake]);
 
   const settlingMs = liveMs * 3;
-  const settlingMs = liveMs * 3;
   const pollMs =
     state.status === 'ready' && state.live
       ? liveMs
@@ -444,9 +443,8 @@ function SessionCostBody({
     };
   }, [client, connection, daemonId, requestAnalytics, requestFleet, round, sessionId]);
 
-  const linkSession =
-    state.status === 'ready' && state.cost !== undefined ? state.cost.session : { id: sessionId, tree: null };
-  const link = daemonInsightsQueryPath(daemonId, sessionAnalyticsLinkQuery(linkSession));
+  // The link opens THIS ferret and everything below it, whichever pack it belongs to (never the whole pack of a helper).
+  const link = daemonInsightsQueryPath(daemonId, sessionAnalyticsLinkQuery({ id: sessionId, tree: null }));
 
   return (
     <section ref={pane.ref} aria-label="Session cost" className="grid min-w-0 gap-md" data-session-cost={state.status}>
@@ -535,9 +533,8 @@ function CostFigure({
 
 /** A sum of money in words: "At least" when it leaves something out, "Not known yet" when no priced call stands behind it. */
 const moneyWords = (micros: number | null, floor: boolean, noPrice = false): string => {
-  // A 0 that is only a floor says nothing: "At least $0.00" is no figure. Calls with no price are said as that, not as unread.
-  if (micros === null || (floor && micros === 0)) return noPrice ? 'No price known' : 'Not known yet';
-  if (floor && micros < 10_000) return 'Less than $0.01 so far';
+  // A floor below one cent says nothing ("at least" can be much more): it is no figure. Calls with no price are said as that.
+  if (micros === null || (floor && micros < 10_000)) return noPrice ? 'No price known' : 'Not known yet';
   return `${floor ? 'At least ' : ''}${formatUsd(micros)}`;
 };
 
