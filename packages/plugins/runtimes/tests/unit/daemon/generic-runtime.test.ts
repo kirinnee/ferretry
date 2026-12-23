@@ -828,6 +828,37 @@ test('a MIXED request (another tool together with Codex): the progress says runn
   expect(assembled.installProgress?.().running).toBe(false);
 });
 
+test('a MIXED request with the commands the person was shown: Codex’s installer is told of Codex’s command alone, never another tool’s', async () => {
+  const f = await fixture();
+  f.installed(false);
+  const asked: unknown[] = [];
+  const assembled = f.generic.assembly({
+    ...f.base,
+    setup: {
+      ...f.base.setup,
+      exclusively: async work => await work(),
+      installTools: async request => {
+        asked.push(request);
+        return { outcomes: request.harnesses.map(harness => ({ harness, outcome: 'already-installed' as const })) };
+      },
+    },
+  });
+  const codex = { harness: 'codex', command: 'npm install -g @openai/codex' } as const;
+  await assembled.setup.installTools(
+    { harnesses: ['fourth', 'codex'], shown: [{ harness: 'fourth', command: 'npm install -g fixture-fourth' }, codex] },
+    undefined,
+  );
+  // The page sends every row it drew, also those not asked for.
+  await assembled.setup.installTools(
+    { harnesses: ['codex'], shown: [{ harness: 'fourth', command: 'npm install -g fixture-fourth' }, codex] },
+    undefined,
+  );
+  expect(asked).toEqual([
+    { harnesses: ['codex'], shown: [codex] },
+    { harnesses: ['codex'], shown: [codex] },
+  ]);
+});
+
 test('Codex too: the installer’s own steps reach the progress route (waiting with its command, installing, then how it ended), and nothing is touched when the install is refused before it starts', async () => {
   const f = await fixture({ noMainTools: true });
   let finish: () => void = () => undefined;
