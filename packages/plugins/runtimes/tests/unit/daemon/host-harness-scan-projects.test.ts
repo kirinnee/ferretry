@@ -103,18 +103,28 @@ describe('files an import leaves in the home', () => {
     return { left: (await scanner.scan())[0]?.leftBehind?.map(({ what }) => what), opened };
   };
 
-  it('counts files at any depth, and neither a folder nor a link that only looks like one', async () => {
+  it('counts files at any depth, and neither a folder that looks like one nor a link that cannot be one', async () => {
     const { left } = await scan(
       {
-        '/home/.claude/commands': ['a', 'folder.md', 'linked.md', 'ship.md'],
+        '/home/.claude/commands': ['a', 'folder.md', 'logo.png', 'ship.md'],
         '/home/.claude/commands/a': ['b'],
         '/home/.claude/commands/a/b': ['deep.md'],
         '/home/.claude/commands/folder.md': [],
         '/home/.claude/agents': [],
       },
-      ['/home/.claude/commands/linked.md'],
+      ['/home/.claude/commands/logo.png'],
     );
     expect(left).toEqual(['Your own commands (2)']);
+  });
+
+  it.each([
+    ['a file', 'ship.md'],
+    ['a folder', 'git'],
+  ])('a folder that holds only a link to %s is named without a number, never as empty', async (_what, name) => {
+    const { left } = await scan({ '/home/.claude/commands': [name], '/home/.claude/agents': [] }, [
+      `/home/.claude/commands/${name}`,
+    ]);
+    expect(left).toEqual(['Your own commands']);
   });
 
   it('gives a huge folder no number instead of holding up the scan', async () => {
