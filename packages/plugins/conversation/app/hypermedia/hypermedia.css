@@ -26,6 +26,17 @@
   margin-inline-start: -1.5em;
 }
 
+/* The text of a message whose document is on its way (`plain-fallback.tsx`): the document's type, so the first words of a live reply do
+   not show in the code face and then change. */
+.fy-hm > pre.fy-hm-awaited {
+  color: var(--fg-soft);
+  font-family: var(--hm-font, var(--font-prose));
+  font-feature-settings: inherit;
+  font-size: var(--md-font-size);
+  line-height: var(--md-leading);
+  margin: 0;
+}
+
 /* A diagram's source when nothing can draw it (`mermaid-slot.tsx`): wrapped, never sideways. Quiet by size and ink, never by `opacity`: a
    dimmed line is a contrast failure the theme audit measured (4.16:1). */
 .fy-hm .dh-doc .fy-hm-note {
@@ -37,6 +48,16 @@
 .fy-hm .dh-doc pre.fy-hm-mermaid-source {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+/* The source is ONE block: its code is part of the block, never an inline code chip. Without this a rule for a code word in a sentence (a
+   fill, an edge, padding, a rounded corner) drew every line of the source as its own strip with a broken border (Markdown files, Paint). */
+.fy-hm .dh-doc pre.fy-hm-mermaid-source > code {
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
 }
 
 /* The "LLM-only text" disclosure (`llm-text.tsx`): a quiet, collapsed line under its part; wrapped, never sideways. Quiet

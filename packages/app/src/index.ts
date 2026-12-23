@@ -563,7 +563,7 @@ export {
   type ScrollMemoryStorage,
 } from './scroll/scroll-memory.ts';
 export { useRouteScrollMemory } from './scroll/use-route-scroll-memory.ts';
-export { useChatScrollSlot } from './scroll/chat-scroll.ts';
+export { type ListPlaceSlot, useChatScrollSlot, useListPlaceSlot } from './scroll/chat-scroll.ts';
 /** Follow-the-tail for a scroller whose content grows at the end (the chat transcript, a terminal capture). */
 export * from './scroll/transcript-follow.ts';
 export * from './scroll/use-stick-to-bottom.ts';

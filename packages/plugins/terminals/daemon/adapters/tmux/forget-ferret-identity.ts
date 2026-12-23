@@ -1,13 +1,4 @@
-/**
- * The variables a ferret's own pane carries (its token, board capability and id) and its launch mode: never left
- * on the server, so a terminal or session opened later cannot inherit another ferret's identity or mode.
- */
-const FERRET_IDENTITY_VARIABLES = [
-  'FY_SESSION_TOKEN',
-  'FY_SESSION_BOARD_CAPABILITY',
-  'FY_SESSION_ID',
-  'FY_SESSION_MODE',
-] as const;
+import { FERRET_MARKS } from '@ferretry/kernel/contract';
 import type { TmuxCommandPort } from '../../lib/tmux/contracts.ts';
 import { TIMED_OUT, within } from './bounded.ts';
 import type { ControlTimer } from './control-tmux-process.ts';
@@ -27,9 +18,10 @@ export interface IdentityScrubBound {
 }
 
 /**
- * Clears every ferret identity variable from the tmux server's GLOBAL environment, at boot.
+ * Clears every mark of a ferret ({@link FERRET_MARKS}) from the tmux server's GLOBAL environment, at boot: a terminal opened
+ * later inherits no other ferret's identity, and the client in it takes nobody's terminal for a ferret's.
  *
- * The daemon drops them from its own environment (`dropFerretIdentity`), but its tmux server outlives it: a
+ * The daemon hands its children none of them, but its tmux server outlives it: a
  * server first started by an earlier daemon that was itself started inside a ferret's pane still holds that
  * ferret's `FY_SESSION_TOKEN`, and every terminal it opens without `-e` inherits it. Session panes are not at
  * risk (they are handed their own credential and id explicitly); terminals are.
@@ -44,7 +36,7 @@ export async function forgetFerretIdentity(
   bound?: IdentityScrubBound,
 ): Promise<readonly string[]> {
   const cleared: string[] = [];
-  for (const name of FERRET_IDENTITY_VARIABLES) {
+  for (const name of FERRET_MARKS) {
     const asked = tmux.execute(['set-environment', '-g', '-u', name]).catch(() => undefined);
     const result = bound === undefined ? await asked : await within(asked, bound.timeoutMs, bound.after);
     if (result === TIMED_OUT) {

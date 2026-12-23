@@ -111,14 +111,13 @@ const defaultDelay: RemoteBrowserDelay = (callback, delayMs) => {
 const defaultReadClipboardText = (): Promise<string> => navigator.clipboard.readText();
 
 /**
- * A stalled display is still a connected one: the last frame stays on screen and
- * the socket is still attached, so degrading the chrome to "idle" would tell the
- * reader the opposite of what the viewer is showing them.
+ * A quiet page is still a live one: Chrome sends a picture only when the page changes, so the last frame stays on screen
+ * and says nothing. Only a lost stream ('disconnected') or a picture the daemon said stopped ('stopped') has words.
  */
 const displayConnection = (state: RemoteBrowserDisplayState): RemoteBrowserConnection =>
   state === 'connecting'
     ? 'connecting'
-    : state === 'live' || state === 'stalled'
+    : state === 'live'
       ? 'connected'
       : state === 'disconnected' || state === 'stopped'
         ? state

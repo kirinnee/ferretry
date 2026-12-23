@@ -4,6 +4,7 @@ import { isRecord, num, parseArguments, rec, str, type Json } from './json.ts';
 import {
   isAnthropicHost,
   isClaudeName,
+  isZaiHost,
   lacksAdaptiveThinking,
   oldClaudeMaxTokens,
   sanitizeSurrogates,
@@ -191,6 +192,8 @@ export function buildAnthropic(req: ModelRequest, o: AnthropicOptions): Anthropi
     'anthropic-version': '2023-06-01',
     ...(o.bearer ? { authorization: `Bearer ${o.apiKey}` } : { 'x-api-key': o.apiKey }),
   };
+  // Measured on glm-5.4 (2026-12-22), later calls of a growing conversation that reused the prompt: 4 of 12 without it, 8 of 8 with it.
+  if (isZaiHost(o.target) && req.sessionId !== undefined) headers['x-session-id'] = req.sessionId;
   return { url: anthropicUrl(o.baseUrl), headers, body };
 }
 

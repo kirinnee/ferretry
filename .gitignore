@@ -52,3 +52,6 @@ scripts/gen/tests/.tmp/
 
 ### Ferretry harness benchmark output (task bench:fyh; results are attached to PRs, never committed)
 bench-out/
+
+# Left by a service-worker contract test in the tree (the READY check's format part copies the tree beside the tests)
+packages/app/.fy-worker-contract-*

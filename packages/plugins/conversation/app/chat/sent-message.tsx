@@ -11,7 +11,7 @@
  * command entirely would leave the reader nothing to check it against (`peer-delivery.ts` reads it).
  */
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import { clockOfInstant } from '@ferretry/app';
 import type { SentMessage, SentState } from './peer-delivery.ts';
@@ -39,14 +39,30 @@ const STATES: Readonly<
   failed: { word: 'Not delivered', mark: 'failed' },
 };
 
+/** A held send whose time has come. */
+const HOLD_OVER: (typeof STATES)[SentState] = { word: 'Sent', mark: 'queued' };
+
 /**
  * Why a held send waits: an FYI for the receiver's turn to end, an action for the batch's time (&B157). The foot's
  * visible word stays "Held" so the line stays one line on a phone (&F949); this is the tooltip and the screen reader's.
  */
-const heldDetail = (sent: SentMessage): string | undefined => {
+const heldDetail = (sent: SentMessage, due: string | undefined): string | undefined => {
   if (sent.hold?.kind === 'fyi') return `delivered when ${displayCallsign(sent.to)}'s turn ends`;
-  if (sent.hold?.kind === 'batch') return `delivered at ${sent.hold.until}, batched with its other messages`;
+  if (sent.hold?.kind === 'batch') return `delivered at ${due ?? sent.hold.until}, batched with its other messages`;
   return undefined;
+};
+
+/** Whether `instant` has passed, on this device's clock: the row changes by itself when it does. */
+const usePassed = (instant: number | undefined): boolean => {
+  const [now, setNow] = useState(Date.now);
+  const passed = instant !== undefined && instant <= now;
+  // Counted from NOW, not from the mount: a card drawn while its command still ran learns the instant later.
+  useEffect(() => {
+    if (instant === undefined || passed) return undefined;
+    const timer = setTimeout(() => setNow(Math.max(instant, Date.now())), Math.max(0, instant - Date.now()));
+    return () => clearTimeout(timer);
+  }, [instant, passed]);
+  return passed;
 };
 
 /** What a send's body says when this reader could not see the words. */
@@ -71,9 +87,12 @@ export function SentMessageRow({
   const surface = useReferenceSurface();
   const [showCommand, setShowCommand] = useState(false);
   // A held send says when it goes, in the CLI's terms: true when it was sent, and all the sender knows (&B157 — GAP:
-  // the card does not follow it to Delivered; that is the receiver's send ledger, read from the sender's chat).
-  const known = STATES[sent.state];
-  const heldWhy = sent.state === 'held' ? heldDetail(sent) : undefined;
+  // the card does not follow it to Delivered; that is the receiver's send ledger, read from the sender's chat). Past
+  // that time it is held no more, and nothing here says it was read: it reads "Sent".
+  const over = usePassed(sent.state === 'held' ? sent.dueAt : undefined);
+  const due = clockOfInstant(sent.dueAt)?.short;
+  const known = over ? HOLD_OVER : STATES[sent.state];
+  const heldWhy = sent.state !== 'held' ? undefined : over ? `it was due at ${due}` : heldDetail(sent, due);
   const state = heldWhy === undefined ? known : { ...known, detail: heldWhy };
   const reason = sent.state === 'failed' && sent.reason !== undefined && sent.reason !== '' ? sent.reason : undefined;
   return (

@@ -24,7 +24,21 @@ const TALK_SECRET = 'BN_TALK_TOKEN';
 const AT = '2026-12-02T10:00:00.000Z';
 
 /** The program names a ferret's pane and the daemon's launch checks need on the fake PATH (each resolved once, on the real PATH). */
-const TOOLS = ['tmux', 'sh', 'sed', 'cat', 'date', 'mkdir', 'sleep', 'env', 'tr', 'head', 'which'] as const;
+const TOOLS = [
+  'tmux',
+  'sh',
+  'sed',
+  'cat',
+  'date',
+  'mkdir',
+  'sleep',
+  'env',
+  'tr',
+  'head',
+  'dd',
+  'stty',
+  'which',
+] as const;
 
 /** Where the talking ferret works: a sibling of the daemon's state home (a ferret never starts inside it). */
 const workFolder = (home: string): string => join(home, '..', 'work-talk');

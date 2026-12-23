@@ -235,6 +235,8 @@ export interface SentMessage {
    * time on the sender's clock (`HH:MM`).
    */
   readonly hold?: { readonly kind: 'fyi' } | { readonly kind: 'batch'; readonly until: string };
+  /** The instant (ms) a held send is due at the latest, when the CLI named one and the call says when it ran. */
+  readonly dueAt?: number;
 }
 
 /** The `send` options that take a value, so the value is not read as the message. */
@@ -253,7 +255,23 @@ const failureReason = (text: string): string => {
   return line.replace(/^error:\s*/iu, '');
 };
 
-const stateOf = (call: Pick<ToolCall, 'result'>): Pick<SentMessage, 'state' | 'reason' | 'hold'> => {
+/** Every time zone is a whole number of quarter hours from every other, so a clock's place inside one is the same in all. */
+const QUARTER_S = 15 * 60;
+
+/**
+ * The instant the hold named by `HH:MM:SS` ends. The CLI prints its machine's clock, which is not the reader's, so only the
+ * place in the quarter hour is read: the first such instant after the call began. No hold lasts a quarter hour
+ * (`QueueCoalesceSettings`: 10 minutes at most).
+ */
+const dueAtOf = (line: string | undefined, ts: string | undefined): number | undefined => {
+  const clock = /\b\d{1,2}:(\d{2}):(\d{2})\b/u.exec(line ?? '');
+  const began = Math.floor(Date.parse(ts ?? '') / 1_000);
+  if (clock === null || !Number.isFinite(began)) return undefined;
+  const place = (Number(clock[1]) * 60 + Number(clock[2])) % QUARTER_S;
+  return (began + ((place - (began % QUARTER_S) + QUARTER_S) % QUARTER_S)) * 1_000;
+};
+
+const stateOf = (call: Pick<ToolCall, 'result' | 'ts'>): Pick<SentMessage, 'state' | 'reason' | 'hold' | 'dueAt'> => {
   const result = call.result;
   if (result === undefined) return { state: 'sending' };
   const text = result.text ?? '';
@@ -264,9 +282,11 @@ const stateOf = (call: Pick<ToolCall, 'result'>): Pick<SentMessage, 'state' | 'r
   if (/^\s*(?:delivered|revived the session)\b/mu.test(text)) return { state: 'delivered' };
   // `describeHold`'s words: the queue holds it ON PURPOSE (an FYI until the receiver's turn ends, an action for a
   // minute to batch), so it is neither stuck nor typed yet (&B157).
-  if (/^\s*held as an FYI\b/mu.test(text)) return { state: 'held', hold: { kind: 'fyi' } };
+  const dueAt = dueAtOf(/^\s*held\b.*$/mu.exec(text)?.[0], call.ts);
+  const due = dueAt === undefined ? {} : { dueAt };
+  if (/^\s*held as an FYI\b/mu.test(text)) return { state: 'held', hold: { kind: 'fyi' }, ...due };
   const batch = /^\s*held until (\d{1,2}:\d{2})(?::\d{2})?\b/mu.exec(text)?.[1];
-  if (batch !== undefined) return { state: 'held', hold: { kind: 'batch', until: batch } };
+  if (batch !== undefined) return { state: 'held', hold: { kind: 'batch', until: batch }, ...due };
   if (/^\s*held\b/mu.test(text)) return { state: 'held' };
   return { state: 'queued' };
 };
@@ -292,7 +312,10 @@ export const clientAt = (words: readonly Word[], clientName: string): number => 
  * possibly behind `cd …&&` or `direnv exec . `. A command that merely mentions one (`echo "fy send"`)
  * is not one, because its first word is not the client.
  */
-export const readSentMessage = (call: Pick<ToolCall, 'use' | 'result'>, clientName: string): SentMessage | null => {
+export const readSentMessage = (
+  call: Pick<ToolCall, 'use' | 'result' | 'ts'>,
+  clientName: string,
+): SentMessage | null => {
   const script = shellCommandOf(call);
   if (script === undefined || !script.includes(clientName)) return null;
   for (const words of simpleCommands(script)) {

@@ -1,6 +1,11 @@
 import { pageClock } from '../../../support/app/page-clock.ts';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { type HandoffDocument, turnFileInstruction } from '@ferretry/core-mailbox/contract';
+import {
+  type HandoffDocument,
+  parseHandoffPointer,
+  queuedMessageInstruction,
+  turnFileInstruction,
+} from '@ferretry/core-mailbox/contract';
 import { AttachmentGalleryProvider } from '../../../../app/composer/attachment-gallery.tsx';
 import { type HandoffSource, HandoffSourceProvider, HandoffView } from '../../../../app/chat/handoff-message.tsx';
 import { OPEN_SEND_SETTLE_MS } from '../../../../app/chat/ledger-message.tsx';
@@ -95,6 +100,62 @@ const bubbleOf = (view: Mounted): HTMLElement =>
 const clock = pageClock();
 
 describe('the reader’s own send', () => {
+  /** The owner's message as the last of a turn that went through a file, behind a ferret's. */
+  const cutFromFile = (attachmentIds: readonly string[]) => {
+    const banner =
+      '[message · action from ferret bea (session mv-2) — not from the owner] To reply: fy send bea "<reply>"';
+    const pointer = queuedMessageInstruction('/s/channel/queued-lead.md');
+    const queue = { state: 'delivered', stateAt: SENT, revision: 1 } as const;
+    const lead = record({
+      sendId: 'lead',
+      message: `${banner}\nhelper is done\n\n${ATTACHED}`,
+      from: 'mv-2',
+      fate: 'delivered',
+      path: 'native-file',
+      queue,
+    });
+    const own = record({
+      message: ATTACHED,
+      attachmentIds,
+      senderKind: 'human',
+      fate: 'delivered',
+      path: undefined,
+      queue: { ...queue, deliveredAs: 'lead' },
+    });
+    const at = Date.parse(SENT) + 1_000;
+    const row = {
+      id: 'u',
+      kind: 'user',
+      text: pointer,
+      at,
+      handoff: parseHandoffPointer(pointer) ?? undefined,
+    } as const;
+    return placeLedgerRows([row], [own, lead], at + 1_000);
+  };
+
+  it('cut out of a turn that went through a file, shows its own words and its own picture', async () => {
+    const handoffs = source();
+    const view = await mount(inSession(handoffs.value, cutFromFile(['att_1'])));
+    const bubble = bubbleOf(view);
+    expect(must(bubble.querySelector('.fy-handoff-text strong'), 'the bold word').textContent).toBe('Continue');
+    expect(bubble.textContent).not.toContain('Attached files');
+    expect(bubble.querySelector('.fy-handoff-files, [data-tap-to-load]')).not.toBeNull();
+    expect(bubble.querySelector('.fy-handoff-chip')).toBeNull();
+    // Nothing is read for it: the words and the files are its own.
+    expect(handoffs.pending).toHaveLength(0);
+    expect(must(view.container.querySelector('[data-peer="bea"]'), 'the ferret’s card').textContent).not.toContain(
+      LONG,
+    );
+    await view.unmount();
+  });
+
+  it('cut out of a turn that went through a file, keeps a file list it only quotes as words', async () => {
+    const view = await mount(inSession(source().value, cutFromFile([])));
+    expect(bubbleOf(view).textContent).toContain('onboarding.png (image/png)');
+    expect(bubbleOf(view).querySelector('.fy-handoff-chip, .fy-handoff-files, [data-tap-to-load]')).toBeNull();
+    await view.unmount();
+  });
+
   it('is ONE element from the moment it is sent until it is answered: only its mark moves', async () => {
     const view = await mount(inSession(null, [travelling(record())]));
     const bubble = bubbleOf(view);
