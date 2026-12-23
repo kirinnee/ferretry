@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -u
+for pair in BASE:bdf7b8c52fec98451bee8c2147972ce708e93159 NEW:62aaa0725b8502c123af7c479c8945b76b17b782; do
+  git checkout -q "${pair#*:}" -- packages/plugins/voice || exit 1
+  echo "SMALL|== $pair warm-route-files=$(ls packages/plugins/voice/daemon/lib/stream/warm.ts 2>/dev/null | wc -l)"
+  RIG_LABEL=${pair%%:*} RIG_CPUS=4 RIG_REPEATS=4 bash zz-cold-run.sh
+done
