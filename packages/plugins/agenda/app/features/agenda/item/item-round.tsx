@@ -30,6 +30,8 @@ export interface ItemRoundProps {
   readonly onAnswer: (round: AgendaRound, reply: AgendaRoundReply) => void;
   /** Reads the round again. */
   readonly onRefresh: () => void;
+  /** "Mark all as done" is pressed (true: `false` back means nothing may start) or came to nothing (false). */
+  readonly onWorking?: ((on: boolean) => boolean) | undefined;
   /** Words wait in the message box: they are not sent with a to-do or a long form. */
   readonly wordsStay: boolean;
   readonly onAsk?: ((label: string, text: string) => void) | undefined;
@@ -104,6 +106,7 @@ function Parts({
   pressed,
   onAnswer,
   onRefresh,
+  onWorking,
   wordsStay,
   onAsk,
   renderTopicTab,
@@ -121,6 +124,7 @@ function Parts({
       onAnswer={onAnswer}
       onAsk={onAsk}
       onRefresh={onRefresh}
+      onWorking={onWorking}
       onTick={tick => tickItem(runtime.client, read.id, tick)}
       owner={runtime.store}
       pressed={pressed}
