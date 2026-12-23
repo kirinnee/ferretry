@@ -173,7 +173,7 @@ describe('fy agenda all over the real routes', () => {
           raisedBy: 'agent',
           from: LEAD,
         } as never,
-        { requestId: `raise-${name}`, by: LEAD } as never,
+        { requestId: `raise-${name.replaceAll(' ', '-')}`, by: LEAD } as never,
       )) as string;
     const form = await raise('Pick the region', {
       kind: 'form',
@@ -223,7 +223,7 @@ describe('fy agenda all over the real routes', () => {
     expect(page).toContain('3 old-kind items he answered');
     expect(page).toMatch(/Pick the region .*he form answered: 1\. Which region: EU/u);
     expect(page).toMatch(/Keep the cache .*he chose "Keep"/u);
-    expect(page).toMatch(/Do the cleanup .*he answered/u);
+    expect(page).toMatch(/Do the cleanup .*he marked it done, or answered in his own words/u);
     expect(page.indexOf('Pick the region')).toBeLessThan(page.indexOf('Topic 1'));
   });
 });
