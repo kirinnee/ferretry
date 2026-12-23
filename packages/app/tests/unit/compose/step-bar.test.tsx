@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { StepPageFrame } from '../../../src/compose/step-page-frame.tsx';
 import { StepProgress } from '../../../src/compose/step-progress.tsx';
 import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { settleUntil } from '../../../src/testing/settle.ts';
 
 const PAGES = [
   { id: 'a', label: 'Connect' },
@@ -156,8 +157,10 @@ describe('the ferret on the ledge', () => {
         <p>body</p>
       </StepPageFrame>,
     );
-    await interact(() => new Promise(resolve => setTimeout(resolve, 50)));
-    expect(mounted.container.querySelector('.fy-spf__ferret')?.getAttribute('data-pose')).toBe('think');
+    const pose = (): string | null | undefined =>
+      mounted?.container.querySelector('.fy-spf__ferret')?.getAttribute('data-pose');
+    await settleUntil(() => pose() === 'think', 'the ferret to draw thinking', interact);
+    expect(pose()).toBe('think');
   });
 });
 

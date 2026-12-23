@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { summarizeWith } from './summarize.ts';
 import { handleAppCall } from './app-call.ts';
+import { openHandoff } from './handoff.ts';
 import { Conversation } from './conversation.ts';
 import { JournalWriter, readJournal } from './journal.ts';
 import type { JournalEvent } from './events.ts';
@@ -73,6 +74,8 @@ export interface AgentDeps {
   /** A live record of values to mask (`ModeDeps.maskEnv`). */
   readonly maskEnv?: Readonly<Record<string, string>>;
   readonly compactAt?: number;
+  /** The ferret's own hand-off folders: where the file a prompt points at is opened from (`openHandoff`). */
+  readonly handoffs?: readonly string[];
   /** The facts about a work folder. */
   readonly facts: (cwd: string) => Promise<WorkFacts>;
   /** The user's and the project's instruction files for a work folder. */
@@ -328,6 +331,7 @@ export class AcpAgent implements RpcHandlers {
         },
         text,
         abort.signal,
+        openHandoff(text, this.deps.handoffs ?? []),
       );
     })();
     live.running = { abort, done };

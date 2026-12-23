@@ -1,15 +1,19 @@
 import { describe, expect, test } from 'bun:test';
-import type { FerretId } from '@ferretry/core-ferrets/contract';
-import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
-import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
-import { FakeMailbox } from '@ferretry/core-mailbox/contract/testing';
-import { FakeVault } from '@ferretry/core-vault/contract/testing';
-import { testHost } from '@ferretry/kernel/testing';
-import conversation from '@ferretry/plugin-conversation/daemon';
-import type { ModelPriceCatalog } from '@ferretry/plugin-logins/contract';
-import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
+import type { FerretId } from '../../../../ferrets/contract/index.ts';
+import { FakeFerrets, ferretId } from '../../../../ferrets/contract/testing/index.ts';
+import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
+import { FakeVault } from '../../../../vault/contract/testing/index.ts';
+import { testHost } from '../../../testing/index.ts';
+import type { ModelPriceCatalog } from '../../../../../plugins/logins/contract/index.ts';
+import { fakeLogins, sampleLogin } from '../../../../../plugins/logins/contract/testing/index.ts';
 import { instantFromEpochMs } from '@ferretry/std';
-import usage from '../../../daemon/index.ts';
+import { daemonImplementations } from '../../../src/generated/plugins.ts';
+
+const real = (id: string) => {
+  const found = daemonImplementations.find(implementation => implementation.manifest.id === id);
+  if (found === undefined) throw new Error(`the generated registry has no ${id} half`);
+  return found;
+};
 
 /**
  * The dollars of a finished ferret's Insights row are made with the price list the row is signed with, also when its fold is still held
@@ -84,7 +88,7 @@ const world = async (catalog: readonly ModelPriceCatalog[]) => {
     stateAt: instantFromEpochMs(AT + 60_000),
   } as never);
   const ferrets = Object.assign(fake, {
-    harness: async (_ferret: FerretId) =>
+    reading: async (_ferret: FerretId) =>
       ({
         transcriptBytes: async () => ({
           format: 'claude',
@@ -101,8 +105,8 @@ const world = async (catalog: readonly ModelPriceCatalog[]) => {
   const logins = fakeLogins([sampleLogin('work')]);
   logins.setModelPrices(catalog);
   const h = await testHost({
-    plugins: [conversation, usage],
-    fakes: { ferrets, logins, vault: new FakeVault(), asks: new StubAsksV2(), mailbox: new FakeMailbox() },
+    plugins: [real('mailbox'), real('conversation'), real('usage')],
+    fakes: { ferrets, logins, vault: new FakeVault(), asks: new StubAsksV2() },
   });
   const row = async () => {
     await h.runJob('usage-ingest');

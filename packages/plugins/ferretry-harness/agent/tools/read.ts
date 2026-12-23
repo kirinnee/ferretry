@@ -41,6 +41,13 @@ function isBinaryFile(filepath: string, bytes: Uint8Array): boolean {
   return nonPrintable / bytes.length > 0.3;
 }
 
+/** The media type of a picture every wire takes (PNG, JPEG, GIF, WebP), from its first bytes; `undefined` for anything else. */
+export function imageMediaType(bytes: Uint8Array): string | undefined {
+  if (attachmentKind(bytes) !== 'image') return undefined;
+  const first = bytes[0];
+  return first === 0x89 ? 'image/png' : first === 0xff ? 'image/jpeg' : first === 0x47 ? 'image/gif' : 'image/webp';
+}
+
 /** Image / PDF kind from magic bytes, or undefined. */
 function attachmentKind(bytes: Uint8Array): 'image' | 'pdf' | undefined {
   const at = (i: number) => bytes[i] ?? -1;

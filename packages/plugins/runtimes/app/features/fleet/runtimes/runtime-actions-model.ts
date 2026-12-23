@@ -9,32 +9,9 @@
 
 import type { MoveConversation } from '@ferretry/core-ferrets/contract';
 import type { AccountChangeView, MachineView, RunningSession, RuntimeView } from '../../../../contract/index.ts';
-import {
-  type FleetApplyAuthority,
-  fleetRefusalExplanation,
-  type NameProblem,
-  runtimeNameProblem,
-} from '../../../lib/shell-ports.ts';
+import { type FleetApplyAuthority, fleetRefusalExplanation } from '../../../lib/shell-ports.ts';
 
 export type { MoveConversation };
-
-/** The sentence every rename shows: what it does NOT do. */
-export const RENAME_KEEPS_RUNNING = 'Running ferrets keep working — nothing restarts.';
-
-/** Why a new name for `runtime` cannot be used, or `null`. Its own name is not a clash, only a no-op. */
-export const renameProblem = (
-  value: string,
-  runtime: RuntimeView,
-  runtimes: readonly RuntimeView[],
-  machineName: string,
-): NameProblem | null => {
-  if (value === runtime.name) return { message: `It is already called ${runtime.name}.` };
-  return runtimeNameProblem(
-    value,
-    runtimes.filter(other => other.name !== runtime.name),
-    machineName,
-  );
-};
 
 /**
  * Why this browser may not rename or remove a runtime here, as one sentence, or `null` when it may (or

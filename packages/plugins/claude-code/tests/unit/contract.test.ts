@@ -33,6 +33,7 @@ describe('claude-code contract', () => {
     expect(manifest.hooks.takes.map(take => take.hook.name)).toEqual([
       'harnesses',
       'start.decide',
+      'logins.harness-programs',
       'runtimes.components.settings.claude',
       'runtimes.components.hooks.claude',
       'warden.dialog-rules.claude',

@@ -33,7 +33,7 @@ const optionLines = (option: PackModelOption): readonly string[] => {
   const named = option.named === undefined ? '' : ` · named ${ordinal(option.named)} in the prompt`;
   const quota = option.quota.state === 'unknown' ? '' : ` · quota ${option.quota.summary}`;
   return [
-    `${option.ready ? 'ready ' : 'cannot'} ${option.modelLabel} (${option.model})${effort} · ${option.runtime}${quota}${named}`,
+    `${option.ready ? 'ready ' : 'cannot'} ${option.modelLabel} (${option.model})${effort} · ${option.runtimeLabel === undefined ? option.runtime : `${option.runtimeLabel} (${option.runtime})`}${quota}${named}`,
     ...(option.refusal === undefined ? [] : [`       ${option.refusal.code}: ${option.refusal.message}`]),
     ...(option.command === undefined ? [] : [`       ${option.command}`]),
   ];

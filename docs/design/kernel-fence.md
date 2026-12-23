@@ -69,7 +69,7 @@ state-port reads do not depend on it.
 New observations are saved inside a narrow dirty epoch: flush `state/kernel/fence-departed.dirty` before the
 first data write, then remove and flush the marker only after the full pending union is durable. Failed saves
 retain both the loaded history and pending observations in memory and keep refusing until their union is saved.
-A dirty startup refuses all fenced reads until explicit trusted-history recovery or quarantine; merely rescanning
+The marker names the entries being saved, so a start after a crash finishes that save; only a damaged marker refuses all fenced reads until explicit trusted-history recovery or quarantine; merely rescanning
 declarations cannot recover already moved identities. Clean saves leave no marker, so normal restarts are unaffected.
 If a total write fault also prevents the marker, the process reports the risk and keeps refusing, but restarting
 can lose those unsaved sightings. Restore storage in-process; this ruled gap and the exact dirty-start remedy are

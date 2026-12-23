@@ -89,6 +89,8 @@ export interface ClaudeLoginFailure {
   readonly reason: string;
   readonly remedy: string;
   readonly lastCode?: HarnessLoginLastCode;
+  /** Claude's program is not on this machine. */
+  readonly missingTool?: true;
 }
 
 /** Where every Claude login starts. */
@@ -210,6 +212,7 @@ export function claudeProjection(base: HarnessLoginFlowBase, stage: ClaudeLoginS
       reason: stage.reason,
       remedy: stage.remedy,
       ...(stage.lastCode === undefined ? {} : { lastCode: stage.lastCode }),
+      ...(stage.missingTool === undefined ? {} : { missingTool: stage.missingTool }),
     };
   }
   return { harness: 'claude-code', ...base, state: 'starting' };

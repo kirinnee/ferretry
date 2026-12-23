@@ -138,6 +138,7 @@ import { launchMode } from '../session/peers/fleet.ts';
 import { STOP_UNCONFIRMED, withStampedLabel } from './restart-guards.ts';
 import { defaultHarnessKey } from './default-harness.ts';
 import { stageConversation } from './stage-conversation.ts';
+import { untypedStart, type UntypedStart } from './untyped-start.ts';
 import { chooseRunner, noteRunnerFallback } from './runner-choice.ts';
 import { runnerRefusal } from './runner-refusal.ts';
 import { resumeUnderCutOff } from '../session/resume/cut-off.ts';
@@ -424,6 +425,8 @@ export interface FerretsPorts {
   machineCredential?(harness: HarnessKey): Promise<MachineCredentialAnswer>;
   /** Passes a harness's `login-ended` hint to the kind that holds the login (`LoginKind.hintEnded`). Never throws, never awaited. */
   loginHint?(login: string): void;
+  /** Keeps why a start's first turn did not get into its pane, in closed words (`untyped-start.ts`): never a pane's or an error's text. */
+  untyped?(fields: UntypedStart['fields']): void;
   vault: Pick<VaultApi, 'childEnvironment' | 'stillAdmitted'>;
   asks: Pick<AsksApiV2, 'find'>;
 }
@@ -643,7 +646,7 @@ const refusedBy = (decision: { readonly reason: string; readonly code?: string }
 };
 
 /** The harness and login a runtime launches with, as Runtimes resolved them. */
-type RuntimeAccount = Pick<Extract<RuntimeStartResolution, { ok: true }>, 'harness' | 'login' | 'model'>;
+type RuntimeAccount = Pick<Extract<RuntimeStartResolution, { ok: true }>, 'harness' | 'login' | 'model' | 'runtime'>;
 
 /** The record signed in on `login` (none: a harness signed in on the machine itself): the one login a launch reads. */
 function withLogin(record: FerretRecord, login: string | undefined): FerretRecord {
@@ -878,8 +881,18 @@ export class FerretsService
    * one that has not finished — a revived ferret's previous `summary.md` is not its report while it works on.
    */
   async summary(ferret: FerretId): Promise<string | undefined> {
+    return await this.finishedSummary(ferret).catch(() => undefined);
+  }
+
+  /**
+   * `summary`, except that a `summary.md` that is there and cannot be read REJECTS instead of reading as none: a reader
+   * that tells a person "it reported nothing" must not say so about a file it could not open.
+   */
+  async finishedSummary(ferret: FerretId): Promise<string | undefined> {
     await this.ports.ready?.();
-    if (this.registry.get(ferret)?.state !== 'stopped' || this.ports.summaryText === undefined) return undefined;
+    // An archived ferret left memory but is stopped by definition: its record on disk says so, and a read brings nothing back.
+    const state = this.registry.get(ferret)?.state ?? (await this.ports.archived?.(ferret))?.state;
+    if (state !== 'stopped' || this.ports.summaryText === undefined) return undefined;
     return await this.ports.summaryText(ferret);
   }
 
@@ -1191,14 +1204,15 @@ export class FerretsService
     // the machine's DEFAULT runtime (v4 parity) and its login gate; with none, `defaultHarnessKey` picks the harness.
     const fallback = await this.defaultRuntimeFor(request);
     if (!fallback.ok) return fallback;
-    const runtimeName = request.runtime ?? fallback.value;
+    const asked = request.runtime ?? fallback.value;
     const resolved = await this.resolveRuntime(
-      runtimeName,
+      asked,
       { harness: request.harness, login: request.login },
       undefined,
       launchMode(request.options?.mode),
     );
     if (!resolved.ok) return resolved;
+    const runtimeName = resolved.value?.runtime ?? asked;
     const unserved = await this.ports.modelRefusal?.(runtimeName, request.options?.model);
     if (unserved !== undefined) return failed('unservable_model', unserved);
     request = withRuntimeModel(request, resolved.value?.model);
@@ -1651,7 +1665,7 @@ export class FerretsService
     if (found === undefined) return failed('failed', `no ferret `);
     const account = await this.resolveRuntime(
       found.runtime,
-      { harness: found.harness },
+      { harness: found.harness, relaunch: true },
       found.login,
       launchMode(effectiveMode(found, this.registry.detailsOf(found.id))),
     );
@@ -1768,7 +1782,7 @@ export class FerretsService
     // runtime that cannot serve refuses by name BEFORE a working pane is released.
     const account = await this.resolveRuntime(
       retargetedRecord.runtime,
-      { harness: retargetedRecord.harness },
+      { harness: retargetedRecord.harness, relaunch: true },
       retargetedRecord.login,
       launchMode(effectiveMode(retargetedRecord, this.registry.detailsOf(retargetedRecord.id))),
     );
@@ -2848,8 +2862,7 @@ export class FerretsService
     const session = this.ports.session;
     const admit = session?.admitFirstTurn;
     const handle = this.registry.get(ferret)?.handle as RunnerHandle | undefined;
-    const untyped = "the ferret's assigned task could not be typed into its pane, so it was not started";
-    const notTyped = failed('failed', untyped);
+    const notTyped = failed('failed', untypedStart(ferret).sentence);
     if (session === undefined || admit === undefined || session.settleFirstTurn === undefined)
       return failed('failed', "the ferret's first turn has no durable effect record, so it was not started");
     if (handle === undefined) return notTyped;
@@ -2859,6 +2872,7 @@ export class FerretsService
         handle,
         {
           text: turn.instruction,
+          starting: true,
           beforeWrite: async () => {
             admission = await admit(ferret, turn.prompt);
             // `settled` aborts this delivery at the exact pre-write boundary: a replay, never a second typing.
@@ -2870,7 +2884,7 @@ export class FerretsService
       // A runner that typed without asking first has typed a turn no ledger admitted: refused, never counted.
       if (admission !== 'perform') return notTyped;
       await session.settleFirstTurn(ferret, turn.prompt);
-    } catch {
+    } catch (error) {
       // Any admission but `perform` threw from `beforeWrite`, so the runner typed no key (it is read from the
       // admission, not the error, which a runner may wrap).
       if (admission === 'settled') return ok(ferret);
@@ -2881,7 +2895,9 @@ export class FerretsService
             ? "the ferret's first-turn record is held for a different task, so it was not started"
             : "the ferret's first turn began but never settled; it was not typed again, so the ferret was not started",
         );
-      return failed('failed', (await this.startExplained(ferret, runner, handle, said)) ?? untyped);
+      const untyped = untypedStart(ferret, error, await this.startExplained(ferret, runner, handle, said));
+      this.ports.untyped?.(untyped.fields);
+      return failed('failed', untyped.sentence);
     }
     return await this.settleStartup(ferret, runner, handle, said);
   }
@@ -3044,7 +3060,12 @@ export class FerretsService
    */
   private async resolveRuntime(
     runtime: string | undefined,
-    asked: { readonly harness?: HarnessKey | undefined; readonly login?: string | undefined },
+    asked: {
+      readonly harness?: HarnessKey | undefined;
+      readonly login?: string | undefined;
+      /** The name comes from a record, not from a person. */
+      readonly relaunch?: true;
+    },
     stored?: string,
     mode?: 'auto' | 'interactive',
   ): Promise<Result<RuntimeAccount | undefined, StartFailure>> {
@@ -3077,6 +3098,9 @@ export class FerretsService
       { ok: false, sentence: `could not check runtime ${runtime} in time; try again` },
     );
     if (!answer.ok) return failed('refused', answer.sentence);
+    // A record holds the stored name. Found by a name somebody GAVE, that runtime is another one that is only called the same now.
+    if (asked.relaunch === true && answer.runtime !== undefined)
+      return failed('refused', `there is no runtime ${runtime} on this machine any more; pick a runtime to continue`);
     if (asked.harness !== undefined && asked.harness !== answer.harness)
       return failed(
         'refused',

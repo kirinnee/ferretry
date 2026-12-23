@@ -53,18 +53,22 @@ export const CARRIED_SIGNATURE_PREFIX = 'carried-from-4:';
  * cache-write split, a transcript cut at 8 MiB). It is read again, newest first, and until it is it is shown as "not counted
  * again yet", never as a right number. Nothing is stored beside the signature: a stamp in a value that already exists is not a
  * shape change, so no table, column or schema version moves and no row is dropped.
+ *
+ * WHOEVER CORRECTS THE COUNTING RAISES THIS NUMBER. A proven row of the current rules is never replaced by a read that finds fewer
+ * tokens (a ferret's spend never falls); only a new version lets a row counted too high shrink. Without it a row counted wrongly
+ * under this version stands for ever.
  */
-export const INDEX_ROWS_RULES_VERSION = 2;
+const INDEX_ROWS_RULES_VERSION = 2;
 
 /** What a signature built under the current rules starts with. */
-export const CURRENT_RULES_PREFIX = `r${String(INDEX_ROWS_RULES_VERSION)}:`;
+const CURRENT_RULES_PREFIX = `r${String(INDEX_ROWS_RULES_VERSION)}:`;
 
 /**
  * The second stamp: a row built under the current rules whose figures are a FLOOR (a read to its end with a cache write that has no
  * split by lifetime, a record that could not be read, an earlier conversation not counted). Its tokens and its known dollars are
  * stored as they are and the row says "at least". It is the same free-text signature, so no shape moves.
  */
-export const FLOOR_RULES_PREFIX = `r${String(INDEX_ROWS_RULES_VERSION)}f:`;
+const FLOOR_RULES_PREFIX = `r${String(INDEX_ROWS_RULES_VERSION)}f:`;
 
 /** Whether a stored signature was built under the current counting rules (a bare hash and a carried one were not). */
 export function isCurrentRulesSignature(signature: string): boolean {
@@ -180,6 +184,9 @@ export interface AnalyticsIngestedMarker {
   readonly signature: string;
   /** `true` when the stored row carries a proven token total, so its transcript need not be read again. */
   readonly hasUsage: boolean;
+  /** The stored row's token total and end time: a read that finds FEWER tokens at the same end time does not replace a proven row. */
+  readonly tokens?: number | null;
+  readonly finishedAt?: string;
 }
 
 /** Opening an existing analytics index: keep it, or throw it away and rebuild. */

@@ -8,17 +8,21 @@
  * (never a clean 0), and a request on a model with no price is said, never counted as nothing.
  */
 import { expect, test } from 'bun:test';
-import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
-import type { FerretId, TurnUsage } from '@ferretry/core-ferrets/contract';
-import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
-import { FakeMailbox } from '@ferretry/core-mailbox/contract/testing';
-import { FakeVault } from '@ferretry/core-vault/contract/testing';
-import { fixedClock, testHost } from '@ferretry/kernel/testing';
-import conversation from '@ferretry/plugin-conversation/daemon';
-import type { ModelPriceCatalog } from '@ferretry/plugin-logins/contract';
-import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import { instantFromEpochMs } from '@ferretry/std';
-import usage from '../../../daemon/index.ts';
+import type { ModelPriceCatalog } from '../../../../../plugins/logins/contract/index.ts';
+import { fakeLogins, sampleLogin } from '../../../../../plugins/logins/contract/testing/index.ts';
+import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
+import type { FerretId, TurnUsage } from '../../../../ferrets/contract/index.ts';
+import { FakeFerrets, ferretId } from '../../../../ferrets/contract/testing/index.ts';
+import { FakeVault } from '../../../../vault/contract/testing/index.ts';
+import { daemonImplementations } from '../../../src/generated/plugins.ts';
+import { fixedClock, testHost } from '../../../testing/index.ts';
+
+const real = (id: string) => {
+  const found = daemonImplementations.find(implementation => implementation.manifest.id === id);
+  if (found === undefined) throw new Error(`the generated registry has no ${id} half`);
+  return found;
+};
 
 const stamp = (n: number) => instantFromEpochMs(Date.UTC(2026, 11, 20, 9) + n * 1_000);
 
@@ -85,13 +89,14 @@ async function boot(specs: readonly Spec[]) {
     else fake.forgetTurnUsage(id);
   }
   // No `transcriptBytes` on the harness: Conversation answers 'unsupported'.
-  const ferrets = Object.assign(fake, { harness: async (_id: FerretId) => ({}) as never });
+  const ferrets = Object.assign(fake, { reading: async (_id: FerretId) => ({}) as never });
   const logins = fakeLogins([sampleLogin('work')]);
   logins.setModelPrices(CATALOGS);
   const h = await testHost({
-    plugins: [conversation, usage],
+    // The REAL Mailbox, Conversation and Usage halves as the generated registry builds them (Usage needs Conversation, built before it).
+    plugins: [real('mailbox'), real('conversation'), real('usage')],
     clock: fixedClock(stamp(100)),
-    fakes: { ferrets, logins, vault: new FakeVault(), asks: new StubAsksV2(), mailbox: new FakeMailbox() },
+    fakes: { ferrets, logins, vault: new FakeVault(), asks: new StubAsksV2() },
     config: { 'usage.yaml': { budgets: { work: { daily: { trigger: 10, hard: 20 } } }, timeZone: 'UTC' } },
   });
   type Standing = {

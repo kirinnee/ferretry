@@ -35,6 +35,8 @@ export interface SessionSpendDeps {
   readonly rates: () => Promise<readonly AnalyticsPricingRate[]>;
   readonly nowMs: () => number;
   readonly yieldToLoop: () => Promise<void>;
+  /** Whether a ferret's figures come from its tool's usage report (which counts no prompts). */
+  readonly toolReport?: (session: string) => boolean;
 }
 
 /** What one session spent, by 15-minute bucket and model (see `FerretFold.windows`), as last read. */
@@ -56,6 +58,10 @@ interface Entry {
   readonly recheckMs: number;
   /** Read to the END of what there is to read (whatever else makes the figures a floor): a finished ferret is then not read again. */
   readonly toEnd?: boolean;
+  /** The fold is a tool's usage report (its prompts are not counted: the fold opens one turn for the whole report). */
+  readonly toolReport?: boolean;
+  /** The read paused at a record that is not whole (a last line still being written, or too large): what came before is counted. */
+  readonly paused?: boolean;
 }
 
 /**
@@ -159,11 +165,6 @@ export class SessionSpendReader {
     return this.#entries.get(session)?.windows;
   }
 
-  /** The one model a session's requests ran on, as last read (`undefined`: more than one, or not all still on record). */
-  modelOf(session: string): string | undefined {
-    return this.#entries.get(session)?.model;
-  }
-
   /**
    * What a session spent, read to its END now and not by the background reader's queue: the Insights index asks this of a finished
    * ferret, once, and wants a figure or a refusal, never a 'not read yet'. It takes the same bites with the same fold as the
@@ -191,9 +192,25 @@ export class SessionSpendReader {
           spend: { status: 'unreadable', note: 'Its transcript was changed while it was read.' },
           model: undefined,
         };
-      if (entry.spend.status !== 'partial') return { spend: entry.spend, model: entry.model };
+      if (entry.spend.status !== 'partial')
+        return { spend: entry.spend, model: entry.model, ...(entry.toolReport === true ? { toolReport: true } : {}) };
       // Read to its end, though a floor: no more bites make it exact.
-      if (entry.toEnd === true) return { spend: entry.spend, model: entry.model, toEnd: true };
+      if (entry.toEnd === true)
+        return {
+          spend: entry.spend,
+          model: entry.model,
+          toEnd: true,
+          ...(entry.toolReport === true ? { toolReport: true } : {}),
+        };
+      // A pause at a record that is not whole (the last line may arrive a moment later): what was read is a floor, and it is read again.
+      if (entry.paused === true)
+        return {
+          spend: entry.spend,
+          model: entry.model,
+          toEnd: true,
+          again: true,
+          ...(entry.toolReport === true ? { toolReport: true } : {}),
+        };
       const at = entry.offset ?? 0;
       if (at <= last) return { spend: entry.spend, model: entry.model };
       last = at;
@@ -339,6 +356,8 @@ export class SessionSpendReader {
       },
       checkedAt,
       recheckMs,
+      ...(this.deps.toolReport?.(session) === true ? { toolReport: true } : {}),
+      ...(read.stalled === true && fold.offset > 0 ? { paused: true } : {}),
       // READ TO ITS END, though a floor, but never while the launch history was not known: that read must be made again.
       toEnd:
         whole ||

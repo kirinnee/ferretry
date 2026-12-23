@@ -489,6 +489,8 @@ read-only door (an archived ferret stays archived), newest first, a bounded numb
 - `results[].atLeast: true` (raw rows): this row's figures are a floor. Absent on an exact row.
 - `scope.atLeast`: how many of the **matched** sessions are such rows. A reader shows "~at least" beside every total of the answer when it
   is above zero. Zero when none; absent from a daemon older than the field. Summed across machines when every machine reports it.
+- **Open:** other readers of a finished row (the Board's `spentToday`, the quota spend and the pack medians) take a floor row's dollars as
+  exact; they are better than nothing but do not say "at least" yet.
 - **Open:** archived ferrets are not priced again after a price edit (the old price stays, as before this change). The words "keep their
   old price" should cover them too once the page says it.
 - A re-read that is **refused** (the transcript is gone, or cannot be read to its end) never replaces the old row: it stays as it was,

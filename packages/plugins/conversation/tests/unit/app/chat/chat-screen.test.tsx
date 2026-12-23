@@ -406,6 +406,58 @@ describe('the slot above the composer, as the screen feeds it', () => {
   });
 });
 
+describe('the slot above the composer: a message held by the machine', () => {
+  test('a spoken message that only the machine’s queue holds (no ledger row yet) is handed over by its id, so Voice can drop its grey line', async () => {
+    const seen: Record<string, unknown>[] = [];
+    const client = daemon(() => '[10:11:12] assistant/message: Busy on the last turn.');
+    client.on(QUEUE, () => ({
+      messages: [
+        {
+          v: 1,
+          id: 'stream-1:2',
+          sender: 'human',
+          text: '(voice) Okay.',
+          attachmentIds: [],
+          state: 'queued',
+          stateAt: '2026-11-04T11:00:00.000Z',
+          revision: 1,
+          enqueuedAt: '2026-11-04T11:00:00.000Z',
+        },
+      ],
+    }));
+    const view = await mount(
+      <ConversationClientProvider client={client}>
+        <WithSlotPanels
+          slots={{
+            'conversation.above-composer': [
+              {
+                plugin: 'probe',
+                id: 'above',
+                view: props => {
+                  seen.push(props);
+                  return null;
+                },
+              },
+            ],
+          }}
+        >
+          <SyncedChatScreen client={client} params={{ ferret: 'shared' }} />
+        </WithSlotPanels>
+      </ConversationClientProvider>,
+    );
+    views.push(view);
+    await waitFor(
+      () =>
+        seen.some(props =>
+          (props['sends'] as { sendId: string }[] | undefined)?.some(send => send.sendId === 'stream-1:2'),
+        ),
+      'the queued message to reach the slot by its id',
+      () => JSON.stringify(seen.at(-1)),
+    );
+    expect(JSON.stringify(seen)).not.toContain('Okay.');
+  });
+});
+
 describe('the toolbar turn word, as the screen feeds it', () => {
   const PROMPT = 'GET /v1/ferrets/:ferretId/prompt';
 
