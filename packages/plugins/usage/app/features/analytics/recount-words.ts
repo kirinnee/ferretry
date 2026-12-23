@@ -46,20 +46,33 @@ export function keepsOldPriceLine(reports: readonly RecountReport[]): string | n
   } conversation cannot be read.`;
 }
 
+/** "3 sessions are counted at least: part of their figures is not known." (the floor the totals then carry as "at least"). */
+export function atLeastLine(reports: readonly RecountReport[]): string | null {
+  const counted = addReports(reports);
+  if (counted.total === 0) return null;
+  const one = counted.total === 1;
+  return `${atLeast(counted)}${String(counted.total)} ${one ? 'session is' : 'sessions are'} counted at least: part of ${
+    one ? 'its figures is' : 'their figures is'
+  } not known.`;
+}
+
 /** What the closed "About these numbers" says in its heading: the counts, short. `null` when there is nothing to say. */
 export function notesSummary(parts: {
   readonly recount: readonly RecountReport[];
   readonly keeps: readonly RecountReport[];
+  readonly floor: readonly RecountReport[];
   readonly justEnded: number;
 }): string | null {
   const recount = addReports(parts.recount);
   const keeps = addReports(parts.keeps);
+  const floor = addReports(parts.floor);
   const least = (counted: CountedReports): string => (counted.silent ? 'at least ' : '');
   const words = [
     ...(recount.total > 0 ? [`${least(recount)}${String(recount.total)} not counted again yet`] : []),
     ...(keeps.total > 0
       ? [`${least(keeps)}${String(keeps.total)} ${keeps.total === 1 ? 'keeps' : 'keep'} an old price`]
       : []),
+    ...(floor.total > 0 ? [`${least(floor)}${String(floor.total)} counted at least`] : []),
     ...(parts.justEnded > 0 ? [`${String(parts.justEnded)} just ended`] : []),
   ];
   if (words.length === 0) return null;

@@ -271,6 +271,13 @@ export const AnalyticsRawSessionSchema = z.object({
    * source is gone. Absent otherwise, and from a daemon older than the field. A different reason from `countedOldWay`.
    */
   keepsOldPrice: z.boolean().optional(),
+  /**
+   * `true` when this row's figures are a FLOOR ("at least"): the session was read to its end but part of it could not be counted exactly
+   * (a cache write with no split by lifetime, a record that could not be read, an earlier conversation not counted, a tool that reports
+   * no prompts). Its tokens and the dollars that ARE known stand; the true figure is higher. Absent on an exact row and from a daemon
+   * older than the field.
+   */
+  atLeast: z.boolean().optional(),
   turns: z.number().finite().nonnegative().nullable(),
   durationMs: z.number().finite().nonnegative().nullable(),
   /** See the aggregate measure. Defaulted on read for the same older-daemon reason. */
@@ -361,6 +368,11 @@ const AnalyticsResponseBaseShape = {
      * conversation can no longer be read: `keepsOldPrice` rows. Zero when none; absent from a daemon older than the field.
      */
     keepsOldPrice: NonNegativeIntegerSchema.optional(),
+    /**
+     * How many of the `matched` sessions hold figures that are a floor ("at least"). A reader shows "~at least" beside the total when it
+     * is above zero. Zero when none; absent from a daemon older than the field ("not reported", never zero).
+     */
+    atLeast: NonNegativeIntegerSchema.optional(),
     /**
      * The instants a range resolved to when the daemon answered, half-open. Present exactly when the
      * query carried a range, so a relative `[7d]` can be drawn on an axis without guessing the clock.

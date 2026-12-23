@@ -1,7 +1,8 @@
 import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
 import type { AnalyticsPricingRate, SessionSpend } from '../../../contract/index.ts';
+import type { WholeSpend } from '../analytics/spend-fold.ts';
 import { costOfFolds } from './figures.ts';
-import type { Budget, FoldReads } from './fold-reads.ts';
+import { type Budget, type FoldReads, HISTORY_NOT_KNOWN } from './fold-reads.ts';
 import type { FerretFold } from './fold-state.ts';
 
 /**
@@ -53,6 +54,8 @@ interface Entry {
   readonly spend: SessionSpend;
   readonly checkedAt: number;
   readonly recheckMs: number;
+  /** Read to the END of what there is to read (whatever else makes the figures a floor): a finished ferret is then not read again. */
+  readonly toEnd?: boolean;
 }
 
 /**
@@ -165,12 +168,20 @@ export class SessionSpendReader {
    * What a session spent, read to its END now and not by the background reader's queue: the Insights index asks this of a finished
    * ferret, once, and wants a figure or a refusal, never a 'not read yet'. It takes the same bites with the same fold as the
    * background reader and so counts the same number; a transcript that cannot be read to its end in {@link SPEND_LIMITS}.wholeRounds
-   * bites is `partial`, which the index refuses to store as a total.
+   * bites is `partial`, which the index refuses to store as a total. `catalog` is the price list the row is signed with, so its
+   * dollars are made with that very list: a fold held in memory that was priced with another one is read again from its start.
    */
-  async readWhole(session: string): Promise<{ readonly spend: SessionSpend; readonly model: string | undefined }> {
-    const catalog = await this.deps.rates().catch(() => undefined);
-    if (catalog === undefined)
-      return { spend: { status: 'unreadable', note: 'The price list could not be read.' }, model: undefined };
+  async readWhole(session: string, catalog: readonly AnalyticsPricingRate[]): Promise<WholeSpend> {
+    const otherwise = async (): Promise<boolean> => await this.deps.reads.pricedOtherwise(session as FerretId, catalog);
+    if (await otherwise()) this.deps.reads.forget(session);
+    const read = await this.#toItsEnd(session, catalog);
+    // Another reader was in the middle of this ferret with another list: no figure this time, never one signed with the wrong list.
+    return (await otherwise())
+      ? { spend: { status: 'unreadable', note: 'The price list changed while it was read.' }, model: undefined }
+      : read;
+  }
+
+  async #toItsEnd(session: string, catalog: readonly AnalyticsPricingRate[]): Promise<WholeSpend> {
     let last = -1;
     for (let round = 0; round < SPEND_LIMITS.wholeRounds; round += 1) {
       await this.#one(session, catalog, false, false);
@@ -181,6 +192,8 @@ export class SessionSpendReader {
           model: undefined,
         };
       if (entry.spend.status !== 'partial') return { spend: entry.spend, model: entry.model };
+      // Read to its end, though a floor: no more bites make it exact.
+      if (entry.toEnd === true) return { spend: entry.spend, model: entry.model, toEnd: true };
       const at = entry.offset ?? 0;
       if (at <= last) return { spend: entry.spend, model: entry.model };
       last = at;
@@ -192,6 +205,15 @@ export class SessionSpendReader {
   /** When the read the cells of a session come from BEGAN (epoch ms); `undefined` when it has not been read. */
   readAtOf(session: string): number | undefined {
     return this.#entries.get(session)?.checkedAt;
+  }
+
+  /**
+   * Whether the last read went to the END of what there is to read. Two different things: READ TO ITS END, and EXACT. A cache write
+   * with no split by lifetime, or a record that could not be read, makes the figures a floor for good; it does not make the read
+   * unfinished.
+   */
+  reachedEndOf(session: string): boolean {
+    return this.#entries.get(session)?.toEnd === true;
   }
 
   /** Whether a session is waiting for, or being read by, the background reader. */
@@ -317,6 +339,14 @@ export class SessionSpendReader {
       },
       checkedAt,
       recheckMs,
+      // READ TO ITS END, though a floor, but never while the launch history was not known: that read must be made again.
+      toEnd:
+        whole ||
+        (!read.limited &&
+          !read.stalled &&
+          !lostProgress &&
+          fold.offset >= fold.size &&
+          !HISTORY_NOT_KNOWN.has(fold.launchesWhy ?? '')),
     });
     // A bite that stopped short continues behind everything else asked for.
     if (again && !whole && read.limited && !read.stalled && progressed) this.#enqueue(session);

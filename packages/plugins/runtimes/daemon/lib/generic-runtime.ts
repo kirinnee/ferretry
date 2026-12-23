@@ -47,7 +47,7 @@ import { slugName } from './account/document.ts';
 import { freeName } from './account/import.ts';
 import { isRuntimeName } from './account/schema.ts';
 import { supportedKindOfKey, supportedKinds } from './harness-kind.ts';
-import type { createRuntimesApi } from './service/runtimes-api.ts';
+import { type createRuntimesApi, FALLBACK_DEFAULT_RUNTIME } from './service/runtimes-api.ts';
 import { InstallProgress } from './install-progress.ts';
 import { scrubInstallOutput } from './service/install-output.ts';
 import { FleetProposalStore, type FleetProposalRecord } from './service/proposals.ts';
@@ -436,6 +436,15 @@ export class GenericRuntimes {
     }
     return rows;
   }
+  /**
+   * The default when it is a tool of its own: the saved name, else `claude-default`, the one name a machine that saved none starts on.
+   * The account side does not see this file, so without this a start that names nothing would skip the person's own runtime for one
+   * derived from another login. Read from the files alone: no login is asked before the start's own gate.
+   */
+  private nativeDefault(): RuntimeId | undefined {
+    const name = this.deps.kernel.config.file(runtimesConfig)?.defaultRuntime ?? FALLBACK_DEFAULT_RUNTIME;
+    return this.nativeFile(name) ? (name as RuntimeId) : undefined;
+  }
   api(base: RuntimeApi): RuntimeApi {
     const list = async () => {
       const generic = await this.views();
@@ -475,12 +484,9 @@ export class GenericRuntimes {
         }
         return [...(await base.listFor(logins)).filter(row => !this.nativeFile(row.id)), ...generic];
       },
-      default: async () => {
-        const name = this.deps.kernel.config.file(runtimesConfig)?.defaultRuntime;
-        return name !== undefined && this.nativeFile(name) ? (name as RuntimeId) : await base.default();
-      },
+      default: async () => this.nativeDefault() ?? (await base.default()),
       resolve: async (name, harness) => {
-        name ??= this.deps.kernel.config.file(runtimesConfig)?.defaultRuntime as RuntimeId | undefined;
+        name ??= this.nativeDefault();
         if (name === undefined || !this.nativeFile(name)) return await base.resolve(name, harness);
         try {
           const file = this.file(name);

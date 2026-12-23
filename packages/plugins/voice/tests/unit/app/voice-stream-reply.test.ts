@@ -393,7 +393,7 @@ describe('what barge-in hears of the microphone', () => {
         onEnded: () => undefined,
         onMicFailed: () => undefined,
       },
-      { onMicUnit: samples => void heard.push(samples) },
+      { muted: false, onMicUnit: samples => void heard.push(samples) },
     );
     listeners.onOpen?.();
     await Promise.resolve();

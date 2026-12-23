@@ -12,6 +12,7 @@ import {
   type LoginTimeline,
   snapshotFold,
 } from './fold-state.ts';
+import { analyticsPricingCatalogFingerprint } from '../analytics/store.ts';
 import { foldEvents } from './turn-fold.ts';
 
 /** The one bounded, disposable in-memory cache shared by both consumers. */
@@ -109,6 +110,12 @@ const LAUNCHES_UNREADABLE =
 /** Why a session is partial when its launches kept changing while it was read: the transcript and the history may not agree. */
 const LAUNCHES_CHANGED =
   'Figures are a floor: the ferret’s launches changed while it was being read, so the transcript read and its launch history may not agree.';
+/**
+ * The reasons that mean the HISTORY was not known when a ferret was read (not that something is missing for good): such a read is
+ * not the end of the matter, whatever its transcript says, because the money it counted may sit on the wrong login and a read after
+ * the history can be read puts it right. `EARLIER_NOT_COUNTED` is not one of them: that is settled, a floor for good.
+ */
+export const HISTORY_NOT_KNOWN: ReadonlySet<string> = new Set([LAUNCHES_UNREADABLE, LAUNCHES_CHANGED]);
 const capacityNote =
   'Reading paused: this fold reached its bounded memory share. Figures are a floor for the validated prefix.';
 
@@ -195,6 +202,15 @@ export class FoldReads {
       this.#stateOf(fold),
       generationKey(timeline),
     ]);
+  }
+
+  /**
+   * Whether the fold held of this ferret has a page that was priced with another list than `catalog`: a reader that must state
+   * dollars at this list (the Insights index signs its row with it) then asks for a fresh read.
+   */
+  async pricedOtherwise(ferret: FerretId, catalog: readonly AnalyticsPricingRate[]): Promise<boolean> {
+    const fold = await this.deps.store.read(ferret);
+    return fold !== undefined && fold.offset > 0 && fold.pricedWith !== analyticsPricingCatalogFingerprint(catalog);
   }
 
   forget(ferret: string): void {
@@ -285,6 +301,7 @@ export class FoldReads {
       this.deps.store.remove?.(ferret);
       fold = emptyFold();
     }
+    const priceList = analyticsPricingCatalogFingerprint(catalog);
     const stalledAt = this.#stalled.get(ferret);
     const backoff = !fresh && stalledAt !== undefined && this.deps.nowMs() - stalledAt.at < STALLED_RETRY_MS;
     const exhausted = (): boolean => budget.bytes <= 0 || this.deps.nowMs() >= budget.deadline;
@@ -354,6 +371,7 @@ export class FoldReads {
       fold.ownerCreatedAt = read.ownerCreatedAt;
       fold.incompleteUsage ||= read.incompleteUsage === true;
       fold.attributedWith = attributionOf(timeline);
+      fold.pricedWith = fold.offset === 0 || fold.pricedWith === priceList ? priceList : 'several';
       if (read.events.length > 0) this.#newState(fold);
       foldEvents(fold, read.events, catalog, timeline, this.deps.nowMs());
       const moved = read.end - read.from;

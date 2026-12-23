@@ -7,7 +7,12 @@ import type { AnalyticsRequest } from '../../../app/features/analytics/analytics
 import { readAnalyticsWindow } from '../../../app/features/analytics/analytics-overview-load.ts';
 import { AnalyticsOverviewPage } from '../../../app/features/analytics/analytics-overview-page.tsx';
 import { AnalyticsQueryPage } from '../../../app/features/analytics/analytics-query-page.tsx';
-import { keepsOldPriceLine, notesSummary, recountLine } from '../../../app/features/analytics/recount-words.ts';
+import {
+  atLeastLine,
+  keepsOldPriceLine,
+  notesSummary,
+  recountLine,
+} from '../../../app/features/analytics/recount-words.ts';
 import { aggregateResponse, group } from './support/analytics-query-fixtures.ts';
 import { rawResponse, rawRow } from './support/analytics-rows.ts';
 import { fakeClient } from './support/client.ts';
@@ -50,6 +55,17 @@ describe('the words', () => {
   });
 });
 
+describe('the words about figures that are a floor', () => {
+  it('says how many sessions are counted at least, and is gone at 0 or when not reported', () => {
+    expect(atLeastLine([3])).toBe('3 sessions are counted at least: part of their figures is not known.');
+    expect(atLeastLine([1])).toBe('1 session is counted at least: part of its figures is not known.');
+    expect(atLeastLine([0])).toBeNull();
+    expect(atLeastLine([undefined])).toBeNull();
+    expect(atLeastLine([2, undefined])).toContain('At least 2 sessions are counted at least');
+    expect(atLeastLine([2, 4])).toContain('6 sessions are counted at least');
+  });
+});
+
 describe('the words about a price that is kept', () => {
   it('says how many sessions keep their old price and why, and is gone at 0 or when not reported', () => {
     expect(keepsOldPriceLine([3])).toBe('3 sessions keep their old price: their conversation cannot be read.');
@@ -61,12 +77,14 @@ describe('the words about a price that is kept', () => {
   });
 
   it('puts the counts in the heading of the closed fold, short, and has none when there is nothing to say', () => {
-    expect(notesSummary({ recount: [2], keeps: [3], justEnded: 1 })).toBe(
-      '2 not counted again yet · 3 keep an old price · 1 just ended',
+    expect(notesSummary({ recount: [2], keeps: [3], floor: [4], justEnded: 1 })).toBe(
+      '2 not counted again yet · 3 keep an old price · 4 counted at least · 1 just ended',
     );
-    expect(notesSummary({ recount: [0], keeps: [1], justEnded: 0 })).toBe('1 keeps an old price');
-    expect(notesSummary({ recount: [2, undefined], keeps: [], justEnded: 0 })).toBe('At least 2 not counted again yet');
-    expect(notesSummary({ recount: [0], keeps: [undefined], justEnded: 0 })).toBeNull();
+    expect(notesSummary({ recount: [0], keeps: [1], floor: [0], justEnded: 0 })).toBe('1 keeps an old price');
+    expect(notesSummary({ recount: [2, undefined], keeps: [], floor: [], justEnded: 0 })).toBe(
+      'At least 2 not counted again yet',
+    );
+    expect(notesSummary({ recount: [0], keeps: [undefined], floor: [undefined], justEnded: 0 })).toBeNull();
   });
 });
 
@@ -101,6 +119,24 @@ describe('reading the count of a window', () => {
       );
     }, DAYS);
     expect(read.countedOldWay).toBe(5);
+  });
+
+  it('counts the sessions that hold a floor the same way: the flagged rows of the window, a day’s own count', async () => {
+    const floor = (id: string, day: string) => rawRow({ id, day, atLeast: true });
+    const rows = [floor('f1', '2026-12-22'), floor('f2', '2026-12-03'), rawRow({ id: 'x', day: '2026-12-22' })];
+    const month = await readAnalyticsWindow(
+      async query => ({ ...rawResponse(rows, query), scope: { ...rawResponse(rows, query).scope, atLeast: 2 } }),
+      DAYS,
+    );
+    expect(month.atLeast).toBe(1);
+    const days = await readAnalyticsWindow(async query => {
+      if (query.startsWith('sum by (day)'))
+        return aggregateResponse(query, [group({ day: '2026-12-22' })], { groupBy: ['day'], metric: 'cost_usd' });
+      const base = rawResponse([], query, query.includes('-*'));
+      return { ...base, scope: { ...base.scope, atLeast: query.includes('-*') ? 9 : 2 } };
+    }, DAYS);
+    expect(days.atLeast).toBe(4);
+    expect((await readAnalyticsWindow(async query => rawResponse(rows, query), DAYS)).atLeast).toBeUndefined();
   });
 
   it('counts the sessions that keep their price the same way, apart from the others', async () => {
@@ -203,6 +239,42 @@ describe('the pages', () => {
     expect(textOf(noted(renderer, 'recount')[0])).toContain('1 session is not counted again yet');
     expect(noted(renderer, 'keeps-old-price').length).toBe(1);
     expect(textOf(noted(renderer, 'keeps-old-price')[0])).toContain('1 session keeps its old price');
+  });
+
+  it('says "at least" before the cost, and in the row of a top session whose figures are a floor, and has a note', async () => {
+    const request: AnalyticsRequest = async (_daemon, query) => {
+      const response = rawResponse(
+        [
+          rawRow({ id: 'f', day: '2026-12-22', atLeast: true, label: 'Floor ferret' }),
+          rawRow({ id: 'x', day: '2026-12-22', label: 'Exact one' }),
+        ],
+        query,
+      );
+      return { ...response, scope: { ...response.scope, atLeast: 1 } } as AnalyticsResponse;
+    };
+    const renderer = mount(
+      <AnalyticsOverviewPage
+        machines={[{ connection: daemonA, name: 'studio' }]}
+        requestAnalytics={request}
+        now={NOW}
+      />,
+    );
+    await pass();
+    await openAll(renderer);
+    const cost = renderer.root.findAll(node => node.props['data-analytics-figure'] === 'Equivalent API cost')[0]!;
+    expect(textOf(cost)).toContain('at least $2.00');
+    expect(textOf(noted(renderer, 'at-least')[0])).toContain('1 session is counted at least');
+    const rows = renderer.root.findAll(node => node.props['data-top-session'] !== undefined);
+    const text = (id: string) => textOf(rows.find(row => row.props['data-top-session'] === id));
+    expect(text('f')).toContain('at least ');
+    expect(text('x')).not.toContain('at least ');
+  });
+
+  it('has no "at least" on the cost when no session is a floor', async () => {
+    const renderer = overview(0);
+    await pass();
+    const cost = renderer.root.findAll(node => node.props['data-analytics-figure'] === 'Equivalent API cost')[0]!;
+    expect(textOf(cost)).not.toContain('at least');
   });
 
   it('has no fold at 0, and none for a daemon that does not say', async () => {

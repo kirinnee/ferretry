@@ -316,6 +316,7 @@ export function queryAnalyticsRecords(
       indexed: options.running === undefined ? options.index.sessions : records.length,
       matched: matched.length,
       countedOldWay: matched.filter(record => record.countedOldWay === true).length,
+      atLeast: matched.filter(record => record.atLeast === true).length,
       ...(window === undefined
         ? {}
         : { window: { from: new Date(window.from).toISOString(), to: new Date(window.to).toISOString() } }),

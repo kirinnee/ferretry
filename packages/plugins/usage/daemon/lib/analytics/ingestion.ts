@@ -9,8 +9,9 @@ import {
   type AnalyticsStoredSession,
   analyticsIngestSignature,
   analyticsPricingCatalogFingerprint,
-  isCarriedSignature,
+  floorSignature,
   isCurrentRulesSignature,
+  sameSignature,
 } from './store.ts';
 import { type AnalyticsTranscriptFold, foldAnalyticsTurns } from './turn-fold.ts';
 
@@ -41,7 +42,12 @@ export type AnalyticsIngestCandidate = Omit<
 /** Every session the daemon holds durable documents for, parsed but unjudged. */
 /** A session's transcript, read and folded off the event loop: the fold alone comes back. */
 interface AnalyticsTranscriptFoldSource {
-  foldFor(sessionId: string, aliasGroups: readonly AnalyticsModelAliasGroup[]): Promise<AnalyticsTranscriptFold>;
+  /** `catalog` is the price list the pass signs its rows with: dollars the fold states must be made with that very list. */
+  foldFor(
+    sessionId: string,
+    aliasGroups: readonly AnalyticsModelAliasGroup[],
+    catalog: readonly AnalyticsPricingRate[],
+  ): Promise<AnalyticsTranscriptFold>;
 }
 
 /** What a stopped session's own documents add to its summary: read for a session that is DUE, never for the whole fleet. */
@@ -551,7 +557,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
 
     const stale = admitted.filter(entry => {
       const marker = stored.get(entry.session.id);
-      return !(marker?.signature === entry.signature && marker.hasUsage);
+      return !(sameSignature(marker?.signature, entry.signature) && marker?.hasUsage === true);
     });
     // Read only when something could be deferred, so a pass with nothing stale reads the clock once.
     const nowMs = stale.length === 0 ? 0 : passNowMs();
@@ -561,13 +567,19 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
       // A row counted the old way (or carried from schema 4) never matches the new signature, yet a refused re-fold of it stands
       // for the same wait.
       return !(
-        (marker?.signature === entry.signature || countedTheOldWay(marker)) &&
+        (sameSignature(marker?.signature, entry.signature) || countedTheOldWay(marker)) &&
         refused?.signature === entry.signature &&
         nowMs - refused.atMs < REFUSAL_RETRY_MS
       );
     });
 
-    const due = pending.slice(0, Math.max(1, this.parts.readsPerPass ?? pending.length));
+    // A ferret that ended during a long recount is counted BEFORE the old rows: the rows never stored come first, the newest ended
+    // first among them (the live list is oldest first). With 3,000 rows waiting it would otherwise show no figures for a quarter hour.
+    const endedAt = (entry: AdmittedCandidate): number =>
+      Date.parse(String(entry.session.finishedAt ?? entry.session.createdAt));
+    const never = (entry: AdmittedCandidate): number => (stored.has(entry.session.id) ? 1 : 0);
+    const ordered = [...pending].sort((a, b) => never(a) - never(b) || (endedAt(b) || 0) - (endedAt(a) || 0));
+    const due = ordered.slice(0, Math.max(1, this.parts.readsPerPass ?? ordered.length));
     let sourceErrors = 0;
     let usageRefused = 0;
     const rows: AnalyticsStoredSession[] = [];
@@ -587,26 +599,9 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
         const kept =
           entry !== undefined && result.row.usageRefusal !== null && countedTheOldWay(stored.get(entry.session.id));
         if (result.row.usageRefusal !== null && !kept) usageRefused += 1;
-        if (!kept) {
-          const historical =
-            entry !== undefined && isCarriedSignature(stored.get(entry.session.id)?.signature ?? '')
-              ? this.parts.store.row(entry.session.id)
-              : undefined;
-          // A successful re-fold refreshes evidence, never the carried receipt or the snapshot that explains it.
-          const row =
-            historical !== undefined && historical.raw.equivalentApiCostUsdMicros !== null
-              ? {
-                  ...result.row,
-                  raw: {
-                    ...result.row.raw,
-                    equivalentApiCostUsdMicros: historical.raw.equivalentApiCostUsdMicros,
-                    pricingModel: historical.raw.pricingModel,
-                  },
-                  pricing: historical.pricing,
-                }
-              : result.row;
-          rows.push(row);
-        }
+        // A read that succeeds replaces the row WHOLE: tokens and dollars are one reading (a carried row's old dollars beside
+        // freshly counted tokens was a mixed row, right tokens with the old price and the mark lost).
+        if (!kept) rows.push(result.row);
         if (entry === undefined) continue;
         if (result.row.usageRefusal !== null && (kept || READ_REFUSALS.has(result.row.usageRefusal)))
           this.refusals.set(entry.session.id, { signature: entry.signature, atMs: nowMs });
@@ -654,7 +649,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     const aliasGroups = analyticsCatalogAliasGroups(catalog);
     const { id } = entry.session;
     const documents = await this.parts.candidates.evidence?.(id).catch(() => undefined);
-    const folded = await this.parts.folds.foldFor(id, aliasGroups).catch(() => undefined);
+    const folded = await this.parts.folds.foldFor(id, aliasGroups, catalog).catch(() => undefined);
     const { usage: fold, activity } = folded ?? foldAnalyticsTurns(undefined, aliasGroups);
     const derived = deriveAnalyticsSessionRecord(
       {
@@ -674,7 +669,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
         finishedAt: entry.session.finishedAt,
         usageRefusal: fold.kind === 'refused' ? fold.reason : null,
         pricing: derived.pricing,
-        signature: entry.signature,
+        signature: fold.kind === 'usage' && fold.floor === true ? floorSignature(entry.signature) : entry.signature,
         ingestedAt: this.parts.clock.now(),
       },
     };

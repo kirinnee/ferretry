@@ -61,7 +61,7 @@ describe('Insights with ferrets running', () => {
           // the three notes are in ONE fold, closed at the start with the counts in its heading
           expect(await page.locator('[data-analytics-recount]').count()).toBe(0);
           expect((await page.locator('[data-fold="about-numbers"]').textContent()) ?? '').toContain(
-            '2 not counted again yet · 1 keeps an old price · 1 just ended',
+            '2 not counted again yet · 1 keeps an old price · 1 counted at least · 1 just ended',
           );
           await page.locator('[data-fold="about-numbers"] [data-fold-toggle]').click();
           await page.waitForSelector('[data-analytics-recount]');
@@ -70,6 +70,14 @@ describe('Insights with ferrets running', () => {
           expect((await page.locator('[data-analytics-keeps-old-price]').textContent()) ?? '').toContain(
             '1 session keeps its old price: its conversation cannot be read.',
           );
+          expect((await page.locator('[data-analytics-at-least]').textContent()) ?? '').toContain(
+            '1 session is counted at least: part of its figures is not known.',
+          );
+          // the cost says "at least" before the total, small, and still fits
+          expect((await page.locator('[data-analytics-figure="Equivalent API cost"]').textContent()) ?? '').toContain(
+            'at least',
+          );
+          expect(await fits()).toBe(0);
           const gaps = (await page.locator('[data-analytics-running-gaps]').textContent()) ?? '';
           expect(gaps).toContain('1 ferret just ended');
           expect(gaps).not.toContain('not counted yet');

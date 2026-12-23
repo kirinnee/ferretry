@@ -16,6 +16,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useOptionalRouter } from '@ferretry/app';
 import { Fold, FoldControls, FoldPage, RouteLink, useDataView, useDocumentVisible } from '@ferretry/app/ui';
 import type { LiveCost } from '../../../contract/index.ts';
+import { budgetAmountWords } from '../../../contract/budget.ts';
 import { type DaemonConnection, daemonFerretPath } from '../../shell.ts';
 import { Segmented } from '../../shell/segmented.tsx';
 import { MetricSplit } from './analytics-cost-rows.tsx';
@@ -84,7 +85,7 @@ import {
   topSessionsSummary,
   UNKNOWN_WORDS,
 } from './overview-words.ts';
-import { keepsOldPriceLine, notesSummary, recountLine } from './recount-words.ts';
+import { addReports, atLeastLine, keepsOldPriceLine, notesSummary, recountLine } from './recount-words.ts';
 import { type CostRead, runningCounts, runningEndingLine, runningNow, runningNowLine } from './running-now.ts';
 
 /** How many sessions the overview lists before "See all". */
@@ -382,10 +383,12 @@ export function AnalyticsOverviewPage({
     { key: 'running-gaps', text: runningEndingLine(counts) },
     { key: 'recount', text: recountLine(answered.map(read => read.countedOldWay)) },
     { key: 'keeps-old-price', text: keepsOldPriceLine(answered.map(read => read.keepsOldPrice)) },
+    { key: 'at-least', text: atLeastLine(answered.map(read => read.atLeast)) },
   ].flatMap(note => (note.text === null ? [] : [{ key: note.key, text: note.text }]));
   const notesHeading = notesSummary({
     recount: answered.map(read => read.countedOldWay),
     keeps: answered.map(read => read.keepsOldPrice),
+    floor: answered.map(read => read.atLeast),
     justEnded: counts.ending,
   });
 
@@ -454,6 +457,7 @@ export function AnalyticsOverviewPage({
           <OverviewSections
             notes={notes}
             notesHeading={notesHeading}
+            floor={addReports(answered.map(read => read.atLeast)).total}
             overview={overview}
             bucketing={bucketing}
             machines={machines.length}
@@ -478,24 +482,30 @@ export function AnalyticsOverviewPage({
 function Figure({
   label,
   value,
+  prefix,
   note,
   warn = false,
 }: {
   readonly label: string;
   readonly value: string;
+  /** Small words before the value ("at least"). */
+  readonly prefix?: string;
   readonly note: ReactNode;
   readonly warn?: boolean;
 }) {
   return (
     <div className="grid h-full min-w-0 content-start gap-xs bg-surface px-md py-sm" data-analytics-figure={label}>
       <span className="text-meta text-muted">{label}</span>
-      <span className="mono text-title font-semibold leading-tight tabular-nums text-fg">{value}</span>
+      <span className="mono text-title font-semibold leading-tight tabular-nums text-fg">
+        {prefix === undefined ? null : <span className="font-normal text-meta text-muted">{prefix} </span>}
+        {value}
+      </span>
       <span className={`text-2xs ${warn ? 'text-warn' : 'text-muted'}`}>{note}</span>
     </div>
   );
 }
 
-function Figures({ overview }: { readonly overview: AnalyticsOverview }) {
+function Figures({ floor, overview }: { readonly floor: number; readonly overview: AnalyticsOverview }) {
   const { totals } = overview;
   const tokens = tokenTotal(totals.tokens);
   const input = totals.tokens.input + totals.tokens.cacheRead + totals.tokens.cacheWrite;
@@ -515,6 +525,7 @@ function Figures({ overview }: { readonly overview: AnalyticsOverview }) {
       >
         <Figure
           label="Equivalent API cost"
+          {...(floor > 0 && !allUnpriced ? { prefix: budgetAmountWords('', true).trim() } : {})}
           value={allUnpriced ? 'Unpriced' : formatUsd(totals.costMicros)}
           warn={totals.unpriced > 0}
           note={
@@ -590,6 +601,7 @@ interface OverviewNote {
 }
 
 function OverviewSections({
+  floor,
   notes,
   notesHeading,
   overview,
@@ -597,6 +609,8 @@ function OverviewSections({
   machines,
   commands,
 }: {
+  /** How many sessions of the period hold figures that are a floor: above 0, the cost is "at least". */
+  readonly floor: number;
   readonly notes: readonly OverviewNote[];
   readonly notesHeading: string | null;
   readonly overview: AnalyticsOverview;
@@ -610,7 +624,7 @@ function OverviewSections({
   const points = overviewChartPoints(buckets, metric, bucketing);
   return (
     <FoldPage page={INSIGHTS_FOLD_PAGE}>
-      <Figures overview={overview} />
+      <Figures floor={floor} overview={overview} />
 
       {overview.partialDays > 0 && (
         <p role="status" className="m-0 text-meta text-warn">
@@ -837,7 +851,9 @@ function TopSessionRow({
               : undefined
           }
         >
-          {value === null ? ORDER_UNKNOWN[order] : `${unknown > 0 ? '≥ ' : ''}${ORDER_FORMAT[order](value)}`}
+          {value === null
+            ? ORDER_UNKNOWN[order]
+            : `${session.atLeast ? 'at least ' : unknown > 0 ? '≥ ' : ''}${ORDER_FORMAT[order](value)}`}
         </span>
         <span className="col-span-2 min-w-0 truncate text-2xs text-muted">{meta.join(' · ')}</span>
       </RouteLink>

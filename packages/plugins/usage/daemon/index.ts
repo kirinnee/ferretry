@@ -168,7 +168,8 @@ export default implementDaemon(manifest, {
     });
     let ingestSoon: (() => void) | undefined;
     // Built below, with Context's reader: a read that happens before it is built is a reader that cannot answer.
-    let readWholeSpend: (ferret: string) => Promise<WholeSpend | undefined> = async () => undefined;
+    let readWholeSpend: (ferret: string, catalog: readonly AnalyticsPricingRate[]) => Promise<WholeSpend | undefined> =
+      async () => undefined;
     const ingestion = new AnalyticsIngestionService({
       candidates: {
         listCandidates: async () => (await needs.ferrets.list()).map(candidateFrom),
@@ -191,7 +192,8 @@ export default implementDaemon(manifest, {
       },
       folds: {
         // The row is built from Context's fold, the one reader every other number comes from (see foldFromSpend).
-        foldFor: async (ferret, aliasGroups) => foldFromSpend(await readWholeSpend(ferret), aliasGroups),
+        foldFor: async (ferret, aliasGroups, catalog) =>
+          foldFromSpend(await readWholeSpend(ferret, catalog), aliasGroups),
       },
       store: opened.store,
       pricing: effectiveRates,
@@ -529,7 +531,7 @@ export default implementDaemon(manifest, {
       packs: indexedPacks(opened.store),
     });
     readSpendCells = context.spendCells;
-    readWholeSpend = async ferret => await context.readWhole(ferret).catch(() => undefined);
+    readWholeSpend = async (ferret, catalog) => await context.readWhole(ferret, catalog).catch(() => undefined);
 
     // A Context or Time page being read: the commands' filler gives way while one is, and for a moment after.
     let pagesReading = 0;

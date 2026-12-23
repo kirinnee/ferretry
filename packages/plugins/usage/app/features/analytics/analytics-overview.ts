@@ -137,6 +137,8 @@ export interface OverviewRow {
   readonly turns: number | null;
   readonly activeMs: number | null;
   readonly wallMs: number | null;
+  /** The row's figures are a floor ("at least": part of the session could not be counted exactly). */
+  readonly atLeast: boolean;
   /** The ferret is still running: a row made when the question was asked, not final (an ended ferret's row is). */
   readonly running: boolean;
 }
@@ -185,6 +187,7 @@ export const overviewRow = (row: AnalyticsRawSession, machine: OverviewMachine):
   activeMs: row.activeDurationMs,
   wallMs: row.durationMs,
   running: row.state === 'running',
+  atLeast: row.atLeast === true,
 });
 
 /** Every figure for a set of sessions, each with the count of sessions it could not include. */
@@ -316,6 +319,8 @@ export interface OverviewTopSession {
   readonly runtime: string | null;
   readonly project: string | null;
   readonly model: string | null;
+  /** Some session of the tree holds figures that are a floor. */
+  readonly atLeast: boolean;
   readonly children: number;
   readonly totals: OverviewTotals;
 }
@@ -438,6 +443,7 @@ const overviewTopSessions = (rows: readonly OverviewRow[]): readonly OverviewTop
       runtime: root.runtime,
       project: root.project,
       model: root.model,
+      atLeast: members.some(member => member.atLeast),
       children: members.filter(member => member.id !== first.tree).length,
       totals: overviewTotals(members),
     };

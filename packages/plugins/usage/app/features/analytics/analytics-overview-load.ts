@@ -43,6 +43,8 @@ export interface AnalyticsWindowRead {
   readonly countedOldWay?: number;
   /** The same for sessions that keep their stored price because their conversation cannot be read (`scope.keepsOldPrice`). */
   readonly keepsOldPrice?: number;
+  /** The same for sessions whose figures are a floor ("at least": part of them is not known) (`scope.atLeast`). */
+  readonly atLeast?: number;
 }
 
 /** A raw matcher on the `day` label; `value` may be a month glob or one exact day. */
@@ -59,10 +61,11 @@ const readRaw = async (read: AnalyticsQueryRead, query: string): Promise<RawResp
 const readDay = async (read: AnalyticsQueryRead, day: string): Promise<AnalyticsWindowRead> => {
   const listed = await readRaw(read, analyticsDayQuery(day));
   // A day's own count is exact whether or not its rows were all listed.
-  const { countedOldWay, keepsOldPrice } = listed.scope;
+  const { countedOldWay, keepsOldPrice, atLeast } = listed.scope;
   const oldWay = {
     ...(countedOldWay === undefined ? {} : { countedOldWay }),
     ...(keepsOldPrice === undefined ? {} : { keepsOldPrice }),
+    ...(atLeast === undefined ? {} : { atLeast }),
   };
   if (!listed.truncated) return { rows: listed.results, partial: [], ...oldWay };
   const counted = await read(`sum by (day) ${analyticsDayQuery(day)}`);
@@ -97,7 +100,7 @@ export const readAnalyticsWindow = async (
       const month = await readRaw(read, analyticsDayQuery(glob));
       if (!month.truncated) {
         // The month's own count covers the whole month; the window may be a part of it, so the flagged rows of the window are counted.
-        const inWindow = (flag: 'countedOldWay' | 'keepsOldPrice'): number =>
+        const inWindow = (flag: 'countedOldWay' | 'keepsOldPrice' | 'atLeast'): number =>
           month.results.filter(row => row[flag] === true && days.includes(row.day ?? '')).length;
         return [
           {
@@ -105,6 +108,7 @@ export const readAnalyticsWindow = async (
             partial: [],
             ...(month.scope.countedOldWay === undefined ? {} : { countedOldWay: inWindow('countedOldWay') }),
             ...(month.scope.keepsOldPrice === undefined ? {} : { keepsOldPrice: inWindow('keepsOldPrice') }),
+            ...(month.scope.atLeast === undefined ? {} : { atLeast: inWindow('atLeast') }),
           },
         ];
       }
@@ -115,12 +119,14 @@ export const readAnalyticsWindow = async (
   const reads = parts.flat();
   const said = reads.filter(part => part.countedOldWay !== undefined);
   const kept = reads.filter(part => part.keepsOldPrice !== undefined);
+  const floors = reads.filter(part => part.atLeast !== undefined);
   return {
     rows: reads.flatMap(part => part.rows),
     partial: reads.flatMap(part => part.partial),
     ...(running === undefined ? {} : { running }),
     ...(said.length === 0 ? {} : { countedOldWay: said.reduce((sum, part) => sum + (part.countedOldWay ?? 0), 0) }),
     ...(kept.length === 0 ? {} : { keepsOldPrice: kept.reduce((sum, part) => sum + (part.keepsOldPrice ?? 0), 0) }),
+    ...(floors.length === 0 ? {} : { atLeast: floors.reduce((sum, part) => sum + (part.atLeast ?? 0), 0) }),
   };
 };
 
@@ -133,6 +139,8 @@ export interface MachineWindowRead {
   readonly countedOldWay?: number;
   /** How many sessions of the window keep their stored price; absent when it does not say. */
   readonly keepsOldPrice?: number;
+  /** How many sessions of the window hold figures that are a floor; absent when it does not say. */
+  readonly atLeast?: number;
 }
 
 /** One machine's window, every row and partial day tagged with the machine it came from. */
@@ -148,5 +156,6 @@ export const readMachineWindow = async (
     ...(window.running === undefined ? {} : { running: window.running }),
     ...(window.countedOldWay === undefined ? {} : { countedOldWay: window.countedOldWay }),
     ...(window.keepsOldPrice === undefined ? {} : { keepsOldPrice: window.keepsOldPrice }),
+    ...(window.atLeast === undefined ? {} : { atLeast: window.atLeast }),
   };
 };

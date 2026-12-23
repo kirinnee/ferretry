@@ -30,7 +30,7 @@ import { AnalyticsFleetError, asSentence, type FleetAnswer, type MachineFailure 
 import { ANALYTICS_QUERY_EXAMPLES } from './analytics-query-examples.ts';
 import { readAnalyticsQuery } from './analytics-query-text.ts';
 import { OVERVIEW_REFRESH_MS } from './overview-refresh.ts';
-import { keepsOldPriceLine, recountLine } from './recount-words.ts';
+import { atLeastLine, keepsOldPriceLine, recountLine } from './recount-words.ts';
 import { runningQueryNote } from './running-now.ts';
 import { type QueryView, type TrendBucket, trendPlan } from './analytics-query-trend.ts';
 import { queryViewPreference } from './analytics-query-view-preference.ts';
@@ -275,6 +275,7 @@ function QueryBody({
   const trend = view === 'trend' ? trendPlan(submittedText ?? text, bucket) : null;
   const recount = recountLine([answer?.response.scope.countedOldWay]);
   const keeps = keepsOldPriceLine([answer?.response.scope.keepsOldPrice]);
+  const floor = atLeastLine([answer?.response.scope.atLeast]);
   const runningNote = runningQueryNote(answer?.response.running, (answer?.response.parsed.matchers.length ?? 0) > 0);
 
   const runText = useCallback(
@@ -365,6 +366,11 @@ function QueryBody({
       {recount === null ? null : (
         <p className="m-0 text-meta text-warn" data-analytics-recount="">
           {recount}
+        </p>
+      )}
+      {floor === null ? null : (
+        <p className="m-0 text-meta text-warn" data-analytics-at-least="">
+          {floor}
         </p>
       )}
       {keeps === null ? null : (

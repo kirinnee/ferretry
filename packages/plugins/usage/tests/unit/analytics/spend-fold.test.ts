@@ -67,3 +67,46 @@ describe('the Insights row from Context’s fold', () => {
     expect(refused({ spend: unsplit, model: undefined })).toBe('ambiguous_token_accounting');
   });
 });
+
+describe('a read to its end whose figures are a floor', () => {
+  const floor = (over: Partial<Measured> = {}): Measured => ({ ...read(over), status: 'partial', note: 'a floor' });
+  it('still makes a row, stamped as a floor, with the dollars that ARE known kept ("at least", never nothing)', () => {
+    const fold = foldFromSpend({ spend: floor(), model: 'claude-opus-5', toEnd: true });
+    expect(fold).toMatchObject({
+      usage: {
+        kind: 'usage',
+        floor: true,
+        usage: { inputTokens: 300, cachedInputTokens: 1_000, cacheWriteInputTokens: 3_000, costUsdMicros: 41_250 },
+      },
+      activity: { turns: 1 },
+    });
+  });
+  it('keeps what is known when some requests have no price, and says unknown when none has', () => {
+    const some = foldFromSpend({
+      spend: floor({ cost: { usdMicros: 30_000, unpricedCalls: 1 } }),
+      model: undefined,
+      toEnd: true,
+    });
+    expect(some.usage).toMatchObject({ kind: 'usage', floor: true, usage: { costUsdMicros: 30_000 } });
+    const none = foldFromSpend({
+      spend: floor({ cost: { usdMicros: 0, unpricedCalls: 2 } }),
+      model: undefined,
+      toEnd: true,
+    });
+    expect(none.usage).toMatchObject({ kind: 'usage', floor: true, usage: { costUsdMicros: null } });
+  });
+  it('is no floor on an exact read, and an exact read with an unpriced request stays unknown', () => {
+    expect(foldFromSpend({ spend: read(), model: 'claude-opus-5' }).usage).not.toHaveProperty('floor');
+    expect(
+      foldFromSpend({ spend: read({ cost: { usdMicros: 30_000, unpricedCalls: 1 } }), model: undefined }).usage,
+    ).toMatchObject({
+      usage: { costUsdMicros: null },
+    });
+  });
+  it('is refused when the read stopped short (not read to its end)', () => {
+    expect(foldFromSpend({ spend: floor(), model: 'claude-opus-5' }).usage).toEqual({
+      kind: 'refused',
+      reason: 'transcript_unreadable',
+    });
+  });
+});
