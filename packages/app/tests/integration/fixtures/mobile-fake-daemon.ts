@@ -117,6 +117,48 @@ export const CONVERSATION_ROWS = [
     text: `Done. The guard now reads milliseconds, and the new test fails without the fix. Running the suite next.`,
     at: ago(2),
   },
+  {
+    id: 'helper:1:call',
+    version: { epoch: 1, seq: 8 },
+    kind: 'tool-call',
+    text: JSON.stringify({ command: "fy new --runtime claude-auto-work --model claude-opus-5-5 --effort high \"Review the guard change for races.\"" }),
+    tool: { name: 'Bash', id: 'helper1' },
+  },
+  {
+    id: 'helper:1:result',
+    version: { epoch: 1, seq: 9 },
+    kind: 'tool-result',
+    text: "nadia (mvnadia-1)  working  claude-code  runtime=claude-auto-work  parent=mvlead-0001  helper\n  /work/ferretry\n  working since 2026-10-20T00:00:01.000Z; started 2026-10-20T00:00:00.000Z\n  model claude-opus-5-5 (effort high)",
+    tool: { name: 'Bash', id: 'helper1' },
+  },
+  {
+    id: 'helper:2:call',
+    version: { epoch: 1, seq: 10 },
+    kind: 'tool-call',
+    text: JSON.stringify({ command: "fy new --auto \"Write the regression test for the guard.\"" }),
+    tool: { name: 'Bash', id: 'helper2' },
+  },
+  {
+    id: 'helper:2:result',
+    version: { epoch: 1, seq: 11 },
+    kind: 'tool-result',
+    text: "tomi (mvtomi-2)  starting  claude-code  runtime=claude-auto-work  parent=mvlead-0001  helper\n  /work/ferretry\n  starting since 2026-10-20T00:00:01.000Z; started 2026-10-20T00:00:00.000Z\nnote: mvtomi-2 is still starting — watch it with `fy ps` or `fy status mvtomi-2`",
+    tool: { name: 'Bash', id: 'helper2' },
+  },
+  {
+    id: 'helper:3:call',
+    version: { epoch: 1, seq: 12 },
+    kind: 'tool-call',
+    text: JSON.stringify({ command: "fy new --runtime claude-auto-work \"Check the sign-in redirect.\"" }),
+    tool: { name: 'Bash', id: 'helper3' },
+  },
+  {
+    id: 'helper:3:result',
+    version: { epoch: 1, seq: 13 },
+    kind: 'tool-result',
+    text: "Exit code 1\nout_of_quota: claude-auto-work has used its quota",
+    tool: { name: 'Bash', id: 'helper3' },
+  },
 ];
 
 // ─── the machine's other answers ──────────────────────────────────────────────────────────────────────────────────
