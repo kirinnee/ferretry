@@ -78,6 +78,16 @@ test('a budget stops the ferrets on its login', async () => {
   symlinkSync(join(process.env.UT_CBIN as string, 'fy'), join(BIN, 'fy'));
   const up = await startDaemon('budget', tree);
   if (!up.ready) throw new Error(`the daemon did not start: ${up.log}`);
+  // UT_AGENDA=1: the agenda on, as on the owner's machine (the daemon picks its plugins at boot, so it starts once more)
+  if (process.env.UT_AGENDA === '1') {
+    const on = fy(tree, ['plugin', 'on', 'agenda', '--yes']);
+    say(`fy plugin on agenda -> ${on.code} ${flat(on.out + on.err).slice(0, 300)}`);
+    await stopDaemon('SIGTERM');
+    const again = await startDaemon('budget-agenda', tree);
+    if (!again.ready) throw new Error(`the daemon did not start again: ${again.log}`);
+    const ls = fy(tree, ['agenda', 'ls']);
+    say(`fy agenda ls -> ${ls.code} ${flat(ls.out + ls.err).slice(0, 200)}`);
+  }
   await call('PATCH', '/v1/security', { unlockOnOpen: false });
   fy(tree, ['secret', 'set', 'BUD_KEY'], `made-up-${crypto.randomUUID()}`);
   const linked = fy(tree, ['runtime', 'link', 'claude-code', '--yes', '--name', 'cc-host']);
@@ -106,6 +116,12 @@ test('a budget stops the ferrets on its login', async () => {
     return undefined;
   };
 
+  if (process.env.UT_ZONE !== undefined) {
+    const z = fy(tree, ['login', 'budget', 'bud', '--time-zone', process.env.UT_ZONE]);
+    console.log(`ZONE ${process.env.UT_ZONE} (exit ${z.code}): ${flat(z.out + z.err).slice(0, 400)}`);
+    const held = ((await call('GET', '/v1/config/status')).json?.pending ?? []) as { path: string; etag: string }[];
+    console.log(`waiting for the owner: ${held.length}`);
+  }
   if (before) {
     r = fy(tree, ['login', 'budget', 'bud', '--daily-trigger', String(TRIGGER), '--daily-hard', String(HARD)]);
     console.log(`BUDGET SET BEFORE ANY WORK (exit ${r.code}): ${flat(r.out + r.err)}`);
@@ -196,6 +212,20 @@ test('a budget stops the ferrets on its login', async () => {
   await look('1-ina-stopped', `/ferrets/${ina.id}/chat`);
   await look('2-bea-stopped', `/ferrets/${bea.id}/chat`);
   await look('3-agenda', '/agenda');
+  for (const words of [['ask'], ['agenda', 'ls']]) {
+    const x = fy(tree, words);
+    console.log(`fy ${words.join(' ')}: exit ${x.code} ${flat(x.out + x.err).slice(0, 1500)}`);
+  }
+  if (page !== undefined) {
+    try {
+      await page.getByText(/spend limit/u).first().click({ timeout: 8000 });
+      await sleep(3000);
+      await page.screenshot({ path: join(shots, '3b-notice-open.png'), fullPage: true });
+      console.log(`PAGE 3b-notice-open: ${flat(await page.evaluate(() => document.body.innerText)).slice(0, 1800)}\n`);
+    } catch (error) {
+      say(`the notice could not be opened on the page: ${String(error).slice(0, 200)}`);
+    }
+  }
 
   // ── cleared
   r = fy(tree, ['login', 'budget', 'bud', '--clear']);
