@@ -57,8 +57,6 @@ export interface World {
   readonly service: FerretsService;
   readonly registry: FerretRegistry;
   readonly files: SessionFiles;
-  /** The service's own ports: a test sets one it wants to hear. */
-  readonly ports: FerretsPorts;
   readonly runner: ScriptedRunner;
   readonly harness: FakeHarness;
   readonly tokens: FerretTokenDirectory;
@@ -171,7 +169,6 @@ export async function world(
   if (backfill) await files.backfill(async () => registry.list().map(ferret => ferret.id));
   return {
     service,
-    ports,
     registry,
     files,
     runner,

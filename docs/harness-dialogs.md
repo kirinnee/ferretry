@@ -39,8 +39,8 @@ the dialog is shown to them as a box instead. Not used, on purpose:
   quietly; the box asks instead.
 
 **Ferretry's own report hooks are off.** The four native reporters (`Stop`, `PermissionRequest`, `PreCompact`, `PostCompact`;
-`packages/plugins/codex/daemon/lib/signal-hook.ts`) were added from 2026-12-20 to each launch on Codex 0.170 or newer (once
-its version was read) with no trust entry, so Codex stopped at this screen before it took the ferret's task. Whether to trust them is the owner's to say, so a
+`packages/plugins/codex/daemon/lib/signal-hook.ts`) were put on every launch from 2026-12-20 with no trust entry, so Codex
+0.170 stopped every start at this screen before it took the ferret's task. Whether to trust them is the owner's to say, so a
 launch adds them only when the harness is told the owner said yes (`signalHooksTrusted`), and nothing tells it that yet: no
 Codex ferret sends these signals today. A yes must come with a `hooks.state` entry for exactly those four texts.
 

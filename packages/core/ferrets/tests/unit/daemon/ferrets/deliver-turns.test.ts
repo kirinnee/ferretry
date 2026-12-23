@@ -603,25 +603,6 @@ describe('GAP(deliver) settleStartup: a pane that dies while its harness is stil
   });
 });
 
-describe('a first turn that did not get into its pane is told and logged', () => {
-  test('the answer names the closed failure and the log keeps it, once, with nothing the pane said', async () => {
-    const w = await world();
-    const logged: unknown[] = [];
-    w.ports.untyped = fields => void logged.push(fields);
-    w.runner.deliver = async () => {
-      throw Object.assign(new Error('FIXTURE_SECRET pane words'), {
-        deliveryFailure: { kind: 'not_ready', why: 'dialog' },
-      });
-    };
-
-    const result = await w.service.start({ folder: '/work', by: 'owner', prompt: 'Build the thing.' }, PERSON_ORIGIN);
-
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.reason).toContain('was waiting on a question of its own');
-    expect(logged).toEqual([{ ferret: IDS[0], failure: 'not_ready', detail: 'dialog', error: 'Error' }]);
-  });
-});
-
 describe('m2 a resume tells its caller what it decided, under the ferret’s own queue (ResumeOptions.decided)', () => {
   test('m2 a stopped ferret is relaunching, a running one is left running, a refused resume decided nothing', async () => {
     const w = await world();

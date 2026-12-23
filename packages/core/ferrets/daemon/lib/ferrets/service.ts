@@ -138,7 +138,6 @@ import { launchMode } from '../session/peers/fleet.ts';
 import { STOP_UNCONFIRMED, withStampedLabel } from './restart-guards.ts';
 import { defaultHarnessKey } from './default-harness.ts';
 import { stageConversation } from './stage-conversation.ts';
-import { untypedStart, type UntypedStart } from './untyped-start.ts';
 import { chooseRunner, noteRunnerFallback } from './runner-choice.ts';
 import { runnerRefusal } from './runner-refusal.ts';
 import { resumeUnderCutOff } from '../session/resume/cut-off.ts';
@@ -425,8 +424,6 @@ export interface FerretsPorts {
   machineCredential?(harness: HarnessKey): Promise<MachineCredentialAnswer>;
   /** Passes a harness's `login-ended` hint to the kind that holds the login (`LoginKind.hintEnded`). Never throws, never awaited. */
   loginHint?(login: string): void;
-  /** Keeps why a start's first turn did not get into its pane, in closed words (`untyped-start.ts`): never a pane's or an error's text. */
-  untyped?(fields: UntypedStart['fields']): void;
   vault: Pick<VaultApi, 'childEnvironment' | 'stillAdmitted'>;
   asks: Pick<AsksApiV2, 'find'>;
 }
@@ -2851,7 +2848,8 @@ export class FerretsService
     const session = this.ports.session;
     const admit = session?.admitFirstTurn;
     const handle = this.registry.get(ferret)?.handle as RunnerHandle | undefined;
-    const notTyped = failed('failed', untypedStart(ferret).sentence);
+    const untyped = "the ferret's assigned task could not be typed into its pane, so it was not started";
+    const notTyped = failed('failed', untyped);
     if (session === undefined || admit === undefined || session.settleFirstTurn === undefined)
       return failed('failed', "the ferret's first turn has no durable effect record, so it was not started");
     if (handle === undefined) return notTyped;
@@ -2872,7 +2870,7 @@ export class FerretsService
       // A runner that typed without asking first has typed a turn no ledger admitted: refused, never counted.
       if (admission !== 'perform') return notTyped;
       await session.settleFirstTurn(ferret, turn.prompt);
-    } catch (error) {
+    } catch {
       // Any admission but `perform` threw from `beforeWrite`, so the runner typed no key (it is read from the
       // admission, not the error, which a runner may wrap).
       if (admission === 'settled') return ok(ferret);
@@ -2883,9 +2881,7 @@ export class FerretsService
             ? "the ferret's first-turn record is held for a different task, so it was not started"
             : "the ferret's first turn began but never settled; it was not typed again, so the ferret was not started",
         );
-      const untyped = untypedStart(ferret, error, await this.startExplained(ferret, runner, handle, said));
-      this.ports.untyped?.(untyped.fields);
-      return failed('failed', untyped.sentence);
+      return failed('failed', (await this.startExplained(ferret, runner, handle, said)) ?? untyped);
     }
     return await this.settleStartup(ferret, runner, handle, said);
   }
