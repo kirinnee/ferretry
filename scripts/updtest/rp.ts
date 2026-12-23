@@ -4,7 +4,7 @@
  * COUNTED through the daemon's own per-ferret limiter (30 reports a minute, then 429): after a scenario the rig sends probes with the ferret's credential until the first 429; arrived = 30 - accepted.
  * Rows (UT_ROWS, comma list): r1 (Codex reports + 'Hooks need review'), r9 (daemon away: seconds per turn). Prints plain lines; never a credential value.
  */
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { proxyStats, startProxy, tokHash, type Seen } from './rp-proxy.ts';
 import { BIN, HOME, PROJ, USER_HOME, call, fy, prepWorld, say, sleep, startDaemon, stopDaemon } from './lib.ts';
@@ -20,6 +20,7 @@ const QUESTION = /Hooks? need|need review|Do you trust|trust this|Would you like
 const sseEvent = (e: Record<string, unknown>): Uint8Array => new TextEncoder().encode(`event: ${String(e.type)}\ndata: ${JSON.stringify(e)}\n\n`);
 let nModel = 0;
 const modelLog: { at: number; kind: string }[] = [];
+const userLog: { at: number; text: string }[] = [];
 const model = Bun.serve({
   hostname: '127.0.0.1', port: 0, idleTimeout: 0,
   async fetch(request) {
@@ -37,6 +38,9 @@ const model = Bun.serve({
     const toolDone = inputs.some(i => i.type === 'function_call_output');
     const wantsProbe = /FYPROBE/.test(lastUser) && !toolDone;
     const wantsPerm = /PERM/.test(lastUser) && !toolDone;
+    const askM = /ASKFY (\w+) (choice|reply)/.exec(lastUser);
+    const wantsAsk = askM !== null && !toolDone;
+    if (!toolDone) userLog.push({ at: Date.now(), text: lastUser.slice(-400) });
     const slow = /SLOW(\d+)/.exec(lastUser);
     modelLog.push({ at: Date.now(), kind: wantsPerm ? 'perm' : slow ? 'slow' : /summar|compact|handoff/i.test(lastUser) ? 'compact' : 'plain' });
     if (slow) await sleep(Number(slow[1]) * 1000);
@@ -46,6 +50,11 @@ const model = Bun.serve({
     if (wantsProbe) {
       const name = [...toolNames].find(x => /^shell$|shell_command|exec_command/.test(x)) ?? 'exec_command';
       const cmd = `(echo "FY_HOME=\${FY_HOME:-unset} FY_PORT=\${FY_PORT:-unset} FY_URL=\${FY_URL:-unset}"; fy ps 2>&1 | cut -c1-80 | head -12) > ${process.env.UT_ROOT}/fyprobe-six.txt 2>&1`;
+      item = { type: 'function_call', id: `fc-${n}`, call_id: `call-${n}`, name, arguments: JSON.stringify(name === 'exec_command' ? { cmd } : { command: ['bash', '-lc', cmd] }), status: 'completed' };
+    } else if (wantsAsk) {
+      const name = [...toolNames].find(x => /^shell$|shell_command|exec_command/.test(x)) ?? 'exec_command';
+      const opts = askM?.[2] === 'choice' ? '--kind choice --option Alpha --option Beta' : '--kind reply';
+      const cmd = `fy agenda add "ASKQ-${askM?.[1]} which one do you want" ${opts} > ${process.env.UT_ROOT}/a1-raise-${askM?.[1]}.txt 2>&1`;
       item = { type: 'function_call', id: `fc-${n}`, call_id: `call-${n}`, name, arguments: JSON.stringify(name === 'exec_command' ? { cmd } : { command: ['bash', '-lc', cmd] }), status: 'completed' };
     } else if (wantsPerm) {
       const marker = `${process.env.UT_ROOT}/marker-${/PERM (\w+)/.exec(lastUser)?.[1] ?? 'x'}`;
@@ -578,6 +587,41 @@ if (ROWS.includes('r6')) {
   out(`  the probe saw my ferret R6-mine: ${/R6-mine/.test(text)}; saw the foreign FOREIGN6: ${/FOREIGN6/.test(text)}; FY_HOME in the pane: ${homeInPane(id)}`);
   out(`  daemon requests my look-through saw from that pane's fy (other than reports): ${proxyStats.nonHook}`);
   proxyOff();
+}
+
+// ================= a1: a real Codex ferret raises an ask with `fy agenda add` in its own shell; it is answered (an option, then own words): arrives exactly once, the ferret goes on
+if (ROWS.includes('a1')) {
+  out('\n=== A1 (Codex): the ferret raises an ask in its own shell; answered by option, then by own words');
+  await stopDaemon('SIGTERM');
+  for (const nm of ['board', 'agenda']) fy(TREE, ['plugin', 'on', nm, '--no-restart']);
+  const u1 = await startDaemon('rpa1', TREE);
+  await sleep(14_000);
+  out('  daemon ready=' + u1.ready + '; build ' + (process.env.UT_CBIN as string).split('/').pop());
+  const fyLink = join(BIN, 'fy');
+  rmSync(fyLink, { force: true }); symlinkSync(join(process.env.UT_CBIN as string, 'fy'), fyLink);
+  for (const [tag, kind, answerFlags] of [['one', 'choice', ['--choice', 'Alpha']], ['two', 'reply', ['--answer', 'ANSWER-OWN-WORDS-twotwo']]] as const) {
+    const id = await startCodex('A1-' + tag, 'ASKFY ' + tag + ' ' + kind);
+    let raise = ''; const rf = join(process.env.UT_ROOT ?? '.', 'a1-raise-' + tag + '.txt');
+    for (let i = 0; i < 30; i++) { if (existsSync(rf)) { raise = readFileSync(rf, 'utf8'); if (raise.trim() !== '') break; } await sleep(2000); }
+    out('  [' + tag + '] raised: ' + raise.replace(/\s+/g, ' ').slice(0, 200));
+    await sleep(3000);
+    const open = fy(TREE, ['agenda', 'open']);
+    out('  [' + tag + '] agenda open: ' + (open.out + open.err).replace(/\s+/g, ' ').slice(0, 400));
+    const itemId = /\b([A-Z]\d+)\b/.exec(raise + ' ' + open.out)?.[1] ?? '';
+    const before = userLog.length;
+    const done = fy(TREE, ['agenda', 'done', itemId, ...answerFlags]);
+    out('  [' + tag + '] answer: fy agenda done ' + itemId + ' ' + answerFlags.join(' ') + ' -> exit ' + done.code + ' ' + (done.out + done.err).replace(/\s+/g, ' ').slice(0, 160));
+    await sleep(25_000);
+    const fresh = userLog.slice(before);
+    out('  [' + tag + '] new prompts the model was asked for after the answer: ' + fresh.length);
+    for (const f of fresh) out('     - ' + f.text.replace(/\s+/g, ' ').slice(-220));
+    const token = tag === 'one' ? 'Alpha' : 'ANSWER-OWN-WORDS-twotwo';
+    out('  [' + tag + '] prompts naming the answer ("' + token + '"): ' + fresh.filter(f => f.text.includes(token)).length + ' (exactly 1 wanted)');
+    const tr = fy(TREE, ['transcript', id, '--json', '--limit', '60']);
+    out('  [' + tag + '] answer word in the ferret transcript: ' + (tr.out.split(token).length - 1) + ' time(s); replies ' + (tr.out.split('SYNTHETIC-REPLY').length - 1) + '; state ' + fy(TREE, ['ps']).out.replace(/\s+/g, ' ').slice(0, 150));
+    const after = fy(TREE, ['agenda', 'open']);
+    out('  [' + tag + '] agenda open after: ' + (after.out + after.err).replace(/\s+/g, ' ').slice(0, 160));
+  }
 }
 
 // ================= r7: 30 reports in a minute — the daemon stays quick, nothing else is held up
