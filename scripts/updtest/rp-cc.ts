@@ -364,7 +364,7 @@ const fdFlags = (path: string): string => {
   return res.join('; ') || 'no claude pid holds it open';
 };
 /** the lineage helper of the rig: when a NEW <id>.jsonl appears beside the ferret's own, append ONE derived-from line in the real shape. UT_LINEAGE: clear (default) | none | stranger | other (another ferret's conversation: pass otherConv) | branch. */
-const startLineage = (id: string, o: { mode?: string; otherConv?: () => string; vias?: string[]; chain?: string[] } = {}): { stop(): void; notes: string[] } => {
+const startLineage = (id: string, o: { mode?: string; otherConv?: () => string; vias?: string[]; chain?: string[]; fromMtime?: boolean } = {}): { stop(): void; notes: string[] } => {
   let stopped = false; const notes: string[] = []; const chain = o.chain ?? [];
   void (async () => {
     const mode = o.mode ?? process.env.UT_LINEAGE ?? 'clear';
@@ -378,7 +378,8 @@ const startLineage = (id: string, o: { mode?: string; otherConv?: () => string; 
       }
       for (const file of readdirSync2(dir).filter(x => x.endsWith('.jsonl') && !known.has(x))) {
         known.add(file); const newId = file.slice(0, -6); const t = Date.now(); const path = dir + '/' + file;
-        const recId = await recConv(id);
+        let recId = await recConv(id);
+        if (o.fromMtime === true) { const cand = readdirSync2(dir).filter(x => x.endsWith('.jsonl') && x !== file).map(x => ({ x, m: statSync(dir + '/' + x).mtimeMs })).sort((a, b) => b.m - a.m)[0]; if (cand !== undefined) recId = cand.x.slice(0, -6); }
         if (mode === 'none') { notes.push('new file ' + newId.slice(0, 8) + ' appeared; mode none: NO line written'); continue; }
         const via = mode === 'branch' ? 'branch' : 'clear';
         const strangerId = mode === 'stranger' ? (process.env.UT_STRANGER ?? crypto.randomUUID()) : mode === 'other' ? (o.otherConv?.() ?? '') : '';
@@ -457,6 +458,29 @@ for (const row of ROWS.filter(r => /^f/.test(r))) {
       out('  [F4 watch +' + String(t).padStart(3) + 's] record ' + (await recConv(id)).slice(0, 8) + ' state=' + (await record(id)).state + '; new turn files ' + JSON.stringify(newTurn) + '; typed text seen in the pane scrollback x' + typed + '; model asked for it (new-prompt requests) x' + asked + '; transcript: reply x' + countIn(tr, 'REPLY(' + m('x') + ')') + ' of ' + chatMessages(id) + '; fy queue: ' + (q.out + q.err).replace(/\s+/g, ' ').slice(0, 140));
     }
     await fsnap(id, 'F4 after the 5 minute watch', ['MK-F4a', 'MK-F4b', 'MK-F4x']);
+    lineage.stop();
+  }
+  if (row === 'f8') {
+    const m = (n: string): string => 'MK-F8' + n;
+    const all = ['a', 'b', 'c', 'd', 'e'].map(m);
+    const id = await startCC('F8', m('a') + ' first'); const lineage = startLineage(id, { fromMtime: true });
+    out('  ferret ' + id + '; reply a: ' + await waitReply(id, m('a'), 60));
+    const A = await recConv(id); out('  conversation A = ' + A.slice(0, 8));
+    await fsnap(id, 'F8 step 1 in A', all);
+    out('  typed /clear (A to B): ' + await typePane(id, '/clear')); await sleep(12000);
+    out('  record after the first /clear: ' + (await recConv(id)).slice(0, 8) + ' (A is ' + A.slice(0, 8) + ')');
+    out('  ' + send(id, m('b') + ' in B') + '; reply b: ' + await waitReply(id, m('b'), 60));
+    await fsnap(id, 'F8 step 2 after A to B and a prompt', all);
+    out('  typed /resume of A: ' + await typePane(id, '/resume ' + A)); await sleep(10000);
+    out('  ' + send(id, m('c') + ' after resume A') + '; reply c: ' + await waitReply(id, m('c'), 60));
+    await fsnap(id, 'F8 step 3 after /resume A and a prompt', all);
+    out('  typed /clear again (the pane is in A; Claude lists A in the line for D): ' + await typePane(id, '/clear')); await sleep(12000);
+    out('  record after the second /clear: ' + (await recConv(id)).slice(0, 8) + '; journal: ' + journalOf(id));
+    out('  ' + send(id, m('d') + ' in D') + '; reply d: ' + await waitReply(id, m('d'), 60));
+    await fsnap(id, 'F8 step 4 after A to D and a prompt', all);
+    out('  ' + send(id, m('e') + ' once more') + '; reply e: ' + await waitReply(id, m('e'), 60));
+    await fsnap(id, 'F8 step 5 one more prompt', all);
+    out('  model asked for each marker (new-prompt requests, k=0): ' + all.map(x => x + ' x' + reqs.filter(r => r.k === 0 && r.kind === 'plain' && r.prompt.includes(x)).length).join(', '));
     lineage.stop();
   }
   if (row === 'f5s') { out('  F5: the line names a made-up STRANGER id'); await clearFlow('F5S', 'none', { mode: 'stranger' }); }
