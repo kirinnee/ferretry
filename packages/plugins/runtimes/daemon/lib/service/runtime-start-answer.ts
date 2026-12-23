@@ -40,7 +40,7 @@ export interface RuntimeStartAnswerDeps {
   readonly autoRefusal?: (runtime: string, harness: string) => Promise<string | undefined>;
 }
 
-const REMEDY = 'run `fy runtimes` to see what can start, or fix it in Runtimes';
+const REMEDY = 'run `fy runtimes` to see what can start, or fix it in Settings';
 
 /** Why `login` cannot be spent now, in one sentence; `undefined` when it can. */
 function whyNot(login: LoginView): string | undefined {

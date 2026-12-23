@@ -4,6 +4,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   type RuntimeCatalog,
   RuntimeCatalogSchema,
@@ -48,7 +50,6 @@ const open = async (client: Parameters<typeof RuntimesTab>[0]['client']) => {
       online
       checking={false}
       onRetry={() => undefined}
-      pollMs={5}
     />,
   );
   await settle();
@@ -60,9 +61,6 @@ const card = (container: ParentNode, name: string): Element =>
 
 const reasonOf = (container: ParentNode, name: string): string | null =>
   card(container, name).querySelector('[data-runtime-reason]')?.textContent ?? null;
-
-const markOf = (container: ParentNode, name: string): Element =>
-  must(card(container, name).querySelector('[data-runtime-row] [data-status-shape]'), `${name} mark`);
 
 describe('the one rule for why a runtime cannot start', () => {
   it('is the daemon’s launch reason, or the unsupported-harness sentence, and null for a runtime that can', () => {
@@ -85,27 +83,35 @@ describe('the one rule for why a runtime cannot start', () => {
 });
 
 describe('Runtimes list: why a runtime cannot start', () => {
-  it('says the reason in one line under the name, and the row is not marked Ready', async () => {
+  const marks = (container: ParentNode): number => container.querySelectorAll('[data-status-shape]').length;
+
+  it('says the reason in one line under the name, with one button that helps, and no mark at all', async () => {
     const view = await open(
       scripted(reads([runtime({ name: 'claude-default' }), broken('claude-old', 'Profile Old does not exist')])),
     );
     expect(reasonOf(view.container, 'claude-old')).toBe('Profile Old does not exist');
-    const mark = markOf(view.container, 'claude-old');
-    expect(mark.textContent).not.toContain('Ready');
-    expect(mark.textContent).toContain('Can’t start');
-    // Shape and words, not colour alone: the mark is a different glyph and the reason is text.
-    expect(mark.querySelector('svg')).not.toBeNull();
+    const row = card(view.container, 'claude-old');
+    // The one button stands in place of the switch.
+    expect(row.querySelector('[data-disable-toggle]')).toBeNull();
+    const help = row.querySelectorAll('[data-runtime-help]');
+    expect(help).toHaveLength(1);
+    expect(help[0]?.textContent).toBe('See why');
+    expect(help[0]?.getAttribute('href')).toBe('#machines/studio-mac/runtimes/claude-old');
+    expect(marks(view.container), 'no dot, no "Can’t start" word').toBe(0);
+    expect(row.textContent).not.toContain('Ready');
     await view.unmount();
   });
 
-  it('leaves a working runtime’s row exactly as it was', async () => {
+  it('leaves a working runtime’s row with its model and its switch, and no reason, no mark', async () => {
     const view = await open(
       scripted(reads([runtime({ name: 'claude-default' }), broken('claude-old', 'Profile Old does not exist')])),
     );
     expect(reasonOf(view.container, 'claude-default')).toBeNull();
-    const mark = markOf(view.container, 'claude-default');
-    expect(mark.getAttribute('data-status-shape')).toBe('ready');
-    expect(mark.querySelector('svg')).toBeNull();
+    const row = card(view.container, 'claude-default');
+    expect(row.querySelector('[data-runtime-details]')?.textContent).toEndWith('Sonnet 5.5');
+    expect(row.querySelector('[data-disable-toggle]')?.getAttribute('aria-checked')).toBe('true');
+    expect(row.querySelector('[data-runtime-help]')).toBeNull();
+    expect(marks(row)).toBe(0);
     await view.unmount();
   });
 
@@ -115,12 +121,12 @@ describe('Runtimes list: why a runtime cannot start', () => {
     await view.unmount();
   });
 
-  it('gives every broken runtime its own line, and keeps the ready ones quiet', async () => {
+  it('gives every runtime that cannot start its own line, and keeps the ready ones quiet', async () => {
     const view = await open(
       scripted(
         reads([
           broken('a', 'Login claude-personal needs sign-in', {
-            credential: { id: 'claude-personal', store: 'host', status: 'needs_sign_in' },
+            credential: { id: 'claude-signed-out', store: 'host', status: 'needs_sign_in' },
           }),
           runtime({ name: 'b' }),
           broken('c', 'Claude Code is not installed on this machine'),
@@ -128,7 +134,8 @@ describe('Runtimes list: why a runtime cannot start', () => {
         ]),
       ),
     );
-    expect(reasonOf(view.container, 'a')).toBe('Login claude-personal needs sign-in');
+    // A signed-out login says "Signed out" on its runtime's row, in the place of the daemon's longer sentence.
+    expect(reasonOf(view.container, 'a')).toBe('Signed out');
     expect(reasonOf(view.container, 'b')).toBeNull();
     expect(reasonOf(view.container, 'c')).toBe('Claude Code is not installed on this machine');
     expect(reasonOf(view.container, 'd')).toBe('Profile Old does not exist');
@@ -136,7 +143,7 @@ describe('Runtimes list: why a runtime cannot start', () => {
     await view.unmount();
   });
 
-  it('keeps the “Needs sign-in” word on a signed-out row, with the reason beside it', async () => {
+  it('says “Signed out” on the row of a signed-out login, with the one Sign in that goes to the login, and not the tool’s own longer reason', async () => {
     const view = await open(
       scripted(
         reads([
@@ -146,12 +153,41 @@ describe('Runtimes list: why a runtime cannot start', () => {
         ]),
       ),
     );
-    expect(markOf(view.container, 'a').textContent).toContain('Needs sign-in');
-    expect(reasonOf(view.container, 'a')).toBe('Login claude-personal needs sign-in');
+    const row = card(view.container, 'a');
+    expect(reasonOf(view.container, 'a')).toBe('Signed out');
+    expect(row.textContent).not.toContain('Login claude-personal needs sign-in');
+    expect(row.querySelectorAll('[data-runtime-help]')).toHaveLength(1);
+    expect(row.querySelector('[data-runtime-help]')?.textContent).toBe('Sign in');
+    expect(row.querySelector('[data-runtime-help]')?.getAttribute('data-runtime-help')).toBe('sign-in');
+    expect(row.querySelector('[data-runtime-help]')?.getAttribute('href')).toContain('sign-ins');
+    expect(marks(view.container)).toBe(0);
     await view.unmount();
   });
 
-  it('marks a switched-off runtime with a quiet “Off”, never the warning or Ready, and does not repeat its note', async () => {
+  it('says “Not installed” with the Install button when the tool is not on the machine, and no See why', async () => {
+    const view = await mount(
+      <RuntimesTab
+        client={scripted(
+          reads([
+            runtime({ name: 'cx', harness: 'codex', credential: { id: 'codex', store: 'host', status: 'ready' } }),
+          ]),
+        )}
+        machineName="studio-mac"
+        machine={machine({ tools: [{ harness: 'codex', label: 'Codex', installed: false }] })}
+        online
+        checking={false}
+        onRetry={() => undefined}
+      />,
+    );
+    await settle();
+    const row = card(view.container, 'cx');
+    expect(reasonOf(view.container, 'cx')).toBe('Not installed');
+    expect(row.querySelector('[data-runtime-help="look"]')).toBeNull();
+    expect(row.querySelector('[data-install-harness], [data-install]')).not.toBeNull();
+    await view.unmount();
+  });
+
+  it('shows a switched-off runtime by its switch, never a warning or Ready, and does not repeat its note', async () => {
     const view = await open(
       scripted(
         reads([
@@ -162,44 +198,62 @@ describe('Runtimes list: why a runtime cannot start', () => {
     );
     expect(reasonOf(view.container, 'off')).toBeNull();
     expect(card(view.container, 'off').querySelector('[data-disable-note]')).not.toBeNull();
-    const mark = markOf(view.container, 'off');
-    expect(mark.getAttribute('data-status-shape')).toBe('off');
-    expect(mark.textContent).toBe('Off');
-    expect(mark.querySelector('.sr-only')?.textContent).toBe('Off');
-    expect(mark.className).toContain('text-muted');
-    expect(mark.className).not.toContain('text-warn');
+    const toggle = must(card(view.container, 'off').querySelector('[data-disable-toggle]'), 'its switch');
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    expect(toggle.textContent).toBe('Off');
+    expect(card(view.container, 'off').querySelector('[data-runtime-help]')).toBeNull();
+    expect(marks(view.container)).toBe(0);
+    // In the one list the switched-off one stands last.
+    const order = [...view.container.querySelectorAll('[data-runtime-card]')];
+    expect(order.map(row => row.getAttribute('data-runtime-card'))).toEqual(['on', 'off']);
     await view.unmount();
   });
 
-  it('keeps the quiet “Off” mark on a switched-off runtime that could not start for another reason too', async () => {
+  it('lists every switched-off runtime last, with its own switch and no reason for what else was wrong', async () => {
     const view = await open(
       scripted(
         reads([
-          broken('off-old', 'Profile Old does not exist', { disabled: { source: 'runtime' } }),
+          broken('off-old', 'Profile Old does not exist', {
+            disabled: { source: 'runtime' },
+            credential: { id: 'login-one', store: 'host', status: 'ready' },
+          }),
           broken('off-in', 'Login claude-personal needs sign-in', {
             disabled: { source: 'runtime' },
-            credential: { id: 'claude-personal', store: 'host', status: 'needs_sign_in' },
+            credential: { id: 'login-two', store: 'host', status: 'needs_sign_in' },
           }),
+          runtime({ name: 'on' }),
         ]),
       ),
     );
+    expect(view.container.querySelector('[data-fold]'), 'no fold: they are rows like the others').toBeNull();
+    expect(
+      [...view.container.querySelectorAll('[data-runtime-card]')].map(row => row.getAttribute('data-runtime-card')),
+    ).toEqual(['on', 'off-old', 'off-in']);
     for (const name of ['off-old', 'off-in']) {
-      const mark = markOf(view.container, name);
-      expect(mark.getAttribute('data-status-shape')).toBe('off');
-      expect(mark.textContent).toBe('Off');
+      expect(card(view.container, name).querySelector('[data-disable-toggle]')?.getAttribute('aria-checked')).toBe(
+        'false',
+      );
       expect(reasonOf(view.container, name)).toBeNull();
     }
+    expect(marks(view.container)).toBe(0);
     await view.unmount();
   });
 
-  it('wraps a long reason inside the card', async () => {
+  it('wraps a long reason inside the row', async () => {
     const long = `Profile ${'very-long-profile-name-'.repeat(8)} does not exist`;
     const view = await open(scripted(reads([broken('long', long)])));
     const line = must(card(view.container, 'long').querySelector('[data-runtime-reason]'), 'reason');
     expect(line.textContent).toBe(long);
-    expect(line.className).toContain('[overflow-wrap:anywhere]');
     expect(line.className).not.toContain('truncate');
     expect(line.className).not.toContain('whitespace-nowrap');
+    // The wrapping is the stylesheet's, on the line the reason sits in; the unit tier does not lay a page out, so read the rule.
+    const css = readFileSync(
+      join(import.meta.dir, '../../../../../../app/features/fleet/runtimes/runtime-list.css'),
+      'utf8',
+    );
+    expect(css).not.toContain('text-overflow: ellipsis');
+    expect(css).not.toContain('white-space: nowrap');
+    expect(line.className).toContain('block');
     await view.unmount();
   });
 
@@ -226,8 +280,8 @@ describe('Runtimes list: why a runtime cannot start', () => {
       ),
     );
     expect(reasonOf(view.container, 'c')).toBeNull();
-    expect(markOf(view.container, 'c').getAttribute('data-status-shape')).toBe('checking');
-    expect(markOf(view.container, 'c').querySelector('svg')).toBeNull();
+    expect(card(view.container, 'c').querySelector('[data-runtime-details]')).not.toBeNull();
+    expect(view.container.querySelector('[data-status-shape]')).toBeNull();
     await view.unmount();
   });
 
