@@ -1,0 +1,81 @@
+/**
+ * ONE LOGIN AND WHAT IS LEFT ON IT, drawn one way everywhere (the first page of a computer, Settings › Runtimes, the picker of New
+ * ferret). It reads nothing: the owner of the facts hands them over, already in words where they are words.
+ *
+ *   - A bar is what is LEFT: a full bar is plenty. The tone follows the number (25% and under warns, 10% and under is loud), and
+ *     the number is always said too, so nothing hangs on colour.
+ *   - Unknown is not zero. A window nobody measured is left out; a login with nothing measured says `note` ("no usage data").
+ */
+import type { ReactNode } from 'react';
+import './login-usage.css';
+
+/** One window of a login: how much is left, in percent, and when it is full again ("full in 1 h 40 min", "full Sat"). */
+export interface UsageWindow {
+  readonly left: number;
+  readonly resets?: string;
+}
+
+export type UsageTone = 'ok' | 'warn' | 'err';
+
+/** Whole percent left, held inside 0 to 100. */
+export const wholeLeft = (left: number): number => Math.max(0, Math.min(100, Math.round(left)));
+export const usageTone = (left: number): UsageTone => {
+  const whole = wholeLeft(left);
+  return whole <= 10 ? 'err' : whole <= 25 ? 'warn' : 'ok';
+};
+
+/** One bar of what is left, with its words under it. `name` is the window as it is said ("5 h", "Week"). */
+export function UsageBar({ name, left, resets }: UsageWindow & { readonly name: string }) {
+  const whole = wholeLeft(left);
+  return (
+    <div className="fy-usage-bar" data-tone={usageTone(left)}>
+      <div aria-label={`${name}: ${String(whole)}% left`} className="fy-usage-bar__track" role="img">
+        <span className="fy-usage-bar__fill" style={{ width: `${String(whole)}%` }} />
+      </div>
+      <div className="fy-usage-bar__words">
+        <span>
+          {name} <b>{whole}% left</b>
+        </span>
+        {resets === undefined ? null : <span>{resets}</span>}
+      </div>
+    </div>
+  );
+}
+
+export interface LoginUsageProps {
+  /** The login as the owner says it: "Claude · work". Cut with an ellipsis when it does not fit; whole in the tooltip. */
+  readonly name: string;
+  /** The model in words, or whatever belongs under the name. */
+  readonly detail?: ReactNode;
+  /** The login's state where it is not simply fine: a badge, "signed out", "paused by your limit". Drawn at the end of the name's line. */
+  readonly state?: ReactNode;
+  readonly fiveHour?: UsageWindow;
+  readonly week?: UsageWindow;
+  /** Money where a login counts in money: "$102.82 left". */
+  readonly money?: string;
+  /** Said when nothing was measured: "no usage data". */
+  readonly note?: string;
+}
+
+/** The login's name line, and its bars or its money. A block with no box of its own: the list or card around it owns the edges. */
+export function LoginUsage({ name, detail, state, fiveHour, week, money, note }: LoginUsageProps) {
+  return (
+    <div className="fy-login-usage">
+      <div className="fy-login-usage__head">
+        <span className="fy-login-usage__name" title={name}>
+          {name}
+        </span>
+        {money === undefined ? null : <span className="fy-login-usage__money">{money}</span>}
+        {state}
+      </div>
+      {detail === undefined ? null : <div className="fy-login-usage__detail">{detail}</div>}
+      {fiveHour === undefined && week === undefined ? null : (
+        <div className="fy-login-usage__bars">
+          {fiveHour === undefined ? null : <UsageBar name="5 h" {...fiveHour} />}
+          {week === undefined ? null : <UsageBar name="Week" {...week} />}
+        </div>
+      )}
+      {note === undefined ? null : <div className="fy-login-usage__detail">{note}</div>}
+    </div>
+  );
+}

@@ -16,6 +16,11 @@ export const FRAME_SLOTS = [
   'ferret.toolbar',
   'card.detail',
   'daemon.status',
+  'home.needs',
+  'home.ferrets',
+  'home.left',
+  'home.today',
+  'home.foot',
   'settings',
   'device.settings',
 ] as const satisfies readonly FrameSlot[];
@@ -25,7 +30,18 @@ type Missing = Exclude<FrameSlot, (typeof FRAME_SLOTS)[number]>;
 export const FRAME_SLOTS_COMPLETE: [Missing] extends [never] ? true : Missing = true;
 
 /** Slots whose contents are panels (as opposed to the router's screen in `main`, or nav entries). */
-export const PANEL_SLOTS = ['composer.tools', 'ferret.side', 'ferret.toolbar', 'card.detail', 'daemon.status'] as const;
+export const PANEL_SLOTS = [
+  'composer.tools',
+  'ferret.side',
+  'ferret.toolbar',
+  'card.detail',
+  'daemon.status',
+  'home.needs',
+  'home.ferrets',
+  'home.left',
+  'home.today',
+  'home.foot',
+] as const;
 
 /** A slot name a plugin screen offers: `<plugin>.<name>`, kebab-case on both sides. */
 const PLUGIN_SLOT = /^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/u;

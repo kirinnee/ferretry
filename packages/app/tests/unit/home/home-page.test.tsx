@@ -1,0 +1,156 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { implementApp, type Manifest } from '@ferretry/kernel/manifest';
+import { useState } from 'react';
+import type { TransportRequest } from '../../../src/client/transport.ts';
+import { DaemonList } from '../../../src/daemons/daemon-list.ts';
+import { HomeCard, NeedLine } from '../../../src/home/home-parts.tsx';
+import { type NeedsAnswer, totalOf, useNeeds } from '../../../src/home/needs-board.tsx';
+import { DeviceLayoutStore } from '../../../src/layout/device-layout.ts';
+import { ScrollMemory } from '../../../src/scroll/scroll-memory.ts';
+import { App } from '../../../src/shell/app.tsx';
+import type { ShellWindow } from '../../../src/shell/context.tsx';
+import { ShellRuntime } from '../../../src/shell/runtime.ts';
+import { memoryStore } from '../../../src/storage/records.ts';
+import type { SurfaceEntry } from '../../../src/surfaces/registry.ts';
+import { ThemePreferenceStore } from '../../../src/theme/preferences.ts';
+import { interact, mount } from '../../support/dom.ts';
+import { CORE, FakeTransport, inventoryOf, json } from '../client/fixtures.ts';
+
+/** A plugin that needs the person, one that rests, and one that answers late: the page's three kinds of guest. */
+let later: ((answer: NeedsAnswer) => void) | undefined;
+const manifest = {
+  id: 'guest',
+  title: 'Guest',
+  version: '5.0.0',
+  api: 5,
+  core: false,
+  kinds: ['view'],
+  ui: {
+    panels: [
+      { id: 'line', slot: 'home.needs', order: 1 },
+      { id: 'late', slot: 'home.needs', order: 2 },
+      { id: 'left', slot: 'home.left', order: 1 },
+      { id: 'other', slot: 'daemon.status', order: 1 },
+    ],
+  },
+} as unknown as Manifest;
+const app = implementApp(manifest, {
+  build: () => ({
+    screens: {},
+    panels: {
+      line: function Line() {
+        const [open, setOpen] = useState(true);
+        useNeeds('guest.line', open ? 1 : 0);
+        return open ? (
+          <NeedLine icon={null} title="Claude is signed out" tone="err" why="No ferret can start on it.">
+            <button onClick={() => setOpen(false)} type="button">
+              Sign in
+            </button>
+          </NeedLine>
+        ) : null;
+      },
+      late: function Late() {
+        const [answer, setAnswer] = useState<NeedsAnswer>(undefined);
+        later = setAnswer;
+        useNeeds('guest.late', answer);
+        return null;
+      },
+      left: () => <HomeCard title="What is left">bars</HomeCard>,
+      other: () => <p data-testid="other">another plugin</p>,
+    },
+  }),
+});
+const guest: SurfaceEntry = {
+  id: 'guest',
+  title: 'Guest',
+  core: false,
+  contract: 'h-guest',
+  consumes: [],
+  manifest,
+  app,
+};
+const surfaces: SurfaceEntry[] = [...CORE, guest];
+const browser: ShellWindow = {
+  matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
+  document: { documentElement: document.documentElement },
+};
+
+const opened = async () => {
+  window.history.replaceState({}, '', '/d/d1');
+  const transport = new FakeTransport((request: TransportRequest) => {
+    if (request.path === '/v1/plugins') return json(inventoryOf(surfaces, {}));
+    if (request.path === '/v1/health') return json({ protocol: 1, version: '5.0.0' });
+    return json({ error: 'none', code: 'not_found' }, 404);
+  });
+  const memory = memoryStore();
+  const daemons = new DaemonList({ storage: memory, now: () => 1 });
+  daemons.add({ daemon: 'd1', machine: 'laptop', deviceId: 'dev', address: 'http://127.0.0.1:40245' });
+  const runtime = new ShellRuntime({ appVersion: '5.1.0', surfaces, daemons, connect: async () => transport });
+  const view = await mount(
+    <App
+      runtime={runtime}
+      themes={new ThemePreferenceStore(memory)}
+      layouts={new DeviceLayoutStore(memory)}
+      browser={browser}
+      scroll={new ScrollMemory(null)}
+    />,
+  );
+  const settle = async (): Promise<void> => {
+    for (let i = 0; i < 10; i += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+  };
+  await settle();
+  const page = () => view.container.querySelector('.fy-home') as HTMLElement;
+  return { view, settle, page };
+};
+afterEach(() => window.history.replaceState({}, '', '/'));
+
+describe('a computer’s first page', () => {
+  test('names what needs the person with its own button, and closes over it once it is settled', async () => {
+    const { view, settle, page } = await opened();
+    const card = page().querySelector('[data-needs]') as HTMLElement;
+    expect(card.hidden).toBe(false);
+    expect(card.querySelector('.fy-hm__count')?.textContent).toBe('1');
+    expect(card.textContent).toContain('Claude is signed out');
+    await interact(() => (card.querySelector('button') as HTMLElement).click());
+    await settle();
+    expect(card.hidden, 'nothing waits: no empty box').toBe(true);
+    // One plugin has not answered: the page does not say "nothing" yet.
+    expect(page().textContent).toContain('Checking what needs you…');
+    await interact(() => later?.(0));
+    expect(page().textContent).toContain('Nothing needs you right now.');
+    await view.unmount();
+  });
+
+  test('says what it could not check instead of an all-clear', async () => {
+    const { view, settle, page } = await opened();
+    await interact(() => (page().querySelector('[data-needs] button') as HTMLElement).click());
+    await interact(() => later?.({ failed: 'sign-ins' }));
+    await settle();
+    expect(page().textContent).toContain('Could not check sign-ins just now.');
+    expect(page().textContent).not.toContain('Nothing needs you');
+    await view.unmount();
+  });
+
+  test('keeps a place for what any plugin still puts in `daemon.status`, and draws each home place once', async () => {
+    const { view, page } = await opened();
+    expect(page().querySelectorAll('[data-testid="other"]').length).toBe(1);
+    expect(page().querySelector('[data-area="left"]')?.textContent).toContain('What is left');
+    await view.unmount();
+  });
+});
+
+describe('the count of what needs the person', () => {
+  test('adds the lines, and keeps "still reading" and "could not read" apart from none', () => {
+    expect(totalOf(new Map())).toEqual({ count: 0, reading: false, failed: [] });
+    expect(
+      totalOf(
+        new Map<string, NeedsAnswer>([
+          ['a', 2],
+          ['b', undefined],
+          ['c', { failed: 'sign-ins' }],
+          ['d', 1],
+        ]),
+      ),
+    ).toEqual({ count: 3, reading: true, failed: ['sign-ins'] });
+  });
+});
