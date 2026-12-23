@@ -213,6 +213,7 @@ describe('voice mode in front of the composer', () => {
     const r = rig();
     mounted = await mount(tree(r));
     await start(r);
+    await interact(() => r.pcm(1)); // the microphone is heard; the machine is still loading
     expect(said(r).sentence).toContain('Loading speech on desk');
     expect(said(r).state).toBe('loading');
     await interact(() => r.listeners().onFrame(unit()));
@@ -268,6 +269,7 @@ describe('voice mode in front of the composer', () => {
     const r = rig();
     mounted = await mount(tree(r));
     await start(r);
+    await interact(() => r.pcm(1));
     await r.setReading(true);
     expect(r.localOnly()).toBe(true);
     expect(r.micMuted()).toBe(false);
@@ -433,6 +435,8 @@ describe('the microphone paused, not ended (V-11, B-3)', () => {
     expect(r.micMuted()).toBe(false);
     expect(q('[data-voice-mode-resume]')).toBeNull();
     expect(said(r).sentence).toContain('Mic back.');
+    expect(said(r).sentence).not.toContain('Listening');
+    await interact(() => r.pcm(1)); // real sound leaves again
     expect(said(r).sentence).toContain('Listening');
     await clockOf.wait(3_100);
     expect(said(r).sentence).not.toContain('Mic back');

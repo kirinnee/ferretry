@@ -18,6 +18,7 @@ import {
   FleetCredentialRefusal,
   type SignInCheck,
 } from '../../../daemon/lib/credentials/credentials-service.ts';
+import { type LocatedProgram, programAbsent } from '../../../daemon/lib/shared/located-program.ts';
 import type { CodexCallbackDelivery } from '../../../daemon/lib/harness-login/codex-link.ts';
 import type { CallbackPortHolder } from '../../../daemon/lib/harness-login/port-holders.ts';
 import type {
@@ -169,7 +170,9 @@ interface FixtureOptions {
   readonly now?: () => number;
   /** Replaces the default resolution, so a test can hold or break one target. */
   readonly target?: (loginId: string, fallback: (id: string) => CredentialSignInTarget) => CredentialSignInTarget;
-  readonly locate?: (harness: HarnessKind) => string | undefined;
+  readonly locate?: (harness: HarnessKind) => Promise<LocatedProgram>;
+  /** Refuses the start itself, as the system does for a program that is not there. */
+  readonly startFails?: Error;
   /** What Codex's listener answers a delivery with. Delivered, by default. */
   readonly deliver?: HarnessLoginCallbackDeliver;
   /** Who the port table says listens on the callback ports. Nobody, by default. */
@@ -183,7 +186,10 @@ interface FixtureOptions {
 /** This daemon's own OS user in the fixture. */
 const OWN_UID = 501;
 
-const LOCATED = (harness: HarnessKind): string => `/usr/local/bin/${harness}`;
+const LOCATED = async (harness: HarnessKind): Promise<LocatedProgram> => ({
+  found: true,
+  path: `/usr/local/bin/${harness}`,
+});
 
 function fixture(options: FixtureOptions = {}): Fixture {
   const children: FakeChild[] = [];
@@ -226,6 +232,7 @@ function fixture(options: FixtureOptions = {}): Fixture {
     clock: { now: options.now ?? (() => NOW) },
     mintId: () => `flow${String(++minted).padStart(2, '0')}`,
     spawn: spec => {
+      if (options.startFails !== undefined) throw options.startFails;
       const child = new FakeChild(spec);
       children.push(child);
       return child;
@@ -855,7 +862,7 @@ describe('the Codex leg', () => {
 describe('a login that cannot run', () => {
   it('should fail in words when the harness is not installed, launching nothing', async () => {
     // Arrange
-    const subject = fixture({ locate: () => undefined });
+    const subject = fixture({ locate: async () => programAbsent('Claude Code') });
 
     // Act
     const started = await subject.service.start({ loginId: CLAUDE_CREDENTIAL }, HOST);
@@ -866,8 +873,117 @@ describe('a login that cannot run', () => {
     should(subject.prepared).be.empty();
     should(await subject.service.status(started.flowId)).match({
       state: 'failed',
-      reason: 'the claude command is not installed on this machine, so there is nothing to sign in with',
+      reason: 'Claude Code is not on this machine yet.',
+      remedy: 'Install Claude Code, then look again.',
+      missingTool: true,
     });
+  });
+
+  it('should offer no install when the path somebody wrote down is what is wrong', async () => {
+    // Arrange
+    const program = { found: false, reason: 'told to run it from /opt/claude', remedy: 'correct it' } as const;
+    const subject = fixture({ locate: async () => program });
+
+    // Act
+    const started = await subject.service.start({ loginId: CLAUDE_CREDENTIAL }, HOST);
+    await subject.settle();
+    const actual = await subject.service.status(started.flowId);
+
+    // Assert
+    should(actual).match({ state: 'failed', reason: program.reason, remedy: program.remedy });
+    should(actual).not.have.property('missingTool');
+  });
+
+  it('should find a program installed after the failure at the very next start, with nothing restarted', async () => {
+    // Arrange
+    let installed = false;
+    const subject = fixture({
+      locate: async () =>
+        installed ? { found: true, path: '/fy/downloads/claude-code/1/package/claude' } : programAbsent('Claude Code'),
+    });
+    await subject.service.start({ loginId: CLAUDE_CREDENTIAL }, HOST);
+    await subject.settle();
+
+    // Act
+    installed = true;
+    const again = await subject.service.start({ loginId: CLAUDE_CREDENTIAL }, HOST);
+    const child = await subject.child();
+
+    // Assert
+    should(child.spec.command[0]).equal('/fy/downloads/claude-code/1/package/claude');
+    should(await subject.service.status(again.flowId)).have.property('state', 'starting');
+  });
+
+  for (const startFails of [
+    new Error('Executable not found in $PATH: "claude"'),
+    Object.assign(new Error("ENOENT: no such file or directory, posix_spawn '/x/claude'"), { code: 'ENOENT' }),
+  ])
+    it(`should say the tool is missing, never the system's own sentence: ${startFails.message}`, async () => {
+      // Arrange
+      const subject = fixture({ startFails });
+
+      // Act
+      const started = await subject.service.start({ loginId: CLAUDE_CREDENTIAL }, HOST);
+      await subject.settle();
+
+      // Assert
+      should(await subject.service.status(started.flowId)).match({
+        state: 'failed',
+        reason: 'Claude Code is not on this machine yet.',
+        remedy: 'Install Claude Code, then look again.',
+        missingTool: true,
+      });
+    });
+
+  it('should say a program that will not start could not be started, and offer no install', async () => {
+    // Arrange
+    const startFails = Object.assign(new Error("EACCES: permission denied, posix_spawn '/x/codex'"), {
+      code: 'EACCES',
+    });
+    const subject = fixture({ startFails });
+
+    // Act
+    const started = await subject.service.start({ loginId: CODEX_CREDENTIAL }, HOST);
+    await subject.settle();
+    const actual = await subject.service.status(started.flowId);
+
+    // Assert
+    should(actual).match({ state: 'failed', reason: 'Codex is on this machine but could not be started.' });
+    should(actual).not.have.property('missingTool');
+  });
+
+  it('should name what a script harness lacks when it exits 127 having offered nothing', async () => {
+    // Arrange
+    const subject = fixture();
+    const started = await subject.service.start({ loginId: CODEX_CREDENTIAL }, HOST);
+    const child = await subject.child();
+
+    // Act
+    child.emit('env: node: No such file or directory');
+    child.exit(127);
+    await subject.settle();
+
+    // Assert
+    should(await subject.service.status(started.flowId)).match({
+      state: 'failed',
+      reason: 'Codex is on this machine, but another program it needs was not found (most often Node.js).',
+    });
+  });
+
+  it('should launch nothing when the sign-in was cancelled while the program was looked up', async () => {
+    // Arrange
+    const looking = held<LocatedProgram>({ found: true, path: '/usr/local/bin/claude' });
+    const subject = fixture({ locate: async () => await looking.promise });
+    const started = await subject.service.start({ loginId: CLAUDE_CREDENTIAL }, HOST);
+
+    // Act
+    await subject.service.cancel(started.flowId);
+    looking.release();
+    await subject.settle();
+
+    // Assert
+    should(subject.children).be.empty();
+    should(subject.prepared).be.empty();
   });
 
   it('should end as itself when it recognised nothing it could publish, naming the host command', async () => {

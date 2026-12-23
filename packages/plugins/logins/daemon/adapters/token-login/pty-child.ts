@@ -15,7 +15,7 @@
  * needs `/proc` anyway), so there the command fails at once and the person is told in words (`no_link`).
  *
  * The command first sets the pty wide (`stty cols 300`) so the token is not wrapped, then `exec`s `claude`.
- * The names are resolved by the spawn port exactly as the harness sign-in's are; nothing here searches a path.
+ * `claude` is the program the caller located (the rule its starts use), quoted into the command; nothing here searches a path.
  *
  * ## A throwaway config dir (security review 1, L2)
  *
@@ -27,10 +27,16 @@
 import type { RootHandle, SpawnPort } from '@ferretry/kernel/contract';
 import type { TokenChild, TokenChildHandlers } from '../../lib/token-login/service.ts';
 
-const SETUP_COMMAND = 'stty cols 300 rows 50 2>/dev/null; exec claude setup-token';
+/** One shell word: a plain name or path as it is, anything else in single quotes. */
+const shellWord = (value: string): string =>
+  /^[A-Za-z0-9_@%+=:,./-]+$/u.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
 
-/** The argv for util-linux `script`. */
-export const PTY_ARGV: readonly string[] = ['-qefc', SETUP_COMMAND, '/dev/null'];
+/** The argv for util-linux `script`, running `program` (`claude`, or the path it was located at). */
+export const ptyArgv = (program: string): readonly string[] => [
+  '-qefc',
+  `stty cols 300 rows 50 2>/dev/null; exec ${shellWord(program)} setup-token`,
+  '/dev/null',
+];
 
 async function pump(stream: ReadableStream<Uint8Array> | undefined, onChunk: (chunk: Uint8Array) => void) {
   if (stream === undefined) return;
@@ -41,7 +47,7 @@ async function pump(stream: ReadableStream<Uint8Array> | undefined, onChunk: (ch
 export type ConfigDirRoot = Pick<RootHandle, 'resolve' | 'ensurePrivateDirectory' | 'remove'>;
 
 export function spawnSetupToken(spawn: SpawnPort, root: ConfigDirRoot) {
-  return (handlers: TokenChildHandlers): TokenChild => {
+  return (handlers: TokenChildHandlers, program = 'claude'): TokenChild => {
     // The config dir is made through the kernel's root: the child starts when it exists, and a
     // write or kill that comes before then is held (a write is refused; a kill is applied the moment the child exists).
     let child: ReturnType<SpawnPort['start']> | undefined;
@@ -68,7 +74,9 @@ export function spawnSetupToken(spawn: SpawnPort, root: ConfigDirRoot) {
         );
       try {
         await root.ensurePrivateDirectory(configDir);
-        child = spawn.start('script', [...PTY_ARGV], { env: { TERM: 'xterm-256color', CLAUDE_CONFIG_DIR: configDir } });
+        child = spawn.start('script', [...ptyArgv(program)], {
+          env: { TERM: 'xterm-256color', CLAUDE_CONFIG_DIR: configDir },
+        });
       } catch {
         stopped = true;
         await removeConfigDir();

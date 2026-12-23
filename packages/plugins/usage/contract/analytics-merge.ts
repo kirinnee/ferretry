@@ -208,6 +208,9 @@ function mergeScope(left: AnalyticsResponse['scope'], right: AnalyticsResponse['
     allSessions: true,
     indexed: left.indexed + right.indexed,
     matched: left.matched + right.matched,
+    ...(left.keepsOldPrice === undefined || right.keepsOldPrice === undefined
+      ? {}
+      : { keepsOldPrice: left.keepsOldPrice + right.keepsOldPrice }),
     ...(window === undefined ? {} : { window }),
   };
 }

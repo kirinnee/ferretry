@@ -141,7 +141,7 @@ function service(
         check: async () => ({ signedIn: false as const, finding: 'Checked nothing.' }),
       }),
     },
-    locate: () => binary,
+    locate: async () => ({ found: true, path: binary }),
     portHolders: realPortHolders(),
     callbackPorts: callback.ports,
     ...(windowMinutes === undefined ? {} : { windowMinutes }),
