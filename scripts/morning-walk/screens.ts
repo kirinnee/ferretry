@@ -181,11 +181,11 @@ async function pack(rig: Rig, w: World): Promise<boolean> {
   const make = async (name: string): Promise<string | undefined> => {
     const known = new Set((await rig.ferrets(m)).map(x => x.id));
     // the helper's brief is its first message: it tells the lead hello by `fy send` from ITS pane (so the sender is real)
-    const brief = `RUN: fy send ${lead} 'hello lead, this is ${name}' ## `;
+    const brief = `RUN: fy send ${lead} 'hello lead, this is ${name}'`;
     const sent = await rig.sayAs(
       m,
       lead,
-      `RUN: fy new --runtime claude-default --cwd ${PROJECT} --name ${name} "${brief}" || `,
+      `RUN: fy new --runtime claude-default --cwd ${PROJECT} --name ${name} "${brief}"`,
     );
     rig.log(`ask lead to start ${name}: ${sent.code} ${flat(sent.out + sent.err).slice(0, 200)}`);
     // the ferret list names a ferret by its callsign, not by `--name`: the new one is the id that was not there before
@@ -210,7 +210,7 @@ async function pack(rig: Rig, w: World): Promise<boolean> {
   await rig.sayAs(
     m,
     lead,
-    `RUN: fy send ${w.helperA} 'thanks helper-a, carry on' || RUN: fy send ${w.helperB} 'thanks helper-b, carry on' || `,
+    `RUN: fy send ${w.helperA} 'thanks helper-a, carry on' || RUN: fy send ${w.helperB} 'thanks helper-b, carry on'`,
   );
   await sleep(8000);
   return true;
@@ -342,7 +342,7 @@ async function s6(rig: Rig, w: World): Promise<void> {
       );
       await sleep(6000);
       // real nested commands (nix > bun > tsc: real processes, real CPU and memory) and about two minutes of ordinary turns
-      const sent = await rig.sayAs(m, worker, 'NEST: 8 150 || NEST: 6 90 || WORK: 150 || ');
+      const sent = await rig.sayAs(m, worker, 'NEST: 8 150 || NEST: 6 90 || WORK: 150');
       api.seen(`told the worker to run NEST x2 and WORK (exit ${sent.code})`);
       await sleep(35_000); // the nested commands finish; the meter has looked at them
       for (const p of [w.phone, w.desk]) {
@@ -458,7 +458,7 @@ async function s7(rig: Rig, w: World): Promise<void> {
     const sent = await rig.sayAs(
       m,
       worker,
-      `RUN: mkdir -p walkdocs walkprivate && cp '${plan}' walkdocs/plan.md && cp '${diary}' walkprivate/diary.md && ls -R walkdocs walkprivate || `,
+      `RUN: mkdir -p walkdocs walkprivate && cp '${plan}' walkdocs/plan.md && cp '${diary}' walkprivate/diary.md && ls -R walkdocs walkprivate`,
     );
     api.seen(`the worker copied the made-up files into its own folder (exit ${sent.code})`);
     const copied = await rig.waitFor(
@@ -591,11 +591,7 @@ async function s8(rig: Rig, w: World): Promise<void> {
       try {
         const driver = await newFerret(rig, m, 'Browser-ferret', 'Hello. You open a page.');
         await sleep(6000);
-        const sent = await rig.sayAs(
-          m,
-          driver,
-          `RUN: fy browser page open walkpage http://127.0.0.1:${site.port}/ || `,
-        );
+        const sent = await rig.sayAs(m, driver, `RUN: fy browser page open walkpage http://127.0.0.1:${site.port}/`);
         api.seen(`the ferret opened http://127.0.0.1:${site.port}/ with fy browser page open (exit ${sent.code})`);
         for (const p of [w.phone, w.desk]) {
           await go(p, m, chatPath(driver), 5000);
@@ -924,7 +920,7 @@ async function s18(rig: Rig, w: World): Promise<void> {
         await p.cdp
           .send('Page.startScreencast', { format: 'jpeg', quality: 35, everyNthFrame: 2 })
           .catch(() => undefined);
-        const sent = await rig.sayAs(m, streamer, 'STREAM: 24 || ');
+        const sent = await rig.sayAs(m, streamer, 'STREAM: 24');
         rig.log(`[${p.tag}] told the streamer to write for 24 s: exit ${sent.code}`);
         await sleep(48_000);
         await p.cdp.send('Page.stopScreencast').catch(() => undefined);
