@@ -87,10 +87,13 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
   const onShow = remoteBrowserPage(status);
   // A page a ferret opened stays behind with a "new" mark until its tab is selected (`unseen-pages.ts`).
   const unseen = useUnseenPages(daemon.daemonId, sessionId);
+  // The tab that STAYS selected is the one being looked at, so it is never new, whichever of the event, the list and the
+  // selection arrived first: this runs again when the new-set changes, not only when the selection does.
   useEffect(() => {
-    if (selectedTab.startsWith(PAGE_TAB_PREFIX))
-      noteSeen(daemon.daemonId, sessionId, selectedTab.slice(PAGE_TAB_PREFIX.length));
-  }, [daemon.daemonId, sessionId, selectedTab]);
+    if (!selectedTab.startsWith(PAGE_TAB_PREFIX)) return;
+    const looked = selectedTab.slice(PAGE_TAB_PREFIX.length);
+    if (unseen.has(looked)) noteSeen(daemon.daemonId, sessionId, looked);
+  }, [daemon.daemonId, sessionId, selectedTab, unseen]);
   useEffect(() => {
     if (status !== null) notePagesListed(daemon.daemonId, sessionId, livePages);
   }, [daemon.daemonId, sessionId, status, livePages]);

@@ -399,6 +399,9 @@ function readsPageAction(action: Readonly<Record<string, unknown>>): boolean {
 /** What a ferret is told of a page showing a pairing code (docs/pairing.md): the sentence, and nothing of the page. */
 const pairingScreenRefusal = (): ApiError => new ApiError(403, PAIRING_SCREEN_REFUSAL, 'pairing_screen');
 
+/** Told, once per page a ferret opens through the act route: (ferret session, page id). */
+export type PageOpenedBy = (ferret: string, page: string) => void;
+
 /** `POST /v1/ferrets/:ferretId/browser`: one action on its page, through the act runner. */
 async function browserAction(
   kernel: KernelPorts,
@@ -406,6 +409,7 @@ async function browserAction(
   guard: FerretBrowserGuard,
   protection: ProtectionWindows,
   gate: SealedGate | undefined,
+  opened: PageOpenedBy | undefined,
   call: CallContext,
   sessionId: string,
   action: BrowserAction,
@@ -567,6 +571,11 @@ async function browserAction(
   }
   await writeAct(kernel.act, target, op, async () => await act());
   const afterAll = await browser.status(sessionId, viewer).catch(browserFailure);
+  // A page a FERRET opened by this act is announced like the agent tool's: the app hears of it when it happens (a person's own act is not).
+  if (caller !== undefined && opened !== undefined) {
+    const known = new Set(before.pages.map(page => page.id));
+    for (const page of afterAll.pages) if (!known.has(page.id)) opened(sessionId, page.id);
+  }
   const after =
     caller === undefined ? afterAll : ferretStatus(afterAll, await guard.owned(caller, sessionId, afterAll.pages));
   const shownAfter = await answerStatus(after);
@@ -590,6 +599,7 @@ export function pageRoutes(
   ferretGuard: FerretBrowserGuard,
   protection: ProtectionWindows,
   gate?: SealedGate,
+  opened?: PageOpenedBy,
 ) {
   const handlers: EndpointHandlers<typeof rows> = {
     loginStatus: async ({ call }) => await answer(async () => await window.status(loginIdentity(call))),
@@ -597,7 +607,17 @@ export function pageRoutes(
     status: async ({ call, params }) =>
       await browserStatus(kernel, browser, ferretGuard, gate, call, ferretIdOf(params.ferretId)),
     act: async ({ call, params, body }) =>
-      await browserAction(kernel, browser, ferretGuard, protection, gate, call, ferretIdOf(params.ferretId), body),
+      await browserAction(
+        kernel,
+        browser,
+        ferretGuard,
+        protection,
+        gate,
+        opened,
+        call,
+        ferretIdOf(params.ferretId),
+        body,
+      ),
   };
   // Every failure leaves by one exit, translated and masked (see {@link guarded}), a refused body's sentence included.
   const served = serveEndpoints(rows, handlers);

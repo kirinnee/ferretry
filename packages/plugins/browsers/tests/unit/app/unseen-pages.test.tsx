@@ -37,24 +37,24 @@ describe('pages a ferret opened that nobody has looked at', () => {
   });
 
   test("the first list is the baseline; a page a ferret opens after it is new; a person's page never is", () => {
-    const renderer = render(<Probe ferret="zoe" />);
-    run(() => notePagesListed('d1', 'zoe', [page('old', 'agent')]));
+    const renderer = render(<Probe ferret="base" />);
+    run(() => notePagesListed('d1', 'base', [page('old', 'agent')]));
     expect(shown(renderer), 'listed at the start: nobody could have looked yet').toBe('');
     run(() =>
-      notePagesListed('d1', 'zoe', [page('old', 'agent'), page('mine', 'human'), page('p2', 'agent'), page('anon')]),
+      notePagesListed('d1', 'base', [page('old', 'agent'), page('mine', 'human'), page('p2', 'agent'), page('anon')]),
     );
     expect(shown(renderer)).toBe('p2');
   });
 
   test('a page that closed is forgotten, and a page the person looked at does not come back on the next list', () => {
-    const renderer = render(<Probe ferret="zoe" />);
-    run(() => notePagesListed('d1', 'zoe', []));
-    run(() => notePagesListed('d1', 'zoe', [page('p2', 'agent'), page('p3', 'agent')]));
+    const renderer = render(<Probe ferret="list" />);
+    run(() => notePagesListed('d1', 'list', []));
+    run(() => notePagesListed('d1', 'list', [page('p2', 'agent'), page('p3', 'agent')]));
     expect(shown(renderer)).toBe('p2,p3');
-    run(() => noteSeen('d1', 'zoe', 'p2'));
-    run(() => notePagesListed('d1', 'zoe', [page('p2', 'agent'), page('p3', 'agent')]));
+    run(() => noteSeen('d1', 'list', 'p2'));
+    run(() => notePagesListed('d1', 'list', [page('p2', 'agent'), page('p3', 'agent')]));
     expect(shown(renderer)).toBe('p3');
-    run(() => notePagesListed('d1', 'zoe', [page('p2', 'agent')]));
+    run(() => notePagesListed('d1', 'list', [page('p2', 'agent')]));
     expect(shown(renderer)).toBe('');
   });
 });
@@ -70,5 +70,24 @@ describe('a page that closed before anybody looked', () => {
     expect(noteGone('d1', ferret, 'p2'), 'the last new page went').toBe(true);
     expect(noteGone('d1', ferret, 'p2'), 'a page that was not new says nothing').toBe(false);
     expect(noteGone('d1', 'nobody', 'p9')).toBe(false);
+  });
+});
+
+describe('whichever of the event and the list comes first', () => {
+  test('a page the ferret opened before the panel ever read the list is new after the first list (the event is its witness)', () => {
+    const renderer = render(<Probe ferret="early" />);
+    run(() => noteOpened('d1', 'early', 'p1'));
+    run(() => notePagesListed('d1', 'early', [page('p1', 'agent'), page('old', 'agent')]));
+    expect(shown(renderer), 'p1 stays new; the page nobody told the app about is the baseline').toBe('p1');
+  });
+
+  test('the list first, then the event for the same page: one mark, not two', () => {
+    const renderer = render(<Probe ferret="late" />);
+    run(() => notePagesListed('d1', 'late', []));
+    run(() => notePagesListed('d1', 'late', [page('p1', 'agent')]));
+    run(() => noteOpened('d1', 'late', 'p1'));
+    expect(shown(renderer)).toBe('p1');
+    run(() => noteSeen('d1', 'late', 'p1'));
+    expect(shown(renderer)).toBe('');
   });
 });

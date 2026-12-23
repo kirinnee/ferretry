@@ -417,3 +417,21 @@ describe('a quiet mark that has nothing left to point at', () => {
     expect(page.querySelector('[data-testid="mark-zoe"]')).toBeNull();
   });
 });
+
+describe('the one key that sets a quiet mark and clears it', () => {
+  test('on the wide page: choosing the page’s own tab (its key is `<panel>:<page>`) takes the row mark and the closed-column pill away', async () => {
+    quiet = true;
+    const app = await boot();
+    const page = app.view.container;
+    await interact(() => toggle(page).click());
+    await settle();
+    await hear(app, 'zoe', 'p7');
+    expect(page.querySelector('[data-testid="mark-zoe"]'), 'set under the panel key').not.toBeNull();
+    await interact(() => page.querySelector<HTMLButtonElement>('[data-phone-chip="ferretpage.browser:p7"]')?.click());
+    await settle();
+    expect(
+      page.querySelector('[data-testid="mark-zoe"]'),
+      'cleared by the same key, read off the page’s own tab',
+    ).toBeNull();
+  });
+});
