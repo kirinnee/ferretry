@@ -5,7 +5,7 @@
  * one open agenda ask, 3 messages queued behind the busy Claude ferret. Every prompt carries a mark MK-<name>: "each message once" = the model was asked for it once
  * and its reply stands once in the ferret's transcript. UT_CBIN_OLD / UT_CBIN_NEW = the two compiled builds (folders with fy and fyd).
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, chmodSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { BIN, HOME, PROJ, USER_HOME, call, fy, prepWorld, say, sleep, startDaemon, stopDaemon } from './lib.ts';
 
@@ -154,6 +154,27 @@ ferrets.m2 = await start('codex', 'm2-mid', 'MK-m2 SLOW75');
 await sleep(12_000);
 for (const q of ['MK-q1', 'MK-q2', 'MK-q3']) { const s = fy(TREE, ['send', ferrets.m1 as string, `${q} queued while busy`]); out(`queued ${q}: send -> ${s.code} ${(s.out + s.err).replace(/\s+/g, ' ').slice(0, 80)}`); await sleep(500); }
 }
+
+const dumpState = async (label: string): Promise<void> => {
+  const names = (s: string): string => s.split('\n').map(l => l.trim().split(/\s+/)[0] ?? '').filter(x => x !== '' && !/^(ID|NAME|TEAMMATE)$/.test(x)).join(',');
+  const files: string[] = [];
+  const walkDir = (d: string, depth: number): void => { if (depth > 3 || !existsSync(d)) return; for (const f of readdirSync(d)) { const p = join(d, f); const st = statSync(p); if (st.isDirectory()) walkDir(p, depth + 1); else files.push(p.slice(join(HOME, 'config').length + 1) + ':' + new Bun.CryptoHasher('sha256').update(readFileSync(p)).digest('hex').slice(0, 6)); } };
+  walkDir(join(HOME, 'config'), 0);
+  out('\n##### STATE ' + label);
+  out('  config files (name:hash6): ' + files.sort().join(' '));
+  out('  logins: ' + names(fy(TREE, ['login', 'ls']).out) + ' | runtimes: ' + names(fy(TREE, ['runtime', 'ls']).out));
+  const tp = fy(TREE, ['topic', 'ls']);
+  out('  topics (fy topic ls exit ' + tp.code + '): ' + (tp.out + tp.err).replace(/\s+/g, ' ').slice(0, 160));
+  out('  ferrets (name state): ' + fy(TREE, ['ps']).out.split('\n').slice(1).map(l => l.trim().split(/\s+/)).filter(a => a.length > 2).map(a => (a[0] ?? '') + ':' + (a[2] ?? '')).join(' '));
+  out('  agenda open: ' + fy(TREE, ['agenda', 'open']).out.replace(/\s+/g, ' ').slice(0, 140));
+  for (const [nm, id] of Object.entries(ferrets)) {
+    const r = await call('GET', '/v1/ferrets/' + id);
+    const hits = (JSON.stringify(r.json ?? {}).match(/"[^"]*(restart|stale|contract|newer|older)[^"]*":("[^"]*"|true|false|\{[^}]*\})/gi) ?? []).slice(0, 4);
+    if (hits.length > 0) out('  ' + nm + ' record says: ' + hits.join(' ').slice(0, 300));
+  }
+  const dr = fy(TREE, ['doctor']);
+  out('  doctor exit ' + dr.code + ' warn/fail lines: ' + (dr.out + dr.err).split('\n').filter(l => /warn|fail|restart/i.test(l)).join(' | ').replace(/\s+/g, ' ').slice(0, 500));
+};
 const snap = async (label: string): Promise<void> => {
   const l = await call('GET', '/v1/ferrets');
   const arr = (Array.isArray(l.json) ? l.json : (l.json?.ferrets ?? [])) as Record<string, unknown>[];
@@ -187,6 +208,7 @@ const shellStep = async (label: string): Promise<void> => {
 };
 void shellStep;
 await snap('BEFORE the swap (old build, mid-turn ferrets still working)');
+if (process.env.UT_C === '1') await dumpState('BEFORE the swap');
 if (process.env.UT_MCP === '1') { out('\n=== MCP TOOLS BEFORE the swap'); await mcpStep('a'); }
 
 // ---- U1: swap to the head build, same folder
@@ -214,6 +236,7 @@ if (process.env.UT_REFUSE === '1') {
 }
 await sleep(10_000);
 await snap('right after the swap');
+if (process.env.UT_C === '1') await dumpState('right after the swap (new build, no restart yet)');
 if (process.env.UT_VOICE === '1') {
   const vf = join(HOME, 'config', 'voice.yaml');
   mkdirSync(join(HOME, 'config'), { recursive: true });
@@ -230,7 +253,20 @@ if (process.env.UT_VOICE === '1') {
 
 for (let i = 0; i < (WALK === 'b' ? 80 : 0); i++) { const t = transcript(ferrets.m1 as string); if (['MK-m1', 'MK-q1', 'MK-q2', 'MK-q3'].every(m => t.includes(`REPLY(${m})`)) && transcript(ferrets.m2 as string).includes('REPLY(MK-m2)')) break; await sleep(4000); }
 await snap('after the mid-turn ferrets and the 3 queued messages had time (new build)');
-if (WALK === 'b') {
+if (WALK === 'b' && process.env.UT_C === '1') {
+  const open0c = fy(TREE, ['agenda', 'open']);
+  const aidc = /\^[A-Z]\d+/.exec(open0c.out)?.[0] ?? '';
+  out('\n=== C: open question before any restart: ' + open0c.out.replace(/\s+/g, ' ').slice(0, 160));
+  const rst = fy(TREE, ['restart', ferrets.m1 as string]); out('  Restart CLI of the asking ferret m1: ' + rst.code + ' ' + (rst.out + rst.err).replace(/\s+/g, ' ').slice(0, 120));
+  await sleep(30_000);
+  const ab = asked.get('Alpha') ?? 0;
+  const dnc = fy(TREE, ['agenda', 'done', aidc, '--session', ferrets.m1 as string, '--choice', 'Alpha']);
+  out('  answer Alpha AFTER Restart CLI -> exit ' + dnc.code + ' ' + (dnc.out + dnc.err).replace(/\s+/g, ' ').slice(0, 140));
+  await sleep(30_000);
+  out('  model asked with the answer word Alpha: ' + ((asked.get('Alpha') ?? 0) - ab) + ' time(s) (exactly 1 wanted); m1 transcript has Alpha ' + (transcript(ferrets.m1 as string).split('Alpha').length - 1) + ' time(s); same conversation: replies MK-m1 ' + count(transcript(ferrets.m1 as string), 'REPLY(MK-m1)'));
+  await dumpState('after Restart CLI + the answer');
+}
+if (WALK === 'b' && process.env.UT_C !== '1') {
   const open0 = fy(TREE, ['agenda', 'open']);
   const aid = /\^[A-Z]\d+/.exec(open0.out)?.[0] ?? /\b[A-Z]\d+\b/.exec(open0.out)?.[0] ?? '';
   out('\n=== OPEN ASK made on the OLD build, now on the NEW: agenda open = ' + (open0.out + open0.err).replace(/\s+/g, ' ').slice(0, 300) + ' | id ' + aid);
@@ -286,6 +322,7 @@ up = await startDaemon('u-back', TREE);
 out(`\n=== U2 WAY BACK new -> old: old daemon ready=${up.ready}`);
 await sleep(10_000);
 await snap('after the way back (old build reads the folder the new build wrote)');
+if (process.env.UT_C === '1') await dumpState('after the WAY BACK to the old build');
 if (process.env.UT_VOICE === '1') {
   const vf2 = join(HOME, 'config', 'voice.yaml');
   const dr2 = fy(TREE, ['doctor']);
