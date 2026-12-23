@@ -6,7 +6,13 @@
  * owner dismissed stays dismissed: it is raised once (`told`), and only a NEW sign-out raises another. Only a 401 makes
  * one (`GitAccountsService`); a 403, a rate limit, an outage or no answer says nothing about the sign-in.
  */
-import { type AsksApiV2, RaiseKeySchema, closeRequest, openRequests } from '@ferretry/core-asks/contract/v2';
+import {
+  type AsksApiV2,
+  RaiseKeySchema,
+  clipAtWord,
+  closeRequest,
+  openRequests,
+} from '@ferretry/core-asks/contract/v2';
 import type { GitAccount, GitAccountId } from '../../../contract/index.ts';
 import type { AccountBook } from '../../lib/accounts.ts';
 
@@ -15,9 +21,16 @@ const PREFIX = 'git-accounts.signed-out:';
 const signedOutKey = (id: GitAccountId, at: string): string => `${PREFIX}${id}:${Date.parse(at)}`;
 
 const HOW_TO_RESOLVE =
-  'Sign in again (or add a new token) in Settings › Git accounts. This closes by itself once GitHub accepts the account.';
-const WHY =
-  'GitHub no longer accepts this account’s sign-in. Ferrets cannot push, open pull requests or read CI with it until you sign in again.';
+  'Sign in again (or add a new token) in Settings › GitHub accounts. This closes by itself once GitHub accepts the account.';
+const WHY = 'Sign in again in Settings › GitHub accounts. Ferrets cannot push or open pull requests until then.';
+
+/** The details, one point per line; the account's whole name is here, whatever the title cut. */
+const contextOf = (login: string): string =>
+  [
+    `GitHub no longer accepts the sign-in of @${login}.`,
+    'Ferrets cannot push, open pull requests or read CI with it.',
+    'This closes by itself once GitHub accepts the account.',
+  ].join('\n');
 
 interface SignedOutDeps {
   readonly asks: () => AsksApiV2 | undefined;
@@ -111,8 +124,9 @@ export class SignedOutNotices {
     await asks.raise(
       {
         kind: 'notice',
-        title: `GitHub account @${account.login} needs signing in again`,
+        title: `GitHub @${clipAtWord(account.login, 24)} needs signing in`,
         why: WHY,
+        context: contextOf(account.login),
         howToResolve: HOW_TO_RESOLVE,
         urgency: 2,
         about: { kind: 'machine' },

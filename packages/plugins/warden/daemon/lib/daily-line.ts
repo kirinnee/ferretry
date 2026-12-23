@@ -6,10 +6,12 @@
  *
  * Pure: no IO, no clock.
  */
+import { NOTICE_LINE_LENGTH } from '@ferretry/core-asks/contract/v2';
 import type { Outage } from '../../contract/outages.ts';
 import type { WardenAction, WardenActionKind } from './protocol.ts';
 import { downMsBetween, OUTAGES_KEPT } from './outage.ts';
 import type { FleetCredentialView } from './foreign-pack.ts';
+import { clipAtWord } from './protocol.ts';
 import type { MachineRaise } from './machine-notices.ts';
 
 const OWNER_ZONE = 'America/Los_Angeles';
@@ -179,8 +181,9 @@ export function dailyLine(facts: DayFacts): MachineRaise | undefined {
   const when = WORDS.format(new Date(facts.start));
   return {
     title: `Warden on ${when}`,
-    subject: `${when}: ${said.join(' ')}`,
-    why: said.join(' '),
+    // One point per line in the details; the sentence the card shows is the same words, cut at a word if the day was a long one.
+    subject: said.join('\n'),
+    why: clipAtWord(said.join(' '), NOTICE_LINE_LENGTH),
     howToResolve: 'Nothing to answer. This is the one line Warden sends for that day.',
     notice: true,
   };
