@@ -864,20 +864,25 @@ harness's standard input and output and passes them on to a fresh `fy mcp serve`
   the credential travels only there, never in the command line, never printed. It replays the harness's own `initialize`
   (its exact params, under an id of its own) and `notifications/initialized`, swallows the answer to the replay, then sends
   the refused request again, once, with its own id. A request that already went to the old daemon is never sent again.
-  From then on every line goes through, both ways, unchanged and in order. The old server's own tools list is not announced
+  From then on every line goes through, both ways, unchanged. The harness's lines go on in the order they were read,
+  except that the refused request itself follows any that arrived while the handshake was replayed (calls run at the same
+  time anyway). A line the fresh server wrote only in part (it was killed while writing) never reaches the harness: the
+  request it answered is answered, in plain words, as one that may have run. The old server's own tools list is not announced
   as changed: the server declares no `listChanged`, so the protocol does not allow it; the fresh server answers the next
   `tools/list`.
 - **A second update** works the same: the fresh server never starts one of its own (it is told so by
   `FERRETRY_TOOLS_SUCCESSOR`). When it is refused for another build it hands the refused request ids back on its error
-  channel and ends with 76 (the machine was updated again) or 75 (the `fy` on this PATH is not the daemon's build); the
+  channel, lets every other request it holds settle (be answered, or be refused and handed back too; at most 20 s, and a
+  refused channel pump alone ends no fresh server that holds requests), finishes writing standard output and ends with 76 (the machine was updated again) or 75 (the `fy` on this PATH is not the daemon's build); the
   outer process starts the next one on 76. One fresh server at a time; no chain grows.
 - **When it cannot.** The `fy` on the PATH is still the old build, cannot start, does not answer the handshake in
   10 s or dies: the call gets one plain answer ("these tools are from before the machine was updated; nothing was sent …
   the tools come back when this ferret is restarted"; it never says to restart the daemon), and nothing is started
   again for 30 s. A call already given to a fresh server that ends before answering is answered as one that may have run.
-- **The channel.** Exactly one process pumps: the old pump ends when its line is handed over, the fresh server starts
+- **The channel.** One process pumps at a time: the old pump ends when its line is handed over, the fresh server starts
   its own on the replayed `initialized`, and a poll refused before it was sent claims nothing, so no message is lost
-  or typed twice.
+  or typed twice. While no fresh server runs (it ended for another reason than an update, or none could start) nobody pumps
+  until the agent's next Ferretry call; the daemon sees no poll and types the message instead.
 - **Ending.** Closing standard input ends the fresh server too; a signal to the outer process ends it; a killed
   outer process leaves a child whose input has closed, which ends. The relay is loaded on the first refusal that needs
   it, so an idle server stays inside the memory budget above.

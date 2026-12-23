@@ -82,6 +82,12 @@ export interface HandOver {
 export const HAND_OVER_READY_MS = 10_000;
 /** After a hand-over failed, the next try waits at least this long: there is no start loop. */
 export const HAND_OVER_COOL_MS = 30_000;
+/**
+ * The longest a successor that was refused waits for the other requests it holds to settle (be answered, or be refused and
+ * handed back too) before it ends. Such a request never ends the process by being slow, and none is cut for a refusal
+ * that was a moment faster.
+ */
+export const HAND_OVER_SETTLE_MS = 20_000;
 /** The longest the outer process waits for a successor to end after its input closed, before it asks it to. */
 export const HAND_OVER_CLOSE_MS = 5_000;
 

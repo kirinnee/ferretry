@@ -33,8 +33,9 @@ import { buildRefusalOf, SUCCESSOR_ENV, successorCommand } from '../src/lib/tool
 /** The plugin whose half this is: the id the guard checks first, with the tool's own owner. */
 const SERVE_PLUGIN = 'mcp';
 
-/** Ends the process at once with `code`, once what was said on the error channel has been written. */
+/** Ends the process at once with `code`, once what was said on both channels has been written (an answer is never cut). */
 async function exitNow(code: number): Promise<never> {
+  await new Promise<void>(resolve => process.stdout.write('', () => resolve()));
   await new Promise<void>(resolve => process.stderr.write('', () => resolve()));
   process.exit(code);
 }

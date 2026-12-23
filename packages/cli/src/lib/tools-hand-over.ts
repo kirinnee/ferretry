@@ -5,6 +5,7 @@
  */
 import { KERNEL_REFUSALS } from '@ferretry/kernel/contract';
 import { basename } from 'node:path';
+import { UnreadableInventory } from './client.ts';
 import { PluginPausedError } from './guard.ts';
 
 /**
@@ -25,7 +26,9 @@ export function buildRefusalOf(error: unknown): 'updated' | 'other' | undefined 
   for (let depth = 0; depth < 6 && typeof current === 'object' && current !== null; depth += 1) {
     const { code, cause } = current as { code?: unknown; cause?: unknown };
     if (code === KERNEL_REFUSALS.machineUpdated.code) return 'updated';
-    if (current instanceof PluginPausedError && current.reason !== 'off') return 'other';
+    if (current instanceof PluginPausedError && current.otherBuild) return 'other';
+    // A plugin list in a shape this fy does not know (a newer protocol, one more field) is a build it never saw match.
+    if (current instanceof UnreadableInventory) return 'other';
     current = cause;
   }
   return undefined;

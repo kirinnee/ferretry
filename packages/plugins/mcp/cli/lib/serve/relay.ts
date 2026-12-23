@@ -38,6 +38,13 @@ const parsed = (line: string): Wire | undefined => {
   }
 };
 
+/** The id key of a response a writer spelled another way than {@link RESPONSE_ID} expects; notifications and requests have none. */
+const idOfResponse = (line: string): string | undefined => {
+  const message = parsed(line);
+  if (message === undefined || message.method !== undefined) return undefined;
+  return typeof message.id === 'string' || typeof message.id === 'number' ? JSON.stringify(message.id) : undefined;
+};
+
 /** The key a request id is kept under (its JSON text), or nothing for a notification. */
 const requestKey = (line: string): string | undefined => {
   const message = parsed(line);
@@ -91,7 +98,7 @@ export class Relay {
     child.closeInput();
     await Promise.race([child.exited, this.shell.sleep(HAND_OVER_CLOSE_MS)]);
     child.kill();
-    await child.exited;
+    await Promise.race([child.exited, this.shell.sleep(HAND_OVER_CLOSE_MS)]);
   }
 
   #up(): Promise<boolean> {
@@ -168,7 +175,7 @@ export class Relay {
       replayed();
       return;
     }
-    const answered = RESPONSE_ID.exec(line.slice(0, 200))?.[1];
+    const answered = RESPONSE_ID.exec(line.slice(0, 200))?.[1] ?? idOfResponse(line);
     if (answered !== undefined) this.#pending.delete(answered);
     this.write(`${line}\n`);
   }

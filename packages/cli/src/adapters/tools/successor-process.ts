@@ -17,8 +17,17 @@ interface StartedSuccessor {
   kill(): void;
 }
 
-/** Calls `each` with every complete line of `stream`, then the last unterminated one. Resolves when the stream ends. */
-async function lines(stream: ReadableStream<Uint8Array>, each: (line: string) => void): Promise<void> {
+/**
+ * Calls `each` with every complete line of `stream`. Resolves when the stream ends. The unterminated rest of a stream is
+ * passed on only when `keepRest` (the error channel's last words); on standard output it is a protocol line that was cut
+ * (a process killed while it wrote), and a cut line is never handed to a harness: the request it answered is answered
+ * by the outer process as one that may have run.
+ */
+async function lines(
+  stream: ReadableStream<Uint8Array>,
+  each: (line: string) => void,
+  keepRest: boolean,
+): Promise<void> {
   const decoder = new TextDecoder();
   let held = '';
   for await (const chunk of stream) {
@@ -31,7 +40,7 @@ async function lines(stream: ReadableStream<Uint8Array>, each: (line: string) =>
     }
   }
   held += decoder.decode();
-  if (held !== '') each(held);
+  if (keepRest && held !== '') each(held);
 }
 
 interface SuccessorOptions {
@@ -58,12 +67,20 @@ export function startSuccessor({ command, rest, environment }: SuccessorOptions)
   const out: ((line: string) => void)[] = [];
   const notes: ((line: string) => void)[] = [];
   const read = Promise.all([
-    lines(child.stdout, line => {
-      for (const listener of out) listener(line);
-    }),
-    lines(child.stderr, line => {
-      for (const listener of notes) listener(line);
-    }),
+    lines(
+      child.stdout,
+      line => {
+        for (const listener of out) listener(line);
+      },
+      false,
+    ),
+    lines(
+      child.stderr,
+      line => {
+        for (const listener of notes) listener(line);
+      },
+      true,
+    ),
   ]);
   // A signal to this process ends the child with it: no orphan stays. (A handler replaces the default end, so this ends too.)
   const onTerm = (): void => {
@@ -86,7 +103,8 @@ export function startSuccessor({ command, rest, environment }: SuccessorOptions)
   return {
     write: line => {
       try {
-        child.stdin.write(`${line}\n`);
+        // Either may be a promise under backpressure, and a rejection (the child ended mid-line) must not end this process.
+        void Promise.resolve(child.stdin.write(`${line}\n`)).catch(() => undefined);
         void Promise.resolve(child.stdin.flush()).catch(() => undefined);
       } catch {
         // it already ended: its end is reported through `exited`, and what it held is answered then
@@ -98,6 +116,10 @@ export function startSuccessor({ command, rest, environment }: SuccessorOptions)
     onLine: listener => void out.push(listener),
     onNote: listener => void notes.push(listener),
     exited,
-    kill: () => child.kill('SIGTERM'),
+    kill: () => {
+      child.kill('SIGTERM');
+      // One that does not end when asked is ended, so close() never waits on it for good.
+      setTimeout(() => child.kill('SIGKILL'), 2_000).unref();
+    },
   };
 }

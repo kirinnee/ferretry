@@ -5,6 +5,7 @@ import {
   EXIT_NOT_THE_BUILD,
   EXIT_UPDATED_AGAIN,
   HAND_BACK_PREFIX,
+  HAND_OVER_SETTLE_MS,
   type Handshake,
   type HandOver,
   type HandOverShell,
@@ -60,8 +61,10 @@ export interface ServeContext {
  * The hand-over this server holds: the cheap part here (recording the harness's handshake, the successor's way out), and
  * the relay loaded on the first refusal that needs it, so an idle server never carries it.
  */
-function handOverOf(shell: HandOverShell, write: (line: string) => void): HandOver {
+function handOverOf(shell: HandOverShell, write: (line: string) => void, busy: { requests: number }): HandOver {
   const handshake: Handshake = {};
+  // Requests of a successor that are waiting to leave with their refusal: not "other requests in flight".
+  let parked = 0;
   let relay: Relay | undefined;
   let loading: Promise<Relay> | undefined;
   // One relay however many refusals arrive together: the module loads once and the first caller makes it.
@@ -84,6 +87,11 @@ function handOverOf(shell: HandOverShell, write: (line: string) => void): HandOv
         // A successor starts no one: it hands what it refused back to the process that started it, and ends saying why.
         const id = (message as { id?: unknown } | undefined)?.id;
         shell.note(`${HAND_BACK_PREFIX}${JSON.stringify(id === undefined ? [] : [id])}`);
+        // Every other request it holds is answered, or refused and handed back too, before it ends (a short limit): what is
+        // never sent is never answered as one that may have run, and a pump refused first cuts no call short.
+        if (id !== undefined) parked += 1;
+        const until = shell.now() + HAND_OVER_SETTLE_MS;
+        while (busy.requests - parked > 0 && shell.now() < until) await shell.sleep(25);
         return await shell.leave(shell.otherBuild(error) === 'updated' ? EXIT_UPDATED_AGAIN : EXIT_NOT_THE_BUILD);
       }
       return await (await relayOf()).pass(message);
@@ -136,7 +144,8 @@ export async function serveTools({
   const write = (line: string): void => {
     io.out(line);
   };
-  const handOver = shell === undefined ? undefined : handOverOf(shell, write);
+  const busy = { requests: 0 };
+  const handOver = shell === undefined ? undefined : handOverOf(shell, write, busy);
   const pump =
     sleep === undefined || channel !== true
       ? undefined
@@ -159,29 +168,40 @@ export async function serveTools({
     };
   });
   let credentialRevoked = false;
+  const server = new McpServer(
+    isOn === undefined ? clientToolsPort(client) : { ...clientToolsPort(client), isOn },
+    {
+      name: SERVER_NAME,
+      version,
+      instructions,
+      channel: channel === true,
+      ...(sleep === undefined ? {} : { sleep }),
+    },
+    () => {
+      // Never awaited: it ends when stopped, and a poll still waiting at the daemon must not hold the process open.
+      void pump
+        ?.start()
+        .then(outcome => {
+          if (outcome !== 'credential_revoked') return;
+          credentialRevoked = true;
+          ended?.();
+        })
+        .catch(() => undefined);
+    },
+    handOver,
+  );
   await serveMcpOverStdio(
-    new McpServer(
-      isOn === undefined ? clientToolsPort(client) : { ...clientToolsPort(client), isOn },
-      {
-        name: SERVER_NAME,
-        version,
-        instructions,
-        channel: channel === true,
-        ...(sleep === undefined ? {} : { sleep }),
+    {
+      // Counted, so a successor refused for another build can let the other requests it holds settle before it ends.
+      handle: async message => {
+        busy.requests += 1;
+        try {
+          return await server.handle(message);
+        } finally {
+          busy.requests -= 1;
+        }
       },
-      () => {
-        // Never awaited: it ends when stopped, and a poll still waiting at the daemon must not hold the process open.
-        void pump
-          ?.start()
-          .then(outcome => {
-            if (outcome !== 'credential_revoked') return;
-            credentialRevoked = true;
-            ended?.();
-          })
-          .catch(() => undefined);
-      },
-      handOver,
-    ),
+    },
     endedBy(stdin(), revoked),
     write,
     undefined,
