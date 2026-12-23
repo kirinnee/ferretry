@@ -703,3 +703,19 @@ test('a home folder that cannot be read is said; a ref to a plain file object is
   put(file, `${COPIED}\n\n# ------------------------ >8 ------------------------\n`);
   expect(guard(w, ['--message-file', file]).code).toBe(1);
 });
+
+test('REAL push: a tag that points at a tag has every message on the chain judged', () => {
+  const { w } = hooked();
+  const clean = commit(
+    w,
+    { 'a.md': 'an ordinary file with entirely harmless words in it\n' },
+    'a short and harmless subject',
+  );
+  git(w, 'tag', '-a', '--cleanup=verbatim', '-m', `inner\n\n${COPIED}`, 'inner', clean);
+  git(w, 'tag', '-a', '-m', 'outer says only harmless words', 'outer', 'inner');
+  const run = push(w, 'origin', 'outer');
+  expect(run.code).not.toBe(0);
+  expect(run.out).toContain('tag-message:3');
+  expect(remoteRefs(w)).not.toContain('refs/tags/outer');
+  noLeak(run);
+});

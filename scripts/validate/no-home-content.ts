@@ -598,10 +598,18 @@ const messageHits = async (sources: Sources, home: ReadonlyMap<string, string>):
       hits.push(...scanMessage(chunk.slice(at + 1), home, sha, MESSAGE));
     }
   }
-  for (const tag of sources.tags ?? []) {
-    const { text } = await gitText(['cat-file', 'tag', tag]);
-    const body = text.indexOf('\n\n');
-    if (body !== -1) hits.push(...scanMessage(text.slice(body + 2), home, tag, TAG_MESSAGE));
+  for (const first of sources.tags ?? []) {
+    // A tag may point at another tag: every message on the chain is public, so every one is read (a loop is cut off).
+    const seen = new Set<string>();
+    let tag = first;
+    while (tag !== '' && !seen.has(tag) && seen.size < 50) {
+      seen.add(tag);
+      const { text } = await gitText(['cat-file', 'tag', tag]);
+      const body = text.indexOf('\n\n');
+      if (body !== -1) hits.push(...scanMessage(text.slice(body + 2), home, tag, TAG_MESSAGE));
+      const header = body === -1 ? text : text.slice(0, body);
+      tag = /^type tag$/mu.test(header) ? (/^object ([0-9a-f]{40,64})$/mu.exec(header)?.[1] ?? '') : '';
+    }
   }
   if (sources.messageFile !== undefined) {
     const own = (await sources.ownId?.()) ?? '';

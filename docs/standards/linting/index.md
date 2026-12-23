@@ -321,7 +321,10 @@ public by accident. It runs in four places, because a commit made by plumbing (`
 - **Declared gaps:** a changed or shortened sentence passes (it catches copies, not paraphrases). `git push` with several refs at
   once: pre-commit hands a `pre-push` hook only the **first** ref, so only that one is judged (the repo's own tools push one ref per
   call; `no-home-content.sh --push <remote>` judges every ref git gives it, for a caller that reads them; the launcher change is
-  its own piece). **A push with no new commit** (a tag, or a new branch name, on a commit that is already public) does not run the
+  its own piece). **Squashed history and the first push of a clone:** the guard judges the commits a push SENDS, so a squash is judged as the
+  one commit it became (the commits squashed away are never judged), and a clone that has not fetched the remote's refs (a fresh `git init`,
+  a shallow or single-branch clone) sends every commit it holds, so a copied line in older private history shows then; lines the base
+  already has do not count either way. **A push with no new commit** (a tag, or a new branch name, on a commit that is already public) does not run the
   `pre-push` hook at all: pre-commit skips it when nothing is new, so the message of that tag and that branch name are judged only by
   `--push`, by `server-commit.sh` and by the round tool. When pre-commit gives no `TO_REF` (a commit without a parent, a push by address),
   the hook takes the tip from the local ref and leaves out what any remote has; if it can tell nothing at all it refuses (exit 2), it never
