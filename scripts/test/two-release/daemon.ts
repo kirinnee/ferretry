@@ -61,6 +61,13 @@ export interface StartedDaemon {
   /** What a red run needs to explain itself: each plugin's mount outcome and the masked tail of `logs/fyd.log`. */
   diagnose(): string;
   stop(): Promise<void>;
+  /**
+   * A restart over the SAME home, as a service manager does it: this daemon stops (its run record goes, so nothing
+   * answers), `whileDown` runs while nothing does, and then a daemon of `release` (this one's own when omitted) boots on
+   * the home it left, with the state it left, and says it on a new loopback port. Returns that daemon; use it from
+   * then on (this one is stopped, and the home is removed only when the returned one is stopped).
+   */
+  restart(release?: Release, whileDown?: () => Promise<void>): Promise<StartedDaemon>;
 }
 
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
@@ -175,13 +182,13 @@ export async function startDaemon(release: Release, options: StartDaemonOptions)
             }),
         }
       : production;
-  const boot = async () =>
+  const boot = async (running: Release = release) =>
     await bootHost({
       home,
       version: options.version,
       ...(options.buildTime === undefined ? {} : { buildTime: options.buildTime }),
       ...(options.backgroundDelayMs === undefined ? {} : { backgroundDelayMs: options.backgroundDelayMs }),
-      implementations: release.daemon.daemonImplementations,
+      implementations: running.daemon.daemonImplementations,
       // No network: the same adapters as `fyd`, with `fetch` refusing.
       adapters: {
         ...real,
@@ -190,7 +197,7 @@ export async function startDaemon(release: Release, options: StartDaemonOptions)
           request: () => Promise.reject(new Error('the two-release fixture reaches no network')),
         },
       },
-      contractHash: contractHashOf(release.daemon),
+      contractHash: contractHashOf(running.daemon),
       pid: process.pid,
       listen: async host =>
         await listenLocal(host, {
@@ -216,36 +223,45 @@ export async function startDaemon(release: Release, options: StartDaemonOptions)
       throw error;
     }
   }
-  const outcome = await boot();
-  if (outcome.kind === 'refused') {
-    rmSync(parent, { recursive: true, force: true });
-    throw new Error(`the ${release.name} daemon refused to boot: ${outcome.sentence}`);
-  }
-  const { host } = outcome;
-  // A host that booted must be stopped when anything after it fails: it holds a Unix socket and a loopback listener in
-  // the one process every integration file shares.
-  let run: { host: string; port: number };
-  try {
-    run = await runRecord(home);
-  } catch (error) {
-    await host.stop().catch(() => undefined);
-    rmSync(parent, { recursive: true, force: true });
-    throw error;
-  }
-  const routeMeter = options.meterRoutes === true ? meterRoutes(host) : undefined;
-  return {
-    host,
-    ...(routeMeter === undefined ? {} : { routeMeter }),
-    url: `http://${run.host}:${run.port}`,
-    home,
-    version: options.version,
-    adminToken: () => adminTokenOf(home),
-    diagnose: () => describeDaemon(host, home),
-    stop: async () => {
-      await host.stop();
+  /** Serves `running` over the home as it is now; the one boot, whether first or after a restart. */
+  const serve = async (running: Release): Promise<StartedDaemon> => {
+    const outcome = await boot(running);
+    if (outcome.kind === 'refused') {
       rmSync(parent, { recursive: true, force: true });
-    },
+      throw new Error(`the ${running.name} daemon refused to boot: ${outcome.sentence}`);
+    }
+    const { host } = outcome;
+    // A host that booted must be stopped when anything after it fails: it holds a Unix socket and a loopback listener in
+    // the one process every integration file shares.
+    let run: { host: string; port: number };
+    try {
+      run = await runRecord(home);
+    } catch (error) {
+      await host.stop().catch(() => undefined);
+      rmSync(parent, { recursive: true, force: true });
+      throw error;
+    }
+    const routeMeter = options.meterRoutes === true ? meterRoutes(host) : undefined;
+    return {
+      host,
+      ...(routeMeter === undefined ? {} : { routeMeter }),
+      url: `http://${run.host}:${run.port}`,
+      home,
+      version: options.version,
+      adminToken: () => adminTokenOf(home),
+      diagnose: () => describeDaemon(host, home),
+      stop: async () => {
+        await host.stop();
+        rmSync(parent, { recursive: true, force: true });
+      },
+      restart: async (next, whileDown) => {
+        await host.stop();
+        await whileDown?.();
+        return await serve(next ?? running);
+      },
+    };
   };
+  return await serve(release);
 }
 
 const LOG_TAIL = 6000;
