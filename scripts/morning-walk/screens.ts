@@ -2178,6 +2178,122 @@ async function s27(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S8c IS "STALLED" JUST A QUIET PAGE? 1280 only: (1) no click, 10 s; (2) a click: new picture after how many ms, live again?; (3) wait for stalled, click again ──
+async function s8c(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S8c',
+    'SHARED BROWSER at 1280: a quiet page says stalled; does each click bring a NEW picture (the page shows its own count at the top) and the live state back?',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      let clicks = 0;
+      const html = readFileSync(join(DATA, 'page', 'index.html'), 'utf8');
+      const site = Bun.serve({
+        hostname: '127.0.0.1',
+        port: 0,
+        fetch: request => {
+          if (new URL(request.url).pathname === '/clicked') {
+            clicks += 1;
+            return new Response(String(clicks));
+          }
+          return new Response(html, {
+            headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+          });
+        },
+      });
+      try {
+        const p = w.desk;
+        const driver = await newFerret(rig, m, 'Browser-ferret', 'Hello. You open a page.');
+        await sleep(6000);
+        await rig.sayAs(m, driver, `RUN: fy browser page open walkpage http://127.0.0.1:${site.port}/`);
+        await go(p, m, chatPath(driver), 5000);
+        for (let attempt = 0; attempt < 4; attempt += 1) {
+          if (await visible(p, 'section.fy-remote-browser')) break;
+          const toggle = p.page.locator('[data-side-toggle][aria-expanded="false"]').first();
+          if (await toggle.isVisible().catch(() => false)) await toggle.click().catch(() => undefined);
+          await sleep(1000);
+          await p.page
+            .getByRole('tab', { name: /walkpage/i })
+            .first()
+            .click({ timeout: 4000 })
+            .catch(() => undefined);
+          await sleep(2500);
+        }
+        const state = async (): Promise<string> =>
+          (await p.page
+            .locator('section.fy-remote-browser')
+            .first()
+            .getAttribute('data-display-state')
+            .catch(() => null)) ?? 'none';
+        const frame = p.page.locator('img[alt="Live remote browser frame"]').first();
+        const hash = async (): Promise<string> => {
+          const png = await frame.screenshot({ type: 'jpeg', quality: 60, timeout: 3000 }).catch(() => null);
+          return png === null ? 'none' : String(Bun.hash(png));
+        };
+        const live = await p.page
+          .locator('section.fy-remote-browser[data-display-state="live"]')
+          .first()
+          .waitFor({ timeout: 60_000 })
+          .then(() => true)
+          .catch(() => false);
+        api.check(live, `the panel is live at the start (state ${await state()})`);
+        const box = await frame.boundingBox().catch(() => null);
+        if (box === null) {
+          api.broken('no frame to click');
+          return;
+        }
+        // (1) no click for 10 s: the states and whether the picture changes
+        const h0 = await hash();
+        const states1: string[] = [];
+        for (let i = 0; i < 20; i += 1) {
+          const st = await state();
+          if (states1[states1.length - 1] !== st) states1.push(`${st}@${String(i * 0.5)}s`);
+          await sleep(500);
+        }
+        api.seen(
+          `(1) no click, 10 s: states ${states1.join(' > ')}; picture changed: ${String((await hash()) !== h0)}`,
+        );
+        api.picture(await rig.shot(p, 'S8c-1-quiet'));
+        // (2) and (3) a click, then wait until stalled and click again
+        for (const round of [2, 3, 4]) {
+          if (round > 2) {
+            let waited = 0;
+            while ((await state()) === 'live' && waited < 20_000) {
+              await sleep(500);
+              waited += 500;
+            }
+            api.seen(
+              `(${String(round)}) before the click the state is ${await state()} (waited ${String(waited)} ms for stalled)`,
+            );
+          }
+          const before = clicks;
+          const h1 = await hash();
+          const t0 = Date.now();
+          await p.page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.65);
+          let changedMs: number | null = null;
+          let liveAgainMs: number | null = null;
+          let sawNotLive = false;
+          while (Date.now() - t0 < 15_000) {
+            const st = await state();
+            if (changedMs === null && (await hash()) !== h1) changedMs = Date.now() - t0;
+            if (st !== 'live') sawNotLive = true;
+            if (st === 'live' && changedMs !== null && liveAgainMs === null) liveAgainMs = Date.now() - t0;
+            if (changedMs !== null && (liveAgainMs !== null || Date.now() - t0 > changedMs + 5000)) break;
+            await sleep(250);
+          }
+          api.check(
+            clicks > before && changedMs !== null,
+            `(${String(round)}) click ${String(round - 1)}: the page's server counted ${String(clicks - before)}; the picture changed after ${String(changedMs)} ms; state live again after ${String(liveAgainMs)} ms (left live at some point: ${String(sawNotLive)}); the page's own count is now ${String(clicks)}`,
+          );
+          api.picture(await rig.shot(p, `S8c-${String(round)}-after-click-${String(clicks)}`));
+        }
+      } finally {
+        await site.stop(true);
+      }
+    },
+  );
+}
+
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
   APP = rig.app;
@@ -2219,6 +2335,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (wanted('S20')) await s20(rig, w);
     if (only?.includes('S21')) await s21(rig, w);
     if (only?.includes('S27')) await s27(rig, w);
+    if (only?.includes('S8c')) await s8c(rig, w);
     if (wanted('S11')) await s11(rig, w);
     if (wanted('S9')) await s9(rig, w);
   }
