@@ -10,11 +10,7 @@ import {
 } from '../../../../contract/routes/index.ts';
 import should from 'should';
 import { EphemeralValues } from '../support/masking.ts';
-import {
-  type SecretChildOutcome,
-  type SecretChildRunner,
-  type SecretChildSpec,
-} from '../../../../daemon/lib/local-ports.ts';
+import type { SecretChildOutcome, SecretChildRunner, SecretChildSpec } from '../../../../daemon/lib/local-ports.ts';
 import { SecureCopyError } from '../../../../daemon/lib/secure-copy/errors.ts';
 import { SecureCopyService } from '../../../../daemon/lib/secure-copy/service.ts';
 

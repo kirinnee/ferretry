@@ -134,7 +134,7 @@ describe('McpCheckService', () => {
     const sealedHandle = { names: ['PATH', 'HOME', 'API_KEY'] } as never;
     const sealed: Record<string, string>[] = [];
     const probe = new FakeProbe({ tools: [] });
-    const { inventory, service } = checker(probe, { API_KEY: '\${secret:WORK_KEY}' }, async env => {
+    const { inventory, service } = checker(probe, { API_KEY: '${secret:WORK_KEY}' }, async env => {
       sealed.push({ ...env });
       return { ok: true, env: sealedHandle };
     });
@@ -144,7 +144,7 @@ describe('McpCheckService', () => {
 
     // Assert — the reference went to the Vault as text, and the probe got the handle, not a map.
     should(result.outcome).equal('connected');
-    should(sealed[0]?.API_KEY).equal('\${secret:WORK_KEY}');
+    should(sealed[0]?.API_KEY).equal('${secret:WORK_KEY}');
     const spec = probe.specs[0];
     should(spec?.transport === 'stdio' && spec.env === sealedHandle).be.true();
   });
@@ -152,7 +152,7 @@ describe('McpCheckService', () => {
   it('should not start a command whose secret is not stored, and name the secret', async () => {
     // Arrange
     const probe = new FakeProbe({ tools: [] });
-    const { inventory, service } = checker(probe, { API_KEY: '\${secret:WORK_KEY}' }, async () => ({
+    const { inventory, service } = checker(probe, { API_KEY: '${secret:WORK_KEY}' }, async () => ({
       ok: false,
       unknown: ['WORK_KEY'],
     }));
@@ -169,7 +169,7 @@ describe('McpCheckService', () => {
   it('should say so, and start nothing, when a secret is named and this machine cannot open secrets', async () => {
     // Arrange
     const probe = new FakeProbe({ tools: [] });
-    const { inventory, service } = checker(probe, { API_KEY: '\${secret:WORK_KEY}' });
+    const { inventory, service } = checker(probe, { API_KEY: '${secret:WORK_KEY}' });
 
     // Act
     const result = await service.check(await idOf(inventory, 'scratch', 'user'), 's1');

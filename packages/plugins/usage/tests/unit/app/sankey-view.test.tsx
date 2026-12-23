@@ -43,9 +43,17 @@ const graphOf = (left = startFilters()) => buildSankey(inputs, left);
 type Proto = typeof Element.prototype | typeof HTMLElement.prototype;
 const saved = new Map<Proto, PropertyDescriptor | undefined>();
 const widthOf = (px: number): void => {
-  const fake = function () {
-    return { x: 0, y: 0, top: 0, left: 0, right: px, bottom: 100, width: px, height: 100, toJSON: () => ({}) };
-  };
+  const fake = () => ({
+    x: 0,
+    y: 0,
+    top: 0,
+    left: 0,
+    right: px,
+    bottom: 100,
+    width: px,
+    height: 100,
+    toJSON: () => ({}),
+  });
   for (const proto of [Element.prototype, HTMLElement.prototype]) {
     if (!saved.has(proto)) saved.set(proto, Object.getOwnPropertyDescriptor(proto, 'getBoundingClientRect'));
     Object.defineProperty(proto, 'getBoundingClientRect', { configurable: true, writable: true, value: fake });

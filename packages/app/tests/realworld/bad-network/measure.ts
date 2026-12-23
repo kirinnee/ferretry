@@ -312,7 +312,7 @@ const answerRuns = async (phone: Phone, out: Record<string, Mutable>, where: 'be
       const restored = performance.now();
       // Does it settle by itself?
       let settledMs: number | undefined;
-      let sawMarkers = new Set<string>();
+      const sawMarkers = new Set<string>();
       let retryShownAt: number | undefined;
       // `before`: does the answer ever arrive by itself? `after`: it already arrived once; does anything send it AGAIN?
       const settleBy = restored + (where === 'before' ? SETTLE_CAP_MS : RESEND_WATCH_MS);
