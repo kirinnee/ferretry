@@ -6,6 +6,15 @@
 import { describe, expect, it } from 'bun:test';
 import { cellPieces } from '../../../../app/lib/topic-cell-text.ts';
 import { DATA_LIMITS, isDate, parseDataPage } from '../../../../app/lib/topic-data.ts';
+import {
+  barsLayout,
+  FONT,
+  lineLayout,
+  room,
+  spreadLabels,
+  W,
+  wrapWords,
+} from '../../../../app/lib/topic-chart-layout.ts';
 import { boardOf, chartOf, niceTop, timelineOf } from '../../../../app/lib/topic-data-models.ts';
 
 const SPEED = `| Build | Go | Rust | Stage | Start | End |
@@ -172,7 +181,10 @@ describe('the views block', () => {
   it('refuses a chart of words and a timeline of non-dates', () => {
     expect(sentence(page('- id: c\n  as: chart\n  columns: [Stage]'))).toContain('not a column of numbers');
     expect(sentence(page('- id: t\n  as: timeline\n  from: Stage'))).toContain('not a column of dates');
-    expect(sentence(page('- id: c\n  as: chart\n  columns: [Go, Rust, Go, Rust, Go]'))).toContain('at most 4');
+    const five = '| W | A | B | C | D | E |\n| --- | --: | --: | --: | --: | --: |\n| x | 1 | 2 | 3 | 4 | 5 |\n';
+    expect(sentence(`${five}\n\`\`\`views\n- id: c\n  as: chart\n  columns: [A, B, C, D, E]\n\`\`\`\n`)).toContain(
+      'at most 4',
+    );
   });
 
   it('refuses YAML it does not read, with the line, and never runs anything', () => {
@@ -254,7 +266,7 @@ describe('what each view draws', () => {
       'doing:1',
       'todo:1',
     ]);
-    expect(model.lanes[0]?.cards[0]).toMatchObject({ title: 'alpha', lines: ['9.4'] });
+    expect(model.lanes[0]?.cards[0]).toMatchObject({ title: 'alpha', lines: [{ column: 1, text: '9.4' }] });
     const blank = ok('| A | S |\n| --- | --- |\n| x |  |\n| y | s |\n');
     const lanes = boardOf(blank.table, { id: 'b', title: 'B', as: 'board', by: 1, label: 0, columns: [] });
     expect(lanes.ok && lanes.lanes.map(lane => lane.name)).toEqual(['s', 'No value']);
@@ -294,14 +306,30 @@ describe('what each view draws', () => {
 
   it('draws a line when the labels are dates or numbers, in the order of the labels, whatever the order of the rows', () => {
     const dated = ok('| Day | N |\n| --- | --- |\n| 2026-12-03 | 3 |\n| 2026-12-01 | 1 |\n| 2026-12-02 | 2 |\n');
-    const model = chartOf(dated.table, { id: 'c', title: 'C', as: 'chart', label: 0, series: [1], unit: '' });
+    const model = chartOf(dated.table, {
+      id: 'c',
+      title: 'C',
+      as: 'chart',
+      label: 0,
+      series: [1],
+      unit: '',
+      unlisted: 0,
+    });
     expect(model.shape).toBe('line');
     expect(model.series[0]?.points.map(point => point.label)).toEqual(['2026-12-01', '2026-12-02', '2026-12-03']);
   });
 
   it('keeps negative values on the scale', () => {
     const negative = ok('| A | N |\n| --- | --- |\n| a | -4 |\n| b | 3 |\n');
-    const model = chartOf(negative.table, { id: 'c', title: 'C', as: 'chart', label: 0, series: [1], unit: '' });
+    const model = chartOf(negative.table, {
+      id: 'c',
+      title: 'C',
+      as: 'chart',
+      label: 0,
+      series: [1],
+      unit: '',
+      unlisted: 0,
+    });
     expect(model.min).toBe(-4);
     expect(model.max).toBe(5);
   });
@@ -320,5 +348,307 @@ describe('the words in a cell', () => {
     ]);
     expect(cellPieces('2 * 3 * 4')).toEqual([{ kind: 'text', text: '2 * 3 * 4' }]);
     expect(cellPieces('')).toEqual([]);
+  });
+});
+
+describe('a column nobody has filled yet (read 1, must-fix 3)', () => {
+  const PLAN =
+    '| Task | Start | End | Before | After |\n| --- | --- | --- | --- | --- |\n| a | 2026-12-01 |  | 9 |  |\n| b | 2026-12-03 |  | 7 |  |\n';
+  const views = (block: string) => `${PLAN}\n\`\`\`views\n${block}\n\`\`\`\n`;
+
+  it('is an empty column, accepted as a date or a number column', () => {
+    expect(ok(PLAN).table.columns.map(column => column.kind)).toEqual(['text', 'date', 'empty', 'number', 'empty']);
+    expect(ok(views('- id: t\n  as: timeline\n  from: Start\n  to: End')).views[0]).toMatchObject({ to: 2 });
+    expect(ok(views('- id: c\n  as: chart\n  columns: [Before, After]')).views[0]).toMatchObject({ series: [3, 4] });
+  });
+
+  it('accepts a timeline and a chart over 0 rows', () => {
+    const empty = '| Task | Start | End | N |\n| --- | --- | --- | --- |\n';
+    const both = `${empty}\n\`\`\`views\n- id: t\n  as: timeline\n  from: Start\n  to: End\n- id: c\n  as: chart\n\`\`\`\n`;
+    const read = ok(both);
+    expect(read.views.map(view => view.as)).toEqual(['timeline', 'chart']);
+    expect(read.views[1]).toMatchObject({ series: [1, 2, 3] });
+  });
+
+  it('still refuses a column of words as dates or numbers', () => {
+    expect(sentence(views('- id: t\n  as: timeline\n  from: Task'))).toContain('not a column of dates');
+    expect(sentence(views('- id: c\n  as: chart\n  columns: [Task]'))).toContain('not a column of numbers');
+  });
+});
+
+describe('a line chart (read 1, must-fix 2)', () => {
+  const chart = (rows: string, label = 0) => {
+    const read = ok(
+      `| Day | N |\n| --- | --- |\n${rows}\n\`\`\`views\n- id: c\n  as: chart\n  label: ${label === 0 ? 'Day' : 'N'}\n\`\`\`\n`,
+    );
+    return chartOf(read.table, read.views[0] as Extract<(typeof read.views)[number], { as: 'chart' }>);
+  };
+
+  it('leaves off a row with no date, in whatever place it stands, and counts it', () => {
+    const model = chart('| 2026-12-05 | 5 |\n|  | 4 |\n| 2026-12-01 | 1 |\n| 2026-12-03 | 3 |\n');
+    expect(model.series[0]?.points.map(point => point.label)).toEqual(['2026-12-01', '2026-12-03', '2026-12-05']);
+    expect(model.left).toBe(1);
+  });
+
+  it('places the points by the value of the date, not by their number', () => {
+    const model = chart('| 2026-12-01 | 1 |\n| 2026-12-02 | 2 |\n| 2026-12-23 | 3 |\n');
+    const at = model.series[0]?.points.map(point => point.at) ?? [];
+    expect(at[0]).toBe(0);
+    expect(at[1]).toBeCloseTo(1 / 22, 6);
+    expect(at[2]).toBe(1);
+    expect([model.first, model.last]).toEqual(['2026-12-01', '2026-12-23']);
+  });
+
+  it('places numbers by value too, and a lone point in the middle; words stay evenly spaced', () => {
+    expect(chart('| 1 | 1 |\n| 2 | 2 |\n| 10 | 3 |\n', 0).series[0]?.points.map(point => point.at)).toEqual([
+      0,
+      1 / 9,
+      1,
+    ]);
+    expect(chart('| 2026-12-01 | 1 |\n').series[0]?.points[0]?.at).toBe(0.5);
+    const words = ok(
+      '| W | N |\n| --- | --- |\n| a | 1 |\n| b | 2 |\n| c | 3 |\n\n```views\n- id: c\n  as: chart\n```\n',
+    );
+    const bars = chartOf(words.table, words.views[0] as Extract<(typeof words.views)[number], { as: 'chart' }>);
+    expect(bars.series[0]?.points.map(point => point.at)).toEqual([0, 0.5, 1]);
+  });
+
+  it('writes a middle number with no floating-point tail', () => {
+    const model = chart('| 2026-12-01 | -3.3 |\n| 2026-12-02 | 4 |\n');
+    expect(model.ticks.map(tick => tick.text)).toEqual(['-3.3', '0.85', '5']);
+  });
+});
+
+describe('the plain words people write in a views block, and a line that is too long (read 1, must-fix 7; the time is in tests/perf)', () => {
+  const page = (block: string) => `${SPEED}\n\`\`\`views\n${block}\n\`\`\`\n`;
+  it('refuses a views line over 1,000 characters', () => {
+    expect(sentence(page(`- id: a\n  as: table\n  title: ${'x'.repeat(1001)}`))).toContain('longer than 1000');
+  });
+
+  it('reads a unit of %, and an apostrophe inside a word', () => {
+    expect(ok(page('- id: c\n  as: chart\n  columns: [Go]\n  unit: %')).views[0]).toMatchObject({ unit: '%' });
+    const table = "| Owner's | B |\n| --- | --- |\n| a | 1 |\n";
+    const read = ok(`${table}\n\`\`\`views\n- id: t\n  as: table\n  columns: [Owner's, B]\n\`\`\`\n`);
+    expect(read.views[0]).toMatchObject({ columns: [0, 1] });
+  });
+
+  it('draws a column named twice once', () => {
+    expect(ok(page('- id: t\n  as: table\n  columns: [Go, Go, Rust]')).views[0]).toMatchObject({ columns: [1, 2] });
+  });
+
+  it('still takes a comment after a plain word', () => {
+    expect(ok(page('- id: t # the id\n  as: table')).views[0]).toMatchObject({ id: 't' });
+  });
+});
+
+describe('the words under a chart (read 1, must-fix 1)', () => {
+  it('wraps words onto lines and cuts a word longer than a line, losing nothing', () => {
+    expect(wrapWords('Interactive start of the app', 12)).toEqual(['Interactive', 'start of the', 'app']);
+    expect(wrapWords('abcdefghijklmnopqrstuvwxyz', 10)).toEqual(['abcdefghij', 'klmnopqrst', 'uvwxyz']);
+    expect(wrapWords('', 10)).toEqual(['']);
+    expect(wrapWords('a b', 10).join(' ')).toBe('a b');
+  });
+
+  it('keeps end labels at least a line apart, in the order of the lines, inside the drawing', () => {
+    expect(spreadLabels([100, 101, 102], 14, 10, 200)).toEqual([100, 114, 128]);
+    expect(spreadLabels([198, 199], 14, 10, 200)).toEqual([186, 200]);
+    expect(spreadLabels([50, 20], 14, 10, 200)).toEqual([50, 20]);
+    expect(spreadLabels([], 14, 10, 200)).toEqual([]);
+  });
+});
+
+describe('the layout of a chart holds every label (read 1, must-fix 1; the guard while no browser test may be added)', () => {
+  const chartOfPage = (body: string) => {
+    const read = ok(body);
+    return chartOf(read.table, read.views[0] as Extract<(typeof read.views)[number], { as: 'chart' }>);
+  };
+  const BARS = `| Step | Before the change | After the change |
+| --- | --: | --: |
+| Interactive start of the whole application on a phone | 250000 | 180000 |
+| Abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz | 5 | 0.5 |
+
+\`\`\`views
+- id: c
+  as: chart
+  columns: [Before the change, After the change]
+  unit: ms
+\`\`\`
+`;
+  const LINE = `| Day | Median latency of the slowest path | Other | Third | Fourth |
+| --- | --: | --: | --: | --: |
+| 2026-12-01 | 1000000 | 900000 | 800000 | 700000 |
+| 2026-12-23 | 1000100 | 900100 | 800100 | 700100 |
+
+\`\`\`views
+- id: c
+  as: chart
+  columns: [Median latency of the slowest path, Other, Third, Fourth]
+  unit: ms
+\`\`\`
+`;
+
+  it('bars: every label and bar ends inside the drawing, and a category name is wrapped, not cut', () => {
+    const layout = barsLayout(chartOfPage(BARS));
+    for (const row of layout.rows) {
+      for (const line of row.lines) expect(room(line)).toBeLessThanOrEqual(W - 2 * layout.pad);
+      for (const mark of row.marks) {
+        expect(mark.textX + mark.room, `"${mark.text}" ends inside the drawing`).toBeLessThanOrEqual(W);
+        if (mark.bar !== undefined) expect(mark.bar.x + mark.bar.width).toBeLessThanOrEqual(W);
+      }
+    }
+    expect(layout.rows[0]?.lines.join(' ')).toBe('Interactive start of the whole application on a phone');
+    expect(layout.rows[1]?.lines.join('')).toBe(
+      'Abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz',
+    );
+  });
+
+  it('a line: the axis numbers, the end labels and the plot all fit; end labels stay a line apart', () => {
+    const layout = lineLayout(chartOfPage(LINE));
+    for (const tick of layout.ticks)
+      expect(tick.end - tick.room, `"${tick.text}" starts inside`).toBeGreaterThanOrEqual(0);
+    const ends = layout.ends.flatMap(end => (end === undefined ? [] : [end]));
+    expect(ends).toHaveLength(4);
+    for (const end of ends) expect(end.x + end.room, `"${end.text}" ends inside the drawing`).toBeLessThanOrEqual(W);
+    expect(layout.left + layout.plot).toBeLessThan(W);
+    expect(layout.plot).toBeGreaterThan(120);
+    const ys = ends.map(end => end.y).sort((a, b) => a - b);
+    for (let at = 1; at < ys.length; at += 1)
+      expect((ys[at] as number) - (ys[at - 1] as number)).toBeGreaterThanOrEqual(FONT * 1.4);
+    for (const end of ends) expect(end.y).toBeLessThanOrEqual(layout.height);
+  });
+
+  it('a series name that would not fit is left out of its label, the legend names it', () => {
+    const ends = lineLayout(chartOfPage(LINE)).ends;
+    for (const end of ends) expect(end?.text).not.toContain('Median');
+  });
+});
+
+describe('read 3: a number too long for its chart is never cut', () => {
+  const page = (cell: string, columns: string): string =>
+    `| Day | A | B |\n| --- | --: | --: |\n| 2026-12-01 | ${cell} | 1 |\n| 2026-12-02 | ${cell} | 2 |\n\n\`\`\`views\n- id: c\n  as: chart\n  columns: [${columns}]\n\`\`\`\n`;
+  const lineOf = (body: string) => {
+    const read = ok(body);
+    return lineLayout(chartOf(read.table, read.views[0] as Extract<(typeof read.views)[number], { as: 'chart' }>));
+  };
+
+  it('12 digits and two series do not fit a line (the table is shown), 12 digits and one series do not either, 8 digits and two do', () => {
+    expect(lineOf(page('244444444444', 'A, B')).fits).toBe(false);
+    expect(lineOf(page('244444444444', 'A')).fits).toBe(false);
+    expect(lineOf(page('24444444', 'A, B')).fits).toBe(true);
+    expect(lineOf(page('1234567', 'A')).fits).toBe(true);
+  });
+
+  it('when a chart fits, no label leaves the drawing', () => {
+    for (const cell of ['1', '12345', '1234567', '123456789']) {
+      const layout = lineOf(page(cell, 'A, B'));
+      if (!layout.fits) continue;
+      for (const end of layout.ends) expect((end?.x ?? 0) + (end?.room ?? 0)).toBeLessThanOrEqual(W);
+    }
+  });
+});
+
+describe('read 2: exact values, long units, quoted commas, 0 rows with many columns', () => {
+  const BIG =
+    '| Day | N |\n| --- | --: |\n| 2026-12-01 | 1234567 |\n| 2026-12-02 | 12345678 |\n| 2026-12-03 | 240000.5 |\n';
+  const chartPage = (table: string, block: string) => `${table}\n\`\`\`views\n${block}\n\`\`\`\n`;
+
+  it('writes a value as it stands in the table, whatever its length, and rounds only a calculated axis number', () => {
+    const read = ok(chartPage(BIG, '- id: c\n  as: chart\n  unit: ms'));
+    const model = chartOf(read.table, read.views[0] as Extract<(typeof read.views)[number], { as: 'chart' }>);
+    expect(model.series[0]?.points.map(point => point.value)).toEqual([1234567, 12345678, 240000.5]);
+    const ends = lineLayout(model).ends;
+    expect(ends[0]?.text).toBe('240000.5 ms');
+    const bars = ok(chartPage('| W | N |\n| --- | --: |\n| a | 1234567 |\n', '- id: c\n  as: chart'));
+    const layout = barsLayout(
+      chartOf(bars.table, bars.views[0] as Extract<(typeof bars.views)[number], { as: 'chart' }>),
+    );
+    expect(layout.rows[0]?.marks[0]?.text).toBe('1234567');
+  });
+
+  it('keeps the plot a least width and says a long unit ONCE above, with the numbers beside the marks', () => {
+    const table =
+      '| Day | A | B |\n| --- | --: | --: |\n| 2026-12-01 | 123456 | 123400 |\n| 2026-12-02 | 123457 | 123500 |\n';
+    const read = ok(chartPage(table, '- id: c\n  as: chart\n  unit: requests per second per core'));
+    const layout = lineLayout(
+      chartOf(read.table, read.views[0] as Extract<(typeof read.views)[number], { as: 'chart' }>),
+    );
+    expect(layout.plot).toBeGreaterThanOrEqual(150);
+    expect(layout.unitAbove).toBe(true);
+    for (const end of layout.ends) {
+      expect(end?.text).not.toContain('requests');
+      expect((end?.x ?? 0) + (end?.room ?? 0)).toBeLessThanOrEqual(W);
+    }
+    const short = lineLayout(
+      chartOf(read.table, { ...(read.views[0] as Extract<(typeof read.views)[number], { as: 'chart' }>), unit: 'ms' }),
+    );
+    expect(short.unitAbove).toBe(false);
+    expect(short.ends[0]?.text).toContain('ms');
+  });
+
+  it('numbers the marks of a chart whose series names do not fit, the legend carries the same numbers', () => {
+    const table =
+      '| Day | A series with a very very long name indeed | B |\n| --- | --: | --: |\n| 2026-12-01 | 1 | 2 |\n| 2026-12-02 | 3 | 4 |\n';
+    const read = ok(chartPage(table, '- id: c\n  as: chart'));
+    const layout = lineLayout(
+      chartOf(read.table, read.views[0] as Extract<(typeof read.views)[number], { as: 'chart' }>),
+    );
+    expect(layout.numbered).toBe(true);
+    expect(layout.ends.map(end => end?.text)).toEqual(['1: 3', '2: 4']);
+    // the names that DO fit are not used for some marks and numbers for others
+    expect(layout.ends.every(end => end?.text.includes(': '))).toBe(true);
+  });
+
+  it('reads a quoted comma in a one-line view', () => {
+    const read = ok(chartPage(SPEED, '- {id: s, as: chart, title: "Go, Rust", unit: ms}'));
+    expect(read.views[0]).toMatchObject({ id: 's', title: 'Go, Rust', unit: 'ms' });
+  });
+
+  it('draws a chart with no columns named over 0 rows and many columns: the first four', () => {
+    const header = '| W | A | B | C | D | E | F |\n| --- | --- | --- | --- | --- | --- | --- |\n';
+    expect(ok(chartPage(header, '- id: c\n  as: chart')).views[0]).toMatchObject({ series: [1, 2, 3, 4], unlisted: 2 });
+    expect(ok(chartPage(header, '- id: c\n  as: chart\n  columns: [A, B]')).views[0]).toMatchObject({ unlisted: 0 });
+  });
+});
+
+describe('the sentences and edges the lib ledger judges (every line of the lib files is run by a test)', () => {
+  const T = '| Name | A | B |\n| --- | --: | --: |\n| x | 1 |  |\n| y | 2 |  |\n';
+  const withViews = (block: string, table = T): string => `${table}\n\`\`\`views\n${block}\n\`\`\`\n`;
+  const refused = (body: string): string => {
+    const read = parseDataPage(body);
+    if (read.ok) throw new Error('expected a refusal');
+    return read.sentence;
+  };
+
+  it('cuts a word longer than the line after a short one', () => {
+    expect(wrapWords('ab abcdefghijklmnop', 5)).toEqual(['ab', 'abcde', 'fghij', 'klmno', 'p']);
+  });
+
+  it('a series with no value has no end label and no mark text of its own', () => {
+    const read = ok(withViews('- id: c\n  as: chart\n  columns: [A, B]'));
+    const model = chartOf(read.table, read.views[0] as Extract<(typeof read.views)[number], { as: 'chart' }>);
+    const layout = lineLayout(model);
+    expect(layout.ends[0]).toBeDefined();
+    expect(layout.ends[1]).toBeUndefined();
+  });
+
+  it('bars hold even 12 digits with two series (a bar chart of numbers fits: the longest number a computer writes is about 24 characters)', () => {
+    const read = ok(
+      withViews(
+        '- id: c\n  as: chart\n  columns: [A, B]',
+        '| Name | A | B |\n| --- | --: | --: |\n| x | 244444444444 | 1 |\n',
+      ),
+    );
+    const model = chartOf(read.table, read.views[0] as Extract<(typeof read.views)[number], { as: 'chart' }>);
+    expect(model.shape).toBe('bars');
+    expect(barsLayout(model).fits).toBe(true);
+  });
+
+  it('says what is wrong with a setting without the space after its colon, a stray dash, an unknown column, a chart with no numbers', () => {
+    expect(refused(withViews('- id:x\n  as: table'))).toContain('a space after the colon');
+    expect(refused(withViews('- id: a\n  as: chart\n  title: T\n  - x'))).toContain('belongs to a list');
+    expect(refused(withViews('- id: a\n  as: table\n  columns: [Nope]'))).toContain('"Nope"');
+    expect(refused(withViews('- id: a\n  as: chart', '| Name | Note |\n| --- | --- |\n| x | hello |\n'))).toContain(
+      'no column of numbers',
+    );
   });
 });

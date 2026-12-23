@@ -68,7 +68,7 @@ afterEach(async () => {
   resetInputModalityStore();
   // The agenda's half-filled forms are kept on the device across a reload (hooks/use-kept.ts): one test's draft is never the next one's.
   try {
-    globalThis.localStorage?.removeItem?.('fy.agenda.kept');
+    globalThis.localStorage?.removeItem?.('fy:agenda:kept');
   } catch {
     // A file that stands in its own storage may refuse: nothing to forget there.
   }

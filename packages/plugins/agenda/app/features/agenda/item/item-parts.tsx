@@ -24,6 +24,8 @@ import './item-parts.css';
 
 export interface ItemPartsProps {
   readonly read: AgendaRound;
+  /** "Mark all as done" is pressed (`true`; `false` back: do not start) or came to nothing (`false`). */
+  readonly onWorking?: ((on: boolean) => boolean) | undefined;
   /** The machine the page is drawn for (the work slot is looked up on it, and a long form's picks are kept under it). */
   readonly daemon: string;
   /** Where this device keeps a long form's picks (the page's own owner object, as `AskForm`'s). */
@@ -106,6 +108,7 @@ export function ItemParts(props: ItemPartsProps) {
     onAnswer,
     onTick,
     onRefresh,
+    onWorking,
     wordsStay,
     onAsk,
     renderTopicTab,
@@ -203,6 +206,7 @@ export function ItemParts(props: ItemPartsProps) {
               <ItemTodo
                 canTick={canTick}
                 disabled={sendDisabled ?? disabled}
+                onWorking={onWorking}
                 open={open}
                 onAnswer={onAnswer}
                 page={page}

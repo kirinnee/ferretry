@@ -5,6 +5,7 @@
 
 import { afterEach, describe, expect, it } from 'bun:test';
 import { useState } from 'react';
+import { flushKept } from '../../../../app/hooks/use-kept.ts';
 import { ensureDom, interact, type Mounted, mount, ShellContext } from '@ferretry/app/testing';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import type { ReactNode } from 'react';
@@ -14,7 +15,7 @@ import { isAgendaItemWorkSlotProps } from '../../../../contract/index.ts';
 import type { AgendaRound } from '../../../../app/lib/agenda-round.ts';
 import { DaemonResponseError } from '../../../../app/lib/agenda-call.ts';
 import type { Tick } from '../../../../app/lib/item-page.ts';
-import { click, mountShell, Shell, spin } from '../../../support/app/agenda-mount.tsx';
+import { click, mountShell, Shell, spin, typeInto } from '../../../support/app/agenda-mount.tsx';
 
 ensureDom();
 
@@ -799,9 +800,7 @@ describe('a rewrite that changes words and adds a question (read 2, block 2)', (
     );
     await interact(() => yes?.click());
     await spin();
-    const area = root.querySelector('[data-section="story"] textarea') as HTMLTextAreaElement | null;
     expect(text(root, '[data-item-count]')).toBe('1 of 2 answered');
-    void area;
     await rerender(
       <ItemParts
         daemon="fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -842,6 +841,7 @@ describe('a reload keeps a half-filled long form (read 2, block 5)', () => {
     await interact(() => yes?.click());
     await spin();
     expect(text(root, '[data-item-count]')).toBe('1 of 1 answered');
+    flushKept();
     await mounted?.unmount();
     const again = await draw(yesno(), { owner: {} });
     expect(text(again.root, '[data-item-count]')).toBe('1 of 1 answered');
@@ -858,13 +858,148 @@ describe('a reload keeps a half-filled long form (read 2, block 5)', () => {
     const closed = yesno();
     (closed as { state: string }).state = 'answered';
     await draw(closed, { owner: {} });
+    flushKept();
     await mounted?.unmount();
-    expect(globalThis.localStorage?.getItem('fy.agenda.kept') ?? '').not.toContain('photos');
+    expect(globalThis.localStorage?.getItem('fy:agenda:kept') ?? '').not.toContain('photos');
   });
 
   it('damaged or denied storage is simply nothing: the form opens blank and nothing throws', async () => {
-    globalThis.localStorage?.setItem('fy.agenda.kept', '{not json');
+    globalThis.localStorage?.setItem('fy:agenda:kept', '{not json');
     const { root } = await draw(yesno(), { owner: {} });
     expect(text(root, '[data-item-count]')).toBe('0 of 1 answered');
+  });
+});
+
+describe('his long text is never gone for good (read 3, block 2)', () => {
+  const story = (title: string, body: string, tabs: unknown[] = [], keep = true) =>
+    roundOf(
+      {
+        type: 'long-form',
+        need: 'Tell it if you like.',
+        leftOut: [],
+        tabs,
+        sections: keep ? [{ id: 'story', title, body }] : [{ id: 'other', title: 'Another one', body: '' }],
+        ticks: { round: 1, done: {} },
+      },
+      {
+        type: 'form',
+        fields: keep
+          ? [{ id: 'story', type: 'text', label: title }]
+          : [{ id: 'other', type: 'yesno', label: 'Another one' }],
+      },
+    );
+  const DAEMON = 'fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+  const parts = (read: AgendaRound, owner: object) => (
+    <ItemParts
+      daemon={DAEMON}
+      disabled={false}
+      onAnswer={() => {}}
+      onTick={async () => {}}
+      owner={owner}
+      pressed={null}
+      read={read}
+      renderTopicTab={() => null}
+    />
+  );
+  const write = async (root: HTMLElement, words: string): Promise<void> => {
+    await typeInto(root.querySelector('[data-section="story"] textarea, [data-section="story"] input') as HTMLTextAreaElement, words);
+    await spin();
+  };
+  const WORDS = 'The first week was long, and the third day was the best one.';
+
+  it('a changed BODY: the text is shown under its question, not counted, with Copy', async () => {
+    const owner = {};
+    const { root } = await draw(story('How was the first week?', 'Tell it.'), { owner });
+    await write(root, WORDS);
+    expect(text(root, '[data-item-count]')).toBe('1 of 1 answered');
+    await rerender(parts(story('How was the first week?', 'Tell it in a few lines.'), owner));
+    expect(text(root, '[data-item-wrote]')).toContain(WORDS);
+    expect(text(root, '[data-item-count]')).toBe('0 of 1 answered');
+    expect(root.querySelector('[data-item-wrote] button')?.textContent).toBe('Copy');
+    expect(text(root, '[data-item-questions-changed]')).toContain('How was the first week?');
+  });
+
+  it('a changed TITLE (a typo fixed): the text is kept, and the question is named', async () => {
+    const owner = {};
+    const { root } = await draw(story('How was the first wek?', 'Tell it.'), { owner });
+    await write(root, WORDS);
+    await rerender(parts(story('How was the first week?', 'Tell it.'), owner));
+    expect(text(root, '[data-item-wrote]')).toContain(WORDS);
+    expect(text(root, '[data-item-questions-changed]')).toContain('How was the first week?');
+  });
+
+  it('after another tab and back, the text is still there', async () => {
+    const owner = {};
+    const tabs = [{ id: 'notes', title: 'Notes', body: 'Why it changed.' }];
+    const { root } = await draw(story('How was the first week?', 'Tell it.', tabs), { owner });
+    await write(root, WORDS);
+    await rerender(parts(story('How was the first week?', 'Tell it again.', tabs), owner));
+    expect(text(root, '[data-item-wrote]')).toContain(WORDS);
+    await click(root, '[data-item-tab="notes"]');
+    expect(root.querySelector('[data-item-wrote]')).toBeNull();
+    await click(root, '[data-item-tab=":now"]');
+    expect(text(root, '[data-item-wrote]')).toContain(WORDS);
+  });
+
+  it('a question taken out: the text is shown at the end with the old title', async () => {
+    const owner = {};
+    const { root } = await draw(story('How was the first week?', 'Tell it.'), { owner });
+    await write(root, WORDS);
+    await rerender(parts(story('', '', [], false), owner));
+    expect(text(root, '[data-item-wrote]')).toContain(WORDS);
+    expect(text(root, '[data-item-wrote]')).toContain('How was the first week?');
+  });
+
+  it('after a reload (a new memory, the device’s storage) the text is still there', async () => {
+    const owner = {};
+    const { root } = await draw(story('How was the first week?', 'Tell it.'), { owner });
+    await write(root, WORDS);
+    await rerender(parts(story('How was the first week?', 'Tell it differently.'), owner));
+    flushKept();
+    await mounted?.unmount();
+    const again = await draw(story('How was the first week?', 'Tell it differently.'), { owner: {} });
+    expect(text(again.root, '[data-item-wrote]')).toContain(WORDS);
+  });
+});
+
+describe('what is kept on the device is one entry, written once he answered something (read 3, block 1)', () => {
+  const photos = () =>
+    roundOf(
+      {
+        type: 'long-form',
+        need: 'Answer if you wish.',
+        leftOut: [],
+        tabs: [],
+        sections: [{ id: 'photos', title: 'Old photos', body: '' }],
+        ticks: { round: 1, done: {} },
+      },
+      { type: 'form', fields: [{ id: 'photos', type: 'yesno', label: 'Delete them all?' }] },
+    );
+
+  it('just looking writes nothing; answering writes ONE entry that holds the answers and the fingerprint', async () => {
+    const { root } = await draw(photos(), { owner: {} });
+    flushKept();
+    expect(globalThis.localStorage?.getItem('fy:agenda:kept') ?? '').toBe('');
+    const yes = [...root.querySelectorAll<HTMLElement>('[data-section="photos"] button')].find(each =>
+      each.textContent?.includes('Yes'),
+    );
+    await interact(() => yes?.click());
+    await spin();
+    flushKept();
+    const stored = JSON.parse(globalThis.localStorage?.getItem('fy:agenda:kept') ?? '{}') as { kept: Record<string, unknown> };
+    expect(Object.keys(stored.kept)).toHaveLength(1);
+  });
+
+  it('lets entries older than 14 days go', async () => {
+    const old = { text: 'x', at: Date.now() - 15 * 24 * 3_600_000 };
+    globalThis.localStorage?.setItem('fy:agenda:kept', JSON.stringify({ format: 1, kept: { 'd/old/item/1': old } }));
+    const { root } = await draw(photos(), { owner: {} });
+    const yes = [...root.querySelectorAll<HTMLElement>('[data-section="photos"] button')].find(each =>
+      each.textContent?.includes('Yes'),
+    );
+    await interact(() => yes?.click());
+    await spin();
+    flushKept();
+    expect(globalThis.localStorage?.getItem('fy:agenda:kept') ?? '').not.toContain('d/old/item/1');
   });
 });
