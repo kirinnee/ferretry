@@ -298,12 +298,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           await useProject.click({ timeout: 5000 }).catch(() => undefined);
         await sleep(1000);
         await dump(rig, desk, 'form before choosing');
-        await desk.page
-          .locator('button', { hasText: 'Walk Project' })
-          .first()
-          .click({ timeout: 10_000 })
-          .catch(e => rig.log(`project click: ${String(e).slice(0, 120)}`));
-        await sleep(800);
+        // "Walk Project" is already chosen: clicking it opens "Switch project" over the form
         await desk.page
           .locator('button, [role=radio], [role=option], label', { hasText: 'claude-default' })
           .first()
@@ -511,7 +506,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         await sleep(4000);
         api.picture(await rig.shot(phone, 'S4-chat-question'));
         // A person answers where the answer bar is, at the bottom of the chat (the card above it is only the record)
-        const bar = desk.page.getByText('Answer', { exact: true }).last();
+        const bar = desk.page.locator('.fy-question-drawer-line').first();
         await bar.click({ timeout: 10_000 }).catch(e => rig.log(`answer bar click: ${String(e).slice(0, 140)}`));
         await sleep(2500);
         await dump(rig, desk, 'answer bar open');
@@ -519,31 +514,26 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         await phone.page.goto(desk.page.url(), { waitUntil: 'domcontentloaded' });
         await sleep(3000);
         await phone.page
-          .getByText('Answer', { exact: true })
-          .last()
+          .locator('.fy-question-drawer-line')
+          .first()
           .click({ timeout: 8000 })
           .catch(() => undefined);
         await sleep(2000);
         api.picture(await rig.shot(phone, 'S4-answer-open'));
-        const option = desk.page.getByText('Yes', { exact: true });
-        rig.log(`"Yes" shown ${await option.count()} time(s) with the answer bar open`);
-        await option
-          .last()
+        await desk.page
+          .getByRole('radio', { name: 'Yes' })
+          .first()
           .click({ timeout: 10_000 })
-          .catch(e => rig.log(`option click: ${String(e).slice(0, 140)}`));
-        await sleep(1500);
-        await dump(rig, desk, 'after choosing Yes');
+          .catch(e => rig.log(`radio click: ${String(e).slice(0, 140)}`));
+        await sleep(1000);
         api.picture(await rig.shot(desk, 'S4-chosen'));
-        for (const label of [/^Send/u, /^Submit/u, /^Answer$/u, /^Done$/u]) {
-          const b = desk.page.getByRole('button', { name: label }).last();
-          if (await b.isVisible().catch(() => false)) {
-            rig.log(`pressing ${String(label)}`);
-            await b.click({ timeout: 5000 }).catch(e => rig.log(`${String(label)} click: ${String(e).slice(0, 100)}`));
-            await sleep(2500);
-            await dump(rig, desk, `after ${String(label)}`);
-            break;
-          }
-        }
+        await desk.page
+          .getByRole('button', { name: 'Submit answer' })
+          .first()
+          .click({ timeout: 10_000 })
+          .catch(e => rig.log(`submit click: ${String(e).slice(0, 140)}`));
+        await sleep(2500);
+        await dump(rig, desk, 'after Submit answer');
         await sleep(3000);
         api.picture(await rig.shot(desk, 'S4-answered'));
         const got = await rig.waitFor(
@@ -1070,6 +1060,10 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         const el = await rig.startFerret(m, { name: 'Early Lead', brief: 'You are the lead. Wait for instructions.' });
         api.check(await waitReady(rig, m, el), `the lead ${el} is up`);
         await sleep(8000);
+        const COL =
+          (process.argv.includes('--s20') ? process.argv[process.argv.indexOf('--s20') + 1] : undefined) ??
+          process.env.MW_S20 ??
+          'both'; // lead | owner | both: which column of the early-send table to run
         const dir = join(rig.work, 'early');
         mkdirSync(dir, { recursive: true });
         const script = join(dir, 'early.sh');
@@ -1094,17 +1088,19 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         const ownerRows: { d: number; r: number; name: string; later: string; first: string; told: string }[] = [];
         for (const d of [0, 2, 5, 8, 15]) {
           const outs = [1, 2, 3].map(r => join(dir, `out-${d}-${r}.txt`));
-          for (const [i, o] of outs.entries())
-            await rig.sayAs(m, el, `RUN: sh -c 'sh ${script} ${d} ${i + 1} ${o} ${m.project} > /dev/null 2>&1 &'`);
-          await rig.waitFor(
-            `delay ${d}: the three scripts to finish`,
-            () => outs.every(o => existsSync(o) && readFileSync(o, 'utf8').includes('finished')),
-            120_000,
-            1500,
-          );
+          if (COL !== 'owner')
+            for (const [i, o] of outs.entries())
+              await rig.sayAs(m, el, `RUN: sh -c 'sh ${script} ${d} ${i + 1} ${o} ${m.project} > /dev/null 2>&1 &'`);
+          if (COL !== 'owner')
+            await rig.waitFor(
+              `delay ${d}: the three scripts to finish`,
+              () => outs.every(o => existsSync(o) && readFileSync(o, 'utf8').includes('finished')),
+              120_000,
+              1500,
+            );
           const finished = Date.now();
           // the OWNER column: "+ New ferret" in the app, Start, then a message typed in that ferret's chat d s after the click
-          for (let r = 1; r <= 3; r++) {
+          for (let r = 1; COL !== 'lead' && r <= 3; r++) {
             const name = `Owner ${d}-${r}`;
             const first = `Say hello, first task ${d}-${r}.`;
             const later = `owner early ${d}-${r}`;
@@ -1117,11 +1113,6 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
               const useProject = desk.page.getByText('Use a project', { exact: true });
               if (await useProject.isVisible().catch(() => false))
                 await useProject.click({ timeout: 5000 }).catch(() => undefined);
-              await desk.page
-                .locator('button', { hasText: 'Walk Project' })
-                .first()
-                .click({ timeout: 8000 })
-                .catch(() => undefined);
               await desk.page
                 .locator('button, [role=radio], [role=option], label', { hasText: 'claude-default' })
                 .first()
@@ -1150,9 +1141,9 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
             }
             ownerRows.push({ d, r, name, later, first, told });
           }
-          await sleep(Math.max(0, 75_000 - (Date.now() - finished))); // the hold of a ferret-to-ferret message is 60 s: look after it
+          if (COL !== 'owner') await sleep(Math.max(0, 75_000 - (Date.now() - finished))); // the hold of a ferret-to-ferret message is 60 s: look after it
           const list = await rig.ferrets(m);
-          for (const [i, o] of outs.entries()) {
+          for (const [i, o] of (COL === 'owner' ? [] : outs).entries()) {
             const said = existsSync(o) ? flat(readFileSync(o, 'utf8')) : 'no output';
             const row = list.find(f => f.name === `Early ${d}-${i + 1}`);
             let ledger = 'no helper found';
