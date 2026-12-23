@@ -128,6 +128,23 @@ describe('which MCP ask draws what', () => {
     expect(out).not.toContain('could not be read');
   });
 
+  it('draws the evening card for the value the Agenda really hands over: the machine’s own ask names no ferret (ferret is empty)', () => {
+    const out = html({
+      daemon: 'm',
+      ferret: '',
+      ferretName: '',
+      raiseKey: 'mcp.evening:2026-12-23',
+      context: JSON.stringify({
+        day: '2026-12-23',
+        timeZone: 'America/Los_Angeles',
+        sent: false,
+        rows: [{ id: 'linear', name: 'linear', expiresAt: '2026-12-24T10:10:00Z', ends: '2:10 AM' }],
+      }),
+    });
+    expect(out).toContain('Sign in before bed');
+    expect(out).toContain('linear');
+  });
+
   it('draws the evening card only for the evening key, and the repository view only for its own', () => {
     const evening = html({ daemon: 'm', raiseKey: 'mcp.evening:2026-12-23', context: 'not JSON' });
     expect(evening).toContain('could not be read');

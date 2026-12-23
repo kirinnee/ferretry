@@ -18,7 +18,8 @@ const EVENING_PREFIX = eveningKey('');
 
 const ValueSchema = z.object({
   raiseKey: z.string().optional(),
-  ferret: z.string().min(1).optional(),
+  /** Empty for the machine's own ask (the evening list), which is about no ferret. */
+  ferret: z.string().optional(),
   context: z.string().optional(),
 });
 
@@ -39,7 +40,7 @@ export const createOvernightAsk = (client: PluginClient) =>
     const key = parsed.success ? (parsed.data.raiseKey ?? '') : '';
     if (key.startsWith(REPO_FILES_ASK_PREFIX)) {
       const ferret = parsed.success ? parsed.data.ferret : undefined;
-      if (ferret === undefined) return null;
+      if (ferret === undefined || ferret === '') return null;
       return (
         <RepoFilesAskView
           canControl={canControl}
