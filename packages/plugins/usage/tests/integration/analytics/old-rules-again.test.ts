@@ -263,7 +263,11 @@ describe('the real index file written by ba34ccabd5 (the build before)', () => {
       spend: () => ({ spend: { status: 'unreadable', note: 'the transcript is gone' }, model: undefined }),
     });
     await gone.service.ingest();
-    expect(gone.store.rows().map(row => row.raw)).toEqual(before.map(row => row.raw));
+    // The two proven rows stay exactly as they were; the refusal row (nothing was ever counted) is refused again, still no figure, never 0.
+    const proven = (rows: typeof before) =>
+      rows.filter(row => row.usageRefusal === null).map(row => [row.raw, row.signature]);
+    expect(proven(gone.store.rows())).toEqual(proven(before));
+    expect(gone.store.rows().find(row => row.raw.id === 'old-c')?.raw.tokens).toBeNull();
     expect(gone.service.read().status.notCountedAgain).toBe(2);
 
     const again = world(database, { listed: all, spend: () => RIGHT });
