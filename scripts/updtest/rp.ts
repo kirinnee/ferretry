@@ -346,9 +346,19 @@ if (ROWS.includes('p')) {
       out(`  [${label}] after answering ${answer.toUpperCase()}: marker (command ran) = ${existsSync(marker)}; state=${String(st.json?.state)}; reports=[${minePerm(id)}]; pane tail: ${shot(pane).split('\n').slice(-8).join(' / ').replace(/\s+/g, ' ').slice(0, 360)}`);
     }
   };
-  await scenario('askNo', 'auto', 60, 'no');
-  await scenario('askYes', 'auto', 14, 'yes');
-  await scenario('usualMode', 'skip', 20, 'none');
+  if (process.env.UT_WARDEN === 'off') {
+    const cur = await call('GET', '/v1/config/file?path=warden.yaml');
+    out(`  warden.yaml read: HTTP ${cur.status}: ${String(cur.json?.text ?? cur.text).replace(/\s+/g, ' ').slice(0, 160)}`);
+    const put = await call('PUT', '/v1/config/file', { path: 'warden.yaml', text: String(cur.json?.text ?? '').replace(/^enabled:.*$/m, '') + '\nenabled: false\n', etag: cur.json?.etag ?? '' });
+    out(`  Warden OFF (warden.yaml enabled: false): HTTP ${put.status} ${put.status >= 300 ? put.text.slice(0, 200) : ''}`);
+    await call('POST', '/v1/config/confirm', {}).catch(() => undefined);
+    await sleep(3000);
+  } else out('  Warden ON (the default)');
+  for (const name of (process.env.UT_PSCEN ?? 'askNo,askYes,usualMode').split(',')) {
+    if (name === 'askNo') await scenario('askNo', 'auto', Number(process.env.UT_PHOLD ?? '60'), 'no');
+    if (name === 'askYes') await scenario('askYes', 'auto', 14, 'yes');
+    if (name === 'usualMode') await scenario('usualMode', 'skip', 20, 'none');
+  }
   proxyOff();
 }
 // ================= d: how long after a daemon start must a Codex ferret wait to report? (PR 4569 declares: not in the first seconds)
