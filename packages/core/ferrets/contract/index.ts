@@ -49,6 +49,7 @@ export * from './state.ts';
 export { type CompactAtParse, checkCompactAt, parseCompactAt } from './view/compact-at.ts';
 export * from './transfer.ts';
 export * from './subtree.ts';
+export * from './result.ts';
 export * from './task-title.ts';
 export * from './tree-git.ts';
 export * from './tree-index.ts';

@@ -357,7 +357,7 @@ const readStart = (output: string, json: boolean): PackStartOutcome | undefined 
   return readStartLines(output);
 };
 
-/** `wait`'s answer: `<id> is <status>`, a blank line and the summary; or one line of JSON with `result`. */
+/** `wait`'s answer: `<id> is <state>`, a blank line and the result; or one line of the ferret summary (`state`) with `result`. */
 const readWait = (output: string, json: boolean, clientName: string): PackWaitOutcome | undefined => {
   const lines = output.replace(/\n+$/u, '').split('\n');
   const own = (line: string): boolean => line.startsWith(`${clientName} wait: `);
@@ -370,9 +370,9 @@ const readWait = (output: string, json: boolean, clientName: string): PackWaitOu
     const value = jsonIn(rest.join('\n'));
     if (value !== null && typeof value === 'object') {
       const record = value as Record<string, unknown>;
-      if (typeof record['status'] === 'string')
+      if (typeof record['state'] === 'string')
         return {
-          status: record['status'],
+          status: record['state'],
           ...(typeof record['result'] === 'string' ? { summary: record['result'] } : {}),
           stopped,
           ...note,
