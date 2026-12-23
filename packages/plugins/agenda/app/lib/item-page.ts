@@ -24,7 +24,7 @@ const TabSchema = z.object({
   title: z.string().optional(),
   body: z.string().optional(),
   fromTopic: z.string().optional(),
-  fromWork: z.enum(['spec', 'cards']).optional(),
+  fromWork: z.string().optional(),
   task: z.string().optional(),
 });
 
@@ -32,7 +32,8 @@ const PageSchema = z.object({
   type: z.enum(['todo', 'choice', 'form', 'long-form', 'got-it']),
   need: z.string().optional(),
   leftOut: z.array(z.string()).default([]),
-  tabs: z.array(TabSchema).default([]),
+  // Read tab by tab: a tab this app does not know is named, never dropped, and never refuses the page.
+  tabs: z.array(z.unknown()).default([]),
   steps: z.array(StepSchema).optional(),
   sections: z.array(SectionSchema).optional(),
   ticks: z
@@ -44,7 +45,9 @@ const PageSchema = z.object({
 export type ItemTab =
   | { readonly kind: 'own'; readonly id: string; readonly title: string; readonly body: string }
   | { readonly kind: 'topic'; readonly id: string; readonly topicTab: string }
-  | { readonly kind: 'work'; readonly id: string; readonly work: 'spec' | 'cards'; readonly task: string };
+  | { readonly kind: 'work'; readonly id: string; readonly work: 'spec' | 'cards'; readonly task: string }
+  /** A tab of a kind a newer daemon wrote: the page says so instead of hiding that it exists. */
+  | { readonly kind: 'unknown'; readonly id: string };
 
 type ItemType = z.infer<typeof PageSchema>['type'];
 
@@ -62,13 +65,21 @@ export interface ItemPageView {
   readonly done: ReadonlySet<string>;
 }
 
-const tabOf = (tab: z.infer<typeof TabSchema>): ItemTab | undefined => {
+const tabOf = (raw: unknown): ItemTab | undefined => {
+  const parsed = TabSchema.safeParse(raw);
+  if (!parsed.success) {
+    const id = (raw as { readonly id?: unknown } | null)?.id;
+    return typeof id === 'string' ? { kind: 'unknown', id } : undefined;
+  }
+  const tab = parsed.data;
   if (tab.fromTopic !== undefined) return { kind: 'topic', id: tab.id, topicTab: tab.fromTopic };
-  if (tab.fromWork !== undefined && tab.task !== undefined)
-    return { kind: 'work', id: tab.id, work: tab.fromWork, task: tab.task };
+  if (tab.fromWork !== undefined)
+    return (tab.fromWork === 'spec' || tab.fromWork === 'cards') && tab.task !== undefined
+      ? { kind: 'work', id: tab.id, work: tab.fromWork, task: tab.task }
+      : { kind: 'unknown', id: tab.id };
   if (tab.title !== undefined && tab.body !== undefined)
     return { kind: 'own', id: tab.id, title: tab.title, body: tab.body };
-  return undefined;
+  return { kind: 'unknown', id: tab.id };
 };
 
 /** The round an agenda is in now: the thread's length (the first round is 1). */
@@ -76,7 +87,7 @@ export const currentRound = (read: Pick<AgendaRound, 'agenda'>): number => read.
 
 /**
  * The item page of one read of an agenda, or `undefined` when it has none (an old agenda, or a page this app cannot read): the page then
- * draws its old round view. Ticks of another round than the current one are not shown (a new round starts with none).
+ * draws its old round view.
  */
 export const itemPageOf = (read: unknown): ItemPageView | undefined => {
   if (typeof read !== 'object' || read === null) return undefined;
@@ -85,10 +96,7 @@ export const itemPageOf = (read: unknown): ItemPageView | undefined => {
   const parsed = PageSchema.safeParse(raw);
   if (!parsed.success) return undefined;
   const page = parsed.data;
-  const agenda = (read as { readonly agenda?: { readonly rounds?: readonly unknown[] } }).agenda;
-  const round = agenda?.rounds?.length;
   const ticks = page.ticks;
-  const current = ticks !== undefined && ticks.round === round;
   const steps = new Set((page.steps ?? []).map(step => step.id));
   return {
     type: page.type,
@@ -98,7 +106,9 @@ export const itemPageOf = (read: unknown): ItemPageView | undefined => {
     steps: page.steps ?? [],
     sections: page.sections ?? [],
     ticksRound: ticks?.round,
-    done: new Set(current ? Object.keys(ticks.done).filter(id => steps.has(id)) : []),
+    // His ticks carry into the next round when the step and its words are the same, so they are drawn as the read gives them: the stored
+    // round is the current one.
+    done: new Set(ticks === undefined ? [] : Object.keys(ticks.done).filter(id => steps.has(id))),
   };
 };
 
@@ -148,7 +158,9 @@ export const tickItem = async (client: AgendaCall, id: string, tick: Tick): Prom
 
 /** The daemon says the step's words are not the ones that were drawn (a rewrite came first): read again, do not retry the tick. */
 export const isStaleTick = (failure: unknown): boolean =>
-  failure instanceof DaemonResponseError && failure.status === 409 && failure.code === 'ask_changed';
+  failure instanceof DaemonResponseError &&
+  failure.status === 409 &&
+  (failure.code === 'stale' || failure.code === 'ask_changed');
 
 /** The sentence a refused or lost tick leaves on the page. */
 export const tickRefusal = (failure: unknown): string =>

@@ -1,13 +1,16 @@
 /**
- * THE ITEM ON THE ASK'S PAGE (plan 5): an agenda that carries an item page draws its parts once, a tick goes to the ticks route with the step's
- * words, and an agenda with no page is drawn as it always was. Made-up words only.
+ * THE ITEM ON THE ASK'S PAGE (plan 5), drawn through the whole page: an agenda that carries an item page is answered in ONE place (a to-do
+ * by its ticks, a long form by its sections), says "What I need from you" once or not at all, sends a tick with the step's words, reads
+ * again when Asks says it changed, and an agenda with no page is drawn as it always was. Made-up words only.
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
-import { ensureDom, type Mounted } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
+import { ItemRound } from '../../../../app/features/agenda/item/item-round.tsx';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
-import { click, mountShell, tableOf } from '../../../support/app/agenda-mount.tsx';
+import { click, mountShell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
+import { topicRead, topicWorld } from '../../../support/app/topic-world.ts';
 
 ensureDom();
 
@@ -21,11 +24,18 @@ const STEPS = [
   { id: 'water', text: 'Water the ferns' },
   { id: 'prune', text: 'Prune the vine' },
 ];
-const FORM = {
+const STEPS_FORM = {
   type: 'form',
   fields: [{ id: 'steps', type: 'many', label: 'Chores', options: STEPS.map(step => ({ label: step.text })) }],
 };
-const agendaOf = (page: unknown) => ({
+const LONG_FORM = {
+  type: 'form',
+  fields: [
+    { id: 'colour', type: 'one', label: 'Which colour?', options: [{ label: 'Moss' }, { label: 'Plum' }] },
+    { id: 'note', type: 'text', label: 'Any note?' },
+  ],
+};
+const agendaOf = (page: unknown, action: unknown = STEPS_FORM) => ({
   id: 'A9',
   etag: 'etag-1',
   state: 'open',
@@ -38,9 +48,9 @@ const agendaOf = (page: unknown) => ({
     context: page === undefined ? 'Old background.' : '## Notes\n\nA plain copy of the page.',
     whereWeAre: 'Both are open.',
     links: { tasks: [], artifacts: [] },
-    rounds: [{ action: FORM, after: 'Then it is done.' }],
+    rounds: [{ action, after: 'Then it is done.' }],
   },
-  action: FORM,
+  action,
   ...(page === undefined ? {} : { page }),
 });
 const open = async (agenda: unknown) => {
@@ -49,7 +59,7 @@ const open = async (agenda: unknown) => {
   world.daemon.agendas.A9 = agenda;
   const table = tableOf(world);
   mounted = await mountShell(<AskPage ask="A9" onBack={() => {}} runtime={table.runtime} />);
-  return { root: mounted.container as HTMLElement, table };
+  return { root: mounted.container as HTMLElement, table, world };
 };
 const todoPage = (over: Record<string, unknown> = {}) => ({
   type: 'todo',
@@ -60,14 +70,63 @@ const todoPage = (over: Record<string, unknown> = {}) => ({
   ticks: { round: 1, done: {} },
   ...over,
 });
+const longPage = (over: Record<string, unknown> = {}) => ({
+  type: 'long-form',
+  need: 'Answer what you like.',
+  leftOut: [],
+  tabs: [],
+  sections: [
+    { id: 'colour', title: 'The colour', body: 'Pick one for the gate.' },
+    { id: 'note', title: 'A note', body: 'Anything to add?' },
+  ],
+  ticks: { round: 1, done: {} },
+  ...over,
+});
+/** How many times a heading with these words stands on the page. */
+const headings = (root: HTMLElement, words: string): number =>
+  [...root.querySelectorAll('h2')].filter(each => each.textContent?.trim() === words).length;
 
 describe('an item on the ask page', () => {
-  it('draws its steps and says every part once', async () => {
+  it('says every part once', async () => {
     const { root } = await open(agendaOf(todoPage()));
     expect(root.querySelectorAll('[data-step]')).toHaveLength(2);
     expect(root.textContent?.split('The garden needs two chores.').length).toBe(2);
     expect(root.textContent?.split('Both are open.').length).toBe(2);
     expect(root.textContent).not.toContain('A plain copy of the page.');
+  });
+
+  it('a to-do is answered in ONE place: its ticks. No round form, no Got it, one heading', async () => {
+    const { root } = await open(agendaOf(todoPage()));
+    expect(root.querySelector('[data-agenda-form]')).toBeNull();
+    expect(root.querySelector('[data-form-send]')).toBeNull();
+    expect(root.querySelector('[data-answer="got-it"]')).toBeNull();
+    expect(root.querySelectorAll('[data-item-finish]')).toHaveLength(1);
+    expect(headings(root, 'What I need from you')).toBe(1);
+  });
+
+  it('a one-step to-do has no Got it beside its checkbox', async () => {
+    const { root } = await open(agendaOf(todoPage({ steps: [STEPS[0]] }), { type: 'got-it' }));
+    expect(root.querySelectorAll('[data-step]')).toHaveLength(1);
+    expect(root.querySelector('[data-answer="got-it"]')).toBeNull();
+    expect(root.querySelectorAll('[data-item-finish]')).toHaveLength(1);
+  });
+
+  it('a long form has one Send and one set of questions', async () => {
+    const { root } = await open(agendaOf(longPage(), LONG_FORM));
+    expect(root.querySelector('[data-agenda-form]')).toBeNull();
+    expect(root.querySelector('[data-form-send]')).toBeNull();
+    expect(root.querySelectorAll('[data-item-send]')).toHaveLength(1);
+    expect(root.querySelectorAll('[data-section]')).toHaveLength(2);
+    expect(headings(root, 'What I need from you')).toBe(1);
+  });
+
+  it('has no "What I need from you" at all when need is left out', async () => {
+    const todo = await open(agendaOf(todoPage({ leftOut: ['need'], need: undefined })));
+    expect(headings(todo.root, 'What I need from you')).toBe(0);
+    expect(todo.root.textContent).not.toContain('What I need from you');
+    await mounted?.unmount();
+    const long = await open(agendaOf(longPage({ leftOut: ['need'], need: undefined }), LONG_FORM));
+    expect(headings(long.root, 'What I need from you')).toBe(0);
   });
 
   it('draws no about and no where for the parts the item leaves out', async () => {
@@ -85,12 +144,97 @@ describe('an item on the ask page', () => {
     expect(sent[0]?.body).toEqual({ round: 1, step: 'prune', text: 'Prune the vine', done: true });
   });
 
-  it('draws an agenda with NO page as it always was: its background, no item parts', async () => {
+  it('a second open device sees his ticks when Asks says the ask changed, though the version did not move', async () => {
+    const { root, world } = await open(agendaOf(todoPage()));
+    expect((root.querySelector('[data-item-count]') as HTMLElement).textContent).toBe('0 of 2 done');
+    world.daemon.agendas.A9 = agendaOf(todoPage({ ticks: { round: 1, done: { water: '2026-01-01T00:00:00Z' } } }));
+    world.changed();
+    await spin();
+    expect((root.querySelector('[data-item-count]') as HTMLElement).textContent).toBe('1 of 2 done');
+    expect((root.querySelector('[data-step="water"] input') as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('draws an agenda with NO page as it always was: its background, its form, no item parts', async () => {
     const { root } = await open(agendaOf(undefined));
     expect(root.querySelector('[data-step]')).toBeNull();
     expect(root.querySelector('.fy-item')).toBeNull();
     expect(root.textContent).toContain('Old background.');
     expect(root.textContent).toContain('The garden needs two chores.');
     expect(root.querySelector('[data-agenda-form]')).not.toBeNull();
+  });
+
+  it('a choice item keeps its options and draws its need once', async () => {
+    const choice = {
+      type: 'choice',
+      options: [
+        { id: 'moss', label: 'Moss' },
+        { id: 'plum', label: 'Plum' },
+      ],
+      recommended: 'moss',
+      why: 'It fits the ferns.',
+    };
+    const { root } = await open(
+      agendaOf(
+        { type: 'choice', need: 'Pick the gate colour.', leftOut: [], tabs: [], ticks: { round: 1, done: {} } },
+        choice,
+      ),
+    );
+    expect(root.querySelector('[data-answer="moss"]')).not.toBeNull();
+    expect(headings(root, 'What I need from you')).toBe(1);
+    expect(root.textContent?.split('Pick the gate colour.').length).toBe(2);
+  });
+});
+
+describe('a page of the topic inside an item', () => {
+  const read = (() => {
+    const base = agendaOf(todoPage({ tabs: [{ id: 'garden', fromTopic: 'status' }] })) as unknown as Parameters<
+      typeof ItemRound
+    >[0]['read'];
+    return base;
+  })();
+
+  it('keeps the page he is reading when one read of the topic fails, and says so only when there is none', async () => {
+    const world = topicWorld();
+    world.topic = topicRead();
+    mounted = await mountShell(
+      <ItemRound
+        disabled={false}
+        onAnswer={() => {}}
+        onRefresh={() => {}}
+        pressed={null}
+        read={read}
+        runtime={world.runtime}
+        wordsStay={false}
+      />,
+    );
+    await click(mounted.container, '[data-item-tab="garden"]');
+    expect(mounted.container.textContent).toContain('Building.');
+    world.topic = { status: 500 };
+    world.changed();
+    await spin();
+    await interact(() => undefined);
+    expect(mounted.container.textContent).toContain('Building.');
+    expect(mounted.container.textContent).not.toContain('This page is not in the topic any more.');
+  });
+
+  it('says it could not read the page, with a way to try again, when it never could', async () => {
+    const world = topicWorld();
+    world.topic = { status: 500 };
+    mounted = await mountShell(
+      <ItemRound
+        disabled={false}
+        onAnswer={() => {}}
+        onRefresh={() => {}}
+        pressed={null}
+        read={read}
+        runtime={world.runtime}
+        wordsStay={false}
+      />,
+    );
+    await click(mounted.container, '[data-item-tab="garden"]');
+    expect(mounted.container.querySelector('[data-item-topic-failed]')?.textContent).toContain(
+      'Couldn’t read this page.',
+    );
+    expect(mounted.container.textContent).not.toContain('This page is not in the topic any more.');
   });
 });

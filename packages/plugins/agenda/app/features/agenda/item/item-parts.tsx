@@ -6,12 +6,12 @@
  *
  * "What this is about", "Where we are" and the tasks are the round words' own (`AgendaRoundWords`); the answers of a choice, a got-it and a
  * form are the round view's own (`ask-need.tsx`, `ask-form.tsx`). A to-do ("Mark all as done") and a long form ("Send") are answered from
- * here, through `onAnswer`.
+ * here, through `onAnswer`, and for those two types the round view draws no choices and no round form.
  *
  * Mounted only where {@link itemPageOf} found a page: an agenda without one never reaches this file.
  */
 
-import { Fragment, type ReactNode, useId, useState } from 'react';
+import { Fragment, type KeyboardEvent, type ReactNode, useId, useState } from 'react';
 import { AGENDA_ITEM_WORK_SLOT, type AgendaItemWorkSlotProps } from '../../../../contract/slots.ts';
 import type { AgendaRound, AgendaRoundReply } from '../../../lib/agenda-round.ts';
 import { currentRound, type ItemTab, itemPageOf, partShown, type Tick } from '../../../lib/item-page.ts';
@@ -24,7 +24,7 @@ import './item-parts.css';
 
 export interface ItemPartsProps {
   readonly read: AgendaRound;
-  /** The machine the page is drawn for (the work slot is looked up on it). */
+  /** The machine the page is drawn for (the work slot is looked up on it, and a long form's picks are kept under it). */
   readonly daemon: string;
   /** Where this device keeps a long form's picks (the page's own owner object, as `AskForm`'s). */
   readonly owner: object;
@@ -35,8 +35,10 @@ export interface ItemPartsProps {
   readonly onAnswer: (round: AgendaRound, reply: AgendaRoundReply) => void;
   /** Sends one tick (`tickItem`); rejects with the machine's sentence when it is refused. */
   readonly onTick: (tick: Tick) => Promise<void>;
-  /** The machine says a step's words changed since they were drawn: the round is read again. */
-  readonly onStale?: (() => void) | undefined;
+  /** The round is read again (after a refused tick, or when a step's words changed under one). */
+  readonly onRefresh?: (() => void) | undefined;
+  /** Words wait in the message box: they do not travel with a to-do or a long form, and the page says so. */
+  readonly wordsStay?: boolean | undefined;
   /** Puts a quote of a part into the composer; absent: no Ask. */
   readonly onAsk?: ((label: string, text: string) => void) | undefined;
   /** One page of the topic, drawn whole (`TopicTabBody`). */
@@ -45,7 +47,8 @@ export interface ItemPartsProps {
   readonly topicTabTitle?: ((topicTab: string) => string | undefined) | undefined;
 }
 
-const NOW = 'now';
+/** The key of the item's own page among its tabs: a colon cannot be in a tab id, so no tab can ever take it. */
+const NOW = ':now';
 
 const workTitle = (tab: Extract<ItemTab, { kind: 'work' }>): string =>
   `${tab.work === 'spec' ? 'Spec' : 'Cards'} of ${tab.task}`;
@@ -55,7 +58,9 @@ const titleOf = (tab: ItemTab, topicTabTitle: ItemPartsProps['topicTabTitle']): 
     ? tab.title
     : tab.kind === 'work'
       ? workTitle(tab)
-      : (topicTabTitle?.(tab.topicTab) ?? tab.topicTab);
+      : tab.kind === 'unknown'
+        ? 'More'
+        : (topicTabTitle?.(tab.topicTab) ?? tab.topicTab);
 
 function WorkTab({
   read,
@@ -88,8 +93,20 @@ function WorkTab({
 }
 
 export function ItemParts(props: ItemPartsProps) {
-  const { read, daemon, owner, disabled, pressed, onAnswer, onTick, onStale, onAsk, renderTopicTab, topicTabTitle } =
-    props;
+  const {
+    read,
+    daemon,
+    owner,
+    disabled,
+    pressed,
+    onAnswer,
+    onTick,
+    onRefresh,
+    wordsStay,
+    onAsk,
+    renderTopicTab,
+    topicTabTitle,
+  } = props;
   const page = itemPageOf(read);
   const base = useId();
   const [shown, setShown] = useState(NOW);
@@ -106,14 +123,36 @@ export function ItemParts(props: ItemPartsProps) {
       ticksRound: undefined,
       done: new Set(),
     },
-    round: currentRound(read),
+    round: page?.ticksRound ?? currentRound(read),
     canTick,
     onTick,
-    onStale,
+    stamp: read,
+    onRefresh,
   });
   if (page === undefined) return null;
   const tabs = partShown(page, 'tabs') ? page.tabs : [];
   const tab = tabs.find(each => each.id === shown);
+  const keys = [NOW, ...tabs.map(each => each.id)];
+  const selected = tab === undefined ? NOW : tab.id;
+  // Arrow keys move along the tabs, as a tab strip does; Home and End go to the ends.
+  const move = (key: string, event: KeyboardEvent<HTMLButtonElement>): void => {
+    const at = keys.indexOf(key);
+    const to =
+      event.key === 'ArrowRight'
+        ? at + 1
+        : event.key === 'ArrowLeft'
+          ? at - 1
+          : event.key === 'Home'
+            ? 0
+            : event.key === 'End'
+              ? keys.length - 1
+              : undefined;
+    if (to === undefined) return;
+    event.preventDefault();
+    const next = keys[(to + keys.length) % keys.length] as string;
+    setShown(next);
+    document.getElementById(`${base}-tab-${next}`)?.focus();
+  };
   return (
     <div className="fy-item" data-item-type={page.type}>
       {tabs.length === 0 ? null : (
@@ -124,12 +163,15 @@ export function ItemParts(props: ItemPartsProps) {
           ].map(each => (
             <button
               aria-controls={`${base}-panel`}
-              aria-selected={tab === undefined ? each.key === NOW : each.key === shown}
+              aria-selected={each.key === selected}
               className="fy-item__tab"
               data-item-tab={each.key}
+              id={`${base}-tab-${each.key}`}
               key={each.key}
               onClick={() => setShown(each.key)}
+              onKeyDown={event => move(each.key, event)}
               role="tab"
+              tabIndex={each.key === selected ? 0 : -1}
               type="button"
             >
               {each.title}
@@ -137,7 +179,11 @@ export function ItemParts(props: ItemPartsProps) {
           ))}
         </div>
       )}
-      <div className="fy-item__panel" id={`${base}-panel`} role={tabs.length === 0 ? undefined : 'tabpanel'}>
+      <div
+        className="fy-item__panel"
+        id={`${base}-panel`}
+        {...(tabs.length === 0 ? {} : { 'aria-labelledby': `${base}-tab-${selected}`, role: 'tabpanel' })}
+      >
         {tab === undefined ? (
           <>
             {partShown(page, 'need') && page.need !== undefined ? (
@@ -158,21 +204,28 @@ export function ItemParts(props: ItemPartsProps) {
                 pressed={pressed}
                 read={read}
                 ticks={ticks}
+                wordsStay={wordsStay === true}
               />
             ) : null}
             {page.type === 'long-form' ? (
               <ItemSections
-                disabled={disabled || !open}
+                daemon={daemon}
+                disabled={disabled}
                 onAnswer={onAnswer}
                 owner={owner}
                 page={page}
                 pressed={pressed}
                 read={read}
+                wordsStay={wordsStay === true}
               />
             ) : null}
           </>
         ) : tab.kind === 'own' ? (
           <WorkProse docKey={`agenda:${read.id}:tab:${tab.id}`} text={tab.body} />
+        ) : tab.kind === 'unknown' ? (
+          <p className="fy-item__line" data-item-unknown="" role="status">
+            Update the app to see this page.
+          </p>
         ) : tab.kind === 'topic' ? (
           // One key per item and tab: a choice made inside one topic page (a view's Table, say) is never carried to the next.
           <Fragment key={`${read.id}:${tab.id}`}>{renderTopicTab(tab.topicTab)}</Fragment>

@@ -69,6 +69,7 @@ import { AgendaRoundForm, AgendaRoundWords, roundChoices, roundIsOpen, useAgenda
 import { AskHead } from './ask-head.tsx';
 import { type AskChoice, AskNeed, SNOOZES } from './ask-need.tsx';
 import { askFormFor, askFromOf } from './ask-renderers.tsx';
+import { itemPageOf } from '../../lib/item-page.ts';
 import { ItemRound } from './item/item-round.tsx';
 import { AskSection } from './ask-section.tsx';
 
@@ -368,9 +369,15 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
   );
   const details = new Map((shown?.options ?? []).map(option => [option.label, option.description]));
   const readyRound = agenda && round.kind === 'ready' ? round.round : undefined;
+  // An item page decides who draws the answers by its TYPE, never by the round's action: a to-do and a long form are answered by their own
+  // parts (ticks and Mark all as done, sections and Send), so this page draws no choice and no round form for them.
+  const itemPage = readyRound === undefined ? undefined : itemPageOf(readyRound);
+  const itemAnswers = itemPage?.type === 'todo' || itemPage?.type === 'long-form';
   const choices: readonly AskChoice[] =
     readyRound !== undefined && open
-      ? roundChoices(readyRound, reply => void choose(readyRound, reply))
+      ? itemAnswers
+        ? []
+        : roundChoices(readyRound, reply => void choose(readyRound, reply))
       : inWords !== undefined && !ownBox
         ? []
         : answers.map(answer => ({
@@ -559,7 +566,8 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
                 disabled={!sendable || !roundIsOpen(readyRound)}
                 onAnswer={(held, reply) => void choose(held, reply, true)}
                 onAsk={onAsk}
-                onStale={() => setRoundTurn(turn => turn + 1)}
+                onRefresh={() => setRoundTurn(turn => turn + 1)}
+                wordsStay={words() !== ''}
                 pressed={phase.kind === 'sending' ? pressed : null}
                 read={readyRound}
                 runtime={runtime}
@@ -616,6 +624,7 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
                     : []
                 }
                 note={note}
+                titled={itemPage === undefined}
                 onAsk={onAsk === undefined ? undefined : () => onAsk('What I need from you', need ?? subject.title)}
                 onSkip={onBack}
                 version={shown.version}
@@ -637,9 +646,11 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
                 whyLabel={readyRound === undefined && recommended.label === undefined ? 'My pick:' : 'Why:'}
                 why={readyRound?.action.type === 'choice' ? readyRound.action.why : recommended.why}
               >
-                {need === undefined || owned ? null : <WorkProse docKey={`agenda:${id}:need`} text={need} />}
+                {need === undefined || owned || itemPage !== undefined ? null : (
+                  <WorkProse docKey={`agenda:${id}:need`} text={need} />
+                )}
                 {shown.type === 'input' ? <p data-ask-input-note="">Answer it in its input form.</p> : null}
-                {readyRound === undefined ? null : (
+                {readyRound === undefined || itemAnswers ? null : (
                   <AgendaRoundForm
                     daemon={daemon}
                     disabled={!sendable || !roundIsOpen(readyRound)}

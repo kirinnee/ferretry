@@ -297,3 +297,24 @@ describe('who draws an ask’s own part', () => {
     expect(askFormFor('d1', full(7), from)).toEqual({});
   });
 });
+
+describe('a row whose summary is its title', () => {
+  it('says the title once (an item that leaves out about and need has the title as its stand-in)', async () => {
+    const root = await draw(
+      <AskRowView
+        from="Ms-1"
+        onOpen={() => {}}
+        row={row(7, { title: 'Water the ferns', summary: 'Water the ferns' })}
+      />,
+    );
+    expect(root.querySelector('.fy-ask-row__title')?.textContent).toBe('Water the ferns');
+    expect(root.querySelector('.fy-ask-row__summary')).toBeNull();
+  });
+
+  it('still shows a summary that says something else', async () => {
+    const root = await draw(
+      <AskRowView from="Ms-1" onOpen={() => {}} row={row(8, { title: 'Water the ferns', summary: 'Two cups each' })} />,
+    );
+    expect(root.querySelector('.fy-ask-row__summary')?.textContent).toBe('Two cups each');
+  });
+});

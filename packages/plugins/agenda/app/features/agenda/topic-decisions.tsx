@@ -125,8 +125,12 @@ function Decision({
   // "Sent." belongs to the round it was sent for: a new open round (another etag) is a fresh question.
   const phase = raw.kind === 'sent' && raw.etag !== read?.etag ? IDLE : raw;
   // The controls are the current round's. Until the read of a rewritten agenda lands, an action the summary no longer shows draws none.
+  // An item page decides by its TYPE: a to-do, a form and a long form are read and answered on their own page, so the row offers no
+  // Got it or Later that could close one without a look.
+  const page = read === null ? undefined : itemPageOf(read);
+  const onItsPage = page?.type === 'todo' || page?.type === 'form' || page?.type === 'long-form';
   const choices =
-    read === null || openIt !== undefined || read.action.type !== summary.action
+    read === null || openIt !== undefined || read.action.type !== summary.action || onItsPage
       ? []
       : answerChoices(read.action).filter(choice => !claimed.includes(choice.key));
   const press = async (key: string): Promise<void> => {
@@ -157,23 +161,28 @@ function Decision({
           Answering this frees {frees} {frees === 1 ? 'task' : 'tasks'}.
         </p>
       )}
-      {read === null || !partShown(itemPageOf(read), 'where') ? null : (
+      {read === null || !partShown(page, 'where') ? null : (
         <WorkProse docKey={`agenda:${summary.id}:where`} text={read.agenda.whereWeAre} />
       )}
+      {openIt === undefined && page !== undefined && partShown(page, 'need') && page.need !== undefined ? (
+        <WorkProse docKey={`agenda:${summary.id}:need`} text={page.need} />
+      ) : null}
       {openIt === undefined && action?.type === 'choice' ? (
         <p className="fy-topic__why" data-why="">
           Recommended: {action.options.find(option => option.id === action.recommended)?.label}. {action.why}
         </p>
       ) : null}
-      {openIt === undefined && action?.type === 'form' && itemPageOf(read) !== undefined ? (
+      {openIt === undefined && onItsPage ? (
         <p className="fy-topic__muted" data-form-note="">
-          This one is a form: answer it on its page.{' '}
+          {page?.type === 'todo'
+            ? 'This is a to-do: tick it on its page.'
+            : 'This one is a form: answer it on its page.'}{' '}
           <RouteLink data-open-form="" onNavigate={itemTo.go} to={itemTo.to}>
             Open it
           </RouteLink>
         </p>
       ) : null}
-      {openIt === undefined && action?.type === 'form' && itemPageOf(read) === undefined ? (
+      {openIt === undefined && action?.type === 'form' && page === undefined ? (
         <p className="fy-topic__muted" data-form-note="">
           This one is a form: answer it with <code>fy topic agenda answer {summary.id} --values file.yaml</code>.
         </p>

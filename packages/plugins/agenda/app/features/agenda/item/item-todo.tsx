@@ -4,8 +4,8 @@
  */
 
 import { useState } from 'react';
-import { doneCount, type ItemPageView, todoReply } from '../../../lib/item-page.ts';
 import type { AgendaRound, AgendaRoundReply } from '../../../lib/agenda-round.ts';
+import { doneCount, type ItemPageView, todoReply } from '../../../lib/item-page.ts';
 import { Button, WorkProse } from '../../../shell.ts';
 import type { ItemTicks } from './use-item-ticks.ts';
 
@@ -17,6 +17,7 @@ export function ItemTodo({
   disabled,
   pressed,
   onAnswer,
+  wordsStay,
 }: {
   readonly read: AgendaRound;
   readonly page: ItemPageView;
@@ -25,6 +26,8 @@ export function ItemTodo({
   readonly disabled: boolean;
   readonly pressed: string | null;
   readonly onAnswer: (round: AgendaRound, reply: AgendaRoundReply) => void;
+  /** Words wait in the message box: they are not sent with this. */
+  readonly wordsStay: boolean;
 }) {
   const [working, setWorking] = useState(false);
   const everyOne = page.steps.every(step => ticks.isDone(step.id));
@@ -49,6 +52,7 @@ export function ItemTodo({
           return (
             <li className="fy-item__step" data-done={on ? '' : undefined} data-step={step.id} key={step.id}>
               <input
+                aria-describedby={step.detail === undefined ? undefined : `${inputId}-detail`}
                 checked={on}
                 className="fy-item__box"
                 disabled={!canTick}
@@ -60,7 +64,7 @@ export function ItemTodo({
                 {step.text}
               </label>
               {step.detail === undefined ? null : (
-                <div className="fy-item__stepDetail">
+                <div className="fy-item__stepDetail" id={`${inputId}-detail`}>
                   <WorkProse docKey={`agenda:${read.id}:step:${step.id}`} text={step.detail} />
                 </div>
               )}
@@ -77,6 +81,11 @@ export function ItemTodo({
         <p className="fy-item__count" data-item-count="" role="status">
           {doneCount(page.steps, ticks.isDone)}
         </p>
+        {wordsStay && canTick ? (
+          <p className="fy-item__line" data-item-words="">
+            Your words in the message box are not sent with a to-do. They stay there.
+          </p>
+        ) : null}
         <Button
           busy={working || pressed === 'form' || pressed === 'got-it'}
           className="fy-item__main"

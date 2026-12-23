@@ -1,11 +1,14 @@
 /**
  * HIS TICKS ON A TO-DO, as the page holds them: a tick shows at once, is sent, and goes back with a sentence when the machine refuses it.
- * What the machine says (the read's ticks) wins over what this device only believes: when the read changes, every tick that is no longer in
- * flight is dropped, so a second device's change shows here and this device's own settled ticks agree with it.
+ *
+ * What the machine last CONFIRMED is remembered for each step, and a refused tick goes back to THAT (never to the read from before his
+ * earlier ticks). A step's requests go one after the other, each sending the newest wish, so two quick taps can never arrive in the wrong
+ * order. After any failure the round is read again (the tick may have been kept and only its answer lost). Every NEW read drops what this
+ * device only believes: a tick no request is still carrying is the machine's again, so a second device's change shows here.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { isStaleTick, type ItemPageView, type Tick, tickRefusal } from '../../../lib/item-page.ts';
+import { type ItemPageView, type Tick, tickRefusal } from '../../../lib/item-page.ts';
 
 export interface ItemTicks {
   readonly isDone: (step: string) => boolean;
@@ -22,72 +25,99 @@ export function useItemTicks(args: {
   readonly round: number;
   readonly canTick: boolean;
   readonly onTick: (tick: Tick) => Promise<void>;
-  /** The machine says a step's words changed since it was drawn: the round is read again. */
-  readonly onStale?: (() => void) | undefined;
+  /** A new read of the round (any new object): what is only believed here is let go. */
+  readonly stamp: unknown;
+  /** The round is read again (after a failure, or when the machine says a step's words changed). */
+  readonly onRefresh?: (() => void) | undefined;
 }): ItemTicks {
-  const { page, round, canTick, onTick, onStale } = args;
+  const { page, round, canTick, onTick, stamp, onRefresh } = args;
   const [local, setLocal] = useState<Readonly<Record<string, boolean>>>({});
   const [refused, setRefused] = useState<string | null>(null);
-  /** How many requests are on their way per step, and the number of the newest press. */
-  const flying = useRef(new Map<string, number>());
-  const newest = useRef(new Map<string, number>());
-  const serverKey = `${String(round)}:${[...page.done].sort().join(',')}`;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the read changing is the signal
+  /** What the machine last said for each step (from a read, or a tick it kept). */
+  const confirmed = useRef(new Map<string, boolean>());
+  /** The newest wish per step, and how many requests of a step are queued or on their way, and the tail of its queue. */
+  const wish = useRef(new Map<string, boolean>());
+  const pending = useRef(new Map<string, number>());
+  const queue = useRef(new Map<string, Promise<boolean>>());
+  const live = useRef({ page, round, onTick, onRefresh });
+  live.current = { page, round, onTick, onRefresh };
+
+  const confirmedOf = useCallback(
+    (step: string): boolean => confirmed.current.get(step) ?? page.done.has(step),
+    [page.done],
+  );
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new read (`stamp`) is the signal; the rest is read from `live`
   useEffect(() => {
+    const next = new Map<string, boolean>();
+    for (const [step, value] of confirmed.current) if ((pending.current.get(step) ?? 0) > 0) next.set(step, value);
+    confirmed.current = next;
     setLocal(held => {
       const kept: Record<string, boolean> = {};
-      for (const [step, value] of Object.entries(held)) if ((flying.current.get(step) ?? 0) > 0) kept[step] = value;
+      for (const [step, value] of Object.entries(held)) if ((pending.current.get(step) ?? 0) > 0) kept[step] = value;
       return kept;
     });
-  }, [serverKey]);
+  }, [stamp]);
 
-  const isDone = useCallback((step: string): boolean => local[step] ?? page.done.has(step), [local, page.done]);
+  const isDone = useCallback(
+    (step: string): boolean => (Object.hasOwn(local, step) ? (local[step] as boolean) : confirmedOf(step)),
+    [local, confirmedOf],
+  );
 
-  const send = useCallback(
-    async (step: string, done: boolean): Promise<boolean> => {
-      const mine = (newest.current.get(step) ?? 0) + 1;
-      newest.current.set(step, mine);
-      flying.current.set(step, (flying.current.get(step) ?? 0) + 1);
-      setLocal(held => ({ ...held, [step]: done }));
-      try {
-        // The words of the step as drawn: the machine refuses a tick for a step that reads otherwise by now.
-        const text = page.steps.find(each => each.id === step)?.text ?? '';
-        await onTick({ round, step, text, done });
-        return true;
-      } catch (failure) {
-        // Only the newest press puts it back: an older, refused one must not undo a later tick that was kept.
-        if (newest.current.get(step) === mine) {
-          setLocal(held => {
-            const { [step]: _gone, ...rest } = held;
-            return rest;
-          });
-        }
-        setRefused(tickRefusal(failure));
-        if (isStaleTick(failure)) onStale?.();
-        return false;
-      } finally {
-        flying.current.set(step, Math.max(0, (flying.current.get(step) ?? 1) - 1));
-      }
+  /** One request of a step: sends the newest wish when the machine does not hold it yet. */
+  const run = useCallback(async (step: string): Promise<boolean> => {
+    const { page: current, round: now, onTick: send, onRefresh: refresh } = live.current;
+    const target = wish.current.get(step);
+    const held = confirmed.current.get(step) ?? current.done.has(step);
+    if (target === undefined || target === held) return true;
+    try {
+      // The words of the step as drawn: the machine refuses a tick for a step that reads otherwise by now.
+      const text = current.steps.find(each => each.id === step)?.text ?? '';
+      await send({ round: now, step, text, done: target });
+      confirmed.current.set(step, target);
+      return true;
+    } catch (failure) {
+      // Back to what the machine last confirmed, and the round is read again: the tick may have been kept and only its answer lost.
+      wish.current.delete(step);
+      const back = confirmed.current.get(step) ?? current.done.has(step);
+      setLocal(prev => ({ ...prev, [step]: back }));
+      setRefused(tickRefusal(failure));
+      refresh?.();
+      return false;
+    }
+  }, []);
+
+  const request = useCallback(
+    (step: string, done: boolean): Promise<boolean> => {
+      wish.current.set(step, done);
+      setLocal(prev => ({ ...prev, [step]: done }));
+      pending.current.set(step, (pending.current.get(step) ?? 0) + 1);
+      const tail = queue.current.get(step) ?? Promise.resolve(true);
+      const next = tail
+        .then(() => run(step))
+        .finally(() => pending.current.set(step, (pending.current.get(step) ?? 1) - 1));
+      queue.current.set(step, next);
+      return next;
     },
-    [onTick, onStale, page.steps, round],
+    [run],
   );
 
   const toggle = useCallback(
     (step: string): void => {
       if (!canTick) return;
       setRefused(null);
-      void send(step, !isDone(step));
+      void request(step, !isDone(step));
     },
-    [canTick, isDone, send],
+    [canTick, isDone, request],
   );
 
   const tickAll = useCallback(async (): Promise<boolean> => {
     if (!canTick) return false;
     setRefused(null);
     const open = page.steps.filter(step => !isDone(step.id));
-    const kept = await Promise.all(open.map(step => send(step.id, true)));
+    const kept = await Promise.all(open.map(step => request(step.id, true)));
     return kept.every(Boolean);
-  }, [canTick, isDone, page.steps, send]);
+  }, [canTick, isDone, page.steps, request]);
 
   return { isDone, toggle, tickAll, refused };
 }

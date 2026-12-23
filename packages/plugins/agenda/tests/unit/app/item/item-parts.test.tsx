@@ -14,7 +14,7 @@ import { isAgendaItemWorkSlotProps } from '../../../../contract/index.ts';
 import type { AgendaRound } from '../../../../app/lib/agenda-round.ts';
 import { DaemonResponseError } from '../../../../app/lib/agenda-call.ts';
 import type { Tick } from '../../../../app/lib/item-page.ts';
-import { click, mountShell, spin } from '../../../support/app/agenda-mount.tsx';
+import { click, mountShell, Shell, spin } from '../../../support/app/agenda-mount.tsx';
 
 ensureDom();
 
@@ -94,19 +94,30 @@ const longRound = (over: Record<string, unknown> = {}) =>
     { type: 'form', fields: FIELDS },
   );
 
+/** Draws again inside the same shell, so the mounted parts keep their state across a new read. */
+const rerender = async (element: ReactNode): Promise<void> => {
+  await mounted?.render(<Shell>{element}</Shell>);
+  await spin();
+};
+
 interface Spy {
   readonly ticks: Tick[];
   readonly answers: unknown[];
   fail: string | null;
-  /** The machine says the step's words changed (409 ask_changed). */
+  /** The machine says the step's words changed (409 stale). */
   stale: boolean;
+  /** Round reads asked for (after a refusal, or a stale step). */
   stales: number;
+  /** Refuse every tick request after this many have been taken (null: none). */
+  refuseFrom: number | null;
+  /** Holds each tick until released (null: answered at once). */
+  hold: Promise<void> | null;
 }
 const draw = async (
   read: AgendaRound,
   over: Partial<ItemPartsProps> = {},
-): Promise<{ root: HTMLElement; spy: Spy }> => {
-  const spy: Spy = { ticks: [], answers: [], fail: null, stale: false, stales: 0 };
+): Promise<{ root: HTMLElement; spy: Spy; reread: (next: AgendaRound) => Promise<void> }> => {
+  const spy: Spy = { ticks: [], answers: [], fail: null, stale: false, stales: 0, refuseFrom: null, hold: null };
   const props: ItemPartsProps = {
     read,
     daemon: 'fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
@@ -116,17 +127,24 @@ const draw = async (
     onAnswer: (_round, reply) => void spy.answers.push(reply),
     onTick: async tick => {
       spy.ticks.push(tick);
-      if (spy.stale) throw new DaemonResponseError(409, 'The step was rewritten.', 'ask_changed');
+      if (spy.hold !== null) await spy.hold;
+      if (spy.refuseFrom !== null && spy.ticks.length > spy.refuseFrom)
+        throw new DaemonResponseError(0, 'The connection dropped.');
+      if (spy.stale) throw new DaemonResponseError(409, 'The step was rewritten.', 'stale');
       if (spy.fail !== null) throw new DaemonResponseError(409, spy.fail);
     },
-    onStale: () => {
+    onRefresh: () => {
       spy.stales += 1;
     },
     renderTopicTab: id => <p data-topic-tab={id}>topic page {id}</p>,
     ...over,
   };
   mounted = await mountShell(<ItemParts {...props} />);
-  return { root: mounted.container, spy };
+  /** A NEW read of the round (a new object, whatever it holds): what the machine says now. */
+  const reread = async (next: AgendaRound): Promise<void> => {
+    await rerender(<ItemParts {...props} read={next} />);
+  };
+  return { root: mounted.container, spy, reread };
 };
 const box = (root: ParentNode, step: string): HTMLInputElement =>
   root.querySelector(`[data-step="${step}"] input[type="checkbox"]`) as HTMLInputElement;
@@ -178,7 +196,7 @@ describe('a to-do', () => {
   it('shows the ticks the machine holds, and a read that changed (another device) wins', async () => {
     const { root } = await draw(todoRound({ ticks: { round: 1, done: { rest: '2026-01-01T00:00:00Z' } } }));
     expect(box(root, 'rest').checked).toBe(true);
-    await mounted?.render(
+    await rerender(
       <ItemParts
         daemon="fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         disabled={false}
@@ -442,5 +460,232 @@ describe('tabs', () => {
     await click(root, '[data-item-tab="spec"]');
     expect(root.textContent).toContain('See the spec of');
     expect(root.textContent).toContain('F12');
+  });
+});
+
+describe('a tick that is refused goes back to what the machine last confirmed', () => {
+  it('case a: ticked (kept), then unticked and refused: the box stays ticked', async () => {
+    const { root, spy } = await draw(todoRound());
+    await click(root, '[data-step="water"] input');
+    spy.refuseFrom = 1;
+    await click(root, '[data-step="water"] input');
+    expect(box(root, 'water').checked).toBe(true);
+    expect(text(root, '[data-item-count]')).toBe('1 of 3 done');
+    expect(spy.stales).toBe(1);
+  });
+
+  it('case b: done on the machine, unticked (kept), ticked again and refused: the box stays unticked', async () => {
+    const { root, spy } = await draw(todoRound({ ticks: { round: 1, done: { rest: '2026-01-01T00:00:00Z' } } }));
+    await click(root, '[data-step="rest"] input');
+    expect(box(root, 'rest').checked).toBe(false);
+    spy.refuseFrom = 1;
+    await click(root, '[data-step="rest"] input');
+    expect(box(root, 'rest').checked).toBe(false);
+  });
+
+  it('reads the round again after any refusal, not only when the words changed', async () => {
+    const { root, spy } = await draw(todoRound());
+    spy.fail = 'No.';
+    await click(root, '[data-step="water"] input');
+    expect(spy.stales).toBe(1);
+  });
+
+  it('a new read of the same ticks drops what only this device believed (a second device unticked it)', async () => {
+    const { root, spy, reread } = await draw(todoRound());
+    await click(root, '[data-step="water"] input');
+    expect(box(root, 'water').checked).toBe(true);
+    expect(spy.ticks).toHaveLength(1);
+    await reread(todoRound());
+    expect(box(root, 'water').checked).toBe(false);
+  });
+
+  it('two quick taps are never two requests at once: the last value wins, one after the other', async () => {
+    const { root, spy } = await draw(todoRound());
+    const input = box(root, 'water');
+    await interact(() => {
+      input.click();
+      input.click();
+    });
+    await spin();
+    // Ticked, then unticked before the first went out: the machine already holds "open", so nothing is sent.
+    expect(spy.ticks).toEqual([]);
+    expect(box(root, 'water').checked).toBe(false);
+  });
+
+  it('keeps a step called constructor out of the ticked ones', async () => {
+    const odd = roundOf(
+      todoPage({ steps: [{ id: 'constructor', text: 'Odd one' }, STEPS[1]], ticks: { round: 1, done: {} } }),
+      { type: 'form', fields: [] },
+    );
+    const { root } = await draw(odd);
+    expect(box(root, 'constructor').checked).toBe(false);
+  });
+});
+
+describe('tabs, more', () => {
+  it('a tab called now does not hide the item’s own page', async () => {
+    const { root } = await draw(todoRound({ tabs: [{ id: 'now', title: 'Mine', body: 'Words of the ferret tab.' }] }));
+    expect(root.querySelector('[data-step]')).not.toBeNull();
+    expect([...root.querySelectorAll('[aria-selected="true"]')]).toHaveLength(1);
+    await click(root, '[data-item-tab="now"]');
+    expect(root.textContent).toContain('Words of the ferret tab.');
+    expect(root.querySelector('[data-step]')).toBeNull();
+    await click(root, '[data-item-tab=":now"]');
+    expect(root.querySelector('[data-step]')).not.toBeNull();
+  });
+
+  it('names a tab of a kind it does not know, keeps the rest of the page, and keeps the ticks', async () => {
+    const { root } = await draw(
+      todoRound({
+        tabs: [
+          { id: 'maps', fromWork: 'maps', task: 'F1' },
+          { id: 'odd', weird: true },
+          { id: 'notes', title: 'Notes', body: 'Fern notes.' },
+        ],
+        ticks: { round: 1, done: { rest: '2026-01-01T00:00:00Z' } },
+      }),
+    );
+    expect(box(root, 'rest').checked).toBe(true);
+    expect([...root.querySelectorAll('[role="tab"]')].map(each => each.textContent)).toEqual([
+      'Now',
+      'More',
+      'More',
+      'Notes',
+    ]);
+    await click(root, '[data-item-tab="maps"]');
+    expect(root.querySelector('[data-item-unknown]')?.textContent).toContain('Update the app to see this page.');
+  });
+
+  it('moves along the tabs with the arrow keys', async () => {
+    const { root } = await draw(todoRound({ tabs: [{ id: 'notes', title: 'Notes', body: 'Fern notes.' }] }));
+    const first = root.querySelector('[data-item-tab=":now"]') as HTMLElement;
+    await interact(() =>
+      first.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })),
+    );
+    await spin();
+    expect(root.querySelector('[data-item-tab="notes"]')?.getAttribute('aria-selected')).toBe('true');
+  });
+});
+
+describe('words left in the message box', () => {
+  it('a to-do and a long form say they are not sent', async () => {
+    const todo = await draw(todoRound(), { wordsStay: true });
+    expect(todo.root.querySelector('[data-item-words]')).not.toBeNull();
+    await mounted?.unmount();
+    const long = await draw(longRound(), { wordsStay: true });
+    expect(long.root.querySelector('[data-item-words]')).not.toBeNull();
+    await mounted?.unmount();
+    const none = await draw(todoRound());
+    expect(none.root.querySelector('[data-item-words]')).toBeNull();
+  });
+});
+
+describe('a long form, more', () => {
+  const yesno = (over: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) =>
+    roundOf(
+      {
+        type: 'long-form',
+        need: 'Answer if you wish.',
+        leftOut: [],
+        tabs: [],
+        sections: [{ id: 'photos', title: 'Old photos', body: '', ...over }],
+        ticks: { round: 1, done: {} },
+      },
+      { type: 'form', fields: [{ id: 'photos', type: 'yesno', label: 'Delete them all?' }] },
+      extra,
+    );
+
+  it('prints the question of a field when it is not the section’s title', async () => {
+    const { root } = await draw(yesno());
+    expect(text(root, '[data-item-field-label]')).toBe('Delete them all?');
+  });
+
+  it('prints no second question when the field says what the title says', async () => {
+    const same = roundOf(
+      {
+        type: 'long-form',
+        leftOut: [],
+        tabs: [],
+        need: 'Answer if you wish.',
+        sections: [{ id: 'photos', title: 'Delete them all?', body: '' }],
+        ticks: { round: 1, done: {} },
+      },
+      { type: 'form', fields: [{ id: 'photos', type: 'yesno', label: 'Delete them all?' }] },
+    );
+    const { root } = await draw(same);
+    expect(root.querySelector('[data-item-field-label]')).toBeNull();
+  });
+
+  const pickYes = async (root: HTMLElement): Promise<void> => {
+    const yes = [...root.querySelectorAll<HTMLElement>('[data-section="photos"] button')].find(each =>
+      each.textContent?.includes('Yes'),
+    );
+    await interact(() => yes?.click());
+    await spin();
+  };
+
+  it('opens a new round blank: round 1’s answers are not round 2’s', async () => {
+    const first = yesno();
+    const owner = {};
+    const { root } = await draw(first, { owner });
+    await pickYes(root);
+    expect(text(root, '[data-item-count]')).toBe('1 of 1 answered');
+    const second = yesno();
+    (second.agenda as unknown as { rounds: unknown[] }).rounds = [{}, {}];
+    await rerender(
+      <ItemParts
+        daemon="fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        disabled={false}
+        onAnswer={() => {}}
+        onTick={async () => {}}
+        owner={owner}
+        pressed={null}
+        read={second}
+        renderTopicTab={() => null}
+      />,
+    );
+    await spin();
+    expect(text(root, '[data-item-count]')).toBe('0 of 1 answered');
+  });
+
+  it('two machines never share a draft for the same ask', async () => {
+    const owner = {};
+    const { root } = await draw(yesno(), { owner, daemon: 'fy_daemon_one' });
+    await pickYes(root);
+    await mounted?.unmount();
+    const other = await draw(yesno(), { owner, daemon: 'fy_daemon_two' });
+    expect(text(other.root, '[data-item-count]')).toBe('0 of 1 answered');
+  });
+
+  it('a changed question loses its answer and says so', async () => {
+    const owner = {};
+    const { root } = await draw(yesno({ body: 'Delete them?' }), { owner });
+    await pickYes(root);
+    await rerender(
+      <ItemParts
+        daemon="fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        disabled={false}
+        onAnswer={() => {}}
+        onTick={async () => {}}
+        owner={owner}
+        pressed={null}
+        read={yesno({ body: 'Keep them?' })}
+        renderTopicTab={() => null}
+      />,
+    );
+    await spin();
+    expect(text(root, '[data-item-count]')).toBe('0 of 1 answered');
+    expect(root.querySelector('[data-item-questions-changed]')).not.toBeNull();
+  });
+
+  it('an answered round shows what was answered, with no count and no Send', async () => {
+    const read = yesno({}, { state: 'answered' });
+    (read.agenda as unknown as { rounds: unknown[] }).rounds = [
+      { reply: { answer: { type: 'form', values: { photos: 'No' } } } },
+    ];
+    const { root } = await draw(read);
+    expect(root.querySelector('[data-item-count]')).toBeNull();
+    expect(root.querySelector('[data-item-send]')).toBeNull();
+    expect(text(root, '[data-item-given]')).toContain('No');
   });
 });

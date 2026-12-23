@@ -58,8 +58,8 @@ describe('itemPageOf', () => {
     expect(page?.tabs).toHaveLength(1);
   });
 
-  it('shows no ticks that belong to another round', () => {
-    expect(itemPageOf(read(todo, 2))?.done.size).toBe(0);
+  it('draws his ticks as the read gives them: they carry into the next round when the step and its words are the same', () => {
+    expect([...(itemPageOf(read(todo, 2))?.done ?? [])]).toEqual(['water']);
   });
 });
 
@@ -122,8 +122,8 @@ describe('a tick', () => {
     expect(tickRefusal('boom')).toBe('That tick was not kept. Try again.');
   });
 
-  it('knows a tick for a step whose words changed (409 ask_changed) and says so', () => {
-    const stale = new DaemonResponseError(409, 'The step changed.', 'ask_changed');
+  it('knows a tick for a step whose words changed (409 stale) and says so', () => {
+    const stale = new DaemonResponseError(409, 'The step changed.', 'stale');
     expect(isStaleTick(stale)).toBe(true);
     expect(isStaleTick(new DaemonResponseError(409, 'Answered already.', 'ask_closed'))).toBe(false);
     expect(tickRefusal(stale)).toContain('This step has changed');
