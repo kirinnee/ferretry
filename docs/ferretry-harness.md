@@ -46,7 +46,7 @@ the effect ledger) and every other ferret's folder stay refused.
 The agent opens the file itself (`agent/core/handoff.ts`), in both modes: the first model call already holds the person's words, so no
 call is spent on reading them. The chat and the runner's record keep the pointer, which the app turns back into the message. Pictures the
 message names (PNG, JPEG, GIF, WebP; at most 8, 3.75 MB each, 10 MB together) go in the same message. When a provider refuses the
-request, the pictures are replaced by a sentence and it is asked once more. A document over 400 KiB is left to the read tool.
+request, or it is too large, it is asked once more with a sentence in place of the pictures; they leave the history only when that call is accepted. A document over 100 KiB is left to the model to read in pages.
 
 **Declared gap:** the file tools return text only, so a picture that is only in the work folder still cannot be seen.
 

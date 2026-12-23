@@ -10,8 +10,8 @@ import {
   turnFileInstruction,
 } from '../../../../core/mailbox/contract/index.ts';
 import { openHandoff, withoutPictures } from '../../agent/core/handoff.ts';
-import { ProviderError, type ModelMessage } from '../../contract/index.ts';
-import { cleanup, fakeModel, fakeTools, say, world, type World } from '../support/agent-world.ts';
+import { type ErrorKind, type ModeDriver, type ModelMessage, ProviderError } from '../../contract/index.ts';
+import { cleanup, fakeModel, fakeTools, plainDriver, say, world, type World } from '../support/agent-world.ts';
 
 const made: string[] = [];
 const worlds: World[] = [];
@@ -58,7 +58,7 @@ describe('the file a prompt points at', () => {
     writeFileSync(join(s.root, 'other/turns/turn-001.md'), 'not yours');
     symlinkSync(secret, join(s.own, 'turns/turn-002.md'));
     s.put('turns/turn-003.md', ' \n');
-    s.put('turns/turn-004.md', 'x'.repeat(400 * 1024 + 1));
+    s.put('turns/turn-004.md', 'x'.repeat(100 * 1024 + 1));
     s.put('turns/notes.md', 'no turn');
     mkdirSync(join(s.own, 'turns/turn-005.md'));
     for (const path of [
@@ -122,26 +122,38 @@ describe('the pictures a message names', () => {
     should(cut[0]).equal(plain);
     should(JSON.stringify(cut[1]))
       .containEql('Look.')
-      .and.containEql('refused pictures')
+      .and.containEql('it was taken out')
       .and.not.containEql('image/png');
   });
 });
 
 describe('a turn on a pointer', () => {
-  const run = async (model: ReturnType<typeof fakeModel>, s: ReturnType<typeof session>, prompt: string) => {
+  const open = async (
+    model: ReturnType<typeof fakeModel>,
+    s: ReturnType<typeof session>,
+    driver?: Partial<ModeDriver>,
+  ) => {
     const tools = fakeTools([], async () => ({ ok: true, text: '' }));
-    const w = world({ model, tools, handoffs: s.folders });
+    const w = world({ model, tools, handoffs: s.folders, driver: { ...plainDriver, ...driver } });
     worlds.push(w);
     const sessionId = (await w.call('session/new', { cwd: '/work', mcpServers: [] })).result.sessionId as string;
-    const answer = await w.call('session/prompt', { sessionId, prompt: [{ type: 'text', text: prompt }] });
-    return { w, answer };
+    const say = (text: string) => w.call('session/prompt', { sessionId, prompt: [{ type: 'text', text }] });
+    return { w, say };
   };
+  const refuse = (kind: ErrorKind) => () => {
+    throw new ProviderError('The provider refused the request.', kind);
+  };
+  const look = (s: ReturnType<typeof session>): string =>
+    messageWithAttachments('Look.', [{ path: s.put('attachments/abc/garden.png', PNG), mime: 'image/png' }]);
+  const pictured = (model: ReturnType<typeof fakeModel>): boolean[] =>
+    model.requests.map(request => JSON.stringify(request.messages).includes('"image"'));
 
   it('gives the model the words in its first call, while the chat keeps the prompt as it was sent', async () => {
     const s = session();
     const pointer = turnFileInstruction(s.put('turns/turn-001.md', 'Plant beans.'));
     const model = fakeModel([say('Done.')]);
-    const { w } = await run(model, s, pointer);
+    const { w, say: send } = await open(model, s);
+    await send(pointer);
     should(model.requests.length).equal(1);
     should(model.requests[0]?.messages).eql([{ role: 'user', content: 'Plant beans.' }]);
     should(w.updates()[0]?.content.text).equal(pointer);
@@ -149,21 +161,39 @@ describe('a turn on a pointer', () => {
     should(readFileSync(join(w.home, 'sessions/sess-1/journal.jsonl'), 'utf8')).containEql('Plant beans.');
   });
 
-  it('asks again without the pictures when the provider refuses them, once', async () => {
-    const s = session();
-    const path = s.put('attachments/abc/garden.png', PNG);
-    const refuse = () => {
-      throw new ProviderError('The provider refused the request.', 'bad-request', { status: 400 });
-    };
-    const model = fakeModel([refuse, say('I cannot see it.')]);
-    const { answer } = await run(model, s, messageWithAttachments('Look.', [{ path, mime: 'image/png' }]));
-    should(answer.result.stopReason).equal('end_turn');
-    should(model.requests.length).equal(2);
-    should(JSON.stringify(model.requests[0]?.messages)).containEql('"image"');
-    should(JSON.stringify(model.requests[1]?.messages)).containEql('refused pictures').and.not.containEql('"image"');
+  it('asks once more without the pictures when the provider refuses them or they are too large, and then leaves them out', async () => {
+    for (const kind of ['bad-request', 'context-length'] as const) {
+      const s = session();
+      const model = fakeModel([refuse(kind), say('I cannot see it.'), say('Still here.')]);
+      const { say: send } = await open(model, s);
+      should((await send(look(s))).result.stopReason).equal('end_turn');
+      await send('And now?');
+      should(pictured(model)).eql([true, false, false], kind);
+      should(JSON.stringify(model.requests[2]?.messages)).containEql('it was taken out');
+    }
+  });
 
-    const plain = fakeModel([refuse, say('never asked')]);
-    should((await run(plain, s, 'no picture')).answer.error).not.equal(undefined);
-    should(plain.requests.length).equal(1);
+  it('keeps the pictures when the call without them is refused too: they were not the reason', async () => {
+    const s = session();
+    const model = fakeModel([refuse('not-found'), refuse('not-found'), say('A garden.')]);
+    const { say: send } = await open(model, s);
+    should((await send(look(s))).error).not.equal(undefined);
+    await send('The model name is right now.');
+    should(pictured(model)).eql([true, false, true]);
+  });
+
+  it('asks the mode first: what it repairs is sent with the pictures', async () => {
+    const s = session();
+    const model = fakeModel([refuse('bad-request'), say('A garden.')]);
+    const { say: send } = await open(model, s, { onProviderError: async () => 'retry' });
+    await send(look(s));
+    should(pictured(model)).eql([true, true]);
+  });
+
+  it('a refused request without a picture is not asked again', async () => {
+    const model = fakeModel([refuse('bad-request'), say('never asked')]);
+    const { say: send } = await open(model, session());
+    should((await send('no picture')).error).not.equal(undefined);
+    should(model.requests.length).equal(1);
   });
 });

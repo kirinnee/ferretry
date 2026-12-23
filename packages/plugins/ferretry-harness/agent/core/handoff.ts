@@ -21,8 +21,8 @@ const DOCUMENT = /^(?:turns\/turn-\d{1,9}|channel\/queued-[\w-]{1,128})\.md$/u;
 /** How a message names a delivered picture: a send's list (`- <path> (<type>)`) or a start's (`- \`name\` — <type>, N bytes — <path>`). */
 const PICTURES = [/^- (\/.+) \(image\/[^()\s]+\)$/u, /^- `.*` — image\/[^,\s]+, \d+ bytes — (\/.+)$/u] as const;
 
-/** A longer document is left to the read tool, which pages it. */
-const MAX_DOCUMENT_BYTES = 400 * 1024;
+/** About 25 000 tokens. A longer document is left to the model, which reads it in pages, so a small window is not filled by one message. */
+const MAX_DOCUMENT_BYTES = 100 * 1024;
 /** 3.75 MB is 5 MB once base64: the most one picture may be at the first-party APIs. */
 const MAX_PICTURE_BYTES = 3_750_000;
 const MAX_PICTURES = 8;
@@ -92,10 +92,9 @@ export function openHandoff(prompt: string, folders: readonly string[]): ModelMe
   return document === undefined ? undefined : { role: 'user', content: document };
 }
 
-const NO_PICTURES =
-  '[A picture was attached here, but this model or its provider refused pictures, so it was taken out.]';
+const NO_PICTURES = '[A picture was attached here. The provider refused the request with it, so it was taken out.]';
 
-/** The history with every picture replaced by a sentence, or `undefined` when it holds none: what a provider that refuses pictures is sent. */
+/** The history with every picture replaced by a sentence, or `undefined` when it holds none. */
 export function withoutPictures(messages: readonly ModelMessage[]): readonly ModelMessage[] | undefined {
   const pictured = (message: ModelMessage): boolean =>
     message.role === 'user' &&
