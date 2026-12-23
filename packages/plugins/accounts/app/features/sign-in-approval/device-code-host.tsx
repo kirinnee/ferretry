@@ -19,9 +19,11 @@ export interface DeviceCodeHostProps {
 
 export function DeviceCodeHost({ client, requestId, ferret }: DeviceCodeHostProps) {
   const [found, setFound] = useState<DeviceCode | null>(null);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     setFound(null);
+    setFailed(false);
     let current = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const read = async (): Promise<void> => {
@@ -29,10 +31,13 @@ export function DeviceCodeHost({ client, requestId, ferret }: DeviceCodeHostProp
         const { requests } = await listDeviceCodes(client, { quiet: true });
         const request = requests.find(each => each.id === requestId && each.ferret === ferret);
         if (!current) return;
+        setFailed(false);
         setFound(request ?? null);
         if (request?.state === 'waiting') timer = setTimeout(() => void read(), POLL_MS);
       } catch {
-        if (current) timer = setTimeout(() => void read(), POLL_MS * 3);
+        if (!current) return;
+        setFailed(true);
+        timer = setTimeout(() => void read(), POLL_MS * 3);
       }
     };
     void read();
@@ -42,7 +47,12 @@ export function DeviceCodeHost({ client, requestId, ferret }: DeviceCodeHostProp
     };
   }, [client, requestId, ferret]);
 
-  if (found === null) return null;
+  if (found === null)
+    return failed ? (
+      <p className="m-0 text-cell leading-base text-muted" role="status">
+        Could not read the code. Trying again.
+      </p>
+    ) : null;
   return (
     <DeviceCodeCard
       request={found}

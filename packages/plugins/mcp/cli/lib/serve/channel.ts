@@ -138,6 +138,11 @@ export interface ChannelSeams {
    * build that gives none treats the daemon as healthy once the back-off has passed.
    */
   readonly healthy?: () => Promise<boolean>;
+  /**
+   * Asked with a poll's or a claim's failure: `true` when it meant the daemon is another build and a fresh tools server
+   * took over this process's line (it pumps from now on, so this pump ends and never polls or claims again).
+   */
+  readonly handedOver?: (error: unknown) => Promise<boolean>;
   /** A MONOTONIC clock in milliseconds (default `performance.now`): only ever differenced, never compared with the daemon's. */
   readonly now?: () => number;
 }
@@ -221,6 +226,10 @@ export class ChannelPump {
         if (await this.refused()) return false;
         return !this.stopped && (await this.claimed(message));
       }
+      if (await this.seams.handedOver?.(error)) {
+        this.stopped = true;
+        return false;
+      }
       this.doubted = false;
       this.seams.onError?.(`channel claim failed: ${error instanceof Error ? error.message : String(error)}`);
       return false;
@@ -238,6 +247,7 @@ export class ChannelPump {
           if (await this.refused()) return;
           continue;
         }
+        if (await this.seams.handedOver?.(error)) return;
         this.doubted = false;
         this.seams.onError?.(`channel poll failed: ${error instanceof Error ? error.message : String(error)}`);
         await this.seams.sleep(backoff);

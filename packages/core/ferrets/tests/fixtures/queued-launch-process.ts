@@ -59,6 +59,14 @@ f.ports.decide = async (input: StartDecideInput) => {
   checked = { harness: input.harness, runtime: input.runtime, login: input.login };
   const decision = await gate.decide(input);
   if (!decision.allow) return decision;
+  if (input.fast === true && (scenario === 'queued-notice' || (scenario === 'restored-notice' && restoring)))
+    return {
+      allow: false,
+      code: 'fast_unverified',
+      reason: restoring
+        ? 'fast mode could not be verified after restart'
+        : 'fast mode could not be verified before queueing',
+    };
   if (action === 'rename-during-release' && (await f.service.repointRuntime(rename)) !== 1)
     throw new Error('the queued record was not repointed');
   return startDecision(await packs.parent('fern', input.ferret), {
@@ -100,7 +108,11 @@ if (restoring) {
       ...(scenario === 'default' ? {} : scenario === undefined ? { harness, runtime: 'work' } : { runtime: 'work' }),
       by: 'ferret',
       parent: ferretId('fern'),
-      options: { model: 'm', compactAt: 200_000 },
+      options: {
+        model: 'm',
+        compactAt: 200_000,
+        ...(scenario === 'queued-notice' || scenario === 'restored-notice' ? { fast: true } : {}),
+      },
     },
     AGENT_ORIGIN,
   );
@@ -130,6 +142,8 @@ console.log(
             login: f.harness.launched[0].login,
           },
     parts: f.harness.launched[0]?.parts ?? [],
+    fast: f.harness.launched[0]?.options?.fast,
+    notice: (await f.service.get(id))?.notice,
     state: f.registry.get(id)?.state,
     result: result?.result,
     queue: line.size(),

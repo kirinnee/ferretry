@@ -74,7 +74,11 @@ function Chip({
         body
       ) : (
         <a
-          aria-label={`${entry.name} needs sign-in — open Logins to sign in`}
+          aria-label={
+            entry.login.store === 'environment'
+              ? `${entry.name} needs a key — open Logins to see which`
+              : `${entry.name} needs sign-in — open Logins to sign in`
+          }
           className="fy-login-chip__link"
           data-quota-sign-in=""
           href={to}

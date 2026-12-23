@@ -421,6 +421,9 @@ touching none of it:
   project's production alias (`wrangler pages deploy --branch=rebuild/5.0`, the Pages project's production branch, a
   project setting and not a git ref this workflow reads); the signed list names the real built commit and this run's
   number.
+- **The public test build follows the app.** Before the deploy, `public-build` finds the finished `v5-preview` files of the same code (none:
+  no deploy); after `Deploy PWA` succeeded, `publish-build` replaces the release ([CI/CD](standards/ci-cd/index.md#rolling-preview)). If only
+  that last job fails the RUN is red and the app IS live, so a consumer reads the `Deploy PWA` job, never the run.
 - **Never backwards, in two layers.** An installed copy refuses a release whose sequence is lower than the one it holds,
   so an older commit behind a newer run number would strand the preview. (1) The `gate` job is a **fast pre-filter**:
   it downloads the live site's `release-manifest.json` and `.sig`, proves the signature with

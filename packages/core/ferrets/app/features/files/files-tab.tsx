@@ -43,6 +43,7 @@ import { crumbs } from './files-model.ts';
 import { ReloadAction, StaleNotice } from './files-reload.tsx';
 import { useFsResource } from './files-resource.ts';
 import { type FilesScope, scopeKey } from './scope.ts';
+import { markFileOpenHandled } from './open-request.ts';
 import type { FsListing } from './wire.ts';
 import {
   type CodeReferenceOpenRequest,
@@ -172,6 +173,8 @@ export const FilesTab = ({
     (reference: ColumnCodeReference) => {
       if (!isOpenablePath(reference.path)) return;
       const selection = selectionFromReference(reference);
+      const heading =
+        reference.heading === undefined || reference.heading === '' ? undefined : { id: reference.heading };
       const host = hostOpenRef.current;
       if (host) {
         host(reference.path, selection);
@@ -179,8 +182,12 @@ export const FilesTab = ({
       }
       setTabs(current =>
         current.some(tab => tab.path === reference.path)
-          ? current.map(tab => (tab.path === reference.path ? { ...tab, selection } : tab))
-          : [...current, { path: reference.path, view: 'normal', selection }],
+          ? current.map(tab =>
+              tab.path === reference.path
+                ? { ...tab, selection, heading, ...(heading === undefined ? {} : { view: 'normal' as const }) }
+                : tab,
+            )
+          : [...current, { path: reference.path, view: 'normal', selection, heading }],
       );
       setActivePath(reference.path);
       workspaceOwner?.select(`ferrets.files:${reference.path}`);
@@ -285,6 +292,11 @@ export const FilesTab = ({
     [activePath],
   );
 
+  // Only the request that settled is forgotten: a newer one asked for meanwhile (same tab or not) stays.
+  const settleHeading = useCallback((request: { readonly id: string }) => {
+    setTabs(current => current.map(tab => (tab.heading === request ? { ...tab, heading: undefined } : tab)));
+  }, []);
+
   const clearActiveSelection = useCallback(() => {
     if (!activePath) return;
     setTabs(current => current.map(tab => (tab.path === activePath ? { path: tab.path, view: tab.view } : tab)));
@@ -301,8 +313,9 @@ export const FilesTab = ({
     if (!stateMatchesScope || !requestedReference || handledReference.current === requestedReference.sequence) return;
     handledReference.current = requestedReference.sequence;
     openReference(requestedReference.reference);
+    markFileOpenHandled(scope, requestedReference.sequence);
     onRequestedReferenceHandled?.(requestedReference.sequence);
-  }, [onRequestedReferenceHandled, openReference, requestedReference, stateMatchesScope]);
+  }, [onRequestedReferenceHandled, openReference, requestedReference, scope, stateMatchesScope]);
 
   // A daemon that cannot serve this surface at all is answered ONCE, above. Nothing below is fetched
   // in that state — a listing request would only earn a second panel contradicting the first.
@@ -333,6 +346,7 @@ export const FilesTab = ({
     discardAsk,
     onViewChange: setActiveView,
     onClearSelection: clearActiveSelection,
+    onHeadingSettled: settleHeading,
     focusRequest,
     focusedRequest,
   });

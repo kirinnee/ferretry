@@ -75,8 +75,8 @@ export const VoiceEngineSelfTestSchema = z.strictObject({
 export type VoiceEngineSelfTest = z.infer<typeof VoiceEngineSelfTestSchema>;
 
 /**
- * WHICH GOOGLE MODEL THE MACHINE USES: the one engine (Google's AudioTranscriber) with the larger Parakeet model (`google`, the
- * default) or the smaller one (`google-small`). A person picks it; nothing else ever does. Stored as `machineEngine` in voice.yaml.
+ * WHICH GOOGLE MODEL THE MACHINE USES: the one engine (Google's AudioTranscriber) with the larger Parakeet model (`google`) or
+ * the smaller one (`google-small`). A person picks it; nothing else ever does. Stored as `machineEngine` in voice.yaml.
  */
 export const VoiceGoogleChoiceSchema = z.enum(['google', 'google-small']);
 export type VoiceGoogleChoice = z.infer<typeof VoiceGoogleChoiceSchema>;

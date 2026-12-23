@@ -31,6 +31,8 @@ async function step(directory: string, action: string, harness: string, scenario
     reads: number;
     starts: number;
     parts: { kind: string; at?: number }[];
+    fast?: boolean;
+    notice?: string;
     checked?: { harness: string; runtime?: string; login?: string };
     identity?: { harness: string; runtime?: string; login?: string };
     state: string;
@@ -38,6 +40,34 @@ async function step(directory: string, action: string, harness: string, scenario
     result?: { ok: boolean; error?: { code: string; reason: string } };
     history: { type: string; data: { reason?: string; code?: string; settled?: boolean } }[];
   };
+}
+
+for (const scenario of ['queued-notice', 'restored-notice']) {
+  test(`Codex ${scenario}: a fast-mode downgrade notice stays on the started ferret across a process restart`, async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'fy-queued-notice-'));
+    try {
+      const beforeQueue = scenario === 'queued-notice';
+      const first = await step(directory, 'queue', 'codex', scenario);
+      expect(first).toMatchObject({ decides: beforeQueue ? 2 : 1, starts: 0, queue: 1 });
+      const stored = JSON.parse(await readFile(join(directory, 'start-queue.json'), 'utf8'));
+      expect(stored.request.options.fast).toBe(!beforeQueue);
+      expect(stored.notice).toBe(beforeQueue ? 'fast mode could not be verified before queueing' : undefined);
+      const second = await step(directory, 'release', 'codex', scenario);
+      expect(second.pid).not.toBe(first.pid);
+      expect(second).toMatchObject({
+        decides: beforeQueue ? 1 : 2,
+        starts: 1,
+        queue: 0,
+        fast: false,
+        notice: beforeQueue
+          ? 'fast mode could not be verified before queueing'
+          : 'fast mode could not be verified after restart',
+        result: { ok: true },
+      });
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
 }
 
 for (const scenario of ['default', 'alias']) {

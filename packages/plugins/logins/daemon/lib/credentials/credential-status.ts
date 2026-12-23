@@ -94,9 +94,17 @@ export const CREDENTIAL_STATUS_LABELS: Readonly<Record<CredentialStatusWord, str
  */
 const HOST_SIGNED_OUT_LABEL = 'Signed out — sign in again';
 
-/** The words a login's status is published with: the product's four, and the host login's own for a dead one. */
+/** What a login that is a key reads when the key is not stored: there is nothing to sign in to. */
+const KEY_MISSING_LABEL = 'Needs a key';
+
+/** The words a login's status is published with: the product's four, and the host login's and the key's own for a dead one. */
 export function credentialStatusLabel(word: CredentialStatusWord, store: string): string {
-  return word === 'needs_sign_in' && store === 'host' ? HOST_SIGNED_OUT_LABEL : CREDENTIAL_STATUS_LABELS[word];
+  if (word !== 'needs_sign_in') return CREDENTIAL_STATUS_LABELS[word];
+  return store === 'host'
+    ? HOST_SIGNED_OUT_LABEL
+    : store === 'environment'
+      ? KEY_MISSING_LABEL
+      : CREDENTIAL_STATUS_LABELS[word];
 }
 
 /**
