@@ -80,7 +80,9 @@ export function useListPlace(element: HTMLElement | null, machine: string | unde
     element.dataset.scrollMemory = 'off';
     const saved = slot.read();
     if (saved === null) return;
-    return putBack(element, saved.top, ferretOfChatKey(saved.lastChat, machine), { observe: observeChanges });
+    // The reader's tap on Mine / All / Agents sits beside the list box, so the whole ferret page is listened to.
+    const page = element.closest('[data-ferret-list]') ?? element;
+    return putBack(element, saved.top, ferretOfChatKey(saved.lastChat, machine), { observe: observeChanges, page });
   }, [element, slot, machine]);
 }
 
@@ -88,6 +90,8 @@ export function useListPlace(element: HTMLElement | null, machine: string | unde
 export interface PutBackOptions {
   readonly patienceMs?: number;
   readonly quietMs?: number;
+  /** Where the reader's own wheel, touch, key or click is heard: the whole page of the list, not only its box. */
+  readonly page?: HTMLElement;
   /** Calls `changed` whenever the list's rows or its size change; returns how to stop watching. */
   readonly observe: (element: HTMLElement, changed: () => void) => () => void;
 }
@@ -115,7 +119,7 @@ export function putBack(
   element: HTMLElement,
   top: number,
   ferret: string | null,
-  { patienceMs = PATIENCE_MS, quietMs = QUIET_MS, observe }: PutBackOptions,
+  { patienceMs = PATIENCE_MS, quietMs = QUIET_MS, observe, page = element }: PutBackOptions,
 ): () => void {
   const previousAnchor = element.style.overflowAnchor;
   let quiet: ReturnType<typeof setTimeout> | null = null;
@@ -127,8 +131,12 @@ export function putBack(
     element.style.overflowAnchor = 'none';
     element.scrollTop = Math.min(top, max);
     const row = ferret === null ? null : element.querySelector(`[data-sbar-session="${CSS.escape(ferret)}"]`);
-    if (row !== null && rowOutOfSight(row.getBoundingClientRect(), element.getBoundingClientRect()))
-      row.scrollIntoView({ block: 'center' });
+    if (row !== null) {
+      // The list's own offset and nothing else moves (scrollIntoView would move every scroller around the row).
+      const box = element.getBoundingClientRect();
+      const at = row.getBoundingClientRect();
+      if (rowOutOfSight(at, box)) element.scrollTop += at.top + at.height / 2 - (box.top + box.height / 2);
+    }
     if (quiet !== null) clearTimeout(quiet);
     quiet = setTimeout(stop, quietMs);
   };
@@ -140,10 +148,10 @@ export function putBack(
     clearTimeout(deadline);
     if (quiet !== null) clearTimeout(quiet);
     element.style.overflowAnchor = previousAnchor;
-    for (const type of READER_INPUT) element.removeEventListener(type, stop, { capture: true });
+    for (const type of READER_INPUT) page.removeEventListener(type, stop, { capture: true });
   }
   unwatch = observe(element, attempt);
-  for (const type of READER_INPUT) element.addEventListener(type, stop, { capture: true, passive: true });
+  for (const type of READER_INPUT) page.addEventListener(type, stop, { capture: true, passive: true });
   attempt();
   return stop;
 }

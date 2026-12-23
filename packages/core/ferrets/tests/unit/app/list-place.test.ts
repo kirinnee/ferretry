@@ -129,4 +129,21 @@ describe('the put-back', () => {
     changed();
     expect(raw.scrollTop).toBe(0);
   });
+
+  it('ends at a tap anywhere on the list page, such as the Mine / All / Agents buttons beside the box', () => {
+    const { element, raw } = fakeList({ scrollHeight: 2006, clientHeight: 686 });
+    const beside = fakeList({ scrollHeight: 0, clientHeight: 0 });
+    let changed = (): void => {};
+    putBack(element, 500, null, {
+      page: beside.element,
+      observe: watcher(call => {
+        changed = call;
+      }),
+    });
+    expect(beside.listeners.has('pointerdown')).toBe(true);
+    beside.listeners.get('pointerdown')?.();
+    raw.scrollTop = 0;
+    changed();
+    expect(raw.scrollTop).toBe(0);
+  });
 });

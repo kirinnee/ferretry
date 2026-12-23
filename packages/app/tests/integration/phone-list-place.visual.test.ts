@@ -207,4 +207,26 @@ describe('the phone list keeps its place after a chat', () => {
       await close();
     }
   });
+
+  it.concurrent('chat, back, scroll elsewhere, then a reload: the same place (an old chat is not the last word)', async () => {
+    const { tab, problems, close } = await open(LIST);
+    try {
+      await ready(tab);
+      await toChat(tab, 'zoe');
+      await tab.goBack();
+      await ready(tab);
+      await scrollDown(tab);
+      const before = await place(tab);
+      expect(before.top).toBeGreaterThan(500);
+      await tab.reload();
+      await ready(tab);
+      await tab.evaluate(() => new Promise(done => setTimeout(done, 900)));
+      const after = await place(tab);
+      expect(after.first, 'the same row').toBe(before.first);
+      expect(Math.abs(after.top - before.top)).toBeLessThanOrEqual(2);
+      expect(problems).toEqual([]);
+    } finally {
+      await close();
+    }
+  });
 });
