@@ -169,6 +169,15 @@ describe('runtimeModels', () => {
       should(of({ catalog, settingsModel: 'opus[1m]' }).default).equal('big');
     });
 
+    it('should add no second row for a model whose own list name carries the mark', () => {
+      const claude = {
+        models: [model('big', { context: 1_000_000, default: true }), model('long', { suffix: '[1m]' })],
+      };
+      const derived = of({ catalog: catalogOf({ claude }, 'anthropic'), settingsModel: 'long[1m]' });
+      should(derived.default).equal('long[1m]');
+      should(derived.models.map(entry => entry.id)).eql(['big', 'long[1m]']);
+    });
+
     it('should take the shipped set by its name AND its model: a file of that name with another model is the person’s choice', () => {
       should(of({ modelSet: shipped(OPUS), settingsModel: 'haiku' }).default).equal('claude-haiku-5-5');
       should(of({ modelSet: shipped('claude-sonnet-5-5'), settingsModel: 'haiku' }).default).equal('claude-sonnet-5-5');
