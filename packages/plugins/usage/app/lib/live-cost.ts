@@ -46,11 +46,11 @@ export function useLiveSpend(client: UsageClient, subject: string | undefined): 
     setSpend({ kind: 'loading' });
     let running = true;
     let lastText: string | undefined;
-    // One loop reads for this card: the daemon's "something moved" event brings the next read forward (at most one per 2.5 s, and
-    // never over 2 % of the time spent reading). Events only make it faster: the timer is today's 10 s while a ferret runs, and a
+    // One loop reads for this card: the daemon's "something moved" event brings the next read forward (at most one per 2.5 s). Events only make it faster: the timer is today's 10 s while a ferret runs, and a
     // minute only where nothing runs and the feed is connected.
+    // One small answer from a table already held: the read is not costly, and what it took on the wire (a relay can add 100 ms) must not
+    // space it out 50 times (5 s: the line said the new number 6 s after a write, measured).
     const loop = new PacedLoop({
-      costly: true,
       // An event read that found nothing new may have come before the daemon re-read the file: one more read, a gap later.
       confirmUnchanged: true,
       // Events only make the card FASTER: while a ferret runs the timer keeps today's 10 s, and the slow minute is for a card where
