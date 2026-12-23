@@ -289,9 +289,15 @@ describe("one running ferret's own page (GET /v1/usage/insights?session=<id>&run
       true,
     );
     await costRead(w);
-    await w.h.runJob('usage-budget');
-    await new Promise(resolve => setTimeout(resolve, 30));
-    await w.h.runJob('usage-budget');
+    // The budget tick only asks for a ferret's figures the first time: tick until the background reader has read it.
+    for (let round = 0; round < 200; round += 1) {
+      await w.h.runJob('usage-budget');
+      const standing = (await w.h.request('GET', '/v1/usage/budgets')).json<{
+        budgets: { budget: { measured: boolean; daily?: { spentUsd: number } } }[];
+      }>().budgets[0]?.budget;
+      if (standing?.measured === true && (standing.daily?.spentUsd ?? 0) > 0) break;
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
 
     const row = (await own(w, 'run-0')).results.find(each => each.id === 'run-0');
     const cost = LiveCostSchema.parse(
