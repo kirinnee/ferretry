@@ -4,12 +4,15 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { schemaHash } from '../../packages/core/kernel/worker-db/ops.ts';
+import * as ops from '../../packages/core/kernel/worker-db/ops.ts';
 import {
   type Computed,
   type Declared,
+  type EarlierEntry,
+  type Kernel,
   type Row,
   RECORD,
+  type Uncovered,
   baseRecord,
   canonical,
   compute,
@@ -21,9 +24,16 @@ import {
   renderRecord,
 } from './store-schemas.ts';
 
+const kernel = ops as unknown as Kernel;
+const { schemaHash } = ops;
 const WHERE = 'packages/plugins/demo/contract/state.ts';
 const def = (over: Record<string, unknown> = {}): Declared['def'] =>
   ({ kind: 'state', name: 'demo', path: 'demo.json', store: 'json', format: 1, ...over }) as Declared['def'];
+const declare = (over: Record<string, unknown> = {}, pkg = 'demo'): Declared => ({
+  def: def(over),
+  where: WHERE,
+  pkg,
+});
 
 const STATES_V1 = ['active', 'passed'] as const;
 const STATES_V2 = ['active', 'passed', 'completed'] as const;
@@ -38,33 +48,33 @@ const row = (store: Computed, covered = 'initial'): Row => ({
   covered,
 });
 
-const docStore = (states: readonly [string, ...string[]], over: Record<string, unknown> = {}): Computed => {
-  const { stores } = compute([{ def: def({ schema: doc(states), ...over }), where: WHERE }], new Map(), schemaHash);
-  return stores[0] as Computed;
-};
+const docStore = (states: readonly [string, ...string[]], over: Record<string, unknown> = {}): Computed =>
+  compute([declare({ schema: doc(states), ...over })], new Map(), kernel).stores[0] as Computed;
 
 const LIST = [
   "CREATE TABLE runs (id TEXT PRIMARY KEY, state TEXT CHECK (state IN ('active','passed')))",
   'CREATE INDEX runs_state ON runs (state)',
 ];
-const sqliteStore = (list: readonly string[], over: Record<string, unknown> = {}, earlier?: readonly string[][]) => {
-  const d = def({ path: 'demo.sqlite', store: 'sqlite', ...over });
+const EDITED = [LIST[0]?.replace("'passed'", "'passed','completed'") as string, LIST[1] as string];
+
+function sqliteStore(
+  list: readonly string[],
+  over: Record<string, unknown> = {},
+  earlier?: readonly EarlierEntry[],
+  tested = true,
+): Computed {
+  const d = declare({ path: 'demo.sqlite', store: 'sqlite', ...over });
   const served = new Map([
     [
-      `${d.name}:${d.path}`,
-      {
-        schema: list,
-        where: 'worker.ts',
-        ...(earlier === undefined ? {} : { earlier: earlier.map(entry => ({ list: entry })) }),
-      },
+      `${d.def.name}:${d.def.path}`,
+      { schema: list, where: 'worker.ts', pkg: 'packages/plugins/demo', ...(earlier === undefined ? {} : { earlier }) },
     ],
   ]);
-  const { stores } = compute([{ def: d, where: WHERE }], served, schemaHash);
-  return stores[0] as Computed;
-};
+  return compute([d], served, kernel, { tested: () => tested }).stores[0] as Computed;
+}
 
-const run = (now: Computed[], record: Row[], base?: Row[], uncovered = []) =>
-  judge({ stores: now, uncovered, record, ...(base === undefined ? {} : { base }), schemaHash });
+const run = (now: Computed[], record: Row[], base?: Row[], uncovered: Uncovered[] = [], k: Kernel = kernel) =>
+  judge({ stores: now, uncovered, record, ...(base === undefined ? {} : { base }), kernel: k });
 const said = (found: readonly { message: string }[]): string[] => found.map(finding => finding.message);
 
 describe('the hash is the schema as the code defines it', () => {
@@ -74,8 +84,7 @@ describe('the hash is the schema as the code defines it', () => {
     expect(documentHash(doc(STATES_V2))).not.toBe(documentHash(doc(STATES_V1)));
   });
   test('.strict() is part of what a reader accepts', () => {
-    const loose = z.object({ state: z.enum(STATES_V1) });
-    expect(documentHash(loose)).not.toBe(documentHash(doc(STATES_V1)));
+    expect(documentHash(z.object({ state: z.enum(STATES_V1) }))).not.toBe(documentHash(doc(STATES_V1)));
   });
   test('a sqlite hash is the kernel schemaHash over the served list plus the step add', () => {
     const add = ['ALTER TABLE runs ADD COLUMN note TEXT'];
@@ -86,20 +95,68 @@ describe('the hash is the schema as the code defines it', () => {
   });
 });
 
-describe('what the code declares but the check cannot hash is said, not skipped', () => {
-  test('a sqlite file no worker serves, and a json file with no schema', () => {
+describe('what the code declares but the check cannot hash is a recorded gap, never silence', () => {
+  test('a sqlite file no worker serves, and a json file with no schema; caches carry nothing', () => {
     const out = compute(
       [
-        { def: def({ path: 'x.sqlite', store: 'sqlite' }), where: WHERE },
-        { def: def({ name: 'bare' }), where: WHERE },
-        { def: def({ name: 'cache', store: 'sqlite-cache', path: 'c.sqlite' }), where: WHERE },
+        declare({ path: 'x.sqlite', store: 'sqlite' }),
+        declare({ name: 'bare', path: 'bare.json' }),
+        declare({ name: 'cache', store: 'sqlite-cache', path: 'c.sqlite' }),
       ],
       new Map(),
-      schemaHash,
+      kernel,
     );
     expect(out.stores).toEqual([]);
-    expect(out.uncovered.map(gap => gap.id)).toEqual(['demo:x.sqlite', 'bare:demo.json']);
-    expect(out.uncovered.map(gap => gap.why).join('\n')).toContain('no worker module');
+    expect(out.uncovered.map(gap => gap.id)).toEqual(['demo:x.sqlite', 'demo:bare.json']);
+  });
+  test('a jsonl file with no schema on its def is hashed through the line schema named for it', () => {
+    const external = new Map([['demo:demo.jsonl', doc(STATES_V1)]]);
+    const out = compute([declare({ path: 'demo.jsonl', store: 'jsonl' })], new Map(), kernel, { external });
+    expect(out.uncovered).toEqual([]);
+    expect(out.stores[0]?.hash).toBe(documentHash(doc(STATES_V1)));
+  });
+  test('B4: a NEW gap is red, a hashed store that became a gap is red, and the recorded gap is clean', () => {
+    const gap: Uncovered = { id: 'demo:bare.json', where: WHERE, why: 'a json file with no zod schema on its def' };
+    expect(said(run([], [], undefined, [gap]).findings).join()).toContain('NEW store the gate cannot hash');
+    const gapRow: Row = { id: gap.id, kind: 'uncovered', format: 0, statements: 0, hash: '-', covered: gap.why };
+    expect(run([], [gapRow], undefined, [gap]).findings).toEqual([]);
+    const was = docStore(STATES_V1);
+    const lost: Uncovered = { id: was.id, where: WHERE, why: 'its worker module could not be read' };
+    expect(said(run([], [row(was)], undefined, [lost]).findings).join()).toContain('was hashed');
+    expect(said(run([], [{ ...gapRow, id: was.id }], [row(was)], [lost]).refusals).join()).toContain(
+      'was hashed on the base',
+    );
+  });
+  test('B3: ids carry the package; the same file declared twice is one store, with two schemas it is red', () => {
+    const a = compute(
+      [declare({ schema: doc(STATES_V1) }, 'one'), declare({ schema: doc(STATES_V1) }, 'two')],
+      new Map(),
+      kernel,
+    );
+    expect(a.stores.map(store => store.id)).toEqual(['one:demo.json', 'two:demo.json']);
+    const same = compute(
+      [declare({ schema: doc(STATES_V1) }), declare({ name: 'again', schema: doc(STATES_V1) })],
+      new Map(),
+      kernel,
+    );
+    expect(same.stores).toHaveLength(1);
+    expect(same.problems).toEqual([]);
+    const differ = compute(
+      [declare({ schema: doc(STATES_V1) }), declare({ name: 'again', schema: doc(STATES_V2) })],
+      new Map(),
+      kernel,
+    );
+    expect(differ.problems.join()).toContain('declared twice in one package');
+    expect(
+      judge({ ...differ, record: [], uncovered: [], kernel })
+        .refusals.map(f => f.message)
+        .join(),
+    ).toContain('declared twice');
+  });
+  test('renaming a def at the same path keeps its id (and so its history)', () => {
+    expect(docStore(STATES_V1).id).toBe(
+      compute([declare({ name: 'renamed', schema: doc(STATES_V1) })], new Map(), kernel).stores[0]?.id,
+    );
   });
 });
 
@@ -125,7 +182,7 @@ describe('rule 1: the record is the code', () => {
   });
 });
 
-describe('rule 2 (red first): a changed schema needs its step, judged against the base record', () => {
+describe('rule 2 (red first): a changed document schema needs its step, judged against the base record', () => {
   const v1 = docStore(STATES_V1);
   const base = [row(v1)];
 
@@ -133,7 +190,7 @@ describe('rule 2 (red first): a changed schema needs its step, judged against th
     const v2 = docStore(STATES_V2);
     const found = run([v2], [row(v2)], base);
     expect(found.refusals).toHaveLength(1);
-    expect(said(found.refusals)[0]).toContain('the format did not move');
+    expect(said(found.refusals)[0]).toContain('The format did not move');
     expect(said(found.refusals)[0]).toContain(v1.hash.slice(0, 12));
     expect(said(found.refusals)[0]).toContain('docs/upgrade-step.md');
   });
@@ -165,9 +222,15 @@ describe('rule 2 (red first): a changed schema needs its step, judged against th
   test('no base record (the change that introduces the file) compares nothing', () => {
     expect(run([docStore(STATES_V2)], [row(docStore(STATES_V2))]).findings).toEqual([]);
   });
+  test('1 → 3 with a step from 2 leaves a file at 1 too_old: REFUSED; `none` may jump', () => {
+    const jump = docStore(STATES_V2, { format: 3, upgrade: { from: 2, run: (old: unknown) => old } });
+    expect(said(run([jump], [row(jump)], base).refusals)[0]).toContain('too_old');
+    const none = docStore(STATES_V2, { format: 3, upgrade: { none: 'dropped on purpose' } });
+    expect(run([none], [row(none, 'none')], base).refusals).toEqual([]);
+  });
 });
 
-describe('sqlite: append is the kernel tail, an edit is not', () => {
+describe('sqlite: covered means the kernel opens the old file (probed with its own openSchema)', () => {
   const v1 = sqliteStore(LIST);
   const base = [row(v1)];
 
@@ -178,71 +241,143 @@ describe('sqlite: append is the kernel tail, an edit is not', () => {
     expect(found.rows[0]?.covered).toBe('tail');
   });
   test('an edited CHECK (the loops case: a word added to a contract list) is REFUSED', () => {
-    const edited = sqliteStore([LIST[0]?.replace("'passed'", "'passed','completed'") as string, LIST[1] as string]);
+    const edited = sqliteStore(EDITED);
     const found = run([edited], [row(edited)], base);
-    expect(said(found.refusals)[0]).toContain('Append the new statement to the END');
+    expect(said(found.refusals)[0]).toContain('PREFIX');
     expect(said(found.refusals)[0]).toContain(v1.hash.slice(0, 12));
   });
   test('a removed or reordered statement is REFUSED', () => {
-    expect(
-      run([sqliteStore([LIST[0] as string])], [row(sqliteStore([LIST[0] as string]))], base).refusals,
-    ).toHaveLength(1);
-    expect(
-      run([sqliteStore([...LIST].reverse())], [row(sqliteStore([...LIST].reverse()))], base).refusals,
-    ).toHaveLength(1);
+    const removed = sqliteStore([LIST[0] as string]);
+    const reordered = sqliteStore([...LIST].reverse());
+    expect(run([removed], [row(removed)], base).refusals).toHaveLength(1);
+    expect(run([reordered], [row(reordered)], base).refusals).toHaveLength(1);
   });
-  test('an edit whose old list the worker registers as `earlier` is covered', () => {
-    const edited = sqliteStore(
-      [LIST[0]?.replace("'passed'", "'passed','completed'") as string, LIST[1] as string],
-      {},
-      [[...LIST]],
-    );
-    const found = run([edited], [row(edited, 'earlier')], base);
-    expect(found.findings).toEqual([]);
+  test('B1: an edited CHECK with the format bumped and an `add` step is still REFUSED (not a prefix: the kernel says damaged)', () => {
+    const add = ['ALTER TABLE runs ADD COLUMN note TEXT'];
+    const fake = sqliteStore(EDITED, { format: 2, upgrade: { from: 1, add } });
+    expect(said(run([fake], [row(fake, 'step 1→2')], base).refusals)[0]).toContain('PREFIX');
   });
-  test('an edit with the format bumped and an `add` step is covered', () => {
+  test('an `add` step over an unchanged list (format +1) is covered, and the kernel opens it', () => {
     const add = ['ALTER TABLE runs ADD COLUMN note TEXT'];
     const bumped = sqliteStore(LIST, { format: 2, upgrade: { from: 1, add } });
     expect(run([bumped], [row(bumped, 'step 1→2')], base).findings).toEqual([]);
   });
-  test('a file with no format (tail host) is covered by append alone', () => {
+  test('B1: a format bump with an add step needs the format to move by one', () => {
+    const add = ['ALTER TABLE runs ADD COLUMN note TEXT'];
+    const jump = sqliteStore(LIST, { format: 3, upgrade: { from: 2, add } });
+    expect(said(run([jump], [row(jump)], base).refusals)[0]).toContain('too_old');
+  });
+  test('B2: appended ALTER ADD COLUMN, INSERT and a CREATE with a comment are REFUSED at the same format, with the kernel’s sentence', () => {
+    for (const bad of [
+      'ALTER TABLE runs ADD COLUMN note TEXT',
+      "INSERT INTO runs (id, state) VALUES ('x', 'active')",
+      'CREATE TABLE notes (id TEXT) -- why',
+    ]) {
+      const fake = sqliteStore([...LIST, bad]);
+      const found = run([fake], [row(fake, 'tail')], base).refusals;
+      expect(found).toHaveLength(1);
+      expect(said(found)[0]).toContain('The kernel refuses to open the old file');
+    }
+  });
+  test('sqlite `none` is refused: it has no wipe path', () => {
+    const none = sqliteStore(LIST, { format: 2, upgrade: { none: 'drop it' } });
+    // the list is unchanged, so the hash is too: nothing to refuse until the schema moves with it
+    expect(run([none], [row(none, 'initial')], base).refusals).toEqual([]);
+    const moved = sqliteStore([...LIST, 'CREATE TABLE n (a)'], { format: 2, upgrade: { none: 'drop it' } });
+    expect(said(run([moved], [row(moved)], base).refusals)[0]).toContain('no wipe path');
+  });
+  test('a file with no format (tail host) is covered by append alone, columns included', () => {
     const zero = (list: readonly string[]): Computed => ({
       ...v1,
       format: 0,
       list,
+      plugin: list,
+      appends: 'creates-and-columns',
       statements: list.length,
       hash: schemaHash(list),
     });
     const old = zero(LIST);
-    expect(coverage(row(old), zero([...LIST, 'CREATE TABLE n (a)']), schemaHash)).toEqual({ covered: 'tail' });
-    const refused = coverage(row(old), zero([LIST[1] as string]), schemaHash);
-    expect('refusal' in refused && refused.refusal).toContain('no `format` to bump');
+    expect(coverage(row(old), zero([...LIST, 'CREATE TABLE n (a)']), kernel)).toEqual({ covered: 'tail' });
+    expect(coverage(row(old), zero([...LIST, 'ALTER TABLE runs ADD COLUMN note TEXT']), kernel)).toEqual({
+      covered: 'tail',
+    });
+    const refused = coverage(row(old), zero([LIST[1] as string]), kernel);
+    expect('refusal' in refused && refused.refusal).toContain('PREFIX');
+  });
+});
+
+describe('sqlite `earlier`: the old list alone, a rebuild that is not empty, a test that names the old hash', () => {
+  const v1 = sqliteStore(LIST);
+  const base = [row(v1)];
+  const REBUILD = [
+    "CREATE TABLE runs_new (id TEXT PRIMARY KEY, state TEXT CHECK (state IN ('active','passed','completed')))",
+    'INSERT INTO runs_new SELECT id, state FROM runs',
+    'DROP TABLE runs',
+    'ALTER TABLE runs_new RENAME TO runs',
+    'CREATE INDEX runs_state ON runs (state)',
+  ];
+  // The base kernel here has no `earlier` argument: this stand-in opens the file the way the loops-upgrade kernel does.
+  const withEarlier: Kernel = {
+    ...kernel,
+    openSchema: (db, plugin, file, step, appends) => {
+      const opened = kernel.openSchema(db, LIST, file, step, appends);
+      for (const statement of REBUILD) db.run(statement);
+      db.run("UPDATE meta SET value = ? WHERE key = 'schema_hash'", [schemaHash(plugin)]);
+      return opened;
+    },
+  };
+
+  test('a registered earlier list with a rebuild and a test is covered as `earlier`', () => {
+    const edited = sqliteStore(EDITED, {}, [{ list: LIST, rebuild: REBUILD }]);
+    expect(edited.earlier?.[0]?.hash).toBe(v1.hash);
+    const found = run([edited], [row(edited, 'earlier')], base, [], withEarlier);
+    expect(found.findings).toEqual([]);
+  });
+  test('an EMPTY rebuild is refused (the kernel would stamp the new hash over the old CHECK)', () => {
+    const edited = sqliteStore(EDITED, {}, [{ list: LIST, rebuild: [] }]);
+    expect(said(run([edited], [row(edited)], base, [], withEarlier).refusals)[0]).toContain('empty `rebuild`');
+  });
+  test('no test naming the old hash: refused', () => {
+    const edited = sqliteStore(EDITED, {}, [{ list: LIST, rebuild: REBUILD }], false);
+    expect(said(run([edited], [row(edited)], base, [], withEarlier).refusals)[0]).toContain('No test in the worker');
+  });
+  test('the kernel hashes the earlier list ALONE: a list that only matches with the step add is not an earlier hit', () => {
+    const add = ['ALTER TABLE runs ADD COLUMN note TEXT'];
+    const edited = sqliteStore(EDITED, { upgrade: { from: 0, add } }, [{ list: LIST, rebuild: REBUILD }]);
+    expect(edited.earlier?.[0]?.hash).toBe(schemaHash(LIST));
+    expect(edited.earlier?.[0]?.hash).not.toBe(schemaHash([...LIST, ...add]));
+  });
+  test('a rebuild that leaves another shape than a fresh file is refused', () => {
+    const wrong = {
+      ...withEarlier,
+      openSchema: (...args: Parameters<Kernel['openSchema']>) => {
+        const opened = withEarlier.openSchema(...args);
+        args[0].run('DROP INDEX runs_state');
+        return opened;
+      },
+    } as Kernel;
+    const edited = sqliteStore(EDITED, {}, [{ list: LIST, rebuild: REBUILD }]);
+    expect(said(run([edited], [row(edited)], base, [], wrong).refusals)[0]).toContain('does not leave the tables');
   });
 });
 
 describe('the record file', () => {
-  test('renders and parses back', () => {
-    const rows = [row(docStore(STATES_V1)), row(sqliteStore(LIST), 'tail')];
+  test('renders and parses back, gaps included', () => {
+    const rows: Row[] = [
+      row(docStore(STATES_V1)),
+      row(sqliteStore(LIST), 'tail'),
+      { id: 'a:b.json', kind: 'uncovered', format: 0, statements: 0, hash: '-', covered: 'no schema' },
+    ];
     expect(parseRecord(renderRecord(rows))).toEqual([...rows].sort((a, b) => a.id.localeCompare(b.id)));
   });
   test('a malformed row is refused by sentence', () => {
     expect(() => parseRecord('a\tb\n')).toThrow('tab-separated columns');
   });
-  test('the committed record parses, with unique ids and a 64-hex hash each', () => {
+  test('the committed record parses, with unique ids and a 64-hex hash on every hashed row', () => {
     const rows = parseRecord(readFileSync(join(import.meta.dir, '..', '..', RECORD), 'utf8'));
     expect(rows.length).toBeGreaterThan(100);
     expect(new Set(rows.map(item => item.id)).size).toBe(rows.length);
-    for (const item of rows) expect(item.hash).toMatch(/^[0-9a-f]{64}$/u);
-  });
-});
-
-describe('format moves one step at a time', () => {
-  test('1 → 3 with a step from 2 leaves a file at 1 too_old: REFUSED; `none` may jump', () => {
-    const v1 = docStore(STATES_V1);
-    const jump = docStore(STATES_V2, { format: 3, upgrade: { from: 2, run: (old: unknown) => old } });
-    expect(said(run([jump], [row(jump)], [row(v1)]).refusals)[0]).toContain('too_old');
-    const none = docStore(STATES_V2, { format: 3, upgrade: { none: 'dropped on purpose' } });
-    expect(run([none], [row(none, 'none')], [row(v1)]).refusals).toEqual([]);
+    for (const item of rows) if (item.kind !== 'uncovered') expect(item.hash).toMatch(/^[0-9a-f]{64}$/u);
   });
 });
 
@@ -284,15 +419,16 @@ describe('the real tree', () => {
     for (const id of [
       'asks:asks.sqlite',
       'board:board.sqlite',
-      'lineage:lineage.sqlite',
+      'ferrets:lineage.sqlite',
       'loops:loops.sqlite',
-      'receipts:receipts.db',
-      'reservations:reservations.sqlite',
+      'kernel:receipts.db',
+      'ferrets:reservations.sqlite',
       'tail-log:tails.sqlite',
       'launch-ledger:launches.sqlite',
     ])
       expect(sqlite).toContain(id);
     expect(loaded.uncovered.filter(gap => gap.why.includes('worker module could not be read'))).toEqual([]);
     expect(loaded.uncovered.filter(gap => gap.why.includes('no worker module'))).toEqual([]);
+    expect(loaded.problems).toEqual([]);
   });
 });

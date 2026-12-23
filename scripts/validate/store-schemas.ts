@@ -2,8 +2,9 @@
  * `store-schemas` (`docs/upgrade-step.md`, "The schema record"): a stored-schema change needs an upgrade step, and this
  * check is what says so BEFORE an owner's file is called damaged.
  *
- * Every declared stored file that can be hashed has one row in `config/store-schemas.tsv`: its id, its `format`, a hash of
- * its schema as the code defines it, and how the last change was covered. The hash is computed, never read from a doc:
+ * Every declared stored file has one row in `config/store-schemas.tsv`: its id, its `format`, a hash of its schema as the
+ * code defines it, and how the last change was covered. A file the check cannot hash is a row too, `uncovered`, with the
+ * reason (a stated gap, never silence). The hash is computed, never read from a doc:
  *
  * - a `sqlite` store: the kernel's own `schemaHash` (`worker-db/ops.ts`, the one that is stored in the file's `meta` and
  *   compared on open: a file whose stored hash is not a prefix of this one is `StoreDamagedError`) over the list its worker
@@ -11,28 +12,33 @@
  *   list is the one the worker really opens with, CHECKs built from contract lists included;
  * - a `json` / `jsonl` store with a zod schema: sha-256 of the canonical JSON Schema of that schema (the reader's INPUT
  *   side, so `.strict()`, enum and literal unions, defaults and `format` fields are all in it). There is no kernel hash for
- *   these: a document is checked by its schema on read, so the schema itself is what is hashed.
+ *   these: a document is checked by its schema on read, so the schema itself is what is hashed. A jsonl file whose def
+ *   carries no schema is hashed through the line schema `LINE_SCHEMAS` names for it.
  *
  * Findings (way forward only: old data read by new code):
  *
  * 1. The record must equal the code (a stale or missing row names the store, the old and the new hash).
- * 2. Against the base branch's record, a store whose hash changed must be covered:
- *    - a `sqlite` list that only APPENDED statements (the recorded list is a prefix of the new one, same format) is the
- *      kernel's tail: built once, in the worker, after open. Covered, `tail`;
- *    - an edited statement whose OLD list the worker registers as `earlier` (it rebuilds such a file at open). Covered,
- *      `earlier`;
- *    - anything else (an edited, reordered or removed statement; any change to a document schema) needs a `format` bump
- *      and the def's `upgrade` (`{ from, run | add }`, or `{ none: '<reason>' }`). Covered, `step`/`none`.
+ * 2. Against the base branch's record, a store whose hash changed must be covered. For a sqlite file "covered" is not a
+ *    claim read from text: the check builds the OLD file in memory (the recorded list is a prefix of the new one, or an
+ *    `earlier` list the worker registers) and opens it with the kernel's own `openSchema`, as the worker would. What the
+ *    kernel refuses is red here, with the kernel's sentence:
+ *    - `tail`: statements APPENDED at the same format that the kernel will build (CREATE TABLE/INDEX/VIEW/TRIGGER);
+ *    - `step <from>→<format>`: `format` went up by one, the def's `upgrade: { from, add }` is real and the old list is a
+ *      prefix of the new one;
+ *    - `earlier`: an edited statement whose old list the worker registers with a NON-EMPTY `rebuild`, a test in its package
+ *      that names the old hash, and a rebuild that gives the current shape.
+ *    A document: `format` up by one and the def's `upgrade` (`{ from, run }` or `{ none }`). Anything else is red.
  *    There is no other escape hatch: nothing is "compatible by itself".
- * 3. A store the code declares that cannot be hashed (not exported, not importable, no schema, no worker) is printed as
- *    `UNCOVERED` by `--list` and counted in the findings only when it is NEW (a stated gap, never silence).
+ * 3. A store that cannot be hashed is a recorded gap; a NEW one, a hashed one that stops being hashable, and a hashed one
+ *    that the base recorded and is now a gap are red.
  *
  * `bun scripts/validate/store-schemas.ts --write` rewrites the record, and refuses a change rule 2 would refuse.
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
+import { Database } from 'bun:sqlite';
 import { z } from 'zod';
 import { type Check, type Finding, runMain } from '../gen/lib/check.ts';
 import { loadWorkspace, sourceFiles } from '../gen/lib/workspace.ts';
@@ -41,10 +47,47 @@ const CHECK = 'store-schemas';
 export const RECORD = 'config/store-schemas.tsv';
 const POINTER = 'docs/upgrade-step.md';
 const HEADER = ['id', 'kind', 'format', 'statements', 'hash', 'covered'] as const;
+const UNCOVERED = 'uncovered';
+
+/** The kernel functions this check runs (the real ones; a test hands the same). */
+export interface Kernel {
+  readonly schemaHash: (plugin: readonly string[]) => string;
+  readonly installSchema: (db: Handle, plugin: readonly string[], file?: string) => unknown;
+  readonly openSchema: (
+    db: Handle,
+    plugin: readonly string[],
+    file: string,
+    step: SqliteStepDef | undefined,
+    appends: 'creates' | 'creates-and-columns',
+    earlier?: readonly EarlierEntry[],
+  ) => { readonly tail: unknown };
+  readonly tailPending: (tail: never) => boolean;
+  readonly runTailStep: (db: Handle, tail: never) => unknown;
+}
+
+/** The kernel's `SqliteHandle`. */
+export interface Handle {
+  query<Row>(sql: string, params?: readonly unknown[]): readonly Row[];
+  run(sql: string, params?: readonly unknown[]): { readonly changes: number };
+  transaction<T>(fn: () => T): T;
+  close(): void;
+}
+
+export interface SqliteStepDef {
+  readonly from: number;
+  readonly add: readonly string[];
+  readonly backfill?: { readonly sql: string; readonly batch: number };
+}
+
+/** What a worker registers as `earlier`. */
+export interface EarlierEntry {
+  readonly list: readonly string[];
+  readonly rebuild: readonly string[];
+}
 
 /** One store as the code defines it today. */
 export interface Computed {
-  /** `<name>:<path>`: a def's name and its file path. */
+  /** `<package id>:<path>`: where the file lives and which package owns its def. */
   readonly id: string;
   readonly kind: 'sqlite' | 'json' | 'jsonl';
   readonly format: number;
@@ -53,10 +96,16 @@ export interface Computed {
   readonly hash: string;
   /** How a change of THIS def's schema is covered: `step <from>` / `none` / `-` (no upgrade written). */
   readonly step: string;
-  /** The effective sqlite list, so an append can be told from an edit. Absent for a document. */
+  /** The effective sqlite list (plugin + add), so an append can be told from an edit. Absent for a document. */
   readonly list?: readonly string[];
-  /** `schemaHash` of every `earlier` list the worker registers (a file built from one is rebuilt at open). */
-  readonly earlier?: readonly string[];
+  /** The plugin part of it, as the worker serves it. */
+  readonly plugin?: readonly string[];
+  /** The def's sqlite step, when it has an `add`. */
+  readonly stepDef?: SqliteStepDef;
+  /** The statements a worker may append: creates only, or columns too (the Tail host's files). */
+  readonly appends?: 'creates' | 'creates-and-columns';
+  /** Every `earlier` list the worker registers, with its hash and whether a test of the package names that hash. */
+  readonly earlier?: readonly { readonly hash: string; readonly entry: EarlierEntry; readonly tested: boolean }[];
   /** Where it is declared, for a sentence. */
   readonly where: string;
 }
@@ -71,11 +120,13 @@ export interface Uncovered {
 /** One row of `config/store-schemas.tsv`. */
 export interface Row {
   readonly id: string;
+  /** `sqlite` | `json` | `jsonl` | `uncovered`. */
   readonly kind: string;
   readonly format: number;
   readonly statements: number;
+  /** The hash; `-` for an `uncovered` row. */
   readonly hash: string;
-  /** `initial` | `tail` | `step <from>→<format>` | `none`. */
+  /** `initial` | `tail` | `step <from>→<format>` | `none` | `earlier`; for an `uncovered` row, the reason. */
   readonly covered: string;
 }
 
@@ -92,7 +143,11 @@ export function canonical(value: unknown): string {
   return JSON.stringify(value) ?? 'null';
 }
 
-/** The hash of a stored document's reader: sha-256 of the canonical JSON Schema of what the file may hold. */
+/**
+ * The hash of a stored document's reader: sha-256 of the canonical JSON Schema of what the file may hold. **Declared gap:**
+ * a `.refine()`, `.superRefine()`, `.transform()` or `z.custom()` is code, not data: JSON Schema cannot hold it, so changing
+ * only that does not move the hash.
+ */
 export function documentHash(schema: z.ZodType): string {
   const json = z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any', cycles: 'ref', reused: 'inline' });
   return createHash('sha256').update(canonical(json), 'utf8').digest('hex');
@@ -101,7 +156,7 @@ export function documentHash(schema: z.ZodType): string {
 // ─── reading the code ─────────────────────────────────────────────────────────────────────────────────────────────
 
 /** What this check needs of a `defineState` value (a frozen object the contract made). */
-interface StateDef {
+export interface StateDef {
   readonly kind: 'state';
   readonly name: string;
   readonly path: string;
@@ -127,63 +182,103 @@ function defsIn(value: unknown): StateDef[] {
 
 const posix = (path: string): string => (sep === '/' ? path : path.split(sep).join('/'));
 
-/** The sqlite stores' lists as each worker serves them, keyed by the def's id. */
+/** The sqlite stores' lists as each worker serves them, keyed by the def's `name:path`. */
 export interface Served {
   readonly schema: readonly string[];
   /** The worker's `earlier` option: plugin lists an earlier release built files with, and how they are rebuilt. */
-  readonly earlier?: readonly { readonly list: readonly string[] }[];
+  readonly earlier?: readonly EarlierEntry[];
   readonly where: string;
+  /** The worker's package folder, relative to the root, so a test of that package can be looked for. */
+  readonly pkg: string;
 }
 
 export interface Declared {
   readonly def: StateDef;
   readonly where: string;
+  /** The id of the package whose file declares the def. */
+  readonly pkg: string;
 }
 
-/** The pure part: what the code declares + what each worker serves → computed stores and the gaps. */
+/**
+ * Line schemas for jsonl files whose def carries none (adding `schema` to such a def would change the reader, so the schema
+ * the lines are really parsed with is named here instead). Key: the store id. The hash is the same one a def's schema gets.
+ */
+export const LINE_SCHEMAS: Readonly<Record<string, { readonly file: string; readonly name: string }>> = {
+  'conversation:*/queue.jsonl': { file: 'packages/core/mailbox/contract/lines.ts', name: 'QueueEventSchema' },
+  'conversation:*/sends.jsonl': { file: 'packages/core/mailbox/contract/lines.ts', name: 'SendLineSchema' },
+  'conversation:*/inbox.jsonl': { file: 'packages/plugins/conversation/contract/lines.ts', name: 'InboxLineSchema' },
+  'conversation:*/outbox.jsonl': { file: 'packages/plugins/conversation/contract/lines.ts', name: 'OutboxLineSchema' },
+  'conversation:*/answers.jsonl': { file: 'packages/plugins/conversation/contract/lines.ts', name: 'AnswerLineSchema' },
+};
+
+/** The pure part: what the code declares + what each worker serves → computed stores, the gaps and the id collisions. */
 export function compute(
   declared: readonly Declared[],
   served: ReadonlyMap<string, Served>,
-  schemaHash: (plugin: readonly string[]) => string,
-  gaps: readonly Uncovered[] = [],
-): { readonly stores: Computed[]; readonly uncovered: Uncovered[] } {
+  kernel: Pick<Kernel, 'schemaHash'>,
+  options: {
+    readonly gaps?: readonly Uncovered[];
+    readonly external?: ReadonlyMap<string, z.ZodType>;
+    /** Whether a test in the package folder names this hash (the proof an `earlier` rebuild was run). */
+    readonly tested?: (pkg: string, hash: string) => boolean;
+  } = {},
+): { readonly stores: Computed[]; readonly uncovered: Uncovered[]; readonly problems: string[] } {
   const stores: Computed[] = [];
-  const uncovered: Uncovered[] = [...gaps];
-  for (const { def, where } of declared) {
-    const id = `${def.name}:${def.path}`;
+  const uncovered: Uncovered[] = [...(options.gaps ?? [])];
+  const problems: string[] = [];
+  // A def a manifest repeats beside its contract (the same file declared twice) is one store when both say the same.
+  const keep = (store: Computed): void => {
+    const first = stores.find(other => other.id === store.id);
+    if (first === undefined) stores.push(store);
+    else if (first.hash !== store.hash || first.format !== store.format)
+      problems.push(
+        `${store.id} is declared twice in one package (${first.where} and ${store.where}) with different schemas or formats (${short(first.hash)} / ${short(store.hash)}): one id would hide one of them`,
+      );
+  };
+  for (const { def, where, pkg } of declared) {
+    const id = `${pkg}:${def.path}`;
+    if (def.store === 'sqlite-cache' || def.store === 'secret' || def.store === 'opaque') continue; // nothing an upgrade could keep
     const step = def.upgrade === undefined ? '-' : def.upgrade.none !== undefined ? 'none' : `step ${def.upgrade.from}`;
     if (def.store === 'sqlite') {
-      const worker = served.get(id);
+      const worker = served.get(`${def.name}:${def.path}`);
       if (worker === undefined) {
         uncovered.push({ id, where, why: 'a sqlite file no worker module serves (not opened through serveWorkerDb)' });
         continue;
       }
-      const list = [...worker.schema, ...(def.upgrade?.add ?? [])];
-      stores.push({
+      const add = def.upgrade?.add ?? [];
+      const list = [...worker.schema, ...add];
+      const earlier = (worker.earlier ?? []).map(entry => {
+        // The kernel matches a stored hash against the earlier list ALONE (`rebuilt` in worker-db/ops.ts), never with the step's add.
+        const hash = kernel.schemaHash(entry.list);
+        return { hash, entry, tested: options.tested?.(worker.pkg, hash) ?? false };
+      });
+      keep({
         id,
         kind: 'sqlite',
         format: def.format,
         statements: list.length,
-        hash: schemaHash(list),
+        hash: kernel.schemaHash(list),
         step,
         list,
-        ...(worker.earlier === undefined || worker.earlier.length === 0
-          ? {}
-          : { earlier: worker.earlier.map(entry => schemaHash([...entry.list, ...(def.upgrade?.add ?? [])])) }),
+        plugin: worker.schema,
+        ...(add.length === 0 ? {} : { stepDef: def.upgrade as SqliteStepDef }),
+        appends: 'creates',
+        ...(earlier.length === 0 ? {} : { earlier }),
         where,
       });
     } else if (def.store === 'json' || def.store === 'jsonl') {
-      if (def.schema === undefined) {
+      const schema = def.schema ?? options.external?.get(id);
+      if (schema === undefined) {
         uncovered.push({ id, where, why: `a ${def.store} file with no zod schema on its def` });
         continue;
       }
       try {
-        stores.push({
+        keep({
           id,
           kind: def.store,
           format: def.format,
           statements: 0,
-          hash: documentHash(def.schema),
+          hash: documentHash(schema),
           step,
           where,
         });
@@ -191,9 +286,10 @@ export function compute(
         uncovered.push({ id, where, why: `its schema has no JSON Schema form (${(error as Error).message})` });
       }
     }
-    // sqlite-cache (dropped and rebuilt), secret and opaque (no format) hold nothing an upgrade could carry.
   }
-  return { stores: stores.sort((a, b) => a.id.localeCompare(b.id)), uncovered };
+  const gapIds = new Set<string>();
+  const distinct = uncovered.filter(gap => !gapIds.has(gap.id) && gapIds.add(gap.id));
+  return { stores: stores.sort((a, b) => a.id.localeCompare(b.id)), uncovered: distinct, problems };
 }
 
 // ─── the record ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -214,9 +310,10 @@ export function parseRecord(text: string): Row[] {
 
 export function renderRecord(rows: readonly Row[]): string {
   const head = [
-    '# One row per stored file whose schema this repo can hash. Owned by scripts/validate/store-schemas.ts: do not edit by hand,',
+    '# One row per stored file this repo declares. Owned by scripts/validate/store-schemas.ts: do not edit by hand,',
     `# run \`bun scripts/validate/store-schemas.ts --write\` after a schema change. Read ${POINTER} first.`,
-    '# covered: initial | tail (appended CREATEs, the kernel builds them) | step <from>→<format> | none (upgrade: { none }).',
+    '# covered: initial | tail (appended CREATEs, the kernel builds them) | step <from>→<format> | earlier (rebuild) | none.',
+    `# kind ${UNCOVERED}: the file cannot be hashed (hash -); "covered" is the reason. A change to its shape is NOT caught.`,
     HEADER.join('\t'),
   ];
   return `${[...head, ...[...rows].sort((a, b) => a.id.localeCompare(b.id)).map(row => [row.id, row.kind, row.format, row.statements, row.hash, row.covered].join('\t'))].join('\n')}\n`;
@@ -224,48 +321,146 @@ export function renderRecord(rows: readonly Row[]): string {
 
 const short = (hash: string): string => hash.slice(0, 12);
 
+// ─── the kernel as the oracle ─────────────────────────────────────────────────────────────────────────────────────
+
+/** A bun:sqlite database in memory behind the kernel's handle. */
+export function memory(): Handle {
+  const database = new Database(':memory:');
+  return {
+    query: <Row>(sql: string, params: readonly unknown[] = []) =>
+      database.query(sql).all(...(params as never[])) as Row[],
+    run: (sql, params = []) => ({ changes: database.run(sql, params as never[]).changes }),
+    transaction: fn => database.transaction(fn)(),
+    close: () => database.close(),
+  };
+}
+
+/** Tables, columns and indexes of a database, so two builds of "the same schema" can be compared. */
+function shapeOf(db: Handle): string {
+  const objects = db.query<{ type: string; name: string; tbl_name: string }>(
+    "SELECT type, name, tbl_name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name",
+  );
+  const columns = objects
+    .filter(object => object.type === 'table')
+    .map(object => `${object.name}: ${canonical(db.query(`PRAGMA table_info("${object.name}")`))}`);
+  return [...objects.map(object => `${object.type} ${object.name} on ${object.tbl_name}`), ...columns].join('\n');
+}
+
+/**
+ * What the kernel says to opening a file built from `oldList` (at `format`) with the new list: its own `openSchema`, then every
+ * tail statement it defers. `undefined` is "it opens"; otherwise the kernel's own sentence.
+ */
+export function kernelRefusal(
+  kernel: Kernel,
+  now: Computed,
+  oldList: readonly string[],
+  format: number,
+  earlier: readonly EarlierEntry[] | undefined,
+): string | undefined {
+  const db = memory();
+  try {
+    kernel.installSchema(db, oldList, now.id);
+    db.run(`PRAGMA user_version = ${format}`);
+    const opened = kernel.openSchema(
+      db,
+      now.plugin ?? [],
+      now.id,
+      now.stepDef,
+      now.appends ?? 'creates',
+      earlier === undefined ? undefined : earlier,
+    );
+    while (kernel.tailPending(opened.tail as never)) kernel.runTailStep(db, opened.tail as never);
+    if (earlier !== undefined) {
+      const fresh = memory();
+      try {
+        kernel.installSchema(fresh, now.list ?? [], now.id);
+        if (shapeOf(db) !== shapeOf(fresh))
+          return 'the `earlier` rebuild does not leave the tables, columns and indexes a fresh file of the current list has';
+      } finally {
+        fresh.close();
+      }
+    }
+    return undefined;
+  } catch (error) {
+    return (error as { sentence?: string }).sentence ?? (error as Error).message;
+  } finally {
+    db.close();
+  }
+}
+
 /**
  * How the move from `before` (a recorded row) to the code now is covered, or the sentence that says it is not.
- * `schemaHash` answers the kernel's hash of a prefix of a sqlite list.
  */
 export function coverage(
   before: Row,
   now: Computed,
-  schemaHash: (plugin: readonly string[]) => string,
+  kernel: Kernel,
 ): { readonly covered: string } | { readonly refusal: string } {
   if (before.hash === now.hash) return { covered: before.covered };
   const where = `${now.id} (${now.where})`;
   const sayings = `${where}: the stored schema changed (${short(before.hash)} → ${short(now.hash)}, format ${before.format} → ${now.format})`;
-  if (
-    now.kind === 'sqlite' &&
-    now.format === before.format &&
-    now.list !== undefined &&
-    before.statements > 0 &&
-    now.list.length > before.statements &&
-    schemaHash(now.list.slice(0, before.statements)) === before.hash
-  )
-    return { covered: 'tail' };
-  if (now.format === before.format && now.earlier?.includes(before.hash) === true) return { covered: 'earlier' };
-  if (now.format === 0)
-    return {
-      refusal: `${sayings}. This file has no \`format\` to bump, so only APPENDING statements to the end of its list is covered; an edited, reordered or removed one leaves every existing file damaged (see ${POINTER}).`,
-    };
+  const refuse = (text: string): { refusal: string } => ({ refusal: `${sayings}. ${text} (see ${POINTER}).` });
+  if (before.kind === UNCOVERED) return { covered: now.step === '-' ? 'initial' : 'initial' };
+  if (now.format < before.format) return refuse('The format went DOWN.');
+  if (now.kind === 'sqlite') {
+    const list = now.list ?? [];
+    const n = before.statements;
+    const prefix = n > 0 && list.length >= n && kernel.schemaHash(list.slice(0, n)) === before.hash;
+    const early = now.earlier?.find(entry => entry.hash === before.hash);
+    if (!prefix && early === undefined)
+      return refuse(
+        `The kernel opens an existing file only when its stored hash is a PREFIX of the new list (statements appended at the end) or an \`earlier\` list the worker registers; an edited, reordered or removed statement leaves every existing file damaged, with or without a format bump. Append the new statement to the END of the list, or register the old list as \`earlier\` with a rebuild`,
+      );
+    if (prefix) {
+      if (now.format > before.format + 1)
+        return refuse(
+          `A step upgrades from ${now.format - 1} only, so a file at format ${before.format} would be \`too_old\``,
+        );
+      if (now.format > before.format && now.step === '-')
+        return refuse(`The format moved but the def has no \`upgrade: { from: ${now.format - 1}, add }\``);
+      if (now.format > before.format && now.step === 'none')
+        return refuse(
+          'A sqlite file has no wipe path: `upgrade: { none }` leaves its files damaged. Use `{ from, add }`',
+        );
+      const why = kernelRefusal(kernel, now, list.slice(0, n), before.format, undefined);
+      if (why !== undefined) return refuse(`The kernel refuses to open the old file with the new list: ${why}`);
+      return { covered: now.format > before.format ? `step ${before.format}→${now.format}` : 'tail' };
+    }
+    // an `earlier` list: a same-format edit the kernel rebuilds at open
+    const entry = early as NonNullable<typeof early>;
+    if (now.format !== before.format)
+      return refuse('An `earlier` list covers an edit at the SAME format; a format bump takes an `upgrade` step');
+    if (entry.entry.rebuild.length === 0)
+      return refuse(
+        'Its `earlier` entry has an empty `rebuild`: the kernel would stamp the new hash over the old CHECK',
+      );
+    if (!entry.tested)
+      return refuse(
+        `No test in the worker's package names the old hash ${before.hash}: the rebuild must be run against a file built from that list`,
+      );
+    const why = kernelRefusal(
+      kernel,
+      now,
+      entry.entry.list,
+      before.format,
+      now.earlier?.map(e => e.entry),
+    );
+    if (why !== undefined) return refuse(`The kernel's open of the old file fails: ${why}`);
+    return { covered: 'earlier' };
+  }
+  // a document
   if (now.format <= before.format)
-    return {
-      refusal: `${sayings} and the format did not move. A file written by the old schema is damaged on its first read. ${
-        now.kind === 'sqlite'
-          ? `Append the new statement to the END of the list instead (never edit, reorder or remove one), or register the old list as \`earlier\` in serveWorkerDb, or bump \`format\` with \`upgrade: { from: ${before.format}, add }\``
-          : `Bump \`format\` and add \`upgrade: { from: ${before.format}, run }\` (or \`{ none: '<why the data is dropped>' }\`)`
-      } (see ${POINTER}).`,
-    };
+    return refuse(
+      `The format did not move, so a file written by the old schema is damaged on its first read. Bump \`format\` and add \`upgrade: { from: ${before.format}, run }\` (or \`{ none: '<why the data is dropped>' }\`)`,
+    );
   if (now.format > before.format + 1 && now.step !== 'none')
-    return {
-      refusal: `${sayings}: a step upgrades from ${now.format - 1} only, so a file recorded at format ${before.format} would be \`too_old\`. Bump one format at a time (see ${POINTER}).`,
-    };
+    return refuse(
+      `A step upgrades from ${now.format - 1} only, so a file recorded at format ${before.format} would be \`too_old\`. Bump one format at a time`,
+    );
   if (now.step === '-')
-    return {
-      refusal: `${sayings}: the format moved but the def has no \`upgrade\`. Add \`upgrade: { from: ${now.format - 1}, … }\` or \`upgrade: { none: '<why the data is dropped>' }\` (see ${POINTER}).`,
-    };
+    return refuse(
+      `The format moved but the def has no \`upgrade\`. Add \`upgrade: { from: ${now.format - 1}, run }\` or \`upgrade: { none: '<why the data is dropped>' }\``,
+    );
   return { covered: now.step === 'none' ? 'none' : `step ${now.step.slice(5)}→${now.format}` };
 }
 
@@ -286,39 +481,39 @@ export interface Judgement {
 export function judge(options: {
   readonly stores: readonly Computed[];
   readonly uncovered: readonly Uncovered[];
+  readonly problems?: readonly string[];
   readonly record: readonly Row[];
   readonly base?: readonly Row[];
-  readonly schemaHash: (plugin: readonly string[]) => string;
+  readonly kernel: Kernel;
 }): Judgement {
-  const { stores, uncovered, record, base, schemaHash } = options;
+  const { stores, uncovered, record, base, kernel } = options;
   const refusals: Finding[] = [];
   const stale: Finding[] = [];
   const say = (where: string, message: string): void => void stale.push({ check: CHECK, where, message });
+  for (const problem of options.problems ?? []) refusals.push({ check: CHECK, where: RECORD, message: problem });
   const recorded = new Map(record.map(row => [row.id, row]));
   const rows: Row[] = [];
+  const gapOf = new Map(uncovered.map(gap => [gap.id, gap]));
   for (const now of stores) {
     const row = recorded.get(now.id);
     // What the move from the BASE record to now needs (rule 2). A store the base never recorded is new: nothing to carry.
     const before = base?.find(other => other.id === now.id);
     let covered = 'initial';
     if (before !== undefined) {
-      const move = coverage(before, now, schemaHash);
+      const move = coverage(before, now, kernel);
       if ('refusal' in move) refusals.push({ check: CHECK, where: RECORD, message: move.refusal });
       else covered = move.covered;
-    } else if (row !== undefined) covered = row.covered;
-    const wanted: Row = {
-      id: now.id,
-      kind: now.kind,
-      format: now.format,
-      statements: now.statements,
-      hash: now.hash,
-      covered,
-    };
-    rows.push(wanted);
+    } else if (row !== undefined && row.kind !== UNCOVERED) covered = row.covered;
+    rows.push({ id: now.id, kind: now.kind, format: now.format, statements: now.statements, hash: now.hash, covered });
     if (row === undefined)
       say(
         RECORD,
         `${now.id} (${now.where}) has no row in ${RECORD} (hash ${short(now.hash)}): run \`bun scripts/validate/store-schemas.ts --write\` and commit it. A new store needs no upgrade step; a changed one does (${POINTER}).`,
+      );
+    else if (row.kind === UNCOVERED)
+      say(
+        RECORD,
+        `${now.id} was recorded UNCOVERED and can be hashed now (${short(now.hash)}): run \`bun scripts/validate/store-schemas.ts --write\`.`,
       );
     else if (row.hash !== now.hash || row.format !== now.format)
       say(
@@ -329,10 +524,32 @@ export function judge(options: {
     else if (row.covered !== covered)
       say(RECORD, `${now.id}: the row says "${row.covered}" covered, the change from the base is "${covered}".`);
   }
-  const known = new Set(stores.map(store => store.id));
-  const gaps = new Set(uncovered.map(gap => gap.id));
+  for (const gap of uncovered) {
+    const row = recorded.get(gap.id);
+    const was = base?.find(other => other.id === gap.id);
+    if (was !== undefined && was.kind !== UNCOVERED)
+      refusals.push({
+        check: CHECK,
+        where: RECORD,
+        message: `${gap.id} (${gap.where}) was hashed on the base (${short(was.hash)}) and is UNCOVERED now (${gap.why}): a change to its schema would go unseen. Fix what made it unreadable (${POINTER}).`,
+      });
+    rows.push({ id: gap.id, kind: UNCOVERED, format: 0, statements: 0, hash: '-', covered: gap.why });
+    if (row === undefined)
+      say(
+        RECORD,
+        `${gap.id} (${gap.where}) is a NEW store the gate cannot hash (${gap.why}): give its def a zod \`schema\` (or export it), or record the gap on purpose with \`bun scripts/validate/store-schemas.ts --write\`. ${POINTER} lists the gaps.`,
+      );
+    else if (row.kind !== UNCOVERED)
+      say(
+        RECORD,
+        `${gap.id} (${gap.where}) was hashed (${short(row.hash)}) and is UNCOVERED now (${gap.why}): a change to its schema would go unseen.`,
+      );
+    else if (row.covered !== gap.why)
+      say(RECORD, `${gap.id}: the recorded reason is "${row.covered}", it is now "${gap.why}": run --write.`);
+  }
+  const known = new Set([...stores.map(store => store.id), ...gapOf.keys()]);
   for (const row of record)
-    if (!known.has(row.id) && !gaps.has(row.id))
+    if (!known.has(row.id))
       say(
         RECORD,
         `${row.id} is recorded but no def declares it any more: remove its row (its files stay on the owner's disk, so only do it for a store that was really deleted).`,
@@ -376,7 +593,8 @@ export function baseRecord(root: string, ref: string): { rows?: Row[]; unreadabl
 
 /**
  * Sqlite files the daemon does not declare with `defineState` (the Tail host's own folder, linked computers only): there
- * is no `format` to bump, so the only covered change is an APPENDED statement.
+ * is no `format` to bump, so the only covered change is an APPENDED statement (the host opens them with
+ * `creates-and-columns`).
  */
 const EXTRA: readonly { readonly id: string; readonly file: string; readonly name: string }[] = [
   { id: 'tail-log:tails.sqlite', file: 'packages/core/ferrets/daemon/lib/tail-log/schema.ts', name: 'TAIL_LOG_SCHEMA' },
@@ -390,54 +608,86 @@ const EXTRA: readonly { readonly id: string; readonly file: string; readonly nam
 export interface Loaded {
   readonly stores: Computed[];
   readonly uncovered: Uncovered[];
-  readonly schemaHash: (plugin: readonly string[]) => string;
+  readonly problems: string[];
+  readonly kernel: Kernel;
+}
+
+function testFiles(folder: string): string[] {
+  if (!existsSync(folder)) return [];
+  const found: string[] = [];
+  for (const entry of readdirSync(folder, { withFileTypes: true })) {
+    if (entry.name === 'node_modules') continue;
+    const path = join(folder, entry.name);
+    if (entry.isDirectory()) found.push(...testFiles(path));
+    else if (/\.test\.tsx?$/u.test(entry.name)) found.push(path);
+  }
+  return found;
+}
+
+/** The text of `defineState({ … })` calls in a source: each one's name and path, read as written. */
+function namedIn(source: string): { name: string; path: string | undefined }[] {
+  const found: { name: string; path: string | undefined }[] = [];
+  for (const match of source.matchAll(/defineState\(\s*\{/gu)) {
+    const body = source.slice((match.index ?? 0) + match[0].length, (match.index ?? 0) + match[0].length + 700);
+    const name = /\bname:\s*['"]([^'"]+)['"]/u.exec(body)?.[1];
+    const path = /\bpath:\s*['"]([^'"]+)['"]/u.exec(body)?.[1];
+    if (name !== undefined) found.push({ name, path });
+  }
+  return found;
 }
 
 /** Imports the contract modules and the worker modules of every core and plugin package, and computes every hash. */
-export async function load(root: string, packageId?: string): Promise<Loaded> {
+export async function load(root: string): Promise<Loaded> {
   const ws = loadWorkspace(root);
-  const ops = (await import(join(root, 'packages/core/kernel/worker-db/ops.ts'))) as {
-    schemaHash: (plugin: readonly string[]) => string;
-  };
+  const ops = (await import(join(root, 'packages/core/kernel/worker-db/ops.ts'))) as Kernel;
   const serve = (await import(join(root, 'packages/core/kernel/worker-db/serve.ts'))) as {
     takeServed: (run: () => void) => {
       def: StateDef;
       schema?: readonly string[];
-      earlier?: readonly { readonly list: readonly string[] }[];
+      earlier?: readonly EarlierEntry[];
     };
+  };
+  const kernel: Kernel = {
+    schemaHash: ops.schemaHash,
+    installSchema: ops.installSchema,
+    openSchema: ops.openSchema,
+    tailPending: ops.tailPending,
+    runTailStep: ops.runTailStep,
   };
   const declared: Declared[] = [];
   const gaps: Uncovered[] = [];
   const served = new Map<string, Served>();
-  const seen = new Set<string>();
-  const packages = ws.packages
-    .filter(pkg => pkg.kind === 'core' || pkg.kind === 'plugin')
-    .filter(pkg => packageId === undefined || pkg.id === packageId);
+  const packages = ws.packages.filter(pkg => pkg.kind === 'core' || pkg.kind === 'plugin');
   for (const pkg of packages)
     for (const file of sourceFiles(pkg, { tests: false })) {
       const source = readFileSync(file, 'utf8');
       const where = posix(relative(root, file));
       if (source.includes('defineState(')) {
-        const named = [...source.matchAll(/defineState\(\s*\{[^}]*?name:\s*['"]([^'"]+)['"]/gu)].map(match => match[1]);
+        const named = namedIn(source);
+        const own = new Set(named.map(entry => entry.name));
         let module: Record<string, unknown>;
         try {
           module = (await import(file)) as Record<string, unknown>;
         } catch (error) {
-          for (const name of named)
-            gaps.push({ id: `${name}`, where, why: `its module does not import here (${(error as Error).message})` });
+          for (const entry of named)
+            gaps.push({
+              id: `${pkg.id}:${entry.path ?? entry.name}`,
+              where,
+              why: `its module does not import here (${(error as Error).message})`,
+            });
           continue;
         }
-        const found = new Set<string>();
+        const found = new Set<StateDef>();
         for (const value of Object.values(module))
-          for (const def of defsIn(value)) {
-            found.add(def.name);
-            if (seen.has(`${def.name}:${def.path}`)) continue;
-            seen.add(`${def.name}:${def.path}`);
-            declared.push({ def, where });
-          }
-        for (const name of named)
-          if (name !== undefined && !found.has(name))
-            gaps.push({ id: name, where, why: 'a def the module does not export, so it cannot be hashed' });
+          for (const def of defsIn(value)) if (own.has(def.name)) found.add(def);
+        for (const def of found) declared.push({ def, where, pkg: pkg.id });
+        for (const entry of named)
+          if (![...found].some(def => def.name === entry.name))
+            gaps.push({
+              id: `${pkg.id}:${entry.path ?? entry.name}`,
+              where,
+              why: 'a def the module does not export, so it cannot be hashed',
+            });
       }
       if (/\bserveWorkerDb\(\{/u.test(source) && !where.endsWith('worker-db/serve.ts')) {
         try {
@@ -450,37 +700,65 @@ export async function load(root: string, packageId?: string): Promise<Loaded> {
             schema: taken.schema ?? [],
             ...(taken.earlier === undefined ? {} : { earlier: taken.earlier }),
             where,
+            pkg: pkg.rel,
           });
         } catch (error) {
-          gaps.push({ id: where, where, why: `its worker module could not be read (${(error as Error).message})` });
+          gaps.push({
+            id: `${pkg.id}:${where}`,
+            where,
+            why: `its worker module could not be read (${(error as Error).message})`,
+          });
         }
       }
     }
-  const computed = compute(declared, served, ops.schemaHash, gaps);
-  if (packageId === undefined)
-    for (const extra of EXTRA) {
-      try {
-        const list = ((await import(join(root, extra.file))) as Record<string, readonly string[]>)[extra.name] ?? [];
-        computed.stores.push({
-          id: extra.id,
-          kind: 'sqlite',
-          format: 0,
-          statements: list.length,
-          hash: ops.schemaHash(list),
-          step: '-',
-          list,
-          where: extra.file,
-        });
-      } catch (error) {
-        computed.uncovered.push({
-          id: extra.id,
-          where: extra.file,
-          why: `not importable here (${(error as Error).message})`,
-        });
-      }
+  // The line schemas of jsonl files whose defs carry none.
+  const external = new Map<string, z.ZodType>();
+  for (const [id, { file, name }] of Object.entries(LINE_SCHEMAS)) {
+    try {
+      const schema = ((await import(join(root, file))) as Record<string, unknown>)[name];
+      if (schema !== undefined) external.set(id, schema as z.ZodType);
+    } catch {
+      // stays UNCOVERED, with its reason
     }
+  }
+  const testTexts = new Map<string, string>();
+  const tested = (pkgRel: string, hash: string): boolean => {
+    let text = testTexts.get(pkgRel);
+    if (text === undefined) {
+      text = testFiles(join(root, pkgRel, 'tests'))
+        .map(path => readFileSync(path, 'utf8'))
+        .join('\n');
+      testTexts.set(pkgRel, text);
+    }
+    return text.includes(hash);
+  };
+  const computed = compute(declared, served, kernel, { gaps, external, tested });
+  for (const extra of EXTRA) {
+    try {
+      const list = ((await import(join(root, extra.file))) as Record<string, readonly string[]>)[extra.name] ?? [];
+      computed.stores.push({
+        id: extra.id,
+        kind: 'sqlite',
+        format: 0,
+        statements: list.length,
+        hash: kernel.schemaHash(list),
+        step: '-',
+        list,
+        plugin: list,
+        appends: 'creates-and-columns',
+        where: extra.file,
+      });
+    } catch (error) {
+      computed.uncovered.push({
+        id: extra.id,
+        where: extra.file,
+        why: `not importable here (${(error as Error).message})`,
+      });
+    }
+  }
   computed.stores.sort((a, b) => a.id.localeCompare(b.id));
-  return { ...computed, schemaHash: ops.schemaHash };
+  computed.uncovered.sort((a, b) => a.id.localeCompare(b.id));
+  return { ...computed, kernel };
 }
 
 /** The sentence for a store this check cannot hash. */
@@ -491,7 +769,7 @@ export const check: Check = {
   summary:
     'a stored-schema change (sqlite list, document schema) needs an upgrade step and an updated config/store-schemas.tsv',
   async run(ctx) {
-    const loaded = await load(ctx.root, ctx.packageId);
+    const loaded = await load(ctx.root);
     const path = join(ctx.root, RECORD);
     const record = existsSync(path) ? parseRecord(readFileSync(path, 'utf8')) : [];
     const ref = ctx.base ?? 'origin/rebuild/5.0-after';
@@ -505,10 +783,7 @@ export const check: Check = {
         where: RECORD,
         message: `the base ${ref} is not in this checkout, so no change can be compared with the base record: fetch it (scripts/ci/check-base.sh sets FY_CHECK_BASE).`,
       });
-    // `--package` reads one package, so a row of another one is not "gone".
-    return ctx.packageId === undefined
-      ? findings
-      : findings.filter(finding => !finding.message.includes('no def declares it'));
+    return findings;
   },
 };
 
