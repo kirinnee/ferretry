@@ -243,7 +243,7 @@ draft's or was already on screen when the chat first held this one.
 ## Voice
 
 The message that covered a draft is the same row on screen as the draft, redrawn in place: a new row would show its raw
-text until it is read. It carries the draft's row id as its `speechId`, and Voice's reader keys every row by
+text until it is read. The first words of a draft do show as raw text for a frame or two, in the type of the read document. It carries the draft's row id as its `speechId`, and Voice's reader keys every row by
 `speechId ?? id`. So the `<voice>` lines a draft closed are spoken while it grows, and the real message does not speak them
 again. The unclosed answer is said once at turn end, as before (`docs/voice/reply-voice.md`).
 

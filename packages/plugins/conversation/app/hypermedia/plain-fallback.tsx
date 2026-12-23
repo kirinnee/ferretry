@@ -22,6 +22,7 @@ export function PlainFallback({
   noted,
   reason = '',
   words = PLAIN_TEXT_NOTE,
+  awaited = false,
 }: {
   readonly text: string;
   readonly noted: boolean;
@@ -29,6 +30,11 @@ export function PlainFallback({
   readonly reason?: string;
   /** The note's words: the default, or {@link TOO_LARGE_NOTE}. */
   readonly words?: string;
+  /**
+   * The document is on its way and takes this text's place in a frame or two: drawn in the document's own type
+   * (`hypermedia.css`), so the words do not change face, wrap or height when it comes.
+   */
+  readonly awaited?: boolean;
 }) {
   return (
     <>
@@ -41,7 +47,10 @@ export function PlainFallback({
           {words}
         </p>
       ) : null}
-      <pre className="fy-hm-plain" style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
+      <pre
+        className={awaited ? 'fy-hm-plain fy-hm-awaited' : 'fy-hm-plain'}
+        style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}
+      >
         {text}
       </pre>
     </>

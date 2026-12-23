@@ -133,6 +133,7 @@ const HypermediaDocument = memo(function HypermediaDocument({
           // Until the document arrives, and for good when it cannot: the text as it is. The note is for a message that was NOT
           // read (too slow, failed, over a pre-parse limit, no worker); one over the author's cap is text without it, as before.
           <PlainFallback
+            awaited={reading.kind === 'pending'}
             noted={reading.kind === 'plain' && (reading.reason !== 'capped' || fileKey !== undefined)}
             words={reading.kind === 'plain' && reading.reason === 'capped' ? TOO_LARGE_NOTE : PLAIN_TEXT_NOTE}
             reason={reading.kind === 'plain' ? reading.reason : ''}
