@@ -111,6 +111,28 @@ describe('R-0332 POST /v1/ferrets starts a ferret', () => {
     await h.stop();
   });
 
+  test('F13803 a start that failed answers its own code when the same request id comes again, and a new id starts one', async () => {
+    const { h, runner } = await world();
+    const launch = runner.start.bind(runner);
+    runner.start = async () => {
+      throw new Error('the pane could not be opened');
+    };
+    const body = { folder: '/work/a' };
+    const first = await h.request('POST', '/v1/ferrets', { headers: startId('one'), body });
+    expect(first.status).toBeGreaterThanOrEqual(500);
+    expect(codeOf(first)).not.toBe('start_never_ran');
+
+    runner.start = launch;
+    const again = await h.request('POST', '/v1/ferrets', { headers: startId('one'), body });
+    expect([again.status, codeOf(again)]).toEqual([503, 'start_never_ran']);
+    expect(runner.starts).toBe(0);
+
+    const fresh = await h.request('POST', '/v1/ferrets', { headers: startId('two'), body });
+    expect(fresh.status).toBe(201);
+    expect(runner.starts).toBe(1);
+    await h.stop();
+  });
+
   test('R-0332 a ferret starts only its own helpers, and a helper under a parent that does not exist is a 404', async () => {
     const { h } = await world([record('lead'), record('other')]);
     const mismatch = await h.request('POST', '/v1/ferrets', {

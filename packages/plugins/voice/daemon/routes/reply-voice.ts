@@ -5,6 +5,7 @@ import {
   type ReplyVoiceApi,
   VoiceEngineError,
 } from '../../contract/index.ts';
+import { replyAnswer } from '../lib/engine/old-page.ts';
 
 /** The reply voice (Kokoro): its install state, install and removal; and ElevenLabs as the optional reply voice. */
 export function replyVoiceRoutes(
@@ -19,13 +20,13 @@ export function replyVoiceRoutes(
   readonly 'GET /v1/voice/reply-voice/elevenlabs/voices': RouteHandler;
 } {
   return {
-    'GET /v1/voice/reply-voice': async () => jsonResponse(await reply.view()),
-    'POST /v1/voice/reply-voice/install': async () => jsonResponse(await reply.install(), 202),
+    'GET /v1/voice/reply-voice': async call => jsonResponse(replyAnswer(await reply.view(), call)),
+    'POST /v1/voice/reply-voice/install': async call => jsonResponse(replyAnswer(await reply.install(), call), 202),
     // The person's Cancel: answers once the install has really stopped and what it saved is gone (a working voice is kept).
-    'POST /v1/voice/reply-voice/cancel': async () => jsonResponse(await reply.cancelInstall()),
-    'DELETE /v1/voice/reply-voice': async () => {
+    'POST /v1/voice/reply-voice/cancel': async call => jsonResponse(replyAnswer(await reply.cancelInstall(), call)),
+    'DELETE /v1/voice/reply-voice': async call => {
       try {
-        return jsonResponse(await reply.remove());
+        return jsonResponse(replyAnswer(await reply.remove(), call));
       } catch (error) {
         if (error instanceof VoiceEngineError) throw new ApiError(409, error.message, error.code);
         throw error;

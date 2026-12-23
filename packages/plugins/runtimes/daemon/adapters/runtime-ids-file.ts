@@ -1,4 +1,4 @@
-import { parseRuntimeIds, type RuntimeIds } from '../lib/account/ids.ts';
+import { parseRuntimeIds, type RuntimeIds, shownAsNone } from '../lib/account/ids.ts';
 import type { AccountInventoryPort, RuntimeNamesPort } from '../lib/service/publication.ts';
 import type { HostFiles } from './ports.ts';
 
@@ -46,6 +46,7 @@ export class RuntimeAwareAccountInventory<Account> implements AccountInventoryPo
   }
 
   async ids(): Promise<RuntimeIds | undefined> {
-    return await this.names.ids();
+    // Ids moved aside by an interrupted apply read as "none" for a start's name lookup, as they did before.
+    return await this.names.ids().catch(shownAsNone);
   }
 }

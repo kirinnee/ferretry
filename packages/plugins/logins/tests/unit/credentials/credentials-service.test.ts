@@ -11,6 +11,7 @@ import {
   type FleetCredentialsServiceDeps,
 } from '../../../daemon/lib/credentials/credentials-service.ts';
 import { CLAUDE_SECURE_STORAGE_VARIABLE } from '../../../daemon/lib/credentials/credentials.ts';
+import { programAbsent } from '../../../daemon/lib/shared/located-program.ts';
 import type { CredentialStoreInspection } from '../../../daemon/lib/shared/store-inspection.ts';
 
 const PATHS = { fleetRoot: '/fy/fleet', userHome: '/people/you', hostCodexHome: '/people/you/.codex' } as const;
@@ -325,6 +326,7 @@ function serviceOf(
     email: async () => undefined,
     machineName: () => 'box',
     locate: harness => `/usr/bin/${harness}`,
+    program: async harness => ({ found: true, path: `/usr/bin/${harness}` }),
     run: async spec => {
       runs.push(spec);
       return 0;
@@ -729,10 +731,11 @@ describe('FleetCredentialsService — signing out', () => {
   });
 
   it('should say the harness command is not installed rather than run nothing', async () => {
-    const { service, runs } = serviceOf({ locate: () => undefined });
+    const { service, runs } = serviceOf({ program: async () => programAbsent('Claude Code') });
     should(await service.signOut('claude-work')).match({
       outcome: 'failed',
-      reason: 'the claude command is not installed on this machine, so its login could not be signed out',
+      reason:
+        'Claude Code is not on this machine yet. Its own command signs a login out, so nothing was changed. Install Claude Code, then look again.',
     });
     should(runs).eql([]);
   });

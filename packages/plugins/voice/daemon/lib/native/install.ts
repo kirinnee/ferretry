@@ -1,4 +1,5 @@
 import { VoiceEngineError } from '../../../contract/index.ts';
+import { wasStopped } from './stopped.ts';
 
 /** Which engine an install ended on. */
 export type RuntimeKind = 'native' | 'wasm';
@@ -9,8 +10,11 @@ export type RuntimeKind = 'native' | 'wasm';
  * was not the pinned one or a disk that is full is the person's to see, never quietly turned into the slower engine.
  */
 export class NativeUnavailable extends Error {
-  constructor(readonly reason: string) {
-    super(reason);
+  constructor(
+    readonly reason: string,
+    options?: ErrorOptions,
+  ) {
+    super(reason, options);
     this.name = 'NativeUnavailable';
   }
 }
@@ -35,7 +39,7 @@ export function asUnavailable(error: unknown): never {
     (error.code === 'no_memory' || error.code === 'not_ready' || error.code === 'cancelled')
   )
     throw error;
-  throw new NativeUnavailable(reasonOf(error));
+  throw new NativeUnavailable(reasonOf(error), { cause: error });
 }
 
 export interface NativeInstallSteps {
@@ -47,6 +51,8 @@ export interface NativeInstallSteps {
   readonly fetchRest: (kind: RuntimeKind) => Promise<void>;
   /** Proves the engine works by using it once; the install ends only when it did. Throws {@link NativeUnavailable} for native. */
   readonly prove: (kind: RuntimeKind) => Promise<void>;
+  /** The voice process stopped under the probe or the proof, and the step is tried once more: said in the log. */
+  readonly retrying: (reason: string) => void;
   /** The native engine did not start: its files are deleted, so a restart does not try them again. */
   readonly dropNative: () => Promise<void>;
   /** The native engine runs: the WebAssembly engine's own files are dead weight and are deleted. */
@@ -64,13 +70,29 @@ export interface NativeInstallResult {
  * that cannot run it learns that in seconds and downloads the WebAssembly engine's files instead of both. Then the model
  * is fetched and the engine proves itself by speaking or decoding once. A native engine that fails EITHER test ends on the
  * WebAssembly engine, with the reason kept to be said; anything else that fails is thrown to the caller untouched.
+ *
+ * A PROCESS THAT STOPPED IS NOT A LIBRARY THAT WILL NOT LOAD. Both engines share one voice process: a crash in the other one, the
+ * system's out-of-memory kill or a missed deadline ends it under this test too. So ONE stop in the whole install gets one more try, on
+ * a new process; a second stop goes on as any other failure. A refusal with its own code (no memory, a cancel) is never tried again,
+ * and each try begins by looking for the person's Cancel (the steps do).
  */
 export async function installNativeFirst(steps: NativeInstallSteps): Promise<NativeInstallResult> {
+  let retried = false;
+  const survivingOneStop = async (step: () => Promise<void>): Promise<void> => {
+    try {
+      await step();
+    } catch (error) {
+      if (retried || error instanceof VoiceEngineError || !wasStopped(error)) throw error;
+      retried = true;
+      steps.retrying(error instanceof NativeUnavailable ? error.reason : reasonOf(error));
+      await step();
+    }
+  };
   await steps.fetchAddon();
   try {
-    await steps.probe();
+    await survivingOneStop(steps.probe);
     await steps.fetchRest('native');
-    await steps.prove('native');
+    await survivingOneStop(async () => await steps.prove('native'));
   } catch (error) {
     if (!(error instanceof NativeUnavailable)) throw error;
     await steps.dropNative();

@@ -64,13 +64,14 @@ function skillsUnder(root: string): SessionEnv['skills'] {
   return found;
 }
 
-export function workFacts(home: string, cwd: string): WorkFacts {
+/** `handoffs` are the ferret's own hand-off folders (`AgentEnv.readable`): readable even before they exist, never writable. */
+export function workFacts(home: string, cwd: string, handoffs: readonly string[] = []): WorkFacts {
   const roots = [join(home, 'skills'), join(cwd, '.claude', 'skills')];
   const git = gitFacts(cwd);
   return {
     ...(git === undefined ? {} : { git }),
     skills: roots.flatMap(skillsUnder).slice(0, MAX_SKILLS),
-    readableRoots: [home, ...roots.filter(root => existsSync(root))],
+    readableRoots: [home, ...handoffs, ...roots.filter(root => existsSync(root))],
   };
 }
 

@@ -35,7 +35,13 @@ import type { LoginLaunchStore } from '@ferretry/plugin-logins/contract';
 import type { AccountModel } from '../account/schema.ts';
 import { standInsNamedBy, type StoodInLogin, stoodInLoginSentence } from '../account/runtimes-model.ts';
 import { type ClaudeStatuslineCommand, skillFrontmatterKeys, skillSourceReference } from '../account/adapt.ts';
-import { EMPTY_RUNTIME_IDS, type RuntimeIds, renameRuntimeId, resolveRuntimeReference } from '../account/ids.ts';
+import {
+  EMPTY_RUNTIME_IDS,
+  shownAsNone,
+  type RuntimeIds,
+  renameRuntimeId,
+  resolveRuntimeReference,
+} from '../account/ids.ts';
 import {
   FleetApplyFailureError,
   type FleetApplyPreview,
@@ -194,6 +200,10 @@ export interface AccountDocumentReading {
    * never written ({@link standInsNamedBy}); a change that stops using it is.
    */
   readonly stoodInLogins: readonly StoodInLogin[];
+  /** The runtimes that exist only because Ferretry derives them (no file holds them); absent: none known. */
+  readonly derivedRuntimes?: ReadonlySet<string>;
+  /** The profiles that exist only because Ferretry generates them (no file holds them); absent: none known. */
+  readonly derivedProfiles?: ReadonlySet<string>;
   /**
    * The writes that move the configuration files from this model to `next` (docs/config-files.md):
    * each changed file rewritten key by key with its comments kept, each file `next` drops removed —
@@ -553,7 +563,8 @@ export class FleetCatalogService {
    * and cannot be read, so the caller refuses rather than reporting a runtime that exists as one that does not.
    */
   async currentRuntimeName(former: string): Promise<string | undefined> {
-    const ids = await this.deps.ids();
+    // Ids moved aside by an interrupted apply read as "none" here, as they did before: only a planner refuses.
+    const ids = await this.deps.ids().catch(shownAsNone);
     const found = ids === undefined ? undefined : resolveRuntimeReference(ids, former);
     return found?.matched === 'former-name' ? found.name : undefined;
   }
@@ -906,7 +917,7 @@ export class FleetCatalogService {
 
   /** Each runtime's id by name, from `ids.json`. A machine with none yet has no ids to report. */
   async #runtimeIds(): Promise<Readonly<Record<string, string>>> {
-    const ids = await this.deps.ids();
+    const ids = await this.deps.ids().catch(shownAsNone);
     return Object.fromEntries(Object.entries(ids?.runtimes ?? {}).map(([name, entry]) => [name, entry.id]));
   }
 
@@ -967,6 +978,9 @@ export class FleetCatalogService {
         runningSessions: await this.#runningSessions(),
         settingsBodies: (await this.#bodies(reading.model)).settings ?? {},
         ...(this.deps.kits === undefined ? {} : { kits: this.deps.kits() }),
+        ...(reading.derivedRuntimes === undefined ? {} : { derivedRuntimes: reading.derivedRuntimes }),
+        ...(reading.derivedProfiles === undefined ? {} : { derivedProfiles: reading.derivedProfiles }),
+        ...(await this.#modelCatalogs()),
         ...runtimeFacts,
       });
     } catch (error) {

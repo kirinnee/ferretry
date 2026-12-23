@@ -42,6 +42,14 @@ describe('the PATH the daemon is given never names a folder in the state home (a
     should(layout.searchPath).equal('/usr/bin:/bin');
   });
 
+  it('on a Mac it ends with the folders Homebrew uses, so a git, tmux or node installed later is found; each once', () => {
+    const pathOn = (platform: string, searchPath: string) =>
+      resolveDaemonLayout({ ...input, platform, searchPath }).searchPath;
+    should(pathOn('darwin', '/usr/bin:/bin')).equal('/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin');
+    should(pathOn('darwin', '/opt/homebrew/bin:/usr/bin')).equal('/opt/homebrew/bin:/usr/bin:/usr/local/bin');
+    should(pathOn('linux', '/usr/bin:/bin')).equal('/usr/bin:/bin');
+  });
+
   it('a pinned FY_HOME is the home that is judged, and the unit written from a pane PATH has no shims entry', () => {
     const layout = resolveDaemonLayout({
       ...input,

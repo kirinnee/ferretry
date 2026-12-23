@@ -80,6 +80,31 @@ test('started by launchd, a refused v4 home is said once and held idle until SIG
   }
 }, 60_000);
 
+test('started by launchd, a SIGTERM while the home is still judged ends the refusal with 78, never the 15 s limit', async () => {
+  const launch = testDaemon(FYD);
+  const codes: (number | null)[] = [];
+  // The moment is not ours to choose: before the daemon listens the signal ends it (143), after it the refusal does (78).
+  for (let wait = 200; wait < 20_000 && codes.at(-1) !== 78; wait *= 1.2) {
+    const child = Bun.spawn([...launch.cmd], {
+      env: envFor(fixture(), { XPC_SERVICE_NAME: 'com.ferretry.fyd', ...launch.env }),
+      stdout: 'ignore',
+      stderr: 'pipe',
+    });
+    let said = '';
+    const reader = (async () => {
+      for await (const chunk of child.stderr) said += new TextDecoder().decode(chunk);
+    })();
+    await Bun.sleep(wait);
+    const early = !said.includes(PROMPT);
+    child.kill('SIGTERM');
+    codes.push(await child.exited);
+    await reader;
+    // The 15 s limit would end it with 1: neither code here is that one.
+    expect(early ? [78, 143] : [78]).toContain(codes.at(-1) ?? -1);
+  }
+  expect(codes.at(-1)).toBe(78);
+}, 120_000);
+
 test('XPC_SERVICE_NAME=0 (a login shell, not launchd) keeps the plain behaviour: exit 78 at once', () => {
   const home = fixture();
   const child = Bun.spawnSync(['bun', FYD], { env: envFor(home, { XPC_SERVICE_NAME: '0' }), timeout: 60_000 });

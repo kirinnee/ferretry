@@ -10,7 +10,7 @@ const CODE = '4/0AVeryPrivateCode-123';
 
 /** A fake agy: a program that prints the 1.5.32 screens and records what is written to it. */
 function fixture(
-  options: { version?: string | undefined; found?: boolean; spawnFails?: boolean; writeFails?: boolean } = {},
+  options: { version?: string | undefined; found?: boolean; spawnFails?: Error; writeFails?: boolean } = {},
 ) {
   const timers: { ms: number; run: () => void; live: boolean }[] = [];
   const written: string[] = [];
@@ -24,7 +24,7 @@ function fixture(
         ? undefined
         : { binary: '/pinned/antigravity', version: options.version ?? ANTIGRAVITY_VERSION },
     spawn: async (_binary, onOutput) => {
-      if (options.spawnFails === true) throw new Error('no pty');
+      if (options.spawnFails !== undefined) throw options.spawnFails;
       spawned += 1;
       print = onOutput;
       const exited = new Promise<number>(resolve => (exit = resolve));
@@ -134,14 +134,32 @@ describe('Antigravity sign-in flow (fake agy printing the 1.5.32 screens)', () =
     expect(f.flow.view()).toMatchObject({
       state: 'failed',
       reason: expect.stringContaining('not ready on macOS yet'),
-      remedy: expect.stringContaining('agy'),
+      remedy: 'Sign in at a terminal on this machine: /pinned/antigravity',
     });
   });
   test('a pseudo-terminal that cannot be started fails closed to the terminal', async () => {
-    const f = fixture({ spawnFails: true });
+    const f = fixture({ spawnFails: new Error('no pty') });
     await f.flow.start();
-    expect(f.flow.view()).toMatchObject({ state: 'failed', reason: expect.stringContaining('could not be started') });
+    expect(f.flow.view()).toMatchObject({
+      state: 'failed',
+      reason: expect.stringContaining('could not be started'),
+      remedy: 'Sign in at a terminal on this machine: /pinned/antigravity',
+    });
     expect(f.flow.running).toBe(false);
+  });
+  test('a computer without the `script` program is told so, and how to get it', async () => {
+    for (const spawnFails of [
+      new Error('Executable not found in $PATH: "script"'),
+      Object.assign(new Error('spawn'), { code: 'ENOENT' }),
+    ]) {
+      const f = fixture({ spawnFails });
+      await f.flow.start();
+      expect(f.flow.view()).toMatchObject({
+        state: 'failed',
+        reason: 'This sign-in needs the small program "script", and this computer has none',
+        remedy: 'Install it (Fedora: sudo dnf install util-linux-script), then try again.',
+      });
+    }
   });
   test('a code agy is no longer reading goes back to waiting, marked rejected', async () => {
     const f = fixture({ writeFails: true });

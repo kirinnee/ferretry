@@ -62,7 +62,7 @@ export function AddLoginSlot({
         data={{ 'data-add-row': 'login' }}
       >
         <Plus size={16} aria-hidden="true" className="shrink-0 text-accent" />
-        <span className="min-w-0 flex-1">Add a new login in Sign-ins</span>
+        <span className="min-w-0 flex-1">Add a login on the Logins page</span>
         <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-muted" />
       </SignInsLink>
     );
