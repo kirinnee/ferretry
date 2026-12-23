@@ -411,6 +411,48 @@ describe('deadlines', () => {
     await host.terminate();
   });
 
+  test('a use while the idle host is still ending gets a new host at once, not "it stopped"; ending the daemon’s end waits for both', async () => {
+    const clock = fixedClock();
+    let release: (() => void) | undefined;
+    const slow: typeof spawns = {
+      ...spawns,
+      start: (program, args, options) => {
+        const child = spawns.start(program, args, options);
+        return new Proxy(child, {
+          get: (target, key) => {
+            if (key === 'kill')
+              return (signal?: string) => {
+                // Only the first host is slow to stop.
+                if (signal === 'SIGTERM' && release === undefined) release = () => target.kill('SIGTERM');
+                else target.kill(signal as 'SIGTERM');
+              };
+            const value = Reflect.get(target, key) as unknown;
+            return typeof value === 'function' ? (value as () => unknown).bind(target) : value;
+          },
+        }) as ChildHandle;
+      },
+    };
+    const host = hostOf({ clock, idleMs: 5_000, spawn: slow });
+    const first = open(host);
+    const old = await first.call(speak('hi'));
+    await first.terminate();
+    await clock.advance(5_500);
+    expect(release).toBeDefined();
+    expect(alive(old.pid)).toBe(true);
+    const second = open(host);
+    const fresh = await second.call(speak('again'));
+    expect(fresh.pid).not.toBe(old.pid);
+    let ended = false;
+    const ending = host.terminate().then(() => {
+      ended = true;
+    });
+    expect(await gone(fresh.pid)).toBe(true);
+    expect(ended).toBe(false);
+    release?.();
+    await ending;
+    expect(await gone(old.pid)).toBe(true);
+  });
+
   test('a use inside the idle time keeps the host, and the timer starts again when it is over', async () => {
     const clock = fixedClock();
     const host = hostOf({ clock, idleMs: 5_000 });
