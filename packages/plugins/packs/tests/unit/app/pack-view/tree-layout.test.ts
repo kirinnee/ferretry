@@ -17,6 +17,8 @@ import {
   openView,
   READ_SCALE,
   layoutTree,
+  neighbourColumn,
+  steadyOrder,
   MAX_SCALE,
   MIN_SCALE,
   CARD_H,
@@ -477,5 +479,59 @@ describe('the node that folds the waiting ferrets, and Fit all at a readable siz
     const small = layoutOf();
     const room = { width: small.width * 0.8, height: 4_000 };
     expect(fitView(small, room).scale).toBeCloseTo(0.8, 2);
+  });
+});
+
+describe('the grid of helpers under "you are here"', () => {
+  const tree = treeOf(membersOf(mockupPack()));
+  const grid = (width: number) => layoutTree(tree.root, tree.nodes, new Set(), undefined, undefined, width);
+  it('has as many columns as fit the width, never fewer or more for what is open', () => {
+    expect(grid(390).columns).toBe(1);
+    expect(grid(900).columns).toBe(3);
+    const opened = layoutTree(tree.root, tree.nodes, new Set(tree.nodes.keys()), undefined, undefined, 900);
+    expect(opened.columns).toBe(3);
+  });
+  it('finds the neighbour column of the same row for the arrow keys, and nothing at the ends', () => {
+    const big = treeOf(membersOf(bigPack(30, 0)));
+    const laid = layoutTree(big.root, big.nodes, new Set(), undefined, undefined, 900);
+    const heads = laid.nodes.filter(node => node.col !== undefined).map(node => node.id);
+    const [first, second, third, fourth] = heads;
+    expect(heads).toHaveLength(6);
+    expect(neighbourColumn(laid, first as string, 1)).toBe(second as string);
+    expect(neighbourColumn(laid, second as string, -1)).toBe(first as string);
+    expect(neighbourColumn(laid, first as string, -1)).toBeUndefined();
+    expect(neighbourColumn(laid, third as string, 1)).toBeUndefined();
+    // The next row starts again at the first column.
+    expect(neighbourColumn(laid, fourth as string, -1)).toBeUndefined();
+    expect(neighbourColumn(laid, big.root as string, 1)).toBeUndefined();
+    expect(neighbourColumn(laid, 'nobody', 1)).toBeUndefined();
+  });
+});
+
+describe('the order that stays while something is open', () => {
+  const node = (children: string[]) => ({ member: mockupPack().self as never, children });
+  const table = (order: string[]) =>
+    new Map<string, PackNode>([['p', node(order)], ...order.map(id => [id, node([])] as const)]);
+  it('keeps the first order while steady, adds the new last, drops the gone, and starts again when not steady', () => {
+    const kept = new Map<string, readonly string[]>();
+    steadyOrder(table(['a', 'b', 'c']), kept, true);
+    const later = steadyOrder(table(['c', 'a', 'b', 'd']), kept, true);
+    expect(later.get('p')?.children).toEqual(['a', 'b', 'c', 'd']);
+    expect(steadyOrder(table(['c', 'd']), kept, true).get('p')?.children).toEqual(['c', 'd']);
+    const loose = table(['b', 'a']);
+    expect(steadyOrder(loose, kept, false)).toBe(loose);
+    expect(kept.size).toBe(0);
+  });
+  it('keeps the node that folds the waiting ones last', () => {
+    const kept = new Map<string, readonly string[]>();
+    const withMore = (order: string[]) => {
+      const nodes = new Map(table(order));
+      nodes.set('more:p', { ...node([]), more: { count: 2, word: 'waiting', parent: 'p' } });
+      nodes.set('p', node([...order, 'more:p']));
+      return nodes;
+    };
+    steadyOrder(withMore(['a', 'b']), kept, true);
+    const later = steadyOrder(withMore(['a', 'b', 'c']), kept, true);
+    expect(later.get('p')?.children).toEqual(['a', 'b', 'c', 'more:p']);
   });
 });
