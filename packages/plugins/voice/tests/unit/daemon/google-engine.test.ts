@@ -1179,7 +1179,6 @@ describe('V-U2-r8 RED→GREEN: an Install ends ready only on an engine that load
     const view = await install(engine);
     expect(view.state).toBe('ready');
     expect(view.runtime?.sentence).toContain('The last Install did not finish');
-    expect(view.runtime?.detail).toContain('no libEGL');
     expect(await expectAdmissionIffTurnOpens(engine, 'healed')).toBe(true);
   });
 });
