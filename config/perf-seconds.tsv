@@ -73,7 +73,7 @@ packages/plugins/connector/tests/perf/masked-output.test.ts	1.7
 packages/plugins/connector/tests/perf/mcp/redaction-linear.test.ts	9.8
 packages/plugins/conversation/tests/perf/app/chat-log-render.test.ts	12.4
 packages/plugins/conversation/tests/perf/app/conversation-update.test.ts	3.6
-packages/plugins/conversation/tests/perf/app/hypermedia/plugin-text-long-task.test.ts	240.6
+packages/plugins/conversation/tests/perf/app/hypermedia/plugin-text-long-task.test.ts	37.0
 packages/plugins/conversation/tests/perf/app/hypermedia/pre-parse-limits.test.ts	0.0
 packages/plugins/conversation/tests/perf/contract-voice-tag.test.ts	0.1
 packages/plugins/conversation/tests/perf/fence-scan.test.ts	4.8
