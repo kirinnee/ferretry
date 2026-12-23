@@ -106,7 +106,9 @@
   flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
-  padding: var(--pad-panel);
+  /* `outer-room.css`: the body cuts, so it keeps the room a style paints beyond a control inside itself; its own padding is the panel's. */
+  --room-pad: var(--pad-panel);
+  --room-bleed: 0;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;

@@ -7,6 +7,16 @@
    ============================================================================ */
 :root[data-style='neo'],
 [data-swatch][data-style='neo'] {
+  /* OUTER ROOM: how far this style paints beyond a box, per side, from its shadows and focus ring (soft shadows by half their blur).
+     A box that cuts gives it back inside itself (`.fy-outer-room`); `theme-outer-room.test.ts` fails when these are smaller than what is drawn. */
+  --room-control-top: 0px;
+  --room-control-right: 3px;
+  --room-control-bottom: 3px;
+  --room-control-left: 0px;
+  --room-panel-top: 2px;
+  --room-panel-right: 4px;
+  --room-panel-bottom: 4px;
+  --room-panel-left: 2px;
   /* ═══ structural token layer ═══ */
   --ghost-bg: var(--surface);
   --ghost-edge: var(--border);
