@@ -738,9 +738,11 @@ jobs:
   # paid a runner start, a checkout and a Nix install of ~48 s after this one): a kept row may be proved by a unit, scripts or
   # integration test, so only the three reports together can say how many rows still have no id-named test that PASSED. The unit and
   # scripts reports come from Quick, so this job needs `quick` too (Quick ends before the last integration shard, so it waits for nothing).
-  # The step is `continue-on-error: true` and its OUTCOME is the job output `strict`: a red count does not turn this judge red (the
-  # nightly guard, int-after.yaml, reads this job and would go red for the wrong reason), and `full-status.sh` reads the output, accepting
-  # only the literal word `success` (empty, skipped, cancelled, a judge that never reached the step: red, with a sentence of its own).
+  # While FY_STRICT_GUARANTEES_BLOCKING is 'true' (it is) a red count turns THIS judge red, as the old job's red turned its own job red: `gh run
+  # rerun --failed` then runs the judge again (the only way to heal a dropped download), merge-18 and redjobs see the job, and the train report lists
+  # it. (The nightly guard reads int-after.yaml's own "Integration Tests" job, which has no count, so it does not care.) The step's OUTCOME is also the
+  # job output `strict`, and `full-status.sh` reads it as a second lock, accepting only the literal word `success` (empty, skipped, cancelled, a judge
+  # that never reached the step: red, with a sentence of its own).
   int:
     name: Integration Tests
     needs: [proof, int-shards, quick]
@@ -778,24 +780,27 @@ jobs:
           path: coverage/int/
           if-no-files-found: warn
       # A report Quick failed to upload is a missing artifact here, not a reason to stop: the count then says "no JUnit report found"
-      # rather than guessing.
+      # rather than guessing. Both downloads run after a red ledger too (`!cancelled()`): GitHub skips a step with no `if:` once an earlier step
+      # failed, and the count would then list every kept row proved by a unit or scripts test as missing, a false second fault.
       - name: Download the unit report
+        if: ${{ !cancelled() }}
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: coverage-unit
           path: coverage/unit
       - name: Download the scripts report
+        if: ${{ !cancelled() }}
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: coverage-scripts
           path: coverage/scripts
-      # After a red test job too: the count is the point then. Never turns this job red (see the comment above `int`).
+      # After a red test job too: the count is the point then. Blocking while the one switch says so (see the comment above `int`).
       - name: Count the kept rows without a passing id-named test
         id: strict
         if: ${{ !cancelled() }}
-        continue-on-error: true
+        continue-on-error: ${{ env.FY_STRICT_GUARANTEES_BLOCKING != 'true' }}
         run: ./scripts/ci/in-devshell.sh bash -c './scripts/ci/setup.sh && bun scripts/ci/strict-guarantees.ts --results coverage/unit --results coverage/scripts --results coverage/int'
       - name: Fail when a part failed
         if: ${{ always() && needs.int-shards.result != 'success' }}

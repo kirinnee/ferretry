@@ -11,8 +11,9 @@
  * THE DEAL: longest file first, each to the lighter half so far (ties: half a), on the measured seconds in config/sit-seconds.tsv (the
  * per-file wall time in GitHub's logs, the mean of three green train rounds). The same input gives every job the same answer, so no
  * file list lives in a config file. A file with no row weighs the table's MEAN row (a new file is counted, never free).
- * A SIT file is one under a `/tests/sit/` folder (scripts/ci/test.sh counts the tier the same way); `sit-halves.test.ts` proves
- * that Bun, with the SIT bunfig, would collect no other file, so no file can fall out of both halves.
+ * A SIT file is one under a `/tests/sit/` folder that Bun takes as a test file: `.test`, `_test`, `.spec` or `_spec` before any of js, jsx,
+ * ts, tsx, mjs, cjs, mts, cts. `sit-halves.test.ts` proves that Bun, with the SIT bunfig, would collect no other file, so no file can fall
+ * out of both halves.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -34,7 +35,10 @@ export const parseSeconds = (text: string): Map<string, number> => {
   return out;
 };
 
-/** Every SIT test file under `root/packages`, relative to `root`, sorted: the same files `test.sh sit` counts. */
+/** The endings Bun takes as a test file (`x.test.ts`, `x_test.ts`, `x.spec.mjs`, `x_spec.cts` ...). */
+export const BUN_TEST_FILE = /[._](?:test|spec)\.[cm]?[jt]sx?$/u;
+
+/** Every SIT test file under `root/packages`, relative to `root`, sorted: the files `bun test` would take under a `/tests/sit/` folder. */
 export const sitFiles = (root: string): string[] => {
   const found: string[] = [];
   const walk = (dir: string): void => {
@@ -42,7 +46,7 @@ export const sitFiles = (root: string): string[] => {
       if (entry.name === 'node_modules') continue;
       const path = `${dir}/${entry.name}`;
       if (entry.isDirectory()) walk(path);
-      else if (/\.test\.tsx?$/u.test(entry.name) && path.includes('/tests/sit/')) found.push(path);
+      else if (BUN_TEST_FILE.test(entry.name) && path.includes('/tests/sit/')) found.push(path);
     }
   };
   walk('packages');

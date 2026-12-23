@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deal, HALVES, parseSeconds, problems, sitFiles, TABLE } from './sit-halves.ts';
 
@@ -55,14 +56,12 @@ test('a file with no measured row still lands in a half (at the mean weight), an
   expect(problems({ a: extra, b: [] }, extra)).toEqual(['half b runs no file']);
 });
 
-test('every row of the table names a SIT file that exists (a deleted file leaves no stale row)', () => {
-  for (const file of seconds.keys()) {
-    expect(existsSync(join(ROOT, file)), file).toBe(true);
-    expect(whole, file).toContain(file);
-  }
+test('a row of the table that names a file which still exists names a SIT file; a row of a deleted or renamed file is harmless', () => {
+  // A stale row (the file is gone) changes nothing: the deal reads the files, and the table only weighs them. It must not make a round red.
+  for (const file of seconds.keys()) if (existsSync(join(ROOT, file))) expect(whole, file).toContain(file);
 });
 
-test('the SIT files are exactly the test files Bun collects with the SIT bunfig, so none can fall out of both halves', () => {
+test('the SIT files are exactly the test files Bun collects with the SIT bunfig, whatever their ending, so none can fall out of both halves', () => {
   const ignore = [...readFileSync(join(ROOT, 'bunfig.sit.toml'), 'utf8').matchAll(/"(\*\*\/[^"]+)"/gu)].map(
     m => m[1] as string,
   );
@@ -74,7 +73,12 @@ test('the SIT files are exactly the test files Bun collects with the SIT bunfig,
       if (entry.name === 'node_modules') continue;
       const path = `${dir}/${entry.name}`;
       if (entry.isDirectory()) walk(path);
-      else if (/\.test\.tsx?$/u.test(entry.name) && !matchers.some(folder => path.includes(`/${folder}/`)))
+      // EVERY ending Bun takes, spelled here on its own (not borrowed from sit-halves.ts, so a blind spot there is seen here):
+      // x.test.ts, x_test.ts, x.spec.ts, x_spec.ts, each with js, jsx, ts, tsx, mjs, cjs, mts or cts.
+      else if (
+        /[._](test|spec)\.(js|jsx|ts|tsx|mjs|cjs|mts|cts)$/u.test(entry.name) &&
+        !matchers.some(folder => path.includes(`/${folder}/`))
+      )
         collected.push(path);
     }
   };
@@ -117,4 +121,49 @@ test('ci.yaml runs one SIT job per half, each with its own letter, and the halve
         (job.steps ?? []).some(step => /test\.sh sit\b/u.test(step.run ?? '')),
         id,
       ).toBe(false);
+});
+
+test('the real Codex is required on CI: both SIT jobs run with CI=true, test.sh installs the pin then, and a missing binary fails there', () => {
+  const workflow = Bun.YAML.parse(readFileSync(join(ROOT, '.github/workflows/ci.yaml'), 'utf8')) as {
+    env?: Record<string, string>;
+    jobs: Record<string, { env?: Record<string, string>; steps?: { env?: Record<string, string>; run?: string }[] }>;
+  };
+  // GitHub sets CI=true itself; nothing in the workflow, the job or one of its steps may say otherwise.
+  for (const scope of [workflow.env, workflow.jobs.sit?.env, ...(workflow.jobs.sit?.steps ?? []).map(step => step.env)])
+    if (scope !== undefined && 'CI' in scope) expect(scope.CI).toBe('true');
+  const script = readFileSync(join(ROOT, 'scripts/ci/test.sh'), 'utf8');
+  expect(script).toContain('${CI:-} == "true"');
+  expect(script).toContain('bun scripts/ci/pin-codex.ts');
+  expect(script).toContain('exit 1');
+  const binary = readFileSync(join(ROOT, 'packages/plugins/codex/tests/support/sit-binary.ts'), 'utf8');
+  expect(binary).toContain("process.env.CI === 'true'");
+  expect(binary).toContain('binary === undefined && !required');
+  // The files that need it are SIT files, so they are in a half whose job installs it.
+  const needing = whole.filter(file => readFileSync(join(ROOT, file), 'utf8').includes('sit-binary'));
+  expect(needing.length).toBeGreaterThanOrEqual(3);
+});
+
+test('a SIT file with any ending Bun takes is found (x.spec.ts, x_test.ts, x.test.mjs, x_spec.cts), a helper is not', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sit-endings-'));
+  try {
+    const sit = join(dir, 'packages/plugins/p/tests/sit');
+    mkdirSync(sit, { recursive: true });
+    const names = [
+      'a.test.ts',
+      'b.test.tsx',
+      'c.spec.ts',
+      'd_test.ts',
+      'e.test.mjs',
+      'f_spec.cts',
+      'g.spec.jsx',
+      'h_test.cjs',
+      'i.test.mts',
+    ];
+    for (const name of [...names, 'support.ts', 'notes.md', 'latest.ts']) writeFileSync(join(sit, name), '');
+    writeFileSync(join(dir, 'packages/plugins/p/tests/other.test.ts'), '');
+    const found = sitFiles(dir).map(file => file.split('/').pop());
+    expect(found).toEqual([...names].sort());
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

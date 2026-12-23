@@ -20,7 +20,7 @@ type Job = {
     name?: string;
     run?: string;
     env?: Record<string, string>;
-    'continue-on-error'?: boolean;
+    'continue-on-error'?: boolean | string;
   }[];
 };
 type Workflow = {
@@ -594,10 +594,16 @@ assert.equal(needsOf('full').includes('strict-guarantees'), false);
   assert.ok(strictStep, 'the judge has a step with id strict');
   assert.equal(
     strictStep['continue-on-error'],
-    true,
-    'a red count never turns the judge (the nightly guard reads it) red',
+    "${{ env.FY_STRICT_GUARANTEES_BLOCKING != 'true' }}",
+    'a red count turns the judge red while the one switch is true (the old job did; `rerun --failed` heals a dropped download only that way)',
   );
   assert.equal(strictStep.if, '${{ !cancelled() }}', 'the count runs after a red test job too');
+  for (const name of ['Download the unit report', 'Download the scripts report'])
+    assert.equal(
+      need(jobOf(ci, 'int').steps, 'steps of int').find(step => step.name === name)?.if,
+      '${{ !cancelled() }}',
+      `${name} runs after a red ledger too, or the count lists every unit-proved row as missing`,
+    );
   assert.equal(jobOf(ci, 'int').outputs?.strict, '${{ steps.strict.outcome }}', 'the verdict reads the step outcome');
 }
 const withStrict = (outputs: object | undefined, result = 'success') => ({
