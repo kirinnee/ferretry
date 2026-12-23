@@ -356,34 +356,30 @@ fi
    `.direnv/flake-inputs`, and nothing collected it (954 copies on one machine, 3,357 on a test server).
    The shell derivation does not contain the repository, so it is built from a small folder instead.
 2. `scripts/local/devshell-source.sh` is the **one owner of the input list**: `flake.nix`, `flake.lock`
-   and every file under `nix/` that git tracks or could track (so staging a file changes nothing;
-   `--list` prints it, a tracked file missing from the working tree included). It copies the present
-   files from the working tree (a dirty edit counts) into
-   `~/.cache/ferretry/devshell-src/<hash of the copied bytes and exec bits>/` and prints that path. A changed
-   input names a **new** folder, hence a new profile and a new shell; unchanged inputs in another checkout
-   find the same folder and add **nothing** to `/nix/store`.
-3. **A folder is never half-written, edited or stray.** Looking, repairing, publishing and cleaning up all
-   happen under one lock shared by every checkout (a holder that died is recognised by its process id);
-   a finished folder is published by one rename, its files are read-only, and before every use it is
-   compared with the copy just taken (names, bytes, exec bits, nothing extra) and replaced when it differs.
-   Folders unused for 7 days go by themselves, but the newest 20, every folder used in the last 7 days
-   and every folder a live worktree of this repository points to (`.direnv/devshell-source`) always stay;
-   removing one is harmless, the next load writes it again.
-4. `watch_file` — the input files, every directory that holds one (so a new or restored file is seen)
-   and the script itself, registered **before** the folder is taken, so an edit made while the script runs
-   re-runs this file instead of being missed. **Known limits, both as before**: direnv watches
-   modification times, so a change of only a file's executable bit is not seen until `direnv reload`; and
-   when nix cannot evaluate the shell (say a new `flake.nix` input with no lock entry) nix-direnv keeps the
-   previous environment and warns.
-5. **Completeness is a gate, not a promise**: `a-devshell-inputs` (`scripts/validate/devshell-inputs.sh`)
+   and every file under `nix/` that git tracks or could track (so staging a file changes nothing).
+   It copies the present files from the working tree (a dirty edit counts) into
+   `.direnv/devshell-src/<hash of the copied bytes and exec bits>/` **inside the worktree** (ignored by git,
+   gone with the worktree) and prints that path. Two folders with the same content give the same
+   `/nix/store` path, so worktrees need share nothing: the same inputs add **nothing** to the store, and a
+   changed input names a **new** folder, hence a new profile and a new shell. An existing folder of that name
+   is compared with the fresh copy (names, bytes, exec bits, nothing extra) and used only when identical;
+   otherwise the run uses its own copy. Other folders there go once a day old.
+3. `watch_file` — the input files, every directory that holds one (so a new or restored file is seen)
+   and the script itself, registered **before** the copy is taken, so an edit made while the script runs
+   re-runs this file instead of being missed. **Known limits, as before**: direnv watches modification
+   times, so a change of only a file's executable bit is not seen until `direnv reload`; and when nix cannot
+   evaluate the shell (say a new `flake.nix` input with no lock entry) nix-direnv keeps the previous
+   environment and warns.
+4. **Completeness is a gate, not a promise**: `a-devshell-inputs` (`scripts/validate/devshell-inputs.sh`)
    evaluates the default and ci shells of every supported system from the small folder and from the whole
    repository and fails unless the derivation is the same, so a nix file that starts reading anything outside
    the list is red.
-6. If the script fails (an input file name with a space, a symlink among the inputs, no lock after 30 s),
-   the `else` branch is plain `use flake` (with the reason said) — never no shell.
-7. A worktree that took the OLD `.envrc` is asked once for `direnv allow` when it takes this one; until
-   then its shell is not loaded (git and the already-installed hooks keep working).
-8. Optional `PATH_add` — for repo-local paths only (see below).
+5. If the script fails (an input file name with a space, a symlink among the inputs), the `else` branch is
+   plain `use flake` (with the reason said) — never no shell.
+6. A worktree that took the OLD `.envrc` is asked once for `direnv allow` when it takes this one; until
+   then its shell is not loaded (git and the already-installed hooks keep working). Once it loads anew,
+   nix-direnv drops that worktree's root on the old 172 MB copy, which a nix GC can then free.
+7. Optional `PATH_add` — for repo-local paths only (see below).
 
 **PATH_add rules**: you may add `PATH_add` entries for paths whose existence is **declared by
 a file checked into the repository**. The path need not be inside the repo, but the reason it
