@@ -65,7 +65,7 @@ import {
   WorkProse,
 } from '../../shell.ts';
 import { WhatChanged } from '../changes/what-changed.tsx';
-import { AgendaRoundWords, roundChoices, roundIsOpen, useAgendaRound } from './agenda-round.tsx';
+import { AgendaRoundForm, AgendaRoundWords, roundChoices, roundIsOpen, useAgendaRound } from './agenda-round.tsx';
 import { AskHead } from './ask-head.tsx';
 import { type AskChoice, AskNeed, SNOOZES } from './ask-need.tsx';
 import { askFormFor, askFromOf } from './ask-renderers.tsx';
@@ -627,9 +627,17 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
               >
                 {need === undefined || owned ? null : <WorkProse docKey={`agenda:${id}:need`} text={need} />}
                 {shown.type === 'input' ? <p data-ask-input-note="">Answer it in its input form.</p> : null}
-                {readyRound?.action.type === 'form' ? (
-                  <p data-agenda-form="">This agenda takes a form: answer it with fy topic agenda answer {id}.</p>
-                ) : null}
+                {readyRound === undefined ? null : (
+                  <AgendaRoundForm
+                    daemon={daemon}
+                    disabled={!sendable || !roundIsOpen(readyRound)}
+                    onSend={reply => void choose(readyRound, reply, true)}
+                    owner={runtime.store}
+                    round={readyRound}
+                    sending={phase.kind === 'sending'}
+                    wordsStay={words() !== ''}
+                  />
+                )}
               </AskNeed>
             )}
             {after === undefined ? null : (

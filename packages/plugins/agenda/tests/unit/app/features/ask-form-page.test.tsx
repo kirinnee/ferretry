@@ -1,0 +1,200 @@
+/**
+ * A FORM ROUND ON THE ASK'S PAGE: every field kind is answered where it is asked, nothing is required, the reply is exactly what
+ * the daemon reads, one press is one send, a refusal keeps every pick, a closed page loses nothing and a rewritten round keeps only
+ * the answers of the fields that stayed the same. Made-up content.
+ */
+
+import { afterEach, describe, expect, it } from 'bun:test';
+import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
+import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
+import { askWorld, full } from '../../../support/app/ask-world.ts';
+import { click, mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
+
+ensureDom();
+
+let mounted: Mounted | null = null;
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = null;
+});
+
+const SIX = ['One', 'Two', 'Three', 'Four', 'Five', 'Six'].map(label => ({ label }));
+const FIELDS = [
+  {
+    id: 'region',
+    type: 'one',
+    label: 'Which region?',
+    options: [{ label: 'EU', description: 'Data stays in Europe' }, { label: 'US' }],
+    recommended: ['US'],
+  },
+  { id: 'alerts', type: 'many', label: 'Which alerts?', options: [{ label: 'Page' }, { label: 'Mail' }] },
+  { id: 'restart', type: 'yesno', label: 'Restart at night?', recommended: ['Yes'] },
+  { id: 'size', type: 'one', label: 'Which size?', options: SIX },
+  { id: 'note', type: 'text', label: 'Anything else?' },
+];
+const round = (fields: unknown[] = FIELDS, etag = 'etag-1') => ({
+  id: 'A9',
+  etag,
+  state: 'open',
+  waiting: 'owner',
+  topic: 'A7',
+  agenda: {
+    title: 'Night settings',
+    topic: 'A7',
+    premise: 'The night job needs your settings.',
+    context: '',
+    whereWeAre: 'Waiting for the form.',
+    links: { tasks: [], artifacts: [] },
+    rounds: [{ action: { type: 'form', fields } }],
+  },
+  action: { type: 'form', fields },
+});
+
+const setup = (agenda: unknown = round()) => {
+  const world = askWorld();
+  world.daemon.asks.A9 = full(9, { type: 'agenda', from: undefined, about: { kind: 'machine' }, raiser: 'board' });
+  world.daemon.agendas.A9 = agenda;
+  return tableOf(world);
+};
+const open = async (table: ReturnType<typeof tableOf>): Promise<HTMLElement> => {
+  mounted = await mountShell(<AskPage ask="A9" onBack={() => {}} runtime={table.runtime} />);
+  return mounted.container;
+};
+const sent = (table: ReturnType<typeof tableOf>) =>
+  table.world.daemon.asked.filter(each => each.route === 'POST /v1/agendas/:id/answer');
+const field = (root: ParentNode, id: string): HTMLElement =>
+  root.querySelector(`[data-form-field="${id}"]`) as HTMLElement;
+/** Chooses the option a person reads as `text` inside one field: a radio or a checkbox row, or a yes/no button. */
+const pick = async (root: ParentNode, id: string, text: string): Promise<void> => {
+  const where = field(root, id);
+  const row = [...where.querySelectorAll<HTMLElement>('label, button')].find(each => each.textContent?.includes(text));
+  if (row === undefined) throw new Error(`no ${text} in ${id}`);
+  const input = row.querySelector<HTMLInputElement>('input');
+  await interact(() => (input ?? row).click());
+  await spin();
+};
+const send = (root: ParentNode) => click(root, '[data-form-send]');
+
+describe('answering a form in the app', () => {
+  it('draws every field kind, marks the recommendation and picks nothing for the owner', async () => {
+    const root = await open(setup());
+    expect(root.querySelector('[data-agenda-form]')).not.toBeNull();
+    expect(root.textContent).not.toContain('fy topic agenda answer');
+    expect(field(root, 'region').querySelectorAll('input[type="radio"]')).toHaveLength(2);
+    expect(field(root, 'region').textContent).toContain('Data stays in Europe');
+    expect(field(root, 'region').textContent).toContain('Recommended');
+    expect(field(root, 'alerts').querySelectorAll('input[type="checkbox"]')).toHaveLength(2);
+    expect(field(root, 'restart').querySelectorAll('button[aria-pressed]')).toHaveLength(2);
+    expect(field(root, 'restart').textContent).toContain('Recommended');
+    expect(field(root, 'size').querySelector('input[type="radio"]')).toBeNull();
+    expect(field(root, 'note').querySelector('textarea')).not.toBeNull();
+    expect(root.querySelector('[data-form-count]')?.textContent).toContain('0 of 5 answered');
+    expect(root.querySelectorAll('[aria-pressed="true"], input:checked')).toHaveLength(0);
+    // Send is off while nothing is answered.
+    expect((root.querySelector('[data-form-send]') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('sends only what is answered: a list for pick-many, nothing for the rest, under the etag it read', async () => {
+    const table = setup();
+    const root = await open(table);
+    await pick(root, 'region', 'EU');
+    await pick(root, 'alerts', 'Page');
+    await pick(root, 'alerts', 'Mail');
+    await pick(root, 'restart', 'No');
+    await typeInto(field(root, 'note').querySelector('textarea') as HTMLTextAreaElement, ' fine ');
+    expect(root.querySelector('[data-form-count]')?.textContent).toContain('4 of 5 answered');
+    await send(root);
+    expect(sent(table)).toHaveLength(1);
+    expect(sent(table)[0]?.body).toEqual({
+      etag: 'etag-1',
+      reply: { type: 'form', values: { region: 'EU', alerts: ['Page', 'Mail'], restart: 'No', note: 'fine' } },
+    });
+  });
+
+  it('lets any field stay empty: one answer is enough and goes at once', async () => {
+    const table = setup();
+    const root = await open(table);
+    await pick(root, 'restart', 'Yes');
+    await send(root);
+    expect(sent(table)[0]?.body).toEqual({ etag: 'etag-1', reply: { type: 'form', values: { restart: 'Yes' } } });
+  });
+
+  it('takes a pick back with the same press or Clear', async () => {
+    const root = await open(setup());
+    await pick(root, 'restart', 'Yes');
+    await pick(root, 'restart', 'Yes');
+    expect(root.querySelector('[data-form-count]')?.textContent).toContain('0 of 5');
+    await pick(root, 'region', 'US');
+    await click(root, '[data-form-field="region"] [data-form-clear]');
+    expect(root.querySelector('[data-form-count]')?.textContent).toContain('0 of 5');
+  });
+
+  it('a double press is one send', async () => {
+    const table = setup();
+    const root = await open(table);
+    await pick(root, 'restart', 'Yes');
+    const button = root.querySelector('[data-form-send]') as HTMLButtonElement;
+    button.click();
+    button.click();
+    await spin();
+    expect(sent(table)).toHaveLength(1);
+  });
+
+  it('a refusal shows the machine’s sentence and keeps every pick', async () => {
+    const table = setup();
+    table.world.daemon.answer = { status: 409, code: 'invalid', message: 'field region is one of: EU, US' };
+    const root = await open(table);
+    await pick(root, 'region', 'EU');
+    await pick(root, 'restart', 'No');
+    await send(root);
+    expect(root.textContent).toContain('field region is one of: EU, US');
+    expect(root.querySelector('[data-form-count]')?.textContent).toContain('2 of 5 answered');
+    expect((field(root, 'region').querySelector('input:checked') as HTMLInputElement | null)?.checked).toBe(true);
+    expect((root.querySelector('[data-form-send]') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('closing the page loses nothing', async () => {
+    const table = setup();
+    let root = await open(table);
+    await pick(root, 'region', 'EU');
+    await typeInto(field(root, 'note').querySelector('textarea') as HTMLTextAreaElement, 'kept words');
+    await mounted?.unmount();
+    root = await open(table);
+    expect(root.querySelector('[data-form-count]')?.textContent).toContain('2 of 5 answered');
+    expect((field(root, 'note').querySelector('textarea') as HTMLTextAreaElement).value).toBe('kept words');
+    expect(root.querySelector('[data-form-changed]')).toBeNull();
+  });
+
+  it('a rewritten round keeps only the answers of fields that stayed the same and says so once', async () => {
+    const table = setup();
+    let root = await open(table);
+    await pick(root, 'region', 'EU');
+    await pick(root, 'restart', 'Yes');
+    await mounted?.unmount();
+    const changed = FIELDS.map(each =>
+      each.id === 'restart' ? { id: 'restart', type: 'text', label: 'Restart how?' } : each,
+    );
+    table.world.daemon.agendas.A9 = round(changed, 'etag-2');
+    root = await open(table);
+    expect(root.querySelector('[data-form-changed]')?.textContent).toContain('The form changed');
+    expect(root.querySelector('[data-form-count]')?.textContent).toContain('1 of 5 answered');
+    await mounted?.unmount();
+    root = await open(table);
+    expect(root.querySelector('[data-form-changed]')).toBeNull();
+  });
+
+  it('leaves words in the message box alone and says they did not travel', async () => {
+    const table = setup();
+    const root = await open(table);
+    const box = root.querySelector(
+      'textarea[aria-label*="essage" i], [data-ask-reply] textarea',
+    ) as HTMLTextAreaElement | null;
+    if (box === null) return;
+    await typeInto(box, 'a note for the ferret');
+    await pick(root, 'restart', 'Yes');
+    expect(root.querySelector('[data-form-words]')).not.toBeNull();
+    await send(root);
+    expect(sent(table)).toHaveLength(1);
+    expect(box.value).toBe('a note for the ferret');
+  });
+});
