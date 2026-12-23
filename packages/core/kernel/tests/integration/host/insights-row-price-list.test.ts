@@ -88,7 +88,7 @@ const world = async (catalog: readonly ModelPriceCatalog[]) => {
     stateAt: instantFromEpochMs(AT + 60_000),
   } as never);
   const ferrets = Object.assign(fake, {
-    harness: async (_ferret: FerretId) =>
+    reading: async (_ferret: FerretId) =>
       ({
         transcriptBytes: async () => ({
           format: 'claude',

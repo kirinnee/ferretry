@@ -120,7 +120,7 @@ async function world(
   }
   let bytesRead = 0;
   const ferrets = Object.assign(fake, {
-    harness: async (id: FerretId) =>
+    reading: async (id: FerretId) =>
       ({
         transcriptBytes: async () => {
           const f = files.get(id)!;
@@ -300,7 +300,7 @@ test('a last line that is not whole gives a floor, stored; the line arrives, and
 test('a tool that reports 3 turns is not stored as one turn: the ferret’s own counter is used', async () => {
   const w = await world(B);
   try {
-    Object.assign(w.fake, { harness: async () => ({}) });
+    Object.assign(w.fake, { reading: async () => ({}) });
     w.fake.setTurnUsage(
       ferretId('f0'),
       [1, 2, 3].map(k => ({
