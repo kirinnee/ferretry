@@ -31,6 +31,8 @@ export const AGENT_ENV = {
    * The agent may read them and never write them. Absent: there are none.
    */
   readable: 'FY_AGENT_READABLE',
+  /** The Ferretry home this ferret belongs to: where the client in its shell finds its own daemon, and no other one on the machine. */
+  stateHome: 'FY_HOME',
 } as const;
 
 /** The `_meta` namespace every Ferretry extension to ACP lives in. */

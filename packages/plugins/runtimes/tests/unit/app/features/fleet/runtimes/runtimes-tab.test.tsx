@@ -388,6 +388,7 @@ describe('a runtime’s own page', () => {
     const view = await page('claude-default');
     // The login is the title, the tool is said under it; no profile and no id in it.
     expect(text(view.container, '[data-runtime-title]')).toBe('Claude · personalClaude Code');
+    expect(text(view.container, '[data-runtime-harness-about]')).toBe('Anthropic’s coding agent.');
     expect(text(view.container, '[data-runtime-page]')).toContain('Uses the sign-in on this machine');
     expect(text(view.container, '[data-runtime-page]')).not.toContain('Agent runtime');
     const login = must(view.container.querySelector('[data-runtime-credential]'), 'login link');
