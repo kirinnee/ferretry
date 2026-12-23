@@ -30,7 +30,7 @@ const PAGE: ContextEventPage = {
 
 const RUNNING = 60;
 
-async function boot(running: number, ended: number) {
+async function boot(running: number, ended: number, config: Record<string, unknown> = {}) {
   const ferrets = new FakeFerrets();
   for (let n = 0; n < running; n += 1)
     ferrets.add({ id: ferretId(`run-${String(n)}`), state: 'working', login: 'work' });
@@ -46,6 +46,7 @@ async function boot(running: number, ended: number) {
   const h = await testHost({
     plugins: [usage],
     fakes: { ferrets, conversation, logins: fakeLogins([sampleLogin('work')]), vault: new FakeVault() },
+    ...(Object.keys(config).length === 0 ? {} : { config }),
   });
   return { h, ferrets, reads };
 }
@@ -240,6 +241,63 @@ describe('a ferret that stops while idle', () => {
     const answer = await insights(w, 'sum(tokens)');
     expect(answer.running?.ending).toBe(0);
     expect(answer.index.sessions).toBe(1);
+    await w.h.stop();
+  });
+});
+
+describe("one running ferret's own page (GET /v1/usage/insights?session=<id>&running=true)", () => {
+  const own = async (w: World, id: string, running = true) => {
+    const answer = await w.h.request('GET', '/v1/usage/insights', {
+      query: { q: `{id="${id}"}`, session: id, ...(running ? { running: 'true' } : {}) },
+    });
+    return answer.json<{ results: { id: string; state?: string; equivalentApiCostUsdMicros: number | null }[] }>();
+  };
+
+  test('shows the SAME number as the Info panel (the cost route) and the budget for the same ferret at the same moment', async () => {
+    const w = await boot(1, 0, {
+      'usage.yaml': { budgets: { work: { daily: { trigger: 5000, hard: 10000 } } }, timeZone: 'UTC' },
+    });
+    await costRead(w);
+    await w.h.runJob('usage-budget');
+    await new Promise(resolve => setTimeout(resolve, 30));
+    await w.h.runJob('usage-budget');
+
+    const row = (await own(w, 'run-0')).results.find(each => each.id === 'run-0');
+    const cost = LiveCostSchema.parse(
+      (await w.h.request('GET', '/v1/usage/cost', { query: { under: 'run-0' } })).json(),
+    );
+    const info = cost.sessions.find(each => String(each.id) === 'run-0');
+    const budget = (await w.h.request('GET', '/v1/usage/budgets')).json<{
+      budgets: { budget: { daily?: { spentUsd: number } } }[];
+    }>().budgets[0]?.budget.daily?.spentUsd;
+
+    expect(row?.state).toBe('running');
+    expect(row?.equivalentApiCostUsdMicros).not.toBeNull();
+    expect(row?.equivalentApiCostUsdMicros).toBe(info?.total?.usdMicros);
+    // The budget page shows spent money rounded to cents; it is that figure of the same fold.
+    expect(budget).toBeCloseTo((row?.equivalentApiCostUsdMicros ?? 0) / 1_000_000, 2);
+    await w.h.stop();
+  });
+
+  test('measures what one read of the page costs the daemon with 60 running ferrets, with and without running=true', async () => {
+    const w = await boot(RUNNING, 0);
+    await costRead(w);
+    const median = async (running: boolean): Promise<number> => {
+      const times: number[] = [];
+      for (let n = 0; n < 21; n += 1) {
+        const started = performance.now();
+        await own(w, 'run-0', running);
+        times.push(performance.now() - started);
+      }
+      return [...times].sort((a, b) => a - b)[10] ?? -1;
+    };
+    const without = await median(false);
+    const withRunning = await median(true);
+    console.log(
+      `@@ one own-page read, 60 running ferrets: without running ${without.toFixed(1)} ms, with running=true ${withRunning.toFixed(1)} ms (median of 21)`,
+    );
+    // Generous: this is a measurement. The page asks every 5 s while the ferret runs and nothing while hidden.
+    expect(withRunning).toBeLessThan(500);
     await w.h.stop();
   });
 });
