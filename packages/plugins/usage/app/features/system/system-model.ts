@@ -13,6 +13,12 @@ export interface SectionLine {
   readonly problem?: string;
 }
 
+/** A closed line as the shared fold wants it: the problem first (the whole line takes the problem colour, with its word), then what the line says. */
+export function closedLine(line: SectionLine): { readonly summary: string; readonly summaryTone?: 'problem' } {
+  const summary = [line.problem, line.says].filter(part => part !== undefined && part !== '').join('; ');
+  return line.problem === undefined ? { summary } : { summary, summaryTone: 'problem' };
+}
+
 const percent = (part: number, whole: number): number => Math.round((part / whole) * 100);
 
 export interface Tile {

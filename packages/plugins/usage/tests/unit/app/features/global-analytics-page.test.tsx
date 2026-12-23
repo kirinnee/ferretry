@@ -27,12 +27,14 @@ import { SelectBox } from '@ferretry/app/ui';
 import { render, RouterProvider, run, runAsync } from '@ferretry/app/testing';
 import { DaemonResponseError } from '../support/shell.ts';
 import { dayAggregate, rawResponse, rawRow } from '../support/analytics-rows.ts';
+import { startClosed } from '../support/folds.ts';
 
 /** The reads these suites inject are their own; a call that reached this client is a failure. */
 const noClient = fakeClient({});
 
 const renderers: ReactTestRenderer[] = [];
 beforeEach(ownDomAtAppOrigin);
+startClosed();
 
 afterEach(() => {
   act(() => {
@@ -45,8 +47,26 @@ const mount = (element: ReactElement): ReactTestRenderer => {
   renderers.push(renderer);
   return renderer;
 };
-const settle = async (): Promise<void> => {
+const pass = async (): Promise<void> => {
   for (let index = 0; index < 4; index += 1) await runAsync(async () => await Promise.resolve());
+};
+/** Every section starts closed: a person opens them with the page's one "Open all", and these suites read what is inside. */
+const openEverything = async (): Promise<void> => {
+  for (const renderer of renderers) {
+    const button = renderer.root.findAll(
+      node => node.type === 'button' && node.props['data-fold-open-all'] !== undefined,
+    )[0];
+    if (button === undefined || textOf(button) !== 'Open all') continue;
+    await runAsync(async () => {
+      button.props.onClick();
+      await Promise.resolve();
+    });
+  }
+};
+const settle = async (): Promise<void> => {
+  await pass();
+  await openEverything();
+  await pass();
 };
 /** Every text node in the rendered tree, concatenated: JSX interpolation splits a phrase across children. */
 const textOf = (node: unknown): string => {
@@ -168,7 +188,9 @@ describe('AnalyticsOverviewPage', () => {
     await choose(renderer, 'analytics-top-order', 'duration');
     expect(renderer.root.findByProps({ 'aria-label': 'Sessions by duration' })).toBeDefined();
 
-    const seeAll = renderer.root.find(node => node.type === 'button' && node.props['aria-expanded'] === false);
+    const seeAll = renderer.root.find(
+      node => node.type === 'button' && node.props['aria-expanded'] === false && textOf(node).startsWith('See all'),
+    );
     expect(seeAll.children.join('')).toBe('See all 8');
     run(() => seeAll.props.onClick());
     expect(
@@ -176,7 +198,9 @@ describe('AnalyticsOverviewPage', () => {
     ).toHaveLength(8);
     expect(text(renderer)).toContain('not timed');
     run(() =>
-      renderer.root.find(node => node.type === 'button' && node.props['aria-expanded'] === true).props.onClick(),
+      renderer.root
+        .find(node => node.type === 'button' && node.props['aria-expanded'] === true && textOf(node) === 'Show fewer')
+        .props.onClick(),
     );
     expect(TOP_SESSIONS_SHOWN).toBe(5);
   });
@@ -586,9 +610,13 @@ describe('GlobalAnalyticsPage', () => {
     );
     await settle();
     expect(client.calls.length).toBeGreaterThan(0);
-    // The overview's Commands section asks the same daemon, for the same days and zone.
+    // The overview's Commands section asks the same daemon, for the same days and zone; "Running now" asks what is running.
     const routes = new Set(client.calls.map(call => call.route));
-    expect([...routes].sort()).toEqual(['GET /v1/usage/insights', 'GET /v1/usage/insights/commands']);
+    expect([...routes].sort()).toEqual([
+      'GET /v1/usage/cost',
+      'GET /v1/usage/insights',
+      'GET /v1/usage/insights/commands',
+    ]);
     expect(text(renderer)).toContain('this machine');
   });
 
@@ -608,7 +636,10 @@ describe('GlobalAnalyticsPage', () => {
       );
       await settle();
       expect(client.calls.length).toBeGreaterThan(0);
-      expect(client.calls.every(call => call.query?.tz === 'Asia/Singapore')).toBe(true);
+      // What is running now has no days, so no zone: every read of days has one.
+      const ofDays = client.calls.filter(call => call.route !== 'GET /v1/usage/cost');
+      expect(ofDays.length).toBeGreaterThan(0);
+      expect(ofDays.every(call => call.query?.tz === 'Asia/Singapore')).toBe(true);
       expect(text(renderer)).toContain('Days in');
 
       client.calls.length = 0;
@@ -619,7 +650,11 @@ describe('GlobalAnalyticsPage', () => {
       });
       await settle();
       expect(client.calls.length).toBeGreaterThan(0);
-      expect(client.calls.every(call => call.query?.tz === 'America/Los_Angeles')).toBe(true);
+      expect(
+        client.calls
+          .filter(call => call.route !== 'GET /v1/usage/cost')
+          .every(call => call.query?.tz === 'America/Los_Angeles'),
+      ).toBe(true);
       expect(globalThis.localStorage.getItem(INSIGHTS_TIME_ZONE_KEY)).toBe('America/Los_Angeles');
     } finally {
       insightsTimeZonePreference.write(DEVICE_TIME_ZONE);

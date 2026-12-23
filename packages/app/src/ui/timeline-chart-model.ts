@@ -34,6 +34,8 @@ export interface TimelineBar {
   readonly readout: string;
   /** A tag the caller can dim everything else by (`dimGroup`). */
   readonly group?: string;
+  /** Drawn dimmed whatever else is pointed at: the caller leaves this bar out of what it counts. */
+  readonly dim?: boolean;
 }
 
 export interface TimelineLane {

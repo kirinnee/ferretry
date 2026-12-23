@@ -1,5 +1,6 @@
-import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 import { interact, mount } from '@ferretry/app/testing';
+import { forgetFoldStores, revealFold } from '@ferretry/app/ui';
 import { SystemPage } from '../../../app/features/system/system-page.tsx';
 import { ferretsLine, ferretsUnknown, tilesOf, waitingLine } from '../../../app/features/system/system-model.ts';
 import { insightsTimeZonePreference, DEVICE_TIME_ZONE } from '../../../app/lib/insights-time-zone.ts';
@@ -12,7 +13,10 @@ const ROUTE = 'GET /v1/usage/system';
 const clock = pageClock();
 const pause = (ms: number) => clock.wait(ms);
 const text = (container: HTMLElement): string => container.textContent ?? '';
-const open = async (answer: unknown) => {
+const FOLDS = ['system-ferrets', 'system-waiting', 'system-last-hour'];
+/** The page with its answer; every section is opened first unless the test is about the closed page. */
+const open = async (answer: unknown, opened: readonly string[] = FOLDS) => {
+  for (const id of opened) revealFold('system', id);
   const client = fakeClient({ [ROUTE]: answer });
   const view = await mount(<SystemPage client={client} connection={{ daemonId: 'd' }} onNavigate={() => undefined} />);
   await pause(20);
@@ -23,6 +27,10 @@ describe('usage#0 System page', () => {
   // The times in the words are read in the reader's zone: pin it, so the answer does not depend on the computer's clock.
   beforeAll(() => insightsTimeZonePreference.write('UTC'));
   afterAll(() => insightsTimeZonePreference.write(DEVICE_TIME_ZONE));
+  beforeEach(() => {
+    window.localStorage.clear();
+    forgetFoldStores();
+  });
 
   it('says the headline, four tiles, each ferret largest first with an unread one as "Not known", and nothing waiting', async () => {
     const { view } = await open(() => systemView());
@@ -166,39 +174,34 @@ describe('usage#0 System page', () => {
   });
 
   it('starts the three sections closed, each with a line that already says the main thing, and a problem is said in words', async () => {
-    const { view } = await open(() => strainedView());
-    const sections = [...view.container.querySelectorAll('details[data-section]')] as HTMLDetailsElement[];
-    expect(sections.map(each => each.getAttribute('data-section'))).toEqual(['ferrets', 'waiting', 'hour']);
-    expect(sections.every(each => !each.open)).toBe(true);
-    const part = (index: number, selector: string): string =>
-      sections[index]?.querySelector(`summary ${selector}`)?.textContent ?? '';
-    expect(sections.map((_, index) => part(index, '.sy-sum-title'))).toEqual([
-      'Each ferret now',
-      'What is waiting',
-      'Last hour',
-    ]);
-    // No colon: on a phone the title is one line and what it says is under it.
-    expect(part(0, '.sy-sum-line')).toBe('5, most memory nora 11 GB');
-    expect(part(0, '.sy-sum-problem')).toBe('nora slowed');
-    expect(part(1, '.sy-sum-line')).toBe('1 waits to restart, juno had a process stopped, Tue 22 Dec, 5:58 PM');
+    const { view } = await open(() => strainedView(), []);
+    const sections = [...view.container.querySelectorAll('[data-fold]')] as HTMLElement[];
+    expect(sections.map(each => each.getAttribute('data-fold'))).toEqual(FOLDS);
+    expect(sections.every(each => !each.hasAttribute('data-open'))).toBe(true);
+    // Closed, nothing of the body is drawn.
+    expect(
+      view.container.querySelector('[data-system-ferrets], [data-system-waiting], [data-system-history]'),
+    ).toBeNull();
+    const line = (index: number): string => sections[index]?.querySelector('[data-fold-summary]')?.textContent ?? '';
+    expect(line(0)).toContain('nora slowed; 5, most memory nora 11 GB');
     // Starts held is a problem now; a restart waiting and a process stopped earlier are not coloured.
-    expect(part(1, '.sy-sum-problem')).toBe('Starts held');
-    expect(part(2, '.sy-sum-line')).toMatch(/^load \d+% to \d+%$/);
-    expect(view.container.querySelectorAll('summary [data-problem]').length).toBe(2);
-    // The headline and the four tiles are never behind a summary.
-    expect(view.container.querySelector('[data-system-headline]')?.closest('details')).toBeNull();
-    expect(view.container.querySelector('[data-system-tiles]')?.closest('details')).toBeNull();
+    expect(line(1)).toContain('Starts held; 1 waits to restart, juno had a process stopped, Tue 22 Dec, 5:58 PM');
+    expect(line(2)).toMatch(/^load \d+% to \d+%$/);
+    expect(view.container.querySelectorAll('[data-fold-summary][data-tone="problem"]').length).toBe(2);
+    // The headline and the four tiles are never inside a section.
+    expect(view.container.querySelector('[data-system-headline]')?.closest('[data-fold]')).toBeNull();
+    expect(view.container.querySelector('[data-system-tiles]')?.closest('[data-fold]')).toBeNull();
   });
 
-  it('has no section to open when nothing waits, and says when it is not all known', async () => {
-    const quiet = await open(() => systemView());
-    expect(quiet.view.container.querySelector('details[data-section="waiting"]')).toBeNull();
-    expect(text(quiet.view.container)).toContain('Nothing is waiting.');
-    const unknown = await open(() => systemView({ hold: null, waiting: { restarts: [], stopped: null } }));
-    expect(unknown.view.container.querySelector('details[data-section="waiting"] .sy-sum-line')?.textContent).toBe(
-      'not all known',
+  it('says nothing is waiting in the closed line, and when it is not all known', async () => {
+    const quiet = await open(() => systemView(), []);
+    expect(quiet.view.container.querySelector('[data-fold="system-waiting"] [data-fold-summary]')?.textContent).toBe(
+      'nothing is waiting',
     );
-    expect(unknown.view.container.querySelector('details[data-section="waiting"] .sy-sum-problem')).toBeNull();
+    const unknown = await open(() => systemView({ hold: null, waiting: { restarts: [], stopped: null } }), []);
+    const line = unknown.view.container.querySelector('[data-fold="system-waiting"] [data-fold-summary]');
+    expect(line?.textContent).toBe('not all known');
+    expect(line?.getAttribute('data-tone')).toBeNull();
   });
 
   it('says how many ferrets have no memory reading, and names a kind of waiting, never "waiting" for all', () => {
@@ -264,28 +267,22 @@ describe('usage#0 System page', () => {
         ],
       },
     });
+    const closed = await open(() => view, []);
+    expect(closed.view.container.querySelector('[data-fold="system-ferrets"] [data-fold-summary]')?.textContent).toBe(
+      '2, most memory nora 9.0 GB, 1 not known',
+    );
     const { view: page } = await open(() => view);
     expect(text(page.container)).not.toContain('All fine');
     expect(page.container.querySelector('[data-system-ferrets] tbody')?.textContent).toContain('Not known');
-    expect(page.container.querySelector('details[data-section="ferrets"] .sy-sum-line')?.textContent).toBe(
-      '2, most memory nora 9.0 GB, 1 not known',
-    );
   });
 
-  it('remembers on this device which sections were opened', async () => {
-    const first = await open(() => systemView());
-    const section = first.view.container.querySelector('details[data-section="hour"]') as HTMLDetailsElement;
-    section.open = true;
-    section.dispatchEvent(new Event('toggle'));
-    await pause(20);
-    const again = await open(() => systemView());
-    expect((again.view.container.querySelector('details[data-section="hour"]') as HTMLDetailsElement).open).toBe(true);
-    expect((again.view.container.querySelector('details[data-section="ferrets"]') as HTMLDetailsElement).open).toBe(
-      false,
-    );
-    // Put it back, so the next test starts closed.
-    const back = again.view.container.querySelector('details[data-section="hour"]') as HTMLDetailsElement;
-    back.open = false;
-    back.dispatchEvent(new Event('toggle'));
+  it('opens a section when its heading is pressed, and remembers it on this device', async () => {
+    const first = await open(() => systemView(), []);
+    const heading = first.view.container.querySelector('[data-fold="system-last-hour"] button') as HTMLElement;
+    await interact(() => heading.click());
+    expect(first.view.container.querySelector('[data-system-history]')).not.toBeNull();
+    const again = await open(() => systemView(), []);
+    expect(again.view.container.querySelector('[data-fold="system-last-hour"]')?.hasAttribute('data-open')).toBe(true);
+    expect(again.view.container.querySelector('[data-fold="system-ferrets"]')?.hasAttribute('data-open')).toBe(false);
   });
 });

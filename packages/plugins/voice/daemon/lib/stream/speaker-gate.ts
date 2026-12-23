@@ -477,6 +477,41 @@ export class SpeakerGate {
     if (held !== undefined) this.dropped.keep(turn, words, held.embeds);
   }
 
+  /**
+   * What the lock heard in the turn that just ended, in numbers (never a word): its state, its windows by label and the best score.
+   * `onlyCaller` only while locked: true when there is at least one window and every one is the caller's.
+   */
+  facts(): Record<string, string | number | boolean> {
+    const active = this.mode === 'active' && this.lock !== undefined;
+    const count = (label: ScoredWindow['label']): number =>
+      this.windows.filter(window => window.label === label).length;
+    const me = count('me');
+    const best = this.windows.reduce((top, window) => Math.max(top, window.score), 0);
+    return {
+      lock: active ? (this.lock?.state ?? 'off') : 'off',
+      windows: this.windows.length,
+      me,
+      other: count('other'),
+      unsure: count('unsure'),
+      best: Math.round(best * 100) / 100,
+      ...(active && this.lock?.state === 'locked'
+        ? { onlyCaller: this.windows.length > 0 && me === this.windows.length }
+        : {}),
+    };
+  }
+
+  /**
+   * The reply's own words were dropped as an echo: keep them for "That was me", unless the lock heard only another voice in the turn
+   * (a television, not the person). Nothing it holds teaches the voiceprint. Whether the turn can be claimed.
+   */
+  keepEchoed(turn: number, words: string): boolean {
+    const onlyOther =
+      this.mode === 'active' && this.windows.length > 0 && this.windows.every(window => window.label === 'other');
+    if (onlyOther) return false;
+    this.dropped.keep(turn, words, []);
+    return true;
+  }
+
   /** "That was me" for `turn` (`DroppedTurns`): nothing found and a repeat of a sent claim are answered here; only a first claim is for the caller to send. */
   claim(turn: number): Claim {
     const found = this.dropped.claim(turn);

@@ -24,10 +24,26 @@ export interface VoiceModeStatus {
   readonly voice: 'machine' | 'device' | 'none';
   /** The same, in one sentence: the Talk button's tooltip and its screen-reader announcement. */
   readonly sentence: string;
+  /** How the last turn that did not go ended, in words (the chat draws its own; the call bar draws this when the chat is off screen). */
+  readonly outcome?: { readonly turn: number; readonly sentence: string } | null;
+  /** The stream dropped and is being reopened: the call says "Reconnecting", whatever else it says beside it. */
+  readonly reconnecting?: boolean;
+  /** The machine said it is late with the open turn (it will be sent once it catches up); the call bar says "Catching up". */
+  readonly behind?: true;
 }
+
+/** The notice when the call ends while the machine was late with the person's last words (they are not sent). */
+export const BEHIND_END_NOTICE = 'Your last words were not sent.';
 
 /** Before the runner has said anything. */
 export const STARTING_STATUS: VoiceModeStatus = { state: 'loading', voice: 'none', sentence: 'Starting voice mode…' };
+
+/** Kept words as the page holds them: the stream that heard them and the turn name them to the machine. */
+export interface KeptHeld {
+  readonly streamId: string;
+  readonly turn: number;
+  readonly words: string;
+}
 
 export interface VoiceModeState {
   readonly active: boolean;
@@ -60,6 +76,8 @@ export interface VoiceModeState {
    * with the voice on.
    */
   readonly replyMuted: boolean;
+  /** Words the machine kept because this device went silent at a send, offered back with Send and Drop (`kept-words.tsx` fills it). */
+  readonly kept?: KeptHeld;
   /** The grey bubbles of what the machine hears while the person talks (`draft.ts`); screen-only, drawn above the composer. Absent when none. */
   readonly drafts?: readonly LiveDraft[];
 }
@@ -92,6 +110,8 @@ export interface VoiceModeStore {
   level(ferretId: string): number;
   /** The runner says what it is doing; the Talk button shows it. A change only: the same status again re-renders nothing. */
   setStatus(ferretId: string, status: VoiceModeStatus): void;
+  /** The kept words on offer (`null`: none, or they were sent or dropped). The same words again re-render nothing. */
+  setKept(ferretId: string, kept: KeptHeld | null): void;
   /** The runner says which live drafts to draw now (none: `[]`). The same list again re-renders nothing. */
   setDrafts(ferretId: string, drafts: readonly LiveDraft[]): void;
   /** Ends voice mode for the ferret. `notice` is shown above the composer until it is dismissed. */

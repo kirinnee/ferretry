@@ -2,6 +2,7 @@ import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import { ferretOf } from '@ferretry/core-gate/contract';
 import {
   ApiError,
+  conditionalTag,
   decodeParameter,
   jsonResponse,
   type KernelPorts,
@@ -27,7 +28,7 @@ import { costHandler, generationsOf } from './cost.ts';
  * value. `fresh=1` ignores the cache and reads the transcripts again.
  */
 export function contextHandler(
-  analyzer: Pick<ContextAnalyzer, 'analyze'>,
+  analyzer: Pick<ContextAnalyzer, 'analyze'> & Partial<Pick<ContextAnalyzer, 'tag'>>,
   ferrets: Pick<FerretsApi, 'mayTouch'>,
 ): RouteHandler {
   return async call => {
@@ -39,9 +40,14 @@ export function contextHandler(
     const caller = ferretOf(call);
     const mayRead = ferretReach(caller, (from, ferret) => ferrets.mayTouch(from as FerretId, ferret as FerretId));
     if (!mayRead(id)) throw new ApiError(403, 'a ferret reads the context of its own lineage only', 'forbidden');
-    return jsonResponse(
-      await analyzer.analyze(id as FerretId, scope.data, { fresh: queryValue(call.request, 'fresh') === '1', mayRead }),
-    );
+    const options = { fresh: queryValue(call.request, 'fresh') === '1', mayRead };
+    // The reach is checked above, before any tag is compared: a refusal stays a refusal. A tag names the answer for THIS reach
+    // (the ferrets it may read are in it), is made before the answer is, and rides only an answer that is whole.
+    const tag = await analyzer.tag?.(id as FerretId, scope.data, options);
+    const named = tag === undefined ? undefined : conditionalTag(call.request, tag);
+    if (named?.held === true) return { status: 304, headers: new Map([['etag', named.etag]]), body: '' };
+    const answer = await analyzer.analyze(id as FerretId, scope.data, options);
+    return jsonResponse(answer, 200, named === undefined || answer.partial !== null ? {} : { etag: named.etag });
   };
 }
 

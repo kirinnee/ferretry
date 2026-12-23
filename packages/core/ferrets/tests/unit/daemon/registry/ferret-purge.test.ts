@@ -21,7 +21,11 @@ import { SessionPurgedError } from '../../../../daemon/adapters/storage/session-
 import { DaemonStorage } from '../../../../daemon/adapters/storage/session-storage.ts';
 import { lineageArchive } from '../../../../daemon/lib/registry/archive-membership.ts';
 import { archivedAccess } from '../../../../daemon/lib/registry/archived-access.ts';
-import { archivedSummaryReader, ferretReviver } from '../../../../daemon/lib/registry/ferret-disk.ts';
+import {
+  archivedRecordReader,
+  archivedSummaryReader,
+  ferretReviver,
+} from '../../../../daemon/lib/registry/ferret-disk.ts';
 import { ferretRemover } from '../../../../daemon/lib/registry/ferret-purge.ts';
 import { loadRoster } from '../../../../daemon/lib/registry/roster-load.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
@@ -315,6 +319,19 @@ describe('N5: a ferret a purge began on is not offered', () => {
       revive: async () => false,
     });
     expect(access.resolve('aa-1')).toEqual({ kind: 'unknown' });
+  });
+});
+
+describe('an archived ferret’s record is read by id for a read of its transcript', () => {
+  test('answers the record of an archived ferret; nothing for one that is not archived or whose purge began', async () => {
+    const w = await raceWorld({ wireRetained: false });
+    const reader = archivedRecordReader(w.state, w.registry);
+    expect((await reader(fid(w.id)))?.id).toBe(fid(w.id));
+    w.registry.lineage.setArchived(fid(w.id), false);
+    expect(await reader(fid(w.id))).toBeUndefined();
+    w.registry.lineage.setArchived(fid(w.id), true);
+    w.registry.lineage.setPurge(fid(w.id), 'started');
+    expect(await reader(fid(w.id))).toBeUndefined();
   });
 });
 

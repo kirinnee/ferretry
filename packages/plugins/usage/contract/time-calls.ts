@@ -73,16 +73,17 @@ export const ToolRowSchema = z.strictObject({
 export type ToolRow = z.infer<typeof ToolRowSchema>;
 
 /**
+ * One of the call meter's closed words (docs/call-meter.md). The daemon only sends the meter's closed words; the shape is a second
+ * fence: no space, slash, digit or upper case, lower-case letters and dashes, at most 20 of them. (Usage's contract does not import
+ * Terminals' contract, so it cannot check the list itself.)
+ */
+const ProgramWord = z.string().regex(/^[a-z][a-z-]{0,19}$/);
+
+/**
  * One STACK of the command tree: the programs from a command's first process down (`direnv > bash > bun`, the call meter's closed
  * words, never a name) and what the processes at exactly that stack used, added up over the runs of one kind. Every number means
  * AT LEAST (docs/call-meter.md, "The command tree").
  */
-/**
- * One of the call meter's closed words (docs/call-meter.md). The SHAPE alone already lets no path, argument or command line through:
- * lower-case letters and dashes, at most 20 of them. (Usage's contract does not import Terminals' contract.)
- */
-const ProgramWord = z.string().regex(/^[a-z][a-z-]{0,19}$/);
-
 export const TreeNodeSchema = z.strictObject({
   words: z.array(ProgramWord).min(1).max(9).readonly(),
   cpuMs: Count,
