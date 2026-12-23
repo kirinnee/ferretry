@@ -1,5 +1,6 @@
+import { useSyncExternalStore } from 'react';
 import { daemonTitle } from '../daemons/daemon-list.ts';
-import { useOptionalShell, useRuntimeVersion } from './context.tsx';
+import { useOptionalShell } from './context.tsx';
 import { ShellLine } from './views.tsx';
 
 /** The one sentence a settings page says while its machine is away, whatever the page is (the shell says it, a plugin never words it again). */
@@ -28,27 +29,31 @@ export function SettingsOfflineLine({
   );
 }
 
+const noSubscription = (): (() => void) => () => undefined;
+const noVersion = (): number => 0;
+
+/**
+ * Whether a machine counts as online, for a page that reads it. A page waits under no loader while this is `false` (the line over it
+ * says why, and it reads again by itself when this turns `true`); it is `true` with no shell and for a machine the shell does not know,
+ * where nothing says the machine is away.
+ */
+export function useMachineOnline(daemon: string): boolean {
+  const shell = useOptionalShell();
+  const runtime = shell?.runtime;
+  useSyncExternalStore(runtime?.subscribe ?? noSubscription, runtime?.version ?? noVersion, runtime?.version ?? noVersion);
+  if (runtime === undefined || runtime.daemons.get(daemon) === undefined) return true;
+  return runtime.online(daemon);
+}
+
 /**
  * For a page the shell does NOT cover: an "Only this browser" page that still reads the machine (the shell draws its line over
  * machine pages only). The same words and the same way out, drawn by the page itself; nothing while the machine is online or
  * when there is no shell.
  */
 export function MachineOfflineLine({ daemon }: { readonly daemon: string }) {
+  const online = useMachineOnline(daemon);
   const shell = useOptionalShell();
-  // A hook may not be skipped: the runtime is only read once there is a shell (a plugin's own suite draws none).
-  if (shell === null) return null;
-  return <WithRuntime daemon={daemon} runtime={shell.runtime} />;
-}
-
-function WithRuntime({
-  daemon,
-  runtime,
-}: {
-  readonly daemon: string;
-  readonly runtime: NonNullable<ReturnType<typeof useOptionalShell>>['runtime'];
-}) {
-  useRuntimeVersion(runtime);
-  const paired = runtime.daemons.get(daemon);
-  if (paired === undefined || runtime.online(daemon)) return null;
-  return <SettingsOfflineLine machine={daemonTitle(paired)} onLookAgain={() => runtime.retryReads()} />;
+  const paired = shell?.runtime.daemons.get(daemon);
+  if (online || shell === null || paired === undefined) return null;
+  return <SettingsOfflineLine machine={daemonTitle(paired)} onLookAgain={() => shell.runtime.retryReads()} />;
 }

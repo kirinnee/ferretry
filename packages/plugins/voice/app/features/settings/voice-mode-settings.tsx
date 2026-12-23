@@ -269,10 +269,13 @@ export function VoiceModeSettings({
   talk,
   hear,
   readWaitMs = VOICE_READ_WAIT_MS,
+  online = true,
 }: {
   readonly connection: DaemonConnection;
   /** How long the first read may take before the page says the machine did not answer (a suite shortens it). */
   readonly readWaitMs?: number | undefined;
+  /** Whether the machine counts as online. While it does not, no loader turns and no wait runs out: the line over the page says why, and the page reads again by itself when this turns true. */
+  readonly online?: boolean | undefined;
   readonly createClient?: VoiceEngineClientFactory | undefined;
   /** A suite's own socket and microphone for Talk to test; the page uses the shell's client and the real microphone. */
   readonly talk?: Pick<TalkToTestProps, 'client' | 'createMic' | 'limitMs'> | undefined;
@@ -295,9 +298,11 @@ export function VoiceModeSettings({
     setView(null);
     setError(null);
     // A machine that is away never answers: the wait ends in a sentence and a way to ask again, never in a wheel that turns for ever.
-    const giveUp = setTimeout(() => {
-      if (current) setError(NO_ANSWER_WORDS);
-    }, readWaitMs);
+    const giveUp = online
+      ? setTimeout(() => {
+          if (current) setError(NO_ANSWER_WORDS);
+        }, readWaitMs)
+      : undefined;
     void createClient(connection)
       .then(async next => {
         const read = await readVoiceEngine(next);
@@ -316,7 +321,7 @@ export function VoiceModeSettings({
       current = false;
       clearTimeout(giveUp);
     };
-  }, [connection, createClient, attempt, readWaitMs]);
+  }, [connection, createClient, attempt, readWaitMs, online]);
 
   // Talk's "Open voice settings" lands here with the row's id in the address: the row is drawn once the machine answered, then focused.
   const drawn = view !== null || error !== null;
@@ -369,7 +374,9 @@ export function VoiceModeSettings({
         <TalkPointer />
         <li className="fy-vs-body">
           {error === null ? (
-            <Loading kind="panel" label="Reading the speech engine…" />
+            online ? (
+              <Loading kind="panel" label="Reading the speech engine…" />
+            ) : null
           ) : (
             <>
               <p role="alert" className="fy-vs-note" data-tone="warn">

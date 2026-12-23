@@ -31,12 +31,13 @@ const storage = () => {
 const wait = (ms: number): Promise<void> => interact(() => advanceBy(clock, ms));
 const never = (): Promise<never> => new Promise(() => undefined);
 
-const open = async (createClient: () => Promise<never>) => {
-  mounted = await mount(
-    <LiveVoiceSettingsProvider store={new LiveVoiceSettingsStore(storage())}>
-      <VoiceModeSettings connection={daemon} createClient={createClient} readWaitMs={30} />
-    </LiveVoiceSettingsProvider>,
-  );
+const tree = (createClient: () => Promise<never>, online: boolean) => (
+  <LiveVoiceSettingsProvider store={new LiveVoiceSettingsStore(storage())}>
+    <VoiceModeSettings connection={daemon} createClient={createClient} readWaitMs={30} online={online} />
+  </LiveVoiceSettingsProvider>
+);
+const open = async (createClient: () => Promise<never>, online = true) => {
+  mounted = await mount(tree(createClient, online));
   return mounted.container;
 };
 
@@ -61,6 +62,23 @@ describe('Voice mode while the machine is away', () => {
     expect(page.querySelector('[data-setting-id="voice-mode-pause"]')).not.toBeNull();
     const before = reads;
     await interact(() => (page.querySelector('[data-voice-engine-retry]') as HTMLButtonElement).click());
+    expect(reads).toBe(before + 1);
+    expect(page.textContent).toContain('Reading the speech engine');
+  });
+
+  test('a machine known to be offline: no loader, no run-out sentence, and the page reads by itself when it is back', async () => {
+    let reads = 0;
+    const createClient = () => {
+      reads += 1;
+      return never();
+    };
+    const page = await open(createClient, false);
+    await wait(100);
+    expect(page.textContent).not.toContain('Reading the speech engine');
+    expect(page.querySelector('[role="alert"]')).toBeNull();
+    expect(page.querySelector('[data-setting-id="voice-mode-pause"]')).not.toBeNull();
+    const before = reads;
+    await mounted?.render(tree(createClient, true));
     expect(reads).toBe(before + 1);
     expect(page.textContent).toContain('Reading the speech engine');
   });

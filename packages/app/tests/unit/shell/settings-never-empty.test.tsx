@@ -21,14 +21,14 @@ const pathOf = (tab: { readonly plugin: string; readonly id: string }): string =
 
 /**
  * Whether the open tab says something while its machine fails to answer: the offline line is on it (the shell draws it over every machine
- * page; a device page that reads the machine draws its own), or it is a page with nothing waiting (no loader, whatever a loader
- * counts for: a wheel that turns for ever is the same fault) and with words of its own besides its heading.
+ * page; a device page that reads the machine draws its own), or it is a page with nothing waiting and with words of its own besides its heading.
  */
 const says = (container: HTMLElement): boolean => {
   const page = container.querySelector('.fy-settings-page');
   if (page === null) return false;
-  if (page.querySelector('[data-settings-offline]') !== null) return true;
+  // A machine known to be away: the line says so and NO loader turns under it (a wheel for ever is the same fault).
   if (page.querySelector('[data-loading]') !== null) return false;
+  if (page.querySelector('[data-settings-offline]') !== null) return true;
   const copy = page.cloneNode(true) as HTMLElement;
   for (const part of copy.querySelectorAll('.fy-settings-title')) part.remove();
   return (copy.textContent ?? '').replace(/\s+/g, ' ').trim() !== '';

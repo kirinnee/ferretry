@@ -74,16 +74,18 @@ export interface LayoutSettingsProps {
   readonly navCatalog?: readonly NavCatalogItem[];
   /** The ferret side panels no paired machine offers (the shell's `useAbsentPanels`): left out of the controls. */
   readonly absentPanels?: ReadonlySet<string>;
+  /** Whether the machine counts as online. While it does not, no loader turns (the line over the page says why) and the page reads again when it is. */
+  readonly online?: boolean;
 }
 
-export function LayoutSettings({ connection, device, navCatalog, absentPanels }: LayoutSettingsProps) {
+export function LayoutSettings({ connection, device, navCatalog, absentPanels, online = true }: LayoutSettingsProps) {
   const { api, onChanged } = connection;
   // What the daemon holds, read on mount and again after every `layouts.changed` (the CLI, another device, this tab's own save).
   const {
     value: read,
     error: unread,
     refresh,
-  } = useRead(async call => ({ current: await api.current(call), list: await api.list(call) }), [api]);
+  } = useRead(async call => ({ current: await api.current(call), list: await api.list(call) }), [api, online]);
   useEffect(() => onChanged(() => void refresh()), [onChanged, refresh]);
   // Which write is running (a key), so only the button pressed shows the spinner while every control stays off.
   const [working, setWorking] = useState<string | null>(null);
@@ -117,7 +119,9 @@ export function LayoutSettings({ connection, device, navCatalog, absentPanels }:
   // A read that fails after one that worked keeps what is on screen: the layout did not stop existing.
   if (read === undefined)
     return unread === undefined ? (
-      <Loading kind="page" label="Reading the layout…" />
+      online ? (
+        <Loading kind="page" label="Reading the layout…" />
+      ) : null
     ) : (
       <Problem>{unread instanceof Error ? unread.message : 'The layout could not be read.'}</Problem>
     );
