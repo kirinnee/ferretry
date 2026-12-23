@@ -13,8 +13,8 @@ export async function leadStandingOf(
 ): Promise<LeadStanding> {
   try {
     if ((await ferrets.get(lead as FerretId)) !== undefined) return 'live';
-    // A port with no `rosterComplete` has no records to wait for: it is complete.
-    return (await ferrets.rosterComplete?.()) === false ? 'unknown' : 'gone';
+    // Gone only when the roster says it is COMPLETE. A port that cannot say (no `rosterComplete`) or says no is not known yet.
+    return (await ferrets.rosterComplete?.()) === true ? 'gone' : 'unknown';
   } catch {
     return 'unknown';
   }
