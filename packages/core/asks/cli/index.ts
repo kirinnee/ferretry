@@ -3,6 +3,7 @@ import { milliseconds } from '@ferretry/std';
 import manifest from '../manifest.ts';
 import { callOnce, MAY_HAVE_APPLIED_WORDS } from '../contract/index.ts';
 import { AsksController } from './lib/controller.ts';
+import { agendaAll, ALL_BUDGET_MS } from './lib/all.ts';
 import { itemVerbs } from './lib/item-verbs.ts';
 import { composeNoticeRequest } from './lib/notify.ts';
 import { RequestsController } from './lib/requests.ts';
@@ -87,6 +88,40 @@ export default implementCli(manifest, {
         ),
         'agenda show <id>': item('show', async (c, [id], f) => void (await c.show(id as string, f))),
         'agenda patch <id>': item('patch', async (c, [id], f) => void (await c.patch(id as string, f))),
+        'agenda all': async () => {
+          const own = text(ctx.env?.FY_SESSION_ID);
+          if (own === undefined) {
+            io.err('`fy agenda all` prints the topics and items of the ferret it runs inside: run it there\n');
+            return 1;
+          }
+          // One deadline for every read: it aborts the calls in flight, and stops its own timer once the page is done.
+          const deadline = new AbortController();
+          const done = new AbortController();
+          void ctx.sleep?.(milliseconds(ALL_BUDGET_MS), done.signal).then(
+            () => deadline.abort(),
+            () => undefined,
+          );
+          try {
+            const page = await agendaAll(client, {
+              ferret: own,
+              helper: text(ctx.env?.FY_SUB_FERRET) === '1',
+              nowMs: (() => {
+                if (ctx.clock === undefined) throw new Error('this fy has no clock to read a time against');
+                return ctx.clock.nowMs();
+              })(),
+              signal: deadline.signal,
+            });
+            io.out(`${page}\n`);
+            return 0;
+          } catch (error) {
+            io.err(
+              `${deadline.signal.aborted ? 'the daemon did not answer in time' : error instanceof Error ? error.message : String(error)}\n`,
+            );
+            return 1;
+          } finally {
+            done.abort();
+          }
+        },
         'agenda ls': item('ls', async (c, _args, f) => void (await c.list(f))),
         'agenda history': item('history', async (c, _args, f) => void (await c.history(f))),
         'agenda snooze <id>': item('snooze', async (c, [id], f) => void (await c.snooze(id as string, f))),

@@ -20,6 +20,7 @@ import type { Environment } from './credential.ts';
 const PLUGIN_ENV_NAMES = [
   'FY_SESSION_ID',
   'FY_SESSION_MODE',
+  'FY_SUB_FERRET',
   'FY_HYPERMEDIA',
   'FY_PACK',
   'FY_AGENDA',

@@ -21,6 +21,7 @@ import {
   COMPACTION_KEEP_LINES,
   COMPACTION_REABSORB_LINES,
   compactionKeepLines,
+  compactionPageTemplate,
   compactionReabsorbTemplate,
 } from '@ferretry/core-ferrets/contract';
 
@@ -38,8 +39,30 @@ export const CLAUDE_KEEP_LINES = COMPACTION_KEEP_LINES;
 
 const print = (lines: readonly string[], args: string): string => `printf '${lines.join('\\n')}\\n' ${args}; exit 0`;
 
-export const CLAUDE_REABSORB_COMMAND = print(CLAUDE_REABSORB_LINES, [SESSION, SESSION, SESSION].join(' '));
 export const CLAUDE_KEEP_COMMAND = print(CLAUDE_KEEP_LINES, '');
+
+/** How long the hook waits for `fy agenda all` (the command bounds its own reads at 3 s; `timeout` bounds a start that hangs). */
+const PAGE_WAIT_SECONDS = 4;
+
+/**
+ * The text after a compaction when Ferretry can print the ferret's topics and items: it asks `fy agenda all`, and prints
+ * the re-read lines around the page. A page that is empty, an `fy` that fails or does not answer in
+ * {@link PAGE_WAIT_SECONDS} prints today's sentence instead ({@link compactionReabsorbTemplate}). The hook always exits 0, so it
+ * never blocks the ferret, and what it prints is plain text (the page's own control characters are already replaced).
+ */
+const reabsorbCommand = (extras?: CompactionExtras): string => {
+  const { before, after } = compactionPageTemplate(extras);
+  const args = (count: number): string => Array.from({ length: count }, () => SESSION).join(' ');
+  const count = (lines: readonly string[]): number => lines.join('\n').split('%s').length - 1;
+  return [
+    `if command -v timeout >/dev/null 2>&1; then page="$(timeout ${PAGE_WAIT_SECONDS} fy agenda all 2>/dev/null)"; else page="$(fy agenda all 2>/dev/null)"; fi`,
+    `if [ -n "$page" ]; then printf '${before.join('\\n')}\\n' ${args(count(before))}; printf '%s\\n' "$page"; printf '${after.join('\\n')}\\n' ${args(count(after))}; exit 0; fi`,
+    print(compactionReabsorbTemplate(extras), args(3)),
+  ].join('; ');
+};
+
+/** The re-read hook with nothing added: the page when `fy agenda all` answers, today's sentence when it does not. */
+export const CLAUDE_REABSORB_COMMAND = reabsorbCommand();
 
 /**
  * The two hooks for ONE launch: with a plugin's `extras` (Board's task lines while Board is on) the payloads carry them,
@@ -53,7 +76,7 @@ export const claudeCompactionHooks = (extras?: CompactionExtras) => ({
       hooks: [
         {
           type: 'command',
-          command: print(compactionReabsorbTemplate(extras), [SESSION, SESSION, SESSION].join(' ')),
+          command: reabsorbCommand(extras),
         },
       ],
     },
