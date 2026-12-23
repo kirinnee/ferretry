@@ -90,13 +90,14 @@ describe('ferrets.file-open', () => {
     expect(shown(renderer)).toBe('none');
   });
 
+  // A ferret nobody asked for: a panel that mounts right after another test's request for the same id would (rightly) hear it.
   it('should refuse an absolute path, a climb, a backslash, a NUL or no ferret before requesting anything', () => {
-    const renderer = render(<Listener ferretId="f1" />);
+    const renderer = render(<Listener ferretId="f3" />);
     const opener = createFileOpen(client);
     const answers: boolean[] = [];
     run(() => {
       for (const path of ['/etc/passwd', '../x', 'a/../../x', 'a\\b', 'a\u0000b', ''])
-        answers.push(opener.open('f1', path));
+        answers.push(opener.open('f3', path));
       answers.push(opener.open('', 'src/a.ts'));
     });
     expect(answers.every(answer => !answer)).toBeTrue();
