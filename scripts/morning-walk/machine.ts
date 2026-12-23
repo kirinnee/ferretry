@@ -1991,6 +1991,111 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
       },
     );
 
+  // ── S54: asks over the swap (A2) and answered in OWN WORDS (A1) ─────────────────────────────────────────────────────────────────
+  // run on the OLD build with --swap-bin <new build>: two asks are raised before the swap; one is pressed IN the swap moment; the other is
+  // opened and answered in own words after it
+  if (wanted('S54'))
+    await rig.step(
+      'S54',
+      `ASKS OVER THE SWAP: one open, one answered in the very moment; own words (${STANDIN})`,
+      async api => {
+        const raise = async (name: string, title: string): Promise<string> => {
+          const id = await rig.startFerret(m, { name, brief: 'You are the lead. Wait for instructions.' });
+          api.check(await waitReady(rig, m, id), `${name} ${id} is up`);
+          await sleep(6000);
+          await rig.sayAs(
+            m,
+            id,
+            `RUN: sh -c 'fy agenda add --title "${title}" --premise "Needs a pick before the release" --context "Blue is calmer, green is louder" --option Blue --option Green "Which colour for ${title}?"; echo raised; sleep 100'`,
+          );
+          return id;
+        };
+        const askA = await raise('Asker Alpha', 'Badge colour A');
+        const askB = await raise('Asker Beta', 'Badge colour B');
+        await sleep(14_000);
+        const home = `${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`;
+        await phone.page.goto(home, { waitUntil: 'domcontentloaded' });
+        await sleep(4500);
+        api.seen(`[390] BEFORE the swap (old build) the list: ${flat(await bodyText(phone)).slice(0, 420)}`);
+        api.picture(await rig.shot(phone, 'S54-before-swap-list'));
+        // open B on the desk page and put the pointer on the choice, ready to press
+        await desk.page.goto(home, { waitUntil: 'domcontentloaded' });
+        await sleep(4500);
+        await desk.page
+          .getByText(/Badge colour B/u)
+          .first()
+          .click({ timeout: 8000 })
+          .catch(e => rig.log(`open B: ${String(e).slice(0, 80)}`));
+        await sleep(3000);
+        const pressB = desk.page.getByRole('button', { name: 'Green', exact: true }).first();
+        api.seen(`B open on the old build, a Green button: ${await pressB.isVisible().catch(() => false)}`);
+        // the swap and the press in the same moment
+        const t0 = Date.now();
+        const pressed = pressB.click({ timeout: 4000 }).then(
+          () => `pressed after ${Date.now() - t0} ms`,
+          e => `press failed: ${String(e).slice(0, 80)}`,
+        );
+        await rig.restartMachine(m, { swapBinary: true });
+        api.seen(`swap done in ${Date.now() - t0} ms; the press: ${await pressed}`);
+        await sleep(8000);
+        // what the machine says about B and A now
+        await desk.page.goto(home, { waitUntil: 'domcontentloaded' });
+        await sleep(5000);
+        api.seen(`[1280] list after the swap (new build): ${flat(await bodyText(desk)).slice(0, 500)}`);
+        api.picture(await rig.shot(desk, 'S54-after-swap-list'));
+        await phone.page.goto(home, { waitUntil: 'domcontentloaded' });
+        await sleep(4500);
+        api.picture(await rig.shot(phone, 'S54-after-swap-list'));
+        const bLeft = /Badge colour B/u.test(await bodyText(phone));
+        api.seen(`B still listed after the swap and the press: ${bLeft}`);
+        // A: the old ask opens on the new page, 390 first, and is answered in OWN WORDS
+        await phone.page
+          .getByText(/Badge colour A/u)
+          .first()
+          .click({ timeout: 8000 })
+          .catch(e => rig.log(`open A: ${String(e).slice(0, 80)}`));
+        await sleep(3500);
+        api.seen(
+          `[390] A (raised on the old build) opens on the new page: ${flat(await bodyText(phone)).slice(0, 700)}`,
+        );
+        api.picture(await rig.shot(phone, 'S54-A-open-390'));
+        const box = phone.page.getByRole('textbox').last();
+        await box.click({ timeout: 6000 }).catch(e => rig.log(`box: ${String(e).slice(0, 80)}`));
+        await box.fill('Make it teal, like the sea at dawn').catch(e => rig.log(`fill: ${String(e).slice(0, 80)}`));
+        api.picture(await rig.shot(phone, 'S54-A-own-words-typed'));
+        await phone.page.keyboard.press('Enter').catch(() => undefined);
+        await sleep(3000);
+        api.seen(`[390] right after sending own words: ${flat(await bodyText(phone)).slice(0, 500)}`);
+        api.picture(await rig.shot(phone, 'S54-A-own-words-sent'));
+        // each ferret gets its answer ONCE; its turn must end first
+        const mine = (t: string): boolean => /teal, like the sea/u.test(t) && !/RUN: /u.test(t);
+        const gotA = await rig.waitFor(
+          'Alpha receives the own words',
+          () => userTurnsOf(m, askA).some(mine),
+          200_000,
+          2500,
+        );
+        await sleep(8000);
+        const countA = userTurnsOf(m, askA).filter(mine).length;
+        api.check(gotA && countA === 1, `Alpha's pane received the own words exactly once (found ${countA})`);
+        const namesAsk = userTurnsOf(m, askA)
+          .filter(mine)
+          .some(t => /Badge colour A|Which colour for Badge colour A/u.test(t));
+        api.seen(
+          `the message to Alpha names the ask: ${namesAsk}; text: ${(userTurnsOf(m, askA).find(mine) ?? '').slice(0, 300).replace(/\s+/gu, ' ')}`,
+        );
+        const isB = (t: string): boolean =>
+          /Green|chose|answered/iu.test(t) && /Badge colour B/u.test(t) && !/RUN: /u.test(t);
+        const countB = userTurnsOf(m, askB).filter(isB).length;
+        api.seen(`Beta (answered in the swap moment): messages naming its answer: ${countB}`);
+        api.check(countB <= 1, `Beta never gets its swap-moment answer twice (found ${countB})`);
+        await phone.page.goto(home, { waitUntil: 'domcontentloaded' });
+        await sleep(4500);
+        api.seen(`[390] list at the end: ${flat(await bodyText(phone)).slice(0, 420)}`);
+        api.picture(await rig.shot(phone, 'S54-end-list'));
+      },
+    );
+
   // ── S12 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
   if (wanted('S12'))
     await rig.step(
