@@ -6,12 +6,22 @@
 import { describe, it, setDefaultTimeout } from 'bun:test';
 import { readdir, readFile, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { createRequire } from 'node:module';
+import { dirname } from 'node:path';
 import type { Page } from 'playwright-core';
+import { runStyleBuild } from '../../../plugins/conversation/app/vite-durian.ts';
 import { settled, visualScene } from '../support/browser/index.ts';
 
 setDefaultTimeout(240_000);
 const here = new URL('./fixtures/', import.meta.url).pathname;
 const scene = visualScene({ entry: join(here, 'zz-paint-scene.tsx'), server: true, shots: 'PAINTSHEET' });
+const durianStyles = runStyleBuild(
+  dirname(
+    createRequire(new URL('../../../plugins/conversation/package.json', import.meta.url).pathname).resolve(
+      'durian-hypermedia/package.json',
+    ),
+  ),
+);
 const outDir = process.env.FY_PAINTSHEET_SHOTS_DIR ?? '';
 
 const trials = (await readdir(here)).filter(f => /^zz-paint-trial-.*\.css$/u.test(f)).map(f => f.slice(14, -4));
@@ -58,6 +68,7 @@ const draw = async (
 ) => {
   const extra = 'extra' in s ? s.extra : '';
   await run.goto(`${s.path}?style=paint&palette=watercolour&mode=${scheme}${extra}`);
+  await page.addStyleTag({ content: durianStyles });
   await page.waitForSelector(s.ready, { timeout: 60_000 });
   await settled(page);
   // the phone list has no chosen row (the page is the list); mark mika's so the chosen look can be judged
