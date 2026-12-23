@@ -2,14 +2,6 @@
   min-width: 0;
   container-type: inline-size;
 }
-.fy-a2m > :not(summary) {
-  margin-top: var(--gap-md);
-}
-.fy-a2m > summary {
-  cursor: pointer;
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-}
 .fy-a2m h4 {
   margin: var(--gap-md) 0 var(--gap-xs);
   color: var(--muted);

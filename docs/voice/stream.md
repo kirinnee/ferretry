@@ -126,7 +126,7 @@ closes an open stream at once** (4401). `contract/stream.ts` is the wire; `daemo
   floor is the decode itself (about 1.7 s for 5 s), which the offline engine cannot hide the way the browser's
   `beginFinish()` hides a streaming one. **On a busy machine** (the real engine and the stream pinned to 2 CPUs shared with 4
   busy loops, `clip-5s`, 12 runs each): **0 of 12 turns sent before, 12 of 12 after** (before, every run lost the turn as
-  `engine_behind`: an interim decode over 2 s counted as unseen audio); last word → sent was about 3.3 s there. A longer turn is decoded at the pause as before. The message is sent **as soon as it is ready**, as the person's own
+  `engine_behind`: an interim decode over 2 s counted as unseen audio; since the late-turn change a late turn is sent late, see "A late turn" below); last word → sent was about 3.3 s there. A longer turn is decoded at the pause as before. The message is sent **as soon as it is ready**, as the person's own
   message through Conversation's send, prefixed `(voice) `, with the stable id `<streamId>:<turn>`. A turn is handed over
   once; a refused or failed send is reported, never repeated by the stream.
 - **Entering voice mode tells the ferret, once per chat.** A `chat` start MAY carry `session`, a name the page mints when voice
@@ -168,12 +168,28 @@ closes an open stream at once** (4401). `contract/stream.ts` is the wire; `daemo
   the settled words end (on the decoder's 80 ms frame grid) and keeping only the words the engine's own token times put after
   that point, so no word is doubled or erased. An engine that reports no word times decodes the whole turn instead. An
   interim decode that took over 1 s makes the next tick wait. **WebAssembly** (5 s of speech decodes in about 1.9 s, above) keeps the 5 s cap and
-  its last words until the final decode. Past that the final decode has 5 s plus half the audio's length. **Interim words and the early decode are best-effort**: while one
+  its last words until the final decode. Past that the final decode has 20 s plus half the audio's length. **Interim words and the early decode are best-effort**: while one
   runs the VAD cannot look, so the audio that arrived meanwhile is scanned in full afterwards (no voice is skipped, the
   pause is still heard) and is not counted as unseen; the engine is then left alone for as long as that decode took (a
   busy engine skips interim words, it never queues them); one that runs over its budget is dropped, not a lost turn.
-- **Fails out loud.** More than 2 s of audio the VAD itself has not had (`engine_behind`) or a FINAL decode over its
-  budget (`engine_timeout`) loses that turn, with a sentence; three lost turns in a row end the stream (`engine_overloaded`, 4450). A speech host that cannot load speech
+- **A late turn is sent late, whole, and said out loud.** On the WebAssembly engine the pause check and the decode share ONE thread, so a
+  live-words decode that is running holds the pause check back; the sound is all in the buffer, only the check is late. The turn waits for it: up to
+  **20 s** of sound the VAD has not had (`BEHIND`), and a final decode of **20 s plus half the turn** (`FINAL_BASE_MS`). The buffer's cap is a whole turn
+  plus that wait (**140 s**, 9 MB; the buffer grows by doubling to the same 160 s block as before). One 5 s sentence, last word → send, by decode time over sound
+  time: 0.36: 3.8 s (as before); 0.6: 4.8 s; 1.0: 10 s; 1.5: 10.8 s; 2.0: 16.2 s; 3.0: 29 s (before: lost, or only its end sent). Two 5 s sentences 2 s apart at 1.2 are both sent, in order.
+  - **Never a turn without its beginning.** A turn given up while the person is speaking (`engine_behind`) skips the rest of that sentence until a real pause
+    (`headless`): up to the FIRST pause (the pause length) between two stretches of voice in what is looked at, or a gap a mute left, and what follows is a new sentence
+    that is looked at at once, even when the look was slow; a mute ends the sentence (what follows it is whole). The old silent 5 s cuts are gone. A final decode that fails
+    keeps the sound that came after it: that is a new sentence. Sound dropped at the buffer's cap fails the turn too (never sent with a hole). Long-waiting
+    sound that holds only silence is not a lost turn.
+  - **Said while it waits.** A page that sent `behind: 1` in its start record (like `timeline: 1`; both are inside the contract hash, so an older page or daemon never opens the stream) gets
+    `behind: true` in the snapshot while more than 2 s of the open turn's sound is not looked at yet or its final decode has run more than 2 s; it is absent otherwise
+    (a stored page never sees it). The Talk button says "Still working on what you said. It will be sent. No need to repeat it.", the call bar "Catching up", and the link switch does not
+    count it as a bad connection.
+  - **What happens to a late turn.** The person goes on speaking: the sound waits (two messages in order with a pause between, one without). Mutes: what was said before the mute is still sent, late.
+    Two sentences said during ONE long wait (a long final decode) are sent as ONE message after the first: nothing is lost, they are not split at the pause. Ends the call or the page goes: it is NOT sent, as before, and if the last snapshot said `behind` the notice says "Your last words were not sent."
+- **Fails out loud.** More than 20 s of audio the VAD itself has not had (`engine_behind`) or a FINAL decode over its
+  budget (`engine_timeout`) loses that turn, with a sentence ("That was not sent. Please say it again."); three lost turns in a row end the stream (`engine_overloaded`, 4450). A speech host that cannot load speech
   ends it at once (`voice_not_ready` or `engine_failed`). Audio is never silently skipped inside a turn. Only the engine's
   public API is used: the load generation and the idle unload are the engine's own, and a load superseded by an unload is
   asked again once.
