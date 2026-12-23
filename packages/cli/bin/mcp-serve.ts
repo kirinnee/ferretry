@@ -18,6 +18,7 @@ import pkg from '../package.json' with { type: 'json' };
 import { daemonAddressing, openFerretConnection, restartWaiting } from '../src/adapters/daemon/ferret-connection.ts';
 import { RunRecordDaemonHealth } from '../src/adapters/daemon/health.ts';
 import { ConsoleIo } from '../src/adapters/terminal/console-io.ts';
+import { exitNow } from '../src/adapters/terminal/exit-now.ts';
 import { serveHalf, toolDoor } from '../src/generated/slim.ts';
 import { type ClientDeps, ensureAllowed } from '../src/lib/client.ts';
 import { paneCredential } from '../src/lib/credential.ts';
@@ -32,17 +33,6 @@ import { buildRefusalOf, SUCCESSOR_ENV, successorCommand } from '../src/lib/tool
 
 /** The plugin whose half this is: the id the guard checks first, with the tool's own owner. */
 const SERVE_PLUGIN = 'mcp';
-
-/** Ends the process at once with `code`, once what was said on both channels has been written (an answer is never cut). */
-async function exitNow(code: number): Promise<never> {
-  // A reader that is stuck must not keep this process: each channel is waited for at most 2 s.
-  const flushed = async (stream: NodeJS.WriteStream): Promise<void> => {
-    await Promise.race([new Promise<void>(resolve => stream.write('', () => resolve())), Bun.sleep(2_000)]);
-  };
-  await flushed(process.stdout);
-  await flushed(process.stderr);
-  process.exit(code);
-}
 
 /** Runs `fy mcp serve`; `argv` is `process.argv`. Returns the exit code. */
 export async function execute(argv: readonly string[]): Promise<number> {
