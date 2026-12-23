@@ -40,3 +40,32 @@ test('a ledger inserted inside a piece and a changed row preserve the other piec
   expect(after.flatMap(piece => piece.items)).toHaveLength(101);
   expect(model.project([], [])).toEqual([]);
 });
+
+test('no piece is opened twice, whatever lands, moves or is loaded above, and every row is in one piece', () => {
+  // A small fixed generator: the same chats every run.
+  let seed = 7;
+  const pick = (below: number): number => {
+    seed = (seed * 48_271) % 2_147_483_647;
+    return seed % below;
+  };
+  for (let chat = 0; chat < 60; chat++) {
+    const model = new TranscriptPieces();
+    let entries = rows(1_000, 1_020 + pick(20));
+    let next = 2_000;
+    let oldest = 1_000;
+    for (let step = 0; step < 12; step++) {
+      const at = pick(entries.length);
+      const kind = pick(4);
+      if (kind === 0) entries = [...rows(oldest - 40, oldest), ...entries];
+      if (kind === 0) oldest -= 40;
+      if (kind === 1) entries = [...entries.slice(0, at), ...rows(next, next + 1 + pick(40)), ...entries.slice(at)];
+      if (kind === 2) entries = [...entries.slice(0, at), ...entries.slice(at + 1), entries[at] as TranscriptEntry];
+      if (kind === 3) entries = [...entries, ...rows(next, next + 1 + pick(3))];
+      next += 100;
+      const items = transcriptItems(entries);
+      const pieces = model.project(items, agentRuns(items));
+      expect(new Set(pieces.map(piece => piece.id)).size).toBe(pieces.length);
+      expect(pieces.flatMap(piece => piece.items.map(item => item.entry.id))).toEqual(entries.map(entry => entry.id));
+    }
+  }
+});
