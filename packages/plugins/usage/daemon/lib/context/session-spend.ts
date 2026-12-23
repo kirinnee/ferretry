@@ -165,11 +165,6 @@ export class SessionSpendReader {
     return this.#entries.get(session)?.windows;
   }
 
-  /** The one model a session's requests ran on, as last read (`undefined`: more than one, or not all still on record). */
-  modelOf(session: string): string | undefined {
-    return this.#entries.get(session)?.model;
-  }
-
   /**
    * What a session spent, read to its END now and not by the background reader's queue: the Insights index asks this of a finished
    * ferret, once, and wants a figure or a refusal, never a 'not read yet'. It takes the same bites with the same fold as the

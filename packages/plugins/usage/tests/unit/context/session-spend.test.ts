@@ -609,13 +609,17 @@ describe('session spend, read to its end for the Insights index', () => {
       yieldToLoop: async () => undefined,
     });
 
-  test('a whole transcript gives its figure, and the model it ran on is answered from memory', async () => {
-    const reader = readerOver(() => ({ status: 'read', fold: foldAt(10, 10), limited: false, stalled: false }));
-    expect(reader.modelOf('s')).toBeUndefined();
+  test('a whole transcript gives its figure and the one model its requests ran on', async () => {
+    const oneModel: FerretFold = {
+      ...foldAt(10, 10),
+      windows: { 'work|2026-12-20T00:00|claude-sonnet-5-5': { calls: 2, micros: 5, unpricedCalls: 0 } },
+      totals: { ...emptyFold().totals, calls: 2 },
+    };
+    const reader = readerOver(() => ({ status: 'read', fold: oneModel, limited: false, stalled: false }));
     const whole = await reader.readWhole('s', CATALOG);
     expect(whole.spend).toMatchObject({ status: 'read' });
+    expect(whole.model).toBe('claude-sonnet-5-5');
     expect(whole.toEnd).toBeUndefined();
-    expect(reader.modelOf('s')).toBeUndefined();
     expect(reader.reachedEndOf('s')).toBe(true);
   });
 
