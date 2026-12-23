@@ -310,6 +310,7 @@ public by accident. It runs in four places, because a commit made by plumbing (`
 - **Said, never silent:** a file the guard cannot compare is named: `not compared: <path> (binary)`, a file with more than 200000 added lines or
   a line over 20000 characters, and a home file that is too large, binary or unreadable. A refusal about a message or a ref name says
   `commit-message:<line>`, `tag-message:<line>` or `ref-name <n>`, never the text or the name.
+- **A home folder that cannot be read** (for example `~/.claude/hooks`) is named: `not compared: <folder> (cannot be read)`.
 - **No files at all** (another person's computer, CI, a server): passes silently. Some files unreadable: `not compared: <file>`
   and it goes on. None of the files that exist readable: it refuses (exit 2), because it compared nothing.
 - **A false alarm:** change the line. If it really is the repo's own text, the lead decides, and
@@ -320,4 +321,9 @@ public by accident. It runs in four places, because a commit made by plumbing (`
 - **Declared gaps:** a changed or shortened sentence passes (it catches copies, not paraphrases). `git push` with several refs at
   once: pre-commit hands a `pre-push` hook only the **first** ref, so only that one is judged (the repo's own tools push one ref per
   call; `no-home-content.sh --push <remote>` judges every ref git gives it, for a caller that reads them; the launcher change is
-  its own piece). `--no-verify` skips the hooks; the guard in `server-commit.sh` and the round tool does not depend on them.
+  its own piece). **A push with no new commit** (a tag, or a new branch name, on a commit that is already public) does not run the
+  `pre-push` hook at all: pre-commit skips it when nothing is new, so the message of that tag and that branch name are judged only by
+  `--push`, by `server-commit.sh` and by the round tool. When pre-commit gives no `TO_REF` (a commit without a parent, a push by address),
+  the hook takes the tip from the local ref and leaves out what any remote has; if it can tell nothing at all it refuses (exit 2), it never
+  says "nothing to push". A `#` line of a finished commit or tag message counts (git keeps it); only a message FILE skips `#` lines and
+  stops at the scissors line of `git commit -v`. `--no-verify` skips the hooks; the guard in `server-commit.sh` and the round tool does not depend on them.

@@ -70,11 +70,17 @@ const FOLDERS: readonly (readonly [string, number])[] = [
   ['.ferretry5/config/codex/hooks', 1],
 ];
 
-const listFolder = (dir: string, depth: number, seen: Set<string>): string[] => {
+/** A folder that is there but cannot be read is named, not passed in silence (a missing one is simply not there). */
+const refuse = (error: unknown, dir: string, bad: string[]): void => {
+  if ((error as { code?: string }).code !== 'ENOENT') bad.push(dir);
+};
+
+const listFolder = (dir: string, depth: number, seen: Set<string>, bad: string[]): string[] => {
   let real: string;
   try {
     real = realpathSync(dir);
-  } catch {
+  } catch (error) {
+    refuse(error, dir, bad);
     return [];
   }
   if (seen.has(real)) return [];
@@ -82,7 +88,8 @@ const listFolder = (dir: string, depth: number, seen: Set<string>): string[] => 
   let names: string[];
   try {
     names = readdirSync(dir).sort();
-  } catch {
+  } catch (error) {
+    refuse(error, dir, bad);
     return [];
   }
   const out: string[] = [];
@@ -96,15 +103,16 @@ const listFolder = (dir: string, depth: number, seen: Set<string>): string[] => 
       continue;
     }
     if (stat.isDirectory()) {
-      if (depth > 1) out.push(...listFolder(path, depth - 1, seen));
+      if (depth > 1) out.push(...listFolder(path, depth - 1, seen, bad));
     } else out.push(path);
   }
   return out;
 };
 
 /** Every home file the guard looks at, as absolute paths. Missing ones are not listed. */
-export const homeFiles = (home: string): string[] => {
+export const homeFiles = (home: string): { files: string[]; bad: string[] } => {
   const files: string[] = [];
+  const bad: string[] = [];
   for (const rel of FIXED) {
     const path = join(home, rel);
     try {
@@ -121,8 +129,8 @@ export const homeFiles = (home: string): string[] => {
     /* no folder */
   }
   const seen = new Set<string>();
-  for (const [folder, depth] of FOLDERS) files.push(...listFolder(join(home, folder), depth, seen));
-  return files;
+  for (const [folder, depth] of FOLDERS) files.push(...listFolder(join(home, folder), depth, seen, bad));
+  return { files, bad };
 };
 
 /** Reads every home file once into memory. Pure of side effects but reading. */
@@ -131,7 +139,15 @@ export const loadHome = (home: string): HomeLines => {
   const notCompared: { label: string; why: string }[] = [];
   let existing = 0;
   let read = 0;
-  for (const path of homeFiles(home)) {
+  const listed = homeFiles(home);
+  for (const dir of listed.bad) {
+    existing += 1;
+    notCompared.push({
+      label: dir.startsWith(`${home}/`) ? `~/${dir.slice(home.length + 1)}` : dir,
+      why: 'cannot be read',
+    });
+  }
+  for (const path of listed.files) {
     existing += 1;
     const label = path.startsWith(`${home}/`) ? `~/${path.slice(home.length + 1)}` : path;
     let text: string;
@@ -289,13 +305,22 @@ export const scanDiff = (diff: Iterable<string>, home: ReadonlyMap<string, strin
   return scanner.finish();
 };
 
-/** The lines of a commit or tag message that a home file holds (a `#` line is a comment git drops, so it is never public). */
-export const scanMessage = (text: string, home: ReadonlyMap<string, string>, commit: string, path: string): Hit[] => {
+/**
+ * The lines of a commit or tag message that a home file holds. A `#` line counts: `git commit -m` and a tag keep it. Only a message FILE
+ * (the editor's text, before git cleans it) skips them, and stops at the scissors line of `git commit -v`, which git drops too.
+ */
+export const scanMessage = (
+  text: string,
+  home: ReadonlyMap<string, string>,
+  commit: string,
+  path: string,
+  skipComments = false,
+): Hit[] => {
   const hits: Hit[] = [];
   const rows = text.split('\n');
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index] ?? '';
-    if (row.startsWith('#') || row.length > MAX_LINE) continue;
+    if ((skipComments && row.startsWith('#')) || row.length > MAX_LINE) continue;
     for (const form of forms(row)) {
       const label = home.get(form);
       if (label !== undefined) {
@@ -549,6 +574,8 @@ export const pushSources = async (stdin: string, remote: string): Promise<Source
     if (named(remoteRef)) refs.push(remoteRef);
     if (named(localRef) && !localRef.startsWith('refs/heads/')) refs.push(localRef);
     const kind = (await gitLines(['cat-file', '-t', local])).lines[0];
+    if (kind !== 'commit' && kind !== 'tag')
+      throw new Error(`a pushed ref points at ${kind ?? 'an object that is not here'}, which cannot be judged`);
     if (kind === 'tag') tags.push(local);
     if (!(await isCommit(local))) continue; // a tag of a tree, a note: no commit to read
     tips.push(local);
@@ -578,7 +605,8 @@ const messageHits = async (sources: Sources, home: ReadonlyMap<string, string>):
   }
   if (sources.messageFile !== undefined) {
     const own = (await sources.ownId?.()) ?? '';
-    hits.push(...scanMessage(readFileSync(sources.messageFile, 'utf8'), home, own, MESSAGE));
+    const text = readFileSync(sources.messageFile, 'utf8').split(/^# -+ >8 -+$/mu)[0] ?? '';
+    hits.push(...scanMessage(text, home, own, MESSAGE, true));
   }
   return hits;
 };
@@ -638,9 +666,59 @@ const where = (hit: Hit): string =>
 
 const token = (hit: Hit): string => `${hit.commit.slice(0, 12)}:${hit.path}:${hit.line}`;
 
+/**
+ * What pre-commit hands a pre-push hook: ONE ref, in PRE_COMMIT_*. It sets no TO_REF for a commit without a parent or a push by address, so
+ * then the tip is the local ref (a raw sha, a branch or a tag). Only a zero sha is a delete; nothing that says what is pushed cannot be
+ * judged (exit 2), never "nothing to push". A pushed tag's message is judged. What ANY remote has is left out when the push is by address.
+ */
+const prePushEnv = async (): Promise<Sources | undefined> => {
+  const to = process.env.PRE_COMMIT_TO_REF ?? '';
+  const from = process.env.PRE_COMMIT_FROM_REF ?? '';
+  const local = process.env.PRE_COMMIT_LOCAL_BRANCH ?? '';
+  const remoteBranch = process.env.PRE_COMMIT_REMOTE_BRANCH ?? '';
+  const remote = process.env.PRE_COMMIT_REMOTE_NAME ?? '';
+  if ((to !== '' && ZERO.test(to)) || local === '(delete)') return undefined; // a delete
+  const tip = to !== '' ? to : local;
+  if (tip === '') throw new Error('the pre-push hook was given nothing that says what is pushed');
+  const object = async (name: string): Promise<{ sha: string; kind: string | undefined }> => {
+    const named = await gitLines(['rev-parse', '--verify', '--quiet', name]);
+    const sha = named.lines[0] ?? '';
+    return { sha, kind: named.code === 0 ? (await gitLines(['cat-file', '-t', sha])).lines[0] : undefined };
+  };
+  const { sha, kind } = await object(tip);
+  if (kind !== 'commit' && kind !== 'tag')
+    throw new Error(`what is pushed is ${kind ?? 'not an object here'}, which cannot be judged`);
+  // A pushed tag's message is judged whichever of the two names pre-commit gave us holds the tag object.
+  const own = local === '' ? undefined : await object(local);
+  const tags = [
+    ...new Set([kind === 'tag' ? sha : '', own?.kind === 'tag' ? own.sha : ''].filter(name => name !== '')),
+  ];
+  const known = (await gitLines(['remote'])).lines;
+  const everywhere = known.includes(remote) ? [`--remotes=${remote}`] : ['--remotes'];
+  const exclude = from !== '' && !ZERO.test(from) && (await isCommit(from)) ? [from, ...everywhere] : everywhere;
+  const refs = [remoteBranch, local].filter(name => name !== '' && !/^[0-9a-f]{40}$/u.test(name));
+  return range([sha], exclude, { tags, refs });
+};
+
 const run = async (argv: readonly string[]): Promise<number> => {
   const mode = argv[0];
-  let sources: Sources | undefined;
+  let sources: Sources | undefined | 'usage';
+  try {
+    sources = await choose(mode, argv);
+  } catch (error) {
+    out(`no-home-content: cannot judge: ${error instanceof Error ? error.message : 'git failed'}`);
+    return 2;
+  }
+  if (sources === 'usage') {
+    out(USAGE);
+    return 2;
+  }
+  if (sources === undefined) return 0; // nothing to push
+  return report(sources);
+};
+
+const choose = async (mode: string | undefined, argv: readonly string[]): Promise<Sources | undefined | 'usage'> => {
+  let sources: Sources | undefined | 'usage';
   if (mode === '--staged') sources = staged();
   else if (mode === '--message-file' && argv[1] !== undefined) sources = messageFileSources(argv[1]);
   else if (mode === '--range' && argv[1]?.includes('..')) {
@@ -649,29 +727,14 @@ const run = async (argv: readonly string[]): Promise<number> => {
   } else if (mode === '--unpushed' && argv[1] !== undefined && argv.length > 2)
     sources = range(argv.slice(2), [`--remotes=${argv[1]}`]);
   else if (mode === '--push' && argv[1] !== undefined) sources = await pushSources(await Bun.stdin.text(), argv[1]);
-  else if (mode === '--pre-push-env') {
-    const to = process.env.PRE_COMMIT_TO_REF ?? '';
-    const from = process.env.PRE_COMMIT_FROM_REF ?? '';
-    const remote = process.env.PRE_COMMIT_REMOTE_NAME ?? 'origin';
-    if (to === '' || ZERO.test(to)) return 0;
-    const refs = [process.env.PRE_COMMIT_REMOTE_BRANCH ?? '', process.env.PRE_COMMIT_LOCAL_BRANCH ?? ''].filter(
-      name => name !== '' && !/^[0-9a-f]{40}$/u.test(name),
-    );
-    sources = range(
-      to === '' ? [] : [to],
-      from !== '' && !ZERO.test(from) ? [from, `--remotes=${remote}`] : [`--remotes=${remote}`],
-      {
-        refs,
-      },
-    );
-  } else if (mode === '--tree' && argv[1] !== undefined)
+  else if (mode === '--pre-push-env') sources = await prePushEnv();
+  else if (mode === '--tree' && argv[1] !== undefined)
     sources = await tree(argv[1], argv[2] === '--base' ? argv[3] : undefined);
-  else {
-    out(USAGE);
-    return 2;
-  }
-  if (sources === undefined) return 0; // nothing to push
+  else sources = 'usage';
+  return sources;
+};
 
+const report = async (sources: Sources): Promise<number> => {
   const home = loadHome(process.env.HOME ?? homedir());
   for (const skipped of home.notCompared) out(`not compared: ${skipped.label} (${skipped.why})`);
   if (home.existing === 0) return 0; // another person's computer, CI, a server: nothing to compare with
