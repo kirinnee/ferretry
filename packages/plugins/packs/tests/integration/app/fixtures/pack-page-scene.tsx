@@ -99,6 +99,9 @@ function makePack(): PackTable {
         row(42, a.id, 'ended', { depth: 2 }),
       );
       rows.push(row(50, b.id, 'running', { depth: 2 }), row(51, b.id, 'waiting', { depth: 2 }));
+      // One long branch: ten helpers under one ferret.
+      if (params.get('longbranch') === '1')
+        for (let i = 0; i < 10; i += 1) rows.push(row(70 + i, a.id, i % 4 === 0 ? 'waiting' : 'running', { depth: 2 }));
       const c = rows.find(r => r.parent === a.id && r.state === 'running') as PackRow;
       rows.push(row(60, c.id, 'running', { depth: 3 }), row(61, c.id, 'needs-you', { depth: 3 }));
     }

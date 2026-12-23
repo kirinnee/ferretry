@@ -10,11 +10,11 @@ import { type PackNode, toneOf } from '../../lib/pack-model.ts';
 export const CARD_W = 256;
 export const CARD_H = 100;
 /** The gap between two columns holds the line and the fold button that sits on the card's right edge. */
-export const COL_GAP = 44;
+export const COL_GAP = 24;
 const ROW_GAP = 12;
 export const PAD = 16;
 
-export interface LaidNode {
+interface LaidNode {
   readonly id: string;
   readonly x: number;
   readonly y: number;
@@ -47,11 +47,13 @@ export interface TreeLayout {
   readonly rails: readonly LaidRail[];
   readonly width: number;
   readonly height: number;
+  /** How many columns of helpers stand under "you are here" (1: the phone's folder form). */
+  readonly columns: number;
   /** How many cards the limit left out. */
   readonly cut: number;
 }
 
-const EMPTY: TreeLayout = { nodes: [], links: [], rails: [], width: 0, height: 0, cut: 0 };
+const EMPTY: TreeLayout = { nodes: [], links: [], rails: [], width: 0, height: 0, columns: 1, cut: 0 };
 
 /** What a folded card says: how many ferrets are under it at any depth, and whether one of them needs the reader. */
 export interface Below {
@@ -99,7 +101,6 @@ export function belowOf(nodes: ReadonlyMap<string, PackNode>): ReadonlyMap<strin
 /** The ferrets ABOVE "you are here" are small chips, not cards: a name and a dot, nothing more. */
 export const CHIP_W = 130;
 export const CHIP_H = 36;
-const CHIP_GAP = 36;
 
 /** The ids from `root` down to `here` (both included), following the children in `nodes`; empty when `here` is not below `root`. */
 export function pathTo(
@@ -124,14 +125,11 @@ export function pathTo(
   return path;
 }
 
-/** How the tree is drawn: ACROSS (children to the right of their parent) in a wide canvas, DOWN (children below it, indented) in a narrow one. */
-export type Direction = 'across' | 'down';
-
-/** A canvas narrower than this draws the tree downwards, like folders. */
-export const DOWN_BELOW = 640;
 /** What each level steps in by when the tree is drawn downwards. */
-export const INDENT = 24;
+export const INDENT = 32;
 const MAX_INDENT_LEVELS = 6;
+/** Where the rail leaves a card, from its left edge: the +N/− hangs under the card at this x. */
+export const RAIL_X = 24;
 
 /**
  * Lays out the tree under `root`, TOP-ALIGNED: a parent stands level with its FIRST child and the others go down from there, so
@@ -146,7 +144,8 @@ export function layoutTree(
   open: ReadonlySet<string>,
   limit = Number.POSITIVE_INFINITY,
   here?: string,
-  direction: Direction = 'across',
+  /** The width the canvas has: it decides how many columns of helpers there are (one on a phone). */
+  width = 0,
 ): TreeLayout {
   if (root === undefined || !nodes.has(root)) return EMPTY;
   const chain = pathTo(root, here, nodes);
@@ -165,10 +164,8 @@ export function layoutTree(
   }
   const drawn = new Set(queue.slice(0, limit));
   const kids = (id: string): readonly string[] => shownKids(id).filter(child => drawn.has(child));
-  const slot = new Map<string, number>();
   const depthOf = new Map<string, number>([[root, 0]]);
   const order: string[] = [];
-  let nextSlot = 0;
   // Iterative: a card is recorded when first met (tree order) and given its row once its children have theirs.
   const stack: { id: string; entered: boolean }[] = [{ id: root, entered: false }];
   while (stack.length > 0) {
@@ -184,66 +181,143 @@ export function layoutTree(
       continue;
     }
     stack.pop();
-    if (children.length === 0) {
-      slot.set(top.id, nextSlot);
-      nextSlot += 1;
-    } else slot.set(top.id, slot.get(children[0] as string) as number);
   }
   const isMore = (id: string): boolean => nodes.get(id)?.more !== undefined;
-  if (direction === 'down')
-    return downward(order, depthOf, chips, isMore, kids, wanted.size - drawn.size, depthOf.get(here ?? '') ?? 0);
-  // A column is as wide as what stands in it: the chain above is chips, the rest cards.
-  const columns = Math.max(...order.map(id => depthOf.get(id) ?? 0)) + 1;
-  const colX: number[] = [];
-  const colW = (depth: number): number => (depth < chips.size ? CHIP_W : CARD_W);
-  for (let depth = 0, x = PAD; depth < columns; depth += 1) {
-    colX.push(x);
-    x += colW(depth) + (depth < chips.size ? CHIP_GAP : COL_GAP);
-  }
-  const laid = order.map((id): LaidNode => {
-    const depth = depthOf.get(id) ?? 0;
-    const chip = chips.has(id);
-    const more = isMore(id);
-    const small = chip || more;
-    const row = PAD + (slot.get(id) ?? 0) * (CARD_H + ROW_GAP);
-    return {
-      id,
-      depth,
-      chip,
-      more,
-      w: small ? CHIP_W : CARD_W,
-      h: small ? CHIP_H : CARD_H,
-      x: colX[depth] as number,
-      y: small ? row + (CARD_H - CHIP_H) / 2 : row,
-    };
-  });
-  const at = new Map(laid.map(node => [node.id, node] as const));
+  const foldable = (id: string): boolean => (nodes.get(id)?.children.length ?? 0) > 0 && !chips.has(id);
+  return arranged(order, depthOf, chips, isMore, kids, wanted.size - drawn.size, here ?? root, width, foldable);
+}
+
+/** The gap between two columns of the grid (the cards' own padding holds the line and the fold button). */
+const GRID_GAP = 24;
+/** Between a card and the row of cards under it: room for the rail and an arrowhead. A card with ferrets under it has the +N/− hanging under it. */
+const RAIL_ROOM = 28;
+const gapUnder = (hasKids: boolean): number => (hasKids ? RAIL_ROOM : ROW_GAP);
+
+/**
+ * THE ONE LAYOUT, all sizes: the ferrets above as chips one under the other, then "you are here", and under it its helpers in a GRID,
+ * as many columns as fit `width` (one column is the phone's folder form). A helper that is open shows what it started BELOW it, in its
+ * own column, stepped in by `INDENT`, so opening only makes its row higher and pushes the rows under it down. More helpers than
+ * columns wrap into the next row; a trunk down the left margin joins the rows' rails.
+ */
+function arranged(
+  order: readonly string[],
+  depthOf: ReadonlyMap<string, number>,
+  chips: ReadonlySet<string>,
+  isMore: (id: string) => boolean,
+  kids: (id: string) => readonly string[],
+  cut: number,
+  hereId: string,
+  width: number,
+  foldable: (id: string) => boolean,
+): TreeLayout {
+  const hereDepth = depthOf.get(hereId) ?? 0;
+  const blocks = kids(hereId);
+  let extra = 0;
+  for (const id of order) extra = Math.max(extra, Math.min((depthOf.get(id) ?? 0) - hereDepth - 1, MAX_INDENT_LEVELS));
+  const pitch = CARD_W + GRID_GAP + extra * INDENT;
+  const fit = Math.floor((width - 2 * PAD + GRID_GAP) / pitch);
+  if (fit <= 1) return downward(order, depthOf, chips, isMore, kids, cut, hereDepth, foldable);
+  const cols = Math.max(1, Math.min(fit, blocks.length));
+  const cx = PAD + ((cols - 1) * pitch + CARD_W) / 2;
+  const laid: LaidNode[] = [];
   const links: LaidLink[] = [];
   const rails: LaidRail[] = [];
-  for (const parent of laid) {
+  let y = PAD;
+  const chain = order.filter(id => chips.has(id));
+  const stand = (id: string, x: number, top: number, depth: number, small: boolean): LaidNode => {
+    const node: LaidNode = {
+      id,
+      depth,
+      chip: chips.has(id),
+      more: isMore(id),
+      w: small ? CHIP_W : CARD_W,
+      h: small ? CHIP_H : CARD_H,
+      x,
+      y: top,
+    };
+    laid.push(node);
+    return node;
+  };
+  const column = (list: readonly LaidNode[]): void => {
+    for (let index = 1; index < list.length; index += 1) {
+      const above = list[index - 1] as LaidNode;
+      const below = list[index] as LaidNode;
+      links.push({ from: above.id, to: below.id, d: `M${cx} ${above.y + above.h}V${below.y - 1}` });
+    }
+  };
+  const standing: LaidNode[] = [];
+  for (const id of chain) {
+    const node = stand(id, cx - CHIP_W / 2, y, depthOf.get(id) ?? 0, true);
+    standing.push(node);
+    y += node.h + ROW_GAP;
+  }
+  const hereNode = stand(hereId, cx - CARD_W / 2, y, hereDepth, false);
+  standing.push(hereNode);
+  column(standing);
+  const rowCount = Math.ceil(blocks.length / cols);
+  const trunkX = PAD / 2;
+  const railYs: number[] = [];
+  let top = hereNode.y + hereNode.h + RAIL_ROOM;
+  const heads: LaidNode[][] = [];
+  const inside: LaidNode[] = [];
+  for (let row = 0; row < rowCount; row += 1) {
+    railYs.push(top - RAIL_ROOM / 2);
+    const heads_: LaidNode[] = [];
+    let tallest = 0;
+    blocks.slice(row * cols, (row + 1) * cols).forEach((blockId, col) => {
+      const x0 = PAD + col * pitch;
+      let at = top;
+      let gap = ROW_GAP;
+      const walk = [{ id: blockId, rel: 0 }];
+      while (walk.length > 0) {
+        const { id, rel } = walk.pop() as { id: string; rel: number };
+        const node = stand(id, x0 + Math.min(rel, MAX_INDENT_LEVELS) * INDENT, at, depthOf.get(id) ?? 0, isMore(id));
+        if (rel === 0) heads_.push(node);
+        else inside.push(node);
+        gap = gapUnder(foldable(id) && !node.more);
+        at += node.h + gap;
+        for (const child of [...kids(id)].reverse()) walk.push({ id: child, rel: rel + 1 });
+      }
+      tallest = Math.max(tallest, at - gap - top);
+    });
+    heads.push(heads_);
+    top += tallest + RAIL_ROOM;
+  }
+  // The rails: one stub under "you are here", one rail per row, a trunk down the left margin when there is more than one row.
+  const hx = cx;
+  const hereBottom = hereNode.y + hereNode.h;
+  heads.forEach((row, index) => {
+    const railY = railYs[index] as number;
+    const centres = row.map(node => node.x + node.w / 2);
+    const left = rowCount > 1 ? trunkX : Math.min(hx, ...centres);
+    const right = Math.max(hx * (index === 0 ? 1 : 0), ...centres);
+    const stub = index === 0 ? `M${hx} ${hereBottom}V${railY}` : '';
+    rails.push({ from: hereId, d: `${stub}M${left} ${railY}H${right}` });
+    for (const node of row)
+      links.push({ from: hereId, to: node.id, d: `M${node.x + node.w / 2} ${railY}V${node.y - 1}` });
+  });
+  if (rowCount > 1) rails.push({ from: hereId, d: `M${trunkX} ${railYs[0]}V${railYs[rowCount - 1]}` });
+  // Inside a block: the phone's folder form, a rail 12 px in from the parent's left edge and a tick into each child.
+  const at = new Map(laid.map(node => [node.id, node] as const));
+  for (const parent of [...heads.flat(), ...inside]) {
     const children = kids(parent.id)
       .map(child => at.get(child))
       .filter((child): child is LaidNode => child !== undefined);
-    const first = children[0];
     const last = children[children.length - 1];
-    if (first === undefined || last === undefined) continue;
-    const x1 = parent.x + parent.w;
-    const y1 = parent.y + parent.h / 2;
-    const railX = Math.round((x1 + first.x) / 2);
-    const yLast = last.y + last.h / 2;
-    // Out of the parent's right edge, down ONE common rail, a short tick into each child (its arrowhead points at the child).
-    rails.push({ from: parent.id, d: `M${x1} ${y1}H${railX}${yLast === y1 ? '' : `V${yLast}`}` });
+    if (last === undefined) continue;
+    const railX = parent.x + RAIL_X;
+    rails.push({ from: parent.id, d: `M${railX} ${parent.y + parent.h}V${last.y + last.h / 2}` });
     for (const child of children)
       links.push({ from: parent.id, to: child.id, d: `M${railX} ${child.y + child.h / 2}H${child.x - 1}` });
   }
-  const right = Math.max(...laid.map(node => node.x + node.w));
   return {
     nodes: laid,
     links,
     rails,
-    width: right + PAD,
-    height: PAD * 2 + Math.max(0, nextSlot - 1) * (CARD_H + ROW_GAP) + CARD_H,
-    cut: wanted.size - drawn.size,
+    columns: cols,
+    width: Math.max(...laid.map(node => node.x + node.w)) + PAD,
+    height: (blocks.length === 0 ? hereBottom : top - RAIL_ROOM) + PAD,
+    cut,
   };
 }
 
@@ -261,6 +335,7 @@ function downward(
   kids: (id: string) => readonly string[],
   cut: number,
   hereDepth: number,
+  foldable: (id: string) => boolean,
 ): TreeLayout {
   let cursor = PAD;
   const laid = order.map((id): LaidNode => {
@@ -277,7 +352,7 @@ function downward(
       x: PAD + Math.min(Math.max(0, depth - hereDepth), MAX_INDENT_LEVELS) * INDENT,
       y: cursor,
     };
-    cursor += node.h + ROW_GAP;
+    cursor += node.h + gapUnder(foldable(id) && !more);
     return node;
   });
   const at = new Map(laid.map(node => [node.id, node] as const));
@@ -289,7 +364,7 @@ function downward(
       .filter((child): child is LaidNode => child !== undefined);
     const last = children[children.length - 1];
     if (last === undefined) continue;
-    const railX = parent.x + INDENT / 2;
+    const railX = parent.x + RAIL_X;
     // A child that stands as far left as its parent (the chain of ferrets above, then "you are here"): an arrow straight down into it.
     const stepped = children.filter(child => child.x > railX);
     if (stepped.length > 0)
@@ -309,7 +384,11 @@ function downward(
     links,
     rails,
     width: Math.max(...laid.map(node => node.x + node.w)) + PAD,
-    height: cursor - ROW_GAP + PAD,
+    height:
+      cursor -
+      gapUnder(foldable(order[order.length - 1] as string) && !isMore(order[order.length - 1] as string)) +
+      PAD,
+    columns: 1,
     cut,
   };
 }
@@ -352,54 +431,21 @@ export function fitView(layout: TreeLayout, viewport: Size): View {
 const MARGIN = 16;
 
 /**
- * The view a tree OPENS at (and "Back to You are here" returns to): the whole tree when it fits at life size, else life size on
- * the asked ferret (`hereId`), in the middle of the window's height, and sideways so that it AND the ferret that started it are in
- * view: "you are here" AND its first child, whole; and as many of the ferrets above as then fit (the topmost one's left edge at the
- * window's left edge when everything fits, else the first child's right edge at the window's right edge, so the ferrets above slide out
- * at the LEFT and never the children at the right). "You are here" itself is never pushed out at the left.
+ * The view a tree OPENS at (and "Back to You are here" returns to): the whole tree when it fits at life size, else life size from
+ * the top, so the chips over "you are here" show — unless "you are here" and a row of helpers would then not fit; then it stands at the
+ * top and the chips are a drag above. A grid narrower than the window is centred; one column stands at the left edge.
  */
-export function openView(
-  layout: TreeLayout,
-  viewport: Size,
-  hereId: string | undefined,
-  direction: Direction = 'across',
-): View {
+export function openView(layout: TreeLayout, viewport: Size, hereId: string | undefined): View {
   const whole = fitView(layout, viewport);
   if (whole.scale >= READ_SCALE) return whole;
   const lead = layout.nodes.find(node => node.id === hereId);
   const scale = READ_SCALE;
-  if (direction === 'down') {
-    // Downwards: from the top, so the chips over "you are here" show, unless "you are here" and two more would then not fit; then it
-    // stands at the top and the chips are a drag above.
-    const rows = lead === undefined ? 0 : lead.y + 3 * (CARD_H + ROW_GAP);
-    return {
-      scale,
-      x: 0,
-      y: lead === undefined || rows * scale <= viewport.height ? 0 : Math.round(-(lead.y - PAD) * scale),
-    };
-  }
+  const rows = lead === undefined ? 0 : lead.y + CARD_H + RAIL_ROOM + CARD_H + 16;
   return {
     scale,
-    x: Math.round(openX(layout, viewport.width, lead, scale)),
-    // TOP-ALIGNED: the row of "you are here" is the first row in view, and the ferret that needs you stands beside it.
-    y: Math.round(lead === undefined ? 0 : -(lead.y - PAD) * scale),
+    x: layout.columns > 1 ? Math.round(Math.max(0, (viewport.width - layout.width * scale) / 2)) : 0,
+    y: lead === undefined || rows * scale <= viewport.height ? 0 : Math.round(-(lead.y - PAD) * scale),
   };
-}
-
-function openX(layout: TreeLayout, width: number, lead: LaidNode | undefined, scale: number): number {
-  if (layout.width * scale <= width) return Math.max(0, (width - layout.width * scale) / 2);
-  if (lead === undefined) return 0;
-  let top = lead;
-  for (;;) {
-    const up = layout.nodes.find(node => node.id === layout.links.find(link => link.to === top.id)?.from);
-    if (up === undefined) break;
-    top = up;
-  }
-  const firstChild = layout.nodes.find(node => node.id === layout.links.find(link => link.from === lead.id)?.to);
-  const right = (firstChild ?? lead).x + (firstChild ?? lead).w;
-  const everything = MARGIN - top.x * scale;
-  const slid = width - MARGIN - right * scale;
-  return Math.max((right - top.x) * scale + 2 * MARGIN <= width ? everything : slid, MARGIN - lead.x * scale);
 }
 
 /** Zooms by `factor` keeping the layout point under `anchor` (viewport coordinates) where it is. */
@@ -412,7 +458,7 @@ export function zoomAt(view: View, anchor: { readonly x: number; readonly y: num
 export const panBy = (view: View, dx: number, dy: number): View => ({ ...view, x: view.x + dx, y: view.y + dy });
 
 /** How much of a card must stand inside the window, each way, for the tree not to be lost: a real piece, not a pixel. */
-export const MIN_VISIBLE = 48;
+const MIN_VISIBLE = 48;
 
 /** Whether any card of `layout` shows at least a real piece (`MIN_VISIBLE` px each way, or all of a smaller card) at `view`. */
 export function cardInView(layout: TreeLayout, view: View, viewport: Size): boolean {

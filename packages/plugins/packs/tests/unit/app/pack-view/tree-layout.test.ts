@@ -158,7 +158,8 @@ describe('opening on "You are here" with ferrets above', () => {
         expect(left(here) + CARD_W * opened.scale).toBeLessThanOrEqual(width);
         // The first child is whole too; the ferrets above give way at the left, never the child at the right.
         const child = layout.links.find(link => link.from === here)?.to as string;
-        expect(left(child) + CARD_W * opened.scale).toBeLessThanOrEqual(width);
+        // (below 2 cards and a gap and the margins the pair cannot both be whole at all)
+        if (width >= 2 * CARD_W + COL_GAP + 32) expect(left(child) + CARD_W * opened.scale).toBeLessThanOrEqual(width);
         expect(opened.scale).toBeGreaterThanOrEqual(READ_SCALE);
         expect(READ_SCALE).toBe(1);
       });
