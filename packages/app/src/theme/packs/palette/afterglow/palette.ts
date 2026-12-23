@@ -10,6 +10,7 @@ export default {
     'viz-4': 'var(--src-computer)',
     'viz-5': 'color-mix(in srgb, var(--tool-bash), var(--tool-edit))',
     // Afterglow: dusk orange, rose and gold glows blended behind opaque, readable panels
+    veil: '55%', // Paint's text veil: this palette's light lies under small text, so the page colour covers more of it
     bg: '#fff6ef',
     surface: '#ffffff',
     'surface-2': '#fdebdf',
@@ -95,6 +96,7 @@ export default {
     'viz-1': 'var(--src-codex)',
     'viz-4': 'var(--src-computer)',
     'viz-5': 'color-mix(in srgb, var(--tool-bash), var(--tool-edit))',
+    veil: '55%', // same, dark
     bg: '#1a0d0a',
     surface: '#2a1712',
     'surface-2': '#38211a',
