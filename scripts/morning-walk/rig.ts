@@ -252,6 +252,12 @@ export async function startRig(options: RigOptions): Promise<Rig> {
   const shimDir = join(work, 'shim');
   mkdirSync(shimDir, { recursive: true });
   const shim = join(shimDir, 'claude');
+  const startDelay =
+    Number(
+      process.argv.includes('--start-delay')
+        ? process.argv[process.argv.indexOf('--start-delay') + 1]
+        : (process.env.MW_START_DELAY ?? 0),
+    ) || 0;
   // The daemon asks `claude --help` whether Auto permission mode exists (autoPermissionModeRefusal) before it starts an Auto ferret;
   // the shim answers that one question the way the real program words it, and runs the stand-in for everything else.
   writeFileSync(
@@ -263,6 +269,8 @@ export async function startRig(options: RigOptions): Promise<Rig> {
       `    printf 'Usage: claude [options] [command] [prompt]\\n\\nOptions:\\n  --permission-mode <mode>  Permission mode to use for the session (choices: "acceptEdits", "auto", "bypassPermissions", "default", "dontAsk", "plan")\\n  -v, --version  Output the version number\\n'`,
       '    exit 0 ;;',
       'esac',
+      // a real Claude Code needs seconds to show its prompt: --start-delay N (or MW_START_DELAY) makes the stand-in as slow to start
+      ...(startDelay > 0 ? [`sleep ${startDelay}`] : []),
       `exec '${process.execPath}' '${join(HERE, 'standin.ts')}' "$@"`,
       '',
     ].join('\n'),
