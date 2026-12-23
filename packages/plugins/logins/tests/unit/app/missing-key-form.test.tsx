@@ -169,7 +169,28 @@ describe('a login whose key is missing', () => {
     await view.unmount();
   });
 
-  it('says a refusal, keeps the box, and sends one key for two presses', async () => {
+  it('sends nothing when the secret store cannot be read: an unreadable store lists no names', async () => {
+    const calls: Call[] = [];
+    const { view, c, paste, button, save } = await page(
+      {
+        [LIST]: loginList(glm(['GLM_WORK'])),
+        [HELD]: { ...held(), health: 'damaged', diagnosis: 'Its file is not whole.' },
+        [FILE]: { name: 'GLM_WORK' },
+      },
+      calls,
+    );
+    await paste(KEY);
+    await until(() => !button().disabled, 'Save key, ready');
+    await save();
+    await until(() => c.querySelector('[data-login-missing-key] [data-change-refusal]') !== null, 'the sentence');
+    expect(c.querySelector('[data-change-refusal]')?.textContent).toBe(
+      'The secret store on this machine cannot be read, so nothing was saved. Its file is not whole.',
+    );
+    expect(posts(calls)).toEqual([]);
+    await view.unmount();
+  });
+
+  it('empties the box as the key is sent, says a refusal, and sends one key for two presses', async () => {
     const calls: Call[] = [];
     let release = (): void => undefined;
     const waiting = new Promise<void>(resolve => (release = resolve));
@@ -192,9 +213,15 @@ describe('a login whose key is missing', () => {
       press.click();
     });
     await until(() => posts(calls).length > 0, 'the request');
+    const box = must(c.querySelector<HTMLInputElement>('[data-login-missing-key] input'), 'the box');
+    expect(box.value).toBe('');
     release();
     await until(() => c.querySelector('[data-login-missing-key] [data-change-refusal]') !== null, 'the refusal');
+    expect(c.querySelector('[data-change-refusal]')?.textContent).toBe(
+      'This device may not. To try again, paste the key again.',
+    );
     expect(posts(calls)).toHaveLength(1);
+    expect(box.value).toBe('');
     expect(c.querySelector('[data-login-key-saved]')).toBeNull();
     expect(c.innerHTML).not.toContain(KEY);
     await view.unmount();

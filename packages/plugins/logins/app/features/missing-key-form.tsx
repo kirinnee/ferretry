@@ -1,7 +1,7 @@
 /**
  * The box a missing key is pasted into, on the login's own page: where "Add key" ends. One field for each secret the login names and
  * the Vault does not hold, its NAME already filled in. The key follows the one-click provider form's contract (`quick-key-form.tsx`):
- * typed into a hidden, uncontrolled field, read from it on submit, sent once to `POST /v1/secrets` and emptied, never put anywhere else.
+ * typed into a hidden, uncontrolled field, read from it on submit, emptied as it is sent once to `POST /v1/secrets`, never put anywhere else.
  * A name the Vault turns out to hold after all is left as it is: this form adds a missing key, it never replaces one.
  */
 
@@ -50,6 +50,7 @@ function MissingKeyForm({
     inFlight.current = true;
     setSaving(true);
     setRefusal(null);
+    let sent = false;
     try {
       const held = (await heldSecretNames(client)).has(name);
       const key = field.read().trim();
@@ -58,8 +59,12 @@ function MissingKeyForm({
         setRefusal('The box was emptied. Paste the key again.');
         return;
       }
-      if (!held) await saveSecret(client, name, key);
+      // Emptied as it is sent, not when the answer comes: a refusal or a lost answer leaves no key on the screen.
       field.clear();
+      if (!held) {
+        sent = true;
+        await saveSecret(client, name, key);
+      }
       onDone(
         held
           ? `${name} was already in the secret store, so the key you typed was not saved.`
@@ -69,7 +74,7 @@ function MissingKeyForm({
       );
       await reload();
     } catch (error) {
-      setRefusal(refusalSentence(error));
+      setRefusal(sent ? `${refusalSentence(error)} To try again, paste the key again.` : refusalSentence(error));
     } finally {
       inFlight.current = false;
       setSaving(false);

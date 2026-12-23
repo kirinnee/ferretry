@@ -15,12 +15,23 @@ import type { LoginsClient } from './client.ts';
 const PUT_ROUTE = 'POST /v1/secrets' as const;
 const LIST_ROUTE = 'GET /v1/secrets' as const;
 
+class SecretStoreUnreadable extends Error {
+  override readonly name = 'SecretStoreUnreadable';
+  constructor(diagnosis: string | undefined) {
+    super(
+      `The secret store on this machine cannot be read, so nothing was saved.${diagnosis === undefined ? '' : ` ${diagnosis}`}`,
+    );
+  }
+}
+
 /**
  * The names of the MACHINE's secrets the Vault holds: the ones a login reads and {@link saveSecret} writes. One project's or
- * one ferret's secret of the same name is another secret, and never counts. Never a value.
+ * one ferret's secret of the same name is another secret, and never counts. Never a value. A store that cannot be read
+ * lists nothing, which is not "holds nothing": that is refused, so no caller writes over a name it could not see.
  */
 export async function heldSecretNames(client: LoginsClient): Promise<ReadonlySet<string>> {
-  const { secrets } = SecretListSchema.parse(await client.call(LIST_ROUTE));
+  const { health, diagnosis, secrets } = SecretListSchema.parse(await client.call(LIST_ROUTE));
+  if (health !== 'ready') throw new SecretStoreUnreadable(diagnosis);
   return new Set(secrets.filter(secret => secret.scope === undefined).map(secret => secret.name));
 }
 
