@@ -80,11 +80,14 @@ test('a budget stops the ferrets on its login', async () => {
   if (!up.ready) throw new Error(`the daemon did not start: ${up.log}`);
   await call('PATCH', '/v1/security', { unlockOnOpen: false });
   fy(tree, ['secret', 'set', 'BUD_KEY'], `made-up-${crypto.randomUUID()}`);
+  const linked = fy(tree, ['runtime', 'link', 'claude-code', '--yes', '--name', 'cc-host']);
+  say(`runtime link -> ${linked.code}`);
   let r = fy(tree, ['login', 'add', 'claude-code', '--id', 'bud', '--no-sign-in', '--yes', '--env', 'ANTHROPIC_AUTH_TOKEN=${secret:BUD_KEY}', '--env', `ANTHROPIC_BASE_URL=http://127.0.0.1:${model.port}`]);
   say(`login add -> ${r.code} ${flat(r.out + r.err).slice(0, 160)}`);
 
   const start = async (name: string, prompt: string): Promise<{ id: string; status: number; text: string }> => {
     const s = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: 'bud', mode: 'auto', model: 'claude-sonnet-5-5', name, prompt });
+    if (s.status >= 300 && !name.startsWith('Late')) throw new Error(`${name} did not start: HTTP ${s.status} ${flat(s.text).slice(0, 500)}`);
     return { id: String(s.json?.id ?? ''), status: s.status, text: flat(s.text).slice(0, 400) };
   };
   const states = async (): Promise<Record<string, string>> => {
@@ -173,8 +176,8 @@ test('a budget stops the ferrets on its login', async () => {
     last = row;
     if (m.json?.budgets?.length > 0) first.meter ??= s();
     if (JSON.stringify(m.json?.budgets ?? '').includes('over_hard')) first.overHard ??= s();
-    if (st[ina.id] === 'stopped' || st[ina.id] === undefined) first.inaStopped ??= s();
-    if (st[bea.id] === 'stopped' || st[bea.id] === undefined) first.beaStopped ??= s();
+    if (st[ina.id] === 'stopped') first.inaStopped ??= s();
+    if (st[bea.id] === 'stopped') first.beaStopped ??= s();
     if (first.inaStopped !== undefined && first.beaStopped !== undefined) break;
     await sleep(2000);
   }

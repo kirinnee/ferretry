@@ -16,5 +16,5 @@ if [ ! -x "$CB/fyd" ]; then
 fi
 export UT_CBIN=$CB
 echo "##### BUDGET $NAME tree=$KEY sha=$SHA (compiled)"
-cd "$UT_TREES/wt-$KEY" && direnv exec . bun test --timeout 1500000 "$HERE/budget.test.ts" 2>&1 | grep -av '^direnv' | cut -c1-1900 | tee "$UT_ROOT/report.txt"
+cd "$UT_TREES/wt-$KEY" && direnv exec . bun test --timeout 1500000 "$HERE/budget.test.ts" 2>&1 | grep --line-buffered -av '^direnv' | stdbuf -oL cut -c1-1900 | tee "$UT_ROOT/report.txt"
 echo "exit ${PIPESTATUS[0]}"
