@@ -65,6 +65,26 @@ describe('judgePlugin (the client guard, §9.6)', () => {
     should(pausedSentence({ ok: false, reason: 'missing' }, 'Board', 'board', 'fy')).containEql('does not have Board');
     should(pausedSentence({ ok: false, reason: 'daemon-newer' }, 'Board', 'board', 'fy')).containEql('update fy');
   });
+
+  it('should never tell a ferret in its pane to restart the owner’s daemon or turn a plugin on, whatever the block', () => {
+    const blocks = [
+      { ok: false, reason: 'daemon-older' },
+      { ok: false, reason: 'daemon-newer' },
+      { ok: false, reason: 'missing' },
+      { ok: false, reason: 'off' },
+      { ok: false, reason: 'different' },
+      { ok: false, reason: 'core', core: 'gate', why: 'different' },
+      { ok: false, reason: 'core', core: 'gate', why: 'missing' },
+      { ok: false, reason: 'core', core: 'gate', why: 'off' },
+    ] as const;
+    for (const block of blocks)
+      for (const id of ['board', 'mail']) {
+        const said = (pausedSentence as (...args: unknown[]) => string)(block, 'Board', id, 'fy', true);
+        should(said).containEql('Tell your lead or the owner');
+        should(said).not.containEql('daemon restart');
+        should(said).not.containEql('plugin on');
+      }
+  });
 });
 
 describe('judgeCall (every core package first, §9.6)', () => {
