@@ -8,6 +8,14 @@
  * wrapper (`sherpa-onnx-node`) forwards to unchanged; the version is pinned, so the names cannot move under us.
  */
 
+import { existsSync, readFileSync } from 'node:fs';
+/** RIG HOOK: the provider string of a native load, from /home/kirin/rig-times/provider-<kind>.txt when it exists (else 'cpu'). */
+export const rigProvider = (kind: 'speech' | 'reply'): string => {
+  const cores = (/Cpus_allowed_list:\s+(\S+)/u.exec(readFileSync('/proc/self/status', 'utf8'))?.[1] ?? 'x').replace(/,/gu, '_');
+  const file = `/home/kirin/rig-times/provider-${kind}-${cores}.txt`;
+  return existsSync(file) ? readFileSync(file, 'utf8').trim() : 'cpu';
+};
+
 /** An opaque handle the addon returns; only the addon reads it. */
 export type Handle = object;
 

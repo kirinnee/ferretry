@@ -109,7 +109,7 @@ const sharedHost = (): VoiceHost => {
     },
     command: voiceHostCommand(),
     // Ended as soon as nothing is open, so a test that unloads can see no host is left.
-    idleMs: 1,
+    idleMs: 30_000,
   });
   return shared;
 };

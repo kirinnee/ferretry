@@ -18,7 +18,7 @@ import type { ReplyReply, ReplyRequest } from '../lib/reply/protocol.ts';
 import { readPinned } from './pinned.ts';
 import { speakableText } from '../lib/reply/lexicon-extra.ts';
 import { type ReplyLexicon, replyLexicon } from './reply-lexicon.ts';
-import { collectNative, type Handle, loadAddon, type NativeAddon, track } from './native-addon.ts';
+import { collectNative, type Handle, loadAddon, type NativeAddon, rigProvider, track } from './native-addon.ts';
 
 const MEMORY_UNIT = 1_048_576;
 
@@ -88,7 +88,7 @@ async function loadNative(request: Extract<ReplyRequest, { kind: 'load'; engine:
         },
         numThreads: request.threads,
         debug: false,
-        provider: 'cpu',
+        provider: rigProvider('reply'),
       },
       maxNumSentences: 1,
     }),

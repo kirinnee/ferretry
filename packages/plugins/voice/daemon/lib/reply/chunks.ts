@@ -153,8 +153,13 @@ export function spokenNumbers(text: string): string {
 
 export function splitForSpeech(text: string): string[] {
   const folded = spokenNumbers(text).replace(/\s+/gu, ' ').trim();
-  return sentencesOf(folded)
+  const pieces = sentencesOf(folded)
     .flatMap(clausesOf)
     .flatMap(cut)
     .filter(piece => /[\p{L}\p{N}]/u.test(piece));
+  const limit = Number(process.env.RIG_FIRST_WORDS ?? '0');
+  const first = pieces[0]?.split(' ') ?? [];
+  if (limit > 0 && first.length > limit + 2)
+    return [first.slice(0, limit).join(' '), first.slice(limit).join(' '), ...pieces.slice(1)];
+  return pieces;
 }

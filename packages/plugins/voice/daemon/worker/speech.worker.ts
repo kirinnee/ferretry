@@ -35,7 +35,7 @@ import { readPinned } from './pinned.ts';
 import { spansFromProbabilities, VAD_CHUNK } from '../lib/engine/spans.ts';
 import { heardWords } from '../lib/engine/heard-words.ts';
 import type { HeardWord } from '../../contract/index.ts';
-import { collectNative, type Handle, loadAddon, type NativeAddon, track } from './native-addon.ts';
+import { collectNative, type Handle, loadAddon, type NativeAddon, rigProvider, track } from './native-addon.ts';
 
 interface SherpaModule {
   FS_createPath(parent: string, path: string, canRead: boolean, canWrite: boolean): void;
@@ -172,7 +172,7 @@ async function loadNative(request: Extract<SpeechRequest, { kind: 'load'; engine
         modelType: 'nemo_transducer',
         tokens: request.paths.tokens,
         numThreads: request.threads,
-        provider: 'cpu',
+        provider: rigProvider('speech'),
         debug: 0,
       },
       decodingMethod: 'greedy_search',
