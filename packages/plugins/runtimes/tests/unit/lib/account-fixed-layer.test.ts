@@ -712,14 +712,12 @@ describe('hypermedia teaching', () => {
       '```tierlist',
       '```alignment',
       '```mermaid',
-      '```animation',
-      '`3d`',
       '@step',
-      ':::tabs',
-      ':::accordion',
       ':::human',
     ])
       should(teaching).containEql(part);
+    // The app still shows an animation, tabs and an accordion as code (held-fence-parse.ts), so none is taught.
+    for (const held of ['animation', ':::tabs', ':::accordion']) should(teaching).not.containEql(held);
     // Durian's `chart` fence and the `codewalk` are held as code, so neither is taught as a part (the chart that draws is the
     // fy-render one, which the prompt says in so many words).
     should(teaching).not.containEql('```chart');
