@@ -121,7 +121,7 @@ describe('leftCard: what is left', () => {
           id: 'cash',
           label: 'cash',
           email: undefined,
-          usage: { fiveHour: {}, weekly: {}, provider: provider({ balance: { amount: 102.82, currency: 'USD' } }) },
+          usage: { fiveHour: {}, weekly: {}, provider: provider({ balance: { amount: 12.4, currency: 'USD' } }) },
         }),
         used('full', 100, 40),
         out('gone'),
@@ -137,7 +137,7 @@ describe('leftCard: what is left', () => {
     expect(card.rows[0]?.state).toBeUndefined();
     expect(card.rows[1]?.week).toMatchObject({ left: 10 });
     expect(card.rows[1]?.week?.resets).toMatch(/^refills /);
-    expect(card.rows[4]).toMatchObject({ money: '$102.82 left' });
+    expect(card.rows[4]).toMatchObject({ money: '$12.40 left' });
     expect(card.rows[4]?.fiveHour).toBeUndefined();
   });
 
@@ -343,7 +343,7 @@ describe('What is left (home.left)', () => {
           id: 'cash',
           label: 'cash',
           email: undefined,
-          usage: { fiveHour: {}, weekly: {}, provider: provider({ balance: { amount: 102.82, currency: 'USD' } }) },
+          usage: { fiveHour: {}, weekly: {}, provider: provider({ balance: { amount: 12.4, currency: 'USD' } }) },
         }),
       ),
     );
@@ -351,7 +351,7 @@ describe('What is left (home.left)', () => {
     expect(view.container.querySelectorAll('.fy-hm__logins > li')).toHaveLength(2);
     expect(text().match(/% left/gu)).toHaveLength(1);
     expect(text()).toContain('85% left');
-    expect(text()).toContain('$102.82 left');
+    expect(text()).toContain('$12.40 left');
     expect(view.container.querySelector('a.fy-hm__link')?.getAttribute('href')).toEndWith('/settings/logins/logins');
     expect(text()).not.toContain('Show all');
     await view.unmount();

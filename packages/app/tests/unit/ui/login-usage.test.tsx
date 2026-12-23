@@ -20,9 +20,9 @@ describe('one login and what is left on it', () => {
   });
 
   test('a window nobody measured is left out: money and a note stand without a bar', async () => {
-    const view = await mount(<LoginUsage name="DeepSeek" money="$102.82 left" note="no usage data" />);
+    const view = await mount(<LoginUsage name="DeepSeek" money="$12.40 left" note="no usage data" />);
     expect(view.container.querySelector('.fy-usage-bar__track')).toBeNull();
-    expect(view.container.textContent).toBe('DeepSeek$102.82 leftno usage data');
+    expect(view.container.textContent).toBe('DeepSeek$12.40 leftno usage data');
     await view.unmount();
   });
 
