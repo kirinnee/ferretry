@@ -830,6 +830,88 @@ describe('a choice pressed in the chat’s question card', () => {
   });
 });
 
+describe('a choice pressed in the card of a question Claude’s pane showed', () => {
+  // Claude’s open question is stored as `pane:<hash>:<time>`; its call (toolu_…) lands in the transcript later.
+  const PANE = {
+    toolUseId: 'pane:abc123:1',
+    questions: [
+      { question: 'Ship it?', options: [{ label: 'Yes' }, { label: 'No' }], multiSelect: false },
+      { question: 'When?', options: [{ label: 'Now' }, { label: 'Later' }], multiSelect: false },
+    ],
+  };
+  const call = (
+    callId: string,
+    questions: string[],
+    answered = false,
+    firstLabels: string[] = ['Yes', 'No'],
+  ): TranscriptEntry => ({
+    id: `e-${callId}`,
+    kind: 'tool',
+    text: 'asked',
+    tools: [
+      {
+        key: `k-${callId}`,
+        callId,
+        use: {
+          name: 'AskUserQuestion',
+          input: {
+            questions: questions.map((question, index) => ({
+              question,
+              options: (index === 0 ? firstLabels : ['Now', 'Later']).map(label => ({ label })),
+            })),
+          },
+        },
+        ...(answered ? { result: { text: `"${questions[0]}"="Yes"` } } : {}),
+      },
+    ],
+  });
+  const waiting = { question: PANE, session: ferretView('shared', { state: { status: 'awaiting_question' } }) };
+  const choices = (page: ReturnType<typeof draw>) =>
+    page.root.findAll(node => node.type === 'button' && node.props.className === 'fy-question-card-choice');
+  const sends = (calls: unknown[]) =>
+    fakeClient({
+      [ANSWER]: call => {
+        calls.push(call.body);
+        return { ok: true };
+      },
+    });
+  const pickedIn = (page: ReturnType<typeof draw>) =>
+    page.root.findAllByType('input').map(input => input.props.checked);
+
+  test('the newest open call is the card: pressing picks in the form and sends nothing; an older card with the same words is a plain list', () => {
+    const sent: unknown[] = [];
+    const page = draw(
+      { ...waiting, entries: [call('toolu_old', ['Ship it?', 'When?']), call('toolu_new', ['Ship it?', 'When?'])] },
+      sends(sent),
+    );
+    expect(choices(page)).toHaveLength(4);
+    expect(choices(page).map(choice => textOf(choice))).toEqual(['Yes', 'No', 'Now', 'Later']);
+    expect(page.root.findAllByProps({ className: 'fy-question-card' })).toHaveLength(2);
+    run(() => choices(page)[1]?.props.onClick());
+    expect(drawerLine(page).props['aria-expanded']).toBe(true);
+    expect(pickedIn(page)).toEqual([false, true, false]);
+    // The second question of the same card steps the form to it.
+    run(() => choices(page)[2]?.props.onClick());
+    expect(pickedIn(page)).toEqual([true, false, false]);
+    expect(sent).toEqual([]);
+  });
+
+  test('no card is pressable when the newest call is answered, another one, or the words differ', () => {
+    for (const entries of [
+      [call('toolu_new', ['Ship it?', 'When?'], true)],
+      [call('toolu_new', ['Ship it?', 'When?']), call('toolu_next', ['Something else?'])],
+      [call('toolu_new', ['Deploy it?', 'When?'])],
+    ])
+      expect(choices(draw({ ...waiting, entries }))).toHaveLength(0);
+  });
+
+  test('a choice whose label the form does not hold stays a plain list, and the card says where to answer', () => {
+    const page = draw({ ...waiting, entries: [call('toolu_new', ['Ship it?', 'When?'], false, ['Yes', 'Nope'])] });
+    expect(choices(page).map(choice => textOf(choice))).toEqual(['Yes', 'Now', 'Later']);
+    expect(textOf(page.root.findByProps({ className: 'fy-question-card-hint' }))).toBe('Use Answer below.');
+  });
+});
+
 describe('the issue line', () => {
   test('renders the refresh error verbatim and never as a second live region', () => {
     const page = draw({ refreshError: 'Conversation issue: the daemon did not answer.' });

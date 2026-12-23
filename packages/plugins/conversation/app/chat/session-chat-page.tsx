@@ -60,6 +60,8 @@ import {
   questionAnswerApi,
 } from '../questions/question-form.tsx';
 import { QuestionDrawer, questionTopic } from '../questions/question-drawer.tsx';
+import { askedCallsOf } from './asked-calls.ts';
+import { pendingCardId } from '../questions/question-pick-model.ts';
 import { QuestionPickContext, type QuestionPickRequest, type QuestionPickValue } from '../questions/question-pick.tsx';
 import { ChatSearch, type ChatSearchPort } from '../search/chat-search.tsx';
 import { displayCallsign, isRecordedHarness } from '@ferretry/core-ferrets/contract';
@@ -341,13 +343,18 @@ export function SessionChatPage({
   // (the same tool-use id) on a ferret this device may answer is pressable; anything else gets no value, so no card button.
   const [pickRequest, setPickRequest] = useState<QuestionPickRequest | null>(null);
   const pickSeq = useRef(0);
+  // The press names the PENDING question's own id (the card's call id only says which card may be pressed).
   const pickChoice = useCallback(
-    (toolUseId: string, index: number, label: string) => {
-      if (question === null || !canControl || question.toolUseId !== toolUseId) return;
+    (index: number, label: string) => {
+      if (question === null || !canControl) return;
       pickSeq.current += 1;
-      setPickRequest({ seq: pickSeq.current, toolUseId, index, label });
+      setPickRequest({ seq: pickSeq.current, toolUseId: question.toolUseId, index, label });
     },
     [question, canControl],
+  );
+  const cardId = useMemo(
+    () => (question === null ? undefined : pendingCardId(question, askedCallsOf(shownEntries))),
+    [question, shownEntries],
   );
   const onPickTaken = useCallback(
     (seq: number) => setPickRequest(current => (current?.seq === seq ? null : current)),
@@ -355,8 +362,10 @@ export function SessionChatPage({
   );
   const lentPick = useMemo<QuestionPickValue | undefined>(
     () =>
-      question !== null && canControl ? { question, answerBelow: askId === undefined, pick: pickChoice } : undefined,
-    [question, canControl, askId, pickChoice],
+      question !== null && canControl
+        ? { question, cardId, answerBelow: askId === undefined, pick: pickChoice }
+        : undefined,
+    [question, cardId, canControl, askId, pickChoice],
   );
   // What the slot above the composer is handed. `live`: this page's ferret was read from the daemon and the latest
   // refresh did not fail, so a contributor never acts on an unread or stale turn.

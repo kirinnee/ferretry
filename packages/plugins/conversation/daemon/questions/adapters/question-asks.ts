@@ -131,6 +131,9 @@ export class QuestionAsks {
    */
   readonly #naming = new Set<QuestionEntry>();
 
+  /** The reconcile passes running now, each holding the questions closed since it began. */
+  readonly #passes = new Set<Set<QuestionEntry>>();
+
   /**
    * `refused` hears a raise the board refused, once. `permanent`: the question itself is wrong, so it is dropped (the
    * same question would be refused again). `for-now`: the board is full or busy, so the raise stays owed and is asked
@@ -221,6 +224,7 @@ export class QuestionAsks {
 
   async #closeEntry(entry: QuestionEntry, reason: QuestionCloseReason): Promise<void> {
     this.#naming.delete(entry);
+    for (const pass of this.#passes) pass.add(entry);
     // Whatever was owed to raise for it is moot now.
     this.#owed.delete(`raise:${entry}`);
     this.#waiting.delete(`raise:${entry}`);
@@ -260,6 +264,8 @@ export class QuestionAsks {
   /** Tries again what failed before; cheap (nothing is read) when nothing is owed. A failure stays owed. */
   async settle(): Promise<void> {
     for (const [key, owed] of [...this.#owed]) {
+      // Closed (or replaced by a newer failure) while an earlier one in this pass was waiting: it is no longer owed.
+      if (this.#owed.get(key) !== owed) continue;
       // A board that said "full" is asked again when it changes, not on every look.
       if (this.#waiting.has(key)) continue;
       try {
@@ -302,6 +308,17 @@ export class QuestionAsks {
    * cannot be read or a raise cannot be made; a card that cannot be closed is owed (see {@link settle}) and the pass goes on.
    */
   async reconcile(stored: ReadonlyMap<string, Question>): Promise<void> {
+    // The questions closed while this pass runs are over: the pass never raises them (it read them as stored earlier).
+    const closedDuring = new Set<QuestionEntry>();
+    this.#passes.add(closedDuring);
+    try {
+      await this.#reconcile(stored, closedDuring);
+    } finally {
+      this.#passes.delete(closedDuring);
+    }
+  }
+
+  async #reconcile(stored: ReadonlyMap<string, Question>, closedDuring: ReadonlySet<QuestionEntry>): Promise<void> {
     const wanted = new Set<string>();
     for (const [ferret, question] of stored) wanted.add(questionEntry(ferret, question.toolUseId));
     for (const ask of await this.#openCards()) {
@@ -313,6 +330,7 @@ export class QuestionAsks {
         // Owed by `#closeEntry`: the next settle closes it; the rest of the pass is not held up by one card.
       }
     }
-    for (const [ferret, question] of stored) await this.raise(ferret, question);
+    for (const [ferret, question] of stored)
+      if (!closedDuring.has(questionEntry(ferret, question.toolUseId))) await this.raise(ferret, question);
   }
 }

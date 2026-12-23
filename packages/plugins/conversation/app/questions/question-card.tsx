@@ -1,5 +1,6 @@
 import { Check, CircleHelp } from 'lucide-react';
-import { pickableChoice, useQuestionPick } from './question-pick.tsx';
+import { formLabelFor } from './question-pick-model.ts';
+import { useQuestionPick } from './question-pick.tsx';
 import './questions.css';
 
 /**
@@ -30,15 +31,19 @@ export interface QuestionCardProps {
 export function QuestionCard({ questions, toolUseId }: QuestionCardProps) {
   const open = questions.some(item => item.answer === undefined);
   const lent = useQuestionPick();
-  const isPending = open && toolUseId !== undefined && lent?.question.toolUseId === toolUseId;
+  // This card IS the pending question when the page names its call id (a pane question is matched there, not here).
+  const isPending = open && toolUseId !== undefined && lent?.cardId === toolUseId;
+  const formLabel = (index: number, item: AskedQuestion, label: string): string | undefined =>
+    isPending && lent !== undefined && item.answer === undefined
+      ? formLabelFor(lent.question, index, item.question, label)
+      : undefined;
   const stuck =
     isPending &&
     lent?.answerBelow === true &&
     questions.some(
       (item, index) =>
         item.answer === undefined &&
-        (item.options.length === 0 ||
-          item.options.some(option => !pickableChoice(lent, toolUseId, index, item.question, option.label))),
+        (item.options.length === 0 || item.options.some(option => formLabel(index, item, option.label) === undefined)),
     );
   return (
     <section
@@ -62,15 +67,14 @@ export function QuestionCard({ questions, toolUseId }: QuestionCardProps) {
                   {option.description ? <small>{option.description}</small> : null}
                 </>
               );
-              const pressable =
-                item.answer === undefined && pickableChoice(lent, toolUseId, index, item.question, option.label);
+              const formsOwn = formLabel(index, item, option.label);
               return (
                 <li data-chosen={item.answer?.includes(option.label) ? '' : undefined} key={option.label}>
-                  {pressable ? (
+                  {formsOwn !== undefined ? (
                     <button
                       aria-label={`Pick ${option.label}${option.description ? `: ${option.description}` : ''}. Opens Answer; nothing is sent yet.`}
                       className="fy-question-card-choice"
-                      onClick={() => (toolUseId === undefined ? undefined : lent?.pick(toolUseId, index, option.label))}
+                      onClick={() => lent?.pick(index, formsOwn)}
                       type="button"
                     >
                       {body}

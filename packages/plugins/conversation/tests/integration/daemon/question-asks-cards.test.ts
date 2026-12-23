@@ -170,6 +170,70 @@ describe('two raises of one question at once', () => {
   });
 });
 
+describe('a close that comes during a pass over several questions', () => {
+  const keyOf = (ferret: string, toolUseId: string) => `conversation.question:${questionEntry(ferret, toolUseId)}`;
+  const waitOn = (hangFor: string) => {
+    let release: () => void = () => undefined;
+    let started: () => void = () => undefined;
+    const hanging = new Promise<undefined>(resolve => {
+      release = () => resolve(undefined);
+    });
+    const begun = new Promise<void>(resolve => {
+      started = resolve;
+    });
+    return {
+      release: () => release(),
+      begun,
+      nameOf: async (ferret: string): Promise<string | undefined> => {
+        if (ferret !== hangFor) return undefined;
+        started();
+        return await hanging;
+      },
+    };
+  };
+
+  test('a reconcile does not raise a question that was closed while it waited on another one’s name', async () => {
+    const wait = waitOn('a');
+    const { asks, keys } = board({}, {}, wait.nameOf);
+    const reconciling = asks.reconcile(
+      new Map([
+        ['a', question('call_1')],
+        ['b', question('call_2')],
+      ]),
+    );
+    await wait.begun;
+    await asks.close('b', 'call_2', 'answered');
+    wait.release();
+    await reconciling;
+    expect(keys).toEqual([keyOf('a', 'call_1')]);
+  });
+
+  test('a settle does not retry a raise that was closed while it waited on an earlier one’s name', async () => {
+    const wait = waitOn('a');
+    let down = true;
+    const raisedKeys: (string | undefined)[] = [];
+    const { asks } = board(
+      {},
+      {
+        raise: async (_input, meta) => {
+          if (down) throw new Error('asks is down');
+          raisedKeys.push(meta?.raiseKey);
+          return 'A9' as AskId;
+        },
+      },
+      async ferret => (down ? undefined : await wait.nameOf(ferret)),
+    );
+    for (const ferret of ['a', 'b']) await asks.raise(ferret, question('call_1')).catch(() => undefined);
+    down = false;
+    const settling = asks.settle();
+    await wait.begun;
+    await asks.close('b', 'call_1', 'answered');
+    wait.release();
+    await settling;
+    expect(raisedKeys).toEqual([keyOf('a', 'call_1')]);
+  });
+});
+
 describe('closing a question’s card', () => {
   test('closes every open card of that exact question as withdrawn, with a note when the owner answered in the chat', async () => {
     const { asks, closed } = board({ A5: 'conversation.question:lead:call_1' });

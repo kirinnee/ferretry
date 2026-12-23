@@ -610,8 +610,10 @@ describe('QuestionForm, a choice pressed in the chat’s card', () => {
     run(() => form.update(view({ seq: 3, toolUseId: 'ask-1', index: 0, label: 'A' })));
     expect(checked(form)).toEqual([true, true, false]);
     // A press for another question (or a choice this question does not hold) changes nothing, and is still taken.
-    run(() => form.update(view({ seq: 4, toolUseId: 'ask-0', index: 0, label: 'A' })));
+    run(() => form.update(view({ seq: 4, toolUseId: 'ask-0', index: 1, label: 'Yes' })));
     run(() => form.update(view({ seq: 5, toolUseId: 'ask-1', index: 0, label: 'Z' })));
+    // (The other question's press named a choice that is NOT picked: taken, it would have stepped the form to it.)
+    expect(form.root.findByProps({ className: 'fy-eyebrow' }).children.join('')).toBe('Question 1 of 2');
     expect(checked(form)).toEqual([true, true, false]);
     // A press on the second question steps to it.
     run(() => form.update(view({ seq: 6, toolUseId: 'ask-1', index: 1, label: 'No' })));
