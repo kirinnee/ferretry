@@ -8,7 +8,12 @@ import { RunRecordDaemonHealth } from '../../../src/adapters/daemon/health.ts';
 import { privateRuntimeDirectory } from '../../../src/adapters/daemon/runtime-directory.ts';
 import { TmuxSessionTerminalServer } from '../../../src/adapters/daemon/session-terminals.ts';
 import { sleepUnlessAborted } from '../../../src/adapters/daemon/sleep.ts';
-import { homeMarker, serviceRefusal } from '../../../src/adapters/daemon/state-home-marker.ts';
+import {
+  createHomeMarker,
+  createNodeScan,
+  homeMarker,
+  serviceRefusal,
+} from '../../../src/adapters/daemon/state-home-marker.ts';
 import { DaemonTokenFileError, readAdminToken } from '../../../src/adapters/daemon/token-file.ts';
 import { terminalPrompt } from '../../../src/adapters/terminal/prompt.ts';
 import { HEALTH, standInDaemon } from '../support/stand-in-daemon.ts';
@@ -107,6 +112,98 @@ describe('the marker of a state home', () => {
     should(await homeMarker.inspect(broken)).equal('unclaimed');
     should(await homeMarker.inspect(stuff)).equal('unclaimed');
     should(await homeMarker.inspect(file)).equal('unclaimed');
+  });
+});
+
+/** A first boot killed before it wrote home.json leaves only its own folders, its lock and a temp file: the daemon reads that as empty, so `fy` must too (install and restart). */
+describe('a home a killed first boot left behind', () => {
+  const SCAFFOLDING = ['config', 'state', 'state/kernel', 'run', 'logs'];
+  async function leftover(extra: (home: string) => Promise<void> = async () => undefined): Promise<string> {
+    const home = join(await temp(), 'home');
+    await mkdir(home);
+    for (const folder of SCAFFOLDING) await mkdir(join(home, folder));
+    await extra(home);
+    return home;
+  }
+
+  it('should call the five folders, the lock and the home.json temp file empty, and say the daemon creates it', async () => {
+    const plain = await leftover();
+    const withLock = await leftover(home => writeFile(join(home, 'run/daemon.lock'), ''));
+    const withTemp = await leftover(async home => {
+      await writeFile(join(home, 'run/daemon.lock'), '');
+      await writeFile(join(home, 'home.json.683458cc-162f-4e9c-a0a4-2b3d9d048263.tmp'), '{\n');
+    });
+    for (const home of [plain, withLock, withTemp]) {
+      should(await homeMarker.inspect(home)).equal('empty');
+      should(await serviceRefusal(home)).equal(
+        `${home} is not a Ferretry home; the daemon creates it on its first start`,
+      );
+    }
+  });
+
+  it('should call it unclaimed, never empty, when a folder in it cannot be read', async () => {
+    if (process.getuid?.() === 0) return; // root reads a 0000 folder
+    const home = await leftover();
+    await chmod(join(home, 'config'), 0o000);
+    try {
+      should(await homeMarker.inspect(home)).equal('unclaimed');
+    } finally {
+      await chmod(join(home, 'config'), 0o700);
+    }
+  });
+
+  it('should read only a missing or not-a-folder path as gone, and let any other failure through (injected disk, so root too)', async () => {
+    const failing = (code: string) =>
+      createNodeScan({
+        lstat: (async () => {
+          throw Object.assign(new Error(code), { code });
+        }) as never,
+        readdir: async () => [],
+      });
+    should(await failing('ENOENT').lstat('/x')).be.undefined();
+    should(await failing('ENOTDIR').lstat('/x')).be.undefined();
+    await failing('EACCES')
+      .lstat('/x')
+      .then(
+        () => should.fail(undefined, undefined, 'an EACCES must be thrown'),
+        error => should(error.code).equal('EACCES'),
+      );
+  });
+
+  it('should call it unclaimed, never empty, when the scan fails (injected disk)', async () => {
+    const home = await leftover();
+    const unreadable = createNodeScan({
+      lstat: (async () => {
+        throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+      }) as never,
+      readdir: async () => [],
+    });
+    should(await createHomeMarker(unreadable).inspect(home)).equal('unclaimed');
+    should(await createHomeMarker(createNodeScan()).inspect(home)).equal('empty');
+  });
+
+  it('should keep calling it unclaimed, with the older-home sentence, when anything else is in it', async () => {
+    const elsewhere = await temp();
+    const cases: Record<string, (home: string) => Promise<void>> = {
+      'a file at the top': home => writeFile(join(home, 'notes.txt'), 'mine'),
+      'a log line in logs/': home => writeFile(join(home, 'logs/fyd.log'), 'x\n'),
+      'an identity in state/kernel': home => writeFile(join(home, 'state/kernel/identity.json'), '{}'),
+      'another file in run/': home => writeFile(join(home, 'run/daemon.pid'), '1'),
+      'an unknown folder': home => mkdir(join(home, 'cache')),
+      'a link in place of a folder': async home => {
+        await rm(join(home, 'logs'), { recursive: true });
+        await symlink(elsewhere, join(home, 'logs'));
+      },
+      'a link named daemon.lock': home => symlink(join(elsewhere, 'x'), join(home, 'run/daemon.lock')),
+      'a folder named daemon.lock': home => mkdir(join(home, 'run/daemon.lock')),
+      'a lock over the size cap': home => writeFile(join(home, 'run/daemon.lock'), Buffer.alloc(65_537)),
+      'a temp file over the size cap': home => writeFile(join(home, 'home.json.abc.tmp'), Buffer.alloc(4097)),
+    };
+    for (const [name, extra] of Object.entries(cases)) {
+      const home = await leftover(extra);
+      should(await homeMarker.inspect(home)).equal('unclaimed', name);
+      should(await serviceRefusal(home)).containEql(`${home} is not empty and has no home.json`);
+    }
   });
 });
 
