@@ -5575,35 +5575,63 @@ async function s44(rig: Rig, w: World): Promise<void> {
               .catch(() => null);
             const cx = (box?.x ?? 0) + (box?.width ?? 390) / 2;
             const cy = (box?.y ?? 0) + Math.min(420, (box?.height ?? 800) / 2);
-            const drag = async (dx: number, hold: string | null, release: boolean): Promise<void> => {
-              await p.page.mouse.move(cx, cy);
-              await p.page.mouse.down();
-              await p.page.mouse.move(cx + dx / 2, cy, { steps: 10 });
-              await p.page.mouse.move(cx + dx, cy, { steps: 8 });
-              await sleep(500);
-              if (hold !== null) {
-                api.seen(`[${tag}] held ${hold}: ${await bodyOf(p, 300)}`);
-                await snap(p, hold, dark);
-              }
-              if (release) await p.page.mouse.up();
+            // a swipe is a TOUCH (a mouse drag only selects text): real touch events at 390, the arrow keys at 1280
+            const touch = p.tag.includes('390');
+            const cdp = touch ? await p.page.context().newCDPSession(p.page) : undefined;
+            const finger = async (type: 'touchStart' | 'touchMove' | 'touchEnd', x: number): Promise<void> => {
+              await cdp?.send('Input.dispatchTouchEvent', {
+                type,
+                touchPoints: type === 'touchEnd' ? [] : [{ x, y: cy }],
+              });
             };
-            await drag(-70, 'sort-2-half-left-held', false);
-            await p.page.mouse.move(cx, cy, { steps: 8 }); // back to the middle: no swipe done
-            await p.page.mouse.up();
+            let at = cx;
+            const hold = async (dx: number, scene: string | null): Promise<void> => {
+              if (!touch) return;
+              await finger('touchStart', cx);
+              for (let k = 1; k <= 12; k += 1) {
+                at = cx + (dx * k) / 12;
+                await finger('touchMove', at);
+                await sleep(25);
+              }
+              await sleep(500);
+              if (scene !== null) {
+                api.seen(`[${tag}] held ${scene}: ${await bodyOf(p, 300)}`);
+                await snap(p, scene, dark);
+              }
+            };
+            const letGo = async (): Promise<void> => {
+              if (touch) await finger('touchEnd', at);
+            };
+            const back = async (): Promise<void> => {
+              if (!touch) return;
+              for (let k = 1; k <= 6; k += 1) {
+                await finger('touchMove', at + ((cx - at) * k) / 6);
+                await sleep(25);
+              }
+              at = cx;
+              await finger('touchEnd', cx);
+            };
+            const swipe = async (dx: number): Promise<void> => {
+              if (touch) {
+                await hold(dx, null);
+                await letGo();
+              } else await p.page.keyboard.press(dx < 0 ? 'ArrowLeft' : 'ArrowRight').catch(() => undefined);
+            };
+            await hold(-70, 'sort-2-half-left-held');
+            await back();
             await sleep(1200);
             api.seen(`[${tag}] after letting go in the middle: ${await bodyOf(p, 220)}`);
-            await drag(70, 'sort-3-half-right-held', false);
-            await p.page.mouse.move(cx, cy, { steps: 8 });
-            await p.page.mouse.up();
+            await hold(70, 'sort-3-half-right-held');
+            await back();
             await sleep(1200);
-            await drag(150, null, true);
+            await swipe(150);
             await sleep(1800);
             api.seen(`[${tag}] after the right swipe (Later, Change, Undo): ${await bodyOf(p, 300)}`);
             await snap(p, 'sort-4-later-change-undo', dark);
             // to the end: swipe left until "All sorted"
             for (let i = 0; i < 8; i += 1) {
               if (/all sorted/iu.test(await bodyOf(p, 800))) break;
-              await drag(-150, null, true);
+              await swipe(-150);
               await sleep(1500);
             }
             api.seen(`[${tag}] the end: ${await bodyOf(p, 260)}`);
