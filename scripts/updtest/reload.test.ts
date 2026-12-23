@@ -170,7 +170,10 @@ const chatUrl = page.url().replace(/#.*/, '');
 
 
 const pathOf = (): string => { const u = new URL(page.url()); return u.pathname.replace(/fy_daemon_[A-Za-z0-9_-]+/g, '<daemon>').replace(/(ferrets\/)[a-z0-9-]+/g, '$1<ferret>') + (u.hash === '' ? '' : ' (+ a # part)'); };
+const chatAddr = (): string => `${base}/ferrets/${ferretId}/chat`;
 const reloadProbe = async (label: string): Promise<void> => {
+  await page.goto(chatAddr()).catch(() => undefined);
+  await sleep(5000);
   console.log(`\n== RELOAD PROBE ${label} (${VW} px)\n  address BEFORE: ${pathOf()}`);
   for (const n of [1, 2]) {
     await page.reload().catch(() => undefined);
@@ -188,9 +191,16 @@ const reloadProbe = async (label: string): Promise<void> => {
     }
     void tap;
     // back to the ferret's chat for the next round
-    await page.goto(chatUrl).catch(() => undefined);
+    await page.goto(chatAddr()).catch(() => undefined);
     await sleep(5000);
   }
+  // the chooser by design: the bare site address; one tap on the machine
+  await page.goto(`${siteOrigin}/`).catch(() => undefined);
+  await sleep(5000);
+  console.log(`  bare site address: address ${pathOf()}; page says: ${(await text()).slice(0, 260)}`);
+  const link = page.locator('a[href^="/d/"], button').filter({ hasText: /ip-172-/ }).first();
+  console.log(`  a listed machine to tap: ${await link.count() > 0}`);
+  if (await link.count() > 0) { await link.click({ timeout: 4000 }).catch(e => console.log(`  tap failed: ${String(e).slice(0, 100)}`)); await sleep(6000); console.log(`  after the tap: address ${pathOf()}; page says: ${(await text()).slice(0, 260)}`); }
 };
 await reloadProbe('BEFORE the swap (old app, old daemon, no update)');
 // ── the update: OLD daemon stopped, NEW started on the same folder and port; the page is NOT reloaded
