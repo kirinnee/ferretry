@@ -55,16 +55,16 @@ test('the legs together run exactly the parts the one-job list ran, each once, n
   for (const [leg, parts] of Object.entries(listed)) expect(parts.length, `leg ${leg} runs nothing`).toBeGreaterThan(0);
 });
 
-test('typecheck (tsc) runs alone in its leg beside build only, and never beside the gates or format', () => {
+test('typecheck (tsc) runs in its leg beside build and guards only (one at a time), and never beside the gates or format; the whole-tree guards are NOT in the 4x8 leg', () => {
   const listed = legs();
-  expect(listed.a).toEqual(['typecheck', 'build']);
-  expect(listed.b).toEqual(['format', 'gates', 'guards']);
+  expect(listed.a).toEqual(['typecheck', 'build', 'guards']);
+  expect(listed.b).toEqual(['format', 'gates']);
 });
 
 test('the dry run of each leg, and of the whole list, names the parts that leg would run', () => {
   const dry = (args: string[]) => quick(args, { FY_CI_QUICK_DRY_RUN: '1' });
-  expect(dry(['--static', '--job', 'a']).out).toContain('DRY RUN static parts: typecheck build');
-  expect(dry(['--static', '--job', 'b']).out).toContain('DRY RUN static parts: format gates guards');
+  expect(dry(['--static', '--job', 'a']).out).toContain('DRY RUN static parts: typecheck build guards');
+  expect(dry(['--static', '--job', 'b']).out).toContain('DRY RUN static parts: format gates');
   expect(dry(['--static']).out).toContain(`DRY RUN static parts: ${BEFORE_THE_SPLIT.join(' ')}`);
 });
 
