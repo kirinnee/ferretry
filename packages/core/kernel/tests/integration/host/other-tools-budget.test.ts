@@ -89,7 +89,7 @@ async function boot(specs: readonly Spec[]) {
     else fake.forgetTurnUsage(id);
   }
   // No `transcriptBytes` on the harness: Conversation answers 'unsupported'.
-  const ferrets = Object.assign(fake, { harness: async (_id: FerretId) => ({}) as never });
+  const ferrets = Object.assign(fake, { reading: async (_id: FerretId) => ({}) as never });
   const logins = fakeLogins([sampleLogin('work')]);
   logins.setModelPrices(CATALOGS);
   const h = await testHost({
