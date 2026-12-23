@@ -180,6 +180,17 @@ const stage = async (root: HTMLElement): Promise<void> => {
   );
 };
 
+describe('copy settings: no other machine', () => {
+  it('asks to pair one first, and has nothing to press', async () => {
+    const view = await mount(<Harness client={scripted({})} reaches={[]} />);
+    mounted.push(view);
+    expect(must(view.container.querySelector('[data-copy-no-sources]'), 'the sentence').textContent).toContain(
+      'Pair another machine first',
+    );
+    expect(view.container.querySelector('[data-copy-read]')).toBeNull();
+  });
+});
+
 describe('copy settings: a first copy shows everything it would run', () => {
   it('lists each command and each document IN FULL, and a login’s own variables', async () => {
     const { root } = await toReview(FIRST);
