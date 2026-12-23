@@ -75,6 +75,25 @@ function callerOf(given: RequestOverrides['headers']): {
 }
 
 /** Dispatches requests to these handlers as the daemon would: route table, admission, handler, error answer. */
+/**
+ * Many tests make several topics with one title through the route. A ferret's topic that repeats its own open one is refused (the near
+ * check), so a fixture says it is a different one, unless the test opts back in with the header `x-test-near: on`.
+ */
+const request0 = (overrides: RequestOverrides): { method: string; path: string; near: boolean } => ({
+  method: overrides.method ?? 'GET',
+  path: overrides.path ?? '/',
+  near: JSON.stringify(overrides.headers ?? {}).includes('x-test-near'),
+});
+const withFixtureReason = (request: { method: string; path: string; near: boolean }, body: string): string => {
+  if (request.method !== 'POST' || request.path !== '/v1/topics' || request.near || body === '') return body;
+  try {
+    const parsed = JSON.parse(body) as Record<string, unknown>;
+    return parsed.newItem === undefined ? JSON.stringify({ ...parsed, newItem: { reason: 'a fixture topic' } }) : body;
+  } catch {
+    return body;
+  }
+};
+
 export function routeDispatcher(handlers: Readonly<Record<string, RouteHandler>>) {
   const declared = (manifest.actions?.routes ?? []).filter(route => handlers[route.key] !== undefined);
   const table = new RouteTable(declared);
@@ -90,7 +109,7 @@ export function routeDispatcher(handlers: Readonly<Record<string, RouteHandler>>
       query,
       headers,
       arrival: testArrival(owner()),
-      text: async () => overrides.body ?? '',
+      text: async () => withFixtureReason(request0(overrides), overrides.body ?? ''),
       ...(overrides.build === undefined ? {} : { build: overrides.build }),
     };
     const found = table.lookup(request.method, request.path);

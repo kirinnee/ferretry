@@ -118,6 +118,8 @@ export function requireTopicPreferences(by: string, written: TopicPreferences, s
 export const TopicCreateSchema = z.strictObject({
   topic: TopicBodySchema,
   urgency: z.number().int().min(0).max(3).default(1),
+  /** `--new --reason "<why>"`: a different topic from the near open one the daemon would refuse it for. */
+  newItem: z.strictObject({ reason: z.string().trim().min(1).max(240) }).optional(),
 });
 export type TopicCreate = z.input<typeof TopicCreateSchema>;
 

@@ -1,5 +1,5 @@
 import { requireTopicPreferences } from '../../contract/v2/topics.ts';
-import { clipText } from '../../contract/v2/text.ts';
+import { clipText, storableText, UNSTORABLE_TEXT_MESSAGE } from '../../contract/v2/text.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { type Instant, InstantSchema } from '@ferretry/std';
 import type { Redaction } from '@ferretry/kernel/contract';
@@ -24,6 +24,7 @@ import {
   AskConflictError,
   type AskDocument,
   type AskDocumentRead,
+  documentWords,
   etagOf,
   type AskFindQuery,
   AskForbiddenError,
@@ -79,10 +80,22 @@ import {
 } from '../../contract/v2/index.ts';
 import { AskSearch, FindReader } from '../find/index.ts';
 import { patchedWords, readDocument } from './document.ts';
+import { decidedLine, finishedOf, finishedWords } from './finished.ts';
+import type { NearCandidate } from './near.ts';
 import { changedAnything, comparedOfDocument, stillTrueProblem, unchangedFields } from './unchanged.ts';
 import type { FerretReach } from './routes/visibility.ts';
 import { type AsksStorePort, unwrap } from './store/ports.ts';
-import { type FeedScope, planBoard, planCloseNotes, planDismissers, planFeed, planVersion } from './store/queries.ts';
+import {
+  type FeedScope,
+  planBoard,
+  planCloseNotes,
+  planDismissers,
+  planFeed,
+  planLastVersion,
+  planNearCard,
+  planNearOwn,
+  planVersion,
+} from './store/queries.ts';
 import { type AskDb, idNumber, idText, toFull } from './store/rows.ts';
 import {
   type NewAct,
@@ -97,6 +110,7 @@ import {
   repointKey,
   replaceWording,
   deleteTabs,
+  finishAsk,
   wordingOf,
 } from './store/statements.ts';
 import {
@@ -168,6 +182,8 @@ interface Decision {
 /** How many times a decision is remade when another writer moved the ask between the read and the guarded write. */
 const ATTEMPTS = 5;
 const MAX_MESSAGE = 2_048;
+/** The most open items of one kind of neighbour a near check reads. */
+const NEAR_LIMIT = 50;
 
 const targetOf = (row: AskDb): AskTarget => ({
   ferret: row.from_ferret ?? undefined,
@@ -663,9 +679,11 @@ export class AsksService {
           const before = comparedOfDocument((stored as NonNullable<typeof stored>).read.document);
           const after = comparedOfDocument(document);
           const moves = changedAnything(before, after) || wordingOf(words) !== row.wording;
-          if (document.answer !== undefined && !moves)
+          // An answer with nothing rewritten is possible only when EVERY compared field is named as still true.
+          const unnamed = unchangedFields(before, after).filter(name => !(document.stillTrue ?? []).includes(name));
+          if (document.answer !== undefined && !moves && unnamed.length > 0)
             throw new AskRefusedError(
-              'an answer goes with a rewrite: this file leaves the item as it was. Rewrite what changed, then put it with the answer',
+              `an answer goes with a rewrite or with every field named as still true: ${unnamed.join(', ')} ${unnamed.length === 1 ? 'is' : 'are'} neither. Rewrite what changed, or add --still-true ${unnamed.join(',')}`,
               'invalid',
             );
           const problem = stillTrueProblem(
@@ -681,7 +699,17 @@ export class AsksService {
           projection !== undefined &&
           JSON.stringify(projectionOf(await this.#deps.store.one<ObjectDb>(planObject(row.id)))) !==
             JSON.stringify(projection);
-        if (wordingOf(words) === row.wording && !moved) return { statements: [] };
+        if (wordingOf(words) === row.wording && !moved) {
+          // Nothing rewritten, every field named as still true: the answer alone is written (no new version).
+          if (options.ferret === true && document.answer !== undefined) {
+            changed = true;
+            return {
+              statements: [insertMessage(row.id, by, clipText(document.answer, MAX_MESSAGE), this.#deps.clock.now())],
+              changes: [mark(row.id)],
+            };
+          }
+          return { statements: [] };
+        }
         if (document.etag !== etagOf(idText(row.id), row.version))
           throw new AskRefusedError('the item changed since you read it: show it again, then put', 'stale');
         changed = true;
@@ -747,6 +775,123 @@ export class AsksService {
       },
     });
     return (await this.show(parsed.ask)) as AskFull;
+  }
+
+  /**
+   * The ferret finished an item (`fy agenda done <id> --result`): it becomes the result and a Got it, open and quiet, waiting for the
+   * owner. What he decided stays on the page (`You chose Home server.`); a question he never answered says so first. The old words
+   * are the version row before this one; the fact that it is finished is written into THIS version row's JSON, never into its words.
+   * An item already closed or acknowledged is never opened again; one already finished is left as it is.
+   */
+  async finish(
+    ref: AskRef,
+    result: string,
+    meta: RequestMeta & { readonly by: string },
+  ): Promise<{ readonly finished: boolean }> {
+    const text = result.trim();
+    if (text === '') throw new AskRefusedError('say what came out: --result "<a line or two>"', 'invalid');
+    if (!storableText(text)) throw new AskRefusedError(UNSTORABLE_TEXT_MESSAGE, 'invalid');
+    const { requestId } = RequestMetaSchema.parse(meta);
+    const by = meta.by;
+    let finished = false;
+    await this.#act(by, requestId, 'finish', ref, text, {
+      authorize: row => requireOwnerOrRaiser(by, row.raiser),
+      decide: async row => {
+        if (row.kind === 'input' || row.kind === 'permission')
+          throw new AskRefusedError(
+            'an approval or an input is closed by the owner, not finished by a ferret',
+            'invalid',
+          );
+        if (row.kind === 'agenda' || row.kind === 'topic')
+          throw new AskRefusedError(`${ref} is a ${row.kind}: finish it with fy topic put`, 'invalid');
+        if (row.state !== 'open' && row.state !== 'answered') return { statements: [] };
+        const marked = await this.#deps.store.rows<{ content_json: string }>(planLastVersion(row.id));
+        if (finishedOf(marked[0]?.content_json) !== undefined) return { statements: [] };
+        const answered = row.state === 'answered' || row.answer_json !== null;
+        const options = row.options_json === null ? [] : (JSON.parse(row.options_json) as { label: string }[]);
+        const decided = decidedLine(
+          row.answer_json === null
+            ? undefined
+            : (JSON.parse(row.answer_json) as { effect: string; choice?: string; text?: string }),
+          choice => options.find(option => option.label === choice)?.label ?? choice,
+        );
+        const why = finishedWords({ result: text, question: row.title, decided, answered });
+        const words = documentWords(
+          { etag: etagOf(idText(row.id), row.version), kind: 'notice', title: row.title, why, tabs: [] },
+          {
+            about: { kind: row.about_kind, ...(row.about_ref === null ? {} : { ref: row.about_ref }) } as never,
+            urgency: Math.min(row.urgency, 1),
+            ...(row.from_ferret === null ? {} : { from: row.from_ferret }),
+            raisedBy: row.raised_by,
+          },
+        );
+        finished = true;
+        const at = this.#deps.clock.now();
+        return {
+          statements: [
+            finishAsk(row.id, row.version, words),
+            deleteTabs(row.id),
+            ...insertVersion(row.id, row.version + 1, at, words, { finished: { answered } }),
+          ],
+          changes: [mark(row.id)],
+        };
+      },
+    });
+    return { finished };
+  }
+
+  /**
+   * The reason a ferret gave for raising an item the near check would have refused (`--new --reason`): one message, the first on it,
+   * from the ferret that raised it. Nothing about the ask moves (no version).
+   */
+  async noteAsk(ref: AskRef, text: string, meta: RequestMeta & { readonly by: string }): Promise<void> {
+    if (!storableText(text)) throw new AskRefusedError(UNSTORABLE_TEXT_MESSAGE, 'invalid');
+    const { requestId } = RequestMetaSchema.parse(meta);
+    const by = meta.by;
+    await this.#act(by, requestId, 'note', ref, text, {
+      authorize: row => {
+        if (row.raised_by !== 'agent' || row.from_ferret !== by)
+          throw new AskForbiddenError(`only the ferret that raised an ask may give its reason; "${by}" did not`);
+      },
+      decide: row => ({
+        statements: [
+          insertMessage(row.id, by, clipText(`Why this is a new item: ${text}`, MAX_MESSAGE), this.#deps.clock.now()),
+        ],
+        changes: [mark(row.id)],
+      }),
+    });
+  }
+
+  /**
+   * The open items a new ask of `ferret` may repeat: its own, and any ferret's about the same card (`card`, `F12`). At most 50 of each, by
+   * the two indexes `asks_ferret` and `asks_about`; no scan.
+   */
+  async nearOpen(ferret: string, card: string | undefined): Promise<readonly NearCandidate[]> {
+    const { store } = this.#deps;
+    type Row = {
+      id: number;
+      title: string;
+      why: string;
+      from_ferret: string | null;
+      about_kind: string;
+      about_ref: string | null;
+    };
+    const own = await store.rows<Row>(planNearOwn(ferret, NEAR_LIMIT));
+    const onCard = card === undefined ? [] : await store.rows<Row>(planNearCard(card, NEAR_LIMIT));
+    const seen = new Set<number>();
+    const found: NearCandidate[] = [];
+    for (const row of [...own, ...onCard]) {
+      if (seen.has(row.id)) continue;
+      seen.add(row.id);
+      found.push({
+        id: idText(row.id),
+        title: row.title,
+        ask: row.why,
+        from: row.from_ferret ?? undefined,
+        card: row.about_kind === 'task' ? (row.about_ref ?? undefined) : undefined,
+      });
+    }
+    return found;
   }
 
   async tell(caller: string, ferret: string, text: string, sendId: string): Promise<'queued' | 'known'> {
