@@ -1,10 +1,16 @@
 import { describe, expect, test } from 'bun:test';
-import { ferretHeadline, readFerretHeadline } from '../../../contract/index.ts';
+import { ferretHeadline, PackIdSchema, readFerretHeadline } from '../../../contract/index.ts';
 import { sessionView } from '../cli/session/session-fixtures.ts';
 
 describe('the ferret headline', () => {
   test('is read back whole from what is printed, with every optional part or none', () => {
-    const full = sessionView({ id: 'a1', name: 'wren two', login: 'work', pack: 'pk1', parent: 'p0' });
+    const full = sessionView({
+      id: 'a1',
+      name: 'wren two',
+      login: 'work',
+      pack: PackIdSchema.parse('pk1'),
+      parent: 'p0',
+    });
     expect(ferretHeadline(full)).toBe(
       'wren two (a1)  working  claude-code  runtime=claude-alpha  login=work  pack=pk1  parent=p0  helper',
     );

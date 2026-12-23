@@ -38,7 +38,7 @@ describe('readPackCall over what `fy new` really prints', () => {
         effort: 'high',
         attempts: [],
       },
-    };
+    } as const;
     expect(await progress(answer, NEW)).toEqual(want);
     expect(await progress(answer, NEW, true)).toEqual(want);
     // A warning on stderr before the headline does not hide it.
@@ -88,6 +88,14 @@ describe('readPackCall over what `fy new` really prints', () => {
     });
     expect(await last({ ferret: starting })).toMatchObject({ state: 'done', value: { id: 'mvq1k2-7f3a' } });
     expect(await last({ ferret: queued })).toMatchObject({ state: 'done', value: { id: 'mvq1k2-7f3a' } });
+    // The queued line itself, when it is the one line left, names the ferret and its name.
+    const queuedLine = textOf(await printedNew({ ferret: queued }, ['do it']))
+      .split('\n')
+      .find(line => line.startsWith('queued '));
+    expect(readPackCall(tool(`${NEW} | grep queued`, queuedLine ?? ''), 'fy')?.progress).toEqual({
+      state: 'done',
+      value: { outcome: 'started', id: 'mvq1k2-7f3a', name: 'nadia', attempts: [] },
+    });
     // The last line of a start that is running names nobody: it stays unread, never a guessed id.
     expect(await last({ ferret: ferretSummary({ model: 'claude-opus-5-5', effort: 'high' }) })).toEqual({
       state: 'unread',
