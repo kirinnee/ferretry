@@ -374,6 +374,8 @@ test('a stopped ferret read while its login history is unreadable is not settled
     Object.assign(w.fake, { loginTimeline: history });
     // The history reads again: within 20 minutes the money of all ten requests ($0.03, shown to the cent) is on its login.
     expect(await tick(w, 20)).toBeCloseTo(0.03, 2);
+    // Counted as ten requests: the amount alone is shown to the cent.
+    expect((await w.standing())?.budget.requests).toBe(10);
   } finally {
     await w.h.stop();
   }
