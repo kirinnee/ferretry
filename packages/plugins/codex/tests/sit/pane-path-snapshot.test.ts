@@ -9,7 +9,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
   APPLY_PATCH_SHIMS,
@@ -170,7 +170,9 @@ describe.skipIf(skipSit)('the ferret PATH pin on the pinned Codex, over a snapsh
   };
 
   beforeAll(async () => {
-    root = mkdtempSync(join(tmpdir(), 'fy-pane-path-sit-'));
+    // Not under /tmp: Codex refuses to make its own alias folder there, so the check of its three names could never pass.
+    mkdirSync(join(homedir(), '.cache'), { recursive: true });
+    root = mkdtempSync(join(homedir(), '.cache', 'fy-pane-path-sit-'));
     for (const mode of ['plain', 'pinned', 'pinned-nix', 'pinned-npm', 'bare'] as const) await runCodex(mode);
   }, 600_000);
   afterAll(() => rmSync(root, { recursive: true, force: true }));

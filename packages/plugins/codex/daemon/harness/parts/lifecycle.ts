@@ -103,6 +103,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
     spec: LaunchSpec,
     executable: string,
     items: ReadonlyMap<string, SettingsItem>,
+    permissionMode: HarnessConfig['permissionMode'],
   ): Promise<boolean> => {
     if (options.anotherFy === undefined) return false;
     const place = await options.anotherFy.where();
@@ -112,6 +113,10 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
     }
     const why = async (): Promise<string | undefined> => {
       if (settingsNamePath(items)) return 'the chosen settings name shell_environment_policy.set.PATH';
+      // Codex looks for its sandbox helper (bwrap) on the PATH of the COMMAND; a wrapper adds its own folder AFTER the PATH was read here,
+      // so a pinned PATH can hide it. Full access has no sandbox; a program with its own bwrap beside it does not need the PATH.
+      if (permissionMode !== 'skip' && (await options.bwrapBeside?.(executable)) !== true)
+        return 'this ferret is sandboxed and no bwrap lies beside the Codex program (codex-resources/bwrap): a pinned PATH could hide the sandbox helper';
       const refusal = shimRefusal(panePathFolder(spec.home), executable);
       if (refusal !== undefined) return refusal;
       try {
@@ -161,7 +166,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
     } catch {
       /* unknown capability: omit the optional hook overlay */
     }
-    const pinPath = await pinsPath(spec, executable, items);
+    const pinPath = await pinsPath(spec, executable, items, permissionMode);
     // The ONE builder, for the TUI and (through its configuration overrides) for the app-server of a protocol launch.
     const argv = buildCodexLaunchArgv({
       executable,

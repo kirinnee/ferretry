@@ -107,6 +107,8 @@ const harnessOver = (
   signalHooksTrusted?: () => boolean,
   /** Whether another `fy` lies in a usual place (absent: the harness holds no answer, as in production before the look). */
   anotherFy?: { where(): Promise<string | undefined> },
+  /** Whether the program has its own bwrap beside it (absent: no). */
+  bwrapBeside?: (executable: string) => Promise<boolean>,
 ) => {
   const { written, privateDirectories, roots } = fakeRoots();
   /** The launch-settings records the launches wrote, in order. */
@@ -117,6 +119,7 @@ const harnessOver = (
     ...(channel === undefined ? {} : { channel }),
     ...(signalHooksTrusted === undefined ? {} : { signalHooksTrusted }),
     ...(anotherFy === undefined ? {} : { anotherFy }),
+    ...(bwrapBeside === undefined ? {} : { bwrapBeside }),
     kernel: {
       roots,
       state: {
@@ -1155,10 +1158,12 @@ describe("the Codex harness: the ferret's PATH over Codex's shell snapshot", () 
     items?: Items,
     resume = false,
     location: Parameters<typeof harnessOver>[0] = LOCATED,
+    permission: 'auto' | 'skip' = 'skip',
+    beside = false,
   ) => {
     const { harness, written } = harnessOver(
       location,
-      'auto',
+      permission,
       undefined,
       items,
       undefined,
@@ -1167,6 +1172,7 @@ describe("the Codex harness: the ferret's PATH over Codex's shell snapshot", () 
       undefined,
       undefined,
       anotherFy,
+      async () => beside,
     );
     const run = fakeRunner();
     const started = resume
@@ -1198,7 +1204,7 @@ describe("the Codex harness: the ferret's PATH over Codex's shell snapshot", () 
         }
         should(shimsOf(written).toSorted()).eql([`${SHIM_FOLDER}/apply_patch`, `${SHIM_FOLDER}/applypatch`]);
         for (const path of shimsOf(written)) {
-          should(written.get(path)).containEql("exec '/opt/bin/codex' --codex-run-as-apply-patch");
+          should(written.get(path)).containEql('exec \'/opt/bin/codex\' --codex-run-as-apply-patch "$p"');
         }
       });
 
@@ -1233,11 +1239,21 @@ describe("the Codex harness: the ferret's PATH over Codex's shell snapshot", () 
       });
 
       it(`${what} where the Codex program is not one plain path is not pinned, and says so by leaving the launch as it was`, async () => {
-        const odd = { ...LOCATED, path: "/opt/it's/codex" };
+        const odd = { ...LOCATED, path: 'codex' };
         const plain = await launchOf(channel, undefined, undefined, resume, odd);
         const pinned = await launchOf(channel, ANOTHER, undefined, resume, odd);
         should(pinned.command).eql(plain.command);
         should(shimsOf(pinned.written)).eql([]);
+      });
+
+      it(`${what} of a sandboxed ferret is pinned only when a bwrap lies beside the program, else the launch is as it was`, async () => {
+        const plain = await launchOf(channel, undefined, undefined, resume, LOCATED, 'auto');
+        const none = await launchOf(channel, ANOTHER, undefined, resume, LOCATED, 'auto', false);
+        should(none.command).eql(plain.command);
+        should(shimsOf(none.written)).eql([]);
+        const pinned = await launchOf(channel, ANOTHER, undefined, resume, LOCATED, 'auto', true);
+        should(pinned.command.join('\n')).containEql(SHIM_FOLDER);
+        should(shimsOf(pinned.written)).have.length(2);
       });
 
       it(`${what} keeps the person's other shell_environment_policy.set values: only PATH is ever named`, async () => {

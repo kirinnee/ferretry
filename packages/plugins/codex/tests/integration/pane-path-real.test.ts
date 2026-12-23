@@ -4,7 +4,17 @@
  * or an npm-like script. The program a launch execs here is `printf`, which prints each word on its own line.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -16,6 +26,12 @@ import {
   panePathLines,
   shimRefusal,
 } from '../../daemon/lib/pane-path.ts';
+
+/** What the daemon's atomic write does: a new file, then a rename over the name (a link at the name is replaced, not followed). */
+const writeNew = (path: string, text: string): void => {
+  writeFileSync(`${path}.new`, text, { mode: 0o755 });
+  renameSync(`${path}.new`, path);
+};
 
 const PRINTF = Bun.which('printf') ?? '/usr/bin/printf';
 
@@ -53,6 +69,8 @@ describe('the PATH pin, run for real', () => {
     ['a PATH with a quote', "/usr/bin:/it's/bin"],
     ['a PATH with a backslash', '/usr/bin:/a\\b'],
     ['a PATH with a line break', '/usr/bin:/a\nb'],
+    ['a PATH with a byte that is not printable ASCII', '/usr/bin:/café'],
+    ['a PATH with a tab', '/usr/bin:/a\tb'],
   ] as const)
     test(`${name} pins nothing, the program runs with its own words only, and the pane says so`, () => {
       const { code, lines, err } = run(join(root, 'refused'), path);
@@ -80,7 +98,8 @@ describe('the PATH pin, run for real', () => {
     expect(shimRefusal('/home/f1/fy-path', '/opt/bin/codex')).toBeUndefined();
     expect(shimRefusal('/home/f:1/fy-path', '/opt/bin/codex')).toContain('folder');
     expect(shimRefusal('relative/fy-path', '/opt/bin/codex')).toContain('folder');
-    expect(shimRefusal('/home/f1/fy-path', "/opt/it's/codex")).toContain('Codex program');
+    expect(shimRefusal('/home/f1/fy-path', "/opt/it's/codex")).toBeUndefined();
+    expect(shimRefusal('/home/f/café/fy-path', '/opt/bin/codex')).toContain('folder');
     expect(shimRefusal('/home/f1/fy-path', 'codex')).toContain('Codex program');
   });
 });
@@ -167,12 +186,35 @@ describe('the apply_patch shims, through a plain program, a nix-like script and 
     });
   }
 
+  test('no patch, or two arguments, ends 2 as Codex does; a program path with a quote still runs', () => {
+    const program = recorder(join(root, 'bin', "codex-it's"));
+    const shim = shimFor(program);
+    expect(call(shim, [], '').code).toBe(2);
+    expect(call(shim, ['']).code).toBe(2);
+    const two = call(shim, ['a', 'b']);
+    expect(two.code).toBe(2);
+    expect(two.err).toContain('one patch at a time');
+    expect(call(shim, ['p']).out).toBe('[--codex-run-as-apply-patch][p]\n');
+  });
+
+  test('a shim is written new, never through an old link to the Codex program', () => {
+    const program = recorder(join(root, 'bin', 'codex-link'));
+    const folder = join(root, 'old-home');
+    mkdirSync(folder);
+    const shim = join(folder, 'apply_patch');
+    symlinkSync(program, shim);
+    writeNew(shim, applyPatchShim(program));
+    expect(lstatSync(shim).isSymbolicLink()).toBe(false);
+    expect(readFileSync(program, 'utf8')).toContain('printf');
+    expect(readFileSync(shim, 'utf8')).toContain('--codex-run-as-apply-patch');
+  });
+
   test('a patch larger than one command argument can hold is refused with a sentence, never cut', () => {
     const program = recorder(join(root, 'bin', 'codex-big'));
     const big = `${'x'.repeat(140_000)}\n`;
     const { code, err, out } = call(shimFor(program), [], big);
     expect(code).toBe(1);
-    expect(err).toContain('larger than one command argument can hold');
+    expect(err).toContain('patch too long for one call, split it');
     expect(out).toBe('');
   });
 });

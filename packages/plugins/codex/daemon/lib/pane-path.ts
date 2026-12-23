@@ -47,45 +47,43 @@ export const panePathFolder = (home: string): string => `${home}/${PANE_PATH_FOL
 /** The name of the folder inside the home (for the writer, which resolves names inside a root). */
 export const PANE_PATH_FOLDER_NAME = PANE_PATH_FOLDER;
 
-/** What a path must not hold to be written inside single quotes, in a `PATH` value or a shim: a quote, a backslash, a line break, `:`. */
-const UNSAFE_PATH_WORD = /['\\\r\n:]/u;
+/** What a folder in a PATH value may hold: printable ASCII, no quote, no backslash, no `:` (it would be two entries). */
+const SAFE_FOLDER = /^\/[ -~]*$/u;
+const UNSAFE_PATH_WORD = /['\\:]/u;
 
 /** The sentence that says why `folder` and `executable` cannot be used, or `undefined` when they can. */
 export function shimRefusal(folder: string, executable: string): string | undefined {
-  if (!folder.startsWith('/') || UNSAFE_PATH_WORD.test(folder))
+  if (!SAFE_FOLDER.test(folder) || UNSAFE_PATH_WORD.test(folder))
     return "the ferret's folder for the shims holds a character that cannot sit in a PATH value";
-  if (!executable.startsWith('/') || /['\r\n]/u.test(executable))
+  if (!executable.startsWith('/') || /[\r\n]/u.test(executable))
     return 'the Codex program is not one plain absolute path';
   return undefined;
 }
+
+/** One `sh` word holding `value` whatever it holds (a single quote is closed and reopened around itself). */
+const shellWord = (value: string): string => `'${value.split("'").join(`'\\''`)}'`;
 
 /** The longest patch one command argument can hold on Linux (`MAX_ARG_STRLEN`), less a margin: bytes. */
 const LARGEST_PATCH_BYTES = 131_000;
 
 /**
- * The text of one shim. The patch comes from the first argument or, with none, from standard input with its last newline kept
- * (`$(...)` strips trailing newlines, so one character is added and taken off again). Everything is quoted; the Codex program is
- * the one word spliced in, checked by {@link shimRefusal}.
+ * The text of one shim (the file deisy tested byte for byte against Codex's own alias). The patch is the one argument or, with
+ * none, standard input with its last newline kept (`$(...)` strips trailing newlines, so one character is added and taken off
+ * again); more than one argument, or no patch at all, ends 2 as Codex's own does; a patch too long for one command argument
+ * (about 128 KiB on Linux) gets a sentence and exit 1 instead of "Argument list too long". The Codex program is the one word
+ * spliced in, quoted by {@link shellWord}.
  */
 export function applyPatchShim(executable: string): string {
   return [
     '#!/bin/sh',
     "# Written by Ferretry for this ferret: Codex's own apply_patch for a command typed in a shell.",
-    `if [ "$#" -gt 0 ]; then exec '${executable}' --codex-run-as-apply-patch "$1"; fi`,
-    'p=$(cat; printf x)',
-    'p=${p%x}',
-    'n=$(printf %s "$p" | wc -c)',
-    `if [ "$n" -gt ${LARGEST_PATCH_BYTES} ]; then`,
-    "  echo 'apply_patch: this patch is larger than one command argument can hold (128 KiB); apply it in smaller pieces' >&2",
-    '  exit 1',
-    'fi',
-    `exec '${executable}' --codex-run-as-apply-patch "$p"`,
+    "case $# in 0) p=$(cat; printf x); p=${p%x} ;; 1) p=$1 ;; *) echo 'apply_patch: one patch at a time, as the argument or on standard input' >&2; exit 2 ;; esac",
+    '[ -n "$p" ] || { echo \'apply_patch: no patch given\' >&2; exit 2; }',
+    `[ "$(printf %s "$p" | wc -c)" -le ${LARGEST_PATCH_BYTES} ] || { echo 'apply_patch: patch too long for one call, split it' >&2; exit 1; }`,
+    `exec ${shellWord(executable)} --codex-run-as-apply-patch "$p"`,
     '',
   ].join('\n');
 }
-
-/** Whether `value` may sit unescaped in a `sh` single-quoted TOML literal: no quote, no backslash, no line break. */
-const SAFE = "*\\'*|*\\\\*|*'\n'*|*'\r'*";
 
 /**
  * The `sh` lines that leave `fy_pp` holding the `-c` value (or empty, with a sentence on the error output when the pane's
@@ -96,10 +94,12 @@ export function panePathLines(folder: string): readonly string[] {
   return [
     'fy_pp=',
     `fy_pd=${folder}`,
-    'case "$PATH" in',
-    `  ''|${SAFE}) echo "Ferretry: this ferret's PATH was not pinned: the PATH holds a quote, a backslash or a line break, or is empty" >&2 ;;`,
-    `  *) fy_pp="shell_environment_policy.set.PATH='$fy_pd:$PATH'" ;;`,
-    'esac',
+    // Printable ASCII only (a folder name that is not UTF-8 stopped a launch), no quote, no backslash, not empty: one TOML literal.
+    `if [ -z "$PATH" ] || (LC_ALL=C; case "$PATH" in *[!' '-~]*|*\\'*|*\\\\*) exit 0 ;; esac; exit 1); then`,
+    '  echo "Ferretry: this ferret\'s PATH was not pinned: the PATH is empty or holds a quote, a backslash, a line break or a byte that is not printable ASCII" >&2',
+    'else',
+    `  fy_pp="shell_environment_policy.set.PATH='$fy_pd:$PATH'"`,
+    'fi',
   ];
 }
 
