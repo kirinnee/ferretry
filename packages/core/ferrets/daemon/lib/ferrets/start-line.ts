@@ -217,6 +217,22 @@ export class StartLine {
     return left;
   }
 
+  /**
+   * A released start's re-decision: its existing queue words identify it to admission takers ONLY during the decision.
+   * It is already out of the order and count; every answer or throw clears the words before the launch can begin.
+   */
+  async deciding<T>(ferret: FerretId, left: LeftLine, decide: () => Promise<T>): Promise<T> {
+    try {
+      this.ports.show(ferret, {
+        since: left.since as FerretWaiting['since'],
+        condition: lineWords(left.waitingFor, 0),
+      });
+      return await decide();
+    } finally {
+      this.ports.show(ferret, undefined);
+    }
+  }
+
   /** The start (or cancel) is over: the file goes. */
   async finish(ferret: FerretId): Promise<void> {
     await this.ports.remove(ferret).catch(() => undefined);

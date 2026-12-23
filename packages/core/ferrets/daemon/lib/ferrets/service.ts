@@ -819,24 +819,35 @@ export class FerretsService
     const queued = await line.queued(id);
     const left = line.leave(id);
     if (left === undefined) return undefined;
-    let result: Result<FerretId, StartFailure>;
     try {
-      result =
-        queued === undefined
-          ? failed('failed', 'its waiting request could not be read, so it did not start')
-          : await this.startNamed(id, queued.name, requestOf(queued), queued.origin, {
-              ferret: id,
-              released: queued.notice === undefined ? {} : { notice: queued.notice },
-              ...(queued.notInWardenTree === true ? { notInWardenTree: true as const } : {}),
-            });
-    } catch {
-      result = failed('failed', DETACHED_LAUNCH_FAILED);
+      let result: Result<FerretId, StartFailure>;
+      try {
+        result =
+          queued === undefined
+            ? failed('failed', 'its waiting request could not be read, so it did not start')
+            : await this.startNamed(
+                id,
+                queued.name,
+                requestOf(queued),
+                queued.origin,
+                {
+                  ferret: id,
+                  released: queued.notice === undefined ? {} : { notice: queued.notice },
+                  ...(queued.notInWardenTree === true ? { notInWardenTree: true as const } : {}),
+                },
+                // Only while deciding: Packs sees that this candidate already occupies a place in its lead's width.
+                input => line.deciding(id, left, () => this.ports.decide(input)),
+              );
+      } catch {
+        result = failed('failed', DETACHED_LAUNCH_FAILED);
+      }
+      // A start that did not go on leaves a `starting` record with no pane: settle it as a detached start's failure is.
+      if (!result.ok) await this.finishDetached(id, Promise.resolve(result));
+      return { left, result };
+    } finally {
+      this.queuedDecisions.delete(id);
+      await line.finish(id);
     }
-    this.queuedDecisions.delete(id);
-    // A start that did not go on leaves a `starting` record with no pane: settle it as a detached start's failure is.
-    if (!result.ok) await this.finishDetached(id, Promise.resolve(result));
-    await line.finish(id);
-    return { left, result };
   }
 
   bindRemote(bind: (seat: MachineSeat) => BoundRemote): void {
@@ -1190,6 +1201,7 @@ export class FerretsService
     request: StartRequest,
     origin: LaunchOrigin,
     admission: StartAdmission,
+    decide: FerretsPorts['decide'] = this.ports.decide.bind(this.ports),
   ): Promise<Result<FerretId, StartFailure>> {
     // A canonical work folder goes through the same check as the anchor.
     const anchor = this.ports.folder(request.folder);
@@ -1241,7 +1253,7 @@ export class FerretsService
           admission.released !== undefined && this.queuedDecisions.has(id)
             ? { decision: { allow: true } as HookDecision, request, notice: admission.released.notice }
             : await decideStart(
-                this.ports.decide.bind(this.ports),
+                decide,
                 {
                   ferret: id,
                   name,

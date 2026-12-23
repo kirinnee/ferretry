@@ -146,9 +146,17 @@ describe('its turn comes', () => {
       machine.now = OPEN;
       const restored = new FerretsService(f.registry, f.tokens, f.ports);
       restored.bindStartLine(line);
+      let decisionWait: string | undefined;
+      let decisionLineSize: number | undefined;
+      let launchWait: unknown = 'not launched';
+      const start = f.runner.start.bind(f.runner);
+      f.runner.start = async spec => {
+        launchWait = waitingOf(f, 'kid1');
+        return await start(spec);
+      };
       f.ports.decide = async () => {
-        expect(waitingOf(f, 'kid1')?.condition).toBe('waiting for memory: you are next');
-        expect(line.size()).toBe(0); // it has left the order, so the next start cannot take it again
+        decisionWait = waitingOf(f, 'kid1')?.condition;
+        decisionLineSize = line.size();
         if (outcome === 'thrown') throw new Error('the decision source failed');
         if (outcome === 'refused') return { allow: false, reason: 'no longer admitted' };
         if (outcome === 'stopped') await restored.stop(ferretId('kid1'), 'now', 'cancelled during release');
@@ -167,7 +175,10 @@ describe('its turn comes', () => {
           },
         ];
       const done = await restored.releaseQueued(ferretId('kid1'));
+      expect(decisionWait).toBe('waiting for memory: you are next');
+      expect(decisionLineSize).toBe(0); // the next tick cannot take it again
       expect(done?.result.ok).toBe(outcome === 'started');
+      if (outcome === 'started') expect(launchWait).toBeUndefined();
       expect(waitingOf(f, 'kid1')).toBeUndefined();
       expect(files.size).toBe(0);
       expect(f.registry.get(ferretId('kid1'))?.state).toBe(outcome === 'started' ? 'working' : 'stopped');
