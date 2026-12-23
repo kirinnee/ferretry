@@ -7,6 +7,7 @@ export UT_TREES=${UT_TREES:-/home/kirin/updtest} UT_TREE_KEY=${UT_TREE_KEY:-f5-b
 export UT_ROOT=$UT_TREES/runs/$NAME UT_PORT=${UT_PORT:-7541} UT_CBIN=$CB UT_ROWS=$ROWS UT_TERM=xterm-256color UT_SH=bash UT_FAKE_FROM=$UT_TREE_KEY
 export UT_HOME=${UT_HOME:-$UT_ROOT/userhome/.ferretry}
 [ -e "$UT_ROOT" ] && { echo "run folder exists"; exit 2; }
+trap '"$HERE/reap.sh" "$UT_ROOT" >> "$UT_ROOT/reap.txt" 2>&1' EXIT
 mkdir -p "$UT_ROOT"; exec > >(tee "$UT_ROOT/report.txt") 2>&1
 [ -x "$CB/fyd" ] || { echo "no build in $CB"; exit 3; }
 echo "##### RP $NAME build=$(cat $CB/BUILT-FROM-SHA 2>/dev/null) fyd=$(sha256sum $CB/fyd | cut -c1-12)"

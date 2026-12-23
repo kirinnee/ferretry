@@ -147,7 +147,7 @@ export async function startDaemon(tag: string, tree: TreeKey): Promise<Started> 
   const log = join(LOGS, `${tag}-${Date.now()}.daemon.log`);
   const fd = openSync(log, 'w');
   const started = Date.now();
-  const child = Bun.spawn(['setsid', ...(process.env.UT_CBIN === undefined ? [bunFor(tree), join(TREES[tree], 'packages/core/kernel/host/fyd.ts')] : [join(process.env.UT_CBIN, 'fyd')])], {
+  const child = Bun.spawn(['setsid', 'timeout', '2400', ...(process.env.UT_CBIN === undefined ? [bunFor(tree), join(TREES[tree], 'packages/core/kernel/host/fyd.ts')] : [join(process.env.UT_CBIN, 'fyd')])], {
     cwd: TREES[tree],
     env: envFor(),
     stdin: 'ignore',
