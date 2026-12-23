@@ -11,5 +11,5 @@ mkdir -p "$UT_ROOT"; exec > >(tee "$UT_ROOT/report.txt") 2>&1
 [ -x "$CB/fyd" ] || { echo "no build in $CB"; exit 3; }
 echo "##### RP-CX4 $NAME build=$(cat $CB/BUILT-FROM-SHA 2>/dev/null) fyd=$(sha256sum $CB/fyd | cut -c1-12) port=$UT_PORT"
 if ss -ltn 2>/dev/null | grep -q ":$UT_PORT "; then echo "PORT $UT_PORT BUSY"; exit 4; fi
-cd "$UT_TREES/wt-$UT_TREE_KEY" && direnv exec . bun "$HERE/rp-cx4.ts" 2>&1 | grep -a --line-buffered -v '^direnv'
-echo "exit ${PIPESTATUS[0]}"
+cd "$UT_TREES/wt-$UT_TREE_KEY" && timeout 2400 direnv exec . bun "$HERE/rp-cx4.ts" 2>&1 | grep -a --line-buffered -v '^direnv'
+rc=${PIPESTATUS[0]}; echo "exit $rc"; bash "$HERE/reap.sh" "$UT_ROOT" 2>&1 | tail -5
