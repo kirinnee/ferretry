@@ -50,7 +50,7 @@ function world(config: Partial<ScratchConfig> = {}) {
     ferrets,
     worktrees: folders,
     nowMs: () => NOW,
-    config: () => ({ ...SCRATCH_DEFAULTS, ...config }),
+    config: () => ({ ...SCRATCH_DEFAULTS, enabled: true, ...config }),
     record: async reclaimed => void recorded.push(reclaimed),
   });
   const stopped = (id: string, folder: string, hoursAgo = 48) =>
@@ -212,8 +212,8 @@ describe('ScratchCollector', () => {
 });
 
 describe('defaults', () => {
-  test('are on, a day, twenty ferrets a sweep (today’s)', () => {
-    expect(SCRATCH_DEFAULTS).toEqual({ enabled: true, ttlHours: 24, perSweep: 20 });
+  test('are OFF, a day, twenty ferrets a sweep (off since 23 Dec: a sweep can not yet tell a worktree subfolder)', () => {
+    expect(SCRATCH_DEFAULTS).toEqual({ enabled: false, ttlHours: 24, perSweep: 20 });
   });
 });
 
