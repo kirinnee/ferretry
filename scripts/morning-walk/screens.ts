@@ -190,6 +190,8 @@ interface World {
   helperA?: string;
   helperB?: string;
   worker?: string;
+  /** The callsigns of the lead and its two helpers, as the daemon lists them. */
+  callsigns?: string[];
 }
 
 const idFrom = (text: string): string | undefined => /\b([a-z0-9]{8}-[0-9a-f]{8})\b/u.exec(text)?.[1];
@@ -248,6 +250,10 @@ async function pack(rig: Rig, w: World): Promise<boolean> {
   w.helperB = await make('helper-b');
   const all = await rig.ferrets(m);
   rig.log(`ferrets: ${JSON.stringify(all.map(f => ({ id: f.id, name: f.name, state: f.state, parent: f.parent })))}`);
+  w.callsigns = all
+    .filter(f => [w.lead, w.helperA, w.helperB].includes(f.id))
+    .map(f => f.name ?? '')
+    .filter(n => n !== '');
   if (w.helperA === undefined || w.helperB === undefined) return false;
   // the lead answers both helpers, the same real way
   await rig.sayAs(
@@ -620,6 +626,15 @@ async function s5(rig: Rig, w: World): Promise<void> {
               `[${p.tag}] a drag of 80 x 60 px moved no card (the graph may fit and not need to move; say if it must be movable)`,
             );
         }
+        // the board is a fold ("Who wrote to whom": names, times and whether it arrived, never the words): open it, then read the names
+        const who = p.page.getByRole('button', { name: /who wrote to whom/i }).first();
+        if (
+          (await who.isVisible().catch(() => false)) &&
+          (await who.getAttribute('aria-expanded').catch(() => null)) === 'false'
+        ) {
+          await who.click().catch(() => undefined);
+          await sleep(1500);
+        }
         const board = flat(
           await p.page
             .locator('[data-pack-messages-board]')
@@ -627,11 +642,25 @@ async function s5(rig: Rig, w: World): Promise<void> {
             .innerText()
             .catch(() => ''),
         );
-        api.check(
-          /hello lead|thanks helper/i.test(board),
-          `[${p.tag}] the message diagram shows the S3 messages: ${board.slice(0, 160)}`,
+        const svgText = flat(
+          await p.page
+            .locator('[data-pack-messages-board] svg')
+            .first()
+            .evaluate(e => e.textContent ?? '')
+            .catch(() => ''),
         );
-        const listTab = p.page.locator('[data-pack-switch] button', { hasText: /^list$/i }).first();
+        const shown = `${board} ${svgText}`;
+        const known = (w.callsigns ?? []).filter(n => new RegExp(n, 'i').test(shown));
+        api.check(
+          known.length >= 2 || (w.callsigns === undefined && shown.length > 20),
+          `[${p.tag}] the message diagram names the ferrets that wrote (${known.join(', ')}); it shows names and times, never the words: ${shown.slice(0, 160)}`,
+        );
+        await p.page
+          .locator('[data-pack-switch]')
+          .first()
+          .scrollIntoViewIfNeeded({ timeout: 2000 })
+          .catch(() => undefined);
+        const listTab = p.page.locator('[data-pack-switch]').getByRole('button', { name: 'List', exact: true }).first();
         if (await listTab.isVisible().catch(() => false)) {
           await listTab.click();
           await sleep(1200);
@@ -660,7 +689,10 @@ async function s5(rig: Rig, w: World): Promise<void> {
               .catch(() => ''),
           ),
       );
-      api.check(diagram, `[${p.tag}] the S3 messages show in the pack ("hello lead" / "thanks helper")`);
+      // the pack never shows the words of a message (names, times, whether it arrived): the words are read in the chat
+      api.seen(
+        `[${p.tag}] the pack shows the S3 messages' words: ${diagram} (by its own rule it does not; the names are checked above)`,
+      );
       // List view
       const listButton = p.page.getByRole('button', { name: /^list$/i }).first();
       const radio = p.page.getByRole('radio', { name: /^list$/i }).first();
