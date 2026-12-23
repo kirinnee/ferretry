@@ -25,12 +25,12 @@ describe('usage#0 Commands in Insights', () => {
       {
         id: 'd-mac',
         name: 'mac',
-        read: { kind: 'ready', insights: insights(commandCost([commandRow('test')]), 200, 12) },
+        read: { kind: 'ready', at: 0, insights: insights(commandCost([commandRow('test')]), 200, 12) },
       },
       {
         id: 'd-box',
         name: 'box',
-        read: { kind: 'ready', insights: insights(commandCost([commandRow('test')]), 212, 6) },
+        read: { kind: 'ready', at: 0, insights: insights(commandCost([commandRow('test')]), 212, 6) },
       },
       { id: 'd-old', name: 'old', read: { kind: 'refused', why: 'not allowed' } },
       { id: 'd-nas', name: 'nas', read: { kind: 'offline' } },
@@ -109,7 +109,7 @@ describe('usage#0 Commands in Insights: nothing read yet, and two machines of on
   it('says the sessions are not read yet, with no table, when none of them has been read', async () => {
     const none = insights(commandCost([]), 0, 14);
     await withView(
-      <CommandInsightsView machines={[{ id: 'd-mac', name: 'mac', read: { kind: 'ready', insights: none } }]} />,
+      <CommandInsightsView machines={[{ id: 'd-mac', name: 'mac', read: { kind: 'ready', at: 0, insights: none } }]} />,
       async page => {
         expect(page.container.textContent).toContain(
           'None of the 14 sessions in this period has been read for its commands yet. They are read in the background, newest first.',

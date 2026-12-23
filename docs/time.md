@@ -51,7 +51,7 @@ conversation file each time, so it works for old Claude Code and Codex ferrets t
 
 A folded span lost its tool and command, so the spans on the wire cannot be added up by what the ferret did. The fold therefore keeps
 **one exact sum**, written where a stretch is written down (before any folding): the time and the number of stretches per
-(kind, waiting, command word, tool, masked target). It is in the Time answer and in every Pack lane as `breakdown`, largest first, **only when asked**: `?breakdown=1` on `GET /v1/ferrets/:ferretId/time` and on `/time/pack`. It is the biggest part of an answer, so the page asks only while a section that draws it (Added up, the Sankey) is open, and an answer without the query has no `breakdown` at all.
+(kind, waiting, command word, tool, masked target). It is in the Time answer and in every Pack lane as `breakdown`, largest first, **only when asked**: `?breakdown=1` on `GET /v1/ferrets/:ferretId/time` and on `/time/pack`. It is the biggest part of an answer, so the page asks only while the section that draws it (Added up) is open, and an answer without the query has no `breakdown` at all.
 
 - **It adds up.** Its cells add up to the whole timeline (`wallMs`; a lane's length in Pack), exactly, and to `totals` whenever the window
   is the whole timeline. It always covers the whole timeline, whatever the window: a narrower window cannot be summed from folded spans.
@@ -68,6 +68,47 @@ A folded span lost its tool and command, so the spans on the wire cannot be adde
 - **Size.** A fold's cells measured at about 583 bytes each on the heap with the longest names, counted at 600 in the fold cache's own estimate (245 KB at 407 cells), counted in the fold cache's own estimate; on
   the wire one ferret's own Time answer is about 31 KB at the very most (long names, 218 cells; typical rows are 100 to 150 bytes).
 - Only fixed words, numbers and the masked names Time already sends. No command line, no path.
+
+## The flame chart
+
+Both are drawn by the app from what this document already sends; neither adds a route. Only fixed words, numbers and the masked names Time
+already sends reach the screen: no command line, no path, no message text.
+
+- **Flame chart** (Timeline section, Duration). **Added up is the first view** and a device remembers its choice (`time-preferences.ts`);
+  **In order** is one tap away: it is turn, then kind of work, then command or tool, from the spans on the
+  wire. Added up: kind, then command word or tool, then name, from `breakdown`, equal stacks merged, widest first; a Pack adds the ferret on top.
+  Added up covers the whole time, not the part zoomed to, and the page says so. A command left running beside the ferret is a list ("not in the
+  totals"), not a bar on the axis.
+- **Levels** are named once above the chart ("Top to bottom: Turn, Kind of work, Command"; "Left to right" on a phone). A turn is no kind of work, so it is
+  a light outline with its number ("28", never half a word); a folded piece takes the colour of its longest kind and a dashed edge. A name is
+  drawn once: no file name as a program under Edit or Read (the bar stops at the tool), and nothing is repeated under a parent that says it
+  already (`sleep` under Sleep, "Waiting for CI" under Waiting for CI).
+- **Filters** are one set for the page (the kinds in `left-out.ts`, plus command words): "Where it went", the headline and the flame chart read it.
+  They sit behind one button ("Filter, 2 left out"), closed at first, with one tap to "Show everything". Idle and "nothing recorded" start left
+  out, and Longest waits leaves them out too, with one line that says how many waits it did not list. In order, a left-out stretch is CUT OUT of the
+  axis, so the time kept gets the whole width; a cut wide enough to matter (at least 1% of the time kept, the largest twelve) leaves a thin mark, the
+  marks are listed in words under the chart, and one line says every cut, marked or not ("Left out: 43 h in 312 stretches (12 marked on the chart,
+  the other 300 too short to mark)").
+- **At least.** A name is exact only when its kind has no `other` cell. Where it has one (`atLeast` on the frame), its bar, its table row and its filter
+  figure say "at least", and a command left out says "Short or unnamed stretches may still hold some of it." A kind frame is a sum of everything in it and
+  is never "at least".
+- **Thin neighbours** (under 3 px, 12 px on a phone) are folded into one frame with a count, never dropped; a search that matches inside one lights
+  it. A tap or Enter zooms; **the zoom is held as what was tapped** (a frame's id, or ALL the ids of a group, "N short bars"), with its way
+  back made of the frames above it, so a child as wide as its parent is no step back and Escape goes to the nearest step that shows more. In order the
+  zoom is also the Time window (the finer read keeps working); its ids are made of a span's true start and its way back from the whole read, so a
+  bar tapped in the whole picture is the same bar in the finer one, and a frame the window cut is told "in view", not "total". A group is the bars
+  tapped while they all still sit together; when a live read puts another bar between them, or one has gone, the zoom is its parent's, never a blank
+  and never bars nobody tapped. A zoom whose frame has gone (its kind ticked off, its name poured into `other`) is no zoom: all of it is shown and
+  said. **"All" is always there while the view is a part of the whole** (also on an empty chart, which says "Everything in this part is left out."),
+  and Escape always goes one step back. A call's id is made of its turn and its own start, not of its run, so a call in the middle of a run keeps
+  its bar and its "in view / total" across a zoom. The arrow keys walk the bars that are drawn
+  (a group is one stop). A jump from Calls or Longest waits shows In order for that visit only (the remembered choice is not changed), lights the bar and takes
+  the focus once (the page keeps that, so a chart drawn again never takes it); a wait whose command is ticked off says "This one is left out by the
+  filter." and goes nowhere.
+- **Colours and words.** Neighbours along a level alternate shade; a small key names the colours present; a kind of work that does not fit its bar
+  says its short word ("CI", "Sleep", "You"); something under half a second is "under 1 s", never "0 s". Failures are counted in In order only.
+- **Asking.** `breakdown` is requested only while Added up is chosen and its section is open (`useFoldDrawn`), never while the page is hidden.
+  The chart keeps its measured box even when it is empty, so a chart drawn later fills it.
 
 ## Gaps, said out loud
 
@@ -170,3 +211,41 @@ what nobody recorded says "not known" or "none recorded". The lane of a moment i
 - **Gap: proving** is not recorded, so the lane is left out. A ferret that held the task is drawn only for the time it held it; the
   task's owner is drawn only if it was assigned; helpers are in each ferret's Pack.
 - **Gap: the start** is when the task was made; the ask itself has no time.
+
+## Sections that fold, kinds that are left out
+
+Time, its Calls and Pack views, Context and the Insights overview share one fold part (`packages/app/src/ui/fold.tsx`). The
+contract for each page:
+
+- **Every section starts closed** with its title and ONE short line that answers it; the sentence over the page stays. A closed
+  section is not drawn and reads nothing for itself alone (a closed Timeline asks for no finer window).
+- **Open or closed is remembered per device, per section**, not per ferret. A refresh never opens or closes one. One "Open all /
+  Close all" button per page. Tapping a call or a longest wait opens the Timeline first, even when it was hidden. (Context's
+  insights open their evidence in place; they do not jump to a turn, so no section opens for them.) A second tab hears a change at
+  once, even from a page it is not looking at.
+- **A "Show or hide" menu** per page ticks each section ("Show or hide, 2 hidden"), remembered the same way. A page with everything
+  hidden says so and offers "Show all"; the keyboard then lands on the Show or hide button.
+- **Leave kinds of time out.** "Where it went" is ONE list with a tick in each row. Idle ("until you wrote") and "Nothing recorded"
+  are left out at the start, because a ferret that sat idle overnight is 93% idle and every other share would be a sliver. A kind
+  left out sits at the end of the same list, dimmed, with its time and no share; ticking it moves the row and the keyboard stays on
+  the tick. In Cool the ring has the same ticks under it. Shares, the sentence over the page and the timeline use the SAME set
+  (`app/features/time/left-out.ts`, `leftOut: ReadonlySet<TimeKind>`; the flame chart will read it too). A line says what was not
+  counted ("Not counted: idle 43 h 13 min, nothing recorded 1 h 10 min.") with "Count them" to put them back. The timeline dims a
+  left-out kind and does not rebuild; its closed line says "2 h 5 min counted, 14 stretches" (the stretches the daemon folded are
+  counted, not only the pieces drawn). A kind left out is never told as 0: the sentence over the page names only the build kinds that
+  are counted, and says nothing of the model when the model is left out. Choosing a row dims the other bars only while its row can be
+  seen and undone: leaving the kind out or hiding the list clears it.
+- **Colours and form.** No kind of time uses `--accent`. Idle is `--fg-soft` and "Nothing recorded" is `--border-strong`, and both
+  are drawn HOLLOW (an outline, never filled; idle solid, nothing recorded dashed) in every theme, so the difference is a form and not only a colour.
+  `tests/unit/app/time-kind-colours.test.ts` resolves every kind in every palette and both schemes (the colours of the palette; one
+  style is read, because a style changes shapes and type, not the colours of the palette) and fails when two kinds are closer than
+  0.04 in OKLab distance, or when a hollow kind is closer than 0.08 to a kind of work (the two hollow kinds, idle and "Nothing recorded",
+  may be as close as 0.02 because one outline is solid and the other dashed). Measured over every palette and mode: the nearest hollow-against-work
+  pair is 0.082, the nearest pair of work colours is 0.059 and the two hollow kinds are at least 0.028 apart.
+- **A failed command** is told at the end of the plain closed line ("…, 1 failed"): it is a normal part of a ferret's day, so it
+  does not shout. `summaryTone: 'problem'` of the fold part (the closed line in the problem colour, with a mark) is kept for real
+  problems.
+- **Screen readers.** No page is a live region: a refresh would read it aloud every minute. Only the state sentences (reading, no
+  machine answered, the query is running, a failure) speak.
+
+The refresh and "Running now" of the Insights overview are in [insights-refresh.md](insights-refresh.md).
