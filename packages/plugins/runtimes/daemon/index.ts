@@ -766,7 +766,14 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           'launch.parts': () => [
             { id: 'runtimes-compact-at', item: launchGate.parts },
             // Ferretry's own rules (tools, settings files, browser, hypermedia, Pack, a helper's reporting): before every plugin's own words (the default is 50) and the person's last.
-            { id: 'runtimes-own-rules', order: 20, item: ownRuleParts(ctx.kernel.identity.binaries.client) },
+            {
+              id: 'runtimes-own-rules',
+              order: 20,
+              item: ownRuleParts(ctx.kernel.identity.binaries.client, {
+                warn: message => ctx.kernel.log.warn(message),
+                after: (ms, fn) => ctx.kernel.clock.after(milliseconds(ms), fn),
+              }),
+            },
             // The person's own rules: the instruction items the launching runtime's profile names, read at every launch.
             {
               id: 'runtimes-profile-instructions',

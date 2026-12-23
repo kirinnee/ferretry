@@ -20,10 +20,21 @@ describe('which sections a ferret launched with', () => {
     expect(report.sections[1]?.turnOn).toContain('Settings › Pack mode');
   });
 
-  test('V-instructions a ferret with Agenda mode on is told its rules are the Asks instructions, not a section of its own', () => {
+  test('V-instructions a ferret with Agenda mode on is told what the switch does, and that it has no section of its own', () => {
     const text = renderInstructionsReport(instructionsReport({ FY_SESSION_ID: 'wren', FY_AGENDA: '1' }), 'fy');
 
-    expect(text).toContain('✓ Agenda mode: on (it may raise agenda items; its rules are the Asks instructions');
+    expect(text).toContain(
+      '✓ Agenda mode: on (the chat draws its agenda line; the reminder at the end of a turn says to raise an item',
+    );
+  });
+
+  test('V-instructions a helper reads that Agenda mode is not for it', () => {
+    const text = renderInstructionsReport(
+      instructionsReport({ FY_SESSION_ID: 'wren', FY_AGENDA: '1', FY_SUB_FERRET: '1' }),
+      'fy',
+    );
+
+    expect(text).toContain('✗ Agenda mode: not for a helper; report to your lead');
   });
 
   test('V-instructions outside a ferret, or with no switches handed over, the answer says so rather than guessing "all off"', () => {

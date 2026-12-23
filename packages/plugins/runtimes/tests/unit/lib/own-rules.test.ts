@@ -6,12 +6,33 @@ import {
   FERRET_SECTIONS,
   PACK_ROUTING_ENV,
 } from '../../../daemon/lib/account/fixed-layer.ts';
-import { BROWSER_RULE_ID, NOT_SAID_AT_LAUNCH, ownRuleId, ownRuleParts } from '../../../daemon/lib/own-rules.ts';
+import {
+  BROWSER_RULE_ID,
+  NOT_SAID_AT_LAUNCH,
+  OWN_RULES_MISSING_ID,
+  type OwnRulesDeps,
+  ownRuleId,
+  ownRuleParts as rulesWith,
+  PACK_ROUTING_FAILED_ENV,
+  PACK_ROUTING_MISSING_ID,
+} from '../../../daemon/lib/own-rules.ts';
+
+const warnings: string[] = [];
+const ownRuleParts = (fy: string, deps: Partial<OwnRulesDeps> = {}) =>
+  rulesWith(fy, {
+    warn: message => warnings.push(message),
+    after: (ms, fn) => {
+      const timer = setTimeout(fn, ms);
+      return () => clearTimeout(timer);
+    },
+    ...deps,
+  });
 
 type Spec = Parameters<LaunchPartSource['parts']>[0];
 
 const FY = 'fy';
 const env = (values: Record<string, string>): LaunchPart => ({ kind: 'env', env: values });
+const shell = (values: Record<string, string>): LaunchPart => ({ kind: 'shell', name: 'devshell', env: values });
 
 /** What the source says for a launch: the record's role and mode, and the switches the other sources set. */
 async function ask(
@@ -114,5 +135,61 @@ describe("Ferretry's own rules as launch parts", () => {
       'ferretry-pack',
     ]);
     expect(new Set(ids(parts)).size).toBe(parts.length);
+  });
+
+  it('read the switches the way the pane does: a shell part sets them too, but a plugin env part wins over a shell export of a FY_ name', async () => {
+    expect(ids(await ask({ mode: 'auto' }, shell({ FY_HYPERMEDIA: '1' })))).toContain(ownRuleId('hypermedia'));
+    expect(ids(await ask({ mode: 'interactive' }, shell({ FY_HYPERMEDIA: '0' })))).not.toContain(
+      ownRuleId('hypermedia'),
+    );
+    expect(ids(await ask({}, env({ FY_PACK: '0' }), shell({ FY_PACK: '1' })))).not.toContain(ownRuleId('pack'));
+    expect(ids(await ask({}, shell({ FY_PACK: '0' }), env({ FY_PACK: '1' })))).toContain(ownRuleId('pack'));
+  });
+
+  it('never stay silent when the rules cannot be worked out: the ferret is told, and the log says it', async () => {
+    warnings.length = 0;
+    const spec = { role: 'lead' } as unknown as Spec;
+    const broken = ownRuleParts(FY, {
+      build: () => () => {
+        throw new Error('cannot read');
+      },
+    });
+
+    const parts = await broken.after?.(spec, []);
+
+    expect(parts?.map(part => (part.kind === 'instruction' ? part.id : ''))).toEqual([OWN_RULES_MISSING_ID]);
+    expect(JSON.stringify(parts)).not.toContain('cannot read');
+    expect(warnings).toEqual([
+      "Ferretry's own rules could not be worked out for a launch: the ferret was told they are missing",
+    ]);
+  });
+
+  it('say the same when the rules are too slow', async () => {
+    warnings.length = 0;
+    const slow = ownRuleParts(FY, {
+      deadlineMs: 20,
+      build: () => async () => await new Promise<readonly LaunchPart[]>(() => undefined),
+    });
+
+    const parts = await slow.after?.({ role: 'lead' } as unknown as Spec, []);
+
+    expect(parts?.map(part => (part.kind === 'instruction' ? part.id : ''))).toEqual([OWN_RULES_MISSING_ID]);
+    expect(warnings).toHaveLength(1);
+  });
+
+  it('keep Pack mode when only its routing line failed: the rest is said, and the ferret is told the line is missing', async () => {
+    warnings.length = 0;
+
+    const parts = await ask({}, env({ FY_PACK: '1', [PACK_ROUTING_FAILED_ENV]: '1' }));
+
+    expect(ids(parts)).toContain(ownRuleId('pack'));
+    expect(ids(parts)).toContain(PACK_ROUTING_MISSING_ID);
+    expect(parts.find(part => part.id === ownRuleId('pack'))?.text).toBe(
+      FERRET_SECTIONS(FY).find(s => s.id === 'pack')?.text,
+    );
+    expect(warnings).toHaveLength(1);
+    expect(ids(await ask({}, env({ FY_PACK: '0', [PACK_ROUTING_FAILED_ENV]: '1' })))).not.toContain(
+      PACK_ROUTING_MISSING_ID,
+    );
   });
 });

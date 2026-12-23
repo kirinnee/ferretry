@@ -169,7 +169,7 @@ export interface LaunchPartSource {
   /**
    * OPTIONAL, for a rule whose words depend on a switch ANOTHER source set (an `env` part such as `FY_PACK`): called once
    * every source has answered, with all of what they said (this source's own first answer included). Its parts stand in
-   * this source's place, after its own. It is only an addition: when it throws it is skipped, even for a `required` source.
+   * this source's place, after its own. It is judged like `parts`: when it throws, an optional source is skipped and a `required` one refuses the launch.
    */
   after?(
     spec: Omit<LaunchSpec, 'parts' | 'credential' | 'credentialFiles'>,

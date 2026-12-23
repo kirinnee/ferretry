@@ -31,42 +31,118 @@ export const NOT_SAID_AT_LAUNCH: readonly string[] = ['agenda'];
 export const ownRuleId = (section: string): string => `ferretry-${section}`;
 export const BROWSER_RULE_ID = ownRuleId('browser');
 
-/** The `env` parts of a launch, folded in order (a later part's value wins, as it does in the pane's environment). */
-const switchesOf = (answered: readonly LaunchPart[]): Readonly<Record<string, string>> =>
-  Object.assign({}, ...answered.flatMap(part => (part.kind === 'env' ? [part.env] : [])));
+/**
+ * The switches a launch carries, folded as the pane's environment folds them: `env` and `shell` parts in order (a later value
+ * wins), then a plugin's `env` part wins over a person's shell export of a `FY_*` name.
+ */
+const switchesOf = (answered: readonly LaunchPart[]): Readonly<Record<string, string>> => {
+  const folded: Record<string, string> = Object.assign(
+    {},
+    ...answered.flatMap(part => (part.kind === 'env' || part.kind === 'shell' ? [part.env] : [])),
+  );
+  for (const part of answered)
+    if (part.kind === 'env')
+      for (const [name, value] of Object.entries(part.env)) if (name.startsWith('FY_')) folded[name] = value;
+  return folded;
+};
 
 type Spec = Parameters<LaunchPartSource['parts']>[0];
+type Build = (spec: Spec, answered: readonly LaunchPart[]) => Promise<readonly LaunchPart[]> | readonly LaunchPart[];
+
+/** The id of the part that says Ferretry's own rules could not be worked out for this launch. */
+export const OWN_RULES_MISSING_ID = 'ferretry-rules-missing';
+/** The id of the part that says only Pack mode's routing line is missing. */
+export const PACK_ROUTING_MISSING_ID = 'ferretry-pack-routing-missing';
+/** Set by Packs when it could not work out the routing line; Pack mode itself stays on. */
+export const PACK_ROUTING_FAILED_ENV = 'FY_PACK_ROUTING_FAILED';
+/** How long the rules may take to work out: they are a plain function of the launch, so this is a safety net, not a wait. */
+const OWN_RULES_DEADLINE_MS = 5000;
+
+const missingText = (): string =>
+  [
+    "## Ferretry's own rules are missing",
+    'Ferretry could not work out its own instructions for this launch, so what it normally tells you about its tools, its settings files, the browser, Pack mode and (for a helper) reporting to your lead did not reach this conversation.',
+    'Tell the person at your first reply. They press Restart CLI to try again.',
+  ].join('\n');
+
+const routingMissingText = (): string =>
+  [
+    "## Pack mode's routing line is missing",
+    'Ferretry could not work out which models Pack mode should route work to for this launch. Pack mode itself is on; you have no routing line.',
+    'Use `fy recommend` to see what is usable, and tell the person at your first reply. Restart CLI tries again.',
+  ].join('\n');
+
+export interface OwnRulesDeps {
+  /** Where a missing-rules sentence goes (the daemon log). */
+  readonly warn: (message: string) => void;
+  /** The daemon's clock: runs `fn` after `ms` and returns the way to cancel it. */
+  readonly after: (ms: number, fn: () => void) => () => void;
+  /** How long the rules may take; the default is {@link OWN_RULES_DEADLINE_MS}. */
+  readonly deadlineMs?: number;
+  /** The rules themselves. A test replaces it; the launch never does. */
+  readonly build?: (fy: string) => Build;
+}
+
+/** The parts for a launch, from the other sources' switches and the record's role and parent. */
+const buildOwnRules =
+  (fy: string): Build =>
+  (spec, answered) => {
+    const part = (id: string, text: string): LaunchPart => ({ kind: 'instruction', id, text });
+    const env = switchesOf(answered);
+    const helper = spec.role === 'helper' || spec.parent !== undefined;
+    // A switch nobody set is off; hypermedia alone has the launch's own default: on for an interactive ferret.
+    const on = (name: string): boolean =>
+      (env[name] ?? (name === HYPERMEDIA_ENV && spec.mode === 'interactive' ? '1' : '0')) === '1';
+    // The routing line is a person-editable prompt: quotes, backslashes and control characters are dropped, as the wrapper does.
+    const routing = [...(env[PACK_ROUTING_ENV] ?? '')]
+      .filter(char => char !== '"' && char !== '\\' && char.charCodeAt(0) > 31 && char.charCodeAt(0) !== 127)
+      .join('');
+    return [
+      ...ALWAYS_ON_SECTIONS(fy, helper).map(section => part(ownRuleId(section.id), section.text)),
+      // Always said; only its words follow the stealth switch (anything but `1` says the `off` ones).
+      part(BROWSER_RULE_ID, env[BROWSER_STEALTH_ENV] === '1' ? BROWSER_INSTRUCTION.on : BROWSER_INSTRUCTION.off),
+      ...FERRET_SECTIONS(fy)
+        .filter(section => !NOT_SAID_AT_LAUNCH.includes(section.id) && on(section.env))
+        .map(section =>
+          part(
+            ownRuleId(section.id),
+            section.env === PACK_ENV && routing !== '' ? `${section.text}\n${routing}` : section.text,
+          ),
+        ),
+      ...(on(PACK_ENV) && env[PACK_ROUTING_FAILED_ENV] === '1'
+        ? [part(PACK_ROUTING_MISSING_ID, routingMissingText())]
+        : []),
+    ];
+  };
 
 /**
+ * A rule that cannot be worked out never stops the ferret and is never silent: the ferret starts, its home holds a part that says
+ * what is missing, and the daemon log says it too.
+ *
  * @param fy the client binary's name (`kernel.identity.binaries.client`), as the rules name it in their commands.
  */
-export function ownRuleParts(fy: string): LaunchPartSource {
-  const part = (id: string, text: string): LaunchPart => ({ kind: 'instruction', id, text });
+export function ownRuleParts(fy: string, deps: OwnRulesDeps): LaunchPartSource {
+  const build = (deps.build ?? buildOwnRules)(fy);
   return {
     parts: async () => [],
     after: async (spec: Spec, answered: readonly LaunchPart[]): Promise<readonly LaunchPart[]> => {
-      const env = switchesOf(answered);
-      const helper = spec.role === 'helper' || spec.parent !== undefined;
-      // A switch nobody set is off; hypermedia alone has the launch's own default: on for an interactive ferret.
-      const on = (name: string): boolean =>
-        (env[name] ?? (name === HYPERMEDIA_ENV && spec.mode === 'interactive' ? '1' : '0')) === '1';
-      // The routing line is a person-editable prompt: quotes, backslashes and control characters are dropped, as the wrapper does.
-      const routing = [...(env[PACK_ROUTING_ENV] ?? '')]
-        .filter(char => char !== '"' && char !== '\\' && char.charCodeAt(0) > 31 && char.charCodeAt(0) !== 127)
-        .join('');
-      return [
-        ...ALWAYS_ON_SECTIONS(fy, helper).map(section => part(ownRuleId(section.id), section.text)),
-        // Always said; only its words follow the stealth switch (anything but `1` says the `off` ones).
-        part(BROWSER_RULE_ID, env[BROWSER_STEALTH_ENV] === '1' ? BROWSER_INSTRUCTION.on : BROWSER_INSTRUCTION.off),
-        ...FERRET_SECTIONS(fy)
-          .filter(section => !NOT_SAID_AT_LAUNCH.includes(section.id) && on(section.env))
-          .map(section =>
-            part(
-              ownRuleId(section.id),
-              section.env === PACK_ENV && routing !== '' ? `${section.text}\n${routing}` : section.text,
-            ),
-          ),
-      ];
+      let cancel: () => void = () => undefined;
+      try {
+        const late = new Promise<never>((_, reject) => {
+          cancel = deps.after(deps.deadlineMs ?? OWN_RULES_DEADLINE_MS, () => reject(new Error('too slow')));
+        });
+        const parts = await Promise.race([Promise.resolve(build(spec, answered)), late]);
+        if (parts.some(part => part.kind === 'instruction' && part.id === PACK_ROUTING_MISSING_ID))
+          deps.warn(
+            'Pack mode is on for a launch but its routing line could not be worked out: the ferret was told so',
+          );
+        return parts;
+      } catch {
+        deps.warn("Ferretry's own rules could not be worked out for a launch: the ferret was told they are missing");
+        return [{ kind: 'instruction', id: OWN_RULES_MISSING_ID, text: missingText() }];
+      } finally {
+        cancel();
+      }
     },
   };
 }

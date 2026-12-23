@@ -299,12 +299,30 @@ switches (`LaunchPartSource.after`, Ferrets), and reads them as the wrapper did:
 | Hypermedia (`ferretry-hypermedia`)                                       | a ferret whose switch is `1`; an interactive ferret by default | `FY_HYPERMEDIA`                               |
 | Pack mode (`ferretry-pack`), with the routing line                       | a ferret whose switch is `1`                                   | `FY_PACK`, `FY_PACK_ROUTING`                  |
 
-- **Agenda mode has no text at launch.** Its old words taught verbs and an item shape 5.0 does not have. `FY_AGENDA` still means: this
-  ferret may raise agenda items, and the rules for that are the Asks instructions (`asks.md`, `notify.md`) that every ferret which may
-  ask is given. `fy instructions` says so on the Agenda line. A new section added to the wrapper's lists must be said here or named in
+- **Agenda mode has no text at launch.** Its old words taught verbs and an item shape 5.0 does not have. `FY_AGENDA` is not a
+  permission and withholds no instruction: the chat draws the ferret's agenda line, and the reminder at the end of a turn says to raise
+  an item (on) or send a notice (off). The rules for asking are the Asks instructions (`asks.md`, `notify.md`), which reach a lead
+  whatever the switch says. `fy instructions` says this on the Agenda line, and tells a helper (`FY_SUB_FERRET=1`): "not for a helper;
+  report to your lead". A new section added to the wrapper's lists must be said here or named in
   `NOT_SAID_AT_LAUNCH`: the launch test walks both lists.
-- **Order**: Ferretry's own rules first (contribution order 20), every plugin's parts (the default, 50), the person's profile rules LAST
-  (90). Nothing is said twice: the wrapper's copy of these words is not on any launch.
+- **Order**: every plugin's instruction files first (they are in the launch's own list), then Ferretry's own sections (contribution order 20),
+  then the other plugins' parts (the default, 50), and the person's profile rules LAST (90). Only the last place is a promise: a
+  plugin's rule file may stand before Ferretry's own sections, because all of them are Ferretry's words. Nothing is said twice: the
+  wrapper's copy of these words is not on any launch.
+- **By file only, never by command line.** No rule text of Ferretry's or the person's stands in a harness's argv (Claude's
+  `CLAUDE.md`, Codex's `AGENTS.md`); everybody on the machine can read an argv. A launch test over a real daemon (Claude Code) and the
+  real-Codex test read the whole command line of every launch through a shim and find no sentence of any section in it. The one
+  value that is text and stays an environment variable is the Pack routing line (`FY_PACK_ROUTING`, readable by the same user only); its
+  words are also in the home file.
+- **Never silent when a rule is missing.** If Ferretry's own rules cannot be worked out (or take longer than 5 s), the ferret still starts,
+  its home holds a part `ferretry-rules-missing` that says so and tells it to tell the person (Restart CLI tries again), and the
+  daemon log says it. If only Pack mode's routing line cannot be worked out, Pack mode stays on, the routing line is left out, the
+  part `ferretry-pack-routing-missing` says so, and the log says it (Packs sets `FY_PACK_ROUTING_FAILED=1`).
+- **The switches are read as the pane reads them**: `env` and `shell` launch parts, the last one winning, EXCEPT that a plugin's `env` part
+  wins over a person's shell export of a `FY_*` name (the pane and this source fold the same way); a switch nobody set is off
+  (hypermedia: on for an interactive ferret).
+- **Words a Codex ferret replays after a resume** (its earlier turns hold the rules it was started with) may differ from today's files
+  until its next Restart CLI: the launch rewrites `AGENTS.md`, never the conversation already held.
 - **When a running ferret gets them**: at its next launch (a Restart CLI, a resume after a stop, a move, a revive). A ferret that is
   running now holds what it started with.
 - The launch record names each part by id and size, never the words.
