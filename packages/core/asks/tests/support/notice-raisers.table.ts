@@ -203,6 +203,4 @@ export const CUT_PENDING: Readonly<Record<string, string>> = {
   [`${P}plugins/accounts/daemon/lib/sign-in-stop/service.ts`]: 'accounts: the ask’s why cut at 400',
   [`${P}plugins/logins/daemon/lib/health/ask-ahead.ts`]: 'logins: the title and premise cut with clipText',
   [`${P}plugins/logins/daemon/lib/notices/service.ts`]: 'logins: the notices cut with clipText',
-  [`${P}plugins/mcp/daemon/lib/repo-files/service.ts`]:
-    'the list of commands: another lead (orion) changes how it is shown, in a pull request of its own',
 };

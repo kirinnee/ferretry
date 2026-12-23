@@ -228,14 +228,19 @@ describe('Kiro directory documents', () => {
 });
 
 describe('the words of the ask for a repository’s files', () => {
-  test('the longest folder name and a long sentence are cut at a word, so the title and the first line stay short', () => {
+  test('the longest folder name is cut at a word in the title and whole below; the first line is short and says no word of ours', () => {
+    const where = 'a-repository-with-a very-long-folder name-that-goes-on-and-on';
+    const entry = { kind: 'hook', file: '.kiro/hooks/a.json', label: 'on start', text: 'echo hi' };
     const words = repoFilesAskWords(
-      'a-repository-with-a-very-long-folder-name-that-goes-on',
-      `Changed since you approved them: ${'3 items (scripts they run) '.repeat(12)}would run something.`,
+      { state: 'changed', entries: Array.from({ length: 12 }, () => entry) } as never,
+      where,
     );
-    expect(words.title.length).toBeLessThanOrEqual(50);
-    expect(words.why.length).toBeLessThanOrEqual(160);
     checkNoticeWords(words);
-    expect(repoFilesAskWords('r', undefined).why).toBe('A repository file would run or allow commands.');
+    expect(words.title).toStartWith('Approve 12 commands in a-repository');
+    expect(words.why.split('\n')[0]).toBe(
+      'These changed since you approved them. The ferret waits, and starts by itself once you approve.',
+    );
+    expect(words.why).toContain('`.kiro/hooks/a.json`');
+    expect(words.why).toContain(where);
   });
 });

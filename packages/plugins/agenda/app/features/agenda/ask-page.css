@@ -1,0 +1,361 @@
+/* ONE OPEN ASK over its ferret's composer (`ask-page.tsx`). Tokens and `kt-` classes only: the paper, the painted edges and the type are
+   the theme's. The page fills the main area: the SHEET takes what its words need and scrolls inside, the COMPOSER always stands at the
+   foot, so an answer in words is never a scroll away. */
+.fy-ask-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-md);
+  width: 100%;
+  max-width: 48rem;
+  margin-inline: auto;
+  padding-top: var(--gap-md);
+}
+.fy-ask-sheet {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 4rem 1rem;
+}
+/* The topic and the X stay in reach while the words scroll under them, on the sheet's own paper. */
+.fy-ask-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  padding: var(--gap-sm) var(--gap-sm) var(--gap-sm) var(--ask-inset);
+  border-bottom: var(--divider-width) solid var(--divider-color);
+  background: inherit;
+}
+.fy-ask-sheet {
+  --ask-inset: max(var(--pad-panel), 1rem);
+}
+.fy-ask-head__row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--gap-sm);
+  min-width: 0;
+}
+.fy-ask-page__title {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  font-size: calc(var(--text-lg) * 1.1);
+  font-weight: var(--weight-strong);
+  line-height: 1.25;
+}
+/* A short topic is one line; two are fine on a phone. A longer one ends in "…", and a tap shows it whole. */
+.fy-ask-page__title .fy-ask-head__title {
+  display: -webkit-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  /* Its first line stands level with the X (and the phone's menu button). */
+  padding: calc((2.75rem - 1lh) / 2) 0 0;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  cursor: pointer;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.fy-ask-page__title[data-whole] .fy-ask-head__title {
+  display: block;
+  overflow: visible;
+}
+.fy-ask-head__title:focus-visible {
+  outline: var(--focus-width) solid var(--focus-color);
+  outline-offset: 2px;
+}
+.kt-btn.fy-ask-head__close {
+  flex: none;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+}
+.fy-ask-page__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--gap-sm);
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.fy-ask-page__meta span + span::before {
+  margin-inline-end: var(--gap-sm);
+  content: '·';
+}
+.fy-ask-parts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-md);
+  min-width: 0;
+}
+.fy-ask-sheet > .fy-ask-parts {
+  padding: var(--gap-md) var(--ask-inset) var(--ask-inset);
+}
+
+/* ---- one part ---------------------------------------------------------------------------------------------------- */
+.fy-ask-part {
+  min-width: 0;
+}
+.fy-ask-part__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+  min-height: 1.75rem;
+}
+/* A target may be a finger tall; the line it stands on is not. */
+.fy-ask-part__toggle,
+.kt-btn.fy-ask-part__ask {
+  margin-block: -0.5rem;
+}
+/* The room between the parts is the column's, not the prose's first and last lines'. */
+.fy-ask-part__text :is(p, ul, ol, table):first-child {
+  margin-block-start: 0;
+}
+.fy-ask-part__text :is(p, ul, ol, table):last-child {
+  margin-block-end: 0;
+}
+.fy-ask-part__label {
+  margin: 0;
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-strong);
+  line-height: 1.4;
+}
+.fy-ask-part__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gap-xs);
+  min-height: 2.75rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.fy-ask-part__toggle::before {
+  width: 0;
+  height: 0;
+  border-block: 0.3em solid transparent;
+  border-inline-start: 0.42em solid currentcolor;
+  content: '';
+}
+.fy-ask-part__toggle[aria-expanded='true']::before {
+  rotate: 90deg;
+}
+/* Quiet until it is wanted: small, muted, at the end of the part's own label line. */
+.kt-btn.fy-ask-part__ask {
+  flex: none;
+  color: var(--muted);
+  font-weight: var(--weight-medium);
+}
+.kt-btn.fy-ask-part__ask:hover {
+  color: var(--accent);
+}
+.fy-ask-part__text {
+  font-size: var(--text-base);
+  overflow-wrap: anywhere;
+}
+
+/* ---- what I need from you ------------------------------------------------------------------------------------------ */
+.fy-ask-need {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-md);
+  min-width: 0;
+  padding: var(--ask-inset);
+  border-radius: var(--radius-panel);
+  background: var(--accent-soft);
+}
+.fy-ask-need__label {
+  color: var(--accent);
+  font-size: var(--text-md);
+}
+.fy-ask-need__why {
+  margin: 0;
+  color: var(--fg-soft, var(--fg));
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.fy-ask-page__answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+}
+.fy-ask-page__answers[data-listed] {
+  flex-direction: column;
+}
+/* An answer is the ferret's own words, often a whole sentence: the button wraps and grows with it. */
+.kt-btn.fy-ask-choice {
+  height: auto;
+  min-width: 6rem;
+  min-height: 2.75rem;
+  max-width: 100%;
+  padding-block: var(--gap-sm);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.fy-ask-page__answers[data-listed] .fy-ask-choice {
+  justify-content: flex-start;
+  width: 100%;
+  padding: var(--gap-md) var(--ask-inset);
+  text-align: start;
+}
+.fy-ask-choice__words {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+[data-listed] .fy-ask-choice__words {
+  flex: 1 1 0;
+}
+.fy-ask-choice__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--gap-sm);
+}
+.fy-ask-choice__label {
+  font-weight: var(--weight-strong);
+}
+.fy-ask-choice__detail {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-normal, 400);
+}
+.fy-ask-choice__mark {
+  flex: none;
+  padding: 2px var(--gap-sm);
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-strong);
+}
+.kt-btn[data-variant='primary'] .fy-ask-choice__mark {
+  background: var(--accent-fg);
+  color: var(--accent);
+}
+[data-listed] .kt-btn.fy-ask-choice[data-recommended] {
+  border-color: var(--accent);
+}
+.fy-ask-page__tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-xs);
+  margin-inline-start: calc(var(--pad-control-x) * -0.8);
+}
+
+/* A task the round is about opens from here: a phone-sized target, not the 20px of a line of text. */
+[data-agenda-tasks] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-sm);
+}
+[data-agenda-tasks] a {
+  display: inline-flex;
+  align-items: center;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  padding-inline: var(--gap-sm);
+}
+.fy-ask-page__line {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.fy-ask-sheet > .fy-ask-page__line {
+  padding: var(--gap-md) var(--ask-inset) var(--ask-inset);
+}
+.fy-ask-page__after:empty {
+  display: none;
+}
+.fy-ask-page__note {
+  width: 100%;
+  min-height: 5rem;
+  padding: var(--gap-sm);
+  border: var(--stroke-control) solid var(--border-strong);
+  border-radius: var(--radius-input);
+  background: var(--surface);
+  color: var(--fg);
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+}
+.fy-ask-page__sent {
+  margin: 0;
+  color: var(--accent);
+  font-weight: var(--weight-medium);
+}
+.fy-ask-page__error {
+  margin: 0;
+  padding: var(--gap-sm);
+  border-radius: var(--radius-control);
+  background: var(--surface-2);
+  color: var(--fg);
+}
+
+/* ---- the ferret's composer, at the foot whatever the sheet's height ------------------------------------------------- */
+.fy-ask-reply {
+  position: relative;
+  z-index: 3;
+  flex: none;
+  min-width: 0;
+  margin-top: auto;
+}
+/* The line that leads to the ferret's asks says nothing new under one of them; and a panel with nothing to say takes no room, so the
+   options come up sooner. */
+.fy-ask-reply .fy-panel:is(:empty, :has(> [data-agenda-line])) {
+  display: none;
+}
+@media (max-width: 639.98px) {
+  .fy-ask-page {
+    gap: var(--gap-sm);
+  }
+  .fy-ask-sheet {
+    --ask-inset: max(var(--pad-panel), 0.875rem);
+  }
+}
+/* On a phone the sheet runs to the window's edges, and its head leaves room for the shell's one menu button, which hangs over its start
+   on a ferret's own pages (`.fy-chat-menu`; elsewhere the width is not set and the title starts at the inset). */
+@media (max-width: 767.98px) {
+  .fy-ask-page {
+    padding-top: 0;
+  }
+  .kt-panel.fy-ask-sheet {
+    border-width: 0 0 var(--stroke-panel);
+    border-start-start-radius: 0;
+    border-start-end-radius: 0;
+  }
+  .fy-ask-page__title {
+    font-size: var(--text-md);
+  }
+  .fy-ask-head {
+    padding-block-start: 0;
+    padding-inline-start: max(var(--ask-inset), var(--chat-menu-w, 0px));
+  }
+}
+@media (pointer: coarse) {
+  .kt-btn.fy-ask-part__ask,
+  .fy-ask-page__tools .kt-btn {
+    min-height: 2.75rem;
+  }
+}

@@ -69,6 +69,32 @@ Nothing is stored twice: every place reads what the daemon already holds.
   A machine without the search (a 404, or an older search refusing `v`) says "Update its daemon"; any other refusal shows the
   daemon's own sentence.
 
+## An open ask
+
+An agenda is a smaller view of a conversation (the owner, 2026-12-23), so an open ask (`agenda/:ferret/:ask`) is its words over **that
+ferret's real message box**, never over a text box of its own. One column, always in this order:
+
+1. **Its short topic and an X.** Two lines at most; a tap on a longer title shows the whole of it. The X goes back to where the ask was opened: the
+   ferret's chat, else the Agenda. Under the title, small: who asks, since when, its number.
+2. **What this is about**, **Background** (closed when it is long) and **Where we are**.
+3. **What I need from you**: the ask, then **its options below it**, each with what it means and the recommended one marked with its
+   reason. Under them, quiet, **Skip** and one **Later** menu (1 hour, 4 hours, tomorrow).
+4. The ferret's further tabs, closed until opened.
+
+- **Every part has a quiet Ask**: it puts a one-line quote of that part into the message box.
+- **A message sent from there is an ordinary message** in the conversation that names the ask (`[re ^A3 …]`); the ask stays open. The box says so: a
+  small chip with the topic, which can be taken off for one plain message. Words
+  typed before an option or Skip is pressed go with that answer. A question is answered by Send itself.
+- **The title is the item's `--title`**, and its one-line ask opens "What I need from you". An item with no title of its own shows the
+  ask as its title.
+- A part another plugin owns (an approval, a sign-in, a secret) stands in the place of the options, drawn by that plugin.
+- **Words that quote a part are a question** (that is what Ask writes): Send sends them as a message and the item stays open, also where Send is
+  otherwise the answer. "It is my answer" beside the box says otherwise.
+- An answer is words only: with a file or a place in the box the page says so and sends nothing. An agenda round's pick carries no
+  words either: with words in the box the page says so and offers "pick without them".
+- With no message box to draw (the machine's own ask, a stopped ferret), an answer that needs words has a small box of its own. **A
+  secret has no message box beside it**: a password typed there would go to the ferret as a message.
+
 ## Requests
 
 **A Request is an agenda that blocks work: only the owner can unblock it, so it carries a clock and a default.** It is not a third object, and it is
