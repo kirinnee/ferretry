@@ -6,8 +6,7 @@
  * `fy send`, `fy browser page open`, nested nix > bun > tsc that really use CPU and memory for the real call meter); nothing is
  * answered by a faked route. What cannot be reached is said NOT SEEN with the reason.
  */
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   APP as PRODUCTION_APP,
@@ -24,6 +23,7 @@ import {
 let APP = PRODUCTION_APP;
 /** The folder every walk ferret works in: a real git folder outside /tmp, registered as a project (a temporary folder is refused). */
 let PROJECT = '';
+let HANDLE = 'walk-project';
 const argv = process.argv.slice(2);
 const arg = (name: string): string | undefined => {
   const i = argv.indexOf(name);
@@ -744,7 +744,7 @@ async function s14(rig: Rig, w: World): Promise<void> {
       await sleep(6000);
       // real things for the marks to name
       // the project is the one the rig registered (the walk's folder); things to name: a card, an agenda item, a ferret's callsign
-      const handle = 'walkproj';
+      const handle = HANDLE;
       const all = await rig.ferrets(m);
       const callName = (id: string | undefined): string => all.find(x => x.id === id)?.name ?? 'marker';
       const talkerName = callName(talker);
@@ -830,26 +830,10 @@ async function s14(rig: Rig, w: World): Promise<void> {
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
   APP = rig.app;
-  PROJECT = join(rig.out, 'projects', 'walkproj');
-  mkdirSync(PROJECT, { recursive: true });
-  spawnSync('git', ['init', '-q'], { cwd: PROJECT });
-  spawnSync(
-    'git',
-    [
-      '-c',
-      'user.name=walk',
-      '-c',
-      'user.email=walk@example.invalid',
-      'commit',
-      '-q',
-      '--allow-empty',
-      '-m',
-      'walk project',
-    ],
-    { cwd: PROJECT },
-  );
-  const registered = await rig.fy(m, ['project', 'add', PROJECT, '--name', 'walkproj']);
-  rig.log(`project add: exit ${registered.code} ${flat(registered.out + registered.err).slice(0, 200)}`);
+  PROJECT = m.project;
+  const listed = await rig.fy(m, ['project', 'list']);
+  HANDLE = /\+([a-z0-9-]+)/u.exec(listed.out)?.[1] ?? 'walk-project';
+  rig.log(`project handle: +${HANDLE} (${flat(listed.out).slice(0, 160)})`);
   rig.log(`screens walk: build ${rig.build}; sha ${rig.sha}; ${STAND_IN}`);
   const phone = await rig.openApp(m, 'phone');
   const desk = await rig.openApp(m, 'desktop');
