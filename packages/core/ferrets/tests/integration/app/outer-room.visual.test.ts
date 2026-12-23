@@ -58,6 +58,8 @@ const readOne = async (
  */
 const KNOWN_CUTS: readonly string[] = ['neumorphism light hover', 'neumorphism dark hover'];
 const WIDTHS = [1_280, 390] as const;
+/** The name under which a region's own control is read at rest (its box is where the real pointer goes). */
+const CONTROL = 'control';
 const scenePath = (width: number): string =>
   `/?style=studio&mode=light&rows=40&width=${width === 390 ? '390px' : '280px'}`;
 /** The OPEN side pane of a ferret (the real `PanelSlot` in `fy-ferret-side`): its panel is a box that cuts, with a button and a panel at its edges. */
@@ -115,7 +117,7 @@ describe('a style keeps the room for its shadows and focus ring inside the boxes
                 frames: 1,
                 rooms: target.regions.map(region => ({
                   root: region.root,
-                  probes: region.list ? PROBES : {},
+                  probes: { ...(region.list ? PROBES : {}), [CONTROL]: region.probe },
                   ...(region.list ? { padding: '.fy-sbar__list' } : {}),
                 })),
               });
@@ -161,15 +163,35 @@ describe('a style keeps the room for its shadows and focus ring inside the boxes
                 }
                 if (target.restOnly) continue;
                 const room = { root: region.root, probes: {} };
-                // Under the pointer: the real mouse goes over the control, then two frames and the read (the previous region's ring is let go).
-                await page.hover(region.probe);
-                keep('hover', await readOne(page, { blur: true, frames: 2 }, room));
+                // Under the pointer: the real mouse goes to the middle of the control (where the rest read found it; Playwright's own hover
+                // would wait three frames for the box to hold still), then one frame and the read, which also says whether the pointer IS over the
+                // control (the previous region's ring is let go). A control out of the viewport is hovered by Playwright, which scrolls to it.
+                const control = rest.probes[CONTROL];
+                const view = page.viewportSize();
+                const x = control === null || control === undefined ? -1 : control.x + control.width / 2;
+                const y = control === null || control === undefined ? -1 : control.y + control.height / 2;
+                if (view !== null && x >= 0 && y >= 0 && x <= view.width && y <= view.height)
+                  await page.mouse.move(x, y);
+                else await page.hover(region.probe);
+                const hovered = await readOne(
+                  page,
+                  { blur: true, frames: 1 },
+                  { ...room, holds: { selector: region.probe, pseudo: ':hover' } },
+                );
+                if (hovered.held !== true) problems.push(`${at} hover: the pointer is not over the control`);
+                keep('hover', hovered);
                 // With the keyboard ring: the pointer leaves, and the real keys put the focus on the control the way a person does.
                 await page.mouse.move(0, 0);
                 await page.focus(region.probe);
                 await page.keyboard.press('Shift+Tab');
                 await page.keyboard.press('Tab');
-                keep('keyboard', await readOne(page, { frames: 2 }, room));
+                const ringed = await readOne(
+                  page,
+                  { frames: 1 },
+                  { ...room, holds: { selector: region.probe, pseudo: ':focus-visible' } },
+                );
+                if (ringed.held !== true) problems.push(`${at} keyboard: the ring is not on the control`);
+                keep('keyboard', ringed);
               }
             }
         }

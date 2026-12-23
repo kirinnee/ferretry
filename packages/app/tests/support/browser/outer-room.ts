@@ -33,6 +33,8 @@ export interface OuterRoomRead {
   readonly sidewaysScroll: boolean;
   /** Top and bottom padding of the element named by the room's `padding` selector (`null` when none was asked). */
   readonly padding: readonly string[] | null;
+  /** Whether the room's `holds` pseudo-class holds on its control (`null` when none was asked; `false` when the control is not there). */
+  readonly held: boolean | null;
   readonly probes: Readonly<
     Record<string, { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null>
   >;
@@ -50,6 +52,8 @@ export async function measureOuterRooms(input: {
     readonly probes: Readonly<Record<string, string>>;
     /** A selector whose top and bottom padding are read too. */
     readonly padding?: string;
+    /** A control and a pseudo-class that must hold on it (the pointer is over it, the keyboard ring is on it): the read says whether it does. */
+    readonly holds?: { readonly selector: string; readonly pseudo: ':hover' | ':focus-visible' };
   }[];
 }): Promise<readonly OuterRoomRead[]> {
   const px = (text: string): number[] => (text.match(/-?\d*\.?\d+(?=px)/g) ?? []).map(Number);
@@ -80,6 +84,7 @@ export async function measureOuterRooms(input: {
     readonly root: string;
     readonly probes: Readonly<Record<string, string>>;
     readonly padding?: string;
+    readonly holds?: { readonly selector: string; readonly pseudo: ':hover' | ':focus-visible' };
   }): OuterRoomRead => {
     const misses: OuterRoomMiss[] = [];
     let judged = 0;
@@ -151,6 +156,10 @@ export async function measureOuterRooms(input: {
       misses: misses.map(miss => ({ ...miss, by: Math.round(miss.by * 10) / 10 })),
       judged,
       sidewaysScroll: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      held:
+        room.holds === undefined
+          ? null
+          : (document.querySelector(room.holds.selector)?.matches(room.holds.pseudo) ?? false),
       padding: (() => {
         const found = room.padding === undefined ? null : document.querySelector(room.padding);
         if (found === null) return null;
