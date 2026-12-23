@@ -1901,6 +1901,10 @@ describe('the worklet reader: a late block is judged by the audio time it was ca
           createGain() {
             return { gain: { value: 1 }, connect: () => undefined };
           }
+          /** Today's reader, which the refused-storage case ends up with. */
+          createScriptProcessor() {
+            return { onaudioprocess: null, connect: () => undefined, disconnect: () => undefined };
+          }
           async close() {}
         };
         (globalThis as { AudioWorkletNode?: unknown }).AudioWorkletNode = class {

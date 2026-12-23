@@ -46,6 +46,13 @@ export async function main(): Promise<void> {
     worker: config.worker,
     resolve: config.resolve,
     configFile: false,
+    // `/@fy-zod-jitless` (first in index.html) is the app's own file, named here by its path so no test imports across packages.
+    plugins: [
+      {
+        name: 'fy-zod-jitless',
+        resolveId: (id: string) => (id === '/@fy-zod-jitless' ? join(app, 'src/security/zod-jitless.ts') : undefined),
+      },
+    ],
     root: here,
     publicDir: false,
     logLevel: 'warn',
