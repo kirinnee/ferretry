@@ -4439,6 +4439,12 @@ async function s37(rig: Rig, w: World): Promise<void> {
         'Green: the fresh colour, a little harder to read in dark, one extra hour of work',
         '-o',
         'Red: the loud colour, draws the eye first, three hours of work and the highest made-up risk',
+        '--option-detail',
+        'Blue=Reads well in light and dark. The earlier made-up pages already use it, so nothing else has to change.',
+        '--option-detail',
+        'Green=Looks fresh in light but needs a second check in dark. Costs one extra made-up hour.',
+        '--option-detail',
+        'Red=Draws the eye first. Needs the most work and carries the highest made-up risk.',
         '--recommend',
         'Blue',
         '--recommend-why',
@@ -4488,13 +4494,27 @@ async function s37(rig: Rig, w: World): Promise<void> {
             .evaluateAll(els => els.map(e => (e.textContent ?? '').trim()))
             .catch(() => [] as string[]);
           api.seen(`[${p.tag}] ${dark ? 'dark' : 'light'}: tabs on the ask page: ${tabs.join(' | ')}`);
-          // (b) scrolled to the options
+          // Background is folded: open it for the second picture, then wheel down over the page
+          await p.page
+            .getByText(/^Background$/u)
+            .first()
+            .click({ timeout: 2500 })
+            .catch(() => undefined);
+          await sleep(900);
+          await snap(p, 'ask-real-a2-background-open', dark);
+          const vp = p.page.viewportSize() ?? { width: 390, height: 844 };
+          await p.page.mouse.move(Math.floor(vp.width / 2), Math.floor(vp.height / 2.4));
+          for (let n = 1; n <= 3; n += 1) {
+            await p.page.mouse.wheel(0, 520);
+            await sleep(700);
+            await snap(p, `ask-real-b${String(n)}-scrolled`, dark);
+          }
           await p.page
             .getByRole('button', { name: /^Blue/u })
             .first()
             .scrollIntoViewIfNeeded({ timeout: 3000 })
             .catch(() => undefined);
-          await sleep(900);
+          await sleep(700);
           await snap(p, 'ask-real-b-options', dark);
           // the other tabs
           for (const t of tabs.slice(0, 4)) {
@@ -4527,6 +4547,226 @@ async function s37(rig: Rig, w: World): Promise<void> {
             await p.page.setViewportSize({ width: 390, height: 844 }).catch(() => undefined);
             await sleep(500);
           }
+        }
+      }
+    },
+  );
+}
+
+// ── S38 TRAIN A P2 AGAIN (S36's read was wrong): half-written words in the message box, Skip, Later (pick a time), Not needed, and the banner's X ──
+async function s38(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S38',
+    'TRAIN A P2: half-written words stay (box read right), Later with a time picked, Skip, Not needed, the notification banner X; 390 and 1280, light',
+    async api => {
+      api.seen(STAND_IN);
+      const sha = (process.env.MW_SHA10 ?? 'unknownsha').slice(0, 10);
+      const dir = join(process.env.MW_OUT ?? '.', 'pictures');
+      mkdirSync(dir, { recursive: true });
+      const { m } = w;
+      if (!(await pack(rig, w)) || w.helperA === undefined) {
+        api.notSeen('NOT TESTED: no ferret to ask from');
+        return;
+      }
+      const helperA = w.helperA;
+      const snap = async (p: Phone, scene: string): Promise<void> => {
+        const width = p.tag.includes('1280') ? '1280' : '390';
+        const file = join(dir, `${sha}-P2-${scene}-${width}.jpg`);
+        await p.page.screenshot({ path: file, type: 'jpeg', quality: 90 }).catch(() => undefined);
+        rig.log(`picture ${file}`);
+        api.picture(file);
+      };
+      const add = async (title: string, kind: string, ask: string): Promise<void> => {
+        const r = await rig.fy(m, [
+          'agenda',
+          'add',
+          '--title',
+          title,
+          '--kind',
+          kind,
+          '--ask',
+          ask,
+          '--premise',
+          'made up for the walk',
+          '--context',
+          'nothing real, a made-up fact',
+          '--session',
+          helperA,
+        ]);
+        rig.log(`agenda add "${title}": exit ${String(r.code)} ${flat(r.out + r.err).slice(0, 160)}`);
+      };
+      await add('Walk reply', 'reply', 'Tell the walk what to call the made-up thing');
+      await add('Walk to snooze', 'yesno', 'A made-up question to put off until later?');
+      await add('Walk to skip', 'yesno', 'A made-up question to skip?');
+      await add('Walk not needed', 'yesno', 'A made-up question nobody needs to answer?');
+      await sleep(6000);
+      const openItem = async (p: Phone, title: string): Promise<boolean> => {
+        await p.page.goto(`${APP}/d/${m.daemonId}/agenda`, { waitUntil: 'domcontentloaded' });
+        await sleep(4000);
+        await dismissNotNow(p);
+        await p.page
+          .getByText(/^Inbox/u)
+          .first()
+          .click({ timeout: 2500 })
+          .catch(() => undefined);
+        await sleep(1000);
+        const row = p.page.getByText(title, { exact: true }).first();
+        if ((await row.count().catch(() => 0)) === 0) return false;
+        await row.click({ timeout: 3000 }).catch(() => undefined);
+        await sleep(2500);
+        return true;
+      };
+      const inFilter = async (p: Phone, filter: string, title: string): Promise<boolean> => {
+        await p.page.goto(`${APP}/d/${m.daemonId}/agenda`, { waitUntil: 'domcontentloaded' });
+        await sleep(4000);
+        await dismissNotNow(p);
+        await p.page
+          .getByText(/^Inbox/u)
+          .first()
+          .click({ timeout: 2500 })
+          .catch(() => undefined);
+        await sleep(900);
+        await p.page
+          .getByText(new RegExp(`^${filter}`, 'u'))
+          .first()
+          .click({ timeout: 2500 })
+          .catch(() => undefined);
+        await sleep(1200);
+        return (
+          (await p.page
+            .getByText(title, { exact: true })
+            .count()
+            .catch(() => 0)) > 0
+        );
+      };
+      for (const p of [w.phone, w.desk]) {
+        const t = p.tag;
+        await setLook(p, null);
+        // half-written words: the message box is the LAST textbox
+        if (await openItem(p, 'Walk reply')) {
+          const words = `half written words ${t.includes('1280') ? 'desk' : 'phone'}`;
+          const box = p.page.getByRole('textbox').last();
+          await box.fill(words).catch(() => undefined);
+          await snap(p, 'half-written-typed');
+          await p.page.goto(`${APP}/d/${m.daemonId}/ferrets`, { waitUntil: 'domcontentloaded' });
+          await sleep(2500);
+          await p.page.goBack({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
+          await sleep(3000);
+          const back = await p.page
+            .getByRole('textbox')
+            .last()
+            .inputValue()
+            .catch(() => '?');
+          api.check(
+            back === words,
+            `[${t}] the half-written words are in the box after leaving and coming Back ("${back.slice(0, 50)}")`,
+          );
+          await p.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
+          await sleep(3500);
+          const rel = await p.page
+            .getByRole('textbox')
+            .last()
+            .inputValue()
+            .catch(() => '?');
+          api.check(
+            rel === words,
+            `[${t}] the half-written words are in the box after a reload ("${rel.slice(0, 50)}")`,
+          );
+          await snap(p, 'half-written-after-reload');
+          await p.page
+            .getByRole('textbox')
+            .last()
+            .fill('')
+            .catch(() => undefined);
+        } else api.notSeen(`[${t}] the reply item is not in the Inbox`);
+        // Later: open the menu, show it, pick the first time, the item must leave "Needs an answer" and stand under Later
+        if (await openItem(p, 'Walk to snooze')) {
+          await snap(p, 'later-before');
+          await p.page
+            .getByRole('button', { name: /^Later/u })
+            .first()
+            .click({ timeout: 3000 })
+            .catch(() => undefined);
+          await sleep(900);
+          await snap(p, 'later-menu');
+          const items = await p.page
+            .getByRole('menuitem')
+            .evaluateAll(els => els.map(e => (e.textContent ?? '').trim()))
+            .catch(() => [] as string[]);
+          api.seen(`[${t}] Later menu entries: ${items.join(' | ').slice(0, 200)}`);
+          await p.page
+            .getByRole('menuitem')
+            .first()
+            .click({ timeout: 3000 })
+            .catch(() => undefined);
+          await sleep(3000);
+          await snap(p, 'later-after');
+          const needs = await inFilter(p, 'Needs an answer', 'Walk to snooze');
+          const later = await inFilter(p, 'Later', 'Walk to snooze');
+          api.check(
+            !needs && later,
+            `[${t}] after Later: in Needs an answer ${needs ? 'yes' : 'no'}, under Later ${later ? 'yes' : 'no'}`,
+          );
+          await snap(p, 'later-list');
+        } else api.notSeen(`[${t}] the snooze item is not in the Inbox`);
+        // Skip and Not needed: the item leaves Needs an answer and stands under Done
+        for (const [title, name, scene] of [
+          ['Walk to skip', /^Skip$/u, 'skip'],
+          ['Walk not needed', /^Not needed$/u, 'not-needed'],
+        ] as const) {
+          if (await openItem(p, title)) {
+            await snap(p, `${scene}-before`);
+            await p.page
+              .getByRole('button', { name })
+              .first()
+              .click({ timeout: 3000 })
+              .catch(() => undefined);
+            await sleep(3000);
+            await snap(p, `${scene}-after`);
+            const needs = await inFilter(p, 'Needs an answer', title);
+            const done = await inFilter(p, 'Done', title);
+            api.check(
+              !needs,
+              `[${t}] after ${scene}: still under Needs an answer: ${needs ? 'YES' : 'no'}; under Done: ${done ? 'yes' : 'no'}`,
+            );
+            await snap(p, `${scene}-list`);
+          } else api.notSeen(`[${t}] the ${scene} item is not in the Inbox`);
+        }
+        // X: the notification banner's close button, read from the banner itself (no auto-dismiss first)
+        await p.page.goto(`${APP}/d/${m.daemonId}/agenda`, { waitUntil: 'domcontentloaded' });
+        await sleep(4500);
+        const banner = p.page.getByText(/Notifications are off/u).first();
+        if ((await banner.count().catch(() => 0)) === 0) {
+          api.notSeen(`[${t}] no notification banner on the Agenda page (nothing to close)`);
+        } else {
+          await snap(p, 'x-before');
+          const btns = await banner
+            .locator('xpath=ancestor::*[self::div or self::section or self::aside][1]')
+            .getByRole('button')
+            .evaluateAll(els => els.map(e => `${e.getAttribute('aria-label') ?? ''}/${(e.textContent ?? '').trim()}`))
+            .catch(() => [] as string[]);
+          api.seen(`[${t}] banner buttons (aria-label/text): ${btns.join(' | ')}`);
+          const xBtn = banner
+            .locator('xpath=ancestor::*[self::div or self::section or self::aside][1]')
+            .getByRole('button')
+            .last();
+          await xBtn.click({ timeout: 2500 }).catch(() => undefined);
+          await sleep(1500);
+          await snap(p, 'x-after');
+          const still =
+            (await p.page
+              .getByText(/Notifications are off/u)
+              .count()
+              .catch(() => 0)) > 0;
+          api.check(!still, `[${t}] after X the banner is gone (${still ? 'still there' : 'gone'})`);
+          await p.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
+          await sleep(3500);
+          const back =
+            (await p.page
+              .getByText(/Notifications are off/u)
+              .count()
+              .catch(() => 0)) > 0;
+          api.seen(`[${t}] after a reload the banner is ${back ? 'back' : 'still gone'}`);
         }
       }
     },
@@ -4950,6 +5190,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S31')) await s31(rig, w);
     if (only?.includes('S36')) await s36(rig, w);
     if (only?.includes('S37')) await s37(rig, w);
+    if (only?.includes('S38')) await s38(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
     if (only?.includes('S33')) await s33(rig, w);
@@ -4982,6 +5223,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S31')) await s31(rig, w);
     if (only?.includes('S36')) await s36(rig, w);
     if (only?.includes('S37')) await s37(rig, w);
+    if (only?.includes('S38')) await s38(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
     if (only?.includes('S33')) await s33(rig, w);
