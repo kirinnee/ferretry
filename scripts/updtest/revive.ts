@@ -62,10 +62,13 @@ const programs = (): number => Bun.spawnSync(['sh', '-c', `ps -eo pid,args | gre
 
 const ids: string[] = [];
 for (let k = 1; k <= 3; k++) {
-  const r = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', mode: 'auto', runtime: 'rev-env', name: `Rev${k}`, prompt: 'LONGCALL please do the long thing' });
+  const r = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', mode: 'auto', runtime: 'rev-env', name: `Rev${k}`, prompt: 'hi' });
   say(`start Rev${k}: HTTP ${r.status}`);
   if (r.json?.id) ids.push(String(r.json.id));
 }
+// the first (auto) turn only points at a file, so the long call is asked by a follow-up message once the first answer is in
+for (const id of ids) { for (let i = 0; i < 60; i++) { if (fy(tree, ['transcript', id, '--json', '--limit', '60']).out.includes(REPLY)) break; await sleep(500); } }
+for (const id of ids) fy(tree, ['send', id, 'LONGCALL please do the long thing']);
 // wait until all 3 work (the long call is in flight on the made-up server)
 let working = false;
 for (let i = 0; i < 120 && !working; i++) {
@@ -75,11 +78,12 @@ for (let i = 0; i < 120 && !working; i++) {
 }
 const before = { states: await Promise.all(ids.map(stateOf)), panes: panes(), longStarted };
 say(`BEFORE the ${how === 'kill' ? 'kill -9' : 'SIGTERM'}: all working=${working}; states ${before.states.join(',')}; long calls in flight on the made-up server ${longStarted}; panes ${before.panes.map(p => `${p.target}:${p.cmd}${p.dead === '1' ? '(dead)' : ''}`).join(' ')}`);
-const claudePids = (): number[] => Bun.spawnSync(['sh', '-c', `for p in $(ls /proc | grep -E '^[0-9]+$'); do if tr '\\0' '\\n' < /proc/$p/environ 2>/dev/null | grep -qx 'FY_HOME=${HOME}'; then c=$(tr '\\0' ' ' < /proc/$p/cmdline 2>/dev/null); case "$c" in *claude*) case "$c" in *fyd*|*tmux*|*revive*) ;; *) echo $p;; esac;; esac; fi; done`], { stdout: 'pipe' }).stdout.toString().split('\n').filter(l => l !== '').map(Number);
+const claudePids = (): number[] => panes().map(p => p.pid).filter(p => p > 0);
 const progBefore = claudePids();
 const stopped = await stopDaemon(how === 'kill' ? 'SIGKILL' : 'SIGTERM');
 say(`daemon pid ${stopped.pid} ${how === 'kill' ? 'SIGKILL' : 'SIGTERM'} (only its own pid): exited=${stopped.exited} after ${stopped.ms} ms`);
 const afterStop = { panes: panes(), progAlive: progBefore.filter(p => existsSync(`/proc/${p}`)).length };
+say(`the panes' own pids before: ${progBefore.join(',')}`);
 say(`right after the stop: panes ${afterStop.panes.length} (${afterStop.panes.map(p => p.cmd).join(',')}); Claude Code processes alive ${afterStop.progAlive} of ${progBefore.length}; long calls still open on the server: ${longStarted - longDone - longCancelled}`);
 up = await startDaemon('rev2', tree);
 const tReady = Date.now();
