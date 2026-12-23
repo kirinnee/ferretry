@@ -73,6 +73,7 @@ class MemoryStore implements AnalyticsIndexStore {
           hasUsage: row.usageRefusal === null,
           tokens: row.raw.tokens,
           finishedAt: row.finishedAt,
+          dollars: row.raw.equivalentApiCostUsdMicros,
         },
       ]),
     );
@@ -1466,6 +1467,37 @@ describe('AnalyticsIngestionService documents of a stopped session', () => {
     should(test.reads).deepEqual(['s1', 's1', 's1']);
   });
 
+  it("should keep a PROVEN row's dollars when a price edit takes its model off the list, and price it again when the model returns", async () => {
+    // A model that leaves the price list must not turn what was priced into "no price": the dollars were true when counted.
+    let nowMs = Date.parse('2026-08-02T00:00:00.000Z');
+    const test = harness(
+      [candidate({ id: 's1' })],
+      async () => readEvidence([usageEvent('claude-opus-5', 1_000, 500)]),
+      {
+        clock: { now: () => new Date(nowMs).toISOString() },
+      },
+    );
+    await test.service.ingest();
+    const proven = test.store.saved.get('s1')!;
+    should(proven.raw.equivalentApiCostUsdMicros).be.a.Number();
+    const [rate] = RATES as [AnalyticsPricingRate];
+    test.setPricing([]);
+
+    const lost = await test.service.ingest();
+
+    should(lost.keptProven).equal(1);
+    should(test.store.saved.get('s1')?.raw).deepEqual(proven.raw);
+    should(test.service.read().rows[0]?.keepsOldPrice).equal(true);
+
+    test.setPricing([rate]);
+    nowMs += REFUSAL_RETRY_MS;
+    const back = await test.service.ingest();
+
+    should(back.keptProven).equal(0);
+    should(test.service.read().rows[0]?.keepsOldPrice).be.undefined();
+    should(test.store.saved.get('s1')?.raw.equivalentApiCostUsdMicros).equal(proven.raw.equivalentApiCostUsdMicros);
+  });
+
   it('should count a kept proven row again, at the edited price, when its transcript comes back', async () => {
     // Arrange: as above, the transcript gone for one pass.
     let nowMs = Date.parse('2026-08-02T00:00:00.000Z');
@@ -1645,7 +1677,7 @@ describe('a proven row is never replaced by a smaller read of the same session',
   });
 
   it('should say "at least" when the row is kept because the re-read was refused and the session ended LATER than the row says', async () => {
-    let nowMs = Date.parse('2026-08-02T00:00:00.000Z');
+    const nowMs = Date.parse('2026-08-02T00:00:00.000Z');
     let evidence: TurnEvidence | undefined = readEvidence([usageEvent('claude-opus-5', 1_000, 500)]);
     const test = harness([candidate({ id: 's1' })], async () => evidence!, {
       clock: { now: () => new Date(nowMs).toISOString() },
