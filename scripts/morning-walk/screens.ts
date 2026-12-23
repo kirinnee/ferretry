@@ -1444,6 +1444,104 @@ async function s18(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S18b LONG CHAT: scroll up and down while an answer streams: no message twice, none missing, order right ─────────────────
+async function s18b(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S18b',
+    'LONG CHAT (160 messages) scrolled up and down while an answer streams: no copy, no gap, order right; three window heights',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      const long = await newFerret(rig, m, 'Longchat', 'Hello. You keep a long chat.');
+      await sleep(8000);
+      const many = await rig.sayAs(m, long, 'MANY: 160');
+      api.seen(`the stand-in wrote 160 numbered messages into its transcript (exit ${many.code})`);
+      await sleep(20_000);
+      const SWEEP = `(async () => {
+        const root = document.querySelector('[data-chat-messages]');
+        if (!root) return { error: 'no [data-chat-messages]' };
+        let sc = root.parentElement;
+        while (sc && !(sc.scrollHeight > sc.clientHeight + 2 && /(auto|scroll)/.test(getComputedStyle(sc).overflowY))) sc = sc.parentElement;
+        if (!sc) return { error: 'no scrolling box found' };
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const read = () => Array.from(root.querySelectorAll('.fy-message, [data-transcript-kind]'))
+          .map(e => /^Message (\\d+) of/.exec((e.innerText || '').trim())).filter(Boolean).map(x => Number(x[1]));
+        const steps = []; const seen = new Set();
+        const snap = label => { const n = read(); n.forEach(x => seen.add(x)); steps.push({ label, st: Math.round(sc.scrollTop), n }); };
+        sc.scrollTop = sc.scrollHeight; await sleep(600); snap('bottom');
+        let guard = 0;
+        while (sc.scrollTop > 0 && guard++ < 400) { sc.scrollTop = Math.max(0, sc.scrollTop - sc.clientHeight * 0.7); await sleep(350); snap('up'); }
+        await sleep(400); snap('top');
+        guard = 0;
+        while (sc.scrollTop + sc.clientHeight < sc.scrollHeight - 2 && guard++ < 400) { sc.scrollTop = sc.scrollTop + sc.clientHeight * 0.7; await sleep(350); snap('down'); }
+        await sleep(600); snap('end');
+        return { steps, seen: Array.from(seen).sort((a, b) => a - b), box: [sc.clientWidth, sc.clientHeight] };
+      })()`;
+      for (const [p, widthName] of [
+        [w.phone, '390'],
+        [w.desk, '1280'],
+      ] as const) {
+        for (const height of [560, 800, 1100]) {
+          await p.page.setViewportSize({ width: widthName === '390' ? 390 : 1280, height }).catch(() => undefined);
+          await go(p, m, chatPath(long), 5000);
+          const tag = `${widthName}x${String(height)}`;
+          const sent = await rig.sayAs(m, long, 'STREAM: 24');
+          rig.log(`[${tag}] told the long chat to stream: exit ${sent.code}`);
+          await sleep(3000);
+          const result = (await p.page.evaluate(SWEEP).catch(() => ({ error: 'evaluate failed' }))) as
+            | { error: string }
+            | { steps: { label: string; st: number; n: number[] }[]; seen: number[]; box: number[] };
+          if ('error' in result) {
+            api.notSeen(`[${tag}] ${result.error}`);
+            continue;
+          }
+          const dup = result.steps.filter(x => new Set(x.n).size !== x.n.length);
+          const unordered = result.steps.filter(x => x.n.some((v, i) => i > 0 && v <= (x.n[i - 1] as number)));
+          const missing: number[] = [];
+          for (let i = 1; i <= 160; i += 1) if (!result.seen.includes(i)) missing.push(i);
+          api.seen(
+            `[${tag}] ${result.steps.length} scroll steps, box ${result.box.join('x')}, ${result.seen.length} of 160 numbered messages seen`,
+          );
+          api.check(
+            dup.length === 0,
+            `[${tag}] no message twice in one view (${dup.length} views with a copy: ${dup
+              .slice(0, 2)
+              .map(x => `${x.label}@${x.st}: ${x.n.join(',')}`)
+              .join(' | ')})`,
+          );
+          api.check(
+            unordered.length === 0,
+            `[${tag}] order right in every view (${unordered.length} views out of order: ${unordered
+              .slice(0, 2)
+              .map(x => `${x.label}@${x.st}: ${x.n.join(',')}`)
+              .join(' | ')})`,
+          );
+          api.check(
+            missing.length === 0,
+            `[${tag}] no message missing (${missing.length} never seen: ${missing.slice(0, 12).join(',')})`,
+          );
+          await sleep(26_000);
+          const finalRows = await p.page.evaluate(() =>
+            Array.from(
+              document.querySelectorAll(
+                '[data-chat-messages] .fy-message, [data-chat-messages] [data-transcript-kind]',
+              ),
+            ).map(e => ((e as HTMLElement).innerText || '').replace(/\s+/g, ' ').trim().slice(0, 30)),
+          );
+          const dones = finalRows.filter(t => /^Done\. You said: "STREAM/.test(t)).length;
+          api.seen(
+            `[${tag}] after the answer ended: ${dones} "Done. You said STREAM" row(s) on the page (each of the ${tag === '390x560' ? 'first' : 'next'} answers once)`,
+          );
+          const ph = await rig.shot(p, `S18b-${tag}`);
+          api.picture(ph);
+        }
+      }
+      await w.phone.page.setViewportSize({ width: 390, height: 844 }).catch(() => undefined);
+      await w.desk.page.setViewportSize({ width: 1280, height: 900 }).catch(() => undefined);
+    },
+  );
+}
+
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
   APP = rig.app;
@@ -1464,6 +1562,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
   if (wanted('S8')) await s8(rig, w);
   if (wanted('S6')) await s6(rig, w);
   if (wanted('S18')) await s18(rig, w);
+  if (wanted('S18b')) await s18b(rig, w);
   if (wanted('S20')) await s20(rig, w);
   if (wanted('S11')) await s11(rig, w);
   if (wanted('S9')) await s9(rig, w);

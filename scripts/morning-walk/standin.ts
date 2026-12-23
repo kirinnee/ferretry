@@ -392,7 +392,7 @@ const turn = async (message: string): Promise<void> => {
     .map(line => line.trim())
     .filter(Boolean);
   const signal = /run: (fy signal done "[^"]*")/iu.exec(expand(message))?.[1];
-  const directives = lines.filter(line => /^(RUN|WRITE|ASK|SLEEP|NEST|WORK|SAY|STREAM):/u.test(line));
+  const directives = lines.filter(line => /^(RUN|WRITE|ASK|SLEEP|NEST|WORK|SAY|STREAM|MANY):/u.test(line));
   thinking(
     messageId,
     `The person wrote: "${message.slice(0, 160)}". I will answer in plain words and do what they asked.`,
@@ -443,6 +443,21 @@ const turn = async (message: string): Promise<void> => {
         thinking(id, `Round ${round}: look at the next thing and report it.`);
         await bash(id, `echo round ${round}; sleep 2`, `Round ${round}`);
         sayBlock(id, `Round ${round} done (${inTokens} in / ${outTokens} out so far).`, 'end_turn');
+      }
+    } else if (kind === 'MANY') {
+      // a long history: n separate assistant messages, numbered, written at once (a chat of a long working day)
+      const n = Math.max(1, Math.min(2000, Number(body) || 160));
+      for (let i = 1; i <= n; i += 1) {
+        const id = `msg_${crypto.randomUUID().replaceAll('-', '').slice(0, 20)}`;
+        assistant(
+          id,
+          {
+            type: 'text',
+            text: `Message ${String(i).padStart(3, '0')} of ${String(n)}: ordinary words so the list is long enough to scroll.`,
+          },
+          'end_turn',
+          20,
+        );
       }
     } else if (kind === 'STREAM') {
       await stream(messageId, Math.max(20, Number(body.split(' ')[0]) || 24), /\balone\b/u.test(body));
