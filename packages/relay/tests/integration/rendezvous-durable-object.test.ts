@@ -26,6 +26,8 @@ import {
   HEARTBEAT_GRACE_SECONDS,
   HOSTED_RELAY_RESERVATION_HANDOFF_GRACE_MILLISECONDS,
   initialRendezvousState,
+  ADMITTED_SESSIONS_PER_RENDEZVOUS,
+  MAX_PENDING_DAEMON_SOCKETS,
   NONCE_BYTES,
   RELAY_CLOSE_CODES,
   RELAY_PROTOCOL_ID,
@@ -1481,12 +1483,29 @@ describe('hosted reservations a rendezvous lost without a close', () => {
     return { identity, socket: dialled.socket };
   }
 
+  it('should always leave the daemon a connection to come back on, however many clients hold theirs', async () => {
+    // A daemon whose socket died silently dials a second one while the relay still counts the first. Refused 4432 it
+    // waits one to two minutes, and every device waits with it.
+    const hosted = await hostedRelay();
+    const { identity } = await claimThroughWorker(hosted);
+    for (let client = 0; client < ADMITTED_SESSIONS_PER_RENDEZVOUS; client += 1) {
+      const dialled = await hosted.dial(identity.daemonId, 'client');
+      should(dialled).match({ admitted: true, socket: { closed: null } });
+    }
+    // One client too many is the rendezvous's own answer, never the account ceiling's.
+    const extra = await hosted.dial(identity.daemonId, 'client');
+    should(extra).match({ admitted: true, socket: { closed: { reason: 'session limit reached' } } });
+    // A stranger's unproved daemon sockets take their most, and the daemon's redial still reaches the rendezvous.
+    for (let socket = 0; socket < MAX_PENDING_DAEMON_SOCKETS + 1; socket += 1)
+      should((await hosted.dial(identity.daemonId, 'daemon')).admitted).be.true();
+  });
+
   it('should replay the 2026-10-19 lockout and let the daemon back in on the next sweep', async () => {
     const hosted = await hostedRelay();
     const identity = await newDaemonIdentity();
-    // Four times over: the daemon holds the slot with three phones on it, then Cloudflare resets the
+    // Six times over: the daemon holds the slot with three phones on it, then Cloudflare resets the
     // object — every socket gone, and not one `webSocketClose` delivered. Each reset strands four.
-    for (let reset = 0; reset < 4; reset += 1) {
+    for (let reset = 0; reset < 6; reset += 1) {
       await claimThroughWorker(hosted, identity);
       for (let phone = 0; phone < 3; phone += 1)
         should((await hosted.dial(identity.daemonId, 'client')).admitted).be.true();
@@ -1494,7 +1513,7 @@ describe('hosted reservations a rendezvous lost without a close', () => {
       hosted.relay.object = new RendezvousDurableObject(hosted.objectState, hosted.value, hosted.runtime);
       hosted.advance(4_000);
     }
-    should(hosted.counts()).deepEqual({ global: 16, reservations: 16 });
+    should(hosted.counts()).deepEqual({ global: 24, reservations: 24 });
 
     hosted.advance(4_000);
     should(await hosted.dial(identity.daemonId, 'daemon')).match({

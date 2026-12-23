@@ -82,7 +82,7 @@ export const MAX_SESSIONS_PER_RENDEZVOUS = 8 as const;
  *
  * SIXTEEN: a device on a chat holds five (requests, event feed, live chat, shared draft, sync), so eight was full with
  * the second device: it got three of its five and its refused redials then spent the arrival budget below. The hosted
- * relay also counts the daemon's own socket towards its 16 connections per daemon, so 15 of these are usable there.
+ * relay's ceiling per daemon (`DEFAULT_HOSTED_RELAY_LIMITS`) must stay above this plus the daemon's own sockets.
  */
 export const ADMITTED_SESSIONS_PER_RENDEZVOUS = 16 as const;
 
