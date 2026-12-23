@@ -25,7 +25,7 @@ setDefaultTimeout(180_000);
 const shotsDir = process.env.FY_OUTER_ROOM_SHOTS_DIR ?? '';
 const scene = visualScene({ entry: 'fixtures/outer-room-scene.tsx', from: import.meta.dir });
 const PROBES = { newFerret: '[data-ferret-new]', firstRow: '[data-sbar-session]', header: '.fy-sbar__filters' };
-const PICTURE_STYLES = ['studio', 'paint', 'genz', 'neo', 'antiposh', 'pixel'];
+const PICTURE_STYLES = ['studio', 'paint', 'genz', 'neo', 'antiposh', 'pixel', 'neumorphism', 'lucid'];
 /** Every style there is: one folder each. */
 const STYLE_IDS = readdirSync(join(import.meta.dir, '../../../../../app/src/theme/packs/style'), {
   withFileTypes: true,
