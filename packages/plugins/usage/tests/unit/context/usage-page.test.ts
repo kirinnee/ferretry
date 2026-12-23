@@ -73,3 +73,28 @@ describe('the usage report of a tool, read as one page of events', () => {
     expect(page.ok && page.value).toMatchObject({ from: 0, end: 0, size: 0, events: [] });
   });
 });
+
+describe('a report that changed after it was read', () => {
+  const read = (reports: readonly TurnUsage[]) => {
+    const page = usagePageOf(reports, {});
+    if (!page.ok) throw new Error('refused');
+    return page.value;
+  };
+  test('a request added at the end is no change: the fold reads on', () => {
+    const first = read([turn(1), turn(2)]);
+    const next = usagePageOf([turn(1), turn(2), turn(3)], { from: first.end, checkpoint: first.checkpoint });
+    expect(next.ok && next.value.events.map(event => event.offset)).toEqual([2]);
+  });
+  test('the last request grew, or one in the middle changed or came late: refused, so the fold counts again from the start', () => {
+    const first = read([turn(1), turn(2), turn(3)]);
+    for (const changed of [
+      [turn(1), turn(2), turn(3, { outputTokens: 999 })],
+      [turn(1), turn(2, { inputTokens: 5 }), turn(3)],
+      [turn(1), turn(2), turn(2, { at: instantFromEpochMs(Date.UTC(2026, 11, 20, 9, 1, 30)) }), turn(3)],
+    ])
+      expect(usagePageOf(changed, { from: first.end, checkpoint: first.checkpoint })).toMatchObject({
+        ok: false,
+        error: { code: 'log_cursor_stale' },
+      });
+  });
+});

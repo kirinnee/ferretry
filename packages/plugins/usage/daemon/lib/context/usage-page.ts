@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { TurnUsage } from '@ferretry/core-ferrets/contract';
 import type { ContextEvent, ContextEventPage, ContextEventsOptions } from '@ferretry/plugin-conversation/contract';
 
@@ -25,10 +26,11 @@ export function usagePageOf(
   /** How the tool's model names are read (see {@link modelResolver}); the names as reported when absent. */
   modelOf: (model: string | undefined) => string | undefined = model => model,
 ): { readonly ok: true; readonly value: ContextEventPage } | { readonly ok: false; readonly error: UsagePageRefusal } {
-  const first = turns[0];
-  const checkpoint = first === undefined ? 'empty' : `${String(first.turn)}@${String(first.at)}`;
   const from = options.from ?? 0;
-  if ((options.checkpoint !== undefined && options.checkpoint !== checkpoint) || from > turns.length)
+  // The report is always the WHOLE list. What the fold read is the first `from` turns, and it is only still right if THEY are as they
+  // were (a request that finished late, one that grew, one that came in the middle): any change but the end is refused as stale and
+  // the fold counts again from the start, never twice and never half.
+  if (from > turns.length || (options.checkpoint !== undefined && options.checkpoint !== digestOf(turns, from)))
     return {
       ok: false,
       error: { code: 'log_cursor_stale', message: 'The tool\u2019s usage report is not the one read before.' },
@@ -63,7 +65,7 @@ export function usagePageOf(
       v: 1,
       spendFromOffset: 0,
       file: 'tool-usage-report',
-      checkpoint,
+      checkpoint: digestOf(turns, upto),
       from,
       end: upto,
       size: turns.length,
@@ -93,3 +95,13 @@ export const modelResolver =
     if (slash > 0 && priced(model.slice(slash + 1))) return model.slice(slash + 1);
     return model;
   };
+
+/** A digest of the first `count` turns, every figure of them: what a fold that read them stands on. */
+const digestOf = (turns: readonly TurnUsage[], count: number): string => {
+  const hash = createHash('sha256');
+  for (const turn of turns.slice(0, count))
+    hash.update(
+      `${String(turn.turn)}|${String(turn.at)}|${turn.model ?? ''}|${String(turn.inputTokens)}|${String(turn.outputTokens)}|${String(turn.cacheReadTokens ?? '')}|${String(turn.cacheWriteTokens ?? '')}\n`,
+    );
+  return hash.digest('hex').slice(0, 24);
+};

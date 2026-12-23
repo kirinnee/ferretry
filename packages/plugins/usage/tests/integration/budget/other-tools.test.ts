@@ -225,3 +225,80 @@ test('a request on a model with no price is SAID, never counted as nothing; a ne
     await w.h.stop();
   }
 });
+
+/** The clock moves `by` ms and the budget ticks, then the background reader gets a moment of real time. */
+const tick = async (w: Awaited<ReturnType<typeof boot>>, rounds: number, by = 60_000) => {
+  for (let round = 0; round < rounds; round += 1) {
+    await w.h.clock.advance(by);
+    await w.h.runJob('usage-budget');
+    await new Promise<void>(resolve => setTimeout(resolve, 80));
+  }
+  const standing = await w.standing();
+  return standing?.budget.daily?.spentUsd;
+};
+
+// The report is always the WHOLE list of turns: a request that finishes late, one that still grows, or one that comes in the middle
+// must be counted once and in full (the money of a request already counted never falls, and is never counted twice).
+const small = (n: number, input = 100_000): TurnUsage => ({ ...turn(n), inputTokens: input });
+const LATE_AND_GROWN: readonly { readonly what: string; readonly next: readonly TurnUsage[]; readonly usd: number }[] =
+  [
+    { what: 'the last request grew', next: [small(1), small(2), small(3, 1_000_000)], usd: 3.6 },
+    {
+      what: 'a request in the middle finished late',
+      next: [small(1), { ...small(2, 1_000_000), at: stamp(11.5) }, small(3), small(4)],
+      usd: 3.9,
+    },
+    { what: 'one more request came', next: [small(1), small(2), small(3), small(4)], usd: 1.2 },
+  ];
+for (const { what, next, usd } of LATE_AND_GROWN) {
+  test(`a tool's report changes after it was counted (${what}): the amount is the true one, once`, async () => {
+    const w = await boot([{ id: 'running', state: 'working', turns: [small(1), small(2), small(3)] }]);
+    try {
+      const before = await tick(w, 4);
+      expect(before).toBeCloseTo(0.9, 2);
+      w.fake.setTurnUsage(ferretId('running'), next);
+      expect(await tick(w, 5)).toBeCloseTo(usd, 2);
+    } finally {
+      await w.h.stop();
+    }
+  }, 60_000);
+}
+
+test('a ferret’s usage report is read once a minute however many readers ask, and two asks at one moment share one', async () => {
+  const w = await boot([{ id: 'running', state: 'working', turns: [small(1)] }]);
+  try {
+    let reads = 0;
+    const real = w.fake.turnUsage.bind(w.fake);
+    Object.assign(w.fake, {
+      turnUsage: async (ferret: FerretId, since?: TurnUsage['at']) => {
+        reads += 1;
+        return await real(ferret, since);
+      },
+    });
+    await tick(w, 4, 10_000);
+    reads = 0;
+    // Five minutes of the budget's own 10-second ticks: at most one read a minute.
+    await tick(w, 30, 10_000);
+    expect(reads).toBeLessThanOrEqual(6);
+    // Five Context requests at one moment cost at most ONE more.
+    reads = 0;
+    const path = `/v1/ferrets/${ferretId('running')}/context`;
+    await Promise.all([1, 2, 3, 4, 5].map(async () => await w.h.request('GET', path)));
+    expect(reads).toBeLessThanOrEqual(1);
+    // A change of state (it ended) drops the kept report: the last word is read at once.
+    reads = 0;
+    w.fake.add({
+      id: ferretId('running'),
+      name: 'running',
+      harness: 'opencode',
+      state: 'stopped',
+      login: 'work',
+      createdAt: stamp(0),
+      stateAt: stamp(9_999),
+    });
+    await w.h.request('GET', path);
+    expect(reads).toBeGreaterThanOrEqual(1);
+  } finally {
+    await w.h.stop();
+  }
+}, 120_000);

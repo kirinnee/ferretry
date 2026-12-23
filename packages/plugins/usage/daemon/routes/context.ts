@@ -17,11 +17,15 @@ import { type FoldStore, FoldReads, type FoldReadsDeps, generationKey } from '..
 import { UNKNOWN_LOGIN } from '../lib/context/fold-state.ts';
 import type { MeterRead } from '../lib/budget/meter.ts';
 import { SessionSpendReader } from '../lib/context/session-spend.ts';
+import type { TurnUsage } from '@ferretry/core-ferrets/contract';
 import { priceCall } from '../lib/context/call-cost.ts';
 import { modelResolver, usagePageOf } from '../lib/context/usage-page.ts';
 import { MemoryFoldCache } from '../lib/context/fold-cache.ts';
 import type { PackFigures } from '../lib/context/median-pack.ts';
 import { costHandler, generationsOf } from './cost.ts';
+
+/** How long a tool's usage report is kept for every reader that asks (see `reportOf`). */
+const REPORT_KEEP_MS = 60_000;
 
 /**
  * `GET /v1/ferrets/:ferretId/context?scope=pack|self[&fresh=1]`: the Context view's numbers (`contract/context.ts`).
@@ -98,6 +102,29 @@ export function buildContext(deps: {
   const nowMs = (): number => kernel.clock.nowMs();
   const yieldToLoop = async (): Promise<void> => await kernel.clock.sleep(milliseconds(0));
   const store = new MemoryFoldCache();
+  // A tool's usage report costs a process of its own (OpenCode starts one per read), and every reader asks: the budget every 10 s, the
+  // pages, the index. ONE place keeps a ferret's report for 60 s for all of them, two asks at the same moment share one read, and it is
+  // dropped when the ferret's state changes (it ended, it went to work) so that the last word of a ferret is always read.
+  const reports = new Map<
+    string,
+    { readonly at: number; readonly state: string; readonly turns: Promise<readonly TurnUsage[] | undefined> }
+  >();
+  const reportOf = async (ferret: FerretId): Promise<readonly TurnUsage[] | undefined> => {
+    const summary = await ferrets.get(ferret).catch(() => undefined);
+    const state = summary === undefined ? 'unknown' : `${String(summary.state)}@${String(summary.stateAt)}`;
+    const now = nowMs();
+    const held = reports.get(ferret);
+    if (held !== undefined && held.state === state && now - held.at < REPORT_KEEP_MS) return await held.turns;
+    for (const [key, other] of reports) if (now - other.at >= REPORT_KEEP_MS) reports.delete(key);
+    const turns = ferrets.turnUsage(ferret).catch(() => undefined);
+    const entry = { at: now, state, turns };
+    reports.set(ferret, entry);
+    // A report that could not be read is not kept: the next ask reads again.
+    void turns.then(got => {
+      if (got === undefined && reports.get(ferret) === entry) reports.delete(ferret);
+    });
+    return await turns;
+  };
   // Conversation's read is additive: a build without it has no per-turn numbers and says so.
   const events: FoldReadsDeps['events'] = async (ferret, options) => {
     if (conversation.events === undefined)
@@ -108,7 +135,7 @@ export function buildContext(deps: {
     // A tool that reports nothing (no reader, a reader that fails, or a report with no turn in it: Kiro's pane, or a ferret before its
     // first turn) stays unreadable, and its login says 'at least': an empty report is not proof that nothing was spent.
     if (page.ok || page.error.code !== 'unsupported') return page;
-    const turns = await ferrets.turnUsage(ferret as FerretId).catch(() => undefined);
+    const turns = await reportOf(ferret as FerretId);
     if (turns === undefined || turns.length === 0) return page;
     const catalog = await deps.rates();
     const priced = (model: string): boolean =>
