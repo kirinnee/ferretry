@@ -62,11 +62,15 @@ export function launchModelEnvironment(
   // A model the owner wrote on the login or in the profile wins over the runtime's default.
   const model = CLAUDE_MODEL in secretEnv ? null : launchEnv[CLAUDE_MODEL] || defaultModel;
   const serves = (id: string): boolean =>
-    modelCatalog.customIds || models.length === 0 || models.some(listed => bare(listed.id) === bare(id));
-  // A runtime may serve fewer models than its company has: a slot that names another one names this runtime's own model instead.
+    modelCatalog.customIds ||
+    models.length === 0 ||
+    models.some(listed => listed.available && bare(listed.id) === bare(id));
+  // A runtime may serve fewer models than its company has: a slot that names another one names the runtime's default instead
+  // (never the owner's main model: that one need not be on the list).
   const slots = Object.entries(launchEnv).flatMap(([name, value]) => {
-    const named = value === '' || serves(value) ? value : model;
-    return !TIERS.includes(name) || named === null || named === '' ? [] : [[name, named] as const];
+    if (!TIERS.includes(name) || value === '') return [];
+    const named = serves(value) ? value : defaultModel;
+    return named === null ? [] : [[name, named] as const];
   });
   return { ...(model === null ? {} : { [CLAUDE_MODEL]: model }), ...Object.fromEntries(slots) };
 }
