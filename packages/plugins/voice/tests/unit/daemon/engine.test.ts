@@ -319,7 +319,7 @@ describe('the speech engine: use', () => {
       reply: { view: async () => ({ state: 'absent' }), warm: async () => undefined },
       log: { info: () => undefined },
     })['POST /v1/voice/warm']();
-    expect(await answered.json()).toEqual({ loading: false });
+    expect(JSON.parse(answered.body)).toEqual({ loading: false });
     hold.release?.();
     await engine.settled();
     expect(threads).toHaveLength(1); // the install's own proof
@@ -338,9 +338,16 @@ describe('the speech engine: use', () => {
     };
     const loadsBefore = threads.length;
     await engine.install();
-    await expect(engine.warm()).rejects.toMatchObject({ code: 'not_ready' });
-    expect(threads).toHaveLength(loadsBefore);
+    // Raced with the page's next moment: a load that is let in would wait for the held files for ever.
+    const early = engine.warm().then(
+      () => 'loaded',
+      (error: VoiceEngineError) => error.code,
+    );
+    const waited = new Promise(resolve => setTimeout(() => resolve('waits'), 10));
+    const answer = await Promise.race([early, waited]);
     letGo();
+    expect(answer).toBe('not_ready');
+    expect(threads).toHaveLength(loadsBefore);
     await engine.settled();
     expect(await engine.view()).toMatchObject({ state: 'ready' });
     // Once it is over the next call's early load is let in.

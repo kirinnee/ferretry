@@ -370,9 +370,16 @@ describe('the reply voice: use', () => {
     };
     const loadsBefore = threads.length;
     await engine.install();
-    await expect(engine.warm({ early: true })).rejects.toMatchObject({ code: 'not_ready' });
-    expect(threads).toHaveLength(loadsBefore);
+    // Raced with the page's next moment: a load that is let in would wait for the held files for ever.
+    const early = engine.warm({ early: true }).then(
+      () => 'loaded',
+      (error: VoiceEngineError) => error.code,
+    );
+    const waited = new Promise(resolve => setTimeout(() => resolve('waits'), 10));
+    const answer = await Promise.race([early, waited]);
     letGo();
+    expect(answer).toBe('not_ready');
+    expect(threads).toHaveLength(loadsBefore);
     await engine.settled();
     expect(await engine.view()).toMatchObject({ state: 'ready' });
     // Once it is over the next call's early load is let in.
