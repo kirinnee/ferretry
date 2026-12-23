@@ -50,7 +50,7 @@ const claudeSrv = Bun.serve({
     note(prompt, k === 0);
     const slow = /SLOW(\d+)/.exec(prompt);
     const tm = /TOOL (\w+)/.exec(prompt);
-    const command = tm !== null && k === 0 ? `echo ran >> ${process.env.UT_ROOT}/tool-${tm[1]}` : /ASK/.test(prompt) && k === 0 ? 'fy agenda add "MK-ask which one do you want" --kind choice --option Alpha --option Beta --title "Walk question" --premise "the walk needs one answer" --context "made-up test question" 2>&1 | head -3; echo asked' : slow !== null && k < Number(slow[1]) ? 'sleep 4' : '';
+    const command = /SIG/.test(prompt) && k === 0 ? `timeout 25 fy signal done > ${process.env.UT_ROOT}/sigdone.txt 2>&1; echo rc=$? >> ${process.env.UT_ROOT}/sigdone.txt` : tm !== null && k === 0 ? `echo ran >> ${process.env.UT_ROOT}/tool-${tm[1]}` : /ASK/.test(prompt) && k === 0 ? 'fy agenda add "MK-ask which one do you want" --kind choice --option Alpha --option Beta --title "Walk question" --premise "the walk needs one answer" --context "made-up test question" 2>&1 | head -3; echo asked' : slow !== null && k < Number(slow[1]) ? 'sleep 4' : '';
     const mm = /MCP (\w+) (\w+)/.exec(prompt);
     if (mm !== null && k >= 1) { const lm = msgs[msgs.length - 1]; const blocks = Array.isArray(lm?.content) ? (lm?.content as { type?: string; content?: unknown }[]) : []; const tr = blocks.find(b => b.type === 'tool_result'); mcpRes.set(mm[1] as string, (typeof tr?.content === 'string' ? tr.content : JSON.stringify(tr?.content ?? '')).replace(/\s+/g, ' ').slice(0, 300)); }
     const mcpName = mm === null ? '' : ([...mcpNames].find(x => x === mm[2] || x.endsWith('__' + mm[2])) ?? 'mcp__ferretry__' + mm[2]);
@@ -253,6 +253,17 @@ if (process.env.UT_VOICE === '1') {
 
 for (let i = 0; i < (WALK === 'b' ? 80 : 0); i++) { const t = transcript(ferrets.m1 as string); if (['MK-m1', 'MK-q1', 'MK-q2', 'MK-q3'].every(m => t.includes(`REPLY(${m})`)) && transcript(ferrets.m2 as string).includes('REPLY(MK-m2)')) break; await sleep(4000); }
 await snap('after the mid-turn ferrets and the 3 queued messages had time (new build)');
+if (process.env.UT_SIG === '1') {
+  out('\n=== fy signal done in the own shell of c3 (made on the OLD build, after the swap, NO restart)');
+  const s3 = fy(TREE, ['send', ferrets.c3 as string, 'MK-sig SIG']);
+  await sleep(45_000);
+  const sf = join(process.env.UT_ROOT as string, 'sigdone.txt');
+  out('  send ' + s3.code + '; the command wrote: ' + (existsSync(sf) ? readFileSync(sf, 'utf8').replace(/\s+/g, ' ').slice(0, 300) : '(no file: the command did not run)'));
+  out('  ps line of c3: ' + fy(TREE, ['ps']).out.split('\n').filter(l => / c3 /.test(' ' + l)).join(' ').replace(/\s+/g, ' ').slice(0, 200));
+  const rc3 = await call('GET', '/v1/ferrets/' + ferrets.c3);
+  out('  record of c3: state ' + String((rc3.json as Record<string, unknown> | undefined)?.state) + '; ' + (JSON.stringify(rc3.json ?? {}).match(/"[^"]*(done|complete|signal)[^"]*":("[^"]*"|true|false|null|\d+)/gi) ?? []).slice(0, 6).join(' '));
+  if (process.env.UT_SIGONLY === '1') { out('SIG DONE'); claudeSrv.stop(true); codexSrv.stop(true); await stopDaemon('SIGTERM').catch(() => undefined); process.exit(0); }
+}
 if (WALK === 'b' && process.env.UT_C === '1') {
   const open0c = fy(TREE, ['agenda', 'open']);
   const aidc = /\^[A-Z]\d+/.exec(open0c.out)?.[0] ?? '';
