@@ -13,6 +13,9 @@ export interface AskTabText {
   readonly body: string;
 }
 
+/** A title as a heading draws it: plain words, so the backticks a ferret puts round a name are dropped. */
+export const plainTitle = (title: string): string => title.replaceAll('`', '');
+
 /** The rows of the tabs read, joined: the rows of one tab come one after another, in order. */
 export const joinTabs = (rows: AskTabsPage['rows']): readonly AskTabText[] => {
   const out: { name: string; body: string }[] = [];

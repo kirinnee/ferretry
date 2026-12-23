@@ -358,6 +358,60 @@ it('mounts MCP’s before-bed rows on a machine ask without inventing a ferret s
   expect(mounted.container.querySelector('.fy-ask-page__meta')?.textContent).not.toContain('from');
 });
 
+describe('MCP’s repository-files approval on the page', () => {
+  const repoAsk = (over: Record<string, unknown> = {}) =>
+    full(1, {
+      type: 'permission',
+      raiser: 'mcp',
+      from: 'ferret-1',
+      about: { kind: 'ferret', ref: 'ferret-1' },
+      raiseKey: `mcp.repo-files:${'a'.repeat(24)}`,
+      context: '- .claude/settings.json › hooks.Stop[0].hooks[0]: echo saved',
+      ...over,
+    } as never);
+
+  const draw = async (ask: ReturnType<typeof repoAsk>) => {
+    const world = askWorld();
+    world.daemon.asks.A1 = ask;
+    const table = tableOf(world);
+    const drawn: Record<string, unknown>[] = [];
+    mounted = await mount(
+      <ShellContext.Provider value={shellWithInputOwner(drawn, 'mcp', 'ask:overnight-sign-ins')}>
+        <RouterProvider>
+          <AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />
+        </RouterProvider>
+      </ShellContext.Provider>,
+    );
+    await spin();
+    return { root: mounted.container, drawn, table };
+  };
+
+  it('draws MCP’s approval IN PLACE of the generic Approve/Reject, and keeps Skip and the snoozes', async () => {
+    const { root, drawn } = await draw(repoAsk());
+    expect(root.querySelector('[data-probe-input-form]')).not.toBeNull();
+    expect(drawn.at(-1)).toMatchObject({ raiseKey: expect.stringMatching(/^mcp\.repo-files:/u), ferret: 'ferret-1' });
+    // No generic answer buttons (they would approve nothing) and no text box for them.
+    expect(root.querySelector('.fy-ask-page__answers')?.children.length ?? 0).toBe(0);
+    expect(root.querySelector('textarea')).toBeNull();
+    const buttons = [...root.querySelectorAll('button')].map(b => b.textContent);
+    expect(buttons).toContain('Skip');
+    expect(buttons).not.toContain('Approve');
+    expect(buttons).not.toContain('Reject');
+  });
+
+  it('a request with two waiting ferrets is one ask, drawn once, about the ferret it was raised for', async () => {
+    const { drawn } = await draw(repoAsk({ context: '- a: x\n- b: y' }));
+    expect(drawn.filter(each => each.ask === 'A1')).not.toHaveLength(0);
+    expect(new Set(drawn.map(each => each.ferret))).toEqual(new Set(['ferret-1']));
+  });
+
+  it('a closed request keeps its reading but offers no Skip', async () => {
+    const { root } = await draw(repoAsk({ state: 'answered' }));
+    expect(root.querySelector('[data-probe-input-form]')).not.toBeNull();
+    expect([...root.querySelectorAll('button')].map(b => b.textContent)).not.toContain('Skip');
+  });
+});
+
 describe('an input ask', () => {
   const VAULT_ASK = {
     type: 'input' as const,
