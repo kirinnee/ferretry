@@ -3570,6 +3570,212 @@ async function s31(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S32 A HELD SEND TURNS TO "Sent" BY ITSELF (4498): in helper-a's chat the card of its own `fy send --kind action` reads Held, then Sent once its time has come ────
+async function s32(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S32',
+    "a held message card in the sender's chat reads Held, then 'Sent' by itself (no reload) when its time has come",
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      if (!(await pack(rig, w)) || w.lead === undefined || w.helperA === undefined) {
+        api.notSeen('NOT TESTED: no lead with a helper');
+        return;
+      }
+      const { lead, helperA } = { lead: w.lead, helperA: w.helperA };
+      const stamp = String(Date.now() % 100000);
+      const words = `S32 held ${stamp}`;
+      await rig.sayAs(m, helperA, `RUN: fy send ${lead} --kind action '${words}'`);
+      for (const p of [w.phone, w.desk]) {
+        await go(p, m, chatPath(helperA), 5000);
+      }
+      const read = async (p: Phone): Promise<string> => {
+        const rows = await p.page
+          .locator('[data-transcript-kind]')
+          .evaluateAll(els => els.map(e => ((e as HTMLElement).innerText ?? '').replace(/\s+/gu, ' ').trim()));
+        return rows.filter(t => t.includes('S32 held')).at(-1) ?? 'no card with the words';
+      };
+      for (const p of [w.phone, w.desk]) {
+        const t0 = await read(p);
+        api.seen(`[${p.tag}] t0: the card reads: ${t0.slice(0, 200)}`);
+        api.picture(await rig.shot(p, 'S32-card-t0'));
+      }
+      const start = Date.now();
+      let doneAt: Record<string, number | null> = { [w.phone.tag]: null, [w.desk.tag]: null };
+      while (Date.now() - start < 150_000) {
+        for (const p of [w.phone, w.desk]) {
+          if (doneAt[p.tag] !== null) continue;
+          const t = await read(p);
+          if (/\bsent\b/iu.test(t) && !/\bheld\b/iu.test(t)) doneAt[p.tag] = Date.now() - start;
+        }
+        if (Object.values(doneAt).every(v => v !== null)) break;
+        await sleep(2000);
+      }
+      for (const p of [w.phone, w.desk]) {
+        const t1 = await read(p);
+        api.seen(
+          `[${p.tag}] after ${String(doneAt[p.tag] ?? 150_000)} ms (no reload): the card reads: ${t1.slice(0, 200)}`,
+        );
+        api.check(
+          doneAt[p.tag] !== null,
+          `[${p.tag}] the card turned to Sent by itself within 150 s (${String(doneAt[p.tag])} ms)`,
+        );
+        api.picture(await rig.shot(p, 'S32-card-after'));
+      }
+    },
+  );
+}
+
+// ── S33 THE PHONE LIST KEEPS ITS PLACE (4490): 22 ferrets, scroll far down, open a chat, Back: the list stands where it was ────────────
+async function s33(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S33',
+    'the phone ferret list keeps its place: scroll far down, open a chat, press Back (and the Ferrets tab): the list stands where it was left',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      for (let i = 1; i <= 22; i += 1) {
+        await rig
+          .startFerret(m, { name: `Row${String(i).padStart(2, '0')}`, brief: 'Hello. You only answer.' })
+          .catch(() => undefined);
+      }
+      await sleep(20_000);
+      const p = w.phone;
+      await p.page.goto(`${APP}/d/${m.daemonId}/`, { waitUntil: 'domcontentloaded' });
+      await sleep(5000);
+      await dismissNotNow(p);
+      const scroller = async (): Promise<number> =>
+        await p.page
+          .evaluate(() => {
+            let best = 0;
+            for (const el of Array.from(document.querySelectorAll('*'))) {
+              const h = el as HTMLElement;
+              if (h.scrollHeight > h.clientHeight + 200 && h.clientHeight > 300) best = Math.max(best, h.scrollTop);
+            }
+            return Math.round(best);
+          })
+          .catch(() => -1);
+      // the list's own scroller: scroll with the page's wheel over it
+      await p.page.mouse.move(195, 500);
+      for (let k = 0; k < 12; k += 1) {
+        await p.page.mouse.wheel(0, 300);
+        await sleep(200);
+      }
+      await sleep(1500);
+      const before = await scroller();
+      api.seen(`[${p.tag}] the list is scrolled to ${String(before)} px`);
+      api.picture(await rig.shot(p, 'S33-list-scrolled'));
+      if (before <= 100) {
+        api.notSeen(`[${p.tag}] the list did not scroll (only ${String(before)} px): not testable with this many rows`);
+        return;
+      }
+      // open the chat of a row in sight (the first visible row link), then Back
+      const link = p.page
+        .locator('a[href*="/ferrets/"][href$="/chat"]')
+        .filter({ visible: true } as never)
+        .last();
+      const href = await link.getAttribute('href').catch(() => null);
+      await link.click({ timeout: 5000 }).catch(() => undefined);
+      await sleep(3500);
+      api.seen(`[${p.tag}] opened a chat from the scrolled list: ${String(href)}`);
+      await p.page.goBack({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
+      await sleep(4500);
+      const afterBack = await scroller();
+      api.seen(`[${p.tag}] after Back the list is at ${String(afterBack)} px (before: ${String(before)} px)`);
+      api.picture(await rig.shot(p, 'S33-after-back'));
+      api.check(
+        Math.abs(afterBack - before) < 120,
+        `[${p.tag}] Back puts the list back where it was (${String(before)} -> ${String(afterBack)} px)`,
+      );
+      // the Ferrets tab: open the chat again, then the tab
+      await link.click({ timeout: 5000 }).catch(() => undefined);
+      await sleep(3500);
+      const tab = p.page.getByRole('link', { name: /ferrets/i }).first();
+      const tabBtn =
+        (await tab.count().catch(() => 0)) > 0 ? tab : p.page.getByRole('button', { name: /ferrets|list/i }).first();
+      await tabBtn.click({ timeout: 4000 }).catch(() => undefined);
+      await sleep(4500);
+      const afterTab = await scroller();
+      api.seen(`[${p.tag}] after the Ferrets tab the list is at ${String(afterTab)} px`);
+      api.picture(await rig.shot(p, 'S33-after-tab'));
+      api.check(
+        Math.abs(afterTab - before) < 120,
+        `[${p.tag}] the Ferrets tab keeps the place too (${String(before)} -> ${String(afterTab)} px)`,
+      );
+    },
+  );
+}
+
+// ── S34 HALF-WRITTEN WORDS STAY WHILE THE LINE IS DEAD (4514): a streamed answer, the line cut for 14 s mid-answer: the words stay on the page ────────────
+async function s34(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S34',
+    'half-written words stay while the line is dead: a streamed answer, the browser offline for 14 s, the words are still on the page, and the whole answer is there when the line is back',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      const talker = await newFerret(rig, m, 'Talker', 'Hello. You only answer.');
+      await rig.waitFor(
+        'the ferret to be listed',
+        async () => (await rig.ferrets(m)).some(f => f.id === talker),
+        60_000,
+      );
+      await sleep(6000);
+      for (const p of [w.phone, w.desk]) {
+        await go(p, m, chatPath(talker), 5000);
+        await rig.sayAs(m, talker, `STREAM: 24 #d${p.tag}`);
+        const lastReply = async (): Promise<string> =>
+          await p.page
+            .locator('[data-chat-messages] .fy-message, [data-chat-messages] [data-transcript-kind]')
+            .evaluateAll(
+              els =>
+                els
+                  .map(e => ((e as HTMLElement).innerText ?? '').replace(/\s+/gu, ' ').trim())
+                  .filter(t => t.length > 0)
+                  .at(-1) ?? '',
+            )
+            .catch(() => '');
+        let seen = '';
+        for (let k = 0; k < 30; k += 1) {
+          seen = await lastReply();
+          if (seen.length > 60) break;
+          await sleep(1000);
+        }
+        const probe = seen.slice(0, 50);
+        api.seen(
+          `[${p.tag}] words on the page before the cut (${String(seen.length)} characters): "${seen.slice(0, 90)}"`,
+        );
+        api.picture(await rig.shot(p, 'S34-before-cut'));
+        await p.page.context().setOffline(true);
+        await sleep(14_000);
+        const body = flat(
+          await p.page
+            .locator('body')
+            .innerText()
+            .catch(() => ''),
+        );
+        const stays = probe.length > 0 && body.includes(probe);
+        api.seen(
+          `[${p.tag}] 14 s offline: the words ${stays ? 'ARE' : 'are NOT'} on the page; the page says: ${body.slice(0, 160)}`,
+        );
+        api.picture(await rig.shot(p, 'S34-line-dead-14s'));
+        api.check(stays, `[${p.tag}] the half-written words stay on the page while the line is dead for 14 s`);
+        await p.page.context().setOffline(false);
+        await sleep(15_000);
+        const after = await lastReply();
+        api.seen(
+          `[${p.tag}] line back +15 s: last row has ${String(after.length)} characters: "${after.slice(0, 90)}"`,
+        );
+        api.picture(await rig.shot(p, 'S34-line-back'));
+        api.check(
+          after.length >= seen.length,
+          `[${p.tag}] after the line is back the answer is there and not shorter (${String(seen.length)} -> ${String(after.length)} characters)`,
+        );
+      }
+    },
+  );
+}
+
 async function s27(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S27',
@@ -3985,6 +4191,9 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S6b')) await s6b(rig, w);
     if (only?.includes('S29')) await s29(rig, w);
     if (only?.includes('S31')) await s31(rig, w);
+    if (only?.includes('S32')) await s32(rig, w);
+    if (only?.includes('S33')) await s33(rig, w);
+    if (only?.includes('S34')) await s34(rig, w);
     if (only?.includes('S30')) await s30(rig, w);
     if (only?.includes('S20b')) await s20b(rig, w);
     if (only?.includes('S20e')) await s20e(rig, w);
@@ -4011,6 +4220,9 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S6b')) await s6b(rig, w);
     if (only?.includes('S29')) await s29(rig, w);
     if (only?.includes('S31')) await s31(rig, w);
+    if (only?.includes('S32')) await s32(rig, w);
+    if (only?.includes('S33')) await s33(rig, w);
+    if (only?.includes('S34')) await s34(rig, w);
     if (only?.includes('S30')) await s30(rig, w);
     if (only?.includes('S20b')) await s20b(rig, w);
     if (only?.includes('S20e')) await s20e(rig, w);
