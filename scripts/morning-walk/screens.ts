@@ -4937,8 +4937,8 @@ async function s39(rig: Rig, w: World): Promise<void> {
           await go(p, m, 'settings/logins', 4000);
           await snap('logins-list-with-needs');
           await p.page
-            .getByRole('button', { name: /^Open$/u })
-            .last()
+            .getByText(/^Open$/u)
+            .first()
             .click({ timeout: 3000 })
             .catch(() => undefined);
           await sleep(2500);
