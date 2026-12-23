@@ -110,3 +110,19 @@ export const planTabPart = (id: number, at: number, from: number, size: number):
   sql: 'SELECT hex(substr(CAST(body AS BLOB), ?, ?)) AS part FROM ask_tabs WHERE ask_id = ? ORDER BY ord LIMIT 1 OFFSET ?',
   params: [from, size, id, at],
 });
+
+/** The kinds a near check compares: a ferret's question or update. A notice, an approval, an input, a task and a review are never compared. */
+const NEAR_KINDS = "('choice', 'yesno', 'form', 'reply', 'agenda')";
+const NEAR_COLUMNS = 'SELECT id, kind, title, why, from_ferret, about_kind, about_ref FROM asks';
+
+/** The open items a ferret raised (index `asks_ferret`), newest first, at most `limit`. */
+export const planNearOwn = (ferret: string, limit: number): Plan => ({
+  sql: `${NEAR_COLUMNS} WHERE from_ferret = ? AND state IN ('open', 'answered') AND kind IN ${NEAR_KINDS} ORDER BY raised_at DESC LIMIT ?`,
+  params: [ferret, limit],
+});
+
+/** The open items about one card, of any ferret (index `asks_about`). */
+export const planNearCard = (card: string, limit: number): Plan => ({
+  sql: `${NEAR_COLUMNS} WHERE about_kind = 'task' AND about_ref = ? AND state IN ('open', 'answered') AND kind IN ${NEAR_KINDS} ORDER BY raised_at DESC LIMIT ?`,
+  params: [card, limit],
+});

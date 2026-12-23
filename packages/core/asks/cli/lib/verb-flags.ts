@@ -89,6 +89,7 @@ const FLAGS: readonly Flag[] = [
   list('removeTab', 'remove-tab'),
   on('json', 'json'),
   on('offerClose', 'offer-close'),
+  on('newItem', 'new'),
   on('todo', 'todo'),
   on('blocking', 'blocking'),
   on('notBlocking', 'not-blocking'),
@@ -164,7 +165,21 @@ const WRITING = [
 /** v4's registration, verb by verb: the flags each took, and the words each wanted. */
 const GRAMMARS = {
   add: {
-    flags: [...WRITING, 'ask', 'summary', 'up', 'up-why', 'task', 'offer-close', 'todo', 'why', 'resolve', 'json-file'],
+    flags: [
+      ...WRITING,
+      'ask',
+      'summary',
+      'up',
+      'up-why',
+      'task',
+      'offer-close',
+      'todo',
+      'why',
+      'resolve',
+      'json-file',
+      'new',
+      'reason',
+    ],
     min: 0,
     usage: 'add --title "<what>" "<the ask>" …',
   },

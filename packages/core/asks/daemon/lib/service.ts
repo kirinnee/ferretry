@@ -1,5 +1,5 @@
 import { requireTopicPreferences } from '../../contract/v2/topics.ts';
-import { clipText } from '../../contract/v2/text.ts';
+import { clipText, storableText, UNSTORABLE_TEXT_MESSAGE } from '../../contract/v2/text.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { type Instant, InstantSchema } from '@ferretry/std';
 import type { Redaction } from '@ferretry/kernel/contract';
@@ -79,10 +79,20 @@ import {
 } from '../../contract/v2/index.ts';
 import { AskSearch, FindReader } from '../find/index.ts';
 import { patchedWords, readDocument } from './document.ts';
+import type { NearCandidate } from './near.ts';
 import { changedAnything, comparedOfDocument, stillTrueProblem, unchangedFields } from './unchanged.ts';
 import type { FerretReach } from './routes/visibility.ts';
 import { type AsksStorePort, unwrap } from './store/ports.ts';
-import { type FeedScope, planBoard, planCloseNotes, planDismissers, planFeed, planVersion } from './store/queries.ts';
+import {
+  type FeedScope,
+  planBoard,
+  planCloseNotes,
+  planDismissers,
+  planFeed,
+  planNearCard,
+  planNearOwn,
+  planVersion,
+} from './store/queries.ts';
 import { type AskDb, idNumber, idText, toFull } from './store/rows.ts';
 import {
   type NewAct,
@@ -168,6 +178,8 @@ interface Decision {
 /** How many times a decision is remade when another writer moved the ask between the read and the guarded write. */
 const ATTEMPTS = 5;
 const MAX_MESSAGE = 2_048;
+/** The most open items of one kind of neighbour a near check reads. */
+const NEAR_LIMIT = 50;
 
 const targetOf = (row: AskDb): AskTarget => ({
   ferret: row.from_ferret ?? undefined,
@@ -663,9 +675,11 @@ export class AsksService {
           const before = comparedOfDocument((stored as NonNullable<typeof stored>).read.document);
           const after = comparedOfDocument(document);
           const moves = changedAnything(before, after) || wordingOf(words) !== row.wording;
-          if (document.answer !== undefined && !moves)
+          // An answer with nothing rewritten is possible only when EVERY compared field is named as still true.
+          const unnamed = unchangedFields(before, after).filter(name => !(document.stillTrue ?? []).includes(name));
+          if (document.answer !== undefined && !moves && unnamed.length > 0)
             throw new AskRefusedError(
-              'an answer goes with a rewrite: this file leaves the item as it was. Rewrite what changed, then put it with the answer',
+              `an answer goes with a rewrite or with every field named as still true: ${unnamed.join(', ')} ${unnamed.length === 1 ? 'is' : 'are'} neither. Rewrite what changed, or add --still-true ${unnamed.join(',')}`,
               'invalid',
             );
           const problem = stillTrueProblem(
@@ -681,7 +695,17 @@ export class AsksService {
           projection !== undefined &&
           JSON.stringify(projectionOf(await this.#deps.store.one<ObjectDb>(planObject(row.id)))) !==
             JSON.stringify(projection);
-        if (wordingOf(words) === row.wording && !moved) return { statements: [] };
+        if (wordingOf(words) === row.wording && !moved) {
+          // Nothing rewritten, every field named as still true: the answer alone is written (no new version).
+          if (options.ferret === true && document.answer !== undefined) {
+            changed = true;
+            return {
+              statements: [insertMessage(row.id, by, clipText(document.answer, MAX_MESSAGE), this.#deps.clock.now())],
+              changes: [mark(row.id)],
+            };
+          }
+          return { statements: [] };
+        }
         if (document.etag !== etagOf(idText(row.id), row.version))
           throw new AskRefusedError('the item changed since you read it: show it again, then put', 'stale');
         changed = true;
@@ -747,6 +771,60 @@ export class AsksService {
       },
     });
     return (await this.show(parsed.ask)) as AskFull;
+  }
+
+  /**
+   * The reason a ferret gave for raising an item the near check would have refused (`--new --reason`): one message, the first on it,
+   * from the ferret that raised it. Nothing about the ask moves (no version).
+   */
+  async noteAsk(ref: AskRef, text: string, meta: RequestMeta & { readonly by: string }): Promise<void> {
+    if (!storableText(text)) throw new AskRefusedError(UNSTORABLE_TEXT_MESSAGE, 'invalid');
+    const { requestId } = RequestMetaSchema.parse(meta);
+    const by = meta.by;
+    await this.#act(by, requestId, 'note', ref, text, {
+      authorize: row => {
+        if (row.raised_by !== 'agent' || row.from_ferret !== by)
+          throw new AskForbiddenError(`only the ferret that raised an ask may give its reason; "${by}" did not`);
+      },
+      decide: row => ({
+        statements: [
+          insertMessage(row.id, by, clipText(`Why this is a new item: ${text}`, MAX_MESSAGE), this.#deps.clock.now()),
+        ],
+        changes: [mark(row.id)],
+      }),
+    });
+  }
+
+  /**
+   * The open items a new ask of `ferret` may repeat: its own, and any ferret's about the same card (`card`, `F12`). At most 50 of each, by
+   * the two indexes `asks_ferret` and `asks_about`; no scan.
+   */
+  async nearOpen(ferret: string, card: string | undefined): Promise<readonly NearCandidate[]> {
+    const { store } = this.#deps;
+    type Row = {
+      id: number;
+      title: string;
+      why: string;
+      from_ferret: string | null;
+      about_kind: string;
+      about_ref: string | null;
+    };
+    const own = await store.rows<Row>(planNearOwn(ferret, NEAR_LIMIT));
+    const onCard = card === undefined ? [] : await store.rows<Row>(planNearCard(card, NEAR_LIMIT));
+    const seen = new Set<number>();
+    const found: NearCandidate[] = [];
+    for (const row of [...own, ...onCard]) {
+      if (seen.has(row.id)) continue;
+      seen.add(row.id);
+      found.push({
+        id: idText(row.id),
+        title: row.title,
+        ask: row.why,
+        from: row.from_ferret ?? undefined,
+        card: row.about_kind === 'task' ? (row.about_ref ?? undefined) : undefined,
+      });
+    }
+    return found;
   }
 
   async tell(caller: string, ferret: string, text: string, sendId: string): Promise<'queued' | 'known'> {

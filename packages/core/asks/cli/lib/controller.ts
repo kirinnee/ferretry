@@ -181,6 +181,10 @@ export class AsksController {
       ...(tabs === undefined ? {} : { tabs: [...tabs] }),
     };
     requireBrief(composed);
+    const reason = text(options.reason);
+    if (options.newItem === true && reason === undefined)
+      throw new Error('--new needs --reason "<why this is a different question>"');
+    if (options.newItem !== true && reason !== undefined) throw new Error('--reason goes with --new');
     for (const notice of linkFlagNotices(options.link)) this.out.diagnostic(notice);
     const sessionId = this.#target(options);
     // The board is read first so the item just raised can be named by identity rather than guessed at
@@ -188,7 +192,8 @@ export class AsksController {
     const before = await this.gateway.snapshot(sessionId);
     const warning = twoDecisionsWarning(composed);
     if (warning !== undefined) this.out.diagnostic(warning);
-    const request = options.offerClose === true ? { ...composed, offerClose: true as const } : composed;
+    const closing = options.offerClose === true ? { ...composed, offerClose: true as const } : composed;
+    const request = reason === undefined ? closing : { ...closing, newItem: { reason } };
     const carded = flag.card === undefined ? request : { ...request, task: flag.card };
     const after = await this.gateway.apply(sessionId, carded);
 
