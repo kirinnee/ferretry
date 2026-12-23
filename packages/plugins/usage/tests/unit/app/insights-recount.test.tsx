@@ -108,7 +108,10 @@ describe('the pages', () => {
   };
   const overview = (oldWay: number | undefined) => {
     const request: AnalyticsRequest = async (_daemon, query) =>
-      withOldWay(rawResponse([old('a', '2026-12-22'), rawRow({ id: 'b', day: '2026-12-22' })], query), oldWay);
+      withOldWay(
+        rawResponse([...(oldWay ? [old('a', '2026-12-22')] : []), rawRow({ id: 'b', day: '2026-12-22' })], query),
+        oldWay,
+      );
     return mount(
       <AnalyticsOverviewPage
         machines={[{ connection: daemonA, name: 'studio' }]}
