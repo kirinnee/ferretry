@@ -19,6 +19,7 @@
  *   - when anything under `packages/app/src/ui/` changed (the kit every scene imports): EVERY `*.visual.test.ts` runs, through the int groups that own them (a lazy
  *     import in the kit's barrel once broke the scenes of four plugins: Bun drops the set-up behind `export *`);
  *   - when a manifest (a `manifest.ts` under packages) changed: the scripts/gen tests and the unit groups of packages/app and the usage plugin.
+ * The static branch, the int tier and the unit tier run BESIDE one another (FY_PREFLIGHT_SEQUENTIAL=1 runs them one after the other); gaps are listed static, int, unit either way.
  * It copies no rule: the gates, the group runner and the ledger are the CI scripts (the ledger takes FY_LEDGER_ONLY to name the files).
  * NOT judged here: tsc and both knip runs (the READY job runs them beside this), Static's `build` part, the commit-message and push
  * hooks (each has its own moment; the list with the reasons is LEFT_OUT in `gate-hooks.ts`), the Folder Checks (one-folder, composition
@@ -276,6 +277,19 @@ const sh = (args: readonly string[], env: Record<string, string> = {}, log?: str
   return { ok: run.exitCode === 0, code: run.exitCode ?? 1, out, err, text };
 };
 
+/** `sh` without blocking the event loop: the static branch runs BESIDE the groups, and a blocked loop would stop the group queue. */
+const shA = async (args: readonly string[], env: Record<string, string> = {}, log?: string): Promise<Ran> => {
+  const proc = Bun.spawn([...args], { env: { ...process.env, ...env }, stdout: 'pipe', stderr: 'pipe' });
+  const [out, err, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  const text = `${out}${err}`;
+  if (log !== undefined) writeFileSync(log, text);
+  return { ok: code === 0, code, out, err, text };
+};
+
 export type Diff =
   | { readonly ok: true; readonly mergeBase: string; readonly changed: string[]; readonly deleted: string[] }
   | { readonly ok: false; readonly error: string };
@@ -402,9 +416,9 @@ export const gateGaps = (
  */
 type Keep = (log: string, as: string) => string | undefined;
 
-const runGates = (keep: Keep): { gaps: string[]; hooks: number; seconds: number } => {
+const runGates = async (keep: Keep): Promise<{ gaps: string[]; hooks: number; seconds: number }> => {
   const started = Date.now();
-  const listed = sh(['bun', 'scripts/ci/gate-hooks.ts', 'quick']);
+  const listed = await shA(['bun', 'scripts/ci/gate-hooks.ts', 'quick']);
   const hooks = listed.out.split('\n').filter(Boolean);
   if (!listed.ok || hooks.length === 0)
     return {
@@ -419,7 +433,7 @@ const runGates = (keep: Keep): { gaps: string[]; hooks: number; seconds: number 
     ? (process.env.FY_CI_GATE_PARALLEL as string)
     : '4';
   // SKIP is cleared so no hook is skipped by the caller's environment; parallel.sh writes <hook>.log and <hook>.tsv for each hook.
-  const ran = sh(
+  const ran = await shA(
     ['./scripts/ci/parallel.sh', dir, width, './scripts/ci/gate-hook.sh', '--', ...hooks],
     { SKIP: '' },
     'coverage/preflight/gates.log',
@@ -456,7 +470,7 @@ const runGates = (keep: Keep): { gaps: string[]; hooks: number; seconds: number 
   // config/static-tests.txt (about 25 s). SKIP is cleared here too: `SKIP=treefmt` would be a green format part that looked at nothing.
   for (const part of ['format', 'guards']) {
     const log = `${dir}/part-${part}.log`;
-    const r = sh(['./scripts/ci/quick-part.sh', part], { SKIP: '' }, log);
+    const r = await shA(['./scripts/ci/quick-part.sh', part], { SKIP: '' }, log);
     if (!r.ok) {
       const to = keep(log, `gate-part-${part}.log`);
       gaps.push(
@@ -543,52 +557,73 @@ const main = async (): Promise<number> => {
   const startedAt = Date.now() - 1000;
   const gaps = [...p.gaps];
   // Always, whatever the diff: the gates read the whole tree (docs included), and a hook that needs no change to judge is a second or two.
-  console.log('▶️  static gates (every hook of gate-hooks.ts quick, as CI runs them)');
-  const gates = runGates(keep);
-  gaps.push(...gates.gaps);
-  console.log(
-    `${gates.gaps.length === 0 ? '✅' : '❌'} static gates: ${String(gates.hooks)} hook(s) in ${String(gates.seconds)} s`,
-  );
-  console.log('▶️  counter gates (scripts/ci/counter-gates.sh)');
-  const counterStarted = Date.now();
-  const counters = sh(['./scripts/ci/counter-gates.sh'], {}, 'coverage/preflight/counter-gates.log');
-  if (!counters.ok) {
-    const to = keep('coverage/preflight/counter-gates.log', 'counter-gates.log');
-    gaps.push(
-      `counter gates failed (scripts/ci/counter-gates.sh: the blocking-call ledger and the counter tests)${to === undefined ? '' : ` (full log: ${to})`}:\n${trouble(counters.text)}`,
+  // THE STATIC BRANCH and the TWO TIERS are independent: each judges its own files and writes its own logs and coverage folders. They run beside
+  // one another (the READY check's longest part was int, THEN unit, THEN the static pool). FY_PREFLIGHT_SEQUENTIAL=1 runs them one after the other,
+  // as before, with the same code: the way to tell a gap from load, and the one-line revert.
+  const staticBranch = async (): Promise<{ gaps: string[]; hooks: number }> => {
+    const gaps: string[] = [];
+    console.log('▶️  static gates (every hook of gate-hooks.ts quick, as CI runs them)');
+    const gates = await runGates(keep);
+    gaps.push(...gates.gaps);
+    console.log(
+      `${gates.gaps.length === 0 ? '✅' : '❌'} static gates: ${String(gates.hooks)} hook(s) in ${String(gates.seconds)} s`,
     );
-  }
-  console.log(
-    `${counters.ok ? '✅' : '❌'} counter gates in ${String(Math.round((Date.now() - counterStarted) / 1000))} s`,
-  );
-  if (p.manifests.length > 0) {
-    console.log('▶️  scripts/gen tests (a manifest changed)');
-    const r = sh(
-      ['bun', 'test', 'scripts/gen', '--reporter=junit', '--reporter-outfile=coverage/scripts/preflight-gen/junit.xml'],
-      {},
-      'coverage/preflight/gen-tests.log',
-    );
-    if (!r.ok) {
-      const to = keep('coverage/preflight/gen-tests.log', 'gen-tests.log');
+    console.log('▶️  counter gates (scripts/ci/counter-gates.sh)');
+    const counterStarted = Date.now();
+    const counters = await shA(['./scripts/ci/counter-gates.sh'], {}, 'coverage/preflight/counter-gates.log');
+    if (!counters.ok) {
+      const to = keep('coverage/preflight/counter-gates.log', 'counter-gates.log');
       gaps.push(
-        `scripts/gen tests failed (a manifest changed)${to === undefined ? '' : ` (full log: ${to})`}:\n${tail(r.text)}`,
+        `counter gates failed (scripts/ci/counter-gates.sh: the blocking-call ledger and the counter tests)${to === undefined ? '' : ` (full log: ${to})`}:\n${trouble(counters.text)}`,
       );
     }
-  }
-  if (p.scriptTests.length > 0) {
-    console.log(`▶️  repository tooling tests: ${p.scriptTests.join(', ')}`);
-    const r = sh(
-      ['bun', 'test', ...p.scriptTests, '--reporter=junit', '--reporter-outfile=coverage/scripts/preflight/junit.xml'],
-      {},
-      'coverage/preflight/scripts-tests.log',
+    console.log(
+      `${counters.ok ? '✅' : '❌'} counter gates in ${String(Math.round((Date.now() - counterStarted) / 1000))} s`,
     );
-    if (!r.ok) {
-      const to = keep('coverage/preflight/scripts-tests.log', 'scripts-tests.log');
-      if (keepDir !== undefined && existsSync('coverage/scripts/preflight/junit.xml'))
-        keep('coverage/scripts/preflight/junit.xml', 'scripts-tests.junit.xml');
-      gaps.push(`repository tooling tests failed${to === undefined ? '' : ` (full log: ${to})`}:\n${trouble(r.text)}`);
+    if (p.manifests.length > 0) {
+      console.log('▶️  scripts/gen tests (a manifest changed)');
+      const r = await shA(
+        [
+          'bun',
+          'test',
+          'scripts/gen',
+          '--reporter=junit',
+          '--reporter-outfile=coverage/scripts/preflight-gen/junit.xml',
+        ],
+        {},
+        'coverage/preflight/gen-tests.log',
+      );
+      if (!r.ok) {
+        const to = keep('coverage/preflight/gen-tests.log', 'gen-tests.log');
+        gaps.push(
+          `scripts/gen tests failed (a manifest changed)${to === undefined ? '' : ` (full log: ${to})`}:\n${tail(r.text)}`,
+        );
+      }
     }
-  }
+    if (p.scriptTests.length > 0) {
+      console.log(`▶️  repository tooling tests: ${p.scriptTests.join(', ')}`);
+      const r = await shA(
+        [
+          'bun',
+          'test',
+          ...p.scriptTests,
+          '--reporter=junit',
+          '--reporter-outfile=coverage/scripts/preflight/junit.xml',
+        ],
+        {},
+        'coverage/preflight/scripts-tests.log',
+      );
+      if (!r.ok) {
+        const to = keep('coverage/preflight/scripts-tests.log', 'scripts-tests.log');
+        if (keepDir !== undefined && existsSync('coverage/scripts/preflight/junit.xml'))
+          keep('coverage/scripts/preflight/junit.xml', 'scripts-tests.junit.xml');
+        gaps.push(
+          `repository tooling tests failed${to === undefined ? '' : ` (full log: ${to})`}:\n${trouble(r.text)}`,
+        );
+      }
+    }
+    return { gaps, hooks: gates.hooks };
+  };
   const raw = process.env.FY_PREFLIGHT_PARALLEL ?? '3';
   const asked = /^\d+$/u.test(raw) ? Number.parseInt(raw, 10) : Number.NaN;
   const width = Number.isInteger(asked) && asked >= 1 ? asked : 3;
@@ -596,8 +631,9 @@ const main = async (): Promise<number> => {
     console.error(
       `⚠️  FY_PREFLIGHT_PARALLEL=${process.env.FY_PREFLIGHT_PARALLEL ?? ''} is not a count of at least 1; running ${String(width)} groups at once`,
     );
-  const ran = new Map<Tier, string[]>();
-  for (const tier of ['int', 'unit'] as const) {
+  const tierBranch = async (tier: Tier): Promise<string[]> => {
+    const gaps: string[] = [];
+    const ran = new Map<Tier, string[]>();
     const names = groupsOf(p, tier);
     const failed: string[] = [];
     const keptGroups = new Map<string, string>();
@@ -640,21 +676,34 @@ const main = async (): Promise<number> => {
       names.filter(g => finished.has(g) && !failed.includes(g)),
     );
     const files = p.picks.filter(pick => pick.tier === tier).map(pick => pick.file);
-    if (files.length === 0) continue;
+    if (files.length === 0) return gaps;
     const lcovs = (ran.get(tier) ?? []).map(g => `coverage/${tier}/groups/${g}/lcov.info`).filter(existsSync);
     if (lcovs.length === 0) {
       gaps.push(`${tier} ledger: no coverage report to judge ${files.join(', ')}`);
-      continue;
+      return gaps;
     }
     const only = `coverage/preflight/${tier}-only.txt`;
     writeFileSync(only, `${files.join('\n')}\n`);
-    const r = sh(['./scripts/ci/coverage-ledger.sh', tier, ...lcovs], { FY_LEDGER_ONLY: only });
+    const r = await shA(['./scripts/ci/coverage-ledger.sh', tier, ...lcovs], { FY_LEDGER_ONLY: only });
     if (!r.ok)
       gaps.push(
         `${tier} ledger (groups run: ${(ran.get(tier) ?? []).join(', ')}):\n${tail(r.text, 20)}\n   fix: test the missed lines in the group that owns the file; if only a test in another package reaches it, the group choice here missed it: add that test to the file's own package, or judge the file with the full check`,
       );
     else console.log(tail(r.text, 1));
-  }
+    return gaps;
+  };
+
+  const sequential = process.env.FY_PREFLIGHT_SEQUENTIAL === '1';
+  let staticOut: { gaps: string[]; hooks: number };
+  let intGaps: string[];
+  let unitGaps: string[];
+  if (sequential) {
+    staticOut = await staticBranch();
+    intGaps = await tierBranch('int');
+    unitGaps = await tierBranch('unit');
+  } else [staticOut, intGaps, unitGaps] = await Promise.all([staticBranch(), tierBranch('int'), tierBranch('unit')]);
+  gaps.push(...staticOut.gaps, ...intGaps, ...unitGaps);
+  const gates = staticOut;
 
   // THE 30-SECOND FILE GATE on this run's own reports (quick.sh and integration.sh run it the same way): test-tiers.sh only checks the committed table, so
   // a file the table never measured, or a stale row, is caught here on the groups that just ran.
