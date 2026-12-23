@@ -382,6 +382,53 @@ describe('the tree and the List', () => {
     );
     expect(view?.container.querySelector('[data-pack-details]')).toBeNull();
   });
+  it('closes the wide details with Escape or Close, and gives the focus back to the Details button of that card', async () => {
+    await page({ tree: true });
+    const details = () => view?.container.querySelector('[data-pack-card="f-tobi"] .fy-tc-details') as HTMLElement;
+    for (const close of ['escape', 'button'] as const) {
+      await click(details());
+      expect(view?.container.querySelector('[data-pack-details="f-tobi"]')).not.toBeNull();
+      await act(async () => {
+        if (close === 'escape') document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        else
+          (
+            [...(view?.container.querySelectorAll('[data-pack-details-panel] button') ?? [])].find(
+              b => b.textContent === 'Close',
+            ) as HTMLElement
+          ).click();
+      });
+      expect(view?.container.querySelector('[data-pack-details]')).toBeNull();
+      expect(document.activeElement).toBe(details());
+    }
+  });
+  it('Open all opens the "+N waiting" chip too, is there when only that chip is folded, and Fold all folds it again', async () => {
+    const base = mockupPack();
+    const waiting = base.rows.find(row => row.state === 'waiting') as PackRow;
+    state.table = {
+      ...base,
+      rows: [
+        ...base.rows,
+        ...Array.from({ length: 10 }, (_, index) => ({
+          ...waiting,
+          id: `f-extra${index}`,
+          name: `extra${index}`,
+          parent: 'f-mara',
+        })),
+      ],
+    };
+    await page({ tree: true });
+    const chip = () => view?.container.querySelector('[data-pack-more]')?.textContent ?? '';
+    const button = () => view?.container.querySelector('[data-pack-open-all]') as HTMLElement | null;
+    expect(chip()).toMatch(/^\+\d+ waiting/);
+    expect(button()?.textContent).toBe('Open all');
+    await click(button());
+    expect(chip()).toMatch(/^Fold \d+ waiting/);
+    expect(view?.container.querySelector('[data-pack-card="f-extra0"]')).not.toBeNull();
+    expect(button()?.textContent).toBe('Fold all');
+    await click(button());
+    expect(chip()).toMatch(/^\+\d+ waiting/);
+    expect(view?.container.querySelector('[data-pack-card="f-extra0"]')).toBeNull();
+  });
   it('leaves out a figure that is not known, never writing "not measured" on the card', async () => {
     state.table = usageOffPack();
     await page({ tree: true });

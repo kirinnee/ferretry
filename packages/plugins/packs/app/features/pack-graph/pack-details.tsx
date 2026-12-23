@@ -6,7 +6,7 @@
 import type { PackRow, PackSelfRow } from '../../../contract/index.ts';
 import { factsOf } from '../../lib/card-facts.ts';
 import { shortModel, toneOf } from '../../lib/pack-model.ts';
-import { BottomSheet, Button, relativeTime } from '../../ui.ts';
+import { BottomSheet, Button, relativeTime, useBackDismiss } from '../../ui.ts';
 import { PrChip, TaskRef } from '../pack-tree/pack-parts.tsx';
 import { StateLabel } from './helper-card.tsx';
 
@@ -79,6 +79,8 @@ export function DetailsSheet({
   readonly onClose: () => void;
   readonly onOpenChat: (id: string) => void;
 }) {
+  // The phone’s back gesture closes the sheet instead of leaving the page.
+  useBackDismiss(member !== undefined, onClose);
   return (
     <BottomSheet
       ariaLabel="Details"
@@ -89,7 +91,16 @@ export function DetailsSheet({
     >
       {member === undefined ? null : (
         <div data-pack-sheet={member.id}>
-          <DetailsBody member={member} nowMs={nowMs} onOpenChat={onOpenChat} />
+          <DetailsBody
+            member={member}
+            nowMs={nowMs}
+            onOpenChat={id => {
+              // Open the chat FIRST, then close: the sheet’s back-gesture clean-up then finds another history entry on top and
+              // walks back over nothing (closing first would pop the entry the chat is about to be pushed on).
+              onOpenChat(id);
+              onClose();
+            }}
+          />
         </div>
       )}
     </BottomSheet>

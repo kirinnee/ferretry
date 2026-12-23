@@ -18,7 +18,7 @@ import {
   TOBI,
   WREN,
 } from '../../support/pack-fixtures.ts';
-import { mockUi, sidePanelRequests, testClock } from '../../support/ui-doubles.tsx';
+import { backGesture, mockUi, sidePanelRequests, testClock } from '../../support/ui-doubles.tsx';
 import { steeredClock } from '../../support/timers.ts';
 import { showList } from '../../support/pack-list.ts';
 
@@ -424,6 +424,13 @@ describe('the Pack panel', () => {
       expect(view.container.querySelectorAll('[data-pack-ledger] thead th')).toHaveLength(4);
       await click(root.container.querySelector('[data-pack-said="f-tobi"]'));
       expect(view.container.querySelector('[data-pack-sheet="f-tobi"]')).not.toBeNull();
+      expect(backGesture.active).toBe(true);
+      await act(async () => {
+        backGesture.dismiss();
+      });
+      expect(view.container.querySelector('[data-pack-sheet]')).toBeNull();
+      expect(backGesture.active).toBe(false);
+      await click(root.container.querySelector('[data-pack-said="f-tobi"]'));
       await click(view.container.querySelector('[aria-label="Close details"]'));
       expect(view.container.querySelector('[data-pack-sheet]')).toBeNull();
     });

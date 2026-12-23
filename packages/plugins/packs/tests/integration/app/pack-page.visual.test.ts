@@ -44,47 +44,58 @@ const trouble = (page: Page) =>
     return { sideways, outOfBox, small, cards: cards.length };
   });
 
-type Shot = { name: string; width: number; query: string; scheme: 'light' | 'dark'; push?: number };
+type Shot = { name: string; width: number; query: string; scheme: 'light' | 'dark'; push?: number; touch?: boolean };
 const SHOTS: readonly Shot[] = [
   { name: 'few-1280-light', width: 1280, query: 'n=4&deep=1', scheme: 'light' },
   { name: 'few-1280-light-open', width: 1280, query: 'n=4&deep=1', scheme: 'light', push: 2 },
   { name: 'seven-1280-dark', width: 1280, query: 'n=7&deep=1&mode=dark', scheme: 'dark' },
   { name: 'twenty-1280-light', width: 1280, query: 'n=20', scheme: 'light' },
   { name: 'studio-1280-light', width: 1280, query: 'n=7&deep=1&style=studio&palette=studio', scheme: 'light' },
-  { name: 'phone-390-light', width: 390, query: 'n=4&deep=1', scheme: 'light' },
-  { name: 'phone-390-light-push', width: 390, query: 'n=4&deep=1', scheme: 'light', push: 1 },
-  { name: 'phone-390-dark', width: 390, query: 'n=4&deep=1&mode=dark', scheme: 'dark' },
-  { name: 'long-names-390-light', width: 390, query: 'n=4&deep=1&long=1', scheme: 'light' },
+  { name: 'phone-390-light', width: 390, query: 'n=4&deep=1', scheme: 'light', touch: true },
+  { name: 'phone-390-light-push', width: 390, query: 'n=4&deep=1', scheme: 'light', push: 1, touch: true },
+  { name: 'phone-390-dark', width: 390, query: 'n=4&deep=1&mode=dark', scheme: 'dark', touch: true },
+  { name: 'long-names-390-light', width: 390, query: 'n=4&deep=1&long=1', scheme: 'light', touch: true },
   { name: 'long-names-1280-light', width: 1280, query: 'n=4&deep=1&long=1', scheme: 'light' },
 ];
 
+/** A phone is a TOUCH screen: every link gets 44 px of height there, which once pushed line four off every card. */
+const TOUCH = { hasTouch: true, isMobile: true, deviceScaleFactor: 2 } as const;
+
 describe('the Pack page, built', () => {
-  it(
-    'draws the tree with nothing cut, at every width and look, and takes the pictures',
-    () =>
-      scene.open({ width: 1280, scheme: 'light' }, async (page, run) => {
-        for (const shot of SHOTS) {
-          await page.setViewportSize({ width: shot.width, height: 900 });
-          await page.emulateMedia({ colorScheme: shot.scheme });
-          await run.goto(`/?${shot.query}`);
-          await ready(page);
-          const folds = page.locator('[data-pack-fold]', { hasText: '+' });
-          for (let i = 0; i < Math.min(shot.push ?? 0, await folds.count()); i += 1) {
-            await folds.nth(i).click();
-            await page.waitForTimeout(500);
-          }
-          await run.shot(page, shot.name, { fullPage: true });
-          const seen = await trouble(page);
-          expect({ shot: shot.name, ...seen, cards: seen.cards > 0 }).toEqual({
-            shot: shot.name,
-            sideways: 0,
-            outOfBox: [],
-            small: [],
-            cards: true,
-          });
-        }
-        expect(run.errors).toEqual([]);
-      }),
-    120_000,
-  );
+  for (const touch of [false, true]) {
+    it(
+      `draws the tree with nothing cut, at every width and look, and takes the pictures (${touch ? 'touch' : 'mouse'})`,
+      () =>
+        scene.open(
+          { width: touch ? 390 : 1280, scheme: 'light' },
+          async (page, run) => {
+            for (const shot of SHOTS.filter(one => (one.touch === true) === touch)) {
+              await page.setViewportSize({ width: shot.width, height: touch ? 844 : 900 });
+              await page.emulateMedia({ colorScheme: shot.scheme });
+              await run.goto(`/?${shot.query}`);
+              await ready(page);
+              const folds = page.locator('[data-pack-fold]', { hasText: '+' });
+              for (let i = 0; i < Math.min(shot.push ?? 0, await folds.count()); i += 1) {
+                await folds.nth(i).click();
+                await page.waitForTimeout(500);
+              }
+              await run.shot(page, shot.name, { fullPage: true });
+              const seen = await trouble(page);
+              expect({ shot: shot.name, ...seen, cards: seen.cards > 0 }).toEqual({
+                shot: shot.name,
+                sideways: 0,
+                outOfBox: [],
+                small: [],
+                cards: true,
+              });
+              // Line four (turns · tokens · context) is on every card that has figures, on a touch screen too.
+              expect(await page.locator('.fy-tc-l4:visible').count()).toBeGreaterThan(0);
+            }
+            expect(run.errors).toEqual([]);
+          },
+          touch ? { context: TOUCH } : undefined,
+        ),
+      120_000,
+    );
+  }
 });

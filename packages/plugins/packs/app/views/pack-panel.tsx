@@ -142,7 +142,15 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
     const folded = useMemo(() => branchesOf(shown, openSet, CANVAS_NODE_LIMIT), [shown, openSet]);
     const branches = useMemo(() => openAll(shown), [shown]);
     const everyBranch = useMemo(() => new Set([...startOpen(tree), ...branches]), [branches, tree]);
-    const allOpen = everyBranch.size > 0 && [...everyBranch].every(id => openSet.has(id));
+    /** The parents whose waiting helpers are folded into a "+N waiting" chip: "Open all" unfolds them too. */
+    const chipParents = useMemo(
+      () => new Set([...tree.nodes.values()].flatMap(node => (node.more === undefined ? [] : [node.more.parent]))),
+      [tree],
+    );
+    const allOpen =
+      everyBranch.size + chipParents.size > 0 &&
+      [...everyBranch].every(id => openSet.has(id)) &&
+      [...chipParents].every(id => unfolded.has(id));
     const depths = useMemo(() => depthsOf(shown), [shown]);
     const totals = useMemo(() => totalsOf(shown), [shown]);
     const cost = formatTotalCost(totals);
@@ -177,6 +185,34 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
           <HideEndedButton count={hidden} hidden={hide} onToggle={() => setHideEnded(!hide)} />
         </AllEnded>
       );
+    /** Closing the wide details gives the focus back to that card's Details button, not to the page body. */
+    const returnTo = useRef<string | undefined>(undefined);
+    const closeDetails = () => {
+      returnTo.current = report;
+      setReport(undefined);
+    };
+    useEffect(() => {
+      if (report !== undefined || returnTo.current === undefined) return;
+      const id = returnTo.current;
+      returnTo.current = undefined;
+      for (const button of document.querySelectorAll<HTMLElement>('.fy-tc-details'))
+        if (button.closest('[data-pack-card]')?.getAttribute('data-pack-card') === id) button.focus();
+    }, [report]);
+    useEffect(() => {
+      if (!wide || report === undefined) return;
+      const onKey = (event: KeyboardEvent) => {
+        if (event.key !== 'Escape') return;
+        returnTo.current = report;
+        setReport(undefined);
+      };
+      document.addEventListener('keydown', onKey);
+      return () => document.removeEventListener('keydown', onKey);
+    }, [wide, report]);
+    // The wide details stand sticky at the top of the right column; this only brings them in when the column itself is out of the window.
+    useEffect(() => {
+      if (!wide || report === undefined) return;
+      document.querySelector<HTMLElement>('[data-pack-details-panel]')?.scrollIntoView?.({ block: 'nearest' });
+    }, [wide, report]);
     const reported = report === undefined ? undefined : [...above, ...members].find(member => member.id === report);
 
     if (subject === undefined) return null;
@@ -242,10 +278,13 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
               {table.rows.some(row => row.state === 'ended') ? (
                 <HideEndedButton count={hidden} hidden={hide} onToggle={() => setHideEnded(!hide)} />
               ) : null}
-              {branches.size === 0 ? null : (
+              {branches.size === 0 && chipParents.size === 0 ? null : (
                 <OpenAllButton
                   allOpen={allOpen}
-                  onToggle={() => setChosenOpen(allOpen ? startOpen(tree) : everyBranch)}
+                  onToggle={() => {
+                    setChosenOpen(allOpen ? startOpen(tree) : everyBranch);
+                    setUnfolded(allOpen ? new Set() : chipParents);
+                  }}
                 />
               )}
               <ViewSwitch onChange={setMode} value={chosen} />
@@ -343,7 +382,7 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
                   <section aria-label="Details" className="fy-pk-sec fy-pk-sec-details" data-pack-details-panel="">
                     <h2 className="fy-pk-h">
                       Details
-                      <Button onClick={() => setReport(undefined)} size="sm" variant="quiet">
+                      <Button onClick={closeDetails} size="sm" variant="quiet">
                         Close
                       </Button>
                     </h2>
