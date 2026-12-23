@@ -54,7 +54,7 @@ const model = Bun.serve({
     } else if (wantsAsk) {
       const name = [...toolNames].find(x => /^shell$|shell_command|exec_command/.test(x)) ?? 'exec_command';
       const opts = askM?.[2] === 'choice' ? '--kind choice --option Alpha --option Beta' : '--kind reply';
-      const cmd = `fy agenda add "ASKQ-${askM?.[1]} which one do you want" --title "Which one" ${opts} > ${process.env.UT_ROOT}/a1-raise-${askM?.[1]}.txt 2>&1`;
+      const cmd = `fy agenda add "ASKQ-${askM?.[1]} which one do you want" --title "Which one" --premise "the walk needs one answer" --context "made-up test question" ${opts} > ${process.env.UT_ROOT}/a1-raise-${askM?.[1]}.txt 2>&1`;
       item = { type: 'function_call', id: `fc-${n}`, call_id: `call-${n}`, name, arguments: JSON.stringify(name === 'exec_command' ? { cmd } : { command: ['bash', '-lc', cmd] }), status: 'completed' };
     } else if (wantsPerm) {
       const marker = `${process.env.UT_ROOT}/marker-${/PERM (\w+)/.exec(lastUser)?.[1] ?? 'x'}`;
