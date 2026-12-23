@@ -488,7 +488,7 @@ describe("Google cannot run here: today's engine runs, and the reason is said on
     /** The second Install, its library check under `check`. */
     const again = async (check: (engine: SpeechEngine) => void, script: Script = {}) => {
       const files = new Files();
-      const { engine, requested } = rig({ native: true, nativeRuns: true, files, script });
+      const { engine, requested } = rig({ native: true, nativeRuns: true, files, script, pick: { current: 'google' } });
       expect((await install(engine)).runtime?.kind).toBe('google');
       const before = [...files.held.keys()].sort();
       requested.length = 0;
@@ -704,8 +704,8 @@ describe('a fault in the library ends the child, never the daemon', () => {
     const files = new Files();
     await install(rig({ files, google: 'none' }).engine); // today's engine on disk
     files.held.set(NATIVE_ADDON.role, body(NATIVE_ADDON.text)); // and the native addon beside it
-    const { engine, hosts, voices } = rig({ files, native: true });
-    await install(engine); // Google installs and runs
+    const { engine, hosts, voices } = rig({ files, native: true, pick: { current: 'google' } });
+    await install(engine); // Google, picked, installs and runs
     for (let stop = 0; stop < 3; stop += 1) {
       const turn = await engine.openTurn();
       (hosts.at(-1) as FakeGoogle).crash('it crashed (SIGSEGV)');

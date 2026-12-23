@@ -250,10 +250,14 @@ describe('the speech model row', () => {
     expect(sentence()).not.toContain('1.8 GB');
   });
 
-  test('picking the model that is already chosen writes nothing', async () => {
-    const { client, writes } = machine(FILE);
-    await saveMachineEngine(client, 'google');
-    expect(writes).toHaveLength(0);
+  test('picking the model the file already names writes nothing; a file that names none takes the pick', async () => {
+    const named = machine(`${FILE}machineEngine: google\n`);
+    await saveMachineEngine(named.client, 'google');
+    expect(named.writes).toHaveLength(0);
+    const none = machine(FILE);
+    await saveMachineEngine(none.client, 'google');
+    expect(none.writes).toHaveLength(1);
+    expect(none.file()).toContain('machineEngine: google');
   });
 
   test('a pick saved over somebody’s waiting change waits WITH it, and the page says what waits (the kernel’s words)', async () => {
