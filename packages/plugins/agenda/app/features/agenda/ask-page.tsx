@@ -240,35 +240,32 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
   const giving = useRef(false);
   /** Set when the files of this press are already with the ferret: a refused answer then says so, and a second press has no file to send. */
   const filesWent = useRef(false);
-  /** The id the files of this item go under: kept until the machine says a plain yes, so the same press again is the same send. */
-  const filesSeed = useRef<string | null>(null);
+  /** A files message is held (waiting, or not yet shown): the person may press again, or discard it. */
+  const [filesHeld, setFilesHeld] = useState(false);
   /**
    * THE FILES OF AN ANSWER GO FIRST, as one ordinary message that says whose answer follows (the box's own send, so the ferret reads the same
    * path lines as for any message). Words typed go with the answer, never with that message. `false` means the answer must not go: the files
    * did not go (they stay in the box), or a place stands in the box, or the device keeps them for the connection (then they arrive once).
    * Later, Skip and Not needed are no answers: they never come here, and the files stay where they are.
    */
-  const filesSeedNow = (): string => {
-    const held = filesSeed.current ?? `answer-${id}-${Math.random().toString(36).slice(2, 10)}`;
-    filesSeed.current = held;
-    return held;
-  };
   const filesFirst = async (): Promise<boolean> => {
     filesWent.current = false;
     const box = composer();
-    if (box?.holdsMore?.() !== true) return true;
+    // Asked every time, also with an empty box: a batch tried before may still be unresolved, and then no answer goes.
     const out =
-      box.sendFiles === undefined
+      box?.sendFiles === undefined
         ? ({ kind: 'none' } as const)
-        : await box.sendFiles(`Files for my answer to ^${id}, which follows.`, filesSeedNow());
-    if (out.kind === 'none') setHint(HOLDS_MORE);
-    else if (out.kind === 'refused') setHint(out.words);
+        : await box.sendFiles(`Files for my answer to ^${id}, which follows.`, id);
+    if (out.kind === 'none') {
+      if (box?.holdsMore?.() !== true) return true;
+      setHint(HOLDS_MORE);
+      return false;
+    }
+    setFilesHeld(out.kind === 'waiting' || (out.kind === 'refused' && out.held === true));
+    if (out.kind === 'refused') setHint(out.words);
     else if (out.kind === 'waiting')
       setHint('The files wait for the connection, so nothing was answered. Press again once they have gone.');
-    else {
-      filesWent.current = true;
-      filesSeed.current = null;
-    }
+    else filesWent.current = true;
     return out.kind === 'sent';
   };
   /** What a refused answer says when its files already went. */
@@ -476,7 +473,29 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
       )}
       {hint === null ? null : (
         <p className="fy-ask-page__line" data-ask-hint="" role="status">
-          {hint}
+          {hint}{' '}
+          {filesHeld ? (
+            <Button
+              data-ask-discard-files=""
+              size="sm"
+              type="button"
+              variant="quiet"
+              onClick={() => {
+                void composer()
+                  ?.discardFiles?.(id)
+                  .then(result => {
+                    setFilesHeld(result === 'unknown');
+                    setHint(
+                      result === 'discarded'
+                        ? 'The files message was discarded. The files are still in the box.'
+                        : 'The machine could not confirm that message was taken back, so it is kept: press the answer again to settle it, or check the ferret.',
+                    );
+                  });
+              }}
+            >
+              Discard the files message
+            </Button>
+          ) : null}
         </p>
       )}
       {phase.kind === 'sending' ? (

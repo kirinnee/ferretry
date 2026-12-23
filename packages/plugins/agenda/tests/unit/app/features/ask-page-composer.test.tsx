@@ -32,6 +32,7 @@ interface Box {
   filesOut: FilesFirst | undefined;
   filesSent: string[];
   seeds: string[];
+  discarded: number;
   /** Held back until released: a send that has not been answered yet. */
   gate: Promise<void> | undefined;
 }
@@ -80,6 +81,7 @@ const open = async (
     filesOut: undefined,
     filesSent: [],
     seeds: [],
+    discarded: 0,
     gate: undefined,
   };
   release = registerComposerQuoteTarget({
@@ -88,7 +90,13 @@ const open = async (
     item: 'A1',
     draft: () => box.draft,
     holdsMore: () => box.more,
+    discardFiles: async () => {
+      box.discarded += 1;
+      return 'discarded' as const;
+    },
     sendFiles: async (message, seed) => {
+      // Nothing in the box and nothing held: nothing to send.
+      if (!box.more) return { kind: 'none' };
       box.filesSent.push(message);
       box.seeds.push(seed);
       await box.gate;
@@ -566,11 +574,15 @@ describe('the composer under an open ask', () => {
     await click(choice.root, '[data-recommended]');
     expect(choice.posts()).toEqual([]);
     expect(choice.root.querySelector('[data-ask-hint]')?.textContent).toContain('wait for the connection');
+    // Discard is the owner's own way out of a held message.
+    expect(choice.root.querySelector('[data-ask-discard-files]')).not.toBeNull();
     // They stay in the box, and the same press again is the SAME send (the same seed); once the machine says yes the answer follows.
     expect(choice.box.more).toBe(true);
     await click(choice.root, '[data-recommended]');
     expect(choice.box.seeds).toHaveLength(2);
     expect(choice.box.seeds[1]).toBe(choice.box.seeds[0]);
+    await click(choice.root, '[data-ask-discard-files]');
+    expect(choice.box.discarded).toBe(1);
     choice.box.filesOut = { kind: 'sent' };
     await click(choice.root, '[data-recommended]');
     expect(choice.box.seeds[2]).toBe(choice.box.seeds[0]);

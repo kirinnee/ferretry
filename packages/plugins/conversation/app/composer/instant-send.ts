@@ -77,7 +77,9 @@ export const startSend = (
         if (api === undefined) return { ok: false, cause: new Error('there is no way to send from here') };
         // Nothing to wait for is not waited for: the request leaves in this very tick.
         const sharedDraft = send.clear instanceof Promise ? await send.clear : send.clear;
-        return answered(await api.send(ferretId, { ...body, ...(sharedDraft === undefined ? {} : { sharedDraft }) }));
+        const input = { ...body, ...(sharedDraft === undefined ? {} : { sharedDraft }) };
+        // A caller's own id goes along (a kept, retried batch is the same send); without one the call is as it always was.
+        return answered(await (send.id === undefined ? api.send(ferretId, input) : api.send(ferretId, input, send.id)));
       } catch (cause) {
         return { ok: false, cause };
       }

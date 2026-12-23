@@ -76,6 +76,7 @@ import {
   daemonConnection,
   type DaemonFerretScope,
   daemonFerretKey,
+  DaemonCallError,
   daemonFerretScope,
   type FerretContext,
   REINSERT_TRANSCRIPTION_EVENT,
@@ -91,12 +92,66 @@ import {
   startSend,
   waitingMessages,
 } from './instant-send.ts';
+import type { OutboxFile } from './send-outbox.ts';
 import { useSendOutbox } from './send-outbox-wiring.ts';
 import { useSavedDraft } from './use-saved-draft.ts';
 import { useShownBox } from './use-shown-box.ts';
 import { STILL_UNCONFIRMED_LINE, type UnconfirmedAction, unconfirmedSendOf } from './unconfirmed-send.ts';
 import { UnconfirmedSendNotice } from './unconfirmed-send-notice.tsx';
 import { type SharedDraftSendMark, sharedDraftTypingHint, useSharedDraft } from './use-shared-draft.ts';
+
+/** The batch of files an answer sends first, frozen when first tried and kept for the item until the machine has answered it for good. */
+interface FilesFirstBatch {
+  readonly id: string;
+  readonly message: string;
+  readonly attachmentIds: readonly string[];
+  readonly localIds: readonly string[];
+  readonly files: readonly OutboxFile[];
+}
+const pendingFilesFirst = new Map<string, FilesFirstBatch>();
+const FILES_FIRST_STORE = 'fy.files-first.v1';
+/** The record of a batch survives a reload: only its id and the ready files are kept (the device outbox holds the rest under the same id). */
+const readFilesFirst = (key: string): FilesFirstBatch | undefined => {
+  try {
+    const all = JSON.parse(globalThis.localStorage?.getItem(FILES_FIRST_STORE) ?? '{}') as Record<string, unknown>;
+    const row = all[key] as { id?: unknown; message?: unknown; attachmentIds?: unknown } | undefined;
+    if (typeof row?.id !== 'string' || typeof row.message !== 'string' || !Array.isArray(row.attachmentIds))
+      return undefined;
+    return {
+      id: row.id,
+      message: row.message,
+      attachmentIds: row.attachmentIds.filter((entry): entry is string => typeof entry === 'string'),
+      localIds: [],
+      files: [],
+    };
+  } catch {
+    return undefined;
+  }
+};
+const writeFilesFirst = (key: string, batch: FilesFirstBatch | undefined): void => {
+  try {
+    const all = JSON.parse(globalThis.localStorage?.getItem(FILES_FIRST_STORE) ?? '{}') as Record<string, unknown>;
+    if (batch === undefined) delete all[key];
+    else all[key] = { id: batch.id, message: batch.message, attachmentIds: batch.attachmentIds };
+    globalThis.localStorage?.setItem(FILES_FIRST_STORE, JSON.stringify(all));
+  } catch {
+    // This device keeps no record: the batch lives in this tab only.
+  }
+};
+/** Whether a batch of this daemon+ferret is unresolved (any item): in this tab, or recorded on this device. */
+const holdsFilesFirst = (scopeKey: string): boolean => {
+  for (const key of pendingFilesFirst.keys()) if (key.startsWith(`${scopeKey}\u0000`)) return true;
+  try {
+    const all = JSON.parse(globalThis.localStorage?.getItem(FILES_FIRST_STORE) ?? '{}') as Record<string, unknown>;
+    return Object.keys(all).some(key => key.startsWith(`${scopeKey}\u0000`));
+  } catch {
+    return false;
+  }
+};
+const forgetFilesFirst = (key: string): void => {
+  pendingFilesFirst.delete(key);
+  writeFilesFirst(key, undefined);
+};
 
 interface SendFailure {
   readonly text: string;
@@ -726,7 +781,8 @@ export function Composer({
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const holdsMore = useRef(false);
-  const sendFilesNow = useRef<(message: string, seed: string) => Promise<FilesFirst>>(async () => ({ kind: 'none' }));
+  const discardFilesNow = useRef<(item: string) => Promise<'discarded' | 'unknown'>>(async () => 'discarded');
+  const sendFilesNow = useRef<(message: string, item: string) => Promise<FilesFirst>>(async () => ({ kind: 'none' }));
   // Every file the box shows, the ones another of the owner's devices put in it included.
   holdsMore.current = sharedItems.entries.length > 0 || location !== null;
 
@@ -743,7 +799,8 @@ export function Composer({
             ...scope,
             draft: () => draftRef.current,
             holdsMore: () => holdsMore.current,
-            sendFiles: (message, seed) => sendFilesNow.current(message, seed),
+            sendFiles: (message, item) => sendFilesNow.current(message, item),
+            discardFiles: item => discardFilesNow.current(item),
             replaceDraft: appNote.around(next => {
               // A quote or an "Add to chat" delivery is a reader who is about to
               // TYPE. Landing them in normal mode would answer their next letter
@@ -916,52 +973,90 @@ export function Composer({
 
   /**
    * THE FILES OF THE BOX AS ONE ORDINARY MESSAGE, for the answer that has them with it: the same send as any message (so the ferret reads
-   * the same "Attached files" lines), its words the caller's, the draft untouched. ONE lock for the whole act (the same one an ordinary Send
-   * takes); the files this press holds are noted first, and only THEY leave the box, only once the machine has said a plain yes. Waiting for
-   * the connection, or typed but not yet shown, is a stop: the files stay, and the same press again is the SAME request id (the files are
-   * part of it), so the machine never hears it twice.
+   * the same "Attached files" lines), its words the caller's, the draft untouched. ONE lock for the whole act (the one an ordinary Send
+   * takes). The batch is FROZEN the moment it is first tried — which files, which words, one bounded request id — and kept for the item
+   * until the machine has given a definite answer: waiting for the connection, or typed but not yet shown, is a stop; the next press
+   * (also after the page was closed and opened again, and also when the person took every chip out of the box) resumes THAT batch under
+   * the SAME id before anything else, so the machine never hears it twice. Only the files of that batch leave the box, only from the box
+   * they were sent from; files added meanwhile are theirs to send next.
    */
-  sendFilesNow.current = async (message: string, seed: string): Promise<FilesFirst> => {
-    if (isDetached || location !== null || (attachmentIds.length === 0 && attachments.deferred.length === 0))
-      return { kind: 'none' };
+  /** The owner's own "Discard": the held message is cancelled under its id and the record goes; only then may an answer go. */
+  discardFilesNow.current = async (item: string): Promise<'discarded' | 'unknown'> => {
+    const key = `${daemonFerretKey(scope)}\u0000${item}`;
+    const held = pendingFilesFirst.get(key) ?? readFilesFirst(key);
+    if (held === undefined) return 'discarded';
+    // Only a CONFIRMED cancel lets the record go: taken back before it left this device, or cancelled by the machine under that id. Anything
+    // else (it left, and the machine will not or cannot say) keeps the record, and with it the block on answering.
+    if ((await outbox?.cancel(held.id)) === 'cancelled') {
+      forgetFilesFirst(key);
+      return 'discarded';
+    }
+    try {
+      if (api?.cancelSend === undefined) return 'unknown';
+      await api.cancelSend(ferretId, held.id);
+      forgetFilesFirst(key);
+      return 'discarded';
+    } catch {
+      return 'unknown';
+    }
+  };
+
+  sendFilesNow.current = async (message: string, item: string): Promise<FilesFirst> => {
+    if (isDetached) return { kind: 'none' };
+    const key = `${daemonFerretKey(scope)}\u0000${item}`;
+    const pending = pendingFilesFirst.get(key) ?? readFilesFirst(key);
+    if (pending === undefined) {
+      if (location !== null || (attachmentIds.length === 0 && attachments.deferred.length === 0))
+        return { kind: 'none' };
+    }
     if (submitLock.current)
       return { kind: 'refused', words: 'Your message is on its way, so nothing was answered. Try again in a moment.' };
-    if (attachments.uploading)
+    if (pending === undefined && attachments.uploading)
       return {
         kind: 'refused',
         words: 'The files are still going up, so nothing was answered. Wait a moment, then answer.',
       };
-    if (attachments.failed.length > 0)
+    if (pending === undefined && attachments.failed.length > 0)
       return {
         kind: 'refused',
         words: 'A file did not go up, so nothing was answered. Take it out of the box or try it again, then answer.',
       };
     submitLock.current = true;
     const startedIn = scopeKeyNow.current;
-    const ids = [...attachmentIds];
-    const deferred = attachments.deferred.map(entry => entry.localId);
-    const mine = attachments.entries.filter(
-      entry => (entry.view !== undefined && ids.includes(entry.view.id)) || deferred.includes(entry.localId),
-    );
-    const fingerprint = [
-      ...ids,
-      ...attachments.deferred.map(entry => `${entry.file.name}.${entry.file.size}.${entry.file.lastModified}`),
-    ]
-      .sort()
-      .join('~')
-      .replaceAll(/[^A-Za-z0-9._~-]/gu, '_');
     try {
+      let batch = pending;
+      if (batch !== undefined && pendingFilesFirst.get(key) === undefined) {
+        // A record from before a reload: it is settled only through the device outbox, which holds the whole frozen body under that id.
+        // Never rebuilt from the id alone: with no entry and no proof, it stays unresolved and no answer goes.
+        await outbox?.load();
+        if (outbox === null || !outbox.has(batch.id))
+          return {
+            kind: 'refused',
+            held: true,
+            words:
+              'A files message from before cannot be confirmed any more, so nothing was answered. Discard it (the files stay in the box), or check the ferret first.',
+          };
+        pendingFilesFirst.set(key, batch);
+      }
+      if (batch === undefined) {
+        const held = attachments.deferred;
+        batch = {
+          id: `ff-${crypto.randomUUID()}`,
+          message,
+          attachmentIds: [...attachmentIds],
+          localIds: held.map(entry => entry.localId),
+          files: held.map(entry => ({ name: entry.file.name, type: entry.file.type, blob: entry.file })),
+        };
+        pendingFilesFirst.set(key, batch);
+        writeFilesFirst(key, batch);
+      }
       const started = startSend(
         { outbox, api, daemonId: daemon.daemonId, ferretId },
         {
-          id: `${seed}~${fingerprint}`,
-          message,
-          attachmentIds: ids,
-          files: attachments.deferred.map(entry => ({
-            name: entry.file.name,
-            type: entry.file.type,
-            blob: entry.file,
-          })),
+          id: batch.id,
+          message: batch.message,
+          attachmentIds: batch.attachmentIds,
+          files: batch.files,
           interrupt: false,
           references: referencesOf(api),
           clear: undefined,
@@ -969,18 +1064,38 @@ export function Composer({
       );
       const end = await started.end;
       if (!end.ok) {
-        const maybe = unconfirmedSendOf(end.cause) !== undefined;
+        // A definite refusal from the machine means nothing was sent, so the batch is let go; anything else (typed but not shown, a dropped
+        // link) may have arrived, so it is KEPT and the next press asks for the same id again.
+        const maybe =
+          unconfirmedSendOf(end.cause) !== undefined ||
+          !(end.cause instanceof DaemonCallError) ||
+          end.cause.status >= 500;
+        if (!maybe) forgetFilesFirst(key);
         return {
           kind: 'refused',
+          held: maybe,
           words: `${maybe ? 'The files may already be with your ferret, so nothing was answered yet.' : 'The files did not go, so nothing was answered.'} ${sendFailure(end.cause).text}`,
         };
       }
       if (end.waiting === true) return { kind: 'waiting' };
-      // Only what this press held leaves, and only where it was sent from: a file added meanwhile, or another ferret's box, is not its to take.
+      forgetFilesFirst(key);
       if (startedIn === scopeKeyNow.current) {
-        if (ids.length > 0) shared.changeItems({ remove: ids });
-        for (const entry of mine) attachments.remove(entry);
+        if (batch.attachmentIds.length > 0) shared.changeItems({ remove: batch.attachmentIds });
+        for (const entry of attachments.entries)
+          if (
+            (entry.view !== undefined && batch.attachmentIds.includes(entry.view.id)) ||
+            batch.localIds.includes(entry.localId)
+          )
+            attachments.remove(entry);
       }
+      const others =
+        attachmentIds.some(id => !batch.attachmentIds.includes(id)) ||
+        attachments.deferred.some(entry => !batch.localIds.includes(entry.localId));
+      if (others)
+        return {
+          kind: 'refused',
+          words: 'Those files went, but more files are in the box. Press again to send them first, then the answer.',
+        };
       return { kind: 'sent' };
     } finally {
       submitLock.current = false;
@@ -989,6 +1104,14 @@ export function Composer({
 
   const submit = async (interrupt = false) => {
     if (!canSubmit || submitLock.current || sentFrom.current === draft) return;
+    // A files message that may not have arrived is still this box's: an ordinary Send never sends its chips a second time.
+    if (holdsFilesFirst(daemonFerretKey(scope))) {
+      setError({
+        text: 'A files message for an answer is still waiting or unconfirmed. Answer from the ask, or discard that message there, before sending anything else here.',
+        outage: false,
+      });
+      return;
+    }
     // The word a phone keyboard is still composing is part of the message: the composition ends here,
     // and when that changed the text this press goes once the composer holds it (the effect below).
     if (inputRef.current?.endComposition?.() === true) {

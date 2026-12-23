@@ -82,7 +82,7 @@ export type FilesFirst =
   | { readonly kind: 'none' }
   | { readonly kind: 'sent' }
   | { readonly kind: 'waiting' }
-  | { readonly kind: 'refused'; readonly words: string };
+  | { readonly kind: 'refused'; readonly words: string; readonly held?: boolean };
 
 /** A mounted composer, addressable by the daemon and ferret it belongs to. */
 export interface ComposerQuoteTarget extends DaemonFerretScope {
@@ -91,10 +91,13 @@ export interface ComposerQuoteTarget extends DaemonFerretScope {
   /** Whether it holds more than words (a file, a place): something only a message carries, never the words of an answer. */
   readonly holdsMore?: () => boolean;
   /**
-   * Sends the files of the box as ONE message with `message` as its words; the draft is not touched. Its request id is `seed` with the
-   * files it holds, so the same files pressed again are the SAME send (never a second message); only the files that went leave the box.
+   * Sends the files of the box as ONE message with `message` as its words; the draft is not touched. The batch is frozen when first tried and kept for
+   * `item` under one request id until the machine has answered it for good: the same press again resumes THAT batch (never a second
+   * message), also after a reopen or with every chip taken out; only the files of that batch leave the box.
    */
-  readonly sendFiles?: (message: string, seed: string) => Promise<FilesFirst>;
+  /** The owner's own "Discard" of a held files message for `item`: cancelled under its id, the record gone. */
+  readonly discardFiles?: (item: string) => Promise<'discarded' | 'unknown'>;
+  readonly sendFiles?: (message: string, item: string) => Promise<FilesFirst>;
   /**
    * Replace the draft, then focus and put the caret at the end of it. With `{ focus: false }` the draft changes and NOTHING else
    * does: focus and the caret stay where they were, so a keystroke the person meant for something else never lands here.

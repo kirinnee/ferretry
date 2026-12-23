@@ -197,6 +197,82 @@ describe('composer attachments', () => {
     run(() => composer.unmount());
   });
 
+  test('a batch that may have arrived is frozen: the next press resumes THAT batch even with the chip taken out, and an answer waits', async () => {
+    const sent: { attachmentIds: string[] }[] = [];
+    const ids: (string | undefined)[] = [];
+    let lost = true;
+    const { composer, strip } = mountComposer({
+      upload: async file => view(`att_${'a'.repeat(64)}`, file),
+      api: {
+        send: async (_id: string, request: unknown, requestId?: string) => {
+          sent.push(request as { attachmentIds: string[] });
+          ids.push(requestId);
+          if (lost) throw new Error('the link dropped');
+          return { disposition: 'queued' } as never;
+        },
+      },
+    });
+    await attachOne(composer, strip);
+    const target = composerQuoteTarget(scope);
+    const first = await target?.sendFiles?.('Files for my answer to ^A9, which follows.', 'item-3');
+    expect(first?.kind).toBe('refused');
+    expect(first).toMatchObject({ held: true });
+    // The person takes every chip out: the held batch is still the one to settle first.
+    run(() => strip()?.props.onRemove(strip()?.props.entries[0]));
+    await settleUntil(
+      () => composer.root.findAllByType(PendingAttachmentStrip).length === 0,
+      'the chip to go',
+      runAsync,
+    );
+    lost = false;
+    const second = await target?.sendFiles?.('Files for my answer to ^A9, which follows.', 'item-3');
+    expect(second).toEqual({ kind: 'sent' });
+    expect(sent.map(each => each.attachmentIds)).toEqual([[`att_${'a'.repeat(64)}`], [`att_${'a'.repeat(64)}`]]);
+    // The same id both times, bounded (the machine caps ids at 128), and named by nothing about the files.
+    expect(ids[0]).toBeDefined();
+    expect(ids[1]).toBe(ids[0]);
+    expect((ids[0] ?? '').length).toBeLessThanOrEqual(128);
+    // Settled: nothing is held any more, so an answer may go.
+    expect(await target?.sendFiles?.('x', 'item-3')).toEqual({ kind: 'none' });
+    run(() => composer.unmount());
+  });
+
+  test('Discard keeps the record while the machine cannot confirm the cancel; an ordinary Send never takes the held files', async () => {
+    let cancelWorks = false;
+    const sent: unknown[] = [];
+    const { composer, strip, form } = mountComposer({
+      upload: async file => view('att_1', file),
+      api: {
+        send: async (_id: string, request: unknown) => {
+          sent.push(request);
+          throw new Error('the link dropped');
+        },
+        cancelSend: async () => {
+          if (!cancelWorks) throw new Error('not known');
+          return {} as never;
+        },
+      },
+    });
+    await attachOne(composer, strip);
+    const target = composerQuoteTarget(scope);
+    expect((await target?.sendFiles?.('Files for my answer to ^A9, which follows.', 'item-4'))?.kind).toBe('refused');
+    // An ordinary Send does not send the held chips a second time.
+    run(() =>
+      composer.root
+        .findByType('textarea')
+        .props.onChange({ currentTarget: { value: 'hello', selectionStart: 5, selectionEnd: 5 } }),
+    );
+    await runAsync(async () => form().props.onSubmit({ preventDefault() {} }));
+    expect(sent).toHaveLength(1);
+    expect(JSON.stringify(composer.toJSON())).toContain('still waiting or unconfirmed');
+    // The machine cannot confirm the cancel: the record stays.
+    expect(await target?.discardFiles?.('item-4')).toBe('unknown');
+    expect((await target?.sendFiles?.('x', 'item-4'))?.kind).toBe('refused');
+    cancelWorks = true;
+    expect(await target?.discardFiles?.('item-4')).toBe('discarded');
+    run(() => composer.unmount());
+  });
+
   test('files whose send fails stay in the box and nothing is said to have gone', async () => {
     const { composer, strip } = mountComposer({
       upload: async file => view('att_1', file),
