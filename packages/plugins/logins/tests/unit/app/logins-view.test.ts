@@ -56,6 +56,16 @@ describe('how a login is worded', () => {
     ]);
   });
 
+  it('calls the runtime made from a login what its card is called, and still knows its page', () => {
+    const glm = login({ id: 'claude-glm', usedBy: ['hand', 'claude-glm'], usedByDerived: ['claude-glm'] });
+    expect(loginUse(glm, 'GLM / Z.ai')).toBe('Used by 2 runtimes: hand, GLM / Z.ai (made automatically)');
+    expect(loginUsedBy(glm, 'GLM / Z.ai').names[1]).toEqual({
+      name: 'claude-glm',
+      shown: 'GLM / Z.ai',
+      note: ' (made automatically)',
+    });
+  });
+
   it('says who uses a login and what one sign-in covers', () => {
     expect(loginUse(login({ usedBy: [] }))).toBe('Not used yet');
     expect(loginUse(login({ usedBy: ['a', 'b'] }))).toBe('Used by 2 runtimes');
