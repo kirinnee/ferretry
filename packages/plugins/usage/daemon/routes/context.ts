@@ -17,6 +17,7 @@ import { type FoldStore, FoldReads, type FoldReadsDeps, generationKey } from '..
 import { UNKNOWN_LOGIN } from '../lib/context/fold-state.ts';
 import type { MeterRead } from '../lib/budget/meter.ts';
 import { SessionSpendReader } from '../lib/context/session-spend.ts';
+import { usagePageOf } from '../lib/context/usage-page.ts';
 import { MemoryFoldCache } from '../lib/context/fold-cache.ts';
 import type { PackFigures } from '../lib/context/median-pack.ts';
 import { costHandler, generationsOf } from './cost.ts';
@@ -60,7 +61,7 @@ export function buildContext(deps: {
   readonly kernel: Pick<KernelPorts, 'clock'>;
   readonly ferrets: Pick<
     FerretsApi,
-    'get' | 'list' | 'mayTouch' | 'launchRecord' | 'summary' | 'loginTimeline' | 'resolve'
+    'get' | 'list' | 'mayTouch' | 'launchRecord' | 'summary' | 'loginTimeline' | 'resolve' | 'turnUsage'
   >;
   readonly conversation: Pick<ConversationApi, 'events'>;
   readonly rates: () => Promise<readonly AnalyticsPricingRate[]>;
@@ -91,7 +92,13 @@ export function buildContext(deps: {
   const events: FoldReadsDeps['events'] = async (ferret, options) => {
     if (conversation.events === undefined)
       throw new ApiError(503, 'Conversation offers no per-turn transcript read on this daemon.', 'plugin_unavailable');
-    return await conversation.events(ferret, options);
+    const page = await conversation.events(ferret, options);
+    // A tool that keeps no transcript bytes ('unsupported': OpenCode, Copilot, Kiro, dsh, the Ferretry harness) reports what it
+    // spent through its harness: that report is read as the page, so the fold counts it like every other (see usagePageOf).
+    // A tool that reports nothing stays unreadable, and its login says 'at least'.
+    if (page.ok || page.error.code !== 'unsupported') return page;
+    const turns = await ferrets.turnUsage(ferret as FerretId).catch(() => undefined);
+    return turns === undefined ? page : usagePageOf(turns, options);
   };
   // Who each call ran on: the SIGN-IN the ferret started on, then each change (Ferrets' `loginTimeline`: login ids, never the
   // runtime names a move records, which can share a login or differ from it). A Ferrets that keeps none, or cannot read it,
