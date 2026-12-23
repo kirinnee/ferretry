@@ -585,6 +585,7 @@ export default implementDaemon(manifest, {
         'GET /v1/ferrets/:ferretId/time': watchingPages(time.time),
         'GET /v1/ferrets/:ferretId/time/pack': watchingPages(time.pack),
         'GET /v1/ferrets/:ferretId/time/calls': watchingPages(time.calls),
+        'GET /v1/ferrets/:ferretId/time/pack/calls': watchingPages(time.packCalls),
         'GET /v1/usage/cost': context.cost,
         'GET /v1/usage/system': systemHandler({
           nowMs,
