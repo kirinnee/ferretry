@@ -48,7 +48,10 @@ an approval overlay (`Would you like to …`, or a choice open in the composer) 
 indented or ruled. It is offered only while the turn runs. It is `covered`, and so not offered, once the transcript's newest
 assistant text opens with the draft's first 60 letters and digits (a draft shorter than 60 is covered only when it equals
 that whole text, so a new short block that merely starts like the landed one is still drafted). Its id is the turn's start
-plus how many assistant messages the transcript already holds, so the next block is a new draft. When the turn is not
+plus how many assistant messages the transcript already holds, so the next block is a new draft. **The screen may be older
+than the transcript** (replies landed after it was painted), so under a new id the words are offered only once they are
+none of the 8 newest landed replies and not the beginning of one (`lookAtScreen`): a new reply that opens like a landed one
+shows its live draft from the first word that differs. When the turn is not
 known (no proved transcript, or its start is outside the tail read) there is no id and no way to tell a landed block from a
 new one, so **no draft is offered** and the reply lands as it did before.
 
