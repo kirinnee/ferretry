@@ -22,9 +22,8 @@ import {
 import {
   BudgetReached,
   COMPACTION_HISTORY_STATE,
+  INSIGHTS_EVENTS,
   INSIGHTS_STATE,
-  FiguresChanged,
-  InsightsChanged,
   LoginPaused,
   LoginResumed,
   PAUSE_TOLD_STATE,
@@ -355,7 +354,7 @@ export default definePlugin({
     ],
     config: [USAGE_CONFIG],
     readModels: USAGE_READ_MODELS,
-    publishes: [LoginPaused, LoginResumed, InsightsChanged, FiguresChanged, BudgetReached],
+    publishes: [LoginPaused, LoginResumed, ...INSIGHTS_EVENTS, BudgetReached],
     // A login added, removed, signed in or out, or switched: the feed's next read probes again rather than serving the old accounts (J-0028).
     // `ferrets.changed`: a ferret that stopped is owed an index pass within the settle time, whatever it was doing when it stopped.
     subscribes: [LoginChanged, FerretsChanged],

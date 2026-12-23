@@ -13,6 +13,7 @@ import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import { milliseconds } from '@ferretry/std';
 import { type AnalyticsPricingRate, type SessionSpend, ContextScopeSchema, ferretReach } from '../../contract/index.ts';
 import { CONTEXT_LIMITS, ContextAnalyzer } from '../lib/context/analyzer.ts';
+import { type LiveWiring, wireLive } from '../lib/live/wiring.ts';
 import { type FoldStore, FoldReads, type FoldReadsDeps, generationKey } from '../lib/context/fold-reads.ts';
 import { UNKNOWN_LOGIN } from '../lib/context/fold-state.ts';
 import type { MeterRead } from '../lib/budget/meter.ts';
@@ -57,7 +58,7 @@ export function contextHandler(
  * and a bounded in-memory fold cache. One line of `daemon/index.ts` calls this and spreads `routes`.
  */
 export function buildContext(deps: {
-  readonly kernel: Pick<KernelPorts, 'clock'>;
+  readonly kernel: Pick<KernelPorts, 'clock' | 'events' | 'jobs'>;
   readonly ferrets: Pick<
     FerretsApi,
     'get' | 'list' | 'mayTouch' | 'launchRecord' | 'summary' | 'loginTimeline' | 'resolve'
@@ -70,6 +71,8 @@ export function buildContext(deps: {
   readonly handler: RouteHandler;
   /** `GET /v1/usage/cost`: the rolling cost of live sessions, from the same cached folds. */
   readonly cost: RouteHandler;
+  /** Who is looking: the routes follow it, the ingest pass tells it (`lib/live/wiring.ts`). */
+  readonly live: LiveWiring;
   /** Context's one reader of folds: Time takes its cost from the same fold, so both pages show the same number. */
   readonly reads: FoldReads;
   /**
@@ -145,6 +148,7 @@ export function buildContext(deps: {
   return {
     handler: contextHandler(analyzer, ferrets),
     cost: costHandler(ferrets, spend, nowMs, generationOf),
+    live: wireLive({ kernel: deps.kernel, nowMs, ferrets, mark: ferret => reads.mark(ferret) }),
     reads,
     readsOver: readerOver,
     sessionSpend: async sessions => spend.spend(sessions, await generationsOf(sessions, generationOf)),

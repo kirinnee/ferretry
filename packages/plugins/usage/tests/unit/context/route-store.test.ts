@@ -74,7 +74,11 @@ describe('wiring the context read', () => {
   } as unknown as FerretSummary;
   const wire = (conversation: { events?: unknown }) => {
     return buildContext({
-      kernel: { clock: { nowMs: () => T0, sleep: async () => undefined } } as never,
+      kernel: {
+        clock: { nowMs: () => T0, sleep: async () => undefined },
+        events: { publish: () => undefined },
+        jobs: { add: () => undefined },
+      } as never,
       ferrets: {
         get: async () => summary,
         list: async () => [summary],

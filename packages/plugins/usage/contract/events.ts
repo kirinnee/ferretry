@@ -20,6 +20,8 @@ export const LoginResumed = defineEvent('usage.login-resumed', z.strictObject({ 
 export const FiguresChanged = defineEvent('usage.figures-changed', z.strictObject({}));
 /** The insights index took a finished ferret's row, or was rebuilt. */
 export const InsightsChanged = defineEvent('usage.insights-changed', z.strictObject({}));
+/** What the Insights and figures pages hear about: the events the manifest publishes for them. */
+export const INSIGHTS_EVENTS = [InsightsChanged, FiguresChanged] as const;
 
 /**
  * A login passed its hard limit: its ferrets were stopped (or none was running) and the owner is to be told once per

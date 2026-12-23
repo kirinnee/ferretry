@@ -3,10 +3,8 @@ import { MAX_WHY, NOTICE_BUZZ_URGENCY, RaiseKeySchema } from '@ferretry/core-ask
 import { ferretOf } from '@ferretry/core-gate/contract';
 import {
   type ApiResponse,
-  decodeParameter,
   errorResponse,
   jsonResponse,
-  queryValue,
   type RouteHandler,
   textResponse,
 } from '@ferretry/kernel/contract';
@@ -21,7 +19,6 @@ import {
   type FerretBudgetsView,
   INSIGHTS_STATE,
   LoginIdSchema,
-  FiguresChanged,
   InsightsChanged,
   LoginPaused,
   LoginResumed,
@@ -73,7 +70,6 @@ import {
   WatchedUsageFeed,
   unattendedUsageFeed,
 } from './lib/usage/index.ts';
-import { FiguresWatch } from './lib/live/figures-watch.ts';
 import { buildContext } from './routes/context.ts';
 import { buildTime } from './routes/time.ts';
 import { indexedPacks } from './lib/context/indexed-packs.ts';
@@ -98,8 +94,6 @@ const PROMETHEUS_CONTENT_TYPE = 'text/plain; version=0.0.4; charset=utf-8';
 
 /** How often the budgets are measured. */
 const BUDGET_TICK = milliseconds(60_000);
-/** How often the ferrets a page is looking at are looked at (nothing at all while no page is). */
-const LIVE_TICK = milliseconds(1_000);
 /** The slow backstop under the ingestion trigger: a pass is also owed after any turn that ended. */
 const INGEST_BACKSTOP = milliseconds(15 * 60_000);
 /** How long after a turn ended its ferret's last records are settled enough to read once. */
@@ -525,10 +519,8 @@ export default implementDaemon(manifest, {
       id: 'usage-ingest',
       schedule: { every: INGEST_BACKSTOP },
       run: async () => {
-        const pass = await ingestion.ingest();
+        context.live.afterIngest(await ingestion.ingest()); // a session newly in the index moves what Insights adds up
         kernel.events.publish(InsightsChanged, {});
-        // A session newly in the index changes what Insights adds up: that is a move for every page that looks.
-        if (pass.ingested > 0) figuresWatch.noteMoved();
         // What a session's commands cost is read once it is in the index: the sessions this pass wrote are due now.
         kernel.jobs.kick(COMMAND_COSTS_JOB);
       },
@@ -544,16 +536,6 @@ export default implementDaemon(manifest, {
     });
     readSpendCells = context.spendCells;
 
-    // WHO IS LOOKING: a read of a page is the sign. Only while one was read in the last 90 s are the ferrets it named looked at,
-    // and then at most one event per 2.5 s says the figures moved (no ferret id in it). No page open: no look, no event.
-    const figuresWatch = new FiguresWatch({
-      nowMs,
-      ferrets: async () => await needs.ferrets.list(),
-      mark: async ferret => await context.reads.mark(ferret),
-      announce: () => kernel.events.publish(FiguresChanged, {}),
-    });
-    kernel.jobs.add({ id: 'usage-live', schedule: { every: LIVE_TICK }, run: async () => await figuresWatch.tick() });
-
     // A Context or Time page being read: the commands' filler gives way while one is, and for a moment after.
     let pagesReading = 0;
     let pageReadAt = Number.NEGATIVE_INFINITY;
@@ -562,12 +544,7 @@ export default implementDaemon(manifest, {
       async call => {
         pagesReading += 1;
         try {
-          const answer = await handler(call);
-          // Interest is kept only AFTER the read was allowed and the ferret was found: a refused or made-up id throws before here.
-          const named = decodeParameter(call.params.get('ferretId') ?? '');
-          if (named !== undefined && named !== '' && answer.status >= 200 && answer.status < 300)
-            figuresWatch.touch(named);
-          return answer;
+          return await handler(call);
         } finally {
           pagesReading -= 1;
           pageReadAt = nowMs();
@@ -602,23 +579,12 @@ export default implementDaemon(manifest, {
 
     return {
       routes: {
-        'GET /v1/ferrets/:ferretId/context': watchingPages(context.handler),
-        'GET /v1/ferrets/:ferretId/time': watchingPages(time.time),
-        'GET /v1/ferrets/:ferretId/time/pack': watchingPages(time.pack),
-        'GET /v1/ferrets/:ferretId/time/calls': watchingPages(time.calls),
-        'GET /v1/ferrets/:ferretId/time/pack/calls': watchingPages(time.packCalls),
-        'GET /v1/usage/cost': async call => {
-          const answer = await context.cost(call);
-          // Interest only after the read was allowed: the Info card reads this for one ferret (and what runs under it), and a read
-          // of nobody in particular is the machine's running ferrets.
-          if (answer.status >= 200 && answer.status < 300) {
-            const reference = queryValue(call.request, 'under');
-            const address = reference === undefined ? undefined : await needs.ferrets.resolve(reference);
-            if (address === undefined) figuresWatch.touchAll();
-            else if (address.kind === 'ferret') figuresWatch.touch(address.id);
-          }
-          return answer;
-        },
+        'GET /v1/ferrets/:ferretId/context': watchingPages(context.live.follow(context.handler)),
+        'GET /v1/ferrets/:ferretId/time': watchingPages(context.live.follow(time.time)),
+        'GET /v1/ferrets/:ferretId/time/pack': watchingPages(context.live.follow(time.pack)),
+        'GET /v1/ferrets/:ferretId/time/calls': watchingPages(context.live.follow(time.calls)),
+        'GET /v1/ferrets/:ferretId/time/pack/calls': watchingPages(context.live.follow(time.packCalls)),
+        'GET /v1/usage/cost': context.live.followCost(context.cost),
         'GET /v1/usage/system': systemHandler({
           nowMs,
           loop: kernel.loop,
@@ -650,7 +616,7 @@ export default implementDaemon(manifest, {
         // The owner and a person read the whole fleet; a FERRET reads its own lineage only (itself and its helpers, the
         // same `mayTouch` rule Ferrets applies to every other per-ferret read). The caller is the standing Gate admitted,
         // never a header or a query value.
-        'GET /v1/usage/insights': async call => {
+        'GET /v1/usage/insights': context.live.followAll(async call => {
           const caller = ferretOf(call);
           const lineage =
             caller === undefined
@@ -669,18 +635,14 @@ export default implementDaemon(manifest, {
                 lineage?.mayRead ?? (() => true),
               )
             : undefined;
-          const answer = insightsAnswer(
+          return insightsAnswer(
             { index: () => ingestion.read() },
             call.request,
             (await needs.logins.list().catch(() => undefined))?.machine ?? null,
             lineage,
             live,
           );
-          // Any read of Insights, running ferrets asked for or not, is interest in every running ferret: what they spend moves the
-          // figures. Only an answer that was allowed (no refusal threw before here).
-          figuresWatch.touchAll();
-          return answer;
-        },
+        }),
         'PATCH /v1/usage/budget': async call => await budgetSaveRoute(call.request),
         // The same sessions, days and reach as the overview above, and what each kind of command cost over them.
         'GET /v1/usage/insights/commands': async call => {
