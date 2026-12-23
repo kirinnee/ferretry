@@ -21,6 +21,8 @@ const sbuild = (c: string): string => `${c.split('/').pop()?.slice(0, 12)} (${(r
 
 // ---- made-up model servers; `asked` = how many model requests began with each mark (a new prompt, not a tool round)
 const asked = new Map<string, number>();
+const mcpRes = new Map<string, string>();
+const mcpNames = new Set<string>();
 const note = (text: string, first: boolean): void => { if (!first) return; for (const m of text.match(/MK-\w+|Alpha/g) ?? []) asked.set(m, (asked.get(m) ?? 0) + 1); };
 const flat = (c: unknown): string => (typeof c === 'string' ? c : Array.isArray(c) ? c.map(b => (b?.type === 'text' ? String(b.text) : '')).join('\n') : '');
 const hasTR = (c: unknown): boolean => Array.isArray(c) && c.some(b => b?.type === 'tool_result');
@@ -32,7 +34,8 @@ const claudeSrv = Bun.serve({
     if (request.method === 'GET') return Response.json({ data: [], has_more: false });
     const text = await request.text();
     if (url.pathname.endsWith('/count_tokens')) return Response.json({ input_tokens: 10 });
-    const body = (() => { try { return JSON.parse(text); } catch { return {}; } })() as { stream?: boolean; model?: string; messages?: { role?: string; content?: unknown }[] };
+    const body = (() => { try { return JSON.parse(text); } catch { return {}; } })() as { stream?: boolean; model?: string; messages?: { role?: string; content?: unknown }[]; tools?: { name?: string }[] };
+    for (const tl of body.tools ?? []) if (tl.name) mcpNames.add(tl.name);
     const msgs = body.messages ?? [];
     const message = { id: `msg_${Date.now()}`, type: 'message', role: 'assistant', model: body.model ?? 'fake', stop_sequence: null, usage: { input_tokens: 10, output_tokens: 5 } };
     if (body.stream !== true) return Response.json({ ...message, content: [{ type: 'text', text: 'OK' }], stop_reason: 'end_turn' });
@@ -48,9 +51,14 @@ const claudeSrv = Bun.serve({
     const slow = /SLOW(\d+)/.exec(prompt);
     const tm = /TOOL (\w+)/.exec(prompt);
     const command = tm !== null && k === 0 ? `echo ran >> ${process.env.UT_ROOT}/tool-${tm[1]}` : /ASK/.test(prompt) && k === 0 ? 'fy agenda add "MK-ask which one do you want" --kind choice --option Alpha --option Beta --title "Walk question" --premise "the walk needs one answer" --context "made-up test question" 2>&1 | head -3; echo asked' : slow !== null && k < Number(slow[1]) ? 'sleep 4' : '';
+    const mm = /MCP (\w+) (\w+)/.exec(prompt);
+    if (mm !== null && k >= 1) { const lm = msgs[msgs.length - 1]; const blocks = Array.isArray(lm?.content) ? (lm?.content as { type?: string; content?: unknown }[]) : []; const tr = blocks.find(b => b.type === 'tool_result'); mcpRes.set(mm[1] as string, (typeof tr?.content === 'string' ? tr.content : JSON.stringify(tr?.content ?? '')).replace(/\s+/g, ' ').slice(0, 300)); }
+    const mcpName = mm === null ? '' : ([...mcpNames].find(x => x === mm[2] || x.endsWith('__' + mm[2])) ?? 'mcp__ferretry__' + mm[2]);
+    const mcpUse = mm !== null && k === 0;
     const mk = /MK-\w+/.exec(prompt)?.[0] ?? 'none';
     const ev: [string, unknown][] = [['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }]];
-    if (command !== '') ev.push(['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: `toolu_${Date.now()}_${k}`, name: 'Bash', input: {} } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ command, description: 'wait' }) } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 5 } }]);
+    if (mcpUse) ev.push(['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: `toolu_${Date.now()}_m`, name: mcpName, input: {} } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{}' } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 5 } }]);
+    else if (command !== '') ev.push(['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: `toolu_${Date.now()}_${k}`, name: 'Bash', input: {} } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ command, description: 'wait' }) } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 5 } }]);
     else ev.push(['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: `REPLY(${mk})` } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 5 } }]);
     ev.push(['message_stop', { type: 'message_stop' }]);
     return sse(ev);
@@ -65,6 +73,7 @@ const codexSrv = Bun.serve({
     if (request.method !== 'POST') return new Response('{}', { headers: { 'content-type': 'application/json' } });
     const body = (await request.json().catch(() => ({}))) as { input?: { role?: string; type?: string; content?: { text?: string }[] | string }[]; tools?: { name?: string }[] };
     for (const tl of body.tools ?? []) if (tl.name) cxTools.add(tl.name);
+    for (const nm of JSON.stringify(body.tools ?? []).match(/"name":"[^"]+"/g) ?? []) cxTools.add(nm.slice(8, -1));
     const inputs = body.input ?? [];
     const n = ++nCodex;
     const users = inputs.filter(i => i.role === 'user').map(i => (typeof i.content === 'string' ? i.content : (i.content ?? []).map(c => c.text ?? '').join(' ')));
@@ -78,9 +87,13 @@ const codexSrv = Bun.serve({
     const lastIn = inputs[inputs.length - 1];
     const tmx = /TOOL (\w+)/.exec(last);
     const wantTool = tmx !== null && lastIn?.type !== 'function_call_output';
+    const mmx = /MCP (\w+) (\w+)/.exec(last);
+    if (mmx !== null && lastIn?.type === 'function_call_output') mcpRes.set(mmx[1] as string, JSON.stringify((lastIn as { output?: unknown }).output ?? '').replace(/\s+/g, ' ').slice(0, 300));
+    const wantMcp = mmx !== null && lastIn?.type !== 'function_call_output';
+    const mcpCx = mmx === null ? '' : ([...cxTools].find(x => x === mmx[2] || x.endsWith('__' + mmx[2]) || x.endsWith(mmx[2] as string)) ?? 'mcp__ferretry__' + mmx[2]);
     const toolName = [...cxTools].find(x => /^shell$|shell_command|exec_command/.test(x)) ?? 'exec_command';
     const toolCmd = `echo ran >> ${process.env.UT_ROOT}/tool-${tmx?.[1] ?? 'x'}`;
-    const item = wantTool ? { type: 'function_call', id: `fc-${n}`, call_id: `call-${n}`, name: toolName, arguments: JSON.stringify(toolName === 'exec_command' ? { cmd: toolCmd } : { command: ['bash', '-lc', toolCmd] }), status: 'completed' } : { type: 'message', id: `msg-${n}`, role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: /summar|compact/i.test(last) ? 'S' : `REPLY(${mk})`, annotations: [] }] };
+    const item = wantMcp ? { type: 'function_call', id: `fc-${n}`, call_id: `call-${n}`, name: mcpCx, arguments: '{}', status: 'completed' } : wantTool ? { type: 'function_call', id: `fc-${n}`, call_id: `call-${n}`, name: toolName, arguments: JSON.stringify(toolName === 'exec_command' ? { cmd: toolCmd } : { command: ['bash', '-lc', toolCmd] }), status: 'completed' } : { type: 'message', id: `msg-${n}`, role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: /summar|compact/i.test(last) ? 'S' : `REPLY(${mk})`, annotations: [] }] };
     const response = { id: `response-${n}`, object: 'response', created_at: 1, model: 'fake-model', status: 'completed', output: [item], usage: { input_tokens: 10, output_tokens: 2, total_tokens: 12 } };
     return new Response(new ReadableStream({ start(c) { c.enqueue(sseE({ type: 'response.created', response: { ...response, status: 'in_progress', output: [] } })); c.enqueue(sseE({ type: 'response.output_item.added', output_index: 0, item: { ...item, status: 'in_progress', ...(item.type === 'message' ? { content: [] } : {}) } })); if (item.type === 'message') c.enqueue(sseE({ type: 'response.output_text.delta', item_id: item.id, output_index: 0, content_index: 0, delta: (item as { content: { text: string }[] }).content[0]?.text })); c.enqueue(sseE({ type: 'response.output_item.done', output_index: 0, item })); c.enqueue(sseE({ type: 'response.completed', response })); c.close(); } }), { headers: { 'content-type': 'text/event-stream' } });
   },
@@ -156,7 +169,25 @@ const snap = async (label: string): Promise<void> => {
   const dr = fy(TREE, ['doctor']);
   out(`  fy doctor: exit ${dr.code}: ${(dr.out + dr.err).replace(/\s+/g, ' ').slice(0, 1200)}`);
 };
+
+const mcpStep = async (label: string): Promise<void> => {
+  for (const [who, tool] of [['c1', 'terminal_list'], ['c1', 'browser_list'], ['x1', 'terminal_list'], ['x1', 'browser_list']] as const) {
+    const tag = label + who + tool.slice(0, 3);
+    fy(TREE, ['send', ferrets[who] as string, 'MK-' + tag + ' MCP ' + tag + ' ' + tool]);
+  }
+  await sleep(45_000);
+  for (const [who, tool] of [['c1', 'terminal_list'], ['c1', 'browser_list'], ['x1', 'terminal_list'], ['x1', 'browser_list']] as const) {
+    const tag = label + who + tool.slice(0, 3);
+    out('  [MCP ' + label + '] ' + who + ' calls ' + tool + ' as a TOOL: result "' + (mcpRes.get(tag) ?? '(no tool result seen by the model server)').slice(0, 220) + '"; mentions Restart CLI: ' + /Restart CLI/i.test(mcpRes.get(tag) ?? ''));
+  }
+  out('  tool names the programs see (ferretry/terminal/browser): ' + [...mcpNames, ...cxTools].filter(x => /ferretry|terminal_|browser_/.test(x)).slice(0, 8).join(', '));
+};
+const shellStep = async (label: string): Promise<void> => {
+  out('  [shell ' + label + '] fy agenda add in a ferret shell and fy signal done are in the earlier ASK row; here: fy ps from c1 pane via the model');
+};
+void shellStep;
 await snap('BEFORE the swap (old build, mid-turn ferrets still working)');
+if (process.env.UT_MCP === '1') { out('\n=== MCP TOOLS BEFORE the swap'); await mcpStep('a'); }
 
 // ---- U1: swap to the head build, same folder
 const t0 = Date.now();
@@ -194,6 +225,12 @@ if (WALK === 'b') {
   out('  answer Alpha -> exit ' + dn.code + ' ' + (dn.out + dn.err).replace(/\s+/g, ' ').slice(0, 200));
   await sleep(30_000);
   out('  model asked with the answer word Alpha: ' + ((asked.get('Alpha') ?? 0) - alphaBefore) + ' time(s) (exactly 1 wanted); m1 transcript has Alpha ' + (transcript(ferrets.m1 as string).split('Alpha').length - 1) + ' time(s); agenda open after: ' + (fy(TREE, ['agenda', 'open']).out).replace(/\s+/g, ' ').slice(0, 120));
+}
+if (process.env.UT_MCP === '1') {
+  out('\n=== MCP TOOLS AFTER the swap, NO restart'); await mcpStep('b');
+  for (const who of ['c1', 'x1']) { const rr = fy(TREE, ['restart', ferrets[who] as string]); out('  [restart ' + who + '] ' + rr.code + ' ' + (rr.out + rr.err).replace(/\s+/g, ' ').slice(0, 100)); }
+  await sleep(30_000);
+  out('\n=== MCP TOOLS AFTER ONE Restart CLI'); await mcpStep('c');
 }
 if (process.env.UT_TOOLS === '1' && WALK === 'b') {
   const mark = (n: string): string => { try { return readFileSync(join(process.env.UT_ROOT as string, 'tool-' + n), 'utf8').trim() || '(empty)'; } catch { return '(no file: the command did not run)'; } };
