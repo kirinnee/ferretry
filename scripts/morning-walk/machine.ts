@@ -1677,7 +1677,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
   // ── S50: the approval of a repository's files shows its commands BEFORE Approve (4576) ───────────────────────────────────────────
   if (wanted('S50'))
     await rig.step('S50', `REPO FILES APPROVAL: commands shown before Approve (${STANDIN})`, async api => {
-      const repo = join(m.parent, 'made-up-repo');
+      const repo = join(m.project, '..', 'made-up-repo');
       mkdirSync(join(repo, '.claude'), { recursive: true });
       spawnSync('git', ['init', '-q', repo]);
       writeFileSync(
@@ -1729,7 +1729,22 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
       const tight = await rig.fy(m, ['login', 'budget', 'walk', '--daily-trigger', '5', '--daily-hard', '10']);
       api.seen(`budget set (a tightening): exit ${tight.code} ${flat(tight.out + tight.err).slice(0, 160)}`);
       await sleep(3000);
-      const loose = await rig.fy(m, ['login', 'budget', 'walk', '--clear']);
+      // the loosening is made by a FERRET (its own shell), so it is held for the owner as a governed caller's change is
+      const looser = await rig.startFerret(m, { name: 'Loosener', brief: 'Wait for instructions.' });
+      await waitReady(rig, m, looser);
+      await sleep(4000);
+      await rig.sayAs(
+        m,
+        looser,
+        "RUN: sh -c 'fy login budget walk --clear 2>&1 | head -c 400 > /tmp/loosen-out.txt; cat /tmp/loosen-out.txt'",
+      );
+      await sleep(15_000);
+      let loose = { code: 0, out: '', err: '' };
+      try {
+        loose = { code: 0, out: readFileSync('/tmp/loosen-out.txt', 'utf8'), err: '' };
+      } catch {
+        /* not written */
+      }
       api.seen(`budget cleared (a loosening, held): exit ${loose.code} ${flat(loose.out + loose.err).slice(0, 260)}`);
       await sleep(4000);
       const st0 = await rig.api(m, 'GET', '/v1/config/status');
