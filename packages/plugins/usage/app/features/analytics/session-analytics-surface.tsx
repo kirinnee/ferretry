@@ -16,9 +16,8 @@ import type { AnalyticsRawSession, AnalyticsResponse } from '../../../contract/i
 import { ChevronRight } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
-import { requestSidePanel, useOptionalRouter } from '@ferretry/app';
+import { useOptionalRouter } from '@ferretry/app';
 import { DataViewSwitch, Loading, RouteLink, useDataView } from '@ferretry/app/ui';
-import { FerretStateSchema } from '@ferretry/core-ferrets/contract';
 
 import {
   type DaemonConnection,
@@ -42,11 +41,6 @@ export type SessionAnalyticsRequest = (
   query?: string,
 ) => Promise<AnalyticsResponse>;
 
-/** Shows this ferret's Time panel beside its chat: `daemon` is the machine, `ferret` the one this pane is about. */
-export type OpenTime = (target: { readonly daemon: string; readonly ferret: string }) => void;
-
-const openTimePanel: OpenTime = ({ daemon, ferret }) => requestSidePanel({ daemon, ferret, panelId: 'time' });
-
 /** The query "Open in Insights" carries: cost by model across this session's whole tree. */
 export const sessionAnalyticsLinkQuery = (session: Pick<AnalyticsRawSession, 'id' | 'tree'>): string =>
   `sum by (model) ${sessionTreeMatcher(session)}`;
@@ -60,8 +54,6 @@ export interface SessionAnalyticsSurfaceProps {
   readonly requestAnalytics?: SessionAnalyticsRequest;
   /** Injectable fleet read used for the session's tree. */
   readonly requestFleetAnalytics?: AnalyticsRequest;
-  /** Injectable: opens this ferret's Time panel. Defaults to the workspace's own side-panel request. */
-  readonly openTime?: OpenTime;
 }
 
 /** The scrolling content only; the side pane owns the titlebar and close chrome. */
@@ -71,7 +63,6 @@ export function SessionAnalyticsSurface({
   scope,
   requestAnalytics: injected,
   requestFleetAnalytics: injectedFleet,
-  openTime = openTimePanel,
 }: SessionAnalyticsSurfaceProps) {
   // Through the shell's per-daemon client by default.
   const requestAnalytics = useMemo<SessionAnalyticsRequest>(
@@ -89,10 +80,8 @@ export function SessionAnalyticsSurface({
         connection={connection}
         daemonId={scope.daemonId}
         sessionId={scope.sessionId}
-        client={client}
         requestAnalytics={requestAnalytics}
         requestFleet={requestFleet}
-        openTime={openTime}
       />
     </div>
   );
@@ -101,24 +90,8 @@ export function SessionAnalyticsSurface({
 type CostState =
   | { readonly status: 'loading' }
   | { readonly status: 'error'; readonly error: string }
-  /** Not in the index. `ferret` says what the registry says of it: running, ended, or that this page could not tell. */
-  | { readonly status: 'not-counted'; readonly ferret: 'running' | 'ended' | 'unknown' }
+  | { readonly status: 'not-counted' }
   | { readonly status: 'ready'; readonly cost: SessionCost };
-
-/**
- * What the registry says of this ferret: running (any state but stopped), ended, or unknown when the read fails or the
- * answer is not one this page knows. Never a guess: the page claims a state only when it was told.
- */
-const ferretStateOf = async (client: UsageClient, ferretId: string): Promise<'running' | 'ended' | 'unknown'> => {
-  try {
-    const answer = await client.call('GET /v1/ferrets/:ferretId', { params: { ferretId }, quiet: true });
-    const state = FerretStateSchema.safeParse((answer as { readonly state?: unknown } | null)?.state);
-    if (!state.success) return 'unknown';
-    return state.data === 'stopped' ? 'ended' : 'running';
-  } catch {
-    return 'unknown';
-  }
-};
 
 const rawRows = (response: AnalyticsResponse): readonly AnalyticsRawSession[] =>
   response.kind === 'raw' ? response.results : [];
@@ -127,14 +100,10 @@ function SessionCostBody({
   connection,
   daemonId,
   sessionId,
-  client,
   requestAnalytics,
   requestFleet,
-  openTime,
 }: {
   readonly connection: DaemonConnection;
-  readonly client: UsageClient;
-  readonly openTime: OpenTime;
   readonly daemonId: DaemonSessionScope['daemonId'];
   readonly sessionId: string;
   readonly requestAnalytics: SessionAnalyticsRequest;
@@ -148,7 +117,7 @@ function SessionCostBody({
     const load = async (): Promise<CostState> => {
       const own = await requestAnalytics(connection, { daemonId, sessionId }, analyticsIdQuery(sessionId));
       const session = rawRows(own).find(row => row.id === sessionId);
-      if (session === undefined) return { status: 'not-counted', ferret: await ferretStateOf(client, sessionId) };
+      if (session === undefined) return { status: 'not-counted' };
       const tree = await requestFleet(connection, sessionTreeMatcher(session));
       return {
         status: 'ready',
@@ -166,7 +135,7 @@ function SessionCostBody({
     return () => {
       current = false;
     };
-  }, [client, connection, daemonId, requestAnalytics, requestFleet, sessionId]);
+  }, [connection, daemonId, requestAnalytics, requestFleet, sessionId]);
 
   const linkSession = state.status === 'ready' ? state.cost.session : { id: sessionId, tree: null };
   const link = daemonInsightsQueryPath(daemonId, sessionAnalyticsLinkQuery(linkSession));
@@ -184,26 +153,9 @@ function SessionCostBody({
           </p>
         )}
         {state.status === 'not-counted' && (
-          <>
-            <p className="m-0 text-cell text-muted" data-not-counted={state.ferret}>
-              {state.ferret === 'running'
-                ? 'This ferret is still running. Its cost comes here when it ends. Time counts live.'
-                : state.ferret === 'ended'
-                  ? 'Not counted yet. It comes with the next read.'
-                  : 'Not counted yet. Whether this ferret is still running could not be read.'}
-            </p>
-            {state.ferret === 'running' && (
-              <button
-                type="button"
-                onClick={() => openTime({ daemon: daemonId, ferret: sessionId })}
-                className="inline-flex min-h-[44px] items-center gap-xs justify-self-start text-meta text-accent hover:underline"
-                data-open-time=""
-              >
-                See its Time
-                <ChevronRight size={14} aria-hidden="true" />
-              </button>
-            )}
-          </>
+          <p className="m-0 text-cell text-muted">
+            Not counted yet. A session's cost is recorded once it finishes, and this one has not been indexed.
+          </p>
         )}
         {state.status === 'ready' && <SessionCostFigures cost={state.cost} />}
       </div>
