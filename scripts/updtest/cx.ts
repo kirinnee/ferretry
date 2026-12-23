@@ -92,11 +92,6 @@ if (process.env.UT_SH !== 'dash') {
 }
 
 // Live replies is the `streaming` plugin (on unless plugins.yaml says off): UT_STREAMING=off switches it off before the first boot
-if (process.env.UT_STREAMING === 'off') {
-  mkdirSync(join(HOME, 'config'), { recursive: true });
-  writeFileSync(join(HOME, 'config', 'plugins.yaml'), 'streaming: off\n');
-  say('Live replies (streaming plugin) switched OFF in config/plugins.yaml before boot');
-}
 say(`rig: sh=${process.env.UT_SH === 'dash' ? 'the server own sh (dash)' : 'bash'}, Live replies ${process.env.UT_STREAMING === 'off' ? 'OFF' : 'ON (default)'}, port ${process.env.UT_PORT ?? '7491'}`);
 const rows: { how: string; perm: string; id: string; started: string; typed: string; reply: string; state: string; verdict: string; note: string }[] = [];
 let code = 0;
@@ -105,6 +100,22 @@ if (!up.ready) {
   say(`DAEMON DID NOT START: see ${up.log}`);
   model.stop(true);
   process.exit(2);
+}
+let daemon = up;
+if (process.env.UT_STREAMING === 'off') {
+  // Live replies is the `streaming` plugin: off through the product's own verb, then one restart so the switch is applied
+  let off = fy(tree, ['plugin', 'off', 'streaming']);
+  if (off.code !== 0) off = fy(tree, ['plugin', 'off', 'streaming', '--yes']);
+  say(`fy plugin off streaming -> ${off.code}: ${(off.out + off.err).replace(/\s+/gu, ' ').slice(0, 200)}`);
+  await stopDaemon('SIGTERM');
+  daemon = await startDaemon('cx2', tree);
+  if (!daemon.ready) {
+    say(`DAEMON DID NOT RESTART: see ${daemon.log}`);
+    model.stop(true);
+    process.exit(2);
+  }
+  const pl = fy(tree, ['plugin', 'ls']);
+  say(`plugin streaming now: ${(pl.out.split('\n').find(l => /streaming|Live replies/iu.test(l)) ?? '(not listed)').trim()}`);
 }
 const scan = fy(tree, ['runtime', 'scan', '--json']);
 say(`runtime scan: ${scan.out.slice(0, 300)}`);
