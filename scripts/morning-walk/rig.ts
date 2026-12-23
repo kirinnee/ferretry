@@ -26,14 +26,18 @@ import { dirname, join, resolve } from 'node:path';
 import { type Browser, type BrowserContext, type CDPSession, type Page, chromium } from 'playwright-core';
 import { buildSite, serveSite } from './site.ts';
 
+/** The production app origin (build = normal). The preview build uses PREVIEW_APP. */
 export const APP = 'https://ferretry.pages.dev';
+export const PREVIEW_APP = 'https://ferretry-v5.pages.dev';
+export type BuildKind = 'preview' | 'normal';
 const ROOT = resolve(import.meta.dir, '../..');
 const HERE = import.meta.dir;
 export const sleep = (ms: number): Promise<void> => new Promise(done => setTimeout(done, ms));
 
 // ── made-up secret value for the stand-in's login; never printed ──────────────────────────────────────────────────────────
 const SENSITIVE: string[] = [];
-export const scrub = (text: string): string => SENSITIVE.reduce((out, value) => (value === '' ? out : out.split(value).join('[value]')), text);
+export const scrub = (text: string): string =>
+  SENSITIVE.reduce((out, value) => (value === '' ? out : out.split(value).join('[value]')), text);
 export const flat = (text: string): string => text.replace(/\s+/gu, ' ').trim();
 
 // ── types ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -90,6 +94,9 @@ export interface StepApi {
 }
 
 export interface Rig {
+  readonly build: BuildKind;
+  /** The origin the app is served under for this build. */
+  readonly app: string;
   readonly out: string;
   readonly pictures: string;
   readonly work: string;
@@ -98,15 +105,33 @@ export interface Rig {
   startMachine(name: string, options?: { readonly extraFiles?: Record<string, string> }): Promise<Machine>;
   /** Ends the daemon by its own PID and starts the same binary over the same home again; the alias stays. */
   restartMachine(machine: Machine): Promise<void>;
-  api(machine: Machine, method: string, path: string, body?: unknown, ferretToken?: string): Promise<{ status: number; text: string }>;
+  api(
+    machine: Machine,
+    method: string,
+    path: string,
+    body?: unknown,
+    ferretToken?: string,
+  ): Promise<{ status: number; text: string }>;
   /** Runs the compiled `fy` against `machine` as the owner at the machine (or as a ferret when `sessionToken` is given). */
-  fy(machine: Machine, args: readonly string[], options?: { readonly sessionToken?: string; readonly timeoutMs?: number }): Promise<{ code: number; out: string; err: string }>;
+  fy(
+    machine: Machine,
+    args: readonly string[],
+    options?: { readonly sessionToken?: string; readonly timeoutMs?: number },
+  ): Promise<{ code: number; out: string; err: string }>;
   openApp(machine: Machine, view: ViewName): Promise<Phone>;
   shot(phone: Phone, name: string): Promise<string>;
   /** Both viewports: a picture at 390 and one at 1280 of the same route, each in its own paired phone (opened on demand). */
   takeProblems(phone: Phone): string[];
-  startFerret(machine: Machine, options: { readonly name: string; readonly brief: string; readonly sessionToken?: string }): Promise<string>;
-  sayAs(machine: Machine, ferretId: string, text: string, from?: string): Promise<{ code: number; out: string; err: string }>;
+  startFerret(
+    machine: Machine,
+    options: { readonly name: string; readonly brief: string; readonly sessionToken?: string },
+  ): Promise<string>;
+  sayAs(
+    machine: Machine,
+    ferretId: string,
+    text: string,
+    from?: string,
+  ): Promise<{ code: number; out: string; err: string }>;
   ferrets(machine: Machine): Promise<readonly { id: string; name?: string; state?: string; parent?: string | null }[]>;
   waitFor(what: string, test: () => Promise<boolean> | boolean, ms?: number, every?: number): Promise<boolean>;
   step(id: string, name: string, body: (api: StepApi) => Promise<void>): Promise<StepResult>;
@@ -121,6 +146,12 @@ export interface RigOptions {
   readonly out: string;
   /** Names of the machines (a name is also its https alias: `<name>.test`). Only used for the certificate's names. */
   readonly machines?: readonly string[];
+  /**
+   * Which build is walked. `preview` (the DEFAULT, the owner's morning build, fy5): compiled with FY_TRY_INSTANCE=1 and
+   * FY_HOSTED_APP_ORIGIN=https://ferretry-v5.pages.dev, started with FY_PREVIEW_INSTANCE=1 on port 7457, no passkey.
+   * `normal`: the ordinary build (passkey, any port). On a server only; 7457 is the owner's on the computer he works on.
+   */
+  readonly build?: BuildKind;
   /** Directory with `fy` and `fyd` already compiled (else they are compiled into the per-sha cache). */
   readonly bin?: string;
 }
@@ -133,6 +164,8 @@ const hostSuffix = (): string => {
 const git = (...args: string[]): string => spawnSync('git', args, { cwd: ROOT, encoding: 'utf8' }).stdout.trim();
 
 export async function startRig(options: RigOptions): Promise<Rig> {
+  const build: BuildKind = options.build ?? (process.env.MW_BUILD === 'normal' ? 'normal' : 'preview');
+  const app = build === 'preview' ? PREVIEW_APP : APP;
   const out = resolve(options.out);
   const pictures = join(out, 'pictures');
   mkdirSync(pictures, { recursive: true });
@@ -145,9 +178,9 @@ export async function startRig(options: RigOptions): Promise<Rig> {
     console.log(text);
     appendFileSync(logFile, `${text}\n`);
   };
-  log(`rig start; sha ${sha}; out ${out}; work ${work}`);
+  log(`rig start; build ${build} (app ${app}); sha ${sha}; out ${out}; work ${work}`);
 
-  const cache = join(process.env.MW_CACHE ?? join(homedir(), '.cache', 'morning-walk'), sha);
+  const cache = join(process.env.MW_CACHE ?? join(homedir(), '.cache', 'morning-walk'), `${sha}-${build}`);
   mkdirSync(cache, { recursive: true });
 
   // 1. the compiled binaries (scripts/release/compile.sh, only this host's target; cached per sha)
@@ -160,7 +193,12 @@ export async function startRig(options: RigOptions): Promise<Rig> {
     const t0 = Date.now();
     const compiled = spawnSync('bash', ['./scripts/release/compile.sh'], {
       cwd: ROOT,
-      env: { ...process.env, COMPILE_TARGETS: suffix, COMPILE_OUTDIR: bin },
+      env: {
+        ...process.env,
+        COMPILE_TARGETS: suffix,
+        COMPILE_OUTDIR: bin,
+        ...(build === 'preview' ? { FY_HOSTED_APP_ORIGIN: PREVIEW_APP, FY_TRY_INSTANCE: '1' } : {}),
+      },
       encoding: 'utf8',
       maxBuffer: 64 * 1024 * 1024,
     });
@@ -182,34 +220,68 @@ export async function startRig(options: RigOptions): Promise<Rig> {
 
   // 3. the signed app, then a TLS front under the production origin's name
   const t1 = Date.now();
+  // the app is built for the origin it is served under (its release key follows the origin; the daemon tells it per machine whether it is a test build)
+  if (build === 'preview') process.env.FY_HOSTED_APP_ORIGIN = PREVIEW_APP;
   const site = await buildSite('off', join(cache, 'dist'));
   const plain = serveSite(site.files);
   const key = join(work, 'k.pem');
   const cert = join(work, 'c.pem');
-  const san = ['DNS:ferretry.pages.dev', 'DNS:*.test', ...(options.machines ?? []).map(n => `DNS:${n.toLowerCase()}.test`)].join(',');
-  spawnSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-keyout', key, '-out', cert, '-days', '2', '-subj', '/CN=ferretry.pages.dev', '-addext', `subjectAltName=${san}`], { stdio: 'ignore' });
+  const san = [
+    'DNS:ferretry.pages.dev',
+    'DNS:ferretry-v5.pages.dev',
+    'DNS:*.test',
+    ...(options.machines ?? []).map(n => `DNS:${n.toLowerCase()}.test`),
+  ].join(',');
+  spawnSync(
+    'openssl',
+    [
+      'req',
+      '-x509',
+      '-newkey',
+      'ec',
+      '-pkeyopt',
+      'ec_paramgen_curve:prime256v1',
+      '-nodes',
+      '-keyout',
+      key,
+      '-out',
+      cert,
+      '-days',
+      '2',
+      '-subj',
+      `/CN=${new URL(app).host}`,
+      '-addext',
+      `subjectAltName=${san}`,
+    ],
+    { stdio: 'ignore' },
+  );
   const tls = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
     tls: { key: Bun.file(key), cert: Bun.file(cert) },
     fetch: async request => {
       const url = new URL(request.url);
-      const upstream = await fetch(`http://127.0.0.1:${plain.port}${url.pathname}${url.search}`, { headers: { 'accept-encoding': 'identity' } });
+      const upstream = await fetch(`http://127.0.0.1:${plain.port}${url.pathname}${url.search}`, {
+        headers: { 'accept-encoding': 'identity' },
+      });
       const headers = new Headers(upstream.headers);
       headers.delete('content-length');
       return new Response(await upstream.arrayBuffer(), { status: upstream.status, headers });
     },
   });
-  log(`app served: signed release of ${site.files.size} files in ${Math.round((Date.now() - t1) / 1000)} s; TLS front on 127.0.0.1:${tls.port} standing in for ${APP}`);
+  log(
+    `app served: signed release of ${site.files.size} files in ${Math.round((Date.now() - t1) / 1000)} s; TLS front on 127.0.0.1:${tls.port} standing in for ${app}`,
+  );
 
   // 4. Chrome
-  const executablePath = Bun.which('google-chrome') ?? Bun.which('chromium') ?? Bun.which('chromium-browser') ?? undefined;
+  const executablePath =
+    Bun.which('google-chrome') ?? Bun.which('chromium') ?? Bun.which('chromium-browser') ?? undefined;
   if (executablePath === undefined) throw new Error('no Chrome on this server');
   const browser: Browser = await chromium.launch({
     executablePath,
     headless: true,
     args: [
-      `--host-resolver-rules=MAP ferretry.pages.dev 127.0.0.1:${tls.port}, MAP *.test 127.0.0.1`,
+      `--host-resolver-rules=MAP ${new URL(app).host} 127.0.0.1:${tls.port}, MAP *.test 127.0.0.1`,
       '--allow-running-insecure-content',
       '--ignore-certificate-errors',
       '--disable-features=HttpsUpgrades,AutoupgradeMixedContent,MixedContentAutoupgrade,LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights,PrivateNetworkAccessRespectPreflightResults',
@@ -248,8 +320,19 @@ export async function startRig(options: RigOptions): Promise<Rig> {
       FY_UPDATE_CHECK: 'off',
       ...(opts?.sessionToken === undefined ? {} : { FY_SESSION_TOKEN: opts.sessionToken }),
     };
-    const child = Bun.spawn([fyBin, ...args], { cwd: machine.parent, env, stdout: 'pipe', stderr: 'pipe', timeout: opts?.timeoutMs ?? 60_000, killSignal: 'SIGTERM' });
-    const [o, e, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    const child = Bun.spawn([fyBin, ...args], {
+      cwd: machine.parent,
+      env,
+      stdout: 'pipe',
+      stderr: 'pipe',
+      timeout: opts?.timeoutMs ?? 60_000,
+      killSignal: 'SIGTERM',
+    });
+    const [o, e, code] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
     return { code, out: scrub(o), err: scrub(e) };
   };
 
@@ -271,7 +354,10 @@ export async function startRig(options: RigOptions): Promise<Rig> {
       await sleep(200);
     }
     if (!ready) throw new Error(`daemon ${machine.name} was not ready: ${scrub(seen.slice(-1500))}`);
-    const run = JSON.parse(readFileSync(join(machine.home, 'run', 'daemon.json'), 'utf8')) as { host: string; port: number };
+    const run = JSON.parse(readFileSync(join(machine.home, 'run', 'daemon.json'), 'utf8')) as {
+      host: string;
+      port: number;
+    };
     machine.child = child;
     machine.url = `http://${run.host}:${run.port}`;
     let token = '';
@@ -298,14 +384,22 @@ export async function startRig(options: RigOptions): Promise<Rig> {
         const url = new URL(request.url);
         const path = `${url.pathname}${url.search}`;
         if ((request.headers.get('upgrade') ?? '').toLowerCase() === 'websocket') {
-          const protocols = (request.headers.get('sec-websocket-protocol') ?? '').split(',').map(s => s.trim()).filter(Boolean);
+          const protocols = (request.headers.get('sec-websocket-protocol') ?? '')
+            .split(',')
+            .map(s => s.trim())
+            .filter(Boolean);
           if (srv.upgrade(request, { data: { path, protocols, queue: [] } })) return undefined;
           return new Response('upgrade failed', { status: 400 });
         }
         const headers = new Headers(request.headers);
         headers.delete('host');
         try {
-          const upstream = await fetch(`${machine.url}${path}`, { method: request.method, headers, body: request.method === 'GET' || request.method === 'HEAD' ? undefined : await request.arrayBuffer(), redirect: 'manual' });
+          const upstream = await fetch(`${machine.url}${path}`, {
+            method: request.method,
+            headers,
+            body: request.method === 'GET' || request.method === 'HEAD' ? undefined : await request.arrayBuffer(),
+            redirect: 'manual',
+          });
           const outHeaders = new Headers(upstream.headers);
           outHeaders.delete('content-length');
           outHeaders.delete('content-encoding');
@@ -316,7 +410,10 @@ export async function startRig(options: RigOptions): Promise<Rig> {
       },
       websocket: {
         open(ws) {
-          const up = new WebSocket(`${machine.url.replace('http', 'ws')}${ws.data.path}`, { protocols: ws.data.protocols, headers: { origin: APP } } as never);
+          const up = new WebSocket(`${machine.url.replace('http', 'ws')}${ws.data.path}`, {
+            protocols: ws.data.protocols,
+            headers: { origin: app },
+          } as never);
           up.binaryType = 'arraybuffer';
           ws.data.up = up;
           up.onopen = () => {
@@ -346,13 +443,20 @@ export async function startRig(options: RigOptions): Promise<Rig> {
     SENSITIVE.push(secret);
     const put = async (path: string, text: string): Promise<void> => {
       const r = await api(machine, 'PUT', '/v1/config/file', { path, text });
-      if (r.status >= 300) throw new Error(`writing config ${path} answered ${r.status}: ${scrub(r.text.slice(0, 200))}`);
+      if (r.status >= 300)
+        throw new Error(`writing config ${path} answered ${r.status}: ${scrub(r.text.slice(0, 200))}`);
     };
     const stored = await api(machine, 'POST', '/v1/secrets', { name: 'WALK_STANDIN_TOKEN', value: secret });
     if (stored.status >= 300) throw new Error(`storing the stand-in secret answered ${stored.status}`);
-    await put('plugins.yaml', 'work: on\nplugins:\n  git-accounts: off\n  pulls: off\n  shells: off\n  ferretry-harness: off\n');
+    await put(
+      'plugins.yaml',
+      'work: on\nplugins:\n  git-accounts: off\n  pulls: off\n  shells: off\n  ferretry-harness: off\n',
+    );
     await put('harness-claude-code.yaml', 'permissionMode: auto\nchannels: false\n');
-    await put('logins/walk.yaml', 'harness: claude-code\nstore: environment\nenv:\n  ANTHROPIC_AUTH_TOKEN: ${secret:WALK_STANDIN_TOKEN}\n');
+    await put(
+      'logins/walk.yaml',
+      'harness: claude-code\nstore: environment\nenv:\n  ANTHROPIC_AUTH_TOKEN: ${secret:WALK_STANDIN_TOKEN}\n',
+    );
     await put('profiles/plain.yaml', 'contents: []\n');
     await put('runtimes/claude-default.yaml', 'login: walk\nprofile: plain\n');
     await put('runtimes.yaml', 'defaultRuntime: claude-default\nautoResume: false\n');
@@ -366,6 +470,8 @@ export async function startRig(options: RigOptions): Promise<Rig> {
   };
 
   const rig: Rig = {
+    build,
+    app,
     out,
     pictures,
     work,
@@ -384,7 +490,9 @@ export async function startRig(options: RigOptions): Promise<Rig> {
         PATH: `${shimDir}:${dirname(process.execPath)}:${process.env.PATH ?? '/usr/bin:/bin'}`,
         HOME: join(parent, 'user-home'),
         FY_HOME: home,
-        FY_PORT: '0',
+        // the preview build boots only on port 7457 with its marker (docs/grants.md: Test builds ask no passkey)
+        FY_PORT: build === 'preview' ? '7457' : '0',
+        ...(build === 'preview' ? { FY_PREVIEW_INSTANCE: '1' } : {}),
         LANG: 'C.UTF-8',
         FY_MODEL_CATALOG: 'off',
         FY_LOCAL_MODELS: 'off',
@@ -392,7 +500,18 @@ export async function startRig(options: RigOptions): Promise<Rig> {
         FY_UPDATE_CHECK: 'off',
         FYD_BACKGROUND_DELAY_SECONDS: '3600',
       };
-      const machine: Machine = { name, parent, home, url: '', alias: '', token: '', daemonId: '', child: undefined as never, logFile: join(parent, 'daemon-stdio.log'), env };
+      const machine: Machine = {
+        name,
+        parent,
+        home,
+        url: '',
+        alias: '',
+        token: '',
+        daemonId: '',
+        child: undefined as never,
+        logFile: join(parent, 'daemon-stdio.log'),
+        env,
+      };
       writeFileSync(machine.logFile, '');
       await bootDaemon(machine);
       const identity = JSON.parse((await api(machine, 'GET', '/v1/pair/identity')).text) as { daemonId: string };
@@ -400,9 +519,13 @@ export async function startRig(options: RigOptions): Promise<Rig> {
       const named = await api(machine, 'PUT', '/v1/config/file', { path: 'host.yaml', text: `name: ${name}\n` });
       log(`naming ${name}: ${named.status}`);
       await configureHarness(machine, opts?.extraFiles ?? {});
+      // plugins are read at boot: the plugin list written above counts only after one restart (a daemon with git-accounts on and no GitHub client refuses every ferret launch)
+      await rig.restartMachine(machine);
       front(machine);
       machines.push(machine);
-      log(`machine ${name} up on ${machine.url} (pid ${machine.child.pid}), alias ${machine.alias}, id ${machine.daemonId.slice(0, 12)}…`);
+      log(
+        `machine ${name} up on ${machine.url} (pid ${machine.child.pid}), alias ${machine.alias}, id ${machine.daemonId.slice(0, 12)}…`,
+      );
       return machine;
     },
 
@@ -439,9 +562,22 @@ export async function startRig(options: RigOptions): Promise<Rig> {
         all.push(t);
         log(`[${tag}] ${t}`);
       };
-      page.on('requestfailed', r => note(`requestfailed ${r.url().replace(/code=[^&;]*/u, 'code=…').slice(0, 140)} ${r.failure()?.errorText ?? ''}`));
+      page.on('requestfailed', r =>
+        note(
+          `requestfailed ${r
+            .url()
+            .replace(/code=[^&;]*/u, 'code=…')
+            .slice(0, 140)} ${r.failure()?.errorText ?? ''}`,
+        ),
+      );
       page.on('response', r => {
-        if (r.status() >= 400) note(`http ${r.status()} ${r.url().replace(/code=[^&;]*/u, 'code=…').slice(0, 140)}`);
+        if (r.status() >= 400)
+          note(
+            `http ${r.status()} ${r
+              .url()
+              .replace(/code=[^&;]*/u, 'code=…')
+              .slice(0, 140)}`,
+          );
       });
       page.on('pageerror', e => note(`pageerror: ${String(e).slice(0, 220)}`));
       page.on('console', m => {
@@ -450,9 +586,25 @@ export async function startRig(options: RigOptions): Promise<Rig> {
       const cdp = await context.newCDPSession(page);
       await cdp.send('WebAuthn.enable', { enableUI: false });
       const added = (await cdp.send('WebAuthn.addVirtualAuthenticator', {
-        options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+        options: {
+          protocol: 'ctap2',
+          transport: 'internal',
+          hasResidentKey: true,
+          hasUserVerification: true,
+          isUserVerified: true,
+          automaticPresenceSimulation: true,
+        },
       })) as { authenticatorId: string };
-      const phone: Phone = { tag, view, context, page, cdp, authenticatorId: added.authenticatorId, problems, allProblems: all };
+      const phone: Phone = {
+        tag,
+        view,
+        context,
+        page,
+        cdp,
+        authenticatorId: added.authenticatorId,
+        problems,
+        allProblems: all,
+      };
       phones.push(phone);
       await pairAndUnlock(phone, machine);
       return phone;
@@ -461,7 +613,9 @@ export async function startRig(options: RigOptions): Promise<Rig> {
     async shot(phone, name) {
       shotNo += 1;
       const file = join(pictures, `${String(shotNo).padStart(3, '0')}-${phone.tag}-${name}.jpg`);
-      await phone.page.screenshot({ path: file, type: 'jpeg', quality: 72 }).catch(error => log(`shot ${name} failed: ${String(error).slice(0, 120)}`));
+      await phone.page
+        .screenshot({ path: file, type: 'jpeg', quality: 72 })
+        .catch(error => log(`shot ${name} failed: ${String(error).slice(0, 120)}`));
       log(`picture ${file}`);
       return file;
     },
@@ -473,7 +627,7 @@ export async function startRig(options: RigOptions): Promise<Rig> {
     },
 
     async startFerret(machine, o) {
-      const args = ['new', '--name', o.name, o.brief];
+      const args = ['new', '--runtime', 'claude-default', '--name', o.name, o.brief];
       const r = await fy(machine, args, o.sessionToken === undefined ? undefined : { sessionToken: o.sessionToken });
       log(`fy new "${o.name}": exit ${r.code} ${flat(r.out).slice(0, 160)} ${flat(r.err).slice(0, 160)}`);
       if (r.code !== 0) throw new Error(`fy new failed: ${flat(r.out + r.err).slice(0, 300)}`);
@@ -490,7 +644,9 @@ export async function startRig(options: RigOptions): Promise<Rig> {
     async ferrets(machine) {
       const r = await api(machine, 'GET', '/v1/ferrets');
       if (r.status !== 200) return [];
-      const body = JSON.parse(r.text) as { ferrets?: { id: string; name?: string; state?: string; parent?: string | null }[] } | { id: string }[];
+      const body = JSON.parse(r.text) as
+        | { ferrets?: { id: string; name?: string; state?: string; parent?: string | null }[] }
+        | { id: string }[];
       return Array.isArray(body) ? (body as never) : (body.ferrets ?? []);
     },
 
@@ -505,7 +661,15 @@ export async function startRig(options: RigOptions): Promise<Rig> {
     },
 
     async step(id, name, body) {
-      const result: StepResult = { id, name, verdict: 'NOT SEEN', notes: [], pictures: [], started: Date.now(), seconds: 0 };
+      const result: StepResult = {
+        id,
+        name,
+        verdict: 'NOT SEEN',
+        notes: [],
+        pictures: [],
+        started: Date.now(),
+        seconds: 0,
+      };
       let broken = false;
       let seenAny = false;
       let missed = false;
@@ -549,7 +713,10 @@ export async function startRig(options: RigOptions): Promise<Rig> {
 
     report() {
       const lines = ['| Step | Name | Verdict | Pictures | Notes |', '|---|---|---|---|---|'];
-      for (const r of results) lines.push(`| ${r.id} | ${r.name} | **${r.verdict}** | ${r.pictures.join(', ')} | ${r.notes.map(n => n.replaceAll('|', '/')).join('<br>')} |`);
+      for (const r of results)
+        lines.push(
+          `| ${r.id} | ${r.name} | **${r.verdict}** | ${r.pictures.join(', ')} | ${r.notes.map(n => n.replaceAll('|', '/')).join('<br>')} |`,
+        );
       const text = lines.join('\n');
       writeFileSync(join(out, 'RESULT-table.md'), `${text}\n`);
       return text;
@@ -581,7 +748,8 @@ export async function startRig(options: RigOptions): Promise<Rig> {
         }
         // the daemon's own private tmux server (its own socket under the home), by that socket only
         const tmux = Bun.which('tmux');
-        if (tmux !== null) spawnSync(tmux, ['-S', join(m.home, 'state', 'terminals', 'tmux.sock'), 'kill-server'], { stdio: 'ignore' });
+        if (tmux !== null)
+          spawnSync(tmux, ['-S', join(m.home, 'state', 'terminals', 'tmux.sock'), 'kill-server'], { stdio: 'ignore' });
       }
       await tls.stop(true);
       await plain.stop();
@@ -592,18 +760,25 @@ export async function startRig(options: RigOptions): Promise<Rig> {
   // ── the browser steps shared by every walk: pair, then unlock ───────────────────────────────────────────────────────────
   const mint = async (machine: Machine): Promise<string> => {
     const minted = await api(machine, 'POST', '/v1/pair/code', {});
-    if (minted.status !== 200 && minted.status !== 201) throw new Error(`minting a pairing code answered ${minted.status}`);
+    if (minted.status !== 200 && minted.status !== 201)
+      throw new Error(`minting a pairing code answered ${minted.status}`);
     const body = JSON.parse(minted.text) as { code: string; pairUrl?: string; refusal?: string };
     if (body.pairUrl === undefined) throw new Error(`no link: ${body.refusal ?? 'no reason'}`);
     SENSITIVE.push(body.code);
     const fragment = new URL(body.pairUrl).hash.slice(1);
-    const fp = new Map(fragment.split(';').slice(1).map(part => [part.slice(0, part.indexOf('=')), part.slice(part.indexOf('=') + 1)])).get('fp') ?? '';
+    const fp =
+      new Map(
+        fragment
+          .split(';')
+          .slice(1)
+          .map(part => [part.slice(0, part.indexOf('=')), part.slice(part.indexOf('=') + 1)]),
+      ).get('fp') ?? '';
     return `v1;url=${encodeURIComponent(machine.alias)};code=${body.code};fp=${fp}`;
   };
 
   const pairAndUnlock = async (p: Phone, machine: Machine): Promise<void> => {
     const fragment = await mint(machine);
-    await p.page.goto(`${APP}/pair`, { waitUntil: 'domcontentloaded' });
+    await p.page.goto(`${app}/pair`, { waitUntil: 'domcontentloaded' });
     await p.page.evaluate(f => {
       window.location.hash = f;
     }, fragment);
@@ -616,9 +791,28 @@ export async function startRig(options: RigOptions): Promise<Rig> {
     const confirmButton = p.page.getByRole('dialog').getByRole('button', { name: 'Connect', exact: true });
     if (await confirmButton.isVisible().catch(() => false)) await confirmButton.click();
     const add = p.page.locator('[data-first-passkey-add]');
+    if (build === 'preview') {
+      // a test build asks no passkey: the device is paired and counts as unlocked
+      await p.page
+        .locator('[data-paired-toast]')
+        .waitFor({ timeout: 60_000 })
+        .catch(() => log(`[${p.tag}] no paired toast (continuing)`));
+      log(`[${p.tag}] paired with ${machine.name} (preview build: no passkey asked)`);
+      await rig.shot(p, 'pair-2-paired');
+      const later = p.page.getByRole('button', { name: 'Not now', exact: true });
+      if (await later.isVisible().catch(() => false)) await later.click({ timeout: 3000 }).catch(() => undefined);
+      return;
+    }
     await add.waitFor({ timeout: 45_000 }).catch(async error => {
       await rig.shot(p, 'pair-stuck');
-      log(`[${p.tag}] pairing stuck; page says: ${flat(await p.page.locator('body').innerText().catch(() => '')).slice(0, 600)}`);
+      log(
+        `[${p.tag}] pairing stuck; page says: ${flat(
+          await p.page
+            .locator('body')
+            .innerText()
+            .catch(() => ''),
+        ).slice(0, 600)}`,
+      );
       throw error;
     });
     await rig.shot(p, 'pair-2-passkey');
@@ -628,11 +822,17 @@ export async function startRig(options: RigOptions): Promise<Rig> {
     await rig.shot(p, 'pair-3-unlock');
     await unlock.click();
     await sleep(3000);
-    await p.page.locator('[data-passkey-unlocked]').waitFor({ timeout: 20_000 }).catch(() => log(`[${p.tag}] no unlocked marker (continuing)`));
+    await p.page
+      .locator('[data-passkey-unlocked]')
+      .waitFor({ timeout: 20_000 })
+      .catch(() => log(`[${p.tag}] no unlocked marker (continuing)`));
     log(`[${p.tag}] paired with ${machine.name}, passkey added, unlocked`);
     const next = p.page.locator('[data-step-next]');
     if (await next.isVisible().catch(() => false)) await next.click().catch(() => undefined);
-    await p.page.locator('[data-paired-toast]').waitFor({ timeout: 60_000 }).catch(() => log(`[${p.tag}] no paired toast (continuing)`));
+    await p.page
+      .locator('[data-paired-toast]')
+      .waitFor({ timeout: 60_000 })
+      .catch(() => log(`[${p.tag}] no paired toast (continuing)`));
     const notNow = p.page.getByRole('button', { name: 'Not now', exact: true });
     if (await notNow.isVisible().catch(() => false)) await notNow.click({ timeout: 3000 }).catch(() => undefined);
   };
