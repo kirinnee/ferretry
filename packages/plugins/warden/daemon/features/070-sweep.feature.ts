@@ -121,8 +121,8 @@ function register({
     // An investigation is priced from its OWN analytics row — one keyed read per investigation, never a read of the
     // whole history per item. Unpriced (or Usage off) is `undefined`, and the sweep asks again for a day.
     costs: { costUsd: async investigator => await host.usage()?.sessionCostUsd?.(investigator) },
-    // The zone the owner's device reported: a message that names a time says it there. Usage off or a failing read: UTC, named.
-    reportedZone: async () => await host.usage()?.reminderTimeZone?.(),
+    // The zone a device really reported (memory only): a message that names a time says it there. None: UTC, named.
+    reportedZone: () => host.usage()?.reportedTimeZone?.(),
     feed: { board: async ferret => await agenda.feed(ferret) },
     fleet: {
       fleet: async () => {

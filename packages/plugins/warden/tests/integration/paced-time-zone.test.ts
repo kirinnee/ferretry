@@ -1,6 +1,6 @@
 /**
  * The zone the owner's device reported reaches the Warden's own message about a paced cap, through the real Warden on a host:
- * a stand-in plays Usage (it answers `reminderTimeZone`), the hour's share of the investigation cap is spent, and the refusal
+ * a stand-in plays Usage (it answers `reportedTimeZone`), the hour's share of the investigation cap is spent, and the refusal
  * to investigate says when it is back in THAT zone. Usage off, or a read that throws: UTC, named, never an error.
  */
 import { describe, expect, test } from 'bun:test';
@@ -20,7 +20,7 @@ import { wardenAsks } from '../support/asks.ts';
 const NOW = '2026-11-07T13:00:00.000Z';
 
 /** A plugin standing where Usage stands: it answers only what the Warden reads of it. */
-const usageStandIn = (zone: () => Promise<string | undefined>) =>
+const usageStandIn = (zone: () => string | undefined) =>
   implementDaemon(
     definePlugin({
       id: 'usage',
@@ -33,12 +33,12 @@ const usageStandIn = (zone: () => Promise<string | undefined>) =>
     }),
     {
       build: () => ({
-        provides: { usage: { headroomPercent: async () => undefined, reminderTimeZone: zone } as never },
+        provides: { usage: { headroomPercent: async () => undefined, reportedTimeZone: zone } as never },
       }),
     },
   );
 
-async function refusal(zone: (() => Promise<string | undefined>) | undefined): Promise<string> {
+async function refusal(zone: (() => string | undefined) | undefined): Promise<string> {
   const ferrets = new FakeFerrets();
   ferrets.add({ id: ferretId('s1'), name: 's1', mode: 'auto', state: 'working', login: 'work' });
   const { asks } = wardenAsks();
@@ -103,16 +103,11 @@ async function refusal(zone: (() => Promise<string | undefined>) | undefined): P
 
 describe('a paced cap is said in the owner’s zone', () => {
   test('the owner’s reported zone words when the hour’s share is back', async () => {
-    expect(await refusal(async () => 'America/Los_Angeles')).toContain('Try again at Sat 6:00 AM PST.');
+    expect(await refusal(() => 'America/Los_Angeles')).toContain('Try again at Sat 6:00 AM PST.');
   });
 
-  test('Usage off, no zone known or a read that throws: UTC, named, never an error', async () => {
+  test('Usage off or no device reported yet: UTC, named, never an error', async () => {
     expect(await refusal(undefined)).toContain('Try again at Sat 2:00 PM UTC.');
-    expect(await refusal(async () => undefined)).toContain('Try again at Sat 2:00 PM UTC.');
-    expect(
-      await refusal(async () => {
-        throw new Error('usage is not answering');
-      }),
-    ).toContain('Try again at Sat 2:00 PM UTC.');
+    expect(await refusal(() => undefined)).toContain('Try again at Sat 2:00 PM UTC.');
   });
 });

@@ -202,10 +202,10 @@ describe('wardenTriageLabel', () => {
     expect(wardenPacedUntil(paced, 'investigation')).toBeUndefined();
   });
 
-  it('should count only the Warden’s flags: never "nobody needs you", and "items" when a machine notice is in the number', () => {
+  it('should word the strip’s number true in every mix: items above zero, "no Warden flags" or "no flags waiting" at zero', () => {
     // Arrange
-    const owner = wardenStatus();
-    const ferret = wardenStatus({ wardenRunning: false });
+    const noFlags = wardenStatus({ flags: [] });
+    const flagged = wardenStatus({ flags: [wardenFlag({ ferret: 'ms-98', kind: 'sus_thinking' })] });
     const notice = {
       id: 'A9',
       title: 'The disk is nearly full',
@@ -215,13 +215,17 @@ describe('wardenTriageLabel', () => {
       needsOwner: true,
     };
     const withNotice = wardenStatus({ notices: [notice] });
+    const ferret = wardenStatus({ wardenRunning: false });
 
-    // Act / Assert
-    expect(wardenNeedsLabel(owner, 0, true)).toBe('no Warden flags');
-    expect(wardenNeedsLabel(owner, 0, false)).toBe('no evidence yet');
-    expect(wardenNeedsLabel(owner, 1, true)).toBe('1 Warden flag');
-    expect(wardenNeedsLabel(owner, 2, true)).toBe('2 Warden flags');
-    expect(wardenNeedsLabel(withNotice, 2, true)).toBe('2 Warden items');
+    // Act / Assert: above zero, whatever it counts (flagged ferrets, held actions, notices), it says items
+    expect(wardenNeedsLabel(flagged, 1, true)).toBe('1 Warden item');
+    expect(wardenNeedsLabel(flagged, 2, true)).toBe('2 Warden items');
+    expect(wardenNeedsLabel(withNotice, 1, true)).toBe('1 Warden item');
+    expect(wardenNeedsLabel(noFlags, 3, true)).toBe('3 Warden items');
+    // Zero: none at all, or some that are being looked at
+    expect(wardenNeedsLabel(noFlags, 0, true)).toBe('no Warden flags');
+    expect(wardenNeedsLabel(flagged, 0, true)).toBe('no flags waiting');
+    expect(wardenNeedsLabel(noFlags, 0, false)).toBe('no evidence yet');
     // The ferret's own view keeps its words.
     expect(wardenNeedsLabel(ferret, 0, true)).toBe('no flags for your work');
     expect(wardenNeedsLabel(ferret, 3, true)).toBe('3 flagged for your work');

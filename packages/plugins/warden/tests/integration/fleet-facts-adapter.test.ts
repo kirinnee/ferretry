@@ -50,25 +50,15 @@ describe('the fleet facts the Warden moves a ferret from (the real adapter)', ()
     await expect(facts({ runtimes: undefined })).rejects.toThrow('no login can be chosen');
   });
 
-  test('carries the zone the owner’s device reported, and reads Usage off, one without it, or a failing read as no zone', async () => {
-    const withZone = (reminderTimeZone: (() => Promise<string | undefined>) | undefined): UsageHeadroomApi => ({
+  test('carries the zone a device really reported, and none from Usage off or a Usage without it', async () => {
+    const withZone = (reportedTimeZone: (() => string | undefined) | undefined): UsageHeadroomApi => ({
       headroomPercent: async () => undefined,
-      ...(reminderTimeZone === undefined ? {} : { reminderTimeZone }),
+      ...(reportedTimeZone === undefined ? {} : { reportedTimeZone }),
     });
-    expect((await facts({ usage: withZone(async () => 'America/Los_Angeles') })).reportedZone).toBe(
-      'America/Los_Angeles',
-    );
-    expect('reportedZone' in (await facts({ usage: withZone(async () => undefined) }))).toBe(false);
-    expect('reportedZone' in (await facts({ usage: withZone(undefined) }))).toBe(false);
-    expect('reportedZone' in (await facts({ usage: undefined }))).toBe(false);
-    expect(
-      'reportedZone' in
-        (await facts({
-          usage: withZone(async () => {
-            throw new Error('usage is not answering');
-          }),
-        })),
-    ).toBe(false);
+    expect((await facts({ usage: withZone(() => 'America/Los_Angeles') })).reportedZone).toBe('America/Los_Angeles');
+    expect((await facts({ usage: withZone(() => undefined) })).reportedZone).toBeUndefined();
+    expect((await facts({ usage: withZone(undefined) })).reportedZone).toBeUndefined();
+    expect((await facts({ usage: undefined })).reportedZone).toBeUndefined();
   });
 
   test('carries the age a usage reading may have, and leaves it to the default when it cannot be read', async () => {

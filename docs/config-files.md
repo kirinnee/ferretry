@@ -701,7 +701,7 @@ can and the rest wait for you — and the Warden page says so (_Jev paused: dail
 **Paced through the day.** No layer may spend more than **a quarter of its daily cap in one UTC hour**
 ($0.125 of Jev's default $0.50, $0.50 of the investigations' $2), so one burst of flags cannot spend the
 day before most of it has happened. A layer that reaches its share is off until the top of the next hour —
-the status lists it in `spend.capsPaced` with `pacedUntil`, and the Warden page says _Jev paused until 07:00 UTC — new flags go to a full check_
+the status lists it in `spend.capsPaced` with `pacedUntil`, and the Warden page says _Jev paused until Thu 12:00 AM PST — new flags go to a full check_ (said in the zone of the device showing the page, named)
 rather than _until midnight_. An investigation it holds back is queued, never dropped; a flag Jev is not
 asked about is passed on as it would be with the cap hit. Jev is priced at
 `guard.usdPerMillionInputTokens` (default **$0.042** per million input tokens, output free, per docs.typesafe.ai/models.md as of 2026-10-29; a setting because the price can change). An investigation is

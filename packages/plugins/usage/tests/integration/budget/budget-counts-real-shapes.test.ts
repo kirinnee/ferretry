@@ -24,7 +24,6 @@ import conversation from '@ferretry/plugin-conversation/daemon';
 import type { ModelPriceCatalog } from '@ferretry/plugin-logins/contract';
 import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import { instantFromEpochMs } from '@ferretry/std';
-import { REMINDER_ZONE_STATE } from '../../../contract/index.ts';
 import usage from '../../../daemon/index.ts';
 
 const stamp = (n: number) => instantFromEpochMs(Date.UTC(2026, 11, 20, 9) + n * 1_000);
@@ -247,8 +246,12 @@ async function boot(specs: readonly Spec[], reportedZone?: string) {
     fakes: { ferrets, logins, vault: new FakeVault(), asks: new StubAsksV2(), mailbox: new FakeMailbox() },
     config: { 'usage.yaml': { budgets: { work: { daily: { trigger: 10, hard: 20 } } }, timeZone: 'UTC' } },
   });
+  // The owner's device reports its zone the way a browser does (the zone is read as Usage starts, so a planted file would be late).
   if (reportedZone !== undefined)
-    h.state('usage').plant(REMINDER_ZONE_STATE, JSON.stringify({ format: 1, timeZone: reportedZone }));
+    await h.request('POST', '/v1/usage/time-zone', {
+      body: { timeZone: reportedZone },
+      as: { kind: 'device', holder: 'dev_owner', capabilities: ['fleet.use'] },
+    });
 
   type Standing = {
     budget: {

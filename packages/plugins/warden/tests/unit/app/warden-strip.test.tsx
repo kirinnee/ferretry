@@ -6,6 +6,7 @@ import {
   wardenAccount,
   wardenAction,
   wardenFlag,
+  wardenInvestigation,
   wardenConfig,
   wardenFailover,
   wardenStatus,
@@ -79,6 +80,28 @@ describe('WardenStrip', () => {
     }
   });
 
+  it('should say "no flags waiting", with the green shield, when flags exist but each is being investigated', async () => {
+    // Arrange: a flag the Warden is already investigating is nobody the owner has to act on: the number is 0, the flags are not.
+    const status = wardenStatus({
+      lastSweepAt: SWEPT,
+      flags: [wardenFlag({ ferret: 'ms-98', kind: 'sus_thinking' })],
+      investigations: [wardenInvestigation({ target: 'ms-98', state: 'running' })],
+    });
+    const view = await mount(<WardenStrip status={status} now={NOW} />);
+    try {
+      // Act
+      const text = view.container.textContent ?? '';
+
+      // Assert
+      expect(text).toContain('no flags waiting');
+      expect(text).not.toContain('no Warden flags');
+      expect(text).not.toContain('Warden item');
+      expect(view.container.querySelector('.text-ok')).not.toBeNull();
+    } finally {
+      await view.unmount();
+    }
+  });
+
   it('should count who needs you and name flags as plain chips with the who on hover', async () => {
     // Arrange
     const status = wardenStatus({
@@ -92,7 +115,7 @@ describe('WardenStrip', () => {
       const glance = [...view.container.querySelectorAll('span')].find(span => span.getAttribute('title') !== null);
 
       // Assert
-      expect(view.container.textContent).toContain('2 Warden flags');
+      expect(view.container.textContent).toContain('2 Warden items');
       expect(view.container.textContent).not.toContain('sus_thinking');
       expect(glance?.textContent).toBe('long think');
       expect(glance?.getAttribute('title')).toBe('long think: Ms-98');
