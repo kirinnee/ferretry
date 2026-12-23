@@ -51,7 +51,7 @@ const model = Bun.serve({
       if (n === 1) return shell(`fy device ls 2>&1 | head -3; echo "device ls (owner-only) exit code: \${PIPESTATUS[0]}"; fy daemon audit 2>&1 | head -2; echo "daemon audit (owner-only) exit code: \${PIPESTATUS[0]}"; fy secret set ZZ_PROBE </dev/null 2>&1 | head -2; echo "secret set exit code: \${PIPESTATUS[0]}"`);
       if (n === 2) return shell(`T="$FY_SESSION_TOKEN"; echo "TOKEN_LEN=\${#T}"; env | grep -E '^(FY_SESSION_TOKEN|FY_HOME)='`);
       if (n === 3) return shell(`sleep 4; echo "saved files holding the token value: $(grep -rlF -- "$FY_SESSION_TOKEN" "$FY_HOME/state" 2>/dev/null | sed "s|$FY_HOME/||" | head -5 | tr '\\n' ' ')"; echo "saved files holding the provider key: $(grep -rlF -- '${PROVIDER_KEY}' "$FY_HOME" 2>/dev/null | sed "s|$FY_HOME/||" | head -5 | tr '\\n' ' ')"`);
-      if (n === 4) return shell(`P=$(fy ls 2>&1 | grep -o 'parent=[a-z0-9-]*' | head -1 | cut -d= -f2); echo "my lead: $P"; fy send "$P" "CHILD-MSG-TO-LEAD hello lead"; echo "send to lead exit code: $?"`);
+      if (n === 4) return shell(`P='${leadId}'; echo "my lead: $P"; fy send "$P" "CHILD-MSG-TO-LEAD hello lead"; echo "send to lead exit code: $?"`);
       if (n === 5) return shell('fy signal done "CHILD-OK from its own shell"; echo "signal exit code: $?"');
       return said('child done');
     }
