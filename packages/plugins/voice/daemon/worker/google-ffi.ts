@@ -29,9 +29,12 @@ const ARCHITECTURE_OMNI = 1;
 const MAX_ERROR_CHARS = 300;
 
 /** Opens the library and checks it has every call the engine makes. Throws the loader's own message. */
-export const probeLibrary: GoogleProbe = libPath => {
-  dlopen(libPath, SYMBOLS).close();
-};
+export const probeLibrary = ((
+  libPath: string,
+  open: (path: string, symbols: typeof SYMBOLS) => { close(): void } = dlopen,
+) => {
+  open(libPath, SYMBOLS).close();
+}) satisfies GoogleProbe;
 
 /** The C port over the library at `libPath`. Throws the loader's own message when it will not load. */
 export function openLibrary(libPath: string): GoogleCPort {

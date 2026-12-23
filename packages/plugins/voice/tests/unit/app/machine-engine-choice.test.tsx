@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { waitingChangeWords } from '@ferretry/kernel/contract';
+import { z } from 'zod';
 import { type VoiceEngineView, VoiceEngineViewSchema, VoiceConfigSchema } from '../../../contract/index.ts';
 import { readMachineEngine, withMachineEngine } from '../../../app/lib/machine-engine-config.ts';
 import { VoiceModeSettings } from '../../../app/features/settings/voice-mode-settings.tsx';
@@ -42,12 +43,17 @@ describe('machineEngine in voice.yaml', () => {
     expect(VoiceConfigSchema.parse(Bun.YAML.parse(next)).machineEngine).toBe('google-small');
   });
 
-  test('choosing the larger model again deletes the key instead of writing the default', () => {
+  test('choosing the larger model is SAVED as a pick (a file that names none means the fast engine first), in a value every earlier build reads', () => {
+    // The schema of the builds before this one: these two values, or no key.
+    const earlier = z.looseObject({ machineEngine: z.enum(['google', 'google-small']).optional() });
     const on = withMachineEngine(FILE, 'google-small') ?? '';
-    const back = withMachineEngine(on, 'google') ?? '';
-    expect(back).not.toContain('machineEngine');
-    expect(readMachineEngine(back)).toBe('google');
-    expect(withMachineEngine(FILE, 'google')).toBe(FILE); // nothing was ever chosen: the file is untouched
+    for (const from of [on, FILE]) {
+      const next = withMachineEngine(from, 'google') ?? '';
+      expect(next).toContain('# mine');
+      expect(next).toContain('provider: groq # keep');
+      expect(earlier.parse(Bun.YAML.parse(next)).machineEngine).toBe('google');
+      expect(readMachineEngine(next)).toBe('google');
+    }
   });
 
   test('a file that does not check is not edited, and a value no build knows is refused by the schema', () => {
