@@ -10,6 +10,7 @@ import {
   CalendarClock,
   CircleAlert,
   CircleDashed,
+  CircleDot,
   Cpu,
   File,
   FileArchive,
@@ -109,6 +110,8 @@ const STATUS: Readonly<
 > = {
   working: { Mark: Working, word: 'Working', tone: 'text-accent' },
   'needs-you': { Mark: CircleAlert, word: 'Needs you', tone: 'text-warn' },
+  // A page a ferret opened and nobody has looked at: a dot in the accent colour, and the words say who opened it.
+  new: { Mark: CircleDot, word: 'New: a ferret opened this page', tone: 'text-accent' },
   error: { Mark: TriangleAlert, word: 'Error', tone: 'text-err' },
   ended: { Mark: CircleDashed, word: 'Ended', tone: 'text-muted' },
   // A pencil, not the spinner: nothing is running, a person's text is waiting for Save.

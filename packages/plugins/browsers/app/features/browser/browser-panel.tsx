@@ -12,11 +12,12 @@
 import { useFullscreen, usePanelIntent, useWorkspaceInstanceList, useWorkspaceInstances } from '@ferretry/app';
 import type { PanelIntent } from '@ferretry/kernel/manifest';
 import { Button } from '@ferretry/app/ui';
-import { useCallback, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { useBrowserControl } from '../../hooks/use-browser-control.ts';
 import { useBrowserLogin } from '../../hooks/use-browser-login.ts';
 import type { DaemonBrowserLoginStore } from '../../lib/browser-login.ts';
 import { browserPageInstance } from '../../lib/browser-page-instance.ts';
+import { noteSeen, notePagesListed, useUnseenPages } from '../../lib/unseen-pages.ts';
 import { useBrowserPageClose } from './use-browser-page-close.tsx';
 import { browserPageForKey, useSessionBrowser } from './use-session-browser.ts';
 import { type BrowserDaemon, browserSessionScope, browserViewerSlot } from '../../lib/scope.ts';
@@ -76,6 +77,11 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
     candidate => candidate.ownerSessionId === undefined || candidate.ownerSessionId === sessionId,
   );
   const onShow = remoteBrowserPage(status);
+  // A page a ferret opened stays behind with a "new" mark until its tab is selected (`unseen-pages.ts`).
+  const unseen = useUnseenPages(daemon.daemonId, sessionId);
+  useEffect(() => {
+    if (status !== null) notePagesListed(daemon.daemonId, sessionId, livePages);
+  }, [daemon.daemonId, sessionId, status, livePages]);
   const workspace = useWorkspaceInstanceList(
     'browsers.browser',
     [
@@ -83,6 +89,7 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
         const pageKey = candidate.name ?? candidate.id;
         return browserPageInstance(candidate, control.driverFor(pageKey), false, {
           asking: control.askFor(pageKey) !== null,
+          fresh: unseen.has(candidate.id),
           // The daemon reports a load error for the page on show only; no other page is called broken on a guess.
           failed: onShow?.pageState === 'error' && onShow.activePageId === candidate.id,
         });
@@ -99,6 +106,7 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
         const gone = pages.ended.some(item => item.id === pageId) && !livePages.some(item => item.id === pageId);
         setEndedId(gone ? pageId : undefined);
         if (!gone) setFocused({ request: owner?.nextRequest() ?? 0, pageId });
+        noteSeen(daemon.daemonId, sessionId, pageId);
       },
       // The tab's × is the page list's ✕: one ask, only when a ferret opened or drives the page. A declined ask or a
       // refused close returns false, so the tab and the page both stay.
