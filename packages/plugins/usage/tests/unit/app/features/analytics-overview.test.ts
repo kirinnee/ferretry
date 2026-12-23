@@ -451,7 +451,7 @@ describe('readAnalyticsWindow', () => {
 
     it('asks nothing more when the daemon did not answer with running counts, or none is running', async () => {
       const queries: string[] = [];
-      const plain = await readAnalyticsWindow(async query => {
+      await readAnalyticsWindow(async query => {
         queries.push(query);
         return rawResponse([rawRow({ id: 'a', day: '2026-10-15' })], query);
       }, days);
