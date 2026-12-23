@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { BIN, HOME, U, call, fy, prepWorld, say, sleep, startDaemon, stopDaemon, TREES } from './lib.ts';
 
-const TREE = process.argv[2] ?? 'f5-base';
+const TREE = process.env.UT_TREE_KEY ?? 'f5-base';
 const VARIANT = process.env.UT_VARIANT ?? 'normal';
 const cbTest = process.env.UT_CB_TEST as string;
 const cbVar = process.env.UT_CB_VAR as string;
@@ -75,7 +75,7 @@ out(`\n######## A: TEST build on :7457, the app at ${PREVIEW}`);
 process.env.UT_PREVIEW = '1';
 useBuild(cbTest);
 const up = await startDaemon('f5p-test', TREE);
-if (!up.ready) { out(`TEST DAEMON DID NOT START`); process.exit(2); }
+if (!up.ready) throw new Error('TEST DAEMON DID NOT START');
 const phone = await newPhone(PREVIEW);
 await pairPage(phone.page, PREVIEW, 'A');
 try { await phone.page.locator('[data-first-passkey-offer]').waitFor({ timeout: 8000 }); out('  A: the page offered a first passkey after pairing'); await say2(phone.page, 'A offer', 'A-2-offer'); await phone.page.getByRole('button', { name: 'Not now' }).click({ timeout: 5000 }); } catch { out('  A: no first-passkey offer appeared (test build)'); }
@@ -147,4 +147,4 @@ out(`screenshots in ${shots}`);
 await browser.close();
 await stopDaemon('SIGTERM').catch(() => undefined);
 site.stop();
-process.exit(0);
+
