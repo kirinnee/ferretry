@@ -80,12 +80,10 @@ export function SpentTodayPanel({
     <HomeCard title="Spent today" link={{ label: 'Insights', to: daemonInsightsPath(connection.daemonId) }}>
       <div className="fy-spend">
         <div>
-          <div className="fy-spend__figure">
-            {figure === null ? '—' : `${week?.figureAtLeast === true ? 'at least ' : ''}${figure}`}
-          </div>
+          <div className="fy-spend__figure">{figure ?? '—'}</div>
           {week === undefined ? null : (
             <p className="fy-hm__note" data-spent-scope="">
-              {FINISHED_ONLY}
+              {week.figureAtLeast ? `At least. ${FINISHED_ONLY}` : FINISHED_ONLY}
             </p>
           )}
           <p className="fy-hm__note">{note}</p>

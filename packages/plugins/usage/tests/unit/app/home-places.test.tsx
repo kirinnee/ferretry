@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { noteClientDaemon } from '@ferretry/app/testing';
 import { interact, mount } from '@ferretry/app/testing';
+import { InstantSchema } from '@ferretry/std';
 import type { AnalyticsResponse, SystemView } from '../../../contract/index.ts';
 import { dayWords, spentWeek } from '../../../app/home/spent-model.ts';
 import { readSpentWeek, SpentTodayPanel } from '../../../app/home/spent-today-panel.tsx';
@@ -86,12 +87,13 @@ describe('spentWeek (the words)', () => {
   });
 });
 
-/** The same answer while the daemon's index is still reading its transcripts. */
+/** The same answer while the daemon's index is on its very first pass. */
 const whileFilling = (answer: AnalyticsResponse): AnalyticsResponse => ({
   ...answer,
   index: {
     ...answer.index,
     refreshing: true,
+    lastTokenRefreshAt: undefined,
     pendingTranscriptSources: 4,
     indexedTranscriptSources: 6,
     transcriptSources: 10,
@@ -103,16 +105,31 @@ describe('spentWeek: a false $0 is never drawn', () => {
     expect(() => spentWeek([rawResponse([rawRow({ id: 'a', day: '2026-12-23' })])], DAYS)).toThrow();
   });
 
-  it('while the index is still filling, a listed day is "at least" and a day it lists nothing for is not available, not $0', () => {
+  it('while the index is on its first pass, a day it lists nothing for is not available, not $0', () => {
     const week = spentWeek([whileFilling(WEEK)], DAYS);
-    expect(week.days[6]?.cost).toEqual({ kind: 'atLeast', usd: 4.18 });
-    expect(week.days[6]?.words).toBe('Wed Dec 23: at least $4.18');
     expect(week.days[2]?.cost).toEqual({ kind: 'unknown' });
     expect(week.days[2]?.words).toBe('Sat Dec 19: not available yet');
-    expect(week.weekWords).toBe('at least $18.90 in 7 days');
     const empty = spentWeek([whileFilling(sumByDay([]))], DAYS);
     expect(empty.figure).toBeNull();
     expect(empty.weekWords).toBeNull();
+  });
+
+  it('a later pass, or sessions that never had a token count, do not turn a priced day into "at least"', () => {
+    const busy = {
+      ...WEEK,
+      index: {
+        ...WEEK.index,
+        refreshing: true,
+        lastTokenRefreshAt: InstantSchema.parse('2026-12-23T18:00:00.000Z'),
+        transcriptSources: 10,
+        indexedTranscriptSources: 6,
+      },
+    };
+    expect(spentWeek([busy], DAYS)).toMatchObject({
+      figure: '$4.18',
+      figureAtLeast: false,
+      weekWords: '$18.90 in 7 days',
+    });
   });
 
   it('a settled index still reads a day with no session as a true $0', () => {
@@ -140,6 +157,18 @@ describe('Spent today (home.today)', () => {
     expect(view.container.querySelector('[aria-label="Mon Dec 21: $6.02"]')).not.toBeNull();
     expect(client.calls).toHaveLength(1);
     expect(client.calls[0]?.query?.['q']).toBe('sum by (day) {day="2026-12-*"}');
+    await view.unmount();
+  });
+
+  it('says "at least" in the small line, so the figure stays a figure', async () => {
+    const view = await panel(
+      fakeClient({
+        'GET /v1/usage/insights': sumByDay([{ day: '2026-12-23', sessions: 3, micros: null, knownSum: 1_500_000 }]),
+      }),
+    );
+    await settle();
+    expect(view.container.querySelector('.fy-spend__figure')?.textContent).toBe('$1.50');
+    expect(view.container.querySelector('[data-spent-scope]')?.textContent).toBe('At least. Finished ferrets only');
     await view.unmount();
   });
 

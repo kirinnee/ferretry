@@ -5,8 +5,10 @@
  * Unknown is not zero. A day with no session is a true "$0". A day whose sessions carry no price says so in its words and has no
  * bar; a day where only some sessions are priced is "at least" what they cost. The week's total is "at least" whenever a day is.
  *
- * While the daemon's index is still filling (just started), what it lists is a lower bound and a day it lists nothing for is not a
- * quiet day: a listed day is "at least", an unlisted one is unknown. An answer that is not an aggregate is a failure, never a zero.
+ * A day's own row says when some of its sessions have no price, so the counts of the whole index add nothing to it (some sessions
+ * never have a token count: comparing those two totals would say "at least" for ever). Only an index that has never been filled and
+ * is being filled now knows nothing: a day it lists nothing for is then unknown. An answer that is not an aggregate is a failure,
+ * never a zero.
  */
 import type { AnalyticsAggregateResult, AnalyticsIndexStatus, AnalyticsResponse } from '../../contract/index.ts';
 
@@ -17,7 +19,7 @@ export type DayCost =
   | { readonly kind: 'atLeast'; readonly usd: number }
   /** There were sessions and none could be priced. */
   | { readonly kind: 'unpriced' }
-  /** The index was still filling and holds nothing for this day yet. */
+  /** The index is on its first pass and holds nothing for this day yet. */
   | { readonly kind: 'unknown' };
 
 export interface SpentDay {
@@ -58,19 +60,14 @@ export const dayWords = (day: string): string => {
   return `${parts['weekday']} ${parts['month']} ${parts['day']}`;
 };
 
-/** The daemon's own index has not read every transcript yet, so what it lists is a lower bound. */
+/** The daemon's index is on its very first pass: it has stored nothing yet, so an empty day is not a quiet day. */
 export const indexFilling = (index: AnalyticsIndexStatus): boolean =>
-  index.refreshing === true ||
-  (index.pendingTranscriptSources ?? 0) > 0 ||
-  index.indexedTranscriptSources < index.transcriptSources;
+  index.refreshing === true && index.lastTokenRefreshAt === undefined;
 
 const costOf = (row: AnalyticsAggregateResult | undefined, filling: boolean): DayCost => {
   if (row === undefined || row.sessions === 0) return filling ? { kind: 'unknown' } : { kind: 'exact', usd: 0 };
   const measure = row.equivalentApiCostUsdMicros;
-  if (measure.value !== null)
-    return filling
-      ? { kind: 'atLeast', usd: measure.value / 1_000_000 }
-      : { kind: 'exact', usd: measure.value / 1_000_000 };
+  if (measure.value !== null) return { kind: 'exact', usd: measure.value / 1_000_000 };
   if (measure.knownSum !== undefined && measure.knownSum > 0)
     return { kind: 'atLeast', usd: measure.knownSum / 1_000_000 };
   return { kind: 'unpriced' };
