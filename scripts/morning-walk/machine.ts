@@ -2113,25 +2113,21 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           .catch(e => rig.log(`Edit click: ${String(e).slice(0, 80)}`));
         await sleep(2000);
         await dump(rig, desk, 'model set editing');
-        const box = desk.page.locator('[data-component-field="default"]').first();
-        const native = box.locator('select').first();
-        if (await native.count())
-          await native
-            .selectOption('claude-haiku-5-5', { timeout: 6000 })
-            .catch(e => rig.log(`selectOption: ${String(e).slice(0, 80)}`));
-        else {
-          await box
-            .getByRole('button')
-            .first()
-            .click({ timeout: 6000 })
-            .catch(e => rig.log(`select open: ${String(e).slice(0, 80)}`));
-          await sleep(600);
-          await desk.page
-            .getByRole('option', { name: /haiku/iu })
-            .first()
-            .click({ timeout: 6000 })
-            .catch(e => rig.log(`option click: ${String(e).slice(0, 80)}`));
-        }
+        const box = desk.page.getByRole('button', { name: 'claude-sonnet-5-5', exact: true }).first();
+        await box.click({ timeout: 6000 }).catch(e => rig.log(`select open: ${String(e).slice(0, 80)}`));
+        await sleep(800);
+        await dump(rig, desk, 'default list open');
+        await desk.page
+          .getByRole('option', { name: /haiku/iu })
+          .first()
+          .click({ timeout: 6000 })
+          .catch(async () => {
+            await desk.page
+              .getByText('claude-haiku-5-5', { exact: true })
+              .first()
+              .click({ timeout: 6000 })
+              .catch(e => rig.log(`option click: ${String(e).slice(0, 80)}`));
+          });
         await sleep(1000);
         api.picture(await rig.shot(desk, 'S31b-default-chosen'));
         await desk.page
@@ -2169,6 +2165,13 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         await sleep(4000);
         const got = modelOf(nu);
         api.seen(`the NEW ferret's program got: ${got}`);
+        rig.log(
+          `new ferret start line words: ${argvOf(nu)
+            .split(' ')
+            .filter(w => w.startsWith('--') || /model|haiku|sonnet/iu.test(w))
+            .map(w => w.slice(0, 90))
+            .join(' | ')}`,
+        );
         api.check(/haiku/u.test(got), `the new ferret starts on claude-haiku-5-5 (got ${got})`);
         // the old ferret goes on undisturbed
         const oldAfter = { state: (await rig.ferrets(m)).find(f => f.id === oldId)?.state, bytes: sizeOf(m, oldId) };
