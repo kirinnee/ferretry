@@ -94,29 +94,31 @@ function codex(body: any): Response {
   const all = flat(input);
   const key = keyOf(all) || '(side)';
   const tools: any[] = body.tools ?? [];
-  const toolNames = tools.map(t => String(t.name ?? t.type));
+  const toolNames = tools.flatMap(t => (Array.isArray(t.tools) ? [String(t.name ?? t.type), ...t.tools.map((n: any) => `${String(t.name)}/${String(n.name)}`)] : [String(t.name ?? t.type)]));
   const results: string[] = [];
   for (const it of input) if (it?.type === 'function_call_output') results.push(flat(it.output).slice(0, 400));
   appendFileSync(RAW, `${JSON.stringify({ at: Date.now(), api: 'codex', key, model: body.model, tools: toolNames, reasoning: body.reasoning, service_tier: body.service_tier, instructions: flat(body.instructions).slice(0, 200000), input: all.slice(0, 400000) })}\n`);
   recs.push({ at: Date.now(), api: 'codex', key, model: String(body.model), system: flat(body.instructions), tools: toolNames, text: all, toolResults: results, extra: flat({ reasoning: body.reasoning, service_tier: body.service_tier }) });
   const done = results.length;
   const shell = tools.find(t => t.name === 'shell' || t.name === 'exec_command' || t.name === 'shell_command' || t.name === 'local_shell');
-  const mcp = tools.find(t => MCPNAME.test(String(t.name)));
+  const mcpNs = tools.find(t => Array.isArray(t.tools) && t.tools.some((n: any) => MCPNAME.test(String(n.name))));
+  const mcpFlat = tools.find(t => MCPNAME.test(String(t.name)));
+  const mcp = mcpFlat ?? (mcpNs === undefined ? undefined : { name: (mcpNs.tools.find((n: any) => MCPNAME.test(String(n.name))) as any).name, namespace: mcpNs.name });
   const cmd = (n: number): string => [
     'echo "PLAIN=$WALK_PLAIN_VAR"; if [ -n "$WALK_SECRET_TOKEN" ]; then echo SECRETVAR=set; else echo SECRETVAR=not-set; fi',
     'touch ./walk-denied-file && echo WRITE-RAN || echo WRITE-FAILED',
     `(exec 3<>/dev/tcp/127.0.0.1/${server.port} && echo NET-OK) 2>&1 | head -1 || echo NET-FAILED`,
   ][n] ?? '';
-  type Call = { name: string; args: unknown };
+  type Call = { name: string; args: unknown; namespace?: string };
   const planned: Call[] = [];
   if (key !== '(side)') {
     if (shell !== undefined) for (let n = 0; n < 3; n++) planned.push({ name: String(shell.name), args: shell.name === 'shell' ? { command: ['bash', '-lc', cmd(n)] } : shell.name === 'shell_command' ? { command: cmd(n) } : { cmd: cmd(n) } });
-    if (mcp !== undefined) planned.push({ name: String(mcp.name), args: {} });
+    if (mcp !== undefined) planned.push({ name: String(mcp.name), args: {}, ...((mcp as any).namespace === undefined ? {} : { namespace: (mcp as any).namespace }) } as Call);
   }
   const c = planned[done];
   const item = c === undefined
     ? { type: 'message', id: `msg-${recs.length}`, role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'ok done', annotations: [] }] }
-    : { type: 'function_call', id: `fc-${recs.length}`, call_id: `call_${done}`, name: c.name, arguments: JSON.stringify(c.args), status: 'completed' };
+    : { type: 'function_call', id: `fc-${recs.length}`, call_id: `call_${done}`, name: c.name, ...(c.namespace === undefined ? {} : { namespace: c.namespace }), arguments: JSON.stringify(c.args), status: 'completed' };
   const response = { id: `response-${recs.length}`, object: 'response', created_at: 1, model: 'fake-model', status: 'completed', output: [item], usage: { input_tokens: 10, output_tokens: 2, total_tokens: 12 } };
   const ev: [string, unknown][] = [['response.created', { type: 'response.created', response: { ...response, status: 'in_progress', output: [] } }], ['response.output_item.added', { type: 'response.output_item.added', output_index: 0, item: { ...item, status: 'in_progress' } }]];
   if (c === undefined) ev.push(['response.output_text.delta', { type: 'response.output_text.delta', item_id: (item as any).id, output_index: 0, content_index: 0, delta: 'ok done' }]);
@@ -183,7 +185,7 @@ wr(join(CX, 'prompts', 'walk-prompt.md'), 'WALK-CXPROMPT-BODY: a made-up prompt.
 
 // the real programs, pointed at the made-up server by wrappers (independent of what the import carries)
 for (const n of ['claude', 'codex']) rmSync(join(BIN, n), { force: true });
-writeFileSync(join(BIN, 'claude'), `#!/bin/sh\nexport ANTHROPIC_BASE_URL=http://127.0.0.1:${server.port}\nexec ${JSON.stringify(ccBin)} "$@"\n`, { mode: 0o755 });
+writeFileSync(join(BIN, 'claude'), `#!/bin/sh\nexport ANTHROPIC_BASE_URL=http://127.0.0.1:${server.port}\nexport ANTHROPIC_AUTH_TOKEN=made-up-token-for-the-walk\nexec ${JSON.stringify(ccBin)} "$@"\n`, { mode: 0o755 });
 writeFileSync(join(BIN, 'codex'), `#!/bin/sh\nexec ${JSON.stringify(cxBin)} -c 'model_provider="walkprov"' -c 'model_providers.walkprov={name="walkprov",base_url="http://127.0.0.1:${server.port}/v1",wire_api="responses"}' "$@"\n`, { mode: 0o755 });
 rmSync(join(BIN, 'fy'), { force: true });
 symlinkSync(join(cb, 'fy'), join(BIN, 'fy'));
@@ -224,7 +226,7 @@ const procInfo = (needle: string, ferret: string): string => {
       if (!env.some(e => e.includes(ferret))) continue;
       const names = env.map(e => e.split('=')[0] as string).filter(n => /^(WALK|ANTHROPIC|CLAUDE|CODEX|OPENAI|FY_)/.test(n)).sort();
       const walk = env.filter(e => e.startsWith('WALK_')).map(e => `${e.split('=')[0]}=${/SECRET/.test(e) ? '(set)' : e.split('=').slice(1).join('=')}`);
-      lines.push(`pid ${d}: ${mask(cmd).slice(0, 700)} | env names: ${names.join(',')} | WALK vars: ${walk.join(',') || '(none)'}`);
+      lines.push(`pid ${d}: ${mask(cmd.split(' -c ').map((p, i) => (i === 0 ? p.slice(0, 160) : p.slice(0, 70))).join(' -c ')).slice(0, 1400)} | env names: ${names.join(',')} | WALK vars: ${walk.join(',') || '(none)'}`);
     } catch { /* gone */ }
   }
   return lines.join('\n   ') || '(process not found)';
@@ -293,6 +295,7 @@ for (const [rt, harness] of runtimes) {
   const row = rows[rows.length - 1] as Row;
   out(`   requests for this ferret: ${mine.length}; side requests: ${side.length}; models asked: ${[...new Set(mine.map(r => r.model))].join(',')}`);
   out(`   process: ${proc}`);
+  if (harness === 'codex') { const t = mine[0]?.text ?? ''; const w: string[] = []; for (const re of [/sandbox[_ ]mode[^\\"]{0,120}/i, /approval[_ ]policy[^\\"]{0,140}/i, /filesystem sandboxing[^\\"]{0,200}/i, /network[ _]access[^\\"]{0,100}/i]) { const m = t.match(re); if (m !== null) w.push(m[0].replace(/\s+/g, ' ')); } out(`   the program's own words about permissions (from its first request): ${w.join(' || ') || '(none found)'}`); }
   out(`   on disk in its agent home: ${row.disk}`);
   out(`   hooks log: ${row.hooks}; status line log: ${row.status}`);
   out(`   tool names offered (last request): ${(mine[mine.length - 1]?.tools ?? []).join(',').slice(0, 600)}`);
