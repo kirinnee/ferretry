@@ -830,13 +830,16 @@ test('a covering run whose integration is green but whose performance tests fail
   }
 });
 
-test('the perf tier is a matrix of parts: any part that did not end green keeps a green integration from vouching', () => {
-  for (const [parts, status] of [
-    [['success', 'success', 'success'], 0],
-    [['success', 'skipped', 'success'], 0],
-    [['success', 'cancelled', 'success'], 1],
-    [['success', 'failure', 'success'], 1],
-    [['success', 'success', 'timed_out'], 1],
+test('the perf tier is a matrix of parts: any part that did not end green, or is missing, keeps a green integration from vouching', () => {
+  for (const [listed, total, status] of [
+    [['success', 'success', 'success'], 3, 0],
+    [['success', 'skipped', 'success'], 3, 0],
+    [['success', 'cancelled', 'success'], 3, 1],
+    [['success', 'failure', 'success'], 3, 1],
+    [['success', 'success', 'timed_out'], 3, 1],
+    // a part ABSENT from the list reads as not green, never as success
+    [['success'], 3, 1],
+    [['success', 'success'], 3, 1],
   ] as const) {
     const t = setup();
     writeFileSync(
@@ -844,11 +847,14 @@ test('the perf tier is a matrix of parts: any part that did not end green keeps 
       JSON.stringify({
         jobs: [
           { name: 'Integration Tests', conclusion: 'success' },
-          ...parts.map((conclusion, index) => ({ name: `Performance Tests (${String(index + 1)})`, conclusion })),
+          ...listed.map((conclusion, index) => ({
+            name: `Performance Tests (${String(index + 1)}/${String(total)})`,
+            conclusion,
+          })),
         ],
       }),
     );
     const result = t.run(['guard', 'success', 'skipped', 'false', '5'], { GITHUB_EVENT_NAME: 'push', ...GUARD_FAST });
-    expect(result.status, `${parts.join(',')}: ${result.stderr}`).toBe(status);
+    expect(result.status, `${listed.join(',')} of ${String(total)}: ${result.stderr}`).toBe(status);
   }
 });

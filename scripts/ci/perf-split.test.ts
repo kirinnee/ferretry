@@ -110,5 +110,4 @@ test('the nightly perf matrix lists parts 1..n and says n once: no part is left 
   expect(Number.isInteger(count) && count >= 1, 'the perf job has `parts: [n]`').toBe(true);
   expect(listed).toEqual(Array.from({ length: count }, (_, index) => index + 1));
   expect(job).toContain('FY_PERF_PART: ${{ matrix.part }}/${{ matrix.parts }}');
-  // the weights file has a row for every perf file there is, so the parts are balanced by measurement and not by the median guess
 });

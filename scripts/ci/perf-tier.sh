@@ -195,8 +195,8 @@ warnings
 slowest
 if [[ ${#twice[@]} -gt 0 ]]; then
   say "perf-failed: ${twice[*]}"
-  echo "::error title=Performance Tests::failed twice in a row on main: ${twice[*]}" >&2
-  echo "❌ perf tests failed twice: ${twice[*]}" >&2
+  echo "::error title=Performance Tests::failed, twice or not re-run (see the summary), on main: ${twice[*]}" >&2
+  echo "❌ perf tests failed (twice, or not re-run: the summary says which): ${twice[*]}" >&2
   exit 1
 fi
 say "✅ perf tests passed (after one re-run of ${#flaked[@]} file(s))"
