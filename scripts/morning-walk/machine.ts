@@ -1635,6 +1635,43 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
       },
     );
 
+  // ── S44: "Used by" on the page of a login a runtime was made FROM (4530) ─────────────────────────────────────────────────────────
+  if (wanted('S44'))
+    await rig.step(
+      'S44',
+      `USED BY: the login page of the login behind the made-automatically runtime (${STANDIN})`,
+      async api => {
+        for (const ph of both) {
+          await ph.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/settings/logins`, {
+            waitUntil: 'domcontentloaded',
+          });
+          await sleep(4000);
+          const cards = await ph.page.$$eval('a,button', els =>
+            els.map(e => (e.textContent ?? '').trim().slice(0, 40)).filter(t => t.length > 0),
+          );
+          api.seen(`[${ph.tag}] cards and buttons on the logins page: ${cards.slice(0, 30).join(' | ')}`);
+          await ph.page
+            .getByText(/API key 2|^walk$/u)
+            .first()
+            .click({ timeout: 6000 })
+            .catch(e => rig.log(`open card: ${String(e).slice(0, 80)}`));
+          await sleep(3500);
+          await ph.page
+            .getByText(/^Used by/u)
+            .first()
+            .scrollIntoViewIfNeeded({ timeout: 4000 })
+            .catch(() => undefined);
+          await sleep(1000);
+          const t = flat(await bodyText(ph));
+          const at = t.indexOf('Used by');
+          api.seen(
+            `[${ph.tag}] login page (${ph.page.url().replace(m.daemonId, '<d>')}) Used by: ${at < 0 ? '(no Used by on the page)' : t.slice(Math.max(0, at - 120), at + 260)}`,
+          );
+          api.picture(await rig.shot(ph, 'S44-used-by'));
+        }
+      },
+    );
+
   // ── S12 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
   if (wanted('S12'))
     await rig.step(
