@@ -1457,6 +1457,7 @@ async function s18(rig: Rig, w: World): Promise<void> {
         ...looks.map(l => [l, 'STREAM: 24', true] as [(typeof LOOKS)[number] | null, string, boolean]),
         [null, 'STREAM: 24 alone', false],
       ];
+      let turnNo = 0;
       for (const [look, streamMessage, counted] of runs) {
         const lookId = (look === null ? 'paint-light' : look.id) + (counted ? '' : '-heading-alone');
         const fault = (text: string): void => {
@@ -1483,7 +1484,8 @@ async function s18(rig: Rig, w: World): Promise<void> {
           await p.cdp
             .send('Page.startScreencast', { format: 'jpeg', quality: 35, everyNthFrame: 2 })
             .catch(() => undefined);
-          const sent = await rig.sayAs(m, streamer, streamMessage);
+          turnNo += 1;
+          const sent = await rig.sayAs(m, streamer, `${streamMessage} #${String(turnNo)}`);
           rig.log(`[${p.tag} ${lookId}] told the streamer to write for 24 s: exit ${sent.code}`);
           await sleep(46_000);
           await p.cdp.send('Page.stopScreencast').catch(() => undefined);
@@ -1587,6 +1589,7 @@ async function s18b(rig: Rig, w: World): Promise<void> {
     async api => {
       api.seen(STAND_IN);
       const { m } = w;
+      let streamNo = 0;
       const long = await newFerret(rig, m, 'Longchat', 'Hello. You keep a long chat.');
       await sleep(8000);
       const many = await rig.sayAs(m, long, 'MANY: 160');
@@ -1625,7 +1628,8 @@ async function s18b(rig: Rig, w: World): Promise<void> {
           await p.page.setViewportSize({ width: widthName === '390' ? 390 : 1280, height }).catch(() => undefined);
           await go(p, m, chatPath(long), 5000);
           const tag = `${widthName}x${String(height)}`;
-          const sent = await rig.sayAs(m, long, 'STREAM: 24');
+          streamNo += 1;
+          const sent = await rig.sayAs(m, long, `STREAM: 24 #b${String(streamNo)}`);
           rig.log(`[${tag}] told the long chat to stream: exit ${sent.code}`);
           await sleep(3000);
           const result = (await p.page.evaluate(SWEEP).catch(() => ({ error: 'evaluate failed' }))) as

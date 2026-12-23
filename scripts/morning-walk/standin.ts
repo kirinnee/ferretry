@@ -311,7 +311,11 @@ const words = (n: number, from: number): string =>
  * tool call (its heading, then a result), a second tool row that reads like words ("Listing project directory…"), then more text.
  * The transcript gets each block only when it ENDS (a text record, a tool_use, its tool_result); the growing part is on the pane only.
  */
+let streamNo = 0;
 const stream = async (messageId: string, seconds: number, alone = false): Promise<void> => {
+  // every streamed answer has its OWN words (a counter shifts the sentence), so the same words in two rows at once is a copy, never an earlier turn
+  streamNo += 1;
+  const base = streamNo * 7;
   const part = (seconds * 1000) / 4;
   const growth = async (total: number, from: number, ms: number): Promise<string> => {
     const end = Date.now() + ms;
@@ -326,7 +330,7 @@ const stream = async (messageId: string, seconds: number, alone = false): Promis
     liveRows = [];
     return words(total, from);
   };
-  const first = await growth(60, 0, part);
+  const first = await growth(60, base, part);
   sayBlock(messageId, first, 'tool_use');
   const tool = `toolu_${crypto.randomUUID().replaceAll('-', '').slice(0, 20)}`;
   assistant(
@@ -359,7 +363,7 @@ const stream = async (messageId: string, seconds: number, alone = false): Promis
   );
   toolResult(tool2, 'Made-up README text');
   pushRows(['● Read(README.md)', '  ⎿  Read 1 line']);
-  const second = await growth(70, 20, part);
+  const second = await growth(70, base + 20, part);
   sayBlock(messageId, second, 'end_turn');
 };
 
