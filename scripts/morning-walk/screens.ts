@@ -6004,8 +6004,12 @@ async function s48(rig: Rig, w: World): Promise<void> {
       await newFerret(rig, m, 'Finished one', 'RUN: fy signal done "all finished"');
       const stopId = await newFerret(rig, m, 'Stopped one', 'SLEEP: 600');
       await sleep(40000);
-      const stop = await rig.fy(m, ['stop', stopId, '--yes']);
+      const stop = await rig.fy(m, ['stop', stopId]);
       rig.log(`fy stop ${stopId}: exit ${String(stop.code)} ${flat(stop.out + stop.err).slice(0, 160)}`);
+      api.seen(`fy stop ${stopId}: exit ${String(stop.code)} ${flat(stop.out + stop.err).slice(0, 200)}`);
+      await sleep(20000);
+      const st = await rig.fy(m, ['status']);
+      api.seen(`fy status: ${flat(st.out + st.err).slice(0, 500)}`);
       await sleep(12000);
       for (const p of [w.phone, w.desk]) {
         const width = p.tag.includes('1280') ? '1280' : '390';
