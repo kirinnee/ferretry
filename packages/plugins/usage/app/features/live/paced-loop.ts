@@ -83,6 +83,8 @@ export interface ReadOutcome {
   readonly partial: boolean;
   /** What the daemon says the read cost (ms). Absent: the time the read took, which counts a wait for an unlock too, so it is capped. */
   readonly costMs?: number;
+  /** How many bytes the read brought, for a loop with a byte allowance (`eventBytesPerMinute`). */
+  readonly bytes?: number;
 }
 
 /** The three ways a read ends, so a page writes one word and not a record. */
@@ -92,8 +94,13 @@ export const readFailed: ReadOutcome = { changed: true, failed: true, partial: f
 export interface PacedLoopOptions {
   /** One read. Rejections count as failed. */
   readonly read: (signal: AbortSignal) => Promise<ReadOutcome>;
-  /** The wait after a read when no event comes: today's rhythm, or the slow fallback while the feed is connected. */
-  readonly fallbackMs: () => number;
+  /** The wait after a read when no event comes: today's rhythm, or the slow fallback while the feed is connected. `undefined`: no timer at all (a loop that only follows events). */
+  readonly fallbackMs: () => number | undefined;
+  /**
+   * What reads asked for by events may add, in bytes a minute: after a read of B bytes the next waits B / this per minute, so a loop
+   * of heavy reads can never add more than this however often the daemon speaks. Absent: no allowance (small reads).
+   */
+  readonly eventBytesPerMinute?: number;
   /** A page whose reads are not held (no "nothing changed" answer) keeps 50 x what a read took between reads. */
   readonly costly?: boolean;
   readonly clock?: LoopClock;
@@ -112,6 +119,7 @@ export class PacedLoop {
   #pending = false;
   #startedAt = Number.NEGATIVE_INFINITY;
   #lastMs = 0;
+  #lastBytes = 0;
   #quiet = 0;
   #retry = false;
   #reported: number | undefined;
@@ -132,6 +140,13 @@ export class PacedLoop {
     if (this.#visibility.hidden()) return;
     if (afterMs > 0) this.#arm(afterMs, false);
     else this.#run(false);
+  }
+
+  /** Hears events and reads nothing until one comes (and no timer): for a line another loop already reads on its own rhythm. */
+  listen(): void {
+    if (this.#controller !== undefined) return;
+    this.#controller = new AbortController();
+    this.#stopSeeing = this.#visibility.onChange(() => this.#seen());
   }
 
   /** Ends everything: the read in flight is aborted, no timer is left. */
@@ -167,7 +182,8 @@ export class PacedLoop {
    */
   refresh(): void {
     if (this.#controller === undefined || this.#inFlight || this.#timerByEvent || this.#timer === undefined) return;
-    this.#arm(Math.max(0, this.#startedAt + this.#options.fallbackMs() - this.#clock.now()), false);
+    const wait = this.#options.fallbackMs();
+    if (wait !== undefined) this.#arm(Math.max(0, this.#startedAt + wait - this.#clock.now()), false);
   }
 
   /** The page was hidden or shown. Hidden: no read, no timer. Shown: one read, by the gap. */
@@ -189,7 +205,11 @@ export class PacedLoop {
   /** The least wait between two reads that an event asked for. */
   #gap(): number {
     const base = this.#quiet >= 2 ? QUIET_GAP_MS : EVENT_GAP_MS;
-    return this.#options.costly === true ? Math.min(MAX_SPACING_MS, Math.max(base, COST_FACTOR * this.#lastMs)) : base;
+    const byCost =
+      this.#options.costly === true ? Math.min(MAX_SPACING_MS, Math.max(base, COST_FACTOR * this.#lastMs)) : base;
+    // The bytes allowance is not capped at 60 s on purpose: it is what keeps a heavy read from adding to what the page reads.
+    const allowance = this.#options.eventBytesPerMinute;
+    return allowance === undefined ? byCost : Math.max(byCost, (this.#lastBytes / allowance) * 60_000);
   }
 
   #clear(): void {
@@ -223,6 +243,7 @@ export class PacedLoop {
         outcome => {
           this.#retry = outcome.failed || outcome.partial;
           if (outcome.costMs !== undefined) this.#reported = outcome.costMs;
+          if (outcome.bytes !== undefined) this.#lastBytes = outcome.bytes;
           // Only a read an EVENT asked for tells a quiet ferret from a moving one.
           if (this.#byEvent) this.#quiet = outcome.changed ? 0 : this.#quiet + 1;
           else if (outcome.changed) this.#quiet = 0;
@@ -242,11 +263,10 @@ export class PacedLoop {
         if (this.#pending) {
           this.#pending = false;
           this.#arm(Math.max(0, this.#startedAt + this.#gap() - this.#clock.now()), true);
-        } else
-          this.#arm(
-            this.#retry ? Math.min(FAILED_RETRY_MS, this.#options.fallbackMs()) : this.#options.fallbackMs(),
-            false,
-          );
+        } else {
+          const wait = this.#options.fallbackMs();
+          if (wait !== undefined) this.#arm(this.#retry ? Math.min(FAILED_RETRY_MS, wait) : wait, false);
+        }
       });
   }
 }

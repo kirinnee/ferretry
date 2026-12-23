@@ -334,4 +334,46 @@ describe('usage#0 the paced loop', () => {
     expect(restingWait({ running: false, connected: true, ...today })).toBe(CONNECTED_FALLBACK_MS);
     expect(restingWait({ running: false, connected: false, ...today })).toBe(30_000);
   });
+
+  it('a loop with a byte allowance never adds more than it, however often the daemon speaks (60 ferrets: 36 KB a read, 58 KB a minute)', async () => {
+    const m = manual();
+    const starts: number[] = [];
+    const BYTES = 35_611;
+    const ALLOWANCE = 58_300;
+    const l = new PacedLoop({
+      eventBytesPerMinute: ALLOWANCE,
+      fallbackMs: () => undefined,
+      read: async () => {
+        starts.push(m.now());
+        return { ...readOk(true), bytes: BYTES };
+      },
+      clock: m.clock,
+    });
+    l.listen();
+    // The daemon speaks every 2.5 s for ten minutes, the most it ever does.
+    for (let at = 0; at < 240; at += 1) {
+      l.event();
+      await m.advance(EVENT_GAP_MS);
+    }
+    const perMinute = (starts.length * BYTES) / 10;
+    expect(perMinute).toBeLessThanOrEqual(ALLOWANCE * 1.1);
+    // And it never goes silent: a read about every 37 s.
+    expect(starts.length).toBeGreaterThan(10);
+  });
+
+  it('a listening loop reads nothing and holds no timer until an event comes, and after a read it holds none', async () => {
+    const m = manual();
+    const r = reads(m);
+    const l = new PacedLoop({ fallbackMs: () => undefined, read: r.read, clock: m.clock });
+    l.listen();
+    await m.advance(120_000);
+    expect(r.starts).toEqual([]);
+    expect(m.timers()).toBe(0);
+    l.event();
+    await m.advance(0);
+    expect(r.starts).toEqual([120_000]);
+    await m.advance(120_000);
+    expect(r.starts).toEqual([120_000]);
+    expect(m.timers()).toBe(0);
+  });
 });

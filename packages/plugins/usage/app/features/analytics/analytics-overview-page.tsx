@@ -18,6 +18,11 @@ import { Fold, FoldControls, FoldPage, RouteLink, useDataView, useDocumentVisibl
 import { type DaemonConnection, daemonFerretPath, type UsageClient } from '../../shell.ts';
 import type { LiveCost } from '../../../contract/index.ts';
 import { listenFor, PacedLoop, readFailed, readOk } from '../live/paced-loop.ts';
+
+/** One whole Insights read is about 583 KB (32 requests, measured in docs/insights-refresh.md). */
+const INSIGHTS_WHOLE_BYTES = 583_000;
+/** What events may add a minute to what the page reads on its own: 10 % of one whole read. */
+const INSIGHTS_EVENT_BYTES_PER_MINUTE = INSIGHTS_WHOLE_BYTES / 10;
 import { Segmented } from '../../shell/segmented.tsx';
 import { MetricSplit } from './analytics-cost-rows.tsx';
 import { SplitDonut } from './analytics-cool.tsx';
@@ -289,10 +294,13 @@ export function AnalyticsOverviewPage({
     return done;
   }, [range, readCosts, readWindow, refreshKey, timeZone]);
   // "Running now" alone: one cheap read of what the running ferrets cost (/v1/usage/cost), no day of figures.
+  const runningBytes = useRef(0);
   const refreshRunning = useCallback(async (): Promise<boolean> => {
     if (requestCost === undefined) return false;
     const key = refreshKeyRef.current;
     const read = await readCosts();
+    // How much this read brought: the loop spaces the next one by it (its allowance is a part of one whole read a minute).
+    runningBytes.current = JSON.stringify(read ?? []).length;
     if (!visibleRef.current || refreshKeyRef.current !== key) return false;
     let changed = false;
     setCosts(previous => {
@@ -323,20 +331,24 @@ export function AnalyticsOverviewPage({
           }
         },
       });
+      // No timer of its own: the whole read above renews the line every minute. Events only bring it forward, and what they may add is
+      // 10 % of one whole read a minute (one "Running now" read with 60 running ferrets is about 36 KB).
       const running = new PacedLoop({
         costly: true,
-        fallbackMs: () => OVERVIEW_REFRESH_MS,
+        eventBytesPerMinute: INSIGHTS_EVENT_BYTES_PER_MINUTE,
+        fallbackMs: () => undefined,
         read: async () => {
           try {
-            return readOk(await refreshRunning());
+            const changed = await refreshRunning();
+            return { ...readOk(changed), bytes: runningBytes.current };
           } catch {
             return readFailed;
           }
         },
       });
       whole.start(afterMs);
-      // The first look at the running ferrets comes with the whole read; this loop waits for its first event or its own minute.
-      running.start(OVERVIEW_REFRESH_MS);
+      // The first look at the running ferrets comes with the whole read; this loop waits for its first event.
+      running.listen();
       loops = [whole, running];
       if (events !== undefined) stops = [listenFor(events, running)];
     };

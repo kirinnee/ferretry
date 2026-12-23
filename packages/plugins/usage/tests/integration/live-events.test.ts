@@ -397,19 +397,22 @@ describe('the usage figures event over the real daemon half', () => {
     const answer = await h.request('GET', '/v1/usage/cost');
     expect(answer.status).toBe(200);
     const runningLine = JSON.stringify(answer.json()).length;
-    // Today the page reads everything (about 583 KB, 32 requests, measured in docs/insights-refresh.md) once a minute and the
-    // running line with it. With events the whole read stays at once a minute and the running line is read on top, at most once per
-    // 2.5 s (24 a minute) while ferrets move.
+    // Today one open Insights page reads about 583 KB a minute (32 requests, docs/insights-refresh.md) and the running line with it.
+    // With events the whole read is the same; the running line may be read again on an event, but its loop is held to 10 % of one
+    // whole read a minute (paced-loop.test.ts proves the loop keeps to it), so the page adds at most that.
     const whole = 583_000;
-    const today = whole;
-    const events = whole + 24 * runningLine;
+    const today = whole + runningLine;
+    const added = Math.min(24 * runningLine, whole / 10);
     console.log(
       JSON.stringify({
         runningLineBytes: runningLine,
-        todayKBPerMin: today / 1000,
-        eventsKBPerMinWorst: events / 1000,
+        todayKBPerMinute: today / 1000,
+        withEventsKBPerMinuteAtMost: (today + added) / 1000,
+        increase: `${String(Math.round((added / today) * 1000) / 10)} %`,
+        withoutAnAllowanceItWouldBeKBPerMinute: (today + 24 * runningLine) / 1000,
       }),
     );
+    expect(added / today).toBeLessThanOrEqual(0.1);
     await h.stop();
   });
 
