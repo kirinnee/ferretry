@@ -271,7 +271,7 @@ function Key({
           }
           setState({ kind: 'works', left: answer.left });
           const on = (): void => {
-            if (live.current) go({ at: 'ready', have: owner.id, tool, login: answer.login });
+            if (live.current) go({ at: 'ready', have: owner.id, tool, login: answer.login, secret: answer.secret });
           };
           made.current = { login: answer.login, secret: answer.secret, go: on };
           timer.current = setTimeout(on, WORKS_MS);
@@ -410,7 +410,11 @@ function Ready({
       answer={answer?.words}
       ferret={answer?.name === undefined ? undefined : displayCallsign(answer.name)}
       offers={offers}
-      onBack={back}
+      onBack={() => {
+        // It did not work, and another choice starts clean: a second try with the same company makes no second login.
+        if (place.secret !== undefined) void takeBack(client, place);
+        back();
+      }}
       onRetry={() => setAttempt(count => count + 1)}
       onStart={() => {
         if (answer === undefined) return;

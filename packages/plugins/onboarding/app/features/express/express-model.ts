@@ -116,7 +116,14 @@ export type Place =
   | { readonly at: 'have' }
   | { readonly at: 'plan'; readonly have: string }
   | { readonly at: 'key'; readonly have: string; readonly tool: ExpressTool }
-  | { readonly at: 'ready'; readonly have: string; readonly tool: ExpressTool; readonly login: string };
+  | {
+      readonly at: 'ready';
+      readonly have: string;
+      readonly tool: ExpressTool;
+      readonly login: string;
+      /** The NAME the key was filed under, when Express filed one: Back takes it away with its login. */
+      readonly secret?: string;
+    };
 
 export const START: Place = { at: 'start' };
 
@@ -151,7 +158,7 @@ const TOOLS: ReadonlySet<string> = new Set(Object.keys(TOOL_NAME));
 export function readPlace(raw: string | null): Place {
   if (raw === null) return START;
   try {
-    const value = JSON.parse(raw) as Partial<Record<'at' | 'have' | 'tool' | 'login', unknown>> | null;
+    const value = JSON.parse(raw) as Partial<Record<'at' | 'have' | 'tool' | 'login' | 'secret', unknown>> | null;
     if (value === null || typeof value !== 'object') return START;
     if (value.at === 'have') return { at: 'have' };
     const have = typeof value.have === 'string' ? haveOf(value.have) : undefined;
@@ -161,7 +168,13 @@ export function readPlace(raw: string | null): Place {
     if (tool === undefined || !have.tools.includes(tool)) return START;
     if (value.at === 'key') return { at: 'key', have: have.id, tool };
     if (value.at === 'ready' && typeof value.login === 'string' && value.login !== '')
-      return { at: 'ready', have: have.id, tool, login: value.login };
+      return {
+        at: 'ready',
+        have: have.id,
+        tool,
+        login: value.login,
+        ...(typeof value.secret === 'string' && value.secret !== '' ? { secret: value.secret } : {}),
+      };
     return START;
   } catch {
     return START;
