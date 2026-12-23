@@ -156,7 +156,7 @@ describe('a home a killed first boot left behind', () => {
     for (const [name, extra] of Object.entries(cases)) {
       const home = await leftover(extra);
       should(await homeMarker.inspect(home)).equal('unclaimed', name);
-      should(await serviceRefusal(home)).containEql(`${home} is not empty and has no home.json`, name);
+      should(await serviceRefusal(home)).containEql(`${home} is not empty and has no home.json`);
     }
   });
 });
