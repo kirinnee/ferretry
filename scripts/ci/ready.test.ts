@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import {
   COMPILE_SCRIPTS,
   hasRoom,
+  isSitFile,
   judge,
   notJudgedOf,
   type Part,
@@ -15,6 +16,7 @@ import {
   SKIPPED_LINE,
   slowFilesOf,
   freeGbOf,
+  greenAloneOf,
   stateOf,
 } from './ready.ts';
 
@@ -50,11 +52,39 @@ describe('the parts of one run', () => {
     expect(plain.find(p => p.id === 'knip')?.command?.slice(-2)).toEqual(['a-deadcode', 'a-deadcode-production']);
     for (const file of ['packages/cli/src/x.ts', 'packages/plugins/tidy/tests/sit/a.sit.test.ts']) {
       const asked = planParts({ ...base, changed: [file], forceSit: false }).find(p => p.id === 'sit');
-      expect(asked?.command).toEqual(['./scripts/ci/test.sh', 'sit']);
+      // SIT runs as CI's SIT leg does: compiled first (the binary the SIT files drive), then test.sh sit (CI=true, swept.sh, the pinned Codex)
+      expect(asked?.title).toBe('SIT (compiled first)');
+      expect(asked?.command?.at(-1)).toContain('./scripts/release/compile.sh && ./scripts/ci/test.sh sit');
       expect(asked?.note).toBe(`asked by ${file}`);
     }
     expect(planParts({ ...base, changed: [], forceSit: true }).find(p => p.id === 'sit')?.command).toBeDefined();
     expect(sitReason(['docs/a.md'])).toBeUndefined();
+  });
+
+  test('every test file under tests/sit asks for SIT, whatever its name (GitHub caught pane-path-snapshot.test.ts on 2026-12-23)', () => {
+    const base = { alone: ['typecheck'], full: ['a-deadcode', 'a-deadcode-production'], preflightArgs: [] };
+    const file = 'packages/plugins/codex/tests/sit/pane-path-snapshot.test.ts';
+    expect(isSitFile(file)).toBe(true);
+    expect(sitReason([file])).toBe(file);
+    const asked = planParts({ ...base, changed: [file], forceSit: false }).find(p => p.id === 'sit');
+    expect(asked?.title).toBe('SIT (compiled first)');
+    expect(asked?.command?.at(-1)).toContain('./scripts/release/compile.sh && ./scripts/ci/test.sh sit');
+    expect(asked?.note).toBe(`asked by ${file}`);
+    // the same tier test.sh counts (every *.test.ts and *.test.tsx under a tests/sit folder), nothing else
+    expect(isSitFile('packages/plugins/codex/tests/sit/helper.ts')).toBe(false);
+    expect(isSitFile('packages/plugins/codex/tests/unit/sit-like.test.ts')).toBe(false);
+    expect(isSitFile('packages/plugins/codex/tests/sit/x.test.tsx')).toBe(true);
+  });
+
+  test('a changed support file that a SIT file imports asks for SIT, and one nobody in tests/sit imports does not', () => {
+    const sit = new Map([
+      ['packages/plugins/codex/tests/sit/a.test.ts', "import { pane } from '../support/pane-rig.ts';"],
+      ['packages/plugins/codex/tests/sit/b.test.ts', "import { x } from './local.ts';"],
+    ]);
+    const used = 'packages/plugins/codex/tests/support/pane-rig.ts';
+    expect(sitReason([used], sit)).toBe(used);
+    expect(sitReason(['packages/plugins/codex/tests/support/other.ts'], sit)).toBeUndefined();
+    expect(sitReason([used])).toBeUndefined();
   });
 
   test('start beside the groups only while the 1-minute load is below the cores', () => {
@@ -247,6 +277,66 @@ describe('the first line says how the parts run', () => {
     const line = await firstLine(true);
     expect(line).not.toContain('side by side');
     expect(line).toContain('one after the other');
+  });
+});
+
+describe('what load did is said', () => {
+  test('the groups red beside others and green alone come out of the preflight log, one line each', () => {
+    const log = [
+      '✅ READY for what it judges (38 static gate(s)).',
+      '⚠️  2 group(s) were red beside others and GREEN alone (load, not the change):',
+      '   - unit group a: green alone, red beside others: x.test.ts › one (first run: red; alone: 3 tests, all green)',
+      '   - int group b: green alone, red beside others: y.test.ts › two (first run: red; alone: 5 tests, all green)',
+    ].join('\n');
+    expect(greenAloneOf(log)).toHaveLength(2);
+    expect(greenAloneOf('✅ READY: nothing red')).toEqual([]);
+  });
+});
+
+describe('a preflight that must be alone', () => {
+  test('the other parts start at once on a full server, end first, and only then is it told it is alone', async () => {
+    const flag = join(mkdtempSync(join(tmpdir(), 'ready-alone-')), 'tsc-ended');
+    const parts: Part[] = [
+      // asks to be alone, waits for the quiet file, and is green only when tsc had ended before it was told
+      part(
+        'preflight',
+        `touch "$FY_READY_QUIET_DIR/preflight-waits"; for i in $(seq 1 400); do [ -e "$FY_READY_QUIET_DIR/quiet" ] && break; sleep 0.05; done; test -f ${flag} && echo "✅ READY"`,
+        { mustSay: /✅ READY/u },
+      ),
+      part('tsc', `sleep 0.6; : > ${flag}`),
+    ];
+    const run = await runParts(parts, { ...rig(), load: () => 99 });
+    expect(run.verdict.ok).toBe(true);
+  });
+
+  test('a part that could not even start counts as ended: the preflight is told it is alone, it does not wait for its whole limit', async () => {
+    const parts: Part[] = [
+      part(
+        'preflight',
+        `touch "$FY_READY_QUIET_DIR/preflight-waits"; for i in $(seq 1 400); do [ -e "$FY_READY_QUIET_DIR/quiet" ] && break; sleep 0.05; done; test -e "$FY_READY_QUIET_DIR/quiet" && echo "✅ READY"`,
+        { mustSay: /✅ READY/u },
+      ),
+      // a command that does not exist: Bun.spawn throws, the part leaves no result
+      { id: 'sit', title: 'SIT', start: 'beside', command: ['/no/such/ready-test-command'] },
+    ];
+    const run = await runParts(parts, { ...rig(), load: () => 99 });
+    expect(run.verdict.red).toEqual(['sit']);
+  });
+
+  test('a check whose preflight never asks writes neither file: it adds no second', async () => {
+    const run = await runParts(allGreen(), rig());
+    expect(run.verdict.ok).toBe(true);
+    expect(existsSync(join(run.dir, 'preflight-waits'))).toBe(false);
+    expect(existsSync(join(run.dir, 'quiet'))).toBe(false);
+  });
+
+  test('FY_READY_SERIAL gives the preflight no quiet folder: nothing runs beside it, so it waits for nothing', async () => {
+    const lines: string[] = [];
+    const run = await runParts(
+      [part('preflight', 'test -z "${FY_READY_QUIET_DIR:-}" && echo "✅ READY"', { mustSay: /✅ READY/u })],
+      { ...rig(), serial: true, log: line => lines.push(line) },
+    );
+    expect(run.verdict.ok).toBe(true);
   });
 });
 
