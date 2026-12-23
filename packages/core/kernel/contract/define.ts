@@ -399,16 +399,27 @@ export function judgeLoosening<Shape>(
  * a plugin's own write, and never of a removal (`after` is always there).
  */
 export function judgeHeldForAgents<Shape>(
-  def: { heldForAgents?(before: Shape | undefined, after: Shape): readonly string[] },
+  def: { heldForAgents?(before: Shape | undefined, after: Shape | undefined): readonly HeldWords[] },
   before: Shape | undefined,
-  after: Shape,
-): readonly string[] {
+  after: Shape | undefined,
+): readonly HeldWords[] {
   if (def.heldForAgents === undefined) return [];
   try {
     return def.heldForAgents(before, after);
   } catch {
-    return ['This edit could not be judged, so it waits for the owner.'];
+    const words = 'This edit could not be judged, so it waits for the owner.';
+    return [{ words, plain: words }];
   }
+}
+
+/**
+ * One hold a def says for agents, twice: `words` is what will start or be reached (the program and its arguments, an
+ * address); `plain` is the program and nothing else, for when the kernel's masking will not clear `words` (a value in it
+ * may be a credential). The kernel adds the file to `plain`; neither carries a secret's value.
+ */
+export interface HeldWords {
+  readonly words: string;
+  readonly plain: string;
 }
 
 interface ConfigBase<Shape> {
@@ -425,7 +436,7 @@ interface ConfigBase<Shape> {
    * removal are never asked, so a def whose owner paths must stay as they are (no passkey, no prompt) says its hold here
    * and keeps `loosens: neverLoosens`. Method syntax on purpose, as `loosens`.
    */
-  heldForAgents?(before: Shape | undefined, after: Shape): readonly string[];
+  heldForAgents?(before: Shape | undefined, after: Shape | undefined): readonly HeldWords[];
   /**
    * What a file that checks says is "not active yet": a key it may still NAME (so no file is refused) that nothing acts on.
    * `fy config check` shows each sentence as a warning on that file. Given the file as written, before defaults; never throws.
@@ -483,7 +494,7 @@ export function defineConfig<Shape>(spec: {
    * throws on it is held for the owner (`judgeLoosening`), so an older inline one fails closed.
    */
   loosens(before: Shape | undefined, after: Shape): readonly string[];
-  heldForAgents?(before: Shape | undefined, after: Shape): readonly string[];
+  heldForAgents?(before: Shape | undefined, after: Shape | undefined): readonly HeldWords[];
   notes?(written: unknown): readonly string[];
   readonly personOnly?: true;
   readonly credentialRecords?: true;
@@ -495,7 +506,7 @@ export function defineConfig<Shape>(spec: {
   readonly schema: z.ZodType<Shape>;
   readonly axis: CapabilityAxis;
   loosens(before: Shape | undefined, after: Shape): readonly string[];
-  heldForAgents?(before: Shape | undefined, after: Shape): readonly string[];
+  heldForAgents?(before: Shape | undefined, after: Shape | undefined): readonly HeldWords[];
   notes?(written: unknown): readonly string[];
   readonly personOnly?: true;
   readonly credentialRecords?: true;

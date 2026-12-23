@@ -1,15 +1,16 @@
 /**
- * What an AGENT's write of `config/mcp/<name>.yaml` is held for. An MCP server is a program (`command`, `args`, `env`)
- * or an address (`url`) that starts or is reached in every ferret that uses it, so a ferret that adds or changes one
- * writes code the owner has not seen. The hold is the kernel's `heldForAgents`: asked for an agent's write and for a text
- * that reached the disk unacknowledged (a hand edit, a copied file), never for the owner's own ways in (the app's MCP
- * page, `fy mcp add`, an import, a catalogue or registry install), which write on the owner's behalf and are
- * acknowledged. A removal is never asked. Pure and total.
+ * What an AGENT's write of `config/mcp/<name>.yaml` is held for. An MCP server is a program (`command`, `args`, `env`) or
+ * an address (`url`) that starts or is reached in every ferret that uses it, so a ferret that adds or changes one writes
+ * code the owner has not seen. The strict shape: EVERY add or change waits (a removed variable, an `everywhere` or `pinned`
+ * switch, a scope, a sign-in included); only deleting the whole file passes (a removal is never asked) and an edit that
+ * changes nothing. The hold is the kernel's `heldForAgents`: asked for an agent's write, for a text that reached the disk
+ * unacknowledged, for a plugin write by a caller not proved to be a person and for a set of files, never for the owner's
+ * own ways in, which write on the owner's behalf. Pure and total.
  *
- * The sentence says WHAT WILL START: the command and its arguments, the address's host only (a path or a query may carry
- * a token), the NAMES of the environment variables set (never a value), and where it applies. The file's own path is on
- * the Request the owner reads.
+ * The kernel masks `words` with its own rules before anyone reads them; when it will not clear them it shows `plain`
+ * and the file. Neither carries an environment value: only the NAMES set or removed.
  */
+import type { HeldWords } from '@ferretry/kernel/contract';
 import type { McpItem } from './wire.ts';
 
 /** How much of a command line a sentence shows before it says it was cut; the owner's file view shows the whole. */
@@ -29,34 +30,36 @@ function addressHost(address: string): string {
   }
 }
 
-/** The environment variable names the edit adds or changes: a name only taken away is a narrowing and is not listed. */
-const changedEnvNames = (before: McpItem | undefined, after: McpItem): readonly string[] =>
-  Object.entries(after.env ?? {})
-    .filter(([name, value]) => before?.env?.[name] !== value)
-    .map(([name]) => name);
+/** The program a command line names: its first word when that is a plain program name or path, else "a command". */
+export function programWord(commandLine: string): string {
+  const first = commandLine.trim().split(/\s+/u)[0] ?? '';
+  return /^[\w./+@-]{1,80}$/u.test(first) ? `\`${first}\`` : 'a command';
+}
 
-/** Whether what is started or reached differs: the command and its words, or the address with its sign-in. */
-const startsSomethingElse = (before: McpItem | undefined, after: McpItem): boolean =>
-  before === undefined ||
-  before.command !== after.command ||
-  JSON.stringify(before.args ?? null) !== JSON.stringify(after.args ?? null) ||
-  before.url !== after.url ||
-  before.auth !== after.auth ||
-  JSON.stringify(before.oauth ?? null) !== JSON.stringify(after.oauth ?? null);
+const listed = (names: readonly string[]): string =>
+  `${names.slice(0, ENV_NAMES_SHOWN).join(', ')}${names.length > ENV_NAMES_SHOWN ? ` and ${String(names.length - ENV_NAMES_SHOWN)} more` : ''}`;
 
-/** The words for one held MCP server edit; empty when the edit starts nothing new (a description, a pin, a removal of a variable). */
-export function mcpItemAgentHeld(before: McpItem | undefined, after: McpItem): readonly string[] {
-  const names = changedEnvNames(before, after);
-  const wider = after.everywhere === true && before?.everywhere !== true;
-  if (!startsSomethingElse(before, after) && names.length === 0 && !wider) return [];
+/** The words for one held MCP server edit; empty only when nothing changed. */
+export function mcpItemAgentHeld(before: McpItem | undefined, after: McpItem | undefined): readonly HeldWords[] {
+  // Removing a server takes a program away: it passes at once (lizzette's correction keeps this one, and only this one).
+  if (after === undefined) return [];
+  if (before !== undefined && JSON.stringify(before) === JSON.stringify(after)) return [];
+  const lead = before === undefined ? 'a new' : 'a changed';
   const what =
     after.command !== undefined
       ? `will start \`${cut([after.command, ...(after.args ?? [])].join(' '), COMMAND_SHOWN)}\``
       : `will connect to ${addressHost(after.url ?? '')} (its path and query are in the file)`;
-  const env =
-    names.length === 0
-      ? ''
-      : ` with ${names.slice(0, ENV_NAMES_SHOWN).join(', ')}${names.length > ENV_NAMES_SHOWN ? ` and ${String(names.length - ENV_NAMES_SHOWN)} more` : ''} set in its environment (the values are in the file)`;
+  const set = Object.keys(after.env ?? {});
+  const removed = Object.keys(before?.env ?? {}).filter(name => after.env?.[name] === undefined);
+  const env = [
+    set.length === 0 ? '' : ` with ${listed(set)} set in its environment (the values are in the file)`,
+    removed.length === 0 ? '' : `, no longer setting ${listed(removed)}`,
+  ].join('');
   const where = after.everywhere === true ? ' in every ferret on this machine' : ' in each ferret that uses it';
-  return [`${before === undefined ? 'a new' : 'a changed'} MCP server ${what}${env}${where}`];
+  return [
+    {
+      words: `${lead} MCP server ${what}${env}${where}`,
+      plain: `${lead} MCP server that ${after.command !== undefined ? `starts the program ${programWord(after.command)}` : `reaches ${addressHost(after.url ?? '')}`}`,
+    },
+  ];
 }

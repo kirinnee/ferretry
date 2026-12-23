@@ -191,6 +191,8 @@ export function configRoutes(sources: ConfigRouteSources): Readonly<{
       try {
         outcome = await writerOrFail().write(target, request.text, {
           confirmedLoosening: verdict.mayLoosen === true,
+          // Gate admitted the call to a route that changes a file: a person's (never a ferret's).
+          byPerson: true,
           // A passkey proof is taken only by an edit that really loosens, atomically (one proof, one loosening).
           ...(claim === undefined ? {} : { judge: () => claim() }),
           ...(ifMatch === undefined ? {} : { ifMatch }),
@@ -262,6 +264,7 @@ export function configRoutes(sources: ConfigRouteSources): Readonly<{
       try {
         const removed = await writerOrFail().remove(target, {
           confirmedLoosening: verdict.mayLoosen === true,
+          byPerson: true,
           ifMatch,
         });
         outcome = removed;

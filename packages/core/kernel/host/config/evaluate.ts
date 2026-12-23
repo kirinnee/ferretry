@@ -19,7 +19,8 @@
  * Pure: the caller reads the file and the accepted record, and stores the next record.
  */
 import type { AnyConfigDef as ConfigDef } from './claims.ts';
-import { judgeHeldForAgents, judgeLoosening } from '../../contract/define.ts';
+import { judgeLoosening } from '../../contract/define.ts';
+import { heldForAgentsSentences } from './held-for-agents.ts';
 import { addedSecretReferenceSentences } from '../secrets.ts';
 import { type ConfigIssue, checkConfigText } from './check.ts';
 
@@ -155,7 +156,11 @@ export function evaluateConfig(input: EvaluateInput): EvaluatedConfig {
     // A file that was in effect and is gone: a deletion, which is an edit to the defaults.
     const defaults = defaultsOf(def);
     // judged even with no defaults: `after` is `undefined`, so a deletion can be a loosening (K5)
-    const sentences = judgeLoosening(def, previous.value, defaults);
+    // What a def holds for an agent is asked of a deletion nobody acknowledged too: a removed guard (a hook, a rule) is a loosening.
+    const sentences = [
+      ...judgeLoosening(def, previous.value, defaults),
+      ...heldForAgentsSentences(def, path, previous.value, undefined),
+    ];
     if (sentences.length > 0)
       return kept('pending', previous, [], {
         etag: heldRemovalEtag(text => input.digest(text), previous.text, sentences),
@@ -175,7 +180,7 @@ export function evaluateConfig(input: EvaluateInput): EvaluatedConfig {
     // and a plugin's own are acknowledged, so a text that reaches here unacknowledged is a hand edit, a copy, or an agent's.
     const sentences = [
       ...judgeLoosening(def, previous?.value, checked.value),
-      ...judgeHeldForAgents(def, previous?.value, checked.value),
+      ...heldForAgentsSentences(def, path, previous?.value, checked.value),
       ...addedSecretReferenceSentences(previous?.value, checked.value),
     ];
     if (sentences.length > 0) return kept('pending', previous, [], { etag, sentences });

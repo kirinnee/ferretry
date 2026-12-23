@@ -165,22 +165,33 @@ describe('an agent writes an MCP server through config_write', () => {
     expect(inEffect(w.files, MCP, MCP_PATH)).toBeUndefined();
   });
 
-  test('the same text again, or a change that starts nothing new, is in effect at once', async () => {
+  test('only the very same text is in effect at once; EVERY other change waits, a narrowing too', async () => {
     const w = world();
     await w.files.reload();
-    await ownerPuts(w.files, MCP, MCP_PATH, `${BASE_MCP}env:\n  EXTRA: one\n`);
-    expect((await write(w, `${BASE_MCP}env:\n  EXTRA: one\n`)).summary).toBe(`Wrote ${MCP_PATH}; it is in effect.`);
-    // a variable taken away, and `pinned` (which loads tools, starts nothing): a narrowing and a metadata change
-    expect((await write(w, BASE_MCP)).summary).toBe(`Wrote ${MCP_PATH}; it is in effect.`);
-    expect((await write(w, `${BASE_MCP}pinned: true\n`)).summary).toBe(`Wrote ${MCP_PATH}; it is in effect.`);
-    expect(w.files.held()).toEqual([]);
+    await ownerPuts(w.files, MCP, MCP_PATH, `${BASE_MCP}env:\n  EXTRA: one\neverywhere: true\n`);
+    expect((await write(w, `${BASE_MCP}env:\n  EXTRA: one\neverywhere: true\n`)).summary).toBe(
+      `Wrote ${MCP_PATH}; it is in effect.`,
+    );
+    for (const [what, narrower] of [
+      ['a removed environment variable', `${BASE_MCP}everywhere: true\n`],
+      ['\`everywhere\` turned off', `${BASE_MCP}env:\n  EXTRA: one\n`],
+      ['a pin', `${BASE_MCP}env:\n  EXTRA: one\neverywhere: true\npinned: true\n`],
+    ] as const) {
+      const answer = await write(w, narrower);
+      expect(answer.summary).toContain('a changed MCP server');
+      expect(w.files.held().map(held => held.path)).toEqual([MCP_PATH]);
+      expect(what.length).toBeGreaterThan(0);
+      await w.files.discard(w.files.held()[0]?.id ?? '');
+    }
   });
 
-  test('turning `everywhere` off is a narrowing and is in effect at once', async () => {
+  test('a removed environment variable is named, and its value never is', async () => {
     const w = world();
     await w.files.reload();
-    await ownerPuts(w.files, MCP, MCP_PATH, `${BASE_MCP}everywhere: true\n`);
-    expect((await write(w, BASE_MCP)).summary).toBe(`Wrote ${MCP_PATH}; it is in effect.`);
+    await ownerPuts(w.files, MCP, MCP_PATH, `${BASE_MCP}env:\n  GONE: secret-looking-but-plain-value\n`);
+    const answer = await write(w, BASE_MCP);
+    expect(answer.summary).toContain('no longer setting GONE');
+    expect(answer.summary).not.toContain('plain-value');
   });
 });
 
@@ -213,18 +224,28 @@ describe('an agent writes a Claude Code hook through config_write', () => {
     expect(inEffect(w.files, HOOKS, HOOK_PATH)).toEqual(before);
   });
 
-  test('taking hooks away, a description, and the same text are in effect at once', async () => {
+  test('only a description and the very same hooks are in effect at once', async () => {
     const w = world();
     await w.files.reload();
-    await ownerPuts(
-      w.files,
-      HOOKS,
-      HOOK_PATH,
-      `${BASE_HOOK}  Start:\n    - hooks:\n        - type: command\n          command: ./warm.sh\n`,
-    );
+    await ownerPuts(w.files, HOOKS, HOOK_PATH, BASE_HOOK);
     expect((await write(w, BASE_HOOK)).summary).toBe(`Wrote ${HOOK_PATH}; it is in effect.`);
     expect((await write(w, `description: why\n${BASE_HOOK}`)).summary).toBe(`Wrote ${HOOK_PATH}; it is in effect.`);
     expect(w.files.held()).toEqual([]);
+  });
+
+  test('TAKING HOOKS AWAY waits too: an entry taken out and an event dropped (a guard may go)', async () => {
+    const w = world();
+    await w.files.reload();
+    const two = `${BASE_HOOK}  Start:\n    - hooks:\n        - type: command\n          command: ./warm.sh\n`;
+    await ownerPuts(w.files, HOOKS, HOOK_PATH, two);
+    const answer = await write(w, BASE_HOOK);
+    expect(answer.summary).toContain('takes hooks');
+    expect(w.files.held().map(held => held.path)).toEqual([HOOK_PATH]);
+    // the launch input still carries the approved list, both events
+    expect(JSON.stringify(inEffect(w.files, HOOKS, HOOK_PATH))).toContain('./warm.sh');
+    const restarted = w.restart();
+    await restarted.reload();
+    expect(JSON.stringify(inEffect(restarted, HOOKS, HOOK_PATH))).toContain('./warm.sh');
   });
 });
 
@@ -267,14 +288,14 @@ describe('a text that reaches the disk without anybody acknowledging it (a hand 
 });
 
 describe('the owner’s own ways in are not held, and ask no passkey they did not ask before', () => {
-  test('the owner’s write (the app, fy, PUT /v1/config/file) with no confirmation is in effect and nothing is asked', async () => {
+  test('the owner’s route write (the app, fy, PUT /v1/config/file: admitted as a person) with no confirmation is in effect and nothing is asked', async () => {
     const w = world();
     await w.files.reload();
     for (const [declared, path, text] of [
       [MCP, MCP_PATH, BASE_MCP],
       [HOOKS, HOOK_PATH, BASE_HOOK],
     ] as const) {
-      const result = await w.files.write(declared.plugin, declared.def, nameOf(path), text, {});
+      const result = await w.files.write(declared.plugin, declared.def, nameOf(path), text, { byPerson: true });
       expect(result.kind).toBe('applied');
     }
     expect(w.asked).toEqual([]);
@@ -294,14 +315,48 @@ describe('the owner’s own ways in are not held, and ask no passkey they did no
     expect(w.asked.every(question => question.agentCall === true && question.sentences.length === 0)).toBe(true);
   });
 
-  test('removing a server or a hook is never held, by anybody', async () => {
+  test('removing an MCP server goes through at once, whoever asks; deleting a hooks file waits for a ferret and anyone not proved a person', async () => {
     const w = world('ferret');
     await w.files.reload();
     await ownerPuts(w.files, MCP, MCP_PATH, BASE_MCP);
     await ownerPuts(w.files, HOOKS, HOOK_PATH, BASE_HOOK);
     expect((await w.files.remove(MCP.plugin, MCP.def, nameOf(MCP_PATH), {})).kind).toBe('applied');
-    expect((await w.files.remove(HOOKS.plugin, HOOKS.def, nameOf(HOOK_PATH), {})).kind).toBe('applied');
+    expect((await w.files.remove(HOOKS.plugin, HOOKS.def, nameOf(HOOK_PATH), {})).kind).toBe('held');
+    expect(w.files.held().map(held => held.path)).toEqual([HOOK_PATH]);
+  });
+
+  test('a person’s own delete of a hooks file (the owner’s route) is in effect and asks nothing', async () => {
+    const w = world('person');
+    await w.files.reload();
+    await ownerPuts(w.files, HOOKS, HOOK_PATH, BASE_HOOK);
+    expect(
+      (await w.files.remove(HOOKS.plugin, HOOKS.def, nameOf(HOOK_PATH), { byPerson: true, confirmedLoosening: true }))
+        .kind,
+    ).toBe('applied');
     expect(w.files.held()).toEqual([]);
+  });
+
+  test('a ferret deletes the guarding hook file: it waits, and the LAUNCH input keeps the approved hook, also after a restart', async () => {
+    const w = world('ferret');
+    await w.files.reload();
+    await ownerPuts(w.files, HOOKS, HOOK_PATH, BASE_HOOK);
+    const result = await w.files.remove(HOOKS.plugin, HOOKS.def, nameOf(HOOK_PATH), {});
+    expect(result.kind).toBe('held');
+    expect(JSON.stringify(inEffect(w.files, HOOKS, HOOK_PATH))).toContain('echo done');
+    const restarted = w.restart();
+    await restarted.reload();
+    expect(JSON.stringify(inEffect(restarted, HOOKS, HOOK_PATH))).toContain('echo done');
+    expect(restarted.held().map(held => held.path)).toEqual([HOOK_PATH]);
+  });
+
+  test('a hooks file deleted on the disk by hand is held at the next load and the approved hook stays in the launch input', async () => {
+    const w = world('person');
+    await w.files.reload();
+    await ownerPuts(w.files, HOOKS, HOOK_PATH, BASE_HOOK);
+    await w.fs.remove(`${HOME}/config/${HOOK_PATH}`);
+    await w.files.reload();
+    expect(w.files.held().map(held => held.path)).toEqual([HOOK_PATH]);
+    expect(JSON.stringify(inEffect(w.files, HOOKS, HOOK_PATH))).toContain('echo done');
   });
 });
 
@@ -345,5 +400,36 @@ describe('who calls decides, not which door: a plugin’s write by anything but 
       .writeAsCaller(MCP.def as never, nameOf(MCP_PATH), { patch: { command: 'other' } });
     expect(outcome.kind).toBe('held');
     expect(inEffect(other, MCP, MCP_PATH)).toEqual(before);
+  });
+});
+
+describe('the ONE rule: a caller that is not proved to be a person counts as a ferret, whichever door', () => {
+  test('a write that carries no proof at all is held', async () => {
+    const w = world('person');
+    await w.files.reload();
+    const result = await w.files.write(MCP.plugin, MCP.def, nameOf(MCP_PATH), BASE_MCP, {});
+    expect(result.kind).toBe('held');
+    expect(inEffect(w.files, MCP, MCP_PATH)).toBeUndefined();
+  });
+
+  for (const caller of ['ferret', 'job', 'throws'] as const)
+    test(`a plugin's plain write, an owner-patch and a SET of files by ${caller} are held`, async () => {
+      const w = world(caller);
+      await w.files.reload();
+      const port = w.files.port(MCP.plugin);
+      expect((await port.write(MCP.def as never, nameOf(MCP_PATH), BASE_MCP)).kind).toBe('held');
+      const set = await port.writeAll([{ def: MCP.def as never, name: 'second', edit: BASE_MCP }] as never);
+      expect(set.kind).not.toBe('written');
+      expect(inEffect(w.files, MCP, 'mcp/second.yaml')).toBeUndefined();
+    });
+
+  test('the same three doors by a person are in effect', async () => {
+    const w = world('person');
+    await w.files.reload();
+    const port = w.files.port(MCP.plugin);
+    expect((await port.write(MCP.def as never, nameOf(MCP_PATH), BASE_MCP)).kind).toBe('written');
+    const set = await port.writeAll([{ def: MCP.def as never, name: 'second', edit: BASE_MCP }] as never);
+    expect(set.kind).toBe('written');
+    expect(w.files.held()).toEqual([]);
   });
 });

@@ -144,6 +144,7 @@ export function pluginSwitchRoute(sources: PluginSwitchSources): {
       const claim = verdict.claimLoosening;
       const outcome = await writer.write(target, edit.text, {
         confirmedLoosening: verdict.mayLoosen === true,
+        byPerson: true,
         // A passkey proof is taken only by an edit that really loosens, atomically (one proof, one loosening).
         ...(claim === undefined ? {} : { judge: () => claim() }),
         ...(file === undefined || !file.exists ? {} : { ifMatch: file.etag }),

@@ -48,7 +48,8 @@ import type {
   Log,
   StatePort,
 } from '../../contract/index.ts';
-import { judgeHeldForAgents, judgeLoosening } from '../../contract/define.ts';
+import { judgeLoosening } from '../../contract/define.ts';
+import { heldForAgentsSentences } from './held-for-agents.ts';
 import { StoreDamagedError } from '../state/errors.ts';
 import type { HostFs } from '../state/host-fs.ts';
 import { createStatePort } from '../state/state-port.ts';
@@ -142,6 +143,12 @@ export interface ConfigWriteOptions {
    */
   readonly judgeCallerIsPerson?: () => boolean;
   /**
+   * Set by the kernel's OWN owner routes only (`PUT /v1/config/file`, the plugin switch) after Gate admitted the call as a
+   * person: Gate never admits a ferret to a route that changes a file. It is what `heldForAgents` takes as proof of a person
+   * where the write carries no `judgeCallerIsPerson`. A write with neither is not proved, so it counts as a ferret's.
+   */
+  readonly byPerson?: true;
+  /**
    * The plugin's OWN write (`kernel.config.write`): an edit that adds a `${secret:NAME}` reference is held for the
    * owner, and neither Gate's judge nor anything else confirms it (NN2). The owner's writer never sets it.
    */
@@ -156,6 +163,9 @@ export interface ConfigWriteOptions {
 }
 
 /** A write whose `${secret:NAME}` additions only the owner may make: a plugin's own, or an agent's. */
+/** The part of a write's options that says who is calling: all `heldForAgents` reads. */
+type CallerProof = Pick<ConfigWriteOptions, 'byAgent' | 'byPerson' | 'judgeCallerIsPerson'>;
+
 const untrustedWrite = (writeOptions: Pick<ConfigWriteOptions, 'byPlugin' | 'byAgent'>): boolean =>
   writeOptions.byPlugin === true || writeOptions.byAgent === true;
 
@@ -840,6 +850,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
           await write(pluginId, def as ConfigDef, name, edit, {
             byPlugin: true,
             judge: ownJudge(pluginId, () => pathOf(pluginId, def as ConfigDef, name)),
+            judgeCallerIsPerson: personJudge(pluginId, () => pathOf(pluginId, def as ConfigDef, name)),
             ...(writeOptions.ifMatch === undefined ? {} : { ifMatch: writeOptions.ifMatch }),
           }),
         ),
@@ -866,12 +877,14 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
           await writeAsOwner(pluginId, def as ConfigDef, name, edit, {
             byPlugin: true,
             judge: ownJudge(pluginId, () => pathOf(pluginId, def as ConfigDef, name)),
+            judgeCallerIsPerson: personJudge(pluginId, () => pathOf(pluginId, def as ConfigDef, name)),
             ...(writeOptions.ifMatch === undefined ? {} : { ifMatch: writeOptions.ifMatch }),
           }),
         ),
       remove: async (def, name, writeOptions = {}): Promise<ConfigWriteOutcome> =>
         await removeOutcome(pluginId, def as ConfigDef, name, {
           judge: ownJudge(pluginId, () => pathOf(pluginId, def as ConfigDef, name)),
+          judgeCallerIsPerson: personJudge(pluginId, () => pathOf(pluginId, def as ConfigDef, name)),
           ...(writeOptions.ifMatch === undefined ? {} : { ifMatch: writeOptions.ifMatch }),
           ...(writeOptions.refuseIfHeld === true ? { refuseIfHeld: true as const } : {}),
         }),
@@ -879,6 +892,9 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
       writeAll: async documents =>
         await writeAll(pluginId, documents, {
           byPlugin: true,
+          judgeCallerIsPerson: personJudge(pluginId, () =>
+            documents.map(item => claimOf(item.def as ConfigDef)).join(','),
+          ),
           judge: (path, sentences, removal) => ownJudge(pluginId, () => path)(sentences, removal),
         }),
     };
@@ -989,15 +1005,18 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
    */
   const heldForAgentsOf = (
     def: ConfigDef,
+    path: string,
     before: unknown,
     after: unknown,
-    writeOptions: ConfigWriteOptions,
+    writeOptions: CallerProof,
     always: boolean,
   ): readonly string[] => {
-    const sentences = judgeHeldForAgents(def, before, after);
+    const sentences = heldForAgentsSentences(def, path, before, after);
     if (sentences.length === 0) return [];
     if (always || writeOptions.byAgent === true) return sentences;
-    if (writeOptions.judgeCallerIsPerson === undefined) return [];
+    if (writeOptions.byPerson === true) return [];
+    // A caller that is not PROVED to be a person counts as a ferret: no proof, no pass.
+    if (writeOptions.judgeCallerIsPerson === undefined) return sentences;
     try {
       return writeOptions.judgeCallerIsPerson() === true ? [] : sentences;
     } catch {
@@ -1097,7 +1116,9 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     // What a def holds for an AGENT (`heldForAgents`: a program that would start in every new ferret) is asked of an agent's
     // write, and of a whole text over a file with something waiting, as the references above are: the owner's own write and
     // a plugin's own write on the owner's behalf are never asked it, so their paths need no passkey they did not need.
-    const program = unchanged ? [] : heldForAgentsOf(def, before, checked.value, writeOptions, wholeOverWaiting);
+    const program = unchanged
+      ? []
+      : heldForAgentsOf(def, slot.path, before, checked.value, writeOptions, wholeOverWaiting);
     const other = unchanged ? [] : [...judgeLoosening(def, before, checked.value), ...program];
     const loosens = [...other, ...added];
     // The caller's own write only (`judgeSecretAdds`): a secret reference goes into effect when the ambient call is the
@@ -1331,7 +1352,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     const unchanged = digest(effectiveText) === inEffect?.etag;
     const added =
       unchanged || !untrustedWrite(writeOptions) ? [] : addedSecretReferenceSentences(before, effective.value);
-    const program = unchanged ? [] : heldForAgentsOf(def, before, effective.value, writeOptions, false);
+    const program = unchanged ? [] : heldForAgentsOf(def, slot.path, before, effective.value, writeOptions, false);
     const other = unchanged ? [] : [...judgeLoosening(def, before, effective.value), ...program];
     const loosens = [...other, ...added];
     // The owner's yes to a secret reference covers ONLY a reference the patch itself introduces: one the held version
@@ -1410,8 +1431,14 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
       const current = settled.get(slot.path);
       const defaults = defaultsOf(def);
       // A deletion is judged even with no defaults: `after` is then `undefined` (K5).
+      const program =
+        current?.evaluated.inEffect === undefined
+          ? []
+          : heldForAgentsOf(def, slot.path, current.evaluated.value, undefined, writeOptions, false);
       const sentences =
-        current?.evaluated.inEffect === undefined ? [] : judgeLoosening(def, current.evaluated.value, defaults);
+        current?.evaluated.inEffect === undefined
+          ? []
+          : [...judgeLoosening(def, current.evaluated.value, defaults), ...program];
       const confirmed =
         writeOptions.confirmedLoosening === true || (sentences.length > 0 && askJudge(writeOptions, sentences, true));
       // Asked to refuse rather than hold: decided by this one judgement, before the disk is touched.
@@ -1466,6 +1493,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     slot: Slot,
     document: ConfigWriteAllDocument,
     untrusted: boolean,
+    writeOptions: CallerProof,
   ): Promise<{ readonly verdict: DocumentVerdict; readonly planned?: Planned }> => {
     const { def } = slot.declaration;
     const ref = { path: slot.path, ...(slot.name === undefined ? {} : { name: slot.name }) };
@@ -1492,7 +1520,13 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     const { edit } = document;
     if (typeof edit === 'object' && 'remove' in edit) {
       // A removal is judged against the defaults, as `remove` judges it (K5).
-      const loosens = entry?.evaluated.inEffect === undefined ? [] : judgeLoosening(def, before, defaultsOf(def));
+      const loosens =
+        entry?.evaluated.inEffect === undefined
+          ? []
+          : [
+              ...judgeLoosening(def, before, defaultsOf(def)),
+              ...heldForAgentsOf(def, slot.path, before, undefined, writeOptions, false),
+            ];
       return {
         verdict: { kind: 'ready', document: ref, removal: true, loosens, added: [] },
         planned: { slot, text: undefined, checked: undefined, prior, stored },
@@ -1508,7 +1542,9 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     const unchanged = digest(text) === entry?.evaluated.inEffect?.etag;
     const references = unchanged ? [] : addedSecretReferenceSentences(before, checked.value);
     const added = untrusted ? references : [];
-    const widened = unchanged ? [] : judgeLoosening(def, before, checked.value);
+    // What the def holds for an agent, asked of this set's caller as a single write's is (a caller not proved a person is held).
+    const program = unchanged ? [] : heldForAgentsOf(def, slot.path, before, checked.value, writeOptions, false);
+    const widened = unchanged ? [] : [...judgeLoosening(def, before, checked.value), ...program];
     // Made over a text that does not check: what still loosens may be a line of that text nobody was shown. A held set is
     // written nowhere, so there would be nothing to confirm: it is refused until the file is settled, as over a held edit.
     if (prior !== undefined && entry?.evaluated.state === 'invalid' && widened.length + references.length > 0)
@@ -1541,7 +1577,14 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
       // Every document checked before ANY is written: the first one refused or stale is the set's answer.
       const plans: { readonly verdict: DocumentVerdict; readonly planned?: Planned }[] = [];
       for (const [index, slot] of slots.entries())
-        plans.push(await planDocument(slot, documents[index] as ConfigWriteAllDocument, untrustedWrite(writeOptions)));
+        plans.push(
+          await planDocument(
+            slot,
+            documents[index] as ConfigWriteAllDocument,
+            untrustedWrite(writeOptions),
+            writeOptions,
+          ),
+        );
       const stop = firstStop(plans.map(plan => plan.verdict));
       if (stop !== undefined) return stop;
       const ready = plans.map(plan => plan.verdict as Extract<DocumentVerdict, { kind: 'ready' }>);

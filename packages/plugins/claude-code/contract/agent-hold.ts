@@ -1,14 +1,16 @@
 /**
- * What an AGENT's write of `config/claude-code/hooks/<name>.yaml` is held for. A hook is a command Claude Code runs on
- * an event in every ferret whose profile names it, so a ferret that adds or changes one writes code the owner has not
- * seen (a Codex hook is held the same way, owner ruling !A525 item 9). The hold is the kernel's `heldForAgents`: asked for
- * an agent's write and for a text that reached the disk unacknowledged (a hand edit, a copied file), never for the
- * owner's own ways in (the Harness page, `fy harness claude-code hooks add`), which write on the owner's behalf and are
- * acknowledged. A removal, and a change that only takes hooks away, is never held. Pure and total.
+ * What an AGENT's write of `config/claude-code/hooks/<name>.yaml` is held for. A hook is a command Claude Code runs on an
+ * event in every ferret whose profile names it (a Codex hook is held the same way, owner ruling !A525 item 9). The strict
+ * shape: EVERY change waits, and TAKING HOOKS AWAY waits too (an entry taken out, an event dropped, the whole file
+ * deleted): a hook can be a guard (a PreToolUse check), so a removal loosens (owner correction 2026-12-23). Only a change
+ * of the description, and the very same hooks, pass. The hold is the kernel's `heldForAgents`: asked for an
+ * agent's write, a text that reached the disk unacknowledged, a plugin write by a caller not proved to be a person and a set
+ * of files, never for the owner's own ways in. Pure and total.
  *
- * The sentence says WHAT WILL RUN: each new or changed command, on its event. The file's own path is on the Request the
- * owner reads. A secret never appears here: a value that looks like one is refused where the file is written.
+ * The kernel masks `words` with its own rules before anyone reads them; when it will not clear them it shows `plain` and the
+ * file. A hook's command is shown as written; the kernel's rule for text that may hold a credential decides whether it stays.
  */
+import type { HeldWords } from '@ferretry/kernel/contract';
 import type { HooksItem } from './wire.ts';
 
 /** How much of one command a sentence shows before it says it was cut; the owner's file view shows the whole. */
@@ -19,48 +21,77 @@ const DEPTH = 4;
 
 const cut = (text: string, limit: number): string => (text.length <= limit ? text : `${text.slice(0, limit - 1)}…`);
 
-/** Every `command` string an entry holds, nested groups included, in order. A hook of another kind says so. */
-function programsOf(entry: unknown, depth = 0): readonly string[] {
+/** Every `command` string an entry holds, nested groups included, in order. */
+function commandsOf(entry: unknown, depth = 0): readonly string[] {
   if (depth > DEPTH || typeof entry !== 'object' || entry === null) return [];
-  if (Array.isArray(entry)) return entry.flatMap(item => programsOf(item, depth + 1));
+  if (Array.isArray(entry)) return entry.flatMap(item => commandsOf(item, depth + 1));
   const record = entry as Readonly<Record<string, unknown>>;
-  const own = typeof record.command === 'string' ? [`\`${cut(record.command, COMMAND_SHOWN)}\``] : [];
-  const kind =
-    own.length === 0 && typeof record.type === 'string' && record.type !== 'command'
-      ? [`a "${cut(record.type, 24)}" hook`]
-      : [];
-  const inner = Object.entries(record)
-    .filter(([key]) => key !== 'command')
-    .flatMap(([, value]) => programsOf(value, depth + 1));
-  return [...own, ...kind, ...inner];
+  return [
+    ...(typeof record.command === 'string' ? [record.command] : []),
+    ...Object.entries(record)
+      .filter(([key]) => key !== 'command')
+      .flatMap(([, value]) => commandsOf(value, depth + 1)),
+  ];
 }
 
-/** The entries of `after` that `before` does not already have for the same event, as written. */
-function newEntries(before: HooksItem | undefined, after: HooksItem): readonly (readonly [string, unknown])[] {
-  return Object.entries(after.hooks).flatMap(([event, entries]) => {
-    const had = new Set((before?.hooks[event] ?? []).map(entry => JSON.stringify(entry)));
-    return entries.filter(entry => !had.has(JSON.stringify(entry))).map(entry => [event, entry] as const);
-  });
+/** The program a command line names: its first word when that is a plain program name or path, else "a command". */
+const programWord = (commandLine: string): string => {
+  const first = commandLine.trim().split(/\s+/u)[0] ?? '';
+  return /^[\w./+@-]{1,80}$/u.test(first) ? `\`${first}\`` : 'a command';
+};
+
+/** Whether `after` is `before` with entries taken out and nothing else: the same order, nothing added, changed or moved. */
+function onlyTakenOut(before: readonly unknown[], after: readonly unknown[]): boolean {
+  let at = 0;
+  for (const entry of after) {
+    const wanted = JSON.stringify(entry);
+    while (at < before.length && JSON.stringify(before[at]) !== wanted) at += 1;
+    if (at >= before.length) return false;
+    at += 1;
+  }
+  return true;
 }
 
-/** The words for one held hooks edit; empty when the edit adds nothing that was not already there (a description, hooks taken away). */
-export function hooksItemAgentHeld(before: HooksItem | undefined, after: HooksItem): readonly string[] {
-  const added = newEntries(before, after);
-  if (added.length === 0) return [];
-  const lines = added.map(([event, entry]) => {
-    const programs = programsOf(entry);
-    return `on ${event}: ${programs.length === 0 ? 'a hook this machine cannot describe' : programs.join(' and ')}`;
-  });
+/** The words for one held hooks edit; empty when what is left is the old list with entries taken out (or a description). */
+export function hooksItemAgentHeld(before: HooksItem | undefined, after: HooksItem | undefined): readonly HeldWords[] {
+  if (after === undefined) {
+    const words = 'the Claude Code hooks file is being deleted, which takes its hooks (a guard may be among them) away';
+    return before === undefined ? [] : [{ words, plain: words }];
+  }
+  if (before !== undefined && JSON.stringify(before.hooks) === JSON.stringify(after.hooks)) return [];
+  const events = Object.entries(after.hooks);
+  if (before !== undefined) {
+    const dropped = Object.keys(before.hooks).filter(event => after.hooks[event] === undefined);
+    const takenOut =
+      events.every(([event, entries]) => onlyTakenOut(before.hooks[event] ?? [], entries)) &&
+      (dropped.length > 0 || events.some(([event, entries]) => entries.length < (before.hooks[event] ?? []).length));
+    if (takenOut) {
+      const words = `a changed Claude Code hook list takes hooks (a guard may be among them) away on ${[...dropped, ...events.filter(([event, entries]) => entries.length < (before.hooks[event] ?? []).length).map(([event]) => event)].join(', ')}`;
+      return [{ words, plain: 'a changed Claude Code hook list takes hooks away' }];
+    }
+  }
+  const lead = before === undefined ? 'a new' : 'a changed';
+  const lines = events.flatMap(([event, entries]) => entries.map(entry => ({ event, commands: commandsOf(entry) })));
+  const words = lines.map(
+    ({ event, commands }) =>
+      `on ${event}: ${commands.length === 0 ? 'a hook this machine cannot describe' : commands.map(command => `\`${cut(command, COMMAND_SHOWN)}\``).join(' and ')}`,
+  );
   let shown = '';
   let count = 0;
-  for (const line of lines) {
+  for (const line of words) {
     const next = shown === '' ? line : `${shown}; ${line}`;
     if (shown !== '' && next.length > LIST_SHOWN) break;
     shown = cut(next, LIST_SHOWN);
     count += 1;
   }
-  const more = lines.length - count;
+  const more = words.length - count;
+  const programs = [
+    ...new Set(lines.flatMap(({ commands }) => (commands.length === 0 ? ['a hook'] : commands.map(programWord)))),
+  ].slice(0, 6);
   return [
-    `${before === undefined ? 'a new' : 'a changed'} Claude Code hook will run ${shown}${more > 0 ? ` and ${String(more)} more (see the file)` : ''}`,
+    {
+      words: `${lead} Claude Code hook will run ${shown === '' ? 'nothing the machine can describe' : shown}${more > 0 ? ` and ${String(more)} more (see the file)` : ''}`,
+      plain: `${lead} Claude Code hook that runs ${programs.length === 0 ? 'a command' : programs.join(', ')}`,
+    },
   ];
 }
