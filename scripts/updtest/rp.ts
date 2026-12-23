@@ -330,7 +330,15 @@ if (ROWS.includes('p')) {
       pane ??= paneOf(id);
       const s = pane === undefined ? '' : shot(pane);
       const q = /Would you like to run|Yes, proceed|\(y\)|approve|Allow/i.test(s) && !/Ask Codex to do anything/.test(s.split('\n').slice(-6).join('\n'));
-      if (q && questionAt < 0) questionAt = t;
+      if (q && questionAt < 0) {
+        questionAt = t;
+        const list = await call('GET', '/v1/ferrets');
+        const arr = (Array.isArray(list.json) ? list.json : (list.json?.ferrets ?? list.json?.items ?? [])) as Record<string, unknown>[];
+        const me = arr.find(x => String(x.id) === id);
+        const pick = (o: Record<string, unknown> | undefined): string => Object.entries(o ?? {}).filter(([k]) => /turn|state|status|prompt|permission|attention|needs/i.test(k)).map(([k, v]) => `${k}=${JSON.stringify(v).slice(0, 140)}`).join(', ');
+        const det = await call('GET', `/v1/ferrets/${id}`);
+        out(`  [${label}] while the question stands: list entry: ${pick(me)} ## detail: ${pick(det.json as Record<string, unknown>)} ## list keys: ${me === undefined ? 'no entry (list shape: ' + JSON.stringify(Object.keys((list.json ?? {}) as object)).slice(0, 100) + ')' : Object.keys(me).join(',').slice(0, 300)}`);
+      }
       const sn = s.split('\n').slice(-22).join(' / ').replace(/\s+/g, ' ').trim();
       if (sn !== lastSnap && snaps.length < 6) { lastSnap = sn; snaps.push(`@${t}s: ${sn.slice(0, 900)}`); }
       const st = await call('GET', `/v1/ferrets/${id}`);
