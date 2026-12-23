@@ -320,12 +320,15 @@ export class SpeechEngine implements VoiceEngineApi {
    */
   private reasoned(failed: VoiceFailure, error: unknown): VoiceFailure {
     if (failed.code === 'cancelled') return failed;
-    const native =
-      this.nativeFailure === undefined
-        ? undefined
-        : `The fast native engine could not start on ${this.parts.machine()} (${this.nativeFailure})`;
     const own = error instanceof VoiceEngineError && error.cause === undefined ? undefined : reasonOf(error);
-    return { ...failed, ...detailOf([own, this.googleWhy(), native]) };
+    return { ...failed, ...detailOf([own, this.googleWhy(), this.nativeWhy()]) };
+  }
+
+  /** Why the fast native engine is not the one that runs, when it was tried and failed here. */
+  private nativeWhy(): string | undefined {
+    return this.nativeFailure === undefined
+      ? undefined
+      : `The fast native engine could not start on ${this.parts.machine()} (${this.nativeFailure})`;
   }
 
   /** What Settings says when Google's engine was given up on and nothing else is installed to take over. */
@@ -418,9 +421,7 @@ export class SpeechEngine implements VoiceEngineApi {
         ? undefined
         : native.target === undefined
           ? `There is no native engine for ${native.platform}`
-          : this.nativeFailure === undefined
-            ? undefined
-            : `The fast native engine could not start on ${machine} (${this.nativeFailure})`;
+          : this.nativeWhy();
     const offer = upgradeBytes === undefined ? '' : ' A faster engine can be installed.';
     return {
       kind,

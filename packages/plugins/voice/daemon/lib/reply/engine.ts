@@ -166,6 +166,13 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     return total;
   }
 
+  /** Why the fast native engine is not the one that runs, when it was tried and failed here. */
+  private nativeWhy(): string | undefined {
+    return this.nativeFailure === undefined
+      ? undefined
+      : `The fast native engine could not start on ${this.parts.machine()} (${this.nativeFailure})`;
+  }
+
   /** What runs, as ONE quiet sentence with no engine failure text in it; the raw reason is `detail` (behind the (i)) and in the log. */
   private runtimeOf(kind: RuntimeKind, upgradeBytes: number | undefined): VoiceRuntime {
     const machine = this.parts.machine();
@@ -191,9 +198,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
         ? undefined
         : native.target === undefined
           ? `There is no native engine for ${native.platform}`
-          : this.nativeFailure === undefined
-            ? undefined
-            : `The fast native engine could not start on ${machine} (${this.nativeFailure})`;
+          : this.nativeWhy();
     const offer = upgradeBytes === undefined ? '' : ' A faster engine can be installed.';
     return {
       kind,
@@ -266,9 +271,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
             // What the engine itself said (a library name, a path) waits behind the (i), with why the fast engine is not the one that runs.
             ...detailOf([
               error instanceof VoiceEngineError && error.cause === undefined ? undefined : reasonOf(error),
-              this.nativeFailure === undefined
-                ? undefined
-                : `The fast native engine could not start on ${this.parts.machine()} (${this.nativeFailure})`,
+              this.nativeWhy(),
             ]),
           };
           this.parts.log.warn('voice.reply.install_failed', { code });
