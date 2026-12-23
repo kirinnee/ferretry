@@ -34,10 +34,10 @@ const STYLE_IDS = readdirSync(join(import.meta.dir, '../../../../../app/src/them
   .map(entry => entry.name)
   .sort();
 /**
- * ONE call into the page per read (`measureOuterRooms`): it lets go of the focus, sets the style and the mode, waits the painted frames
- * asked for, and measures. A style switch fades its shadows, but the fades are off here (`transition: none`, below), so the end state is
- * whole at the next style calculation and the reads force it; the frames are the safety, not the wait. The pointer and the keys stay real:
- * they are the point of the test.
+ * ONE call into the page per read (`measureOuterRooms`): it lets go of the focus, sets the style and the mode, waits the frames asked for,
+ * and measures. The read is right because it FORCES the style calculation and the layout (`getComputedStyle`, `getBoundingClientRect`), with
+ * the fades off (`transition: none`, below) so there is no fade to wait out: not because a frame passed. The frame waited BEFORE the read
+ * comes before the new style is painted; it is a pause, not the proof. The pointer and the keys stay real: they are the point of the test.
  */
 const readRooms = async (
   page: Parameters<typeof settled>[0],
@@ -137,6 +137,8 @@ describe('a style keeps the room for its shadows and focus ring inside the boxes
                     problems.push(`${at}: the list scroller has padding ${padding.join(' / ')}`);
                 }
                 if (shotsDir !== '' && PICTURE_STYLES.includes(style)) {
+                  // A picture shows the control at rest: the keyboard ring of the region read before it is let go first.
+                  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
                   await mkdir(shotsDir, { recursive: true });
                   const box = await page.locator(region.probe).boundingBox();
                   if (region.list)

@@ -11,8 +11,9 @@
  * may move a probe.
  *
  * ONE CALL DOES WHAT USED TO TAKE SEVERAL (each call into the page is a round trip, and a style judged at rest, under the pointer and with
- * the ring is a dozen of them): it can first let go of the focus, set the style and the mode, wait the frames asked for (a style switch with
- * its transitions off is whole at the next style calculation, and the reads below force that calculation), and then measure every room.
+ * the ring is a dozen of them): it can first let go of the focus, set the style and the mode, wait the frames asked for, and then measure every
+ * room. The read is right because it FORCES the style calculation and the layout (`getComputedStyle` and `getBoundingClientRect` below), with
+ * a page whose transitions are off; a frame waited before it comes BEFORE the new style is painted, so it is a pause, not the proof.
  */
 
 export interface OuterRoomMiss {
@@ -42,7 +43,7 @@ export async function measureOuterRooms(input: {
   readonly blur?: boolean;
   /** Set the style and the mode (and the theme that goes with them) before reading. */
   readonly set?: { readonly style: string; readonly mode: 'light' | 'dark' };
-  /** Painted frames to wait after the above and before reading. */
+  /** Animation frames to wait after the above and before reading (before the new style is painted: a pause; the read itself forces the layout). */
   readonly frames?: number;
   readonly rooms: readonly {
     readonly root: string;
