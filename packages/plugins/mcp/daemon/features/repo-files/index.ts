@@ -3,6 +3,7 @@ import type { FerretsPort } from '@ferretry/core-ferrets/contract';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { maskedText } from '../../masked-text.ts';
 import { gitRepoFacts } from '../../adapters/git-repo-facts.ts';
+import { ownHomeCheck } from '../../adapters/own-home.ts';
 import { AsksRepoFiles } from '../../adapters/repo-files-asks.ts';
 import { RootRepoFilesReader } from '../../adapters/repo-files-reader.ts';
 import { McpInventoryRefusal } from '../../lib/inventory/service.ts';
@@ -49,6 +50,8 @@ export function repoFilesFeature(deps: RepoFilesFeatureDeps): {
     ),
     state: deps.state,
     facts: gitRepoFacts(kernel.spawn, deps.realFolder),
+    // A read-only root scoped to the one folder, as for the main checkout above: its identity and real path, nothing else.
+    ownHome: ownHomeCheck(kernel.spawn, folder => kernel.roots.root('imports', { subfolder: folder, within: folder })),
     orgs: deps.orgs,
     // The gate's own family table: Claude Code, Codex and Kiro; every other key passes through (docs/repo-trust.md).
     family: repoFilesFamilyOfKey,

@@ -26,6 +26,8 @@ const FOLDERS: Record<string, RepoFacts> = {
   '/w/fork': { common: '/w/fork/.git', origin: 'https://github.com/someone/app.git', branch: 'main' },
   '/w/api': { common: '/w/api/.git', origin: 'https://github.com/liftoff/api.git', branch: 'main' },
   '/w/scratch': { common: '/w/scratch/.git', branch: 'main' },
+  // A person's home folder with no checkout: git knows nothing of it (see the home folder test below).
+  '/home/someone': { common: '/home/someone' },
   '/w/detached': { common: '/w/detached/.git', origin: 'https://github.com/liftoff/detached.git' },
 };
 
@@ -115,6 +117,19 @@ describe('worktrees and clones of one repository', () => {
     const other = world();
     await other.approve('/w/app', 'repo');
     expect(await other.runs('/w/scratch')).toEqual([]);
+  });
+});
+
+describe('a person’s own home folder', () => {
+  test('its `.mcp.json` stays under the server approval: the home folder rule of the harness files (docs/repo-trust.md) gives it nothing', async () => {
+    const w = world();
+    expect(await w.runs('/home/someone')).toEqual([]);
+    expect((await w.row('/home/someone'))?.runtimes).toEqual([{ runtime: 'rt', approval: 'pending' }]);
+    // Approving another repository covers it no more than it covers any other folder with no origin.
+    await w.approve('/w/app', 'repo');
+    expect(await w.runs('/home/someone')).toEqual([]);
+    await w.approve('/home/someone', 'repo');
+    expect(await w.runs('/home/someone')).toEqual(['build']);
   });
 });
 

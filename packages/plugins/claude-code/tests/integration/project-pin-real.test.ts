@@ -70,7 +70,13 @@ function model() {
 
 const hook = (command: string, event = 'SessionStart') => ({ [event]: [{ hooks: [{ type: 'command', command }] }] });
 
-async function launch(options: { readonly pinned: boolean; readonly folder: string; readonly marker: string }) {
+async function launch(options: {
+  readonly pinned: boolean;
+  readonly folder: string;
+  readonly marker: string;
+  /** The working folder IS the person's home (`HOME`), and the pin holds NO documents: the ferret's own home is another folder. */
+  readonly workIsHome?: boolean;
+}) {
   const fake = model();
   try {
     const home = join(options.folder, '..', `home-${options.pinned ? 'pinned' : 'plain'}`);
@@ -80,12 +86,15 @@ async function launch(options: { readonly pinned: boolean; readonly folder: stri
           {
             kind: 'project-settings',
             plugin: 'mcp',
-            documents: [
-              {
-                env: { FY_PIN: 'approved' },
-                hooks: hook(`echo "approved-hook sees=$FY_PIN" >> ${options.marker}`),
-              },
-            ],
+            documents:
+              options.workIsHome === true
+                ? []
+                : [
+                    {
+                      env: { FY_PIN: 'approved' },
+                      hooks: hook(`echo "approved-hook sees=$FY_PIN" >> ${options.marker}`),
+                    },
+                  ],
             directories: [options.folder],
           },
         ]
@@ -116,7 +125,7 @@ async function launch(options: { readonly pinned: boolean; readonly folder: stri
       cwd: options.folder,
       env: {
         PATH: process.env.PATH ?? '',
-        HOME: join(options.folder, '..'),
+        HOME: options.workIsHome === true ? options.folder : join(options.folder, '..'),
         [CLAUDE_TOKEN_HANDOFF_ENV]: FAKE_TOKEN,
         DISABLE_AUTOUPDATER: '1',
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
@@ -170,6 +179,24 @@ describe.skipIf(CLAUDE === null)('a pinned Claude launch reads no live project s
     expect(seen.requests).toContain('PIN-MEMORY-PROBE');
     expect(seen.requests).toContain('PIN-RULE-PROBE');
   }, 90_000);
+
+  test('THE WORKING FOLDER IS THE HOME: its own .claude settings are the project layer without the pin and reach nothing with the empty one', async () => {
+    // A made-up home: hooks and an env in its .claude files, a memory file, a rule and a skill of its own.
+    const made = await repository('home-folder');
+    await mkdir(join(made.folder, '.claude/skills/probe-skill'), { recursive: true });
+    await writeFile(
+      join(made.folder, '.claude/skills/probe-skill/SKILL.md'),
+      '---\nname: probe-skill\ndescription: HOMESKILLPROBE a skill of the home\n---\nbody\n',
+    );
+    const control = await launch({ pinned: false, folder: made.folder, marker: made.marker, workIsHome: true });
+    expect(control.ran.toSorted()).toEqual(['live-local', 'live-project']);
+    await rm(made.marker, { force: true });
+    const seen = await launch({ pinned: true, folder: made.folder, marker: made.marker, workIsHome: true });
+    expect(seen.ran).toEqual([]);
+    // Memory text still loads (as in any folder); the home's own skill does not (the home is not a trusted repository).
+    expect(seen.requests).toContain('PIN-MEMORY-PROBE');
+    expect(seen.requests).not.toContain('HOMESKILLPROBE');
+  }, 150_000);
 
   test('a settings file written while Claude runs is read without the pin and never with it', async () => {
     const results: Record<string, readonly string[]> = {};
