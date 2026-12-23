@@ -504,6 +504,13 @@ read-only door (an archived ferret stays archived), newest first, a bounded numb
   nothing; a row with no price at all stays unknown), and its prompt count is left to the ferret's own send counter. The row is stamped
   `r2f:` instead of `r2:` (the same free-text signature: no column, no table, no version moves; a build before it reads `r2f:` as a
   signature it does not know and reads the session again).
+- **A ferret started again** (a stopped ferret back at work) has its proven row **set aside**, not dropped: it stays stored under a third stamp,
+  `aside:` in front of its signature (free text again: no column, no table, no version moves), and no answer counts it while the ferret runs
+  (the running row is its spend). It survives a restart of the daemon. When the ferret ends, the new reading replaces it only if it holds at
+  least as much; a read that is refused (the conversation was cleaned up), finds fewer tokens or loses the price gives the old row back whole
+  (`keepsOldPrice`, and `atLeast` because the end time moved). A build before this one does not know `aside:`: it finds the session running
+  and forgets the row as it always did (going back loses that one row, nothing else). Open: while a ferret runs, `status.sessions` still
+  counts its set-aside row.
 - `results[].atLeast: true` (raw rows): this row's figures are a floor. Absent on an exact row.
 - `scope.atLeast`: how many of the **matched** sessions are such rows. A reader shows "~at least" beside every total of the answer when it
   is above zero. Zero when none; absent from a daemon older than the field. Summed across machines when every machine reports it.

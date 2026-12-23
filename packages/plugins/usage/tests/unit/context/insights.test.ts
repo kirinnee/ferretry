@@ -289,6 +289,7 @@ describe('the median of ended packs', () => {
         return [
           {
             finishedAt: row('a', null, 1).finishedAt,
+            signature: 'r2:a',
             raw: {
               id: 'a',
               parent: null,
@@ -310,5 +311,26 @@ describe('the median of ended packs', () => {
     sessions = 2;
     packs('z');
     expect(reads).toBe(2);
+  });
+
+  test('a row set aside (its ferret runs again) is not an ended ferret of the comparison', () => {
+    const raw = (id: string) => ({
+      id,
+      parent: null,
+      inputTokens: 1,
+      cachedInputTokens: 1,
+      cacheWriteInputTokens: 1,
+      turns: 1,
+      equivalentApiCostUsdMicros: 1,
+    });
+    const store = {
+      rows: () => [
+        { finishedAt: row('a', null, 1).finishedAt, signature: 'r2:a', raw: raw('a') },
+        { finishedAt: row('b', null, 1).finishedAt, signature: 'aside:r2:b', raw: raw('b') },
+      ],
+      status: () => ({ sessions: 2, lastIngestedAt: 't' }),
+    } as never;
+    // Two stored rows, one of them set aside: one pack, not two.
+    expect(indexedPacks(store)('z')).toHaveLength(1);
   });
 });
