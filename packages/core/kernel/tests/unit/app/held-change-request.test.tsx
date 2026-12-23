@@ -5,15 +5,17 @@
  */
 import { describe, expect, it } from 'bun:test';
 import { type RequestKind, useRequestKinds } from '@ferretry/app';
-import { interact, mount, must } from '@ferretry/app/testing';
-import type { ReactNode } from 'react';
+import { interact, mount, must, ShellContext } from '@ferretry/app/testing';
+import type { ComponentProps, ReactNode } from 'react';
 import { ConfigChanged } from '../../../contract/index.ts';
 import {
+  type AskPasskey,
   HeldChangeCard,
   HeldChangeSource,
   heldChangeCard,
   heldChangeKind,
   EDITED_WORDS,
+  NOT_CONFIRMED,
   REFUSE_ALSO_DROPS,
   movedSince,
   seenEdits,
@@ -41,7 +43,7 @@ const settle = async (): Promise<void> => {
 function card(
   reply: (route: string) => unknown,
   held: ConfigPending = pending,
-  extra: { readonly edited?: boolean; readonly reviewTo?: string } = {},
+  extra: { readonly edited?: boolean; readonly reviewTo?: string; readonly askPasskey?: AskPasskey } = {},
 ) {
   const recorded = recordingClient(route => reply(route));
   const done: string[] = [];
@@ -51,6 +53,7 @@ function card(
       pending={held}
       {...(extra.edited === undefined ? {} : { edited: extra.edited })}
       {...(extra.reviewTo === undefined ? {} : { reviewTo: extra.reviewTo })}
+      {...(extra.askPasskey === undefined ? {} : { askPasskey: extra.askPasskey })}
       onLooked={etag => void done.push(`looked ${etag}`)}
       onDone={() => void done.push('done')}
       onRefresh={() => void done.push('refresh')}
@@ -100,6 +103,54 @@ describe('the card of one held change', () => {
     expect(w.calls).toEqual([
       { route: 'POST /v1/config/confirm', init: { body: { path: 'voice.yaml', etag: 'etag-1' } } },
     ]);
+    expect(w.done).toEqual(['done']);
+    await view.unmount();
+  });
+
+  it('Allow asks for the passkey of this file first, and only then confirms', async () => {
+    const order: string[] = [];
+    const w = card(
+      route => {
+        order.push(route);
+        return { path: 'voice.yaml', confirmed: true };
+      },
+      pending,
+      {
+        askPasskey: async path => {
+          order.push(`passkey ${path}`);
+          return true;
+        },
+      },
+    );
+    const view = await mount(w.element);
+    await press(view.container, '[data-held-change-allow]');
+    expect(order).toEqual(['passkey voice.yaml', 'POST /v1/config/confirm']);
+    expect(w.done).toEqual(['done']);
+    await view.unmount();
+  });
+
+  it('a dismissed passkey sends nothing, says that the change still waits, and Allow can be pressed again', async () => {
+    const w = card(() => ({ path: 'voice.yaml', confirmed: true }), pending, { askPasskey: async () => false });
+    const view = await mount(w.element);
+    await press(view.container, '[data-held-change-allow]');
+    expect(w.calls).toEqual([]);
+    expect(view.container.querySelector('[data-held-change-failed]')?.textContent).toBe(NOT_CONFIRMED);
+    expect(view.container.querySelector<HTMLButtonElement>('[data-held-change-allow]')?.disabled).toBe(false);
+    expect(w.done).not.toContain('done');
+    await view.unmount();
+  });
+
+  it('Refuse asks for no passkey', async () => {
+    const asked: string[] = [];
+    const w = card(() => ({ path: 'voice.yaml', discarded: true }), pending, {
+      askPasskey: async path => {
+        asked.push(path);
+        return true;
+      },
+    });
+    const view = await mount(w.element);
+    await press(view.container, '[data-held-change-refuse]');
+    expect(asked).toEqual([]);
     expect(w.done).toEqual(['done']);
     await view.unmount();
   });
@@ -409,6 +460,70 @@ describe('the background source', () => {
     await drawn.unmount();
     await view.unmount();
     expect(seen).toHaveLength(1);
+  });
+});
+
+describe('Allow from a paired device', () => {
+  // The client a background view is handed never opens the passkey prompt, so the card has to ask the shell itself: this
+  // drives the card the mounted source lists, with only the shell's passkey handler stood in.
+  const allowThrough = async (answer: () => Promise<boolean>) => {
+    const asked: unknown[] = [];
+    const runtime = {
+      daemons: { get: (id: string) => ({ daemonId: id }) },
+      noteConfirmed: () => undefined,
+      passkey: () => ({
+        handler: {
+          ask: async (daemon: unknown, request: unknown) => {
+            asked.push([daemon, request]);
+            return await answer();
+          },
+        },
+      }),
+    };
+    const shell = { runtime } as unknown as ComponentProps<typeof ShellContext.Provider>['value'];
+    const w = card(route =>
+      route === 'GET /v1/config/status' ? status([pending]) : { path: 'voice.yaml', confirmed: true },
+    );
+    let kinds: readonly RequestKind[] = [];
+    function Probe() {
+      kinds = useRequestKinds('daemon-1');
+      return null;
+    }
+    const view = await mount(
+      <ShellContext.Provider value={shell}>
+        <HeldChangeSource daemon="daemon-1" client={w.client} />
+        <Probe />
+      </ShellContext.Provider>,
+    );
+    const cards = await kinds.at(-1)?.list();
+    const drawn = await mount(<>{cards?.[0]?.render({ onDone: () => undefined, onRefresh: () => undefined })}</>);
+    await press(drawn.container, '[data-held-change-allow]');
+    const said = drawn.container.querySelector('[data-held-change-failed]')?.textContent ?? undefined;
+    await drawn.unmount();
+    await view.unmount();
+    return { asked, said, sent: w.calls.map(call => call.route).filter(route => route.startsWith('POST')) };
+  };
+
+  it('asks the shell for the passkey of this machine and this file, then puts the change into effect', async () => {
+    const { asked, sent, said } = await allowThrough(async () => true);
+    expect(asked).toEqual([
+      [{ daemonId: 'daemon-1' }, { actId: 'loosen-config', act: 'put the change to voice.yaml into effect' }],
+    ]);
+    expect(sent).toEqual(['POST /v1/config/confirm']);
+    expect(said).toBeUndefined();
+  });
+
+  it('sends nothing when the prompt is dismissed or breaks', async () => {
+    for (const answer of [
+      async () => false,
+      async () => {
+        throw new Error('the prompt broke');
+      },
+    ]) {
+      const { sent, said } = await allowThrough(answer);
+      expect(sent).toEqual([]);
+      expect(said).toBe(NOT_CONFIRMED);
+    }
   });
 });
 
