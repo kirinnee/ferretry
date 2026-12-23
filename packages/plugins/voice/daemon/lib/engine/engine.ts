@@ -763,8 +763,11 @@ export class SpeechEngine implements VoiceEngineApi {
       await this.proveItLoads('google', kit);
       return true;
     } catch (thrown) {
-      // The process holds every engine: one that brings it down is given up, its library included, whichever step met the dead process.
-      const stopped = !(thrown instanceof NativeUnavailable) && wasStopped(thrown);
+      // Asked first: a cancelled Install never deletes an engine, whatever failed in the same moment.
+      throwIfCancelled(signal);
+      // The process holds every engine: one that brings it down as it is first installed is given up, its library included, whichever step
+      // met the dead process. An engine that was ready before is not blamed: another engine may have ended the process.
+      const stopped = !this.carrying && !(thrown instanceof NativeUnavailable) && wasStopped(thrown);
       const error = stopped ? new NativeUnavailable(reasonOf(thrown), { cause: thrown }) : thrown;
       // The person's Cancel is not Google failing: it ends the whole Install.
       if (error instanceof VoiceEngineError && error.code === 'cancelled') throw error;
@@ -781,6 +784,8 @@ export class SpeechEngine implements VoiceEngineApi {
       this.failure = undefined;
       this.parts.log.warn('voice.engine.google_unavailable', { reason: error.reason });
       await this.unloadIfFree();
+      if (signal.aborted) this.googleFailure = undefined; // its files stay, so it goes on being the engine
+      throwIfCancelled(signal);
       // A model that would not load is deleted; the library that PROVED it loads is shared with the other model, which still works with it.
       for (const file of set)
         if (!VAD_ROLES.includes(file.role) && (file !== library || !libraryProved || stopped)) await files.remove(file);
