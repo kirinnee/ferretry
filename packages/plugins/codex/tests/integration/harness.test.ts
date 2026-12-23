@@ -1183,6 +1183,20 @@ describe("the Codex harness: the ferret's PATH over Codex's shell snapshot", () 
   };
   const shimsOf = (written: Map<string, string>) => [...written.keys()].filter(path => path.startsWith(SHIM_FOLDER));
 
+  it('a look for another fy that throws never refuses a start: the launch is the plain one', async () => {
+    const broken = {
+      where: async (): Promise<string | undefined> => {
+        throw new Error('no identity');
+      },
+    };
+    for (const channel of ['typed', 'protocol'] as const) {
+      const plain = await launchOf(channel, NONE);
+      const failed = await launchOf(channel, broken);
+      should(failed.command).eql(plain.command);
+      should(shimsOf(failed.written)).eql([]);
+    }
+  });
+
   for (const resume of [false, true])
     for (const channel of ['typed', 'protocol'] as const) {
       const what = `a ${channel} ${resume ? 'resume' : 'start'}`;

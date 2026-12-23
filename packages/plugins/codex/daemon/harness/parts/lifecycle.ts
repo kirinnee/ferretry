@@ -106,7 +106,15 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
     permissionMode: HarnessConfig['permissionMode'],
   ): Promise<boolean> => {
     if (options.anotherFy === undefined) return false;
-    const place = await options.anotherFy.where();
+    // A look that fails must never refuse a start: it means "not pinned", said once.
+    const place = await options.anotherFy.where().catch((error: unknown) => {
+      kernel.log.info(
+        `Codex ferret PATH NOT pinned: the look for another fy failed (${error instanceof Error ? error.message : 'unknown'})`,
+        { ferret: spec.ferret },
+      );
+      return 'failed' as const;
+    });
+    if (place === 'failed') return false;
     if (place === undefined) {
       kernel.log.debug('Codex ferret PATH not pinned: no other fy in a usual place', { ferret: spec.ferret });
       return false;

@@ -149,6 +149,7 @@ export function registeredCodex(proxyStart?: SpawnPort['start'], clock?: KernelP
   const warnings: string[] = [];
   const warningFields: unknown[] = [];
   const kernel = {
+    identity: { binaries: { client: 'fy' } },
     lifecycle: {
       signal: new AbortController().signal,
       onStop: (fn: () => void | Promise<void>) => stopping.push(fn),
