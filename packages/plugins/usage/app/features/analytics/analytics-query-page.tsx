@@ -31,7 +31,7 @@ import { ANALYTICS_QUERY_EXAMPLES } from './analytics-query-examples.ts';
 import { readAnalyticsQuery } from './analytics-query-text.ts';
 import { OVERVIEW_REFRESH_MS } from './overview-refresh.ts';
 import { atLeastLine, keepsOldPriceLine, recountLine } from './recount-words.ts';
-import { runningQueryNote } from './running-now.ts';
+import { runningQueryNote, runningScopeLine } from './running-now.ts';
 import { type QueryView, type TrendBucket, trendPlan } from './analytics-query-trend.ts';
 import { queryViewPreference } from './analytics-query-view-preference.ts';
 import { AnalyticsResponseView, analyticsErrorMessage } from './analytics-response-view.tsx';
@@ -158,6 +158,8 @@ function QueryBody({
   const [stale, setStale] = useState(false);
   // "Include running ferrets": off at the start. A question is about ENDED ferrets (the index) unless the reader asks for the ones running now.
   const [withRunning, setWithRunning] = useState(false);
+  // Whether the answer on screen was asked for the running ferrets (the box may have been ticked since).
+  const [answerHadRunning, setAnswerHadRunning] = useState(false);
   const visible = useDocumentVisible();
   const queryingNow = useRef(false);
   // One result, or the same question day by day. Kept on this device; the bucket is per visit.
@@ -217,6 +219,7 @@ function QueryBody({
         submitted.current = shown;
         setSubmittedText(shown);
         setAnswer(fleet);
+        setAnswerHadRunning(withRunning);
         // A good answer clears an old error: a quiet read that works must not sit under "The query failed".
         setError(null);
         setStale(false);
@@ -276,6 +279,17 @@ function QueryBody({
   const recount = recountLine([answer?.response.scope.countedOldWay]);
   const keeps = keepsOldPriceLine([answer?.response.scope.keepsOldPrice]);
   const floor = atLeastLine([answer?.response.scope.atLeast]);
+  const runningScope = runningScopeLine(
+    withRunning,
+    answer === null
+      ? undefined
+      : {
+          asked: answerHadRunning,
+          running: answer.response.running,
+          without: answer.running?.without ?? [],
+          machines: answer.running?.machines ?? 1,
+        },
+  );
   const runningNote = runningQueryNote(answer?.response.running, (answer?.response.parsed.matchers.length ?? 0) > 0);
 
   const runText = useCallback(
@@ -352,9 +366,7 @@ function QueryBody({
           <span>Include running ferrets</span>
         </label>
         <p className="m-0 text-meta text-muted" data-analytics-running-scope="">
-          {withRunning
-            ? 'Ended ferrets and the ferrets running now. A running ferret’s figures are as of this read, not final.'
-            : 'Ended ferrets only.'}
+          {runningScope}
         </p>
         {runningNote === null ? null : (
           <p className="m-0 text-meta text-warn" data-analytics-running-gaps="">

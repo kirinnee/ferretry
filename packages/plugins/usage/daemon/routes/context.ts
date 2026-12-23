@@ -98,8 +98,11 @@ export function buildContext(deps: {
   readonly spendCells: (sessions: readonly string[]) => Promise<ReadonlyMap<string, MeterRead>>;
   /** What a finished ferret spent, read to its end by the same fold as every other number (the Insights index asks this). */
   readonly readWhole: (session: string, catalog: readonly AnalyticsPricingRate[]) => Promise<WholeSpend>;
-  /** The same figures as last read, asking for NO read: what a poll that must never cause a transcript read uses. */
-  readonly peekSpend: (sessions: readonly string[]) => Promise<ReadonlyMap<string, SessionSpend>>;
+  /**
+   * The same figures as last read, asking for NO read, with what a finished read also states (the model, read to its end, a tool's
+   * report): what a poll that must never cause a transcript read uses, and what makes a running row by the rule of an ended one.
+   */
+  readonly peekWhole: (sessions: readonly string[]) => Promise<ReadonlyMap<string, WholeSpend>>;
 } {
   const { kernel, ferrets, conversation } = deps;
   const nowMs = (): number => kernel.clock.nowMs();
@@ -251,6 +254,6 @@ export function buildContext(deps: {
         }),
       );
     },
-    peekSpend: async sessions => spend.peek(sessions, await generationsOf(sessions, generationOf)),
+    peekWhole: async sessions => spend.peekWhole(sessions, await generationsOf(sessions, generationOf)),
   };
 }

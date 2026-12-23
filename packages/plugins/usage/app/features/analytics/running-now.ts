@@ -73,16 +73,28 @@ export interface RunningCounts {
   readonly counting: number;
   /** Machines that answered without knowing the question: their running ferrets are not in the numbers. */
   readonly plain: readonly string[];
+  /** The machines whose numbers include their running ferrets, by name. */
+  readonly names: readonly string[];
   readonly running: number;
   readonly counted: number;
   /** Not read yet or read in part: no figure of theirs is in the numbers, and none is shown as 0. */
   readonly notCounted: number;
+  /**
+   * Counted by the daemon but in no bar of THIS page: the ferret started before the period shown. The daemon's `counted` ignores the
+   * period; the rows on the page do not, so "in the numbers" is `counted - outside`. 0 when the page did not say how many of its rows count.
+   */
+  readonly outside: number;
   /** Ended a moment ago, not in the index yet: a row stands for each, its figures come with the index. */
   readonly ending: number;
 }
 
-export function runningCounts(reports: readonly RunningReport[]): RunningCounts {
+/**
+ * `inPeriod`: how many running rows of the page have a figure in its bars (the rows of the period shown, not the daemon's count of
+ * every running ferret). Omit it where there is no period (the Query page): nothing is then outside.
+ */
+export function runningCounts(reports: readonly RunningReport[], inPeriod?: number): RunningCounts {
   const plain: string[] = [];
+  const names: string[] = [];
   let counting = 0;
   let running = 0;
   let counted = 0;
@@ -94,12 +106,22 @@ export function runningCounts(reports: readonly RunningReport[]): RunningCounts 
       continue;
     }
     counting += 1;
+    names.push(report.name);
     running += report.running.running;
     counted += report.running.counted;
     notCounted += report.running.partlyRead + report.running.notCounted;
     ending += report.running.ending;
   }
-  return { counting, plain, running, counted, notCounted, ending };
+  return {
+    counting,
+    plain,
+    names,
+    running,
+    counted,
+    notCounted,
+    ending,
+    outside: inPeriod === undefined ? 0 : Math.max(0, counted - inPeriod),
+  };
 }
 
 const ferrets = (count: number): string => `${String(count)} ${count === 1 ? 'ferret' : 'ferrets'}`;
@@ -137,6 +159,34 @@ export function runningQueryNote(running: AnalyticsRunning | undefined, filtered
   return filtered ? `${gaps} Counted over all running ferrets, not only those your filter names.` : gaps;
 }
 
+/**
+ * The one line under "Include running ferrets" on the Query page. It says the ferrets running now are in the answer only when the
+ * answer HAS them (`running` present): a machine that refused the question (an older daemon) was asked the old way, and a line that
+ * said otherwise would state a scope the numbers do not have. `answered` is `undefined` before any answer.
+ */
+export function runningScopeLine(
+  withRunning: boolean,
+  answered:
+    | {
+        readonly asked: boolean;
+        readonly running: AnalyticsRunning | undefined;
+        readonly without: readonly string[];
+        readonly machines: number;
+      }
+    | undefined,
+): string {
+  if (!withRunning) return 'Ended ferrets only.';
+  const full = 'Ended ferrets and the ferrets running now. A running ferret’s figures are as of this read, not final.';
+  if (answered === undefined || !answered.asked) return full;
+  if (answered.running === undefined)
+    return answered.machines <= 1
+      ? 'This machine cannot count running ferrets yet: ended ferrets only.'
+      : `${answered.without.join(', ')} cannot count running ferrets yet: ended ferrets only.`;
+  return answered.without.length === 0
+    ? full
+    : `${full} ${answered.without.join(', ')} cannot count running ferrets yet: ended ferrets only there.`;
+}
+
 /** What the running ferrets cost so far, as a sentence: "At least ~$6.80 so far.", or `null` when there is nothing to say of it. */
 const costSentence = (now: RunningNow | undefined): string | null => {
   if (now === undefined || now.ferrets === 0) return null;
@@ -154,22 +204,43 @@ export function runningNowLine(now: RunningNow | undefined, asked: number, count
   const quiet = silent.length === 0 ? '' : ` ${silent.join(', ')} did not answer, so its ferrets are not counted.`;
   if (counts !== undefined && counts.counting > 0 && counts.running > 0) {
     const all = ferrets(counts.running);
+    // What is "in the numbers" is what stands in a bar of this page: a ferret that started before the period is counted by the daemon
+    // and in no bar, so it is said apart.
+    const inBars = counts.counted - counts.outside;
+    const before =
+      counts.outside === 0
+        ? null
+        : `${String(counts.outside)} started before this period, so ${counts.outside === 1 ? 'it is' : 'they are'} not in these numbers`;
     const inNumbers =
-      counts.notCounted === 0
+      counts.notCounted === 0 && counts.outside === 0
         ? counts.running === 1
           ? 'in the numbers below (striped)'
           : 'all in the numbers below (striped)'
-        : counts.counted === 0
-          ? `none in the numbers below yet, ${String(counts.notCounted)} not counted yet`
-          : `${String(counts.counted)} ${counts.counted === 1 ? 'is' : 'are'} in the numbers below (striped), ${String(counts.notCounted)} not counted yet`;
+        : counts.notCounted === 0 && inBars === 0
+          ? `none in the numbers below, ${before ?? ''}`
+          : inBars === 0 && counts.outside === 0
+            ? `none in the numbers below yet, ${String(counts.notCounted)} not counted yet`
+            : [
+                inBars === 0
+                  ? 'none in the numbers below'
+                  : `${String(inBars)} ${inBars === 1 ? 'is' : 'are'} in the numbers below (striped)`,
+                ...(before === null ? [] : [before]),
+                ...(counts.notCounted === 0 ? [] : [`${String(counts.notCounted)} not counted yet`]),
+              ].join(', ');
     const joined =
-      counts.notCounted === 0 || counts.counted === 0
+      (counts.notCounted === 0 || inBars === 0) && counts.outside === 0
         ? `${all} running, ${inNumbers}.`
         : `${all} running: ${inNumbers}.`;
     const cost = costSentence(now);
     const apart =
       counts.plain.length === 0 ? '' : ` Not on ${counts.plain.join(', ')}: those join the numbers when they end.`;
-    return `${joined}${cost === null ? '' : ` ${cost}`}${apart}${quiet}`;
+    // A machine whose Insights answered but whose cost did not: its ferrets ARE counted above; only its cost so far is missing.
+    const noCost = silent.filter(name => counts.names.includes(name));
+    const noAnswer = silent.filter(name => !counts.names.includes(name));
+    const costMissing = noCost.length === 0 ? '' : ` ${noCost.join(', ')}: its cost so far is not known.`;
+    const silentLine =
+      noAnswer.length === 0 ? '' : ` ${noAnswer.join(', ')} did not answer, so its ferrets are not counted.`;
+    return `${joined}${cost === null ? '' : ` ${cost}`}${apart}${costMissing}${silentLine}`;
   }
   if (now === undefined) return 'Running now: not known.';
   if (silent.length === asked) return 'Running now: not known, no machine answered.';

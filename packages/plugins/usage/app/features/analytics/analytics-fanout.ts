@@ -106,6 +106,11 @@ export interface FleetAnswer {
   readonly failed: readonly MachineFailure[];
   /** The machine a session row of the response came from, by session id. */
   readonly daemonOf: (sessionId: string) => DaemonId | undefined;
+  /**
+   * When the running ferrets were asked for: the machines that answered without them (an older daemon, asked the old way), and how
+   * many machines answered at all. Absent when they were not asked for.
+   */
+  readonly running?: { readonly without: readonly string[]; readonly machines: number };
 }
 
 /** What decides whether two answers merge: their kind, aggregation, metric and grouping. */
@@ -180,5 +185,19 @@ export const askEveryMachine = async (
     if (failed.length === 0) throw new Error('there is no machine to ask');
     throw new AnalyticsFleetError(failed);
   }
-  return { response: merged, failed, daemonOf: sessionId => origin.get(sessionId) };
+  return {
+    response: merged,
+    failed,
+    daemonOf: sessionId => origin.get(sessionId),
+    ...(ask?.running === true
+      ? {
+          running: {
+            without: answered
+              .filter(outcome => outcome.value.running === undefined)
+              .map(outcome => outcome.machine.name),
+            machines: answered.length,
+          },
+        }
+      : {}),
+  };
 };

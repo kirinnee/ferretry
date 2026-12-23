@@ -21,6 +21,7 @@ import {
   runningNowLine,
   runningNow,
   runningQueryNote,
+  runningScopeLine,
 } from '../../../app/features/analytics/running-now.ts';
 import { DaemonCallError } from '../../../app/shell.ts';
 import { rawResponse, rawRow } from './support/analytics-rows.ts';
@@ -416,5 +417,188 @@ describe('the query page and running ferrets', () => {
     await submit(renderer);
     expect(calls).toEqual([{ running: true }]);
     expect(text(renderer)).toContain('2 running ferrets not counted yet');
+  });
+});
+
+describe('"in the numbers" is what stands in a bar of the page, not what the daemon counted', () => {
+  const counted = (n: number, running = n) => ({ running, counted: n, partlyRead: 0, notCounted: 0, ending: 0 });
+  const cost = (n: number) => costOf(Array.from({ length: n }, () => ({ state: 'working' })));
+  const now = (n: number) => runningNow([{ name: 'studio', status: 'answered', cost: cost(n) }]);
+
+  it('says a ferret that started before the period is not in these numbers (one running row on the page, the daemon counted 2)', () => {
+    const counts = runningCounts([{ name: 'studio', running: counted(2) }], 1);
+    expect(counts).toMatchObject({ counted: 2, outside: 1 });
+    expect(runningNowLine(now(2), 1, counts)).toBe(
+      '2 ferrets running: 1 is in the numbers below (striped), 1 started before this period, so it is not in these numbers. ~$2.00 so far.',
+    );
+  });
+
+  it('says none are in the numbers when every running ferret started before the period', () => {
+    const counts = runningCounts([{ name: 'studio', running: counted(2) }], 0);
+    expect(runningNowLine(now(2), 1, counts)).toBe(
+      '2 ferrets running: none in the numbers below, 2 started before this period, so they are not in these numbers. ~$2.00 so far.',
+    );
+  });
+
+  it('keeps the old sentence when every counted ferret has a row on the page', () => {
+    const counts = runningCounts([{ name: 'studio', running: counted(2) }], 2);
+    expect(counts.outside).toBe(0);
+    expect(runningNowLine(now(2), 1, counts)).toBe(
+      '2 ferrets running, all in the numbers below (striped). ~$2.00 so far.',
+    );
+  });
+
+  it('says the three gaps together, in order: in the bars, before the period, not counted yet', () => {
+    const counts = runningCounts(
+      [{ name: 'studio', running: { running: 5, counted: 3, partlyRead: 1, notCounted: 1, ending: 0 } }],
+      2,
+    );
+    expect(runningNowLine(undefined, 0, counts)).toBe(
+      '5 ferrets running: 2 are in the numbers below (striped), 1 started before this period, so it is not in these numbers, 2 not counted yet.',
+    );
+  });
+
+  it('says a machine whose Insights answered but whose cost did not has no cost so far, and does not call its ferrets uncounted', () => {
+    const counts = runningCounts([{ name: 'studio', running: counted(2) }], 2);
+    const line = runningNowLine(runningNow([{ name: 'studio', status: 'failed' }]), 1, counts);
+    expect(line).toContain('studio: its cost so far is not known.');
+    expect(line).not.toContain('did not answer');
+    const mixed = runningCounts([{ name: 'studio', running: counted(2) }], 2);
+    expect(
+      runningNowLine(
+        runningNow([
+          { name: 'studio', status: 'answered', cost: cost(2) },
+          { name: 'mini', status: 'failed' },
+        ]),
+        2,
+        mixed,
+      ),
+    ).toContain('mini did not answer, so its ferrets are not counted.');
+  });
+
+  it('counts, on the page, from the rows of the period: one running row, the daemon counted 2', async () => {
+    const renderer = mount(
+      <AnalyticsOverviewPage
+        machines={[{ connection: daemonA, name: 'studio' }]}
+        requestAnalytics={async (_daemon, query, ask): Promise<AnalyticsResponse> =>
+          rawResponse(
+            ask?.running === true ? [ENDED, LIVE] : [ENDED],
+            query,
+            false,
+            ask?.running === true ? counted(2) : undefined,
+          )
+        }
+        now={NOW}
+        requestCost={async () => costOf([{ state: 'working' }, { state: 'working' }])}
+      />,
+    );
+    await pass();
+    expect(text(renderer)).toContain(
+      '2 ferrets running: 1 is in the numbers below (striped), 1 started before this period, so it is not in these numbers.',
+    );
+  });
+});
+
+describe('a running amount is never an unknown printed as 0', () => {
+  const machine = { daemonId: 'daemon-a', name: 'studio' };
+  const days = ['2026-12-21', '2026-12-22'];
+  const unknownRunning = rawRow({
+    id: 'unknown',
+    day: '2026-12-22',
+    state: 'running',
+    status: 'running',
+    completed: false,
+    equivalentApiCostUsdMicros: null,
+    tokens: null,
+    inputTokens: null,
+    outputTokens: null,
+    cachedInputTokens: null,
+    cacheWriteInputTokens: null,
+    turns: null,
+  });
+
+  it('leaves the amount out when no running ferret has a figure, and says why', () => {
+    const { days: buckets } = analyticsOverview(
+      days,
+      [ENDED, unknownRunning].map(row => overviewRow(row, machine)),
+    );
+    for (const metric of ['cost', 'tokens', 'turns'] as const) {
+      const readout = overviewChartPoints(buckets, metric, 'day')[1]?.readout ?? '';
+      expect(readout).toContain('still running: 1 ferret, not counted yet');
+      expect(readout).not.toMatch(/\$0\.00 still running|0 still running|0 tokens still running/);
+    }
+  });
+
+  it('says "not timed while running" on Active time, never "0s still running" and never "yet"', () => {
+    const { days: buckets } = analyticsOverview(
+      days,
+      [ENDED, LIVE].map(row => overviewRow(row, machine)),
+    );
+    const readout = overviewChartPoints(buckets, 'active', 'day')[1]?.readout ?? '';
+    expect(readout).toContain('still running: 1 ferret, not timed while running');
+    expect(readout).not.toContain('0s still running');
+    expect(readout).not.toContain('not counted yet');
+  });
+});
+
+describe('the Query page says what the answer really holds', () => {
+  const answerOf = (running: AnalyticsRunning | undefined) =>
+    ({
+      ...aggregateResponse('', [group({ model: 'm' })], { groupBy: ['model'], metric: 'cost_usd' }),
+      ...(running === undefined ? {} : { running }),
+    }) as AnalyticsResponse;
+
+  it('says the running ferrets are in the answer only when the answer has them', () => {
+    expect(runningScopeLine(false, undefined)).toBe('Ended ferrets only.');
+    expect(runningScopeLine(true, undefined)).toContain('Ended ferrets and the ferrets running now.');
+    expect(runningScopeLine(true, { asked: true, running: READ, without: [], machines: 1 })).toContain(
+      'Ended ferrets and the ferrets running now.',
+    );
+  });
+
+  it('says an older machine cannot count them: this machine alone, or each machine by name', () => {
+    const one = runningScopeLine(true, { asked: true, running: undefined, without: ['studio'], machines: 1 });
+    expect(one).toBe('This machine cannot count running ferrets yet: ended ferrets only.');
+    expect(one).not.toContain('Ended ferrets and the ferrets running now');
+    expect(runningScopeLine(true, { asked: true, running: undefined, without: ['studio', 'mini'], machines: 2 })).toBe(
+      'studio, mini cannot count running ferrets yet: ended ferrets only.',
+    );
+    expect(runningScopeLine(true, { asked: true, running: READ, without: ['mini'], machines: 2 })).toContain(
+      'mini cannot count running ferrets yet: ended ferrets only there.',
+    );
+    // a box ticked after the answer: the answer was not asked for them, so no claim is made about it
+    expect(runningScopeLine(true, { asked: false, running: undefined, without: [], machines: 1 })).toContain(
+      'Ended ferrets and the ferrets running now.',
+    );
+  });
+
+  it('shows it on the page after an answer from a daemon that gave no running ferrets', async () => {
+    const renderer = mount(
+      <AnalyticsQueryPage
+        connection={daemonA}
+        client={noClient}
+        now={NOW}
+        requestAnalytics={async () => answerOf(undefined)}
+        requestRun={async () => ({
+          response: answerOf(undefined),
+          failed: [],
+          daemonOf: () => 'daemon-a',
+          running: { without: ['studio'], machines: 1 },
+        })}
+      />,
+    );
+    await runAsync(async () => {
+      renderer.root
+        .findAll(node => node.type === 'input' && node.props['data-analytics-with-running'] !== undefined)[0]!
+        .props.onChange({ target: { checked: true } });
+      await Promise.resolve();
+    });
+    await runAsync(async () => {
+      renderer.root.findAllByType('form')[0]!.props.onSubmit({ preventDefault() {} });
+      await Promise.resolve();
+    });
+    await pass();
+    expect(text(renderer)).toContain('This machine cannot count running ferrets yet: ended ferrets only.');
+    expect(text(renderer)).not.toContain('Ended ferrets and the ferrets running now.');
   });
 });

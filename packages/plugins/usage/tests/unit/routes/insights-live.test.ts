@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { FerretSummary } from '@ferretry/core-ferrets/contract';
-import type { SessionSpend } from '../../../contract/index.ts';
+import type { WholeSpend } from '../../../daemon/lib/analytics/spend-fold.ts';
 import { insightsLive, type InsightsLiveSource } from '../../../daemon/routes/insights-live.ts';
 
 const ferret = (id: string, state: string): FerretSummary =>
@@ -12,7 +12,7 @@ const ferret = (id: string, state: string): FerretSummary =>
     harness: 'claude',
   }) as unknown as FerretSummary;
 
-const spend: SessionSpend = { status: 'pending', note: 'queued' };
+const spend: WholeSpend = { spend: { status: 'pending', note: 'queued' }, model: undefined };
 
 function source(over: Partial<InsightsLiveSource> = {}) {
   const asked: string[][] = [];

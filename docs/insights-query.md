@@ -238,7 +238,7 @@ A **ferret** that asks reads only its own pack below itself: its `tree` is the h
 The index holds ended sessions only, and a running ferret's totals are never frozen as final. A question that adds
 `&running=true` (`GET /v1/usage/insights`; absent means off, any other value is 400, so an old reader, a saved query and the
 port see exactly the numbers they always did) gets the index's rows **plus one row per running ferret**, made when the question
-is asked from the figures Context already keeps in memory for it (`SessionSpendReader.peek`). They are never written to the
+is asked from the figures Context already keeps in memory for it (`SessionSpendReader.peekWhole`: what `peek` holds plus what a read to its end states, so a running row is built as an ended one is). They are never written to the
 index and never cached. The same query language filters and groups them; the `state` label tells `running` from `ended`.
 
 - **Running or ended, never both, never neither.** The registry's own state decides, per ferret. Running with a stale index row
@@ -247,11 +247,16 @@ index and never cached. The same query language filters and groups them; the `st
   `state: ended`, its figures **unknown** (what the cache read while it ran can lack the end of its transcript and must not
   stand as the final total) until the index has it. A stop starts a pass owed within about 30 seconds (`ferrets.changed`), so
   that is how long it stays unknown, not the 15 minute backstop. Not in the registry's list (archived): the index row.
-- **A running row carries what the cache can state.** Tokens (total, cache read, cache write, uncached input, output), turns and
-  the cost, priced at the list price in force at each call's time (the way Context prices it), and `cost_now_usd` is stated as the same number,
-  which is wrong only if a price changed during the run; reasoning and the 5-minute and
-  1-hour cache-write split are null. Wall time is the time so far; active time and time to first output are null. A call with no
-  price makes the cost null with the gap `unknown_pricing_model`, as for an ended session.
+- **A running row follows the rule of an ended one.** Both are made from the same fold (`foldFromSpend`) and derived the same
+  way, so the same ferret one moment before and after its end shows the same figures. Tokens (total, cache read, cache write,
+  uncached input, output), turns and the cost, priced at the list price in force at each call's time (the way Context prices it);
+  `cost_now_usd` is stated as the same number, which is wrong only if a price changed during the run; reasoning and the 5-minute and
+  1-hour cache-write split are null. Wall time is the time so far; active time and time to first output are null. **A floor says
+  "at least":** some calls with no price keep the known dollars (`atLeast: true`), a second conversation not counted keeps what is
+  counted (`atLeast: true`), and a read that went to its end with no usage record in it is unknown (gap `no_usage_evidence`), never
+  0 tokens. No call with a price at all: cost null with the gap `unknown_pricing_model`. A tool's usage report states no turn count
+  (turns unknown). Only a read that really stopped short, and one that is ambiguous, is a row with every figure unknown (counted in
+  `partlyRead`); a ferret not read at all has no row (`notCounted`).
 - **Not read yet is said, never 0.** The answer carries `running`: `running` (ferrets running now, within the caller's reach),
   `counted` (read to the end: figures are in the rows), `partlyRead` (a row with its figures unknown: a floor is not a total)
   and `notCounted` (no row: not read yet, or unreadable), plus `ending` (ended, not indexed yet). A reader says "2 running

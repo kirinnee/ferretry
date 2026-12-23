@@ -33,17 +33,21 @@ Every read of the overview asks for the running ferrets too (`running=true`, see
 so they are IN the numbers: the running part of each bar of "Over time" is drawn striped, "Still running" stands in the legend and
 in the readout of the bar, and nothing is told by colour alone (the lower-bound cap is dots, never stripes). The line on top is then
 ONE sentence with one total: "6 ferrets running: 3 are in the numbers below (striped), 3 not counted yet. At least ~$6.80 so far.",
-where the counts are the daemon's `running` counts of its first answer (they ignore the question, so one machine's counts are taken
-once, never added across the page's many reads) and "not counted yet" is the ferrets read in part and the ones not read yet; a second
-line says how many just ended and are not in the index yet. A machine that does not know the question (400 `unknown_parameter`, taken
-once and remembered by `withRunningFallback`) is asked the old way, and the sentence names it: its ferrets join when they end. With no
+where "running", "not counted yet" (the ferrets read in part and the ones not read yet) and "just ended" are the daemon's `running`
+counts of its first answer (they ignore the question, so one machine's counts are taken once, never added across the page's many
+reads) and **"in the numbers" is counted from the rows on the page**: the running ferrets of the period shown that have a figure.
+A running ferret that started before the period (14 days, 7 days) is in no bar, so the sentence says "1 started before this period,
+so it is not in these numbers" instead of counting it. A second line says how many just ended and are not in the index yet. A
+machine whose Insights answered but whose cost route did not is not called silent: "its cost so far is not known". A machine that does not know the question (400 `unknown_parameter`, taken
+once and remembered by `withRunningFallback`; **it is asked the old way until the page is reloaded or the time zone changes**) is asked the old way, and the sentence names it: its ferrets join when they end. With no
 machine counting them, the old line stands: "Running now: 5 ferrets, ~$12.40 so far. They join the numbers below when they end."
 The cost reads
 `GET /v1/usage/cost` of each machine on the same rhythm (`app/features/analytics/running-now.ts`, `running-now-api.ts`). A ferret
 counts as running while its state is not `stopped`. A figure that is not known is said, never shown as 0: a cut list says "at least",
 a ferret with no cost yet says "cost not known yet", a machine that did not answer is named, and when none answered the line
 says "not known". The Query page has "Include running ferrets", off at the start ("Ended ferrets only."); on, the question carries
-`running=true`, and under an answer with a filter the not-counted line says its counts are over all running ferrets, not only those
+`running=true`, and the line under it says the running ferrets are in the answer only when the answer has them: from a daemon that
+cannot count them it says "This machine cannot count running ferrets yet: ended ferrets only." (several machines: each is named), and under an answer with a filter the not-counted line says its counts are over all running ferrets, not only those
 the filter names. A running ferret's rows are made when the question is asked, so each read is a little larger; the measured
 budget above is for ended sessions and was not re-measured with running rows (a guess: a few rows).
 

@@ -122,6 +122,17 @@ const liveWords = ({ known, unknown }: { known: number; unknown: number }): stri
       ? plural(known, 'ferret')
       : `${plural(known, 'ferret')}, ${unknown} not counted yet`;
 
+/**
+ * What a bar's readout says of its running ferrets. An amount is printed only when some ferret has one: "$0.00 still running" for
+ * ferrets whose cost is not known would say 0 where the truth is "not known". Active time is never known for a running ferret (it is
+ * measured from the transcript when it ends), so it says "not timed while running", never "yet".
+ */
+const stillRunning = (metric: OverviewMetric, live: number, ferrets: { known: number; unknown: number }): string => {
+  if (metric === 'active' || ferrets.known === 0)
+    return `still running: ${plural(ferrets.known + ferrets.unknown, 'ferret')}, ${metric === 'active' ? 'not timed while running' : 'not counted yet'}`;
+  return `${formatMetric(metric, live)} still running (${liveWords(ferrets)})`;
+};
+
 const RUNNING_SERIES: MetricChartSeries = { key: 'running', label: 'Still running', tone: 'accent', striped: true };
 
 /** Does any bucket hold a ferret that is still running? Then the chart draws that part apart, striped. */
@@ -170,9 +181,7 @@ export const overviewChartPoints = (
       readout: [
         label,
         formatMetric(metric, total),
-        ...(bucket.live.sessions > 0
-          ? [`${formatMetric(metric, live)} still running (${liveWords(liveFerrets(bucket, metric))})`]
-          : []),
+        ...(bucket.live.sessions > 0 ? [stillRunning(metric, live, liveFerrets(bucket, metric))] : []),
         plural(bucket.countedSessions, 'session'),
         ...(unknown > 0 ? [`${unknown} ${UNKNOWN_WORDS[metric]}`] : []),
         ...(bucket.partial ? ['only partly listed'] : []),
@@ -370,8 +379,10 @@ export function AnalyticsOverviewPage({
         reads.flatMap(outcome =>
           outcome.status === 'answered' ? [{ name: outcome.machine.name, running: outcome.value.running }] : [],
         ),
+        // "In the numbers" is what stands in a bar of THIS page: the running rows of the period with a figure, not the daemon's count.
+        overview.live.sessions - overview.live.tokensUnknown,
       ),
-    [reads],
+    [reads, overview],
   );
   const counting = counts.counting > 0 && counts.running > 0;
   const running =
@@ -537,6 +548,9 @@ function Figures({ floor, overview }: { readonly floor: number; readonly overvie
         />
         <Figure
           label="Tokens"
+          {...(floor > 0 && totals.tokensUnknown < totals.sessions
+            ? { prefix: budgetAmountWords('', true).trim() }
+            : {})}
           value={formatTokens(tokens)}
           note={
             [
@@ -547,6 +561,7 @@ function Figures({ floor, overview }: { readonly floor: number; readonly overvie
         />
         <Figure
           label="Turns"
+          {...(floor > 0 && totals.sessions > 0 ? { prefix: budgetAmountWords('', true).trim() } : {})}
           value={formatCount(totals.turns)}
           note={totals.sessions > 0 ? `${(totals.turns / totals.sessions).toFixed(1)} per session` : 'No sessions'}
         />
@@ -875,7 +890,7 @@ function TopSessionRow({
         >
           {value === null
             ? ORDER_UNKNOWN[order]
-            : `${session.atLeast ? 'at least ' : unknown > 0 ? '≥ ' : ''}${ORDER_FORMAT[order](value)}`}
+            : `${session.atLeast && order !== 'duration' ? 'at least ' : unknown > 0 ? '≥ ' : ''}${ORDER_FORMAT[order](value)}`}
         </span>
         <span className="col-span-2 min-w-0 truncate text-2xs text-muted">{meta.join(' · ')}</span>
       </RouteLink>

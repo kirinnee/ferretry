@@ -625,7 +625,7 @@ export default implementDaemon(manifest, {
             ? await insightsLive(
                 {
                   ferrets: async () => await needs.ferrets.list(),
-                  peek: context.peekSpend,
+                  peek: context.peekWhole,
                   catalog: effectiveRates,
                   candidateFrom,
                 },
