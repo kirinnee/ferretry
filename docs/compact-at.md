@@ -9,13 +9,17 @@ The value is `auto` (the harness's own trigger — the default, no change in beh
 
 ## Where it is set
 
-| Where                                  | How                                                                                                    |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| One ferret, at start                   | `fy start --compact-at 250k …`, `fy new --compact-at 250k …`, or `compactAt` on `POST /v1/ferrets`     |
-| One ferret, later                      | `fy session compact-at <session> 250k` (`auto` for the harness's own, `inherit` to drop it)            |
-| One ferret, in the app                 | Actions › **Compact memory at**: Auto, 200k, 250k, 400k or a custom size                               |
-| Every ferret on a runtime or a profile | `compactAt:` in `runtimes/<name>.yaml` or `profiles/<name>.yaml` ([config-files.md](config-files.md))  |
-| Read it                                | `fy status <session>` (the ferret's own value), `fy session compact-at <session>` (the value in force) |
+| Where                                  | How                                                                                                                                          |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| One ferret, at start                   | `fy start --compact-at 250k …`, `fy new --compact-at 250k …`, or `compactAt` on `POST /v1/ferrets`                                           |
+| One ferret, later                      | `fy session compact-at <session> 250k` (`auto` for the harness's own, `inherit` to drop it)                                                  |
+| One ferret, in the app                 | Actions › **Compact memory at**: Auto, 200k, 250k, 400k or a custom size                                                                     |
+| Every ferret on a runtime or a profile | `compactAt:` in `runtimes/<name>.yaml` or `profiles/<name>.yaml` ([config-files.md](config-files.md))                                        |
+| Read it                                | `fy status <session>` (the ferret's own value), `fy session compact-at <session>` (the same; without one it says that the runtime's applies) |
+
+**A gap:** a ferret without a size of its own is told that its runtime's size applies, or Auto when the runtime sets none. The daemon
+does not yet say which size that is; look at the runtime. In `--json` such a ferret has no `own`, and its `effective` reads `auto`
+whatever the runtime sets.
 
 A size is `250k`, `1m`, `250000` or `auto`. The runtime's value wins over its profile's, and the ferret's own
 value wins over both. A ferret with no value of its own follows the default; an explicit `auto` on the ferret

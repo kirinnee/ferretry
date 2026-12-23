@@ -4,8 +4,8 @@
  * ferret's Actions menu; the menu is Ferrets', so the row is this panel now, with the same form and words.
  *
  * The value is a launch setting, so a change reaches a running ferret at its next launch; the daemon's own `note`
- * says so and is shown in a status line. The form opens on what a launch would use now (the daemon's answer), so a
- * ferret that follows its login's default shows that default rather than a guess.
+ * says so and is shown in a status line. The form opens on the ferret's own size. Without one nobody here knows what its
+ * runtime sets, so no choice is marked and the daemon's sentence says it: Auto is never shown as chosen when it may not be.
  */
 
 import { controlState, useViewPlace } from '@ferretry/app';
@@ -21,6 +21,9 @@ import { CompactAtForm, type CompactAtFormHost } from './compact-at-form.tsx';
 /** Why the ferret's own size is not used, when the daemon says that it runs on Auto all the same. */
 const unusedOf = (read: FerretCompactAt): string | undefined =>
   typeof read.own === 'number' && read.effective === 'auto' ? read.note : undefined;
+
+/** Whether what a launch would use is not known: no size of its own, and the answer names no other. */
+const unknownOf = (read: FerretCompactAt): boolean => read.own === undefined && read.effective === 'auto';
 
 /** The route a save sends: what this device may do with it is the panel's whole authority. */
 const COMPACT_AT_ROUTE = 'PATCH /v1/ferrets/:ferretId/compact-at';
@@ -162,12 +165,13 @@ export function CompactAtLoader({
   }, [client, ferretId]);
 
   if (reading === 'pending') return <Loading compact kind="page" label="Reading the current setting…" />;
-  const unused = reading === 'unavailable' ? undefined : unusedOf(reading);
+  const unknown = reading === 'unavailable' || unknownOf(reading);
+  const standing = reading === 'unavailable' ? undefined : unknown ? reading.note : unusedOf(reading);
   return (
     <CompactAtForm
       current={reading === 'unavailable' ? own : reading.own}
-      following={reading === 'unavailable' ? 'auto' : reading.effective}
-      {...(unused === undefined ? {} : { unused })}
+      following={unknown ? undefined : reading.effective}
+      {...(standing === undefined ? {} : { standing })}
       host={host}
       save={async wanted => {
         const result = await press(() => patchFerretCompactAt(client, ferretId, wanted));

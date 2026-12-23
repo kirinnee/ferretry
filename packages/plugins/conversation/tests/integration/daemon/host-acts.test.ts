@@ -221,7 +221,7 @@ describe('c58-16 the compact-at setting is read and written through Ferrets', ()
     expect(await api().compactAt(F1)).toEqual({
       effective: 'auto',
       restartRequired: false,
-      note: 'Memory is compacted at the harness’s own trigger (Auto).',
+      note: 'This ferret has no size of its own: its runtime’s size applies, or Auto when the runtime sets none.',
     });
     const set = await api().setCompactAt(F1, { compactAt: 250_000 });
 
