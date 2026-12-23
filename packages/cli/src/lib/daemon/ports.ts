@@ -63,7 +63,8 @@ export interface IStateHomeClaimPort {
   claim(home: string): Promise<unknown>;
   /**
    * Whether the home exists and carries the Ferretry marker; reads only, never claims. `empty` is a directory with
-   * nothing in it, which the daemon's first start makes into a home.
+   * nothing in it, or only what a killed first boot left (the kernel's `decideHome` says which), which the daemon's
+   * first start makes into a home.
    */
   inspect(home: string): Promise<'absent' | 'empty' | 'claimed' | 'unclaimed'>;
 }

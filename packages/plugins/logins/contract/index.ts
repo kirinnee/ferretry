@@ -53,6 +53,7 @@ import {
   LOGIN_NAME,
 } from './wire.ts';
 
+export * from './login-names.ts';
 export * from './quota-notes.ts';
 export * from './harness-programs.ts';
 export * from './renewal-sources.ts';

@@ -646,7 +646,7 @@ const refusedBy = (decision: { readonly reason: string; readonly code?: string }
 };
 
 /** The harness and login a runtime launches with, as Runtimes resolved them. */
-type RuntimeAccount = Pick<Extract<RuntimeStartResolution, { ok: true }>, 'harness' | 'login' | 'model'>;
+type RuntimeAccount = Pick<Extract<RuntimeStartResolution, { ok: true }>, 'harness' | 'login' | 'model' | 'runtime'>;
 
 /** The record signed in on `login` (none: a harness signed in on the machine itself): the one login a launch reads. */
 function withLogin(record: FerretRecord, login: string | undefined): FerretRecord {
@@ -1204,14 +1204,15 @@ export class FerretsService
     // the machine's DEFAULT runtime (v4 parity) and its login gate; with none, `defaultHarnessKey` picks the harness.
     const fallback = await this.defaultRuntimeFor(request);
     if (!fallback.ok) return fallback;
-    const runtimeName = request.runtime ?? fallback.value;
+    const asked = request.runtime ?? fallback.value;
     const resolved = await this.resolveRuntime(
-      runtimeName,
+      asked,
       { harness: request.harness, login: request.login },
       undefined,
       launchMode(request.options?.mode),
     );
     if (!resolved.ok) return resolved;
+    const runtimeName = resolved.value?.runtime ?? asked;
     const unserved = await this.ports.modelRefusal?.(runtimeName, request.options?.model);
     if (unserved !== undefined) return failed('unservable_model', unserved);
     request = withRuntimeModel(request, resolved.value?.model);
@@ -1664,7 +1665,7 @@ export class FerretsService
     if (found === undefined) return failed('failed', `no ferret `);
     const account = await this.resolveRuntime(
       found.runtime,
-      { harness: found.harness },
+      { harness: found.harness, relaunch: true },
       found.login,
       launchMode(effectiveMode(found, this.registry.detailsOf(found.id))),
     );
@@ -1781,7 +1782,7 @@ export class FerretsService
     // runtime that cannot serve refuses by name BEFORE a working pane is released.
     const account = await this.resolveRuntime(
       retargetedRecord.runtime,
-      { harness: retargetedRecord.harness },
+      { harness: retargetedRecord.harness, relaunch: true },
       retargetedRecord.login,
       launchMode(effectiveMode(retargetedRecord, this.registry.detailsOf(retargetedRecord.id))),
     );
@@ -3059,7 +3060,12 @@ export class FerretsService
    */
   private async resolveRuntime(
     runtime: string | undefined,
-    asked: { readonly harness?: HarnessKey | undefined; readonly login?: string | undefined },
+    asked: {
+      readonly harness?: HarnessKey | undefined;
+      readonly login?: string | undefined;
+      /** The name comes from a record, not from a person. */
+      readonly relaunch?: true;
+    },
     stored?: string,
     mode?: 'auto' | 'interactive',
   ): Promise<Result<RuntimeAccount | undefined, StartFailure>> {
@@ -3092,6 +3098,9 @@ export class FerretsService
       { ok: false, sentence: `could not check runtime ${runtime} in time; try again` },
     );
     if (!answer.ok) return failed('refused', answer.sentence);
+    // A record holds the stored name. Found by a name somebody GAVE, that runtime is another one that is only called the same now.
+    if (asked.relaunch === true && answer.runtime !== undefined)
+      return failed('refused', `there is no runtime ${runtime} on this machine any more; pick a runtime to continue`);
     if (asked.harness !== undefined && asked.harness !== answer.harness)
       return failed(
         'refused',

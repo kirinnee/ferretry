@@ -28,7 +28,7 @@ Voice › **Voice mode** installs, shows the state, removes, and offers **Talk t
   **three such misses in a row, across engines, restart the whole host** (an answered call in between starts the count
   again). The host is sealed (environment `{}`), ends when its stdin closes (so it cannot outlive the daemon) and ends by itself after 30 s with
   no engine open and no bulk work (a use while it is still ending waits for a new host). **Two hosts never run at once**: however one ends, the next starts only when it has
-  really exited, because it may still hold its models' memory; what is asked meanwhile waits, 10 s at most. **An Install that loses the host once is not a machine
+  really exited, because it may still hold its models' memory; what is asked meanwhile waits, 10 s at most. **Google's engine is given up when the host stops while it is being installed** (seen: its library crashed the host as it was closed after a good probe): its files are deleted and the Install goes on with the fast native engine on a new host. **An Install that loses the host once is not a machine
   that cannot run the library**: the probe or the proof is tried once more on a new host (after a call that only missed its deadline: a new channel, on the same host unless it was the third miss in a row); a second stop in that Install, or a library that will
   not load, ends on WebAssembly with the reason (`lib/native/install.ts`). `fyd --check` starts it too. The files are hashed immediately before each load, but a
   program of the same user could still swap one between that check and the load (such a program can already read the vault,

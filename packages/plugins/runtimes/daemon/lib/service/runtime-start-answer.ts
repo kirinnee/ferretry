@@ -46,7 +46,7 @@ export interface RuntimeStartAnswerDeps {
   readonly autoRefusal?: (runtime: string, harness: string) => Promise<string | undefined>;
 }
 
-const REMEDY = 'run `fy runtimes` to see what can start, or fix it in Runtimes';
+const REMEDY = 'run `fy runtimes` to see what can start, or fix it in Settings';
 
 /** Why `login` cannot be spent now, in one sentence; `undefined` when it can. */
 function whyNot(login: LoginView, heldPhrase: RuntimeStartAnswerDeps['heldPhrase']): string | undefined {
@@ -61,7 +61,7 @@ function whyNot(login: LoginView, heldPhrase: RuntimeStartAnswerDeps['heldPhrase
   if (worst === undefined) return undefined;
   const { period, name } = worst;
   const phrase = heldPhrase?.(login.id);
-  if (phrase !== undefined) return `login ${login.id} is ${phrase}`;
+  if (phrase !== undefined && phrase !== '') return `login ${login.id} is ${phrase}`;
   const hard = period.level === 'over_hard';
   const limit = hard ? period.hard : period.trigger;
   return `login ${login.id} is over its ${name} budget on this machine${limit === undefined ? '' : ` (its $${limit.toFixed(2)} ${hard ? 'hard limit' : 'trigger'})`} until ${budgetResetWords(Date.parse(period.resetsAt), (login.budget as NonNullable<LoginView['budget']>).timeZone)}`;

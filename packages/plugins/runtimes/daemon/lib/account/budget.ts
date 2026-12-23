@@ -114,7 +114,7 @@ const usdWords = (amount: number): string => `$${amount.toFixed(2)}`;
 
 /** "over its daily budget on this machine (its $40.00 trigger) until Sat 12:00 AM UTC". */
 export function budgetHoldPhrase(hold: BudgetHold): string {
-  if (hold.phrase !== undefined) return hold.phrase;
+  if (hold.phrase !== undefined && hold.phrase !== '') return hold.phrase;
   const limit = hold.level === 'over_hard' ? 'hard limit' : 'trigger';
   return `over its ${hold.period} budget on this machine (its ${usdWords(hold.limitUsd)} ${limit}) until ${budgetResetWords(hold.resetsAtMs, hold.timeZone)}`;
 }
