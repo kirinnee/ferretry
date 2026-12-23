@@ -69,8 +69,6 @@ export interface NeedsSaid {
   readonly drawn?: number;
   /** How many open asks on the owner those lines stand for, for the one place that only knows how MANY asks wait (Asks, with Agenda off). */
   readonly asks?: number;
-  /** The ferrets those lines are about, so another place leaves out what it would say of the same ferret. */
-  readonly about?: readonly string[];
 }
 
 export interface NeedsTotal {
@@ -161,9 +159,7 @@ export function NeedsBoard({
 export function useNeeds(id: string, answer: NeedsAnswer): void {
   const say = useContext(SayContext);
   const plain = typeof answer !== 'object';
-  const { failed, reading, asks, drawn, about } = typeof answer === 'object' ? answer : { drawn: answer };
-  // One string, so a new array with the same ferrets is not a new word.
-  const ferrets = about === undefined || about.length === 0 ? undefined : about.join(' ');
+  const { failed, reading, asks, drawn } = typeof answer === 'object' ? answer : { drawn: answer };
   useEffect(() => {
     if (say === undefined) return undefined;
     say(
@@ -175,11 +171,10 @@ export function useNeeds(id: string, answer: NeedsAnswer): void {
             ...(reading === undefined ? {} : { reading }),
             ...(drawn === undefined ? {} : { drawn }),
             ...(asks === undefined ? {} : { asks }),
-            ...(ferrets === undefined ? {} : { about: ferrets.split(' ') }),
           },
     );
     return () => say(id, null);
-  }, [say, id, plain, drawn, failed, reading, asks, ferrets]);
+  }, [say, id, plain, drawn, failed, reading, asks]);
 }
 
 /** What every OTHER place has said so far (`<plugin>.<panel>`), for a place whose own line depends on it. A place never waits for itself. */

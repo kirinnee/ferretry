@@ -109,7 +109,10 @@ function MachineNewDevices({
   const readAgain = useRef<() => void>(() => undefined);
   // A device paired during a gap is missed until the next five minutes: the computer coming back reads now, once.
   useComputerBack(before => {
-    if (staleAfterGap(lastOkAt.current, before)) readAgain.current();
+    if (!staleAfterGap(lastOkAt.current, before)) return;
+    // The list is from before the link came back: its lines may stand, "nothing" may not, until the new read is in.
+    if (latest.current !== null) setChecking(true);
+    readAgain.current();
   });
 
   const remember = useCallback(

@@ -206,7 +206,14 @@ function register({
       const { armed, state, since, sentence } = await late.selfWatch.read();
       // The Warden's own open notices, read from Asks now; a read that fails says nothing (unknown), never "none".
       const notices = scope === undefined ? await agenda.openMachineNotices().catch(() => undefined) : undefined;
-      const seen = notices === undefined ? view : { ...view, notices: [...notices] };
+      const flagged = new Set(status.anomalies.map(anomaly => anomaly.sessionId));
+      const ferretNotices =
+        scope === undefined ? await agenda.openFerretNotices(flagged).catch(() => undefined) : undefined;
+      const seen = {
+        ...view,
+        ...(notices === undefined ? {} : { notices: [...notices] }),
+        ...(ferretNotices === undefined ? {} : { ferretNotices: [...ferretNotices] }),
+      };
       return armed
         ? {
             ...seen,

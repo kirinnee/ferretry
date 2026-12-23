@@ -636,3 +636,22 @@ describe('an answer kept from before the tab was hidden is not "now" (round 4)',
     expect(view.total()).toBe('1|read|');
   });
 });
+
+describe('"1 more thing waits" while another place reads again', () => {
+  it('stands, as an answer that is not final, instead of going and coming back', async () => {
+    let said: Parameters<typeof useNeeds>[1] = 0;
+    let poke: () => void = () => undefined;
+    const Other = () => {
+      const [, tick] = useState(0);
+      poke = () => tick(n => n + 1);
+      useNeeds('warden.warden-needs', said);
+      return null;
+    };
+    const view = await draw({ list: async () => [] }, {}, summaryOf({ permission: 1 }), <Other />);
+    expect([view.total(), view.titles()]).toEqual(['1|read|', ['1 more thing waits for you']]);
+    said = { reading: true, drawn: 0 };
+    await interact(async () => poke());
+    await settle();
+    expect([view.total(), view.titles()]).toEqual(['1|reading|', ['1 more thing waits for you']]);
+  });
+});

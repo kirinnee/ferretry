@@ -9,7 +9,7 @@
 import type { ReactNode } from 'react';
 import './login-usage.css';
 
-/** One window of a login: how much is left, in percent, and when it is full again ("full in 1 h 40 min", "full Sat"). */
+/** One window of a login: how much is left, in percent, and when it refills ("refills in 1 h 40 min", "refills Sat"; never "full in", which reads as "used up in"). */
 export interface UsageWindow {
   readonly left: number;
   readonly resets?: string;

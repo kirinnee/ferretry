@@ -51,3 +51,13 @@ export async function daemonNotices(
     open.map(async ask => ({ key: String((await asks.show(ask.id))?.raiseKey), title: ask.title, id: ask.id })),
   );
 }
+
+/** The same Asks, except it cannot be read. */
+export const refusingFinds = (real: AsksApiV2): AsksApiV2 =>
+  new Proxy(real, {
+    get: (target, property) => {
+      if (property === 'find') return async () => await Promise.reject(new Error('down'));
+      const value = Reflect.get(target, property) as unknown;
+      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+    },
+  });

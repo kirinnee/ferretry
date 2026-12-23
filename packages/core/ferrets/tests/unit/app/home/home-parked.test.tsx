@@ -195,3 +195,14 @@ describe('a list kept from an earlier visit is not "now" (round 4)', () => {
     }
   });
 });
+
+describe('a list whose newest read failed', () => {
+  it('is "could not check", not "checking" for good', async () => {
+    const view = await draw([summary('w', { state: 'working' })], { hook: agendaOn() });
+    expect(view.total()).toBe('0|read|');
+    view.list.failWith = new Error('down');
+    await interact(async () => void document.dispatchEvent(new Event('visibilitychange')));
+    await settle();
+    expect(view.total()).toBe('0|read|ferrets');
+  });
+});

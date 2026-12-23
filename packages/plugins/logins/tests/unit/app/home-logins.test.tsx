@@ -72,10 +72,10 @@ describe('the words', () => {
   it('says percent LEFT and when it is full, in short words', () => {
     expect(percentLeft(18.4)).toBe(82);
     expect(percentLeft(130)).toBe(0);
-    expect(fullAgain(iso(NOW + 100 * MIN), NOW)).toBe('full in 1 h 40 min');
-    expect(fullAgain(iso(NOW + 180 * MIN), NOW)).toBe('full in 3 h');
-    expect(fullAgain(iso(NOW + 22 * MIN), NOW)).toBe('full in 22 min');
-    expect(fullAgain(iso(NOW + 3 * 86_400_000), NOW)).toMatch(/^full (Mon|Tue|Wed|Thu|Fri|Sat|Sun)$/);
+    expect(fullAgain(iso(NOW + 100 * MIN), NOW)).toBe('refills in 1 h 40 min');
+    expect(fullAgain(iso(NOW + 180 * MIN), NOW)).toBe('refills in 3 h');
+    expect(fullAgain(iso(NOW + 22 * MIN), NOW)).toBe('refills in 22 min');
+    expect(fullAgain(iso(NOW + 3 * 86_400_000), NOW)).toMatch(/^refills (Mon|Tue|Wed|Thu|Fri|Sat|Sun)$/);
     expect(fullAgain(iso(NOW - MIN), NOW)).toBeUndefined();
     expect(fullAgain(undefined, NOW)).toBeUndefined();
   });
@@ -134,7 +134,7 @@ describe('leftCard: what is left', () => {
     // "0% left" is said once: the words stand only where the number does not show the limit.
     expect(card.rows[0]?.state).toBeUndefined();
     expect(card.rows[1]?.week).toMatchObject({ left: 10 });
-    expect(card.rows[1]?.week?.resets).toMatch(/^full /);
+    expect(card.rows[1]?.week?.resets).toMatch(/^refills /);
     expect(card.rows[4]).toMatchObject({ money: '$102.82 left' });
     expect(card.rows[4]?.fiveHour).toBeUndefined();
   });

@@ -26,10 +26,10 @@ export interface UpdatesFact {
   readonly words: string;
 }
 
-/** The quiet fact: the version running. While a line above already says the update is ready, this only names the version. */
+/** The quiet fact: the version running. While a line above says the update is ready, this says it in two words: an amber version alone explains nothing. */
 export function updatesFact(view: DaemonUpdateView): UpdatesFact {
   const running = `Ferretry ${view.current}`;
-  if (updatesNeed(view) !== undefined) return { tone: 'warn', words: running };
+  if (updatesNeed(view) !== undefined) return { tone: 'warn', words: `${running}, update ready` };
   if (view.check.state === 'never') return { tone: 'ok', words: `${running}, not checked for updates yet` };
   if (view.check.state === 'failed' && view.check.lastKnown === undefined)
     return { tone: 'warn', words: `${running}, could not check for updates` };

@@ -96,11 +96,11 @@ describe('Ferrets now', () => {
         }),
       ]).client,
     );
-    // No Agenda here: nobody can say which ferrets wait on a person, so that count is a dash, never 0.
-    expect(counts(root)).toEqual({ Working: '1', 'Ask you': '–', Idle: '1', Stopped: '1' });
+    // No Agenda here: nobody can say which ferrets wait on a person, so that count is left out, never 0.
+    expect(counts(root)).toEqual({ Working: '1', Idle: '1', Stopped: '1' });
     expect(titles(root)).toEqual(['Rebuild the ledger export', 'Release train', 'Docs sweep']);
     expect(subs(root)).toEqual(['Working · ledger', 'Idle · release', 'Finished · docs']);
-    expect(root.querySelector('.fy-hm__counts > div:nth-child(4)')?.getAttribute('title')).toContain('24 hours');
+    expect(root.querySelector('.fy-hm__counts > div:last-child')?.getAttribute('title')).toContain('24 hours');
     expect(root.querySelector('.fy-hm-ferret')?.getAttribute('href')).toBe('/d/alpha/ferrets/w/chat');
     expect(root.querySelector('a[href="/d/alpha/ferrets"]')?.textContent).toBe('All ferrets');
   });

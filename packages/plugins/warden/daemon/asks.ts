@@ -96,6 +96,18 @@ export interface OpenMachineNotice {
   readonly needsOwner: boolean;
 }
 
+/** One of the Warden's own open notices about one ferret, as the status says it. */
+export interface OpenFerretNotice {
+  readonly id: string;
+  readonly ferret: string;
+  readonly title: string;
+  readonly why: string;
+  readonly since: Instant;
+}
+
+/** How the raise key of a notice about one ferret begins: `f.<ferret>.…`, or `w-…` when that did not fit a key ({@link NoticeEntries}). */
+const FERRET_KEYS = [RaiseKeySchema.parse('f.'), RaiseKeySchema.parse('w-')] as const;
+
 /** The urgency of a notice that does not ask for the phone: one below the line Access buzzes from. */
 const QUIET_NOTICE_URGENCY = NOTICE_BUZZ_URGENCY - 1;
 
@@ -554,6 +566,29 @@ export class AsksWardenAgenda implements WardenAgendaPort {
           };
         }),
     );
+  }
+
+  /**
+   * The Warden's own open notices about ONE ferret each, read from Asks now. An escalation restates a flag, so one whose ferret is in
+   * `flagged` is left out: the status says that flag itself. THROWS when Asks cannot be read, as {@link openMachineNotices} does.
+   */
+  async openFerretNotices(flagged: ReadonlySet<string>): Promise<readonly OpenFerretNotice[]> {
+    const rows = (
+      await Promise.all(FERRET_KEYS.map(async keyPrefix => await findAll(this.asks, { keyPrefix, state: ['open'] })))
+    ).flat();
+    const found = await Promise.all(
+      rows.map(async (row): Promise<readonly OpenFerretNotice[]> => {
+        if (row.type !== 'notice' || row.about.kind !== 'ferret' || row.about.ref === undefined) return [];
+        const full = await this.asks.show(row.id);
+        if (full === undefined) throw new Error('an open notice could not be read back');
+        const ref = this.entries.refOf(full.raiseKey ?? '');
+        if (parseWardenEscalationSourceRef(ref) !== undefined && flagged.has(row.about.ref)) return [];
+        return [
+          { id: row.id, ferret: row.about.ref, title: row.title, why: full.why, since: InstantSchema.parse(row.at) },
+        ];
+      }),
+    );
+    return found.flat();
   }
 
   /**

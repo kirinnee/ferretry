@@ -5,7 +5,7 @@
  * - WORKING: working or starting. IDLE: at its prompt. STOPPED: stopped within the last 24 hours. NEED YOU: in `ferrets.needs-you`
  *   or parked on a person; such a ferret is counted here and nowhere else. Agent-born ferrets count like any other.
  * - THE ROWS: at most {@link HOME_ROWS}; the ferrets that do NOT wait on the person first, newest first (Needs you already lists
- *   their questions); the waiting ones only fill the places left over.
+ *   their questions; the waiting ones only fill the places left over). The chosen ones are read newest first.
  * - THE LINE: what a ferret waits for (its question), what it does (its last step, when one was read), why it ended, else the state
  *   word and the folder it works in.
  */
@@ -131,6 +131,8 @@ export function homeFerrets(
         a.ferret.id.localeCompare(b.ferret.id),
     )
     .slice(0, HOME_ROWS)
+    // Chosen that way, then READ newest first: a ferret that moved 2 minutes ago is never under one of 7 hours ago.
+    .sort((a, b) => instantMs(b.ferret.stateAt) - instantMs(a.ferret.stateAt) || a.ferret.id.localeCompare(b.ferret.id))
     .map(({ ferret, needs }): HomeFerretRow => {
       const { title } = ferretTitles(ferret);
       return { ferret, title, needs, line: lineOf(ferret, title, needing, doing.get(ferret.id)) };

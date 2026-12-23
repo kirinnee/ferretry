@@ -3,8 +3,8 @@
  * badge already keep (`ME_QUERY`): one line per FERRET that waits (its oldest ask is the why), then the machine's own waiting
  * notices. Each group is cut at {@link HOME_NEEDS_CAP} lines and one line says how many more and opens the Agenda.
  *
- * Warden draws its OWN lines (the machine-own notices and tasks it raises: "Disk is nearly full", held actions, flags), so those are
- * not drawn here: a thing is said once on the page. What Warden asks about a FERRET ("Move Zoe to Claude 2?", type `permission`) is
+ * Warden draws its OWN lines (every notice and task it raises, about the machine or about a ferret, held actions, flags), so those are
+ * not drawn here, unless Warden cannot draw: a thing is said once on the page. What Warden asks about a FERRET ("Move Zoe to Claude 2?", type `permission`) is
  * nobody's line but this one: it is an approval with its own button. Nor is a login that ended
  * (that is Logins' line), unless Logins cannot draw its own: then the notice stays. Logins' reminders are drawn: nobody else says them.
  */
@@ -23,16 +23,6 @@ export const WARDEN_RAISER = 'warden';
 const isWardenApproval = (row: AskRow): boolean =>
   row.raiser === WARDEN_RAISER && row.type === 'permission' && row.about.kind !== 'machine';
 
-/** A notice of Warden's about a ferret. Some have no flag behind them ("it is not restarted any more"), so Warden's panel has no line for them. */
-export const isWardenFerretNotice = (row: AskRow): boolean =>
-  row.raiser === WARDEN_RAISER && row.about.kind === 'ferret' && !isWardenApproval(row);
-
-/** What Warden draws itself: what it raised about the machine, and its notices about a ferret one of its lines names. */
-const wardenDraws = (row: AskRow, about: ReadonlySet<string> | undefined): boolean =>
-  row.raiser === WARDEN_RAISER &&
-  !isWardenApproval(row) &&
-  (!isWardenFerretNotice(row) || (row.about.ref !== undefined && about?.has(row.about.ref) === true));
-
 /** The raiser of a login's notices. Logins draws ONE of them itself, a login that ended ({@link isEndedLogin}). */
 export const LOGINS_RAISER = 'logins';
 /** A login that ended is raised at this urgency; the reminders (a token or a subscription about to end) stay below it, and nobody else says them here. */
@@ -46,8 +36,8 @@ export const UNNAMED_FERRET = 'A ferret asks you';
 export interface HomeNeedOptions {
   /** Logins draws its own line for a login that needs signing in on this page, so its notice here would be a second copy. */
   readonly loginsDraws: boolean;
-  /** The ferrets Warden's own lines are about: its notice about one of them would be a second copy. */
-  readonly wardenAbout?: ReadonlySet<string>;
+  /** Warden's panel is on this page and can run: it draws every notice of its own, about the machine and about a ferret. */
+  readonly wardenDraws: boolean;
 }
 
 export interface HomeNeedLine {
@@ -99,6 +89,26 @@ const ferretLines = (
       ];
 };
 
+/** The raiser of a ferret's sign-in that waits for the person: its two notices (approve on your phone, a sign-in code) run out in minutes. */
+export const ACCOUNTS_RAISER = 'accounts';
+
+/** Every sign-in that waits, newest first. They are notices a FERRET's work raised, so neither the ferrets' lines nor the machine's hold them. */
+const signInLines = (rows: readonly AskRow[]): readonly HomeNeedLine[] =>
+  rows
+    .filter(row => row.raiser === ACCOUNTS_RAISER && row.type === 'notice' && row.state === 'open')
+    .sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id))
+    .map(row => {
+      const ferret = row.from ?? (row.about.kind === 'ferret' ? row.about.ref : undefined);
+      return {
+        key: `sign-in:${row.id}`,
+        tone: 'accent',
+        title: row.title,
+        why: 'It runs out soon.',
+        act: 'Look',
+        to: ferret === undefined ? { kind: 'agenda' } : { kind: 'ask', ferret, ask: row.id },
+      };
+    });
+
 /** Warden's approvals about ferrets that wait on the owner, newest first: one line each, with its own Answer. */
 const approvalLines = (rows: readonly AskRow[]): readonly HomeNeedLine[] => {
   const own = rows
@@ -135,8 +145,9 @@ const machineLines = (rows: readonly AskRow[], options: HomeNeedOptions): readon
       row =>
         row.from === undefined &&
         row.state === 'open' &&
-        !wardenDraws(row, options.wardenAbout) &&
+        !(options.wardenDraws && row.raiser === WARDEN_RAISER) &&
         !isWardenApproval(row) &&
+        row.raiser !== ACCOUNTS_RAISER &&
         !(options.loginsDraws && isEndedLogin(row)) &&
         (row.type === 'notice' || groupOf(row) === 'needs-you'),
     )
@@ -169,8 +180,13 @@ const machineLines = (rows: readonly AskRow[], options: HomeNeedOptions): readon
 export const homeNeedLines = (
   rows: readonly AskRow[],
   nameOf: (ferret: string) => string | undefined,
-  options: HomeNeedOptions = { loginsDraws: false },
-): readonly HomeNeedLine[] => [...ferretLines(rows, nameOf), ...approvalLines(rows), ...machineLines(rows, options)];
+  options: HomeNeedOptions = { loginsDraws: false, wardenDraws: true },
+): readonly HomeNeedLine[] => [
+  ...ferretLines(rows, nameOf),
+  ...signInLines(rows),
+  ...approvalLines(rows),
+  ...machineLines(rows, options),
+];
 
 /** What the panel tells the page: see {@link homeNeedsAnswer}. */
 export type HomeNeedsAnswer =

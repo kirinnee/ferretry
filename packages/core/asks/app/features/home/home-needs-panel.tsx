@@ -16,7 +16,7 @@ import {
 } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { AGENDA_PLUGIN, AGENDA_PROVIDES } from '../asks/agenda-on.ts';
 import { homeRequestLines, unexplainedBy } from './home-requests.ts';
 import { useQuestionCount } from './use-question-count.ts';
@@ -53,10 +53,20 @@ export function HomeNeeds({ daemon }: { readonly daemon: string | undefined }) {
     unchecked === 0 &&
     stillReadingKinds === 0 &&
     !othersPending;
-  const unexplained =
+  const counted =
     sure && read.status === 'ready' && asked.status === 'ready'
       ? Math.max(0, unexplainedBy(read.cards, asked.others) - standFor)
-      : 0;
+      : undefined;
+  // While any place reads again the last sure number stays on screen (the answer below says it is not final), so the line does not go
+  // and come back on every return to the tab. It is never more than the machine counts now.
+  // A kind of card that registered since then may explain some of them, so the number holds for the same kinds only.
+  const { kinds } = read;
+  const lastSure = useRef({ count: 0, kinds: 0 });
+  useEffect(() => {
+    if (counted !== undefined) lastSure.current = { count: counted, kinds };
+  }, [counted, kinds]);
+  const kept = lastSure.current.kinds === kinds ? lastSure.current.count : 0;
+  const unexplained = counted ?? (asked.status === 'ready' ? Math.min(kept, asked.others) : 0);
   const cannotCheck = read.status === 'failed';
   const waiting = `${daemon === undefined ? '' : daemonHomeHref(daemon)}/asks`;
   const drawn =

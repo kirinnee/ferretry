@@ -100,7 +100,7 @@ describe('the counts', () => {
 });
 
 describe('the rows', () => {
-  it('lists at most six, the newest first, and the ferrets that wait on the person only fill the places left over', () => {
+  it('lists at most six, the ones that wait on the person only in the places left over, and reads newest first', () => {
     const many = Array.from({ length: 30 }, (_, at) =>
       ferret(`f${String(at).padStart(2, '0')}`, { stateAt: ago((at + 1) * MIN) }),
     );
@@ -108,8 +108,8 @@ describe('the rows', () => {
     expect(rows).toHaveLength(HOME_ROWS);
     expect(rows.map(row => String(row.ferret.id))).toEqual(['f00', 'f01', 'f02', 'f03', 'f04', 'f05']);
     const few = homeFerrets(many.slice(0, 4), new Map([['f01', asks()]]), new Map(), NOW);
-    expect(few.rows.map(row => String(row.ferret.id))).toEqual(['f00', 'f02', 'f03', 'f01']);
-    expect(few.rows.at(-1)?.needs).toBe(true);
+    expect(few.rows.map(row => String(row.ferret.id))).toEqual(['f00', 'f01', 'f02', 'f03']);
+    expect(few.rows.map(row => row.needs)).toEqual([false, true, false, false]);
     expect(few.counts.needYou).toBe(1);
   });
 

@@ -16,23 +16,19 @@ import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { ME_QUERY } from '../lib/ask-find.ts';
 import { BADGE_WALK_PAGES } from '../lib/agenda-nav-badge.ts';
 import { knownFerretName } from '../lib/ferret-names.ts';
-import { type HomeNeedLine, homeNeedLines, isWardenFerretNotice, homeNeedsAnswer } from '../lib/home-needs.ts';
+import { type HomeNeedLine, homeNeedLines, homeNeedsAnswer } from '../lib/home-needs.ts';
 import {
   answeredNow,
   Button,
   daemonHomeHref,
   NeedLine,
   useNeeds,
-  useNeedsAnswers,
   useReturnedAt,
   useRouter,
   useSlotPanelUsable,
 } from '../shell.ts';
 
 export const HOME_NEEDS_ID = 'agenda.home-needs';
-/** Where Warden says what its lines are about. */
-const WARDEN_NEEDS_ID = 'warden.warden-needs';
-const NO_FERRETS: readonly string[] = [];
 
 function HomeNeeds({ runtime }: { readonly runtime: AgendaRuntime }) {
   const { navigate } = useRouter();
@@ -57,25 +53,11 @@ function HomeNeeds({ runtime }: { readonly runtime: AgendaRuntime }) {
   const home = daemonHomeHref(runtime.connection.daemonId);
   // Logins draws its own line for a login that needs signing in, when its panel is on this page and can run on this machine.
   const loginsDraws = useSlotPanelUsable(daemon, 'home.needs', 'logins', 'signed-out');
-  // Warden says which ferrets its own lines are about; its notice about any other ferret is a line here. Until it has said so, such a
-  // notice waits (it may be a second copy) and this half is not sure of having drawn everything.
-  const answers = useNeedsAnswers();
-  const warden = answers.get(WARDEN_NEEDS_ID);
-  const wardenPending =
-    answers.has(WARDEN_NEEDS_ID) &&
-    (warden === undefined || (typeof warden === 'object' && warden.reading === true && warden.failed === undefined));
-  const wardenAbout = typeof warden === 'object' ? (warden.about ?? NO_FERRETS).join(' ') : '';
-  const waitsForWarden = wardenPending && list.rows.some(isWardenFerretNotice);
+  const wardenDraws = useSlotPanelUsable(daemon, 'home.needs', 'warden', 'warden-needs');
   const lines = useMemo<readonly HomeNeedLine[]>(
     () =>
-      list.held
-        ? []
-        : homeNeedLines(
-            waitsForWarden ? list.rows.filter(row => !isWardenFerretNotice(row)) : list.rows,
-            ferret => knownFerretName(names, ferret),
-            { loginsDraws, wardenAbout: new Set(wardenAbout.split(' ')) },
-          ),
-    [list.held, list.rows, names, loginsDraws, waitsForWarden, wardenAbout],
+      list.held ? [] : homeNeedLines(list.rows, ferret => knownFerretName(names, ferret), { loginsDraws, wardenDraws }),
+    [list.held, list.rows, names, loginsDraws, wardenDraws],
   );
   // Nothing drawn and more pages behind: look a little further (the badge's bound) before anyone says "nothing". One walk at a time.
   // The list read again from page one (its cursor may be the same) is a NEW list to walk: `rows` is what the last walk ended on.
@@ -106,7 +88,7 @@ function HomeNeeds({ runtime }: { readonly runtime: AgendaRuntime }) {
     else if (!pending || settled) kept.current = [];
   });
   const walkState = !pending ? 'idle' : keptShown || walking.current.running ? 'running' : settled ? 'done' : 'idle';
-  useNeeds(HOME_NEEDS_ID, homeNeedsAnswer(list, shown.length, walkState, fresh && !waitsForWarden));
+  useNeeds(HOME_NEEDS_ID, homeNeedsAnswer(list, shown.length, walkState, fresh));
   return (
     <>
       {shown.map(line => (

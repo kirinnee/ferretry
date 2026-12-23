@@ -5,7 +5,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
-import { type NeedsAnswer, NeedsBoard, useNeedsTotal } from '@ferretry/app';
+import { NeedsBoard, useNeedsTotal } from '@ferretry/app';
 import { ensureDom, interact as act, type Mounted } from '@ferretry/app/testing';
 import { createAgendaHomeNeedsPanel } from '../../../app/views/agenda-home-needs-panel.tsx';
 import { HOME_NEEDS_CAP, homeNeedLines, homeNeedsAnswer } from '../../../app/lib/home-needs.ts';
@@ -47,8 +47,6 @@ const draw = async (
     /** The later pages the machine serves, by cursor. */
     readonly pages?: Record<string, ReturnType<typeof page>>;
     readonly firstNext?: string;
-    /** What Warden's place on the page has said; `null` while it has said nothing. Absent: no Warden on the page. */
-    readonly warden?: NeedsAnswer | null;
   } = {},
 ) => {
   const world = askWorld({ '': page(rows, options.firstNext ?? null), ...options.pages });
@@ -69,11 +67,7 @@ const draw = async (
   await before?.(table);
   const Panel = createAgendaHomeNeedsPanel(table.runtime);
   mounted = await mountShell(
-    <NeedsBoard
-      {...(options.warden === undefined
-        ? {}
-        : { expected: new Map([['warden.warden-needs', options.warden ?? undefined]]) })}
-    >
+    <NeedsBoard>
       <Total />
       <Panel />
     </NeedsBoard>,
@@ -147,29 +141,38 @@ describe('Warden’s notices about a ferret', () => {
       about: { kind: 'ferret', ref: ferret },
     });
 
-  it('are drawn, unless one of Warden’s own lines is about that ferret', () => {
+  it('are Warden’s to draw, and drawn here only when Warden cannot', () => {
     const rows = [stopped(1, 'ferret-1'), stopped(2, 'ferret-2')];
-    expect(homeNeedLines(rows, name).map(line => line.title)).toHaveLength(2);
-    expect(
-      homeNeedLines(rows, name, { loginsDraws: false, wardenAbout: new Set(['ferret-1']) }).map(line => line.title),
-    ).toEqual(['Zoe is not restarted any more']);
+    expect(homeNeedLines(rows, name, { loginsDraws: true, wardenDraws: true })).toEqual([]);
+    expect(homeNeedLines(rows, name, { loginsDraws: true, wardenDraws: false })).toHaveLength(2);
+  });
+});
+
+describe('a ferret’s sign-in that waits for the person', () => {
+  const signIn = (n: number, over = {}) =>
+    row(n, {
+      title: 'Approve a sign-in on your phone',
+      from: 'ferret-1',
+      type: 'notice',
+      raiser: 'accounts',
+      about: { kind: 'ferret', ref: 'ferret-1' },
+      ...over,
+    });
+
+  it('is one line each, with the way to it, though it was raised as a notice', async () => {
+    const view = await draw([signIn(1), signIn(2, { title: 'GitHub sign-in' })]);
+    await settle();
+    expect(view.titles()).toHaveLength(2);
+    expect(view.total()).toBe('2|read|');
+    expect(homeNeedLines([signIn(1)], name)[0]).toMatchObject({
+      act: 'Look',
+      to: { kind: 'ask', ferret: 'ferret-1', ask: 'A1' },
+    });
   });
 
-  it('wait for Warden’s word, and the page is not told "nothing" meanwhile', async () => {
-    const waiting = await draw([stopped(1, 'ferret-1')], undefined, undefined, { warden: null });
-    expect(waiting.titles()).toEqual([]);
-    expect(waiting.total()).toContain('reading');
-    await mounted?.unmount();
-    const said = await draw([stopped(1, 'ferret-1')], undefined, undefined, {
-      warden: { drawn: 1, about: ['ferret-1'] },
-    });
-    expect(said.titles()).toEqual([]);
-    await mounted?.unmount();
-    const none = await draw([stopped(1, 'ferret-1')], undefined, undefined, { warden: 0 });
-    expect(none.titles()).toEqual(['Ms-98 is not restarted any more']);
-    await mounted?.unmount();
-    const broken = await draw([stopped(1, 'ferret-1')], undefined, undefined, { warden: { failed: 'ferret checks' } });
-    expect(broken.titles()).toEqual(['Ms-98 is not restarted any more']);
+  it('is said once when no ferret raised it, and a plain notice of a ferret still is not a line', () => {
+    expect(homeNeedLines([signIn(1, { from: undefined })], name)).toHaveLength(1);
+    expect(homeNeedLines([signIn(1, { raiser: undefined })], name)).toEqual([]);
   });
 });
 
@@ -258,8 +261,8 @@ describe('the panel', () => {
       raiser: 'logins',
       urgency: 2,
     });
-    expect(homeNeedLines([notice], name, { loginsDraws: true })).toEqual([]);
-    expect(homeNeedLines([notice], name, { loginsDraws: false }).map(line => line.title)).toEqual([
+    expect(homeNeedLines([notice], name, { loginsDraws: true, wardenDraws: true })).toEqual([]);
+    expect(homeNeedLines([notice], name, { loginsDraws: false, wardenDraws: true }).map(line => line.title)).toEqual([
       'claude-4 needs signing in again',
     ]);
     // A reminder is nobody else's line, so it stays wherever Logins draws.
@@ -270,9 +273,9 @@ describe('the panel', () => {
       raiser: 'logins',
       urgency: 1,
     });
-    expect(homeNeedLines([notice, reminder], name, { loginsDraws: true }).map(line => line.title)).toEqual([
-      'claude-4 token ends in 3 days',
-    ]);
+    expect(
+      homeNeedLines([notice, reminder], name, { loginsDraws: true, wardenDraws: true }).map(line => line.title),
+    ).toEqual(['claude-4 token ends in 3 days']);
     // The default is to keep what nobody else says.
     expect(homeNeedLines([notice], name)).toHaveLength(1);
   });
@@ -335,7 +338,7 @@ describe('what Warden draws and what it does not (round 4)', () => {
         warden(3, { title: 'Move Zoe to Claude 2?', type: 'permission', about: { kind: 'ferret', ref: 'ferret-2' } }),
       ],
       name,
-      { loginsDraws: true },
+      { loginsDraws: true, wardenDraws: true },
     );
     expect(lines.map(line => [line.title, line.act, line.to])).toEqual([
       ['Move Zoe to Claude 2?', 'Answer', { kind: 'ask', ferret: 'ferret-2', ask: 'A3' }],

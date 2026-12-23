@@ -18,7 +18,8 @@ export interface HomeRequestLine {
   readonly why: string;
   /** The ask the Requests modal opens (`openRequest`). */
   readonly ask: string;
-  readonly act: 'Answer';
+  /** A notice (a phone approval, a sign-in code) is looked at and done elsewhere: there is nothing to answer here. */
+  readonly act: 'Answer' | 'Look';
 }
 
 const plural = (count: number, one: string, many: string): string => `${String(count)} ${count === 1 ? one : many}`;
@@ -45,7 +46,7 @@ export function homeRequestLines(cards: readonly RequestCard[]): readonly HomeRe
     title: card.title,
     why: card.rank === 0 ? 'It runs out soon.' : 'It waits for your answer.',
     ask: card.ask,
-    act: 'Answer',
+    act: card.raisedAsNotice === true ? 'Look' : 'Answer',
   }));
   const rest = waiting.slice(HOME_REQUEST_CAP);
   const next = rest[0];

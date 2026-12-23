@@ -43,9 +43,9 @@ function NotAnswering() {
       <NeedsBoard>
         <NeedLine
           icon={<Unplug size={17} />}
-          title="This computer does not answer"
+          title="No answer"
           tone="err"
-          why="It may be asleep or offline."
+          why="This computer may be asleep or offline."
         >
           <Button onClick={() => runtime.retryReads()}>Try again</Button>
         </NeedLine>

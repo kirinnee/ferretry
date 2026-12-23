@@ -85,6 +85,8 @@ export class HomeLogins {
   back(before: number): void {
     if (this.#returning || this.#watching === 0 || !staleAfterGap(this.#lastOkAt, before)) return;
     this.#returning = true;
+    // What is held was read before the link came back: its lines may stand, "nothing" may not, until the new read is in.
+    this.#doubt();
     queueMicrotask(() => {
       this.#returning = false;
       if (this.#watching > 0) void this.#refresh.invalidate().catch(() => undefined);

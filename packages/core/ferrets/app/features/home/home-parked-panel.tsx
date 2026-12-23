@@ -62,19 +62,21 @@ export function HomeParked({ client }: { readonly client: LiveFerretsClient }) {
   const ofNow =
     read.kind === 'ready' && read.via === 'sync' && read.link === 'live' ? true : answeredNow(answeredAt, returnedAt);
   const notFinal =
-    read.kind === 'ready' &&
-    (read.stale || read.heldAt !== undefined || read.partial === true || read.link !== 'live' || !ofNow);
+    read.kind === 'ready' && (read.heldAt !== undefined || read.partial === true || read.link !== 'live' || !ofNow);
   useNeeds(
     HOME_PARKED_ID,
     read.kind === 'loading'
       ? undefined
       : read.kind === 'failed'
         ? { failed: 'ferrets' }
-        : !knowsWho && asksUnsure
-          ? undefined
-          : notFinal
-            ? { reading: true, drawn: lines.length }
-            : lines.length,
+        : read.kind === 'ready' && read.stale
+          ? // The newest read failed: what is drawn is old, and nobody is reading now.
+            { failed: 'ferrets', drawn: lines.length }
+          : !knowsWho && asksUnsure
+            ? undefined
+            : notFinal
+              ? { reading: true, drawn: lines.length }
+              : lines.length,
   );
   if (daemon === undefined) return null;
   return (

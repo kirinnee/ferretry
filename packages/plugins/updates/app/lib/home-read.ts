@@ -95,8 +95,11 @@ export function createUpdatesHomeStore(client: PluginClient): UpdatesHomeStore {
       queueMicrotask(() => {
         returning = false;
         if (!live) return;
+        if (!inFlight && !staleAfterGap(lastOkAt, before)) return;
+        // What is held was read before the link came back: its line may stand, "up to date" may not, until the new read is in.
+        if (held.kind === 'ok') set({ ...held, checking: true });
         if (inFlight) again = true;
-        else if (staleAfterGap(lastOkAt, before)) void read();
+        else void read();
       });
     },
   };

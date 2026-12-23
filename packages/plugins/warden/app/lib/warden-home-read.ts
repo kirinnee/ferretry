@@ -28,6 +28,8 @@ export interface WardenHomeStore {
   readonly snapshot: () => WardenHomeRead;
   /** The computer came back after being down since `before`: poll now if the answer failed or is older than the gap. */
   readonly back: (before: number) => void;
+  /** The person changed what the status says: poll now. */
+  readonly again: () => void;
 }
 
 export interface WardenHomeOptions {
@@ -127,14 +129,21 @@ export function createWardenHomeStore(
       };
     },
     snapshot: () => held,
+    again: () => {
+      if (inFlight) again = true;
+      else void poll();
+    },
     back: before => {
       if (!live || returning) return;
       returning = true;
       queueMicrotask(() => {
         returning = false;
         if (!live) return;
+        if (!inFlight && !staleAfterGap(lastOkAt, before)) return;
+        // What is held was read before the link came back: its lines may stand, "nothing" may not, until the new poll is in.
+        if (held.kind === 'ok') set({ ...held, checking: true });
         if (inFlight) again = true;
-        else if (staleAfterGap(lastOkAt, before)) void poll();
+        else void poll();
       });
     },
   };

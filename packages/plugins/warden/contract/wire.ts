@@ -683,6 +683,16 @@ export const WardenOpenNoticeSchema = z.strictObject({
 });
 export type WardenOpenNotice = z.infer<typeof WardenOpenNoticeSchema>;
 
+/** One of the Warden's own open notices about ONE FERRET that none of the status's flags says already ("Zoe is waiting on a trust prompt"). */
+export const WardenFerretNoticeSchema = z.object({
+  id: z.string().min(1),
+  ferret: FerretIdSchema,
+  title: z.string().min(1),
+  why: z.string(),
+  since: InstantSchema,
+});
+export type WardenFerretNotice = z.infer<typeof WardenFerretNoticeSchema>;
+
 /** `GET /v1/warden/status`. */
 export const WardenStatusViewSchema = z.looseObject({
   /** Owner-only list of the running ferrets that cannot call an MCP server yet (names only). Listing restarts nobody. */
@@ -718,6 +728,11 @@ export const WardenStatusViewSchema = z.looseObject({
    * read), NEVER "none": a surface that says "no notifications" must have an array, empty or not.
    */
   notices: z.array(WardenOpenNoticeSchema).optional(),
+  /**
+   * The Warden's own OPEN notices about ferrets (owner view only), without the ones a flag above already says. Absent means "not read", as
+   * for `notices`. Every reader of this answer reads it loosely, so an app from before this field passes it over.
+   */
+  ferretNotices: z.array(WardenFerretNoticeSchema).optional(),
 });
 /** `POST /v1/warden/run`: `spawn` also starts a warden for what the sweep found; default off. */
 export const WardenRunRequestSchema = z.strictObject({ spawn: z.boolean().default(false) });

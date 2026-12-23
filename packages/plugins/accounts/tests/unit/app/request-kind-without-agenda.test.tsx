@@ -56,7 +56,7 @@ describe('the sign-in cards with Agenda off', () => {
     ).list();
     expect(cards.map(card => [card.ask, card.title, card.rank, card.raisedAsNotice, card.pending])).toEqual([
       [approval('1').id, 'Approve on your phone', 0, true, true],
-      [code.id, 'GitHub sign-in', 0, true, true],
+      [code.id, 'Code for GitHub sign-in', 0, true, true],
     ]);
   });
 
@@ -67,6 +67,11 @@ describe('the sign-in cards with Agenda off', () => {
 
   it('fails, never "none", when one of the two cannot be read', async () => {
     await expect(kindWith({ 'GET /v1/phone-approvals': { approvals: [] } }, off).list()).rejects.toThrow('it broke');
+  });
+
+  it('still gives the card of the list that answered when the other broke', async () => {
+    const cards = await kindWith({ 'GET /v1/phone-approvals': { approvals: [approval('1')] } }, off).list();
+    expect(cards.map(card => card.title)).toEqual(['Approve on your phone']);
   });
 
   it('still fails when Agenda is on and its list broke', async () => {

@@ -32,12 +32,12 @@ export function fullAgain(at: string | undefined, now: number): string | undefin
   if (at === undefined) return undefined;
   const ms = Date.parse(at);
   if (Number.isNaN(ms) || ms <= now) return undefined;
-  if (ms - now >= DAY_MS) return `full ${new Intl.DateTimeFormat('en-US', { weekday: 'short' }).format(ms)}`;
+  if (ms - now >= DAY_MS) return `refills ${new Intl.DateTimeFormat('en-US', { weekday: 'short' }).format(ms)}`;
   const minutes = Math.max(1, Math.round((ms - now) / 60_000));
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
-  if (hours === 0) return `full in ${String(minutes)} min`;
-  return `full in ${String(hours)} h${rest === 0 ? '' : ` ${String(rest)} min`}`;
+  if (hours === 0) return `refills in ${String(minutes)} min`;
+  return `refills in ${String(hours)} h${rest === 0 ? '' : ` ${String(rest)} min`}`;
 }
 
 export interface LeftWindow {

@@ -32,7 +32,6 @@ export {
   useSlotHasUsablePanels,
   useSlotPanelUsable,
   answeredNow,
-  useNeedsAnswers,
   useReturnedAt,
   useReferenceSurface,
   useProjectReferences,

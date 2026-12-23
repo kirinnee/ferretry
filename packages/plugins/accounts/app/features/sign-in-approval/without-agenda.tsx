@@ -43,7 +43,8 @@ const codeCard = (client: AccountsClient, request: DeviceCode): RequestCard => (
   raisedAsNotice: true,
   rank: requestRank('phone-approval'),
   raisedAt: request.raisedAt,
-  title: deviceCodeCardModel(request).title,
+  // The card itself is headed "GitHub sign-in"; the dialog around it and the line on the first page say what is waiting.
+  title: `Code for ${deviceCodeCardModel(request).title}`,
   render: () => (
     <div className="flex min-w-0 flex-col gap-3" data-request-card="device-code">
       <DeviceCodeHost client={client} ferret={request.ferret} requestId={request.id} />
@@ -51,14 +52,21 @@ const codeCard = (client: AccountsClient, request: DeviceCode): RequestCard => (
   ),
 });
 
-/** Every phone approval and device code still waiting. A list that cannot be read fails the whole read: it is never "none". */
+/**
+ * Every phone approval and device code still waiting. When one list cannot be read the other's cards are still given (an approval runs
+ * out in minutes); with no card to give, the read fails: it is never "none".
+ */
 export async function cardsWithoutAgenda(client: AccountsClient): Promise<readonly RequestCard[]> {
-  const [{ approvals }, { requests }] = await Promise.all([
-    listPhoneApprovals(client, { quiet: true }),
-    listDeviceCodes(client, { quiet: true }),
+  const lists = await Promise.allSettled([
+    listPhoneApprovals(client, { quiet: true }).then(({ approvals }) =>
+      approvals.filter(each => each.state === 'waiting').map(each => phoneCard(client, each)),
+    ),
+    listDeviceCodes(client, { quiet: true }).then(({ requests }) =>
+      requests.filter(each => each.state === 'waiting').map(each => codeCard(client, each)),
+    ),
   ]);
-  return [
-    ...approvals.filter(each => each.state === 'waiting').map(each => phoneCard(client, each)),
-    ...requests.filter(each => each.state === 'waiting').map(each => codeCard(client, each)),
-  ];
+  const cards = lists.flatMap(list => (list.status === 'fulfilled' ? list.value : []));
+  const broken = lists.find(list => list.status === 'rejected');
+  if (cards.length === 0 && broken !== undefined) throw broken.reason;
+  return cards;
 }

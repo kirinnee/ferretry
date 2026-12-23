@@ -56,6 +56,8 @@ export function useRequestCards(
   readonly retry: () => void;
   /** A kind's answer was read before this visit (or this return) by more than a few seconds: lines may stand, the all-clear may not. */
   readonly old: boolean;
+  /** How many kinds of card this answer is made of: a number worked out from it holds for the same kinds only. */
+  readonly kinds: number;
 } {
   const kinds = useRequestKinds(daemon);
   const [read, setRead] = useState<RequestCardsRead>({ status: 'reading' });
@@ -127,5 +129,5 @@ export function useRequestCards(
   const old = [...held.current.values()].some(
     state => state.cards !== undefined && !answeredNow(state.readAt, returnedAt),
   );
-  return { ...read, retry, old };
+  return { ...read, retry, old, kinds: held.current.size };
 }

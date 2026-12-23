@@ -141,17 +141,18 @@ export function HomeFerretsCard({ client }: { readonly client: LiveFerretsClient
         {COUNTS.map(([label, key]) => {
           const value = view.counts[key];
           const stopped = key === 'stopped';
-          // A count that cannot be known is a dash, never 0: only a ferret parked on a person is certain.
-          const unknown = key === 'needYou' && !knowsWho && value === 0;
+          // Without Agenda nobody can say WHICH ferrets ask (Needs you says how many questions wait), so that count is left out: a dash
+          // beside "2 questions wait for you" reads as a contradiction, and a 0 would be one. A ferret parked on a person is certain.
+          if (key === 'needYou' && !knowsWho && value === 0) return null;
           return (
             <div
               data-tone={key === 'needYou' && value > 0 ? 'warn' : undefined}
-              data-zero={value === 0 && !unknown ? '' : undefined}
+              data-zero={value === 0 ? '' : undefined}
               key={key}
               {...(stopped ? { title: 'Stopped in the last 24 hours' } : {})}
             >
               <dt>{label}</dt>
-              <dd>{unknown ? '–' : stopped && floor ? `${String(value)}+` : value}</dd>
+              <dd>{stopped && floor ? `${String(value)}+` : value}</dd>
             </div>
           );
         })}

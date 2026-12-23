@@ -31,7 +31,7 @@ const current = () =>
 describe('the words', () => {
   test('a computer that is behind has a line, and its version at the foot', () => {
     expect(updatesNeed(view())).toMatchObject({ title: 'Update to 5.0.1 is ready' });
-    expect(updatesFact(view())).toEqual({ tone: 'warn', words: 'Ferretry 5.0.0' });
+    expect(updatesFact(view())).toEqual({ tone: 'warn', words: 'Ferretry 5.0.0, update ready' });
   });
   test('says what is happening while an update runs', () => {
     const need = updatesNeed(

@@ -16,10 +16,11 @@ import {
 } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
+import { useState } from 'react';
 import { CircleHelp, HardDrive, ShieldAlert } from 'lucide-react';
 import { wardenFootFact, wardenHomeNeeds } from '../features/warden/warden-home-model.ts';
-import { type WardenHomeRead, useWardenHomeRead } from '../lib/warden-home-read.ts';
-import { wardenNeedsYouFerrets, wardenWaitingNotices } from '../features/warden/warden-status-model.ts';
+import { type WardenHomeRead, useWardenHomeRead, wardenHomeStore } from '../lib/warden-home-read.ts';
+import { wardenWaitingNotices } from '../features/warden/warden-status-model.ts';
 
 /** Where the Warden page is: the shell's address for it, else the plain path. */
 function useWardenPageHref(daemon: string): string {
@@ -28,26 +29,47 @@ function useWardenPageHref(daemon: string): string {
 
 /**
  * What the Warden tells "Needs you": a plain number only when it is sure it is all and known now. An old answer (the newest polls failed) or
- * a status that left `notices` out (the daemon could not read them: unknown, never none) says `failed` beside what is drawn. `asks` is how many
+ * a status that left `notices` or `ferretNotices` out (the daemon could not read them: unknown, never none) says `failed` beside what is drawn. `asks` is how many
  * open asks on the owner of a kind other than a notice (its machine-own `task`, "Disk is nearly full") the lines stand for, the ones behind
- * "N more" included, so the Asks card does not say them a second time; `about` names the ferrets the lines are about, so Agenda draws a notice
- * of the Warden's about any OTHER ferret (a notice no flag stands behind, such as "it is not restarted any more") and no second copy.
+ * "N more" included, so the Asks card does not say them a second time.
  */
 export function wardenNeedsAnswer(read: WardenHomeRead, drawn: number): NeedsAnswer {
   if (read.kind === 'reading') return undefined;
   if (read.kind === 'failed') return { failed: 'ferret checks' };
   const asks = wardenWaitingNotices(read.status).length;
-  const sure = read.newestFailed !== true && read.status.notices !== undefined;
+  const sure =
+    read.newestFailed !== true && read.status.notices !== undefined && read.status.ferretNotices !== undefined;
   const checking = sure && read.checking === true;
-  const about = wardenNeedsYouFerrets(read.status);
-  if (sure && !checking && asks === 0 && about.length === 0) return drawn;
+  if (sure && !checking && asks === 0) return drawn;
   return {
     ...(sure ? {} : { failed: 'ferret checks' }),
     ...(checking ? { reading: true as const } : {}),
     drawn,
     ...(asks === 0 ? {} : { asks }),
-    ...(about.length === 0 ? {} : { about }),
   };
+}
+
+/** Closes one notice about a ferret, as Agenda's "Got it" does, and reads the status again. A refusal stays on the button, never silent. */
+function GotIt({ client, ferret, notice }: { client: PluginClient; ferret: string; notice: string }) {
+  const [state, setState] = useState<'idle' | 'busy' | 'failed'>('idle');
+  const press = async (): Promise<void> => {
+    setState('busy');
+    try {
+      await client.call('POST /v1/ferrets/:ferretId/agenda', {
+        params: { ferretId: ferret },
+        body: { action: 'resolve', id: notice },
+        headers: { 'x-fy-request-id': crypto.randomUUID() },
+      });
+      wardenHomeStore(client).again();
+    } catch {
+      setState('failed');
+    }
+  };
+  return (
+    <Button busy={state === 'busy'} busyLabel="Closing…" onClick={() => void press()} variant="quiet">
+      {state === 'failed' ? 'Try again' : 'Got it'}
+    </Button>
+  );
 }
 
 export function createWardenNeedsPanel(client: PluginClient) {
@@ -63,7 +85,9 @@ export function createWardenNeedsPanel(client: PluginClient) {
       <>
         {needs.map(need => {
           const to =
-            need.kind === 'ferret' ? (href(daemon, 'conversation', 'chat', { ferret: need.ferret }) ?? page) : page;
+            need.kind === 'ferret' || need.kind === 'ferret-notice'
+              ? (href(daemon, 'conversation', 'chat', { ferret: need.ferret }) ?? page)
+              : page;
           return (
             <NeedLine
               icon={
@@ -81,6 +105,9 @@ export function createWardenNeedsPanel(client: PluginClient) {
               why={need.why}
             >
               <Button onClick={() => router?.navigate(to)}>Look</Button>
+              {need.kind === 'ferret-notice' ? (
+                <GotIt client={client} ferret={need.ferret} notice={need.notice} />
+              ) : null}
             </NeedLine>
           );
         })}

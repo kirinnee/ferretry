@@ -10,6 +10,7 @@ import { InstantSchema } from '@ferretry/std';
 import { describe, expect, it, setSystemTime } from 'bun:test';
 import { useState } from 'react';
 import { createWardenHomeStore, WARDEN_HOME_FAILED_AFTER } from '../../../app/lib/warden-home-read.ts';
+import { wardenHomeNeeds } from '../../../app/features/warden/warden-home-model.ts';
 import { createWardenNeedsPanel, wardenNeedsAnswer } from '../../../app/views/warden-home.tsx';
 import { wardenFlag, wardenStatus } from '../../support/app/warden.ts';
 
@@ -244,13 +245,27 @@ describe('a Warden answer from before the page was left or hidden', () => {
   });
 });
 
-describe('which ferrets the Warden’s lines are about', () => {
-  it('says every one of them, so Agenda leaves out its second copy', () => {
-    const status = {
-      ...wardenStatus({}),
-      notices: [],
-      flags: [wardenFlag({ ferret: 'a' }), wardenFlag({ ferret: 'b' })],
-    };
-    expect(wardenNeedsAnswer({ kind: 'ok', status }, 2)).toMatchObject({ drawn: 2, about: ['a', 'b'] });
+describe('the Warden’s notices about ferrets', () => {
+  const notice = (ferret: string, title: string) => ({
+    id: `A-${ferret}`,
+    ferret,
+    title,
+    why: 'Open its terminal and choose.',
+    since: SWEPT,
+  });
+
+  it('are lines of their own, except about a ferret that has its line already', () => {
+    const status = wardenStatus({
+      flags: [wardenFlag({ ferret: 'a' })],
+      ferretNotices: [notice('a', 'Ada is waiting on a trust prompt'), notice('b', 'Zoe is waiting on a trust prompt')],
+    } as never);
+    const lines = wardenHomeNeeds(status, Date.parse(SWEPT));
+    expect(lines.map(line => line.kind)).toEqual(['ferret', 'ferret-notice']);
+    expect(lines[1]).toMatchObject({ ferret: 'b', notice: 'A-b', title: 'Zoe is waiting on a trust prompt' });
+  });
+
+  it('are "could not check", never none, when the machine could not read them', () => {
+    const { ferretNotices: _left, ...status } = wardenStatus({}) as never as Record<string, unknown>;
+    expect(wardenNeedsAnswer({ kind: 'ok', status: status as never }, 0)).toMatchObject({ failed: 'ferret checks' });
   });
 });

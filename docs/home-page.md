@@ -72,7 +72,7 @@ line, none of them said twice:
   "reading" and one that failed is `{ failed: 'requests' }`; "nothing" is only every kind answering with none.
 
 No object yet is "reading"; no Device Sync, or a refused object, is `{ failed: 'questions' }`, never an all-clear. "Ask you" in
-Ferrets now cannot know which ferrets wait, so with Agenda off it shows a dash, unless a ferret is parked on a person.
+Ferrets now cannot know which ferrets wait, so with Agenda off it leaves that count out, unless a ferret is parked on a person.
 
 ## Agenda's lines (Agenda on)
 
@@ -83,8 +83,15 @@ nothing to draw and more pages behind it is not an all-clear: the panel walks on
 draws its own line (its `signed-out` panel placed and allowed here), and kept where it cannot. Its reminders (a token or a subscription
 about to end) always stay: nobody else says them.
 
-The notices of Warden about a ferret are lines of Agenda too, except about a ferret one of Warden own lines names (`NeedsSaid.about`): some
-have no flag behind them, and nobody else says them.
+Warden's open notices about ONE ferret (a trust prompt, a ferret left dead at the revive cap) are Warden's own lines, with Agenda on or
+off: its status carries them (`ferretNotices`), without the ones a flag in the same status says already. "Got it" closes one. A ferret has
+one line of Warden's, never two. Agenda draws Warden's notices only where Warden's panel cannot run.
+
+With Agenda off, a GitHub account that GitHub no longer accepts is Git accounts' line (`signed-out`); with Agenda on, Agenda draws its notice
+and Git accounts reads nothing. A phone approval or a sign-in code that waits is a line both ways: Agenda's when it is on, a card of the
+Requests modal when it is off.
+
+Known limit with Agenda off: a notice nobody above draws (a token or a subscription about to end, a budget told once) is not on this page.
 
 With Agenda off, Accounts' phone approvals and device codes are read from its own routes (`without-agenda.tsx`): both are notices, which
 the machine's count of what waits leaves out, and both run out within minutes.

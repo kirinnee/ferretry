@@ -26,6 +26,16 @@ export type WardenHomeNeed =
       readonly why: string;
     }
   | {
+      /** A notice about a ferret: it opens that ferret, and "Got it" closes the notice (nothing else may, with Agenda off). */
+      readonly kind: 'ferret-notice';
+      readonly key: string;
+      readonly ferret: string;
+      readonly notice: string;
+      readonly tone: 'warn';
+      readonly title: string;
+      readonly why: string;
+    }
+  | {
       readonly kind: 'notice' | 'self' | 'more';
       readonly key: string;
       readonly tone: 'warn' | 'quiet';
@@ -127,6 +137,19 @@ export const wardenHomeNeeds = (status: WardenStatusView, now: number = Date.now
       why: held ? 'The Warden wants to act on it, and needs you to say yes.' : flagWords(flag, now),
     });
   }
+  // One line per ferret: a notice about a ferret that already has its line above is not a second one.
+  const said = new Set(wardenNeedsYouFerrets(status));
+  for (const notice of status.ferretNotices ?? [])
+    if (!said.has(notice.ferret))
+      items.push({
+        kind: 'ferret-notice',
+        key: `ferret-notice:${notice.id}`,
+        ferret: notice.ferret,
+        notice: notice.id,
+        tone: 'warn',
+        title: notice.title,
+        why: notice.why,
+      });
   for (const notice of wardenWaitingNotices(status))
     items.push({
       kind: 'notice',
