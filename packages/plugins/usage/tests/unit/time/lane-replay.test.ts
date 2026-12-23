@@ -126,7 +126,7 @@ describe('what the lane cache keeps for a running lane', () => {
     cache.delete('m9');
     expect(cache.memo('m9', 'k', 1)).toBeUndefined();
     // a stopped ferret's lane pushes the running ones out before any lane
-    const lane = { spans: new Array(60_000).fill(null), breakdown: [] } as never;
+    const lane = { spans: new Array(66_000).fill(null), breakdown: [] } as never;
     cache.set('stopped', 'k', lane);
     expect(cache.memo('m8', 'k', 1)).toBeUndefined();
     expect(cache.get('stopped', 'k')).toBeDefined();
