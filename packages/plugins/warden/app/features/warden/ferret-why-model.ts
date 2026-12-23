@@ -3,7 +3,7 @@
  * it is on, or what its login is waiting on. Pure words over two reads the Warden half already makes: the ferret's own cause record (Ferrets'
  * `GET /v1/ferrets/:ferretId/causes`) and the ladder rows of `GET /v1/warden/status`. Both are parsed here, at the edge.
  *
- * Plain words, two to six a label: "Stopped by you", "Stopped by the Warden: <its reason>", "Checking", "Nudged",
+ * Plain words, two to six a label: "Stopped by you", "Stopped by the Warden: <its reason>", "Stopped by a spend limit", "Checking", "Nudged",
  * "Interrupted". A step nobody can prove is not drawn — an unreadable answer is no step, never a guess.
  */
 
@@ -24,6 +24,12 @@ const CauseSchema = z.looseObject({
 });
 export type StopCause = z.infer<typeof CauseSchema>;
 export const CausesAnswerSchema = z.looseObject({ causes: z.array(CauseSchema) });
+
+/**
+ * The one plugin that stops ferrets on purpose and has its own page for it: Usage, at a login's hard spend limit. Its stop says
+ * who it was; what limit, how much and until when is Usage's own panel beside this chip (which reads its own budgets).
+ */
+const SPEND_LIMIT_ACTOR = 'usage';
 
 /** What Ferrets says when its asker gave no reason (`NO_REASON_GIVEN`): never printed as if it were one. */
 const NO_REASON = 'no reason was given';
@@ -51,8 +57,12 @@ export function stoppedWords(cause: StopCause, subject: StoppedSubject): string 
       return cause.actor.id !== undefined && cause.actor.id === subject.parent
         ? 'Stopped by its lead'
         : 'Stopped by another ferret';
-    case 'plugin':
-      return `Stopped by ${cause.actor.id ?? 'a plugin'}`;
+    case 'plugin': {
+      if (cause.actor.id === SPEND_LIMIT_ACTOR) return 'Stopped by a spend limit';
+      // Any other plugin: the reason it gave, so a person is never left with only its name.
+      const by = `Stopped by ${cause.actor.id ?? 'a plugin'}`;
+      return reason === '' ? by : `${by}: ${reason}`;
+    }
     case 'daemon':
       return 'Stopped by the daemon';
     case 'reboot':

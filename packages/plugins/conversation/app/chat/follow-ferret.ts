@@ -83,6 +83,7 @@ export function followFerret(
   let session: ChatSession | null = null;
   let entries: readonly TranscriptEntry[] | null = null;
   let draft: HeldDraft | null = null;
+  let heard = 0;
   let failed = false;
   let question: PendingQuestion | null = null;
   let questionStatus: string | undefined;
@@ -90,7 +91,7 @@ export function followFerret(
 
   const publish = (): void => {
     if (stopped || session === null || entries === null) return;
-    const drawn = drawConversation(entries, [], draft, memory, Date.now());
+    const drawn = drawConversation(entries, [], draft, memory, Date.now(), undefined, heard);
     memory = drawn.memory;
     const ended = TERMINAL_STATUSES.has(session.state.status);
     listener(
@@ -220,6 +221,9 @@ export function followFerret(
     draft: next => {
       draft = next;
       publish();
+    },
+    heard: ms => {
+      heard = ms;
     },
   });
 

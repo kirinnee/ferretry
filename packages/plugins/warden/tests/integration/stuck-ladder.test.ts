@@ -222,8 +222,10 @@ function world(
     }
     return answer;
   };
+  // Four turns of the event loop, not four 2 ms sleeps: one `pass` is a hundred ticks or more, and the sleeps were 25 of the 28 s this file took
+  // on a server (measured: 28.3 s with `setTimeout(…, 2)`, 8.0 s with `Bun.sleep(0)`; every case still runs and passes).
   const settle = async (): Promise<void> => {
-    for (let turn = 0; turn < 4; turn += 1) await new Promise(resolve => setTimeout(resolve, 2));
+    for (let turn = 0; turn < 4; turn += 1) await Bun.sleep(0);
   };
   let disarm = subsystem.arm();
   return {

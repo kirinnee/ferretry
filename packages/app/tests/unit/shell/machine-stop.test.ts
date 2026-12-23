@@ -53,6 +53,7 @@ async function runtimeOf(options: {
     surfaces: CORE,
     daemons,
     connect: async () => (options.noTransport === true ? undefined : transport),
+    openingGraceMs: 0,
   });
   runtime.connection('d1');
   await settle();

@@ -10,7 +10,7 @@ import type { DraftSent } from '../../contract/index.ts';
 import type { ComposerApi } from './composer-api.ts';
 import type { DaemonDraftStore } from './drafts.ts';
 import { type DaemonFerretScope, daemonFerretKey } from './seam.ts';
-import { type OutboxFile, type SendOutbox } from './send-outbox.ts';
+import type { OutboxFile, SendOutbox } from './send-outbox.ts';
 
 /** A message that could wait for the connection only in this tab's memory: not sent, and still in the box. */
 const UNSTORED_SEND_COPY =
@@ -126,6 +126,9 @@ const holdKey = daemonFerretKey;
 /** What closing the tab does to this module: the sends it was tracking are gone; the saved slot stays for the next page. */
 export const tabClosed = (): void => holds.clear();
 
+/** The held words of an earlier page, kept beside this page's own sends. */
+const EARLIER_PAGE = 'earlier page';
+
 const writeHolds = (store: HoldStore, scope: DaemonFerretScope): void => {
   const mine = holds.get(holdKey(scope));
   if (mine === undefined || mine.size === 0) {
@@ -158,6 +161,11 @@ export const holdWords = (
   const id = started.requestId;
   const key = holdKey(scope);
   const mine = holds.get(key) ?? new Map<string, string>();
+  if (mine.size === 0) {
+    // What an earlier page left and this one has not given back yet stays held beside this send, until it is.
+    const left = store.load(heldScope(scope));
+    if (left !== '') mine.set(EARLIER_PAGE, left);
+  }
   mine.set(id, words);
   holds.set(key, mine);
   writeHolds(store, scope);
@@ -201,19 +209,62 @@ export const giveWordsBack = (store: HoldStore, scope: DaemonFerretScope, words:
   return text;
 };
 
+/** The longest a page waits for its outbox before held words come back anyway: words shown twice are better than none. */
+const OUTBOX_READ_MS = 2_000;
+
+/** The messages for this ferret that an earlier page left on this device, still to be sent. */
+export const waitingMessages = async (
+  outbox: Pick<SendOutbox, 'load' | 'shown'> | null,
+  scope: DaemonFerretScope,
+): Promise<readonly string[]> => {
+  if (outbox === null || scope.item !== undefined) return [];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([outbox.load(), new Promise<void>(resolve => (timer = setTimeout(resolve, OUTBOX_READ_MS)))]);
+  clearTimeout(timer);
+  // The ones the machine has just taken too: they are on screen until its own record is.
+  return outbox
+    .shown()
+    .filter(entry => entry.daemonId === scope.daemonId && entry.ferretId === scope.ferretId)
+    .map(entry => entry.message.trim());
+};
+
+/** Are the held words nothing but messages still waiting to be sent, one after the other? Those are on screen already. */
+const allWaiting = (held: string, waiting: readonly string[]): boolean => {
+  let rest = held.trim();
+  for (const message of waiting) {
+    if (rest === message) return true;
+    if (message !== '' && rest.startsWith(`${message}\n\n`)) rest = rest.slice(message.length).trimStart();
+  }
+  return false;
+};
+
 /**
  * Words a closed tab left held, put into the box's saved draft — which is written BEFORE the held copy goes, so a tab closed
- * again at once loses nothing. Returns the draft to show, or `null` when there is nothing to take (or this very tab still
- * has the send in flight, which is no leftover).
+ * again at once loses nothing. A tab closed after its message was safe on this device, but before the held copy went, left
+ * both: `waiting` names those messages, and words that are nothing else do not come back beside them (any doubt gives them
+ * back: twice is better than never). Returns the draft to show, or `null` when there is nothing to take; what this very tab
+ * still has in flight is no leftover.
  */
-export const recoverHeldWords = (store: HoldStore, scope: DaemonFerretScope): string | null => {
-  if ((holds.get(holdKey(scope))?.size ?? 0) > 0) return null;
-  const held = store.load(heldScope(scope));
+export const recoverHeldWords = (
+  store: HoldStore,
+  scope: DaemonFerretScope,
+  waiting: readonly string[],
+): string | null => {
+  const mine = holds.get(holdKey(scope));
+  const held = (mine === undefined ? store.load(heldScope(scope)) : mine.get(EARLIER_PAGE)) ?? '';
   if (held === '') return null;
-  const base = store.load(scope);
+  const letGo = (): void => {
+    mine?.delete(EARLIER_PAGE);
+    writeHolds(store, scope);
+  };
+  if (allWaiting(held, waiting)) {
+    letGo();
+    return null;
+  }
+  const base = boxes.get(holdKey(scope))?.read() ?? store.load(scope);
   const text = base.includes(held) ? base : base.trim() === '' ? held : `${held}\n${base}`;
   store.save(scope, text);
-  store.clear(heldScope(scope));
+  letGo();
   return text;
 };
 

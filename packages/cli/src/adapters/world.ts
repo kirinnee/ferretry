@@ -3,8 +3,14 @@ import { existsSync } from 'node:fs';
 import { lstat } from 'node:fs/promises';
 import type { TerminalIo } from '@ferretry/kernel/manifest';
 import { addressOrAbsence, isLocalDaemonUrl } from '../lib/address.ts';
-import { AS_OWNER_NOTE, credentialPlan, type Environment, ownFerretId } from '../lib/credential.ts';
-import { ShellError } from '../lib/errors.ts';
+import {
+  AS_OWNER_NOTE,
+  credentialPlan,
+  type Environment,
+  LOST_CREDENTIAL_REFUSAL,
+  ownFerretId,
+} from '../lib/credential.ts';
+import { EXIT, ShellError } from '../lib/errors.ts';
 import { adminTokenPath, daemonRunPath, resolveHome } from '../lib/home.ts';
 import type { CommandRegistry } from '../lib/registry.ts';
 import type { CliWorld, Connection, Identity, Probe } from '../lib/world.ts';
@@ -156,6 +162,7 @@ export function createWorld(inputs: WorldInputs): CliWorld {
       if (ferretBearer !== undefined)
         return await openFerretConnection({ environment, addressing, restart, fetcher, bearer: ferretBearer });
       const plan = credentialPlan(environment, { asOwner });
+      if (plan.kind === 'lost') throw new ShellError(LOST_CREDENTIAL_REFUSAL, EXIT.failure);
       if (plan.kind === 'admin' && plan.why === 'as-owner') io.err(`${identity.binary}: ${AS_OWNER_NOTE}\n`);
       // A ferret never starts a daemon: it exists because one ran. Its connection is the same one the slim `mcp serve` opens.
       if (plan.kind === 'ferret')

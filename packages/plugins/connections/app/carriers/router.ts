@@ -296,6 +296,9 @@ const untriedProbe = (method: ConnectionMethod, detail: string): ConnectionProbe
   untried: true,
 });
 
+/** Said when WebRTC is passed over because its last offer got no answer. */
+const WEBRTC_UNINTRODUCED = 'the machine did not answer the last WebRTC offer';
+
 /** One walk's preference, and — when the preference leaves nothing to try — why. */
 interface WalkPlan {
   readonly preference: CarrierPreference;
@@ -475,6 +478,12 @@ export class CarrierRouter {
   readonly #stopped = new Map<string, StoppedCarrier>();
   /** The race being run for each machine now. */
   readonly #racing = new Map<string, RaceFlight>();
+  /**
+   * Machines whose last WebRTC offer got no answer. Under Auto the walk passes WebRTC over until a session to the machine
+   * is accepted again: the offer rides the carriers the walk dials anyway, and each one costs a second relay arrival,
+   * refused ones included, so a page that keeps asking an absent machine would spend the relay's window by itself.
+   */
+  readonly #unintroduced = new Set<string>();
   readonly #listeners = new Set<() => void>();
   readonly #dial: (url: string) => ReturnType<ReturnType<typeof createBrowserRelayDial>>;
 
@@ -575,6 +584,7 @@ export class CarrierRouter {
 
   /** Nothing the page learned about which carrier won is kept: the next walk races again. */
   #forgetWinner(daemonId: string): void {
+    this.#unintroduced.delete(daemonId);
     this.#sticky.delete(daemonId);
     this.#stopped.delete(daemonId);
     this.#racing.get(daemonId)?.settle();
@@ -712,11 +722,20 @@ export class CarrierRouter {
       deadlineMs: WEBRTC_LEG_DEADLINE_MS,
       open: () => {
         const abort = new AbortController();
-        const request: IntroducerRequest =
+        const introducer: IntroducerRequest =
           this.deps.introduce?.(daemon.daemon) ??
           (async () => {
             throw new Error(NO_WEBRTC_INTRODUCER);
           });
+        const request: IntroducerRequest = async (path, init) => {
+          try {
+            return await introducer(path, init);
+          } catch (error) {
+            // The offer's OWN signal: the dialer keeps the request of its first attempt for later ones.
+            if (init?.signal?.aborted !== true) this.#unintroduced.add(daemon.daemon);
+            throw error;
+          }
+        };
         return deferredSocket(dialer.dial({ daemon: { daemonId: daemon.daemon }, request, signal: abort.signal }), () =>
           abort.abort(),
         );
@@ -837,11 +856,18 @@ export class CarrierRouter {
       })());
     // The page's winner of the race, tried first and alone: the race is not run again while it stands.
     const sticky = raceable ? await this.#stickyWinner(daemon, authored, relayMethods) : undefined;
-    const first = sticky?.method ?? winner;
+    const chosen = sticky?.method ?? winner;
+    // Under Auto something follows WebRTC; under "WebRTC only" the offer is the only way back, so it is always sent.
+    const unintroduced = plan.preference === 'auto' && this.#unintroduced.has(daemon.daemon);
+    const first = unintroduced && chosen?.kind === 'webrtc' ? undefined : chosen;
     if (first !== undefined) yield this.#leg(daemon, first);
     for (const kind of order) {
       if (kind === 'webrtc') {
         if (this.deps.webrtc === undefined) plan.why = WEBRTC_UNAVAILABLE;
+        if (unintroduced) {
+          yield { kind: 'untried', method: WEBRTC, detail: WEBRTC_UNINTRODUCED };
+          continue;
+        }
         if (first === undefined || !sameCarrier(WEBRTC, first)) yield this.#leg(daemon, WEBRTC);
         continue;
       }
@@ -1105,6 +1131,7 @@ export class CarrierRouter {
           plan.leads?.settle();
           return undefined;
         }
+        this.#unintroduced.delete(daemonId);
         this.deps.health?.answered(daemonId);
         this.deps.drops?.reconnected(daemonId);
         if (!decides) return undefined;

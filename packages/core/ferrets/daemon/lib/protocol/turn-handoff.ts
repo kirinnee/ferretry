@@ -47,6 +47,12 @@ export function assignedTaskDocument(prompt: string): string {
   return `${ASSIGNED_TASK_HEADING}${prompt}\n`;
 }
 
+/** The prompt an assigned-task document was made from (the inverse of {@link assignedTaskDocument}); `undefined` for any other text. */
+export function promptOfAssignedTask(document: string): string | undefined {
+  if (!document.startsWith(ASSIGNED_TASK_HEADING) || !document.endsWith('\n')) return undefined;
+  return document.slice(ASSIGNED_TASK_HEADING.length, document.length - 1);
+}
+
 /** What surrounds the path in a queued-message pointer, typed into a BUSY pane (today's protocol, word for word). */
 const QUEUED_POINTER_HEAD = 'Read the queued message file at ';
 const QUEUED_POINTER_TAIL = ' completely now, then follow every instruction inside it.';

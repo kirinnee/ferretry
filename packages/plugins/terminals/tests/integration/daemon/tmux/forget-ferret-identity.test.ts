@@ -2,6 +2,7 @@ import { describe, it } from 'bun:test';
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { FERRET_MARKS } from '@ferretry/kernel/contract';
 import should from 'should';
 import { boundedSpawn } from '../../../../daemon/adapters/tmux/bounded.ts';
 import { forgetFerretIdentity } from '../../../../daemon/adapters/tmux/forget-ferret-identity.ts';
@@ -38,8 +39,12 @@ describe("a daemon's tmux server's global environment", () => {
       ['set-environment', '-g', '-u', 'FY_SESSION_BOARD_CAPABILITY'],
       ['set-environment', '-g', '-u', 'FY_SESSION_ID'],
       ['set-environment', '-g', '-u', 'FY_SESSION_MODE'],
+      ['set-environment', '-g', '-u', 'FY_SUB_FERRET'],
+      ['set-environment', '-g', '-u', 'FY_QUESTION_FILE'],
+      ['set-environment', '-g', '-u', 'FY_MEDIA_DIR'],
     ]);
-    should(cleared).deepEqual(['FY_SESSION_TOKEN', 'FY_SESSION_BOARD_CAPABILITY', 'FY_SESSION_ID', 'FY_SESSION_MODE']);
+    // Every mark the client reads as "inside a ferret": one left behind and a person's own `fy` in a terminal is refused.
+    should(cleared).deepEqual([...FERRET_MARKS]);
   });
 
   it('should never fail a boot when no server is running or tmux cannot be run', async () => {
@@ -102,7 +107,7 @@ describe("a daemon's tmux server's global environment", () => {
     });
 
     // Assert
-    should(cleared).have.length(4);
+    should(cleared).have.length(FERRET_MARKS.length);
     should(stalled).equal(0);
   });
 });

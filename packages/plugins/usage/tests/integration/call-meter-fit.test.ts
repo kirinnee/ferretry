@@ -290,7 +290,7 @@ describe('a call goes in through the Tail and its CPU and memory come out of Cal
       const fake = new FakeFerrets();
       fake.add({ id: ferretId('lead'), harness, state: 'stopped', login: 'work', createdAt: stamp(0) });
       const ferrets = Object.assign(fake, {
-        harness: async (id: FerretId) =>
+        reading: async (id: FerretId) =>
           ({
             // the harness adds the ferret's own facts to the byte handle; the file token is the reader's own
             transcriptBytes: async (): Promise<HarnessTranscriptBytes | undefined> => {
