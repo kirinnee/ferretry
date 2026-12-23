@@ -602,7 +602,7 @@ assert.equal(judge(withStrict({ strict: 'success' }), '', 'pull_request', 'true'
     stdout: 'pipe',
     stderr: 'pipe',
   });
-  assert.match(said.stdout.toString(), /strict guarantee count did not pass \(outcome: skipped\)/u);
+  assert.match(said.stdout.toString(), /strict count did not pass \(outcome: skipped\)/u);
 }
 assert.equal(judge(successful, '', 'pull_request', 'true'), 0);
 const darwinSkipped = { ...successful, 'smoke-darwin': { result: 'skipped' } };
@@ -1434,6 +1434,17 @@ esac
       description(statusCalls({ ...successful, int: { result: 'skipped' } }).calls),
       `one or more checks in the full set did not succeed; tree ${tree}`,
     );
+    // Only the strict count red (the judge itself green): its own sentence, and still within a status description with the tree.
+    for (const outcome of ['failure', 'skipped', 'cancelled', '']) {
+      const strictOnly = description(
+        statusCalls({ ...successful, int: { result: 'success', outputs: { strict: outcome } } }).calls,
+      );
+      assert.equal(
+        strictOnly,
+        `the strict count did not pass (outcome: ${outcome === '' ? 'missing' : outcome}); it is a step of Integration Tests; tree ${tree}`,
+      );
+      assert.ok(strictOnly.length <= 140, 'the strict sentence and the tree fit a status description');
+    }
   }
   // Skipped jobs alone are not a failure of this proof.
   assert.ok(!statusCalls({ ...successful, int: { result: 'skipped' } }).calls.includes('--method DELETE'));

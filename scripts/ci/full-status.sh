@@ -158,12 +158,12 @@ verdict | judge)
     description='quick checks and the full set passed on this commit'
   fi
   # The strict count is a STEP of the Integration Tests judge (its outcome is the job output `strict`): only the literal word
-  # `success` passes. Empty (the judge never reached the step), skipped, cancelled or failure is red, and says so in its own sentence.
+  # `success` passes. Empty (the judge never reached the step), skipped, cancelled or failure is red, and when it is the only red
+  # thing it says so in its own sentence (short: a status description holds 140 characters, the tested tree included).
   if [[ ${proof_reused} != true && ${FY_STRICT_GUARANTEES_BLOCKING:-} != false ]]; then
     strict_outcome="$(jq -r '.int.outputs.strict // ""' <<<"${NEEDS:?job results required}")"
     if [[ ${strict_outcome} != success ]]; then
-      strict_note="the strict guarantee count did not pass (outcome: ${strict_outcome:-missing}); it is a step of Integration Tests"
-      if [[ ${state} == success ]]; then description=${strict_note}; else description="${description}; ${strict_note}"; fi
+      [[ ${state} != success ]] || description="the strict count did not pass (outcome: ${strict_outcome:-missing}); it is a step of Integration Tests"
       state=failure
     fi
   fi
