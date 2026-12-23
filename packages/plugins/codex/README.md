@@ -36,6 +36,8 @@ A new Codex conversation follows its runtime's `channel`. Resumes and revives us
   still sends Escape; no core harness or facade hook changes in this step.
 - Resumes and revives fall back to Normal, even for explicit Live. Codex 0.174 refuses permission overrides on a resumed remote TUI and restores saved permissions ahead of server startup config. The Normal TUI receives current explicit permission flags; its launch record says `typed`.
 
+- **Login shells.** Codex runs a ferret's command in a login shell unless the model passes `login: false`, and a person's profile can put another folder first in PATH (a computer that keeps version 4's `fy` there sent `fy signal done` to the wrong daemon). Where `adapters/login-shell.ts` proves — one short question to the user's passwd shell, once per daemon start and runtime, 5 s at most, never per command — that a login shell finds another `fy` than the ferret's own, the launch passes `-c allow_login_shell=false`: `login: true` is then refused with a sentence (the turn goes on) and every command runs in the pane's own PATH. The price: a variable only a login profile sets is not seen. A probe that fails changes nothing. To keep login shells, or to turn this on without the probe, write `allow_login_shell: true|false` under `settings:` in a Codex settings file of the runtime's profile (`config/codex/settings/`): a value named there always wins and the launch passes none.
+
 ## Measured
 
 `protocol` is declared as streaming in `daemon/lib/facts.ts` from a recorded measurement, which this file keeps:

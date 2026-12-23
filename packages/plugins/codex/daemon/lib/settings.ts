@@ -5,6 +5,7 @@
  * here reads, resolves or logs a value.
  */
 import { FERRETRY_MCP_SERVER } from '@ferretry/plugin-runtimes/contract';
+import { CODEX_LOGIN_SHELL_KEY } from './fixed-layer.ts';
 import { CODEX_LAUNCH_SETTINGS, CODEX_ROLLOUTS, launchFlagsKept, type SettingsItem } from '../../contract/index.ts';
 import type { LaunchPart, LaunchSpec } from '@ferretry/core-ferrets/contract';
 import type { FerretId, Log, StatePort } from '@ferretry/kernel/contract';
@@ -190,4 +191,16 @@ function withoutToolsServer(document: Record<string, unknown>): Record<string, u
   const { [FERRETRY_MCP_SERVER]: _dropped, ...others } = servers;
   const { mcp_servers: _servers, ...rest } = document;
   return Object.keys(others).length === 0 ? rest : { ...rest, mcp_servers: others };
+}
+
+/**
+ * Whether the chosen settings name `allow_login_shell` themselves, in the document or as a kept `-c` override: that value
+ * stays, and the launch passes no switch of its own (it would come later on the line and win). Names only, never a value.
+ */
+export function settingsNameLoginShell(items: ReadonlyMap<string, SettingsItem>): boolean {
+  if (CODEX_LOGIN_SHELL_KEY in settingsDocument(items)) return true;
+  return launchFlagsKept(settingsFlags(items)).some(flag => {
+    const assignment = flag.startsWith('-c') ? flag.slice(2) : flag.startsWith('--config=') ? flag.slice(9) : '';
+    return assignment.slice(0, Math.max(0, assignment.indexOf('='))).replace(/["'\s]/gu, '') === CODEX_LOGIN_SHELL_KEY;
+  });
 }

@@ -26,9 +26,11 @@ import {
   settingsDocument,
   settingsFlags,
   settingsForLaunch,
+  settingsNameLoginShell,
 } from '../../lib/settings.ts';
 import type { CodexLaunchSettingsRecord, HarnessConfig, SettingsItem } from '../../../contract/index.ts';
 import {
+  CODEX_LOGIN_SHELL_OFF,
   CODEX_QUESTIONS_OFF,
   codexFixedArguments,
   codexPermissionArguments,
@@ -103,6 +105,10 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
     } catch {
       /* unknown capability: omit the optional hook overlay */
     }
+    // No login shell for the ferret's commands, ONLY where a login shell was proved to find another `fy` (one probe per account and
+    // daemon start, never per command; a failed probe changes nothing). A value the chosen settings name stays.
+    const noLoginShell =
+      !settingsNameLoginShell(items) && (await options.loginShell?.foundAnotherFy(spec.runtime)) === true;
     // The ONE builder, for the TUI and (through its configuration overrides) for the app-server of a protocol launch.
     const argv = buildCodexLaunchArgv({
       executable,
@@ -115,6 +121,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
         // A TUI joined to a server refuses `--add-dir`: on a protocol launch the SERVER declares the root instead.
         ...(channel === 'protocol' ? [] : codexCorrelationArguments(spec.home)),
         ...CODEX_QUESTIONS_OFF,
+        ...(noLoginShell ? CODEX_LOGIN_SHELL_OFF : []),
         ...codexToolsServerArguments(options.fyCommand ?? 'fy'),
         ...(signals ? codexSignalArguments(version, settingsFlags(items)) : []),
       ],

@@ -105,6 +105,8 @@ const harnessOver = (
   }),
   /** Whether the owner said yes to Ferretry's own report hooks (absent: the harness holds no answer, as in production). */
   signalHooksTrusted?: () => boolean,
+  /** What the login-shell probe answers (absent: the harness is given none, as before the probe existed). */
+  loginShell?: { foundAnotherFy(account: string | undefined): Promise<boolean> },
 ) => {
   const { written, privateDirectories, roots } = fakeRoots();
   /** The launch-settings records the launches wrote, in order. */
@@ -114,6 +116,7 @@ const harnessOver = (
     ...(fyCommand === undefined ? {} : { fyCommand }),
     ...(channel === undefined ? {} : { channel }),
     ...(signalHooksTrusted === undefined ? {} : { signalHooksTrusted }),
+    ...(loginShell === undefined ? {} : { loginShell }),
     kernel: {
       roots,
       state: {
@@ -612,6 +615,80 @@ describe('the Codex harness', () => {
     it('is outside the fixed layer, whose fingerprint is the recorded launch: its arguments never carry it', () => {
       should(codexFixedArguments('auto', FOLDER).includes(CODEX_QUESTIONS_FEATURE)).be.false();
     });
+  });
+
+  describe("no login shell for a ferret's commands, only where a login shell was proved to find another fy", () => {
+    const OFF = ['-c', 'allow_login_shell=false'];
+    const count = (command: readonly string[]): number =>
+      command.filter((argument, at) => argument === OFF[0] && command[at + 1] === OFF[1]).length;
+    const naming = (command: readonly string[]): boolean =>
+      command.some(argument =>
+        argument
+          .replace(/^-c/u, '')
+          .replace(/["'\s]/gu, '')
+          .startsWith('allow_login_shell='),
+      );
+
+    for (const channel of ['typed', 'protocol'] as const)
+      for (const call of ['start', 'resume'] as const) {
+        const launch = async (answer: boolean | undefined, items?: ReadonlyMap<string, unknown>) => {
+          const asked: (string | undefined)[] = [];
+          const loginShell =
+            answer === undefined
+              ? undefined
+              : {
+                  foundAnotherFy: async (account: string | undefined) => {
+                    asked.push(account);
+                    return answer;
+                  },
+                };
+          const { harness } = harnessOver(
+            LOCATED,
+            undefined,
+            undefined,
+            items,
+            undefined,
+            undefined,
+            async () => channel,
+            undefined,
+            undefined,
+            loginShell,
+          );
+          const { runner, seen } = fakeRunner();
+          const spec = specOf({ runtime: 'codex-kirin' });
+          const result =
+            call === 'start'
+              ? await harness.start(spec, runner, ENV)
+              : await harness.resume(spec, runner, ENV, 'conv-1');
+          should(result.ok).be.true();
+          return { command: seen[0]?.spec.command ?? [], asked };
+        };
+
+        it(`a ${channel} ${call} turns the switch off exactly once when the probe found another fy, asking about the runtime`, async () => {
+          const { command, asked } = await launch(true);
+          should(count(command)).equal(1);
+          should(asked).eql(['codex-kirin']);
+          // Outside the fixed layer, whose fingerprint is the recorded launch.
+          should(
+            codexFixedArguments('auto', FOLDER).some(argument => argument.includes('allow_login_shell')),
+          ).be.false();
+        });
+
+        it(`a ${channel} ${call} changes nothing when the probe found the same fy, failed, or was not given`, async () => {
+          for (const answer of [false, undefined]) should(naming((await launch(answer)).command)).be.false();
+        });
+
+        it(`a ${channel} ${call} keeps a value the chosen settings name (document key or flag) and asks nothing more of the probe`, async () => {
+          const document = await launch(true, new Map([['mine', { settings: { allow_login_shell: true } }]]));
+          should(naming(document.command)).be.false();
+          const flag = await launch(
+            true,
+            new Map([['mine', { settings: {}, flags: ['-c', 'allow_login_shell=true'] }]]),
+          );
+          should(count(flag.command)).equal(0);
+          should(flag.command).containEql('-callow_login_shell=true');
+        });
+      }
   });
 
   it('refuses to start when Codex cannot be found, and starts nothing', async () => {

@@ -201,6 +201,8 @@ export default definePlugin({
       'realpath',
       'stat',
       'readlink',
+      // The login-shell probe (daemon/adapters/login-shell.ts): one short script, never a ferret's command.
+      'sh',
       'printenv',
       'uname',
     ],
