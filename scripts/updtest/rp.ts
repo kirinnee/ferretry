@@ -305,6 +305,18 @@ if (ROWS.includes('r9')) {
 }
 
 // ================= p: permission questions — a mode that asks, and the usual mode of a new ferret
+const argvInfo = (id: string): string => {
+  for (const pid of readdirSync('/proc').filter(n => /^\d+$/.test(n))) {
+    try {
+      if (!readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`FY_SESSION_ID=${id}`)) continue;
+      const a = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0');
+      if (!/codex/.test(a[0] ?? '') && !/codex/.test(a[1] ?? '')) continue;
+      const hooks = a.filter(x => /hook/i.test(x));
+      return `pid-argv has ${a.length} words, ${hooks.length} mention hooks (${hooks.map(x => x.length).join('+')} chars), ${a.filter(x => x === '-c').length} -c pairs, first word ${(a[0] ?? '').split('/').pop()}`;
+    } catch { /* gone */ }
+  }
+  return 'no codex process found';
+};
 const setMode = async (perm: 'skip' | 'auto'): Promise<void> => {
   const cur = await call('GET', '/v1/config/file?path=harness-codex.yaml');
   const put = await call('PUT', '/v1/config/file', { path: 'harness-codex.yaml', text: `permissionMode: ${perm}\n`, etag: cur.json?.etag ?? '' });
@@ -325,6 +337,7 @@ if (ROWS.includes('p')) {
     const marker = join(process.env.UT_ROOT ?? '.', `marker-${tag}`);
     const id = await startCodex(`P-${tag}`, `PERM ${tag}`);
     const p0 = Date.now();
+    out(`  [${label}] codex argv: ${argvInfo(id)}`);
     let pane: { sock: string; target: string } | undefined;
     const line: string[] = [];
     const snaps: string[] = [];
@@ -479,6 +492,118 @@ if (ROWS.includes('x')) {
   proxyOff();
 }
 
+
+// ================= r4: starts — quiet and busy, first message once, no question in the pane
+const QUESTION = /Hooks? need|need review|Do you trust|trust this|Would you like|\(y\/n\)|Press enter to continue|approve|Update available/i;
+if (ROWS.includes('r4')) {
+  out('\n=== ROW 4: Codex starts, quiet and busy: the first message once, no question in the pane');
+  await stopDaemon('SIGTERM');
+  const u4 = await startDaemon('rp4', TREE);
+  proxyOn();
+  await sleep(14_000);
+  out(`  daemon ready=${u4.ready}; ${process.env.UT_N4 ?? '10'} quiet starts, then ${process.env.UT_N4 ?? '10'} busy starts (4 CPU burners of my own + one slow ferret mid-turn)`);
+  const results: Record<string, { once: number; question: number; reported: number; total: number; secs: number[] }> = { quiet: { once: 0, question: 0, reported: 0, total: 0, secs: [] }, busy: { once: 0, question: 0, reported: 0, total: 0, secs: [] } };
+  const burners: ReturnType<typeof Bun.spawn>[] = [];
+  const oneStart = async (kind: 'quiet' | 'busy', k: number): Promise<void> => {
+    const r = results[kind] as (typeof results)['quiet'];
+    const asked = nModel;
+    const t0 = Date.now();
+    const id = await startCodex(`${kind}${k}`, 'hi');
+    let reply = false;
+    for (let i = 0; i < 60 && !reply; i++) { reply = transcript(id).includes('SYNTHETIC-REPLY'); if (!reply) await sleep(500); }
+    r.secs.push((Date.now() - t0) / 1000);
+    await sleep(5000);
+    const tr = transcript(id);
+    const firsts = (tr.match(/turn-001\.md/g) ?? []).length;
+    const pane = paneOf(id);
+    const q = pane === undefined ? false : QUESTION.test(shot(pane));
+    const rep = (await arrived(id)).arrived;
+    r.total++;
+    if (reply && nModel - asked === 1 && firsts <= 2) r.once++; // the transcript names the file once in the message and may repeat it in the harness's own echo: counted by the model's requests (exactly 1) too
+    if (q) r.question++;
+    if (rep > 0) r.reported++;
+    out(`  ${kind} ${k}: reply ${reply}; model asked ${nModel - asked} time(s) for this start; transcript mentions of the first message ${firsts}; question in pane ${q}; reports ${rep}; ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  };
+  const n4 = Number(process.env.UT_N4 ?? '10');
+  for (let k = 1; k <= n4; k++) await oneStart('quiet', k);
+  for (let i = 0; i < 4; i++) burners.push(Bun.spawn(['sh', '-c', 'while :; do :; done'], { stdout: 'ignore', stderr: 'ignore' }));
+  await startCodex('slow', 'SLOW40 hi');
+  for (let k = 1; k <= n4; k++) await oneStart('busy', k);
+  for (const b of burners) b.kill();
+  for (const kind of ['quiet', 'busy'] as const) {
+    const r = results[kind] as (typeof results)['quiet'];
+    out(`  ${kind.toUpperCase()}: ${r.total} starts; first message exactly once (1 model request) ${r.once}/${r.total}; question in the pane ${r.question}/${r.total}; reported ${r.reported}/${r.total}; seconds to the reply ${stats(r.secs)}`);
+  }
+  proxyOff();
+}
+
+// ================= r6: two daemons on one server — each ferret's `fy` asks its OWN daemon
+if (ROWS.includes('r6f')) {
+  // the FOREIGN daemon: default port 7457 (the port a pane's `fy` falls back to), holds a ferret named FOREIGN6 for 200 s
+  await stopDaemon('SIGTERM');
+  const uf = await startDaemon('rp6f', TREE);
+  out(`  foreign daemon ready=${uf.ready} on port ${process.env.UT_PORT}`);
+  await sleep(14_000);
+  const fid = await startCodex('FOREIGN6', 'hi');
+  out(`  foreign ferret ${fid} started; holding for ${process.env.UT_HOLD ?? '200'} s`);
+  await sleep(Number(process.env.UT_HOLD ?? '200') * 1000);
+}
+if (ROWS.includes('r6')) {
+  out('\n=== ROW 6: a ferret\'s `fy` asks its OWN daemon (a foreign daemon runs on the default port 7457 on this server)');
+  const fyLink = join(BIN, 'fy');
+  if (!existsSync(fyLink)) symlinkSync(join(process.env.UT_CBIN as string, 'fy'), fyLink);
+  await stopDaemon('SIGTERM');
+  const u6 = await startDaemon('rp6', TREE);
+  proxyOn();
+  await sleep(14_000);
+  out(`  my daemon ready=${u6.ready} on port ${process.env.UT_PORT}; the foreign one on 7457 listens: ${Bun.spawnSync(['sh', '-c', 'ss -ltn | grep -c ":7457 "'], { stdout: 'pipe' }).stdout.toString().trim()}`);
+  // the model asks the ferret's shell to run `fy ls` and write what came back
+  const id = await startCodex('R6-mine', 'FYPROBE six');
+  await sleep(26_000);
+  const mk = join(process.env.UT_ROOT ?? '.', 'fyprobe-six.txt');
+  const text = existsSync(mk) ? readFileSync(mk, 'utf8') : '(no probe file: the command did not run)';
+  out(`  probe output (names only): ${text.replace(/\s+/g, ' ').slice(0, 700)}`);
+  out(`  the probe saw my ferret R6-mine: ${/R6-mine/.test(text)}; saw the foreign FOREIGN6: ${/FOREIGN6/.test(text)}; FY_HOME in the pane: ${homeInPane(id)}`);
+  out(`  daemon requests my look-through saw from that pane's fy (other than reports): ${proxyStats.nonHook}`);
+  proxyOff();
+}
+
+// ================= r7: 30 reports in a minute — the daemon stays quick, nothing else is held up
+if (ROWS.includes('r7')) {
+  out('\n=== ROW 7: a burst of reports for one ferret while another ferret works');
+  await stopDaemon('SIGTERM');
+  const u7 = await startDaemon('rp7', TREE);
+  await sleep(14_000);
+  const a = await startCodex('R7-a', 'hi');
+  const b = await startCodex('R7-b', 'hi');
+  for (let i = 0; i < 40 && !(transcript(a).includes('SYNTHETIC-REPLY') && transcript(b).includes('SYNTHETIC-REPLY')); i++) await sleep(1000);
+  await sleep(3000);
+  const tokenA = envOfFerret(a)?.FY_SESSION_TOKEN;
+  const lat = async (n: number, gapMs: number): Promise<number[]> => {
+    const xs: number[] = [];
+    for (let i = 0; i < n; i++) { const t0 = performance.now(); await call('GET', `/v1/ferrets/${b}`); xs.push(performance.now() - t0); await sleep(gapMs); }
+    return xs;
+  };
+  const q = (xs: number[], p: number): string => [...xs].sort((x, y) => x - y)[Math.min(xs.length - 1, Math.floor(xs.length * p))]?.toFixed(1) ?? '?';
+  const base = await lat(40, 50);
+  out(`  daemon ready=${u7.ready}; baseline GET latency (ms, n=${base.length}): p50 ${q(base, 0.5)}, p95 ${q(base, 0.95)}, max ${Math.max(...base).toFixed(1)}`);
+  let accepted = 0, limited = 0, other = 0;
+  const burst = (async (): Promise<void> => {
+    for (let i = 0; i < 45; i++) {
+      const r = await fetch('http://localhost/v1/ferrets/hook-event', { unix: join(HOME, 'run/fyd.sock'), method: 'POST', headers: { authorization: `Bearer ${tokenA}`, 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'turn-done' }) } as RequestInit).catch(() => undefined);
+      if (r?.status === 202) accepted++; else if (r?.status === 429) limited++; else other++;
+      await sleep(400);
+    }
+  })();
+  const during = await lat(150, 100);
+  await burst;
+  out(`  45 reports in ~18 s for ferret A: accepted 202 = ${accepted}, refused 429 = ${limited}, other = ${other}`);
+  out(`  GET latency DURING the burst (ms, n=${during.length}): p50 ${q(during, 0.5)}, p95 ${q(during, 0.95)}, max ${Math.max(...during).toFixed(1)}`);
+  const t0 = Date.now();
+  const s = fy(TREE, ['send', b, 'hello during burst']);
+  for (let i = 0; i < 60 && (transcript(b).match(/SYNTHETIC-REPLY/g) ?? []).length < 2; i++) await sleep(250);
+  out(`  another ferret B answered a message sent right after the burst in ${((Date.now() - t0) / 1000).toFixed(1)} s (send exit ${s.code}); its replies ${(transcript(b).match(/SYNTHETIC-REPLY/g) ?? []).length}`);
+}
 out('\nRP DONE');
 model.stop(true);
 proxyOff();
