@@ -50,9 +50,7 @@ const PAGES = [
   { name: 'insights-system', path: '/d/ws/insights/system', ready: '[data-tile="memory"]' },
   { name: 'insights-query', path: '/d/ws/insights/query', ready: 'main[aria-label="Insights query"]' },
   { name: 'warden', path: '/d/ws/warden', ready: '[data-warden-page]' },
-  // Settings (the machine page): at the end of a wheel its last text ends 200 px above the window's bottom while its tab strip hangs
-  // below the window's edge. Not understood yet (it takes more than one line); left out of the wheel check by name, to be looked at.
-  { name: 'settings', path: '/d/ws/settings', ready: '.fy-page', wheel: false },
+  { name: 'settings', path: '/d/ws/settings', ready: '.fy-page' },
   { name: 'look-and-feel', path: '/d/ws/settings/appearance', ready: '[data-palette-chips]' },
   { name: 'this-device', path: '/d/ws/settings/device', ready: '[data-setting-row="Cached data"]' },
   { name: 'pair', path: '/pair', ready: 'text=Your daemons' },

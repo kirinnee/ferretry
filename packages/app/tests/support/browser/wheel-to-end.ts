@@ -16,6 +16,8 @@ export interface WheelEnd {
   readonly lastBottom: number;
   /** The words of that last visible thing, to say which one it was. */
   readonly last: string;
+  /** A point where a scroller with room lies under the pointer and a wheel still moves nothing: the page is stuck there. */
+  readonly stuck: string | null;
 }
 
 /** Every scroller's position added up: a wheel that moves any one of them changes it. */
@@ -86,7 +88,40 @@ export const wheelToEnd = async (tab: Page): Promise<WheelEnd> => {
   };
   // Down to the end, over each scroller in turn. A conversation starts at its end (the newest message), so it has nothing to give
   // downwards: it goes up instead.
+  // First, down the middle of the window: wherever some scroller under the pointer has room, a wheel there must move something. (Over the tabs above a stuck list the page moves; over the list it does not.)
+  let stuck: string | null = null;
+  await tab.evaluate(() => {
+    (window as unknown as { __tops: [Element, number][] }).__tops = [...document.querySelectorAll('*')].map(node => [
+      node,
+      node.scrollTop,
+    ]);
+  });
   let travelled = 0;
+  const size = tab.viewportSize() ?? { width: 390, height: 420 };
+  for (const share of [0.15, 0.3, 0.5, 0.7, 0.85]) {
+    const point = { x: size.width / 2, y: size.height * share };
+    const under = await tab.evaluate(({ x, y }) => {
+      for (let node = document.elementFromPoint(x, y); node !== null; node = node.parentElement)
+        if (node.scrollHeight - node.clientHeight > 4 && /auto|scroll/.test(getComputedStyle(node).overflowY))
+          return true;
+      return false;
+    }, point);
+    if (!under) continue;
+    const from = at;
+    await tab.mouse.move(point.x, point.y);
+    for (const step of [120, -120]) {
+      if (at !== from) break;
+      await tab.mouse.wheel(0, step);
+      await tab.waitForTimeout(200);
+      at = await position(tab);
+    }
+    if (at === from) stuck ??= Math.round(share * 100) + ' % down the window';
+    // Back to where every scroller stood: the next point, and the wheel to the end below, start from the page as it opened.
+    await tab.evaluate(() => {
+      for (const [node, top] of (window as unknown as { __tops: [Element, number][] }).__tops) node.scrollTop = top;
+    });
+    at = await position(tab);
+  }
   for (const spot of places) travelled += await run(spot, 600);
   if (travelled === 0) for (const spot of places) travelled += await run(spot, -600);
   const end = await tab.evaluate(() => {
@@ -94,8 +129,15 @@ export const wheelToEnd = async (tab: Page): Promise<WheelEnd> => {
     let last = '';
     for (const node of document.body.querySelectorAll('*')) {
       if (node.closest('.sr-only, [aria-hidden="true"], script, style')) continue;
-      if (node.children.length > 0 && !(node instanceof SVGElement)) continue;
-      const box = node.getBoundingClientRect();
+      // Not what a closed fold holds; and a row's own words count when an icon stands beside them.
+      if (!node.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
+      const words = [...node.childNodes].find(
+        child => child.nodeType === Node.TEXT_NODE && (child.textContent ?? '').trim() !== '',
+      );
+      if (words === undefined && node.children.length > 0) continue;
+      const range = document.createRange();
+      if (words !== undefined) range.selectNodeContents(words);
+      const box = words === undefined ? node.getBoundingClientRect() : range.getBoundingClientRect();
       if (box.width < 2 || box.height < 2) continue;
       const x = box.left + box.width / 2;
       const y = box.top + box.height / 2;
@@ -109,11 +151,18 @@ export const wheelToEnd = async (tab: Page): Promise<WheelEnd> => {
     }
     return { windowHeight: innerHeight, lastBottom: Math.round(lastBottom), last };
   });
-  return { moved: Math.round(travelled), ...end };
+  return { moved: Math.round(travelled), stuck, ...end };
 };
 
 /** The sentence a failed case prints, or null when the page scrolled and ended on its content. */
 export const wheelProblem = (end: WheelEnd, name: string): string | null => {
+  if (end.stuck !== null)
+    return (
+      name +
+      ': a wheel ' +
+      end.stuck +
+      ' moves nothing, though the page under it is longer than the window: it cannot be scrolled there.'
+    );
   if (end.moved <= 0)
     return `${name}: a wheel over the page moved nothing. Either it fits the window (give the scene more rows) or it cannot be scrolled.`;
   const empty = end.windowHeight - end.lastBottom;
