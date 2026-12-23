@@ -257,7 +257,7 @@ describe('Talk to test', () => {
 
 describe('the browser is still asking for the microphone', () => {
   /** The REAL microphone and stream over a browser whose question the suite answers by hand. */
-  const track = { readyState: 'live', stop: () => undefined as unknown };
+  const track = { readyState: 'live' };
   const asking = (permission: PermissionState | undefined, encoder?: () => Promise<never>, refuses = false) => {
     let grant: (() => void) | undefined;
     let refuse: ((cause: unknown) => void) | undefined;
@@ -268,10 +268,10 @@ describe('the browser is still asking for the microphone', () => {
       getUserMedia: () => {
         log.asked += 1;
         return new Promise((resolve, reject) => {
-          grant = () =>
-            resolve({
-              getTracks: () => [Object.assign(track, { readyState: 'live', stop: () => (log.released += 1) })],
-            } as unknown as MediaStream);
+          grant = () => {
+            const tracks = [Object.assign(track, { readyState: 'live', stop: () => (log.released += 1) })];
+            resolve({ getTracks: () => tracks } as unknown as MediaStream);
+          };
           refuse = reject;
         });
       },

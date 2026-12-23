@@ -2,7 +2,7 @@
  * EARCONS (V-4): short, quiet sounds that say where a call is without a word. One when the person can be heard for the first time on a
  * stream (the machine listens AND real sound has left the page), one when the machine's state for the turn first turns `working` (it
  * set that at the pause, before the decode), one when the first spoken line starts. All are the same tick at another pitch, made in
- * WebAudio (no file): the first once per stream, the others at most once per turn, and never while Mute is on or Sounds is off. A tick
+ * WebAudio (no file): the first once per stream (and not again within 10 s in one call, so a flapping link does not tick on), the others at most once per turn, and never while Mute is on or Sounds is off. A tick
  * is far shorter than the least speech the machine's detector reports (`MIN_SPEECH_MS`), so it is never a turn of its own.
  *
  * The sound comes from ONE audio context made inside the tap that starts voice mode (`unlockVoiceOutput`, `lib/stream/media-output.ts`, which also plays it through one `<audio>` element): a browser, iOS
@@ -53,6 +53,21 @@ export interface EarconDeps {
   readonly enabled: () => boolean;
   /** Is the person muted? Read each time. */
   readonly muted: () => boolean;
+  /** Asked once per stream, when the person can be heard: may that tick sound ({@link createReadyLimit})? */
+  readonly mayTickReady: () => boolean;
+}
+
+/** The least time between two "you can talk" ticks of one call. */
+const READY_AGAIN_MS = 10_000;
+
+/** One rule over all the streams of a page: a call ticks "you can talk" at most once in 10 s, and a new call always ticks. */
+export function createReadyLimit(now: () => number): (call: string) => boolean {
+  let last: { readonly call: string; readonly at: number } | undefined;
+  return call => {
+    if (last?.call === call && now() - last.at < READY_AGAIN_MS) return false;
+    last = { call, at: now() };
+    return true;
+  };
 }
 
 export interface Earcons {
@@ -93,7 +108,8 @@ export function createEarcons(deps: EarconDeps): Earcons {
   const ready = (): void => {
     if (readySounded || !machineReady || !micOpen) return;
     readySounded = true;
-    sound(READY_HZ);
+    // A tick left out is spent, not played later.
+    if (deps.mayTickReady()) sound(READY_HZ);
   };
   return {
     micHearing(hearing) {
