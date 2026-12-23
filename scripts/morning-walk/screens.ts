@@ -1982,6 +1982,72 @@ async function s21(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S27 ONE DELIVERY WITH THE OWNER'S MESSAGE BETWEEN TWO FERRET MESSAGES: where its bubble stands, before and after a reload ──
+async function s27(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S27',
+    'the owner writes between two ferret messages that the daemon delivers together: the owner message stands before the tools and the answer, before and after a reload (390 and 1280)',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      if (!(await pack(rig, w)) || w.lead === undefined || w.helperA === undefined || w.helperB === undefined) {
+        api.notSeen('no lead with two helpers: the scene needs them');
+        return;
+      }
+      const lead = w.lead;
+      // the lead is busy, so everything that arrives meanwhile is held and delivered together ("held until ... to combine")
+      await rig.sayAs(m, lead, 'WORK: 12');
+      await sleep(1500);
+      await rig.sayAs(m, w.helperA, `RUN: fy send ${lead} 'S27 first from helper-a'`);
+      await sleep(1500);
+      await rig.sayAs(m, lead, 'RUN: echo S27 owner message stands between');
+      await sleep(1500);
+      await rig.sayAs(m, w.helperB, `RUN: fy send ${lead} 'S27 second from helper-b'`);
+      // held up to a minute, then delivered as one; wait until the answer is in the lead's own transcript
+      const arrived = await chatHas(rig, m, lead, 'S27 second from helper-b', 150_000);
+      api.seen(`the combined delivery reached the lead: ${String(arrived)}`);
+      for (const p of [w.phone, w.desk]) {
+        const order = async (label: string): Promise<void> => {
+          const text = await p.page
+            .locator('body')
+            .innerText()
+            .catch(() => '');
+          const at = (needle: string): number => text.lastIndexOf(needle);
+          const a = at('S27 first from helper-a');
+          const o = at('S27 owner message stands between');
+          const b = at('S27 second from helper-b');
+          const tools = at('S27 owner message stands between');
+          const done = text.lastIndexOf('Done. You said: "[message');
+          api.seen(
+            `[${p.tag}] ${label}: positions in the chat text: helper-a ${String(a)}, owner ${String(o)}, helper-b ${String(b)}, last answer ${String(done)}`,
+          );
+          api.check(
+            a >= 0 && o >= 0 && b >= 0,
+            `[${p.tag}] ${label}: all three messages are on the page (helper-a ${a >= 0}, owner ${o >= 0}, helper-b ${b >= 0})`,
+          );
+          api.check(
+            o >= 0 && o < done && tools >= 0,
+            `[${p.tag}] ${label}: the owner message stands BEFORE the answer to the delivery (owner ${String(o)}, answer ${String(done)})`,
+          );
+          api.check(
+            a < o && o < b,
+            `[${p.tag}] ${label}: the order is helper-a, owner, helper-b as delivered (${String(a)} < ${String(o)} < ${String(b)})`,
+          );
+        };
+        await go(p, m, chatPath(lead), 5000);
+        await p.page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)).catch(() => undefined);
+        await sleep(1200);
+        await order('before reload');
+        api.picture(await rig.shot(p, 'S27-before-reload'));
+        await p.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
+        await sleep(5000);
+        await order('after reload');
+        api.picture(await rig.shot(p, 'S27-after-reload'));
+      }
+    },
+  );
+}
+
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
   APP = rig.app;
@@ -2022,6 +2088,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (wanted('S18c')) await s18c(rig, w);
     if (wanted('S20')) await s20(rig, w);
     if (only?.includes('S21')) await s21(rig, w);
+    if (only?.includes('S27')) await s27(rig, w);
     if (wanted('S11')) await s11(rig, w);
     if (wanted('S9')) await s9(rig, w);
   }
