@@ -18,6 +18,8 @@
  */
 import type { AskFindQuery, AskRow, AsksApiV2, CloseInput, RaiseInput } from '@ferretry/core-asks/contract/v2';
 import { createHash } from 'node:crypto';
+import type { LeadStanding } from '../lead-standing.ts';
+import type { MovedBy } from './texts.ts';
 import {
   heldAskKey,
   HELD_ASK_PREFIX,
@@ -61,6 +63,7 @@ export interface HoldFacts {
   readonly stage: string | undefined;
   /** The reason of the task's newest stage move or drop: what the owner's answer wrote (`more rounds: <his words>`). */
   readonly lastReason?: string | undefined;
+  readonly lastBy?: MovedBy | undefined;
   readonly hold: { readonly ask: string; readonly words: string } | undefined;
 }
 
@@ -80,7 +83,7 @@ export interface ItemsDeps {
   readonly board: { hold(task: string): Promise<HoldFacts | undefined> };
   /** Tells a ferret once per `sendId`; `false` when it could not be delivered now. */
   readonly tell: (ferret: string, sendId: string, message: string) => Promise<boolean>;
-  readonly leadExists: (ferret: string) => Promise<boolean>;
+  readonly leadStanding: (ferret: string) => Promise<LeadStanding>;
   readonly warn: (what: string, detail: Readonly<Record<string, string>>) => void;
 }
 
@@ -181,8 +184,17 @@ export class OwnerItems {
   // ── watches ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   private async watchItems(asks: ItemsAsks): Promise<void> {
-    const waiting = await this.deps.watches.waiting();
-    const wanted = new Set(waiting.map(watch => `${watch.task}:${watch.digest}`));
+    // A watch whose lead is GONE has nobody to wake and is never asked about: its item closes. A lead not known yet (records loading)
+    // changes nothing either way: no item is raised and an open one is left exactly as it is.
+    const standing = new Map<string, LeadStanding>();
+    for (const watch of await this.deps.watches.waiting())
+      standing.set(watch.task, await this.deps.leadStanding(watch.lead));
+    const waiting = (await this.deps.watches.waiting()).filter(watch => standing.get(watch.task) === 'live');
+    const wanted = new Set(
+      (await this.deps.watches.waiting())
+        .filter(watch => standing.get(watch.task) !== 'gone')
+        .map(watch => `${watch.task}:${watch.digest}`),
+    );
     for (const watch of waiting) {
       await this.each('a watch item could not be raised', watch.task, async () => {
         // A digest that comes BACK (the folder went elsewhere and returned) is asked again under a new key: an item Loops itself closed is
@@ -218,16 +230,23 @@ export class OwnerItems {
         // The folder cannot be read now (records still loading, a lead archived): neither the approved one nor another one. The item
         // is left exactly as it is; nobody is told anything false.
         if (now?.state === 'active' && now.folder === undefined) return;
+        // A watch still waiting for a yes whose lead is gone: nobody is asked for it any more and nobody is told; the item closes. A lead not known yet leaves it alone.
+        const leadNow = now?.state === 'active' && now.approval === 'pending' ? await this.deps.leadStanding(now.lead) : 'live';
+        if (leadNow === 'unknown') return;
+        if (leadNow === 'gone') return await this.close(asks, row, { reason: 'withdrawn' }, 'closed-watch');
+        // The message follows the state NOW: an approved watch is approved whichever digest this item was for (A, then B, then A again).
         const how =
           now === undefined || now.state !== 'active'
             ? 'withdrawn'
-            : now.digest === card.digest && now.approval === 'approved'
+            : now.approval === 'approved'
               ? 'approved'
               : 'superseded';
-        // One message per event: a stop already told the lead (and not the lead who stopped it), so only the other two are told here.
-        if (now !== undefined && how !== 'withdrawn') {
+        // One message per event. A stop already told the LEAD (unless the lead stopped it), so a rejected or ended watch tells only a
+        // creator who is neither the lead nor the owner; the other two endings tell the lead and that creator.
+        if (now !== undefined) {
+          const creator = now.creator === 'owner' || now.creator === now.lead ? undefined : now.creator;
           const told = await this.tellAll(
-            [now.lead, now.creator === 'owner' ? undefined : now.creator],
+            how === 'withdrawn' ? [creator] : [now.lead, creator],
             `loops.watch-closed:${card.task}:${card.digest}:${String(card.time)}`,
             watchClosedWords(card.task, how),
           );
@@ -277,7 +296,7 @@ export class OwnerItems {
         if (board?.hold !== undefined && !standing)
           return await this.close(asks, row, { reason: 'superseded' }, 'closed-held');
         // Otherwise it ended: freed, parked for a new spec, dropped (by the route or by a typed command, whatever is left of the hold).
-        const words = heldClosedWords(card.task, board?.stage, board?.lastReason);
+        const words = heldClosedWords(card.task, board?.stage, board?.lastReason, board?.lastBy);
         const lead = words === undefined ? undefined : await this.deps.runs.leadOf(card.task);
         if (words !== undefined && lead !== undefined) {
           const told = await this.tellAll(
@@ -335,13 +354,19 @@ export class OwnerItems {
   }
 
   /**
-   * Tells each ferret once under `sendId:<ferret>`. A ferret that no longer exists is skipped (nobody to tell); one that exists and
-   * could not be told now holds the item open for the next pass. `true` once everybody who can be told was.
+   * Tells each ferret once under `sendId:<ferret>`. A ferret that is GONE (not found, with every record loaded) is skipped (nobody to
+   * tell); one that exists and could not be told, or whose records are not loaded yet, holds the item open for the next pass. `true`
+   * once everybody who can be told was.
    */
   private async tellAll(ferrets: readonly (string | undefined)[], sendId: string, message: string): Promise<boolean> {
     let all = true;
     for (const ferret of new Set(ferrets.filter((each): each is string => each !== undefined))) {
-      if (!(await this.deps.leadExists(ferret))) continue;
+      const standing = await this.deps.leadStanding(ferret);
+      if (standing === 'gone') continue;
+      if (standing === 'unknown') {
+        all = false;
+        continue;
+      }
       if (!(await this.deps.tell(ferret, `${sendId}:${ferret}`, message))) all = false;
     }
     return all;

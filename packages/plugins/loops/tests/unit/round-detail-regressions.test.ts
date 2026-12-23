@@ -190,7 +190,7 @@ test('lifecycle: active, waiting, passed, tripped, stopped, a moved head and an 
   } finally {
     await passed.w.host.stop();
   }
-  // Tripped: the recorded decision and its three offered choices, with the persisted ask key.
+  // Tripped on the deadline: the recorded decision, with nothing offered to the owner.
   const tripped = await rig();
   try {
     await tripped.ticks(1);
@@ -199,8 +199,8 @@ test('lifecycle: active, waiting, passed, tripped, stopped, a moved head and an 
     const stopped = await service(tripped).show('F12');
     expect(stopped.run?.state).toBe('tripped');
     expect(stopped.judge?.outcome).toBe('stop');
-    expect(stopped.breaker?.choices).toHaveLength(3);
-    expect(stopped.breaker?.askKey).toMatch(/^loops\.held:F12:g1:\d+$/u);
+    // A deadline stop is FAILED, not stalled: the Board is not asked to hold it, so there is no item and no choices.
+    expect(stopped.breaker).toBeNull();
   } finally {
     await tripped.w.host.stop();
   }
