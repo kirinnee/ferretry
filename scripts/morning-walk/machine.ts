@@ -1460,6 +1460,21 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           await sleep(3500);
           const t = flat(await bodyText(p));
           api.seen(`[${p.tag}] agenda first view: ${t.slice(t.indexOf('Requests'), t.indexOf('Requests') + 500)}`);
+          await p.page.keyboard.press('Escape');
+          await sleep(1500);
+          await p.page
+            .getByRole('button', { name: /Close|Dismiss/iu })
+            .first()
+            .click({ timeout: 2000 })
+            .catch(() => undefined);
+          await p.page
+            .getByText(/^Inbox$/u)
+            .first()
+            .click({ timeout: 2000 })
+            .catch(() => undefined);
+          await sleep(1500);
+          api.seen(`[${p.tag}] agenda with the window closed: ${flat(await bodyText(p)).slice(0, 420)}`);
+          api.picture(await rig.shot(p, 'S40-agenda-closed'));
           api.picture(await rig.shot(p, 'S40-agenda'));
         }
       },
