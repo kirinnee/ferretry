@@ -1883,6 +1883,114 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
       );
     });
 
+  // ── S53: the held change's ASK in the Agenda: its own page at 390, Allow on the page, 'Use default' on the list row ─────────────
+  if (wanted('S53'))
+    await rig.step(
+      'S53',
+      `HELD CHANGE ASK IN THE AGENDA: page at 390, Allow on the page, Use default on the row (${STANDIN})`,
+      async api => {
+        const usageFile = join(m.home, 'config', 'usage.yaml');
+        const status = async (): Promise<string> => {
+          const st = await rig.api(m, 'GET', '/v1/config/status');
+          const bud = await rig.api(m, 'GET', '/v1/usage/budgets');
+          const held = /"held"\s*:\s*\[\s*\{|"state"\s*:\s*"held"/u.test(st.text);
+          const lim = /"limits"\s*:\s*(\{[^]*?\}\s*\}\s*\})/u.exec(bud.text)?.[1] ?? '';
+          return `held: ${held}; limits in effect: ${lim.slice(0, 120)}`;
+        };
+        const tight = await rig.fy(m, ['login', 'budget', 'walk', '--daily-trigger', '5', '--daily-hard', '10']);
+        api.seen(`budget set: exit ${tight.code}`);
+        const loosen = (trigger: number, hard: number): void => {
+          const before = readFileSync(usageFile, 'utf8');
+          writeFileSync(
+            usageFile,
+            before.replace(/hard:\s*\d+/u, `hard: ${hard}`).replace(/trigger:\s*\d+/u, `trigger: ${trigger}`),
+          );
+        };
+        const text = async (ph: Phone): Promise<string> => flat(await bodyText(ph));
+        const closeModal = async (ph: Phone): Promise<void> => {
+          await ph.page.keyboard.press('Escape').catch(() => undefined);
+          await sleep(800);
+        };
+        // first change: the ASK page
+        await sleep(2500);
+        loosen(50, 100);
+        await sleep(5000);
+        api.seen(`first loosening 5/10 -> 50/100 made: ${await status()}`);
+        for (const ph of [phone, desk]) {
+          await ph.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`, {
+            waitUntil: 'domcontentloaded',
+          });
+          await sleep(4500);
+          api.picture(await rig.shot(ph, 'S53-list-first'));
+          api.seen(`[${ph.tag}] list as it opens: ${(await text(ph)).slice(0, 600)}`);
+        }
+        await closeModal(phone);
+        const row = phone.page.getByText(/usage\.yaml|held change|Allow this change/iu).first();
+        await row.click({ timeout: 6000 }).catch(e => rig.log(`row click: ${String(e).slice(0, 80)}`));
+        await sleep(3500);
+        api.seen(
+          `[390] the row's own page (${phone.page.url().replace(m.daemonId, '<d>')}): ${(await text(phone)).slice(0, 900)}`,
+        );
+        api.picture(await rig.shot(phone, 'S53-ask-page'));
+        const allowPage = phone.page.getByRole('button', { name: /^Allow/u }).first();
+        const hasAllow = await allowPage.isVisible().catch(() => false);
+        api.seen(`[390] an Allow button on the ask page: ${hasAllow}`);
+        if (hasAllow) {
+          await allowPage.click({ timeout: 5000 }).catch(e => rig.log(`allow click: ${String(e).slice(0, 80)}`));
+          await sleep(3000);
+          api.seen(`[390] right after Allow on the ask page: ${(await text(phone)).slice(0, 500)}`);
+          api.picture(await rig.shot(phone, 'S53-after-allow-page'));
+          const pk = phone.page.getByRole('button', { name: /Use passkey/u }).first();
+          if (await pk.isVisible().catch(() => false)) {
+            await pk.click({ timeout: 5000 }).catch(() => undefined);
+            await sleep(5000);
+            api.seen(`[390] after Use passkey: ${(await text(phone)).slice(0, 400)}`);
+            api.picture(await rig.shot(phone, 'S53-after-passkey'));
+          }
+          await sleep(4000);
+        }
+        api.seen(`after Allow on the ASK PAGE: ${await status()}`);
+        await phone.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`, {
+          waitUntil: 'domcontentloaded',
+        });
+        await sleep(4000);
+        await closeModal(phone);
+        api.seen(`[390] the Inbox after that: ${(await text(phone)).slice(0, 500)}`);
+        api.picture(await rig.shot(phone, 'S53-list-after-page-allow'));
+        // second change: 'Use default' on the list row
+        loosen(500, 1000);
+        await sleep(5000);
+        api.seen(`second loosening made: ${await status()}`);
+        await phone.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`, {
+          waitUntil: 'domcontentloaded',
+        });
+        await sleep(4500);
+        await closeModal(phone);
+        api.picture(await rig.shot(phone, 'S53-list-second'));
+        const ud = phone.page.getByRole('button', { name: /Use default/u }).first();
+        const hasUd = await ud.isVisible().catch(() => false);
+        api.seen(`[390] a 'Use default' button on the list row: ${hasUd}`);
+        if (hasUd) {
+          await ud.click({ timeout: 5000 }).catch(e => rig.log(`use default click: ${String(e).slice(0, 80)}`));
+          await sleep(4000);
+          api.seen(`[390] right after Use default: ${(await text(phone)).slice(0, 500)}`);
+          api.picture(await rig.shot(phone, 'S53-after-use-default'));
+          const pk = phone.page.getByRole('button', { name: /Use passkey/u }).first();
+          if (await pk.isVisible().catch(() => false)) {
+            api.seen('[390] Use default opened a passkey window');
+          }
+          await sleep(5000);
+        }
+        api.seen(`after Use default: ${await status()}`);
+        await phone.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`, {
+          waitUntil: 'domcontentloaded',
+        });
+        await sleep(4500);
+        api.seen(`[390] asked again after Use default? text: ${(await text(phone)).slice(0, 500)}`);
+        api.picture(await rig.shot(phone, 'S53-list-after-use-default'));
+      },
+    );
+
   // ── S12 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
   if (wanted('S12'))
     await rig.step(
