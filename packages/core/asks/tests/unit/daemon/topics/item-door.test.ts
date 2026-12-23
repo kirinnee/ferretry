@@ -2,7 +2,7 @@
  * The one door (plan number 4): an item is written through `POST /v1/agendas {item}` and `PUT /v1/agendas/:id {item, etag}`, projected to
  * the plain agenda the build before this one reads, and carries its `page` beside it. His ticks are his: owner only, no version, no turn.
  */
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { AgendaBodySchema } from '../../../../contract/v2/index.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { itemTopicRequestId } from '../../../../daemon/lib/topics/item.ts';
@@ -18,7 +18,7 @@ let call: ReturnType<typeof routeDispatcher>;
 let checked: ReturnType<typeof routeDispatcher>;
 const announced: string[] = [];
 
-beforeAll(async () => {
+beforeEach(async () => {
   rig = await asksRig({ now: () => new Date().toISOString() });
   topics = new TopicsService({
     store: rig.store(),
@@ -30,7 +30,7 @@ beforeAll(async () => {
   call = routeDispatcher(topicRoutes(topics, undefined, false));
   checked = routeDispatcher(topicRoutes(topics, undefined, true));
 });
-afterAll(async () => await rig.dispose());
+afterEach(async () => await rig.dispose());
 
 type Who = Parameters<typeof call>[0] extends infer R ? (R extends { headers?: infer H } ? H : never) : never;
 const send = async (
@@ -82,8 +82,10 @@ const makeItem = async (topic: string, item: object = todo(topic), who: Who = ag
   expect([made.status, made.status === 200 ? '' : made.body]).toEqual([200, '']);
   return jsonBody(made) as { id: string; etag: string; topic: string };
 };
-const tick = (id: string, body: object, who: Who = human, requestId?: string) =>
-  send('PUT', `/v1/agendas/${id}/ticks`, who, body, requestId === undefined ? {} : { id: requestId });
+const TEXTS: Record<string, string> = { level: 'Check the base', brace: 'Fit the braces', paint: 'Paint the boards', roof: 'Order the roof', tiles: 'Order the tiles' };
+/** His tap carries the words of the step he saw, as the app's does. */
+const tick = (id: string, body: { round: number; step: string; done: boolean; text?: string }, who: Who = human, requestId?: string) =>
+  send('PUT', `/v1/agendas/${id}/ticks`, who, { ...body, text: body.text ?? TEXTS[body.step] ?? 'x' }, requestId === undefined ? {} : { id: requestId });
 
 describe('an item is written whole and read in both versions', () => {
   test('the plain version is what the build before this one reads; the page is beside it', async () => {
@@ -372,9 +374,10 @@ describe('what the build before this one does to an item it opens', () => {
     expect(Object.keys(after.page.ticks.done)).toEqual(['level']);
   });
 
-  test('a rewrite that changes only the page (a step id) is a change, not a no-op', async () => {
-    const topic = await makeTopic('Page only shed');
+  test('renumbering is refused: the words of a step under another id', async () => {
+    const topic = await makeTopic('Renumber shed');
     const made = await makeItem(topic.id);
+    await tick(made.id, { round: 1, step: 'level', done: true });
     const current = await read(made.id);
     const renamed = todo(topic.id, {
       steps: [
@@ -384,7 +387,71 @@ describe('what the build before this one does to an item it opens', () => {
       ],
     });
     const put = await send('PUT', `/v1/agendas/${made.id}`, agentIn(LEAD), { etag: current.etag, item: renamed });
-    expect(jsonBody(put)).toMatchObject({ changed: true });
-    expect((await read(made.id)).page.steps[0].id).toBe('base');
+    expect(put.status).toBe(400);
+    expect(jsonBody(put).error).toContain('keep the id level');
+    expect((await read(made.id)).page.ticks.done.level).toBeDefined();
+  });
+
+  test('the words of a ticked step changed: refused, then accepted with --still-true step:<id>', async () => {
+    const topic = await makeTopic('Reword shed');
+    const made = await makeItem(topic.id);
+    await tick(made.id, { round: 1, step: 'level', done: true });
+    const current = await read(made.id);
+    const steps = [{ id: 'level', text: 'Check the base is level' }, { id: 'brace', text: 'Fit the braces', detail: 'Corner ones first.' }, { id: 'paint', text: 'Paint the boards' }];
+    const refused = await send('PUT', `/v1/agendas/${made.id}`, agentIn(LEAD), { etag: current.etag, item: todo(topic.id, { steps }) });
+    expect(refused.status).toBe(400);
+    expect(jsonBody(refused).error).toContain('--still-true step:level');
+    const said = await send('PUT', `/v1/agendas/${made.id}`, agentIn(LEAD), { etag: current.etag, item: todo(topic.id, { steps }), stillTrue: ['step:level'] });
+    expect(said.status).toBe(200);
+    expect(Object.keys((await read(made.id)).page.ticks.done)).toEqual(['level']);
+  });
+
+  test('a ticked step taken out is allowed and the answer says he had ticked it', async () => {
+    const topic = await makeTopic('Remove shed');
+    const made = await makeItem(topic.id);
+    await tick(made.id, { round: 1, step: 'paint', done: true });
+    const current = await read(made.id);
+    const fewer = todo(topic.id, { steps: [{ id: 'level', text: 'Check the base' }, { id: 'brace', text: 'Fit the braces', detail: 'Corner ones first.' }] });
+    const put = await send('PUT', `/v1/agendas/${made.id}`, agentIn(LEAD), { etag: current.etag, item: fewer });
+    expect(put.status).toBe(200);
+    expect(jsonBody(put).hadTicked).toEqual(['Paint the boards']);
+    expect((await read(made.id)).page.ticks.done).toEqual({});
+  });
+
+  test('his tap carries the words he saw: a step that says something else now refuses it', async () => {
+    const topic = await makeTopic('Words shed');
+    const made = await makeItem(topic.id);
+    const stale = await tick(made.id, { round: 1, step: 'level', done: true, text: 'Check the old base' });
+    expect(stale.status).toBe(409);
+    expect(jsonBody(stale).error).toContain('read the item again');
+    expect((await read(made.id)).page.ticks.done).toEqual({});
+  });
+
+  test('the older put of a changed document on an item with a page is refused; the same words stay "no change"', async () => {
+    const topic = await makeTopic('Old put refused shed');
+    const made = await makeItem(topic.id);
+    await tick(made.id, { round: 1, step: 'level', done: true });
+    const current = await read(made.id);
+    const plain = { ...current.agenda, rounds: current.agenda.rounds.map(({ reply: _reply, ...round }: { reply?: unknown }) => round) };
+    const changed = await send('PUT', `/v1/agendas/${made.id}`, agentIn(LEAD), { etag: current.etag, agenda: { ...plain, whereWeAre: 'Something else.' } });
+    expect(changed.status).toBe(400);
+    expect(jsonBody(changed).error).toContain('fy agenda show');
+    expect(Object.keys((await read(made.id)).page.ticks.done)).toEqual(['level']);
+  });
+
+  test('the ferret that made the item reads it with its page; the document route no longer serves an agenda', async () => {
+    const topic = await makeTopic('Ferret read shed');
+    const made = await makeItem(topic.id);
+    const asFerret = jsonBody(await send('GET', `/v1/agendas/${made.id}`, agentIn(LEAD)));
+    expect(asFerret.page).toMatchObject({ type: 'todo' });
+  });
+
+  test('a sub-ferret cannot raise an item', async () => {
+    const topic = await makeTopic('Sub shed');
+    const directory = { leadOf: async (id: string) => (id === 'f-sub' ? LEAD : undefined), addressOf: async (id: string) => id, readable: async () => true };
+    const guarded = routeDispatcher(topicRoutes(topics, undefined, true, directory as never));
+    const ask = async (who: Who) =>
+      await guarded({ method: 'POST', path: '/v1/agendas', headers: who as never, body: JSON.stringify({ item: todo(topic.id, { title: 'Sub item ' + String(who === human) }) }) });
+    expect((await ask(agentIn('f-sub'))).status).toBe(403);
   });
 });

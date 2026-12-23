@@ -20,7 +20,6 @@ import {
   TickInputSchema,
   eitherBody,
   AskIdSchema,
-  AskRefusedError,
   ClosedCursorSchema,
   TopicCreateSchema,
   TopicReplaceSchema,
@@ -29,6 +28,7 @@ import {
   requireOwner,
 } from '../../../contract/v2/index.ts';
 import { nearItem, nearSentence } from '../near.ts';
+import { SUB_FERRET_MAY_ON_AGENDA, type SubFerretDirectory, subFerretRefusal } from '../sub-ferret/index.ts';
 import type { TopicsService } from '../topics/service.ts';
 import { parseBody } from './body.ts';
 import { actorId, refusal, requestIdOf } from './ask-routes.ts';
@@ -55,11 +55,16 @@ const pathId = (call: Call): string => {
 export function topicRoutes(
   service: TopicsService,
   /** What makes an agenda: the topics service itself, or the Requests service that joins a Request to the one already raised for its problem. */
-  create: (caller: string, body: AgendaCreate, meta: RequestMeta) => Promise<object> = (caller, body, meta) =>
-    service.createAgenda(caller, body, meta),
+  createWith?: (caller: string, body: AgendaCreate, meta: RequestMeta, near: boolean) => Promise<object>,
   /** The near check and the still-true check on a ferret's writes. On unless a rig that writes the same thing many times says `false`. */
   checks = true,
+  /** Who started whom: a sub-ferret raises nothing for the owner, the same refusal as `add` with flags. */
+  subFerrets?: SubFerretDirectory,
 ) {
+  const create =
+    createWith ??
+    ((caller: string, body: AgendaCreate, meta: RequestMeta, near: boolean) =>
+      service.createAgenda(caller, body, meta, undefined, undefined, { near }));
   const guarded =
     (handle: (call: Call) => Promise<ApiResponse>): RouteHandler =>
     async call => {
@@ -78,6 +83,10 @@ export function topicRoutes(
    */
   const itemCreated = async (body: ItemCreate, by: string, requestId: string): Promise<object> => {
     const { item } = body;
+    if (subFerrets !== undefined && !isOwner(by)) {
+      const refused = await subFerretRefusal(subFerrets, by, 'raise an agenda item', SUB_FERRET_MAY_ON_AGENDA);
+      if (refused !== null) throw new NoEffectError(403, refused, 'forbidden');
+    }
     if (checks && !isOwner(by) && body.newItem === undefined) {
       const ask = item.about !== NOT_NEEDED ? item.about : item.need !== NOT_NEEDED ? item.need : item.title;
       if (item.newTopic !== undefined) {
@@ -96,34 +105,19 @@ export function topicRoutes(
             );
           }
         }
-      } else {
-        const verdict = nearItem(
-          { title: item.title, ask, from: by, card: item.topic },
-          await service.nearOpen(by, 'agenda', item.topic),
-        );
-        if (verdict !== undefined)
-          throw new AskRefusedError(nearSentence(verdict, `^${verdict.item.id}`, 'fy', 'agenda'), 'invalid');
       }
     }
-    return await service.createItem('asks', body, { requestId, by });
+    return await service.createItem('asks', body, { requestId, by }, { near: checks });
   };
 
   return {
     'POST /v1/topics': guarded(async call => {
       const body = await parseBody(call.request, TopicCreateSchema);
-      const by = actorId(call);
-      // A ferret's topic that repeats one of its own open topics is refused with the command that rewrites it; `--new --reason` passes.
-      // The owner and the plugins (which never come through this route) are not compared.
-      if (checks && !isOwner(by) && body.newItem === undefined) {
-        const verdict = nearItem(
-          { title: body.topic.title, ask: body.topic.premise, from: by, card: undefined },
-          await service.nearTopics(by),
-        );
-        if (verdict !== undefined)
-          throw new AskRefusedError(nearSentence(verdict, `^${verdict.item.id}`, 'fy', 'topic'), 'invalid');
-      }
-      const { newItem: _newItem, ...create } = body;
-      return jsonResponse(await service.createTopic('asks', create, { requestId: requestIdOf(call), by }));
+      return jsonResponse(
+        await service.createTopic('asks', body, { requestId: requestIdOf(call), by: actorId(call) }, undefined, {
+          near: checks,
+        }),
+      );
     }),
     'GET /v1/topics': guarded(async call => {
       const state = queryValue(call.request, 'state');
@@ -160,17 +154,7 @@ export function topicRoutes(
       const either = await parseBody(call.request, eitherBody(AgendaCreateSchema, ItemCreateSchema));
       const by = actorId(call);
       if (either.door === 'item') return jsonResponse(await itemCreated(either.body, by, requestIdOf(call)));
-      const body = either.body;
-      if (checks && !isOwner(by) && body.newItem === undefined) {
-        const verdict = nearItem(
-          { title: body.agenda.title, ask: body.agenda.premise, from: by, card: body.agenda.topic },
-          await service.nearOpen(by, 'agenda', body.agenda.topic),
-        );
-        if (verdict !== undefined)
-          throw new AskRefusedError(nearSentence(verdict, `^${verdict.item.id}`, 'fy', 'agenda'), 'invalid');
-      }
-      const { newItem: _newItem, ...created } = body;
-      return jsonResponse(await create('asks', created, { requestId: requestIdOf(call), by }));
+      return jsonResponse(await create('asks', either.body, { requestId: requestIdOf(call), by }, checks));
     }),
     'GET /v1/agendas': guarded(async call => {
       const topic = queryValue(call.request, 'topic');

@@ -127,7 +127,7 @@ describe('fy agenda show --yaml and patch: the item is one file the raiser edits
       await writeFile(
         edited,
         shown.out
-          .replace('title: Choose Patch me?', 'title: Patched title')
+          .replace('title: Patch me', 'title: Patched title')
           .replace('tabs: []', 'tabs:\n  - name: Notes\n    body: edited in a file'),
       );
       const patched = await daemon.fy('p1', ['agenda', 'patch', item.id, '--file', edited]);
@@ -138,7 +138,7 @@ describe('fy agenda show --yaml and patch: the item is one file the raiser edits
       should(after).containEql('edited in a file');
       // The file read before the edit is stale now: refused, and nothing changes.
       const old = join(dir, 'old.yaml');
-      await writeFile(old, shown.out.replace('title: Choose Patch me?', 'title: From the old read'));
+      await writeFile(old, shown.out.replace('title: Patch me', 'title: From the old read'));
       const stale = await daemon.fy('p1', ['agenda', 'patch', item.id, '--file', old]);
       should(stale.code).equal(1);
       should(stale.err).containEql('changed since you read it');
