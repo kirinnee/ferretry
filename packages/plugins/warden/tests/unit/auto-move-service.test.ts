@@ -1533,7 +1533,9 @@ describe('WardenAutoMoveService: nowhere to go, so wait and resume at the reset'
 
     // Assert
     should(before.actions.map(action => action.action)).deepEqual(['failover']);
-    should(before.actions[0]?.detail).match(/It stays where it is and resumes on its own at Nov 3, 9:00\sAM PST\.$/);
+    should(before.actions[0]?.detail).match(
+      /It stays where it is and resumes on its own at Tue, Nov 3, 9:00\sAM PST\.$/,
+    );
     should(recorded.notices).have.length(1);
     // It is remembered as waiting for this reset, so it is found again when Ferrets stops showing the limit …
     should(remembered).equal('2026-11-03T17:00:00.000Z');
@@ -1630,7 +1632,7 @@ describe('WardenAutoMoveService: nowhere to go, so wait and resume at the reset'
     should(recorded.notices[0]?.subject).not.containEql('resumes on its own');
     should(recorded.notices[0]?.subject).not.containEql('being resumed now');
     should(recorded.notices[0]?.subject).match(
-      /It stays where it is; you can resume it yourself after Nov 1, 5:00\sAM PST\.$/,
+      /It stays where it is; you can resume it yourself after Sun, Nov 1, 5:00\sAM PST\.$/,
     );
   });
 
@@ -2848,7 +2850,7 @@ describe('a move that fails is tried on another login (limits, case 5)', () => {
     await it_.sweep();
     await it_.sweep(NOW + 20 * MINUTE);
     should(it_.recorded.notices).have.length(1);
-    should(it_.listed).have.length(1);
+    should(it_.listed).be.empty(); // a ferret is put on the one list through its notice (notifyOwner), not a second way
 
     for (let hour = 1; hour <= 6; hour++) await it_.sweep(NOW + 20 * MINUTE + hour * 2 * HOUR);
 
@@ -2859,7 +2861,7 @@ describe('a move that fails is tried on another login (limits, case 5)', () => {
       'claude-c-wrapper',
     ]);
     should(it_.recorded.notices).have.length(1);
-    should(it_.listed).have.length(1);
+    should(it_.listed).be.empty();
   });
 
   it('doubles the pause after each failure, up to an hour', async () => {
@@ -3026,7 +3028,7 @@ describe('a move that fails is tried on another login (limits, case 5)', () => {
     await it_.sweep(NOW + 3 * HOUR);
 
     should(it_.recorded.notices).have.length(1);
-    should(it_.listed).have.length(1);
+    should(it_.listed).be.empty();
   });
 
   it('tells the owner once across BOTH failure paths: unreadable logins, then no login, then the last login failing', async () => {
@@ -3120,7 +3122,7 @@ describe('a move that fails is tried on another login (limits, case 5)', () => {
     should(new Set(it_.recorded.leads.map(request => request.causeKey)).size).equal(1);
     should(it_.ledger().sessions.s1?.failedMoves).not.have.property('reported');
     should(it_.recorded.notices).have.length(1);
-    should(it_.listed).have.length(1);
+    should(it_.listed).be.empty();
   });
 
   it('compares a failed login with each runtime’s own login, never with a wrapper that happens to be spelled the same', async () => {

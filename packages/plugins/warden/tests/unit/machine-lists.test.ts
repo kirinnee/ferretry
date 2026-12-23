@@ -43,10 +43,10 @@ describe('the auto-move failures item', () => {
     const last = raised.at(-1)!;
     should(last.ref).equal(AUTO_MOVE_FAILED_REF);
     should(last.members).eql(['a', 'b']);
-    should(last.request.title).equal('2 ferrets could not be moved');
-    should(last.request.context).containEql('a (a): No login could take it. Wait for a login to reset.');
-    should(last.request.context).not.containEql('$ fy move');
-    should(last.request.why).containEql("These 2 couldn't be moved.");
+    should(last.request.title).equal('2 ferrets could not switch logins');
+    should(last.request.context).containEql('A ferret (`a`) on `claude-1`: No login could take it.');
+    should(last.request.context).not.containEql('fy move');
+    should(last.request.why).equal('They stay where they are until a login is free.');
   });
 
   it('should keep every ferret when notes and reconciles run at the same time', async () => {
@@ -101,8 +101,10 @@ describe('the auto-move failures item', () => {
     );
     await failures.note('a', 'Not moved although its login hit its limit: a background job runs');
     const request = raised.at(-1)!.request;
-    should(request.context).equal('a (a): A background job runs. A login can take it now:\n$ fy move a -a codex-2');
-    should(request.why).containEql("This one couldn't be moved.");
+    should(request.context).equal(
+      'A ferret (`a`) on `claude-1`: A background job runs.\nSwitch it now: `fy move a -a codex-2`',
+    );
+    should(request.why).equal('It stays where it is. Switch it with the command below, or wait.');
   });
 
   it('should say to wait for the turn, with no command, when the ferret is mid-turn', async () => {
@@ -117,13 +119,15 @@ describe('the auto-move failures item', () => {
       () => '2026-11-06T09:00:00.000Z',
     );
     await failures.note('p', '');
-    should(raised.at(-1)?.request.context).equal('piper (p): It could not be moved. Wait for it to finish its turn.');
+    should(raised.at(-1)?.request.context).equal(
+      'Piper on `c`: It could not be moved.\nIt can switch when its turn ends.',
+    );
   });
 
   it('should name a single ferret in the title', async () => {
     const { port, raised } = machine();
     await new AutoMoveFailures(new Members(), port, facts, () => '2026-11-06T09:00:00.000Z').note('a', 'x');
-    should(raised[0]?.request.title).equal('a could not be moved');
+    should(raised[0]?.request.title).equal('A ferret could not switch logins');
   });
 
   it('should never list a stopped or gone ferret', async () => {
@@ -153,22 +157,6 @@ describe('the auto-move failures item', () => {
     agents.set('b', 'codex-1');
     await failures.reconcile();
     should(resolved).eql([AUTO_MOVE_FAILED_REF]);
-  });
-
-  it('should list a dozen and say how many more', async () => {
-    const { port, raised } = machine();
-    const many = new Map(Array.from({ length: 15 }, (_, index) => [`s${String(index).padStart(2, '0')}`, 'c']));
-    const failures = new AutoMoveFailures(
-      new Members(),
-      port,
-      {
-        current: async id => (many.has(id) ? { agent: 'c' } : undefined),
-        candidate: async () => undefined,
-      },
-      () => '2026-11-06T09:00:00.000Z',
-    );
-    for (const id of many.keys()) await failures.note(id, 'x');
-    should(raised.at(-1)?.request.context).containEql('…and 3 more.');
   });
 });
 

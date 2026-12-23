@@ -316,9 +316,9 @@ describe('Warden reads the current launch through the composed Ferrets port', ()
     await w.sweep();
     const failed = (await daemonNotices(w.asks)).filter(item => item.key === 'warden:auto-move-failed');
     const details = JSON.stringify(await Promise.all(failed.map(item => w.asks.show(item.id as AskRef))));
-    should(details).containEql('A login can take it now');
-    should(details).containEql('claude-c-wrapper');
-    should(details).not.containEql('Wait for a login to reset');
+    should(details).containEql('Switch it now');
+    should(details).containEql('fy move f1 -a claude-c-wrapper');
+    should(details).not.containEql('when its login resets');
   });
 });
 
@@ -721,7 +721,7 @@ describe('the warden waiting for a limit to reset, with nowhere to move to', () 
     // Assert
     should(w.ferrets.moves).eql([]);
     should(waiting.actions.find(action => action.outcome === 'held')?.detail).match(
-      /resumes on its own at Nov 7, 5:00\sAM PST\.$/,
+      /resumes on its own at Sat, Nov 7, 5:00\sAM PST\.$/,
     );
     should(w.ferrets.resumes).have.length(1);
     should(w.ferrets.resumes[0]?.ferret).equal('f1');

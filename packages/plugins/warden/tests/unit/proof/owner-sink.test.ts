@@ -270,7 +270,9 @@ describe('the ports the sink hands the services', () => {
     await subject.service.run({ force: false });
 
     // Assert
-    should(sink.heard.map(entry => [entry.path, entry.kind, entry.buzz])).eql([['raise', 'warden-auto-move', 'quiet']]);
+    should(sink.heard.map(entry => [entry.path, entry.kind, entry.buzz])).eql([
+      ['list', 'warden:auto-move-failed', 'quiet'],
+    ]);
   });
 
   it('should hear the failed-list item of a move that errored, which buzzes unless the service says quiet', async () => {
