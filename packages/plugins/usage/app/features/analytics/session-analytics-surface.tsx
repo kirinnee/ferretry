@@ -147,6 +147,8 @@ type CostState =
       readonly cost: SessionCost | undefined;
       readonly money: SessionMoney | undefined;
       readonly live: boolean;
+      /** The ferret started more than 72 hours ago: a helper of it may have been archived, and no answer of the cost route names one. */
+      readonly mayHaveArchived: boolean;
     };
 
 /**
@@ -167,6 +169,9 @@ const ferretStateOf = async (client: UsageClient, ferretId: string): Promise<'ru
 /** The daemon's word for a cost it could not state because the transcript was not read to its end. */
 const NOT_READ_GAP = 'transcript_incomplete';
 
+/** A finished helper leaves the registry's list this long after it ended, and only then can the cost route miss it. */
+const ARCHIVE_AFTER_MS = 72 * 60 * 60 * 1000;
+
 /** Machines whose daemon refused the `running` question (an old one): not asked again for the life of this page. */
 const refusesRunning = new Set<string>();
 
@@ -179,6 +184,9 @@ const readMoney = async (client: UsageClient, ferretId: string) => {
     return undefined;
   }
 };
+
+const startedLongAgo = (row: AnalyticsRawSession): boolean =>
+  browserClock.now().getTime() - Date.parse(row.createdAt) > ARCHIVE_AFTER_MS;
 
 const rawRows = (response: AnalyticsResponse): readonly AnalyticsRawSession[] =>
   response.kind === 'raw' ? response.results : [];
@@ -350,6 +358,7 @@ function SessionCostBody({
           ),
           money: undefined,
           live: shown.state === 'running',
+          mayHaveArchived: startedLongAgo(shown),
         };
       }
       if (shown === undefined && money.ownMicros === null)
@@ -359,6 +368,7 @@ function SessionCostBody({
         cost: shown === undefined ? undefined : sessionCost(shown, [], false),
         money,
         live: money.running || shown?.state === 'running',
+        mayHaveArchived: shown !== undefined && startedLongAgo(shown),
       };
     };
     load()
@@ -435,7 +445,14 @@ function SessionCostBody({
             )}
           </>
         )}
-        {state.status === 'ready' && <SessionCostFigures cost={state.cost} money={state.money} live={state.live} />}
+        {state.status === 'ready' && (
+          <SessionCostFigures
+            cost={state.cost}
+            money={state.money}
+            live={state.live}
+            mayHaveArchived={state.mayHaveArchived}
+          />
+        )}
       </div>
       <RouteLink
         to={link}
@@ -481,12 +498,14 @@ function SessionCostFigures({
   cost,
   money,
   live,
+  mayHaveArchived,
 }: {
   /** The ferret's own row, with the model split and context. Absent while the index has no row for it. */
   readonly cost: SessionCost | undefined;
   /** The money of the ferret and everything under it, one source per id. Absent when the cost route could not answer. */
   readonly money: SessionMoney | undefined;
   readonly live: boolean;
+  readonly mayHaveArchived: boolean;
 }) {
   const cool = useDataView() === 'cool';
   const session = cost?.session;
@@ -568,7 +587,7 @@ function SessionCostFigures({
             : 'A ferret under this one is still running, so the total grows. It is read again by itself.'}
         </p>
       )}
-      {money !== undefined && (
+      {money !== undefined && mayHaveArchived && (
         <p className="m-0 text-2xs text-muted" data-archived-note="">
           Helpers archived earlier are not counted here.
         </p>

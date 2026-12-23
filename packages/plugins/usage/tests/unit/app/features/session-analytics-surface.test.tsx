@@ -608,6 +608,22 @@ describe('SessionAnalyticsSurface', () => {
       expect(page.calls.filter(call => call.route === COST).map(call => call.query)).toEqual([{ under: 'root' }]);
     });
 
+    it('says helpers archived earlier are not counted only for a ferret that started more than 72 hours ago', async () => {
+      const old = live({ row: RUNNING_ROW, members: [ROOT_WORKING] });
+      await settle();
+      expect(text(old.renderer)).toContain('Helpers archived earlier are not counted here.');
+      const young = rawRow({
+        id: 'root',
+        tree: null,
+        state: 'running',
+        equivalentApiCostUsdMicros: null,
+        createdAt: new Date(Date.now() - 3_600_000).toISOString(),
+      });
+      const fresh = live({ row: young, members: [ROOT_WORKING] });
+      await settle();
+      expect(text(fresh.renderer)).not.toContain('archived earlier');
+    });
+
     it('says AT LEAST when a child has no figure yet, and when a call had no price, running or not', async () => {
       const unread = live({ row: RUNNING_ROW, members: [ROOT_WORKING, { id: 'kid', state: 'working', micros: null }] });
       await settle();
