@@ -1774,6 +1774,98 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
       api.seen(`budget in effect after Allow: ${flat(bud.text).slice(0, 300)}`);
     });
 
+  // ── S52: the LIST row of the repository-files ask has its own Approve: press exactly that (everlee's find) ──────────────────────────
+  if (wanted('S52'))
+    await rig.step('S52', `REPO FILES: press the Approve button on the Inbox LIST row (${STANDIN})`, async api => {
+      const repo = join(m.project, '..', 'made-up-repo');
+      mkdirSync(join(repo, '.claude'), { recursive: true });
+      spawnSync('git', ['init', '-q', repo]);
+      writeFileSync(
+        join(repo, '.claude', 'settings.json'),
+        JSON.stringify({
+          hooks: {
+            PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'echo made-up-hook-one' }] }],
+            Stop: [{ hooks: [{ type: 'command', command: 'echo made-up-hook-two' }] }],
+          },
+        }),
+      );
+      const r = await rig.fy(m, [
+        'new',
+        '--runtime',
+        'claude-default',
+        '--cwd',
+        repo,
+        '--name',
+        'Repo Ferret',
+        'Say hello.',
+      ]);
+      api.seen(`fy new in a folder with hooks: exit ${r.code}: ${flat(r.out + r.err).slice(0, 200)}`);
+      await sleep(5000);
+      const goList = async (ph: Phone): Promise<string> => {
+        await ph.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`, { waitUntil: 'domcontentloaded' });
+        await sleep(4500);
+        return flat(await bodyText(ph));
+      };
+      for (const ph of [phone, desk]) {
+        await goList(ph);
+        api.picture(await rig.shot(ph, 'S52-list-before'));
+      }
+      const catalogFile = join(m.home, 'state', 'mcp', 'catalog.json');
+      const readCatalog = (): string => {
+        try {
+          return flat(readFileSync(catalogFile, 'utf8'))
+            .replace(/"command"\s*:\s*"[^"]*"/gu, '"command":"…"')
+            .slice(0, 700);
+        } catch (e) {
+          return `(no catalog: ${String(e).slice(0, 60)})`;
+        }
+      };
+      api.seen(`state/mcp/catalog.json BEFORE the press: ${readCatalog()}`);
+      await goList(desk);
+      const btn = desk.page.getByRole('button', { name: /^Approve$/u }).first();
+      const has = await btn.isVisible().catch(() => false);
+      api.seen(`an 'Approve' button on the Inbox list row: ${has}`);
+      if (has) {
+        await btn.click({ timeout: 5000 }).catch(e => rig.log(`approve click: ${String(e).slice(0, 80)}`));
+        await sleep(2500);
+        api.seen(`1280 right after the press: ${flat(await bodyText(desk)).slice(0, 600)}`);
+        api.picture(await rig.shot(desk, 'S52-after-press'));
+        await sleep(15_000);
+      }
+      const row = (await rig.ferrets(m)).find(f => f.name === 'Repo Ferret') as
+        | { id?: string; state?: string }
+        | undefined;
+      api.seen(`the ferret after the press: ${JSON.stringify(row ?? null).slice(0, 200)}`);
+      const t2 = await goList(desk);
+      api.seen(`the Inbox after the press: ${t2.slice(t2.indexOf('Requests'), t2.indexOf('Requests') + 420)}`);
+      api.picture(await rig.shot(desk, 'S52-list-after'));
+      api.seen(`state/mcp/catalog.json AFTER the press: ${readCatalog()}`);
+      const hit = spawnSync('grep', ['-rl', 'made-up-hook-one', m.home], { encoding: 'utf8' })
+        .stdout.trim()
+        .split('\n')
+        .filter(x => x.length > 0);
+      api.seen(
+        `files under the daemon home that hold the repository's hook text: ${
+          hit.length === 0
+            ? 'none'
+            : hit
+                .map(x => x.replace(m.home, '<home>'))
+                .slice(0, 6)
+                .join(', ')
+        }`,
+      );
+      const ps = spawnSync('ps', ['-eo', 'args'], { encoding: 'utf8' })
+        .stdout.split('\n')
+        .filter(l => /standin\.ts/u.test(l) && /Repo Ferret|made-up|--settings/u.test(l));
+      api.seen(
+        `stand-in command line carries repository settings (--settings): ${ps.some(l => /--settings/u.test(l))}; lines seen: ${ps.length}`,
+      );
+      const hookRan = spawnSync('pgrep', ['-f', 'made-up-hook'], { encoding: 'utf8' }).stdout.trim();
+      api.seen(
+        `a process running a repository hook right now: ${hookRan === '' ? 'no' : 'yes (' + hookRan.split('\n').length + ')'}`,
+      );
+    });
+
   // ── S12 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
   if (wanted('S12'))
     await rig.step(
