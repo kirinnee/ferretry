@@ -130,7 +130,6 @@ describe('prompt → tool → answer', () => {
       'fy signal help "which bed?\nleft or right"',
       'fy signal waiting --on ci --until 45m',
       'fy signal working --for 2h',
-      'fy signal done "- one bed left"',
       'fy wait mx123-ab --timeout 600',
     ])
       should(await asked(own, 'fy')).equal(false, own);
@@ -154,6 +153,9 @@ describe('prompt → tool → answer', () => {
       'fy agenda add "look"',
       'fy signal done "x" --session mx999',
       'fy signal done "--session=mx999"',
+      'fy signal done "--session=mx999 "',
+      'fy signal done x "--session mx999"',
+      'fy signal done -- --json',
       'fy signal done --as-owner',
       "fy signal done --as-own'er'",
       'fy --as-owner signal done',

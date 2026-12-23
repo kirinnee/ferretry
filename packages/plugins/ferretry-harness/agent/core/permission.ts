@@ -46,9 +46,10 @@ export function speaksForItself(client: string | undefined, name: string, input:
   if (client === undefined || name !== 'bash') return false;
   const command = (input as { command?: unknown } | null | undefined)?.command;
   if (typeof command !== 'string') return false;
+  // The client reads EVERY word that starts with a dash as an option, whatever else is in it; so does this.
   const [program, verb, kind, ...rest] = plainWords(command.trim()) ?? [];
   if (program !== client || (verb !== 'wait' && !OWN_WORDS.has(`${verb} ${kind}`))) return false;
-  return [kind ?? '', ...rest].every(word => !/^-\S*$/u.test(word) || OWN_OPTION.test(word));
+  return [kind ?? '', ...rest].every(word => !word.startsWith('-') || OWN_OPTION.test(word));
 }
 
 const ALLOW_ONCE = 'allow_once';
