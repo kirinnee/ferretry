@@ -12,6 +12,21 @@ A login can carry a **daily and/or weekly budget in US dollars**, each with two 
 
 A day resets at local midnight and a week at Monday 00:00, in the budget's owner-approved time zone.
 
+### How an end is worded (display only)
+
+Every sentence a person reads names an end **in a zone, with the zone's short name**, never as an ISO time: `Wed 4:00 PM PST`
+(Intl's short name AS OF that instant, so a daylight-saving change reads `PDT` before it and `PST` after; a zone with no
+abbreviation reads `GMT+8`). One function words it (`budgetResetWords`, Logins' contract, re-exported by Usage). Which zone:
+
+- **In the app**: the zone of the device that shows the page.
+- **In a sentence the daemon writes** (a refused start, the owner's notice, the line a lead is told, a held login's phrase, `fy
+login budget`'s "Paused: …"): the zone the owner's device last reported (`state/usage/reminder-zone.json`, below), else the
+  budget's own zone. The host's zone is never used for this: a report that never came must not turn into "UTC" on a server. A
+  terminal command (`fy login ls`, `fy login check`) has no device behind it, so it words the end in the budget's zone, named.
+
+This changes only the words. WHEN a day or a week begins and ends is decided from the budget's `timeZone` alone and no device report
+ever moves it (the next section's last paragraph).
+
 ## The file
 
 ```yaml
@@ -181,9 +196,23 @@ lead ONE line per lead per login per period, naming that lead's stopped ferrets,
 lead-telling, deduplicated and kept across a restart). A ferret with no live lead (a top-level ferret, an interactive lead, a
 lead that has finished) is skipped: the owner already has the notice above, and no second owner notice is raised for it.
 
-**What the stop says.** Each ferret is stopped with the reason `login spend limit: "<login>" spent $A this day|week on this
-machine, past its $B hard limit`, so its cause record (`fy status <ferret>`) names the cap and not "stopped by client"
-([ferret-causes.md](ferret-causes.md)).
+**What the stop says.** Each ferret is stopped with the reason `login spend limit: "<login>" is past its hard limit of $B this
+day|week on this machine`, so its cause record (`fy status <ferret>`) names the cap and not "stopped by client"
+([ferret-causes.md](ferret-causes.md)). It carries **no amount spent**: every ferret can read the cause record. One pair of functions
+builds and reads it back (`budgetStopReason`, `parseBudgetStopReason`), so the page and the daemon cannot disagree about it.
+
+**What the stopped ferret's page says.** The ferret's chat page says why, in two places that each read only what their plugin owns:
+
+- the **Warden's chip** says who stopped it: "Stopped by a spend limit" when Usage did, and for any other plugin its name and the
+  reason it gave ("Stopped by projects: its folder was removed"), never a bare name;
+- **Usage's own panel** (`ferret.toolbar:budget-stop`) reads the cause record and `GET /v1/usage/budgets` and says the login, the
+  limit (daily or weekly, in dollars), what was spent (a floor is "at least") and when the hold ends, in the device's zone:
+  "bud hit its daily spend limit of $0.10. Spent $0.12 today. Held until Wed 4:00 PM PST."
+  Once the login is no longer held (the limit raised, the period reset, the budget cleared) the sentence drops the amount and the
+  "until": "bud hit its daily spend limit of $0.10. It no longer holds the login." and Resume simply works. Resume stays while
+  the login is held, and is refused with the same reason. Usage off, a refused read or a ferret no budget stopped: nothing is
+  drawn, never an error. It reads both answers loosely (only the members it uses), so a page opened before an update still reads a
+  newer daemon. If the other period still holds the login, Resume is refused with that period's own sentence.
 
 **Ferretry never moves a ferret at a hard limit.** The hard limit only stops. The Warden's setting "move when its login
 passes its hard budget" (`budget_exceeded` in `autoMove.when`) is **not active yet**: Usage never asks the Warden to move a
@@ -205,7 +234,7 @@ back at boot, so a fleet published before the first count of the week finishes c
 
 ## Where to see it
 
-- `fy login check <id>` and `fy credentials` print each budget: spent today and this week on this machine
+- `fy login ls`, `fy login check <id>` and `fy credentials` print each budget: spent today and this week on this machine
   against the limits, the zone, any unpriced requests, and what holds the login and until when.
 - The app's Settings › Machines › Sign-ins shows the same, with an editor — on a machine that keeps budgets
   (its `/v1/health` lists `login.budget.1`). A machine older than budgets refuses `budget` and `timeZone` as

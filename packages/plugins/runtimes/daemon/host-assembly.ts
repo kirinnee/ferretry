@@ -508,7 +508,9 @@ export function fileAssembly(
     // unavailable, exactly as a disabled one is. Usage off (it is an optional need) holds nothing.
     budgetHolds: () =>
       Object.fromEntries(
-        (ctx.uses?.usage.current()?.pauses() ?? []).map(held => [held.login as string, held.pause] as const),
+        (ctx.uses?.usage.current()?.pauses() ?? []).map(
+          held => [held.login as string, { ...held.pause, phrase: held.phrase }] as const,
+        ),
       ),
     // What each harness's plugin gives Runtimes for its own harness, read live with every materialisation and host import.
     kits: () => harnessKits(hook => ctx.hooks.provider(hook, PROFILE_COMPONENTS_KEY)),

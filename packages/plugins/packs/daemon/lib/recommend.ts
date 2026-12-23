@@ -13,6 +13,7 @@
  *
  * Pure: the fleet's facts and the routing prompt in, the list out.
  */
+import { budgetResetWords } from '@ferretry/plugin-logins/contract';
 import {
   isSupportedHarnessKey,
   type MachineTool,
@@ -128,7 +129,7 @@ export function runtimeRefusal(
 }
 
 /**
- * "spent $41.20 of its $40.00 daily trigger on this machine; back at 2026-10-31T07:00:00.000Z" — or
+ * "spent $41.20 of its $40.00 daily trigger on this machine; back at Sat 12:00 AM PDT" (the end in the budget's zone, named) — or
  * `undefined` when the login's budget holds nothing. The worse period speaks; a tie goes to the longer.
  */
 function overBudget(credential: PackCredentialFacts | undefined): string | undefined {
@@ -145,7 +146,7 @@ function overBudget(credential: PackCredentialFacts | undefined): string | undef
   const limit = (hard ? view.hard : view.trigger) ?? 0;
   // A floor is said as one: the same rule as the budget page's (Logins' `budgetIsFloor`).
   const floor = budget.partial === true || (budget.unpriced ?? 0) > 0;
-  return `spent ${floor ? 'at least ' : ''}${usdWords(view.spentUsd)} of its ${usdWords(limit)} ${period} ${hard ? 'hard limit' : 'trigger'} on this machine; back at ${view.resetsAt}`;
+  return `spent ${floor ? 'at least ' : ''}${usdWords(view.spentUsd)} of its ${usdWords(limit)} ${period} ${hard ? 'hard limit' : 'trigger'} on this machine; back at ${budgetResetWords(Date.parse(view.resetsAt), budget.timeZone ?? 'UTC')}`;
 }
 
 /** Whether a runtime offers a model, from its catalog when its login reads one, else its model set. */

@@ -19,7 +19,7 @@ import {
   supportedHarnessKeys,
 } from '../../contract/harness-words.ts';
 import { renewalWords } from '../../contract/renewal-words.ts';
-import { budgetAmountWords, budgetCannotBeJudged, budgetIsFloor } from '../../contract/wire.ts';
+import { budgetAmountWords, budgetCannotBeJudged, budgetIsFloor, budgetResetWords } from '../../contract/wire.ts';
 
 /** Two spaces per level, so nested facts read as belonging to the line above. */
 const indent = (lines: readonly string[], depth = 1): string[] => lines.map(line => `${'  '.repeat(depth)}${line}`);
@@ -56,15 +56,8 @@ function periodWords(name: string, period: LoginBudgetPeriodView, floor: boolean
   return `${name} ${budgetAmountWords(usdWords(period.spentUsd), floor)} of ${limits}`;
 }
 
-/** A reset instant in the budget's own zone: `Sat 00:00`. */
-const resetWords = (instant: string, timeZone: string): string =>
-  new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    weekday: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).format(Date.parse(instant));
+/** A reset instant in the budget's own zone, the zone named: `Sat 12:00 AM PST`. */
+const resetWords = (instant: string, timeZone: string): string => budgetResetWords(Date.parse(instant), timeZone);
 
 /** The budget lines under a login (docs/budgets.md): spent on THIS machine against its limits, and what holds it. */
 function budgetLines(budget: LoginBudget | undefined, binaryName: string): string[] {
