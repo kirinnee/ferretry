@@ -3,8 +3,9 @@
  * (measured 2026-12-23 on a GLM key: 3 of 6 restarts wrote `glm-5.4` over a row that serves `glm-5.3`, and it stayed).
  *
  * Logins answers the built-in model catalogs until it has read the published one, and then says `logins.models-changed`. The
- * publish the daemon does after start ran beside that read, so whichever was first decided the rows. The order is held here: the
- * published catalog is there when the test says so, and the jobs run on the real JobRunner over a driven clock.
+ * publish the daemon does after start ran beside that read, so whichever was first decided the rows. Now the last rows stand
+ * until the read has ended, 3 seconds at the most (`first-moment.ts`). The order is held here: the published catalog is there
+ * when the test says so, and the jobs run on the real JobRunner over a driven clock.
  */
 import { afterEach, expect, setDefaultTimeout, test } from 'bun:test';
 import { lstat, readdir, readFile, writeFile } from 'node:fs/promises';
@@ -14,6 +15,7 @@ import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
 import { ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import type { HookDecision } from '@ferretry/kernel/contract';
+import { LoginPaused } from '@ferretry/plugin-usage/contract';
 import { fixedClock, testHost, type TestHost } from '@ferretry/kernel/testing';
 import { LoginChanged, ModelCatalogSourcesSchema, ModelsChanged } from '@ferretry/plugin-logins/contract';
 import {
@@ -78,10 +80,12 @@ function catalogs() {
       },
     });
   return {
-    published: sourcesWith(zai),
+    published: sourcesWith({ ...zai, origin: 'published' }),
     builtIn: release(claude.models),
     /** A release that does not know the model the logins run on. */
     unaware: release(claude.models.filter(model => model !== best)),
+    /** Logins could not say. */
+    none: ModelCatalogSourcesSchema.parse({ catalogs: {}, presets: [] }),
   };
 }
 
@@ -209,14 +213,39 @@ async function computer() {
       host.emit(ModelsChanged, {});
       await quiet();
     },
-    /** A login moved: one of the publishes that wait for nothing. */
-    loginMoved: () => {
-      host.emit(LoginChanged, { loginId: 'glm' as never, change: 'edited' });
-    },
+    /** Logins has read a login's own model list, or the local models: it says so with the same event. */
+    modelListRead: () => host.emit(ModelsChanged, {}),
+    loginMoved: () => host.emit(LoginChanged, { loginId: 'glm' as never, change: 'edited' }),
+    budgetHeld: () => host.emit(LoginPaused, { login: 'glm' as never, level: 'over_hard', period: 'daily' }),
+    /** The owner's runtime files, edited while the daemon runs. */
+    editRuntimes: () => host.setConfig('runtimes', config.runtimes),
+    checkAgain: async () =>
+      expect((await host.request('GET', '/v1/runtimes/setup/scan', { query: { fresh: '1' } })).status).toBe(200),
+    installTool: async () =>
+      expect(
+        (await host.request('POST', '/v1/runtimes/machine/tools/install', { body: { harnesses: ['claude-code'] } }))
+          .status,
+      ).toBe(200),
     damage: async () => await writeFile(manifestPath, '{"version":1,"gener'),
     quiet,
     /** The daemon starts again on the same home, where Logins answers the release's own catalogs until it has read the published one. */
-    restart: async (release: 'builtIn' | 'unaware' = 'builtIn'): Promise<void> => {
+    /** A person adds the runtime `my-second` in Settings: the change as they see it, then their Apply. */
+    propose: async (): Promise<string> => {
+      const change = {
+        kind: 'runtime.put',
+        name: 'my-second',
+        credential: 'own',
+        profile: 'mine',
+        create: true,
+        addAnother: true,
+      };
+      return (await host.request('POST', '/v1/runtimes/proposals', { body: { change } })).json<{ id: string }>().id;
+    },
+    apply: async (id: string): Promise<void> => {
+      expect((await host.request('POST', `/v1/runtimes/proposals/${id}/apply`, { body: {} })).status).toBe(200);
+      await quiet();
+    },
+    restart: async (release: 'builtIn' | 'unaware' | 'none' = 'builtIn'): Promise<void> => {
       logins.setModelSources(known[release]);
       hosts.splice(hosts.indexOf(host), 1);
       host = await host.restart();
@@ -298,12 +327,99 @@ test('the published catalog says what the rows already say: no wrapper and no ma
   expect(await it.files()).toEqual(files);
 });
 
-test('a publish that could not wait took the built-in models: they are put right the moment the published ones are read', async () => {
+/** What asks for a publish by itself. The last two ask only for a runtime that has no row. */
+const ASKERS = {
+  "a login's own model list": it => it.modelListRead(),
+  'a login that moved': it => it.loginMoved(),
+  'a login its budget holds': it => it.budgetHeld(),
+  'an edited file': it => it.editRuntimes(),
+  '"Check again"': it => it.checkAgain(),
+  'the launch gate': async it => expect((await it.start('my-second')).refused).toContain('my-second was not started'),
+} satisfies Record<string, (it: Awaited<ReturnType<typeof computer>>) => unknown>;
+
+test.each(Object.entries(ASKERS))(
+  'in the first moment nothing is published over the last rows: %s',
+  async (who, ask) => {
+    const it = await usedComputer();
+    const files = await it.files();
+    const second = ['"Check again"', 'the launch gate'].includes(who);
+    await it.restart();
+    await it.begin();
+    if (second) it.config.runtimes['my-second'] = { login: 'own', profile: 'mine' };
+
+    await ask(it);
+    await it.quiet();
+
+    expect(await it.files()).toEqual(files);
+    expect((await it.start('glm')).env).toMatchObject(PUBLISHED);
+    // Its end does what was asked.
+    await it.publishedRead();
+    expect(await it.slots()).toEqual(second ? ['glm-5.3', 'glm-5.3', 'glm-5.3'] : ['glm-5.3', 'glm-5.3']);
+  },
+);
+
+test('a runtime with no row yet waits for the end of the first moment, and the rows that are there stay good', async () => {
+  const it = await usedComputer();
+  const files = await it.files();
+  it.config.runtimes['my-second'] = { login: 'own', profile: 'mine' };
+  await it.restart();
+
+  await it.begin();
+
+  expect(await it.files()).toEqual(files);
+  expect((await it.start('my-second')).refused).toContain('my-second was not started');
+  await it.publishedRead();
+  expect(await it.slots()).toEqual(['glm-5.3', 'glm-5.3', 'glm-5.3']);
+  expect((await it.start('my-second')).env).toMatchObject(PUBLISHED);
+});
+
+test('a tool installed in the first moment: the answer comes when its login has a runtime, and the first start works', async () => {
+  const it = await usedComputer();
+  const files = await it.files();
+  await it.restart();
+  await it.begin();
+  it.config.runtimes['my-second'] = { login: 'own', profile: 'mine' };
+  let answered = false;
+
+  const answer = it.installTool().then(() => {
+    answered = true;
+  });
+  await Bun.sleep(300);
+  await it.pass(2_999);
+  expect({ answered, files: await it.files() }).toEqual({ answered: false, files });
+
+  await it.publishedRead();
+  await answer;
+  expect(await it.slots()).toEqual(['glm-5.3', 'glm-5.3', 'glm-5.3']);
+  expect((await it.start('my-second')).env).toMatchObject(PUBLISHED);
+});
+
+test.each(['before', 'after'] as const)(
+  'a change a person makes in the first moment and applies %s its end: the good rows are there once it has ended',
+  async when => {
+    const it = await usedComputer();
+    await it.restart();
+    await it.begin();
+    const change = await it.propose();
+    if (when === 'before') {
+      await it.apply(change);
+      // Their own act does not wait: it is made of what is known now.
+      expect(await it.slots()).toEqual(['glm-5.4', 'glm-5.4', 'glm-5.4']);
+    }
+
+    await it.publishedRead();
+    if (when === 'after') await it.apply(change);
+
+    expect(await it.slots()).toEqual(['glm-5.3', 'glm-5.3', 'glm-5.3']);
+    expect((await it.start('glm')).env).toMatchObject(PUBLISHED);
+  },
+);
+
+test('the read ends after the 3 seconds: the built-in models are put right the moment it has', async () => {
   const it = await usedComputer();
   await it.restart();
   await it.begin();
-  it.loginMoved();
-  await it.quiet();
+  await it.pass(3_000);
   expect(await it.slots()).toEqual(['glm-5.4', 'glm-5.4']);
 
   await it.publishedRead();
@@ -330,16 +446,19 @@ test('no network, or a read that hangs: what was edited while the daemon was sto
   expect((await it.start('my-own')).env).toMatchObject(PUBLISHED);
 });
 
-test('a runtime with no row yet does not wait: it can start in the first moment', async () => {
-  const it = await usedComputer();
-  it.config.runtimes['my-second'] = { login: 'own', profile: 'mine' };
-  await it.restart();
+test.each(['builtIn', 'none'] as const)(
+  'a home with no manifest has no rows to lose: published in the first moment (catalogs: %s)',
+  async catalogs => {
+    const it = await computer();
+    await it.restart(catalogs);
 
-  await it.begin();
+    await it.begin();
+    expect(await it.rows()).toHaveLength(2);
 
-  expect(await it.rows()).toHaveLength(3);
-  expect((await it.start('my-second')).refused).toBeUndefined();
-});
+    await it.publishedRead();
+    expect(await it.slots()).toEqual(['glm-5.3', 'glm-5.3']);
+  },
+);
 
 test('a damaged manifest does not wait: it is rebuilt in the first moment', async () => {
   const it = await usedComputer();
@@ -377,10 +496,7 @@ test('a start beside a publish has one row whole, the old one or the new one', a
   const old = (await it.start('my-own')).env;
 
   // Allowed on the old row, and the new one is published before it is launched.
-  const across = await it.start('my-own', async () => {
-    it.loginMoved();
-    await it.quiet();
-  });
+  const across = await it.start('my-own', async () => await it.pass(3_000));
   const fresh = (await it.start('my-own')).env;
   expect(fresh).toMatchObject({ ANTHROPIC_MODEL: 'glm-5.4', ANTHROPIC_DEFAULT_OPUS_MODEL: 'glm-5.4' });
   expect(across.env).toEqual(old);

@@ -98,6 +98,7 @@ import {
 import type { RuntimeRename, SessionStatus } from './foreign.ts';
 import { harnessFactsOf } from './harness-facts.ts';
 import { failedApplySentence } from './failed-apply.ts';
+import type { Published } from './first-moment.ts';
 import { missingRows } from './missing-rows.ts';
 import { expandAssetPath, joinPath } from '../paths.ts';
 import type { ModelCatalogSources } from '../models/catalog.ts';
@@ -330,6 +331,8 @@ export interface FleetCatalogServiceDeps {
   loginStores?(): Promise<readonly LoginLaunchStore[]>;
   /** The fleet manifest as it is published now, unparsed; `undefined` when there is none. */
   publishedManifest?(): Promise<unknown>;
+  /** Whether the published rows stand as they are for now (`first-moment.ts`): what is asked then is published at its end. */
+  rowsStand?(): boolean;
   /** The last auto-resume pass after a restart, for the Machine view; `null` when none has run. */
   lastAutoResume?(): Promise<AutoResumeSummary | null>;
   /** What agents may control now: `limits.yaml` is Ferrets' file, and the Machine view shows what it says, never a copy. */
@@ -592,7 +595,7 @@ export class FleetCatalogService {
    * the model, then waited while an apply of another model committed, would otherwise land a plan made from the model
    * BEFORE that apply and prune what the apply added.
    */
-  async republish(options: { readonly rebuild?: boolean } = {}): Promise<'applied' | 'unchanged' | 'skipped'> {
+  async republish(options: { readonly rebuild?: boolean } = {}): Promise<Published> {
     return await this.#exclusively(async () => await this.#republish(options.rebuild === true));
   }
 
@@ -603,7 +606,7 @@ export class FleetCatalogService {
    * its homes, wrappers and manifest with no write through a route first. A machine with no fleet files has nothing to
    * publish, and a fleet whose manifest would be identical is left exactly as it is.
    */
-  async publishFromFiles(): Promise<'applied' | 'unchanged' | 'skipped'> {
+  async publishFromFiles(): Promise<Published> {
     return await this.#exclusively(async () => await this.#republish(true));
   }
 
@@ -612,12 +615,13 @@ export class FleetCatalogService {
    * that login runs while no file moved. With every row there it writes nothing, whatever else would read differently now, and it
    * never leaves a runtime with fewer models than it was published with (`missing-rows.ts`).
    */
-  async publishMissing(): Promise<'applied' | 'unchanged' | 'skipped'> {
+  async publishMissing(): Promise<Published> {
     return await this.#exclusively(async () => await this.#republish(true, true));
   }
 
   /** {@link republish} for a caller that already holds the section (a login change republishes from inside its apply). */
-  async #republish(rebuild = false, onlyMissing = false): Promise<'applied' | 'unchanged' | 'skipped'> {
+  async #republish(rebuild = false, onlyMissing = false): Promise<Published> {
+    if (this.deps.rowsStand?.() === true && (await this.deps.publishedManifest?.()) !== undefined) return 'held';
     const reading = await this.#read(true);
     const sources = await this.#modelCatalogs();
     if (reading.format === 'none' || (sources.modelCatalogs === undefined && !rebuild)) return 'skipped';

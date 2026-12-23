@@ -186,7 +186,7 @@ async function boot(runner: RecordingRunner): Promise<TestHost> {
       }) as never,
   });
   // The kernel test host runs no job by itself: publish the manifest an auto launch's checks read.
-  await host.runJob('runtimes.boot-publish');
+  await host.runJob('runtimes.manifest-repair');
   return host;
 }
 

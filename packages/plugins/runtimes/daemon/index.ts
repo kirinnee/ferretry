@@ -54,8 +54,7 @@ import {
   hostClaudeAccountText,
   hostMcpSource,
   launchFactsSource,
-  BOOT_PUBLISH_JOB,
-  BOOT_PUBLISH_WAIT,
+  FIRST_MOMENT_JOB,
   MANIFEST_REPAIR_JOB,
   manifestUnreadableProbe,
   RepairOwner,
@@ -76,6 +75,7 @@ import { runtimeStartAnswer } from './lib/service/runtime-start-answer.ts';
 import { startByLabel } from './lib/service/start-by-label.ts';
 import { DisableExpiryWatch, earliestExpiry, keepUnpublished, runtimesBackOn } from './lib/service/disable-expiry.ts';
 import { loginUsers } from './lib/service/login-users.ts';
+import { FIRST_MOMENT_MS, FirstMoment, type Published, publishedCatalogRead } from './lib/service/first-moment.ts';
 import { fleetFromFiles } from './lib/service/fleet-from-files.ts';
 import { createProfileLayers } from './lib/service/profile-layers.ts';
 import { createRuntimesApi } from './lib/service/runtimes-api.ts';
@@ -170,6 +170,8 @@ export interface RuntimesAssembly {
   readonly manifestUnreadable?: () => Promise<boolean>;
   /** Who owns the manifest repair across its running and backoff states; readers ask through it (see {@link RepairOwner}). */
   readonly repair?: RepairOwner;
+  /** The first moment after a start, in which the published rows stand (`lib/service/first-moment.ts`). Absent: there is none. */
+  readonly firstMoment?: FirstMoment;
 }
 
 export type RuntimesAssembler = (
@@ -282,12 +284,13 @@ export const hostAssembly: RuntimesAssembler = ctx => {
   // it, and every read of the published fleet (the ended-runtime seams, the manifest the republish compares) waits (S67).
   const publication = new FleetPublication();
   const repair = new RepairOwner();
+  const firstMoment = new FirstMoment();
   // `build` touches nothing (it is also run against an inert kernel to compare it with the manifest): the fleet folder
   // is opened and its paths spelled on the first use of a service, never while the half is built.
   let said = false;
   const assembled = once(() => {
     try {
-      return { ...fileAssembly(ctx, publication), ended: endedSeams(ctx.kernel, publication) };
+      return { ...fileAssembly(ctx, publication, firstMoment), ended: endedSeams(ctx.kernel, publication) };
     } catch (error) {
       // The build no longer fails when the fleet folder cannot be opened, so say so here, once, and in `fy doctor`.
       if (!said) {
@@ -335,6 +338,7 @@ export const hostAssembly: RuntimesAssembler = ctx => {
     checkEnvironment: checkEnvironmentSource(ctx.kernel, publication, repairRequester(ctx.kernel, repair)),
     manifestUnreadable: manifestUnreadableProbe(ctx.kernel, publication),
     repair,
+    firstMoment,
     probe: () => {
       assembled();
     },
@@ -349,6 +353,7 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
       const assembly = generic.assembly(
         assemble({ ...ctx, kernel: generic.accountKernel(), loginsOfOtherTools: generic.loginsOfOtherTools }),
       );
+      const firstMoment = assembly.firstMoment ?? new FirstMoment();
 
       const pins = statePins(ctx.kernel.state, sentence => {
         ctx.kernel.log.warn(sentence);
@@ -493,11 +498,13 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           // The fleet manifest and the wrappers are published again AT this instant (docs/disabling.md), under the
           // same exclusive section as every apply. A republish that cannot run (the model is not readable yet) is said
           // once and never stops the views from hearing it.
-          await assembly.catalog.republish?.().catch((error: unknown) => {
-            ctx.kernel.log.warn(
-              `a login or runtime switched off until a time came back on, but the fleet could not be published again: ${error instanceof Error ? error.message : String(error)}`,
-            );
-          });
+          await firstMoment
+            .whole(async () => await assembly.catalog.republish?.())
+            .catch((error: unknown) => {
+              ctx.kernel.log.warn(
+                `a login or runtime switched off until a time came back on, but the fleet could not be published again: ${error instanceof Error ? error.message : String(error)}`,
+              );
+            });
           const now = clock.nowMs();
           const after = expiredUpTo;
           expiredUpTo = now;
@@ -547,14 +554,17 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
         },
       });
       // A tool that has come since a login was saved gives that login a runtime, and no file moved. Never rejects.
-      const publishMissing = async (): Promise<void> => {
+      const publishMissing = async (): Promise<Published | undefined> => {
         watchOwners();
-        await assembly.catalog.publishMissing?.().catch((error: unknown) => {
+        return await assembly.catalog.publishMissing?.().catch((error: unknown) => {
           ctx.kernel.log.warn(
             `a runtime whose tool is here now could not be published: ${error instanceof Error ? error.message : String(error)}`,
           );
+          return undefined;
         });
       };
+      // For one who answers a person when it is done.
+      const publishMissingWhole = async (): Promise<void> => await firstMoment.whole(publishMissing);
       // For one who does not wait. Asked again while it runs, it is the same one: whoever still misses a runtime asks again.
       let asked = false;
       const publishMissingSoon = (): void => {
@@ -579,9 +589,9 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           assembly.repair?.begin();
           if (!(await assembly.manifestUnreadable?.())) {
             assembly.repair?.release();
-            // A runtime with no row yet (an edited, converted or copied home) has one the moment the daemon starts. The rows
-            // that are there wait for `BOOT_PUBLISH_JOB`.
-            await publishMissing();
+            // A manifest that reads is still published from the files an owner wrote by hand (v4 published after the
+            // first load): a machine whose files were edited, or converted, has homes the moment it starts.
+            await fromFiles.now();
             return;
           }
           const failure = await assembly.catalog.republish?.({ rebuild: true }).then(
@@ -597,14 +607,16 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           throw new Error(message);
         },
       });
-      // The files are published once after start (v4 published after the first load), and not in the first moment: Logins answers
-      // the model catalogs built into this release until it has read the published one, so rows made then would replace good
-      // ones with models and slots the login does not have. When it has read it, `logins.models-changed` publishes at once; this
-      // is the latest, for a machine whose read finds nothing or hangs. Meanwhile the rows of the last run serve.
+      // The rows of the last run stand in the first moment (`first-moment.ts`); its end publishes what was asked meanwhile. This is
+      // the latest end, for a machine whose read of the published catalog finds nothing or hangs.
       ctx.kernel.jobs.add({
-        id: BOOT_PUBLISH_JOB,
-        schedule: { onceAfterStart: true, delay: BOOT_PUBLISH_WAIT },
-        run: async () => await fromFiles.now(),
+        id: FIRST_MOMENT_JOB,
+        schedule: { onceAfterStart: true, delay: milliseconds(FIRST_MOMENT_MS) },
+        run: async () => {
+          if (!firstMoment.lasts) return;
+          firstMoment.end();
+          await fromFiles.now();
+        },
       });
       // A republish that cannot run (the model is not readable yet) is said once and never fails the event.
       const republishForBudget = async (): Promise<void> => {
@@ -722,7 +734,7 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
       return {
         routes: {
           ...fleetCatalogRoutes(catalogForRoutes, ctx.kernel.log),
-          ...fleetSetupRoutes(assembly.setup, assembly.installProgress, publishMissing, publishMissingSoon),
+          ...fleetSetupRoutes(assembly.setup, assembly.installProgress, publishMissingWhole, publishMissingSoon),
           ...ferretRuntimeRoutes(assembly.runtime ?? ctx.needs.ferrets.runtimeControl),
         },
         provides: {
@@ -841,7 +853,12 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
             await expiry.rearm();
           },
           // Other model catalogs: the rows and wrappers follow (docs/model-catalog.md); the same rows are left as they are.
-          'logins.models-changed': () => {
+          'logins.models-changed': async () => {
+            if (firstMoment.lasts) {
+              // It is said of a login's own model list too, and of the local models: neither ends the first moment.
+              if (!publishedCatalogRead(await catalogs())) return;
+              firstMoment.end();
+            }
             fromFiles.soon();
           },
           // A login its budget starts or stops holding: the fleet is published again so its wrappers follow (docs/budgets.md).

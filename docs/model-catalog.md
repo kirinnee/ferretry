@@ -116,9 +116,11 @@ whenever what a catalog makes the runtimes offer would change: when it starts wi
 catalog, when another published catalog or local model list is in effect (`logins.models-changed`), and whenever the
 configuration files are reloaded. A manifest that would read the same is left alone.
 
-After a start it leaves the published rows as they are until the published catalog has been read, 3 seconds at the most
-(`runtimes.boot-publish`): until then only the built-in catalogs are known, and they may name models the login does not have.
-A runtime with no row yet, or a manifest that cannot be read, does not wait.
+**The first moment after a start.** The published rows stand as they are until the published catalog has been read, 3 seconds
+at the most: until then only the built-in catalogs are known, and they may name models the login does not have. Whatever asks
+for a publish meanwhile (an edited file, a runtime with no row yet, a login that moved, a tool install) is published at its end,
+and a start of a runtime with no row is refused in a sentence until then. A home with no manifest, or one that cannot be read,
+is published at once.
 
 ## Codex's own picker
 
