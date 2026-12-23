@@ -2278,11 +2278,17 @@ describe('two models are never held at once: a new load waits for the one that i
     const files = new Files();
     await install(rig({ files }).engine);
     let land = (): void => undefined;
-    const script: Script = { loadGate: new Promise<void>(resolve => (land = resolve)) };
+    let fail = (_error: Error): void => undefined;
+    const script: Script = {
+      loadGate: new Promise<void>((resolve, reject) => {
+        land = resolve;
+        fail = reject;
+      }),
+    };
     const built = rig({ files, script, ...(after === undefined ? {} : { after }) });
     const use = built.engine.transcribe(new Float32Array(1600)).catch((error: unknown) => error);
     await Bun.sleep(10); // the load is out, waiting on the library
-    return { ...built, use, script, land: () => land() };
+    return { ...built, use, script, land: () => land(), fail: (error: Error) => fail(error) };
   };
 
   test('an engine cut off while it was starting: the next one starts after it has landed, freed its model and ended', async () => {
@@ -2324,6 +2330,27 @@ describe('two models are never held at once: a new load waits for the one that i
     limit?.();
     expect((await next).text).toBe('hello there');
     expect(hosts).toHaveLength(2);
+  });
+
+  test('a start that was given up and fails late does not cost the engine that has taken its place', async () => {
+    const waits: (() => void)[] = [];
+    const { engine, hosts, script, use, fail } = await cutOff((_wait, run) => {
+      waits.push(run);
+      return () => undefined;
+    });
+    void engine.unload();
+    const limit = waits.at(-1);
+    delete script.loadGate;
+    const next = engine.transcribe(new Float32Array(1600));
+    await Bun.sleep(10);
+    limit?.();
+    await next;
+    fail(new Error('The speech engine could not load: no such symbol'));
+    expect(await use).toMatchObject({ code: 'not_ready' });
+    expect(await engine.view()).toMatchObject({ state: 'ready', runtime: { kind: 'google' } });
+    await engine.unload();
+    expect((await engine.transcribe(new Float32Array(1600))).text).toBe('hello there');
+    expect(hosts).toHaveLength(3);
   });
 
   test('a child stuck in a call holds nobody: the next use loads at once', async () => {

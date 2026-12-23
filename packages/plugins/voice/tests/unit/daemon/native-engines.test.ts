@@ -103,6 +103,8 @@ interface Script {
   /** How many probes, and how many native loads, the voice host stops under (ended, crashed, ran out of memory) before one answers. */
   probeStops?: number;
   loadStops?: number;
+  /** What each native load waits for, in turn: one that rejects is that load failing late. */
+  loadGates?: Promise<void>[];
   /** Called at each probe and each native load, before it answers. */
   onNative?: (kind: 'probe' | 'load') => void;
 }
@@ -116,6 +118,14 @@ const stopUnder = (script: Script, kind: 'probe' | 'load'): void => {
   script[key] = left - 1;
   throw new ChildStopped('The voice host stopped.');
 };
+
+/** A clock whose limits run only when the test calls them. */
+const clockOf = (limits: (() => void)[] = []) => ({
+  after: (_wait: unknown, run: () => void) => {
+    limits.push(run);
+    return () => undefined;
+  },
+});
 
 function server(options: { tamper?: string } = {}) {
   const requested: string[] = [];
@@ -161,6 +171,7 @@ class ReplyThreadFake implements ReplyThread {
         return { id: 1, ok: true as const, kind: 'release' as const };
       case 'load':
         if (request.engine === 'native') stopUnder(this.script, 'load');
+        if (request.engine === 'native') await this.script.loadGates?.shift();
         if (request.engine === 'wasm' && this.script.wasmLoadError !== undefined)
           throw new Error(this.script.wasmLoadError);
         if (request.engine === 'native' && this.script.nativeLoadBreaks)
@@ -201,6 +212,7 @@ function replyEngine(
     tamper?: string;
     free?: number;
     files?: Files;
+    limits?: (() => void)[];
   } = {},
 ) {
   const files = options.files ?? new Files();
@@ -212,7 +224,7 @@ function replyEngine(
     http: net.http,
     files,
     machine: () => 'Studio Mac',
-    clock: { after: () => () => undefined },
+    clock: clockOf(options.limits),
     start: () => new ReplyThreadFake(requests, options.script ?? {}),
     log: { info: m => void logged.push(m), warn: m => void logged.push(m) },
     catalog: REPLY_CATALOG,
@@ -507,6 +519,7 @@ class SpeechThreadFake implements SpeechThread {
         return { id: 1, ok: true as const, kind: 'release' as const };
       case 'load':
         if (request.engine === 'native') stopUnder(this.script, 'load');
+        if (request.engine === 'native') await this.script.loadGates?.shift();
         if (request.engine === 'wasm' && this.script.wasmLoadError !== undefined)
           throw new Error(this.script.wasmLoadError);
         if (request.engine === 'native' && this.script.nativeLoadBreaks)
@@ -536,7 +549,13 @@ class SpeechThreadFake implements SpeechThread {
 }
 
 function speechEngine(
-  options: { script?: Script; target?: NativeTarget | undefined; tamper?: string; files?: Files } = {},
+  options: {
+    script?: Script;
+    target?: NativeTarget | undefined;
+    tamper?: string;
+    files?: Files;
+    limits?: (() => void)[];
+  } = {},
 ) {
   const files = options.files ?? new Files();
   const net = server(options.tamper === undefined ? {} : { tamper: options.tamper });
@@ -545,7 +564,7 @@ function speechEngine(
     http: net.http,
     files,
     machine: () => 'Studio Mac',
-    clock: { after: () => () => undefined },
+    clock: clockOf(options.limits),
     start: () => new SpeechThreadFake(requests, options.script ?? {}),
     log: { info: () => undefined, warn: () => undefined },
     catalog: SPEECH_CATALOG,
@@ -1141,4 +1160,42 @@ describe('the voice host stops while the fast engine is installed', () => {
       expect(asked(requests)).toEqual(Array.from({ length: at }, () => 'probe'));
     });
   });
+});
+
+describe('a native load that was given up and fails late', () => {
+  for (const which of ['reply voice', 'speech engine'] as const)
+    test(`the ${which} that has taken its place is not blamed: it runs on, and is what the next load starts`, async () => {
+      const script: Script = {};
+      const limits: (() => void)[] = [];
+      const late = Promise.withResolvers<void>();
+      const built = which === 'reply voice' ? replyEngine({ script, limits }) : speechEngine({ script, limits });
+      const use = async (): Promise<unknown> =>
+        'speak' in built.engine
+          ? await built.engine.speak('One.')
+          : await built.engine.transcribe(new Float32Array(16_000));
+      const loads = (): string[] =>
+        built.requests.flatMap(request => (request.kind === 'load' ? [(request as { engine: string }).engine] : []));
+      await built.engine.install();
+      await built.engine.settled();
+      expect(loads()).toEqual(['native']);
+      script.loadGates = [late.promise];
+      const old = use().catch((error: unknown) => error);
+      await Bun.sleep(10);
+      expect(loads()).toHaveLength(2);
+      await built.engine.unload();
+      const limit = limits.at(-1);
+      const next = use();
+      await Bun.sleep(10);
+      expect(loads()).toHaveLength(2); // held back by the one that has not landed
+      limit?.();
+      await next;
+      late.reject(new Error(`The ${which} could not load: the graph would not build.`));
+      expect(await old).toMatchObject({ code: 'not_ready' });
+      const view = await built.engine.view();
+      expect(view).toMatchObject({ state: 'ready', runtime: { kind: 'native' } });
+      expect(view.runtime?.detail).toBeUndefined();
+      await built.engine.unload();
+      await use();
+      expect(loads()).toEqual(['native', 'native', 'native', 'native']);
+    });
 });
