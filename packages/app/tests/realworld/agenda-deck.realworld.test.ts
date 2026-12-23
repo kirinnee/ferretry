@@ -475,6 +475,22 @@ for (const size of [
     expect(true).toBe(true);
   });
 
+/** The ask as the machine holds it (the owner's list read), found by its title. */
+const askOnMachine = async (askTitle: string): Promise<{ state?: string } | undefined> => {
+  const read = await world.adminCall('GET', '/v1/agenda/asks');
+  expect(read.status, read.text.slice(0, 200)).toBe(200);
+  const find = (value: unknown): { state?: string } | undefined => {
+    if (typeof value !== 'object' || value === null) return undefined;
+    if ((value as { title?: unknown }).title === askTitle) return value as { state?: string };
+    for (const inner of Object.values(value)) {
+      const found = find(inner);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  };
+  return find(JSON.parse(read.text));
+};
+
 const hex = (n: number): string => Array.from({ length: n }, (_, i) => ((i * 7 + 3) % 16).toString(16)).join('');
 
 /** Opens the Inbox with banners closed and waits for the row with this title. */
@@ -507,6 +523,7 @@ test('Review on a repository approval (raised as the mcp plugin) opens its page;
   expect(await page.locator('[data-ask-page]').first().innerText()).toContain(title);
   const again = await inboxRow(title);
   expect(await again.count()).toBe(1);
+  expect((await askOnMachine(title))?.state, 'still open on the machine').toBe('open');
 });
 
 test('A held change offers only Open in Settings, and that opens Settings', async () => {
@@ -524,9 +541,10 @@ test('A held change offers only Open in Settings, and that opens Settings', asyn
   await sleep(1_000);
   if (shots !== undefined) await page.screenshot({ path: shots + '/held-change-390.jpg', type: 'jpeg', quality: 80 });
   const buttons = (await page.locator('[data-ask-page] button').allInnerTexts()).map(text => text.trim());
-  console.log('HELD buttons: ' + JSON.stringify(buttons));
   expect(buttons).toContain('Open in Settings');
-  expect(buttons.some(text => /^(Allow|Refuse|Approve|Reject)$/u.test(text))).toBe(false);
+  // Nothing else on the page answers: the only named buttons are the item's own title and Open in Settings.
+  expect(buttons.filter(text => text !== '' && text !== title)).toEqual(['Open in Settings']);
+  expect((await askOnMachine(title))?.state, 'a held change stays open').toBe('open');
   await page.getByRole('button', { name: 'Open in Settings' }).click();
   await page.waitForURL(/settings/u, { timeout: 30_000 });
   await sleep(1_500);
@@ -636,14 +654,31 @@ const fillOlder = async (): Promise<void> => {
   await sleep(3_000);
 };
 
+const OLDER_ANSWER =
+  '1. Which region: EU\n2. Alerts: Page\n3. OK to restart: (skipped)\n4. Anything else: (skipped)\n\n' + OWN_WORDS;
+
+/** The answer string the ferret reads, decoded from the daemon's own JSON for the item. */
+const answerOf = (value: unknown): string | undefined => {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const own = (value as { answer?: unknown }).answer;
+  if (typeof own === 'string') return own;
+  for (const inner of Object.values(value)) {
+    const found = answerOf(inner);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+};
+
+const expectEmptyFormOff = async (): Promise<void> => {
+  expect(await page.locator('[data-form-send]').isDisabled(), 'Send is off on the empty form').toBe(true);
+  expect((await page.locator('[data-form-count]').innerText()).trim()).toBe(
+    '0 of 4 answered. Answer at least one, or write something.',
+  );
+};
+
 const showOlder = async (key: string): Promise<void> => {
-  const text = await olderText(key);
-  const at = text.indexOf('1. ');
-  console.log('OLDER ' + key + ' the ferret gets: ' + JSON.stringify(text.slice(Math.max(0, at - 5), at + 300)));
-  expect(text).toContain('1. Which region: EU');
-  expect(text).toContain('2. Alerts: Page');
-  expect(text).toContain('3. OK to restart: (skipped)');
-  expect(text).toContain(OWN_WORDS);
+  const answer = answerOf(JSON.parse(await olderText(key)));
+  expect(answer, 'the ferret gets one answer').toBe(OLDER_ANSWER);
 };
 
 test('An older form on the item page: numbered lines, (skipped) for the empty one, own words under them', async () => {
@@ -653,12 +688,7 @@ test('An older form on the item page: numbered lines, (skipped) for the empty on
   await page.locator('[data-agenda-form]').first().waitFor({ timeout: 30_000 });
   // The empty form, scrolled to its end: Send is off and says why.
   await page.locator('[data-form-send]').scrollIntoViewIfNeeded();
-  console.log(
-    'OLDER empty: sendDisabled=' +
-      (await page.locator('[data-form-send]').isDisabled()) +
-      ' count=' +
-      JSON.stringify(await page.locator('[data-form-count]').innerText()),
-  );
+  await expectEmptyFormOff();
   if (shots !== undefined)
     await page.screenshot({ path: shots + '/older-form-empty-390.jpg', type: 'jpeg', quality: 80 });
   await fillOlder();
@@ -689,12 +719,7 @@ test('An older form in the deck: the same lines, the same skipped, the same word
   expect(await title()).toBe('Older form in the deck');
   await page.locator('[data-deck] [data-agenda-form]').first().waitFor({ timeout: 30_000 });
   await page.locator('[data-form-send]').scrollIntoViewIfNeeded();
-  console.log(
-    'OLDER deck empty: sendDisabled=' +
-      (await page.locator('[data-form-send]').isDisabled()) +
-      ' count=' +
-      JSON.stringify(await page.locator('[data-form-count]').innerText()),
-  );
+  await expectEmptyFormOff();
   if (shots !== undefined)
     await page.screenshot({ path: shots + '/older-form-deck-empty-390.jpg', type: 'jpeg', quality: 80 });
   await fillOlder();
@@ -715,8 +740,30 @@ const setMode = async (label: 'Swipe' | 'Menu' | 'Buttons'): Promise<void> => {
     await page.screenshot({ path: `${shots}/settings-${label.toLowerCase()}-390.jpg`, type: 'jpeg', quality: 80 });
 };
 
+const KEY_OF: Readonly<Record<string, string>> = {
+  'Where the holiday photos live': 'a',
+  'Which day for the picnic': 'b',
+  'Who brings the lemonade': 'c',
+};
+const MORE_ALL = [
+  'Skip',
+  'Later: 1 hour',
+  'Later: 4 hours',
+  'Later: Tomorrow 9 AM',
+  'Later: my own time…',
+  'Copy link',
+  'Not needed',
+];
+const MORE_SOME = ['Skip', 'Copy link', 'Not needed'];
+const EXPECTED = {
+  Menu: { headerLater: 0, headerSkip: 0, menu: MORE_ALL, swipeMoves: false },
+  Buttons: { headerLater: 1, headerSkip: 1, menu: MORE_SOME, swipeMoves: false },
+  Swipe: { headerLater: 1, headerSkip: 0, menu: MORE_SOME, swipeMoves: true },
+} as const;
+
 for (const mode of ['Menu', 'Buttons', 'Swipe'] as const)
-  test(`the deck in ${mode} mode (set in Settings): what is on the card, one Later`, async () => {
+  test(`the deck in ${mode} mode (set in Settings): exact controls, a swipe, one Later and Undo on the machine`, async () => {
+    const want = EXPECTED[mode];
     await page.setViewportSize({ width: 390, height: 844 });
     cdp = await context.newCDPSession(page);
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
@@ -729,55 +776,50 @@ for (const mode of ['Menu', 'Buttons', 'Swipe'] as const)
     await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
     await sleep(1_500);
     const first = await title();
-    const header = await page.locator('[data-deck]').first().innerText();
-    const headerLater = await page.locator('[data-deck-later-button]').count();
-    const headerSkip = await page.locator('[data-deck] button', { hasText: /^Skip$/u }).count();
+    const key = KEY_OF[first];
+    expect(key, `the first card is one of the known items, not "${first}"`).toBeDefined();
+    const item = key as string;
+
+    // The controls: exactly these in the header, exactly these in the card's "…".
+    expect(await page.locator('[data-deck-later-button]').count()).toBe(want.headerLater);
+    expect(await page.locator('[data-deck] button', { hasText: /^Skip$/u }).count()).toBe(want.headerSkip);
     await page.locator('[data-deck] [data-ask-more]').first().click();
     await sleep(600);
-    const menu = await page.locator('[role=menu]').first().innerText();
+    const menu = (await page.locator('[role=menu] [role=menuitem]').allInnerTexts()).map(text => text.trim());
+    expect(menu).toEqual([...want.menu]);
     if (shots !== undefined)
       await page.screenshot({ path: `${shots}/deck-${mode.toLowerCase()}-menu-390.jpg`, type: 'jpeg', quality: 80 });
     await page.keyboard.press('Escape');
-    await sleep(400);
-    if (mode !== 'Swipe') {
-      await sleep(800);
-      if (mode === 'Buttons') await page.locator('[data-deck-later-button]').click();
-      else {
-        await page.locator('[data-deck] [data-ask-more]').first().click();
-        await sleep(500);
-        await page.getByRole('menuitem', { name: /^Later: 1 hour$/u }).click();
-      }
-      await laterBar().waitFor({ timeout: 15_000 });
-      await sleep(1_500);
-      console.log(
-        'LATER ' +
-          mode +
-          ': bar=' +
-          (await laterBar().innerText()).replace(/\s+/gu, ' ') +
-          ' snoozedA=' +
-          (await stateOf('a')).snoozed,
-      );
-      if (shots !== undefined)
-        await page.screenshot({
-          path: shots + '/deck-' + mode.toLowerCase() + '-later-390.jpg',
-          type: 'jpeg',
-          quality: 80,
-        });
-      await page.locator('[data-deck-change]').click();
-      await page.locator('[data-deck-change-row] button', { hasText: '1 hour' }).click();
-      await sleep(1_500);
-      await page.locator('[data-deck-undo-button]').click();
-      await sleep(2_000);
-      console.log('UNDO ' + mode + ': back on ' + (await title()) + ' snoozedA=' + (await stateOf('a')).snoozed);
+    await sleep(500);
+
+    // One Later, with Change and Undo, checked on the machine for THIS item.
+    expect(await stateOf(item)).toEqual({ applied: 0, open: true, snoozed: false });
+    if (mode === 'Menu') {
+      await page.locator('[data-deck] [data-ask-more]').first().click();
+      await sleep(500);
+      await page.getByRole('menuitem', { name: /^Later: 1 hour$/u }).click();
+    } else {
+      await page.locator('[data-deck-later-button]').click();
     }
-    // A swipe: does it do anything in this mode?
-    await drag('[data-deck] [data-ask-why]', -200, 0);
-    await sleep(1_000);
-    const swipeMoved = (await title()) !== first;
-    console.log(
-      `MODE ${mode}: headerLater=${headerLater} headerSkipButtons=${headerSkip} menu=${JSON.stringify(menu)} swipeMoved=${swipeMoved}`,
-    );
+    await laterBar().waitFor({ timeout: 15_000 });
+    await sleep(1_500);
+    expect(await laterBar().innerText()).toContain('Back at');
+    expect((await stateOf(item)).snoozed, 'put off on the machine').toBe(true);
     if (shots !== undefined)
-      await page.screenshot({ path: `${shots}/deck-${mode.toLowerCase()}-390.jpg`, type: 'jpeg', quality: 80 });
-    expect(header.length).toBeGreaterThan(0);
+      await page.screenshot({ path: `${shots}/deck-${mode.toLowerCase()}-later-390.jpg`, type: 'jpeg', quality: 80 });
+    await page.locator('[data-deck-change]').click();
+    await page.locator('[data-deck-change-row] button', { hasText: '1 hour' }).click();
+    await sleep(1_500);
+    expect((await stateOf(item)).snoozed, 'still put off after Change').toBe(true);
+    await page.locator('[data-deck-undo-button]').click();
+    await sleep(2_000);
+    expect(await title()).toBe(first);
+    expect(await stateOf(item), 'woken by Undo, nothing answered').toEqual({ applied: 0, open: true, snoozed: false });
+
+    // A swipe: the card moves in Swipe mode only, and nothing is answered either way.
+    await sleep(800);
+    await drag('[data-deck] [data-ask-why]', -200, 0);
+    await sleep(1_200);
+    expect((await title()) !== first, 'the card moved').toBe(want.swipeMoves);
+    expect(await stateOf(item)).toEqual({ applied: 0, open: true, snoozed: false });
   });
