@@ -647,6 +647,100 @@ describe('the machine agent browser — a person and an agent at once', () => {
     screen.detach();
   });
 
+  it('should drop a pointer input made over a picture of another size than the page has now, never move it, and release a held button where it went down', async () => {
+    // Arrange — a screen on a page at the default size (1280x800)
+    const { tabs, service } = harness();
+    await service.act('s1', { action: 'new-page' });
+    const screen = await attach(service, 's1', () => undefined);
+    const old = { width: 1280, height: 800 };
+    const mouse = (type: 'mouseMoved' | 'mousePressed' | 'mouseReleased', x: number, y: number) =>
+      ({ kind: 'mouse', type, x, y }) as const;
+    const landed = () => tabs.inputs.map(entry => entry.input);
+
+    // Act — a press over the picture of that size lands; then the ferret (or another screen) lays the page out at 390x844
+    await service.dispatchHumanInput('s1', mouse('mousePressed', 10, 20), screen.viewer, undefined, old);
+    await service.act('s1', { action: 'resize', width: 390, height: 844 });
+    // the screen is still over the old picture: its move and its release carry the old size
+    await service.dispatchHumanInput('s1', mouse('mouseMoved', 30, 40), screen.viewer, undefined, old);
+    await service.dispatchHumanInput('s1', mouse('mouseReleased', 50, 60), screen.viewer, undefined, old);
+    // a new press over the old picture is dropped; over the new picture, or from an app that names no size, it lands
+    await service.dispatchHumanInput('s1', mouse('mousePressed', 70, 80), screen.viewer, undefined, old);
+    await service.dispatchHumanInput('s1', mouse('mousePressed', 1, 2), screen.viewer, undefined, {
+      width: 390,
+      height: 844,
+    });
+    await service.dispatchHumanInput('s1', mouse('mousePressed', 3, 4), screen.viewer);
+
+    // Assert
+    should(landed()).deepEqual([
+      mouse('mousePressed', 10, 20),
+      { ...mouse('mouseReleased', 10, 20) },
+      mouse('mousePressed', 1, 2),
+      mouse('mousePressed', 3, 4),
+    ]);
+    screen.detach();
+  });
+
+  it('should let a press through on a page nobody ever laid out, whatever size its picture says', async () => {
+    // Arrange
+    const { tabs, service } = harness();
+    await service.act('s1', { action: 'new-page' });
+    const screen = await attach(service, 's1', () => undefined);
+
+    // Act
+    await service.dispatchHumanInput(
+      's1',
+      { kind: 'mouse', type: 'mousePressed', x: 1, y: 2 },
+      screen.viewer,
+      undefined,
+      {
+        width: 1024,
+        height: 768,
+      },
+    );
+
+    // Assert — there is no recorded size for the picture to disagree with
+    should(tabs.inputs).have.length(1);
+    screen.detach();
+  });
+
+  it('should not drop a key or text because of the size of a picture', async () => {
+    // Arrange
+    const { tabs, service } = harness();
+    await service.act('s1', { action: 'new-page' });
+    const screen = await attach(service, 's1', () => undefined);
+    await service.act('s1', { action: 'resize', width: 390, height: 844 });
+
+    // Act
+    await service.dispatchHumanInput('s1', { kind: 'insertText', text: 'hi' }, screen.viewer, undefined, {
+      width: 1,
+      height: 1,
+    });
+
+    // Assert
+    should(tabs.inputs.map(entry => entry.input)).deepEqual([{ kind: 'insertText', text: 'hi' }]);
+    screen.detach();
+  });
+
+  it('should keep the page size it had when the browser refused to resize it', async () => {
+    // Arrange
+    const { tabs, service } = harness();
+    await service.act('s1', { action: 'new-page' });
+    Object.assign(tabs.automation, {
+      resize: async () => {
+        throw new Error('the browser could not do that');
+      },
+    });
+
+    // Act
+    const refused = await failure(service.act('s1', { action: 'resize', width: 400, height: 300 }));
+    const status = await service.status('s1');
+
+    // Assert — the record says what the page really is, so a picture and the press over it still agree
+    should(refused).be.ok();
+    should(status.viewport).deepEqual({ width: 1280, height: 800 });
+  });
+
   it('B1 should give each screen its own page: a tab switch in one screen moves no other screen, its stream or its input', async () => {
     // Arrange — one ferret, two pages, and two screens (a desktop pane and a phone) of the same person.
     const { tabs, service } = harness();
