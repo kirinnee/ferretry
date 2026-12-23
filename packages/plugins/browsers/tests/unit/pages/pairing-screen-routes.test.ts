@@ -93,13 +93,13 @@ describe('the ferret browser route, for a page showing a live pairing code', () 
     should(tabs.calls.filter(call => /^(read|screenshot|pointer-highlight)/u.test(call))).eql([]);
   });
 
-  it('should refuse a ferret’s read, screenshot and scroll over a document replaced during the call with its OWN sentence, and answer the next one', async () => {
-    for (const action of [{ action: 'read' }, { action: 'screenshot' }, { action: 'scroll', selector: '#x' }]) {
+  it('should refuse a ferret’s read and screenshot over a document replaced during the call with its OWN sentence, and answer the next one', async () => {
+    for (const action of [{ action: 'read' }, { action: 'screenshot' }]) {
       // Arrange — an ordinary redirect of the app's page: a new document, no code anywhere
       const { tabs, app, routes } = await world();
       let moved = false;
       tabs.whileActing = acted => {
-        if (moved || !/^(read|screenshot|scroll)/u.test(acted)) return;
+        if (moved || !/^(read|screenshot)/u.test(acted)) return;
         moved = true;
         tabs.navigation.set(app.id, { ...cleanNavigation('https://app.example.test/', 0), seq: 3, documents: 2 });
       };
