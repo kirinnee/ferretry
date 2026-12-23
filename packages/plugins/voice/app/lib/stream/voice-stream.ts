@@ -220,12 +220,23 @@ export interface VoiceStreamHandle {
 type SocketClient = Pick<PluginClient, 'socket'>;
 
 /** A socket that opens once `ready` resolves; before that nothing is sent, and closing it means it never opens. */
-function socketAfter(ready: Promise<void>, open: () => PluginSocket, failed: (cause: unknown) => void): PluginSocket {
+function socketAfter(
+  ready: Promise<void>,
+  open: () => PluginSocket,
+  failed: (cause: unknown) => void,
+  unopened: () => void,
+): PluginSocket {
   let real: PluginSocket | undefined;
   let over = false;
   ready.then(
     () => {
-      if (!over) real = open();
+      if (over) return;
+      try {
+        real = open();
+      } catch {
+        // The client refuses by throwing (it is closed, or voice is no longer allowed here): nobody else would hear of it.
+        unopened();
+      }
     },
     (cause: unknown) => {
       if (!over) failed(cause);
@@ -467,7 +478,10 @@ export function openVoiceStream(
   };
   const connect = client.socket.bind(client);
   const open = (): PluginSocket => connect(VOICE_STREAM_ROUTE, {}, listeners);
-  const socket = mic.ask === undefined ? open() : socketAfter(mic.ask(), open, micFailed);
+  const socket =
+    mic.ask === undefined
+      ? open()
+      : socketAfter(mic.ask(), open, micFailed, () => finish(undefined, 'The connection could not be opened'));
 
   const hush = (person: boolean, said?: TextCut): void => {
     if (ended) return;

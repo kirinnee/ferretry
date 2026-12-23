@@ -98,6 +98,8 @@ export function browserMic(
   /** Asks for the capture (once: what was granted and not used yet is the answer). `false`: stopped meanwhile, and it is let go. */
   const claim = async (): Promise<boolean> => {
     const wanted = generation;
+    // A kept capture whose device has gone meanwhile (a headset pulled out) would be silence: ask again.
+    if (granted?.getTracks().some(track => track.readyState === 'ended')) letGo();
     const answer = granted ?? (await environment.getUserMedia(CAPTURE));
     if (wanted === generation) {
       granted = answer;

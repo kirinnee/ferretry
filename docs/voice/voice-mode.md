@@ -372,7 +372,7 @@ Voice mode sends only the voice that started the call. The wire is `contract/spe
 
 Three short, quiet sounds make voice mode feel instant (V-4). They are made in WebAudio on this device (no file) and never play while Mute is on. The first comes at most once per stream, the other two at most **once per turn** each:
 
-- **You can talk** (660 Hz, 120 ms): the machine listens and the first unit of real sound has left the page, so what is said from here on is heard. Not again after an Unmute. The tick is shorter than the least speech the machine reports (256 ms), so it is never a turn.
+- **You can talk** (660 Hz, 120 ms): the machine listens and the first unit of real sound has left the page, so what is said from here on is heard. It comes again on every new stream of a call (after a reconnect or a change of link), and at the first Unmute of a stream that started muted; not after any other Unmute. The tick is shorter than the least speech the machine reports (256 ms), so it is never a turn.
 - **Heard** (880 Hz, 120 ms, about -18 dBFS): the first snapshot whose state turns `working` for the turn. The machine sets that at the pause, before it decodes, so the tick arrives about one downlink unit after the pause rather than after the send (D).
 - **Speaking** (1175 Hz): the first sound of the first reply line of the turn.
 
