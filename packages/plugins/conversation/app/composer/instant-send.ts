@@ -18,7 +18,14 @@ const UNSTORED_SEND_COPY =
 
 /** How a send ended. `ok` is the machine's word (or this device keeping it for later); otherwise `cause` is why not. */
 export type SendEnd =
-  | { readonly ok: true; readonly requestId?: string; readonly sendId?: string; readonly disposition?: string }
+  | {
+      readonly ok: true;
+      readonly requestId?: string;
+      readonly sendId?: string;
+      readonly disposition?: string;
+      /** The device holds it for the connection: the machine has not heard it yet. */
+      readonly waiting?: boolean;
+    }
   | { readonly ok: false; readonly cause: unknown };
 
 export interface SendStart {
@@ -104,7 +111,8 @@ export const startSend = (
         await outbox.cancel(entry.id);
         return { ok: false, cause: new Error(UNSTORED_SEND_COPY) };
       }
-      return answered(outcome.kind === 'sent' ? outcome.result : undefined, entry.id);
+      const end = answered(outcome.kind === 'sent' ? outcome.result : undefined, entry.id);
+      return outcome.kind === 'waiting' && end.ok ? { ...end, waiting: true } : end;
     },
     (cause): SendEnd => ({ ok: false, cause }),
   );

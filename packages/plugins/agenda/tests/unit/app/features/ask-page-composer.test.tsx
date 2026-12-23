@@ -31,6 +31,9 @@ interface Box {
   /** How sending the box's files alone ends; the messages it was asked to send. */
   filesOut: FilesFirst | undefined;
   filesSent: string[];
+  seeds: string[];
+  /** Held back until released: a send that has not been answered yet. */
+  gate: Promise<void> | undefined;
 }
 
 let mounted: Mounted | null = null;
@@ -76,6 +79,8 @@ const open = async (
     props: {},
     filesOut: undefined,
     filesSent: [],
+    seeds: [],
+    gate: undefined,
   };
   release = registerComposerQuoteTarget({
     daemonId,
@@ -83,10 +88,12 @@ const open = async (
     item: 'A1',
     draft: () => box.draft,
     holdsMore: () => box.more,
-    sendFiles: async message => {
+    sendFiles: async (message, seed) => {
       box.filesSent.push(message);
+      box.seeds.push(seed);
+      await box.gate;
       const out: FilesFirst = box.filesOut ?? { kind: 'none' };
-      if (out.kind === 'sent' || out.kind === 'waiting') box.more = false;
+      if (out.kind === 'sent') box.more = false;
       return out;
     },
     replaceDraft: (next, options) => {
@@ -514,7 +521,9 @@ describe('the composer under an open ask', () => {
     const question = await open({ type: 'reply' });
     question.box.draft = 'See the file';
     question.box.more = true;
-    expect(() => (question.box.props.answerForm as () => void)()).toThrow('words only');
+    await interact(() => (question.box.props.answerForm as () => void)());
+    await spin();
+    expect(question.root.querySelector('[data-ask-hint]')?.textContent).toContain('words only');
     release?.();
     await mounted?.unmount();
     const choice = await open(CHOICE);
@@ -557,7 +566,45 @@ describe('the composer under an open ask', () => {
     await click(choice.root, '[data-recommended]');
     expect(choice.posts()).toEqual([]);
     expect(choice.root.querySelector('[data-ask-hint]')?.textContent).toContain('wait for the connection');
-    expect(choice.box.more).toBe(false);
+    // They stay in the box, and the same press again is the SAME send (the same seed); once the machine says yes the answer follows.
+    expect(choice.box.more).toBe(true);
+    await click(choice.root, '[data-recommended]');
+    expect(choice.box.seeds).toHaveLength(2);
+    expect(choice.box.seeds[1]).toBe(choice.box.seeds[0]);
+    choice.box.filesOut = { kind: 'sent' };
+    await click(choice.root, '[data-recommended]');
+    expect(choice.box.seeds[2]).toBe(choice.box.seeds[0]);
+    expect(choice.posts()).toHaveLength(1);
+    // Answered: the next files are a new send.
+    await click(choice.root, '[data-recommended]');
+  });
+
+  it('while the files are on their way the buttons are off, and a second press sends nothing', async () => {
+    const choice = await open(CHOICE);
+    choice.box.more = true;
+    choice.box.filesOut = { kind: 'sent' };
+    let open1: () => void = () => undefined;
+    choice.box.gate = new Promise<void>(resolve => {
+      open1 = resolve;
+    });
+    await click(choice.root, '[data-recommended]');
+    await click(choice.root, '[data-recommended]');
+    expect(choice.box.filesSent).toHaveLength(1);
+    open1();
+    await spin();
+    expect(choice.posts()).toHaveLength(1);
+  });
+
+  it('a words answer with files in the box: the files first, then the words, and a refused answer says they are with the ferret', async () => {
+    const question = await open({ type: 'reply' });
+    question.box.draft = 'Sunday Table';
+    question.box.more = true;
+    question.box.filesOut = { kind: 'sent' };
+    question.table.world.daemon.answer = { status: 409, code: 'closed', message: 'that ask is closed' };
+    await interact(() => (question.box.props.answerForm as () => void)());
+    await spin();
+    expect(question.box.filesSent).toHaveLength(1);
+    expect(question.root.textContent).toContain('The files are already with your ferret.');
   });
 
   it('an answer the machine refuses after the files went says they are with the ferret, and a second press sends no file', async () => {

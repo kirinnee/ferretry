@@ -240,12 +240,19 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
   const giving = useRef(false);
   /** Set when the files of this press are already with the ferret: a refused answer then says so, and a second press has no file to send. */
   const filesWent = useRef(false);
+  /** The id the files of this item go under: kept until the machine says a plain yes, so the same press again is the same send. */
+  const filesSeed = useRef<string | null>(null);
   /**
    * THE FILES OF AN ANSWER GO FIRST, as one ordinary message that says whose answer follows (the box's own send, so the ferret reads the same
    * path lines as for any message). Words typed go with the answer, never with that message. `false` means the answer must not go: the files
    * did not go (they stay in the box), or a place stands in the box, or the device keeps them for the connection (then they arrive once).
    * Later, Skip and Not needed are no answers: they never come here, and the files stay where they are.
    */
+  const filesSeedNow = (): string => {
+    const held = filesSeed.current ?? `answer-${id}-${Math.random().toString(36).slice(2, 10)}`;
+    filesSeed.current = held;
+    return held;
+  };
   const filesFirst = async (): Promise<boolean> => {
     filesWent.current = false;
     const box = composer();
@@ -253,12 +260,15 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
     const out =
       box.sendFiles === undefined
         ? ({ kind: 'none' } as const)
-        : await box.sendFiles(`Files for my answer to ^${id}, which follows.`);
+        : await box.sendFiles(`Files for my answer to ^${id}, which follows.`, filesSeedNow());
     if (out.kind === 'none') setHint(HOLDS_MORE);
     else if (out.kind === 'refused') setHint(out.words);
     else if (out.kind === 'waiting')
-      setHint('The files wait for the connection and will arrive once. Answer after they have gone.');
-    else filesWent.current = true;
+      setHint('The files wait for the connection, so nothing was answered. Press again once they have gone.');
+    else {
+      filesWent.current = true;
+      filesSeed.current = null;
+    }
     return out.kind === 'sent';
   };
   /** What a refused answer says when its files already went. */
@@ -269,13 +279,14 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
     giving.current = true;
     filesWent.current = false;
     setHint(null);
-    if (files && !(await filesFirst())) {
-      giving.current = false;
-      return;
-    }
     setPressed(key);
     setPhase({ kind: 'sending' });
     try {
+      if (files && !(await filesFirst())) {
+        setPressed(null);
+        setPhase({ kind: 'idle' });
+        return;
+      }
       const outcome = await runtime.answers.give(daemon, subject, body);
       // The words went with the answer: they leave the composer, unless something else was typed meanwhile or nobody knows they arrived.
       const box = composer();
@@ -313,14 +324,15 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
     giving.current = true;
     filesWent.current = false;
     setHint(null);
-    // Later is no answer: the files stay in the box.
-    if (reply.type !== 'later' && !(await filesFirst())) {
-      giving.current = false;
-      return;
-    }
     setPressed(reply.type === 'choice' ? reply.choice : reply.type);
     setPhase({ kind: 'sending' });
     try {
+      // Later is no answer: the files stay in the box.
+      if (reply.type !== 'later' && !(await filesFirst())) {
+        setPressed(null);
+        setPhase({ kind: 'idle' });
+        return;
+      }
       await answerAgendaRound(runtime.client, held, reply);
       setPhase({ kind: 'sent', maybe: false });
       reload();
@@ -517,7 +529,6 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
                   if (tabs.state === 'reading')
                     throw new Error('Still reading the ferret’s notes. Try again in a moment.');
                   if (giving.current || !sendable) throw new Error('Your answer is on its way.');
-                  if (composer()?.holdsMore?.() === true) throw new Error(HOLDS_MORE);
                   const said = words();
                   if (said === '') throw new Error('Write your answer first.');
                   void give(inWords.key, inWords.body(said), said);

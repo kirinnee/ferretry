@@ -726,7 +726,7 @@ export function Composer({
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const holdsMore = useRef(false);
-  const sendFilesNow = useRef<(message: string) => Promise<FilesFirst>>(async () => ({ kind: 'none' }));
+  const sendFilesNow = useRef<(message: string, seed: string) => Promise<FilesFirst>>(async () => ({ kind: 'none' }));
   // Every file the box shows, the ones another of the owner's devices put in it included.
   holdsMore.current = sharedItems.entries.length > 0 || location !== null;
 
@@ -743,7 +743,7 @@ export function Composer({
             ...scope,
             draft: () => draftRef.current,
             holdsMore: () => holdsMore.current,
-            sendFiles: message => sendFilesNow.current(message),
+            sendFiles: (message, seed) => sendFilesNow.current(message, seed),
             replaceDraft: appNote.around(next => {
               // A quote or an "Add to chat" delivery is a reader who is about to
               // TYPE. Landing them in normal mode would answer their next letter
@@ -915,13 +915,17 @@ export function Composer({
   };
 
   /**
-   * THE FILES OF THE BOX AS ONE ORDINARY MESSAGE, for an answer that has files with it: the same send as any message (so the same
-   * "Attached files — open them from these paths" lines reach the ferret), its words the caller's, the draft untouched. Whatever went
-   * leaves the box; whatever did not stays. Never twice: once the files are gone from the box a second press has none to send.
+   * THE FILES OF THE BOX AS ONE ORDINARY MESSAGE, for the answer that has them with it: the same send as any message (so the ferret reads
+   * the same "Attached files" lines), its words the caller's, the draft untouched. ONE lock for the whole act (the same one an ordinary Send
+   * takes); the files this press holds are noted first, and only THEY leave the box, only once the machine has said a plain yes. Waiting for
+   * the connection, or typed but not yet shown, is a stop: the files stay, and the same press again is the SAME request id (the files are
+   * part of it), so the machine never hears it twice.
    */
-  sendFilesNow.current = async (message: string): Promise<FilesFirst> => {
+  sendFilesNow.current = async (message: string, seed: string): Promise<FilesFirst> => {
     if (isDetached || location !== null || (attachmentIds.length === 0 && attachments.deferred.length === 0))
       return { kind: 'none' };
+    if (submitLock.current)
+      return { kind: 'refused', words: 'Your message is on its way, so nothing was answered. Try again in a moment.' };
     if (attachments.uploading)
       return {
         kind: 'refused',
@@ -932,31 +936,55 @@ export function Composer({
         kind: 'refused',
         words: 'A file did not go up, so nothing was answered. Take it out of the box or try it again, then answer.',
       };
-    const started = startSend(
-      { outbox, api, daemonId: daemon.daemonId, ferretId },
-      {
-        message,
-        attachmentIds,
-        files: attachments.deferred.map(entry => ({ name: entry.file.name, type: entry.file.type, blob: entry.file })),
-        interrupt: false,
-        references: referencesOf(api),
-        clear: undefined,
-      },
+    submitLock.current = true;
+    const startedIn = scopeKeyNow.current;
+    const ids = [...attachmentIds];
+    const deferred = attachments.deferred.map(entry => entry.localId);
+    const mine = attachments.entries.filter(
+      entry => (entry.view !== undefined && ids.includes(entry.view.id)) || deferred.includes(entry.localId),
     );
-    const end = await started.end;
-    if (!end.ok) {
-      // The ferret may have the files already (typed, not yet shown): say so, never "did not go" — and the answer waits.
-      const maybe = unconfirmedSendOf(end.cause) !== undefined;
-      return {
-        kind: 'refused',
-        words: `${maybe ? 'The files may already be with your ferret, so nothing was answered yet.' : 'The files did not go, so nothing was answered.'} ${sendFailure(end.cause).text}`,
-      };
+    const fingerprint = [
+      ...ids,
+      ...attachments.deferred.map(entry => `${entry.file.name}.${entry.file.size}.${entry.file.lastModified}`),
+    ]
+      .sort()
+      .join('~')
+      .replaceAll(/[^A-Za-z0-9._~-]/gu, '_');
+    try {
+      const started = startSend(
+        { outbox, api, daemonId: daemon.daemonId, ferretId },
+        {
+          id: `${seed}~${fingerprint}`,
+          message,
+          attachmentIds: ids,
+          files: attachments.deferred.map(entry => ({
+            name: entry.file.name,
+            type: entry.file.type,
+            blob: entry.file,
+          })),
+          interrupt: false,
+          references: referencesOf(api),
+          clear: undefined,
+        },
+      );
+      const end = await started.end;
+      if (!end.ok) {
+        const maybe = unconfirmedSendOf(end.cause) !== undefined;
+        return {
+          kind: 'refused',
+          words: `${maybe ? 'The files may already be with your ferret, so nothing was answered yet.' : 'The files did not go, so nothing was answered.'} ${sendFailure(end.cause).text}`,
+        };
+      }
+      if (end.waiting === true) return { kind: 'waiting' };
+      // Only what this press held leaves, and only where it was sent from: a file added meanwhile, or another ferret's box, is not its to take.
+      if (startedIn === scopeKeyNow.current) {
+        if (ids.length > 0) shared.changeItems({ remove: ids });
+        for (const entry of mine) attachments.remove(entry);
+      }
+      return { kind: 'sent' };
+    } finally {
+      submitLock.current = false;
     }
-    // The files leave the shared draft too (every device's box), and only they: the words typed stay.
-    if (attachmentIds.length > 0) shared.changeItems({ remove: attachmentIds });
-    attachments.clear();
-    sharedItems.sent();
-    return end.disposition === undefined ? { kind: 'waiting' } : { kind: 'sent' };
   };
 
   const submit = async (interrupt = false) => {
@@ -970,23 +998,10 @@ export function Composer({
     // A form card's Send is the form's answer: it runs now, bound to this press's item, outside the chat's send path.
     if (onFormSend !== undefined) {
       setError(null);
-      // Files in the box go FIRST, as one message that says whose answer follows; if they do not go, no answer is sent.
-      let wentAlready = false;
-      if (attachmentIds.length > 0 || attachments.deferred.length > 0) {
-        const filesFirst = await sendFilesNow.current('Files for my answer, which follows.');
-        if (filesFirst.kind === 'refused') {
-          setError({ text: filesFirst.words, outage: false });
-          return;
-        }
-        wentAlready = filesFirst.kind !== 'none';
-      }
       try {
         onFormSend();
       } catch (cause) {
-        const failure = sendFailure(cause);
-        setError(
-          wentAlready ? { ...failure, text: `${failure.text} The files are already with your ferret.` } : failure,
-        );
+        setError(sendFailure(cause));
       }
       return;
     }

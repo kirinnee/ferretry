@@ -22,7 +22,7 @@ import {
 } from '../../../../app/composer/attachments.ts';
 import { daemonConnection, DaemonCallError } from '../../../../app/composer/seam.ts';
 import { DaemonDraftStore, type DraftStorage } from '../../../../app/composer/drafts.ts';
-import { writeMdComposePref } from '@ferretry/app';
+import { composerQuoteTarget, writeMdComposePref } from '@ferretry/app';
 import { fakeClient } from '../../../support/app/fake-client.ts';
 import { withClient } from '../../../support/app/composer-host.tsx';
 import { ensureDom, render, run, runAsync, settleUntil } from '@ferretry/app/testing';
@@ -149,50 +149,67 @@ describe('composer attachments', () => {
     await settleUntil(() => strip()?.props.entries[0]?.status === 'ready', 'the upload to finish', runAsync);
   };
 
-  test('a form card Send with a file: the file goes first as one message, then the form is answered', async () => {
-    let answered = 0;
-    const { composer, sent, strip, form } = mountComposer({
-      upload: async file => view('att_1', file),
-      allowEmptySend: true,
-      onFormSend: () => {
-        answered += 1;
+  const scope = { daemonId: daemon.daemonId, ferretId: 'f1' };
+
+  test('an answer’s files go as one message under the box’s lock, and only the files that went leave: the words stay, a file added meanwhile stays', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const sent: { message: string; attachmentIds: string[] }[] = [];
+    let counter = 0;
+    const { composer, strip } = mountComposer({
+      upload: async file => {
+        counter += 1;
+        return view(`att_${counter}`, file);
+      },
+      api: {
+        send: async (_id: string, request: unknown) => {
+          sent.push(request as { message: string; attachmentIds: string[] });
+          await gate;
+          return { disposition: 'queued' } as never;
+        },
       },
     });
-    await attachOne(composer, strip);
-    await runAsync(async () => form().props.onSubmit({ preventDefault() {} }));
-    expect(sent).toEqual([{ message: 'Files for my answer, which follows.', attachmentIds: ['att_1'], now: false }]);
-    expect(answered).toBe(1);
-    await settleUntil(
-      () => composer.root.findAllByType(PendingAttachmentStrip).length === 0,
-      'the files to leave the box',
-      runAsync,
+    run(() =>
+      composer.root
+        .findByType('textarea')
+        .props.onChange({ currentTarget: { value: 'my words', selectionStart: 8, selectionEnd: 8 } }),
     );
-    // A second press has no file to send again.
-    await runAsync(async () => form().props.onSubmit({ preventDefault() {} }));
+    await attachOne(composer, strip);
+    const target = composerQuoteTarget(scope);
+    let first: Promise<unknown> = Promise.resolve();
+    run(() => {
+      first = target?.sendFiles?.('Files for my answer to ^A9, which follows.', 'seed-1') ?? Promise.resolve();
+    });
+    // A second press while the first is unanswered is no second message.
+    const second = await target?.sendFiles?.('Files for my answer to ^A9, which follows.', 'seed-1');
+    expect(second?.kind).toBe('refused');
+    // A file added while the first is pending is not this press's.
+    await attachOne(composer, strip);
+    release();
+    expect(await first).toEqual({ kind: 'sent' });
     expect(sent).toHaveLength(1);
-    expect(answered).toBe(2);
+    expect(sent[0]?.attachmentIds).toEqual(['att_1']);
+    await settleUntil(() => strip()?.props.entries.length === 1, 'only the sent file to leave', runAsync);
+    expect(strip()?.props.entries[0]?.view?.id).toBe('att_2');
+    expect(composer.root.findByType('textarea').props.value).toBe('my words');
     run(() => composer.unmount());
   });
 
-  test('a form card Send whose file does not go answers nothing and keeps the file', async () => {
-    let answered = 0;
-    const { composer, strip, form } = mountComposer({
+  test('files whose send fails stay in the box and nothing is said to have gone', async () => {
+    const { composer, strip } = mountComposer({
       upload: async file => view('att_1', file),
       api: {
         send: async () => {
           throw new DaemonCallError(400, 'invalid', 'an attached file could not be handed to the agent');
         },
       },
-      allowEmptySend: true,
-      onFormSend: () => {
-        answered += 1;
-      },
     });
     await attachOne(composer, strip);
-    await runAsync(async () => form().props.onSubmit({ preventDefault() {} }));
-    expect(answered).toBe(0);
+    const out = await composerQuoteTarget(scope)?.sendFiles?.('Files for my answer to ^A9, which follows.', 'seed-2');
+    expect(out?.kind).toBe('refused');
     expect(composer.root.findAllByType(PendingAttachmentStrip)).toHaveLength(1);
-    expect(JSON.stringify(composer.toJSON())).toContain('The files did not go, so nothing was answered.');
     run(() => composer.unmount());
   });
 
