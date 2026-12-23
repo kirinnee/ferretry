@@ -61,9 +61,9 @@ const world = async () => {
     everyDirectory: true,
     plugins: [
       real('ferrets'),
-      real('usage'),
-      // The budget counts what Context reads from the transcript, through the real Conversation.
+      // The budget counts what Context reads from the transcript, through the real Conversation (built before Usage, which needs it).
       real('conversation'),
+      real('usage'),
       real('claude-code'),
       implementDaemon(
         definePlugin({
