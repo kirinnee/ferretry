@@ -3872,6 +3872,107 @@ async function s34(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S35 THE TWO CURES OF THE BOX (everlee): 4501 Enter and AT ONCE a click on another ferret, then back: the sent words must not stand in the box again;
+//    4515 a page closed in the instant of Enter, then opened again: the words must be in the chat ONCE. 1280, MW_S35_N rounds each (default 10) ────────────
+async function s35(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S35',
+    '4501: Enter, at once another ferret, then back: sent words are not back in the box; 4515: page closed in the instant of Enter, opened again: words once',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      const n = Number(process.env.MW_S35_N ?? '10');
+      const a = await newFerret(rig, m, 'Boxer', 'Hello. You only answer.');
+      const b = await newFerret(rig, m, 'Other', 'Hello. You only answer.');
+      await rig.waitFor(
+        'both ferrets to be listed',
+        async () => {
+          const all = await rig.ferrets(m);
+          return all.some(f => f.id === a) && all.some(f => f.id === b);
+        },
+        60_000,
+      );
+      await sleep(8000);
+      const p = w.desk;
+      const boxWordsOf = async (pg: typeof p.page): Promise<string> =>
+        flat(
+          await pg
+            .locator('[data-live-editor]')
+            .first()
+            .innerText()
+            .catch(() => ''),
+        );
+      // (4501) series
+      await p.page.goto(`${APP}/d/${m.daemonId}/${chatPath(a)}`, { waitUntil: 'domcontentloaded' });
+      await sleep(5000);
+      await dismissNotNow(p);
+      let back = 0;
+      let notRun = 0;
+      for (let k = 1; k <= n; k += 1) {
+        const words = `cureone${String(k)} words that were sent`;
+        const box = p.page.getByRole('textbox').last();
+        await box.click({ timeout: 5000 }).catch(() => undefined);
+        await box.fill(words).catch(() => undefined);
+        await p.page.keyboard.press('Enter');
+        // AT ONCE: the other ferret's link in the list
+        const other = p.page.locator(`a[href*="${b}"][href$="/chat"]`).first();
+        await other.click({ timeout: 3000 }).catch(() => {
+          notRun += 1;
+        });
+        await sleep(1200);
+        const mine = p.page.locator(`a[href*="${a}"][href$="/chat"]`).first();
+        await mine.click({ timeout: 3000 }).catch(() => {
+          notRun += 1;
+        });
+        await sleep(2500);
+        const inBox = await boxWordsOf(p.page);
+        if (inBox.includes(`cureone${String(k)}`)) back += 1;
+        await sleep(300);
+      }
+      api.seen(
+        `4501 series (${String(n)} rounds, 1280): the sent words stood in the box again after Enter + another ferret + back: ${String(back)} of ${String(n)} (link clicks that failed: ${String(notRun)})`,
+      );
+      api.check(back === 0, `4501: the sent words never stood in the box again (${String(back)} of ${String(n)})`);
+      // (4515) series
+      let twice = 0;
+      let missing = 0;
+      const ctx = p.page.context();
+      for (let k = 1; k <= n; k += 1) {
+        const words = `curetwo${String(k)} words once`;
+        const pg = await ctx.newPage();
+        await pg.goto(`${APP}/d/${m.daemonId}/${chatPath(a)}`, { waitUntil: 'domcontentloaded' });
+        await sleep(4500);
+        const box = pg.getByRole('textbox').last();
+        await box.click({ timeout: 5000 }).catch(() => undefined);
+        await box.fill(words).catch(() => undefined);
+        await pg.keyboard.press('Enter');
+        await pg.close({ runBeforeUnload: false }).catch(() => undefined);
+        await sleep(1000);
+        const again = await ctx.newPage();
+        await again.goto(`${APP}/d/${m.daemonId}/${chatPath(a)}`, { waitUntil: 'domcontentloaded' });
+        await sleep(6000);
+        const text = flat(
+          await again
+            .locator('body')
+            .innerText()
+            .catch(() => ''),
+        );
+        const count = text.split(`curetwo${String(k)} `).length - 1;
+        if (count > 1) twice += 1;
+        if (count === 0) missing += 1;
+        await again.close().catch(() => undefined);
+      }
+      api.seen(
+        `4515 series (${String(n)} rounds, 1280): words on the page twice after the page closed at Enter: ${String(twice)} of ${String(n)}; not on the page at all: ${String(missing)}`,
+      );
+      api.check(
+        twice === 0,
+        `4515: the words were never on the page twice (${String(twice)} of ${String(n)}; absent ${String(missing)})`,
+      );
+    },
+  );
+}
+
 async function s27(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S27',
@@ -4287,6 +4388,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S6b')) await s6b(rig, w);
     if (only?.includes('S29')) await s29(rig, w);
     if (only?.includes('S31')) await s31(rig, w);
+    if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
     if (only?.includes('S33')) await s33(rig, w);
     if (only?.includes('S34')) await s34(rig, w);
@@ -4316,6 +4418,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S6b')) await s6b(rig, w);
     if (only?.includes('S29')) await s29(rig, w);
     if (only?.includes('S31')) await s31(rig, w);
+    if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
     if (only?.includes('S33')) await s33(rig, w);
     if (only?.includes('S34')) await s34(rig, w);
