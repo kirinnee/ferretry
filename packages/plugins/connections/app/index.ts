@@ -181,6 +181,7 @@ export function buildConnect(
     relayUndetermined: async () => relayReadFailed(await discovery.fallback()),
     ...(webrtc === undefined ? {} : { webrtc }),
     introduce: daemonId => introducers.request(daemonId),
+    stored: daemonId => ports.daemons.get(daemonId),
     introducerLock: daemonId => introducers.lock(daemonId),
     // What a "Tunnel only" walk learned by asking the daemon is kept exactly as a refresh's tunnel is.
     learned: (daemonId, tunnel) => void carrierSets.replaceTunnel(daemonId, tunnel),

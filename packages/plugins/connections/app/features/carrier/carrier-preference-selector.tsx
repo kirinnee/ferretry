@@ -310,7 +310,7 @@ function TunnelProgress({ offer, unused }: { readonly offer: TunnelSwitchOffer; 
               target="_blank"
               rel="noreferrer noopener"
             >
-              Other systems
+              Install it on another system
             </a>
           </p>
         ) : null}

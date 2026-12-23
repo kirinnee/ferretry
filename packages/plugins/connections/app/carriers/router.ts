@@ -207,6 +207,8 @@ export interface CarrierRouterDependencies extends CarrierSocketDependencies {
    * and WebRTC's signalling. `undefined` while no half of Connections holds a client for that machine.
    */
   readonly introduce?: (daemonId: string) => IntroducerRequest | undefined;
+  /** The pairing's record as it is stored now: a transport is made once per page, and a rewalk reads it again. */
+  readonly stored?: (daemonId: string) => PairedDaemon | undefined;
   /** The machine's lock as its introducer requests met it, for the pairing it is asked in. Absent: never in the way. */
   readonly introducerLock?: (daemonId: string) => IntroducerLock;
   /** Told a tunnel a lookup found, so the stored set keeps it for the next load (R635). */
@@ -511,6 +513,8 @@ export class CarrierRouter {
   /** The walks each machine's own sessions are on that no carrier has answered yet: what "Connecting…" is said from. */
   readonly #searching = new Map<string, Set<WalkPlan>>();
   readonly #listeners = new Set<() => void>();
+  /** Each machine's record as it was stored at its last rewalk: a transport keeps the one it was made with. */
+  readonly #records = new Map<string, PairedDaemon>();
   readonly #dial: (url: string) => ReturnType<ReturnType<typeof createBrowserRelayDial>>;
 
   /**
@@ -628,6 +632,9 @@ export class CarrierRouter {
       lookup: entry.lookup,
     });
     this.#forgetWinner(daemonId);
+    // A page that is open keeps the ways it was opened with; from here on it walks the ones stored now (a new tunnel).
+    const stored = this.deps.stored?.(daemonId);
+    if (stored !== undefined) this.#records.set(daemonId, stored);
     entry.generation.end(PREFERENCE_CHANGED_REASON);
     // A peer connection found under the old preference is not kept open for a person who may have just excluded it.
     this.deps.webrtc?.release(daemonId);
@@ -636,6 +643,7 @@ export class CarrierRouter {
 
   /** The pairing went away: nothing about it is kept, and everything it holds or is still dialling ends. */
   clearDaemon(daemonId: string): void {
+    this.#records.delete(daemonId);
     const entry = this.#entries.get(daemonId);
     if (entry === undefined) return;
     this.#entries.delete(daemonId);
@@ -655,8 +663,9 @@ export class CarrierRouter {
   }
 
   /** A dial for one session to this daemon, over the preference's walk. */
-  dial(daemon: PairedDaemon): CarrierDial {
+  dial(paired: PairedDaemon): CarrierDial {
     return events => {
+      const daemon = this.#stored(paired);
       // The preference is read once per session, so one walk never mixes two.
       const plan = this.#plan(daemon.daemon);
       const entry = this.#entry(daemon);
@@ -670,8 +679,9 @@ export class CarrierRouter {
   }
 
   /** A dial for a carrier-control session: the introducers only, and no winner remembered (R634). */
-  control(daemon: PairedDaemon): CarrierDial {
+  control(paired: PairedDaemon): CarrierDial {
     return events => {
+      const daemon = this.#stored(paired);
       const plan = this.#plan(daemon.daemon);
       const entry = this.#entry(daemon);
       return walkingDial(
@@ -681,6 +691,12 @@ export class CarrierRouter {
         this.#scope(daemon.daemon, entry),
       )(events);
     };
+  }
+
+  /** This walk's record: the one read at the last rewalk while it is still the same pairing, else the transport's own. */
+  #stored(paired: PairedDaemon): PairedDaemon {
+    const now = this.#records.get(paired.daemon);
+    return now?.deviceId === paired.deviceId && now.address === paired.address ? now : paired;
   }
 
   #preference(daemonId: string): CarrierPreference {

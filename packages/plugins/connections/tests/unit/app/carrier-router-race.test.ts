@@ -16,6 +16,7 @@ import type { CarrierPreference } from '../../../app/lib/carrier-preference.ts';
 import { BUSY_RETRIES_MAX } from '../../../app/lib/keepalive-timing.ts';
 import { MachineRttLog } from '../../../app/lib/machine-rtt.ts';
 import type { ScriptedHost } from '../../support/browser-network.ts';
+import type { PairedDaemon } from '@ferretry/app';
 import { carriedOver, promptBusyRetries, rig } from '../../support/router-rig.ts';
 
 const DIRECT = 'https://laptop.example.test';
@@ -102,6 +103,53 @@ describe('the head start', () => {
     expect(raceHeadStartMs(100)).toBe(400);
     expect(raceHeadStartMs(300)).toBe(1_200);
     expect(raceHeadStartMs(2_500)).toBe(2_000);
+  });
+});
+
+describe('a tunnel that came up after the page opened', () => {
+  test('the SAME transport walks it once the page walks again, and not before', async () => {
+    let stored: PairedDaemon | undefined;
+    const r = await rig(
+      { [TUNNEL_HOST]: carries('tunnel'), [RELAY_HOST]: carries('relay') },
+      [{ kind: 'relay', url: RELAY }],
+      'relay',
+      null,
+      undefined,
+      () => ({ ...noHistory(), chosen: () => false, stored: () => stored }),
+    );
+    const transport = await r.connect();
+    const ask = async () => (await transport?.request(request))?.status;
+    expect(await ask()).toBe(200);
+    stored = { ...r.daemon, carriers: [...PUBLISHED] };
+    expect(await ask()).toBe(200);
+    expect(carriedOver(r.fx)).toEqual(['/v1/carriers relay', '/v1/carriers relay']);
+
+    r.router.rewalk(r.fx.daemonId);
+    expect(await ask()).toBe(200);
+    expect(carriedOver(r.fx).at(-1)).toBe('/v1/carriers tunnel');
+    expect(r.router.choice(r.fx.daemonId)).toMatchObject({ ok: true, method: { kind: 'tunnel' } });
+    r.fx.layer.close();
+  });
+
+  test('a record of another pairing is never walked for this one', async () => {
+    let stored: PairedDaemon | undefined;
+    const r = await rig(
+      { [TUNNEL_HOST]: carries('tunnel'), [RELAY_HOST]: carries('relay') },
+      [{ kind: 'relay', url: RELAY }],
+      'relay',
+      null,
+      undefined,
+      () => ({ ...noHistory(), chosen: () => false, stored: () => stored }),
+    );
+    const transport = await r.connect();
+    expect((await transport?.request(request))?.status).toBe(200);
+    for (const other of [{ deviceId: 'fy_device_other' }, { address: 'https://elsewhere.example.test' }]) {
+      stored = { ...r.daemon, ...other, carriers: [...PUBLISHED] };
+      r.router.rewalk(r.fx.daemonId);
+      expect((await transport?.request(request))?.status).toBe(200);
+      expect(carriedOver(r.fx).at(-1)).toBe('/v1/carriers relay');
+    }
+    r.fx.layer.close();
   });
 });
 
