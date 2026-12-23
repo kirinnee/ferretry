@@ -218,6 +218,67 @@ describe('a send that has landed in the transcript before the daemon confirmed i
       ]);
     });
 
+    test('two of them, with a ferret message between, both stand under that entry, in the order they were sent', () => {
+      const also = send({ ...own, sendId: 'own-2', message: 'and the logs', acceptedAt: iso(5) });
+      const message = [fromA, 'status please', fromB, 'and the logs'].join('\n\n');
+      const lead = send({ sendId: 'lead', message, fromName: 'jovana', senderKind: 'human', fate: 'delivered', queue });
+      const rows = [timedRow(1, 'user', message, iso(1_000)), timedRow(2, 'assistant-text', 'Green.', iso(2_000))];
+      const drawn = placeLedgerRows(conversationEntries(rows), [also, own, lead], T0 + 3_600_000);
+      expect(drawn.map(row => row.ledger?.sendId ?? row.send?.sendId ?? row.text)).toEqual([
+        'lead',
+        'own',
+        'own-2',
+        'Green.',
+      ]);
+    });
+
+    test('the same words said twice in one chat are two bubbles, each at its own entry', () => {
+      const yes = { ...own, message: 'yes' };
+      const message = [fromA, 'yes', fromB].join('\n\n');
+      const lead = send({ sendId: 'lead', message, fromName: 'jovana', senderKind: 'human', fate: 'delivered', queue });
+      const later = send({ sendId: 'later', message: 'yes', fate: 'delivered', acceptedAt: iso(8_000), queue });
+      const rows = [
+        timedRow(1, 'user', message, iso(1_000)),
+        timedRow(2, 'assistant-text', 'Green.', iso(2_000)),
+        timedRow(3, 'user', 'yes', iso(8_100)),
+        timedRow(4, 'assistant-text', 'Done.', iso(9_000)),
+      ];
+      const drawn = placeLedgerRows(conversationEntries(rows), [later, yes, lead], T0 + 3_600_000);
+      expect(drawn.map(row => row.ledger?.sendId ?? row.send?.sendId ?? row.text)).toEqual([
+        'lead',
+        'own',
+        'Green.',
+        'later',
+        'Done.',
+      ]);
+    });
+
+    test('sent first, it stays one bubble at its entry, above its answer', () => {
+      const message = ['status please', fromB].join('\n\n');
+      const first = send({ sendId: 'own', message, senderKind: 'human', fate: 'delivered', queue });
+      const rows = [timedRow(1, 'user', message, iso(1_000)), timedRow(2, 'assistant-text', 'Green.', iso(2_000))];
+      const drawn = placeLedgerRows(conversationEntries(rows), [first], T0 + 3_600_000);
+      expect(drawn.map(row => row.send?.sendId ?? row.text)).toEqual(['own', 'Green.']);
+    });
+
+    test('while it still waits it stays at the end, and one given up on keeps its own note', () => {
+      const message = [fromA, 'status please', fromB].join('\n\n');
+      const lead = send({ sendId: 'lead', message, fromName: 'jovana', senderKind: 'human', fate: 'delivered', queue });
+      const rows = [timedRow(1, 'user', message, iso(1_000)), timedRow(2, 'assistant-text', 'Green.', iso(2_000))];
+      const waiting = send({
+        sendId: 'w',
+        message: 'later on',
+        senderKind: 'human',
+        acceptedAt: iso(3_000),
+        fate: 'queued',
+      });
+      const last = placeLedgerRows(conversationEntries(rows), [waiting, own, lead], T0 + 4_000).at(-1);
+      expect(last?.ledger?.sendId).toBe('w');
+      const failed = { ...own, fate: 'cancelled' as const, fateAt: iso(500) };
+      const drawn = placeLedgerRows(conversationEntries(rows), [failed, lead], T0 + 4_000);
+      expect(drawn.filter(row => row.ledger?.sendId === 'own').map(row => row.settled !== undefined)).toEqual([true]);
+    });
+
     test('is never drawn as the words of the ferret it was sent with', () => {
       const drawn = chat(fromA, 'status please');
       expect(drawn.slice(0, 2)).toEqual([

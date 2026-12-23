@@ -290,7 +290,12 @@ const wearSends = (entries: readonly TranscriptEntry[], records: readonly Ledger
       .toSorted((left, right) => (instant(left.acceptedAt) ?? 0) - (instant(right.acceptedAt) ?? 0));
     if (riders.length === 0) continue;
     const parts = cutTurn(entries[index]?.text ?? '', lead, riders);
-    if (parts === undefined) kept.set(index, riders);
+    // One that is given up on keeps its note, at the time it was sent.
+    if (parts === undefined)
+      kept.set(
+        index,
+        riders.filter(rider => !isSettledUndelivered(rider)),
+      );
     else turns.set(index, parts);
   }
   for (const record of candidates) {
