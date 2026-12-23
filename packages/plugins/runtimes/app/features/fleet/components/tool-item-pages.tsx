@@ -7,16 +7,17 @@
  * that owns the kind checks the text, a raw key is refused, and an edit that loosens anything waits for the owner.
  */
 
-import { type ReactNode, useId, useState } from 'react';
+import { type ReactNode, useEffect, useId, useState } from 'react';
 import type { HarnessKey } from '@ferretry/core-ferrets/contract';
 import { ITEM_NAME_PATTERN, type ComponentKind, type ComponentView } from '../../../../contract/index.ts';
 import { harnessName, supportedHarnessKeys } from '../../../../contract/harness-words.ts';
 import type { RuntimesClient } from '../../../lib/client.ts';
-import { reasonOf, removeConfigFile } from '../../../lib/config-files.ts';
+import { readConfigFile, reasonOf, removeConfigFile } from '../../../lib/config-files.ts';
 import { Button, SelectBox } from '../../../ui.ts';
 import type { FileEditorProps } from '../profiles/profile-editor.tsx';
 import { CatalogNote, Hint, LinkRow, PageHead, RowList } from './catalog-ui.tsx';
-import { KIND_ONE, type ToolItemKind } from './component-model.ts';
+import { readProfiles } from './account-catalog.ts';
+import { KIND_ONE, listed, profilesWithLayer, type ToolItemKind } from './component-model.ts';
 import { itemHref } from './machine-links.ts';
 
 /** Where a tool's own item is, under `config/`. */
@@ -46,7 +47,25 @@ function toolItemNameProblem(name: string, kind: ComponentKind, existing: readon
   return undefined;
 }
 
+/**
+ * The tool that has a file of this name now, read from the machine: a file that waits for the owner, or that somebody made since
+ * the list was read, counts too. A name is taken for BOTH tools, because a profile names an item without its tool.
+ */
+async function toolWithItem(client: RuntimesClient, kind: ToolItemKind, name: string): Promise<HarnessKey | undefined> {
+  const has = await Promise.all(
+    supportedHarnessKeys().map(key =>
+      // A tool that is switched off has no such file to read.
+      readConfigFile(client, toolItemPath(key, kind, name)).then(
+        file => file.exists,
+        () => false,
+      ),
+    ),
+  );
+  return supportedHarnessKeys().find((_key, index) => has[index]);
+}
+
 export function NewToolItemPage({
+  client,
   kind,
   existing,
   online,
@@ -54,6 +73,7 @@ export function NewToolItemPage({
   onBack,
   onSaved,
 }: {
+  readonly client: RuntimesClient;
   readonly kind: ToolItemKind;
   readonly existing: readonly ComponentView[];
   readonly online: boolean;
@@ -66,8 +86,19 @@ export function NewToolItemPage({
   const [harness, setHarness] = useState<HarnessKey>(supportedHarnessKeys()[0] as HarnessKey);
   const [writing, setWriting] = useState(false);
   const [saved, setSaved] = useState<SavedAs | undefined>(undefined);
+  const [looking, setLooking] = useState(false);
+  const [taken, setTaken] = useState<{ readonly name: string; readonly by: HarnessKey } | undefined>(undefined);
   const chosen = name.trim();
-  const problem = toolItemNameProblem(chosen, kind, existing);
+  const problem =
+    toolItemNameProblem(chosen, kind, existing) ??
+    (taken?.name === chosen ? `You already have one called ${chosen}, for ${harnessName(taken.by)}.` : undefined);
+  const write = async (): Promise<void> => {
+    setLooking(true);
+    const by = await toolWithItem(client, kind, chosen);
+    setLooking(false);
+    if (by === undefined) setWriting(true);
+    else setTaken({ name: chosen, by });
+  };
   return (
     <>
       <PageHead title={`New ${KIND_ONE[kind].toLowerCase()}`} onBack={onBack} />
@@ -79,6 +110,7 @@ export function NewToolItemPage({
             id={`${id}-name`}
             className="kt-input"
             value={name}
+            disabled={looking}
             autoComplete="off"
             aria-invalid={problem !== undefined}
             data-component-field="name"
@@ -108,8 +140,8 @@ export function NewToolItemPage({
           type="button"
           variant="primary"
           data-component-write=""
-          disabled={!online || chosen === '' || problem !== undefined}
-          onClick={() => setWriting(true)}
+          disabled={!online || looking || chosen === '' || problem !== undefined}
+          onClick={() => void write()}
         >
           Next: write it
         </Button>
@@ -131,7 +163,10 @@ export function NewToolItemPage({
   );
 }
 
-/** Delete: not while a profile names it, then confirmed; the file is removed at the version that was just read. */
+/**
+ * Delete: not while a profile names it (asked again at the press), then confirmed. The file is removed at the version it had when
+ * this question opened: one that changed meanwhile is refused by the machine, and the next press is about the new version.
+ */
 export function DeleteToolItem({
   component,
   kind,
@@ -153,12 +188,27 @@ export function DeleteToolItem({
 }) {
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | undefined>(undefined);
+  const [etag, setEtag] = useState<string | undefined>(undefined);
+  const path = component.harness === undefined ? undefined : toolItemPath(component.harness, kind, component.name);
+  const inUse = layerIn.length > 0;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a refusal reads the file again, for the next press
+  useEffect(() => {
+    if (path === undefined || inUse) return undefined;
+    let current = true;
+    readConfigFile(client, path).then(
+      file => current && setEtag(file.etag),
+      (cause: unknown) => current && setRefused(`It could not be read. ${reasonOf(cause)}`),
+    );
+    return () => {
+      current = false;
+    };
+  }, [client, path, inUse, refused]);
   const keep = (
     <Button type="button" size="sm" data-component-keep="" onClick={onKeep}>
       Keep it
     </Button>
   );
-  if (layerIn.length > 0)
+  if (inUse)
     return (
       <CatalogNote
         tone="danger"
@@ -175,17 +225,20 @@ export function DeleteToolItem({
         </RowList>
       </CatalogNote>
     );
-  const remove = () => {
-    if (component.harness === undefined) return;
+  const remove = async (): Promise<void> => {
+    if (path === undefined || etag === undefined) return;
     setBusy(true);
     setRefused(undefined);
-    removeConfigFile(client, toolItemPath(component.harness, kind, component.name)).then(
-      result => onDeleted(result.outcome === 'pending' ? 'held' : 'applied'),
-      (cause: unknown) => {
-        setBusy(false);
-        setRefused(`Nothing was deleted. ${reasonOf(cause)}`);
-      },
-    );
+    try {
+      const { profiles } = await readProfiles(client, { quiet: true });
+      const users = profilesWithLayer(component.reference, profiles);
+      if (users.length > 0) throw new Error(`${listed(users)} has it now. Remove it there first.`);
+      const { outcome } = await removeConfigFile(client, path, etag);
+      onDeleted(outcome === 'pending' ? 'held' : 'applied');
+    } catch (cause) {
+      setBusy(false);
+      setRefused(`Nothing was deleted. ${reasonOf(cause)}`);
+    }
   };
   return (
     <CatalogNote
@@ -200,8 +253,8 @@ export function DeleteToolItem({
             size="sm"
             variant="danger"
             data-component-delete-confirm=""
-            disabled={!online || busy}
-            onClick={remove}
+            disabled={!online || busy || etag === undefined}
+            onClick={() => void remove()}
           >
             {busy ? 'Deleting…' : `Delete ${component.name}`}
           </Button>

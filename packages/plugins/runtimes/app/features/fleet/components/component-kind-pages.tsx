@@ -140,6 +140,7 @@ export function ComponentKindPages({
         harnessBound(kind) ? (
           renderFileEditor === undefined ? null : (
             <NewToolItemPage
+              client={client}
               kind={kind}
               existing={allComponents(catalog)}
               online={online}

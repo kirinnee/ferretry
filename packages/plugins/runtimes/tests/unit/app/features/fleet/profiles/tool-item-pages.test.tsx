@@ -37,7 +37,7 @@ interface Files {
 /** The machine with its config files: one that is not there reads empty, as the kernel answers it. */
 const withFiles = (
   machine: Machine,
-  script: { put?: unknown; remove?: unknown; texts?: Record<string, string> } = {},
+  script: { put?: unknown; remove?: unknown; texts?: Record<string, string>; etag?: string } = {},
 ): Files => {
   const asked: Files['asked'] = [];
   const base = machineClient(machine);
@@ -55,10 +55,15 @@ const withFiles = (
         const held = script.texts?.[path];
         const answer =
           route === GET
-            ? { path, exists: held !== undefined, text: held ?? '', etag: held === undefined ? 'absent' : 'e1' }
+            ? {
+                path,
+                exists: held !== undefined,
+                text: held ?? '',
+                etag: held === undefined ? 'absent' : (script.etag ?? 'e1'),
+              }
             : route === PUT
               ? (script.put ?? { path, etag: 'e2', outcome: 'applied' })
-              : (script.remove ?? { path, etag: 'absent', outcome: 'applied' });
+              : (script.remove ?? { path, etag: 'absent', outcome: 'removed' });
         if (answer instanceof Error) throw answer;
         return answer as Answer;
       },
@@ -165,6 +170,16 @@ describe('a tool’s own settings and hooks are saved in their own file', () => 
     }
   });
 
+  it('a name another device just used, or that still waits for the owner, is not opened as a new one: for either tool', async () => {
+    const machine = scriptedMachine({ catalog: withHooks() });
+    const files = withFiles(machine, { texts: { 'codex/hooks/my-hooks.yaml': HOOKS } });
+    const root = await open(machine, files);
+    await writeNew(root, 'my-hooks');
+    expect(text(root, '[data-component-problem]')).toBe('You already have one called my-hooks, for Codex.');
+    expect(document.querySelector('[data-config-editor-text]')).toBeNull();
+    expect(sent(files, PUT)).toEqual([]);
+  });
+
   it('a save that is held says so, and closing without a save changes nothing', async () => {
     const machine = scriptedMachine({ catalog: withHooks() });
     const files = withFiles(machine, {
@@ -219,6 +234,40 @@ describe('a tool’s own settings and hooks are saved in their own file', () => 
     expect(sent(files, DELETE).at(-1)?.query).toEqual({ path: 'claude-code/hooks/guard.yaml', etag: 'e1' });
     expect(text(root, '[data-components-saved]')).toBe('Deleted guard.');
     expect(stagedChanges(machine)).toEqual([]);
+  });
+
+  it('Delete asks for the version it had when the question opened, never a newer one nobody saw', async () => {
+    const machine = scriptedMachine({ catalog: withHooks(guard()) });
+    const script = { texts: { 'claude-code/hooks/guard.yaml': HOOKS }, etag: 'e1' };
+    const files = withFiles(machine, script);
+    const root = await open(machine, files);
+    await click(root, '[data-built-from="hooks"]');
+    await click(root, '[data-component-row="hooks/guard"]');
+    await click(root, '[data-component-delete]');
+    script.etag = 'e7';
+    await click(root, '[data-component-delete-confirm]');
+    expect(sent(files, DELETE).map(call => call.query)).toEqual([{ path: 'claude-code/hooks/guard.yaml', etag: 'e1' }]);
+  });
+
+  it('a profile that took the item since the page was read stops the delete', async () => {
+    const base = withHooks(guard());
+    const [first, ...rest] = base.profiles.profiles;
+    if (first === undefined) throw new Error('the fixture has a profile');
+    const machine = scriptedMachine({ catalog: base });
+    const files = withFiles(machine, { texts: { 'claude-code/hooks/guard.yaml': HOOKS } });
+    const root = await open(machine, files);
+    await click(root, '[data-built-from="hooks"]');
+    await click(root, '[data-component-row="hooks/guard"]');
+    await click(root, '[data-component-delete]');
+    machine.catalog = {
+      ...base,
+      profiles: { ...base.profiles, profiles: [{ ...first, layers: [...first.layers, 'hooks/guard'] }, ...rest] },
+    };
+    await click(root, '[data-component-delete-confirm]');
+    expect(text(root, '[data-component-delete-refused]')).toBe(
+      `Nothing was deleted. ${first.name} has it now. Remove it there first.`,
+    );
+    expect(sent(files, DELETE)).toEqual([]);
   });
 
   it('a delete that is held says that the item stays in effect until it is confirmed', async () => {

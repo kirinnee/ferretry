@@ -46,6 +46,10 @@ const ConfigFilePutResultSchema = z.looseObject({
 });
 export type ConfigFilePutResult = z.infer<typeof ConfigFilePutResultSchema>;
 
+/** What a removal did: `removed` (gone now), or `pending` (still in effect, held for the owner's confirmation). */
+const ConfigFileRemoveResultSchema = z.looseObject({ path: NonEmpty, outcome: z.enum(['removed', 'pending']) });
+export type ConfigFileRemoveResult = z.infer<typeof ConfigFileRemoveResultSchema>;
+
 const ConfigConfirmResultSchema = z.looseObject({ path: NonEmpty, confirmed: z.boolean() });
 
 /** The body of a `422 config_invalid` refusal: its sentence and the located issues. */
@@ -73,10 +77,13 @@ export async function writeConfigFile(
   return ConfigFilePutResultSchema.parse(await client.call('PUT /v1/config/file', { body: { path, text, etag } }));
 }
 
-/** Removes one file at the version just read; the daemon refuses one that moved since, and a removal that loosens is held. */
-export async function removeConfigFile(client: RuntimesClient, path: string): Promise<ConfigFilePutResult> {
-  const { etag } = await readConfigFile(client, path);
-  return ConfigFilePutResultSchema.parse(await client.call('DELETE /v1/config/file', { query: { path, etag } }));
+/** Removes one file at the version it was read at; the daemon refuses one that moved since, and a removal that loosens is held. */
+export async function removeConfigFile(
+  client: RuntimesClient,
+  path: string,
+  etag: string,
+): Promise<ConfigFileRemoveResult> {
+  return ConfigFileRemoveResultSchema.parse(await client.call('DELETE /v1/config/file', { query: { path, etag } }));
 }
 
 /** What an error says, as one sentence — or that the machine did not answer. */
