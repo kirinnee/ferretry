@@ -29,6 +29,14 @@ export const waitingCards = (cards: readonly RequestCard[]): readonly (RequestCa
     .filter((card): card is RequestCard & { readonly ask: string } => card.pending && card.ask !== undefined)
     .sort((a, b) => a.rank - b.rank || b.raisedAt.localeCompare(a.raisedAt) || a.key.localeCompare(b.key));
 
+/**
+ * How many of the `others` the machine counts (asks on the owner that are no question and no notice) no card here explains. Only a
+ * card that is DRAWN and COUNTED explains one: a card already answered is no line, and a card raised as a notice (a phone approval)
+ * is not in the count, so taking either away would hide a ferret that waits.
+ */
+export const unexplainedBy = (cards: readonly RequestCard[], others: number): number =>
+  Math.max(0, others - waitingCards(cards).filter(card => card.raisedAsNotice !== true).length);
+
 export function homeRequestLines(cards: readonly RequestCard[]): readonly HomeRequestLine[] {
   const waiting = waitingCards(cards);
   const shown: HomeRequestLine[] = waiting.slice(0, HOME_REQUEST_CAP).map(card => ({

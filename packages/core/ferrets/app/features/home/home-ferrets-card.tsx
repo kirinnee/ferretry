@@ -9,7 +9,7 @@
 import { daemonHomeHref, useAppHook } from '@ferretry/app';
 import { EmptyFerret, Loading, RouteLink, StaleMark, Button } from '@ferretry/app/ui';
 import { HomeCard } from '@ferretry/app';
-import { memo, useMemo } from 'react';
+import { memo, useEffect, useMemo } from 'react';
 import {
   FERRETS_DOING_HOOK,
   FERRETS_NEEDS_YOU_HOOK,
@@ -17,6 +17,7 @@ import {
   isFerretsNeedsYou,
   type ListedFerret,
 } from '../../../contract/index.ts';
+import { ferretTitles } from '../../lib/ferret-title.ts';
 import { StatusMark } from '../../lib/status-mark.tsx';
 import type { LiveFerretsClient } from '../../lib/client.ts';
 import { ferretChatHref } from '../new-ferret/hrefs.ts';
@@ -72,6 +73,12 @@ export function HomeFerretsCard({ client }: { readonly client: LiveFerretsClient
   const { read, locked, unlock, retry } = useFerretList(client, wanted);
   const now = useNow();
   const ferrets = read.kind === 'ready' ? read.ferrets : undefined;
+  // The list is read once on the page: whoever draws a ferret's name (Agenda's lines) gets it from here, with no read of its own.
+  const named = isFerretsNeedsYou(provided) ? provided.named : undefined;
+  useEffect(() => {
+    if (ferrets === undefined || named === undefined) return;
+    named(new Map(ferrets.map(ferret => [ferret.id, ferretTitles(ferret).title])));
+  }, [ferrets, named]);
   // Who needs a "what it does" line: the working ferrets among the rows on screen that do not wait on the person.
   const first = useMemo(
     () => (ferrets === undefined ? undefined : homeFerrets(ferrets, needing, new Map(), now)),

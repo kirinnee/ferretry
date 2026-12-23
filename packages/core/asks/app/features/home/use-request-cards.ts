@@ -5,25 +5,47 @@
  * modal's own 3-second poll is for a card on screen, not for a page.
  */
 import { type RequestCard, type RequestKind, useRequestKinds } from '@ferretry/app';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { listKind } from '../requests/kind-reads.ts';
 
 export type RequestCardsRead =
   | { readonly status: 'reading' }
-  | { readonly status: 'ready'; readonly cards: readonly RequestCard[] }
-  /** Every kind that was asked failed its first read. */
+  /**
+   * Cards that exist are shown at once, whatever the other kinds are doing. `unchecked` is how many kinds could NOT be read (their
+   * cards, if any, are not here): a page that says "nothing" never counts them as none. 0 when every kind answered.
+   */
+  | { readonly status: 'ready'; readonly cards: readonly RequestCard[]; readonly unchecked: number }
+  /** No card to show, and at least one kind could not be read (none is still being read). */
   | { readonly status: 'failed' };
 
-interface KindState {
+/**
+ * What the kinds, as they stand, say. With a card it is "ready" at once; with none it is reading while any kind is still being read,
+ * failed when one could not be read, and an empty "ready" only when EVERY kind answered with none.
+ */
+export function readOf(states: readonly KindState[]): RequestCardsRead {
+  if (states.length === 0) return { status: 'ready', cards: [], unchecked: 0 };
+  const cards = states.flatMap(state => state.cards ?? []);
+  const unchecked = states.filter(state => state.failed).length;
+  if (cards.length > 0) return { status: 'ready', cards, unchecked };
+  if (states.some(state => state.cards === undefined && !state.failed)) return { status: 'reading' };
+  return unchecked > 0 ? { status: 'failed' } : { status: 'ready', cards: [], unchecked: 0 };
+}
+
+export interface KindState {
   cards: readonly RequestCard[] | undefined;
   failed: boolean;
   inFlight: boolean;
   dirty: boolean;
 }
 
-export function useRequestCards(daemon: string, enabled: boolean): RequestCardsRead {
+export function useRequestCards(
+  daemon: string,
+  enabled: boolean,
+): RequestCardsRead & { /** Reads the kinds that failed once more. */ readonly retry: () => void } {
   const kinds = useRequestKinds(daemon);
   const [read, setRead] = useState<RequestCardsRead>({ status: 'reading' });
+  const again = useRef<() => void>(() => undefined);
+  const retry = useCallback(() => again.current(), []);
   useEffect(() => {
     if (!enabled) {
       setRead({ status: 'reading' });
@@ -33,18 +55,7 @@ export function useRequestCards(daemon: string, enabled: boolean): RequestCardsR
     let alive = true;
     const publish = (): void => {
       if (!alive) return;
-      const all = [...states.values()];
-      if (all.length === 0) {
-        setRead({ status: 'ready', cards: [] });
-        return;
-      }
-      const answered = all.filter(state => state.cards !== undefined);
-      if (answered.length === 0) {
-        setRead(all.every(state => state.failed) ? { status: 'failed' } : { status: 'reading' });
-        return;
-      }
-      // A kind that has not answered yet (or failed) shows nothing of its own and holds nobody else back.
-      setRead({ status: 'ready', cards: answered.flatMap(state => state.cards ?? []) });
+      setRead(readOf([...states.values()]));
     };
     const readKind = (kind: RequestKind, fresh = true): void => {
       const state = states.get(kind) as KindState;
@@ -74,10 +85,14 @@ export function useRequestCards(daemon: string, enabled: boolean): RequestCardsR
     const stops = kinds.map(kind => kind.subscribe?.(() => readKind(kind)));
     for (const kind of kinds) readKind(kind, false);
     publish();
+    again.current = () => {
+      for (const [kind, state] of states) if (state.failed) readKind(kind, true);
+    };
     return () => {
       alive = false;
+      again.current = () => undefined;
       for (const stop of stops) stop?.();
     };
   }, [kinds, enabled]);
-  return read;
+  return { ...read, retry };
 }

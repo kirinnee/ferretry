@@ -164,6 +164,7 @@ export function signInRequestKind(client: KindClient, addKey?: AccountsPasskeys[
             key: each.row.ask,
             ask: each.row.ask,
             pending: true,
+            ...(each.row.type === 'notice' ? { raisedAsNotice: true as const } : {}),
             rank: requestRank(each.ref.kind),
             raisedAt: each.row.at,
             title: REQUEST_TITLE[each.ref.kind],

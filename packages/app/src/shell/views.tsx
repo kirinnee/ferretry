@@ -468,9 +468,25 @@ const NO_VERSION = () => 0;
  * plugin). False outside a shell. A screen that WANTS the blocked line uses {@link useSlotHasPanels} and `PanelSlot`.
  */
 export function useSlotHasUsablePanels(daemon: string, slot: string): boolean {
+  return useSlotPanelUsable(daemon, slot);
+}
+
+/**
+ * Whether the layout places a panel in `slot` AND its plugin may run on `daemon`, for ONE plugin's panel (`plugin`, and its `id`
+ * when given): what a line that is drawn elsewhere on the page asks before it leaves its own copy out ("said once", only when the one
+ * that says it can be drawn). Re-reads when the runtime changes. False outside a shell.
+ */
+export function useSlotPanelUsable(daemon: string, slot: string, plugin?: string, id?: string): boolean {
   const shell = useOptionalShell();
   useSyncExternalStore(shell?.runtime.subscribe ?? NEVER_CHANGES, shell?.runtime.version ?? NO_VERSION);
   if (shell === null) return false;
   const { runtime, plan } = shell;
-  return plan.panels(slot).some(panel => runtime.blockedLine(daemon, panel.plugin) === undefined);
+  return plan
+    .panels(slot)
+    .some(
+      panel =>
+        (plugin === undefined || panel.plugin === plugin) &&
+        (id === undefined || panel.id === id) &&
+        runtime.blockedLine(daemon, panel.plugin) === undefined,
+    );
 }

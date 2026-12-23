@@ -41,8 +41,8 @@ const card = (key: string, patch: Partial<RequestCard> = {}): RequestCard => ({
 /** A card the modal cannot be told to open: it names no ask. */
 const withoutAsk = ({ ask: _ask, ...rest }: RequestCard): RequestCard => rest;
 
-function Register({ kind }: { readonly kind: RequestKind }) {
-  useRegisterRequestKind(DAEMON, 'fake', kind);
+function Register({ kind, name = 'fake' }: { readonly kind: RequestKind; readonly name?: string }) {
+  useRegisterRequestKind(DAEMON, name, kind);
   return null;
 }
 const Total = () => {
@@ -60,7 +60,7 @@ const settle = async (): Promise<void> => {
 const NO_QUESTIONS = summaryOf({});
 
 const draw = async (
-  kind: RequestKind | undefined,
+  kind: RequestKind | readonly RequestKind[] | undefined,
   provided: Record<string, unknown> = {},
   summary: ReturnType<typeof summaryOf> | 'none' | 'polled' = NO_QUESTIONS,
 ) => {
@@ -73,7 +73,9 @@ const draw = async (
       <RouterProvider screens={[{ plugin: 'asks', id: 'asks', path: 'asks', label: 'Waiting on you' }]}>
         <NeedsBoard>
           <Total />
-          {kind === undefined ? null : <Register kind={kind} />}
+          {kind === undefined
+            ? null
+            : [kind].flat().map((each, at) => <Register key={String(at)} kind={each} name={`fake${String(at)}`} />)}
           <HomeNeeds daemon={DAEMON} />
         </NeedsBoard>
       </RouterProvider>
@@ -284,16 +286,53 @@ describe('the questions of the ferrets (Agenda off)', () => {
     const view = await draw(
       listing([card('1', { title: 'Type the password' })]),
       {},
-      summaryOf({ input: 1, form: 1, task: 2, permission: 1, notice: 4, agenda: 1 }),
+      summaryOf({ input: 1, form: 1, notice: 4 }),
     );
     expect(view.titles()).toEqual(['1 question waits for you', 'Type the password']);
     expect(view.total()).toBe('2|read|');
   });
 
-  it('counts nothing when the only asks are cards, sign-ins, prompts and notices', async () => {
-    const view = await draw(listing([]), {}, summaryOf({ input: 2, task: 1, permission: 1, notice: 2 }));
-    expect(view.titles()).toEqual([]);
-    expect(view.total()).toBe('0|read|');
+  it('says so when a ferret waits at a permission prompt or dialog (kind task): never 0', async () => {
+    const view = await draw(listing([]), {}, summaryOf({ task: 1 }));
+    expect(view.titles()).toEqual(['1 more thing waits for you']);
+    expect(view.total()).toBe('1|read|');
+    const button = [...view.root.querySelectorAll('button')].find(each => each.textContent === 'Open');
+    await interact(() => must(button, 'the Open button').click());
+    expect(window.location.pathname).toBe('/d/alpha/asks');
+  });
+
+  it('counts only what no card explains: two cards explain the codes and sign-ins, a prompt and a permission remain', async () => {
+    const view = await draw(
+      listing([card('1', { title: 'Type the code' }), card('2', { title: 'Approve the sign-in' })]),
+      {},
+      summaryOf({ input: 1, task: 2, permission: 1, notice: 3 }),
+    );
+    expect(view.titles()).toEqual(['2 more things wait for you', 'Approve the sign-in', 'Type the code']);
+    expect(view.total()).toBe('3|read|');
+  });
+
+  it('lets no card hide a waiting ferret that the card does not explain: one already answered, one raised as a notice', async () => {
+    const answered = await draw(listing([card('1', { pending: false })]), {}, summaryOf({ task: 1 }));
+    expect(answered.titles()).toEqual(['1 more thing waits for you']);
+    expect(answered.total()).toBe('1|read|');
+    await mounted?.unmount();
+    const phone = await draw(
+      listing([card('1', { title: 'Approve on your phone', raisedAsNotice: true })]),
+      {},
+      summaryOf({ task: 1, notice: 1 }),
+    );
+    expect(phone.titles()).toEqual(['1 more thing waits for you', 'Approve on your phone']);
+    expect(phone.total()).toBe('2|read|');
+  });
+
+  it('counts nothing when the only asks are cards that the page draws and notices that ask nothing', async () => {
+    const view = await draw(listing([card('1')]), {}, summaryOf({ input: 1, notice: 2 }));
+    expect(view.titles()).toEqual(['Card 1']);
+    expect(view.total()).toBe('1|read|');
+    await mounted?.unmount();
+    const notices = await draw(listing([]), {}, summaryOf({ notice: 2, topic: 1 }));
+    expect(notices.titles()).toEqual([]);
+    expect(notices.total()).toBe('0|read|');
   });
 
   it('is no all-clear when the object is not there: failed, never 0', async () => {
@@ -330,5 +369,53 @@ describe('the questions of the ferrets (Agenda off)', () => {
     expect(view.titles()).toEqual([]);
     expect(view.total()).toBe('0|read|');
     expect(view.sync.followed).toEqual([]);
+  });
+});
+
+describe('several kinds of request cards', () => {
+  const never: RequestKind = { list: () => new Promise(() => undefined) };
+  const broken: RequestKind = { list: () => Promise.reject(new Error('no')) };
+
+  it('one kind that answered with none does not make an all-clear while another is still reading', async () => {
+    const view = await draw([listing([]), never]);
+    expect(view.total()).toBe('0|reading|');
+  });
+
+  it('one kind that answered with none does not make an all-clear when another failed', async () => {
+    const view = await draw([listing([]), broken]);
+    expect(view.total()).toBe('0|read|requests');
+  });
+
+  it('shows the cards that exist at once while another kind is still reading', async () => {
+    const view = await draw([listing([card('1', { title: 'Type the password' })]), never]);
+    expect(view.titles()).toEqual(['Type the password']);
+    expect(view.total()).toBe('1|read|');
+  });
+
+  it('shows the cards AND says what could not be checked when one kind failed', async () => {
+    const view = await draw(
+      [listing([card('1', { title: 'Type the password' })]), broken],
+      {},
+      summaryOf({ input: 1, task: 1 }),
+    );
+    expect(view.titles()).toEqual(['Type the password', 'Some requests could not be checked']);
+    expect(view.total()).toBe('2|read|');
+  });
+
+  it('reads the failed kind again when the person asks, and the line goes when it answers', async () => {
+    let answer: 'fail' | 'ok' = 'fail';
+    const flaky: RequestKind = {
+      list: async () => {
+        if (answer === 'fail') throw new Error('no');
+        return [card('2', { title: 'Approve the sign-in' })];
+      },
+    };
+    const view = await draw([listing([card('1', { title: 'Type the password' })]), flaky]);
+    expect(view.titles()).toContain('Some requests could not be checked');
+    answer = 'ok';
+    const button = [...view.root.querySelectorAll('button')].find(each => each.textContent === 'Try again');
+    await interact(() => must(button, 'the Try again button').click());
+    await settle();
+    expect(view.titles()).toEqual(['Approve the sign-in', 'Type the password']);
   });
 });

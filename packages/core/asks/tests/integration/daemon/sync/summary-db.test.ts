@@ -1,7 +1,7 @@
 import { afterAll, expect, test } from 'bun:test';
 import { AGENDA_COUNT_SQL, AsksSummaryDb } from '../../../../daemon/adapters/store/summary-db.ts';
 import { AgendaSummarySource, AGENDA_OBJECT } from '../../../../daemon/lib/sync/agenda-summary.ts';
-import { questionsOf } from '../../../../app/features/home/use-question-count.ts';
+import { countsOf } from '../../../../app/features/home/use-question-count.ts';
 import { asksRig } from '../../../support/daemon/asks-db-rig.ts';
 
 let clock = '2026-12-01T00:00:00.000Z';
@@ -101,11 +101,9 @@ test("the first page counts only the owner's QUESTIONS: a card, a sign-in task, 
   });
   await source.load();
   const page = source.snapshot(AGENDA_OBJECT, 10_000)?.page as { kinds: Record<string, number> };
-  // What Conversation raises a question as (a form, or a reply when no form holds it) is counted; the rest is not.
+  // Conversation raises a question as a form (or a reply when no form holds it); a prompt it stopped at is a task.
   expect(page.kinds).toMatchObject({ form: 1, reply: 1, yesno: 3, permission: 1, task: 1, notice: 2 });
-  const asked = questionsOf({
-    owner: 1,
-    kinds: Object.fromEntries(Object.entries(page.kinds).filter(([k]) => ['form', 'reply'].includes(k))),
-  });
-  expect(asked).toBe(2);
+  // What the first page makes of it: questions (form, reply, yesno here) and the other asks that are not notices (a prompt a
+  // ferret stopped at is `task`, a permission is `permission`): never 0 while those wait.
+  expect(countsOf({ owner: 8, kinds: page.kinds })).toEqual({ questions: 5, others: 2 });
 });

@@ -126,6 +126,26 @@ describe('Ferrets now', () => {
     expect(counts(parked)['Ask you']).toBe('1');
   });
 
+  it('hands the names its list shows to the provider of needs-you, so nobody else reads the list to name a ferret', async () => {
+    const nobody = new Map<string, FerretNeedsYou>();
+    const told: ReadonlyMap<string, string>[] = [];
+    const hook: FerretsNeedsYou = {
+      subscribe: () => () => undefined,
+      watch: () => () => undefined,
+      needing: () => nobody,
+      named: titles => void told.push(titles),
+    };
+    const list = listDaemon([
+      summary('mxzjpc0z-3c708977', { title: 'Fix the login redirect loop', state: 'working', stateAt: ago(MIN) }),
+      summary('plain', { state: 'idle', stateAt: ago(2 * MIN) }),
+    ]);
+    await draw(list.client, hook);
+    expect(list.reads).toBe(1);
+    expect(told.at(-1)?.get('mxzjpc0z-3c708977')).toBe('Fix the login redirect loop');
+    // A ferret with no title is called what the list calls it.
+    expect(told.at(-1)?.get('plain')).toBe('home-manager');
+  });
+
   it('draws six rows for thirty ferrets, with every one counted', async () => {
     const root = await draw(
       listDaemon(
