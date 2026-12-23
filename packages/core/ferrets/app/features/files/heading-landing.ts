@@ -12,13 +12,21 @@ export const HEADING_WAIT_MS = 10_000;
 
 const HEADINGS = 'h1,h2,h3,h4,h5,h6,[data-demoted-heading]';
 
-/** The heading whose id is `id` (the slug the link wrote, any case), or null. */
-export const findHeading = (pane: ParentNode, id: string): Element | null => {
-  const lower = id.toLowerCase();
+/**
+ * A drawn heading's id is the document's own prefix and then its slug (`dh-_r_0_-setup-steps`, `dh-1a2b3c-setup-steps`): the prefix is
+ * `dh-`, one run with no hyphen, and a hyphen, so what a link wrote (`#setup-steps`) is what follows it. An id with no such prefix
+ * (the shell's Markdown) is its own slug.
+ */
+const slugOf = (id: string): string => id.replace(/^dh-[^-]*-/u, '');
+
+/** The heading whose slug is `slug` (what the link wrote; the exact case first, any case second), or null. */
+export const findHeading = (pane: ParentNode, slug: string): Element | null => {
+  const lower = slug.toLowerCase();
   let loose: Element | null = null;
   for (const heading of pane.querySelectorAll(HEADINGS)) {
-    if (heading.id === id) return heading;
-    if (loose === null && heading.id.toLowerCase() === lower) loose = heading;
+    const own = slugOf(heading.id);
+    if (own === slug) return heading;
+    if (loose === null && own.toLowerCase() === lower) loose = heading;
   }
   return loose;
 };

@@ -20,9 +20,11 @@ const page = (...ids: string[]): HTMLDivElement => {
 
 describe('findHeading', () => {
   it('finds the heading with that id, by its exact slug first and by its case second, and nothing else', () => {
-    const pane = page('intro', 'Setup-Steps');
-    expect(findHeading(pane, 'intro')?.id).toBe('intro');
-    expect(findHeading(pane, 'setup-steps')?.id).toBe('Setup-Steps');
+    const pane = page('dh-_r_0_-intro', 'dh-1a2b3c-Setup-Steps', 'plain-slug');
+    expect(findHeading(pane, 'intro')?.id).toBe('dh-_r_0_-intro');
+    expect(findHeading(pane, 'plain-slug')?.id).toBe('plain-slug');
+    expect(findHeading(pane, 'setup-steps')?.id).toBe('dh-1a2b3c-Setup-Steps');
+    expect(findHeading(pane, 'steps')).toBeNull();
     expect(findHeading(pane, 'missing')).toBeNull();
     const paragraph = document.createElement('p');
     paragraph.id = 'plain';
@@ -66,17 +68,17 @@ describe('useHeadingLanding', () => {
     const { Probe, scrolled, pane } = rig();
     const request = { id: 'intro' };
     const view = await mount(<Probe request={request} ready={false} />);
-    pane().appendChild(page('intro').firstElementChild as Element);
+    pane().appendChild(page('dh-_r_0_-intro').firstElementChild as Element);
     await interact(() => view.render(<Probe request={request} ready />));
     await settle();
-    expect(scrolled).toEqual(['intro']);
+    expect(scrolled).toEqual(['dh-_r_0_-intro']);
     await interact(() => view.render(<Probe request={request} ready />));
     await settle();
-    expect(scrolled).toEqual(['intro']);
+    expect(scrolled).toEqual(['dh-_r_0_-intro']);
     // Asking again (a new request for the same heading) lands again.
     await interact(() => view.render(<Probe request={{ id: 'intro' }} ready />));
     await settle();
-    expect(scrolled).toEqual(['intro', 'intro']);
+    expect(scrolled).toEqual(['dh-_r_0_-intro', 'dh-_r_0_-intro']);
     await view.unmount();
   });
 
@@ -85,9 +87,9 @@ describe('useHeadingLanding', () => {
     const view = await mount(<Probe request={{ id: 'later' }} ready />);
     await settle();
     expect(scrolled).toEqual([]);
-    await interact(async () => pane().appendChild(page('later').firstElementChild as Element));
+    await interact(async () => pane().appendChild(page('dh-_r_0_-later').firstElementChild as Element));
     await settle();
-    expect(scrolled).toEqual(['later']);
+    expect(scrolled).toEqual(['dh-_r_0_-later']);
     await view.unmount();
   });
 
@@ -95,7 +97,7 @@ describe('useHeadingLanding', () => {
     const { Probe, scrolled, pane } = rig();
     const view = await mount(<Probe request={{ id: 'nope' }} ready />);
     await interact(() => new Promise<void>(resolve => setTimeout(resolve, 120)));
-    await interact(async () => pane().appendChild(page('nope').firstElementChild as Element));
+    await interact(async () => pane().appendChild(page('dh-_r_0_-nope').firstElementChild as Element));
     await settle();
     expect(scrolled).toEqual([]);
     await view.unmount();
@@ -104,7 +106,7 @@ describe('useHeadingLanding', () => {
   it('does nothing while the text is not drawn as Markdown', async () => {
     const { Probe, scrolled, pane } = rig();
     const view = await mount(<Probe request={{ id: 'intro' }} ready={false} />);
-    pane().appendChild(page('intro').firstElementChild as Element);
+    pane().appendChild(page('dh-_r_0_-intro').firstElementChild as Element);
     await settle();
     expect(scrolled).toEqual([]);
     await view.unmount();
