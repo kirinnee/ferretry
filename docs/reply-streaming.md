@@ -213,7 +213,8 @@ reads it, so a reader that joins mid-draft never needs a `from: 0` of its own.
 
 The draft is drawn as the last assistant message until the transcript holds a message that **covers** it: an assistant
 message after the turn's last user message (or a send of theirs still landing) that the chat did NOT already hold when it first
-held the draft, that no other draft covered, and whose text, reduced to lowercase letters and digits, starts with the draft's
+held the draft, that no other draft covered, and whose text, reduced to lowercase letters and digits (a link's address and a
+fence row's marks and language are left out first: a terminal draws neither), starts with the draft's
 first 60 such characters (a draft with fewer than 60 is covered only by a message that reduces to exactly the same text). The draft
 goes in the same render the real message appears, so there is no duplicate, no
 flicker and nothing lost.
@@ -229,11 +230,25 @@ it already opens a new turn the chat cannot see, so a send held after it has an 
 once, kept in draw memory and persisted on this device until the echo lands.
 
 A draft that ended and is never covered (an interrupted turn) goes 10 s after its end or when the
-next user message appears.
+next user message appears. It also goes when a newer reply appears that did not match its words, unless that reply is another
+draft's or was already on screen when the chat first held this one.
+
+**Words once shown stay until their message replaces them, in the same place:**
+
+- **The next block starts first.** When the stream goes on to the next block of the same turn before the transcript brings the
+  message of the one before it, the earlier draft stays above the new one, by the same rules as an ended draft. Such a row, and a
+  draft whose stream dropped, is drawn and not offered to other plugins: it can lack its last characters, and Voice would take it for finished. Its message,
+  when it comes, is what Voice reads.
+- **The person's own message is late.** A message the daemon has proved delivered, but whose transcript row this device does
+  not have yet, is what the next draft answers, typed or spoken: that draft, and the turn's later blocks, are drawn below it.
+- **The stream drops.** The draft stays on screen. The reopened stream names it again from its start (`from: 0`), or says nothing
+  about it for 2 s after its first frame, and then it ended while the stream was away. The person's next message in the
+  transcript also ends it. Only a refusal clears it at once.
 
 ## Voice
 
-The message that covered a draft carries the draft's row id as its `speechId`, and Voice's reader keys every row by
+The message that covered a draft is the same row on screen as the draft, redrawn in place: a new row would show its raw
+text until it is read. The first words of a draft do show as raw text for a frame or two, in the type of the read document. It carries the draft's row id as its `speechId`, and Voice's reader keys every row by
 `speechId ?? id`. So the `<voice>` lines a draft closed are spoken while it grows, and the real message does not speak them
 again. The unclosed answer is said once at turn end, as before (`docs/voice/reply-voice.md`).
 

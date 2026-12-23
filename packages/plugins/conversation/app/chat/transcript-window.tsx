@@ -11,7 +11,7 @@ import {
 } from 'react';
 import { TranscriptPiece } from './transcript-piece.tsx';
 import { TranscriptPieces, type TranscriptSettledPiece } from './transcript-pieces.ts';
-import type { AgentRunMark, TranscriptItem } from './transcript-entries.ts';
+import { screenIdOf, type AgentRunMark, type TranscriptItem } from './transcript-entries.ts';
 import { CompactionStrip } from './compaction-card.tsx';
 import { STAGED_MARKER_CLASS } from './transcript-staging.ts';
 
@@ -49,7 +49,7 @@ const Chunk = memo(function Chunk({ piece, last, lastAssistant, stripAt, compact
   return (
     <div className="fy-transcript-piece" data-transcript-piece={piece.id} ref={box}>
       {piece.items.map((item, index) => (
-        <Fragment key={item.entry.id}>
+        <Fragment key={screenIdOf(item.entry)}>
           {stripAt === index && compaction !== undefined ? <CompactionStrip compaction={compaction} /> : null}
           <TranscriptPiece
             {...shared}
