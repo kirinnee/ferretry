@@ -209,9 +209,9 @@ async function ferretOf(client: Client, made: Made): Promise<string | undefined>
 
 /**
  * Takes away what a try made; what is gone already counts as taken away. False when the machine could not do it now (it did not answer, or it
- * refused): nothing is taken for gone that was not seen to be.
+ * refused): nothing is taken for gone that was not seen to be. `own`: ferrets of other tries that are still to be ended.
  */
-export async function undo(client: Client, made: Made): Promise<boolean> {
+export async function undo(client: Client, made: Made, own: readonly string[] = []): Promise<boolean> {
   try {
     if (made.flow !== undefined)
       await client
@@ -224,11 +224,12 @@ export async function undo(client: Client, made: Made): Promise<boolean> {
     if (ferret !== undefined)
       await client.call('POST /v1/ferrets/:ferretId/stop', { params: { ferretId: ferret }, body: {} });
     if (made.login !== undefined) {
-      const others = FerretsSchema.parse(await client.call('GET /v1/ferrets', { quiet: true })).some(
+      const others = FerretsSchema.parse(await client.call('GET /v1/ferrets', { quiet: true })).filter(
         other => other.id !== ferret && other.login === made.login && other.state !== 'stopped',
       );
+      if (others.some(other => own.includes(other.id))) return false;
       // The person already works with this login somewhere else: it is theirs now, and so is its key.
-      if (others) return true;
+      if (others.length > 0) return true;
       // The key goes only once its login is gone: a login left without its key could not even say why.
       if ((await loginsOf(client)).some(login => login.id === made.login))
         await changeLogin(client, { kind: 'login.remove', id: made.login });
