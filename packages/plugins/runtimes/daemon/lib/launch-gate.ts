@@ -38,6 +38,8 @@ import { launchCompactAt, launchContextWindow, type ModelWindows } from './launc
 /** What the launch gate needs of one published runtime. */
 interface RuntimeLaunchFacts {
   readonly kind: HarnessKind;
+  /** The login the row was made for. */
+  readonly login?: string;
   /** Where ferrets on this account compact, in tokens, when the manifest names a number (`auto` is absent). */
   readonly compactAt?: number;
   /** Why an AUTO launch of it alone is refused (the account's `autoRefusal`); absent when none is. */
@@ -146,8 +148,11 @@ export class LaunchGate {
       if (refusal !== undefined) return { allow: false, reason: refusal };
     }
     if (input.harness !== CLAUDE_CODE) return { allow: true };
-    // A row of ANOTHER tool holds no name for this one (its login ran Codex until Claude Code came): the same as no row.
-    if (facts?.kind !== kindOrUndefined(input.harness) && (await this.#wouldGuess(input.login))) {
+    // A row of ANOTHER tool holds no name for this one (its login ran Codex until Claude Code came): the same as no row. A row
+    // made for ANOTHER login (its file was edited and is not published yet) holds that login's names, or none.
+    const moved = facts?.login !== undefined && input.login !== undefined && facts.login !== input.login;
+    const unnamed = moved || facts?.kind !== kindOrUndefined(input.harness);
+    if ((moved && facts?.modelEnv !== undefined) || (unnamed && (await this.#wouldGuess(input.login)))) {
       this.deps.unpublished?.publishSoon();
       return {
         allow: false,

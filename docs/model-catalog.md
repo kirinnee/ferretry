@@ -117,10 +117,11 @@ catalog, when another published catalog or local model list is in effect (`login
 configuration files are reloaded. A manifest that would read the same is left alone.
 
 **The first moment after a start.** The published rows stand as they are until the published catalog has been read, 3 seconds
-at the most: until then only the built-in catalogs are known, and they may name models the login does not have. Whatever asks
-for a publish meanwhile (an edited file, a runtime with no row yet, a login that moved, a tool install) is published at its end,
-and a start of a runtime with no row is refused in a sentence until then. A home with no manifest, or one that cannot be read,
-is published at once.
+at the most: until then only the built-in catalogs are known, and they may name models the login does not have. Whatever the
+daemon would publish by itself meanwhile (an edited file, a runtime with no row yet, a login that moved, a budget pause) is
+published at its end, and a start is refused in a sentence until then when its runtime has no row, or a row of another login.
+What a person does and waits for (an Apply, a tool install) is published at once, and the end puts its rows right. So is a home
+with no manifest, or one that cannot be read.
 
 ## Codex's own picker
 

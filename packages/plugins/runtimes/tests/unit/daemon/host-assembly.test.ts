@@ -205,7 +205,7 @@ describe('launchFactsSource', () => {
     return launchFactsSource(await kernelWith(files));
   }
 
-  const EXPECTED_FACTS = { kind: 'claude', windows: { defaultModel: 'm', models: [{ id: 'm' }] } };
+  const EXPECTED_FACTS = { kind: 'claude', login: 'c', windows: { defaultModel: 'm', models: [{ id: 'm' }] } };
 
   it('should publish the kind and the model windows of a runtime, by name or by id, and nothing of its environment', async () => {
     const facts = await source({ 'manifest.json': JSON.stringify(claudeManifest) });

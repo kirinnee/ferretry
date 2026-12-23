@@ -75,7 +75,7 @@ import { runtimeStartAnswer } from './lib/service/runtime-start-answer.ts';
 import { startByLabel } from './lib/service/start-by-label.ts';
 import { DisableExpiryWatch, earliestExpiry, keepUnpublished, runtimesBackOn } from './lib/service/disable-expiry.ts';
 import { loginUsers } from './lib/service/login-users.ts';
-import { FIRST_MOMENT_MS, FirstMoment, type Published, publishedCatalogRead } from './lib/service/first-moment.ts';
+import { FIRST_MOMENT_MS, FirstMoment, publishedCatalogRead } from './lib/service/first-moment.ts';
 import { fleetFromFiles } from './lib/service/fleet-from-files.ts';
 import { createProfileLayers } from './lib/service/profile-layers.ts';
 import { createRuntimesApi } from './lib/service/runtimes-api.ts';
@@ -498,13 +498,11 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           // The fleet manifest and the wrappers are published again AT this instant (docs/disabling.md), under the
           // same exclusive section as every apply. A republish that cannot run (the model is not readable yet) is said
           // once and never stops the views from hearing it.
-          await firstMoment
-            .whole(async () => await assembly.catalog.republish?.())
-            .catch((error: unknown) => {
-              ctx.kernel.log.warn(
-                `a login or runtime switched off until a time came back on, but the fleet could not be published again: ${error instanceof Error ? error.message : String(error)}`,
-              );
-            });
+          await assembly.catalog.republish?.().catch((error: unknown) => {
+            ctx.kernel.log.warn(
+              `a login or runtime switched off until a time came back on, but the fleet could not be published again: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          });
           const now = clock.nowMs();
           const after = expiredUpTo;
           expiredUpTo = now;
@@ -554,23 +552,20 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
         },
       });
       // A tool that has come since a login was saved gives that login a runtime, and no file moved. Never rejects.
-      const publishMissing = async (): Promise<Published | undefined> => {
+      const publishMissing = async (awaited: boolean): Promise<void> => {
         watchOwners();
-        return await assembly.catalog.publishMissing?.().catch((error: unknown) => {
+        await assembly.catalog.publishMissing?.(awaited).catch((error: unknown) => {
           ctx.kernel.log.warn(
             `a runtime whose tool is here now could not be published: ${error instanceof Error ? error.message : String(error)}`,
           );
-          return undefined;
         });
       };
-      // For one who answers a person when it is done.
-      const publishMissingWhole = async (): Promise<void> => await firstMoment.whole(publishMissing);
       // For one who does not wait. Asked again while it runs, it is the same one: whoever still misses a runtime asks again.
       let asked = false;
       const publishMissingSoon = (): void => {
         if (asked) return;
         asked = true;
-        void publishMissing().finally(() => {
+        void publishMissing(false).finally(() => {
           asked = false;
         });
       };
@@ -734,7 +729,12 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
       return {
         routes: {
           ...fleetCatalogRoutes(catalogForRoutes, ctx.kernel.log),
-          ...fleetSetupRoutes(assembly.setup, assembly.installProgress, publishMissingWhole, publishMissingSoon),
+          ...fleetSetupRoutes(
+            assembly.setup,
+            assembly.installProgress,
+            async () => await publishMissing(true),
+            publishMissingSoon,
+          ),
           ...ferretRuntimeRoutes(assembly.runtime ?? ctx.needs.ferrets.runtimeControl),
         },
         provides: {

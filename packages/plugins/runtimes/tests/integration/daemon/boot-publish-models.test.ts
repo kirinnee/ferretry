@@ -146,7 +146,7 @@ async function computer() {
         const value: unknown = Reflect.get(target, property);
         if (typeof value !== 'function') return value;
         if (property !== 'publishFromFiles' && property !== 'publishMissing') return value.bind(target);
-        return () => track(Promise.resolve(value.call(target)));
+        return (...asked: unknown[]) => track(Promise.resolve(value.apply(target, asked)));
       },
     });
     return { ...assembly, catalog };
@@ -213,6 +213,10 @@ async function computer() {
       host.emit(ModelsChanged, {});
       await quiet();
     },
+    /** A login of no other company: Claude Code picks the models by itself. */
+    addPlainLogin: () => {
+      logins.setLogins([key('glm'), key('own'), sampleLogin('plain')]);
+    },
     /** Logins has read a login's own model list, or the local models: it says so with the same event. */
     modelListRead: () => host.emit(ModelsChanged, {}),
     loginMoved: () => host.emit(LoginChanged, { loginId: 'glm' as never, change: 'edited' }),
@@ -228,23 +232,14 @@ async function computer() {
       ).toBe(200),
     damage: async () => await writeFile(manifestPath, '{"version":1,"gener'),
     quiet,
-    /** The daemon starts again on the same home, where Logins answers the release's own catalogs until it has read the published one. */
-    /** A person adds the runtime `my-second` in Settings: the change as they see it, then their Apply. */
-    propose: async (): Promise<string> => {
-      const change = {
-        kind: 'runtime.put',
-        name: 'my-second',
-        credential: 'own',
-        profile: 'mine',
-        create: true,
-        addAnother: true,
-      };
+    /** A person's change in Settings, as they see it before their Apply. */
+    propose: async (change: unknown): Promise<string> => {
       return (await host.request('POST', '/v1/runtimes/proposals', { body: { change } })).json<{ id: string }>().id;
     },
     apply: async (id: string): Promise<void> => {
       expect((await host.request('POST', `/v1/runtimes/proposals/${id}/apply`, { body: {} })).status).toBe(200);
-      await quiet();
     },
+    /** The daemon starts again on the same home, where Logins answers the release's own catalogs until it has read the published one. */
     restart: async (release: 'builtIn' | 'unaware' | 'none' = 'builtIn'): Promise<void> => {
       logins.setModelSources(known[release]);
       hosts.splice(hosts.indexOf(host), 1);
@@ -373,47 +368,80 @@ test('a runtime with no row yet waits for the end of the first moment, and the r
   expect((await it.start('my-second')).env).toMatchObject(PUBLISHED);
 });
 
-test('a tool installed in the first moment: the answer comes when its login has a runtime, and the first start works', async () => {
-  const it = await usedComputer();
-  const files = await it.files();
-  await it.restart();
-  await it.begin();
-  it.config.runtimes['my-second'] = { login: 'own', profile: 'mine' };
-  let answered = false;
+const SECOND = {
+  kind: 'runtime.put',
+  name: 'my-second',
+  credential: 'own',
+  profile: 'mine',
+  create: true,
+  addAnother: true,
+};
 
-  const answer = it.installTool().then(() => {
-    answered = true;
-  });
-  await Bun.sleep(300);
-  await it.pass(2_999);
-  expect({ answered, files: await it.files() }).toEqual({ answered: false, files });
+/** What a person does and waits for, each while `my-second` has no row yet: the last two find it in the owner's files. */
+const ACTS = {
+  'a runtime they add': async it => await it.apply(await it.propose(SECOND)),
+  'a login they rename': async it => {
+    it.config.runtimes['my-second'] = { login: 'own', profile: 'mine' };
+    await it.apply(await it.propose({ kind: 'credential.label', id: 'glm', label: 'Mine' }));
+  },
+  'a tool they install': async it => {
+    it.config.runtimes['my-second'] = { login: 'own', profile: 'mine' };
+    await it.installTool();
+  },
+} satisfies Record<string, (it: Awaited<ReturnType<typeof computer>>) => Promise<void>>;
 
-  await it.publishedRead();
-  await answer;
-  expect(await it.slots()).toEqual(['glm-5.3', 'glm-5.3', 'glm-5.3']);
-  expect((await it.start('my-second')).env).toMatchObject(PUBLISHED);
-});
-
-test.each(['before', 'after'] as const)(
-  'a change a person makes in the first moment and applies %s its end: the good rows are there once it has ended',
-  async when => {
+test.each(Object.entries(ACTS))(
+  'what a person does in the first moment is published when it answers, and the good rows are there after the end: %s',
+  async (_what, act) => {
     const it = await usedComputer();
     await it.restart();
     await it.begin();
-    const change = await it.propose();
-    if (when === 'before') {
-      await it.apply(change);
-      // Their own act does not wait: it is made of what is known now.
-      expect(await it.slots()).toEqual(['glm-5.4', 'glm-5.4', 'glm-5.4']);
-    }
+
+    await act(it);
+    // Their act does not wait: its rows are made of what is known now.
+    expect(await it.slots()).toEqual(['glm-5.4', 'glm-5.4', 'glm-5.4']);
+    expect((await it.start('my-second')).refused).toBeUndefined();
 
     await it.publishedRead();
-    if (when === 'after') await it.apply(change);
-
     expect(await it.slots()).toEqual(['glm-5.3', 'glm-5.3', 'glm-5.3']);
-    expect((await it.start('glm')).env).toMatchObject(PUBLISHED);
+    for (const runtime of ['glm', 'my-own', 'my-second'])
+      expect((await it.start(runtime)).env).toMatchObject(PUBLISHED);
   },
 );
+
+test('a change seen in the first moment and applied after its end: the edited file is published right after it, with the good rows', async () => {
+  const it = await usedComputer();
+  await it.restart();
+  await it.begin();
+  const change = await it.propose(SECOND);
+
+  await it.publishedRead();
+  await it.apply(change);
+  await it.quiet();
+
+  expect(await it.slots()).toEqual(['glm-5.3', 'glm-5.3', 'glm-5.3']);
+});
+
+test('a runtime moved to another login while the daemon was stopped does not start on the row of the old one', async () => {
+  const it = await usedComputer();
+  it.addPlainLogin();
+  it.config.runtimes['my-own'] = { login: 'plain', profile: 'mine' };
+  await it.restart();
+  await it.begin();
+
+  expect((await it.start('my-own')).refused).toContain('my-own was not started: its models are not ready yet');
+  expect((await it.start('glm')).env).toMatchObject(PUBLISHED);
+
+  await it.publishedRead();
+  expect((await it.start('my-own')).env).not.toHaveProperty('ANTHROPIC_MODEL');
+  // And back, from a login that names no model of its own.
+  it.config.runtimes['my-own'] = { login: 'own', profile: 'mine' };
+  await it.restart();
+  await it.begin();
+  expect((await it.start('my-own')).refused).toContain('my-own was not started: its models are not ready yet');
+  await it.publishedRead();
+  expect((await it.start('my-own')).env).toMatchObject(PUBLISHED);
+});
 
 test('the read ends after the 3 seconds: the built-in models are put right the moment it has', async () => {
   const it = await usedComputer();

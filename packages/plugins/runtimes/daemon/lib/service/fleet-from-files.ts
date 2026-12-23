@@ -7,11 +7,9 @@
  * stands in) is SAID once per run and never thrown: the kernel keeps the last good file in effect and the next change
  * publishes again. An unchanged fleet publishes nothing (`republish` answers `unchanged`).
  */
-import type { Published } from './first-moment.ts';
-
 export interface FleetFromFilesDeps {
   /** One publish from the files; answers what it did. Absent on a daemon whose catalogue cannot be opened. */
-  republish(): Promise<Published | undefined>;
+  republish(): Promise<'applied' | 'unchanged' | 'skipped' | undefined>;
   warn(message: string): void;
 }
 

@@ -391,6 +391,17 @@ describe('LaunchGate, a runtime nothing is published for', () => {
     should(await world(false, codex).gate.decide(START)).eql({ allow: true });
   });
 
+  it('should count a row made for another login as none, and never give its model names to this one', async () => {
+    const own = { ...FACTS, login: 'deepseek' } as never;
+    const other = { ...FACTS, login: 'glm' } as never;
+    const named = { ...FACTS, login: 'glm', modelEnv: { ANTHROPIC_MODEL: 'glm-5.3' } } as never;
+
+    should(await world(true, own).gate.decide(START)).eql({ allow: true });
+    should(await world(true, other).gate.decide(START)).eql(REFUSED);
+    should(await world(false, other).gate.decide(START)).eql({ allow: true });
+    should(await world(false, named).gate.decide(START)).eql(REFUSED);
+  });
+
   it('should ask nothing about a runtime that is published', async () => {
     const { gate, calls } = world(true, FACTS);
 

@@ -226,6 +226,7 @@ export function launchFactsSource(
           const modelEnv = launchModelEnvironment(account);
           return {
             kind: account.kind,
+            login: published.credential,
             ...(modelEnv === undefined ? {} : { modelEnv }),
             ...(typeof account.compactAt === 'number' ? { compactAt: account.compactAt } : {}),
             ...(account.autoRefusal === undefined ? {} : { autoRefusal: account.autoRefusal }),
@@ -514,7 +515,7 @@ export function fileAssembly(
   });
   const catalog: FleetCatalogServiceDeps = {
     ...unguarded,
-    rowsStand: () => firstMoment?.lasts === true,
+    rowsStand: async () => firstMoment?.lasts === true && (await unguarded.publishedManifest?.()) !== undefined,
     // What the last auto-resume pass after a restart did, for the Machine view; Ferrets keeps it (`null` before any pass).
     lastAutoResume: async () => {
       const report = await ctx.needs.ferrets.lastAutoResume?.();
