@@ -91,6 +91,8 @@ async function fixture(
     signIn?: 'machine';
     /** The login `key` drives Codex too. */
     codexToo?: true;
+    /** The login `key` drives this tool alone, so no Claude runtime comes with it. */
+    keyOfThisToolOnly?: true;
     solo?: boolean;
     /** Whose copy `detect` reports; the installer's own run replaces it with the pinned copy. */
     source?: 'configured' | 'pinned' | 'path';
@@ -185,7 +187,10 @@ async function fixture(
   const logins = fakeLogins([
     sampleLogin('key', {
       store: 'environment',
-      harnesses: ['claude-code', ...(options.codexToo === true ? ['codex'] : []), key],
+      harnesses:
+        options.keyOfThisToolOnly === true
+          ? [key]
+          : ['claude-code', ...(options.codexToo === true ? ['codex'] : []), key],
     }),
     // A login only this tool can spend (the shape of a GitHub Copilot token): the login names the tool.
     ...(options.solo ? [sampleLogin('solo', { store: 'environment', harnesses: [key] })] : []),
@@ -1410,6 +1415,19 @@ test('a harness that declares a machine sign-in runs a runtime with no login rec
     allow: false,
     reason: expect.stringContaining('Login fourth does not exist'),
   });
+});
+
+test('a machine whose only runtime is on a registered harness is set up, and one with none is not', async () => {
+  const setUp = async (files: Record<string, { harness: string; login: string; profile: string }>) => {
+    const { host } = await fixture({ configured: false, files, keyOfThisToolOnly: true });
+    const { setUp, runtimeCount } = (await host.request('GET', '/v1/runtimes/machine')).json<{
+      setUp: boolean;
+      runtimeCount: number;
+    }>();
+    return [setUp, runtimeCount];
+  };
+  expect(await setUp({ only: { harness: 'fourth', login: 'key', profile: 'plain' } })).toEqual([true, 1]);
+  expect(await setUp({})).toEqual([false, 0]);
 });
 
 test('a machine sign-in harness allows ONE runtime: a second is refused by name, and the first can be changed', async () => {

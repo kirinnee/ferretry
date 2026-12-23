@@ -35,6 +35,14 @@ export const GAP_BOUND_MS = 15_000;
 /** How soon the wait looks again while it is in the gap. */
 export const GAP_LOOK_MS = 300;
 
+/**
+ * A DAEMON AWAY AFTER THE FERRET WAS READ. A wait that has read its ferret at least once goes on looking while the
+ * daemon is away (a restart), for at most this long from the first look that failed, and never past the caller's own
+ * deadline. A look that answers ends the away and the wait goes on as if nothing had happened. A wait whose first read
+ * fails has seen nothing to wait for and is not given this time.
+ */
+export const AWAY_BOUND_MS = 180_000;
+
 /** Whether the ferret is in the gap: stopped by its own done, whose finishedAt is not saved yet. */
 export const doneBeingWritten = (ferret: FerretSummary): boolean =>
   ferret.state === 'stopped' && ferret.finishedAt === undefined && ferret.cause?.kind === 'completed';
@@ -62,7 +70,16 @@ export type WaitOutcome =
   /** The caller's deadline passed while the ferret was still going. */
   | { readonly kind: 'timed-out'; readonly state?: string }
   /** The daemon connection failed, independently of what state the ferret may be in. */
-  | { readonly kind: 'daemon-unavailable'; readonly failure: 'unavailable' | 'unresponsive'; readonly detail: string }
+  | {
+      readonly kind: 'daemon-unavailable';
+      readonly failure: 'unavailable' | 'unresponsive';
+      readonly detail: string;
+      /**
+       * Present when the wait HAD read the ferret and then lost the machine for longer than it waits, or met another
+       * build of it: the wait does not know the ferret to be finished, and says how to wait again.
+       */
+      readonly restarted?: { readonly reference: string; readonly again: string; readonly marker?: string };
+    }
   /** Nothing decided yet. `note` is said ONCE per wait, on stderr, so a long block is never silent. */
   | { readonly kind: 'keep-waiting'; readonly note?: string };
 
@@ -170,6 +187,12 @@ export function renderWaitOutcome(outcome: EndedWait): string | undefined {
         ? 'timed out before the daemon returned a ferret'
         : `gave up while the ferret was still ${outcome.state}`;
     case 'daemon-unavailable':
-      return `the daemon became ${outcome.failure}: ${outcome.detail}`;
+      return outcome.restarted === undefined
+        ? `the daemon became ${outcome.failure}: ${outcome.detail}`
+        : `the machine was restarted; this wait does not know ${
+            outcome.restarted.marker === undefined
+              ? `${outcome.restarted.reference} to be finished`
+              : `${outcome.restarted.marker} to be there`
+          }; wait again: ${outcome.restarted.again}`;
   }
 }
