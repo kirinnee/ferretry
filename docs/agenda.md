@@ -74,19 +74,19 @@ Nothing is stored twice: every place reads what the daemon already holds.
 An agenda is a smaller view of a conversation (the owner, 2026-12-23), so an open ask (`agenda/:ferret/:ask`) is its words over **that
 ferret's real message box**, never over a text box of its own. One column, always in this order:
 
-1. **Its short topic and an X.** Two lines at most; a tap on a longer title shows the whole of it. The X goes back to where the ask was opened: the
-   ferret's chat, else the Agenda. Under the title only a state that matters (snoozed until, answered): never who asks, since when or its number (the owner, 2026-12-23).
+1. **Its short topic, a clock, "…" and an X.** Two lines at most; a tap on a longer title shows the whole of it. The X goes back to where the ask was opened: the
+   ferret's chat, else the Agenda. The **clock** (44 px) is **Later** at the default time (tomorrow 9 AM), sent at once; the page then says "Back at 9:00 AM tomorrow · Change · Undo". **"…"** (44 px) holds Skip, Later at… (1 hour, 4 hours, tomorrow 9 AM, my own time), Copy link and Not needed (the owner, 2026-12-23, replacing the row of Skip, Later and Not needed under the options). An agenda round and a notice have no clock: the machine takes no Later for them. Under the title only a state that matters (snoozed until, answered): never who asks, since when or its number (the owner, 2026-12-23).
 2. **What this is about**, **Background** (closed when it is long) and **Where we are**.
-3. **What I need from you**: the ask, then **its options below it**, each with what it means and the recommended one marked with its
-   reason. Under them, quiet: **Skip** (go on, it stays open), one **Later** menu (1 hour, 4 hours, tomorrow) and
-   **Not needed** (close it without an answer).
+3. **What I need from you**: the ask, then **its options below it**, each with what it means, **all the same size, in the order of the text**; two or three short ones stand in one row, the rest
+   one under the other. The recommended one only wears a small **My pick** badge with its reason, never a fill (the owner, 2026-12-23).
+   **Once an answer is sent the page leaves by itself**, back to where it was opened, which says "With your ferret: <answer>"; a refusal or a doubt keeps the page with its sentence (there is no "Next": one click is one answer).
 4. The ferret's further tabs, closed until opened.
 
 - **Every part has a quiet Ask**: it puts a one-line quote of that part into the message box.
 - **A message sent from there is an ordinary message** in the conversation that names the ask (`[re ^A3 …]`); the ask stays open. The box says so: a
   small chip with the topic, which can be taken off for one plain message. Words
   typed before an option or Not needed is pressed go with that answer. A question is answered by Send itself.
-- **Skip sends nothing** and leaves the words in the box. **Not needed asks once more** ("Close it without an answer?") and sends nothing
+- **Skip sends nothing** (it is the way back) and leaves the words in the box. **Not needed asks once more** ("Close it without an answer?") and sends nothing
   before that second press; a rewrite of the item takes the question away.
 - **The title is the item's `--title`**, and its one-line ask opens "What I need from you". An item with no title of its own shows the
   ask as its title.

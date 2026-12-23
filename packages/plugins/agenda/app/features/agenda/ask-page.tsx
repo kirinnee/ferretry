@@ -3,9 +3,9 @@
  *
  * One column, always in this order (`ask-view.ts` decides the words, this file only places them):
  *
- *   head    the topic (short; two lines at most) and an X; under it only a state that matters (snoozed until, answered), never who, when or its number
+ *   head    the topic (short; two lines at most), a clock (Later), "…" (Skip, Later at…, Copy link, Not needed) and an X; under it only a state that matters (snoozed until, answered), never who, when or its number
  *   about · background (closed when long) · where we are, each with a quiet "Ask" that quotes it into the composer
- *   need    WHAT I NEED FROM YOU: the ask, then the options BELOW it with the recommended one marked, then Skip (it stays open), "Later" and "Not needed"
+ *   need    WHAT I NEED FROM YOU: the ask, then the options BELOW it, all the same size, my pick marked (Skip, Later and Not needed are the clock and "…" on top)
  *   more    the ferret's further tabs, closed until opened
  *   reply   that ferret's own composer (Conversation's panel in the `agenda.conversation` slot), always on screen, never scrolled away
  *
@@ -13,7 +13,7 @@
  * travel with whichever answer is pressed, and an ask that wants words (a question) is answered by Send itself. Only where no
  * composer can be drawn (a machine's own ask, a machine without Conversation) does an answer that needs words get a box of its own.
  *
- * An answer shows at once (the ask leaves every list the moment it is given) and says "Sent" when the machine has it. A
+ * An answer shows at once (the ask leaves every list the moment it is given); once the machine has it the page leaves by itself, back to where it was opened, which says "With your ferret: <answer>". A
  * refusal says the machine's own words and the ask is back where it was. An ask another plugin owns draws that plugin's card
  * by its RAISER (`ask-renderers.tsx`), in the place of the options.
  */
@@ -36,8 +36,11 @@ import { useKept } from '../../hooks/use-kept.ts';
 import { agendaReferenceSurface } from '../../lib/agenda-references.ts';
 import { type AgendaRound, type AgendaRoundReply, answerAgendaRound } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
+import { noteAnswered } from '../../lib/answered-notice.ts';
+import { NOT_SURE } from '../../lib/answer-words.ts';
 import { type AskAnswer, askAnswers, descriptionTextTarget, notNeededBody, snoozeBody } from '../../lib/ask-answer.ts';
 import { pacificMoment } from '../../lib/ask-time.ts';
+import { tomorrowNine } from '../../lib/later-times.ts';
 import {
   aboutOf,
   backgroundOf,
@@ -67,9 +70,10 @@ import {
 import { WhatChanged } from '../changes/what-changed.tsx';
 import { AgendaRoundWords, roundChoices, roundIsOpen, useAgendaRound } from './agenda-round.tsx';
 import { AskHead } from './ask-head.tsx';
-import { type AskChoice, AskNeed, SNOOZES } from './ask-need.tsx';
+import { type AskChoice, AskNeed } from './ask-need.tsx';
 import { askFormFor, askFromOf } from './ask-renderers.tsx';
 import { AskSection } from './ask-section.tsx';
+import { AskLaterBar, AskTools, OwnTime } from './ask-top.tsx';
 
 /** Where an answer stands on this page. */
 type Phase =
@@ -139,6 +143,20 @@ const HOLDS_MORE =
 const ownsKeys = (target: EventTarget): boolean =>
   target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable]') !== null;
 
+/** The words of a round's reply, for "With your ferret: …". */
+const roundLabel = (round: AgendaRound, reply: AgendaRoundReply): string | undefined =>
+  reply.type === 'choice' && round.action.type === 'choice'
+    ? round.action.options.find(option => option.id === reply.choice)?.label
+    : reply.type === 'got-it'
+      ? 'Got it'
+      : undefined;
+
+/** What a Later left: when the item comes back (the machine has it), and whether another act on it is on its way. */
+interface LaterState {
+  readonly at: Date;
+  readonly busy: boolean;
+}
+
 export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the agenda' }: AskPageProps) {
   const { row, read, reload } = useAsk(runtime, id);
   const names = useSyncExternalStore(runtime.names.subscribe, runtime.names.getSnapshot, runtime.names.getSnapshot);
@@ -152,6 +170,14 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
   const [hint, setHint] = useState<string | null>(null);
   /** Which button was pressed, so only that one spins while the answer is on its way. */
   const [pressed, setPressed] = useState<string | null>(null);
+  /** "Not needed" was pressed on this version: the item is closed by the next press, and a rewrite takes the question away. */
+  const [sureOf, setSureOf] = useState<number | null>(null);
+  /** The Later this page sent, for "Back at … · Change · Undo". */
+  const [later, setLater] = useState<LaterState | null>(null);
+  /** A Later's own refusal or doubt, in words. */
+  const [laterNote, setLaterNote] = useState<string | null>(null);
+  /** The field for a time of the owner's own is open. */
+  const [own, setOwn] = useState(false);
   const daemon = runtime.connection.daemonId;
   const shown = read.kind === 'ready' ? read.ask : undefined;
   const subject = shown ?? row;
@@ -238,7 +264,9 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
 
   /** Set the moment a press starts, so a second press in the same frame (before the page redraws) sends nothing. */
   const giving = useRef(false);
-  const give = async (key: string, body: ReturnType<AskAnswer['body']>, said = ''): Promise<void> => {
+  /** A Later (or its Change or Undo) is on its way: a second press in the same frame is nothing. */
+  const snoozing = useRef(false);
+  const give = async (key: string, body: ReturnType<AskAnswer['body']>, said = '', label?: string): Promise<void> => {
     if (subject === undefined || giving.current) return;
     giving.current = true;
     setHint(null);
@@ -252,6 +280,11 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
       if (outcome === 'sent') setText(typed => (typed.trim() === said ? '' : typed));
       setPhase({ kind: 'sent', maybe: outcome === 'maybe' });
       reload();
+      // The machine has it: the page leaves by itself, and the place it goes back to says what was sent. A doubt stays, with its sentence.
+      if (outcome === 'sent') {
+        noteAnswered(label);
+        onBack();
+      }
     } catch (failure) {
       setPhase({ kind: 'refused', message: wordsOf(failure) });
       // A changed ask is a usual reason for a refusal: what is on screen is read afresh.
@@ -273,7 +306,7 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
       setHint(`Write it in the message box below, then press ${answer.label}.`);
       return;
     }
-    void give(answer.key, answer.body(said), said);
+    void give(answer.key, answer.body(said), said, answer.label);
   };
   const choose = async (held: AgendaRound, reply: AgendaRoundReply, without = false): Promise<void> => {
     if (giving.current) return;
@@ -296,6 +329,8 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
       setPhase({ kind: 'sent', maybe: false });
       reload();
       setRoundTurn(turn => turn + 1);
+      noteAnswered(roundLabel(held, reply));
+      onBack();
     } catch (failure) {
       // Nothing is in flight any more: the same button can be pressed again, and the round is read afresh (a stale etag is why a reply is refused).
       setPressed(null);
@@ -377,8 +412,6 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
             label: answer.label,
             detail: details.get(answer.label),
             recommended: answer.label === recommended.label,
-            // Nothing is recommended: a list of options favours none; Done, Yes or Approve stay the main button.
-            primary: recommended.label === undefined && shown?.type !== 'choice' && answer.primary,
             onPress: () => press(answer),
           }));
   const need = shown === undefined ? undefined : needOf(shown);
@@ -389,6 +422,58 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
   /** A notice is read, never put off; a plugin that takes the answer itself offers its own No (MCP's cards have none). */
   const putOff =
     open && shown !== undefined && shown.type !== 'notice' && (forms.planForm === undefined || shown.raiser === 'mcp');
+  /**
+   * LATER from the clock or "…": sent at once through the page's own answers, never held back by the words in the box. The page stays,
+   * says when the item is back, and offers Change and Undo; a refusal or a doubt says so in words.
+   */
+  const snooze = async (until: Date | null, keep: LaterState | null): Promise<void> => {
+    if (subject === undefined || snoozing.current) return;
+    snoozing.current = true;
+    setLaterNote(null);
+    setLater(held => (held === null ? { at: until ?? new Date(), busy: true } : { ...held, busy: true }));
+    try {
+      const outcome = await runtime.answers.give(daemon, subject, snoozeBody(subject, until?.toISOString() ?? null));
+      if (outcome === 'maybe') setLaterNote(NOT_SURE);
+      setLater(until === null ? null : { at: until, busy: false });
+    } catch (failure) {
+      setLater(keep === null ? null : { ...keep, busy: false });
+      setLaterNote(wordsOf(failure));
+      reload();
+    } finally {
+      snoozing.current = false;
+    }
+  };
+  const canLater = putOff && !agenda && sendable;
+  const sure = shown !== undefined && sureOf === shown.version && sendable;
+  const closeAsNotNeeded = (): void => {
+    if (shown === undefined) return;
+    if (composer()?.holdsMore?.() === true) {
+      setHint(HOLDS_MORE);
+      return;
+    }
+    const said = shown.type === 'input' ? '' : words();
+    void give('not-needed', notNeededBody(shown, said), said, 'Not needed');
+  };
+  const copyLink = (): void => {
+    void navigator.clipboard?.writeText(window.location.href).then(
+      () => setHint('Link copied.'),
+      () => setHint('Could not copy the link.'),
+    );
+  };
+  const tools =
+    open && shown !== undefined ? (
+      <AskTools
+        disabled={!sendable || later?.busy === true}
+        laterAt={tomorrowNine}
+        onCopyLink={copyLink}
+        onLater={canLater ? at => void snooze(at, later) : undefined}
+        onNotNeeded={
+          putOff && (!agenda || readyRound !== undefined) && sendable ? () => setSureOf(shown.version) : undefined
+        }
+        onOwnTime={() => setOwn(true)}
+        onSkip={onBack}
+      />
+    ) : undefined;
   const after = readyRound?.agenda.rounds.at(-1)?.after;
   const note = (
     <>
@@ -431,6 +516,28 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
           >
             pick without them
           </Button>
+        </p>
+      )}
+      {own ? (
+        <OwnTime
+          onCancel={() => setOwn(false)}
+          onPick={at => {
+            setOwn(false);
+            void snooze(at, later);
+          }}
+        />
+      ) : null}
+      {later === null ? null : (
+        <AskLaterBar
+          back={later.at}
+          busy={later.busy}
+          onChange={at => void snooze(at, later)}
+          onUndo={() => void snooze(null, later)}
+        />
+      )}
+      {laterNote === null ? null : (
+        <p className="fy-ask-page__line" data-ask-later-note="" role="status">
+          {laterNote}
         </p>
       )}
       {hint === null ? null : (
@@ -507,12 +614,12 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
       onKeyDown={onKeyDown}
     >
       <article className="kt-panel fy-ask-sheet">
-        <AskHead closeLabel={closeLabel} onClose={onBack} title={plainTitle(subject.title)}>
+        <AskHead closeLabel={closeLabel} onClose={onBack} title={plainTitle(subject.title)} tools={tools}>
           {!open ? (
             <p className="fy-ask-page__meta" data-ask-closed="">
               {subject.state}
             </p>
-          ) : subject.waiting === 'snoozed' && subject.snoozedUntil !== undefined ? (
+          ) : later === null && subject.waiting === 'snoozed' && subject.snoozedUntil !== undefined ? (
             <p className="fy-ask-page__meta">snoozed until {pacificMoment(subject.snoozedUntil)}</p>
           ) : null}
         </AskHead>
@@ -593,33 +700,19 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
               <AskNeed
                 choices={choices}
                 disabled={!sendable || (readyRound !== undefined && !roundIsOpen(readyRound))}
-                later={
-                  putOff && !agenda
-                    ? SNOOZES.map(each => ({
-                        key: each.label,
-                        label: each.label,
-                        onPress: () =>
-                          void give(each.label, snoozeBody(shown, new Date(Date.now() + each.ms).toISOString())),
-                      }))
-                    : []
-                }
-                note={note}
-                onAsk={onAsk === undefined ? undefined : () => onAsk('What I need from you', need ?? subject.title)}
-                onSkip={onBack}
-                version={shown.version}
-                // An agenda's round is what is asked: nothing is closed before it has been read.
-                onNotNeeded={
-                  putOff && (!agenda || readyRound !== undefined)
-                    ? () => {
-                        if (composer()?.holdsMore?.() === true) {
-                          setHint(HOLDS_MORE);
-                          return;
-                        }
-                        const said = shown.type === 'input' ? '' : words();
-                        void give('not-needed', notNeededBody(shown, said), said);
+                closing={
+                  sure
+                    ? {
+                        close: () => {
+                          setSureOf(null);
+                          closeAsNotNeeded();
+                        },
+                        keep: () => setSureOf(null),
                       }
                     : undefined
                 }
+                note={note}
+                onAsk={onAsk === undefined ? undefined : () => onAsk('What I need from you', need ?? subject.title)}
                 owned={card}
                 pressed={phase.kind === 'sending' ? pressed : null}
                 whyLabel={readyRound === undefined && recommended.label === undefined ? 'My pick:' : 'Why:'}

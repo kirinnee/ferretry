@@ -6,11 +6,12 @@
  */
 
 import type { ScreenProps } from '@ferretry/kernel/manifest';
-import { useCallback } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 import { AgendaBannerSlot } from '../features/agenda/agenda-banner-slot.tsx';
 import { AskPage } from '../features/agenda/ask-page.tsx';
 import { PlacesPage } from '../features/places/places-page.tsx';
 import { useItemOpened } from '../hooks/use-item-opened.tsx';
+import { answeredNotice } from '../lib/answered-notice.ts';
 import { AgendaClientContext } from '../lib/agenda-client-context.tsx';
 import type { AgendaFleet } from '../lib/agenda-fleet.ts';
 import { useAgendaLinks } from '../lib/agenda-links.ts';
@@ -25,6 +26,7 @@ export function createAgendaScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) 
     const { navigate } = useRouter();
     const links = useAgendaLinks();
     const itemOpened = useItemOpened({ daemon, client: runtime.client }, fleet);
+    const answered = useSyncExternalStore(answeredNotice.subscribe, answeredNotice.snapshot, answeredNotice.snapshot);
     const search = typeof window === 'undefined' ? '' : window.location.search;
     const asked = askFromSearch(search);
     const place = placeFromSearch(search);
@@ -50,6 +52,11 @@ export function createAgendaScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) 
     return (
       <AgendaClientContext.Provider value={runtime.client}>
         {itemOpened.host}
+        {asked === null && answered !== null ? (
+          <p className="fy-ask-page__sent" data-agenda-answered="" role="status">
+            {answered}
+          </p>
+        ) : null}
         {asked === null ? (
           <PlacesPage
             banner={<AgendaBannerSlot daemon={daemon} />}
