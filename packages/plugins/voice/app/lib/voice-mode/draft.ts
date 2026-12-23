@@ -47,6 +47,11 @@ export interface LiveDraft {
   readonly unclaimed?: 'expired' | 'failed';
   /** The machine holds these words (stream listening, no outcome): drawn as ONE "not sent yet" message. */
   readonly held?: true;
+  /**
+   * When this screen first drew the turn (epoch ms, this device's clock), stamped by the call's panel, never by the reducer: a message
+   * with the turn's words that landed after this is the turn's message even when no send id ties them (`live-draft.tsx`).
+   */
+  readonly seenAt?: number;
   /** The words held before this turn began, taken into this draft (`text` is `lead.text` and this turn's own `own` words). */
   readonly lead?: { readonly turn: number; readonly text: string };
   /** With a `lead`: the turn's own words as the machine sent them (its `text` is these, joined to the lead's). */
