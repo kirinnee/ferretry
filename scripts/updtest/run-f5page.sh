@@ -9,7 +9,9 @@ export UT_ROOT=$UT_TREES/runs/$NAME UT_PORT=7457 UT_VARIANT=$VAR UT_FAKE_FROM=$K
 mkdir -p "$UT_ROOT"
 exec > >(tee "$UT_ROOT/report.txt") 2>&1
 SHA=$(git -C "$UT_TREES/wt-$KEY" rev-parse HEAD)
-export UT_CB_TEST=$UT_TREES/cbin/$SHA-test UT_CB_VAR=$UT_TREES/cbin/$SHA-$VAR
+CBB=${UT_CB_BASE:-$UT_TREES/cbin}
+export UT_CB_TEST=$CBB/$SHA-test UT_CB_VAR=$CBB/$SHA-$VAR
+for d in "$UT_CB_TEST" "$UT_CB_VAR"; do [ -x "$d/fyd" ] || { echo "no compiled build in $d"; exit 3; }; if [ -f "$d/BUILT-FROM-SHA" ] && [ "$(cat "$d/BUILT-FROM-SHA")" != "$SHA" ]; then echo "REFUSED: $d was built from $(cat "$d/BUILT-FROM-SHA"), not $SHA"; exit 5; fi; done
 echo "##### F5 PAGE $NAME base=$SHA variant=$VAR"
 cd "$UT_TREES/wt-$KEY" && flock /tmp/ut-7457.lock bash -c 'if ss -ltn 2>/dev/null | grep -q ":7457 "; then echo "PORT 7457 IS BUSY"; exit 4; fi; exec direnv exec . bun "$0" "$1"'  "$HERE/f5page.ts" "$KEY" 2>&1 | grep -a --line-buffered -v '^direnv'
 echo "exit ${PIPESTATUS[0]}"
