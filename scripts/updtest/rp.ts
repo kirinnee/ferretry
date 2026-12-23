@@ -54,7 +54,7 @@ const model = Bun.serve({
     } else if (wantsAsk) {
       const name = [...toolNames].find(x => /^shell$|shell_command|exec_command/.test(x)) ?? 'exec_command';
       const opts = askM?.[2] === 'choice' ? '--kind choice --option Alpha --option Beta' : '--kind reply';
-      const cmd = `fy agenda add "ASKQ-${askM?.[1]} which one do you want" ${opts} > ${process.env.UT_ROOT}/a1-raise-${askM?.[1]}.txt 2>&1`;
+      const cmd = `fy agenda add "ASKQ-${askM?.[1]} which one do you want" --title "Which one" ${opts} > ${process.env.UT_ROOT}/a1-raise-${askM?.[1]}.txt 2>&1`;
       item = { type: 'function_call', id: `fc-${n}`, call_id: `call-${n}`, name, arguments: JSON.stringify(name === 'exec_command' ? { cmd } : { command: ['bash', '-lc', cmd] }), status: 'completed' };
     } else if (wantsPerm) {
       const marker = `${process.env.UT_ROOT}/marker-${/PERM (\w+)/.exec(lastUser)?.[1] ?? 'x'}`;
@@ -592,8 +592,8 @@ if (ROWS.includes('r6')) {
 // ================= a1: a real Codex ferret raises an ask with `fy agenda add` in its own shell; it is answered (an option, then own words): arrives exactly once, the ferret goes on
 if (ROWS.includes('a1')) {
   out('\n=== A1 (Codex): the ferret raises an ask in its own shell; answered by option, then by own words');
+  for (const nm of ['board', 'agenda']) out('  plugin on ' + nm + ': ' + fy(TREE, ['plugin', 'on', nm, '--no-restart']).code);
   await stopDaemon('SIGTERM');
-  for (const nm of ['board', 'agenda']) fy(TREE, ['plugin', 'on', nm, '--no-restart']);
   const u1 = await startDaemon('rpa1', TREE);
   await sleep(14_000);
   out('  daemon ready=' + u1.ready + '; build ' + (process.env.UT_CBIN as string).split('/').pop());
@@ -607,7 +607,7 @@ if (ROWS.includes('a1')) {
     await sleep(3000);
     const open = fy(TREE, ['agenda', 'open']);
     out('  [' + tag + '] agenda open: ' + (open.out + open.err).replace(/\s+/g, ' ').slice(0, 400));
-    const itemId = /\b([A-Z]\d+)\b/.exec(raise + ' ' + open.out)?.[1] ?? '';
+    const itemId = /\^?([A-Z]\d+)\b/.exec(raise + ' ' + open.out)?.[0] ?? '';
     const before = userLog.length;
     const done = fy(TREE, ['agenda', 'done', itemId, ...answerFlags]);
     out('  [' + tag + '] answer: fy agenda done ' + itemId + ' ' + answerFlags.join(' ') + ' -> exit ' + done.code + ' ' + (done.out + done.err).replace(/\s+/g, ' ').slice(0, 160));
