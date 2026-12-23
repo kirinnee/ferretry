@@ -32,7 +32,7 @@ const facts: ContextFacts = {
 describe('the <context> block of the first user message (session.py:1052-1075)', () => {
   test('a bare session has the environment only', () => {
     expect(contextBlock(facts)).toBe(
-      '<context>\n<environment>\ncwd: /w/p\nos: Linux 7.0 (x64)\nshell: zsh (commands run in bash -lc)\ndate: 2026-12-08\ngit repository: /w/p\n</environment>\n</context>\n\n',
+      '<context>\n<environment>\ncwd: /w/p\nos: Linux 7.0 (x64)\nshell: zsh (commands run in bash -c)\ndate: 2026-12-08\ngit repository: /w/p\n</environment>\n</context>\n\n',
     );
   });
 
@@ -134,7 +134,7 @@ describe('the environment a command sees', () => {
         DB_PASSWORD: 'p',
         PLAIN: 'ok',
       },
-      { remove: ['PLAIN2'] },
+      { remove: ['PLAIN2', 'FY_SESSION_TOKEN'] },
     );
     expect(env).toEqual({ PATH: '/usr/bin', FY_SESSION_TOKEN: 'sess', PLAIN: 'ok' });
     expect(childEnvironment({ PLAIN2: 'x', B: 'y' }, { remove: ['PLAIN2'] })).toEqual({ B: 'y' });

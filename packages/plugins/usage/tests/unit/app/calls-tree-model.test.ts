@@ -18,6 +18,10 @@ import {
   notTold,
   numbersLine,
   programMatch,
+  packEmptyKind,
+  packNothingText,
+  packTreeMissing,
+  packTreeSummary,
   programTable,
   toggleKind,
   type TreeFilter,
@@ -128,6 +132,16 @@ describe('the filter', () => {
     expect(hasMatch(TREE, NO_FILTER)).toBe(true);
     expect(hasMatch(TREE, filter({ program: 'nix' }))).toBe(true);
     expect(hasMatch(TREE, filter({ program: 'zzz' }))).toBe(false);
+    // a program with time alone and no stack of its own is a match by program only: its row is there, and there is none by kind
+    const noStack = {
+      ...TREE,
+      groups: TREE.groups.map(each => ({ ...each, alone: [...each.alone, { word: 'jq' as const, ms: 9_000 }] })),
+    };
+    expect(hasMatch(noStack, filter({ program: 'jq' }))).toBe(false);
+    expect(hasMatch(noStack, filter({ program: 'jq' }), 'kind')).toBe(false);
+    expect(hasMatch(noStack, filter({ program: 'jq' }), 'program')).toBe(true);
+    expect(hasMatch(noStack, filter({ program: 'zzz' }), 'program')).toBe(false);
+    expect(hasMatch(noStack, NO_FILTER, 'program')).toBe(true);
     expect(hasMatch(filterTree(TREE, filter({ kinds: new Set(['test' as const]) })), filter({ program: 'nix' }))).toBe(
       false,
     );
@@ -651,6 +665,116 @@ describe('"other programs" has a measured time, only "too quick to see" has none
       sharePct: '–',
       ownFrac: 0,
     });
+  });
+});
+
+describe('the command tree over a pack', () => {
+  it('says what it holds in the closed line without reading it, and says what is missing in one line only when something is', () => {
+    expect(packTreeSummary(6)).toBe('What ran inside the commands of 6 ferrets');
+    expect(packTreeSummary(1)).toBe('What ran inside the commands of 1 ferret');
+    const whole = { total: 6, shown: 6, read: 6, partial: 0, unread: 0, unreadable: 0, noReadings: 0 };
+    expect(packTreeMissing(whole)).toBeUndefined();
+    expect(packTreeMissing({ ...whole, read: 4, partial: 1, unread: 1 })).toBe('Read so far: 4 of 6 ferrets.');
+    expect(packTreeMissing({ ...whole, read: 4, noReadings: 2 })).toBe('2 ferrets have no readings.');
+    expect(packTreeMissing({ ...whole, noReadings: 1 })).toBe('1 ferret has no readings.');
+    expect(packTreeMissing({ ...whole, read: 5, unreadable: 1 })).toBe('1 ferret could not be read.');
+    expect(packTreeMissing({ ...whole, total: 55, shown: 40, read: 40 })).toBe('Showing 40 of 55 ferrets.');
+  });
+
+  it('says the empty pack in its own words, never about "this ferret"', () => {
+    const whole = { total: 6, shown: 6, read: 6, partial: 0, unread: 0, unreadable: 0, noReadings: 0 };
+    const on = (live: boolean) => ({ meter: { state: 'on' as const }, live });
+    expect(packNothingText(whole, on(true))).toBe('Measured from now on. Commands show up here as the ferrets work.');
+    expect(packNothingText(whole, on(false))).toBe('Nothing was measured for these ferrets.');
+    expect(packNothingText({ ...whole, read: 0, unread: 6 }, on(false))).toBe(
+      'Not read far enough yet to show any command.',
+    );
+    expect(packNothingText({ ...whole, read: 2, partial: 1 }, on(true))).toBe(
+      'Not read far enough yet to show any command.',
+    );
+    const off = {
+      meter: {
+        state: 'off' as const,
+        why: 'No readings right now: the call meter has no numbers for these ferrets yet.',
+      },
+      live: false,
+    };
+    expect(packNothingText({ ...whole, noReadings: 6 }, off)).toBe(
+      'Nothing was measured for these ferrets. Commands are measured while they run, so older ones have no numbers.',
+    );
+    // a meter that did not answer, or none on this machine: its own words, a ferret turned into ferrets
+    const silent = { meter: { state: 'off' as const, why: 'The meter did not answer for this ferret.' }, live: false };
+    expect(packNothingText(whole, silent)).toBe('The meter did not answer for these ferrets.');
+    // the line over an empty tree never repeats what the tree says
+    const some = { ...whole, read: 4, unread: 2, noReadings: 4 };
+    expect(packTreeMissing(some)).toBe('Read so far: 4 of 6 ferrets. 4 ferrets have no readings.');
+    expect(packTreeMissing(some, 'unread')).toBe('4 ferrets have no readings.');
+    expect(packTreeMissing({ ...whole, noReadings: 6 }, 'none-measured')).toBeUndefined();
+    expect(packEmptyKind({ ...whole, noReadings: 6 }, off)).toBe('none-measured');
+    expect(packEmptyKind(whole, { meter: { state: 'off' }, live: false })).toBe('meter');
+    // ferrets not read yet come before "no readings": the old ones were read first, the daemon says "off", and a tree can still come
+    expect(packEmptyKind({ ...whole, read: 4, unread: 2, noReadings: 4 }, off)).toBe('unread');
+    expect(packEmptyKind({ ...whole, read: 4, partial: 2, noReadings: 4 }, off)).toBe('unread');
+    expect(packNothingText(whole, { meter: { state: 'off' }, live: false })).toBe(
+      'The call meter is not running on this computer.',
+    );
+  });
+
+  // a pack has far more than 40 stacks: a program whose stack was folded into "other" still has its time alone, which is never cut
+  const folded = treeOf(
+    group([node(['bash'], { selfMs: 1_000, seenMs: 10_000, cpuMs: 100 })], {
+      alone: [
+        { word: 'nix', ms: 6_000 },
+        { word: 'bash', ms: 1_000 },
+        { word: 'git', ms: 3_000 },
+      ],
+      cpuMs: 100,
+    }),
+  );
+
+  it('by program, by time: a program with time alone and no stack of its own still has its row, with a dash for what is not known', () => {
+    const rows = programTable(folded, 'time', new Set());
+    expect(ids(rows).slice(0, 3)).toEqual(['word:nix', 'word:git', 'word:bash']);
+    expect(row(rows, 'word:nix')).toMatchObject({ cpu: '–', memory: '–', runs: '–', sharePct: '60%', ownFrac: 0.6 });
+    expect(nbsp(row(rows, 'word:nix').own)).toBe('6 s');
+    expect(row(rows, 'word:bash').runs).toBe('1'); // one with a stack of its own keeps all its numbers
+    expect(
+      rows
+        .filter(each => each.kind === 'program')
+        .reduce((total, each) => total + Number.parseInt(each.sharePct, 10), 0),
+    ).toBe(100);
+    const opened = programTable(folded, 'time', open('word:nix'));
+    expect(row(opened, 'word:nix|build')).toMatchObject({ cpu: '–', runs: '–', sharePct: '60%' });
+  });
+
+  it('by program, runs are a dash unless the program has a stack in every kind it has time in', () => {
+    const mixed = treeOf(
+      group([node(['bash'], { runs: 4 })], { group: 'build' }),
+      group([node(['direnv'], { runs: 2 })], {
+        group: 'test',
+        alone: [
+          { word: 'bash', ms: 1_000 },
+          { word: 'direnv', ms: 500 },
+        ],
+      }),
+    );
+    const rows = programTable(mixed, 'time', open('word:bash'));
+    expect(row(rows, 'word:bash').runs).toBe('–'); // build has a stack for it, test has only time alone: 4 would be too few
+    expect(row(rows, 'word:bash|build').runs).toBe('4');
+    expect(row(rows, 'word:bash|test').runs).toBe('–');
+    expect(row(rows, 'word:direnv').runs).toBe('2'); // a stack in the one kind it has time in
+  });
+
+  it('by processor: the program with no stack has no share and no bar, never 0%', () => {
+    const rows = programTable(folded, 'cpu', open('word:nix'));
+    expect(row(rows, 'word:nix')).toMatchObject({ sharePct: '–', ownFrac: 0, cpu: '–' });
+    expect(row(rows, 'word:nix|build')).toMatchObject({ sharePct: '–', ownFrac: 0 });
+    expect(row(rows, 'word:bash').sharePct).not.toBe('–');
+  });
+
+  it('a program typed finds the one that has no stack as well', () => {
+    const rows = programTable(folded, 'time', new Set(), false, programMatch(filter({ program: 'nix' })));
+    expect(ids(rows)).toEqual(['word:nix']);
   });
 });
 

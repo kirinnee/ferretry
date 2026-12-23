@@ -15,7 +15,12 @@ import { afterLineageReconcile, retryLineage } from './lib/registry/lineage-retr
 import { BootAnnouncements } from './lib/registry/boot-announcements.ts';
 import { loadRoster } from './lib/registry/roster-load.ts';
 import { wireTails } from './modules/tails.ts';
-import { archivedSummaryReader, ferretReviver, readFerretDocuments } from './lib/registry/ferret-disk.ts';
+import {
+  archivedRecordReader,
+  archivedSummaryReader,
+  ferretReviver,
+  readFerretDocuments,
+} from './lib/registry/ferret-disk.ts';
 import { lineageArchive } from './lib/registry/archive-membership.ts';
 import { durableLineage, gatedLineageReads, lazyLineageStore, revivalAnnouncer } from './lib/registry/lineage-store.ts';
 import { forkPortFor } from './features/forks.feature.ts';
@@ -684,6 +689,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     projectSecureBrowser: async folder => await projectSecureBrowser(folder),
     wholeRoster: () => hydrated && !missingRecord,
     archived: archivedSummaryReader(kernel.state, registry),
+    archivedRecord: archivedRecordReader(kernel.state, registry),
     archivedAddress: reference => {
       const found = addressOf(reference);
       if (found.kind === 'session') return { kind: 'ferret', id: found.id as FerretId };
@@ -787,6 +793,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     },
     // A harness's `login-ended` dialog, passed to the kind that holds the login (`LoginKind.hintEnded`): Logins reads its file
     // soon and only that read decides. Nothing awaited, nothing quoted; a kind with no entry ignores it.
+    untyped: fields => log.warn('a first turn did not get into its pane', fields),
     loginHint: login => {
       const kind = loginKindOf(login);
       if (!kind.ok) return;
@@ -904,9 +911,11 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     limits: () => kernel.config.file(LimitsConfigFile),
     pinnedAt: async () => await agentPins.pinnedAt(),
     // `signal done` writes the summary (Packs' result and Clean up read it); a ferret that has not finished has none.
+    // A file that is not there is no summary (`undefined`); one that is there and cannot be read is a failure, never "none".
     summaryText: async ferret => {
       const read = await kernel.state.read(FerretSummaryFiles, ferret);
-      return read.ok && read.value !== undefined ? new TextDecoder().decode(read.value) : undefined;
+      if (!read.ok) throw new Error(`summary.md of ${ferret} could not be read`);
+      return read.value === undefined ? undefined : new TextDecoder().decode(read.value);
     },
     // The ferret's own `work` root decides: the folder must lie inside what the registry holds for THAT ferret, outside
     // the daemon's fence, and its links are resolved before the check. A refusal answers no folder (fails closed).
@@ -1292,7 +1301,8 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         }),
         ingestEvidence: ingestEvidenceOf,
         // The archive as the lineage index holds it, in memory; unknown (not empty) until the index was read.
-        archivedFerrets: () => (hydrated && lineageRead ? registry.lineage.archivedIdsNewestFirst() : undefined),
+        archivedFerrets: sinceMs =>
+          hydrated && lineageRead ? registry.lineage.archivedIdsNewestFirst(sinceMs) : undefined,
         // Purged for good, or never held on this machine (no index row and no record on disk); anything unreadable is kept.
         foldersGone: async ferrets => {
           if (!(hydrated && lineageRead)) return undefined;

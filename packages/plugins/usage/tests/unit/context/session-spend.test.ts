@@ -193,6 +193,17 @@ describe('session spend, answered from memory', () => {
     expect(w.reader.windowsOf('never-asked')).toBeUndefined();
   });
 
+  test('says when the read its cells come from began, so a reader of them can tell a read from before the last change', async () => {
+    const w = new World();
+    w.sizes.set('a', 4 * MiB);
+    w.reader.spend(['a']);
+    expect(w.reader.readAtOf('a')).toBeUndefined();
+    w.now = T0 + 5_000;
+    await w.settle();
+    expect(w.reader.readAtOf('a')).toBe(T0 + 5_000);
+    expect(w.reader.readAtOf('never-asked')).toBeUndefined();
+  });
+
   test('is the very number the Context view shows for the ferret', async () => {
     const w = new World();
     w.sizes.set('a', 12 * MiB);

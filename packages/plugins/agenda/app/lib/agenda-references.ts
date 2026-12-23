@@ -13,6 +13,7 @@
 
 import {
   type FerretsFileOpen,
+  openReferencedFile,
   isLiveAgentCandidate,
   provedAgentReference,
   resolveFilePaths,
@@ -75,7 +76,7 @@ export const agendaReferenceSurface = (outer: ReferenceSurface, facts: AgendaRef
           resolveFilePaths: async (candidates, signal) =>
             new Map(await resolveFilePaths(client, ferret.id, candidates, cwd, signal)),
           onCodeReferenceOpen: reference => {
-            if (fileOpen.open(ferret.id, reference.path)) ferret.showFiles();
+            if (openReferencedFile(fileOpen, ferret.id, reference)) ferret.showFiles();
           },
         }),
   };

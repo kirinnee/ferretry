@@ -5,10 +5,12 @@ import {
   type ReferenceSurface,
   type ResolvedReference,
   referenceHref,
+  resolveReference,
   useReferenceAnswers,
   useReferenceSurface,
   useScreenHref,
 } from '@ferretry/app';
+import { fileLinkCandidates, relativeFileLink } from './file-link.ts';
 import { createContext, type MouseEvent, type ReactNode, useContext, useEffect, useMemo, useState } from 'react';
 
 /**
@@ -24,7 +26,15 @@ import { createContext, type MouseEvent, type ReactNode, useContext, useEffect, 
  * An `@file` is proved by listing the session's folder, which costs a request: the whole message's candidates go in
  * ONE call here (not one per chip), and an answer for the previous text never paints a link in the next.
  */
+/** What a link inside a file stands for NOW: not asked yet or no opener, proved (a link), or asked and no such file. */
+export type FileLinkState =
+  | { readonly kind: 'text' }
+  | { readonly kind: 'open'; readonly target: ResolvedReference }
+  | { readonly kind: 'missing'; readonly path: string };
+
 export interface ReferenceProof {
+  /** Only in a FILE's text: what a relative link written in that file points at, once proved (`fileBase`). */
+  readonly fileLink?: (href: string) => FileLinkState;
   /** Proves a token at paint. */
   readonly resolvers: ReferenceResolvers;
   /** Re-proves a painted link (at paint and again at click). */
@@ -114,19 +124,30 @@ function openerOf(surface: ReferenceSurface, agentPath: (t: never) => string | u
 }
 
 /** Provides the proof of ONE message's `text` to every chip and code span under it. */
-export function ReferenceProofProvider({ text, children }: { readonly text: string; readonly children: ReactNode }) {
+export function ReferenceProofProvider({
+  text,
+  fileBase = null,
+  children,
+}: {
+  readonly text: string;
+  /** The path of the file this text IS, when it is a file's: relative links in it are read from its folder and proved like an `@file`. */
+  readonly fileBase?: string | null;
+  readonly children: ReactNode;
+}) {
   const surface = useReferenceSurface();
   const screenHref = useScreenHref();
   const { resolveFilePaths, onCodeReferenceOpen } = surface;
+  const linkCandidates = useMemo(() => (fileBase === null ? [] : fileLinkCandidates(fileBase, text)), [fileBase, text]);
   // Moves only when an answer to a token of THIS message does; the reads its kinds need start while it is on screen.
   const answersKey = useReferenceAnswers(surface.referenceAnswers, text);
   const candidates = useMemo(
     () => [
-      ...new Set(
-        findReferences(text).flatMap(match => (match.reference.kind === 'file' ? [match.reference.path] : [])),
-      ),
+      ...new Set([
+        ...findReferences(text).flatMap(match => (match.reference.kind === 'file' ? [match.reference.path] : [])),
+        ...linkCandidates,
+      ]),
     ],
-    [text],
+    [linkCandidates, text],
   );
   const key = JSON.stringify(candidates);
   const [resolved, setResolved] = useState<ResolvedPaths | null>(null);
@@ -160,7 +181,30 @@ export function ReferenceProofProvider({ text, children }: { readonly text: stri
     };
     const agentPath = (target: { readonly daemonId: string; readonly sessionId: string }): string | undefined =>
       screenHref(target.daemonId, 'conversation', 'chat', { ferret: target.sessionId });
+    const fileLink =
+      fileBase === null
+        ? undefined
+        : (href: string): FileLinkState => {
+            const link = relativeFileLink(fileBase, href);
+            // Only a file this text was ASKED about can be called unreachable; a link the scan did not see stays its words.
+            if (link === null || resolved?.key !== key || !linkCandidates.includes(link.path)) return { kind: 'text' };
+            if (!paths.has(link.path)) return { kind: 'missing', path: link.path };
+            // The same gate as an `@file`: a path the grammar will not write as a link (a name ending in a dot) stays text.
+            const target = resolveReference(
+              {
+                kind: 'file',
+                path: link.path,
+                ...(link.line === undefined ? {} : { line: link.line }),
+                ...(link.endLine === undefined ? {} : { endLine: link.endLine }),
+              },
+              resolvers,
+            );
+            return target !== null && openerOf(surface, agentPath as never)(target)
+              ? { kind: 'open', target }
+              : { kind: 'text' };
+          };
     return {
+      ...(fileLink === undefined ? {} : { fileLink }),
       resolvers,
       trusted: { ...resolvers, file: path => (canonical.has(path) ? path : null) },
       hasOpener: openerOf(surface, agentPath as never),
@@ -176,7 +220,7 @@ export function ReferenceProofProvider({ text, children }: { readonly text: stri
                 : referenceHref(target),
       open: (target, opener) => openReference(surface, agentPath, target, opener),
     };
-  }, [paths, screenHref, surface, answersKey]);
+  }, [answersKey, fileBase, key, linkCandidates, paths, resolved?.key, screenHref, surface]);
 
   return <ProofContext.Provider value={value}>{children}</ProofContext.Provider>;
 }

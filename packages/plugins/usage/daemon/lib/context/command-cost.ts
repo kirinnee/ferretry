@@ -28,9 +28,9 @@ import { isFileRead, isQuestionTool, isShellTool, serverOf } from './tool-kind.t
 /**
  * THE RULES VERSION of what this file (and Conversation's reader, which says when a command ended) counts. Raise it whenever a
  * change of the rules, here or in the reader, can change a number: stored Insights rows of an older version are counted again.
- * It is 1 because nothing was shipped before it.
+ * 2: a long Claude session is counted to its end; under 1 the reader stopped for good after about 900 requests.
  */
-export const COMMAND_COST_RULES_VERSION = 1;
+export const COMMAND_COST_RULES_VERSION = 2;
 
 /**
  * Background commands whose end is still awaited, the last that ended (a poll that comes after the end still brings that command's

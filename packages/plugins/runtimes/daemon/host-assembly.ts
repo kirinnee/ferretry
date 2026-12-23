@@ -46,6 +46,7 @@ import { writeAllConfigWriter } from './adapters/config-write-all.ts';
 import { credentialMounts, FleetDisk, sourceMounts } from './adapters/fleet-disk.ts';
 import { FleetManifestUnreadableError, manifestIsUnreadable, readFleetManifest } from './adapters/manifest-file.ts';
 import type { RuntimeLaunchFactsSource } from './lib/launch-gate.ts';
+import { launchModelEnvironment } from './lib/launch-model.ts';
 import type { AdapterHost } from './adapters/ports.ts';
 import { refuseBeforeWriting, runtimesConfigFiles } from './adapters/runtimes-config-files.ts';
 import { fleetMounts, harnessMounts, rootHostFiles } from './adapters/root-host-files.ts';
@@ -198,8 +199,9 @@ export function endedSeams(
 /**
  * What a launch of a published runtime needs of it (`lib/launch-gate.ts`): its kind, its compaction trigger and the
  * model windows that cap it, all from the published manifest in ONE publication read ({@link FleetPublication.reading}),
- * so an apply cannot land between two reads. A runtime matches by name or by id. It reads no login environment and no
- * `fixed.json`: a project's own Claude settings win over a login's variables (docs/secrets.md).
+ * so an apply cannot land between two reads. A runtime matches by name or by id. Of the login's environment it takes the
+ * model names alone (`lib/launch-model.ts`), and it reads no `fixed.json`: a project's own Claude settings win over a
+ * login's variables (docs/secrets.md).
  */
 export function launchFactsSource(
   kernel: Pick<KernelPorts, 'roots'>,
@@ -217,8 +219,10 @@ export function launchFactsSource(
           const published = manifest?.runtimes.find(row => row.name === runtime || row.id === runtime);
           const account = manifest?.accounts.find(row => row.id === published?.id);
           if (published === undefined || account === undefined) return undefined;
+          const modelEnv = launchModelEnvironment(account);
           return {
             kind: account.kind,
+            ...(modelEnv === undefined ? {} : { modelEnv }),
             ...(typeof account.compactAt === 'number' ? { compactAt: account.compactAt } : {}),
             ...(account.autoRefusal === undefined ? {} : { autoRefusal: account.autoRefusal }),
             windows: {
@@ -335,6 +339,8 @@ export function hostMcpSource(
 export function fleetHost(
   kernel: Pick<KernelPorts, 'roots' | 'paths' | 'clock'>,
   commands: AdapterHost['commands'] = { which: () => undefined },
+  /** Told once when a claim of a process that has ended is taken over (the daemon logs it as a warning). */
+  claimTakenOver: (sentence: string) => void = () => undefined,
 ): {
   readonly host: AdapterHost;
   readonly directory: string;
@@ -342,6 +348,8 @@ export function fleetHost(
   const fleet = kernel.roots.root('fleet');
   const directory = fleetDirectory(fleet);
   const userHome = kernel.paths.home();
+  // When this process started: a claim of a process that has ended is taken over only after it has run a while (apply-claim.ts).
+  const startedMs = kernel.clock.nowMs();
   const skillLinks = new SkillLinks(kernel.roots, { userHome, harnessHomes: harnessHomesOf(userHome) });
   const followed = skillLinks.mounts();
   const disk = new FleetDisk({
@@ -374,7 +382,13 @@ export function fleetHost(
       disk,
       skillLinks,
       now: () => kernel.clock.nowMs(),
-      claimFor: manifestPath => applyClaimFor(disk, manifestPath, { now: () => kernel.clock.nowMs(), sleep }),
+      claimFor: manifestPath =>
+        applyClaimFor(disk, manifestPath, {
+          now: () => kernel.clock.nowMs(),
+          sleep,
+          startedMs,
+          reaped: claimTakenOver,
+        }),
     },
   };
 }
@@ -388,6 +402,7 @@ export function fleetHost(
  */
 export function fileAssembly(
   ctx: {
+    readonly loginsOfOtherTools?: () => ReadonlySet<string>;
     readonly kernel: Pick<KernelPorts, 'roots' | 'paths' | 'clock' | 'log' | 'identity'> &
       Pick<KernelPorts, 'state'> &
       Partial<Pick<KernelPorts, 'spawn'>> & {
@@ -441,7 +456,7 @@ export function fileAssembly(
     () => ctx.kernel.clock.nowMs(),
   );
   const installed = (): readonly HarnessKind[] => INSTALLABLE.filter(harness => commands.which(harness) !== undefined);
-  const { host, directory } = fleetHost(ctx.kernel, commands);
+  const { host, directory } = fleetHost(ctx.kernel, commands, sentence => ctx.kernel.log.warn(sentence));
   const home = directory.slice(0, directory.lastIndexOf('/'));
   const configDirectory = configDirectoryOf(home);
   const primeCommands = async (model: AccountModel | undefined): Promise<void> => {
@@ -452,6 +467,7 @@ export function fileAssembly(
   };
   const config = runtimesConfigFiles({
     config: ctx.kernel.config,
+    loginsOfOtherTools: ctx.loginsOfOtherTools,
     logins: ctx.needs.logins,
     pins: statePins(ctx.kernel.state, sentence => {
       ctx.kernel.log.warn(sentence);

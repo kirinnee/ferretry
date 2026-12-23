@@ -6,10 +6,14 @@
  * together. Send reuses the turn's own send id on the machine, so a double tap, or a tap the answer to which was lost, is ONE
  * message. A refusal says why and leaves the words kept, so the person can try again or Drop them.
  *
+ * The words are also put in the voice-mode store (`kept`), where the call bar reads them when the chat is off screen: whichever of
+ * the two settles them, the other stops offering them.
+ *
  * It fills V-0's `notices` slot beside the composer: registering is all it does to the runner.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { KeptAssembler } from '../../contract/index.ts';
+import { actOnKept, KEPT_DROP_ROUTE, KEPT_SEND_ROUTE } from '../lib/voice-mode/kept-act.ts';
 import { voiceModeSlots, type PanelSlotProps } from '../lib/voice-mode/slots.tsx';
 import { Button, useOptionalVoiceClient } from '../shell-voice.ts';
 
@@ -22,14 +26,6 @@ interface Held {
   readonly words: string;
 }
 
-const SEND_ROUTE = 'POST /v1/voice/kept/:turn/send';
-const DROP_ROUTE = 'POST /v1/voice/kept/:turn/drop';
-
-const sentenceOf = (error: unknown): string => {
-  const message = (error as { message?: unknown } | null)?.message;
-  return typeof message === 'string' && message !== '' ? message : 'The machine did not answer.';
-};
-
 /** The words as the line shows them: cut at a space, never mid-word, with an ellipsis. */
 export const shownWords = (words: string): string => {
   if (words.length <= SHOWN_CHARS) return words;
@@ -38,7 +34,9 @@ export const shownWords = (words: string): string => {
   return `${(space > SHOWN_CHARS / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
 };
 
-export function KeptWords({ ferretId, stream }: PanelSlotProps) {
+const never = (): (() => void) => () => undefined;
+
+export function KeptWords({ ferretId, stream, store }: PanelSlotProps) {
   const client = useOptionalVoiceClient();
   const [held, setHeld] = useState<Held | null>(null);
   const [busy, setBusy] = useState(false);
@@ -60,31 +58,39 @@ export function KeptWords({ ferretId, stream }: PanelSlotProps) {
       try {
         const whole = assembler.accept(snapshot.kept);
         if (whole === undefined) return;
-        setHeld({ streamId: whole.streamId, turn: whole.turn, words: whole.words });
+        const next = { streamId: whole.streamId, turn: whole.turn, words: whole.words };
+        setHeld(next);
+        store?.setKept(ferretId, next);
         setProblem(null);
       } catch {
         // A piece that does not follow its predecessor is dropped: the next entry starts again at the first piece.
       }
     });
-  }, [stream]);
+  }, [stream, store, ferretId]);
+
+  // The call bar settled them while the chat was off screen: they are not on offer here any more.
+  const shared = useSyncExternalStore(
+    store?.subscribe ?? never,
+    () => store?.get(ferretId).kept,
+    () => undefined,
+  );
+  useEffect(() => {
+    if (store !== undefined && shared === undefined) setHeld(null);
+  }, [store, shared]);
 
   if (held === null || client === null) return null;
 
-  const act = async (route: typeof SEND_ROUTE | typeof DROP_ROUTE): Promise<void> => {
+  const act = async (route: typeof KEPT_SEND_ROUTE | typeof KEPT_DROP_ROUTE): Promise<void> => {
     if (busy) return;
     setBusy(true);
     setProblem(null);
     try {
-      await client.call(route, { params: { turn: String(held.turn) }, body: { ferretId, streamId: held.streamId } });
-      if (alive.current) setHeld(null);
-    } catch (error) {
-      // A 404 says the machine no longer has them (ten minutes, or a restart); a `kept_changed` 409 says what it holds now is
-      // another stream's or turn's words. Either way these are not on offer any more (a newer offer arrives in its own stream).
-      if (alive.current) {
-        const refusal = error as { status?: unknown; code?: unknown } | null;
-        if (refusal?.status === 404 || refusal?.code === 'kept_changed') setHeld(null);
-        else setProblem(sentenceOf(error));
-      }
+      const result = await actOnKept(client, ferretId, held, route);
+      if (!alive.current) return;
+      if (result.settled) {
+        setHeld(null);
+        store?.setKept(ferretId, null);
+      } else setProblem(result.problem);
     } finally {
       if (alive.current) setBusy(false);
     }
@@ -93,10 +99,10 @@ export function KeptWords({ ferretId, stream }: PanelSlotProps) {
   return (
     <p aria-live="polite" className="fy-voice-mode-notice" data-voice-mode-kept="" role="status">
       <span>Not sent: “{shownWords(held.words)}”</span>
-      <Button disabled={busy} onClick={() => void act(SEND_ROUTE)} size="sm" type="button">
+      <Button disabled={busy} onClick={() => void act(KEPT_SEND_ROUTE)} size="sm" type="button">
         Send
       </Button>
-      <Button disabled={busy} onClick={() => void act(DROP_ROUTE)} size="sm" type="button" variant="ghost">
+      <Button disabled={busy} onClick={() => void act(KEPT_DROP_ROUTE)} size="sm" type="button" variant="ghost">
         Drop
       </Button>
       {problem === null ? null : <span data-voice-mode-kept-problem="">{problem}</span>}

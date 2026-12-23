@@ -228,6 +228,13 @@ export class ReplyOut {
     return atMs !== undefined && this.runs.some(run => atMs >= run.start && atMs <= run.end + ECHO_TAIL_MS);
   }
 
+  /** How long after the end of the newest run of reply sound `atMs` lies (0 or less: inside it); `undefined` when no run began before. */
+  sinceEndMs(atMs: number | undefined): number | undefined {
+    if (atMs === undefined) return undefined;
+    const run = this.runs.findLast(each => each.start <= atMs);
+    return run === undefined ? undefined : Math.round(atMs - run.end);
+  }
+
   /** {@link nearReply} for a moment `offsetMs` from `onsetMs` (a turn's onset; the offset may be before it): `undefined` when the onset could not be placed. */
   nearFrom(onsetMs: number | undefined): (offsetMs: number) => boolean | undefined {
     return offsetMs => (onsetMs === undefined ? undefined : this.nearReply(onsetMs + offsetMs));
@@ -257,6 +264,10 @@ export class ReplyOut {
       readonly over: boolean;
       readonly onset: number | undefined;
       readonly turn: number;
+      /** Read from the page's own marks when it has them: the turn began inside the reply's sound or its echo tail. Otherwise the daemon's projection decides. */
+      readonly near?: boolean;
+      /** Numbers the log line of an echo drop carries besides its own (never a word). */
+      readonly detail?: Readonly<Record<string, string | number | boolean>>;
     },
     /** Every word the engine heard, before the speaker lock kept only the caller's: the lock may remove words, never let an echo through. */
     whole?: string,
@@ -271,7 +282,8 @@ export class ReplyOut {
       text: turn.text,
       chat: turn.purpose === 'chat',
       over: turn.over,
-      near: this.nearReply(turn.onset),
+      near: turn.near ?? this.nearReply(turn.onset),
+      detail: turn.detail ?? {},
       recent: this.echo.recent(turn.onset),
       recentRead: this.echo.recentRead(turn.onset),
       log: this.host.log,

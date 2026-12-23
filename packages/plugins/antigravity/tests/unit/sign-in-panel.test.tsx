@@ -101,8 +101,8 @@ describe('the Antigravity sign-in panel', () => {
   it('a failure says why and what to do, with Try again', async () => {
     const f = fakeApi({
       state: 'failed',
-      reason: 'This Antigravity version changed its sign-in screen; sign in at a terminal: agy',
-      remedy: 'Sign in at a terminal on this machine: agy',
+      reason: 'This Antigravity version changed its sign-in screen; sign in at a terminal',
+      remedy: 'Sign in at a terminal on this machine: /pinned/antigravity',
     });
     view = await mount(<AntigravitySignInPanel api={f.api} />);
     await settle();

@@ -7,7 +7,7 @@
 import { describe, it } from 'bun:test';
 import { LaunchPartsRefusal, type LaunchSpec, type StartDecideInput } from '@ferretry/core-ferrets/contract';
 import should from 'should';
-import { LaunchGate, type RuntimeLaunchFactsSource } from '../../../daemon/lib/launch-gate.ts';
+import { factsByFormerName, LaunchGate, type RuntimeLaunchFactsSource } from '../../../daemon/lib/launch-gate.ts';
 import { FleetManifestUnreadableError } from '../../../daemon/lib/manifest-reading.ts';
 
 const FACTS = {
@@ -299,5 +299,139 @@ describe('LaunchGate.parts: the organisation type of the login a launch spends (
     await launch.decide(input());
 
     should(await launch.parts.parts(spec({ login: 'a' }))).deepEqual(AUTO_ON_1M);
+  });
+});
+
+describe('LaunchGate.parts: the models a key login’s Claude asks for', () => {
+  const PINNED = {
+    ...FACTS,
+    modelEnv: { ANTHROPIC_MODEL: 'deepseek-flash[1m]', ANTHROPIC_DEFAULT_HAIKU_MODEL: 'deepseek-flash' },
+  };
+  const partsOf = async (more: Partial<LaunchSpec> = {}) => {
+    const checked = gate(PINNED);
+    await checked.decide(input());
+    return (await checked.parts.parts(spec(more))).filter(part => part.kind === 'env');
+  };
+
+  it('should give every launch the company’s own names, so nothing in Claude asks it for a Claude model', async () => {
+    should(await partsOf()).eql([{ kind: 'env', env: PINNED.modelEnv }]);
+  });
+
+  it('should give the same names beside a chosen model: Claude Code’s own flag wins over them', async () => {
+    should(await partsOf({ model: 'deepseek-v4-pro' })).eql([{ kind: 'env', env: PINNED.modelEnv }]);
+  });
+
+  it('should keep a resumed conversation on the model it was switched to, and nothing it does not serve', async () => {
+    const LISTED = { ...PINNED, windows: { models: [{ id: 'deepseek-flash[1m]' }, { id: 'deepseek-v4-pro[1m]' }] } };
+    const modelOf = async (lastModel: () => Promise<string | undefined>, more: Partial<LaunchSpec>) => {
+      const checked = new LaunchGate({ source: { facts: async () => LISTED }, lastModel });
+      await checked.decide(input({ by: 'resume' }));
+      const env = (await checked.parts.parts(spec(more))).find(part => part.kind === 'env');
+      return env?.kind === 'env' ? env.env.ANTHROPIC_MODEL : undefined;
+    };
+    const resumed = { harnessConversation: 'c1' };
+
+    should(await modelOf(async () => 'deepseek-v4-pro', resumed)).equal('deepseek-v4-pro[1m]');
+    should(await modelOf(async () => 'claude-opus-5-5', resumed)).equal('deepseek-flash[1m]');
+    should(await modelOf(async () => Promise.reject(new Error('unread')), resumed)).equal('deepseek-flash[1m]');
+    should(await modelOf(async () => undefined, resumed)).equal('deepseek-flash[1m]');
+    // A new conversation has no earlier model.
+    should(await modelOf(async () => 'deepseek-v4-pro', {})).equal('deepseek-flash[1m]');
+  });
+
+  it('should add nothing for a login that pins none', async () => {
+    const checked = gate(FACTS);
+    await checked.decide(input());
+    should((await checked.parts.parts(spec())).some(part => part.kind === 'env')).be.false();
+  });
+});
+
+describe('LaunchGate, a runtime nothing is published for', () => {
+  const world = (needs: boolean | 'unknown', facts?: typeof FACTS) => {
+    const calls: string[] = [];
+    const gate = new LaunchGate({
+      source: source(facts),
+      unpublished: {
+        needsItsModels: async login => {
+          calls.push(login);
+          if (needs === 'unknown') throw new Error('Logins is not there');
+          return needs;
+        },
+        publishSoon: () => calls.push('publish'),
+      },
+    });
+    return { gate, calls };
+  };
+  const START = input({ login: 'deepseek' } as never);
+  const SPEC = spec({ login: 'deepseek' } as never);
+  const REFUSED = {
+    allow: false,
+    reason:
+      'runtime work was not started: its models are not ready yet, and without them it would ask for one your key may not have; try again in a moment',
+  };
+
+  it('should refuse a login of another company, start and resume, and ask for a publish', async () => {
+    for (const by of ['owner', 'resume'] as const) {
+      const { gate, calls } = world(true);
+
+      should(await gate.decide({ ...START, by } as StartDecideInput)).eql(REFUSED);
+      should(calls).eql(['deepseek', 'publish']);
+      await should(gate.parts.parts(SPEC) as Promise<unknown>).be.rejected();
+    }
+  });
+
+  it('should refuse when nobody can say what kind of login it is', async () => {
+    should(await world('unknown').gate.decide(START)).eql(REFUSED);
+  });
+
+  it('should count the row of another tool as none', async () => {
+    const codex = { ...FACTS, kind: 'codex' } as never;
+
+    should(await world(true, codex).gate.decide(START)).eql(REFUSED);
+    should(await world(false, codex).gate.decide(START)).eql({ allow: true });
+  });
+
+  it('should ask nothing about a runtime that is published', async () => {
+    const { gate, calls } = world(true, FACTS);
+
+    should(await gate.decide(START)).eql({ allow: true });
+    should(calls).eql([]);
+  });
+
+  it('should start any other login, and a start with no login, with no facts as before', async () => {
+    const other = world(false);
+    const none = world(true);
+
+    should(await other.gate.decide(START)).eql({ allow: true });
+    should(await other.gate.parts.parts(SPEC)).eql([]);
+    should(await none.gate.decide(input())).eql({ allow: true });
+    should([...other.calls, ...none.calls]).eql(['deepseek']);
+  });
+
+  it('should leave another tool alone', async () => {
+    const { gate, calls } = world(true);
+
+    should(await gate.decide(input({ login: 'deepseek', harness: 'codex', compactAt: 200_000 } as never))).eql({
+      allow: true,
+    });
+    should(calls).eql([]);
+  });
+});
+
+describe('factsByFormerName', () => {
+  const published: RuntimeLaunchFactsSource = { facts: async name => (name === 'now' ? FACTS : undefined) };
+
+  it('should find a runtime by the name it had before, asking for its name only when nothing has the one given', async () => {
+    const asked: string[] = [];
+    const source = factsByFormerName(published, async name => {
+      asked.push(name);
+      return { before: 'now', same: 'same' }[name];
+    });
+
+    should(await source.facts('now')).equal(FACTS);
+    should(asked).eql([]);
+    should(await source.facts('before')).equal(FACTS);
+    should(await source.facts('same')).be.undefined();
+    should(await source.facts('gone')).be.undefined();
   });
 });

@@ -67,6 +67,7 @@ import { echoSession } from '../lib/stream/echo-reference.ts';
 import { type PausableReplyPlayer, replyHeard } from '../lib/stream/pausable-player.ts';
 import {
   type MicSource,
+  type MicHearing,
   type MicState,
   openVoiceStream,
   type ReplyPlayer,
@@ -101,6 +102,7 @@ import {
   reconnectFailedSentence,
   RESTART_SENTENCE,
   lostATurn,
+  lostSentence,
   shouldReconnect,
   turnInFlight,
   withRestartNote,
@@ -284,10 +286,14 @@ export function VoiceModeSession({
 }: SessionProps) {
   const [state, setState] = useState<StreamState>('loading');
   const [outcome, setOutcome] = useState<string | null>(null);
+  /** The turn the outcome sentence is about: the call bar hides it when a chip for that turn says more. */
+  const [outcomeTurn, setOutcomeTurn] = useState(0);
   // The page's echo canceller is this session's: its counts logged per reply, and all it learned forgotten when the session ends.
   useEffect(() => echoSession(counts => console.info('[voice-mode] echo', counts)), []);
   // The person's Mute is the shared session's, so a stream reopened under the same session keeps it.
   const { muted: userMuted, replyMuted } = useVoiceMode(store, ferretId);
+  const userMutedNow = useRef(userMuted);
+  userMutedNow.current = userMuted;
   /** Whether the machine has a turn in flight (the person talking, or their words being finished), from its last snapshot. */
   const [inFlight, setInFlight] = useState(false);
   const [behind, setBehind] = useState(false);
@@ -305,6 +311,8 @@ export function VoiceModeSession({
   /** Whether the microphone is paused (the system took it, or the page was hidden and it went quiet) while the stream stays open. */
   const [micState, setMicState] = useState<MicState>({ paused: false });
   const micPaused = micState.paused;
+  /** Whether real sound of the open stream's microphone leaves the page: before it does, nothing says "Listening". */
+  const [hearing, setHearing] = useState<MicHearing>('starting');
   /** A pause on a showing page has no "back when this page is" to wait for: it needs the person's Resume. */
   const pageVisible = usePageVisible();
   /** A pause on a showing page, or one whose reopen failed, needs the person's Resume: the one thing drawn above the composer while it lasts. */
@@ -431,12 +439,27 @@ export function VoiceModeSession({
     let turnNumber = 0;
     const watchRefusal = createRefusalWatch(client, ferretId, store, () => disposed);
     let draftState: DraftState = NO_DRAFTS;
+    // When this screen first drew each turn: a message with the turn's words written after it is the turn's message, whatever
+    // send id it carries (`live-draft.tsx`). Stamped here because the reducer is pure and rebuilds its drafts; one stamped copy per
+    // reducer draft, so a draft keeps its identity between looks (the call bar's expired chips are remembered by it).
+    const firstSeen = new Map<number, number>();
+    const stamped = new WeakMap<LiveDraft, LiveDraft>();
+    const stamp = (draft: LiveDraft): LiveDraft => {
+      const known = stamped.get(draft);
+      if (known !== undefined) return known;
+      const seenAt = firstSeen.get(draft.turn) ?? Date.now();
+      firstSeen.set(draft.turn, seenAt);
+      const copy = { ...draft, seenAt };
+      stamped.set(draft, copy);
+      return copy;
+    };
     const showDrafts = (next: DraftState): void => {
       if (next === draftState) return;
       draftState = next;
       if (!disposed) {
-        noteRejected(next.drafts);
-        setDrafts(next.drafts);
+        const shown = next.drafts.map(stamp);
+        noteRejected(shown);
+        setDrafts(shown);
       }
     };
     /** Whether the machine had a turn open and unanswered at its last snapshot: what a restart takes with it. */
@@ -512,12 +535,15 @@ export function VoiceModeSession({
     classNow.current = { inFlight: false, backlogged: false };
     // A new stream has been told nothing yet: the old one's counts must not stand in for it.
     setMicState({ paused: false });
+    setHearing('starting');
     setScanned(undefined);
     setInFlight(false);
     setBehind(false);
     setDrafts([]);
     const mic = createMic();
     micRef.current = mic;
+    // The new connection starts with the Mute that is on screen now; later changes are told below, once each.
+    applied.current = userMutedNow.current;
     const opened = openVoiceStream(
       client,
       {
@@ -583,7 +609,10 @@ export function VoiceModeSession({
             turnNumber = snapshot.turn;
             setOutcome(null);
           }
-          if (snapshot.last !== undefined) setOutcome(outcomeSentence(snapshot.last));
+          if (snapshot.last !== undefined) {
+            setOutcomeTurn(snapshot.last.turn);
+            setOutcome(outcomeSentence(snapshot.last));
+          }
           watchRefusal(snapshot.last);
         },
         // The live words fill the grey draft bubble (above the composer) until the chat has the real message.
@@ -613,7 +642,10 @@ export function VoiceModeSession({
               );
               return;
             }
-            if (lost) setOutcome(RESTART_SENTENCE);
+            if (lost) {
+              setOutcomeTurn(turnNumber);
+              setOutcome(lostSentence(ended.code));
+            }
             setReconnecting(true);
             // The same session opens a new stream. First ask the machine whether it has speech at all: one that does not gets the
             // install offer, not a loop of refused streams.
@@ -657,6 +689,7 @@ export function VoiceModeSession({
         },
       },
       {
+        muted: userMutedNow.current,
         ...(player === undefined ? {} : { player }),
         // Talking over the machine's voice stops it. Under the phone's own voice the page hears the real sound (`local`) while
         // zeros go upstream; the same 300 ms of speech stops it once the echo check has passed.
@@ -675,6 +708,9 @@ export function VoiceModeSession({
     );
     handle.current = opened;
     setStream(opened);
+    const unlistenHearing = opened.onHearing(next => {
+      if (!disposed) setHearing(next);
+    });
     carry.give(lines);
     // Cancel the phone's voice in the unit that fired; if the person talked, their kept 600 ms then goes upstream, in order.
     // `reader.stop('person')` is the cut V4 tells the ferret about (`onCut` below), for a tap on Mute reply voice as much as for talking over it.
@@ -693,6 +729,7 @@ export function VoiceModeSession({
     const unlistenCut = reader.onCut(cut => opened.interrupt(cut));
     return () => {
       unlistenCut();
+      unlistenHearing();
       cutPhone.current = null;
       barge.release();
       disposed = true;
@@ -727,7 +764,7 @@ export function VoiceModeSession({
     if (reading) setInterrupted(false);
   }, [reading]);
 
-  // The machine is told once per change; the first unit of a stream starts unmuted.
+  // The machine is told once per change; a new connection was told what is on screen when it was opened.
   useEffect(() => {
     if (applied.current === muted) return;
     applied.current = muted;
@@ -740,7 +777,8 @@ export function VoiceModeSession({
 
   const working = turn?.live === true && turn.state === 'working' && !muted;
   workNow.current = { working };
-  const shown: StreamState = muted ? 'muted' : state;
+  // After Unmute "Muted" stays until real sound leaves the page, a moment later.
+  const shown: StreamState = muted || hearing === 'muted' ? 'muted' : state;
   const speaking = reading || machineVoice || deviceLines;
   const status = statusSentence({
     machine,
@@ -753,6 +791,7 @@ export function VoiceModeSession({
     interrupted,
     working,
     behind: behind && !muted,
+    hearing,
     state,
     shown,
   });
@@ -771,13 +810,30 @@ export function VoiceModeSession({
       state: shownState,
       voice,
       sentence,
+      outcome: outcome === null ? null : { turn: outcomeTurn, sentence: outcome },
+      reconnecting,
+      ...(hearing === 'starting' ? { micStarting: true as const } : {}),
+      ...(micPaused ? { micPaused: true as const } : {}),
       ...(behind && !muted ? { behind: true as const } : {}),
     });
-  }, [store, ferretId, shownState, voice, sentence, behind, muted]);
+  }, [
+    store,
+    ferretId,
+    shownState,
+    voice,
+    sentence,
+    outcome,
+    outcomeTurn,
+    reconnecting,
+    hearing,
+    micPaused,
+    behind,
+    muted,
+  ]);
 
   // The slots are handed the state the Talk button shows, and the call that ends voice mode.
   const end = () => store.end(ferretId);
-  const slotProps = { ferretId, machine, state: working ? ('working' as const) : shown, stream, end };
+  const slotProps = { ferretId, machine, state: working ? ('working' as const) : shown, stream, end, store };
 
   return (
     <>

@@ -5,13 +5,14 @@ import type { FerretsApi } from './generated/ferrets-api.ts';
 
 // Every slice's TYPES keep their old home: `./port.ts` still exports them (the generated file re-exports `ports/*.port.ts`).
 export type * from './generated/ferrets-api.ts';
-// The four runtime values of the start request live in the lifecycle slice; a type-only re-export cannot carry them,
+// The runtime values of the start request live in the lifecycle slice; a type-only re-export cannot carry them,
 // and the manifest loader runs before the generated file exists.
 export {
   HarnessFlagSchema,
   InitialAttachmentSchema,
   MAX_HARNESS_FLAG_LENGTH,
   MAX_HARNESS_FLAGS,
+  START_NEVER_RAN,
   STOP_DECLINED,
   STOP_LAUNCH_MOVED,
   StartOptionsSchema,

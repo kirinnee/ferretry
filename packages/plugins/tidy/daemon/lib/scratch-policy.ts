@@ -16,7 +16,9 @@ export interface ScratchEligibilityInput {
   readonly ttlMs: number;
   /** The folder is a git worktree: its branch may hold work that is not pushed anywhere else. */
   readonly gitWorktree: boolean;
-  /** Another ferret that is not stopped works in this same folder. */
+  /** A parent folder (up to the scratch root) holds a git repository, or could not be read. */
+  readonly insideRepository: boolean;
+  /** Another ferret that is not stopped works in this folder, above it or below it. */
   readonly sharedWithLive: boolean;
 }
 
@@ -27,7 +29,10 @@ export interface ScratchEligibility {
 
 export function scratchEligibility(input: ScratchEligibilityInput): ScratchEligibility {
   if (!input.stopped) return { eligible: false, reason: 'not stopped' };
-  if (input.sharedWithLive) return { eligible: false, reason: 'another ferret is still working in this folder' };
+  if (input.sharedWithLive)
+    return { eligible: false, reason: 'another ferret is still working in, above or below this folder' };
+  if (input.insideRepository)
+    return { eligible: false, reason: 'inside a git repository: its files may hold work that is not pushed' };
   if (input.gitWorktree)
     return { eligible: false, reason: 'a git worktree: its branch may hold work that is not pushed' };
   const settledAt = input.stoppedAtMs ?? input.newestMtimeMs;

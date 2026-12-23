@@ -49,6 +49,25 @@ describe('fileOfAddress', () => {
   });
 });
 
+describe('addressOpenRequest with lines', () => {
+  it('carries a line and a range the address names, and no selection for anything that is not a positive whole number', () => {
+    expect(addressOpenRequest('e1', ADDRESS, '?file=a.ts&line=40&endLine=60')?.reference).toEqual({
+      path: 'a.ts',
+      line: 40,
+      endLine: 60,
+    });
+    expect(addressOpenRequest('e2', ADDRESS, '?file=a.ts&line=7')?.reference).toEqual({ path: 'a.ts', line: 7 });
+    for (const search of [
+      '?file=a.ts&line=0',
+      '?file=a.ts&line=-3',
+      '?file=a.ts&line=x',
+      '?file=a.ts&line=1.5',
+      '?file=a.ts&endLine=9',
+    ])
+      expect(addressOpenRequest('e3', ADDRESS, search)?.reference).toEqual({ path: 'a.ts' });
+  });
+});
+
 describe('addressOpenRequest', () => {
   it('is asked once per address in one navigation, below any request a panel makes', () => {
     const asked = addressOpenRequest('e1', ADDRESS, '?file=a.ts');
@@ -92,6 +111,31 @@ describe('the Files panel', () => {
         'src/entry-ts',
       ]);
       expect(view.container.textContent).toContain('export const entry = 1;');
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it('lands a Markdown file on the line the address names: numbered source, the line marked, the way back to the formatted view', async () => {
+    window.history.replaceState({}, '', `${ADDRESS}?file=doc.md&line=2&endLine=3`);
+    const calls: FsCall[] = [];
+    const fixture: FsFixture = {
+      files: { 'doc.md': { path: 'doc.md', content: '# Title\n\nsecond\nthird\nfourth' } },
+    };
+    const Panel = createFilesPanel(fsClient(() => fixture, calls)) as ComponentType<PanelProps>;
+    const view = await mount(<Panel subject="zed" />);
+    await interact(async () => {
+      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+    });
+    try {
+      expect(view.container.querySelector('.kt-fs-md')).toBeNull();
+      expect(view.container.querySelector('.kt-fs-band')).not.toBeNull();
+      expect(view.container.textContent).toContain('# Title');
+      const clear = view.container.querySelector('button[aria-label^="Clear line selection"]') as HTMLButtonElement;
+      expect(clear).not.toBeNull();
+      await interact(() => clear.click());
+      expect(view.container.querySelector('.kt-fs-band')).toBeNull();
+      expect(view.container.querySelector('.kt-fs-md')).not.toBeNull();
     } finally {
       await view.unmount();
     }

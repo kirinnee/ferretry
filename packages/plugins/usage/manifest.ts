@@ -161,6 +161,16 @@ export default definePlugin({
           'milliseconds, fixed kind words and the names Ferrets already shows; a ferret reads its own lineage only, no command line, message text or path',
         ),
       }),
+      route('GET /v1/ferrets/:ferretId/time/pack/calls', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: cap('fleet', 'use'),
+        noStore: true,
+        audit: { skip: "a read of a lead's and its helpers' command times and machine numbers" },
+        guard: none(
+          "milliseconds, the call meter's closed program words and CPU and memory numbers (at least) added up over the pack; no command line, argument, path or name; a ferret reads its own lineage only",
+        ),
+      }),
       route('GET /v1/ferrets/:ferretId/time/calls', {
         minimum: 'operator',
         caller: 'any',

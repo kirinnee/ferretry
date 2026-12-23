@@ -4054,8 +4054,6 @@ unit	0.002	packages/plugins/packs/tests/unit/app/pack-view/one-at-a-time.test.ts
 unit	0.167	packages/plugins/packs/tests/unit/app/pack-view/pack-links.test.tsx
 unit	0.003	packages/plugins/packs/tests/unit/app/pack-view/pack-model.test.ts
 unit	0.280	packages/plugins/packs/tests/unit/app/pack-view/pack-polling.test.tsx
-unit	0.005	packages/plugins/packs/tests/unit/app/pack-view/tree-layout.test.ts
-unit	0.038	packages/plugins/packs/tests/unit/app/pack-view/tree-touch.test.tsx
 unit	0.015	packages/plugins/packs/tests/unit/app/pack/pack-files.test.ts
 unit	0.001	packages/plugins/packs/tests/unit/app/pack/routing-prompt.test.ts
 unit	0.002	packages/plugins/packs/tests/unit/app/shell-words.test.ts
@@ -6018,7 +6016,9 @@ int	5.7	packages/app/tests/integration/settings-narrow.visual.test.ts
 int	0.4	packages/app/tests/integration/two-release/two-release.test.tsx
 int	1.2	packages/app/tests/integration/unlock-over-sheet.visual.test.ts
 int	1.1	packages/app/tests/integration/zod-first-entry.visual.test.ts
-int	18.9	packages/cli/tests/integration/agenda-real-daemon.test.ts
+int	3.4	packages/cli/tests/integration/agenda-real-daemon-answers.test.ts
+int	2.1	packages/cli/tests/integration/agenda-real-daemon-items.test.ts
+int	3.4	packages/cli/tests/integration/agenda-real-daemon.test.ts
 int	18.8	packages/cli/tests/integration/agenda-targets-real-daemon.test.ts
 int	1.1	packages/cli/tests/integration/agent-tools/session-credential-gateway.test.ts
 int	9.5	packages/cli/tests/integration/ask-buzz-real-daemon.test.ts
@@ -7022,6 +7022,7 @@ int	1.7	packages/plugins/mcp/tests/integration/wrapper-restart.test.ts
 int	4.6	packages/plugins/onboarding/tests/integration/app/setup-flow.visual.test.ts
 int	0	packages/plugins/onboarding/tests/integration/onboarding-host.test.ts
 int	0.1	packages/plugins/opencode/tests/integration/session-store.test.ts
+int	15.0	packages/plugins/packs/tests/integration/app/pack-page.visual.test.ts
 int	0.1	packages/plugins/packs/tests/integration/daemon/adapters.test.ts
 int	0	packages/plugins/packs/tests/integration/daemon/guide-config.test.ts
 int	0	packages/plugins/packs/tests/integration/daemon/guide-snapshot.test.ts

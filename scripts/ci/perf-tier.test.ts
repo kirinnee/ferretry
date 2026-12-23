@@ -26,6 +26,8 @@ for f in "$@"; do
   case "$base" in
     flaky*) [[ $count -eq 1 ]] && failed=true ;;
     bad*) failed=true ;;
+    slowbad*) failed=true; echo $(( $(cat "$FY_FAKE_STATE/clock") + 2 )) >"$FY_FAKE_STATE/clock" ;; # takes 2 s on the fake clock, none on the real one
+    killed*) failed=true; printf '124\\tx\\t%s\\n' "$f" >>"$out/exits.tsv" ;;
     crash*) crash=true ;;
     noload*) # a file that fails to load: no test case at all, the process fails
       status=1; continue ;;
@@ -47,6 +49,13 @@ for f in "$@"; do case "$(basename "$f")" in warn*) echo "perf-warn: \${f#./}:12
 exit $status
 `;
 
+// The script's clock is `date +%s`, whole seconds: with the real one a 1 s budget that starts at x.99 is spent before the first
+// re-run, on any busy runner. This one stands still until a `slowbad` file moves it.
+const FAKE_DATE = `#!/usr/bin/env bash
+[[ "$*" == "+%s" ]] && exec cat "$FY_FAKE_STATE/clock"
+echo "the fake date knows only +%s, asked: $*" >&2; exit 64
+`;
+
 const tier = (files: string[], env: Record<string, string> = {}) => {
   const root = mkdtempSync(join(tmpdir(), 'fy-perf-tier-'));
   roots.push(root);
@@ -54,6 +63,11 @@ const tier = (files: string[], env: Record<string, string> = {}) => {
   const runner = join(root, 'fake-runner.sh');
   writeFileSync(runner, FAKE);
   chmodSync(runner, 0o755);
+  const bin = join(root, 'bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'date'), FAKE_DATE);
+  chmodSync(join(bin, 'date'), 0o755);
+  writeFileSync(join(root, 'state', 'clock'), '1000\n');
   const summary = join(root, 'summary.md');
   writeFileSync(summary, '');
   const result = spawnSync(join(REPO, 'scripts/ci/perf-tier.sh'), files, {
@@ -61,6 +75,7 @@ const tier = (files: string[], env: Record<string, string> = {}) => {
     encoding: 'utf8',
     env: {
       ...process.env,
+      PATH: `${bin}:${process.env.PATH ?? ''}`,
       FY_PERF_RUN_FILES: runner,
       FY_PERF_OUT: join(root, 'out'),
       FY_FAKE_STATE: join(root, 'state'),
@@ -133,6 +148,35 @@ test('main, a file that failed to load beside a file that named its failure: bot
   expect(r.runs('noload.test.ts')).toBe(2);
   expect(r.runs('bad.test.ts')).toBe(2);
   expect(r.summary).toContain('perf-failed: packages/x/tests/perf/bad.test.ts packages/x/tests/perf/noload.test.ts');
+});
+
+test('main, the re-run phase has a time budget: a failing file not started when it is spent is NOT re-run, stays failed and is named', () => {
+  const r = tier(['packages/x/tests/perf/slowbad1.test.ts', 'packages/x/tests/perf/slowbad2.test.ts'], {
+    FY_PERF_RERUN_SECONDS: '1',
+    FY_CI_PERF_PARALLEL: '1',
+  });
+  expect(r.status).toBe(1);
+  // the first re-run starts inside the budget; the second finds it spent
+  expect(r.runs('slowbad1.test.ts') + r.runs('slowbad2.test.ts')).toBe(3);
+  expect(r.summary).toContain('NOT re-run (out of time');
+  expect(r.summary).toContain(
+    'perf-failed: packages/x/tests/perf/slowbad1.test.ts packages/x/tests/perf/slowbad2.test.ts',
+  );
+});
+
+test('main, a file the first attempt KILLED at its cap is not run again: it stays failed and is named', () => {
+  const r = tier(['packages/x/tests/perf/killed.test.ts', 'packages/x/tests/perf/flaky.test.ts']);
+  expect(r.status).toBe(1);
+  expect(r.runs('killed.test.ts')).toBe(1);
+  expect(r.runs('flaky.test.ts')).toBe(2);
+  expect(r.summary).toContain('NOT re-run (its first attempt was KILLED');
+  expect(r.summary).toContain('perf-failed: packages/x/tests/perf/killed.test.ts');
+});
+
+test('FY_PERF_RERUN_SECONDS must be a whole number', () => {
+  const r = tier(['packages/x/tests/perf/bad.test.ts'], { FY_PERF_RERUN_SECONDS: 'soon' });
+  expect(r.status).toBe(2);
+  expect(r.out).toContain('FY_PERF_RERUN_SECONDS must be a whole number');
 });
 
 test('pull request: report-only exits 0, shows the over-budget line, the files and the times, re-runs nothing', () => {

@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { ReactNode } from 'react';
 import manifest from '../../../manifest.ts';
-import { createPanel as createHelpers } from '../../../app/views/helpers-panel.tsx';
 import { createPanel } from '../../../app/views/pack-mode-panel.tsx';
 import { type Mounted, mount, must } from '../support/dom.ts';
 import { click, waitFor } from '../support/learning-dom.ts';
@@ -48,12 +47,6 @@ describe('Pack mode in the ferret’s Modes menu', () => {
   test('without a ferret it draws nothing', async () => {
     const Panel = createPanel(scripted().client) as unknown as Draw;
     view = await mount(<Panel />);
-    expect(view.container.querySelector('[data-pack-ferret-switch]')).toBeNull();
-  });
-
-  test('the Helpers tab no longer carries a second copy of the switch', async () => {
-    const Helpers = createHelpers(scripted().client) as unknown as Draw;
-    view = await mount(<Helpers subject="hadi-1" />);
     expect(view.container.querySelector('[data-pack-ferret-switch]')).toBeNull();
   });
 });

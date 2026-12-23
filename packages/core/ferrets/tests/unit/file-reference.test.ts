@@ -5,6 +5,7 @@ import {
   type FileProofClient,
   isOpenableName,
   isOpenablePath,
+  openReferencedFile,
   resolveFilePaths,
 } from '../../contract/file-reference.ts';
 
@@ -174,5 +175,27 @@ describe('resolveFilePaths', () => {
       () => should.fail('resolved', 'rejected'),
       error => should(error).be.instanceOf(DOMException),
     );
+  });
+});
+
+describe('openReferencedFile', () => {
+  it('passes the line and the range only when the reference has them, so an older provider is called as it always was', () => {
+    const asked: unknown[][] = [];
+    const older = { open: (ferretId: string, path: string) => (asked.push([ferretId, path]), true) };
+    const newer = { open: (...args: unknown[]) => (asked.push(args), true) };
+    should(openReferencedFile(older, 'f1', { path: 'a.ts', line: 4, endLine: 6 })).equal(true);
+    should(openReferencedFile(newer, 'f1', { path: 'a.ts', line: 4, endLine: 6 })).equal(true);
+    should(openReferencedFile(newer, 'f1', { path: 'a.ts', line: 4 })).equal(true);
+    should(openReferencedFile(newer, 'f1', { path: 'a.ts' })).equal(true);
+    should(asked).deepEqual([
+      ['f1', 'a.ts'],
+      ['f1', 'a.ts', { line: 4, endLine: 6 }],
+      ['f1', 'a.ts', { line: 4 }],
+      ['f1', 'a.ts'],
+    ]);
+  });
+
+  it('answers what the provider answered', () => {
+    should(openReferencedFile({ open: () => false }, 'f1', { path: 'a.ts', line: 1 })).equal(false);
   });
 });

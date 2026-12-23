@@ -1,5 +1,5 @@
 /**
- * THE FILTERS of the flame chart: a tick per kind of action and per command word. Idle and "nothing recorded" start
+ * THE FILTERS of the flame chart and the Sankey: a tick per kind of action and per command word. Idle and "nothing recorded" start
  * unticked. A tick says how long that kind took, so what is left out can be weighed before it is left out. The same state drives
  * both pictures, so a kind left out of one is left out of the other.
  */

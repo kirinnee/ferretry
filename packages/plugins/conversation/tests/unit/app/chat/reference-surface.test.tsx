@@ -383,3 +383,33 @@ describe('chatReferenceSurface media read', () => {
     should(reader).be.undefined();
   });
 });
+
+describe('chatReferenceSurface @file with lines', () => {
+  const listed = { src: { entries: [{ name: 'a.ts', type: 'file' }] } };
+
+  test('should hand the line and the range to ferrets.file-open, and no third argument for a plain file', async () => {
+    // Arrange
+    const asked: unknown[][] = [];
+    const fileOpen: FerretsFileOpen = { open: (...args: unknown[]) => (asked.push(args), true) } as FerretsFileOpen;
+    const surface = chatReferenceSurface({
+      daemonId: 'd1',
+      ferretId: 'f1',
+      fleet: FLEET,
+      client: client(listed),
+      fileOpen,
+    });
+    view = await draw('see @/repo/src/a.ts:3 and @/repo/src/a.ts:5-9 and @/repo/src/a.ts', surface);
+
+    // Act
+    await interact(async () => {
+      for (const anchor of anchors(view as Mounted)) anchor.click();
+    });
+
+    // Assert
+    should(asked).deepEqual([
+      ['f1', 'src/a.ts', { line: 3 }],
+      ['f1', 'src/a.ts', { line: 5, endLine: 9 }],
+      ['f1', 'src/a.ts'],
+    ]);
+  });
+});

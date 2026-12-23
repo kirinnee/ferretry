@@ -91,7 +91,8 @@ function world(manualDeadlines = false) {
     poolHistory: async () => undefined,
     rollouts: { launched: async () => true, committedLength: async () => undefined },
     uncommitted: new Set<string>(),
-    options: {},
+    // The version read matters only to a launch that adds the report hooks: here the owner has said yes to them.
+    options: { signalHooksTrusted: () => true },
   } as unknown as HarnessContext);
   const spec = { ferret: 'f1', folder: '/work', home: '/home/f1', parts: [] } as unknown as LaunchSpec;
   const launch = async (resume = false) =>

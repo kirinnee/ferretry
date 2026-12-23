@@ -57,6 +57,7 @@ export interface HarnessDeps {
 
 const FY_MISSING = 'The Ferretry agent program (the fy client beside the daemon) could not be found';
 const NO_ACP = 'The ACP runner is not available for the Ferretry harness';
+const NO_STATE_HOME = 'The Ferretry home this ferret belongs to could not be named, so it was not started';
 
 const scrub = async (value: JsonValue, mask: (text: string) => Promise<string>): Promise<JsonValue> => {
   if (typeof value === 'string') return await mask(value);
@@ -114,14 +115,17 @@ export function ferretryHarness(deps: HarnessDeps): Harness & TailFileHarness {
     if (port === undefined) throw new LaunchRefusal(NO_ACP);
     const fy = await deps.fy();
     if (fy === undefined) throw new LaunchRefusal(FY_MISSING);
-    // The runner starts only programs and variables a harness named: this program, these two names.
+    // The runner starts only programs and variables a harness named: this program, these names.
     port.trust([fy]);
     port.trustEnvironment(SETTABLE_NAMES);
     await prepareHome(spec);
+    // Without it the client in the ferret's shell would look for its daemon in the default home: refused, never guessed.
+    const stateHome = await kernel.paths.stateHomeHolding(spec.home).catch(() => undefined);
+    if (stateHome === undefined) throw new LaunchRefusal(NO_STATE_HOME);
     const model = spec.model;
     const run: RunSpec = {
       ferret: spec.ferret,
-      command: agentCommand(mode, spec.home, fy),
+      command: agentCommand(mode, spec.home, fy, spec.readable ?? [], stateHome),
       cwd: spec.folder,
       env,
       harness: key,

@@ -53,7 +53,11 @@ const SHORT_WORD: Readonly<Record<string, string>> = {
   you: 'You',
 };
 /** The thinnest a bar is drawn on its own on a phone: a thumb, so a group of thin ones is a target. */
-const PHONE_MIN_PX = 12;
+const PHONE_MIN_PX = 14;
+/** On a phone the time runs down the page: each bar of the busiest level gets about this much, and the page scrolls (never squeezed). */
+const DOWN_ROW_PX = 16;
+const DOWN_MIN_PX = 480;
+const DOWN_MAX_PX = 2400;
 /** A level of the down layout is at least this wide: a thumb, and room for a label. */
 const COLUMN_MIN_PX = 44;
 const PHONE_BELOW_PX = 560;
@@ -163,7 +167,15 @@ export function FlameChart(props: FlameChartProps) {
   const down = phone && levels * COLUMN_MIN_PX <= width;
   const rowH = phone ? 28 : 24;
   const pitch = rowH + 1;
-  const downH = 480;
+  // the chart is as tall as it takes for the bars of its busiest level to be about a row each, so names fit; the page scrolls
+  const downH = useMemo(() => {
+    if (!down) return DOWN_MIN_PX;
+    const perLevel = new Map<number, number>();
+    for (const frame of tree.frames)
+      if (frame.to > view.lo && frame.from < view.hi) perLevel.set(frame.depth, (perLevel.get(frame.depth) ?? 0) + 1);
+    const most = Math.max(0, ...perLevel.values());
+    return Math.min(DOWN_MAX_PX, Math.max(DOWN_MIN_PX, most * DOWN_ROW_PX));
+  }, [down, tree, view]);
   const axisPx = down ? downH : Math.max(120, width);
   const axis: Axis = useMemo(() => makeAxis(view.lo, view.hi, tree.cuts, axisPx), [view, tree.cuts, axisPx]);
   const rects = useMemo(
@@ -376,6 +388,13 @@ export function FlameChart(props: FlameChartProps) {
       </div>
     );
 
+  // A label a cut mark passes through sits on a plate in its bar's colour, drawn above the marks, so no line strikes the words.
+  const crossedBy = (place: { x: number; y: number }, y: number, wide: number): boolean =>
+    axis.marks.some(mark =>
+      down
+        ? mark.at < y + 7 && mark.at + CUT_PX > y - 7
+        : mark.at < place.x + 2 + wide && mark.at + CUT_PX > place.x + 2,
+    );
   const coordinates = (rect: Rect): { x: number; y: number; w: number; h: number } =>
     down
       ? { x: rect.depth * columnW, y: rect.a0, w: Math.max(1, columnW - 1), h: Math.max(1, rect.a1 - rect.a0) }
@@ -448,7 +467,12 @@ export function FlameChart(props: FlameChartProps) {
                 ? `+${String(rect.folded?.ids.length ?? 0)}`
                 : ''
               : labelFor(frame, down ? columnW : place.w, failed);
-            const room = down ? place.h >= 14 : place.h >= 14;
+            const room = place.h >= 14;
+            const crossed =
+              !folded &&
+              label !== '' &&
+              room &&
+              crossedBy(place, place.y + Math.min(place.h / 2, 13), label.length * GLYPH_PX + 6);
             return (
               // biome-ignore lint/a11y/useSemanticElements: a bar is a <g> inside the chart's <svg>; SVG has no <button>, so it takes the role, a tab stop, and Enter and Space (onKeyDown)
               <g
@@ -497,7 +521,7 @@ export function FlameChart(props: FlameChartProps) {
                 {frame.waiting && !folded ? (
                   <rect fill={`url(#${stripe})`} height={place.h} pointerEvents="none" rx={3} width={place.w} />
                 ) : null}
-                {label !== '' && room && !folded ? (
+                {label !== '' && room && !folded && !crossed ? (
                   <text className="fy-fl-label" dominantBaseline="central" x={5} y={Math.min(place.h / 2, 13)}>
                     {label}
                   </text>
@@ -517,24 +541,28 @@ export function FlameChart(props: FlameChartProps) {
             </g>
           ))}
           {rects.map(rect => {
-            if (rect.folded === undefined) return null;
+            const frame = tree.byId.get(rect.id);
+            if (frame === undefined) return null;
             const place = coordinates(rect);
+            const folded = rect.folded !== undefined;
             const along = down ? place.h : place.w;
-            if (along < 14 || place.h < 14) return null;
-            const word = `+${String(rect.folded.ids.length)}`;
+            const word = folded
+              ? along >= 14
+                ? `+${String(rect.folded?.ids.length ?? 0)}`
+                : ''
+              : labelFor(frame, down ? columnW : place.w, frame.failed > 0);
+            if (word === '' || place.h < 14) return null;
             const y = place.y + Math.min(place.h / 2, 13);
+            const wide = word.length * GLYPH_PX + 6;
+            if (!folded && !crossedBy(place, y, wide)) return null;
+            const turn = !folded && frame.kind === undefined;
+            const fill = turn
+              ? 'var(--bg)'
+              : `color-mix(in srgb, ${folded ? kindTone(rect.folded?.kind) : toneOf(frame)} ${shades.get(rect.id) === 0 ? 55 : 42}%, var(--bg))`;
             return (
               <g key={`n-${rect.id}`} pointerEvents="none">
                 {/* a plate in the bar's own colour: a cut mark may run behind the bar, but never through its words */}
-                <rect
-                  data-flame-label-plate=""
-                  fill={`color-mix(in srgb, ${kindTone(rect.folded.kind)} ${shades.get(rect.id) === 0 ? 55 : 42}%, var(--bg))`}
-                  height={14}
-                  rx={2}
-                  width={word.length * GLYPH_PX + 6}
-                  x={place.x + 2}
-                  y={y - 7}
-                />
+                <rect data-flame-label-plate="" fill={fill} height={14} rx={2} width={wide} x={place.x + 2} y={y - 7} />
                 <text
                   aria-hidden="true"
                   className="fy-fl-label"

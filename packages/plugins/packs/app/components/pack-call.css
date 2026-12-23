@@ -1,7 +1,5 @@
 /* PACK MODE IN THE PARENT'S VIEW (docs/pack-mode.md): the chat cards a ferret's `new`, `wait` and
-   `recommend` become (`pack-call.tsx`), and the helper rows the panel beside a ferret lists
-   (`helpers.tsx`). Every colour, stroke, corner and shadow is a theme role (the card roles in `themes.css`), so a Neo transcript draws these square and inked and a Studio one soft. */
-
+   `recommend` become (`pack-call.tsx`), and the helper state label they share (`helpers.tsx`). Every colour, stroke, corner and shadow is a theme role (the card roles in `themes.css`), so a Neo transcript draws these square and inked and a Studio one soft. */
 /* A HELPER START: the assistant's side, in a card of its own like "Sent to" — a ferret was made, which is more than a shell command ran. */
 .fy-message-pack {
   background: var(--card-bg);
@@ -168,7 +166,6 @@ li[data-pack-attempt='refused'] .fy-pack-attempt-outcome {
 .fy-pack-result-body {
   margin-top: 4px;
 }
-
 /* HOW A HELPER IS DOING: a dot and a word, the dot's colour the state's. */
 .fy-helper-state {
   align-items: baseline;
@@ -205,83 +202,14 @@ li[data-pack-attempt='refused'] .fy-pack-attempt-outcome {
   font-weight: 400;
   overflow-wrap: anywhere;
 }
-
-.fy-helper-list {
-  display: grid;
-  gap: 6px;
-  list-style: none;
-  margin: 0;
-  min-width: 0;
-  padding: 0;
-}
-.fy-helper-row {
-  align-items: baseline;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 8px;
-  min-width: 0;
-}
-.fy-helper-name {
-  color: var(--fg);
-  font-weight: 600;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.fy-helper-link {
-  background: transparent;
-  border: 0;
-  color: var(--accent);
-  cursor: pointer;
-  font: inherit;
-  font-weight: 600;
-  padding: 0;
-  text-align: left;
-}
-.fy-helper-link:hover,
-.fy-helper-link:focus-visible {
-  text-decoration: underline;
-}
-.fy-helper-model {
-  color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-}
-
-/* Info's pack: the active list, and the finished ones one quiet toggle away. */
-.fy-helper-pack {
-  display: grid;
-  gap: 8px;
-  justify-items: start;
-  min-width: 0;
-}
-.fy-helper-finished-toggle {
-  background: transparent;
-  border: 0;
-  color: var(--accent);
-  cursor: pointer;
-  font: inherit;
-  font-size: var(--text-sm);
-  padding: 0;
-}
-.fy-helper-finished-toggle:hover,
-.fy-helper-finished-toggle:focus-visible {
-  text-decoration: underline;
-}
-
 /* The small controls keep their size on a touch screen and get an invisible, centred 44px hit area, as
    the transcript's and Info's do. */
 @media (pointer: coarse) {
-  :root button.fy-helper-link,
-  :root a.fy-helper-link,
-  :root button.fy-helper-finished-toggle,
   :root .fy-pack-fold summary {
     min-height: 0;
     min-width: 0;
     position: relative;
   }
-  :root button.fy-helper-link::after,
-  :root a.fy-helper-link::after,
-  :root button.fy-helper-finished-toggle::after,
   :root .fy-pack-fold summary::after {
     content: '';
     height: var(--target-floor);

@@ -287,6 +287,11 @@ export interface FerretFold {
   /** The login history this fold's calls were booked with, whole: ANY difference from the history now means it is read again. */
   attributedWith: string | undefined;
   canonicalBytes: number;
+  /**
+   * How many request records were forgotten to stay under the cap (oldest first; their money stays counted). While it is above 0
+   * the context curve is no longer rebuilt from the records, since that would cut the old part away.
+   */
+  forgottenRequests: number;
   accountingOverflow: boolean;
   sawStarted: boolean;
   open: boolean;
@@ -429,6 +434,7 @@ export const emptyFold = (): FerretFold => ({
   windowsEvictedThrough: undefined,
   attributedWith: undefined,
   canonicalBytes: 2,
+  forgottenRequests: 0,
   accountingOverflow: false,
   sawStarted: false,
   open: false,

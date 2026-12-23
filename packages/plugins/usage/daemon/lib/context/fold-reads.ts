@@ -355,7 +355,7 @@ export class FoldReads {
       fold.incompleteUsage ||= read.incompleteUsage === true;
       fold.attributedWith = attributionOf(timeline);
       if (read.events.length > 0) this.#newState(fold);
-      foldEvents(fold, read.events, catalog, timeline);
+      foldEvents(fold, read.events, catalog, timeline, this.deps.nowMs());
       const moved = read.end - read.from;
       budget.bytes -= moved;
       progressed ||= moved > 0;

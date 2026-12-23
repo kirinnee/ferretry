@@ -340,6 +340,8 @@ export const TurnOutcomeSchema = z.strictObject({
   sendId: z.string().min(1).max(160).optional(),
   /** Only a turn that did not send: why (`no_words`, `phone_silent`, `engine_behind`, `engine_timeout`, `send_refused`, …). */
   code: z.string().min(1).max(64).optional(),
+  /** Only a turn dropped as the reply's own words (`echo`): the machine kept its words, so "That was me" can send them. */
+  claimable: z.literal(true).optional(),
 });
 export type TurnOutcome = z.infer<typeof TurnOutcomeSchema>;
 

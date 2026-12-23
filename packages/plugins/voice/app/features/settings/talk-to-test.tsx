@@ -8,7 +8,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { StreamSnapshot, StreamState } from '../../../contract/index.ts';
 import { browserMic } from '../../lib/stream/mic-source.ts';
 import { testClassOf } from '../../lib/voice-mode/link-switch.ts';
-import { type MicSource, openVoiceStream, type VoiceStreamHandle } from '../../lib/stream/voice-stream.ts';
+import {
+  type MicHearing,
+  type MicSource,
+  openVoiceStream,
+  type VoiceStreamHandle,
+} from '../../lib/stream/voice-stream.ts';
+import { MIC_STARTING_SENTENCE } from '../../lib/voice-mode/status-sentence.ts';
 import { SettingRow, useOptionalVoiceClient, type VoicePluginClient } from '../../shell-voice.ts';
 
 /** What each machine state says to the person. */
@@ -48,6 +54,7 @@ export function TalkToTest({ machine, client: injected, createMic = browserMic, 
   const client: Pick<VoicePluginClient, 'socket'> | null = injected ?? routed;
   const [running, setRunning] = useState(false);
   const [state, setState] = useState<StreamState | null>(null);
+  const [hearing, setHearing] = useState<MicHearing>('starting');
   const [heard, setHeard] = useState<Heard | null>(null);
   const [outcome, setOutcome] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -84,6 +91,7 @@ export function TalkToTest({ machine, client: injected, createMic = browserMic, 
     setHeard(null);
     setOutcome(null);
     setRunning(true);
+    setHearing('starting');
     let turn = 0;
     handle.current = openVoiceStream(
       client,
@@ -111,6 +119,7 @@ export function TalkToTest({ machine, client: injected, createMic = browserMic, 
         onMicFailed: () => setProblem('The microphone could not be opened. Allow it for this site and try again.'),
       },
     );
+    handle.current.onHearing(setHearing);
     clearLimit();
     if (limitMs !== undefined)
       limit.current = setTimeout(() => {
@@ -123,11 +132,13 @@ export function TalkToTest({ machine, client: injected, createMic = browserMic, 
     <SettingRow
       name="Talk to test"
       hint={
-        running && state !== null
-          ? STATE_SENTENCE[state](machine)
-          : limitMs === undefined
-            ? 'Speech check'
-            : `Speech check, up to ${wholeSeconds(limitMs)}`
+        running && hearing === 'starting'
+          ? MIC_STARTING_SENTENCE
+          : running && state !== null
+            ? STATE_SENTENCE[state](machine)
+            : limitMs === undefined
+              ? 'Speech check'
+              : `Speech check, up to ${wholeSeconds(limitMs)}`
       }
       wide
       dataAttributes={{ 'data-voice-talk-to-test': running ? 'on' : 'off' }}

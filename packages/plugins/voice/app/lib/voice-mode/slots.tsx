@@ -1,6 +1,7 @@
 import { type ReactNode, useSyncExternalStore } from 'react';
 import type { StreamState } from '../../../contract/index.ts';
 import type { VoiceStreamHandle } from '../stream/voice-stream.ts';
+import type { VoiceModeStore } from './voice-mode-store.ts';
 
 /**
  * SLOTS (V-0): places in voice mode's screens that a later feature fills by registering a component, instead of editing the
@@ -70,6 +71,8 @@ export interface PanelSlotProps {
   readonly state: StreamState;
   readonly stream: VoiceStreamHandle | null;
   readonly end: () => void;
+  /** The call's shared state, when the runner hands it (the kept words are put in it for the call bar). */
+  readonly store?: VoiceModeStore;
 }
 
 /** The voice-mode runner's slots, drawn beside the composer (there is no panel): `banner` (a notice, drawn first) and `notices` (after it: the words the machine kept). Each draws nothing until something registers. */

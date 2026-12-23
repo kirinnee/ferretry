@@ -14,14 +14,14 @@ Hands-free chat with the ferret whose page you are on. **Voice mode** is a butto
 3. **Mute reply voice** (toggle, `aria-pressed`, name "Mute reply voice"). The reply **text still arrives** in the chat and **nothing is spoken**, by the machine's voice or the device's: `ReadAloudController.setSilent` finishes a reading at once with no sound (so nothing reads it later), turning it on stops one under way with no word to the ferret, and the live-lines sink refuses a line at the door so nothing is sent to the machine's voice. The microphone is untouched. On = a speaker with an X, the same ring.
 4. **Stop** (name "Stop voice mode"). Ends the listening **and** the speaking: tells the machine, closes the stream, stops the microphone, stops a reading.
 
-Both toggles belong to the person and live in the voice-mode store with the session (`muted`, `replyMuted`), so a stream reopened under the same session keeps them, the lock screen's Pause/Play are the microphone toggle, and a new voice mode starts with both off. Each control is the composer's own button size (44 px under a finger, 36 px for a mouse, like every other control in its row). On the **drawer-width (phone) composer** the four would leave the field about 40 px, so they take their own line inside the same box, under the field (`voice-mode.css`).
+Both toggles belong to the person and live in the voice-mode store with the session (`muted`, `replyMuted`), so a stream reopened under the same session keeps them (every new stream has a new microphone, so it is told the Mute on screen before its first unit; a chat stream that is not told starts **muted**), the lock screen's Pause/Play are the microphone toggle, and a new voice mode starts with both off. Each control is the composer's own button size (44 px under a finger, 36 px for a mouse, like every other control in its row). On the **drawer-width (phone) composer** the four would leave the field about 40 px, so they take their own line inside the same box, under the field (`voice-mode.css`).
 
 Voice's own code is `app/components/voice-mode-button.tsx` (the controls), `talk-waveform.tsx`, the runner `voice-mode-panel.tsx` (the file keeps its name; it is not a panel: it renders nothing of its own beyond the notices below), and `app/lib/voice-mode/voice-mode-store.ts`. The runner is mounted through Conversation's **`conversation.composer`** slot (it draws the chat's composer exactly as it was, plus the notices; the chat offers the slot only on a ferret's own page, never under an agenda item's reply box). It tells the store what it is doing (`setStatus`: the state, whose voice is heard, one sentence) and the Talk controls show it: the sentence is the Stop button's tooltip and a short word in its screen-reader live region.
 
 What is still drawn beside the composer, and only when it is needed: **a notice** when voice mode could not start or stopped by itself (with its buttons), **a Resume notice** while the microphone is paused and only a tap brings it back, and **the words the machine kept** ("Not sent: “…” · Send · Drop"). None of these is a status bar: they are absent in the normal course of a chat.
 
 - **The call goes on when you leave the chat** (owner, 2026-12-21: "can it be moved to the background and the convo is always there now?"). A call belongs to the ferret it started with, like a phone call. It is run by a **call host** (`app/features/call/`), Voice's background view (`shell.background`), mounted once per machine outside every page: the stream, the microphone, the speaker lock, barge-in and the reply reading all live there, and the chat's composer is only a view of them. The host reads the ferret's replies through Conversation's `conversation.follow-ferret` action (the chat's own reads and live stream with no page), so a reply is spoken whatever page is open. During a call a tap or a key never stops what is being said (on the call's own chat either): only the person's voice or a Stop button does.
-- **The call bar** shows on every page that is not the call's chat: one row under the top bar, in the page's flow (it covers nothing), with the ferret's name and one word for what the call is doing (Listening, Speaking, Working, Muted, Mic paused, Asks you, Connecting), which opens that chat again; **Mute mic**; **End call**.
+- **The call bar** shows on every page that is not the call's chat: one row under the top bar, in the page's flow (it covers nothing), with the ferret's name and one word for what the call is doing (Starting, Listening, Speaking, Working, Muted, Mic paused, Asks you, Connecting), which opens that chat again; **Mute mic**; **End call**.
 - **One call at a time.** Talk on another ferret while a call is on asks "End it and start one here?" first. The call also ends when its machine is unpaired or voice is no longer allowed on it, and when its ferret is removed (the machine answers "not found" for it twice; a lost connection or an old machine's missing route ends nothing): the microphone is released and the bar says why. Any call that ends by itself with a notice keeps that notice in the bar until it is dismissed. A page reload ends it.
 - **Pressing it** is `app/components/begin-talk.ts`, the same function the notice's **Retry** runs. It reads `GET /v1/voice/engine`:
   speech **ready** → voice mode starts; **not installed** → **Talk starts the install** (`POST /v1/voice/engine/install`, owner decision
@@ -368,14 +368,15 @@ Voice mode sends only the voice that started the call. The wire is `contract/spe
 - **"That was me".** On the chip, ONE text button, **That was me** (a 44 px target around it, theme tokens). A tap sends `{ t: 'claim', turn }` (`VoiceStreamHandle.claimTurn`, reached from the chip through `features/speaker-lock/claim.ts`, which the speaker-lock panel fills with the open stream) and hides the button; the machine sends the words as the person's message and learns the voice. A `sent` claim in `speaker.claims` pins the draft to its send id so the chat row replaces it; `claim_expired` shows "Too late to send that one. Please say it again." and a failed send "Couldn't send that one. Please say it again." Same for the phone's voice and the machine's: the frame does not depend on the reply voice.
 - **Old behaviour.** A snapshot with no `speaker` key draws nothing of this.
 
-### Sounds: "I heard you" and "it is speaking"
+### Sounds: "you can talk", "I heard you" and "it is speaking"
 
-Two short, quiet sounds make voice mode feel instant (V-4). Both are made in WebAudio on this device (no file), at most **once per turn** each, and never while Mute is on:
+Three short, quiet sounds make voice mode feel instant (V-4). They are made in WebAudio on this device (no file) and never play while Mute is on. The first comes at most once per stream, the other two at most **once per turn** each:
 
+- **You can talk** (660 Hz, 120 ms): the machine listens and the first unit of real sound has left the page, so what is said from here on is heard. It comes again on a new stream of the call (after a reconnect or a change of link), but at most once in 10 s of one call, so a link that comes and goes does not tick on (one left out is not played later; a new call always ticks), and at the first Unmute of a stream that started muted; not after any other Unmute. The tick is shorter than the least speech the machine reports (256 ms), so it is never a turn.
 - **Heard** (880 Hz, 120 ms, about -18 dBFS): the first snapshot whose state turns `working` for the turn. The machine sets that at the pause, before it decodes, so the tick arrives about one downlink unit after the pause rather than after the send (D).
 - **Speaking** (1175 Hz): the first sound of the first reply line of the turn.
 
-The sounds come from one audio context made inside the tap that starts voice mode (`unlockVoiceOutput`, called by the Voice button; V-11 plays it through one `<audio>` element, see [Voice mode in the background](#voice-mode-in-the-background-v-11)), because a browser, iOS above all, lets sound start only from a gesture. Settings › Voice › Voice mode › **Sounds** turns both off for this device (on by default; `voiceModeSounds` in the device's live-voice settings). The code is `app/lib/voice-mode/earcon.ts` (the sounds) and `app/features/settings/earcon-row.tsx` (the switch and the listener, registered into V-0's `banner` and settings-row slots). Not yet measured: last word to earcon on the V-8 rig (target: pause + 0.3 s on a clean link).
+The sounds come from one audio context made inside the tap that starts voice mode (`unlockVoiceOutput`, called by the Voice button; V-11 plays it through one `<audio>` element, see [Voice mode in the background](#voice-mode-in-the-background-v-11)), because a browser, iOS above all, lets sound start only from a gesture. Settings › Voice › Voice mode › **Sounds** turns all three off for this device (on by default; `voiceModeSounds` in the device's live-voice settings). The code is `app/lib/voice-mode/earcon.ts` (the sounds) and `app/features/settings/earcon-row.tsx` (the switch and the listener, registered into V-0's `banner` and settings-row slots). Not yet measured: last word to earcon on the V-8 rig (target: pause + 0.3 s on a clean link).
 
 ## Pause detection (the end of a spoken turn)
 
@@ -569,3 +570,24 @@ first-run Voice step. What is still open:
   `VoiceEngineChoice` and saves the choice as `voice.yaml`'s `defaultEngine`; a device that has not picked an
   engine dictates with it until it picks its own. Settings › Dictation still shows the device's own choice
   (none) rather than the machine default it is using.
+
+### The call bar says what did not go (refused turns, "Not sent", a dropped connection)
+
+Wherever the person is after a move, the call bar (`features/call/call-notes.tsx`) shows, as well as the call's own chat:
+
+- **a refused turn** (another voice, too short, or the reply's own words with `claimable`): the words, why ("not sent, another
+  voice" / "not sent, too short" / "not sent, sounded like the reply") and **That was me**, which sends them to the **call's**
+  ferret, never the one on screen. Its 6 s start when it can be seen (a visible page, not hovered or focused); the chat's chip
+  counts from the same rule. A turn that was claimed and sent stays sent (the machine shows a claim's result for 2 s only);
+  a late or failed claim says so in the bar. A refusal that has a chip never also says "No words that time."
+- **how the last turn ended** (a failed or cancelled turn) with a dismiss; a dismissal is forgotten when the outcome goes.
+- **the machine's kept words ("Not sent")** with Send and Drop, shared with the chat through the voice-mode store.
+- **"Listening" is never said before the person can be heard.** The machine is ready before the microphone is (the browser may ask for it, then the sound
+  route and the encoder open), and nothing said in between is kept. So the Stop button, the call bar, the screen reader word and **Talk to test** say
+  "Starting the microphone. Allow it if your browser asks." (bar: "Starting") until the first unit of real sound has left the page, on **every** stream the call
+  opens (`VoiceStreamHandle.onHearing`); after Unmute "Muted" stays until real sound leaves. While the browser still has to ask, the stream is **not opened**
+  (`MicSource.ask`): a machine ends a stream with no sound for 5 s, and a question can stay open longer. Where the microphone is already allowed the order is as before.
+- **a dropped connection**: the bar says "Reconnecting" (status `reconnecting`), not "Listening". A close with a turn open
+  says what was lost: `4408` (the page went silent) and `1008` (audio faster than real time) say "The connection dropped.
+  Please say that again." (`DROPPED_SENTENCE`; `lostATurn` now counts both); the abrupt closes (no code, `1006`, `1012`) keep
+  `RESTART_SENTENCE` ("that turn may not have been sent ...").

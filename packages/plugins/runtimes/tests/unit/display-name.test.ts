@@ -5,10 +5,12 @@ import {
   isMachineMadeRuntimeName,
   loginDisplayName,
   modelDisplayName,
+  modelWords,
   profileDisplayName,
   runtimeAccounts,
   runtimeAccountsFrom,
   runtimeDisplayName,
+  runtimeToolName,
   terminalSignInWords,
 } from '../../contract/index.ts';
 
@@ -244,5 +246,49 @@ describe('model names and the terminal sign-in words (O12 S2)', () => {
     expect(terminalSignInWords('host', 'needs_sign_in')).toBeUndefined();
     expect(terminalSignInWords('ferretry', 'ready')).toBeUndefined();
     expect(terminalSignInWords('environment', 'ready')).toBeUndefined();
+  });
+});
+
+describe('runtimeToolName: the tool a runtime runs its ferrets in', () => {
+  it('is the tool as a person says it, its own display name first', () => {
+    expect(runtimeToolName({ harness: 'claude-code' })).toBe('Claude Code');
+    expect(runtimeToolName({ harness: 'codex' })).toBe('Codex');
+    expect(runtimeToolName({ harness: 'opencode', harnessDisplayName: 'OpenCode' })).toBe('OpenCode');
+    expect(runtimeToolName({ harness: 'claude-code', harnessDisplayName: 'Claude' })).toBe('Claude');
+  });
+
+  it('says a tool it has no words for as it is', () => {
+    expect(runtimeToolName({ harness: 'dsh' })).toBe('dsh');
+  });
+});
+
+describe('modelWords: a model as a person says it', () => {
+  const choices = [{ id: 'opus[1m]', label: 'Opus (catalog)' }, { id: 'raw' }];
+
+  it('takes the name its login’s list gives it', () => {
+    expect(modelWords('opus[1m]', choices)).toBe('Opus (catalog)');
+  });
+
+  it('falls back to the words a Claude id is made of', () => {
+    expect(modelWords('opus')).toBe('Opus');
+    expect(modelWords('sonnet')).toBe('Sonnet');
+    expect(modelWords('haiku')).toBe('Haiku');
+    expect(modelWords('fable')).toBe('Fable');
+    expect(modelWords('opus[1m]')).toBe('Opus (1M context)');
+    expect(modelWords('claude-opus-5-5')).toBe('Opus 5.5');
+    expect(modelWords('claude-sonnet-5')).toBe('Sonnet 5');
+    expect(modelWords('claude-opus-5-5[1m]')).toBe('Opus 5.5 (1M context)');
+  });
+
+  it('falls back to the words a GPT id is made of', () => {
+    expect(modelWords('gpt-6')).toBe('GPT-6');
+    expect(modelWords('gpt-6-sol')).toBe('GPT-6 Sol');
+    expect(modelWords('gpt-6.2-sol-high')).toBe('GPT-6.2 Sol High');
+  });
+
+  it('leaves an id of any other shape as it is, even when a list holds it with no label', () => {
+    expect(modelWords('glm-5.3')).toBe('glm-5.3');
+    expect(modelWords('raw', choices)).toBe('raw');
+    expect(modelWords('deepseek/flash', [])).toBe('deepseek/flash');
   });
 });

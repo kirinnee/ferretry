@@ -16,6 +16,10 @@ set -euo pipefail
 # Env:   FY_CI_PERF_PARALLEL   processes for the first attempt (default 1)
 #        FY_PERF_REPORT_ONLY   `true` on a pull request; anything else blocks
 #        FY_PERF_RUN_FILES     the executable that runs one process (default scripts/ci/perf-run-files.sh)
+#        FY_PERF_RERUN_SECONDS the blocking re-run phase's time budget (default 0 = none): a failing file not yet started when it is
+#                              spent is NOT re-run and stays failed, named "not re-run (out of time)" - the job ends with a verdict
+#                              and the names instead of being cancelled by its cap with neither; a re-run that starts inside the budget gets
+#                              what is left of it (30 s at least, the file cap at most) as its own per-file cap
 #        FY_PERF_OUT           where the reports go (default coverage/perf, the uploaded artifact)
 files=("$@")
 [[ ${#files[@]} -ge 1 ]] || { echo "❌ usage: $0 <test-file>..." >&2 && exit 2; }
@@ -149,12 +153,34 @@ fi
 say "↻ perf: re-running ${#failed_files[@]} failing file(s) once, one process each"
 twice=()
 flaked=()
+rerun_budget="${FY_PERF_RERUN_SECONDS:-0}"
+[[ ${rerun_budget} =~ ^[0-9]+$ ]] || { echo "❌ FY_PERF_RERUN_SECONDS must be a whole number of seconds (0 = no budget)" >&2 && exit 2; }
+rerun_started="$(date +%s)"
 for index in "${!failed_files[@]}"; do
   file="${failed_files[index]}"
+  # A file the first attempt KILLED (exit 124: stalled, or over its cap) is not run again: a second try spends the cap again to learn
+  # the same thing. It stays failed and is named.
+  if awk -F'\t' -v f="${file}" '$3 == f && $1 == 124 { found = 1 } END { exit !found }' "${out}"/attempt-1/process-*/exits.tsv 2>/dev/null; then
+    say "- ${file}: NOT re-run (its first attempt was KILLED at the stall/file cap: a second try would spend the cap again); it stays failed"
+    twice+=("${file}")
+    continue
+  fi
+  rerun_cap="${FY_PERF_FILE_SECONDS:-420}"
+  if [[ ${rerun_budget} -gt 0 ]]; then
+    left=$((rerun_budget - ($(date +%s) - rerun_started)))
+    if [[ ${left} -le 0 ]]; then
+      say "- ${file}: NOT re-run (out of time: the re-run budget of ${rerun_budget} s is spent); it stays failed"
+      twice+=("${file}")
+      continue
+    fi
+    # A re-run that starts inside the budget may not outlive it by much: its per-file cap is what is left (at least 30 s, at most the file cap).
+    [[ ${left} -lt 30 ]] && left=30
+    [[ ${rerun_cap} -eq 0 || ${left} -lt ${rerun_cap} ]] && rerun_cap="${left}"
+  fi
   dir="${out}/attempt-2/file-${index}"
   mkdir -p "${dir}"
   status=0
-  "${runner}" "${dir}" "./${file}" || status=$?
+  FY_PERF_FILE_SECONDS="${rerun_cap}" "${runner}" "${dir}" "./${file}" || status=$?
   echo "──── perf re-run: ${file} ────"
   cat "${dir}/console.log" 2>/dev/null || true
   say "- ${file}: re-run $([[ ${status} -eq 0 ]] && echo 'PASSED' || echo "FAILED (exit ${status})")"
@@ -169,8 +195,8 @@ warnings
 slowest
 if [[ ${#twice[@]} -gt 0 ]]; then
   say "perf-failed: ${twice[*]}"
-  echo "::error title=Performance Tests::failed twice in a row on main: ${twice[*]}" >&2
-  echo "❌ perf tests failed twice: ${twice[*]}" >&2
+  echo "::error title=Performance Tests::failed, twice or not re-run (see the summary), on main: ${twice[*]}" >&2
+  echo "❌ perf tests failed (twice, or not re-run: the summary says which): ${twice[*]}" >&2
   exit 1
 fi
 say "✅ perf tests passed (after one re-run of ${#flaked[@]} file(s))"

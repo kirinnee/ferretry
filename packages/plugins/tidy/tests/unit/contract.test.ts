@@ -59,5 +59,6 @@ describe('tidy config loosening', () => {
   test('a new file is judged against the defaults, so writing the defaults loosens nothing', () => {
     expect(tidyLoosens(undefined, config({}))).toEqual([]);
     expect(tidyLoosens(undefined, config({ ttlHours: 2 }))).toHaveLength(1);
+    expect(tidyLoosens(undefined, config({ enabled: true }))).toHaveLength(1);
   });
 });

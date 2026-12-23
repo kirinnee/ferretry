@@ -9,7 +9,7 @@
  *   ?theme=<family>-<mode>
  *
  * `window.fyScene` reports `ready`, the bus's `asked` count and `answered` count, and `longTasks` (every task over 50 ms the
- * browser reported since the page began). The page scrolls itself on the test's say-so (`window.fyScene.scrollTo`).
+ * browser reported since the page began). The test scrolls the REAL scroller (`.fy-transcript`, the element the transcript window listens on) with real wheel input; `window.fyScene.scroller()` reports where it is.
  */
 
 import { ReferenceSurfaceProvider } from '@ferretry/app';
@@ -152,9 +152,14 @@ if (root !== null) {
   };
   look();
   Object.assign(state, {
-    scrollTo: (fraction: number): void => {
-      const log = document.querySelector<HTMLElement>('.fy-chat-log');
-      if (log !== null) log.scrollTop = (log.scrollHeight - log.clientHeight) * fraction;
+    scroller: (): { top: number; max: number; height: number } => {
+      const scroller = document.querySelector<HTMLElement>('.fy-transcript');
+      if (scroller === null) return { top: 0, max: 0, height: 0 };
+      return {
+        top: scroller.scrollTop,
+        max: scroller.scrollHeight - scroller.clientHeight,
+        height: scroller.clientHeight,
+      };
     },
     count: (): number => document.querySelectorAll('[data-plugin-processed]').length,
   });

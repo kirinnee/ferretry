@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseWeights, splitByWeight, weightsFromReports } from './perf-split.ts';
+import { parsePart, parseWeights, partFiles, splitByWeight, weightsFromReports } from './perf-split.ts';
 
 const REPO = join(import.meta.dir, '..', '..');
 
@@ -72,4 +72,42 @@ test('refresh averages the seconds over the runs it was given', () => {
     `<testsuites><testcase name="x" time="${a}" file="./packages/a/tests/perf/a.test.ts" /></testsuites>`;
   const table = weightsFromReports([run(10), run(30)], 2);
   expect(parseWeights(table).get('packages/a/tests/perf/a.test.ts')).toBe(20);
+});
+
+test('a part is <i>/<n>, 1-based, and anything else is refused', () => {
+  expect(parsePart('2/4')).toEqual({ index: 2, count: 4 });
+  expect(parsePart('1/1')).toEqual({ index: 1, count: 1 });
+  for (const bad of ['', '0/4', '5/4', '1/0', '1', '1/', '/4', 'a/b', '1/4 ', '01/4x', '-1/4', '1.5/4']) {
+    expect(parsePart(bad), bad).toBeUndefined();
+  }
+});
+
+test('the parts of a run are every file exactly once, and the heavy files sit in different parts', () => {
+  const rows: Record<string, number> = {};
+  for (let n = 0; n < 40; n++) rows[`f${String(n).padStart(2, '0')}`] = 1 + ((n * 7) % 13) * 9;
+  const weights = weightsOf(rows);
+  const files = Object.keys(rows);
+  for (const count of [1, 2, 3, 4, 5, 6]) {
+    const parts = Array.from({ length: count }, (_, index) => partFiles(files, weights, index + 1, count));
+    expect(parts.flat().sort(), `${count} parts`).toEqual([...files].sort());
+    const loads = load(parts, weights);
+    expect(Math.max(...loads) - Math.min(...loads), `${count} parts`).toBeLessThanOrEqual(
+      Math.max(...Object.values(rows)),
+    );
+  }
+  expect(partFiles(files, weights, 1, 4)).toEqual(partFiles([...files].reverse(), weights, 1, 4));
+});
+
+test('the nightly perf matrix lists parts 1..n and says n once: no part is left unrun by a list that and a count that disagree', () => {
+  const workflow = readFileSync(join(REPO, '.github/workflows/int-after.yaml'), 'utf8');
+  const job = workflow.slice(workflow.indexOf('\n  perf:\n'), workflow.indexOf('\n  full-counts:'));
+  const listed = /^\s+part: \[([0-9, ]+)\]\s*$/mu
+    .exec(job)?.[1]
+    ?.split(',')
+    .map(value => Number(value.trim()));
+  const count = Number(/^\s+parts: \[([0-9]+)\]\s*$/mu.exec(job)?.[1]);
+  expect(listed, 'the perf job has a `part: [...]` matrix list').toBeDefined();
+  expect(Number.isInteger(count) && count >= 1, 'the perf job has `parts: [n]`').toBe(true);
+  expect(listed).toEqual(Array.from({ length: count }, (_, index) => index + 1));
+  expect(job).toContain('FY_PERF_PART: ${{ matrix.part }}/${{ matrix.parts }}');
 });

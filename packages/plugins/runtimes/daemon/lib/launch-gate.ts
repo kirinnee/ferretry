@@ -1,8 +1,8 @@
 /**
  * What a runtime's login does to a Claude launch, answered to Ferrets through the hooks it offers: its compaction
- * trigger. It does NOT touch the login's environment: a project's `.claude` env wins over a login's, as it did in v4
- * before 4.291.9 (owner ruling, !A500), so nothing here pins a variable, reads a folder's settings or refuses a start
- * over one (docs/secrets.md).
+ * trigger, and for a key of another company the names of that company's models (`launch-model.ts`), as plain launch
+ * variables. A project's `.claude` env still wins over both, as it did in v4 before 4.291.9 (owner ruling, !A500): nothing
+ * here reads a folder's settings or refuses a start over one (docs/secrets.md).
  *
  * ONE checked snapshot per launch. A start, a restart, a revive, a move and an adoption all launch through Ferrets' one
  * `launchAttempt`, which is preceded by `start.decide`:
@@ -10,12 +10,17 @@
  * - `start.decide` ({@link LaunchGate.decide}) judges a START's own compaction trigger against the model's window, reads
  *   the published facts ONCE (one publication read) and KEEPS the snapshot it read, keyed by the ferret.
  * - `launch.parts` ({@link LaunchGate.parts}) takes that snapshot and contributes from it: the login's compaction
- *   trigger as a `compact` part. It reads NOTHING again.
+ *   trigger as a `compact` part and its model names as an `env` part. It reads NOTHING again.
  *
  * FAIL CLOSED. Facts that cannot be read refuse the start of a Claude ferret that names a runtime. The parts source is
  * REQUIRED (`LaunchPartSource.required`): if it has no checked snapshot for a launch it throws a
  * {@link LaunchPartsRefusal}, and Ferrets refuses the launch with nothing started instead of skipping the source. A
  * runtime that is not published and a harness or ferret that names no runtime contribute nothing, deliberately.
+ *
+ * ONE exception: a login that sends Claude Code to another company, whose runtime is not published. Told no model, Claude Code
+ * would ask that company for a Claude one, so the start is refused and a publish is asked for, which the next try finds done.
+ * Nothing is awaited: a resume holds its ferret's lane, and a publish may be waiting for that very lane. A published runtime never
+ * gets here, and any other login that is not published starts as it always did.
  */
 import {
   checkCompactAt,
@@ -26,6 +31,7 @@ import {
 } from '@ferretry/core-ferrets/contract';
 import type { HookDecision } from '@ferretry/kernel/contract';
 import { type HarnessKind, kindOrUndefined } from './harness-kind.ts';
+import { CLAUDE_MODEL, resumedModel } from './launch-model.ts';
 import { FleetManifestUnreadableError } from './manifest-reading.ts';
 import { launchCompactAt, launchContextWindow, type ModelWindows } from './launch-compact-at.ts';
 
@@ -38,6 +44,8 @@ interface RuntimeLaunchFacts {
   readonly autoRefusal?: string;
   /** The account's default model and the context window its catalog declares per model: what caps a trigger. */
   readonly windows: ModelWindows;
+  /** The model variables a key login of another company needs (`launchModelEnvironment`); absent for every other login. */
+  readonly modelEnv?: Readonly<Record<string, string>>;
 }
 
 export interface RuntimeLaunchFactsSource {
@@ -47,6 +55,22 @@ export interface RuntimeLaunchFactsSource {
    */
   facts(runtime: string): Promise<RuntimeLaunchFacts | undefined>;
 }
+
+/**
+ * The same facts for a ferret whose record still holds a runtime's FORMER name (a rename that was cut off before it reached the
+ * record): `current` says what that runtime is called now. Asked only when nothing is published under the name given.
+ */
+export const factsByFormerName = (
+  source: RuntimeLaunchFactsSource,
+  current: (runtime: string) => Promise<string | undefined>,
+): RuntimeLaunchFactsSource => ({
+  facts: async runtime => {
+    const found = await source.facts(runtime);
+    if (found !== undefined) return found;
+    const now = await current(runtime);
+    return now === undefined || now === runtime ? undefined : await source.facts(now);
+  },
+});
 
 const CLAUDE_CODE = 'claude-code';
 
@@ -70,6 +94,15 @@ export class LaunchGate {
        * answer that rejects or is undefined: the launch carries no `account` part and the channel stays off.
        */
       readonly organizationType?: (login: string) => Promise<string | undefined>;
+      /** The model a ferret last ran on, as its harness reported it: what a resumed conversation stays on. Absent or failing: not known. */
+      readonly lastModel?: (ferret: StartDecideInput['ferret']) => Promise<string | undefined>;
+      /** What a launch does about a runtime nothing is published for. Absent: it starts with no facts. */
+      readonly unpublished?: {
+        /** Whether this login sends Claude Code to another company, so that it must be told which model to ask for. */
+        needsItsModels(login: string, kind: HarnessKind): Promise<boolean>;
+        /** Asks for a publish and does not wait for it. */
+        publishSoon(): void;
+      };
     },
   ) {}
 
@@ -113,9 +146,40 @@ export class LaunchGate {
       if (refusal !== undefined) return { allow: false, reason: refusal };
     }
     if (input.harness !== CLAUDE_CODE) return { allow: true };
+    // A row of ANOTHER tool holds no name for this one (its login ran Codex until Claude Code came): the same as no row.
+    if (facts?.kind !== kindOrUndefined(input.harness) && (await this.#wouldGuess(input.login))) {
+      this.deps.unpublished?.publishSoon();
+      return {
+        allow: false,
+        reason: `runtime ${input.runtime} was not started: its models are not ready yet, and without them it would ask for one your key may not have; try again in a moment`,
+      };
+    }
     this.#checked.set(input.ferret, { runtime: input.runtime, facts });
     return { allow: true };
   };
+
+  /** Whether a launch with nothing published would let Claude Code pick a model at another company. In doubt: yes. */
+  async #wouldGuess(login: string | undefined): Promise<boolean> {
+    const { unpublished } = this.deps;
+    const kind = kindOrUndefined(CLAUDE_CODE);
+    if (login === undefined || unpublished === undefined || kind === undefined) return false;
+    return await unpublished.needsItsModels(login, kind).catch(() => true);
+  }
+
+  /** The model variable of a resumed conversation that had moved to another of the runtime's models; nothing otherwise. */
+  async #resumed(
+    spec: Parameters<LaunchPartSource['parts']>[0],
+    windows: ModelWindows,
+  ): Promise<Readonly<Record<string, string>>> {
+    if (spec.model !== undefined || spec.harnessConversation === undefined) return {};
+    const reported = await this.deps.lastModel?.(spec.ferret).catch(() => undefined);
+    if (reported === undefined) return {};
+    const model = resumedModel(
+      reported,
+      windows.models.map(listed => listed.id),
+    );
+    return model === undefined ? {} : { [CLAUDE_MODEL]: model };
+  }
 
   /** The `launch.parts` source: the checked login's compaction trigger, from the snapshot. */
   readonly parts: LaunchPartSource = {
@@ -141,6 +205,9 @@ export class LaunchGate {
         spec.login === undefined ? undefined : await this.deps.organizationType?.(spec.login).catch(() => undefined);
       return [
         ...(at === undefined ? [] : [{ kind: 'compact' as const, at }]),
+        ...(facts.modelEnv === undefined
+          ? []
+          : [{ kind: 'env' as const, env: { ...facts.modelEnv, ...(await this.#resumed(spec, facts.windows)) } }]),
         ...(organizationType === undefined ? [] : [{ kind: 'account' as const, organizationType }]),
       ];
     },

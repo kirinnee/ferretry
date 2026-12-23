@@ -1,5 +1,6 @@
 /**
- * Install a tool that is missing on this machine, from the Runtimes tab (the Install link of a runtime whose tool is not here).
+ * Install a tool that is missing on this machine: from the Runtimes tab (the Install link of a runtime whose tool is not here)
+ * and on a sign-in that found no tool (`logins.missing-tool`).
  *
  * Nothing installs on the first press: it reads the machine's own plan for the tool and SHOWS its command (for a heavy tool like
  * dsh, the size first), and only the second press, Install, runs it. The request carries the command that was shown, so the
@@ -29,12 +30,21 @@ export interface InstallHarnessProps {
   /** The tool's key, as the scan names it (`dsh`, `codex`). */
   readonly harness: string;
   readonly label: string;
-  /** The machine read again after an install, so the missing-tool notes go away. */
-  readonly onInstalled: () => void;
+  /** Told after each try, and whether the tool is on the machine now: the caller reads the machine again, or goes on. */
+  readonly onInstalled: (here: boolean) => void;
   readonly className?: string;
+  /** The first button's words; `Install` beside a line that already names the tool. */
+  readonly open?: string;
 }
 
-export function InstallHarness({ client, harness, label, onInstalled, className }: InstallHarnessProps) {
+export function InstallHarness({
+  client,
+  harness,
+  label,
+  onInstalled,
+  className,
+  open = 'Install',
+}: InstallHarnessProps) {
   const [step, setStep] = useState<Step>({ kind: 'closed' });
 
   const look = async (): Promise<void> => {
@@ -44,7 +54,7 @@ export function InstallHarness({ client, harness, label, onInstalled, className 
       const tool = scan.tools.find(item => item.harness === harness);
       if (tool === undefined || tool.installed) {
         setStep({ kind: 'done', sentence: `${label} is already installed.` });
-        onInstalled();
+        onInstalled(tool?.installed === true);
       } else if (tool.install.kind === 'runnable') setStep({ kind: 'plan', command: tool.install.command });
       else
         setStep({
@@ -64,7 +74,7 @@ export function InstallHarness({ client, harness, label, onInstalled, className 
       );
       const outcome = result.outcomes.find(item => item.harness === harness);
       setStep({ kind: 'done', sentence: outcome === undefined ? 'Nothing was installed.' : installSentence(outcome) });
-      onInstalled();
+      onInstalled(outcome !== undefined && outcome.outcome !== 'failed');
     } catch (error) {
       setStep({ kind: 'done', sentence: changeRefusalSentence(error) });
     }
@@ -87,7 +97,7 @@ export function InstallHarness({ client, harness, label, onInstalled, className 
         }
         data-install-harness={harness}
       >
-        Install
+        {open}
       </Button>
     );
   return (

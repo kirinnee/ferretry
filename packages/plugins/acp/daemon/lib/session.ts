@@ -38,6 +38,9 @@ export interface SessionView {
 export const FRESH_VIEW: SessionView = { phase: 'idle', tool: undefined, generation: 0, merging: undefined };
 
 export type SessionEvent =
+  /** A prompt is on its way: the ferret is busy from here, and nothing is recorded until the agent has been handed it. */
+  | { readonly t: 'prompt-begun'; readonly at: string }
+  /** The prompt was written to the agent. Its `user` record is what proves the message arrived, so it is never written before. */
   | { readonly t: 'prompt-sent'; readonly text: string; readonly at: string }
   | {
       readonly t: 'update';
@@ -94,6 +97,8 @@ export function reduce(view: SessionView, event: SessionEvent): { view: SessionV
   const settled = flush(view, event.at);
   const closed = view.merging === undefined ? view : { ...view, merging: undefined };
   switch (event.t) {
+    case 'prompt-begun':
+      return { view: bump(closed, { phase: 'busy', tool: undefined }), records: settled };
     case 'prompt-sent':
       return {
         view: bump(closed, { phase: 'busy', tool: undefined }),

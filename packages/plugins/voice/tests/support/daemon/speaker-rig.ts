@@ -196,12 +196,12 @@ export async function rig(
     snapshots,
     snapshot: () => snapshots().at(-1) as StreamSnapshot,
     start: (record: object) => stream.fromClient(JSON.stringify(record)),
-    async talk(ms: number, loud: boolean | 'strong' = false): Promise<void> {
+    async talk(ms: number, loud: boolean | 'strong' = false, heard = false): Promise<void> {
       for (let at = 0; at < ms; at += 40) {
         await clock.advance(40);
         const latest = frames.at(-1);
         if (latest !== undefined) echo = snapshotOf(latest).nonce;
-        stream.fromClient(uplink('clean', { loud, echo }));
+        stream.fromClient(uplink('clean', { loud, echo, heard }));
         if (at % 200 === 160) await settle();
       }
       await settle();

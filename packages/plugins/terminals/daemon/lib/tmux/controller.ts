@@ -41,6 +41,20 @@ import { isTmuxServerAbsent } from './server-absent.ts';
 /** How many times a kill is tried against clients that keep leaving before its failure is answered. */
 const RELEASED_KILL_ATTEMPTS = 3;
 
+/** A write that did not reach the pane, because its screen was redrawn after the frame that write was decided on. */
+export class PaneMovedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PaneMovedError';
+  }
+}
+
+/** The error of a write tmux answered with a failure: one a redraw refused is told apart, for a caller that may look again. */
+function writeFailure(result: TmuxCommandResult, fallback: string): Error {
+  const message = result.stderr.trim() || fallback;
+  return result.moved === true ? new PaneMovedError(message) : new Error(message);
+}
+
 /** Orchestrates only validated tmux commands; spawning remains in an injected adapter. */
 export class TmuxController {
   /**
@@ -187,12 +201,12 @@ export class TmuxController {
 
   async sendLiteral(session: string, text: string): Promise<void> {
     const result = await this.commands.execute(sendLiteralArguments(session, text));
-    if (result.code !== 0) throw new Error(result.stderr.trim() || 'tmux could not send literal text');
+    if (result.code !== 0) throw writeFailure(result, 'tmux could not send literal text');
   }
 
   async sendKey(session: string, key: string): Promise<void> {
     const result = await this.commands.execute(sendKeyArguments(session, key));
-    if (result.code !== 0) throw new Error(result.stderr.trim() || 'tmux could not send key');
+    if (result.code !== 0) throw writeFailure(result, 'tmux could not send key');
   }
 
   /** Presses a chord as ONE tmux command (see `sendKeysArguments`). */
@@ -211,11 +225,11 @@ export class TmuxController {
   async paste(session: string, text: string): Promise<void> {
     if (text.length === 0) throw new Error('paste text must not be empty');
     const loaded = await this.commands.execute(loadBufferArguments(session), text);
-    if (loaded.code !== 0) throw new Error(loaded.stderr.trim() || 'tmux could not load the paste buffer');
+    if (loaded.code !== 0) throw writeFailure(loaded, 'tmux could not load the paste buffer');
     const pasted = await this.commands.execute(pasteBufferArguments(session));
     if (pasted.code !== 0) {
       await this.commands.execute(deleteBufferArguments(session));
-      throw new Error(pasted.stderr.trim() || 'tmux could not paste into the pane');
+      throw writeFailure(pasted, 'tmux could not paste into the pane');
     }
   }
 

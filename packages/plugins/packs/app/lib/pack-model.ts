@@ -9,8 +9,8 @@
  */
 import type { PackAncestorRow, PackRow, PackSelfRow, PackTable } from '../../contract/index.ts';
 
-/** The two ways to read a pack: the tree on a canvas, or the indented list. */
-export type ViewMode = 'tree' | 'list';
+/** The two ways to read a pack: the Graph (lines between the cards), or the same cards as a List. */
+export type ViewMode = 'graph' | 'list';
 
 /** A pack bigger than this many members starts with its ended ferrets hidden: nobody reads 300 finished rows first. */
 export const MANY_MEMBERS = 12;
@@ -38,8 +38,8 @@ export const toneOf = (row: Member): PackTone => {
 const WORDS: Readonly<Record<PackTone, string>> = {
   working: 'Working',
   needs: 'Needs you',
-  idle: 'At its prompt',
-  done: 'Done',
+  idle: 'Waiting',
+  done: 'Ended',
   starting: 'Starting',
 };
 export const stateWord = (row: Member): string => WORDS[toneOf(row)];
@@ -251,7 +251,7 @@ export const defaultHideEnded = (table: PackTable): boolean =>
 
 /**
  * The members to draw. With `hideEnded` an ended ferret is left out unless a live ferret sits below it (the tree must stay
- * connected). `hidden` is how many were left out, so the screen can say so.
+ * connected); the first member, the ferret the page is for, is never left out. `hidden` is how many were left out, so the screen can say so.
  */
 export function visibleMembers(
   members: readonly Member[],
@@ -259,8 +259,9 @@ export function visibleMembers(
 ): { readonly shown: readonly Member[]; readonly hidden: number } {
   if (!hideEnded) return { shown: members, hidden: 0 };
   const parentOf = new Map(members.map(member => [member.id, member.parent] as const));
-  const keep = new Set<string>();
-  for (const member of members) {
+  // The first member is the ferret the page was opened for: it is always drawn, ended or not.
+  const keep = new Set<string>(members[0] === undefined ? [] : [members[0].id]);
+  for (const member of members.slice(1)) {
     if (member.state === 'ended') continue;
     for (let id: string | undefined = member.id; id !== undefined && !keep.has(id); id = parentOf.get(id)) keep.add(id);
   }
@@ -272,6 +273,18 @@ export function visibleMembers(
 export interface PackNode {
   readonly member: Member;
   readonly children: readonly string[];
+  /**
+   * Set on the one extra child a ferret with many helpers gets, id `more:<parentId>`: the waiting ones folded into a chip
+   * ("+6 waiting"). `member` is then only the first ferret it hides, so that it is never undefined; `count` is every ferret it
+   * hides, the folded ones and everything under them.
+   */
+  readonly more?: {
+    readonly count: number;
+    readonly word: string;
+    readonly parent: string;
+    /** The reader unfolded them: the chip stays as the last child and folds them again; it hides nothing, so it adds nothing below. */
+    readonly open?: boolean;
+  };
 }
 
 /**
@@ -352,9 +365,6 @@ const aboveMember = (row: PackAncestorRow): PackSelfRow => {
   return { ...rest, depth: 0 };
 };
 
-/** The ferrets above the asked one, oldest first, as members. Empty when the table names none. */
-export const ancestorsOf = (table: PackTable): readonly PackSelfRow[] => (table.ancestors ?? []).map(aboveMember);
-
 /**
  * The tree over `members` with the ferrets above it hung as a chain from the oldest down to the asked ferret. `root` is where
  * the drawing starts (the oldest ferret above, else the asked ferret); `here` is the asked ferret, the one "you are here" marks.
@@ -377,6 +387,9 @@ export function treeWithAbove(
   });
   return { root: chain[0]?.id, here: base.root, nodes };
 }
+
+/** The ferrets above the asked one, oldest first, as members. Empty when the table names none. */
+export const ancestorsOf = (table: PackTable): readonly PackSelfRow[] => (table.ancestors ?? []).map(aboveMember);
 
 /** What one card or row says of a member's work, in plain words: each field is a sentence part, never a bare number. */
 export interface MemberFigures {

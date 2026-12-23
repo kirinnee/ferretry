@@ -42,10 +42,22 @@ export function lostATurn(
   ended: { readonly code: number | undefined; readonly sentence?: string | undefined },
   inFlight: boolean,
 ): boolean {
-  if (!inFlight || (ended.sentence !== undefined && ended.sentence !== '')) return false;
-  if (!shouldReconnect(ended)) return false;
+  if (!inFlight || !shouldReconnect(ended)) return false;
+  // The silent page and the too-fast audio have their own sentence here, whatever the machine said in the close.
+  if (ended.code !== undefined && DROPPED_CODES.has(ended.code)) return true;
+  if (ended.sentence !== undefined && ended.sentence !== '') return false;
   return ended.code === undefined || ended.code < 4000;
 }
+
+/** The close codes of a page that went silent (4408) or sent audio faster than real time (1008): the stream is reopened and the open turn is gone. */
+const DROPPED_CODES: ReadonlySet<number> = new Set([4408, 1008]);
+
+/** What the call says when the connection dropped (4408 or 1008) with a turn open. */
+export const DROPPED_SENTENCE = 'The connection dropped. Please say that again.';
+
+/** The sentence for a lost turn, by the close that lost it. */
+export const lostSentence = (code: number | undefined): string =>
+  code !== undefined && DROPPED_CODES.has(code) ? DROPPED_SENTENCE : RESTART_SENTENCE;
 
 /** `text` with the restart sentence after it when the stream lost a turn. */
 export const withRestartNote = (text: string, lost: boolean): string => (lost ? `${text} ${RESTART_SENTENCE}` : text);

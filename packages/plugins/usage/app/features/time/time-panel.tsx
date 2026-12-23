@@ -31,6 +31,8 @@ import { CallsView } from './calls-view.tsx';
 import { type Filters, type FlameMode, isLeftOut, startFilters, withKind } from './flame-model.ts';
 import { PackView } from './pack-view.tsx';
 import { countedMs, NOTHING_LEFT_OUT, notCountedLine } from './left-out.ts';
+import { scopeWords } from './sankey-model.ts';
+import { SankeySection } from './sankey-section.tsx';
 import { timeHow } from './time-preferences.ts';
 import { allWaitsLeftOutLine, waitsLeftOutLine } from './waits-left-out.ts';
 import { DearestTurns, LongestWaits } from './time-lists.tsx';
@@ -117,19 +119,20 @@ export function TimePanel({
   // The last jump the chart has acted on: a jump is made once, and a chart drawn again later (Token cost and back, a closed section
   // opened) never pulls the focus to it again.
   const [lit, setLit] = useState(0);
-  // A closed Timeline is not drawn and reads nothing: its finer read, and the exact sum, wait until it is open.
+  // A closed Timeline or Sankey is not drawn and reads nothing: its finer read, and the exact sum, wait until it is open.
   const timelineDrawn = useFoldDrawn(TIME_FOLD_PAGE, 'timeline');
   const whereDrawn = useFoldDrawn(TIME_FOLD_PAGE, 'where');
+  const sankeyDrawn = useFoldDrawn(TIME_FOLD_PAGE, 'sankey');
+  const [unit, setUnit] = useState<TimeUnit>('time');
   const { read, reload } = useTimeAnalysis(
     client,
     ferret,
     shown && scope === 'self',
     pollMs,
-    mode === 'added' && timelineDrawn,
+    (mode === 'added' && timelineDrawn) || (unit === 'time' && sankeyDrawn),
   );
   const analysis = read.kind === 'ready' ? read.analysis : read.kind === 'loading' ? read.previous : undefined;
   const { zone } = useInsightsTimeZone();
-  const [unit, setUnit] = useState<TimeUnit>('time');
   // The window a person set stays put while a live ferret is read again; `null` is "all of it", which follows a growing ferret.
   const [windows, setWindows] = useState<Readonly<Record<TimeUnit, TimelineWindow | null>>>({ time: null, cost: null });
   const [chosen, setChosen] = useState<string | null>(null);
@@ -447,6 +450,24 @@ export function TimePanel({
               />
             </div>
           </Fold>
+          {unit === 'time' ? (
+            <SankeySection
+              id="sankey"
+              inputs={
+                analysis.breakdown === undefined
+                  ? undefined
+                  : [{ ferret: undefined, name: 'This ferret', rows: analysis.breakdown }]
+              }
+              left={left}
+              onLeft={setLeft}
+              scope={scopeWords(analysis.cut.includes('time'))}
+              summary={rows
+                .slice(0, 2)
+                .map(row => `${row.word} ${String(row.share)}%`)
+                .join(', ')}
+              title="Where the time flows"
+            />
+          ) : null}
           {unit === 'time' ? (
             <Fold
               className="mt-2 border-t border-border"

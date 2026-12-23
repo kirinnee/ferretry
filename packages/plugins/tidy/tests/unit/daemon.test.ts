@@ -37,7 +37,7 @@ function routes() {
     ferrets,
     worktrees: folders,
     nowMs: () => NOW,
-    config: () => SCRATCH_DEFAULTS,
+    config: () => ({ ...SCRATCH_DEFAULTS, enabled: true }),
     record: async () => {},
   });
   const planner = {
@@ -330,11 +330,11 @@ describe('tidy on the test host', () => {
   test('the port reports the totals the sweeps kept, and the sweep is a job', async () => {
     const ferrets = new FakeFerrets();
     const h = await testHost({ plugins: [daemon], fakes: { ferrets, asks: new StubAsksV2() } });
-    expect(await h.provided(TidyPort).totals()).toEqual({ enabled: true, reclaimedFerrets: 0, reclaimedBytes: 0 });
+    expect(await h.provided(TidyPort).totals()).toEqual({ enabled: false, reclaimedFerrets: 0, reclaimedBytes: 0 });
     h.state('tidy').plant(HousekeepingFile, JSON.stringify({ format: 1, reclaimedFerrets: 3, reclaimedBytes: 900 }));
     const totals = await h.provided(TidyPort).totals();
     expect(TidyTotalsSchema.safeParse(totals).success).toBe(true);
-    expect(totals).toEqual({ enabled: true, reclaimedFerrets: 3, reclaimedBytes: 900 });
+    expect(totals).toEqual({ enabled: false, reclaimedFerrets: 3, reclaimedBytes: 900 });
     expect(h.jobIds()).toContain('scratch-sweep');
     await h.stop();
   });

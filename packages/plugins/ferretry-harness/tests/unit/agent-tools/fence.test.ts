@@ -128,6 +128,18 @@ describe('reads', () => {
     expect((await reader.call('write', { filePath: join(rig.outside, 'w.txt'), content: 'x' })).ok).toBe(false);
   });
 
+  test('a readable root made after the session began is readable, also below a linked folder', async () => {
+    const rig = makeRig();
+    symlinkSync(rig.outside, join(rig.home, 'linked'));
+    const late = join(rig.home, 'linked', 'channel');
+    const reader = makeRig({ readableRoots: [late] });
+    expect((await reader.call('read', { filePath: join(late, 'q.md') })).text).not.toContain('Refusing');
+    mkdirSync(join(rig.outside, 'channel'));
+    writeFileSync(join(late, 'q.md'), 'queued\n');
+    expect((await reader.call('read', { filePath: join(late, 'q.md') })).ok).toBe(true);
+    expect((await reader.call('read', { filePath: join(rig.outside, 'x.md') })).text).toContain('Refusing to read');
+  });
+
   test('a symlink inside cwd to a file outside cannot be read', async () => {
     const rig = makeRig();
     writeFileSync(join(rig.outside, 'secret.txt'), 'secret\n');

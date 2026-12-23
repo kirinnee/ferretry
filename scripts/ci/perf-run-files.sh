@@ -17,6 +17,13 @@ set -euo pipefail
 # process did (the first failing status). A failing file does not stop the rest: `scripts/ci/perf-tier.sh` names the
 # failing files from the report and re-runs just those once. `scripts/ci/perf-tier.sh` is its only caller (it can be
 # pointed at another executable through FY_PERF_RUN_FILES, which its test does).
+#
+# A HANG NAMES ITS FILE, WHILE IT HAPPENS. The reports of a share are read only when the share ends, so before this a job that
+# never ended (CI runs 51182680302, 51115477000, 51011663717, 50994814190: cancelled at the 20-minute cap) said nothing about
+# which file was running. Now every file prints a start line and an end line (its exit code and seconds) to the job log as it
+# happens, and each file has a hard wall cap, FY_PERF_FILE_SECONDS (default 420, over the slowest real file; 0 = no cap): past
+# it scripts/test/stall-watch.ts kills the file's process tree saying `GROUP TIMEOUT: group <the file>`, the file fails (a synthetic
+# failed case, as any process that failed without naming a test) and the share goes on with the next file.
 out_dir="${1:?output directory required}"
 shift
 [[ $# -ge 1 ]] || { echo "❌ usage: $0 <out-dir> <test-file>..." >&2 && exit 2; }
@@ -25,14 +32,28 @@ mkdir -p "${out_dir}/files"
 : >"${out_dir}/exits.tsv"
 status=0
 index=0
+total=$#
+share="$(basename "${out_dir}")"
+file_seconds="${FY_PERF_FILE_SECONDS:-420}"
+[[ ${file_seconds} =~ ^[0-9]+$ ]] || { echo "❌ FY_PERF_FILE_SECONDS must be a whole number of seconds (0 = no cap)" >&2 && exit 2; }
 for file in "$@"; do
   one="${out_dir}/files/$(printf '%03d' "${index}")"
   mkdir -p "${one}"
   index=$((index + 1))
   code=0
-  ./scripts/test/swept.sh bun scripts/test/stall-watch.ts "${FY_TEST_STALL_SECONDS:-300}" -- \
+  echo "▶ perf ${share} file ${index}/${total}: ${file#./}"
+  started="$(date +%s)"
+  # FY_TEST_GROUP names the file in the kill message; the group cap IS the file cap (one process per file).
+  FY_TEST_GROUP="${file#./}" FY_TEST_GROUP_SECONDS="${file_seconds}" FY_TEST_FILE_SECONDS="${file_seconds}" \
+    ./scripts/test/swept.sh bun scripts/test/stall-watch.ts "${FY_TEST_STALL_SECONDS:-300}" -- \
     bun test --config=bunfig.perf.toml --timeout 120000 --reporter=junit --reporter-outfile="${one}/junit.xml" "${file}" \
     >>"${out_dir}/console.log" 2>&1 || code=$?
+  echo "■ perf ${share} file ${index}/${total}: ${file#./} exit ${code} in $(($(date +%s) - started)) s"
+  # A killed file (stalled, or over its cap) says why NOW, in the job log: its last lines and the watcher's diagnosis.
+  if [[ ${code} -eq 124 ]]; then
+    echo "⏱ perf ${share}: ${file#./} was KILLED (stalled, or over FY_PERF_FILE_SECONDS=${file_seconds}); the end of its output:"
+    tail -n 40 "${out_dir}/console.log" | sed 's/^/    /'
+  fi
   printf '%s\t%s\t%s\n' "${code}" "${one}/junit.xml" "${file#./}" >>"${out_dir}/exits.tsv"
   if [[ ${code} -ne 0 && ${status} -eq 0 ]]; then status=${code}; fi
 done

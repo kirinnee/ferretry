@@ -618,6 +618,97 @@
   }
 }
 
+/* The Sankey of time (sankey-view.tsx). Colour is the kind's token; waiting is also told by stripes, and every figure is in the list. */
+.fy-sk {
+  display: grid;
+  gap: var(--gap-sm);
+  min-width: 0;
+}
+.fy-sk svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+.fy-sk-head {
+  fill: var(--fg-soft);
+  font-size: 12px;
+}
+.fy-sk-link {
+  fill: color-mix(in srgb, var(--c) var(--soft, 36%), transparent);
+  stroke: none;
+  cursor: pointer;
+  transition: fill-opacity 0.12s;
+}
+.fy-sk-link[data-on] {
+  fill: color-mix(in srgb, var(--c) 62%, transparent);
+}
+/* What is not on the followed path fades; it is still there to tap. */
+.fy-sk [data-faded] {
+  opacity: 0.18;
+  transition: opacity 0.12s;
+}
+.fy-sk-node {
+  cursor: pointer;
+}
+.fy-sk-node:focus-visible {
+  outline: none;
+}
+.fy-sk-node:focus-visible rect,
+.fy-sk-node[data-active] rect {
+  stroke: var(--fg);
+  stroke-width: 2;
+}
+.fy-sk-label {
+  fill: var(--fg);
+  font-size: 12px;
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.fy-sk-figures-svg {
+  fill: var(--fg-soft);
+  font-size: 11px;
+  font-weight: 400;
+}
+.fy-sk-close {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+  margin: 0;
+}
+.fy-sk-list {
+  display: grid;
+  gap: var(--gap-md);
+}
+.fy-sk-list h4 {
+  margin: 0 0 var(--gap-xs);
+  font-size: var(--text-meta, 12px);
+  color: var(--fg-soft);
+  font-weight: 600;
+}
+.fy-sk-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--gap-xs);
+}
+.fy-sk-list li {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-xs);
+  min-height: 24px;
+}
+@media (pointer: coarse) {
+  .fy-sk-list li button,
+  .fy-sk-node {
+    min-height: 44px;
+  }
+}
+
 /* A turn is no kind of work, so it has no colour: a light outline, and the bars under it carry the colours. A folded piece takes the colour of its longest kind. */
 .fy-fl-frame[data-turn] .fy-fl-rect {
   fill: transparent;
@@ -633,6 +724,71 @@
   min-height: 44px;
 }
 
+/* The Sankey as a list: an indented tree, one bar per row (the bar is the row's share of all the time drawn). */
+.fy-sk-tree {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--gap-sm);
+}
+.fy-sk-tree li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  padding-left: calc(var(--depth, 0) * 14px);
+  min-width: 0;
+}
+.fy-sk-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--gap-sm);
+  min-width: 0;
+  text-align: left;
+}
+.fy-sk-line {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--gap-sm);
+  min-width: 0;
+}
+.fy-sk-name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gap-xs);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fy-sk-figures {
+  color: var(--fg-soft);
+  white-space: nowrap;
+}
+.fy-sk-track {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.fy-sk-fill {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--c) 70%, var(--bg));
+}
+.fy-sk-fill[data-waiting] {
+  background-image: repeating-linear-gradient(
+    45deg,
+    transparent 0 3px,
+    color-mix(in srgb, var(--bg) 55%, transparent) 3px 6px
+  );
+}
+.fy-sk-tree li[data-depth='0'] .fy-sk-name {
+  font-weight: 600;
+}
 /* THE COMMAND TREE: one table. A name button (a tap anywhere on the name opens the row) over a two-part bar: solid = about the time with
    nothing running under it, striped = the time in what it started. On a phone a row is name + bar + its main number; opening it shows the rest. */
 .tm-controls {
@@ -901,6 +1057,73 @@
 }
 .tm-vt {
   margin-top: var(--gap-sm);
+}
+
+/* A row of the list that opens: the whole row is the button (at least 44 px high on a phone), with an arrow that turns. */
+.fy-sk-fold {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-self: stretch;
+  align-content: start;
+  gap: 5px;
+  width: 100%;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.fy-sk-chevron {
+  display: inline-block;
+  width: 1em;
+  color: var(--fg-soft);
+}
+@media (pointer: coarse) {
+  .fy-sk-fold,
+  button.fy-sk-row {
+    min-height: 44px;
+  }
+}
+/* A flow followed in part: its band stays soft and only the picked share is lit; the part of a node that is not picked is dimmed. */
+.fy-sk-link[data-part] {
+  fill: color-mix(in srgb, var(--c) 14%, transparent);
+}
+.fy-sk-lit {
+  fill: color-mix(in srgb, var(--c) 66%, transparent);
+  pointer-events: none;
+}
+.fy-sk-dim {
+  fill: var(--bg);
+  fill-opacity: 0.6;
+}
+/* The words over the picture and its Filter button share one line; the column headings are drawn over the flows, with a halo. */
+.fy-sk-intro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+}
+.fy-sk-intro > p {
+  flex: 1 1 18rem;
+  margin: 0;
+}
+.fy-sk-head {
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.fy-sk-node rect {
+  stroke: var(--bg);
+  stroke-width: 1px;
+}
+.fy-sk-tick {
+  stroke: var(--fg-soft);
+  stroke-width: 1px;
+  pointer-events: none;
 }
 .fy-fl-key {
   display: flex;

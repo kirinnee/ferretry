@@ -6,13 +6,15 @@
 
 import type { LoginBudget, LoginBudgetLevel, LoginBudgetPeriodView } from '@ferretry/plugin-logins/contract';
 import { viewerZoneLabel } from '@ferretry/app';
-import { usdWords } from '../../contract/index.ts';
+import { budgetAmountWords, budgetCannotBeJudged, budgetIsFloor, usdWords } from '../../contract/index.ts';
 
 /** A zone as a person reads it: the short label first ("PST, America/Los_Angeles"), the label alone when it is the name. */
 const zoneWords = (zone: string): string => {
   const label = viewerZoneLabel({ timeZone: zone });
   return label === '' || label === zone ? zone : `${label}, ${zone}`;
 };
+
+const ucfirst = (text: string): string => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 
 const plural = (count: number, one: string, many = `${one}s`): string => `${String(count)} ${count === 1 ? one : many}`;
 
@@ -59,7 +61,12 @@ export interface BudgetMeterRow {
   readonly level: LoginBudgetLevel;
 }
 
-const meterRow = (period: BudgetPeriodKey, view: LoginBudgetPeriodView, zone: string): BudgetMeterRow => {
+const meterRow = (
+  period: BudgetPeriodKey,
+  view: LoginBudgetPeriodView,
+  zone: string,
+  floor: boolean,
+): BudgetMeterRow => {
   // A period always has at least one of the two levels; the bar reaches a fifth past the higher one.
   const scale = Math.max(view.trigger ?? 0, view.hard ?? 0) * BUDGET_BAR_HEADROOM;
   const percent = (amount: number): number => Math.min(100, Math.round((amount / scale) * 100));
@@ -67,7 +74,8 @@ const meterRow = (period: BudgetPeriodKey, view: LoginBudgetPeriodView, zone: st
     view.trigger === undefined ? `of ${usdWords(view.hard as number)} hard` : `of ${usdWords(view.trigger)}`;
   return {
     label: BUDGET_PERIOD_LABELS[period],
-    words: `${usdWords(view.spentUsd)} ${ofWords} · ${budgetResetWords(view.resetsAt, zone)}`,
+    // A floor is said as one: the amount is at least what it shows.
+    words: `${ucfirst(budgetAmountWords(usdWords(view.spentUsd), floor))} ${ofWords} · ${budgetResetWords(view.resetsAt, zone)}`,
     fillPercent: percent(view.spentUsd),
     triggerPercent: view.trigger === undefined ? null : percent(view.trigger),
     hardPercent: view.hard === undefined ? null : percent(view.hard),
@@ -78,7 +86,9 @@ const meterRow = (period: BudgetPeriodKey, view: LoginBudgetPeriodView, zone: st
 /** A budget's periods, one bar each, in the order they reset: today, then this week. */
 export const budgetMeterRows = (budget: LoginBudget): readonly BudgetMeterRow[] =>
   (Object.keys(BUDGET_PERIOD_LABELS) as readonly BudgetPeriodKey[]).flatMap(period =>
-    budget[period] === undefined ? [] : [meterRow(period, budget[period] as LoginBudgetPeriodView, budget.timeZone)],
+    budget[period] === undefined
+      ? []
+      : [meterRow(period, budget[period] as LoginBudgetPeriodView, budget.timeZone, budgetIsFloor(budget))],
   );
 
 /** The badge a budget holds a login under, or `null` while it is within every one of its budgets. */
@@ -96,14 +106,24 @@ export const budgetChip = (
  * What the spend IS and IS NOT, under the bars: this machine's only, the requests no price covers,
  * and whether the meter has counted this login's sessions yet.
  */
-export const budgetScopeNote = (budget: LoginBudget, machineName: string): string =>
-  [
+export const budgetScopeNote = (budget: LoginBudget, machineName: string): string => {
+  const cannotBeJudged = budgetCannotBeJudged(budget.unpriced, budget.requests ?? 0);
+  return [
     `Spent on ${machineName} only`,
-    ...(budget.unpriced > 0 ? [`${plural(budget.unpriced, 'request')} without a price`] : []),
+    // What the amount leaves out, said where it is read: a sub-agent's own transcript is not read yet.
+    'Sub-agents are not counted yet',
+    ...(budget.unpriced > 0
+      ? [
+          `${plural(budget.unpriced, 'request')} without a price, so the amount is at least that and the hard limit can act late`,
+        ]
+      : []),
+    // Most requests have no price: the bar is a floor that says nothing, so it must not read as calm.
+    ...(cannotBeJudged === undefined ? [] : [cannotBeJudged]),
     ...(budget.measured ? [] : ['Counting…']),
-    // A transcript too large to read back to the period's start: what came before is not in the amount.
-    ...(budget.partial === true ? ['may be low: a transcript is too large to read in full'] : []),
+    // A ferret not read yet, read only in part, or with cells lost: the amount is at least what it says.
+    ...(budget.partial === true ? ['Some older use is not counted, so the hard limit can act late'] : []),
   ].join(' · ');
+};
 
 /**
  * Where a budget's days are counted, and where THAT comes from: the zone `usage.yaml` names, or

@@ -23,7 +23,17 @@ export const modeOfKey = (key: string): AgentMode | undefined =>
  * neither is a forbidden name). `fy acp` reads them and nothing else about the launch comes through the environment but the
  * login's own provider variables, which the Vault puts in the child's environment by NAME (`ProviderPlan`).
  */
-export const AGENT_ENV = { mode: 'FY_AGENT_MODE', home: 'FY_AGENT_HOME' } as const;
+export const AGENT_ENV = {
+  mode: 'FY_AGENT_MODE',
+  home: 'FY_AGENT_HOME',
+  /**
+   * The ferret's OWN hand-off folders (`LaunchSpec.readable`: its turns, its queued messages, its attachments), absolute, joined by `:`.
+   * The agent may read them and never write them. Absent: there are none.
+   */
+  readable: 'FY_AGENT_READABLE',
+  /** The Ferretry home this ferret belongs to: where the client in its shell finds its own daemon, and no other one on the machine. */
+  stateHome: 'FY_HOME',
+} as const;
 
 /** The `_meta` namespace every Ferretry extension to ACP lives in. */
 export const META_NS = 'ferretry.dev';

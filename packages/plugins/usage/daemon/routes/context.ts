@@ -15,6 +15,7 @@ import { type AnalyticsPricingRate, type SessionSpend, ContextScopeSchema, ferre
 import { CONTEXT_LIMITS, ContextAnalyzer } from '../lib/context/analyzer.ts';
 import { type FoldStore, FoldReads, type FoldReadsDeps, generationKey } from '../lib/context/fold-reads.ts';
 import { UNKNOWN_LOGIN } from '../lib/context/fold-state.ts';
+import type { MeterRead } from '../lib/budget/meter.ts';
 import { SessionSpendReader } from '../lib/context/session-spend.ts';
 import { MemoryFoldCache } from '../lib/context/fold-cache.ts';
 import type { PackFigures } from '../lib/context/median-pack.ts';
@@ -77,6 +78,8 @@ export function buildContext(deps: {
    */
   readonly readsOver: (store: FoldStore) => FoldReads;
   readonly sessionSpend: (sessions: readonly string[]) => Promise<ReadonlyMap<string, SessionSpend>>;
+  /** What the background reader holds for each of these ferrets, for the budget meter (memory only; it queues what is missing). */
+  readonly spendCells: (sessions: readonly string[]) => Promise<ReadonlyMap<string, MeterRead>>;
   /** The same figures as last read, asking for NO read: what a poll that must never cause a transcript read uses. */
   readonly peekSpend: (sessions: readonly string[]) => Promise<ReadonlyMap<string, SessionSpend>>;
 } {
@@ -145,6 +148,21 @@ export function buildContext(deps: {
     reads,
     readsOver: readerOver,
     sessionSpend: async sessions => spend.spend(sessions, await generationsOf(sessions, generationOf)),
+    spendCells: async sessions => {
+      const read = spend.spend(sessions, await generationsOf(sessions, generationOf));
+      return new Map(
+        sessions.map((session): [string, MeterRead] => {
+          const status = read.get(session)?.status;
+          const cells = spend.windowsOf(session);
+          return [
+            session,
+            cells !== undefined && (status === 'read' || status === 'partial')
+              ? { status, cells, readAtMs: spend.readAtOf(session) }
+              : { status: 'unread' },
+          ];
+        }),
+      );
+    },
     peekSpend: async sessions => spend.peek(sessions, await generationsOf(sessions, generationOf)),
   };
 }

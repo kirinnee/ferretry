@@ -1,28 +1,63 @@
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { lstat, readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { decideHome, HomeJsonSchema } from '@ferretry/kernel/contract';
+import { decideHome, type HomeScanPort, HomeJsonSchema, scanHomeEntries } from '@ferretry/kernel/contract';
 import type { IStateHomeClaimPort } from '../../lib/daemon/ports.ts';
+
+/** The two disk reads the scan makes, so a test can make either fail. */
+export interface HomeScanDisk {
+  readonly lstat: typeof lstat;
+  readonly readdir: (path: string) => Promise<string[]>;
+}
+
+/** The kernel's home scan over `disk` (the real one by default): a path that is gone is no entry. */
+export function createNodeScan(disk: HomeScanDisk = { lstat, readdir }): HomeScanPort {
+  return {
+    lstat: async path => {
+      // Gone is not an entry; any other failure is thrown, and the caller reads it as `unclaimed` (never as empty).
+      const info = await disk.lstat(path).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return undefined;
+        throw error;
+      });
+      if (info === undefined) return undefined;
+      return {
+        kind: info.isDirectory() ? 'directory' : info.isFile() ? 'file' : info.isSymbolicLink() ? 'link' : 'other',
+        size: info.size,
+      };
+    },
+    list: path => disk.readdir(path),
+  };
+}
 
 /**
  * Whether a state home carries the format-1 marker (`home.json`) the kernel writes when it creates one. Reads only,
  * never writes: the kernel makes a home itself, and a reset is the one verb that must prove a directory is ours before
  * it deletes it. A home that is not there is `absent`; one that is there with nothing in it is `empty`, which is what
- * the daemon's first start turns into a home. Anything else without the marker is `unclaimed`.
+ * the daemon's first start turns into a home, and so is a folder holding only a killed first boot's own leftovers (the
+ * kernel's one scan and `decideHome`: the same answer the daemon gives). Anything else without the marker is `unclaimed`.
  */
-export const homeMarker: Pick<IStateHomeClaimPort, 'inspect'> = {
-  async inspect(home) {
-    const found = await stat(home).catch(() => undefined);
-    if (found === undefined) return 'absent';
-    try {
-      return HomeJsonSchema.safeParse(JSON.parse(await readFile(join(home, 'home.json'), 'utf8'))).success
-        ? 'claimed'
-        : 'unclaimed';
-    } catch {
-      const entries = found.isDirectory() ? await readdir(home).catch(() => undefined) : undefined;
-      return entries?.length === 0 ? 'empty' : 'unclaimed';
-    }
-  },
-};
+export function createHomeMarker(scan: HomeScanPort): Pick<IStateHomeClaimPort, 'inspect'> {
+  return {
+    async inspect(home) {
+      const found = await stat(home).catch(() => undefined);
+      if (found === undefined) return 'absent';
+      try {
+        return HomeJsonSchema.safeParse(JSON.parse(await readFile(join(home, 'home.json'), 'utf8'))).success
+          ? 'claimed'
+          : 'unclaimed';
+      } catch {
+        const entries = found.isDirectory() ? await readdir(home).catch(() => undefined) : undefined;
+        if (entries === undefined) return 'unclaimed';
+        if (entries.length === 0) return 'empty';
+        const inside = await scanHomeEntries(scan, home, entries).catch(() => undefined);
+        return inside !== undefined && decideHome(home, { kind: 'no-home-json', entries: inside }).kind === 'create'
+          ? 'empty'
+          : 'unclaimed';
+      }
+    },
+  };
+}
+
+export const homeMarker: Pick<IStateHomeClaimPort, 'inspect'> = createHomeMarker(createNodeScan());
 
 /**
  * Why a service definition may not be written for `home`, or `undefined` when it is a Ferretry 5 home. Reads only.

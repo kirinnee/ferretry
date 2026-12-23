@@ -78,6 +78,21 @@ if [[ ${mode} == "perf" ]]; then
     fi
     perf_files=("${kept[@]}")
   fi
+  # THE PERF PART (nightly): FY_PERF_PART=<i>/<n> keeps only part i of n of the files, by measured seconds (scripts/ci/perf-split.ts part,
+  # config/perf-seconds.tsv), so the nightly runs the tier as n jobs that each end well under 10 minutes (int-after.yaml `perf`). The parts
+  # are every file exactly once (perf-split.test.ts); a part that cannot be computed FAILS here and never falls back to the whole tier
+  # or to nothing. Unset: the whole tier, as ci.yaml's `perf` job runs it.
+  if [[ -n ${FY_PERF_PART:-} ]]; then
+    if ! part_list="$(bun scripts/ci/perf-split.ts part "${FY_PERF_PART}" "${FY_PERF_WEIGHTS:-config/perf-seconds.tsv}" "${perf_files[@]}")"; then
+      echo "❌ FY_PERF_PART=${FY_PERF_PART} could not be split (it is <i>/<n>, 1 <= i <= n)" >&2 && exit 1
+    fi
+    mapfile -t part_files <<<"${part_list}"
+    [[ -n ${part_list} && ${#part_files[@]} -ge 1 ]] || {
+      echo "❌ perf part ${FY_PERF_PART} holds no file: more parts than files? (a part that runs nothing would be a green by omission)" >&2 && exit 1
+    }
+    echo "📝 PERF PART ${FY_PERF_PART}: ${#part_files[@]} of ${#perf_files[@]} perf test files run in this job" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+    perf_files=("${part_files[@]}")
+  fi
   exec ./scripts/ci/perf-tier.sh "${perf_files[@]}"
 fi
 # THE REPOSITORY CONTRACTS ARE NOT CHECKED HERE. Pages config, the hosted relay config, macOS relevance and

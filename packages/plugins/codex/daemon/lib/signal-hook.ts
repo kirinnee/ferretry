@@ -1,7 +1,7 @@
 /**
  * Native Codex readings for Warden (pieces 25/21), carried by the same caller-authenticated core route as Claude.
  * These are per-launch config overrides: no runtime component, owner home or project file is rewritten, and ordinary
- * Codex hook review still applies. Sources: codex rust-v0.170.0 hooks/src/lib.rs and learn.chatgpt.com/docs/hooks.
+ * Codex hook review still applies, so a launch adds them only once the owner said yes (`signalHooksTrusted`). Sources: codex rust-v0.170.0 hooks/src/lib.rs and learn.chatgpt.com/docs/hooks.
  * Codex has no Notification/idle hook. Stop means turn-done, never a fabricated waiting-idle reading. Its PostCompact
  * is the exact completion event, unlike Claude's SessionStart:compact. The shared contract has no start/tool kind yet.
  */

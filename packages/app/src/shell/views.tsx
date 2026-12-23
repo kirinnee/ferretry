@@ -349,7 +349,9 @@ export function PanelSlot({
         {panels.map(panel => (
           <div
             key={`${panel.plugin}.${panel.id}`}
-            className="fy-panel"
+            // The ferret's side column (`phone` is given only there) is a box that cuts: it carries the style's outer room (`styles/outer-room.css`), the PANEL one: what it holds is panels and tiles with their shadows.
+            className={phone === undefined ? 'fy-panel' : 'fy-panel fy-outer-room'}
+            data-room={phone === undefined ? undefined : 'panel'}
             data-panel={`${panel.plugin}.${panel.id}`}
             {...(phone === undefined
               ? {}
