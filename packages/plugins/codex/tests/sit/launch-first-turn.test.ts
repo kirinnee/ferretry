@@ -83,12 +83,14 @@ for (const channel of ['typed', 'protocol'] as const)
       const root = mkdtempSync(join(tmpdir(), 'fy-first-'));
       const home = join(root, 'home');
       const work = join(root, 'work');
-      const socket = `first-${String(process.pid)}-${channel}`;
+      // One tmux server per launch, its socket in the test's own folder: a server still going down never meets the next one.
+      let launches = 0;
       mkdirSync(home, { mode: 0o700 });
       mkdirSync(work);
       const { asked, server } = loopbackModel();
       writeFileSync(join(home, 'config.toml'), config(server.port ?? 0));
-      const tmux = (...args: string[]) => Bun.spawnSync(['tmux', '-L', socket, '-f', '/dev/null', ...args]);
+      const tmux = (...args: string[]) =>
+        Bun.spawnSync(['tmux', '-S', join(root, `tmux-${String(launches)}`), '-f', '/dev/null', ...args]);
       const pane = (): string => tmux('capture-pane', '-p', '-t', 'first').stdout.toString();
 
       const folder = {
@@ -129,6 +131,7 @@ for (const channel of ['typed', 'protocol'] as const)
         channel: async () => channel,
       });
       const open = async (spec: RunSpec) => {
+        launches += 1;
         const made = tmux(
           ...['new-session', '-d', '-s', 'first', '-x', '180', '-y', '50', '-c', work],
           ...['-e', 'FAKE_KEY=x', '-e', 'OTEL_SDK_DISABLED=true', '-e', 'DO_NOT_TRACK=1'],
@@ -169,7 +172,7 @@ for (const channel of ['typed', 'protocol'] as const)
         await takesWords(WORDS);
         const id = conversation();
         if (id === undefined) throw new Error('Codex wrote no rollout for the first turn');
-        tmux('kill-session', '-t', 'first');
+        tmux('kill-server');
         expect((await harness.resume(spec, runner, {} as never, id)).ok).toBe(true);
         await takesWords(`${WORDS}_AGAIN`);
       } finally {
