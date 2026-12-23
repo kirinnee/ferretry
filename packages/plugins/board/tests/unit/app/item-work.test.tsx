@@ -269,6 +269,28 @@ describe('the spec tab', () => {
     expect(marked.join(' ')).toContain('A square lid.');
   });
 
+  it('says "first time" only the first time: the same version opened again says it was read here before', async () => {
+    const first = await show(world([withSpec(2, V2)]), { task: 'F1', kind: 'spec' });
+    expect(first.querySelector('[data-first]')).not.toBeNull();
+    await view?.unmount();
+    const again = await show(world([withSpec(2, V2)]), { task: 'F1', kind: 'spec' });
+    expect(again.querySelector('[data-first]')).toBeNull();
+    expect(again.querySelector('[data-again]')?.textContent).toBe('You read this version here before.');
+    expect(again.textContent).not.toContain('First time');
+  });
+
+  it('says nothing about earlier reads where the device cannot keep them (no machine)', async () => {
+    const w = world([withSpec(2, V2)]);
+    view = await mount(
+      createElement(panelOf(w), { subject: 'A1', item: 'A1', stamp: 's1', task: 'F1', kind: 'spec' } as PanelProps),
+    );
+    await interact(() => flush());
+    await interact(() => flush());
+    const root = view.container as HTMLElement;
+    expect(root.textContent).toContain('A round lid.');
+    expect(root.querySelector('[data-first], [data-again], [data-since]')).toBeNull();
+  });
+
   it('keeps what one machine read apart from a task of the same id on another', async () => {
     deviceRead('daemon/desktop', 'F1', { version: 1, markdown: V1 });
     const root = await show(world([withSpec(2, V2)]), { task: 'F1', kind: 'spec' }, 'daemon/laptop');

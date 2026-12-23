@@ -6,6 +6,9 @@
  * `\n` or `\r\n` (the text is compared with the line ends made equal), and a fence closes only on its own sign at its own length or longer,
  * so a longer fence can show a shorter one and a heading shown inside a code block is never a heading.
  *
+ * It is a MIRROR of `scanSections` (`contract/work/spec.ts`, which Board's app may not change and which is not exported); `spec-sections-parity.test.ts`
+ * gives both the same texts so a drift shows. Comments are blanked the same way, so a heading inside `<!-- -->` is no heading here either.
+ *
  * A section is matched by its PLACE: the headings above it plus its own words (case and spacing ignored) and how many times that same place
  * came before it, so two `### Files` under two parents are two sections and a section that moved is "new" and "removed", never "changed".
  * One whose body differs is "changed", one the older text did not have is "new", one only the older text had is "removed". The daemon carries
@@ -49,6 +52,31 @@ const closes = (line: string, fence: Fence): boolean => {
   return found?.[1] !== undefined && found[1].startsWith(fence.char) && found[1].length >= fence.length;
 };
 
+const COMMENT_OPEN = '<!--';
+const COMMENT_CLOSE = '-->';
+
+/** The text of `line` outside comments; `inComment` says a comment opened on an earlier line is still open (it may never close). */
+const stripComments = (line: string, inComment: boolean): { readonly text: string; readonly inComment: boolean } => {
+  let text = '';
+  let rest = line;
+  let open = inComment;
+  while (rest !== '') {
+    if (open) {
+      const close = rest.indexOf(COMMENT_CLOSE);
+      if (close === -1) return { text, inComment: true };
+      rest = rest.slice(close + COMMENT_CLOSE.length);
+      open = false;
+    } else {
+      const start = rest.indexOf(COMMENT_OPEN);
+      if (start === -1) return { text: text + rest, inComment: false };
+      text += rest.slice(0, start);
+      rest = rest.slice(start + COMMENT_OPEN.length);
+      open = true;
+    }
+  }
+  return { text, inComment: open };
+};
+
 const words = (text: string): string => text.toLowerCase().replace(/\s+/g, ' ').trim();
 
 interface Open {
@@ -61,6 +89,7 @@ interface Open {
 export const splitSections = (markdown: string): readonly SpecSection[] => {
   const opened: Open[] = [];
   let fence: Fence | null = null;
+  let inComment = false;
   const put = (line: string): void => {
     if (opened.length === 0) opened.push({ heading: '', level: 0, lines: [] });
     opened[opened.length - 1]?.lines.push(line);
@@ -71,17 +100,22 @@ export const splitSections = (markdown: string): readonly SpecSection[] => {
       put(line);
       continue;
     }
-    const opener = FENCE_OPEN.exec(line);
+    const stripped = stripComments(line, inComment);
+    inComment = stripped.inComment;
+    const clean = stripped.text;
+    const opener = FENCE_OPEN.exec(clean);
     // A backtick fence's info string may not hold a backtick; otherwise it is not a fence.
     if (opener?.[1] !== undefined && !(opener[1].startsWith('`') && (opener[2] ?? '').includes('`'))) {
       fence = { char: opener[1].slice(0, 1), length: opener[1].length };
       put(line);
       continue;
     }
-    const heading = HEADING.exec(line);
+    const heading = HEADING.exec(clean);
     if (heading?.[2] !== undefined) opened.push({ heading: heading[2], level: heading[1]?.length ?? 1, lines: [line] });
     else put(line);
   }
+  // A spec with exactly ONE `#` title keeps it out of every place: a new title must not make every section new and removed.
+  const titleOnly = opened.filter(section => section.level === 1).length === 1;
   const path: { readonly level: number; readonly words: string }[] = [];
   const counts = new Map<string, number>();
   const sections: SpecSection[] = [];
@@ -90,11 +124,12 @@ export const splitSections = (markdown: string): readonly SpecSection[] => {
     if (text === '') continue;
     while (path.length > 0 && (path[path.length - 1]?.level ?? 0) >= section.level) path.pop();
     const above = path.map(entry => entry.words).join(' / ');
-    const here = words(section.heading);
+    const isTitle = titleOnly && section.level === 1;
+    const here = isTitle ? '(title)' : words(section.heading);
     const named = `${above} / ${here}`;
     const count = (counts.get(named) ?? 0) + 1;
     counts.set(named, count);
-    if (section.level > 0) path.push({ level: section.level, words: here });
+    if (section.level > 0 && !isTitle) path.push({ level: section.level, words: here });
     sections.push({
       heading: section.heading,
       text,

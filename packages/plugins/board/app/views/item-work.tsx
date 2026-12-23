@@ -23,7 +23,7 @@ import { useBoardTask } from '../hooks/use-board.ts';
 import { useSpecState } from '../hooks/use-spec-state.ts';
 import type { BoardWriteError } from '../lib/board-client.ts';
 import type { FerretNames } from '../lib/board-present.ts';
-import { browserKeeper, noteRead, type SpecRead } from '../lib/item-work-read.ts';
+import { browserKeeper, noteRead, type ReadNote, type SpecRead } from '../lib/item-work-read.ts';
 import { THIS_MACHINE } from '../lib/machine.ts';
 import { diffSections } from '../lib/spec-sections.ts';
 import { specView } from '../lib/work-detail.ts';
@@ -76,25 +76,33 @@ function SpecText({
   task,
   version,
   markdown,
-  before,
+  note,
 }: {
   readonly task: TaskView;
   readonly version: number;
   readonly markdown: string;
-  readonly before: SpecRead | null;
+  /** What this device knew when the version was drawn; `null` until known (nothing is said about earlier reads before then). */
+  readonly note: ReadNote | null;
 }) {
+  const before = note !== null && (note.kind === 'newer' || note.kind === 'again') ? note.before : null;
   const draw = useMemo(() => termedProse(task.terms), [task.terms]);
   const diff = useMemo(() => diffSections(before?.markdown ?? null, markdown), [before, markdown]);
   const changed = diff.sections.filter(section => section.change !== 'same');
   return (
     <div className="fy-item-work__text" data-spec-version={version}>
-      {before === null ? (
+      {note === null || note.kind === 'none' ? null : note.kind === 'first' ? (
         <p className="fy-item-work__changes" data-first="">
           First time you read it on this device.
         </p>
+      ) : before === null ? (
+        <p className="fy-item-work__changes" data-again="">
+          You read this version here before.
+        </p>
       ) : (
         <p className="fy-item-work__changes" data-since={before.version}>
-          Changed since you last read it here (version {before.version}):{' '}
+          {note.kind === 'again'
+            ? `Changed since version ${before.version}, the older copy you read here before this one:`
+            : `Changed since you last read it here (version ${before.version}):`}{' '}
           {changed.length === 0 && diff.removed.length === 0
             ? 'no section changed.'
             : [
@@ -103,9 +111,9 @@ function SpecText({
                 ),
                 ...diff.removed.map(heading => `${heading} (removed)`),
               ].join(', ')}
-          {before.version === version - 1
-            ? null
-            : ' That is not the version just before this one: the versions between were not read here.'}
+          {note.kind === 'newer' && before.version !== version - 1
+            ? ' That is not the version just before this one: the versions between were not read here.'
+            : null}
         </p>
       )}
       {diff.sections.map(section => (
@@ -149,7 +157,8 @@ function SpecTab({
     if (held === null && live !== null && spec?.markdown !== undefined) setHeld(live);
   }, [held, live, spec?.markdown]);
   const newer = held !== null && live !== null && live.version !== held.version;
-  const [before, setBefore] = useState<SpecRead | null>(null);
+  // The note belongs to the version it was made for: while another version is being noted nothing is said about earlier reads.
+  const [noted, setNoted] = useState<{ readonly version: number; readonly note: ReadNote } | null>(null);
   // After the owner reads a newer version its Approve waits a moment (its place stays empty), and focus goes to the version line.
   const [settled, setSettled] = useState(true);
   const [focusNext, setFocusNext] = useState(false);
@@ -173,7 +182,10 @@ function SpecTab({
   const shownText = shown?.markdown;
   useEffect(() => {
     if (shownVersion === undefined || shownText === undefined || shownText === '') return;
-    setBefore(noteRead(browserKeeper(), daemon, task.id, { version: shownVersion, markdown: shownText }));
+    setNoted({
+      version: shownVersion,
+      note: noteRead(browserKeeper(), daemon, task.id, { version: shownVersion, markdown: shownText }),
+    });
   }, [daemon, task.id, shownVersion, shownText]);
   const view = useMemo(() => specView(task, stateOf, now), [task, stateOf, now]);
   if (spec === undefined || shown === null || view === null)
@@ -219,7 +231,7 @@ function SpecTab({
       {shown.markdown === '' ? (
         <p className="fy-board-detail__quiet">The text of version {shown.version} is not on this read.</p>
       ) : (
-        <SpecText before={before} markdown={shown.markdown} task={task} version={shown.version} />
+        <SpecText markdown={shown.markdown} note={noted !== null && noted.version === shown.version ? noted.note : null} task={task} version={shown.version} />
       )}
     </div>
   );
