@@ -32,6 +32,7 @@ const SCREENS = [
   { name: 'picture', widths: [390], path: '/d/ws/ferrets/piper/chat', ready: '.fy-main' },
   { name: 'idea', widths: [390], path: '/d/ws/ferrets', ready: '[data-sbar-session]' },
   { name: 'chat', widths: [390, 1280], path: '/d/ws/ferrets/mika/chat', ready: '[data-composer-send]' },
+  { name: 'projects', widths: [390, 1280], path: '/d/ws/projects', ready: '.fy-main' },
   { name: 'settings', widths: [390, 1280], path: '/d/ws/settings/device', ready: '.fy-page' },
   { name: 'dialog', widths: [390, 1280], path: '/d/ws/settings/device', ready: '[role="dialog"]', extra: '&dialog=1' },
 ] as const;
@@ -69,6 +70,8 @@ const draw = async (
   const extra = 'extra' in s ? s.extra : '';
   await run.goto(`${s.path}?style=paint&palette=watercolour&mode=${scheme}${extra}`);
   await page.addStyleTag({ content: durianStyles });
+  if (process.env.FY_PAINTSHEET_NOVEIL === '1')
+    await page.addStyleTag({ content: '.fy-frame:not([data-chat-chrome]) .fy-main{background-image:none!important}' });
   await page.waitForSelector(s.ready, { timeout: 60_000 });
   await settled(page);
   // the phone list has no chosen row (the page is the list); mark mika's so the chosen look can be judged
