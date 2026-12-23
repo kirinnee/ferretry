@@ -27,7 +27,7 @@ import {
 import { z } from 'zod';
 import { type AskFlags, type TaskAsk, parseAsk, parseKind, TOO_MANY_ANSWERS } from './ask.ts';
 import { type FieldInput, fieldsFrom } from './fields.ts';
-import { DEFAULT_HOW_TO_RESOLVE } from './how-to-resolve.ts';
+import { DEFAULT_HOW_TO_RESOLVE } from '../../contract/v2/index.ts';
 
 /** The flags that describe a new item, beside its one-line summary. */
 export interface BriefFlags extends AskFlags {

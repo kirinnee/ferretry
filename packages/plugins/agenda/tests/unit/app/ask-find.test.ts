@@ -9,8 +9,9 @@ import {
   queryKey,
   readAsk,
   readAskPage,
+  readAskTabs,
 } from '../../../app/lib/ask-find.ts';
-import { askWorld, full, page, row } from '../../support/app/ask-world.ts';
+import { askWorld, full, page, row, tabsPage } from '../../support/app/ask-world.ts';
 
 describe('the queries', () => {
   it('asks for one page of 25 open asks, in a fixed order', () => {
@@ -85,6 +86,19 @@ describe('one ask', () => {
     const ask = await readAsk(world.client(), 'A4');
     expect(String(ask.id)).toBe('A4');
     expect(world.daemon.asked.at(-1)).toMatchObject({ route: ASK_ONE, params: { ask: 'A4' } });
+  });
+
+  it('reads the ferret’s tabs of one ask page by page, and joins a tab that a page cut', async () => {
+    const world = askWorld();
+    world.daemon.children['A4/tabs'] = tabsPage([{ tab: 'Where we are', body: 'one ', offset: 0 }], 'c2');
+    world.daemon.children['A4/tabs/c2'] = tabsPage([
+      { tab: 'Where we are', body: 'two', offset: 4 },
+      { tab: 'Numbers', body: '3' },
+    ]);
+    expect(await readAskTabs(world.client(), 'A4')).toEqual([
+      { name: 'Where we are', body: 'one two' },
+      { name: 'Numbers', body: '3' },
+    ]);
   });
 
   it('names the two routes the app reads', () => {

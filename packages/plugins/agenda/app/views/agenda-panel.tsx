@@ -21,7 +21,7 @@ function FerretAsks({ runtime, ferret }: { readonly runtime: AgendaRuntime; read
   const daemon = runtime.connection.daemonId;
   const { list, names } = useAskList(runtime, ferretQuery(ferret));
   const open = useCallback(
-    (row: { readonly id: string }, board: string) => navigate(links.ask(daemon, board, row.id)),
+    (row: { readonly id: string }, board: string) => navigate(links.askInChat(daemon, board, row.id)),
     [navigate, links, daemon],
   );
   // A refused read is said, never drawn as an empty agenda: "nothing asked" and "could not read" are different facts.

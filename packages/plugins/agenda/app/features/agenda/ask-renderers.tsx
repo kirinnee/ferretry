@@ -15,7 +15,8 @@
  * - `mcp` → `ask:overnight-sign-ins`: supplemental rows; Agenda keeps its ordinary Done, Skip and Snooze controls. Within raiser
  *   `mcp` and only there, the raise key chooses the SLOT: a key of the repository-files approval (`mcp.repo-files:`) is drawn in the
  *   `plan` slot, which replaces the generic answer row (its Approve and Reject would approve nothing: the approval is MCP's own
- *   route). The renderer key stays the one; MCP's half dispatches on the raise key it is handed.
+ *   route). The renderer key stays the one; MCP's half dispatches on the raise key it is handed. Its other asks ("Sign in again")
+ *   have no card: their own words say what to do, so nothing is claimed for them.
  *
  * An ask whose raiser draws nothing keeps the page's own words and buttons: nothing extra is drawn.
  */
@@ -44,13 +45,19 @@ const RENDERERS: Readonly<Record<string, { readonly key: string; readonly slot: 
 /** The raise-key prefix of MCP's repository-files approval asks (`mcp.repo-files:<hash>`). */
 const MCP_REPO_FILES_PREFIX = 'mcp.repo-files:';
 
-/** Where a raiser's renderer is drawn: its own slot, except that one raiser (MCP) lets the raise key pick the plan slot. */
+/** The raise-key prefix of MCP's evening list of sign-ins (`mcp.evening:<day>`). */
+const MCP_EVENING_PREFIX = 'mcp.evening:';
+
+/** Where a raiser's renderer is drawn: its own slot, except that one raiser (MCP) lets the raise key pick it, or none. */
 const slotFor = (
   raiser: string,
   slot: 'plan' | 'input' | 'details',
-  raiseKey: string | undefined,
-): 'plan' | 'input' | 'details' =>
-  raiser === 'mcp' && raiseKey?.startsWith(MCP_REPO_FILES_PREFIX) === true ? 'plan' : slot;
+  raiseKey = '',
+): 'plan' | 'input' | 'details' | undefined => {
+  if (raiser !== 'mcp') return slot;
+  if (raiseKey.startsWith(MCP_REPO_FILES_PREFIX)) return 'plan';
+  return raiseKey.startsWith(MCP_EVENING_PREFIX) ? slot : undefined;
+};
 
 /** An input request's id: 32 hex digits, the id the input form routes by. */
 const REQUEST_ID = /^[0-9a-f]{32}$/u;
@@ -105,10 +112,12 @@ export const askRendererFor = (
   const renderer = raiser === undefined ? undefined : RENDERERS[raiser];
   // An unknown raiser draws nothing, and so does a plugin's renderer for an ask of the wrong kind (only Vault's raise inputs).
   if (renderer === undefined || (renderer.slot === 'input' && ask.type !== 'input')) return undefined;
+  const slot = slotFor(raiser ?? '', renderer.slot, ask.raiseKey);
+  if (slot === undefined) return undefined;
   const request = renderer.slot === 'input' ? inputRequestOf(ask.raiseKey) : undefined;
   return {
     key: renderer.key,
-    slot: slotFor(raiser ?? '', renderer.slot, ask.raiseKey),
+    slot,
     value: {
       ask: ask.id,
       ref: { kind: renderer.slot === 'input' ? 'input' : 'ask', ...(request === undefined ? {} : { request }) },
