@@ -441,11 +441,9 @@ export class TmuxPaneDelivery {
             1,
           );
       }
-      // The row moved under the last Enter, so what is on screen now is proven anew: the turn is seen in the composer, or
-      // no key is pressed. It may be a screen no reading knows, or an earlier Enter the harness has only now read.
+      // The row moved under the refused Enter, so what is on screen now is proven anew: the turn is seen in the composer,
+      // or no key is pressed. It may be a screen no reading knows.
       if (refused && composerLanding(before, text, evidence === 'placeholder') !== evidence) {
-        const step = classifySubmit(before, text, evidence);
-        if (pressed && step.kind === 'delivered') return step.outcome;
         await lookAgain();
         attempt -= 1;
         continue;
@@ -455,7 +453,18 @@ export class TmuxPaneDelivery {
         pressed = true;
         refused = false;
       } catch (error) {
-        if (!(error instanceof PaneMovedError)) throw error;
+        if (!(error instanceof PaneMovedError) || movedLooks === 0) throw error;
+        // An Enter is already on its way, and the move may be the harness reading it only now: no key is ever pressed
+        // after that. One look says whether the turn began; anything else is typed and unconfirmed.
+        if (pressed) {
+          await this.sleep(this.settings.pollMs);
+          const step = classifySubmit(await captureFrame(this.tmux, session), text, evidence);
+          if (step.kind === 'delivered') return step.outcome;
+          throw new ComposerUnconfirmedError(
+            `the turn was typed and sent once into tmux session ${session}, and nothing shows that it began; it was not sent again`,
+            1,
+          );
+        }
         refused = true;
         await lookAgain();
         attempt -= 1;

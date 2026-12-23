@@ -183,6 +183,48 @@ describe('tmux runner message delivery', () => {
     expect(world.server.submitted).toEqual(['one send']);
   });
 
+  it('F13803 an Enter the harness took late and parked behind its startup is not pressed again, though the turn is still drawn', async () => {
+    const world = subject();
+    let tries = 0;
+    let parked = false;
+    const real = world.server.execute.bind(world.server);
+    world.server.execute = async (argv, stdin) => {
+      const answer = await real(argv, stdin);
+      return parked && argv[0] === 'capture-pane' && !argv.includes('-S')
+        ? { ...answer, stdout: `${answer.stdout.trimEnd()}\n\n  Waiting for startup  · esc cancel\n` }
+        : answer;
+    };
+    world.beforeGuard(write => {
+      if (!isEnter(write)) return;
+      tries += 1;
+      if (tries === 1) world.server.stalledUntilMs = world.server.nowMs + 60_000;
+      if (tries !== 2) return;
+      parked = true;
+      world.server.transcript = `${world.server.transcript}\none more startup line`;
+    });
+
+    expect(await world.runner.deliver(world.handle, { text: 'one send', starting: true })).toBe('turn-started');
+    expect([tries, enters(world)]).toEqual([2, 1]);
+  });
+
+  it('F13803 an Enter still unread when the next one is refused is the last key: unconfirmed, never a second Enter', async () => {
+    const world = subject();
+    let tries = 0;
+    world.beforeGuard(write => {
+      if (!isEnter(write)) return;
+      tries += 1;
+      if (tries === 1) world.server.stalledUntilMs = world.server.nowMs + 60_000;
+      if (tries === 2) world.server.transcript = `${world.server.transcript}\none more startup line`;
+    });
+
+    const error = await world.runner.deliver(world.handle, { text: 'one send', starting: true }).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+    expect(runnerDeliveryFailure(error)).toEqual({ kind: 'unconfirmed', stranded: false });
+    expect([tries, enters(world)]).toEqual([2, 1]);
+  });
+
   it('F13803 the looks of one start share one wait for the prompt, so a slow redraw cannot stretch it', async () => {
     const world = subject();
     world.beforeGuard(write => {
