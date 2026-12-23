@@ -8,32 +8,32 @@
  * timer shows it instead; the look ends 90 s after the last page read.
  */
 import { describe, expect, test } from 'bun:test';
-import type {
-  FerretId,
-  AccountingTranscriptBytes as HarnessTranscriptBytes,
-} from '../../../../ferrets/contract/index.ts';
-import { FakeFerrets, ferretId } from '../../../../ferrets/contract/testing/index.ts';
-import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
-import { FakeMailbox } from '../../../../mailbox/contract/testing/index.ts';
-import { FakeVault } from '../../../../vault/contract/testing/index.ts';
-import { fixedClock, testHost } from '../../../testing/index.ts';
-import type { PluginConditionalAnswer, PluginConditionalInit } from '../../../manifest/implement.ts';
-import { fakeLogins, sampleLogin } from '../../../../../plugins/logins/contract/testing/index.ts';
-import type { ModelPriceCatalog } from '../../../../../plugins/logins/contract/index.ts';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
+import type { FerretId, AccountingTranscriptBytes as HarnessTranscriptBytes } from '@ferretry/core-ferrets/contract';
+import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
+import { FakeMailbox } from '@ferretry/core-mailbox/contract/testing';
+import { FakeVault } from '@ferretry/core-vault/contract/testing';
+import { fixedClock, testHost } from '@ferretry/kernel/testing';
+import type { PluginConditionalAnswer, PluginConditionalInit } from '@ferretry/kernel/manifest';
+import type { ModelPriceCatalog } from '@ferretry/plugin-logins/contract';
+import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import { instantFromEpochMs } from '@ferretry/std';
-import { daemonImplementations } from '../../../src/generated/plugins.ts';
-import { FiguresChanged } from '../../../../../plugins/usage/contract/index.ts';
+import { realDaemonRegistry } from '../../../../../scripts/test/two-release/real-release.ts';
+import { FiguresChanged } from '../../contract/index.ts';
 import {
   CONNECTED_FALLBACK_MS,
   type LoopClock,
   listenFor,
   PacedLoop,
   readOk,
-} from '../../../../../plugins/usage/app/features/live/paced-loop.ts';
-import { fetchContext } from '../../../../../plugins/usage/app/features/context/context-api.ts';
-import { fetchPack } from '../../../../../plugins/usage/app/features/time/time-api.ts';
-import { DaemonCallError, type UsageClient } from '../../../../../plugins/usage/app/shell.ts';
+} from '../../app/features/live/paced-loop.ts';
+import { fetchContext } from '../../app/features/context/context-api.ts';
+import { fetchPack } from '../../app/features/time/time-api.ts';
+import { DaemonCallError, type UsageClient } from '../../app/shell.ts';
 
+// The generated registry's own halves (the real Conversation reader beside the real Usage half): a package's tests reach another
+// package only through its contract, and this registry is the one place the daemon's halves meet (real-release.ts).
+const { daemonImplementations } = await realDaemonRegistry();
 const real = (id: string) => {
   const found = daemonImplementations.find(implementation => implementation.manifest.id === id);
   if (found === undefined) throw new Error(`the generated registry has no ${id} half`);
