@@ -545,7 +545,12 @@
 /* The zoom buttons stand in a strip UNDER the canvas, right, never on a card; the legend is on the left, one short line. */
 .fy-pk-bar {
   align-items: center;
+  background: var(--bg, var(--surface));
+  bottom: 0;
   display: flex;
+  padding: 6px 0;
+  position: sticky;
+  z-index: 2;
   flex-wrap: wrap;
   gap: 4px 12px;
   justify-content: space-between;

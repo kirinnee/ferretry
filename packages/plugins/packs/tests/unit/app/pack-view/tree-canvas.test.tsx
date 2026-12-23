@@ -942,3 +942,71 @@ describe('opening a branch on a mouse screen', () => {
     expect(parts(view).transform()).toBe(before);
   });
 });
+
+describe('what britni found in the tall canvas', () => {
+  const originalRect = HTMLElement.prototype.getBoundingClientRect;
+  const originalScroll = window.scrollBy;
+  afterEach(() => {
+    HTMLElement.prototype.getBoundingClientRect = originalRect;
+    window.scrollBy = originalScroll;
+  });
+  const sized = (box: () => { width: number; top: number }) => {
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      const { width, top } = box();
+      return this.classList.contains('fy-pk-surface')
+        ? ({ width, height: 600, left: 0, top, right: width, bottom: top + 600, x: 0, y: top } as DOMRect)
+        : originalRect.call(this);
+    };
+  };
+  const swapped = () => {
+    const nodes = new Map(tree.nodes);
+    const mara = nodes.get('f-mara') as { member: never; children: string[] };
+    nodes.set('f-mara', { ...mara, children: [...mara.children].reverse() } as never);
+    return nodes;
+  };
+  const left = (root: Mounted, id: string) => Number.parseFloat(parts(root).card(id).style.left);
+
+  it('brings the canvas top into view with "Back to You are here" and "Fit all" when it is above the window', async () => {
+    sized(() => ({ width: 900, top: -500 }));
+    const scrolled: number[] = [];
+    window.scrollBy = ((options: ScrollToOptions) => scrolled.push(options.top ?? 0)) as typeof window.scrollBy;
+    view = await mount(canvas({ open: new Set(['f-mara']) }));
+    const buttons = [...view.container.querySelectorAll<HTMLButtonElement>('.fy-pk-controls button')];
+    const named = (text: string) => buttons.find(button => button.textContent?.includes(text)) as HTMLButtonElement;
+    await click(named('Back to'));
+    await click(named('Fit all'));
+    expect(scrolled).toEqual([-508, -508]);
+  });
+  it('places the tree again when the width changes after the reader moved it, so no column is cut', async () => {
+    let width = 1_248;
+    sized(() => ({ width, top: 0 }));
+    const wide = treeOf(membersOf(bigPack(30, 0)));
+    view = await mount(
+      canvas({ nodes: wide.nodes, root: wide.root, here: wide.root, open: new Set([wide.root as string]) }),
+    );
+    await act(async () => {
+      pointer(parts(view as Mounted).surface, 'pointerdown', 60, 400, 300);
+      pointer(parts(view as Mounted).surface, 'pointermove', 60, 405, 300);
+      pointer(parts(view as Mounted).surface, 'pointerup', 60, 405, 300);
+    });
+    width = 700;
+    await act(async () => {
+      window.dispatchEvent(new window.Event('resize'));
+    });
+    const x = /translate\((-?[\d.]+)px/u.exec(parts(view).transform())?.[1];
+    // 2 columns (568 px) in 700 px: in the middle, not where 1248 px had left it.
+    expect(Number(x)).toBe(66);
+  });
+  it('lets someone who needs you come to the front when nothing but the path to "you are here" is open, and not when the reader opened a branch', async () => {
+    sized(() => ({ width: 900, top: 0 }));
+    view = await mount(canvas({ open: new Set(['f-mara']) }));
+    const first = left(view, 'f-tobi');
+    await view.render(canvas({ nodes: swapped(), open: new Set(['f-mara']) }));
+    expect(left(view, 'f-tobi')).not.toBe(first);
+    await view.unmount();
+    view = await mount(canvas({ open: new Set(['f-mara', 'f-tobi']) }));
+    const kept = left(view, 'f-tobi');
+    await view.render(canvas({ nodes: swapped(), open: new Set(['f-mara', 'f-tobi']) }));
+    expect(left(view, 'f-tobi')).toBe(kept);
+  });
+});

@@ -38,6 +38,7 @@ import {
   layoutTree,
   neighbourColumn,
   openView,
+  pathTo,
   steadyOrder,
   type Size,
   type View,
@@ -76,6 +77,18 @@ export interface CardInfo {
   readonly narrow: boolean;
 }
 
+/** Whether the reader has opened a branch: the open set always holds the ferrets above and "you are here" too, which are not their doing. */
+const readerOpened = (
+  open: ReadonlySet<string>,
+  root: string | undefined,
+  here: string | undefined,
+  nodes: ReadonlyMap<string, PackNode>,
+): boolean => {
+  const path = new Set(pathTo(root, here, nodes));
+  for (const id of open) if (!path.has(id)) return true;
+  return false;
+};
+
 export function TreeCanvas({
   root,
   here = root,
@@ -108,8 +121,8 @@ export function TreeCanvas({
   const [sorted, setSorted] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `sorted` only asks for a fresh sort
   const nodes = useMemo(
-    () => steadyOrder(given, kept.current, open.size > 0 || selected !== undefined),
-    [given, open, selected, sorted],
+    () => steadyOrder(given, kept.current, readerOpened(open, root, here, given) || selected !== undefined),
+    [given, open, selected, sorted, root, here],
   );
   // The canvas's own width decides how many columns of helpers stand under "you are here" (one on a phone).
   const [width, setWidth] = useState(0);
@@ -182,20 +195,41 @@ export function TreeCanvas({
   }, [layout, size, here]);
   // The height is measured after the first drawing, so the opening view is made again, once it has settled, until the reader moves.
   useEffect(() => {
-    if (!opened.current || userMoved.current || width === 0) return;
+    if (!opened.current || width === 0) return;
     // The new height is the state, not yet the DOM: the view is made for it.
-    setView(openView(layoutRef.current, { width, height }, here));
+    const fresh = openView(layoutRef.current, { width, height }, here);
+    if (!userMoved.current) {
+      setView(fresh);
+      return;
+    }
+    // The reader has moved the view: a new WIDTH only places the tree sideways again (in the middle, or against the edge it would be
+    // cut at), and keeps what they were looking at vertically.
+    const wide = layoutRef.current.width;
+    setView(current => {
+      const fits = wide * current.scale <= width;
+      const x = fits
+        ? Math.round((width - wide * current.scale) / 2)
+        : Math.max(width - wide * current.scale, Math.min(0, current.x));
+      return x === current.x ? current : { ...current, x };
+    });
   }, [height, width, here]);
+  // The buttons stand under a canvas as tall as its tree: the page goes up to the canvas's top when it is above the window.
+  const showTop = useCallback((): void => {
+    const top = frame.current?.getBoundingClientRect().top ?? 0;
+    if (top < 0) window.scrollBy?.({ top: top - 8 });
+  }, []);
   const back = useCallback(() => {
     userMoved.current = true;
     kept.current.clear();
     setSorted(count => count + 1);
     setView(openView(layoutRef.current, size(), here));
-  }, [size, here]);
+    showTop();
+  }, [size, here, showTop]);
   const fit = useCallback(() => {
     userMoved.current = true;
     setView(fitView(layoutRef.current, size()));
-  }, [size]);
+    showTop();
+  }, [size, showTop]);
   const middle = (): Point => {
     const box = size();
     return { x: box.width / 2, y: box.height / 2 };
@@ -521,7 +555,7 @@ export function TreeCanvas({
       <div className="fy-pk-canvas" data-pack-canvas="" style={{ height }}>
         <div
           aria-label="Pack tree. Drag to move it, Ctrl or ⌘ and scroll or pinch to zoom, arrow keys to move between ferrets."
-          aria-orientation="horizontal"
+          aria-orientation="vertical"
           className="fy-pk-surface"
           data-columns={layout.columns}
           data-scale={view.scale.toFixed(2)}
