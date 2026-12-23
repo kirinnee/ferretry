@@ -79,6 +79,11 @@ describe('a fresh machine, first run, through the daemon’s own setup API (SIT)
     expect(listed.json.format).toBe('present');
     expect(listed.json.runtimes.map((runtime: { name: string }) => runtime.name)).toEqual(['claude-starter']);
     expect(listed.json.runtimes[0].credential).toMatchObject({ store: 'host', status: 'ready' });
+    // What `fy daemon import` reads for its last line: before the import there was no login to ask, now there is.
+    const scan = await daemon.call('GET', '/v1/runtimes/setup/scan');
+    expect(scan.json.harnesses.find((one: { harness: string }) => one.harness === 'claude-code').account).toMatchObject(
+      { state: 'signed-in' },
+    );
   });
 
   it('adds one more runtime on that login', async () => {

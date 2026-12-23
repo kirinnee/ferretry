@@ -49,7 +49,7 @@ export function RowSlotProvider({
  * words came from the daemon's reading of this ferret's transcript, which is masked there (a value Vault masks is
  * masked in the text). A `ledger` row is this device's own record of a send that has not landed, or never will (a
  * refused send stays in the outbox): its text is what was typed here, before any daemon masked it, so it is never
- * offered to a slot. A `tool` row also offers the shell calls whose whole script is one `fy` command (`rowSlotTools`): the
+ * offered to a slot. A live-draft row that waits for its message (`awaitsMessage`) is not offered either: its message is. A `tool` row also offers the shell calls whose whole script is one `fy` command (`rowSlotTools`): the
  * script and the text of its answer, from the same redacted reading, and nothing of any other tool or script. Nothing
  * else of the row (the send, the ledger record, the peer, the other tools' inputs) leaves this file.
  */
@@ -57,7 +57,7 @@ export function rowSlotEntry(
   entry: TranscriptEntry,
   control?: Pick<ConversationBodyControl, 'load' | 'cancel'> | null,
 ): ConversationRowEntry | null {
-  if (entry.kind === 'ledger') return null;
+  if (entry.kind === 'ledger' || entry.awaitsMessage === true) return null;
   const tools = rowSlotTools(entry, control);
   return {
     id: entry.id,

@@ -47,29 +47,53 @@ export function judgeCall(inventory: PluginInventory, compiled: CompiledContract
   return judgePlugin(inventory, compiled, id);
 }
 
-/** What to say, in the owner's words, with the command that fixes it. For `core`, `title` and `id` name the core package. */
+/** What a ferret is told instead of a command that restarts the owner's daemon or turns a plugin on: that is not its to do. */
+const TELL_SOMEONE = 'Tell your lead or the owner.';
+
+/**
+ * What to say, in the owner's words, with the command that fixes it. For `core`, `title` and `id` name the core package.
+ * `inPane` is a ferret's own pane: it must never be told to restart the owner's daemon or to turn a plugin on, so it is
+ * told what is wrong and to tell its lead or the owner. A person at the terminal keeps the words with the command.
+ */
 export function pausedSentence(
   verdict: Extract<GuardVerdict, { ok: false }>,
   title: string,
   id: string,
   binary: string,
+  inPane = false,
 ): string {
   switch (verdict.reason) {
     case 'daemon-older':
-      return `This daemon needs an update before ${binary} can talk to it: restart it on the new build with \`${binary} daemon restart\`.`;
+      return inPane
+        ? `This daemon needs an update before ${binary} can talk to it. ${TELL_SOMEONE}`
+        : `This daemon needs an update before ${binary} can talk to it: restart it on the new build with \`${binary} daemon restart\`.`;
     case 'daemon-newer':
-      return `This daemon is newer than ${binary}: update ${binary} to use it.`;
+      return inPane
+        ? `This daemon is newer than ${binary}, which needs an update to use it. ${TELL_SOMEONE}`
+        : `This daemon is newer than ${binary}: update ${binary} to use it.`;
     case 'missing':
-      return `This daemon does not have ${title}: update the daemon, then try again (\`${binary} daemon restart\`).`;
+      return inPane
+        ? `This daemon does not have ${title}. ${TELL_SOMEONE}`
+        : `This daemon does not have ${title}: update the daemon, then try again (\`${binary} daemon restart\`).`;
     case 'off':
       // Board and Agenda come on together with the one `work` switch. `plugin on` is the one command for every state of
       // the file: it writes `work: on` when needed and restarts the daemon, because the daemon picks its plugins at boot.
+      if (inPane)
+        return WORK_PLUGINS.includes(id)
+          ? `${title} is off until Work is turned on (Board and Agenda come on together). ${TELL_SOMEONE}`
+          : `${title} is turned off. ${TELL_SOMEONE}`;
       return WORK_PLUGINS.includes(id)
         ? `${title} is off until you turn Work on: \`${binary} plugin on ${id}\` (Board and Agenda come on together; it restarts the daemon).`
         : `${title} is turned off: turn it on with \`${binary} plugin on ${id}\`.`;
     case 'different':
-      return `${title} differs between ${binary} and the daemon: restart the daemon with \`${binary} daemon restart\`.`;
+      return inPane
+        ? `${title} differs between ${binary} and the daemon. ${TELL_SOMEONE}`
+        : `${title} differs between ${binary} and the daemon: restart the daemon with \`${binary} daemon restart\`.`;
     case 'core':
+      if (inPane)
+        return verdict.why === 'missing'
+          ? `This daemon does not have ${title}, which everything needs, so ${binary} sends nothing to it. ${TELL_SOMEONE}`
+          : `${title}, which everything needs, ${verdict.why === 'off' ? 'is not running on this daemon' : `differs between ${binary} and the daemon`}, so ${binary} sends nothing to it. ${TELL_SOMEONE}`;
       return verdict.why === 'missing'
         ? `This daemon does not have ${title}, which everything needs, so ${binary} sends nothing to it: update the daemon, then try again (\`${binary} daemon restart\`).`
         : `${title}, which everything needs, ${verdict.why === 'off' ? 'is not running on this daemon' : `differs between ${binary} and the daemon`}, so ${binary} sends nothing to it: restart the daemon with \`${binary} daemon restart\`, or update ${binary}.`;
@@ -84,8 +108,67 @@ export class PluginPausedError extends ShellError {
     readonly plugin: string,
     readonly reason: Extract<GuardVerdict, { ok: false }>['reason'],
     message: string,
+    /** Whether the block means ANOTHER BUILD than this fy's (see {@link otherBuildOf}); a package turned off is a choice. */
+    readonly otherBuild = false,
   ) {
     super(message, EXIT.unavailable);
     this.name = 'PluginPausedError';
+  }
+}
+
+/** The key this process remembers "the protocol matched" by (every package id is a different string). */
+const PROTOCOL_SEEN = '*protocol';
+
+/** What a passing call proved: the protocol, every core package and the owner. */
+export const provenBy = (id: string): readonly string[] => [PROTOCOL_SEEN, ...CORE_IDS, id];
+
+/**
+ * What a blocked call still proved. A plugin-level block was reached only after the protocol and every core package
+ * passed; a protocol or core block proves nothing here (the packages before it are not told apart).
+ */
+export const provenDespite = (verdict: Extract<GuardVerdict, { ok: false }>, id: string): readonly string[] =>
+  verdict.reason === 'core' || verdict.reason === 'daemon-older' || verdict.reason === 'daemon-newer'
+    ? []
+    : provenBy(id).filter(key => key !== id);
+
+/**
+ * The one thing a blocked call is about, when the block means ANOTHER BUILD than the one this fy was built with: the
+ * protocol, a core package or the owner differing, missing or on another protocol. A package turned off is a choice,
+ * not a build, and has none.
+ */
+export function otherBuildOf(verdict: Extract<GuardVerdict, { ok: false }>, id: string): string | undefined {
+  switch (verdict.reason) {
+    case 'daemon-older':
+    case 'daemon-newer':
+      return PROTOCOL_SEEN;
+    case 'core':
+      return verdict.why === 'off' ? undefined : verdict.core;
+    case 'missing':
+    case 'different':
+      return id;
+    case 'off':
+      return undefined;
+  }
+}
+
+/** What to say when the machine changed under a command that had already found it matching. It names no restart. */
+export function machineUpdatedSentence(binary: string): string {
+  return `The machine was updated while this ${binary} command was running, so nothing more was sent: run the command again.`;
+}
+
+/**
+ * Thrown instead of {@link PluginPausedError} when a later check finds another build than the one this process had
+ * already seen match. `code` is `machine_updated`, a client-side code only. This process is the old build: running it
+ * again is the whole remedy.
+ */
+export class MachineUpdatedError extends ShellError {
+  readonly code = KERNEL_REFUSALS.machineUpdated.code;
+
+  constructor(
+    readonly plugin: string,
+    message: string,
+  ) {
+    super(message, EXIT.unavailable);
+    this.name = 'MachineUpdatedError';
   }
 }

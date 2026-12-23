@@ -28,6 +28,7 @@ import {
   type HandoffReading,
   HandoffVia,
   HandoffViaDetail,
+  HandoffPart,
   HandoffView,
   useHandoffReading,
 } from './handoff-message.tsx';
@@ -254,7 +255,9 @@ function OwnSendRow({
           sendRow={travelling ? 'travelling' : 'landed'}
           viaTurnFile={viaFile && (pointer === undefined || reading.state !== 'gone')}
         >
-          {viaFile ? (
+          {pointer === undefined && !travelling && draft !== undefined && source !== null ? (
+            <HandoffPart attachmentIds={record.attachmentIds} draft={draft} source={source} text={entry.text} />
+          ) : viaFile ? (
             <HandoffView
               draft={draft}
               pointer={pointer}
@@ -488,6 +491,10 @@ function TranscriptTextRow({
   // Only the first text of a run names the agent; a continuation keeps the name for a screen reader.
   const continued = run?.role === 'continue';
   const footer = <MessageFooter clock={clockOfInstant(entry.at)} side="other" />;
+  // While the ferret works, the newest text of a run nothing closed may not be its last: a time shown now goes again when
+  // the next text comes, and everything below moves up by a line. It comes once, when the turn is over; until then as on
+  // any other text. An answer from before the person's newest message is closed and keeps its time.
+  const timed = run === undefined || (run.end && !(arriving && run.open === true));
   return (
     <article
       className={`fy-message fy-message-${entry.kind}${chrome ? ' fy-message-chrome' : ''}`}
@@ -515,7 +522,7 @@ function TranscriptTextRow({
       {body === undefined && entry.kind === 'assistant' ? (
         <RowSlot entry={entry} slot={CONVERSATION_ROW_ACTIONS_SLOT} />
       ) : null}
-      {run === undefined || run.end ? footer : <div className="fy-run-time">{footer}</div>}
+      {timed ? footer : <div className="fy-run-time">{footer}</div>}
     </article>
   );
 }

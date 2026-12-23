@@ -17,6 +17,8 @@ import { PauseRow } from './pause-row.tsx';
 import { SlotOutlet, voiceModeSettingsRows } from '../../lib/voice-mode/slots.tsx';
 import { HeldPick, MachineEngineChoice, saveMachineEngine } from './machine-engine-choice.tsx';
 import { EngineSmallPrint } from './small-print.tsx';
+import { speechMemory } from './memory-line.ts';
+import { switchLabel } from './switch-label.ts';
 import { ReplyVoiceSourceRow, type ReplyVoiceSourceState, useReplyVoiceSource } from './elevenlabs-voice.tsx';
 import { type HearItProps, ReplyVoiceRow, type ReplyVoiceState, useReplyVoice } from './reply-voice.tsx';
 import type { SpeedupClientFactory } from '../speedups/key-row.tsx';
@@ -112,6 +114,7 @@ function VoiceModePanel({
   onChoose,
 }: VoiceModePanelProps) {
   const percent = view.sizeBytes === 0 ? 0 : Math.min(100, Math.round((view.doneBytes / view.sizeBytes) * 100));
+  const memory = speechMemory(view);
   return (
     <SettingGroup label="Voice mode">
       <TalkPointer />
@@ -127,15 +130,9 @@ function VoiceModePanel({
               Voice mode listens and replies hands-free. Your voice goes only to {view.machine}, encrypted end to end,
               and is turned into words there.
             </p>
-            <p
-              className="m-0"
-              data-voice-engine-memory={view.choice?.selected === 'google-small' ? 'small' : 'default'}
-            >
-              Installing downloads {megabytes(view.sizeBytes)} once, and{' '}
-              {view.choice?.selected === 'google-small'
-                ? 'its transcriber measured about 440 MiB of memory (voice detection runs beside it and is not in that figure)'
-                : 'uses up to about 1.8 GB of memory'}{' '}
-              only while you are talking: it lets go of it after 10 idle minutes.
+            <p className="m-0" data-voice-engine-memory={memory.of}>
+              Installing downloads {megabytes(view.sizeBytes)} once, and {memory.words} only while you are talking: it
+              lets go of it after 10 idle minutes.
             </p>
             {view.speaker !== undefined && (
               <p className="m-0" data-voice-engine-speaker-size="">
@@ -218,7 +215,8 @@ function VoiceModePanel({
                 disabled={busy}
                 onClick={onInstall}
               >
-                <Zap size={14} aria-hidden="true" /> Switch to the fast engine ({megabytes(view.runtime.upgradeBytes)})
+                <Zap size={14} aria-hidden="true" />{' '}
+                {switchLabel(view.runtime.kind, megabytes(view.runtime.upgradeBytes))}
               </button>
             )}
             {(view.state === 'ready' || (view.state === 'failed' && view.doneBytes > 0)) && (

@@ -29,7 +29,13 @@ export interface FerretsFileOpen {
    * is given; `false` when the path was refused. THE THIRD ARGUMENT IS OPTIONAL BOTH WAYS: a caller that never passes it still opens
    * the file, and a provider from before it existed ignores it (the file opens at the top), so neither half has to move first.
    */
-  readonly open: (ferretId: string, path: string, selection?: FerretsFileOpenSelection) => boolean;
+  readonly open: (
+    ferretId: string,
+    path: string,
+    selection?: FerretsFileOpenSelection,
+    /** A heading of a Markdown file (its slug): scrolled to once the file is drawn. Optional both ways, like the selection. */
+    heading?: string,
+  ) => boolean;
 }
 
 export const isFerretsFileOpen = (value: unknown): value is FerretsFileOpen =>

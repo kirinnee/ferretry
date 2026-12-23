@@ -10,6 +10,8 @@
  *   did nothing, so it may be sent again with the same request id in a moment; the body names the file and how far it is.
  * - `plugin_paused`: CLIENT-side only, never on the wire: the generated client blocked a call because the daemon's
  *   inventory entry is missing, off or has another contract hash (§9.6).
+ * - `machine_updated`: CLIENT-side only, never on the wire: this process had already seen a daemon whose build matched
+ *   it, and a later check found another build (the machine was updated while the command ran). Nothing more was sent.
  */
 export const KERNEL_REFUSALS = {
   pluginUnavailable: { status: 503, code: 'plugin_unavailable' },
@@ -17,6 +19,7 @@ export const KERNEL_REFUSALS = {
   storeDamaged: { status: 503, code: 'store_damaged' },
   storeUpgrading: { status: 503, code: 'store_upgrading' },
   pluginPaused: { status: 0, code: 'plugin_paused' },
+  machineUpdated: { status: 0, code: 'machine_updated' },
 } as const;
 
 export type KernelRefusalCode = (typeof KERNEL_REFUSALS)[keyof typeof KERNEL_REFUSALS]['code'];

@@ -2,10 +2,12 @@
  * "WAITING ON YOU": one plain list of every ask waiting on the owner across this machine's ferrets, newest first, each with
  * the same answer controls as in the ferret's chat. Not an agenda: no tabs, no kinds, no tracking.
  *
- * With the Agenda plugin on, Agenda is where the asks are (its page and its Needs you list), so this page says that and
+ * With the Agenda plugin POSITIVELY not offered (the machine's plugin list says it is off or absent), one quiet sentence says that
+ * notices show only with the Agenda on (the questions themselves show here, empty list included). "No Agenda hook" alone is not
+ * enough: it is also true while the list is unread, the connection is lost or the builds differ, when Agenda may well be on. With the Agenda plugin on, Agenda is where the asks are (its page and its Needs you list), so this page says that and
  * links there instead of drawing a second list.
  */
-import { daemonHomeHref, useAppHook, useOptionalRouter } from '@ferretry/app';
+import { daemonHomeHref, useAppHook, useOptionalRouter, usePluginOffered } from '@ferretry/app';
 import { RouteLink } from '@ferretry/app/ui';
 import { AGENDA_PLUGIN, AGENDA_PROVIDES } from './agenda-on.ts';
 import { type AsksClient, readEveryBoard } from './asks-api.ts';
@@ -46,10 +48,17 @@ export function WaitingScreen({ client, daemon }: WaitingScreenProps) {
 function Everything({ client, daemon }: WaitingScreenProps) {
   const router = useOptionalRouter();
   const view = useAsks(client, quiet => readEveryBoard(client, { quiet }));
+  // Said only when the plugin list positively says Agenda is not there: an unread list or a lost connection must not claim it.
+  const agendaMissing = !usePluginOffered(daemon, AGENDA_PLUGIN);
   const home = daemon === undefined ? '' : daemonHomeHref(daemon);
   return (
     <main className={PAGE} data-waiting-on-you="">
       <h1 className="m-0 text-lg font-semibold text-fg">Waiting on you</h1>
+      {agendaMissing ? (
+        <p className="m-0 text-cell leading-base text-muted" data-notices-need-agenda="">
+          Notices from your ferrets and this machine show only with the Agenda on.
+        </p>
+      ) : null}
       <AsksList
         asks={newestFirst}
         empty="Nothing is waiting on you."

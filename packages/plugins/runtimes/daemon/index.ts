@@ -19,7 +19,7 @@ import { liveRepliesOn } from '@ferretry/core-ferrets/contract';
 import { implementDaemon, type DaemonContext } from '@ferretry/kernel/manifest';
 import { milliseconds } from '@ferretry/std';
 import { profileSecretNames } from './lib/service/profile-references.ts';
-import type { LoginView } from '@ferretry/plugin-logins/contract';
+import type { LoginId, LoginView } from '@ferretry/plugin-logins/contract';
 import {
   INSTRUCTION_ITEMS,
   type KitEndHost,
@@ -62,6 +62,8 @@ import {
 import { organizationTypeOfAccountDocument } from './lib/account-organization-type.ts';
 import { loginOrganizationType } from './lib/login-organization-type.ts';
 import { factsByFormerName, LaunchGate, type RuntimeLaunchFactsSource } from './lib/launch-gate.ts';
+import { presetElsewhere, readsAnotherCatalog } from './lib/launch-model.ts';
+import { modelCatalogSourcesOf } from './adapters/model-sources.ts';
 import { FleetPublication } from './lib/service/publication.ts';
 import { type RepliesSource, repliesCatalog } from './lib/service/replies-catalog.ts';
 import { startableCatalog } from './lib/service/startable-catalog.ts';
@@ -99,7 +101,10 @@ export interface RuntimesAssembly {
     'machine' | 'components' | 'profiles' | 'previewProfile' | 'runtimes' | 'propose' | 'read' | 'apply' | 'serialise'
   > &
     Partial<
-      Pick<FleetCatalogService, 'republish' | 'runtimesAfterLoginChange' | 'publishFromFiles' | 'currentRuntimeName'>
+      Pick<
+        FleetCatalogService,
+        'republish' | 'runtimesAfterLoginChange' | 'publishFromFiles' | 'publishMissing' | 'currentRuntimeName'
+      >
     >;
   /** What the tool install now running is doing, per tool (generic harnesses only). Absent: nothing is running. */
   readonly installProgress?: () => ToolInstallProgress;
@@ -539,6 +544,24 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           ctx.kernel.log.warn(message);
         },
       });
+      // A tool that has come since a login was saved gives that login a runtime, and no file moved. Never rejects.
+      const publishMissing = async (): Promise<void> => {
+        watchOwners();
+        await assembly.catalog.publishMissing?.().catch((error: unknown) => {
+          ctx.kernel.log.warn(
+            `a runtime whose tool is here now could not be published: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        });
+      };
+      // For one who does not wait. Asked again while it runs, it is the same one: whoever still misses a runtime asks again.
+      let asked = false;
+      const publishMissingSoon = (): void => {
+        if (asked) return;
+        asked = true;
+        void publishMissing().finally(() => {
+          asked = false;
+        });
+      };
       for (const def of [RUNTIME_ITEMS, PROFILE_ITEMS, MODEL_SET_ITEMS, RUNTIMES_CONFIG, INSTRUCTION_ITEMS])
         config.watch(def, fromFiles.soon);
       // A manifest the previous version wrote in a shape this one does not read is derived data: rebuilt (the apply keeps
@@ -673,12 +696,22 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
         }),
         organizationType,
         lastModel: async ferret => (await ctx.needs.ferrets.launchFacts(ferret))?.model,
+        unpublished: {
+          needsItsModels: async (login, kind) => {
+            const view = await ctx.needs.logins.get(login as LoginId);
+            const preset = view === undefined ? undefined : presetElsewhere(view);
+            // The catalogs are asked for only when they decide it: any other login starts whatever they answer.
+            if (preset === undefined) return false;
+            return readsAnotherCatalog(preset, kind, modelCatalogSourcesOf(await ctx.needs.logins.modelSources()));
+          },
+          publishSoon: publishMissingSoon,
+        },
       });
 
       return {
         routes: {
           ...fleetCatalogRoutes(catalogForRoutes, ctx.kernel.log),
-          ...fleetSetupRoutes(assembly.setup, assembly.installProgress),
+          ...fleetSetupRoutes(assembly.setup, assembly.installProgress, publishMissing, publishMissingSoon),
           ...ferretRuntimeRoutes(assembly.runtime ?? ctx.needs.ferrets.runtimeControl),
         },
         provides: {
@@ -749,13 +782,23 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
                 resolve: async (id, harness) => await api.resolve(id, harness),
                 default: async () => await api.default(),
                 logins: ctx.needs.logins,
+                // The hold's own words, the end in the zone the owner's device last reported (Usage's; absent with Usage off).
+                heldPhrase: login =>
+                  ctx.uses?.usage
+                    .current()
+                    ?.pauses()
+                    .find(held => held.login === login)?.phrase,
                 // What the runtime serves, for a move or handover to plan its model on (`catalog?`): the published view.
                 catalog: facts.catalog,
                 autoRefusal: async (runtime, harness) => {
                   // Only a harness offering an Auto check requires the published refusal to be verified too.
                   if (ctx.needs.ferrets.harnessFacts(harness)?.checksAutoLaunch !== true) return undefined;
                   const found = await launchFacts.facts(runtime);
-                  if (found === undefined) throw new Error('the published runtime could not be checked');
+                  if (found === undefined) {
+                    // Not published yet (its tool came after its login): asked for now, so that the next try finds it.
+                    publishMissingSoon();
+                    throw new Error('the published runtime could not be checked');
+                  }
                   return found.autoRefusal;
                 },
               }),

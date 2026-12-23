@@ -35,6 +35,11 @@ describe('runtimeStateWords', () => {
     ).toBe('needs sign-in');
   });
 
+  it('says a login that is a key needs a key', () => {
+    const glm = runtime({ name: 'a', credential: { id: 'x', store: 'environment', status: 'needs_sign_in' } });
+    expect(runtimeStateWords(glm, machine())).toBe('needs a key');
+  });
+
   it('says a switch-off first, with the day it ends when there is one', () => {
     const off = runtime({ name: 'a', disabled: { source: 'login' } });
     const until = runtime({ name: 'a', disabled: { source: 'runtime', until: at('2026-11-04T00:00:00.000Z') } });

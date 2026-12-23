@@ -79,7 +79,7 @@ import { systemHistoryJob } from './jobs/system-history.ts';
 import { SystemHistory } from './lib/system/history.ts';
 import { deviceTimeZoneHandler } from './routes/time-zone.ts';
 import { pricingHandlers } from './routes/pricing.ts';
-import { insightsAnswer, insightsForPort, wantsRunning } from './routes/insights.ts';
+import { insightsAnswer, insightsForPort, insightsUsesTree, wantsRunning } from './routes/insights.ts';
 import { insightsLive } from './routes/insights-live.ts';
 import { commandInsightsAnswer } from './routes/command-insights.ts';
 import { CommandCostFiller } from './lib/analytics/command-costs.ts';
@@ -217,6 +217,8 @@ export default implementDaemon(manifest, {
     const compactionHistory = new StateCompactionHistory(kernel.state);
     const pauses = new PausesStore(kernel.state);
     const reminderZone = new StateReminderZone(kernel.state, hostTimeZone);
+    // Read as Usage starts, not waited for: `reportedTimeZone()` answers from memory, so no tick or notice has to fill it.
+    void reminderZone.reported().catch(() => undefined);
     const told = new ToldStore(kernel.state);
     // The budget counts what Context's fold counts, read by the same background reader (built just below): one number everywhere.
     let readSpendCells: SpendMeterPorts['read'] = async () => new Map();
@@ -265,6 +267,7 @@ export default implementDaemon(manifest, {
           notice,
           'fy',
           (await needs.logins.list().catch(() => undefined))?.machine ?? 'this machine',
+          await reminderZone.reported(),
         );
         // THE OWNER'S ONE NOTICE: an Asks notice kept under the ref for life, so a retry or a restart never says it twice
         // (a failed raise throws: nothing is told yet, and the next tick tries again). Asks is a core piece: only a bare test
@@ -451,7 +454,9 @@ export default implementDaemon(manifest, {
     const pauseOf = (login: string): LoginPause | undefined => {
       const pause = budget.holds()[login];
       const id = LoginIdSchema.safeParse(login);
-      return pause === undefined || !id.success ? undefined : { login: id.data, pause, phrase: pausePhrase(pause) };
+      return pause === undefined || !id.success
+        ? undefined
+        : { login: id.data, pause, phrase: pausePhrase(pause, reminderZone.reportedNow()) };
     };
     const budgetsView = async (): Promise<BudgetsView> => {
       // What is IN EFFECT comes from the kernel (the version in effect of usage.yaml), with the etag of the text on disk; the
@@ -641,6 +646,27 @@ export default implementDaemon(manifest, {
             (await needs.logins.list().catch(() => undefined))?.machine ?? null,
             lineage,
             live,
+            // The pack of a ferret is read from the registry's live list AND the index's rows (which keep `parent` after a helper is
+            // archived), narrowed to what this caller may read; a ferret caller is in its own pack even when it has no row yet.
+            // A question that neither groups nor filters by `tree` and lists no rows reads no list and walks no chain.
+            !insightsUsesTree(call.request)
+              ? undefined
+              : {
+                  // A registry that cannot list now: the rows alone still answer (they keep `parent`).
+                  members: [
+                    ...(await needs.ferrets.list().catch(() => [] as readonly FerretSummary[]))
+                      .filter(ferret => lineage?.mayRead(ferret.id) ?? true)
+                      .map(ferret => ({
+                        id: ferret.id as string,
+                        parent: (ferret.parent as string | undefined) ?? null,
+                      })),
+                    ...(caller === undefined ? [] : [{ id: caller as string, parent: null }]),
+                  ],
+                  canSee: (id: string) => lineage?.mayRead(id) ?? true,
+                  touches: (ancestor: string, ferret: string) =>
+                    (lineage?.mayRead(ancestor) ?? true) &&
+                    needs.ferrets.mayTouch(ancestor as FerretId, ferret as FerretId),
+                },
           );
         },
         'PATCH /v1/usage/budget': async call => await budgetSaveRoute(call.request),
@@ -665,6 +691,7 @@ export default implementDaemon(manifest, {
       provides: {
         usage: {
           reminderTimeZone: () => reminderZone.current(),
+          reportedTimeZone: () => reminderZone.reportedNow(),
           headroomPercent: async login => headroomOf((await feedView(feed)).accounts.find(row => row.agent === login)),
           feed: async read => await feedView(read.watched ? feed : scraped),
           paneLimits,
@@ -715,7 +742,11 @@ export default implementDaemon(manifest, {
           const login = input.login;
           if (login === undefined) return { allow: true };
           const pause = budget.holds()[login];
-          if (pause !== undefined) return { allow: false, reason: `login "${login}" is paused: ${pausePhrase(pause)}` };
+          if (pause !== undefined)
+            return {
+              allow: false,
+              reason: `login "${login}" is paused: ${pausePhrase(pause, reminderZone.reportedNow())}`,
+            };
           if (pauseRecordDamaged && kernel.config.file(USAGE_CONFIG)?.budgets?.[login] !== undefined) {
             return {
               allow: false,

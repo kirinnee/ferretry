@@ -124,6 +124,20 @@ describe('connecting to the daemon', () => {
     });
   });
 
+  it('S52 inside a ferret that lost its credential nothing is sent: the admin token is there and is not used', async () => {
+    await withHome(async (home, adminTokenPath) => {
+      await writeFile(adminTokenPath, 'admin-secret', { mode: 0o600 });
+      const { url, seen } = daemon();
+      for (const mark of ['FY_SESSION_ID', 'FY_QUESTION_FILE']) {
+        const world = worldFor(home, { FY_URL: url, [mark]: 'x' });
+        await should(world.connect({ asOwner: false })).be.rejectedWith(
+          /this ferret’s own session credential is missing/u,
+        );
+      }
+      should(seen).deepEqual([]);
+    });
+  });
+
   it('S58 inside a pane the session id travels with every request, so its acts stay the ferret’s', async () => {
     await withHome(async home => {
       const { url, seen } = daemon();

@@ -29,6 +29,11 @@ describe('missingThing: the one thing between a runtime and a start', () => {
     expect(missingThing(out, machine())).toEqual({ help: 'sign-in', sentence: 'Signed out' });
   });
 
+  it('says a login that is a key needs a key, with Add key: there is nothing to sign in to', () => {
+    const out = runtime({ name: 'a', credential: { id: 'x', store: 'environment', status: 'needs_sign_in' } });
+    expect(missingThing(out, machine())).toEqual({ help: 'key', sentence: 'Needs a key' });
+  });
+
   it('gives the daemon’s own sentence for anything else, with a link to look', () => {
     expect(missingThing(broken('a', 'Profile Old does not exist'), machine())).toEqual({
       help: 'look',

@@ -47,6 +47,13 @@ export interface PaneLimitView {
 export interface UsageApi {
   /** The zone of the owner device last in use, from Usage's runtime state (never usage.yaml); the host zone on a fresh install until one reports; `undefined` while the stored file is damaged and no device has reported this run (reminders stay quiet). */
   reminderTimeZone(): Promise<string | undefined>;
+  /**
+   * The zone an owner's device REPORTED, and only that: synchronous and memory-only (it reads no file and cannot hang or throw),
+   * `undefined` until a device has reported — unlike {@link UsageApi.reminderTimeZone} it never falls back to the computer's own
+   * zone. For a sentence that names a time (Warden's and Packs' refusals): reported zone, else the budget's own, else UTC named.
+   * Not a read model: nobody outside the daemon needs it.
+   */
+  reportedTimeZone(): string | undefined;
   /** Percent of the 5-hour/weekly quota left for a login (the tighter of the two), or `undefined` when unknown. */
   headroomPercent(login: string): Promise<number | undefined>;
   /** The account-health feed: one cached reading per daemon, shared by every reader. */

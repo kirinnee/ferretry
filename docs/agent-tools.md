@@ -850,6 +850,46 @@ weaker related tasks and refuses an umbrella task
 warns when the ask looks like two decisions ([agenda.md § One channel per topic](agenda.md#one-channel-per-topic)). A
 daemon without `work.search.1` answers 404 and the create goes ahead with one dim line.
 
+**After the machine is updated, the line is handed to a fresh server.** A ferret keeps one `fy mcp serve` for its whole life,
+so after an update that process is the build before: its guard is right to refuse every call (the contract hashes it was
+compiled with are not the daemon's), and the harness cannot be asked to start another. So the old process keeps the
+harness's standard input and output and passes them on to a fresh `fy mcp serve`; the guard is never weakened.
+
+- **When.** A `tools/call`, a `tools/list` or the channel pump is refused because the daemon is **another build**
+  (`machine_updated`, or `plugin_paused` for a protocol, a core piece or the owner that differs, is missing or is on
+  another protocol — also when this process never saw a match). Not for a package turned off, and not for a daemon that
+  is away: those keep their own sentences.
+- **How.** It starts `fy mcp serve` by the name the harness started this one by (a command word is found on the pane's
+  `PATH`, so a new install answers; a bare runtime such as `bun` means the binary's own name), with the same environment —
+  the credential travels only there, never in the command line, never printed. It replays the harness's own `initialize`
+  (its exact params, under an id of its own) and `notifications/initialized`, swallows the answer to the replay, then sends
+  the refused request again, once, with its own id. A request that already went to the old daemon is never sent again.
+  From then on every line goes through, both ways, unchanged. The harness's lines go on in the order they were read,
+  except that the refused request itself follows any that arrived while the handshake was replayed (calls run at the same
+  time anyway). A line the fresh server wrote only in part (it was killed while writing) never reaches the harness: the
+  request it answered is answered, in plain words, as one that may have run. The old server's own tools list is not announced
+  as changed: the server declares no `listChanged`, so the protocol does not allow it; the fresh server answers the next
+  `tools/list`.
+- **A second update** works the same: the fresh server never starts one of its own (it is told so by
+  `FERRETRY_TOOLS_SUCCESSOR`). When it is refused for another build it hands the refused request ids back on its error
+  channel, lets every other request it holds settle (be answered, or be refused and handed back too; at most 20 s, and a
+  refused channel pump alone ends no fresh server that holds requests), finishes writing standard output and ends with 76 (the machine was updated again) or 75 (the `fy` on this PATH is not the daemon's build); the
+  outer process starts the next one on 76. One fresh server at a time; no chain grows.
+- **When it cannot.** The `fy` on the PATH is still the old build, cannot start, does not answer the handshake in
+  10 s or dies: the call gets one plain answer ("these tools are from before the machine was updated; nothing was sent …
+  the tools come back when this ferret is restarted"; it never says to restart the daemon), and nothing is started
+  again for 30 s. A call already given to a fresh server that ends before answering is answered as one that may have run.
+- **The channel.** One process pumps at a time: the old pump ends when its line is handed over, the fresh server starts
+  its own on the replayed `initialized`, and a poll refused before it was sent claims nothing, so no message is lost
+  or typed twice. While no fresh server runs (it ended for another reason than an update, or none could start) nobody pumps
+  until the agent's next Ferretry call; the daemon sees no poll and types the message instead.
+- **Ending.** Closing standard input ends the fresh server too; a signal to the outer process ends it; a killed
+  outer process leaves a child whose input has closed, which ends. The relay is loaded on the first refusal that needs
+  it, so an idle server stays inside the memory budget above.
+
+Proof: `packages/core/ferrets/tests/sit/tools-hand-over.sit.test.ts` (real processes, a real daemon restarted on
+another build twice, a real `fy` of that build behind a launcher on the PATH), `packages/plugins/mcp/tests/unit/cli/hand-over.test.ts`.
+
 MCP tool names use `_` (`terminal_open`), because provider tool APIs refuse `.`; each maps one-to-one to
 the wire tool (`terminal.open`). A refusal comes back as a tool result with `isError: true` and the
 daemon's sentence, so the model reads it. The server reads lines up to 1 MiB and drops longer ones.

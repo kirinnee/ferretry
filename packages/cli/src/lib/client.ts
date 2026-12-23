@@ -7,7 +7,11 @@
  *    restarted on a new build is not judged by its old inventory. The held inventory is dropped when the daemon
  *    restarts (its run record names another process), when `kernel.plugins-changed` is heard, and before a request
  *    is sent again after the daemon was away. A guarded resend therefore waits for a fresh inventory check; that
- *    read, like every attempt of every request, goes through the transport's own per-attempt address check;
+ *    read, like every attempt of every request, goes through the transport's own per-attempt address check.
+ *    A block that says ANOTHER BUILD, in a process that has already seen that package match, is the machine updated
+ *    while the command ran (a resend's recheck and a later request's check alike): it throws `MachineUpdatedError`, which
+ *    says to run the command again and names no restart. The first check of a command keeps the sentence it always had,
+ *    and a package turned off keeps its own.
  * 3. sends, and turns an HTTP refusal into a final `DaemonRefusal` (S54).
  *
  * What holds for the credential (S57) is the transport's, not this client's: the HTTP transport reads the daemon's
@@ -18,7 +22,17 @@
 import { type Cancel, type EventDef, type PluginInventory, PluginsChanged } from '@ferretry/kernel/contract';
 import type { Manifest, PluginClient, PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
 import { DaemonRefusal, EXIT, ShellError } from './errors.ts';
-import { type CompiledContracts, judgeCall, PluginPausedError, pausedSentence } from './guard.ts';
+import {
+  type CompiledContracts,
+  judgeCall,
+  MachineUpdatedError,
+  machineUpdatedSentence,
+  otherBuildOf,
+  PluginPausedError,
+  pausedSentence,
+  provenBy,
+  provenDespite,
+} from './guard.ts';
 import { PERSON_ONLY_REFUSAL } from './credential.ts';
 import type { CommandRegistry } from './registry.ts';
 import { buildRequest, type CallInit, type DaemonRequest, isRepeatable, refusalText } from './request.ts';
@@ -58,12 +72,26 @@ export interface DaemonTransport {
 }
 
 /**
+ * The daemon's plugin list could not be read in the shape this fy knows (a newer protocol, one more field). Where this
+ * process had already read a list it knew, that is the machine updated under the command (see `ensureAllowed`); the
+ * first check of a command keeps this error's own words and exit code.
+ */
+export class UnreadableInventory extends ShellError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'UnreadableInventory';
+  }
+}
+
+/**
  * The inventory, read once per daemon process and re-read on demand. `instance` names the daemon process now
  * recorded (its run record's pid), or `undefined` where none is known: a different answer drops the held inventory.
  */
 export class InventoryCache {
   #held: Promise<PluginInventory> | undefined;
   #heldFor: string | undefined;
+  // What a passing check of THIS process has already proved matching (see `provenBy`).
+  readonly #seen = new Set<string>();
 
   constructor(
     private readonly read: () => Promise<PluginInventory>,
@@ -84,6 +112,21 @@ export class InventoryCache {
     this.#heldFor = await this.instance();
     this.#held = this.#fresh();
     return await this.#held;
+  }
+
+  /** Remembers that every key in `keys` was seen matching this fy's build. */
+  noteMatching(keys: readonly string[]): void {
+    for (const key of keys) this.#seen.add(key);
+  }
+
+  /** Whether this process has already seen any package match this fy's build. */
+  sawAnyMatching(): boolean {
+    return this.#seen.size > 0;
+  }
+
+  /** Whether this process has already seen `key` match this fy's build. */
+  sawMatching(key: string): boolean {
+    return this.#seen.has(key);
   }
 
   /** Forgets the held answer: the next check reads the inventory again. */
@@ -162,15 +205,33 @@ export interface ClientDeps {
 
 /** Throws `PluginPausedError` when the plugin may not be called. Re-reads the inventory once before blocking. */
 export async function ensureAllowed(deps: ClientDeps, id: string): Promise<void> {
-  const { inventory, surfaces, binary } = deps;
-  let verdict = judgeCall(await inventory.current(), surfaces.compiled, id);
-  if (!verdict.ok) verdict = judgeCall(await inventory.refresh(), surfaces.compiled, id);
-  if (verdict.ok) return;
+  const { inventory, surfaces, binary, inPane } = deps;
+  // A list this fy cannot read, after one it could: the daemon is another build, so the command is told it was updated.
+  const readable = async (read: () => Promise<PluginInventory>): Promise<PluginInventory> => {
+    try {
+      return await read();
+    } catch (error) {
+      if (error instanceof UnreadableInventory && inventory.sawAnyMatching())
+        throw new MachineUpdatedError(id, machineUpdatedSentence(binary));
+      throw error;
+    }
+  };
+  let verdict = judgeCall(await readable(() => inventory.current()), surfaces.compiled, id);
+  if (!verdict.ok) verdict = judgeCall(await readable(() => inventory.refresh()), surfaces.compiled, id);
+  if (verdict.ok) {
+    inventory.noteMatching(provenBy(id));
+    return;
+  }
+  inventory.noteMatching(provenDespite(verdict, id));
+  const changed = otherBuildOf(verdict, id);
+  if (changed !== undefined && inventory.sawMatching(changed))
+    throw new MachineUpdatedError(id, machineUpdatedSentence(binary));
   const named = verdict.reason === 'core' ? verdict.core : id;
   throw new PluginPausedError(
     named,
     verdict.reason,
-    pausedSentence(verdict, surfaces.titles[named] ?? named, named, binary),
+    pausedSentence(verdict, surfaces.titles[named] ?? named, named, binary, inPane),
+    changed !== undefined,
   );
 }
 
