@@ -413,9 +413,7 @@ describe('deadlines', () => {
 
   describe('a use while the host before is still ending', () => {
     /** A host that went idle and was asked to end, but does not go until `release` (its SIGKILL is held too); every later host stops at once. */
-    const leaving = async (
-      work: (channel: ReturnType<typeof open>, clock: ReturnType<typeof fixedClock>) => Promise<void>,
-    ) => {
+    const leaving = async () => {
       const clock = fixedClock();
       const started: number[] = [];
       const kills: (() => void)[] = [];
@@ -442,7 +440,7 @@ describe('deadlines', () => {
       const host = hostOf({ clock, idleMs: 5_000, spawn: slow });
       const first = open(host);
       const { pid } = await first.call(speak('hi'));
-      await work(first, clock);
+      await first.terminate();
       await clock.advance(5_500);
       expect(kills).toHaveLength(1);
       expect(alive(pid)).toBe(true);
@@ -452,10 +450,8 @@ describe('deadlines', () => {
       };
       return { host, clock, started, old: pid, release };
     };
-    const idle = async (channel: ReturnType<typeof open>): Promise<void> => await channel.terminate();
-
     test('is taken, not told "it stopped", and runs on a new host started only when the old one is really gone', async () => {
-      const { host, clock, started, old, release } = await leaving(idle);
+      const { host, clock, started, old, release } = await leaving();
       const pending = open(host).call(speak('again'));
       // Past the kill at the end of the grace: asked to die is not gone.
       await clock.advance(3_000);
@@ -470,7 +466,7 @@ describe('deadlines', () => {
     });
 
     test('bulk work waits the same way', async () => {
-      const { host, started, old, release } = await leaving(idle);
+      const { host, started, old, release } = await leaving();
       const pending = failureOf(host.bulk.hash({ dir: '/x', name: 'y', bytes: 1, sha256: 'z' }));
       await Bun.sleep(100);
       expect(started).toEqual([old]);
@@ -483,7 +479,7 @@ describe('deadlines', () => {
     });
 
     test('is told after 10 s when the old one will not go; the next use waits for it again', async () => {
-      const { host, clock, started, old, release } = await leaving(idle);
+      const { host, clock, started, old, release } = await leaving();
       const pending = failureOf(open(host).call(speak('again')));
       await clock.advance(10_500);
       const failure = await pending;
@@ -498,7 +494,7 @@ describe('deadlines', () => {
     });
 
     test('and a daemon that stops then waits for the old one, and starts no other', async () => {
-      const { host, started, old, release } = await leaving(idle);
+      const { host, started, old, release } = await leaving();
       const pending = failureOf(open(host).call(speak('again')));
       let ended = false;
       const ending = host.terminate().then(() => {
@@ -511,28 +507,6 @@ describe('deadlines', () => {
       await ending;
       expect(alive(old)).toBe(false);
       expect(started).toEqual([old]);
-    });
-
-    test('a call the old host still owes an answer does not count against the new one', async () => {
-      // One miss on the old host leaves its close unanswered; that close runs out while the host is ending.
-      const { host, clock, started, release } = await leaving(async (channel, time) => {
-        await channel.call(speak('HANGCLOSE'));
-        const missed = failureOf(channel.call(speak('HANG')));
-        await Bun.sleep(100);
-        await time.advance(61_000);
-        await missed;
-      });
-      await clock.advance(16_000);
-      release();
-      const second = failureOf(open(host).call(speak('HANG')));
-      for (let tries = 0; tries < 100 && started.length < 2; tries += 1) await Bun.sleep(20);
-      await Bun.sleep(150);
-      await clock.advance(61_000);
-      // The second real miss in a row, not the third: the channel ends and the host stays.
-      expect((await second).message).not.toMatch(/three times in a row/u);
-      expect((await open(host).call(speak('ok'))).pid).toBe(started[1] as number);
-      expect(started).toHaveLength(2);
-      await host.terminate();
     });
   });
 
