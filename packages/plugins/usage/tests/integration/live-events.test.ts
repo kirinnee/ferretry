@@ -29,6 +29,7 @@ import {
   readOk,
 } from '../../app/features/live/paced-loop.ts';
 import { fetchContext } from '../../app/features/context/context-api.ts';
+import { fetchPack } from '../../app/features/time/time-api.ts';
 import { DaemonCallError, type UsageClient } from '../../app/shell.ts';
 
 const stamp = (n: number) => instantFromEpochMs(Date.UTC(2026, 11, 20, 9) + n * 1_000);
@@ -341,6 +342,33 @@ describe('the usage figures event over the real daemon half', () => {
       await h.stop();
     }
   });
+
+  for (const page of ['context', 'pack'] as const)
+    test(`${page} stays open and is read each 30 s for 5 min, every answer "not changed" (304); then a line lands: the page is told within 6 s`, async () => {
+      const { h, clock, append } = await boot();
+      const { client, sent } = carrier(h);
+      const read = async () =>
+        page === 'context'
+          ? await fetchContext(client, 'lead', 'self', { fresh: false, press: false })
+          : await fetchPack(client, 'lead');
+      for (let n = 0; n < 10; n += 1) {
+        await read();
+        for (let second = 0; second < 30; second += 1) {
+          await clock.advance(1_000);
+          await h.runJob('usage-live');
+        }
+      }
+      await read();
+      expect(sent.at(-1)?.status).toBe(304); // the page really heard only "not changed"
+      const before = said(h).length;
+      append(...MORE);
+      for (let second = 0; second < 6; second += 1) {
+        await clock.advance(1_000);
+        await h.runJob('usage-live');
+      }
+      await h.stop();
+      expect(said(h).length - before).toBeGreaterThanOrEqual(1);
+    });
 
   test('interest is kept only after the read was allowed and the ferret was found: a made-up id and a refused ferret leave nobody watching', async () => {
     const { h, clock } = await boot();
