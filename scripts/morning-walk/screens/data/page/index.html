@@ -20,7 +20,14 @@
         gap: 20px;
         align-content: center;
       }
+      /* the count stays at the TOP of the page, the big button never covers it */
       #status {
+        position: fixed;
+        top: 12px;
+        left: 0;
+        right: 0;
+        text-align: center;
+        margin: 0;
         font-weight: 700;
       }
       /* the whole middle of the page is the button, so a click in the middle of the frame always lands on it */

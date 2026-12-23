@@ -1133,7 +1133,32 @@ async function s8(rig: Rig, w: World): Promise<void> {
           }
           const before = clicks;
           await p.page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.65);
-          await sleep(2500);
+          // does the live picture stop at the click, and does it come back by itself? (data-display-state, every 500 ms, up to 40 s)
+          const t0 = Date.now();
+          let notLiveAt: number | null = null;
+          let backAt: number | null = null;
+          const states: string[] = [];
+          while (Date.now() - t0 < 40_000) {
+            const st =
+              (await p.page
+                .locator('section.fy-remote-browser')
+                .first()
+                .getAttribute('data-display-state')
+                .catch(() => null)) ?? 'none';
+            if (states[states.length - 1] !== st)
+              states.push(`${st}@${String(Math.round((Date.now() - t0) / 100) / 10)}s`);
+            if (st !== 'live' && notLiveAt === null) notLiveAt = Date.now() - t0;
+            if (st === 'live' && notLiveAt !== null) {
+              backAt = Date.now() - t0;
+              break;
+            }
+            if (clicks > before && notLiveAt === null && Date.now() - t0 > 8000) break;
+            await sleep(500);
+          }
+          api.seen(
+            `[${p.tag}] after the click the display went: ${states.join(' > ')}; not live after ${String(notLiveAt)} ms, live again after ${String(backAt)} ms`,
+          );
+          api.picture(await rig.shot(p, 'S8-after-click-state'));
           api.check(
             clicks > before,
             `[${p.tag}] my click reached the page: the page's own server counted ${clicks - before} click(s)`,
