@@ -1,6 +1,7 @@
 // Ported from microsoft/FreeHand@ca0f28cb7691ce4b66a9777f1a4c14bb0c9e1d72:src/freehand/runtime/agent.py (save_transcript, load_transcript_if_edited, estimate_tokens, text_size) — MIT, Copyright (c) Microsoft Corporation. Changes: TypeScript, immutable state in and out, the file I/O lives in adapters/transcript-store.ts.
 import { createHash } from 'node:crypto';
 import type { ModelMessage } from '../../../../contract/index.ts';
+import { withoutPictures } from '../../../core/handoff.ts';
 import { asMessage } from './messages.ts';
 
 /** What the mode knows about `transcript.json` between two looks at it. */
@@ -186,8 +187,11 @@ export function estimateTokens(
   return Math.round((text * a.chars) / b.chars + a.images * IMAGE_TOKENS_EST);
 }
 
-/** A message's fingerprint: what a resumed session uses to find where the loop's history had got to. */
-export const messageDigest = (m: ModelMessage): string => sha256Hex(JSON.stringify(m));
+/**
+ * A message's fingerprint: what a resumed session uses to find where the loop's history had got to. Its pictures count as taken
+ * out, because the loop may take them out after this mode wrote the anchor (a provider that refuses pictures).
+ */
+export const messageDigest = (m: ModelMessage): string => sha256Hex(JSON.stringify(withoutPictures([m])?.[0] ?? m));
 
 /**
  * After a restart the loop rebuilds its history from the journal (what happened), while `transcript.json` holds what the model

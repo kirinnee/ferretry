@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { ModelMessage } from '../../../contract/index.ts';
+import { withoutPictures } from '../../../agent/core/handoff.ts';
 import {
   adoptEdit,
   afterSave,
@@ -194,6 +195,22 @@ describe('resuming: the loop has rebuilt its history from the journal', () => {
     expect(resumeTail(loop, null)).toEqual([user('four')]);
     expect(resumeTail([user('a'), { role: 'tool', callId: 'c', text: 'o' }], null)).toEqual([]);
     expect(resumeTail([], null)).toEqual([]);
+  });
+
+  test('pictures taken out after the anchor was written do not hide it: the answer after them is kept', () => {
+    const picture: ModelMessage = {
+      role: 'user',
+      content: [
+        { type: 'text', text: 'Look.' },
+        { type: 'image', mediaType: 'image/png', data: 'AAAA' },
+      ],
+    };
+    const [bare] = withoutPictures([picture]) ?? [];
+    const answer: ModelMessage = { role: 'assistant', parts: [{ type: 'text', text: 'My plan.' }] };
+    expect(resumeTail([bare as ModelMessage, answer, user('go on')], messageDigest(picture))).toEqual([
+      answer,
+      user('go on'),
+    ]);
   });
 
   test('an anchor the history does not have: the person’s new message is still taken', () => {
