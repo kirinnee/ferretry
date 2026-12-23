@@ -576,6 +576,12 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           await dump(rig, desk, 'list while the question waits');
           api.seen(`the ferret row text while it waits: ${(await bodyText(desk)).slice(0, 260)}`);
           api.picture(await rig.shot(desk, 'S4-list-row-while-waiting'));
+          for (const ph of both) {
+            await ph.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/`, { waitUntil: 'domcontentloaded' });
+            await sleep(4500);
+            api.seen(`[${ph.tag}] the list while the question waits: ${flat(await bodyText(ph)).slice(0, 220)}`);
+            api.picture(await rig.shot(ph, 'S4-needs-you'));
+          }
         }
         const home = `${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`;
         for (const [page, label] of [
