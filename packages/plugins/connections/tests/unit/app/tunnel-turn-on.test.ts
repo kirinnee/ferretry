@@ -1,0 +1,221 @@
+/**
+ * TURNING ON A MACHINE'S TUNNEL FROM SETTINGS › CONNECTION: the button is there while the tunnel is off, whatever this
+ * device is set to; the card then says what became of it; and the page that turned it on moves to it by itself.
+ */
+import { afterEach, expect, test } from 'bun:test';
+import {
+  installManualClock,
+  interact,
+  type ManualClock,
+  type Mounted,
+  mount,
+  must,
+  noteClientDaemon,
+} from '@ferretry/app/testing';
+import type { PluginClient } from '@ferretry/kernel/manifest';
+import { createElement } from 'react';
+import {
+  CarrierPreferenceSelector,
+  tunnelSwitchOffer,
+} from '../../../app/features/carrier/carrier-preference-selector.tsx';
+import { type ConnectionMeasurements, buildConnectionsApp } from '../../../app/index.ts';
+import { type CarrierPreference, CarrierPreferenceStore } from '../../../app/lib/carrier-preference.ts';
+import type { ConnectionChoice, ConnectionMethod } from '../../../app/lib/connection.ts';
+import { TunnelSwitchStore } from '../../../app/lib/tunnel-switch.ts';
+import { TUNNEL_OFF_SENTENCE, TUNNEL_PROGRAM_MISSING, type TunnelStatusView } from '../../../contract/index.ts';
+import { cloudflaredRemedy } from '../../../daemon/lib/tunnel/connector.ts';
+import manifest from '../../../manifest.ts';
+
+const DAEMON = `fy_daemon_${'A'.repeat(43)}`;
+const OFF: TunnelStatusView = {
+  enabled: false,
+  explicit: false,
+  state: 'off',
+  tunnelUrl: null,
+  sentence: TUNNEL_OFF_SENTENCE,
+};
+const view = (state: TunnelStatusView['state'], sentence = `Tunnel: ${state}`): TunnelStatusView => ({
+  enabled: true,
+  explicit: true,
+  state,
+  tunnelUrl: state === 'up' ? 'https://k3x9.tunnels.example.com' : null,
+  sentence,
+});
+const MISSING = view('unavailable', `Tunnel: on, but unavailable — ${cloudflaredRemedy(TUNNEL_PROGRAM_MISSING)}`);
+
+let clock: ManualClock | null = null;
+afterEach(() => {
+  clock?.restore();
+  clock = null;
+});
+
+const text = (mounted: Mounted): string => mounted.container.textContent ?? '';
+const buttonIn = (mounted: Mounted, label: string): HTMLElement | undefined =>
+  [...mounted.container.querySelectorAll<HTMLElement>('button')].find(each => each.textContent?.includes(label));
+const press = async (mounted: Mounted, label: string): Promise<void> => {
+  const button = must(buttonIn(mounted, label), `button ${label}`);
+  await interact(async () => {
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+    for (let turn = 0; turn < 10; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+  });
+};
+
+const selector = (value: 'default' | CarrierPreference, tunnel: TunnelStatusView, extra: { useNow?: () => void } = {}) =>
+  createElement(CarrierPreferenceSelector, {
+    legend: 'Connection preference',
+    value,
+    onChange: () => undefined,
+    availability: {
+      webrtc: true,
+      tunnelPublished: false,
+      tunnel: tunnelSwitchOffer(
+        { kind: 'known', view: tunnel },
+        async () => ({ kind: 'applied' }),
+        async () => undefined,
+        extra.useNow,
+      ),
+    },
+  });
+
+test('while the tunnel is off "Turn on" is there under every setting, the default included', async () => {
+  for (const value of ['default', 'auto', 'tunnel', 'webrtc', 'relay'] as const) {
+    const mounted = await mount(selector(value, OFF));
+    expect(buttonIn(mounted, 'Turn on'), value).toBeDefined();
+    // Only where the choice made here never dials a tunnel does it say so.
+    const unused = mounted.container.querySelector('[data-tunnel-unused-here]')?.textContent ?? '';
+    expect(unused.includes('will not use the tunnel'), value).toBe(value === 'webrtc' || value === 'relay');
+    expect(text(mounted)).not.toContain('Choose Auto');
+    await mounted.unmount();
+  }
+});
+
+test('a machine without cloudflared says what is missing and how to get it, and offers to try again', async () => {
+  const mounted = await mount(selector('default', MISSING));
+  expect(mounted.container.querySelector('[role="alert"]')?.textContent).toBe('cloudflared is missing on this machine');
+  expect(text(mounted)).toContain('brew install cloudflared');
+  expect(mounted.container.querySelector('a[href*="cloudflare-tunnel/downloads"]')).not.toBeNull();
+  expect(buttonIn(mounted, 'Try again')).toBeDefined();
+  await mounted.unmount();
+});
+
+test('a tunnel that cannot run for another reason keeps the machine’s own words', async () => {
+  const mounted = await mount(selector('auto', view('unavailable', 'Tunnel: on, but unavailable — the port is taken')));
+  expect(mounted.container.querySelector('[role="alert"]')?.textContent).toBe('The tunnel cannot start on this machine');
+  expect(mounted.container.querySelector('[data-tunnel-remedy]')?.textContent).toBe('the port is taken');
+  expect(text(mounted)).not.toContain('brew install');
+  await mounted.unmount();
+});
+
+const method = (kind: 'relay' | 'tunnel' | 'direct'): ConnectionMethod =>
+  kind === 'relay'
+    ? { kind, relayUrl: 'https://relay.example', operator: 'hosted' }
+    : kind === 'tunnel'
+      ? { kind, tunnelUrl: 'https://k3x9.tunnels.example.com' }
+      : { kind, daemonUrl: 'https://box.example' };
+
+/** The Connection setting of one machine, over a scripted daemon and a scripted router. */
+async function page(options: { chosen?: CarrierPreference; carrying?: 'relay' | 'direct'; answers: TunnelStatusView[] }) {
+  clock = installManualClock();
+  let last = OFF;
+  const asked: string[] = [];
+  const tunnelSwitch = new TunnelSwitchStore({
+    control: async (_daemon, _url, init) => {
+      asked.push(init.method ?? 'GET');
+      if (init.method === 'PUT' || last.enabled) last = options.answers.shift() ?? last;
+      return Response.json(last);
+    },
+  });
+  let choice: ConnectionChoice = { ok: true, method: method(options.carrying ?? 'relay'), reason: 'x', passedOver: [] };
+  const listeners = new Set<() => void>();
+  const walked: string[] = [];
+  const router: ConnectionMeasurements & { carry(kind: 'relay' | 'tunnel'): void } = {
+    choice: () => choice,
+    rewalk: daemon => void walked.push(daemon),
+    subscribe: listener => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    carry: kind => {
+      choice = { ok: true, method: method(kind), reason: 'x', passedOver: [] };
+      for (const listener of listeners) listener();
+    },
+  };
+  const client = {
+    call: async () => ({ carriers: [] }),
+    subscribe: () => () => undefined,
+  } as unknown as PluginClient;
+  noteClientDaemon(client, DAEMON);
+  const preferences = new CarrierPreferenceStore({
+    getItem: () => (options.chosen === undefined ? null : JSON.stringify({ [DAEMON]: options.chosen })),
+    setItem: () => undefined,
+  });
+  const app = buildConnectionsApp(
+    { client, manifest } as unknown as Parameters<typeof buildConnectionsApp>[0],
+    router,
+    preferences,
+    { tunnelSwitch, webrtc: undefined },
+  );
+  const mounted = await mount(createElement(app.settings.connection));
+  const later = (ms: number): Promise<void> =>
+    interact(async () => {
+      clock?.advance(ms);
+      for (let turn = 0; turn < 10; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+    });
+  await later(0);
+  return { mounted, later, asked, walked, router };
+}
+
+test('after "Turn on" the card says it is coming, asks until it is up, and the page on the relay moves over once', async () => {
+  const p = await page({ answers: [view('provisioning'), view('connecting'), view('up')] });
+  await press(p.mounted, 'Turn on');
+  expect(text(p.mounted)).toContain('Turning on the tunnel…');
+  await p.later(2_000);
+  expect(p.walked).toEqual([]);
+  await p.later(2_000);
+  expect(p.walked).toEqual([DAEMON]);
+  // Up: nothing asks any more, and a page that is still on the relay can be moved by hand.
+  const asks = p.asked.length;
+  await p.later(20_000);
+  expect(p.asked.length).toBe(asks);
+  expect(p.walked).toEqual([DAEMON]);
+  expect(text(p.mounted)).toContain('The tunnel is on, but this page still uses the relay');
+  await press(p.mounted, 'Use the tunnel');
+  expect(p.walked).toEqual([DAEMON, DAEMON]);
+  await interact(() => p.router.carry('tunnel'));
+  expect(p.mounted.container.querySelector('[data-tunnel-state]')).toBeNull();
+  await p.mounted.unmount();
+});
+
+test('a page that is not on the relay, or is set never to use a tunnel, is not moved', async () => {
+  for (const options of [{ carrying: 'direct' }, { chosen: 'relay' }, { chosen: 'webrtc' }] as const) {
+    const p = await page({ ...options, answers: [view('connecting'), view('up')] });
+    await press(p.mounted, 'Turn on');
+    await p.later(2_000);
+    expect(p.walked).toEqual([]);
+    expect(buttonIn(p.mounted, 'Use the tunnel')).toBeUndefined();
+    await p.mounted.unmount();
+    clock?.restore();
+  }
+});
+
+test('a machine without cloudflared: "Turn on" ends in what is missing, and "Try again" asks the machine again', async () => {
+  const p = await page({ answers: [MISSING, view('provisioning')] });
+  await press(p.mounted, 'Turn on');
+  expect(text(p.mounted)).toContain('cloudflared is missing on this machine');
+  await p.later(20_000);
+  expect(p.asked.filter(each => each === 'PUT').length).toBe(1);
+  await press(p.mounted, 'Try again');
+  expect(p.asked.filter(each => each === 'PUT').length).toBe(2);
+  expect(text(p.mounted)).toContain('Turning on the tunnel…');
+  await p.mounted.unmount();
+});
+
+test('leaving the screen stops the asking', async () => {
+  const p = await page({ answers: [view('connecting')] });
+  await press(p.mounted, 'Turn on');
+  await p.mounted.unmount();
+  const asks = p.asked.length;
+  clock?.advance(30_000);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  expect(p.asked.length).toBe(asks);
+});

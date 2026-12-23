@@ -105,6 +105,38 @@ describe('the head start', () => {
   });
 });
 
+describe('while nothing has carried yet', () => {
+  test('a walk that is looking is "connecting", which ends with the carrier it finds or with none', async () => {
+    const { r, ask } = await open({ [TUNNEL_HOST]: { kind: 'silent' }, [RELAY_HOST]: carries('relay') });
+    let told = 0;
+    r.router.subscribe(() => (told += 1));
+    expect(r.router.connecting(r.fx.daemonId)).toBe(false);
+    const pending = ask();
+    await pause();
+    expect(r.router.connecting(r.fx.daemonId)).toBe(true);
+    expect(told).toBe(1);
+    r.timers.fireExactly(HEAD_START_MS);
+    expect(await pending).toBe(200);
+    expect(r.router.connecting(r.fx.daemonId)).toBe(false);
+    r.fx.layer.close();
+    // A session that ended is not a search: nothing is "connecting" while nothing looks.
+    r.router.rewalk(r.fx.daemonId);
+    expect(r.router.choice(r.fx.daemonId)).toBeUndefined();
+    expect(r.router.connecting(r.fx.daemonId)).toBe(false);
+  });
+
+  test('a walk closed before it found anything stops being "connecting", and says so', async () => {
+    const { r, ask } = await open({ [TUNNEL_HOST]: { kind: 'silent' }, [RELAY_HOST]: { kind: 'silent' } });
+    void ask();
+    await pause();
+    expect(r.router.connecting(r.fx.daemonId)).toBe(true);
+    r.fx.layer.close();
+    r.router.clearDaemon(r.fx.daemonId);
+    await pause();
+    expect(r.router.connecting(r.fx.daemonId)).toBe(false);
+  });
+});
+
 describe('a healthy tunnel and a stalled one', () => {
   test('(a) a tunnel that answers before the head start carries, and the relay is never dialled', async () => {
     const { r, ask } = await open({ [TUNNEL_HOST]: carries('tunnel'), [RELAY_HOST]: carries('relay') });

@@ -508,6 +508,8 @@ export class CarrierRouter {
    * refused ones included, so a page that keeps asking an absent machine would spend the relay's window by itself.
    */
   readonly #unintroduced = new Set<string>();
+  /** The walks each machine's own sessions are on that no carrier has answered yet: what "Connecting…" is said from. */
+  readonly #searching = new Map<string, Set<WalkPlan>>();
   readonly #listeners = new Set<() => void>();
   readonly #dial: (url: string) => ReturnType<ReturnType<typeof createBrowserRelayDial>>;
 
@@ -587,6 +589,23 @@ export class CarrierRouter {
   /** What the walks measured for this daemon, or `undefined` before anything has been carried. */
   choice(daemonId: string): ConnectionChoice | undefined {
     return this.#entries.get(daemonId)?.choice;
+  }
+
+  /** Nothing has carried yet and a walk is looking: "connecting", as opposed to never having tried. */
+  connecting(daemonId: string): boolean {
+    return this.choice(daemonId) === undefined && this.#searching.has(daemonId);
+  }
+
+  #searches(daemonId: string, plan: WalkPlan, looking: boolean): void {
+    const before = this.connecting(daemonId);
+    if (looking) this.#searching.set(daemonId, (this.#searching.get(daemonId) ?? new Set<WalkPlan>()).add(plan));
+    else this.#forgetSearch(daemonId, plan);
+    if (this.connecting(daemonId) !== before) this.#announce();
+  }
+
+  #forgetSearch(daemonId: string, plan: WalkPlan): void {
+    const walks = this.#searching.get(daemonId);
+    if (walks?.delete(plan) === true && walks.size === 0) this.#searching.delete(daemonId);
   }
 
   /**
@@ -1190,6 +1209,8 @@ export class CarrierRouter {
         this.deps.health?.answered(daemonId);
         this.deps.drops?.reconnected(daemonId);
         if (!decides) return undefined;
+        // This walk found its carrier. Not announced here: the choice below is what the screens read next.
+        this.#forgetSearch(daemonId, plan);
         // Under the unchosen default the only direct leg is the fallback: the relay did not carry this session.
         // With no relay known at all (switched off, none advertised) the direct address is simply the connection: it
         // stands in for nothing that was ever offered, so no line says a relay failed. A relay that is ON but whose
@@ -1234,9 +1255,11 @@ export class CarrierRouter {
       ended: () => {
         plan.over = true;
         plan.leads?.settle();
+        if (decides) this.#searches(daemonId, plan, false);
       },
       started: () => {
         delete plan.over;
+        if (decides) this.#searches(daemonId, plan, true);
       },
       exhausted: (failures: readonly LegFailure[]) => {
         plan.leads?.settle();
