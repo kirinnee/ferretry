@@ -1179,9 +1179,11 @@ export class FleetSetupService {
       ...(request.source === undefined ? {} : { sourceDaemon: request.source.daemonId }),
     });
     const sent = request.settings ?? [];
-    const mergeable = this.deps.configFiles !== undefined && this.deps.configText !== undefined;
+    const files = this.deps.configText === undefined ? undefined : this.deps.configFiles;
     const settings =
-      sent.length === 0 || !mergeable ? undefined : await this.#analyseSettings(sent, reading.model, base?.settings);
+      sent.length === 0 || files === undefined
+        ? undefined
+        : await this.#analyseSettings(files, sent, reading.model, base?.settings);
     return {
       analysis,
       bundle,
@@ -1189,7 +1191,7 @@ export class FleetSetupService {
       source,
       record,
       known: base !== undefined,
-      settingsStay: mergeable ? [] : sent.map(document => document.path),
+      settingsStay: files !== undefined ? [] : sent.map(document => document.path),
       ...(settings === undefined ? {} : { settings }),
     };
   }
@@ -1203,6 +1205,7 @@ export class FleetSetupService {
 
   /** Each settings document the source sent, against this machine's own file (or its controls). */
   async #analyseSettings(
+    files: CloneConfigFiles,
     sent: readonly CloneSettingsText[],
     model: AccountModel,
     base: Parameters<typeof analyseCloneSettings>[1],
@@ -1212,15 +1215,11 @@ export class FleetSetupService {
     let limits: LimitsReading | undefined;
     let effective: Awaited<ReturnType<CloneConfigFiles['effective']>> | undefined;
     for (const document of sent) {
-      const files = this.deps.configFiles;
       if (document.path === 'controls') {
         const read = await readControls(files, model.machine);
         limits = read.limits;
         inputs.push({ path: 'controls', theirs: document.text, mine: read.mine, mineExists: true });
         continue;
-      }
-      if (files === undefined) {
-        throw new CloneRefusal(`This machine cannot merge ${document.path} yet. Leave it out and copy the rest.`);
       }
       const here = await files.file(document.path);
       effective ??= await files.effective();

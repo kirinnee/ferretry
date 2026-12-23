@@ -2714,3 +2714,35 @@ describe('an MCP server another plugin holds', () => {
     should(itemOf(analysed({ notes: server(['new']) }, false), 'mcp/notes')?.choice).equal('take');
   });
 });
+
+describe('the name shown of a runtime an update adds', () => {
+  const added = (labelHere: string | undefined) => {
+    const target = parseAccountModel({
+      version: 1,
+      credentials: { mine: { harness: 'claude', store: 'ferretry' } },
+      profiles: { own: { layers: [] } },
+      runtimes: {
+        own: { credential: 'mine', profile: 'own', ...(labelHere === undefined ? {} : { label: labelHere }) },
+      },
+    });
+    const bundle = bundleOf(
+      {},
+      { runtimes: { 'claude-default': { credential: 'claude-you', profile: 'default', label: 'Daily' } } },
+    );
+    const analysis = analyseCloneUpdate(
+      inputOf({}, {}, undefined, {
+        bundle,
+        target,
+        targetFiles: [],
+        logins: resolveCloneLogins(bundle, target, undefined, {}),
+      }),
+    );
+    return planCloneUpdate(analysis, { decisions: {} }).model.runtimes['claude-default'];
+  };
+
+  it('is the one it had there, unless a runtime here shows it already', () => {
+    should(added(undefined)?.label).equal('Daily');
+    should(added('daily')).be.ok();
+    should(added('daily')?.label).be.undefined();
+  });
+});

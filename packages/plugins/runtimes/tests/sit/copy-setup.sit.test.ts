@@ -15,7 +15,12 @@ setDefaultTimeout(240_000);
 /** Key logins made from a preset: the address and the models sit in the login's own file, and have to travel with it. */
 const KEY_LOGINS: readonly { id: string; preset: string; halves?: readonly string[]; env: Record<string, string> }[] = [
   // For one tool only, as the app adds it, from a provider that offers more: only that tool's key travels.
-  { id: 'claude-router', preset: 'openrouter', halves: ['claude-code'], env: {} },
+  {
+    id: 'claude-router',
+    preset: 'openrouter',
+    halves: ['claude-code'],
+    env: { ANTHROPIC_BASE_URL: 'https://openrouter.ai/api' },
+  },
   { id: 'claude-zai-glm', preset: 'zai-glm', env: { ANTHROPIC_BASE_URL: 'https://api.z.ai/api/anthropic' } },
   {
     id: 'claude-gateway',
