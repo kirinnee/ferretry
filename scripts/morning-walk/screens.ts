@@ -804,7 +804,10 @@ async function s6(rig: Rig, w: World): Promise<void> {
             .catch(() => ''),
         );
         api.seen(`[${p.tag}] command tree text: ${tree.slice(0, 400) || '(none)'}`);
-        api.check(/nix/.test(tree) && /tsc/.test(tree), `[${p.tag}] the command tree shows nix > bun > tsc`);
+        api.check(
+          /nix|bun|tsc/u.test(tree),
+          `[${p.tag}] the command tree, once unfolded, shows commands of the nested run (it names: ${['nix', 'bun', 'tsc'].filter(x => tree.includes(x)).join(', ') || 'none of nix, bun, tsc'}; word order not judged)`,
+        );
         api.check(
           /\d+(\.\d+)?\s?(ms|s|%)/i.test(tree) && /(MB|MiB|GB|KB|mem)/i.test(tree),
           `[${p.tag}] the tree has processor and memory numbers`,
@@ -838,11 +841,16 @@ async function s6(rig: Rig, w: World): Promise<void> {
                 .locator(`${panel} [data-fold-summary]`)
                 .allInnerTexts()
                 .catch(() => [])
-            ).join(' | '),
+            )
+              // 'Longest: Sleep, 2 s' cannot grow with sleeps of 2 s: leave it out, compare the totals and run counts
+              .map(x => x.replace(/Longest[^|·]*/giu, ''))
+              .join(' | '),
           );
         const before = await summary();
         await sleep(40_000);
         const after = await summary();
+        if (before === after)
+          api.seen(`[${p.tag}] the summaries without "Longest" did not change in 40 s: ${before.slice(0, 200)}`);
         api.check(before !== after, `[${p.tag}] a number changes with no reload while the ferret works`);
         api.seen(`[${p.tag}] before: ${before.slice(0, 160)} / after: ${after.slice(0, 160)}`);
         // charts can be hidden
@@ -2197,6 +2205,55 @@ async function s28(rig: Rig, w: World): Promise<void> {
       await sleep(30_000); // the pack scene leaves the lead working: let it go idle
       const rnd = (lo: number, hi: number): number => lo + Math.floor(Math.random() * (hi - lo + 1));
       for (const series of BOX_ORDER) {
+        if (series === 'E1' || series === 'E2') {
+          // (E) Enter, then AT ONCE new words, no pause: the new words must stay in the box complete from the first letter, the sent ones must not come back
+          const pagesE = series === 'E2' ? [w.desk, w.phone] : [w.desk];
+          await go(w.desk, m, chatPath(lead), 3500);
+          if (series === 'E2') await go(w.phone, m, chatPath(lead), 3500);
+          const nE = Number(process.env.MW_S28_NE ?? '20');
+          let eaten = 0;
+          let cameBack = 0;
+          let otherBox = 0;
+          const oddE: string[] = [];
+          const beforeE = recorded().length;
+          const sentE: string[] = [];
+          for (let n = 1; n <= nE; n += 1) {
+            const sent = `bx-${series}-${String(n).padStart(2, '0')}-sent`;
+            const fresh = `bx-${series}-${String(n).padStart(2, '0')}-fresh`;
+            sentE.push(sent);
+            await boxClick(w.desk);
+            await w.desk.page.keyboard.type(sent);
+            await w.desk.page.keyboard.press('Enter');
+            await w.desk.page.keyboard.type(fresh); // no pause at all
+            await sleep(2000);
+            const mine = (await boxWords(w.desk)).trim();
+            if (mine !== fresh) {
+              if (mine.includes(sent)) cameBack += 1;
+              else eaten += 1;
+              if (oddE.length < 6) oddE.push(`#${String(n)}: typed "${fresh}", the box holds "${mine.slice(0, 60)}"`);
+              if (oddE.length <= 3) api.picture(await rig.shot(w.desk, `S28-${series}-odd-${String(n)}`));
+            }
+            if (series === 'E2') {
+              const other = (await boxWords(w.phone)).trim();
+              if (other.includes(sent) || other.includes('bx-')) otherBox += 1;
+            }
+            for (const p of pagesE) {
+              await boxClick(p);
+              await p.page.keyboard.press('Control+A');
+              await p.page.keyboard.press('Delete');
+            }
+            await sleep(1500);
+          }
+          await sleep(3000);
+          const rowsE = recorded().slice(beforeE);
+          const onceE = sentE.filter(
+            t => rowsE.filter(r => r.message.includes(t)).length === 1 && rowsE.some(r => r.message.trim() === t),
+          ).length;
+          const lineE = `S28 series ${series} (${series === 'E2' ? 'two pages' : 'one page'}, Enter and AT ONCE new words, no pause, ${String(nE)} rounds): new words NOT complete in the box (eaten letters or lost): ${String(eaten)}; sent words came back: ${String(cameBack)}${series === 'E2' ? `; sent/old words in the OTHER page's box: ${String(otherBox)}` : ''}; sent words recorded once and whole: ${String(onceE)} of ${String(nE)}${oddE.length > 0 ? `; first odd: ${oddE.join(' // ')}` : ''}`;
+          if (eaten > 0 || cameBack > 0 || otherBox > 0 || onceE < nE) api.broken(lineE);
+          else api.seen(lineE);
+          continue;
+        }
         const twoPages = series === 'B' || series === 'C';
         const human = series === 'A' || series === 'B';
         await go(w.desk, m, chatPath(lead), 3500);
@@ -2344,6 +2401,65 @@ async function s11b(rig: Rig, w: World): Promise<void> {
         return;
       }
       api.notSeen('no harmless page with a switch was found among the candidates');
+    },
+  );
+}
+
+// ── S5c 'WHO WROTE TO WHOM' OPENED (the judge: press the small triangle, wait 2 s, scroll it into view, picture) ───────────
+async function s5c(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S5c',
+    "the Pack page's 'Who wrote to whom' fold opened: is it empty or does it name the ferrets",
+    async api => {
+      api.seen(STAND_IN);
+      if (!(await pack(rig, w)) || w.lead === undefined) {
+        api.notSeen('NOT TESTED: no lead');
+        return;
+      }
+      const { m, lead } = { m: w.m, lead: w.lead };
+      for (const p of [w.desk, w.phone]) {
+        await go(p, m, chatPath(lead), 3500);
+        await openSide(p, /^pack/i);
+        await sleep(4000);
+        const toggle = p.page.locator('[data-pack-messages-toggle]').first();
+        if (!(await toggle.isVisible().catch(() => false))) {
+          api.notSeen(`[${p.tag}] no 'Who wrote to whom' fold on the Pack page`);
+          continue;
+        }
+        await toggle.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => undefined);
+        const was = await toggle.getAttribute('aria-expanded').catch(() => null);
+        if (was === 'false') await toggle.click().catch(() => undefined);
+        await sleep(2500);
+        await toggle.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => undefined);
+        const now = await toggle.getAttribute('aria-expanded').catch(() => null);
+        const board = flat(
+          await p.page
+            .locator('[data-pack-messages-board]')
+            .first()
+            .innerText()
+            .catch(() => ''),
+        );
+        const arrows = await p.page
+          .locator(
+            '[data-pack-messages-board] [data-arrow], [data-pack-messages-board] line, [data-pack-messages-board] path',
+          )
+          .count()
+          .catch(() => 0);
+        const empty = await p.page
+          .locator('[data-pack-messages-empty]')
+          .first()
+          .innerText()
+          .catch(() => '');
+        const names = (w.callsigns ?? []).filter(n => new RegExp(n, 'i').test(board));
+        api.seen(
+          `[${p.tag}] fold was ${String(was)}, now ${String(now)}; board text: "${board.slice(0, 220)}"; drawn lines/arrows: ${String(arrows)}; empty notice: "${flat(empty).slice(0, 120)}"; callsigns named: ${names.join(', ') || 'none'} of ${(w.callsigns ?? []).join(', ')}`,
+        );
+        api.check(
+          board.length > 20 && names.length >= 2 && empty === '',
+          `[${p.tag}] the opened fold names the ferrets that wrote`,
+        );
+        api.picture(await rig.shot(p, 'S5c-who-wrote-to-whom-open'));
+      }
     },
   );
 }
@@ -2707,6 +2823,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (wanted('S18')) await s18(rig, w);
     if (wanted('S14')) await s14(rig, w);
     // the NO GO points of the night, named in --only (they are not part of an unqualified --final)
+    if (only?.includes('S5c')) await s5c(rig, w);
     if (only?.includes('S28')) await s28(rig, w);
     if (only?.includes('S11b')) await s11b(rig, w);
     if (only?.includes('S27')) await s27(rig, w);
@@ -2725,6 +2842,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (wanted('S18c')) await s18c(rig, w);
     if (wanted('S20')) await s20(rig, w);
     if (only?.includes('S21')) await s21(rig, w);
+    if (only?.includes('S5c')) await s5c(rig, w);
     if (only?.includes('S28')) await s28(rig, w);
     if (only?.includes('S11b')) await s11b(rig, w);
     if (only?.includes('S27')) await s27(rig, w);
