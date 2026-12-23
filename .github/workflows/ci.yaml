@@ -65,7 +65,7 @@ concurrency:
     }}
   cancel-in-progress: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'rebuild/5.0-after' && github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'ready') && !contains(github.event.pull_request.labels.*.name, 'full-ci') && !startsWith(github.event.pull_request.head.ref, 'train/')) && github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'full-ci' || (github.event.label.name == 'ready' && github.event.pull_request.base.ref == 'rebuild/5.0-after' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))))) && (github.event.action != 'edited' || github.event.changes.base != null) }}
 
-# THE ONE SWITCH of the strict Appendix D report (the `strict-guarantees` job below). Workflow-level, so the job that
+# THE ONE SWITCH of the strict Appendix D report (the last step of the `int` judge job below). Workflow-level, so the job that
 # counts and the `Full CI` verdict (scripts/ci/full-status.sh) read the same value. See docs/standards/ci-cd.
 env:
   FY_STRICT_GUARANTEES_BLOCKING: 'true'
@@ -266,11 +266,20 @@ jobs:
   # same events as Quick, the whole tree. On Quick's runner they started only after its ~13 min of tests and added
   # ~105 s; here they finish while the tests run. An 8x16 with the limits they had there (three parts, four gates):
   # on a 4x8 typecheck's tsc (TypeScript 7) was OOM-killed on the 8 GB, with four gates at once AND with two.
+  #
+  # TWO LEGS of one job (`strategy.matrix.part: [a, b]`, as `quick-shards`): the id stays `static`, so `needs.static.result` is ONE answer,
+  # `success` only when both legs are, and `full`, `ready` and `full-status.sh` read it unchanged. Leg a = typecheck, then build (tsc
+  # alone on its runner); leg b = format and gates in a pool of two, then guards. `quick.sh --static --list` prints which part is in which
+  # leg and scripts/ci/static-split.test.ts holds this matrix, that list and the old one-job list to each other.
   static:
-    name: Static Checks
+    name: Static Checks (${{ matrix.part }})
     needs: [proof, local-proof]
     if: ${{ !(github.event.pull_request.base.ref == 'rebuild/5.0-after' && !startsWith(github.event.pull_request.head.ref, 'train/')) && (!cancelled() && contains(fromJSON('["success","skipped"]'), needs.local-proof.result) && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (((github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.pull_request.base.ref != 'rebuild/5.0-after' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/')))) || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'rebuild/5.0-after' && contains(github.event.pull_request.labels.*.name, 'ready') && !(contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))) && github.event.action != 'synchronize' && (github.event.action != 'labeled' || github.event.label.name == 'ready') && (github.event.action != 'edited' || github.event.changes.base != null)))) }}
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [a, b]
     permissions:
       contents: read
     runs-on:
@@ -284,9 +293,10 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
+      # Only leg a runs tsc, so only leg a mounts the cache (leg b has nothing to read or write there).
       - name: Mount the tsc cache
         id: cache
-        if: runner.environment == 'self-hosted'
+        if: runner.environment == 'self-hosted' && matrix.part == 'a'
         uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0
         with:
           path: ~/.cache/ferretry-tsc
@@ -300,21 +310,22 @@ jobs:
         run: ./scripts/ci/check-base.sh
       - name: Run the static parts
         env:
-          # One part and one gate at a time: with parts 3 and gates 2, typecheck's tsc was OOM-killed (exit 137) on this
-          # 8x16 in 2 of 3 runs of train 16 (Dec 21), as with gates 4 on train 12. Static is off the critical path (the
-          # integration shards take ~45 min), so the serial ~8 min costs no wall time.
-          FY_CI_QUICK_PARALLEL: '1'
+          # Leg a (typecheck, build) runs one part at a time: with parts 3 and gates 2, typecheck's tsc was OOM-killed (exit 137)
+          # on this 8x16 in 2 of 3 runs of train 16 (Dec 21), as with gates 4 on train 12; tsc never runs beside another heavy
+          # part. Leg b has no tsc: its format (light) and gates run as a pool of 2, its guards alone after them. Gates stay one
+          # at a time inside the gates part.
+          FY_CI_QUICK_PARALLEL: ${{ matrix.part == 'b' && '2' || '1' }}
           FY_CI_GATE_PARALLEL: '1'
           # quick.sh derives FY_TSC_CACHE_DIR from $HOME, the directory mounted above, and on main empties it first.
           FY_CI_MAIN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '' }}
           FY_CI_CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
-        run: ./scripts/ci/in-devshell.sh ./scripts/ci/quick.sh --static
+        run: ./scripts/ci/in-devshell.sh ./scripts/ci/quick.sh --static --job ${{ matrix.part }}
       - name: Upload static part results
         if: always()
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: static-parts
+          name: static-parts-${{ matrix.part }}
           path: |
             coverage/ci/quick/hooks/
             coverage/ci/quick/static/
@@ -714,14 +725,22 @@ jobs:
 
   # THE JUDGE: the job every other job and the status check call "Integration Tests". It merges the two parts' coverage and
   # runs the 100% ledger, the guarantee proof and the parity ticks over EVERY group (integration.sh ledger), and it is red
-  # when a part was. It also re-uploads the merged `coverage-int` the Strict Guarantees job reads.
+  # when a part was. It also carries THE STRICT APPENDIX D COUNT as its last step (it was a job of its own, "Strict Guarantees", which
+  # paid a runner start, a checkout and a Nix install of ~48 s after this one): a kept row may be proved by a unit, scripts or
+  # integration test, so only the three reports together can say how many rows still have no id-named test that PASSED. The unit and
+  # scripts reports come from Quick, so this job needs `quick` too (Quick ends before the last integration shard, so it waits for nothing).
+  # The step is `continue-on-error: true` and its OUTCOME is the job output `strict`: a red count does not turn this judge red (the
+  # nightly guard, int-after.yaml, reads this job and would go red for the wrong reason), and `full-status.sh` reads the output, accepting
+  # only the literal word `success` (empty, skipped, cancelled, a judge that never reached the step: red, with a sentence of its own).
   int:
     name: Integration Tests
-    needs: [proof, int-shards]
+    needs: [proof, int-shards, quick]
     if: ${{ !(github.event.pull_request.base.ref == 'rebuild/5.0-after' && !startsWith(github.event.pull_request.head.ref, 'train/')) && (!cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null)) }}
     timeout-minutes: 15
     permissions:
       contents: read
+    outputs:
+      strict: ${{ steps.strict.outcome }}
     runs-on: >-
       ${{
         (github.event_name != 'pull_request' || vars.CI_RUNNER_POOL == 'github')
@@ -749,42 +768,8 @@ jobs:
           name: coverage-int
           path: coverage/int/
           if-no-files-found: warn
-      - name: Fail when a part failed
-        if: ${{ always() && needs.int-shards.result != 'success' }}
-        run: echo "❌ an integration part ended ${{ needs.int-shards.result }}; its shards say which file" >&2 && exit 1
-
-  # THE STRICT APPENDIX D COUNT (docs/rebuild/merge-bar.md line 1). Quick and Integration each judge their own tier's
-  # JUnit report without `--strict`; a row's test may live in either, so only the reports together can say how many kept
-  # rows (pending packages included) still have no id-named test that PASSED. This job downloads the unit, scripts and
-  # integration reports and prints that count and the ids by owner in the job summary. It runs on the full set's events
-  # only (a pull request without the `full-ci` label has no integration report, so no honest count), and after a red
-  # test job too, since the count is the point then.
-  #
-  # THE ONE SWITCH: `FY_STRICT_GUARANTEES_BLOCKING` in the workflow `env` above. It is 'true' now (the change that took
-  # the count to 0 flipped it): a miss fails the job, and the verdict judges the job like every other one. 'false' would
-  # make the job report and never turn CI red (docs/standards/ci-cd, "Strict guarantee report"). The job is in
-  # `full.needs` and the verdict (scripts/ci/full-status.sh) reads the same switch: at 'false' the verdict accepts this
-  # job whatever its result, so even a failed setup step or the timeout cannot turn Full CI red.
-  strict-guarantees:
-    name: Strict Guarantees
-    needs: [quick, int, proof]
-    if: ${{ !(github.event.pull_request.base.ref == 'rebuild/5.0-after' && !startsWith(github.event.pull_request.head.ref, 'train/')) && (!cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null)) }}
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    runs-on: >-
-      ${{
-        (github.event_name != 'pull_request' || vars.CI_RUNNER_POOL == 'github')
-        && 'ubuntu-latest'
-        || fromJSON('["nscloud-ubuntu-24.04-amd64-4x8-with-cache","nscloud-cache-tag-ferretry-nix","nscloud-cache-size-10gb","nscloud-cache-allow-commit-from-main"]')
-      }}
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/install-nix
-      # A report the earlier jobs failed to upload is a missing artifact here, not a reason to stop: the count then
-      # says "no JUnit report found" rather than guessing.
+      # A report Quick failed to upload is a missing artifact here, not a reason to stop: the count then says "no JUnit report found"
+      # rather than guessing.
       - name: Download the unit report
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -797,16 +782,15 @@ jobs:
         with:
           name: coverage-scripts
           path: coverage/scripts
-      - name: Download the integration report
-        continue-on-error: true
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: coverage-int
-          path: coverage/int
+      # After a red test job too: the count is the point then. Never turns this job red (see the comment above `int`).
       - name: Count the kept rows without a passing id-named test
-        # Non-blocking unless the workflow-level switch says 'true'; `continue-on-error` also covers a crash of the script itself.
-        continue-on-error: ${{ env.FY_STRICT_GUARANTEES_BLOCKING != 'true' }}
+        id: strict
+        if: ${{ !cancelled() }}
+        continue-on-error: true
         run: ./scripts/ci/in-devshell.sh bash -c './scripts/ci/setup.sh && bun scripts/ci/strict-guarantees.ts --results coverage/unit --results coverage/scripts --results coverage/int'
+      - name: Fail when a part failed
+        if: ${{ always() && needs.int-shards.result != 'success' }}
+        run: echo "❌ an integration part ended ${{ needs.int-shards.result }}; its shards say which file" >&2 && exit 1
 
   # Knip (twice): the gates that need more than 4GB, so they are not in Quick's
   # per-hook buckets and not in compile, which runs SIT and whose binaries the smokes and darwin wait for. A job of
@@ -960,7 +944,6 @@ jobs:
         quick-shards,
         int-shards,
         int,
-        strict-guarantees,
         full-gates,
         compile,
         smoke,

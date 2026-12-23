@@ -14,7 +14,14 @@ type Job = {
   env?: Record<string, string>;
   'continue-on-error'?: boolean;
   outputs?: Record<string, string>;
-  steps?: { id?: string; if?: string; name?: string; run?: string; env?: Record<string, string> }[];
+  steps?: {
+    id?: string;
+    if?: string;
+    name?: string;
+    run?: string;
+    env?: Record<string, string>;
+    'continue-on-error'?: boolean;
+  }[];
 };
 type Workflow = {
   on?: {
@@ -267,7 +274,11 @@ assert.ok(needsOf('full').includes('counters'), 'Full CI must wait for the count
   );
 }
 const successful = Object.fromEntries(
-  Object.keys(ci.jobs).map(name => [name, { result: 'success', outputs: { run: 'true' } }]),
+  Object.keys(ci.jobs).map(name => [
+    name,
+    // The Integration Tests judge carries the strict count as its job output `strict` (the outcome of its last step).
+    { result: 'success', outputs: name === 'int' ? { run: 'true', strict: 'success' } : { run: 'true' } },
+  ]),
 );
 for (const action of ['opened', 'synchronize', 'reopened']) {
   const quick = event('pull_request', action);
@@ -521,19 +532,77 @@ for (const result of ['failure', 'cancelled', 'skipped']) {
   assert.notEqual(judge({ ...successful, perf: { result } }, '', 'push'), 0, `main accepted a ${result} perf job`);
 }
 assert.notEqual(judge({ ...successful, quick: { result: 'failure' }, perf: { result: 'failure' } }), 0);
-// The strict-guarantee report is report-only while the ONE switch (workflow env) is 'false': the job's own setup steps
-// or timeout cannot turn Full CI red then. At 'true' it is judged like every other job, and only it is relaxed.
+// The strict-guarantee count is a STEP of the Integration Tests judge (`int`), its outcome the job output `strict`; there is no job of
+// its own any more. It is report-only while the ONE switch (workflow env) is 'false'; at 'true' only the literal word `success` passes.
 assert.equal(ci.env?.FY_STRICT_GUARANTEES_BLOCKING, 'true', 'the strict report is blocking (the count reached 0)');
-assert.equal(
-  jobOf(ci, 'strict-guarantees').env,
+assert.equal(ci.jobs['strict-guarantees'], undefined, 'the strict count is a step of the Integration Tests judge');
+assert.equal(jobOf(ci, 'int').env, undefined, 'the switch lives at workflow level, one value for both readers');
+assert.ok(needsOf('int').includes('quick'), "the judge reads Quick's unit and scripts reports, so it needs quick");
+assert.equal(needsOf('full').includes('strict-guarantees'), false);
+{
+  const strictStep = need(jobOf(ci, 'int').steps, 'steps of int').find(step => step.id === 'strict');
+  assert.ok(strictStep, 'the judge has a step with id strict');
+  assert.equal(
+    strictStep['continue-on-error'],
+    true,
+    'a red count never turns the judge (the nightly guard reads it) red',
+  );
+  assert.equal(strictStep.if, '${{ !cancelled() }}', 'the count runs after a red test job too');
+  assert.equal(jobOf(ci, 'int').outputs?.strict, '${{ steps.strict.outcome }}', 'the verdict reads the step outcome');
+}
+const withStrict = (outputs: object | undefined, result = 'success') => ({
+  ...successful,
+  int: outputs === undefined ? { result } : { result, outputs },
+});
+// Empty, skipped, cancelled, failure, a judge that never reached the step (no outputs at all, or no output) and any word but
+// `success` are red when the switch is 'true' and accepted when it is 'false' (report-only).
+for (const outputs of [
+  { strict: '' },
+  { strict: 'skipped' },
+  { strict: 'cancelled' },
+  { strict: 'failure' },
+  { strict: 'Success' },
+  { strict: 'succeeded' },
+  { run: 'true' },
   undefined,
-  'the switch lives at workflow level, one value for both readers',
-);
-for (const result of ['failure', 'cancelled', 'skipped']) {
-  const needs = { ...successful, 'strict-guarantees': { result } };
-  assert.equal(judge(needs, '', 'pull_request', 'false'), 0, `non-blocking switch rejected a ${result} strict report`);
-  assert.notEqual(judge(needs, '', 'pull_request', 'true'), 0, `blocking switch accepted a ${result} strict report`);
+]) {
+  const needs = withStrict(outputs);
+  assert.equal(
+    judge(needs, '', 'pull_request', 'false'),
+    0,
+    `non-blocking switch rejected strict ${JSON.stringify(outputs)}`,
+  );
+  assert.notEqual(
+    judge(needs, '', 'pull_request', 'true'),
+    0,
+    `blocking switch accepted strict ${JSON.stringify(outputs)}`,
+  );
+  assert.notEqual(
+    judge(needs, '', 'pull_request', ''),
+    0,
+    `an unset switch accepted strict ${JSON.stringify(outputs)}`,
+  );
+  assert.notEqual(judge(needs, '', 'push', 'true'), 0, `main accepted strict ${JSON.stringify(outputs)}`);
   assert.notEqual(judge({ ...needs, quick: { result: 'failure' } }, '', 'pull_request', 'false'), 0);
+}
+// A red judge job is red whatever its strict output says, and a green count with a red judge changes nothing.
+assert.notEqual(judge(withStrict({ strict: 'success' }, 'failure'), '', 'pull_request', 'false'), 0);
+assert.equal(judge(withStrict({ strict: 'success' }), '', 'pull_request', 'true'), 0);
+// The red verdict says it in its own sentence.
+{
+  const said = Bun.spawnSync(['./scripts/ci/full-status.sh', 'judge'], {
+    env: {
+      ...process.env,
+      NEEDS: JSON.stringify(withStrict({ strict: 'skipped' })),
+      MACOS_SMOKE: '',
+      EVENT_NAME: 'pull_request',
+      FY_STRICT_GUARANTEES_BLOCKING: 'true',
+      GITHUB_STEP_SUMMARY: '/dev/null',
+    },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  assert.match(said.stdout.toString(), /strict count did not pass \(outcome: skipped\)/u);
 }
 assert.equal(judge(successful, '', 'pull_request', 'true'), 0);
 const darwinSkipped = { ...successful, 'smoke-darwin': { result: 'skipped' } };
@@ -558,8 +627,8 @@ const legacy: Record<string, { needs: string[]; if: string }> = {
   'quick-shards': { needs: [], if: guard },
   quick: { needs: ['quick-shards'], if: `!cancelled() && ${guard}` },
   'int-shards': { needs: [], if: A },
-  int: { needs: ['int-shards'], if: `!cancelled() && ${A}` },
-  'strict-guarantees': { needs: ['quick', 'int'], if: `!cancelled() && ${A}` },
+  // The judge also carries the strict count (it reads Quick's unit and scripts reports), so it needs `quick` as well.
+  int: { needs: ['int-shards', 'quick'], if: `!cancelled() && ${A}` },
   'full-gates': { needs: [], if: A },
   compile: { needs: [], if: A },
   smoke: { needs: ['compile'], if: A },
@@ -1365,6 +1434,17 @@ esac
       description(statusCalls({ ...successful, int: { result: 'skipped' } }).calls),
       `one or more checks in the full set did not succeed; tree ${tree}`,
     );
+    // Only the strict count red (the judge itself green): its own sentence, and still within a status description with the tree.
+    for (const outcome of ['failure', 'skipped', 'cancelled', '']) {
+      const strictOnly = description(
+        statusCalls({ ...successful, int: { result: 'success', outputs: { strict: outcome } } }).calls,
+      );
+      assert.equal(
+        strictOnly,
+        `the strict count did not pass (outcome: ${outcome === '' ? 'missing' : outcome}); it is a step of Integration Tests; tree ${tree}`,
+      );
+      assert.ok(strictOnly.length <= 140, 'the strict sentence and the tree fit a status description');
+    }
   }
   // Skipped jobs alone are not a failure of this proof.
   assert.ok(!statusCalls({ ...successful, int: { result: 'skipped' } }).calls.includes('--method DELETE'));
