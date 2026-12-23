@@ -131,7 +131,7 @@ const attempt = async (how: string, perm: string, start: () => Promise<{ id: str
       await sleep(1000);
       const f = await call('GET', `/v1/ferrets/${s.id}`);
       state = String(f.json?.state ?? '-');
-      typed = prompts.slice(before).some(p => /\bhi\b/u.test(p));
+      typed = prompts.length > before;
       reply = transcriptText(s.id).includes(REPLY);
       if (reply) break;
       if (state === 'failed' || state === 'ended' || state === 'stopped') break;
@@ -140,7 +140,7 @@ const attempt = async (how: string, perm: string, start: () => Promise<{ id: str
   const verdict = reply ? 'SEEN' : 'NOT SEEN';
   if (!reply) code = 1;
   rows.push({ how, perm, id: s.id.slice(-6), started: s.status, typed: typed ? 'yes' : 'no', reply: reply ? 'yes' : 'no', state, verdict, note: s.note.slice(0, 200) });
-  say(`${verdict}  ${how} perm=${perm}: start ${s.status}, model saw 'hi': ${typed}, reply in chat: ${reply}, state ${state} ${s.note.slice(0, 160)}`);
+  say(`${verdict}  ${how} perm=${perm}: start ${s.status}, model server asked: ${typed}, reply in chat: ${reply}, state ${state} ${s.note.slice(0, 160)}`);
 };
 
 // A look at every pane while a start runs: what the real Codex printed, so a failure says where it stopped (peek.log)
@@ -166,6 +166,8 @@ const peek = (async (): Promise<void> => {
   }
 })();
 let n = 0;
+
+
 for (const perm of ['skip', 'auto'] as const) {
   await setPermission(perm);
   const folder = PROJ;
@@ -184,8 +186,42 @@ for (const perm of ['skip', 'auto'] as const) {
   });
 }
 
+// resume and Restart of a ferret that started: each must take a new turn the model server sees and answer in the chat
+const countReplies = (id: string): number => transcriptText(id).split(REPLY).length - 1;
+const sample = rows.find(r => r.verdict === 'SEEN');
+if (sample !== undefined) {
+  const list = await call('GET', '/v1/ferrets');
+  const full = ((list.json ?? []) as { id: string }[]).map(x => x.id).find(i => i.endsWith(sample.id)) ?? '';
+  const step = async (what: string, act: () => Promise<string>): Promise<void> => {
+    const asked = prompts.length;
+    const replies = countReplies(full);
+    const note = await act();
+    let ok = false;
+    for (let i = 0; i < 60 && !ok; i++) {
+      await sleep(1000);
+      ok = prompts.length > asked && countReplies(full) > replies;
+    }
+    const f2 = await call('GET', `/v1/ferrets/${full}`);
+    rows.push({ how: what, perm: 'auto', id: full.slice(-6), started: note.slice(0, 40), typed: prompts.length > asked ? 'yes' : 'no', reply: ok ? 'yes' : 'no', state: String(f2.json?.state ?? '-'), verdict: ok ? 'SEEN' : 'NOT SEEN', note: ok ? '' : note.slice(0, 200) });
+    if (!ok) code = 1;
+    say(`${ok ? 'SEEN' : 'NOT SEEN'}  ${what}: ${note.slice(0, 160)}`);
+  };
+  if (full !== '') {
+    await step('stop then resume', async () => {
+      const a = await call('POST', `/v1/ferrets/${full}/stop`, {});
+      await sleep(1500);
+      const b = await call('POST', `/v1/ferrets/${full}/resume`, {});
+      return `stop HTTP ${a.status}, resume HTTP ${b.status} ${b.status >= 300 ? b.text : ''}`;
+    });
+    await step('Restart (POST /v1/restarts scope ids, when now)', async () => {
+      const r = await call('POST', '/v1/restarts', { scope: 'ids', ids: [full], when: 'now' });
+      return `HTTP ${r.status} ${r.text.slice(0, 160)}`;
+    });
+  }
+}
+
 console.log('\nCODEX PROOF (real Codex 0.170.0, made-up model server, no login) on tree ' + tree);
-console.log('start path | permissionMode | ferret | start | model saw "hi" | reply in chat | state | verdict | note');
+console.log('start path | permissionMode | ferret | start | model server was asked | reply in chat | state | verdict | note');
 for (const r of rows) console.log(`${r.how} | ${r.perm} | ${r.id} | ${r.started} | ${r.typed} | ${r.reply} | ${r.state} | ${r.verdict} | ${r.note}`);
 if (existsSync(peekFile)) console.log(`\nPANE VIEW (first 60 lines of ${peekFile}):\n${readFileSync(peekFile, 'utf8').split('\n').slice(0, 60).join('\n')}`);
 console.log(`\nVERDICT: ${code === 0 ? 'all SEEN' : 'FAULT REPRODUCED: ' + rows.filter(r => r.verdict !== 'SEEN').length + ' of ' + rows.length + ' not seen'}; daemon log ${LOGS} and ${HOME}/logs/fyd.log`);
