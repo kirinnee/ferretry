@@ -59,13 +59,19 @@ describe('the phone ferret list place', () => {
 });
 
 /** A list as the put-back sees it: a box, some rows, no real layout. */
+let ferretRow = { top: 900, bottom: 944, height: 44 };
 const fakeList = (overflow: { scrollHeight: number; clientHeight: number }) => {
   const listeners = new Map<string, () => void>();
   const element = {
     scrollTop: 0,
     ...overflow,
     style: { overflowAnchor: '' },
-    querySelector: (selector: string) => (selector.includes('data-sbar-session') ? {} : null),
+    querySelector: (selector: string) => {
+      if (!selector.includes('data-sbar-session')) return null;
+      // The named ferret's row sits far below the window; any other row is just "a row".
+      return selector.includes('=') ? { getBoundingClientRect: () => ferretRow } : {};
+    },
+    getBoundingClientRect: () => ({ top: 0, bottom: overflow.clientHeight, height: overflow.clientHeight }),
     addEventListener: (type: string, listener: () => void) => void listeners.set(type, listener),
     removeEventListener: (type: string) => void listeners.delete(type),
   };
@@ -223,5 +229,17 @@ describe('the put-back', () => {
     run({ patienceMs: 20, quietMs: 1000 }, () => {});
     clock.advance(60);
     expect(reasons).toEqual(['reader', 'away', 'patience']);
+  });
+
+  it("when the list changed, brings the ferret just left into the middle by the list's own offset, and only when it is out of sight", () => {
+    ferretRow = { top: 900, bottom: 944, height: 44 }; // below the window of 686
+    const far = fakeList({ scrollHeight: 2006, clientHeight: 686 });
+    putBack(far.element, 500, 'fx12', { observe: watcher(() => {}), clock: handClock() });
+    expect(far.raw.scrollTop).toBe(500 + (900 + 22 - 343)); // the row's middle to the window's middle
+    ferretRow = { top: 300, bottom: 344, height: 44 }; // in sight: the number stands
+    const near = fakeList({ scrollHeight: 2006, clientHeight: 686 });
+    putBack(near.element, 500, 'fx12', { observe: watcher(() => {}), clock: handClock() });
+    expect(near.raw.scrollTop).toBe(500);
+    ferretRow = { top: 900, bottom: 944, height: 44 };
   });
 });

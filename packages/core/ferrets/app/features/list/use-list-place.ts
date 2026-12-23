@@ -172,7 +172,8 @@ export function putBack(
     const max = Math.max(0, element.scrollHeight - element.clientHeight);
     element.style.overflowAnchor = 'none';
     element.scrollTop = Math.min(top, max);
-    const row = ferret === null ? null : element.querySelector(`[data-sbar-session="${CSS.escape(ferret)}"]`);
+    const row =
+      ferret === null ? null : element.querySelector(`[data-sbar-session="${ferret.replace(/["\\]/g, '\\$&')}"]`);
     if (row !== null) {
       // The list's own offset and nothing else moves (scrollIntoView would move every scroller around the row).
       const box = element.getBoundingClientRect();

@@ -4,8 +4,12 @@
  * keeps none otherwise). Scroll far down the list, open a chat, come back, and the same row stands at the same place:
  *   - by the screen's own way (Menu, then the Ferrets place in the drawer),
  *   - by the browser's Back,
- *   - a chat opened from a link has no place to come back to: the list starts at the top, no error,
- *   - the list changed meanwhile (the stored number points at other rows): the ferret the reader was just in is brought into sight.
+ *   - after an old chat, another page and a reload (an old chat is not the last word),
+ *   - a chat from a link, then its neighbours (the first return puts the ferret in sight, every later one keeps that place).
+ * The put-back's own rules (a list that got shorter, a changed list, the end for sure) are unit cases (`putBack()`, no browser).
+ *
+ * Every wait is for a STATE (the list at rest: its offset and height unchanged for 30 frames), never for a longer time: under load a
+ * wheel's smooth scroll is still running after a fixed wait, and "before" would be measured too early.
  */
 import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import type { Browser, Page } from 'playwright-core';
@@ -55,6 +59,25 @@ const place = (tab: Page) =>
     return { top: Math.round(list?.scrollTop ?? -1), first: first?.getAttribute('data-sbar-session') ?? null };
   });
 
+/** The list at rest: offset and height unchanged for 30 frames in a row (a state, not a time). */
+const rest = (tab: Page): Promise<unknown> =>
+  tab.evaluate(
+    () =>
+      new Promise<void>(done => {
+        let last = '';
+        let same = 0;
+        const tick = (): void => {
+          const list = document.querySelector('.fy-sbar__list');
+          const now = list === null ? '' : `${list.scrollTop}/${list.scrollHeight}`;
+          same = now === last ? same + 1 : 0;
+          last = now;
+          if (same >= 30) done();
+          else requestAnimationFrame(tick);
+        };
+        tick();
+      }),
+  );
+
 const inSight = (tab: Page, ferret: string) =>
   tab.evaluate(id => {
     const list = document.querySelector('.fy-sbar__list')?.getBoundingClientRect();
@@ -62,13 +85,13 @@ const inSight = (tab: Page, ferret: string) =>
     return list !== undefined && row !== undefined && row.bottom > list.top && row.top < list.bottom;
   }, ferret);
 
-/** The wheel over the list, down to the foot, and the list's rest. */
+/** The wheel over the list, down to the foot, and the list at rest. */
 const scrollDown = async (tab: Page): Promise<void> => {
   const row = await tab.locator('[data-sbar-session]').first().boundingBox();
   if (row === null) throw new Error('no ferret row on screen');
   await tab.mouse.move(row.x + row.width / 2, row.y + row.height / 2);
   for (let step = 0; step < 7; step += 1) await tab.mouse.wheel(0, 300);
-  await tab.evaluate(() => new Promise(done => setTimeout(done, 700)));
+  await rest(tab);
 };
 
 const toChat = async (tab: Page, ferret: string): Promise<void> => {
@@ -86,6 +109,17 @@ const viaMenu = async (tab: Page): Promise<void> => {
   await tab.locator('.fy-drawer--overlay a[href$="/ferrets"]').first().click();
 };
 
+/** Back on the list page: drawn, and at rest. */
+const back = async (tab: Page): Promise<void> => {
+  await ready(tab);
+  await rest(tab);
+};
+
+const same = (after: { top: number; first: string | null }, before: { top: number; first: string | null }): void => {
+  expect(after.first, 'the same row').toBe(before.first);
+  expect(Math.abs(after.top - before.top), 'at the same place').toBeLessThanOrEqual(2);
+};
+
 describe('the phone list keeps its place after a chat', () => {
   it.concurrent('comes back by the Menu and the Ferrets place on the screen to the same row, at the same place', async () => {
     const { tab, problems, close } = await open(LIST);
@@ -96,11 +130,8 @@ describe('the phone list keeps its place after a chat', () => {
       expect(before.top, 'the list really scrolled').toBeGreaterThan(500);
       await toChat(tab, before.first ?? '');
       await viaMenu(tab);
-      await ready(tab);
-      await tab.evaluate(() => new Promise(done => setTimeout(done, 900)));
-      const after = await place(tab);
-      expect(after.first, 'the same row').toBe(before.first);
-      expect(Math.abs(after.top - before.top), 'at the same place').toBeLessThanOrEqual(2);
+      await back(tab);
+      same(await place(tab), before);
       expect(problems, 'the page threw or logged an error').toEqual([]);
     } finally {
       await close();
@@ -116,57 +147,21 @@ describe('the phone list keeps its place after a chat', () => {
       expect(before.top).toBeGreaterThan(500);
       await toChat(tab, before.first ?? '');
       await tab.goBack();
-      await ready(tab);
-      await tab.evaluate(() => new Promise(done => setTimeout(done, 900)));
-      const after = await place(tab);
-      expect(after.first).toBe(before.first);
-      expect(Math.abs(after.top - before.top)).toBeLessThanOrEqual(2);
+      await back(tab);
+      same(await place(tab), before);
       expect(problems).toEqual([]);
     } finally {
       await close();
     }
   });
 
-  it.concurrent('a chat opened from a link has no place to come back to: the list starts at the top, with no error', async () => {
-    const { tab, problems, close } = await open('/d/ws/ferrets/fx28/chat?crowd=40&theme=studio-light&scroll=real');
-    try {
-      await tab.waitForSelector('[data-composer-send]', { timeout: 30_000 });
-      await settled(tab, { within: 30_000 });
-      await viaMenu(tab);
-      await ready(tab);
-      await tab.evaluate(() => new Promise(done => setTimeout(done, 900)));
-      expect((await place(tab)).top, 'a first visit starts at the top').toBe(0);
-      expect(problems).toEqual([]);
-    } finally {
-      await close();
-    }
-  });
-
-  it.concurrent('when the list changed meanwhile, the ferret the reader was just in is in sight', async () => {
-    // A number from an earlier visit that now points far from the ferret the reader was just in (a row above came or went).
-    const seed = JSON.stringify({
-      order: ['list:ws', 'chat:["ws","fx12"]'],
-      places: { 'list:ws': { top: 1320 }, 'chat:["ws","fx12"]': { top: 0, atLatest: true } },
-    });
-    const { tab, problems, close } = await open(LIST, seed);
-    try {
-      await ready(tab);
-      await tab.evaluate(() => new Promise(done => setTimeout(done, 900)));
-      expect((await place(tab)).top, 'the list did not stay at the top').toBeGreaterThan(100);
-      expect(await inSight(tab, 'fx12'), 'its row is in sight').toBe(true);
-      expect(problems).toEqual([]);
-    } finally {
-      await close();
-    }
-  });
-
-  it.concurrent('an OLD chat does not pull the list: chat, back, scroll elsewhere, another page, back: same row, same place', async () => {
+  it.concurrent('an OLD chat does not pull the list: chat, back, scroll elsewhere, another page, back, then a reload: same row, same place', async () => {
     const { tab, problems, close } = await open(LIST);
     try {
       await ready(tab);
       await toChat(tab, 'zoe'); // opened from the top of the list
       await viaMenu(tab);
-      await ready(tab);
+      await back(tab);
       await scrollDown(tab);
       const before = await place(tab);
       expect(before.top).toBeGreaterThan(500);
@@ -177,53 +172,11 @@ describe('the phone list keeps its place after a chat', () => {
       await tab.click('[data-slot="phone-title"] button[aria-label="Menu"]');
       await tab.waitForSelector('.fy-drawer--overlay');
       await tab.locator('.fy-drawer--overlay a[href$="/ferrets"]').first().click();
-      await ready(tab);
-      await tab.evaluate(() => new Promise(done => setTimeout(done, 900)));
-      const after = await place(tab);
-      expect(after.first, 'the same row, not the old chat').toBe(before.first);
-      expect(Math.abs(after.top - before.top)).toBeLessThanOrEqual(2);
-      expect(problems).toEqual([]);
-    } finally {
-      await close();
-    }
-  });
-
-  it.concurrent('a list that got shorter lands at its foot at once, with no late jump', async () => {
-    const seed = JSON.stringify({ order: ['list:ws'], places: { 'list:ws': { top: 5000 } } }); // one row less than when it was left
-    const { tab, problems, close } = await open(LIST, seed);
-    try {
-      await tab.waitForSelector('[data-sbar-session]', { timeout: 30_000 });
-      await tab.evaluate(() => new Promise(done => setTimeout(done, 700)));
-      const atFoot = () =>
-        tab.evaluate(() => {
-          const list = document.querySelector('.fy-sbar__list');
-          return list !== null && list.scrollTop + list.clientHeight >= list.scrollHeight - 1;
-        });
-      expect(await atFoot(), 'at the foot within a moment, not after 4 s').toBe(true);
-      await tab.evaluate(() => new Promise(done => setTimeout(done, 4_500)));
-      expect(await atFoot(), 'still there').toBe(true);
-      expect(problems).toEqual([]);
-    } finally {
-      await close();
-    }
-  });
-
-  it.concurrent('chat, back, scroll elsewhere, then a reload: the same place (an old chat is not the last word)', async () => {
-    const { tab, problems, close } = await open(LIST);
-    try {
-      await ready(tab);
-      await toChat(tab, 'zoe');
-      await tab.goBack();
-      await ready(tab);
-      await scrollDown(tab);
-      const before = await place(tab);
-      expect(before.top).toBeGreaterThan(500);
+      await back(tab);
+      same(await place(tab), before);
       await tab.reload();
-      await ready(tab);
-      await tab.evaluate(() => new Promise(done => setTimeout(done, 900)));
-      const after = await place(tab);
-      expect(after.first, 'the same row').toBe(before.first);
-      expect(Math.abs(after.top - before.top)).toBeLessThanOrEqual(2);
+      await back(tab);
+      same(await place(tab), before);
       expect(problems).toEqual([]);
     } finally {
       await close();
@@ -244,19 +197,14 @@ describe('the phone list keeps its place after a chat', () => {
       await tab.waitForSelector('[data-composer-send]', { timeout: 30_000 });
       await settled(tab, { within: 30_000 });
       await viaMenu(tab);
-      await ready(tab);
-      await tab.evaluate(() => new Promise(done => setTimeout(done, 1200)));
+      await back(tab);
       const first = await place(tab);
       expect(await inSight(tab, 'fx12'), 'the ferret just left is in sight').toBe(true);
       for (let neighbour = 0; neighbour < 2; neighbour += 1) {
-        const row = (await place(tab)).first ?? '';
-        await toChat(tab, row);
+        await toChat(tab, (await place(tab)).first ?? '');
         await viaMenu(tab);
-        await ready(tab);
-        await tab.evaluate(() => new Promise(done => setTimeout(done, 1200)));
-        const again = await place(tab);
-        expect(again.first, 'the same row on every return').toBe(first.first);
-        expect(Math.abs(again.top - first.top)).toBeLessThanOrEqual(2);
+        await back(tab);
+        same(await place(tab), first);
       }
       expect(problems).toEqual([]);
     } finally {
