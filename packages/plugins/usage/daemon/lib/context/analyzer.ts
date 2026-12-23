@@ -2,6 +2,7 @@ import type { FerretId, FerretSummary, LaunchRecord } from '@ferretry/core-ferre
 import { ApiError } from '@ferretry/kernel/contract';
 import type { AnalyticsPricingRate, ContextAnalysis, ContextScope } from '../../../contract/index.ts';
 import { assembleContext, type Folded } from './assemble.ts';
+import { ratesStamp, tagOf } from './answer-tag.ts';
 import { emptyFold } from './fold-state.ts';
 import { fixedLoadOf } from './fixed-load.ts';
 import type { PackFigures } from './median-pack.ts';
@@ -98,6 +99,46 @@ export class ContextAnalyzer {
     } finally {
       this.#running -= 1;
     }
+  }
+
+  /**
+   * The tag of the answer `analyze` would give this caller, made from a look at the files and what Ferrets says, folding and
+   * assembling nothing; `undefined` when it cannot be said (a fresh read, a ferret not at rest: see {@link FoldReads.stamp}).
+   * Everything the answer says goes in but the clock: each ferret of the caller's reach with its fold, its sign-in history and
+   * its name, the prices, the lead's launch record, what the helpers handed back, the comparison packs, the scope and the limits.
+   */
+  async tag(
+    root: FerretId,
+    scope: ContextScope,
+    options: { readonly fresh: boolean; readonly mayRead: (ferret: string) => boolean },
+  ): Promise<string | undefined> {
+    if (options.fresh) return undefined;
+    const summary = await this.deps.get(root);
+    if (summary === undefined) return undefined;
+    const members = (scope === 'self' ? [summary] : packOf(summary, await this.deps.list())).filter(member =>
+      options.mayRead(member.id),
+    );
+    const stamps = await Promise.all(members.map(async member => await this.#reads.stamp(member.id)));
+    if (stamps.some(stamp => stamp === undefined)) return undefined;
+    const handed = members
+      .filter(member => member.parent !== undefined && member.id !== root)
+      .slice(0, SUB_FERRETS_SHOWN);
+    const resultBytes = await Promise.all(
+      handed.map(async member => await this.deps.resultBytes?.(member.id).catch(() => undefined)),
+    );
+    const launch = await this.deps.launchRecord?.(root).catch(() => undefined);
+    return tagOf([
+      'context',
+      root,
+      scope,
+      summary.harness,
+      members.map((member, at) => [member.id, member.parent, member.name, member.harness, stamps[at]]),
+      resultBytes,
+      launch,
+      this.deps.packs?.(root) ?? [],
+      ratesStamp(await this.deps.rates()),
+      CONTEXT_LIMITS,
+    ]);
   }
 
   async #analyze(

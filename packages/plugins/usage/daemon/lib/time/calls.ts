@@ -54,6 +54,14 @@ export interface RunsFold {
 
 export const emptyRuns = (): RunsFold => ({ slow: [], long: [], floor: 0, tools: new Map(), other: 0, waited: 0 });
 
+/** A copy that `recordRun` may write to without touching `runs`: a record is never changed, so the lists are copied and the tool stats one level down. */
+export const copyRuns = (runs: RunsFold): RunsFold => ({
+  ...runs,
+  slow: [...runs.slow],
+  long: [...runs.long],
+  tools: new Map([...runs.tools].map(([tool, stat]) => [tool, { ...stat, buckets: { ...stat.buckets } }])),
+});
+
 export const MAX_TOOLS = 120;
 const LONG_SHELL = 1_000;
 const BUCKET_RATIO = 1.2;

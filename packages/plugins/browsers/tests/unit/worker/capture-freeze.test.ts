@@ -157,13 +157,13 @@ for (const failure of ['timeout', 'crash', 'navigation'] as const) {
     const visited: Page[] = [];
     capture.of(target).scan = async () => {
       visited.push(target);
-      return { rects: [], filled: false };
+      return { rects: [], filled: false, hides: [] };
     };
     capture.of(related).scan = async () => {
       visited.push(related);
       if (failure === 'navigation') {
         handlers.get(related)?.get('framenavigated')?.();
-        return { rects: [], filled: false };
+        return { rects: [], filled: false, hides: [] };
       }
       throw new Error(`synthetic related ${failure}`);
     };
@@ -188,7 +188,11 @@ it('a frozen live frame is withheld when a password field appears between the fi
   // A context that already held a sensitive field sends every live frame through the frozen screenshot. The page can still
   // run between that frame's field scan and its screenshot; a field that turns into a filled password field in that gap
   // must not reach the viewer with the mask measured before it existed.
-  const context = { pages: () => [page], on: () => undefined } as unknown as BrowserContext;
+  const context = {
+    pages: () => [page],
+    on: () => undefined,
+    newCDPSession: async () => session,
+  } as unknown as BrowserContext;
   const page = { context: () => context, isClosed: () => false, on: () => undefined } as unknown as Page;
   let flipped = false;
   const sent: string[] = [];
@@ -204,6 +208,7 @@ it('a frozen live frame is withheld when a password field appears between the fi
       }
       return {};
     },
+    on: () => undefined,
   } as unknown as CDPSession;
   const capture = new BrowserCapture(
     async () => session,
@@ -217,7 +222,7 @@ it('a frozen live frame is withheld when a password field appears between the fi
   const fields = capture.of(page);
   fields.captureSessions = async () => [];
   fields.hasKnownNodes = () => true;
-  fields.scan = async () => ({ rects: flipped ? [{ x: 30, y: 40, w: 240, h: 40 }] : [], filled: flipped });
+  fields.scan = async () => ({ rects: flipped ? [{ x: 30, y: 40, w: 240, h: 40 }] : [], filled: flipped, hides: [] });
   await capture.inspect([page]);
 
   await expect(capture.frame(page, 'native-frame')).rejects.toThrow(/changed during capture/u);

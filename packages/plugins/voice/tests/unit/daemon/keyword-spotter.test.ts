@@ -462,12 +462,12 @@ describe('the guards on a hit', () => {
     expect(r.heard).toHaveLength(0);
   });
 
-  test('while locked a pending "Stop" no window judged in 10 s is let go: a window that resolves late covers nothing', async () => {
+  test('while locked a pending "Stop" no window judged in 40 s (twice the 20 s final-decode base) is let go: a window that resolves late covers nothing', async () => {
     const r = await rig({ phase: 'hearing' });
     r.state.locked = true;
     r.port.next = STOP; // unit 0
     await r.hear(LOUD);
-    r.advance(10_100);
+    r.advance(40_100);
     await r.hear(LOUD);
     r.state.vouchRange = [-5, 2];
     await r.hear(LOUD);
