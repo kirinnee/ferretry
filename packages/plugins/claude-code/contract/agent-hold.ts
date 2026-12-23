@@ -11,7 +11,8 @@
  * file. A hook's command is shown as written; the kernel's rule for text that may hold a credential decides whether it stays.
  */
 import type { HeldWords } from '@ferretry/kernel/contract';
-import type { HooksItem } from './wire.ts';
+import { heldSettingsItem } from '@ferretry/std/held-words';
+import type { HooksItem, SettingsItem } from './wire.ts';
 
 /** How much of one command a sentence shows before it says it was cut; the owner's file view shows the whole. */
 const COMMAND_SHOWN = 120;
@@ -107,3 +108,41 @@ export function hooksItemAgentHeld(before: HooksItem | undefined, after: HooksIt
     },
   ];
 }
+
+/**
+ * Top-level Claude settings known to be harmless while their value stays a plain string, number or boolean: how it looks and
+ * what it says, nothing that starts a program, loads one, reaches an address or widens a permission. A short list on
+ * purpose: a new Claude version adds keys, and every key not on it waits.
+ */
+const HARMLESS_SETTINGS: ReadonlySet<string> = new Set([
+  'model',
+  'theme',
+  'language',
+  'outputStyle',
+  'verbose',
+  'alwaysThinkingEnabled',
+  'spinnerTipsEnabled',
+  'cleanupPeriodDays',
+  'includeCoAuthoredBy',
+  'editorMode',
+]);
+
+/** Launch flags known to be harmless; the others (`--plugin-dir`, `--add-dir`, `--agents`, `--allowedTools`, `--settings`, `--mcp-config`...) wait. */
+const HARMLESS_FLAGS: ReadonlySet<string> = new Set(['--model', '--effort', '--fallback-model', '--verbose']);
+const VALUE_FLAGS: ReadonlySet<string> = new Set(['--model', '--effort', '--fallback-model']);
+
+/**
+ * What an AGENT's write of `config/claude-code/settings/<name>.yaml` is held for: EVERY key and flag, taking one out too,
+ * except the short harmless list above. A `statusLine`, an `apiKeyHelper`, `hooks`, `env` (a base address), `permissions`,
+ * `enabledPlugins` and any flag that starts or loads a program or changes the address or permissions all wait. The owner's
+ * own ways in are not held (`loosens` keeps its own, narrower meaning).
+ */
+export const settingsItemAgentHeld = (
+  before: SettingsItem | undefined,
+  after: SettingsItem | undefined,
+): readonly HeldWords[] =>
+  heldSettingsItem('Claude Code settings component', before, after, {
+    harmlessSettings: HARMLESS_SETTINGS,
+    takesValue: name => VALUE_FLAGS.has(name),
+    harmlessFlag: unit => HARMLESS_FLAGS.has(unit.name),
+  });

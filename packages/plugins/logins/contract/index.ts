@@ -16,6 +16,7 @@ import {
 import type { AuthorizedOutcome, CredentialPlacement, OutboundHttpRequest } from '@ferretry/core-vault/contract';
 import type { Result } from '@ferretry/std';
 import { z } from 'zod';
+import { loginFileAgentHeld } from './agent-hold.ts';
 import { configDef } from './config-def.ts';
 import { modelCatalogLoosens } from './model-loosening.ts';
 import type { RenewNowAnswer, RenewNowOptions } from './renew-now.ts';
@@ -438,6 +439,7 @@ export const LOGINS_CONFIG = configDef(
     schema: LoginFileSchema,
     axis: 'configure',
     loosens: loginFileLoosens,
+    heldForAgents: loginFileAgentHeld,
     // A login record names the secret its key is made from: the one def whose `${secret:NAME}` counts as Logins' own.
     credentialRecords: true,
   }),

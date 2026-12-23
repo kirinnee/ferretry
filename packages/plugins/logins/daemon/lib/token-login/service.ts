@@ -20,6 +20,7 @@
  * The whole flow has 10 minutes ({@link TOKEN_LOGIN_WINDOW_MS}); the link must appear within
  * {@link URL_WAIT_MS}; a code is answered within {@link TOKEN_WAIT_MS}.
  */
+import { AsyncResource } from 'node:async_hooks';
 import type { LoginTokenCodeResponse, LoginTokenStartResponse } from '../../../contract/index.ts';
 import { HarnessLoginVerificationUrlSchema } from '../../../contract/index.ts';
 import { harnessKey } from '../shared/harness.ts';
@@ -91,6 +92,17 @@ export interface TokenLoginDeps {
   ) => void;
 }
 
+/**
+ * The caller a later callback runs for. The token arrives from the child's output, long after the request that started or
+ * answered the sign-in has returned, and the login file is written then ON THAT PERSON'S BEHALF (`writeAsCaller`). The
+ * kernel asks, for a file an agent's edit would hold, whether the ambient call is a person's; a callback that ran with no
+ * call in progress would count as a ferret's and the person's own sign-in would wait for an approval. So the flow keeps who
+ * started it and who answered it (`AsyncResource.bind` captures the ambient call now and restores it when run) instead of
+ * hoping the context survives the child's output. It carries a call, never a credential: a ferret's own call, carried the
+ * same way, is still a ferret's and still waits.
+ */
+const carryCall = (run: (token: string) => void): ((token: string) => void) => AsyncResource.bind(run);
+
 type Phase = 'starting' | 'awaiting-code' | 'exchanging' | 'finished';
 
 interface Flow {
@@ -103,6 +115,8 @@ interface Flow {
   waitUrl: Deferred<string>;
   waitToken: Deferred<'stored' | { readonly failed: string }> | undefined;
   codeSent: boolean;
+  /** Runs the finish as the call that started (and then answered) this sign-in; see {@link carryCall}. */
+  finish: (token: string) => void;
 }
 
 interface Deferred<T> {
@@ -166,7 +180,7 @@ export class TokenLoginService {
         waitUrl.resolve(found);
       },
       token: found => {
-        void this.#finish(flow, found);
+        flow.finish(found);
       },
     });
     const child = this.deps.spawn(
@@ -182,6 +196,9 @@ export class TokenLoginService {
       waitUrl,
       waitToken: undefined,
       codeSent: false,
+      finish: carryCall(found => {
+        void this.#finish(flow, found);
+      }),
     };
     this.#flow = flow;
     this.deps.note(loginId, 'started');
@@ -218,6 +235,10 @@ export class TokenLoginService {
     if (flow.phase === 'exchanging')
       throw new TokenLoginRefusal('a code is already being exchanged; wait for the answer', 'busy');
     flow.phase = 'exchanging';
+    // The person who brings the code back is the caller the login file is written for.
+    flow.finish = carryCall(found => {
+      void this.#finish(flow, found);
+    });
     flow.waitToken = deferred();
     const waiting = flow.waitToken;
     // The code is typed and Enter pressed. It is held nowhere: not in a field, a log or the answer.

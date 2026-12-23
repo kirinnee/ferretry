@@ -14,7 +14,7 @@ import {
 } from '@ferretry/kernel/contract';
 import type { Word } from '@ferretry/kernel/contract';
 import { z } from 'zod';
-import { hooksItemAgentHeld } from './agent-hold.ts';
+import { hooksItemAgentHeld, settingsItemAgentHeld } from './agent-hold.ts';
 import { configDef } from './config-def.ts';
 import {
   DiscoverySchema,
@@ -271,6 +271,7 @@ export const CLAUDE_CODE_SETTINGS = configDef(
     schema: SettingsItemSchema,
     axis: 'configure',
     loosens: settingsItemLoosens,
+    heldForAgents: settingsItemAgentHeld,
   }),
 );
 
