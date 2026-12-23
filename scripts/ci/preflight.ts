@@ -729,7 +729,10 @@ const main = async (): Promise<number> => {
     // A red group is run once more, alone, with the same bunfig and flags; BOTH results are printed (rules and refusals: rerun-alone.ts).
     const again = new Map<string, string>();
     for (const g of [...failed]) {
-      const out = rerunAlone({ tier, group: g, consoleLog: `coverage/preflight/${tier}-${g}.log` }, redGroups.length);
+      const out = rerunAlone(
+        { tier, group: g, consoleLog: `coverage/preflight/${tier}-${g}.log`, env: childEnv() },
+        redGroups.length,
+      );
       console.log(
         `${out.verdict.kind === 'green-alone' ? '🔁' : '❌'} ${tier} group ${g}, run again alone:\n   ${out.verdict.words}`,
       );
@@ -802,7 +805,7 @@ const main = async (): Promise<number> => {
       gaps.push(
         `slow-files gate (scripts/ci/slow-files.ts junit) failed${to === undefined ? '' : ` (full log: ${to})`}:\n${tail(r.text, 20)}`,
       );
-    }
+    } else if (r.text.trim() !== '') console.log(tail(r.text, 8)); // a green gate still says its warnings (a stale row, a file only its second run alone cleared), as quick.sh does
   }
 
   if (gaps.length === 0) {

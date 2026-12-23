@@ -19,6 +19,7 @@
  * WHAT IS KEPT is a digest and, per entry, its place and a fingerprint: never a command, a value or a rule's text. WHAT IS SHOWN
  * (the read, the refusal, the ask) passes the Vault's redactor first, every field of it.
  */
+import { clipAtWord, clipLines, NOTICE_TITLE_LENGTH } from '@ferretry/core-asks/contract/v2';
 import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
 import {
   type McpCatalogStateFile,
@@ -167,20 +168,32 @@ function offLine(entries: readonly RepoFileEntry[], changed: boolean): string {
   return `${changed ? 'Changed since you approved them: ' : ''}${plural(entries.length, 'item', 'items')} (${kinds.join(', ')}) in ${files} would run or change what this ferret starts with, so it did not start.`;
 }
 
-/** The ask's title: the topic in one line, never a command. */
-function askTitle(entries: readonly RepoFileEntry[], where: string): string {
+/**
+ * What the ask says. The title is the topic in one line, never a command, with the folder's name cut at a word. The first line of
+ * `why` says what happens now; under it, one point per line, which files, and the whole folder when the title had to cut it.
+ */
+export function repoFilesAskWords(
+  read: Pick<RepoFilesRead, 'state' | 'entries'>,
+  where: string,
+): { readonly title: string; readonly why: string } {
+  const { entries } = read;
   const noun = entries.some(entry => entry.kind === 'env')
     ? plural(entries.length, 'item', 'items')
     : plural(entries.length, 'command', 'commands');
-  return `Approve ${noun} in ${where}`;
-}
-
-/** The ask's reason: what runs, in which files, and that the ferret waits. Files in backticks, no ids. */
-function askWhy(read: RepoFilesRead): string {
-  const files = filesOf(read.entries);
+  const head = `Approve ${noun} in `;
+  const folder = clipAtWord(where, NOTICE_TITLE_LENGTH - head.length);
+  const files = filesOf(entries);
   const shown = files.slice(0, 3).map(file => `\`${file}\``);
   const named = shown.join(', ') + (files.length > 3 ? ` and ${files.length - 3} more` : '');
-  return `${read.state === 'changed' ? 'These changed since you approved them. ' : ''}${named} would run commands or change what this ferret starts with. The ferret waits and starts by itself once you approve.`;
+  return {
+    title: `${head}${folder}`,
+    why: [
+      `${read.state === 'changed' ? 'These changed since you approved them. ' : ''}The ferret waits, and starts by itself once you approve.`,
+      '',
+      `- ${named} would run commands or change what this ferret starts with.`,
+      ...(folder === where ? [] : [`- Folder: ${where}`]),
+    ].join('\n'),
+  };
 }
 
 /** What approving does NOT do for Claude: trust the repository's own skills, agents and commands (docs/repo-trust.md). */
@@ -561,14 +574,13 @@ export class RepoFiles {
     if (this.deps.asks === undefined) return undefined;
     let context = repoFilesContextOf(read.entries);
     if (context.length > FILE_LIST_LIMIT)
-      context = `${context.slice(0, FILE_LIST_LIMIT)}\n… (the review shows all ${read.entries.length})`;
+      context = `${clipLines(context, FILE_LIST_LIMIT)} (the review shows all ${read.entries.length})`;
     const where = await this.deps.redact(subject.folder.split('/').filter(Boolean).at(-1) ?? 'this repository');
     return await this.deps.asks
       .raise({
         key: `${key}\n${read.digest}`,
         ferret: subject.id,
-        title: askTitle(read.entries, where),
-        why: askWhy(read),
+        ...repoFilesAskWords(read, where),
         context,
         howToResolve:
           'Read what is listed, then approve it here. The ferret starts by itself, and so does every other ferret waiting for the same files.',

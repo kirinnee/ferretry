@@ -209,12 +209,32 @@ describe('the four planted groups of the review (all four were "green alone" wit
     writeFileSync(join(group, 'console.log'), log(1));
     const asked: string[][] = [];
     inDir(dir, () => {
-      rerunAlone({ tier: 'unit', group: 'g1', consoleLog: join(dir, 'g1.log') }, 1, (tier, name, logFile) => {
+      rerunAlone({ tier: 'unit', group: 'g1', consoleLog: join(dir, 'g1.log'), env: {} }, 1, (tier, name, logFile) => {
         asked.push([tier, name, logFile]);
         return { exitCode: 0 };
       });
     });
     expect(asked).toEqual([['unit', 'g1', 'coverage/preflight/unit-g1.again.log']]);
+  });
+
+  test('the rerun gets the very environment the preflight hands every other spawn, not a bare default', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rerun-alone-env-'));
+    const group = join(dir, 'coverage/unit/groups/g1');
+    mkdirSync(group, { recursive: true });
+    writeFileSync(join(group, 'junit.xml'), junit([red(), green()]));
+    writeFileSync(join(group, 'console.log'), log(1));
+    const seen: Array<Readonly<Record<string, string | undefined>>> = [];
+    inDir(dir, () => {
+      rerunAlone(
+        { tier: 'unit', group: 'g1', consoleLog: join(dir, 'g1.log'), env: { ZZ_PROBE: 'yes' } },
+        1,
+        (_tier, _name, _log, env) => {
+          seen.push(env);
+          return { exitCode: 0 };
+        },
+      );
+    });
+    expect(seen).toEqual([{ ZZ_PROBE: 'yes' }]);
   });
 });
 
@@ -241,7 +261,7 @@ describe('the run itself, in a folder of its own', () => {
   test('green alone: the first reports are kept as junit.first.xml, and the new ones are read', () => {
     const { dir, group, consoleLog } = rig();
     const out = inDir(dir, () =>
-      rerunAlone({ tier: 'unit', group: 'g1', consoleLog }, 1, () => {
+      rerunAlone({ tier: 'unit', group: 'g1', consoleLog, env: {} }, 1, () => {
         writeFileSync(join(group, 'junit.xml'), junit([green('a/x.test.ts', 'slow one'), green()]));
         return { exitCode: 0 };
       }),
@@ -254,7 +274,7 @@ describe('the run itself, in a folder of its own', () => {
   test('a rerun that is red leaves the group red and both results in the words', () => {
     const { dir, group, consoleLog } = rig();
     const out = inDir(dir, () =>
-      rerunAlone({ tier: 'unit', group: 'g1', consoleLog }, 1, () => {
+      rerunAlone({ tier: 'unit', group: 'g1', consoleLog, env: {} }, 1, () => {
         writeFileSync(join(group, 'junit.xml'), junit([red(), green()]));
         return { exitCode: 1 };
       }),
@@ -268,13 +288,18 @@ describe('the run itself, in a folder of its own', () => {
     const { dir, consoleLog } = rig();
     let ran = 0;
     const out = inDir(dir, () =>
-      rerunAlone({ tier: 'unit', group: 'g1', consoleLog }, MAX_RED_GROUPS + 1, () => ((ran += 1), { exitCode: 0 })),
+      rerunAlone(
+        { tier: 'unit', group: 'g1', consoleLog, env: {} },
+        MAX_RED_GROUPS + 1,
+        () => ((ran += 1), { exitCode: 0 }),
+      ),
     );
     expect(out.verdict.kind).toBe('red');
     expect(ran).toBe(0);
     expect(
-      inDir(dir, () => rerunAlone({ tier: 'unit', group: 'g1', consoleLog }, MAX_RED_GROUPS, () => ({ exitCode: 1 })))
-        .verdict.kind,
+      inDir(dir, () =>
+        rerunAlone({ tier: 'unit', group: 'g1', consoleLog, env: {} }, MAX_RED_GROUPS, () => ({ exitCode: 1 })),
+      ).verdict.kind,
     ).toBe('red');
   });
 
@@ -284,7 +309,7 @@ describe('the run itself, in a folder of its own', () => {
     writeFileSync(consoleLog, log(1));
     let ran = 0;
     const out = inDir(dir, () =>
-      rerunAlone({ tier: 'unit', group: 'gone', consoleLog }, 1, () => ((ran += 1), { exitCode: 0 })),
+      rerunAlone({ tier: 'unit', group: 'gone', consoleLog, env: {} }, 1, () => ((ran += 1), { exitCode: 0 })),
     );
     expect(out.verdict.kind).toBe('red');
     expect(ran).toBe(0);
@@ -304,7 +329,7 @@ describe('the run itself, in a folder of its own', () => {
     }
     expect(readReports(root)).toHaveLength(2);
     const out = inDir(dir, () =>
-      rerunAlone({ tier: 'int', group: 'g2', consoleLog: join(dir, 'g2.log') }, 1, () => {
+      rerunAlone({ tier: 'int', group: 'g2', consoleLog: join(dir, 'g2.log'), env: {} }, 1, () => {
         writeFileSync(join(root, 'chunk-0', 'junit.xml'), junit([green('a/x.test.ts', 'slow one'), green()]));
         return { exitCode: 0 };
       }),
