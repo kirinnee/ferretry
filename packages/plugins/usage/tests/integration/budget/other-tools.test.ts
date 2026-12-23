@@ -93,17 +93,29 @@ async function boot(specs: readonly Spec[]) {
     config: { 'usage.yaml': { budgets: { work: { daily: { trigger: 10, hard: 20 } } }, timeZone: 'UTC' } },
   });
   type Standing = {
-    budget: { level: string; measured: boolean; partial?: true; unpriced: number; daily?: { spentUsd: number } };
+    budget: {
+      level: string;
+      measured: boolean;
+      partial?: true;
+      unpriced: number;
+      requests?: number;
+      daily?: { spentUsd: number };
+    };
   };
   const standing = async (): Promise<Standing | undefined> =>
     (await h.request('GET', '/v1/usage/budgets')).json<{ budgets: Standing[] }>().budgets[0];
   /** Tick the budget until the background reader has read every ferret (the first ticks only ask for them). */
-  const settle = async (wholeOnly = true, rounds = 400): Promise<Standing | undefined> => {
+  const settle = async (wholeOnly = true, requests = 0, rounds = 400): Promise<Standing | undefined> => {
     let last: Standing | undefined;
     for (let round = 0; round < rounds; round += 1) {
       await h.runJob('usage-budget');
       last = await standing();
-      if (last?.budget.measured === true && (!wholeOnly || last.budget.partial !== true)) return last;
+      if (
+        last?.budget.measured === true &&
+        (!wholeOnly || last.budget.partial !== true) &&
+        (last.budget.requests ?? 0) >= requests
+      )
+        return last;
       await new Promise<void>(resolve => setTimeout(resolve, 5));
     }
     return last;
@@ -135,7 +147,7 @@ const SHAPES: readonly {
     dollars: 18.75,
     floor: true,
   },
-  { tool: 'Copilot', harness: 'copilot', request: n => turn(n, 'claude-sonnet-5.5'), dollars: 15, floor: false },
+  { tool: 'Copilot', harness: 'copilot', request: n => turn(n, 'claude-sonnet-5-5'), dollars: 15, floor: false },
   {
     tool: 'Kiro',
     harness: 'kiro',
@@ -172,7 +184,7 @@ for (const shape of SHAPES) {
     ]);
     try {
       // Act
-      const standing = await w.settle(!shape.floor);
+      const standing = await w.settle(!shape.floor, 3);
       // Assert: priced (nothing unpriced), stopped, and a floor says so while it still stops.
       expect(standing?.budget.unpriced).toBe(0);
       expect(standing?.budget.level).toBe('over_hard');
@@ -217,7 +229,7 @@ test('a request on a model with no price is SAID, never counted as nothing; a ne
     },
   ]);
   try {
-    const standing = await w.settle(false);
+    const standing = await w.settle(false, 4);
     expect(standing?.budget.unpriced).toBe(2);
     expect(standing?.budget.level).toBe('over_hard');
     expect(w.fake.stops.map(stop => stop.ferret)).toEqual([ferretId('running')]);

@@ -141,7 +141,17 @@ export function buildContext(deps: {
     const priced = (model: string): boolean =>
       'micros' in
       priceCall(
-        { model, at: Date.parse(String(turns[0]?.at)), input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
+        {
+          model,
+          at: Date.parse(String(turns[0]?.at)),
+          input: 0,
+          cacheRead: 0,
+          cacheWrite: 0,
+          cacheWrite5m: undefined,
+          cacheWrite1h: undefined,
+          output: 0,
+          reasoning: undefined,
+        },
         catalog,
       );
     // No model named: the one the ferret was SELECTED with, else the one it reports running (never the word `default`).
