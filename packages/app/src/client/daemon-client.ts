@@ -936,13 +936,19 @@ export class DaemonClient {
     return this.standing(id).state === 'allowed';
   }
 
-  /** Waits for the inventory, then checks the caller and the owner. Throws `plugin_paused` without sending. */
-  async #admit(caller: string, owner: string): Promise<void> {
-    while ((this.#inventory === undefined || this.#provisional) && !this.#stopped) await this.#ready;
+  /**
+   * Waits for the inventory, then checks the caller and the owner. Throws `plugin_paused` without sending. A plugin's own
+   * call that INTRODUCES a carrier never waits: the inventory may be waiting for the carrier it opens.
+   */
+  async #admit(caller: string, owner: string, introduces = false): Promise<void> {
+    const listed = (): boolean => this.#inventory !== undefined && !this.#provisional;
+    const early = introduces && caller === owner && !listed();
+    while (!early && !listed() && !this.#stopped) await this.#ready;
     // A stopped client admits nothing, whatever it remembers: a kept reference never reads from the cache alone.
     if (this.#stopped) throw stopped();
     // A machine that refused this device, or is not the one paired, is not asked again, whatever list was held.
     if (this.#refused) throw deviceRefused();
+    if (early) return;
     for (const id of new Set([caller, owner])) if (!this.#allowed(id)) throw paused(id, this.standing(id));
   }
 
@@ -1010,7 +1016,7 @@ export class DaemonClient {
   ): Promise<TransportAnswer> {
     const owner = this.#routeOwner.get(route);
     if (owner === undefined) throw new TypeError(`${caller} called ${route}, which no compiled manifest declares`);
-    await this.#admit(caller, owner);
+    await this.#admit(caller, owner, init.introduces);
     const { method, path } = parseRouteKey(route);
     const request = {
       method,
@@ -1048,7 +1054,7 @@ export class DaemonClient {
       origin,
       unasked && read && !exempt && this.#lockedAnswer !== undefined ? this.#lockedAnswer : await this.#sent(request),
       async () => {
-        await this.#admit(caller, owner);
+        await this.#admit(caller, owner, init.introduces);
         return await this.#sent(request);
       },
       init.signal,

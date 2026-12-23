@@ -355,3 +355,38 @@ describe('the health read is never in the way of a call', () => {
     client.stop();
   });
 });
+
+describe('a call that opens the way to the machine', () => {
+  test('never waits for the plugin list, which may be waiting for that very way; every other call does', async () => {
+    const seen: string[] = [];
+    let client: DaemonClient;
+    const transport = new FakeTransport(async (request: TransportRequest) => {
+      seen.push(request.path);
+      if (request.path !== '/v1/plugins') return json({ cards: [] });
+      // The list goes over a carrier that must be introduced first.
+      await client.forPackage('board').call('GET /v1/board', { introduces: true });
+      return json(inventoryOf(compiled));
+    });
+    client = new DaemonClient({ transport, surfaces: compiled });
+    const other = client.forPackage('board').call('GET /v1/board');
+    await client.start();
+    await other;
+    expect(seen.filter(path => path !== '/v1/health')).toEqual(['/v1/plugins', '/v1/board', '/v1/board']);
+    client.stop();
+  });
+
+  test('is only for the plugin’s own route: another plugin’s waits like any call', async () => {
+    const { gate, transport, client } = gated();
+    const slow = deferred();
+    gate.plugins = slow.promise;
+    const started = client.start();
+    const foreign = client.forPackage(CORE[0]?.manifest.id ?? '').call('GET /v1/board', { introduces: true });
+    await wait(20);
+    expect(transport.paths()).not.toContain('GET /v1/board');
+    slow.open();
+    await started;
+    await foreign;
+    expect(transport.paths()).toContain('GET /v1/board');
+    client.stop();
+  });
+});
