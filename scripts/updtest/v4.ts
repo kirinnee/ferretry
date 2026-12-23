@@ -123,9 +123,10 @@ const la = F(['login', 'add', 'deepseek', '--id', 'l-deepseek', ...(MODE === 'v5
 console.log(`login add -> ${la.code}: ${show(la)}`);
 const lt = F(['login', 'test', 'l-deepseek']);
 console.log(`login test -> ${lt.code}: ${show(lt)}`);
+if (MODE === 'v4') { const ra = F(['runtime', 'add', 'v4rt', '--credential', 'l-deepseek', '--agent', '--yes']); console.log(`runtime add (v4) -> ${ra.code}: ${show(ra)}`); }
 const rtsText = F(['runtimes']);
 console.log(`fy runtimes -> ${rtsText.code}: ${(rtsText.out + rtsText.err).replace(/\s+/g, ' ').slice(0, 700)}`);
-const rtName = ((rtsText.out + ' ' + rtsText.err).match(/\bl-deepseek[A-Za-z0-9._-]*/) ?? ['l-deepseek'])[0];
+const rtName = MODE === 'v4' ? 'v4rt' : ((rtsText.out + ' ' + rtsText.err).match(/\bl-deepseek[A-Za-z0-9._-]*/) ?? ['l-deepseek'])[0];
 console.log(`runtime used: ${rtName}`);
 
 const idOf = (r: { out: string; err: string }): string => ((r.out + ' ' + r.err).match(/\b[a-z0-9]{8}-[0-9a-f]{8}\b/) ?? [''])[0];
