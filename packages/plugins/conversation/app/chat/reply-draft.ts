@@ -117,6 +117,42 @@ interface DraftNote {
 }
 
 /**
+ * Does draft `id` only say again how a reply of its turn begins that the reader already has: a message on screen when the draft
+ * began, or an earlier draft of the turn, or the message that took its place? The daemon reads the screen before it reads the
+ * transcript, so when replies land in between, the words of an old one arrive as the next draft; no message will ever
+ * cover them. A new reply that begins with the same words is drawn from its first word that differs.
+ */
+const repeatsShownReply = (
+  entries: readonly TranscriptEntry[],
+  memory: DraftMemory,
+  id: string,
+  text: string,
+  note: DraftNote,
+): boolean => {
+  const words = normalizeForCover(text).slice(0, COVER_PREFIX_CHARS);
+  if (words === '') return false;
+  const says = (reply: string): boolean => normalizeForCover(reply).startsWith(words);
+  const opening = entries.findLastIndex(entry => opensTurn(entry, note.before));
+  if (
+    entries.some(
+      (entry, index) =>
+        index > opening &&
+        entry.kind === 'assistant' &&
+        (note.before.has(entry.id) || note.seen?.has(entry.id) === true) &&
+        says(entry.text),
+    )
+  )
+    return true;
+  for (const [earlier, held] of memory) {
+    if (earlier === id) return false;
+    if (held.turn === undefined || held.turn !== note.turn) continue;
+    const shown = held.text ?? entries.find(entry => entry.id === held.covering)?.text;
+    if (shown !== undefined && says(shown)) return true;
+  }
+  return false;
+};
+
+/**
  * The turn's earlier blocks whose own message has not come yet: the stream went on to the next block first. They are drawn
  * as ended drafts, above the one that grows, so words a person has read never leave before their message takes their place.
  */
@@ -135,6 +171,7 @@ const waitingBlocks = (
     note.after !== undefined &&
     note.turn !== undefined &&
     note.turn === draft.turn &&
+    !repeatsShownReply(entries, memory, id, note.text, note) &&
     drawable(entries, { id, text: note.text, ended: true, endedAt: note.leftAt, after: note.after }, note, taken, now)
       ? [{ id: draftRowId(id), kind: 'assistant' as const, text: note.text, awaitsMessage: true as const }]
       : [],
@@ -426,7 +463,11 @@ export const withDraft = (
   if (draft === null || note === undefined) return { entries: stamped, memory: remembered };
   const taken = new Set(speech.keys());
   const rows: TranscriptEntry[] = [...waitingBlocks(entries, remembered, draft, taken, now)];
-  if (covering === undefined && drawable(entries, draft, note, taken, now))
+  if (
+    covering === undefined &&
+    drawable(entries, draft, note, taken, now) &&
+    !repeatsShownReply(entries, remembered, draft.id, draft.text, note)
+  )
     rows.push({
       id: draftRowId(draft.id),
       kind: 'assistant',

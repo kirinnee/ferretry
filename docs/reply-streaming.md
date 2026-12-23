@@ -241,6 +241,9 @@ draft's or was already on screen when the chat first held this one.
   when it comes, is what Voice reads.
 - **The person's own message is late.** A message the daemon has proved delivered, but whose transcript row this device does
   not have yet, is what the next draft answers, typed or spoken: that draft, and the turn's later blocks, are drawn below it.
+- **A late reading of the screen.** Words that only repeat the beginning of a reply the turn already shows are not drawn: when
+  replies land between the reading of the screen and the reading of the transcript, an old reply arrives once more as the next
+  draft. A new reply that begins with the same words is drawn from the first word that differs.
 - **The stream drops.** The draft stays on screen. The reopened stream names it again from its start (`from: 0`), or says nothing
   about it for 2 s after its first frame, and then it ended while the stream was away. The person's next message in the
   transcript also ends it. Only a refusal clears it at once.

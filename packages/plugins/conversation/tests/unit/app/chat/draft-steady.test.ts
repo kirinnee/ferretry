@@ -242,3 +242,57 @@ test('a message whose Markdown the terminal draws away still takes its draft in 
     ]);
   }
 });
+
+describe('a late reading of the screen that brings a shown reply once more, as the next live text', () => {
+  const long =
+    'The folder holds nine repos, and two of them have open work that you may want to look at before the rest.';
+  const early = long.slice(0, 80);
+  const blockA: HeldDraft = { id: 't:0', turn: 't', text: early, after: v(1) };
+  const stale: HeldDraft = { id: 't:2', turn: 't', text: early, after: v(3) };
+  const landed = ['user: Look at the workspace', `assistant: ${long}`, 'assistant: Done.'];
+
+  test('is not drawn, growing or ended, when both replies landed first', () => {
+    const draw = reader();
+    draw([question], blockA);
+    expect(draw([question, said(2, long), said(3, 'Done.')], blockA, T0 + 100)).toEqual(landed);
+    expect(draw([question, said(2, long), said(3, 'Done.')], stale, T0 + 200)).toEqual(landed);
+    const over: HeldDraft = { ...stale, ended: true, endedAt: T0 + 300 };
+    expect(draw([question, said(2, long), said(3, 'Done.')], over, T0 + 300)).toEqual(landed);
+    expect(draw([question, said(2, long), said(3, 'Done.')], over, T0 + 5_000)).toEqual(landed);
+  });
+
+  test('is not drawn beside the live text whose message is still on its way', () => {
+    const draw = reader();
+    draw([question], blockA);
+    const once = ['user: Look at the workspace', `assistant: ${early}`];
+    expect(draw([question], { ...stale, id: 't:1', after: v(1) }, T0 + 100)).toEqual(once);
+    expect(draw([question, said(2, long)], { ...stale, id: 't:1', after: v(1) }, T0 + 200)).toEqual(landed.slice(0, 2));
+  });
+
+  test('while a new reply that begins with the same words is drawn as soon as it differs, and stays', () => {
+    const draw = reader();
+    draw([question], blockA);
+    const rows = [question, said(2, long)];
+    draw(rows, blockA, T0 + 100);
+    const next = (text: string): HeldDraft => ({ id: 't:1', turn: 't', text, after: v(2) });
+    expect(draw(rows, next('The folder'), T0 + 200)).toEqual(landed.slice(0, 2));
+    expect(draw(rows, next('The folder is clean'), T0 + 300)).toEqual([
+      ...landed.slice(0, 2),
+      'assistant: The folder is clean',
+    ]);
+    expect(draw([...rows, said(3, 'The folder is clean now.')], next('The folder is clean'), T0 + 400)).toEqual([
+      ...landed.slice(0, 2),
+      'assistant: The folder is clean now.',
+    ]);
+  });
+
+  test('and the same words in the answer to the next message are drawn from the start', () => {
+    const draw = reader();
+    draw([question], blockA);
+    const rows = [question, said(2, long), { ...question, id: 'u4', version: v(4), text: 'Again' }];
+    draw(rows, null, T0 + 100);
+    expect(draw(rows, { id: 'n:0', turn: 'n', text: 'The folder', after: v(4) }, T0 + 200).at(-1)).toBe(
+      'assistant: The folder',
+    );
+  });
+});

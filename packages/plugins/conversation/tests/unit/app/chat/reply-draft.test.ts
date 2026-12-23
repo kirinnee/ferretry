@@ -202,13 +202,13 @@ describe('a row never covers a draft it was already there before', () => {
     expect(d3).not.toBeNull();
     if (d3 === null) return;
     const first = withDraft(rows, d3, none, 0);
+    // So far it only repeats how a1 begins (it could be a late reading of the screen): drawn once it differs.
     expect(first.entries.map(e => [e.id, e.speechId])).toEqual([
       ['u1', undefined],
       ['a1', undefined],
       ['t1', undefined],
       ['a2', undefined],
       ['t2', undefined],
-      ['draft:d3', undefined],
     ]);
     // It grows; the earlier block still stays out of it.
     const grown = reduceDraft(d3, piece('d3', 13, ' see what the build says.</voice>'), 2) ?? d3;
