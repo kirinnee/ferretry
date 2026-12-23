@@ -5,7 +5,7 @@
 set -u
 KEY=$1; NAME=$2
 HERE=$(cd "$(dirname "$0")" && pwd)
-export UT_COMPILED=${UT_COMPILED:-1} UT_SH=${UT_SH:-dash}
+export UT_TREES=${UT_TREES:-/home/kirin/updtest} UT_COMPILED=${UT_COMPILED:-1} UT_SH=${UT_SH:-dash}
 show() { grep -a "CODEX PROOF\|compiled fy\|^loop\|FIRST-TURN\|^start |\|^[0-9]* |\|SLOWEST\|DAEMON LOG\|did not get into\|FAILED"; }
 echo "##### FORTY $NAME tree=$KEY compiled=$UT_COMPILED sh=$UT_SH host=$(hostname) cores=$(nproc)"
 if [ "${UT_ONLY:-}" != busy ]; then
