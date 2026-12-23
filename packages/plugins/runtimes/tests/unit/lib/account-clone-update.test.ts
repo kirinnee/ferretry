@@ -695,7 +695,7 @@ describe('what applying an update says', () => {
     should(lines.join('\n')).containEql('can make work-linux run something');
   });
 
-  it('should list links, paths to check, missing harnesses, missing secrets and kept skills', async () => {
+  it('should list paths to check, missing harnesses, missing secrets and kept skills', async () => {
     const { describeCloneUpdate } = await import('../../../daemon/lib/account/clone-update.ts');
     const plan = {
       done: { taken: ['a'], added: [], removed: [], kept: [], linked: ['instructions/main'] },
@@ -714,7 +714,6 @@ describe('what applying an update says', () => {
     };
     const text = describeCloneUpdate(plan as never, 'work-linux', 'studio-mac').join('\n');
     for (const part of [
-      'Links 1 item to studio-mac by name',
       'empty login claude-you',
       'Check after copying: hooks/guard names /home/x/guard.sh',
       "claude isn't installed on work-linux",

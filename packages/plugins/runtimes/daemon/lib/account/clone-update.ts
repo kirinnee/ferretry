@@ -1597,12 +1597,10 @@ const plural = (count: number, one: string, many = `${one}s`): string => `${Stri
 /** What applying the update would do, as the confirm card says it. */
 export function describeCloneUpdate(plan: CloneUpdatePlan, machine: string, sourceName: string): readonly string[] {
   const lines: string[] = [];
-  const { taken, added, removed, linked } = plan.done;
+  const { taken, added, removed } = plan.done;
   lines.push(
     `Updates ${machine} from ${sourceName}: ${plural(taken.length, 'item')} updated, ${plural(added.length, 'item')} added, ${plural(removed.length, 'item')} removed. ${plural(plan.same.count, 'item')} already the same.`,
   );
-  if (linked.length > 0)
-    lines.push(`Links ${plural(linked.length, 'item')} to ${sourceName} by name; their content is unchanged.`);
   if (plan.runnables.length > 0) {
     lines.push(
       `${plural(plan.runnables.length, 'component')} from ${sourceName} can make ${machine} run something: ${plan.runnables.map(runnable => runnable.reference).join(', ')}.`,
