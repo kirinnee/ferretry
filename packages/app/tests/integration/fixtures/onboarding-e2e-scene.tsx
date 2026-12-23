@@ -179,7 +179,7 @@ const runtime: ShellRuntime = new ShellRuntime({
   address: window,
 });
 const storage = window.localStorage;
-startOnStudio(storage);
+if (!(window.sessionStorage.getItem(SCENE_QUERY) ?? '').includes('look=default')) startOnStudio(storage); // PROBE: the scene keeps the look across the pairing page's real load
 // `?style=<id>&palette=<id>&mode=light|dark`: open the app already wearing that look (the stored preference the picker would write).
 if (params.get('style') !== null)
   writeRecord(storage, THEME_PREFERENCES_KEY, {
