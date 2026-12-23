@@ -7,6 +7,11 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { Deck } from '../../../../app/features/deck/deck.tsx';
+import {
+  resetSortPreferencesStore,
+  SORT_PREFERENCES_SLOT,
+  sortPreferencesStore,
+} from '../../../../app/lib/sort-preferences.ts';
 import type { AskDeckSeam, DeckFact } from '../../../../app/features/deck/deck-seam.ts';
 import { click, mountShell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
 import { askWorld, full, row } from '../../../support/app/ask-world.ts';
@@ -15,6 +20,8 @@ ensureDom();
 
 let mounted: Mounted | null = null;
 afterEach(async () => {
+  globalThis.localStorage?.removeItem(SORT_PREFERENCES_SLOT);
+  resetSortPreferencesStore();
   await mounted?.unmount();
   mounted = null;
 });
@@ -247,6 +254,40 @@ describe('the deck', () => {
       await key(root, 'ArrowLeft');
       expect(count(root)).toBe('2 of 2');
       expect(posts(table)).toHaveLength(0);
+    } finally {
+      restore();
+    }
+  });
+
+  it('the device settings decide the swipes: ← does nothing and → is Skip when so set', async () => {
+    const restore = wide();
+    try {
+      sortPreferencesStore().set({ left: 'nothing', right: 'skip' });
+      const table = worldOf(choice(1), choice(2));
+      const root = await open(table);
+      await key(root, 'ArrowLeft');
+      expect(count(root)).toBe('1 of 2');
+      await key(root, 'ArrowRight');
+      expect(count(root)).toBe('2 of 2');
+      expect(posts(table)).toHaveLength(0);
+    } finally {
+      restore();
+    }
+  });
+
+  it('the device default time is the one Later sends', async () => {
+    const restore = wide();
+    try {
+      sortPreferencesStore().set({ left: 'skip', right: 'later', later: '4h' });
+      const table = worldOf(choice(1), choice(2));
+      const root = await open(table);
+      const before = Date.now();
+      await key(root, 'ArrowRight');
+      await spin();
+      const sent = posts(table).find(each => (each.body as { action?: string }).action === 'snooze');
+      const until = Date.parse((sent?.body as { until?: string } | undefined)?.until ?? '');
+      expect(until - before).toBeGreaterThan(3.9 * 3_600_000);
+      expect(until - before).toBeLessThan(4.1 * 3_600_000);
     } finally {
       restore();
     }
