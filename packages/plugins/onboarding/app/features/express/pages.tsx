@@ -113,8 +113,11 @@ export function StartPage({
 export function HavePage({
   onBack,
   onPick,
+  onElse,
 }: {
   readonly onBack: () => void;
+  /** None of these: the Advanced way can take any of them. */
+  readonly onElse: () => void;
   readonly onPick: (have: Have) => void;
 }): ReactNode {
   return (
@@ -148,6 +151,12 @@ export function HavePage({
               </button>
             ))}
           </div>
+          <Go
+            id="else"
+            title="Something else"
+            line="Your own address, Ollama, Copilot, Vercel and more"
+            onPress={onElse}
+          />
         </section>
       </div>
     </StepPageFrame>
@@ -159,11 +168,16 @@ function ToolLine({
   have,
   tool,
   installed,
+  locked = false,
+  onOpen,
   onTool,
 }: {
   readonly have: Have;
   readonly tool: ExpressTool;
   readonly installed: boolean | undefined;
+  /** The key is being asked about: Change stays where it is and waits. */
+  readonly locked?: boolean;
+  readonly onOpen?: () => void;
   readonly onTool?: (tool: ExpressTool) => void;
 }): ReactNode {
   const [open, setOpen] = useState(false);
@@ -178,13 +192,17 @@ function ToolLine({
             className="fy-inline-action"
             aria-expanded={open}
             data-express-change=""
-            onClick={() => setOpen(now => !now)}
+            disabled={locked}
+            onClick={() => {
+              setOpen(now => !now);
+              onOpen?.();
+            }}
           >
             Change
           </button>
         )}
       </p>
-      {open && onTool !== undefined ? (
+      {open && !locked && onTool !== undefined ? (
         <fieldset className="fy-ex-tools">
           <legend className="sr-only">Which program should use it?</legend>
           {have.tools.map(each => (
@@ -375,6 +393,8 @@ export function KeyPage({
   onBack,
   onTool,
   onKey,
+  onHold,
+  onContinue,
 }: {
   readonly have: Have;
   readonly tool: ExpressTool;
@@ -384,7 +404,12 @@ export function KeyPage({
   /** The key was plainly another company's than the one picked: the name that was picked. */
   readonly switchedFrom: string | undefined;
   readonly onBack: () => void;
-  readonly onTool: (tool: ExpressTool) => void;
+  /** Another tool was picked. A key that already works is asked about again, for that tool. */
+  readonly onTool: (tool: ExpressTool, read: () => string) => void;
+  /** Change was pressed on a key that works: the page no longer goes on by itself. */
+  readonly onHold: () => void;
+  /** Goes on now, when the key works. */
+  readonly onContinue: () => void;
   /** Takes the key: read once from the field, by the act that sends it. */
   readonly onKey: (read: () => string) => void;
 }): ReactNode {
@@ -405,9 +430,9 @@ export function KeyPage({
       back={{ onClick: onBack, disabled: state.kind === 'checking' }}
       next={{
         label: 'Continue',
-        disabled: !filled || state.kind === 'works',
+        disabled: state.kind !== 'works' && !filled,
         busy: state.kind === 'checking',
-        onClick: take,
+        onClick: state.kind === 'works' ? onContinue : take,
       }}
     >
       <div className="fy-ex-stack">
@@ -450,19 +475,28 @@ export function KeyPage({
             </p>
           )}
         </div>
-        <ToolLine have={have} tool={tool} installed={installed} {...(settled ? {} : { onTool })} />
-        <p className="fy-ex-small">
-          <a
-            className="fy-inline-action"
-            href={have.keyPage}
-            target="_blank"
-            rel="noreferrer noopener"
-            data-express-key-page=""
-          >
-            Get a {have.keyKind === undefined ? 'key' : `${have.keyKind} key`} from {have.keyOf}{' '}
-            <ExternalLink size={14} aria-hidden="true" />
-          </a>
-        </p>
+        <ToolLine
+          have={have}
+          tool={tool}
+          installed={installed}
+          locked={state.kind === 'checking'}
+          onOpen={onHold}
+          onTool={picked => onTool(picked, () => field.current?.read() ?? '')}
+        />
+        {state.kind === 'works' ? null : (
+          <p className="fy-ex-small">
+            <a
+              className="fy-inline-action"
+              href={have.keyPage}
+              target="_blank"
+              rel="noreferrer noopener"
+              data-express-key-page=""
+            >
+              Get a {have.keyKind === undefined ? 'key' : `${have.keyKind} key`} from {have.keyOf}{' '}
+              <ExternalLink size={14} aria-hidden="true" />
+            </a>
+          </p>
+        )}
       </div>
     </StepPageFrame>
   );

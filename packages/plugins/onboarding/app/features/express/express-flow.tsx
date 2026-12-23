@@ -5,7 +5,7 @@
  * NOTHING IS LOST BY A RELOAD: the place (never a key) is kept for this tab, and the first ferret is asked for with one request id, so a
  * reload while it is starting finds the same ferret.
  */
-import { daemonHomeHref, daemonOfClient, useScreenHref } from '@ferretry/app';
+import { daemonHomeHref, daemonOfClient, daemonSettingsHref, useScreenHref } from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import { LoginChanged } from '@ferretry/plugin-logins/contract';
@@ -35,6 +35,8 @@ import {
   type SignIn,
   signedIn,
   startSignIn,
+  type MadeByKey,
+  takeBack,
   takeKey,
   wordsOf,
 } from './express-ops.ts';
@@ -53,7 +55,7 @@ import { readStandingAfterWrites } from '../permissions/permissions-panel.tsx';
 import './express.css';
 
 /** How long "It works" stands before the next page comes by itself. */
-const WORKS_MS = 1_200;
+const WORKS_MS = 1_800;
 /** How long the last page waits for the permission files before it says it could not read them. */
 const STANDING_WAIT_MS = 10_000;
 
@@ -113,7 +115,7 @@ export function ExpressFlow({ client, machine, onAdvanced, onDone }: ExpressFlow
   if (place.at === 'start')
     return <StartPage machine={machine} onExpress={() => go({ at: 'have' })} onAdvanced={onAdvanced} />;
   if (place.at === 'have' || have === undefined)
-    return <HavePage onBack={() => go(START)} onPick={picked => go(placeFor(picked))} />;
+    return <HavePage onBack={() => go(START)} onPick={picked => go(placeFor(picked))} onElse={onAdvanced} />;
   if (place.at === 'plan') return <Plan key={have.id} client={client} place={place} go={go} back={back} />;
   if (place.at === 'key')
     return <Key client={client} place={place} machine={machine} prefixes={prefixes} go={go} back={back} />;
@@ -232,37 +234,48 @@ function Key({
   const [switchedFrom, setSwitchedFrom] = useState<string | undefined>();
   const live = useRef(true);
   const asking = useRef(false);
+  /** What the accepted key made, and the wait before the page goes on by itself. */
+  const made = useRef<MadeByKey & { readonly go: () => void }>(undefined);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => {
     live.current = true;
     return () => {
       live.current = false;
+      clearTimeout(timer.current);
     };
   }, []);
   const take = useCallback(
-    (read: () => string): void => {
+    (read: () => string, forTool?: ExpressTool): void => {
       const key = cleanKey(read());
       if (have === undefined || key === '' || asking.current) return;
       asking.current = true;
       // The key says it is another company's: that company is asked, and only that one.
       const owner = whoseKey(key, prefixes) ?? have;
-      const tool = owner.id === have.id ? place.tool : owner.tools.includes(place.tool) ? place.tool : owner.tools[0];
-      if (owner.id !== have.id) {
-        setSwitchedFrom(have.name);
-        go({ at: 'key', have: owner.id, tool });
-      }
+      const wanted = forTool ?? place.tool;
+      const tool = owner.tools.includes(wanted) ? wanted : owner.tools[0];
+      if (owner.id !== have.id) setSwitchedFrom(have.name);
+      if (owner.id !== have.id || tool !== place.tool) go({ at: 'key', have: owner.id, tool });
       setState({ kind: 'checking' });
-      void takeKey(client, owner, tool, key).then(answer => {
-        asking.current = false;
-        if (!live.current) return;
-        if (answer.kind !== 'works') {
-          setState(answer);
-          return;
-        }
-        setState({ kind: 'works', left: answer.left });
-        setTimeout(() => {
-          if (live.current) go({ at: 'ready', have: owner.id, tool, login: answer.login });
-        }, WORKS_MS);
-      });
+      const before = made.current;
+      made.current = undefined;
+      // The same key for another tool: what it made for the first one goes away first.
+      const cleared = before === undefined ? Promise.resolve() : takeBack(client, before);
+      void cleared
+        .then(() => takeKey(client, owner, tool, key))
+        .then(answer => {
+          asking.current = false;
+          if (!live.current) return;
+          if (answer.kind !== 'works') {
+            setState(answer);
+            return;
+          }
+          setState({ kind: 'works', left: answer.left });
+          const on = (): void => {
+            if (live.current) go({ at: 'ready', have: owner.id, tool, login: answer.login });
+          };
+          made.current = { login: answer.login, secret: answer.secret, go: on };
+          timer.current = setTimeout(on, WORKS_MS);
+        });
     },
     [client, go, have, place.tool, prefixes],
   );
@@ -275,9 +288,18 @@ function Key({
       state={state}
       machine={machine}
       switchedFrom={switchedFrom}
-      onBack={back}
-      onTool={tool => go({ ...place, tool })}
+      onBack={() => {
+        // Back from a key that works: nothing of it stays behind, so pasting it again makes no second login.
+        if (made.current !== undefined) void takeBack(client, made.current);
+        back();
+      }}
+      onTool={(tool, read) => {
+        if (made.current === undefined) go({ ...place, tool });
+        else take(read, tool);
+      }}
       onKey={take}
+      onHold={() => clearTimeout(timer.current)}
+      onContinue={() => made.current?.go()}
     />
   );
 }
@@ -343,6 +365,7 @@ function Ready({
     };
   }, [client, daemon, have, place.login, place.tool, attempt]);
   const ferret = answer?.ferret;
+  const runtime = answer?.runtime;
   // The question nobody was asked: the row says what the machine's own files say now, never a guess.
   const [standing, setStanding] = useState<StandingRow>(CHECKING);
   useEffect(() => {
@@ -357,17 +380,27 @@ function Ready({
     if (ferret === undefined) return [];
     const at = (id: string, title: string, line: string, href: string | undefined): readonly Offer[] =>
       href === undefined ? [] : [{ id, title, line, onPress: () => onDone(href, ferret) }];
-    const home = daemonHomeHref(daemon);
     return [
-      ...at('permissions', 'How much may ferrets do alone?', standing.words, `${home}/onboarding/setup`),
+      ...at(
+        'name',
+        `Saved as ${runtime ?? 'a runtime'}`,
+        `${TOOL_NAME[place.tool]}. Give it your own name.`,
+        daemonSettingsHref(daemon, 'runtimes'),
+      ),
+      ...at(
+        'permissions',
+        'How much may ferrets do alone?',
+        standing.words,
+        daemonSettingsHref(daemon, 'runtimes', 'agents'),
+      ),
       ...at(
         'import',
         'Bring your setup over',
         'Instructions, skills and settings you already use',
-        `${home}/onboarding/setup`,
+        daemonSettingsHref(daemon, 'runtimes', 'import'),
       ),
     ];
-  }, [daemon, ferret, onDone, standing.words]);
+  }, [daemon, ferret, onDone, place.tool, runtime, standing.words]);
   if (have === undefined) return null;
   return (
     <ReadyPage
