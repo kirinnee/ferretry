@@ -8,7 +8,7 @@ import { cap } from '@ferretry/core-gate/contract';
 import type { Redaction } from '@ferretry/kernel/contract';
 import type { AcpApi, AcpRecord } from '@ferretry/plugin-acp/contract';
 import { MASKED, SECRET, standIn } from '../support/masking-stand-in.ts';
-import daemon from '../../daemon/index.ts';
+import { ferretryHarnessDaemon } from '../../daemon/index.ts';
 import manifest from '../../manifest.ts';
 import { MAX_APP_BYTES } from '../../contract/index.ts';
 import { fakeMcp } from '@ferretry/plugin-mcp/contract/testing';
@@ -90,7 +90,8 @@ async function fixture(
         }),
   };
   const host = await testHost({
-    plugins: [harnessOwner, daemon],
+    // The agent itself, offered: what it does while it is held back is held-back.test.ts.
+    plugins: [harnessOwner, ferretryHarnessDaemon(true)],
     clock: fixedClock('2026-12-02T09:00:00Z'),
     ...(options.secrets === undefined ? {} : { secrets: options.secrets }),
     ...(options.redaction === undefined ? {} : { redaction: options.redaction }),

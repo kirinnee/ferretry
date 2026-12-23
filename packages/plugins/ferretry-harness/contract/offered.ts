@@ -1,7 +1,7 @@
 /**
  * THE gate: whether the Ferretry harness is OFFERED to a person yet (owner-lane decision with britnee). While `false`, the
  * harness's `discover()` / `runtime.detect()` answer "not found" with a sentence, so no setup lists it and no runtime is created
- * for it; the launch path itself is unchanged and fully tested by calling it directly. Flipping this one constant to `true` is
+ * for it, and every start is refused with the same sentence (by `start.decide`, and by the launch itself). Flipping this one constant to `true` is
  * the whole switch: `ferretryHarness` takes it as the default of its `offered` dependency, so a test injects either value
  * without mutating anything.
  *

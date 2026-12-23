@@ -216,6 +216,15 @@ describe('a machine with only the built-in agent, first run (SIT)', () => {
         runtime: 'ferretry-strict',
       });
       expect([refused.status, refused.text]).toEqual([409, expect.stringContaining(FERRETRY_HARNESS_NOT_OFFERED)]);
+      // A start that names the login and no runtime is refused the same way: no runtime row speaks for it.
+      const bare = await daemon.call('POST', '/v1/ferrets', {
+        folder: daemon.project,
+        mode: 'auto',
+        prompt: 'Say hello.',
+        harness: 'ferretry-strict',
+        login: 'weak-key',
+      });
+      expect([bare.status, bare.text]).toEqual([409, expect.stringContaining(FERRETRY_HARNESS_NOT_OFFERED)]);
       // The key was never spent: the only thing asked of the provider is which models it can use.
       expect(providerHits.filter(hit => hit.startsWith('POST'))).toEqual([]);
     },

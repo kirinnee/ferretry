@@ -22,7 +22,7 @@ import type { LoginsApi, ModelListView } from '@ferretry/plugin-logins/contract'
 import { err, ok, type Result } from '@ferretry/std';
 import type { AcpApi, AcpRecord, AcpSendOutcome } from '@ferretry/plugin-acp/contract';
 import { MASKED, SECRET, standIn } from '../support/masking-stand-in.ts';
-import daemon from '../../daemon/index.ts';
+import { ferretryHarnessDaemon } from '../../daemon/index.ts';
 import { PROVIDER_PLAN_FILE, SUBSCRIPTION_REFUSAL, type ProviderPlan } from '../../contract/index.ts';
 
 const SESSION = 'session-b783495e-4400-4b67-8ea3-09c45e2b7e61';
@@ -180,7 +180,8 @@ async function fixture(
   const loginsPort = logins(options);
   const acp = fakeAcp(options.acp);
   const host = await testHost({
-    plugins: [harnessOwner, daemon],
+    // The agent itself, offered: what it does while it is held back is held-back.test.ts.
+    plugins: [harnessOwner, ferretryHarnessDaemon(true)],
     ...(options.redaction === undefined ? {} : { redaction: options.redaction }),
     clock: fixedClock('2026-12-02T09:00:00Z'),
     executables: options.noFy === true ? [] : [FY],
@@ -246,11 +247,11 @@ for (const [key, mode, name, permissions] of [
       await f.host.stop();
     });
 
-    test('discovery follows the offered gate: not found while it is held back, and it starts nothing', async () => {
+    test('discovery follows the offered gate: found as built in while it is offered, and it starts nothing', async () => {
       const f = await fixture();
       const { harness } = await f.open(key);
-      expect(await harness.discover()).toMatchObject({ found: false });
-      expect(await harness.runtime?.detect()).toMatchObject({ found: false });
+      expect(await harness.discover()).toMatchObject({ found: true, source: 'builtin' });
+      expect(await harness.runtime?.detect()).toMatchObject({ found: true });
       await f.host.stop();
     });
 

@@ -96,7 +96,7 @@ export function ferretryHarness(deps: HarnessDeps): Harness & TailFileHarness {
   const prepareHome = async (spec: LaunchSpec) => homes.prepareHome(spec, await planOf(spec));
   const offered = deps.offered ?? FERRETRY_HARNESS_OFFERED;
   const discover = async (): Promise<HarnessInstall | HarnessMissing> => {
-    // Not offered yet: say so, and let nothing list it. The launch below does not look at this.
+    // Not offered: say so, and let nothing list it.
     if (!offered) return { found: false, reason: FERRETRY_HARNESS_NOT_OFFERED };
     // Built in: it is `fy` itself. Nothing is spawned to find out; the path is only looked up, and a daemon that cannot place it
     // still reports the harness found (the launch is what refuses, in one sentence).
@@ -104,6 +104,8 @@ export function ferretryHarness(deps: HarnessDeps): Harness & TailFileHarness {
     return { found: true, binary: fy ?? kernel.identity.binaries.client, version: deps.version(), source: 'builtin' };
   };
   const launch = async (spec: LaunchSpec, runner: Runner, env: RunSpec['env'], resume?: string) => {
+    // The last door: a start that waited in the line was decided before the agent was held back.
+    if (!offered) throw new LaunchRefusal(FERRETRY_HARNESS_NOT_OFFERED);
     if (spec.harness !== key) throw new LaunchRefusal(`This launch is not for ${FERRETRY_FACTS[mode].displayName}`);
     if (spec.credential !== undefined) throw new LaunchRefusal(SUBSCRIPTION_REFUSAL);
     if (spec.effort !== undefined && !(FERRETRY_EFFORTS as readonly string[]).includes(spec.effort))
