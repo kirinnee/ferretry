@@ -1858,72 +1858,90 @@ describe('the worklet reader: a late block is judged by the audio time it was ca
       expect(units).toHaveLength(0);
     });
 
-    test("the page's own environment loads the worklet by the loader the entry gave, under the policy, and logs the reader", async () => {
-      const real = {
-        audioContext: (globalThis as { AudioContext?: unknown }).AudioContext,
-        workletNode: (globalThis as { AudioWorkletNode?: unknown }).AudioWorkletNode,
-        document: (globalThis as { document?: unknown }).document,
-        storage: Object.getOwnPropertyDescriptor(globalThis, 'localStorage'),
-      };
-      const added: string[] = [];
-      const nodes: { name: string; options: unknown }[] = [];
-      const lines: string[] = [];
-      Object.defineProperty(globalThis.navigator, 'mediaDevices', {
-        configurable: true,
-        value: { getUserMedia: async () => ({ getTracks: () => [] }) as unknown as MediaStream },
-      });
-      Object.defineProperty(globalThis, 'localStorage', {
-        configurable: true,
-        value: { getItem: (key: string) => (key === 'fy-voice-reader' ? 'worklet' : null) },
-      });
-      (globalThis as { AudioContext?: unknown }).AudioContext = class {
-        sampleRate = 16_000;
-        currentTime = 0;
-        state = 'running';
-        destination = {};
-        audioWorklet = { addModule: async (url: string) => void added.push(url) };
-        createMediaStreamSource() {
-          return { connect: () => undefined, disconnect: () => undefined };
+    test.each([
+      ['the switch says worklet', { getItem: (key: string) => (key === 'fy-voice-reader' ? 'worklet' : null) }, true],
+      [
+        "the page's storage is refused: the browser's engine decides (not Chromium here)",
+        {
+          getItem: () => {
+            throw new Error('storage is refused');
+          },
+        },
+        false,
+      ],
+    ] as const)(
+      "the page's own environment, and %s: the loader the entry gave, under the policy, and the reader is logged",
+      async (_name, storage, worklet) => {
+        const real = {
+          audioContext: (globalThis as { AudioContext?: unknown }).AudioContext,
+          workletNode: (globalThis as { AudioWorkletNode?: unknown }).AudioWorkletNode,
+          document: (globalThis as { document?: unknown }).document,
+          storage: Object.getOwnPropertyDescriptor(globalThis, 'localStorage'),
+        };
+        const added: string[] = [];
+        const nodes: { name: string; options: unknown }[] = [];
+        const lines: string[] = [];
+        Object.defineProperty(globalThis.navigator, 'mediaDevices', {
+          configurable: true,
+          value: { getUserMedia: async () => ({ getTracks: () => [] }) as unknown as MediaStream },
+        });
+        Object.defineProperty(globalThis, 'localStorage', {
+          configurable: true,
+          value: storage,
+        });
+        (globalThis as { AudioContext?: unknown }).AudioContext = class {
+          sampleRate = 16_000;
+          currentTime = 0;
+          state = 'running';
+          destination = {};
+          audioWorklet = { addModule: async (url: string) => void added.push(url) };
+          createMediaStreamSource() {
+            return { connect: () => undefined, disconnect: () => undefined };
+          }
+          createGain() {
+            return { gain: { value: 1 }, connect: () => undefined };
+          }
+          async close() {}
+        };
+        (globalThis as { AudioWorkletNode?: unknown }).AudioWorkletNode = class {
+          port = { onmessage: null };
+          constructor(_context: unknown, name: string, options: unknown) {
+            nodes.push({ name, options });
+          }
+          connect() {}
+          disconnect() {}
+        };
+        (globalThis as { document?: unknown }).document = {
+          visibilityState: 'visible',
+          addEventListener: () => undefined,
+          removeEventListener: () => undefined,
+        };
+        provideMicWorklet(
+          async () => '/assets/mic-worklet-abc123.js',
+          line => void lines.push(line),
+        );
+        const mic = browserMic(undefined, encoder);
+        try {
+          await mic.start(() => undefined, 'clean', FAILED);
+          expect(added).toEqual(worklet ? ['/assets/mic-worklet-abc123.js'] : []);
+          expect(nodes.map(node => node.name)).toEqual(worklet ? ['fy-mic'] : []);
+          expect(lines).toEqual(
+            worklet
+              ? ['voice microphone reader: worklet']
+              : ["voice microphone reader: script (this browser's engine is not Chromium)"],
+          );
+        } finally {
+          mic.stop();
+          provideMicWorklet(undefined);
+          (globalThis as { AudioContext?: unknown }).AudioContext = real.audioContext;
+          (globalThis as { AudioWorkletNode?: unknown }).AudioWorkletNode = real.workletNode;
+          (globalThis as { document?: unknown }).document = real.document;
+          if (real.storage === undefined) Reflect.deleteProperty(globalThis, 'localStorage');
+          else Object.defineProperty(globalThis, 'localStorage', real.storage);
+          Reflect.deleteProperty(globalThis.navigator, 'mediaDevices');
         }
-        createGain() {
-          return { gain: { value: 1 }, connect: () => undefined };
-        }
-        async close() {}
-      };
-      (globalThis as { AudioWorkletNode?: unknown }).AudioWorkletNode = class {
-        port = { onmessage: null };
-        constructor(_context: unknown, name: string, options: unknown) {
-          nodes.push({ name, options });
-        }
-        connect() {}
-        disconnect() {}
-      };
-      (globalThis as { document?: unknown }).document = {
-        visibilityState: 'visible',
-        addEventListener: () => undefined,
-        removeEventListener: () => undefined,
-      };
-      provideMicWorklet(
-        async () => '/assets/mic-worklet-abc123.js',
-        line => void lines.push(line),
-      );
-      const mic = browserMic(undefined, encoder);
-      try {
-        await mic.start(() => undefined, 'clean', FAILED);
-        expect(added).toEqual(['/assets/mic-worklet-abc123.js']);
-        expect(nodes.map(node => node.name)).toEqual(['fy-mic']);
-        expect(lines).toEqual(['voice microphone reader: worklet']);
-      } finally {
-        mic.stop();
-        provideMicWorklet(undefined);
-        (globalThis as { AudioContext?: unknown }).AudioContext = real.audioContext;
-        (globalThis as { AudioWorkletNode?: unknown }).AudioWorkletNode = real.workletNode;
-        (globalThis as { document?: unknown }).document = real.document;
-        if (real.storage === undefined) Reflect.deleteProperty(globalThis, 'localStorage');
-        else Object.defineProperty(globalThis, 'localStorage', real.storage);
-        Reflect.deleteProperty(globalThis.navigator, 'mediaDevices');
-      }
-    });
+      },
+    );
 
     test("no block one second after the start, with the context running: today's reader takes over", async () => {
       const { f, units } = await open();
