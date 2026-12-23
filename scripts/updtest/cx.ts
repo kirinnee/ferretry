@@ -252,6 +252,13 @@ if (existsSync(peekFile)) console.log(`\nPANE VIEW (first 60 lines of ${peekFile
 console.log(`\nVERDICT: ${code === 0 ? 'all SEEN' : 'FAULT REPRODUCED: ' + rows.filter(r => r.verdict !== 'SEEN').length + ' of ' + rows.length + ' not seen'}; daemon log ${LOGS} and ${HOME}/logs/fyd.log`);
 peeking = false;
 await peek;
+{
+  // the daemon's own explanation of a first turn that did not get in (its log line, in full)
+  const logFile = join(HOME, 'logs', 'fyd.log');
+  const hits = (existsSync(logFile) ? readFileSync(logFile, 'utf8') : '').split('\n').filter(l => /did not get into its pane|could not be typed/iu.test(l));
+  console.log(`\nDAEMON LOG: ${hits.length} line(s) about a first turn that did not get into its pane (${logFile})`);
+  for (const l of hits.slice(0, 8)) console.log(l.slice(0, 1200));
+}
 const down = await stopDaemon('SIGTERM');
 say(`stopped: ${JSON.stringify(down)}`);
 model.stop(true);
