@@ -1347,6 +1347,19 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           1000,
         );
         rig.log(`mcp schemas: ${flat(readFileSync(out1, 'utf8')).slice(0, 3500)}`);
+        const acc = await rig.fy(m, [
+          'account',
+          'add',
+          'gh-test',
+          '--label',
+          'GitHub test',
+          '--tool',
+          'gh',
+          '--host',
+          'localhost',
+          '--no-password',
+        ]);
+        rig.log(`account add: exit ${acc.code} ${flat(acc.out + acc.err).slice(0, 300)}`);
         const stepsFile = process.argv.includes('--steps')
           ? process.argv[process.argv.indexOf('--steps') + 1]
           : undefined;
