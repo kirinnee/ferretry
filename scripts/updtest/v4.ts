@@ -88,12 +88,12 @@ const bootV4 = async (tag: string): Promise<boolean> => {
   const { openSync, closeSync, mkdirSync } = await import('node:fs');
   mkdirSync(join(U, 'logs'), { recursive: true });
   const fd = openSync(log, 'w');
-  const child = Bun.spawn(['setsid', join(cb, 'fyd')], { cwd: PROJ, env: { ...envFor(), FY_CLAUDE_BIN: join(BIN, 'claude') }, stdin: 'ignore', stdout: fd, stderr: fd });
+  const child = Bun.spawn(['setsid', join(cb, 'fyd'), '--port', PORT], { cwd: PROJ, env: { ...envFor(), FY_CLAUDE_BIN: join(BIN, 'claude') }, stdin: 'ignore', stdout: fd, stderr: fd });
   child.unref();
   closeSync(fd);
   writeFileSync(join(U, 'daemon.pid'), `${child.pid}\n`);
   say(`started the v4 fyd as pid ${child.pid}; log ${log}`);
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 40; i++) {
     const st = F(['daemon', 'status']);
     if (st.code === 0 && /serving|running|ready/i.test(st.out + st.err)) return true;
     if (!existsSync(`/proc/${child.pid}`)) { console.log(`daemon exited: ${readFileSync(log, 'utf8').slice(-600)}`); return false; }
