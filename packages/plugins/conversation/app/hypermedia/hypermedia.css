@@ -26,16 +26,6 @@
   margin-inline-start: -1.5em;
 }
 
-/* The text of a message whose document is on its way (`plain-fallback.tsx`): the document's type, so the first words of a live reply do
-   not show in the code face and then change. */
-.fy-hm > pre.fy-hm-awaited {
-  font-family: var(--hm-font, var(--font-prose));
-  font-feature-settings: inherit;
-  font-size: var(--md-font-size);
-  line-height: var(--md-leading);
-  margin: 0;
-}
-
 /* A diagram's source when nothing can draw it (`mermaid-slot.tsx`): wrapped, never sideways. Quiet by size and ink, never by `opacity`: a
    dimmed line is a contrast failure the theme audit measured (4.16:1). */
 .fy-hm .dh-doc .fy-hm-note {
