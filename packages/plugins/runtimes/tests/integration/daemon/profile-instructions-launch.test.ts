@@ -170,4 +170,32 @@ describe('a ferret on a runtime whose profile names instruction items', () => {
     expect(memory).toContain('does-not-exist');
     expect(memory.toLowerCase()).toContain('could not read');
   });
+
+  it("gives a ferret started on ANOTHER runtime that runtime's own profile rules only, as a helper does", async () => {
+    await writeConfig('instructions/other-rule.yaml', yamlText('OTHER-RULE Answer in Spanish. END-OF-OTHER-RULES'));
+    await writeConfig('profiles/other.yaml', 'contents:\n  - instructions/other-rule\n');
+    await writeConfig('runtimes/claude-other.yaml', 'login: claude-login\nprofile: other\n');
+
+    const memory = await memoryOf(await start('claude-other'));
+
+    expect(occurrences(memory, 'OTHER-RULE Answer in Spanish.')).toBe(1);
+    expect(memory.trimEnd().endsWith('END-OF-OTHER-RULES')).toBe(true);
+    expect(memory).not.toContain('PERSON-RULE');
+  });
+
+  it('gives a ferret switched to another runtime the rules of the new profile and none of the old', async () => {
+    await writeConfig('profiles/person.yaml', 'contents:\n  - instructions/person-style\n');
+    const id = await start('claude-default');
+    expect(await memoryOf(id)).toContain(STYLE);
+
+    const moved = await daemon.call('POST', `/v1/ferrets/${id}/move`, { agent: 'claude-other', conversation: 'fresh' });
+    expect(moved.status, moved.text).toBeLessThan(300);
+    const memory = await eventually(
+      async () => await memoryOf(id),
+      text => text.includes('OTHER-RULE'),
+    );
+
+    expect(memory).toContain('OTHER-RULE Answer in Spanish.');
+    expect(memory).not.toContain(STYLE);
+  });
 });

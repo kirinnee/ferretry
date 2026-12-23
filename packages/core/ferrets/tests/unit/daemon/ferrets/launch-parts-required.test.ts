@@ -133,6 +133,28 @@ describe('a required launch-part source', () => {
     expect(f.harness.launched[0]?.parts).toEqual([{ kind: 'instruction', id: 'i', text: 'hello' }]);
   });
 
+  test('one copy of an instruction text two sources hold: the LAST stands, the order of the rest is kept', async () => {
+    const f = fixture([
+      answering([
+        { kind: 'instruction', id: 'lessons-global', text: 'Never merge a PR yourself.\n' },
+        { kind: 'instruction', id: 'other', text: 'Other words.' },
+      ]),
+      answering([
+        { kind: 'compact', at: 1 },
+        { kind: 'instruction', id: 'profile-merge', text: 'Never merge a PR yourself.' },
+      ]),
+    ]);
+
+    const started = await f.service.start({ folder: '/work', by: 'owner' }, PERSON_ORIGIN);
+
+    expect(started.ok).toBe(true);
+    expect(f.harness.launched[0]?.parts).toEqual([
+      { kind: 'instruction', id: 'other', text: 'Other words.' },
+      { kind: 'compact', at: 1 },
+      { kind: 'instruction', id: 'profile-merge', text: 'Never merge a PR yourself.' },
+    ]);
+  });
+
   test('a required source that answers is used like any other', async () => {
     const f = fixture([{ required: true, parts: async () => [{ kind: 'compact', at: 200_000 }] }]);
 

@@ -296,6 +296,11 @@ profile (`selectedComponents`); instructions need no harness-specific form, so t
 - **Order**: Ferretry's own sections, then every plugin's parts (Lessons' included), then the profile's items last (contribution
   order 90; the default is 50). Inside the profile: its layers' order, a `profile/<base>` layer expanded where it stands, an item
   named twice once, a text that two items hold once.
+- **Once, whoever holds the words**: Ferrets keeps ONE copy of an instruction text that two sources hold (a profile item whose
+  text is also in the Global lessons document, say): the LAST one stands, so the person's own rules keep their place at the end
+  (`instructionsOnce`, `launch-preparation.ts`).
+- **A switch of runtime and a helper**: a launch reads the profile of the runtime the ferret's record names NOW, so a ferret moved
+  to another runtime gets the new profile's rules and none of the old, and a helper gets its own runtime's.
 - **Which harness**: an item with no `harness:` goes to every harness; `harness: claude` or `codex` only to that harness. The
   built-in agent and every harness Runtimes has no word for get the generic items.
 - **The built-in `ferretry-work-alone`** text arrives when the profile names it and the person wrote no item of that name.
