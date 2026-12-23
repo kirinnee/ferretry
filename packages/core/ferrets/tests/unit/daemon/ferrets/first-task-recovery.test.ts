@@ -193,10 +193,12 @@ describe('recoverFirstTurn: the service decides, the ledger admits', () => {
     expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('unreadable');
     answering(w, { standing: 'unclaimed', prompt: 'Build the thing.', instruction: POINTER }, 'perform');
     expect(await w.service.recoverFirstTurn('mw7bp88g-0000ffff' as FerretId, w.runner)).toBe('not-running');
+    const session = w.ports.session;
+    (w.ports as { session: unknown }).session = { ...session, firstTurnRecovery: undefined };
+    expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('unavailable');
+    (w.ports as { session: unknown }).session = session;
     await w.service.stop(id, 'now');
     expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('not-running');
-    (w.ports as { session: unknown }).session = { ...w.ports.session, firstTurnRecovery: undefined };
-    expect(await w.service.recoverFirstTurn(id, w.runner)).toBe('unavailable');
     expect(w.runner.deliveries).toHaveLength(typed);
   });
 
