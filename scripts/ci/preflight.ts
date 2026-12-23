@@ -729,7 +729,10 @@ const main = async (): Promise<number> => {
     // A red group is run once more, alone, with the same bunfig and flags; BOTH results are printed (rules and refusals: rerun-alone.ts).
     const again = new Map<string, string>();
     for (const g of [...failed]) {
-      const out = rerunAlone({ tier, group: g, consoleLog: `coverage/preflight/${tier}-${g}.log` }, redGroups.length);
+      const out = rerunAlone(
+        { tier, group: g, consoleLog: `coverage/preflight/${tier}-${g}.log`, env: childEnv() },
+        redGroups.length,
+      );
       console.log(
         `${out.verdict.kind === 'green-alone' ? '🔁' : '❌'} ${tier} group ${g}, run again alone:\n   ${out.verdict.words}`,
       );
