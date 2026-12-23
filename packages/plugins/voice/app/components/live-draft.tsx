@@ -28,7 +28,7 @@ type DraftRow = Pick<ConversationRowEntry, 'send'> &
 export const NOT_IN_CHAT_LABEL = 'Not in the chat yet';
 
 /** How long a sent line may wait for its message before it says so. */
-export const NOT_IN_CHAT_AFTER_MS = 30_000;
+export const NOT_IN_CHAT_AFTER_MS = 60_000;
 
 /** The clock of the machine and of this device can differ: a message this much before the line began still counts as after it. */
 const CLOCK_SLACK_MS = 30_000;
@@ -42,7 +42,8 @@ const wordsOf = (text: string): string => squash(readVoiceMessage(text)?.words ?
  * The lines whose message is in the chat, by turn.
  *
  * A line is its message's when (1) the chat row IS that send (its send id is the line's) or the daemon's ledger holds that send,
- * or (2) a message of the person's own, with the line's words, was written no earlier than the line began. The second is what keeps
+ * or (2) a message of the person's own, with the line's words, was written no earlier than the line began (even one the chat tied to a
+ * send whose `sent` word this screen never saw). The second is what keeps
  * a line from staying for good when the first cannot be proved: a `sent` word that never reached this screen (two sentences fast, a
  * moved or reloaded page), a harness whose row the chat cannot tie to the send, or a send the ledger does not list.
  * One message takes ONE line (the same sentence said twice is two lines and two messages), taken in the order the lines began.
@@ -54,6 +55,8 @@ export const landedTurns = (
 ): ReadonlySet<number> => {
   const landed = new Set<number>();
   const taken = new Set<number>();
+  /** The lines already tied to their own row by send id: that row is theirs, and they take no second one by words. */
+  const tied = new Set<number>();
   const ordered = drafts.filter(draft => draft.notSent === undefined).toSorted((a, b) => a.turn - b.turn);
   for (const draft of ordered) {
     const { sendId } = draft;
@@ -61,10 +64,13 @@ export const landedTurns = (
     const at = rows.findIndex(row => row.send?.sendId === sendId);
     if (at !== -1) {
       landed.add(draft.turn);
+      tied.add(draft.turn);
       taken.add(at);
     } else if (sends.some(send => send.sendId === sendId)) landed.add(draft.turn);
   }
   for (const draft of ordered) {
+    // Words still being heard, or held for more, are not a sent message: only a line the machine has made final (or sent) can land by its words.
+    if (tied.has(draft.turn) || draft.held === true || (!draft.final && draft.sendId === undefined)) continue;
     if (draft.text === '' || draft.seenAt === undefined) continue;
     const words = squash(draft.text);
     const from = draft.seenAt - CLOCK_SLACK_MS;
@@ -73,7 +79,8 @@ export const landedTurns = (
         !taken.has(index) &&
         row.kind === 'user' &&
         row.peer === undefined &&
-        row.send === undefined &&
+        // A row tied to a send counts only when that send is this turn's (`<streamId>:<turn>`), never some other message with the same words.
+        (row.send === undefined || row.send.sendId.endsWith(`:${draft.turn}`)) &&
         row.at !== undefined &&
         row.at >= from &&
         row.text !== undefined &&

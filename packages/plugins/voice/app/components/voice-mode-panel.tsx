@@ -452,8 +452,9 @@ export function VoiceModeSession({
       if (next === draftState) return;
       draftState = next;
       if (!disposed) {
-        noteRejected(next.drafts);
-        setDrafts(next.drafts.map(stamp));
+        const shown = next.drafts.map(stamp);
+        noteRejected(shown);
+        setDrafts(shown);
       }
     };
     /** Whether the machine had a turn open and unanswered at its last snapshot: what a restart takes with it. */
