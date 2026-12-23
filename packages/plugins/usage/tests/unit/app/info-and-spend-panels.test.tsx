@@ -2,7 +2,6 @@ import { describe, expect, it } from 'bun:test';
 import type { UsageFeedView } from '../../../contract/index.ts';
 import { DaemonUsageStore, daemonUsagePort } from '../../../app/lib/usage-store.ts';
 import { FerretUsageInfoPanel } from '../../../app/shell/info-usage.tsx';
-import { SpendTodayPanel, spendDollars } from '../../../app/shell/spend-today.tsx';
 import { FerretWorkspaceActionsProvider } from '@ferretry/app';
 import { interact, mount } from '@ferretry/app/testing';
 import { rawResponse, rawRow } from './support/analytics-rows.ts';
@@ -371,42 +370,5 @@ describe('usage#0 Info › Usage panel (ferret.side)', () => {
     } finally {
       await none.unmount();
     }
-  });
-});
-
-describe('usage#1 Spend today tile (daemon.status)', () => {
-  const NOW_DAY = (): Date => new Date('2026-10-16T12:00:00.000Z');
-
-  it('shows today’s priced spend in dollars, linking to Insights', async () => {
-    const client = fakeClient({
-      'GET /v1/usage/insights': () =>
-        rawResponse([rawRow({ id: 'a', day: '2026-10-16', equivalentApiCostUsdMicros: 3_750_000 })]),
-    });
-    const view = await mount(<SpendTodayPanel client={client} now={NOW_DAY} />);
-    try {
-      expect(text(view.container)).toContain('Spend today');
-      expect(text(view.container)).toContain('$3.75');
-      expect(text(view.container)).toContain('this machine');
-    } finally {
-      await view.unmount();
-    }
-  });
-
-  it('draws a dash and “not available” when the machine does not answer', async () => {
-    const view = await mount(
-      <SpendTodayPanel client={refusingClient(503, 'daemon_unreachable', 'offline')} now={NOW_DAY} />,
-    );
-    try {
-      expect(text(view.container)).toContain('—');
-      expect(text(view.container)).toContain('not available');
-    } finally {
-      await view.unmount();
-    }
-  });
-
-  it('says a zero day and a hundred-dollar day the way the tile always did', () => {
-    expect(spendDollars(0)).toBe('$0');
-    expect(spendDollars(12.5)).toBe('$12.50');
-    expect(spendDollars(250.4)).toBe('$250');
   });
 });

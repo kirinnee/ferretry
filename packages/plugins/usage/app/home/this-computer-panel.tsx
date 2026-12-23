@@ -1,0 +1,75 @@
+/**
+ * `home.today:computer`: "This computer" on a computer's first page: how busy it is and how much memory and disk is free.
+ *
+ * ONE read of `GET /v1/usage/system` when the page opens and one more each time it is shown again; System's own polling stays on
+ * System. Whether a fact is a problem is the daemon's own decision (`tilesOf` reads it), never a limit chosen here. A figure that
+ * was not read is "not known". A daemon that refuses the route has no card at all.
+ */
+import { FactRow, HomeCard } from '@ferretry/app';
+import { useDocumentVisible } from '@ferretry/app/ui';
+import { useEffect, useState } from 'react';
+import type { SystemView } from '../../contract/index.ts';
+import { fetchSystem } from '../features/system/system-api.ts';
+import { type Tile, tilesOf } from '../features/system/system-model.ts';
+import { callRefusal, daemonInsightsSystemPath, type UsageClient, useDaemonConnection } from '../shell.ts';
+
+type Read =
+  | { readonly kind: 'reading' }
+  | { readonly kind: 'ready'; readonly view: SystemView }
+  /** The machine did not answer this time: the facts are not known. */
+  | { readonly kind: 'unknown' }
+  /** The daemon refuses the route (too old, or this device may not read it): no card. */
+  | { readonly kind: 'refused' };
+
+const NOT_KNOWN = 'not known';
+
+interface Fact {
+  readonly label: string;
+  readonly value: string;
+  readonly tone?: 'warn';
+}
+
+const factOf = (tile: Tile | undefined, label: string, say: (value: string) => string): Fact => {
+  if (tile === undefined || tile.value === 'Not known') return { label, value: NOT_KNOWN };
+  return { label, value: say(tile.value), ...(tile.problem ? { tone: 'warn' as const } : {}) };
+};
+
+/** "38% busy", "25 GB free", "412 GB free": the three facts, in the words the page uses. */
+export function computerFacts(view: SystemView | undefined): readonly Fact[] {
+  const tiles = view === undefined ? [] : tilesOf(view);
+  const tile = (id: Tile['id']): Tile | undefined => tiles.find(entry => entry.id === id);
+  return [
+    factOf(tile('load'), 'Processor', value => `${value} busy`),
+    factOf(tile('memory'), 'Memory', value => value),
+    factOf(tile('disk'), 'Disk', value => value),
+  ];
+}
+
+export function ThisComputerPanel({ client }: { readonly client: UsageClient }) {
+  const connection = useDaemonConnection();
+  const visible = useDocumentVisible();
+  const [read, setRead] = useState<Read>({ kind: 'reading' });
+  useEffect(() => {
+    if (!visible) return undefined;
+    const controller = new AbortController();
+    fetchSystem(client, controller.signal).then(
+      view => {
+        if (!controller.signal.aborted) setRead({ kind: 'ready', view });
+      },
+      (error: unknown) => {
+        if (controller.signal.aborted) return;
+        const refusal = callRefusal(error);
+        const refused = refusal !== undefined && (refusal.status === 404 || refusal.status === 403);
+        // A failed read keeps what was known; with nothing known the facts say "not known".
+        setRead(held => (held.kind === 'ready' ? held : { kind: refused ? 'refused' : 'unknown' }));
+      },
+    );
+    return () => controller.abort();
+  }, [client, visible]);
+  if (read.kind === 'reading' || read.kind === 'refused') return null;
+  return (
+    <HomeCard title="This computer" link={{ label: 'System', to: daemonInsightsSystemPath(connection.daemonId) }}>
+      <FactRow facts={computerFacts(read.kind === 'ready' ? read.view : undefined)} />
+    </HomeCard>
+  );
+}

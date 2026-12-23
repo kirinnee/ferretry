@@ -14,6 +14,9 @@ import { ContextPanel } from './features/context/context-panel.tsx';
 import { TimeActionsRow } from './features/time/time-actions-row.tsx';
 import { TimePanel } from './features/time/time-panel.tsx';
 import { DeviceTimeZone } from './features/device-time-zone.tsx';
+import { PausedPanel } from './home/paused-panel.tsx';
+import { SpentTodayPanel } from './home/spent-today-panel.tsx';
+import { ThisComputerPanel } from './home/this-computer-panel.tsx';
 import { BudgetMeter } from './features/settings/budget-meter.tsx';
 import { forgetUsageOf, holdUsageStore } from './lib/forget-usage.ts';
 import { daemonUsagePort } from './lib/usage-store.ts';
@@ -27,7 +30,6 @@ import {
   ModelPricingTab,
   PerformanceTab,
   QuotaPanel,
-  SpendTodayPanel,
 } from './views.tsx';
 
 /**
@@ -65,7 +67,9 @@ const half = implementApp(manifest, {
           }),
         usage: ({ subject }) =>
           createElement(FerretUsageInfoPanel, { client, store: usage, ...(subject === undefined ? {} : { subject }) }),
-        'spend-today': () => createElement(SpendTodayPanel, { client }),
+        spent: () => createElement(SpentTodayPanel, { client }),
+        computer: () => createElement(ThisComputerPanel, { client }),
+        paused: () => createElement(PausedPanel, { client }),
         // `logins.login-meter`: Logins' card hands the budget the list carries; this draws its meter.
         'login-budget': (props: PanelProps & Partial<LoginMeterSlotProps>) =>
           props.budget === undefined
