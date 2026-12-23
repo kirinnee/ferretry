@@ -48,7 +48,7 @@ import type {
   Log,
   StatePort,
 } from '../../contract/index.ts';
-import { judgeLoosening } from '../../contract/define.ts';
+import { judgeHeldForAgents, judgeLoosening } from '../../contract/define.ts';
 import { StoreDamagedError } from '../state/errors.ts';
 import type { HostFs } from '../state/host-fs.ts';
 import { createStatePort } from '../state/state-port.ts';
@@ -135,6 +135,12 @@ export interface ConfigWriteOptions {
    * owner. Absent, or false: they are held (NN2). It is never asked for an edit that adds none.
    */
   readonly judgeSecretAdds?: (sentences: readonly string[]) => boolean;
+  /**
+   * Set by `ConfigPort.writeAsCaller` ONLY, as `judgeSecretAdds` is: answers whether the ambient call is a PERSON. Asked
+   * only when the def holds something for agents (`heldForAgents`) in this edit; anything but a clear yes (a ferret's
+   * credential, a job, a standing that is gone) is an agent, so the edit is held.
+   */
+  readonly judgeCallerIsPerson?: () => boolean;
   /**
    * The plugin's OWN write (`kernel.config.write`): an edit that adds a `${secret:NAME}` reference is held for the
    * owner, and neither Gate's judge nor anything else confirms it (NN2). The owner's writer never sets it.
@@ -232,6 +238,7 @@ export interface ConfigFilesOptions {
     readonly removal: boolean;
     readonly sentences: readonly string[];
     readonly secretAdd?: true;
+    readonly agentCall?: true;
   }) => boolean;
 }
 
@@ -845,6 +852,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
           byPlugin: true,
           judge: ownJudge(pluginId, () => pathOf(pluginId, def as ConfigDef, name)),
           judgeSecretAdds: ownerJudge(pluginId, () => pathOf(pluginId, def as ConfigDef, name)),
+          judgeCallerIsPerson: personJudge(pluginId, () => pathOf(pluginId, def as ConfigDef, name)),
           ...(writeOptions.ifMatch === undefined ? {} : { ifMatch: writeOptions.ifMatch }),
         };
         return writeOutcome(
@@ -968,6 +976,35 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     return read.ok ? [read.value, text] : [text];
   };
 
+  /** The judge of who calls, for a def's `heldForAgents`: no passkey, only whether the ambient call is a person. */
+  const personJudge = (plugin: string, path: () => string) => (): boolean =>
+    options.judge?.({ plugin, path: path(), removal: false, sentences: [], agentCall: true }) === true;
+
+  /**
+   * What a def holds for an AGENT (`heldForAgents`) in this edit. Asked, always, of a write by an agent's credential
+   * (`byAgent`) and of a whole text over a file with something waiting (`always`); of a plugin's `writeAsCaller` only when
+   * the ambient call is not a person (a ferret's own credential through the plugin's route, a job, anything undetermined).
+   * Never of the owner's own write or of a plugin's write that carries no caller. The caller is asked only when the def has
+   * something to say, so every other def is judged as before.
+   */
+  const heldForAgentsOf = (
+    def: ConfigDef,
+    before: unknown,
+    after: unknown,
+    writeOptions: ConfigWriteOptions,
+    always: boolean,
+  ): readonly string[] => {
+    const sentences = judgeHeldForAgents(def, before, after);
+    if (sentences.length === 0) return [];
+    if (always || writeOptions.byAgent === true) return sentences;
+    if (writeOptions.judgeCallerIsPerson === undefined) return [];
+    try {
+      return writeOptions.judgeCallerIsPerson() === true ? [] : sentences;
+    } catch {
+      return sentences;
+    }
+  };
+
   /** A plugin's own write: Gate's judge, never a confirmation of its own. */
   const ownJudge =
     (plugin: string, path: () => string) =>
@@ -1057,7 +1094,11 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
       unchanged || !(untrustedWrite(writeOptions) || wholeOverWaiting)
         ? []
         : addedSecretReferenceSentences(before, checked.value);
-    const other = unchanged ? [] : judgeLoosening(def, before, checked.value);
+    // What a def holds for an AGENT (`heldForAgents`: a program that would start in every new ferret) is asked of an agent's
+    // write, and of a whole text over a file with something waiting, as the references above are: the owner's own write and
+    // a plugin's own write on the owner's behalf are never asked it, so their paths need no passkey they did not need.
+    const program = unchanged ? [] : heldForAgentsOf(def, before, checked.value, writeOptions, wholeOverWaiting);
+    const other = unchanged ? [] : [...judgeLoosening(def, before, checked.value), ...program];
     const loosens = [...other, ...added];
     // The caller's own write only (`judgeSecretAdds`): a secret reference goes into effect when the ambient call is the
     // owner, and the owner's yes covers ONLY a reference the caller's edit introduces. A reference that is in neither the
@@ -1290,7 +1331,8 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     const unchanged = digest(effectiveText) === inEffect?.etag;
     const added =
       unchanged || !untrustedWrite(writeOptions) ? [] : addedSecretReferenceSentences(before, effective.value);
-    const other = unchanged ? [] : judgeLoosening(def, before, effective.value);
+    const program = unchanged ? [] : heldForAgentsOf(def, before, effective.value, writeOptions, false);
+    const other = unchanged ? [] : [...judgeLoosening(def, before, effective.value), ...program];
     const loosens = [...other, ...added];
     // The owner's yes to a secret reference covers ONLY a reference the patch itself introduces: one the held version
     // already names (a ferret's) is not the caller's to confirm, and keeps the whole patch waiting with the held edit.

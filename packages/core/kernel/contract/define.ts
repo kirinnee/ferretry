@@ -393,6 +393,24 @@ export function judgeLoosening<Shape>(
   }
 }
 
+/**
+ * The judgement a def's `heldForAgents` makes, where a throw is a hold: what an AGENT's write, or a text that arrived on
+ * disk unacknowledged (a hand edit, a copied file), adds for the owner to read. Never asked of the owner's own write or of
+ * a plugin's own write, and never of a removal (`after` is always there).
+ */
+export function judgeHeldForAgents<Shape>(
+  def: { heldForAgents?(before: Shape | undefined, after: Shape): readonly string[] },
+  before: Shape | undefined,
+  after: Shape,
+): readonly string[] {
+  if (def.heldForAgents === undefined) return [];
+  try {
+    return def.heldForAgents(before, after);
+  } catch {
+    return ['This edit could not be judged, so it waits for the owner.'];
+  }
+}
+
 interface ConfigBase<Shape> {
   readonly kind: 'config';
   readonly schema: z.ZodType<Shape>;
@@ -400,6 +418,14 @@ interface ConfigBase<Shape> {
   readonly axis: CapabilityAxis;
   /** Method syntax on purpose: bivariant, so a typed `defineConfig` result is a `ConfigDef` (lead decision 4). */
   loosens(before: Shape | undefined, after: Shape | undefined): readonly string[];
+  /**
+   * What an AGENT's write of this file, or a text that arrived on disk and nobody acknowledged (a hand edit, a copied
+   * file), is HELD for the owner for, in words; empty when it holds nothing. Asked ONLY for those: the owner's own write
+   * (the app, `fy`, `PUT /v1/config/file`), a plugin's own write on the owner's behalf (an install, an import) and a
+   * removal are never asked, so a def whose owner paths must stay as they are (no passkey, no prompt) says its hold here
+   * and keeps `loosens: neverLoosens`. Method syntax on purpose, as `loosens`.
+   */
+  heldForAgents?(before: Shape | undefined, after: Shape): readonly string[];
   /**
    * What a file that checks says is "not active yet": a key it may still NAME (so no file is refused) that nothing acts on.
    * `fy config check` shows each sentence as a warning on that file. Given the file as written, before defaults; never throws.
@@ -457,6 +483,7 @@ export function defineConfig<Shape>(spec: {
    * throws on it is held for the owner (`judgeLoosening`), so an older inline one fails closed.
    */
   loosens(before: Shape | undefined, after: Shape): readonly string[];
+  heldForAgents?(before: Shape | undefined, after: Shape): readonly string[];
   notes?(written: unknown): readonly string[];
   readonly personOnly?: true;
   readonly credentialRecords?: true;
@@ -468,6 +495,7 @@ export function defineConfig<Shape>(spec: {
   readonly schema: z.ZodType<Shape>;
   readonly axis: CapabilityAxis;
   loosens(before: Shape | undefined, after: Shape): readonly string[];
+  heldForAgents?(before: Shape | undefined, after: Shape): readonly string[];
   notes?(written: unknown): readonly string[];
   readonly personOnly?: true;
   readonly credentialRecords?: true;

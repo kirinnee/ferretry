@@ -10,7 +10,7 @@ import {
   STEP_UP_ACTS,
 } from '../../../../contract/index.ts';
 import { CLIENT_HEADER, SESSION_ID_HEADER } from '../../../../daemon/lib/api/admission.ts';
-import { judgeLooseningWrite } from '../../../../daemon/lib/policy/config-judge.ts';
+import { judgeAgentCall, judgeLooseningWrite } from '../../../../daemon/lib/policy/config-judge.ts';
 import {
   ADMIN,
   admit,
@@ -369,5 +369,33 @@ describe('W0-9 an added or changed account default takes effect only on the rout
     const w = world();
     const standing = standingOf(w, atMachine);
     expect(claimEveryCallerProof(standing, STEP_UP_ACTS.approveAccountDefault, `ad_${'a'.repeat(24)}`)).toBe(false);
+  });
+});
+
+describe('the call in progress is a person, for a def that holds something for agents (judgeAgentCall)', () => {
+  const asked = (actor: Actor, standing: CallStanding | undefined): ConfigWriteJudgement => ({
+    plugin: 'mcp',
+    path: 'mcp/tool.yaml',
+    removal: false,
+    sentences: [],
+    agentCall: true,
+    actor,
+    ...(standing === undefined ? {} : { standing }),
+  });
+
+  test('the admin token at the machine, and a relayed one with no proof, are people: nothing is claimed, so no passkey is spent', () => {
+    const w = world();
+    expect(judgeAgentCall(asked('owner-tools', standingOf(w, atMachine)))).toBe('apply');
+    const relayed = standingOf(w, { bearer: ADMIN, arrival: carried(), headers: { [CLIENT_HEADER]: 'cli' } });
+    expect(judgeAgentCall(asked('owner-tools', relayed))).toBe('apply');
+  });
+
+  test('a ferret’s own credential, the Warden, a job with no standing: all hold', () => {
+    const w = world();
+    expect(judgeAgentCall(asked('ferret', standingOf(w, atMachine)))).toBe('hold');
+    expect(judgeAgentCall(asked('warden', standingOf(w, atMachine)))).toBe('hold');
+    expect(judgeAgentCall(asked('owner-tools', undefined))).toBe('hold');
+    const ferret = standingOf(w, { bearer: FERRET_TOKEN, arrival: local(true) });
+    expect(judgeAgentCall(asked('owner-tools', ferret))).toBe('hold');
   });
 });

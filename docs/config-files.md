@@ -1185,6 +1185,19 @@ loosening), because instructions are what a ferret is told and a hook is a shell
 asks for it before anything is written, because a change that is held is not written at all); a hand edit or a file copied onto disk is held like any unacknowledged edit until
 `fy config confirm`.
 
+`mcp/<name>.yaml` (MCP) and `claude-code/hooks/<name>.yaml` (Claude Code) are held for an **agent** the same way, and for the
+same reason: an MCP server is a program (or an address) and a hook is a command, each started in every ferret that uses it. They
+differ from the two above in WHO is held. The owner's ways in are many and must stay as they are (the app's MCP page and Harness
+page, `fy mcp add`, `fy harness claude-code hooks add`, an import, a catalogue or registry install), and a rule in the file's
+`loosens` would put a passkey on each of them from a paired device. So these two keep `loosens: neverLoosens` and say their hold in
+the def's `heldForAgents`, which the kernel asks ONLY of an agent's write (`config_write`, `byAgent`), of a whole text saved over a file
+with something already waiting, and of a text that reached the disk unacknowledged (a hand edit, a copied file, a ferret's shell);
+never of the owner's own write, of a plugin's write on the owner's behalf, or of a removal. A held edit says what will start: the
+command and its arguments, an address's scheme and host only, the NAMES of the environment variables set (never a value), the hook's
+event and command, and where it applies; the Request names the file. A change that only takes hooks, variables or the `everywhere`
+switch away is not held. Files already there stay in effect: a file is judged against its accepted record, so nothing old is held at
+an update. What else in a ferret's reach can start a program and is **not** held, each a declared GAP, is listed below.
+
 `agenda.yaml` also holds `deadlineWarnHours`, which before 5.0 lived in `daemon.json`, out of an agent's reach. It
 only moves when a deadline warning buzzes: no spend and no authority, so an agent may change it.
 
@@ -1246,8 +1259,16 @@ the file.
 
 ## Declared gaps
 
-- The fleet's own files apply as written; a component or profile change is not judged for loosening,
-  because it changes what an agent runs with, which every editor may already change.
+- The fleet's own files apply as written; a component or profile change is not judged for loosening for the
+  OWNER, because it changes what an agent runs with, which every editor may already change. An AGENT's add or change of
+  an MCP server, a Claude Code hook, a Codex hook or an instructions file is held (above).
+- Things in a ferret's reach that can still start a program and are NOT held (each a declared GAP, listed so nobody believes
+  the hold above is whole): a Claude Code or Codex **settings** item (`settings` is the harness's own document, so a
+  `statusLine`, `apiKeyHelper`, `hooks` or `notify` command in it runs; `flags` are held only when they set the permission
+  mode), a **skill** named in `skills/<name>.yaml` (its scripts), a **profile** that pulls any of these in
+  (`profiles/` is `neverLoosens`). An agent with a shell can also write the files by hand today, switch on or off (the
+  kill-switch note: "a kill switch, not a boundary"): a hand edit of an MCP server or a Claude Code hook is held at the next
+  load, not stopped.
 - A reviewed change in the app is made against the configuration IN EFFECT. If `machine.yaml` holds a
   loosening that is waiting, a change saved from the app that still loosens waits with it (rule 3); one that loosens
   nothing takes effect and drops the waiting edit — confirm or revert it first.

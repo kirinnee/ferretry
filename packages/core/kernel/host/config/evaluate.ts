@@ -19,7 +19,7 @@
  * Pure: the caller reads the file and the accepted record, and stores the next record.
  */
 import type { AnyConfigDef as ConfigDef } from './claims.ts';
-import { judgeLoosening } from '../../contract/define.ts';
+import { judgeHeldForAgents, judgeLoosening } from '../../contract/define.ts';
 import { addedSecretReferenceSentences } from '../secrets.ts';
 import { type ConfigIssue, checkConfigText } from './check.ts';
 
@@ -170,9 +170,12 @@ export function evaluateConfig(input: EvaluateInput): EvaluatedConfig {
   const etag = input.digest(disk.text);
   if (etag !== previous?.etag) {
     // A file changed on disk that nobody acknowledged (a plugin's own write, a hand edit) and that adds a secret
-    // reference waits for the owner: only an owner-written reference may be resolved by `kernel.secrets` (NN2).
+    // reference waits for the owner: only an owner-written reference may be resolved by `kernel.secrets` (NN2). So does one
+    // that a def holds for an agent (`heldForAgents`: a program that would start in every new ferret): the owner's own writes
+    // and a plugin's own are acknowledged, so a text that reaches here unacknowledged is a hand edit, a copy, or an agent's.
     const sentences = [
       ...judgeLoosening(def, previous?.value, checked.value),
+      ...judgeHeldForAgents(def, previous?.value, checked.value),
       ...addedSecretReferenceSentences(previous?.value, checked.value),
     ];
     if (sentences.length > 0) return kept('pending', previous, [], { etag, sentences });

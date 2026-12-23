@@ -76,6 +76,20 @@ export function judgeOwnerSecretAdd(input: ConfigWriteJudgement): 'apply' | 'hol
   return judgeConfirmingCaller(input, true);
 }
 
+/**
+ * Whether the call in progress is a PERSON, for a def that holds something for agents (`heldForAgents`): 'apply' is a
+ * person (a paired device or the host admin, whatever it may configure: the owner's own grants guard the route already),
+ * 'hold' is a ferret, the Warden, a Warden remedy, a job with no call in progress or no standing. No passkey is asked or
+ * claimed. Unknown is an agent.
+ */
+export function judgeAgentCall(input: ConfigWriteJudgement): 'apply' | 'hold' {
+  if (input.actor === 'ferret' || input.actor === 'warden') return 'hold';
+  const standing = input.standing;
+  if (standing === undefined) return 'hold';
+  if (isFerretCall(standing) || standing.wardenRemedy !== undefined) return 'hold';
+  return 'apply';
+}
+
 export function judgeLooseningWrite(input: ConfigWriteJudgement): 'apply' | 'hold' {
   // An added or changed account default takes effect only on its own `approve-account-default` proof, claimed by the route
   // before it writes (`claimEveryCallerProof`), whoever asks: the machine's admin token claims nothing, so it holds.
