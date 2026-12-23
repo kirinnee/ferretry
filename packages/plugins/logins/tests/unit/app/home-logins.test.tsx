@@ -147,7 +147,7 @@ describe('leftCard: what is left', () => {
   it('says so when a budget holds a login, even with nothing measured', () => {
     const budget = { timeZone: 'UTC', timeZoneSet: true, level: 'over_trigger', unpriced: 0, measured: true };
     const card = leftCard([used('held', undefined, undefined, { budget })], NOW);
-    expect(card).toMatchObject({ kind: 'rows', rows: [{ id: 'held', state: 'paused by your limit' }] });
+    expect(card).toMatchObject({ kind: 'rows', rows: [{ id: 'held', state: 'Paused by your limit' }] });
   });
 });
 

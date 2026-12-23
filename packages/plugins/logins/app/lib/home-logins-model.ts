@@ -114,7 +114,7 @@ export function leftCard(logins: readonly LoginView[], now: number): LeftCard {
       weekUsed === undefined
         ? undefined
         : { left: percentLeft(weekUsed), ...(weekResets === undefined ? {} : { resets: weekResets }) };
-    const state = paused ? 'paused by your limit' : atLimit ? 'Out of quota' : undefined;
+    const state = paused ? 'Paused by your limit' : atLimit ? 'Out of quota' : undefined;
     const row: LeftRow = {
       id: login.id,
       name,
