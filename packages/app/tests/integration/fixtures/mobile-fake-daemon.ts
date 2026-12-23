@@ -4,12 +4,6 @@
  */
 import type { TransportAnswer, TransportRequest } from '../../../src/client/transport.ts';
 import { json } from '../../unit/client/fixtures.ts';
-import {
-  boardTask,
-  COUNTS as ROW_COUNTS,
-  PROJECT as ROW_PROJECT,
-} from '../../../../plugins/board/tests/unit/app/board-support.ts';
-import { systemView } from '../../../../plugins/usage/tests/unit/app/support/system-view.ts';
 
 const grants = {
   capabilities: ['fleet', 'terminal', 'browser', 'filesystem', 'warden', 'pairing', 'secrets'].map(capability => ({
@@ -628,9 +622,104 @@ const ASK_ROWS = Array.from({ length: 30 }, (_, index) => ({
   raisedBy: 'agent',
   at: ago(60 + index),
 }));
-const BOARD_ROWS = Array.from({ length: 25 }, (_, index) =>
-  boardTask(`F${100 + index}`, { laneId: 'doing', title: `Invented card number ${index + 1}` }),
-);
+/** The project the rows below belong to, and what the board counts say about them. */
+const ROW_PROJECT = '00000000-0000-4000-8000-000000000001';
+const ROW_COUNTS = { closedHidden: 0, stale: 0, orphaned: 0, active: 0 };
+const ROW_LEAD = 'mvuc7tsf-0c3d50df';
+const ROW_AT = '2026-08-01T09:00:00.000Z';
+/** One card as a daemon serves it today (the shape the board page reads); every word is made up. */
+const boardRow = (index: number) => ({
+  format: 1,
+  id: `F${100 + index}`,
+  machineId: 'kirin-box',
+  projectId: ROW_PROJECT,
+  laneId: 'doing',
+  lane: 'doing',
+  work: { kind: 'make', stage: 'work' },
+  badges: [],
+  kind: 'feature',
+  title: `Invented card number ${index + 1}`,
+  summary: '',
+  ask: { text: 'do it', source: `session:${ROW_LEAD}` },
+  clarifications: [],
+  premise: '',
+  context: '',
+  terms: [],
+  brief: '',
+  owner: ROW_LEAD,
+  assignee: null,
+  parent: null,
+  dependsOn: [],
+  blocked: null,
+  dropped: null,
+  links: { prs: [], branch: null, commits: [], docs: [] },
+  files: [],
+  order: null,
+  createdAt: ROW_AT,
+  createdBy: { kind: 'ferret', name: ROW_LEAD, ferret: ROW_LEAD },
+  history: [
+    { seq: 1, at: ROW_AT, actor: { kind: 'ferret', name: ROW_LEAD, ferret: ROW_LEAD }, type: 'created', laneId: 'new' },
+  ],
+  lastTouchedAt: '2026-08-01T10:00:00.000Z',
+  touchedBy: ROW_LEAD,
+  activity: 'active',
+  rollup: {
+    children: 0,
+    byCategory: { backlog: 0, active: 0, shipped: 0, verify: 0, closed: 0 },
+    active: 0,
+    lastTouchedAt: null,
+  },
+  openAsks: [],
+  blockedBy: [],
+  blocks: [],
+  shippedIn: null,
+  askedBy: 'person',
+});
+const BOARD_ROWS = Array.from({ length: 25 }, (_, index) => boardRow(index));
+
+// The System page (Insights, third tab): a 64 GB, 16-core machine with all fine, and the last hour as 120 points 30 s apart.
+const SYSTEM_GB = 1024 ** 3;
+const SYSTEM_AT = Date.UTC(2026, 11, 22, 18, 42, 10);
+const systemFerret = (id: string, name: string, gb: number) => ({
+  id,
+  name,
+  memoryBytes: Math.round(gb * SYSTEM_GB),
+  capBytes: 12 * SYSTEM_GB,
+  slowed: false,
+});
+const SYSTEM_VIEW = {
+  v: 1,
+  at: new Date(SYSTEM_AT).toISOString(),
+  headline: { kind: 'ok', tone: 'ok', text: 'All fine. 21 GB of memory free.' },
+  load: { perCpu: 0.58, cpus: 16, problem: false },
+  memory: { freeBytes: 21 * SYSTEM_GB, totalBytes: 64 * SYSTEM_GB, problem: false },
+  disk: { freeBytes: 410 * SYSTEM_GB, totalBytes: 930 * SYSTEM_GB, problem: false },
+  daemon: { rssBytes: 620 * 1024 ** 2, p99Ms: 4, keepingUp: true, problem: false },
+  hold: { holdStarts: false, shedOptional: false, reason: 'healthy' },
+  ferrets: {
+    known: true,
+    readAt: new Date(SYSTEM_AT - 18_000).toISOString(),
+    fleetSlowed: false,
+    rows: [
+      systemFerret('f1', 'nora', 9.6),
+      systemFerret('f2', 'tess', 8.4),
+      systemFerret('f3', 'milo', 7.1),
+      systemFerret('f4', 'iris', 5.9),
+      systemFerret('f5', 'wells', 4.0),
+      systemFerret('f6', 'juno', 3.1),
+    ],
+  },
+  waiting: { restarts: [], stopped: [] },
+  history: Array.from({ length: 120 }, (_, index) => {
+    const from = 119 - index;
+    return {
+      at: new Date(SYSTEM_AT - from * 30_000).toISOString(),
+      load: from === 0 ? 0.58 : Math.max(0, 0.58 + 0.12 * Math.sin(from / 7)),
+      memoryFree: from === 0 ? 21 / 64 : Math.max(0, 21 / 64 + 0.03 * Math.sin(from / 7)),
+      diskFree: 410 / 930,
+    };
+  }),
+};
 
 // ─── insights: the sessions the usage pages read, as raw rows ───────────────────────────────────────────────────
 // The overview asks for one raw page per calendar month its 14-day window touches (`{day="YYYY-MM-*"}`), so the
@@ -1985,7 +2074,7 @@ const byRoute: Readonly<Record<string, (request: TransportRequest) => unknown>> 
     version: 1,
     indexedAt: ago(1),
   }),
-  'GET /v1/usage/system': () => systemView(),
+  'GET /v1/usage/system': () => SYSTEM_VIEW,
   'GET /v1/board': boardAnswer,
   'GET /v1/board/find': (request: TransportRequest) =>
     request.query?.since !== undefined
