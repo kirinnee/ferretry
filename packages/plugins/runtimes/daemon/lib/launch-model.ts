@@ -17,6 +17,7 @@
  * Pure.
  */
 import { signInCatalogOf } from './harness-kind.ts';
+import type { EnvironmentLoginTemplate } from '@ferretry/plugin-logins/contract';
 import type { FleetManifestAccount } from './manifest.ts';
 import { CLAUDE_TIER_VARIABLES } from './models/schema.ts';
 
@@ -24,6 +25,10 @@ import { CLAUDE_TIER_VARIABLES } from './models/schema.ts';
 export const CLAUDE_MODEL = 'ANTHROPIC_MODEL';
 const ADDRESS = 'ANTHROPIC_BASE_URL';
 const TIERS: readonly string[] = Object.values(CLAUDE_TIER_VARIABLES);
+
+/** Whether a login, as its file has it, sends Claude Code to another address. Names alone are read, never a value. */
+export const sendsClaudeElsewhere = (login: EnvironmentLoginTemplate): boolean =>
+  login.kind === 'withheld' ? login.variables.includes(ADDRESS) : ADDRESS in { ...login.env, ...login.claude?.env };
 
 /** The model variables a Claude launch of this runtime carries; `undefined` when it needs none. */
 export function launchModelEnvironment(

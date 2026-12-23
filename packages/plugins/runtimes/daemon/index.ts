@@ -19,7 +19,7 @@ import { liveRepliesOn } from '@ferretry/core-ferrets/contract';
 import { implementDaemon, type DaemonContext } from '@ferretry/kernel/manifest';
 import { milliseconds } from '@ferretry/std';
 import { profileSecretNames } from './lib/service/profile-references.ts';
-import type { LoginId, LoginView } from '@ferretry/plugin-logins/contract';
+import type { LoginView } from '@ferretry/plugin-logins/contract';
 import {
   INSTRUCTION_ITEMS,
   type KitEndHost,
@@ -62,6 +62,7 @@ import {
 import { organizationTypeOfAccountDocument } from './lib/account-organization-type.ts';
 import { loginOrganizationType } from './lib/login-organization-type.ts';
 import { factsByFormerName, LaunchGate, type RuntimeLaunchFactsSource } from './lib/launch-gate.ts';
+import { sendsClaudeElsewhere } from './lib/launch-model.ts';
 import { FleetPublication } from './lib/service/publication.ts';
 import { type RepliesSource, repliesCatalog } from './lib/service/replies-catalog.ts';
 import { startableCatalog } from './lib/service/startable-catalog.ts';
@@ -530,12 +531,11 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
       ctx.kernel.lifecycle.onStop(() => {
         for (const stop of stopOwners.splice(0)) stop();
       });
-      const publishFromFiles = async () => {
-        watchOwners();
-        return await assembly.catalog.publishFromFiles?.();
-      };
       const fromFiles = fleetFromFiles({
-        republish: publishFromFiles,
+        republish: async () => {
+          watchOwners();
+          return await assembly.catalog.publishFromFiles?.();
+        },
         warn: message => {
           ctx.kernel.log.warn(message);
         },
@@ -674,17 +674,19 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
         }),
         organizationType,
         lastModel: async ferret => (await ctx.needs.ferrets.launchFacts(ferret))?.model,
-        // A tool installed after the key was saved: no file moved, so nothing has published its runtime yet.
         unpublished: {
-          isKey: async login => (await ctx.needs.logins.get(login as LoginId))?.store === 'environment',
-          publish: publishFromFiles,
+          needsItsModels: async login =>
+            (await ctx.needs.logins.environmentTemplates()).some(
+              template => template.id === login && sendsClaudeElsewhere(template),
+            ),
+          publishSoon: fromFiles.soon,
         },
       });
 
       return {
         routes: {
           ...fleetCatalogRoutes(catalogForRoutes, ctx.kernel.log),
-          ...fleetSetupRoutes(assembly.setup, assembly.installProgress),
+          ...fleetSetupRoutes(assembly.setup, assembly.installProgress, fromFiles.now),
           ...ferretRuntimeRoutes(assembly.runtime ?? ctx.needs.ferrets.runtimeControl),
         },
         provides: {
@@ -761,7 +763,11 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
                   // Only a harness offering an Auto check requires the published refusal to be verified too.
                   if (ctx.needs.ferrets.harnessFacts(harness)?.checksAutoLaunch !== true) return undefined;
                   const found = await launchFacts.facts(runtime);
-                  if (found === undefined) throw new Error('the published runtime could not be checked');
+                  if (found === undefined) {
+                    // Not published yet (its tool came after its login): asked for now, so that the next try finds it.
+                    fromFiles.soon();
+                    throw new Error('the published runtime could not be checked');
+                  }
                   return found.autoRefusal;
                 },
               }),

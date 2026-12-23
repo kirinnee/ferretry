@@ -17,10 +17,10 @@
  * {@link LaunchPartsRefusal}, and Ferrets refuses the launch with nothing started instead of skipping the source. A
  * runtime that is not published and a harness or ferret that names no runtime contribute nothing, deliberately.
  *
- * ONE exception: a KEY login whose runtime is not published. Told no model, Claude Code would ask that company for a Claude
- * one, and the runtime is really missing only for a moment: the fleet is published when the key is saved, and a tool installed
- * after that changes no file. So the start publishes first and reads again, and is refused when that does not give it its
- * models. A published runtime never gets here, and a sign-in that is not published starts as it always did.
+ * ONE exception: a login that sends Claude Code to another company, whose runtime is not published. Told no model, Claude Code
+ * would ask that company for a Claude one, so the start is refused and a publish is asked for, which the next try finds done.
+ * Nothing is awaited: a resume holds its ferret's lane, and a publish may be waiting for that very lane. A published runtime never
+ * gets here, and any other login that is not published starts as it always did.
  */
 import {
   checkCompactAt,
@@ -96,12 +96,12 @@ export class LaunchGate {
       readonly organizationType?: (login: string) => Promise<string | undefined>;
       /** The model a ferret last ran on, as its harness reported it: what a resumed conversation stays on. Absent or failing: not known. */
       readonly lastModel?: (ferret: StartDecideInput['ferret']) => Promise<string | undefined>;
-      /** What a start does about a runtime nothing is published for. Absent: it starts with no facts. */
+      /** What a launch does about a runtime nothing is published for. Absent: it starts with no facts. */
       readonly unpublished?: {
-        /** Whether this login is a key (never a sign-in), the only kind that must not start without its models. */
-        isKey(login: string): Promise<boolean>;
-        /** Publishes the fleet from the files as they stand; rejects when it could not. */
-        publish(): Promise<unknown>;
+        /** Whether this login sends Claude Code to another company, so that it must be told which model to ask for. */
+        needsItsModels(login: string): Promise<boolean>;
+        /** Asks for a publish and does not wait for it. */
+        publishSoon(): void;
       };
     },
   ) {}
@@ -126,11 +126,6 @@ export class LaunchGate {
     let facts: RuntimeLaunchFacts | undefined;
     try {
       facts = await this.deps.source.facts(input.runtime);
-      if (facts === undefined && input.harness === CLAUDE_CODE) {
-        const now = await this.#publishedNow(input.runtime, input.login);
-        if (typeof now === 'string') return { allow: false, reason: now };
-        facts = now;
-      }
     } catch (error) {
       // A manifest the daemon is rebuilding is a moment's refusal, not a broken start: say so, so the person tries again.
       if (error instanceof FleetManifestUnreadableError)
@@ -151,22 +146,22 @@ export class LaunchGate {
       if (refusal !== undefined) return { allow: false, reason: refusal };
     }
     if (input.harness !== CLAUDE_CODE) return { allow: true };
+    if (facts === undefined && (await this.#wouldGuess(input.login))) {
+      this.deps.unpublished?.publishSoon();
+      return {
+        allow: false,
+        reason: `runtime ${input.runtime} was not started: its models are not ready yet, and without them it would ask for one your key may not have; try again in a moment`,
+      };
+    }
     this.#checked.set(input.ferret, { runtime: input.runtime, facts });
     return { allow: true };
   };
 
-  /** The facts of a runtime that is not published: a key login's are published now, or the start is refused in this sentence. */
-  async #publishedNow(runtime: string, login: string | undefined): Promise<RuntimeLaunchFacts | string | undefined> {
-    const { unpublished, source } = this.deps;
-    if (unpublished === undefined || login === undefined || !(await unpublished.isKey(login))) return undefined;
-    const failure = await unpublished.publish().then(
-      () => undefined,
-      (error: unknown) => (error instanceof Error ? error.message : String(error)),
-    );
-    const facts = failure === undefined ? await source.facts(runtime) : undefined;
+  /** Whether a launch with nothing published would let Claude Code pick a model at another company. In doubt: yes. */
+  async #wouldGuess(login: string | undefined): Promise<boolean> {
+    const { unpublished } = this.deps;
     return (
-      facts ??
-      `runtime ${runtime} was not started: Ferretry could not hand it its own models, and without them it would ask for one your key may not have${failure === undefined ? '' : ` (${failure})`}; try again`
+      login !== undefined && unpublished !== undefined && (await unpublished.needsItsModels(login).catch(() => true))
     );
   }
 

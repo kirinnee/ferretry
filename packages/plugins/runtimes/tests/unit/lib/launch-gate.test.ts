@@ -347,79 +347,67 @@ describe('LaunchGate.parts: the models a key login’s Claude asks for', () => {
 });
 
 describe('LaunchGate, a runtime nothing is published for', () => {
-  const world = (more: { key?: boolean; at?: RuntimeLaunchFactsSource['facts']; fails?: unknown } = {}) => {
+  const world = (needs: boolean | 'unknown', facts?: typeof FACTS) => {
     const calls: string[] = [];
-    let published = false;
     const gate = new LaunchGate({
-      source: {
-        facts: more.at ?? (async () => (published ? { ...FACTS, modelEnv: { ANTHROPIC_MODEL: 'own' } } : undefined)),
-      },
+      source: source(facts),
       unpublished: {
-        isKey: async login => {
-          calls.push(`key? ${login}`);
-          return more.key ?? true;
+        needsItsModels: async login => {
+          calls.push(login);
+          if (needs === 'unknown') throw new Error('Logins is not there');
+          return needs;
         },
-        publish: async () => {
-          calls.push('publish');
-          if (more.fails !== undefined) throw more.fails;
-          published = true;
-        },
+        publishSoon: () => calls.push('publish'),
       },
     });
     return { gate, calls };
   };
-  const START = input({ login: 'deepseek' });
-  const SPEC = spec({ login: 'deepseek' } as Partial<LaunchSpec>);
-  const CANNOT =
-    'runtime work was not started: Ferretry could not hand it its own models, and without them it would ask for one your key may not have';
+  const START = input({ login: 'deepseek' } as never);
+  const SPEC = spec({ login: 'deepseek' } as never);
+  const REFUSED = {
+    allow: false,
+    reason:
+      'runtime work was not started: its models are not ready yet, and without them it would ask for one your key may not have; try again in a moment',
+  };
 
-  it('should publish a key login first and hand on its own models', async () => {
-    const { gate, calls } = world();
+  it('should refuse a login of another company, start and resume, and ask for a publish', async () => {
+    for (const by of ['owner', 'resume'] as const) {
+      const { gate, calls } = world(true);
 
-    should(await gate.decide(START)).eql({ allow: true });
-    should(await gate.parts.parts(SPEC)).containEql({ kind: 'env', env: { ANTHROPIC_MODEL: 'own' } });
-    should(calls).eql(['key? deepseek', 'publish']);
+      should(await gate.decide({ ...START, by } as StartDecideInput)).eql(REFUSED);
+      should(calls).eql(['deepseek', 'publish']);
+      await should(gate.parts.parts(SPEC) as Promise<unknown>).be.rejected();
+    }
   });
 
-  it('should ask and publish nothing for a runtime that is published', async () => {
-    const { gate, calls } = world({ at: async () => FACTS });
+  it('should refuse when nobody can say what kind of login it is', async () => {
+    should(await world('unknown').gate.decide(START)).eql(REFUSED);
+  });
+
+  it('should ask nothing about a runtime that is published', async () => {
+    const { gate, calls } = world(true, FACTS);
 
     should(await gate.decide(START)).eql({ allow: true });
     should(calls).eql([]);
   });
 
-  it('should start a sign-in, and a start with no login, with no facts as before', async () => {
-    const signIn = world({ key: false });
-    const none = world();
+  it('should start any other login, and a start with no login, with no facts as before', async () => {
+    const other = world(false);
+    const none = world(true);
 
-    should(await signIn.gate.decide(START)).eql({ allow: true });
-    should(await signIn.gate.parts.parts(SPEC)).eql([]);
+    should(await other.gate.decide(START)).eql({ allow: true });
+    should(await other.gate.parts.parts(SPEC)).eql([]);
     should(await none.gate.decide(input())).eql({ allow: true });
-    should([...signIn.calls, ...none.calls]).eql(['key? deepseek']);
+    should([...other.calls, ...none.calls]).eql(['deepseek']);
   });
 
-  it('should leave another tool alone, also when its start names a compaction trigger', async () => {
-    const { gate, calls } = world();
+  it('should leave another tool alone', async () => {
+    const { gate, calls } = world(true);
 
     should(await gate.decide(input({ login: 'deepseek', harness: 'codex', compactAt: 200_000 } as never))).eql({
       allow: true,
     });
     should(calls).eql([]);
-  });
-
-  it('should refuse when it cannot be published, saying why, and leave nothing to launch from', async () => {
-    const { gate } = world({ fails: new Error('a file is broken') });
-    const plain = world({ fails: 'no disk' });
-
-    should(await gate.decide(START)).eql({ allow: false, reason: `${CANNOT} (a file is broken); try again` });
-    should(await plain.gate.decide(START)).eql({ allow: false, reason: `${CANNOT} (no disk); try again` });
-    await should(gate.parts.parts(SPEC) as Promise<unknown>).be.rejected();
-  });
-
-  it('should refuse when the publish did not bring the runtime', async () => {
-    const { gate } = world({ at: async () => undefined });
-
-    should(await gate.decide(START)).eql({ allow: false, reason: `${CANNOT}; try again` });
   });
 });
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { launchModelEnvironment, resumedModel } from '../../../daemon/lib/launch-model.ts';
+import { launchModelEnvironment, resumedModel, sendsClaudeElsewhere } from '../../../daemon/lib/launch-model.ts';
 
 const DEEPSEEK = {
   kind: 'claude' as const,
@@ -76,5 +76,24 @@ describe('resumedModel', () => {
   test('never brings back a name the company does not list', () => {
     expect(resumedModel('claude-opus-5-5', ['deepseek-flash[1m]'])).toBeUndefined();
     expect(resumedModel('claude-opus-5-5', OPENROUTER)).toBeUndefined();
+  });
+});
+
+describe('sendsClaudeElsewhere', () => {
+  const login = (more: object) => ({ kind: 'templates', id: 'a', harness: 'claude-code', ...more }) as never;
+  test('a login with another address, wherever its file has it, and one whose values are withheld', () => {
+    expect(sendsClaudeElsewhere(login({ env: { ANTHROPIC_BASE_URL: 'https://api.deepseek.com/anthropic' } }))).toBe(
+      true,
+    );
+    expect(sendsClaudeElsewhere(login({ claude: { env: { ANTHROPIC_BASE_URL: 'https://openrouter.ai/api' } } }))).toBe(
+      true,
+    );
+    expect(sendsClaudeElsewhere(login({ kind: 'withheld', variables: ['ANTHROPIC_BASE_URL'] }))).toBe(true);
+  });
+  test('never a key of Claude’s own maker, a one-year token or a cloud', () => {
+    for (const name of ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK'])
+      expect(sendsClaudeElsewhere(login({ env: { [name]: 'x' } }))).toBe(false);
+    expect(sendsClaudeElsewhere(login({}))).toBe(false);
+    expect(sendsClaudeElsewhere(login({ kind: 'withheld', variables: ['ANTHROPIC_API_KEY'] }))).toBe(false);
   });
 });

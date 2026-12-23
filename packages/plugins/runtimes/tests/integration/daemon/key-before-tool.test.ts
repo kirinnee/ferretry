@@ -4,7 +4,8 @@
  * is, its runtime can start, and no file moved, so nothing published it. The first ferret was then handed no model and Claude Code
  * asked DeepSeek and OpenRouter for Claude Opus.
  *
- * Both ways of setup, Express and Advanced, are this same order at the daemon: the login, the tool, the start.
+ * Both ways of setup, Express and Advanced, are this same order at the daemon, through the one install route there is: the login,
+ * the install, the start.
  */
 import { afterEach, expect, setDefaultTimeout, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
@@ -36,7 +37,16 @@ afterEach(async () => {
   await cleanupWorlds();
 });
 
+/** The real Claude Code offers an auto check, so an auto start asks for the published row before anything else. */
+class CheckedFerrets extends FakeFerrets {
+  override harnessFacts(key: string) {
+    const facts = super.harnessFacts(key);
+    return facts === undefined ? undefined : { ...facts, checksAutoLaunch: true as const };
+  }
+}
+
 const CLAUDE = '/fixture/bin/claude';
+const NPM = '/fixture/bin/npm';
 const ADDRESS = {
   deepseek: 'https://api.deepseek.com/anthropic',
   openrouter: 'https://openrouter.ai/api',
@@ -58,7 +68,7 @@ async function emptyComputer() {
   );
   const world = await fleetWorld();
   const clock = fixedClock();
-  const executables: string[] = [];
+  const executables: string[] = [NPM];
   const seen: { publishes: number; broken?: Error } = { publishes: 0 };
   let hooks: Record<string, unknown> | undefined;
   const daemon = runtimesDaemon(ctx => {
@@ -91,7 +101,7 @@ async function emptyComputer() {
       },
     ],
     fakes: {
-      ferrets: new FakeFerrets(),
+      ferrets: new CheckedFerrets(),
       logins,
       loginChanges: fakeLoginChanges(),
       loginEnvImport: fakeLoginEnvImport(),
@@ -104,6 +114,12 @@ async function emptyComputer() {
     executables,
     searchPath: '/fixture/bin',
     spawn: () => ({ exitCode: 0, signal: null, stdout: '', stderr: '' }) as never,
+    // The package manager: when it has run, the tool is there.
+    start: () => {
+      executables.push(CLAUDE);
+      const nothing = () => new Response('').body;
+      return { pid: 1, exited: Promise.resolve(0), stdout: nothing(), stderr: nothing(), kill: () => true } as never;
+    },
   });
   hosts.push(host);
   if (hooks === undefined) throw new Error('the daemon was not built');
@@ -112,7 +128,16 @@ async function emptyComputer() {
     (JSON.parse(await readFile(join(world.fleet, 'manifest.json'), 'utf8')) as FleetManifest).runtimes.map(
       row => row.name as string,
     );
+  /** What a publish nobody waits for leaves behind. */
+  const soon = async (done: () => Promise<boolean>): Promise<void> => {
+    const end = Date.now() + 20_000;
+    while (!(await done().catch(() => false))) {
+      if (Date.now() > end) throw new Error('timed out waiting for a publish');
+      await Bun.sleep(20);
+    }
+  };
   return {
+    soon,
     clock,
     executables,
     seen,
@@ -132,16 +157,21 @@ async function emptyComputer() {
       const before = seen.publishes;
       host.emit(LoginChanged, { loginId: company as never, change: 'added' });
       await host.settle();
-      const until = Date.now() + 20_000;
-      while (seen.publishes === before || (await published().catch(() => undefined)) === undefined) {
-        if (Date.now() > until) throw new Error('nothing was published after the key was saved');
-        await Bun.sleep(20);
-      }
+      await soon(async () => seen.publishes > before && (await published()).length === 0);
     },
+    checkAgain: async () => {
+      expect((await host.request('GET', '/v1/runtimes/setup/scan', { query: { fresh: '1' } })).status).toBe(200);
+    },
+    install: async () =>
+      (
+        await host.request('POST', '/v1/runtimes/machine/tools/install', { body: { harnesses: ['claude-code'] } })
+      ).json<{
+        outcomes: { harness: string; outcome: string }[];
+      }>().outcomes,
     /** One start, in the order Ferrets asks: which runtime, may it start, what is it launched with. */
-    start: async (company: Company) => {
-      const answer = await (taken['runtime.start:runtimes'] as RuntimeStartSource).resolve(company);
-      if (!answer.ok) throw new Error(answer.sentence);
+    start: async (company: Company, mode: 'auto' | 'interactive' = 'interactive') => {
+      const answer = await (taken['runtime.start:runtimes'] as RuntimeStartSource).resolve(company, undefined, mode);
+      if (!answer.ok) return { refused: answer.sentence };
       const ask = { ferret: 'f1', harness: answer.harness, runtime: company, login: answer.login };
       const decision = await (taken['start.decide'] as (input: unknown) => Promise<HookDecision>)({
         ...ask,
@@ -163,35 +193,64 @@ for (const [company, model] of [
   ['deepseek', /^deepseek-/u],
   ['openrouter', /sonnet/u],
 ] as const) {
-  test(`${company}: the key first, Claude Code 17 seconds later, and the first ferret asks for the key's own model`, async () => {
+  test(`${company}: the key first, Claude Code installed 17 seconds later, and the first ferret asks for the key's own model`, async () => {
     const computer = await emptyComputer();
     await computer.saveKey(company);
     expect(await computer.published()).toEqual([]);
 
     await computer.clock.advance(17_000);
-    computer.executables.push(CLAUDE);
-    const first = await computer.start(company);
-
-    expect(first.refused).toBeUndefined();
-    expect(first.env.ANTHROPIC_MODEL).toMatch(model);
+    expect(await computer.install()).toMatchObject([{ harness: 'claude-code', outcome: 'installed' }]);
     expect(await computer.published()).toEqual([company]);
 
-    // The next start finds it published and publishes nothing.
     const publishes = computer.seen.publishes;
-    expect(await computer.start(company)).toEqual(first);
+    const first = await computer.start(company);
+    expect(first.refused).toBeUndefined();
+    expect(first.env.ANTHROPIC_MODEL).toMatch(model);
+    expect(await computer.start(company, 'auto')).toEqual(first);
+    // Published, so neither start asked for a publish.
     expect(computer.seen.publishes).toBe(publishes);
   });
 }
 
-test('a publish that fails refuses the start and says why; the next try starts on its own model', async () => {
+for (const mode of ['interactive', 'auto'] as const) {
+  test(`installed by hand in a terminal: the first ${mode} start is refused, never sent out without a model, and the next one works`, async () => {
+    const computer = await emptyComputer();
+    await computer.saveKey('deepseek');
+    await computer.clock.advance(17_000);
+    computer.executables.push(CLAUDE);
+
+    expect((await computer.start('deepseek', mode)).refused).toContain('runtime deepseek was not started');
+    await computer.soon(async () => (await computer.published()).includes('deepseek'));
+
+    expect((await computer.start('deepseek', mode)).env.ANTHROPIC_MODEL).toMatch(/^deepseek-/u);
+  });
+}
+
+test('installed by hand, then "Check again" on the setup page: the first start already works', async () => {
   const computer = await emptyComputer();
   await computer.saveKey('deepseek');
   await computer.clock.advance(17_000);
   computer.executables.push(CLAUDE);
 
+  await computer.checkAgain();
+  await computer.soon(async () => (await computer.published()).includes('deepseek'));
+
+  expect((await computer.start('deepseek')).env.ANTHROPIC_MODEL).toMatch(/^deepseek-/u);
+});
+
+test('a publish that fails after the install refuses the start until one succeeds', async () => {
+  const computer = await emptyComputer();
+  await computer.saveKey('deepseek');
+  await computer.clock.advance(17_000);
   computer.seen.broken = new Error('the disk is full');
-  expect((await computer.start('deepseek')).refused).toContain('the disk is full');
+
+  expect(await computer.install()).toMatchObject([{ outcome: 'installed' }]);
+  expect((await computer.start('deepseek')).refused).toContain('its models are not ready yet');
+  await computer.soon(async () => computer.seen.publishes >= 3);
+  expect((await computer.start('deepseek')).refused).toContain('its models are not ready yet');
 
   computer.seen.broken = undefined;
+  await computer.start('deepseek');
+  await computer.soon(async () => (await computer.published()).includes('deepseek'));
   expect((await computer.start('deepseek')).env.ANTHROPIC_MODEL).toMatch(/^deepseek-/u);
 });
