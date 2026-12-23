@@ -18,7 +18,9 @@ import { useDecisionRanking } from '../../hooks/use-decision-ranking.ts';
 import type { MoreOpen } from '../../hooks/use-open-agendas.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { useAgendaLinks } from '../../lib/agenda-links.ts';
+import { readAsk } from '../../lib/ask-find.ts';
 import { askAge } from '../../lib/ask-time.ts';
+import { heldChangeHref, isHeldChange, OPEN_HELD_LABEL } from '../../lib/held-change.ts';
 import { AGENDA_DECISION_ACTION_SLOT, type AgendaDecisionSlotProps } from '../../../contract/slots.ts';
 import { answerChoices, isOldAsk, rankedWaiting } from '../../lib/topic-model.ts';
 import { type AgendaOpenRead, type AgendaSummaryRead, answerAgenda, readOpenAgenda } from '../../lib/topic-read.ts';
@@ -107,6 +109,19 @@ function Decision({
   const claim = useCallback((ids: readonly string[]) => setClaimed(ids), []);
   const hasPanel = useSlotHasUsablePanels(runtime.connection.daemonId, AGENDA_DECISION_ACTION_SLOT);
   const pressing = useRef(false);
+  const router = useOptionalRouter();
+  // A held configuration change is opened, never answered here: who raised it is read from the ask itself, and nothing is offered until that is known.
+  const [held, setHeld] = useState<boolean | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    readAsk(runtime.client, summary.id).then(
+      found => live && setHeld(isHeldChange({ raiser: found.raiser, raiseKey: found.raiseKey })),
+      () => live && setHeld(false),
+    );
+    return () => {
+      live = false;
+    };
+  }, [runtime.client, summary.id]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `stamp` and `turn` re-read the agenda: the topic moved, or a refusal said the round did
   useEffect(() => {
     let live = true;
@@ -122,7 +137,7 @@ function Decision({
   const phase = raw.kind === 'sent' && raw.etag !== read?.etag ? IDLE : raw;
   // The controls are the current round's. Until the read of a rewritten agenda lands, an action the summary no longer shows draws none.
   const choices =
-    read === null || openIt !== undefined || read.action.type !== summary.action
+    held !== false || read === null || openIt !== undefined || read.action.type !== summary.action
       ? []
       : answerChoices(read.action).filter(choice => !claimed.includes(choice.key));
   const press = async (key: string): Promise<void> => {
@@ -154,7 +169,7 @@ function Decision({
         </p>
       )}
       {read === null ? null : <WorkProse docKey={`agenda:${summary.id}:where`} text={read.agenda.whereWeAre} />}
-      {openIt === undefined && action?.type === 'choice' ? (
+      {openIt === undefined && held === false && action?.type === 'choice' ? (
         <p className="fy-topic__why" data-why="">
           Recommended: {action.options.find(option => option.id === action.recommended)?.label}. {action.why}
         </p>
@@ -191,6 +206,18 @@ function Decision({
         />
       ) : null}
       <Outcomes outcomes={outcomes} />
+      {held === true ? (
+        <div className="fy-topic__answers">
+          <Button
+            data-open-held=""
+            onClick={() => router?.navigate(heldChangeHref(runtime.connection.daemonId))}
+            type="button"
+            variant="primary"
+          >
+            {OPEN_HELD_LABEL}
+          </Button>
+        </div>
+      ) : null}
       <div className="fy-topic__answers">
         {choices.map(choice => (
           <Button

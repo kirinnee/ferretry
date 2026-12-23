@@ -171,6 +171,19 @@ describe('Decisions', () => {
     expect(first.querySelector('button[data-recommended]')?.textContent).toBe('Yes');
   });
 
+  it('draws a held change with one Open in Settings and no answers, and keeps the answers of any other agenda', async () => {
+    const world = topicWorld();
+    world.topic = topicRead({ agendas: [summary(2), summary(3)] });
+    world.agendas = { A2: openAgenda(2), A3: openAgenda(3) };
+    world.asks = { A2: { raiser: 'kernel', raiseKey: 'config-held:0a1b2c' }, A3: { raiser: 'board' } };
+    const root = await draw(world, { tab: 'decisions' });
+    const held = root.querySelector('[data-agenda="A2"]') as HTMLElement;
+    expect([...held.querySelectorAll('button')].map(each => each.textContent)).toEqual(['Open in Settings']);
+    expect(held.querySelector('[data-why]')).toBeNull();
+    const other = root.querySelector('[data-agenda="A3"]') as HTMLElement;
+    expect([...other.querySelectorAll('button')].map(each => each.textContent)).toEqual(['Yes', 'No', 'Later']);
+  });
+
   it('sends the pressed option with the etag it read, says Sent and reads the topic again', async () => {
     const world = topicWorld();
     world.topic = topicRead({ agendas: [summary(2)] });
