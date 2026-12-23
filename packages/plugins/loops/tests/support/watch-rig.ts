@@ -51,7 +51,8 @@ export const quiet = (clock: Clock, over: Partial<Observation> = {}): Observatio
 export async function timerRig(
   options: {
     settings?: { brokenAfter: number; maxProbes: number };
-    leadExists?: boolean;
+    /** `false`: the lead is gone; `'unknown'`: the Ferrets records are not loaded, so nobody can say. */
+    leadExists?: boolean | 'unknown';
     /** The folder the lead's probes run in as the timer reads it (an approval is bound to it); `folder.current` can change mid-test. */
     folder?: string | undefined;
     /** What the decision API and the cheap model say (E13); a function so a test can hold or fail it. */
@@ -108,7 +109,8 @@ export async function timerRig(
       },
     },
     folderOf,
-    leadExists: async () => options.leadExists ?? true,
+    leadStanding: async () =>
+      options.leadExists === 'unknown' ? 'unknown' : (options.leadExists ?? true) ? 'live' : 'gone',
     settings: () => options.settings ?? { brokenAfter: 3, maxProbes: 4 },
     warn: what => warnings.push(what),
   });

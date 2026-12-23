@@ -19,6 +19,7 @@ import {
   type ProjectLoopSettings,
 } from '../../../contract/index.ts';
 import type { Reconciler } from '../reconcile.ts';
+import { leadStandingOf } from '../lead-standing.ts';
 import type {
   CommandResult,
   CommandSnapshot,
@@ -117,6 +118,7 @@ export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
         stage: view.work?.stage,
         hold: held === undefined ? undefined : { ask: held.ask, words: held.words },
         lastReason: moved !== undefined && 'reason' in moved ? (moved.reason ?? undefined) : undefined,
+        lastBy: moved?.actor,
       };
     },
     note: async (task, by, text) => {
@@ -154,6 +156,7 @@ export function ferretsAdapter(ferrets: FerretsApi): RoundFerrets {
       await ferrets.stop(ferret as FerretId, 'polite', reason);
     },
     leadExists: async lead => (await ferrets.get(lead as FerretId)) !== undefined,
+    leadStanding: lead => leadStandingOf(ferrets, lead),
   };
 }
 
