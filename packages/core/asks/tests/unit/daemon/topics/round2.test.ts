@@ -324,6 +324,23 @@ describe('an agenda round is open, answering, then answered (class A)', () => {
     expect(other.status).toBe(409);
   });
 
+  test('only the owner Later fits every round: a lead keeps the old rule (its later must fit a round that asks for it)', async () => {
+    const topic = await makeTopic();
+    rig.leads.set(LEAD, 'f-boss');
+    const boss = agentIn('f-boss');
+    const asLead = (id: string, etag: string) =>
+      send('POST', `/v1/agendas/${id}/answer`, boss, { etag, reply: { type: 'later' } });
+    for (const round of [{ action: CHOICE, after: 'Out.' }, GOT_IT]) {
+      const made = await makeAgenda(topic.id, [round]);
+      const refused = await asLead(made.id, made.etag);
+      expect([refused.status, refused.body]).toEqual([400, expect.stringContaining('the reply is later')]);
+      // the owner, on the same round, is taken
+      expect((await answer(made.id, made.etag, { type: 'later' })).status).toBe(200);
+    }
+    const asked = await makeAgenda(topic.id, [{ action: { type: 'later' }, after: 'Back.' }]);
+    expect((await asLead(asked.id, asked.etag)).status).toBe(200);
+  });
+
   test('Later fits every open round (the owner said so on 2026-12-23): a choice, a got-it and a form park, and the same question comes back', async () => {
     const topic = await makeTopic();
     const FORM = {

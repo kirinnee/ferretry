@@ -635,6 +635,7 @@ export function AskPage({ runtime, ask: id, onBack, closeLabel = 'Back to the ag
                     owner={runtime.store}
                     round={readyRound}
                     sending={phase.kind === 'sending'}
+                    taken={phase.kind === 'sent'}
                     wordsStay={words() !== ''}
                   />
                 )}

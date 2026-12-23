@@ -183,6 +183,37 @@ describe('answering a form in the app', () => {
     expect(root.querySelector('[data-form-changed]')).toBeNull();
   });
 
+  it('a next round of the same shape opens blank: the last round picks never carry over', async () => {
+    const table = setup();
+    let root = await open(table);
+    await pick(root, 'region', 'EU');
+    await pick(root, 'restart', 'Yes');
+    await send(root);
+    expect(sent(table)).toHaveLength(1);
+    await mounted?.unmount();
+    // The raiser adds a second round with the very same fields: a new question, however alike.
+    const next = round(FIELDS, 'etag-2');
+    next.agenda.rounds = [next.agenda.rounds[0], next.agenda.rounds[0]] as never;
+    table.world.daemon.agendas.A9 = next;
+    root = await open(table);
+    expect(root.querySelector('[data-form-count]')?.textContent).toContain('0 of 5 answered');
+    expect(root.querySelectorAll('[aria-pressed="true"], input:checked')).toHaveLength(0);
+    expect(root.querySelector('[data-form-changed]')).toBeNull();
+  });
+
+  it('opens a form whose pick-many field is named constructor, empty, and answers it', async () => {
+    const odd = [
+      { id: 'constructor', type: 'many', label: 'Which?', options: [{ label: 'A' }, { label: 'B' }] },
+      { id: 'tostring', type: 'text', label: 'Why?' },
+    ];
+    const table = setup(round(odd));
+    const root = await open(table);
+    expect(field(root, 'constructor').querySelectorAll('input[type="checkbox"]')).toHaveLength(2);
+    await pick(root, 'constructor', 'B');
+    await send(root);
+    expect(sent(table)[0]?.body).toEqual({ etag: 'etag-1', reply: { type: 'form', values: { constructor: ['B'] } } });
+  });
+
   it('leaves words in the message box alone and says they did not travel', async () => {
     const table = setup();
     const root = await open(table);
