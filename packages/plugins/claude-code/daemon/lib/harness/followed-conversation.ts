@@ -8,7 +8,8 @@
  *   {"type":"derived-from","v":1,"sessionId":"<new>","sessions":[{"type":"claude_code_session","id":"<earlier>","via":"<how>"}, …]}
  *
  * oldest first: `/clear` (via `clear`), Copy and continue at "This session belongs to another account" (via `branch`; a later
- * record adds `fork`, and `compact` entries repeat an id) and `/fork` (via `background`: it runs OUTSIDE the pane, so it is
+ * record adds `fork`, and `compact` and `resume` entries repeat an id: a conversation that was compacted, or that a relaunch
+ * resumed, names itself so) and `/fork` (via `background`: it runs OUTSIDE the pane, so it is
  * never this ferret's own conversation). The proof is that LINEAGE: the file says it is the reported conversation, the
  * conversation Ferrets holds is in the list, and every step from there to the end is one this ferret itself takes. The held id
  * may stand earlier in the list, so a `/clear` missed while the daemon was down is caught up.
@@ -35,8 +36,11 @@ export type FollowJudgement =
 
 const no = (why: string): FollowJudgement => ({ proved: false, why });
 
-/** The steps a ferret takes itself. `background` (a `/fork` outside its pane), anything unknown or an odd entry is no. */
-const OWN_STEPS: ReadonlySet<string> = new Set(['clear', 'branch', 'fork', 'compact']);
+/**
+ * The steps a ferret takes itself. `background` (a `/fork` outside its pane), anything unknown or an odd entry is no. `resume`
+ * proves nothing alone: a `/resume` onto another conversation is refused because the held one is not in that file's list.
+ */
+const OWN_STEPS: ReadonlySet<string> = new Set(['clear', 'branch', 'fork', 'compact', 'resume']);
 
 /** The records of a window's complete lines. `undefined`: a complete line that is not a JSON object (any doubt is a no). */
 export function windowRecords(bytes: Uint8Array): readonly Record<string, unknown>[] | undefined {
