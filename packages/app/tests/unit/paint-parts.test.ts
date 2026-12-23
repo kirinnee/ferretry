@@ -43,11 +43,15 @@ describe('Paint on the parts', () => {
     expect(painted).toEqual([]);
   });
 
-  it('the painted boxes share the one edge, and none sets a border width of its own', () => {
+  it('the painted boxes share the one edge, and only the message box sets a border width of its own', () => {
     const head = /\[data-style='paint'\]\s*:is\(\s*\.pp-edge,\s*([^)]*)\):where/u.exec(css)?.[1] ?? '';
     for (const part of ['.kt-groupcard', '.fy-dialog__panel', '.fy-composer-row', '.code-block', '.kt-bubble'])
       expect(head).toContain(part);
-    expect(css).not.toMatch(/border(-width)?:\s*var\(--pp-ew\)/u);
+    // only the message box takes the edge's width as its border (and gives the same width back from its padding), so the whole brush shows
+    const widths = css.match(/[^}]*border(-width)?:\s*var\(--pp-ew\)[^}]*\}/gu) ?? [];
+    expect(widths.length).toBe(1);
+    expect(widths[0]).toContain('.fy-composer-row');
+    expect(widths[0]).toMatch(/padding:\s*calc\(var\(--composer-inset-y\) - var\(--pp-ew\)/u);
   });
 
   it('gives the message box a focus step of its own, and keeps the filled button clear of grain', () => {

@@ -357,6 +357,12 @@
     var(--pp-fill) padding-box,
     linear-gradient(var(--accent), var(--accent)) border-box;
 }
+/* The message box shows the whole brush edge: its border takes the edge's width and gives the same width back from its padding, so the box is as big as before. */
+[data-style='paint'] .fy-composer-row:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  border-width: var(--pp-ew);
+  padding: calc(var(--composer-inset-y) - var(--pp-ew) + var(--stroke-control, 1px))
+    calc(var(--composer-inset-x) - var(--pp-ew) + var(--stroke-control, 1px));
+}
 [data-style='paint'] .code-block:where(:not([data-swatch]:not([data-style='paint']) *)) {
   --pp-fill: linear-gradient(var(--code-bg), var(--code-bg));
 }
@@ -485,6 +491,7 @@
 [data-style='paint']
   .fy-sbar__session[data-sbar-needs-you]:not([aria-current]):where(:not([data-swatch]:not([data-style='paint']) *)) {
   background-image:
+    linear-gradient(90deg, color-mix(in srgb, var(--warn) 85%, transparent), transparent),
     radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 44%, transparent), transparent 72%),
     radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 44%, transparent), transparent 72%),
     radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 44%, transparent), transparent 72%),
@@ -496,12 +503,14 @@
       color-mix(in srgb, var(--warn-bg) 28%, transparent) 100%
     );
   background-size:
+    5px 100%,
     44% 2px,
     30% 1.5px,
     52% 2px,
     20% 1.5px,
     100% 80%;
   background-position:
+    0 0,
     9% 13%,
     40% 87%,
     3% 91%,
@@ -509,6 +518,22 @@
     0 50%;
   background-repeat: no-repeat;
   border-radius: 20px 7px 6px 18px / 22px 9px 11px 16px;
+}
+/* in dark the warn background is a dark brown that reads quieter than the chosen row: the warm wash is made of the warn colour itself */
+[data-style='paint'][data-mode='dark']
+.fy-sbar__session[data-sbar-needs-you]:not([aria-current]):where(:not([data-swatch]:not([data-style='paint']) *)) {
+  background-image:
+    linear-gradient(90deg, color-mix(in srgb, var(--warn) 95%, transparent), transparent),
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 30%, transparent), transparent 72%),
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 30%, transparent), transparent 72%),
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 30%, transparent), transparent 72%),
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--surface) 30%, transparent), transparent 72%),
+    linear-gradient(
+      94deg,
+      color-mix(in srgb, var(--warn) 30%, var(--surface)) 0%,
+      color-mix(in srgb, var(--warn) 24%, var(--surface)) 90%,
+      color-mix(in srgb, var(--warn) 12%, transparent) 100%
+    );
 }
 [data-style='paint']
   .fy-sbar__session
