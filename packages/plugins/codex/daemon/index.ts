@@ -276,7 +276,8 @@ export default implementDaemon(manifest, {
       kernel,
       uncommitted,
       // Where another `fy` lies in a usual place, a launch pins the ferret's PATH over Codex's shell snapshot (`lib/pane-path.ts`).
-      anotherFy: new AnotherFy(host, kernel.identity.binaries.client, kernel.clock),
+      // Built at the look, not at boot: the client's name is read from the identity then.
+      anotherFy: { where: () => new AnotherFy(host, kernel.identity.binaries.client, kernel.clock).where() },
       bwrapBeside: executable =>
         executable.endsWith('/bin/codex')
           ? host.runnable(`${executable.slice(0, -'/bin/codex'.length)}/codex-resources/bwrap`)
