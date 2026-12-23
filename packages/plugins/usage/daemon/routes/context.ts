@@ -224,7 +224,7 @@ export function buildContext(deps: {
           return [
             session,
             cells !== undefined && (status === 'read' || status === 'partial')
-              ? { status, cells, readAtMs: spend.readAtOf(session) }
+              ? { status, cells, readAtMs: spend.readAtOf(session), toEnd: spend.reachedEndOf(session) }
               : { status: 'unread' },
           ];
         }),

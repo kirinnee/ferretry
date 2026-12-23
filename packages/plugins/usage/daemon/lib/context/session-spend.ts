@@ -49,6 +49,8 @@ interface Entry {
   readonly spend: SessionSpend;
   readonly checkedAt: number;
   readonly recheckMs: number;
+  /** Read to the END of what there is to read (whatever else makes the figures a floor): a finished ferret is then not read again. */
+  readonly toEnd?: boolean;
 }
 
 /**
@@ -143,6 +145,15 @@ export class SessionSpendReader {
   /** When the read the cells of a session come from BEGAN (epoch ms); `undefined` when it has not been read. */
   readAtOf(session: string): number | undefined {
     return this.#entries.get(session)?.checkedAt;
+  }
+
+  /**
+   * Whether the last read went to the END of what there is to read. Two different things: READ TO ITS END, and EXACT. A cache write
+   * with no split by lifetime, or a record that could not be read, makes the figures a floor for good; it does not make the read
+   * unfinished.
+   */
+  reachedEndOf(session: string): boolean {
+    return this.#entries.get(session)?.toEnd === true;
   }
 
   /** Whether a session is waiting for, or being read by, the background reader. */
@@ -262,6 +273,9 @@ export class SessionSpendReader {
       },
       checkedAt,
       recheckMs,
+      toEnd:
+        whole ||
+        (!read.limited && !read.stalled && !lostProgress && fold.offset >= fold.size && !fold.accountingOverflow),
     });
     // A bite that stopped short continues behind everything else asked for.
     if (!whole && read.limited && !read.stalled && progressed) this.#enqueue(session);
