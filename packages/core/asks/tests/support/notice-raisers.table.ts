@@ -83,11 +83,26 @@ export const COVERED: Readonly<Record<string, Covered>> = {
   'packages/core/vault/daemon/adapters/inputs/asks.ts': {
     tests: ['packages/core/vault/tests/integration/daemon/inputs/asks-sweep-race.test.ts'],
   },
+  'packages/core/vault/daemon/lib/inputs/service.ts': {
+    tests: ['packages/core/vault/tests/unit/daemon/inputs/notice-words.test.ts'],
+  },
   'packages/plugins/access/daemon/index.ts': {
     tests: ['packages/plugins/access/tests/integration/daemon/pairing/pair-machine-name.test.ts'],
   },
+  'packages/plugins/access/daemon/lib/push/ask-buzz.ts': {
+    tests: ['packages/plugins/access/tests/unit/daemon/push/notice-words.test.ts'],
+  },
+  'packages/plugins/access/daemon/lib/push/owner-value-alert.ts': {
+    tests: ['packages/plugins/access/tests/unit/daemon/push/notice-words.test.ts'],
+  },
   'packages/plugins/accounts/daemon/accounts.ts': {
     tests: ['packages/plugins/accounts/tests/unit/git-view/git-view.test.ts'],
+  },
+  'packages/plugins/accounts/daemon/adapters/phone-approval/push.ts': {
+    tests: ['packages/plugins/accounts/tests/unit/daemon/phone-approval/notice-words.test.ts'],
+  },
+  'packages/plugins/accounts/daemon/lib/change-password/service.ts': {
+    tests: ['packages/plugins/accounts/tests/unit/daemon/change-password/service.test.ts'],
   },
   'packages/plugins/accounts/daemon/lib/device-codes/service.ts': {
     tests: ['packages/plugins/accounts/tests/unit/daemon/device-codes-limits.test.ts'],
@@ -98,8 +113,23 @@ export const COVERED: Readonly<Record<string, Covered>> = {
   'packages/plugins/accounts/daemon/lib/just-in-time/service.ts': {
     tests: ['packages/plugins/accounts/tests/unit/daemon/sign-in-tool.test.ts'],
   },
+  'packages/plugins/accounts/daemon/lib/phone-approval/service.ts': {
+    tests: ['packages/plugins/accounts/tests/unit/daemon/phone-approval/notice-words.test.ts'],
+  },
+  'packages/plugins/accounts/daemon/lib/secrets/login-recipes.ts': {
+    tests: ['packages/plugins/accounts/tests/unit/daemon/login-recipe-service.test.ts'],
+  },
+  'packages/plugins/accounts/daemon/lib/secure-copy/account-saves.ts': {
+    tests: ['packages/plugins/accounts/tests/unit/daemon/secure-copy/account-saves.test.ts'],
+  },
   'packages/plugins/accounts/daemon/lib/sign-in-approval/asks.ts': {
     tests: ['packages/plugins/accounts/tests/unit/daemon/sign-in-tool.test.ts'],
+  },
+  'packages/plugins/accounts/daemon/lib/sign-in-stop/service.ts': {
+    tests: ['packages/plugins/accounts/tests/unit/daemon/sign-in-approval/notice-words.test.ts'],
+  },
+  'packages/plugins/accounts/daemon/lib/ssh-keys/asks.ts': {
+    tests: ['packages/plugins/accounts/tests/unit/daemon/sign-in-approval/notice-words.test.ts'],
   },
   'packages/plugins/accounts/daemon/lib/ssh-keys/grants.ts': {
     tests: ['packages/plugins/accounts/tests/integration/daemon/ssh-end-to-end.test.ts'],
@@ -108,6 +138,24 @@ export const COVERED: Readonly<Record<string, Covered>> = {
   'packages/plugins/warden/daemon/lib/dialog-watch.ts': {
     tests: ['packages/plugins/warden/tests/unit/dialog-watch.test.ts'],
     via: 'dialogNotice',
+  },
+  'packages/plugins/accounts/daemon/lib/two-factor-agenda.ts': {
+    tests: ['packages/plugins/accounts/tests/unit/daemon/two-factor-notice-words.test.ts'],
+  },
+  'packages/plugins/accounts/daemon/lib/two-factor-seeds.ts': {
+    tests: ['packages/plugins/accounts/tests/unit/daemon/two-factor-notice-words.test.ts'],
+  },
+  'packages/plugins/logins/daemon/lib/health/ask-ahead.ts': {
+    tests: ['packages/plugins/logins/tests/unit/health/ask-ahead.test.ts'],
+  },
+  'packages/plugins/pulls/daemon/features/watch/service.ts': {
+    tests: ['packages/plugins/pulls/tests/unit/notice-words.test.ts'],
+  },
+  'packages/plugins/pulls/daemon/index.ts': {
+    tests: ['packages/plugins/pulls/tests/unit/notice-words.test.ts'],
+  },
+  'packages/plugins/logins/daemon/lib/notices/service.ts': {
+    tests: ['packages/plugins/logins/tests/unit/daemon/notices/login-notices-one-off.test.ts'],
   },
 };
 
@@ -119,6 +167,22 @@ export const DELEGATES: Readonly<Record<string, Delegates>> = {
   'packages/plugins/warden/daemon/lib/sweep.ts': {
     to: 'packages/plugins/warden/daemon/asks.ts',
     reason: 'hands each escalation to the attention port; AsksWardenAgenda (asks.ts) makes the card the owner reads',
+  },
+  [`${P}core/vault/daemon/adapters/inputs/phone-reach.ts`]: {
+    to: `${P}plugins/accounts/daemon/lib/phone-approval/service.ts`,
+    reason: 'hands a ferret’s phone approval to Accounts’ provider, which makes the card',
+  },
+  [`${P}plugins/accounts/daemon/lib/phone-approval/provider.ts`]: {
+    to: `${P}plugins/accounts/daemon/lib/phone-approval/service.ts`,
+    reason: 'hands the raise to the approval service, which makes the card',
+  },
+  [`${P}plugins/accounts/daemon/lib/secure-copy/tools.ts`]: {
+    to: `${P}plugins/accounts/daemon/lib/secure-copy/account-saves.ts`,
+    reason: 'hands a copy-save ask to CopyAccountSaves, which words it',
+  },
+  [`${P}plugins/accounts/daemon/rules.ts`]: {
+    to: `${P}plugins/accounts/daemon/lib/sign-in-approval/asks.ts`,
+    reason: 'wires SignInApprovalAsks (with the ferret’s name) into every approval; the words are made there',
   },
   [`${P}plugins/browsers/daemon/target/tools/index.ts`]: {
     to: `${P}core/vault/daemon/adapters/inputs/asks.ts`,
@@ -159,57 +223,8 @@ export const NOT_RAISERS: Readonly<Record<string, string>> = {
   [`${P}plugins/agenda/daemon/lib/board-wire.ts`]: 'reads `raisedBy` of a row to draw it; raises nothing',
 };
 
-/**
- * Raisers of the OTHER builders of the notice words, still to be given their test (each is in NO other row): warden (A), accounts,
- * access, logins, vault (B) and the push of pulls. The test fails for a file here that IS covered by now (so the list only shrinks), and
- * the lead of the notice words empties it. Nothing outside this list may be missing from a row.
- */
-export const PENDING: Readonly<Record<string, string>> = {
-  'packages/core/vault/daemon/adapters/inputs/phone-reach.ts':
-    'builder B or the lead (accounts, access, logins, vault)',
-  'packages/core/vault/daemon/lib/inputs/service.ts': 'builder B or the lead (accounts, access, logins, vault)',
-  'packages/plugins/access/daemon/lib/push/ask-buzz.ts': 'builder B or the lead (accounts, access, logins, vault)',
-  'packages/plugins/access/daemon/lib/push/owner-value-alert.ts':
-    'builder B or the lead (accounts, access, logins, vault)',
-  'packages/plugins/accounts/daemon/adapters/phone-approval/push.ts':
-    'builder B or the lead (accounts, access, logins, vault)',
-  'packages/plugins/accounts/daemon/lib/change-password/service.ts':
-    'builder B or the lead (accounts, access, logins, vault)',
-  'packages/plugins/accounts/daemon/lib/phone-approval/provider.ts':
-    'builder B or the lead (accounts, access, logins, vault)',
-  'packages/plugins/accounts/daemon/lib/phone-approval/service.ts':
-    'builder B or the lead (accounts, access, logins, vault)',
-  'packages/plugins/accounts/daemon/lib/secrets/login-recipes.ts':
-    'builder B or the lead (accounts, access, logins, vault)',
-  'packages/plugins/accounts/daemon/lib/secure-copy/account-saves.ts':
-    'builder B or the lead (accounts, access, logins, vault)',
-  'packages/plugins/accounts/daemon/lib/secure-copy/tools.ts':
-    'builder B or the lead (accounts, access, logins, vault)',
-  'packages/plugins/accounts/daemon/lib/sign-in-stop/service.ts':
-    'builder B or the lead (accounts, access, logins, vault)',
-  'packages/plugins/accounts/daemon/lib/ssh-keys/asks.ts': 'builder B or the lead (accounts, access, logins, vault)',
-  'packages/plugins/accounts/daemon/lib/two-factor-agenda.ts':
-    'builder B or the lead (accounts, access, logins, vault)',
-  'packages/plugins/accounts/daemon/lib/two-factor-seeds.ts': 'builder B or the lead (accounts, access, logins, vault)',
-  'packages/plugins/accounts/daemon/rules.ts': 'builder B or the lead (accounts, access, logins, vault)',
-  'packages/plugins/logins/daemon/lib/health/ask-ahead.ts': 'builder B or the lead (accounts, access, logins, vault)',
-  'packages/plugins/logins/daemon/lib/notices/service.ts': 'builder B or the lead (accounts, access, logins, vault)',
-  'packages/plugins/pulls/daemon/features/watch/service.ts': 'nobody yet (the pull request push)',
-  'packages/plugins/pulls/daemon/index.ts': 'nobody yet (the pull request push)',
-};
+/** Raisers with no test of their words. EMPTY, and it stays so: a new raiser gets a row of {@link COVERED} with its test instead. */
+export const PENDING: Readonly<Record<string, string>> = {};
 
-/**
- * Raisers that still cut a text the owner reads with slice or clipText (the scan in `contract-text.test.ts`); each is a file of another
- * owner of the notice words, or one another lead is changing now. The test fails for a file here that no longer cuts, so the list only shrinks.
- */
-export const CUT_PENDING: Readonly<Record<string, string>> = {
-  [`${P}core/vault/daemon/adapters/inputs/asks.ts`]: 'the Vault’s input cards (clipText of the ask at 240 and 2048)',
-  [`${P}core/vault/daemon/lib/inputs/service.ts`]:
-    'the Vault’s input cards (slice of the prompt and of the agenda title)',
-  [`${P}plugins/access/daemon/lib/push/owner-value-alert.ts`]:
-    'access: the push of an export lists the accounts cut at 3',
-  [`${P}plugins/accounts/daemon/lib/change-password/service.ts`]: 'accounts: the stopped message cut at 600',
-  [`${P}plugins/accounts/daemon/lib/sign-in-stop/service.ts`]: 'accounts: the ask’s why cut at 400',
-  [`${P}plugins/logins/daemon/lib/health/ask-ahead.ts`]: 'logins: the title and premise cut with clipText',
-  [`${P}plugins/logins/daemon/lib/notices/service.ts`]: 'logins: the notices cut with clipText',
-};
+/** Raisers that cut a text the owner reads with slice or clipText (the scan in `contract-text.test.ts`). EMPTY, and it stays so: use `clipAtWord` or `clipLines`. */
+export const CUT_PENDING: Readonly<Record<string, string>> = {};

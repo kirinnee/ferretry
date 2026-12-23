@@ -559,12 +559,13 @@ function askOf(target: MergeTarget, where: string, who: string): RaiseInput {
   return {
     kind: 'yesno',
     title: `${who} wants to merge ${placeInTitle(target.repo, target.number, roomFor(who))}`,
-    why: mergeWhy(target.title, where),
-    context: [
-      `Pull request: ${where}`,
-      `Ferret: \`${target.ferret}\``,
-      `Title: “${oneLine(target.title, 300)}”`,
-      `Commit: \`${target.headSha}\``,
+    // The ask page draws `why` only: the short first line, then the details as points under it.
+    why: [
+      mergeWhy(target.title, where),
+      `- Pull request: ${where}`,
+      `- Ferret: \`${target.ferret}\``,
+      `- Title: “${oneLine(target.title, 300)}”`,
+      `- Commit: \`${target.headSha}\``,
     ].join('\n'),
     recommendation: 'Check the pull request first.',
     urgency: 2,
@@ -585,12 +586,13 @@ function askOfPush(push: PushTarget, branch: string, who: string): RaiseInput {
   return {
     kind: 'yesno',
     title: inTitle(who, `by ${gone ? 'deleting' : 'pushing to'} ${branch}`),
-    why: pushWhy(push.repo, branch, gone),
-    context: [
-      `A direct push, with no pull request, in ${push.repo}`,
-      `Ferret: \`${push.ferret}\``,
-      `${gone ? 'Deletes' : 'Pushes to'} \`${push.ref}\``,
-      `From \`${push.oldSha}\` to \`${push.newSha}\``,
+    // The ask page draws `why` only: the short first line, then the details as points under it.
+    why: [
+      pushWhy(push.repo, branch, gone),
+      `- A direct push, with no pull request, in ${push.repo}`,
+      `- Ferret: \`${push.ferret}\``,
+      `- ${gone ? 'Deletes' : 'Pushes to'} \`${push.ref}\``,
+      `- From \`${push.oldSha}\` to \`${push.newSha}\``,
     ].join('\n'),
     recommendation: 'Ask for a pull request unless you expected this push.',
     urgency: 2,

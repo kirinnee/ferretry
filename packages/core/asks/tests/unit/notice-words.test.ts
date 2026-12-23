@@ -16,6 +16,7 @@ describe('noticeWordFaults', () => {
 
   test('a name that holds one of our words, and a context the app reads as data, are no fault', () => {
     expect(noticeWordFaults({ ...GOOD, why: 'It moves to claude-b-wrapper now.' })).toEqual([]);
+    expect(noticeWordFaults({ ...GOOD, title: 'Approve the plugin hooks-demo?' })).toEqual([]);
     expect(noticeWordFaults({ ...GOOD, context: '{"until":"2026-12-18T10:00:00.000Z"}' })).toEqual([]);
   });
 
@@ -68,6 +69,14 @@ describe('a list row is never cut within a word', () => {
     expect(summary.length).toBeLessThanOrEqual(160);
     expect(summary.endsWith('…')).toBe(true);
     expect(whole.has(lastWord(summary)) || whole.has(`${lastWord(summary)}.`)).toBe(true);
+  });
+
+  test('a why of several lines whose first ends a sentence has that sentence alone as its summary', () => {
+    expect(summaryOf('Yes lets only this one merge through.\n- Pull request: acme/app#12\n- Commit: abc')).toBe(
+      'Yes lets only this one merge through.',
+    );
+    expect(summaryOf('Waiting for you\n- one\n- two')).toBe('Waiting for you - one - two');
+    expect(summaryOf('One sentence only.')).toBe('One sentence only.');
   });
 
   test('a row over its size shrinks the summary, then the title, at words', () => {

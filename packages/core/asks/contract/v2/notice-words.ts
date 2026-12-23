@@ -20,7 +20,14 @@ export const NOTICE_LINE_LENGTH = 160;
 const NAME_IN_TITLE_LENGTH = 22;
 
 /** The shape of a ferret's id (`mxko2u9z-c3d4b16d`). */
-export const FERRET_ID_SHAPE = /\b[a-z0-9]{8}-[0-9a-f]{8}\b/u;
+const FERRET_ID_SHAPE = /\b[a-z0-9]{8}-[0-9a-f]{8}\b/u;
+const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/iu;
+/** A commit or a digest: hex of seven or more with both a letter and a digit. */
+const HEX = /\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}\b/u;
+
+/** The first id a text holds (a ferret's, a UUID, a commit or a digest), or `undefined`: the owner never meets one in a title. */
+export const idInWords = (text: string): string | undefined =>
+  (FERRET_ID_SHAPE.exec(text) ?? UUID.exec(text) ?? HEX.exec(text))?.[0];
 
 /** The name every unnamed session starts with: it names nobody. */
 const PLACEHOLDER_NAME = 'interactive';
