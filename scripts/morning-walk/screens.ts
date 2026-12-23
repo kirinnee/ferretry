@@ -181,11 +181,11 @@ async function pack(rig: Rig, w: World): Promise<boolean> {
   const make = async (name: string): Promise<string | undefined> => {
     const known = new Set((await rig.ferrets(m)).map(x => x.id));
     // the helper's brief is its first message: it tells the lead hello by `fy send` from ITS pane (so the sender is real)
-    const brief = `RUN: fy send ${lead} 'hello lead, this is ${name}' ## `;
+    const brief = `RUN: fy send ${lead} 'hello lead, this is ${name}'`;
     const sent = await rig.sayAs(
       m,
       lead,
-      `RUN: fy new --runtime claude-default --cwd ${PROJECT} --name ${name} "${brief}" || `,
+      `RUN: fy new --runtime claude-default --cwd ${PROJECT} --name ${name} "${brief}"`,
     );
     rig.log(`ask lead to start ${name}: ${sent.code} ${flat(sent.out + sent.err).slice(0, 200)}`);
     // the ferret list names a ferret by its callsign, not by `--name`: the new one is the id that was not there before
@@ -210,7 +210,7 @@ async function pack(rig: Rig, w: World): Promise<boolean> {
   await rig.sayAs(
     m,
     lead,
-    `RUN: fy send ${w.helperA} 'thanks helper-a, carry on' || RUN: fy send ${w.helperB} 'thanks helper-b, carry on' || `,
+    `RUN: fy send ${w.helperA} 'thanks helper-a, carry on' || RUN: fy send ${w.helperB} 'thanks helper-b, carry on'`,
   );
   await sleep(8000);
   return true;
@@ -239,7 +239,7 @@ async function s5(rig: Rig, w: World): Promise<void> {
         await both(rig, api, [p], 'S5-no-pack-entry');
         continue;
       }
-      await sleep(4000);
+      await sleep(12_000);
       const panel = '[data-panel$=".pack"]';
       const drawn = await p.page
         .locator(panel)
@@ -256,7 +256,24 @@ async function s5(rig: Rig, w: World): Promise<void> {
           .catch(() => ''),
       );
       api.seen(`[${p.tag}] Pack text: ${text.slice(0, 500)}`);
-      const nodes = await count(p, '[data-pack-node]');
+      // the tree needs room: a side column draws the list, so try the panel's own expand control and the Tree switch
+      let nodes = await count(p, '[data-pack-node]');
+      if (nodes < 3) {
+        const tree = p.page.locator('[data-pack-switch] button', { hasText: /^tree$/i }).first();
+        if (await tree.isVisible().catch(() => false)) {
+          await tree.click().catch(() => undefined);
+          await sleep(1200);
+        }
+        const expand = p.page
+          .locator('button[aria-label*="xpand" i], button[aria-label*="aximi" i], button[aria-label*="ull" i]')
+          .first();
+        if (nodes < 3 && (await expand.isVisible().catch(() => false))) {
+          api.seen(`[${p.tag}] opened the panel wide with: ${await expand.getAttribute('aria-label')}`);
+          await expand.click().catch(() => undefined);
+          await sleep(2000);
+        }
+        nodes = await count(p, '[data-pack-node]');
+      }
       const rows = await count(p, '[data-pack-row]');
       api.seen(
         `[${p.tag}] tree nodes ${nodes}, list rows ${rows}, figures: ${flat(
@@ -319,6 +336,7 @@ async function s5(rig: Rig, w: World): Promise<void> {
       } else
         api.notSeen(`[${p.tag}] no List switch found; buttons: ${(await names(p, panel)).join(' | ').slice(0, 200)}`);
       await both(rig, api, [p], 'S5-pack');
+      await p.page.keyboard.press('Escape').catch(() => undefined);
       const problems = rig.takeProblems(p);
       if (problems.length > 0) api.broken(`[${p.tag}] problems on the Pack page: ${problems.slice(0, 4).join(' // ')}`);
     }
@@ -342,7 +360,7 @@ async function s6(rig: Rig, w: World): Promise<void> {
       );
       await sleep(6000);
       // real nested commands (nix > bun > tsc: real processes, real CPU and memory) and about two minutes of ordinary turns
-      const sent = await rig.sayAs(m, worker, 'NEST: 8 150 || NEST: 6 90 || WORK: 150 || ');
+      const sent = await rig.sayAs(m, worker, 'NEST: 8 150 || NEST: 6 90 || WORK: 150');
       api.seen(`told the worker to run NEST x2 and WORK (exit ${sent.code})`);
       await sleep(35_000); // the nested commands finish; the meter has looked at them
       for (const p of [w.phone, w.desk]) {
@@ -458,7 +476,7 @@ async function s7(rig: Rig, w: World): Promise<void> {
     const sent = await rig.sayAs(
       m,
       worker,
-      `RUN: mkdir -p walkdocs walkprivate && cp '${plan}' walkdocs/plan.md && cp '${diary}' walkprivate/diary.md && ls -R walkdocs walkprivate || `,
+      `RUN: mkdir -p walkdocs walkprivate && cp '${plan}' walkdocs/plan.md && cp '${diary}' walkprivate/diary.md && ls -R walkdocs walkprivate`,
     );
     api.seen(`the worker copied the made-up files into its own folder (exit ${sent.code})`);
     const copied = await rig.waitFor(
@@ -494,7 +512,10 @@ async function s7(rig: Rig, w: World): Promise<void> {
         ['walkdocs', 'plan.md', 'plan'],
         ['walkprivate', 'diary.md', 'private'],
       ] as const) {
-        const dir = p.page.locator(panel).getByText(folder, { exact: true }).first();
+        const dir = p.page
+          .locator(panel)
+          .getByText(new RegExp(`^${folder}\\/?$`))
+          .first();
         if (await dir.isVisible().catch(() => false)) await dir.click();
         await sleep(1200);
         const f = p.page.locator(panel).getByText(file, { exact: true }).first();
@@ -591,11 +612,7 @@ async function s8(rig: Rig, w: World): Promise<void> {
       try {
         const driver = await newFerret(rig, m, 'Browser-ferret', 'Hello. You open a page.');
         await sleep(6000);
-        const sent = await rig.sayAs(
-          m,
-          driver,
-          `RUN: fy browser page open walkpage http://127.0.0.1:${site.port}/ || `,
-        );
+        const sent = await rig.sayAs(m, driver, `RUN: fy browser page open walkpage http://127.0.0.1:${site.port}/`);
         api.seen(`the ferret opened http://127.0.0.1:${site.port}/ with fy browser page open (exit ${sent.code})`);
         for (const p of [w.phone, w.desk]) {
           await go(p, m, chatPath(driver), 5000);
@@ -924,7 +941,7 @@ async function s18(rig: Rig, w: World): Promise<void> {
         await p.cdp
           .send('Page.startScreencast', { format: 'jpeg', quality: 35, everyNthFrame: 2 })
           .catch(() => undefined);
-        const sent = await rig.sayAs(m, streamer, 'STREAM: 24 || ');
+        const sent = await rig.sayAs(m, streamer, 'STREAM: 24');
         rig.log(`[${p.tag}] told the streamer to write for 24 s: exit ${sent.code}`);
         await sleep(48_000);
         await p.cdp.send('Page.stopScreencast').catch(() => undefined);
