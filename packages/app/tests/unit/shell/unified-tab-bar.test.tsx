@@ -6,7 +6,7 @@ import { describe, expect, it } from 'bun:test';
 import { filterMenuItems } from '../../../src/ui/context-menu.tsx';
 import { type NewTabChoice, type PhoneTab } from '../../../src/shell/ferret-workspace-model.ts';
 import { newTabItems, SideTabRow } from '../../../src/shell/side-tab-row.tsx';
-import { statusOf } from '../../../src/shell/tab-glyphs.tsx';
+import { statusOf, statusWord } from '../../../src/shell/tab-glyphs.tsx';
 import { interact, mount, must } from '../../support/dom.ts';
 
 const FAVICON = 'data:image/png;base64,iVBORw0KGgo=';
@@ -51,6 +51,9 @@ describe('what a tab says it is doing', () => {
     expect(statusOf({ key: 'a', label: 'a', status: 'working', state: 'ended' })).toBe('ended');
     expect(statusOf({ key: 'a', label: 'a', inUse: true })).toBe('working');
     expect(statusOf({ key: 'a', label: 'a' })).toBe('idle');
+    // A page a ferret opened and nobody has looked at: its own status, with words a screen reader and a tooltip can read.
+    expect(statusOf({ key: 'a', label: 'a', status: 'new' })).toBe('new');
+    expect(statusWord('new')).toBe('New: a ferret opened this page');
   });
 
   it('draws every status as its own shape with its word, Chat none, and a favicon or a glyph before the title', async () => {

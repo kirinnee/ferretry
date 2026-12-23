@@ -79,3 +79,17 @@ describe('browserPageInstance', () => {
     });
   });
 });
+
+describe('a page a ferret opened that nobody has looked at', () => {
+  const opened = page({ openedBy: { by: 'agent', sessionId: 'S1' }, ownerName: 'Kit' });
+
+  test('says new until it is looked at, and names who opened it', () => {
+    expect(browserPageInstance(opened, null, false, { fresh: true })).toMatchObject({ status: 'new', opener: 'Kit' });
+    expect(browserPageInstance(opened, null, false, { fresh: false }).status).toBe('idle');
+  });
+
+  test('a question for the person, or a failed load, still outranks it', () => {
+    expect(browserPageInstance(opened, null, false, { fresh: true, asking: true }).status).toBe('needs-you');
+    expect(browserPageInstance(opened, null, false, { fresh: true, failed: true }).status).toBe('error');
+  });
+});

@@ -47,6 +47,9 @@ const openPage = (page: string): void => {
   for (const listener of pageListeners) listener();
 };
 
+/** Whether the stand-in listener announces quietly (a page a FERRET opened) or loudly (an ask on open). */
+let quiet = false;
+
 /** The plugin's listener: runs for the machine on every page, whatever is drawn. */
 function Listener({ daemon, client }: BackgroundViewProps) {
   useEffect(
@@ -54,7 +57,13 @@ function Listener({ daemon, client }: BackgroundViewProps) {
       client.subscribe(PageChanged, event => {
         if (event.change === 'opened') {
           openPage(event.page);
-          announcePanelReveal({ daemon, ferret: event.ferret, panel: 'ferretpage.browser', page: event.page });
+          announcePanelReveal({
+            daemon,
+            ferret: event.ferret,
+            panel: 'ferretpage.browser',
+            page: event.page,
+            ...(quiet ? { quiet: true } : {}),
+          });
         }
       }),
     [daemon, client],
@@ -162,6 +171,7 @@ afterEach(async () => {
   document.documentElement.removeAttribute(CARD_MODAL_ATTRIBUTE);
   intents.length = 0;
   openPages = [];
+  quiet = false;
 });
 
 const boot = async (viewport?: 'phone') => {
@@ -304,5 +314,124 @@ describe('on a page with no ferret workspace (the ferrets list)', () => {
     await hear(app, 'zoe', 'p7');
     expect(page.querySelector('[data-testid="mark-zoe"]')).not.toBeNull();
     expect(intents).toEqual([]);
+  });
+});
+
+describe('a page a ferret opens (quiet): it stays behind', () => {
+  const activeLabel = (): string => (document.activeElement as HTMLElement | null)?.getAttribute('aria-label') ?? '';
+
+  test('on the ferret on screen with the column open on another panel: nothing switches, nothing takes the focus, the row is marked', async () => {
+    quiet = true;
+    const app = await boot();
+    const page = app.view.container;
+    await interact(() => toggle(page).click());
+    await settle();
+    const before = { shown: onShow(page), focus: document.activeElement };
+    await hear(app, 'zoe', 'p7');
+    expect(onShow(page)).toEqual(before.shown);
+    expect(document.activeElement).toBe(before.focus);
+    expect(intents).toEqual([]);
+    expect(page.querySelector('[data-testid="mark-zoe"]')).not.toBeNull();
+  });
+
+  test('on a closed column: it stays closed, and the toggle says in words that a ferret opened a page', async () => {
+    quiet = true;
+    const app = await boot();
+    const page = app.view.container;
+    expect(page.querySelector('[data-ferret-side]')).toBeNull();
+    await hear(app, 'zoe', 'p7');
+    expect(page.querySelector('[data-ferret-side]')).toBeNull();
+    expect(intents).toEqual([]);
+    expect(toggle(page).getAttribute('aria-label')).toBe('Show side panels, a ferret opened a page');
+    expect(page.querySelector('[data-side-toggle-new]')?.textContent).toBe('New');
+    expect(activeLabel()).not.toBe('Show side panels, a ferret opened a page');
+  });
+
+  test('on a phone: the chip row stays on the chat, and the chat is not switched away from', async () => {
+    quiet = true;
+    const app = await boot('phone');
+    const page = app.view.container;
+    await hear(app, 'zoe', 'p7');
+    expect(page.querySelector('[data-phone-workspace]')?.getAttribute('data-phone-tab')).toBe('chat');
+    expect(intents).toEqual([]);
+    expect(page.querySelector('[data-testid="mark-zoe"]')).not.toBeNull();
+  });
+
+  test('another ferret is marked as before, and the Browser panel on screen needs no mark', async () => {
+    quiet = true;
+    const app = await boot();
+    const page = app.view.container;
+    await hear(app, 'kai', 'p1');
+    expect(page.querySelector('[data-testid="mark-kai"]')).not.toBeNull();
+    // The person opens the column on the Browser panel (a page tab is its instance), then another page opens.
+    await hear(app, 'zoe', 'p7');
+    await interact(() => toggle(page).click());
+    await settle();
+    await interact(() => page.querySelector<HTMLButtonElement>('[data-phone-chip="ferretpage.browser:p7"]')?.click());
+    await settle();
+    expect(page.querySelector('[data-testid="mark-zoe"]'), 'looking at the panel clears the dot').toBeNull();
+    await hear(app, 'zoe', 'p8');
+    expect(page.querySelector('[data-testid="mark-zoe"]'), 'the panel is on screen: nothing to mark').toBeNull();
+    expect(
+      intents.map(each => each.target),
+      'and never asked to select the new page',
+    ).toEqual([]);
+  });
+
+  test('a question asked on open is not quiet: the page comes to the front as it did', async () => {
+    quiet = false;
+    const app = await boot();
+    const page = app.view.container;
+    await hear(app, 'zoe', 'p7');
+    expect(onShow(page)).toEqual(['ferretpage.browser']);
+    expect(intents.at(-1)).toMatchObject({ action: 'show-page', target: 'p7' });
+  });
+});
+
+describe('a quiet mark that has nothing left to point at', () => {
+  test('is taken back by a clear, and a clear shows, switches and marks nothing', async () => {
+    quiet = true;
+    const app = await boot();
+    const page = app.view.container;
+    await hear(app, 'kai', 'p1');
+    expect(page.querySelector('[data-testid="mark-kai"]')).not.toBeNull();
+    await interact(() =>
+      announcePanelReveal({ daemon: 'd1', ferret: 'kai', panel: 'ferretpage.browser', clear: true }),
+    );
+    await settle();
+    expect(page.querySelector('[data-testid="mark-kai"]')).toBeNull();
+    expect(intents).toEqual([]);
+  });
+
+  test('the closed column’s pill goes with it', async () => {
+    quiet = true;
+    const app = await boot();
+    const page = app.view.container;
+    await hear(app, 'zoe', 'p7');
+    expect(page.querySelector('[data-side-toggle-new]')).not.toBeNull();
+    await interact(() =>
+      announcePanelReveal({ daemon: 'd1', ferret: 'zoe', panel: 'ferretpage.browser', clear: true }),
+    );
+    await settle();
+    expect(page.querySelector('[data-side-toggle-new]')).toBeNull();
+    expect(page.querySelector('[data-testid="mark-zoe"]')).toBeNull();
+  });
+});
+
+describe('the one key that sets a quiet mark and clears it', () => {
+  test('on the wide page: choosing the page’s own tab (its key is `<panel>:<page>`) takes the row mark and the closed-column pill away', async () => {
+    quiet = true;
+    const app = await boot();
+    const page = app.view.container;
+    await interact(() => toggle(page).click());
+    await settle();
+    await hear(app, 'zoe', 'p7');
+    expect(page.querySelector('[data-testid="mark-zoe"]'), 'set under the panel key').not.toBeNull();
+    await interact(() => page.querySelector<HTMLButtonElement>('[data-phone-chip="ferretpage.browser:p7"]')?.click());
+    await settle();
+    expect(
+      page.querySelector('[data-testid="mark-zoe"]'),
+      'cleared by the same key, read off the page’s own tab',
+    ).toBeNull();
   });
 });

@@ -697,7 +697,9 @@ export function buildBrowsers(
       stopProxyWatch = ctx.uses.proxies.current()?.onWorkerProxyChange?.(() => remoteLaunches.changed());
     },
     routes: {
-      ...pageRoutes(kernel, login, pages, ferretGuard, protection, gate),
+      ...pageRoutes(kernel, login, pages, ferretGuard, protection, gate, (ferret, page) =>
+        kernel.events.publish(PageChanged, { ferret, page, change: 'opened' }),
+      ),
       ...proxyRoutes({ tester, state: () => pages.overview() }),
       ...identityRoutes({
         config,
