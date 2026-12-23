@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'bun:test';
 import { filterMenuItems } from '../../../src/ui/context-menu.tsx';
-import { type NewTabChoice, type PhoneTab } from '../../../src/shell/ferret-workspace-model.ts';
+import type { NewTabChoice, PhoneTab } from '../../../src/shell/ferret-workspace-model.ts';
 import { newTabItems, SideTabRow } from '../../../src/shell/side-tab-row.tsx';
 import { statusOf } from '../../../src/shell/tab-glyphs.tsx';
 import { interact, mount, must } from '../../support/dom.ts';

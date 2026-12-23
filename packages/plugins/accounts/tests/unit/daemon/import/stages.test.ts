@@ -14,7 +14,7 @@ import { CLOCK, FakeSecretCipher, MemoryLoginIndex, MemorySecretDocuments } from
 import {
   AccountImports,
   ImportProofMissing,
-  ImportRefused,
+  type ImportRefused,
   importSubject,
   type ImportPorts,
 } from '../../../../daemon/lib/import/stages.ts';

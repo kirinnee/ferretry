@@ -1,7 +1,7 @@
 /** Snapshot and authenticated caller facts feed the read-only join simulation. */
 import type { RoundRole, Task, TaskId } from '../../../contract/index.ts';
 import type { WorkJoinReport, WorkJoinReplacement } from '../../../contract/work-join.ts';
-import { type BoardCaller, type BoardStanding } from '../board/authority.ts';
+import type { BoardCaller, BoardStanding } from '../board/authority.ts';
 import { requireStanding } from '../board/task-actions.ts';
 import { BoardError, BoardUnavailableError } from '../board/errors.ts';
 import { joinIntent, type JoinBoard, type JoinTrains } from './join.ts';

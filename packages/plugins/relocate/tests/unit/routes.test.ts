@@ -248,7 +248,7 @@ describe('a governed device is asked its passkey on this machine before a move o
 
   test('a direct export without the source passkey is refused, and one preview carries its proof to one export', async () => {
     let proved = false;
-    let standing: CallStanding | undefined = governed(() => proved);
+    const standing: CallStanding | undefined = governed(() => proved);
     const ferrets = fakeFerrets({ state: 'idle', source: fakeSource(), folder: undefined });
     const host = await testHost({
       plugins: [relocate],

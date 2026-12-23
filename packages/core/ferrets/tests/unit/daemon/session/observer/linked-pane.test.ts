@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { type FerretId, type FerretRecord, type RunnerHandle } from '../../../../../contract/index.ts';
+import type { FerretId, FerretRecord, RunnerHandle } from '../../../../../contract/index.ts';
 import { FakeRunner, T0 as RECORD_T0 } from '../../../../../contract/testing/index.ts';
 import { buildTurnWatch } from '../../../../../daemon/modules/turn-watch.ts';
 import { parseSessionId } from '../../../../../daemon/lib/session-id.ts';
