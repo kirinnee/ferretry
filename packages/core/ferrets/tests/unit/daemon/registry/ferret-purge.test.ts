@@ -326,7 +326,7 @@ describe('an archived ferret’s record is read by id for a read of its transcri
   test('answers the record of an archived ferret; nothing for one that is not archived or whose purge began', async () => {
     const w = await raceWorld({ wireRetained: false });
     const reader = archivedRecordReader(w.state, w.registry);
-    expect((await reader(fid(w.id)))?.id).toBe(w.id);
+    expect((await reader(fid(w.id)))?.id).toBe(fid(w.id));
     w.registry.lineage.setArchived(fid(w.id), false);
     expect(await reader(fid(w.id))).toBeUndefined();
     w.registry.lineage.setArchived(fid(w.id), true);
