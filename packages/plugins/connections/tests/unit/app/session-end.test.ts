@@ -85,7 +85,7 @@ async function keyed(holdAcceptance = false, badProof = false) {
   if (holdAcceptance)
     await waitFor(
       () => wire.some(bytes => bytes[2] === session.FRAME_KINDS.data),
-      'the client to send its sealed credential (keyed, acceptance held)',
+      "the daemon's acceptance frame (keyed; the test holds it back)",
     );
   else if (badProof) await client.ready().catch(() => undefined);
   else await client.ready();
