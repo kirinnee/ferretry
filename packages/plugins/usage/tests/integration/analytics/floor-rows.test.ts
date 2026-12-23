@@ -145,7 +145,7 @@ async function world(
     fakes: { ferrets, logins, vault: new FakeVault(), asks: new StubAsksV2(), mailbox: new FakeMailbox() },
     config: { 'usage.yaml': { budgets: { work: budgets }, timeZone: 'UTC' } },
   });
-  const view = async () => (await h.request('GET', '/v1/usage/budgets')).json<any>().budgets[0];
+  const view = async () => (await h.request('GET', '/v1/usage/budgets')).json<{ budgets: unknown[] }>().budgets[0];
   const ticks = async (n = 60) => {
     for (let i = 0; i < n; i++) {
       await h.runJob('usage-budget');
@@ -156,22 +156,31 @@ async function world(
   return { h, fake, files, view, ticks, logins, clock, read: () => bytesRead };
 }
 const T0 = Date.UTC(2026, 11, 20, 23, 0);
-const put = (w: any, id: string, bytes: Uint8Array) => {
+type World = Awaited<ReturnType<typeof world>>;
+const put = (w: World, id: string, bytes: Uint8Array) => {
   const f = w.files.get(id);
+  if (f === undefined) return;
   f.bytes = bytes;
   f.m += 1;
 };
-const setF = async (w: any, id: string, over: object) =>
-  w.fake.add({ ...(await w.fake.list()).find((f: any) => f.id === id)!, ...over } as never);
+const setF = async (w: World, id: string, over: object) => {
+  const existing = (await w.fake.list()).find(each => each.id === id);
+  if (existing !== undefined) w.fake.add({ ...existing, ...over } as never);
+};
 const batch = (from: number, n: number, at: number, model?: string) =>
   Array.from({ length: n }, (_, k) => small(from + k, at + k * 100, model)).flat();
-const row = async (w: any, id: string, running = false) => {
+interface InsightsAnswer {
+  readonly results?: readonly Record<string, number | string | boolean | null | undefined>[];
+  readonly running?: unknown;
+  readonly scope?: Record<string, number | undefined>;
+}
+const row = async (w: World, id: string, running = false) => {
   const a = (
     await w.h.request('GET', '/v1/usage/insights', {
       query: { q: '{}', session: id, ...(running ? { running: 'true' } : {}) },
     })
-  ).json<any>();
-  const r = (a.results ?? []).find((x: any) => x.id === id) ?? a.results?.[0];
+  ).json<InsightsAnswer>();
+  const r = (a.results ?? []).find(x => x.id === id) ?? a.results?.[0];
   return r === undefined
     ? { none: true, running: a.running }
     : {
@@ -189,10 +198,10 @@ const row = async (w: any, id: string, running = false) => {
         scope: [a.scope?.matched, a.scope?.atLeast, a.scope?.countedOldWay],
       };
 };
-const stop = async (w: any, id: string) => {
+const stop = async (w: World, id: string) => {
   await setF(w, id, { state: 'stopped', stateAt: instantFromEpochMs(w.clock.nowMs()) });
 };
-const ingest = async (w: any) => {
+const ingest = async (w: World) => {
   await w.h.runJob('usage-ingest');
 };
 const price = (mul: number, id = 'claude-sonnet-5-5') =>
@@ -217,7 +226,7 @@ const price = (mul: number, id = 'claude-sonnet-5-5') =>
         ],
       },
     },
-  ] as any;
+  ] as ModelPriceCatalog[];
 const B = { daily: { trigger: 5000, hard: 10000 } };
 
 const rowOf = async (w: Awaited<ReturnType<typeof world>>, id: string) =>
