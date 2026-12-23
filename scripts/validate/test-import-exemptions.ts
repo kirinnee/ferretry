@@ -180,6 +180,7 @@ const ROWS: readonly Row[] = [
     from === 'tests' &&
     edge.fromPkg.name === '@ferretry/plugin-usage' &&
     (edge.from === `${edge.fromPkg.dir}/tests/integration/context-transcript-accounting.test.ts` ||
+      edge.from === `${edge.fromPkg.dir}/tests/integration/archived-reads.test.ts` ||
       edge.from === `${edge.fromPkg.dir}/tests/integration/time-route.test.ts` ||
       edge.from === `${edge.fromPkg.dir}/tests/perf/time/fold-60mb.test.ts` ||
       edge.from === `${edge.fromPkg.dir}/tests/perf/context/cold-read.test.ts` ||
