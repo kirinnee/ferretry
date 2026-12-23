@@ -68,7 +68,17 @@ const collect = (): Item[] => {
     const boxTop = Math.max(rr.top, eb.top);
     const right = Math.min(rr.right, eb.right);
     const bottom = Math.min(rr.bottom, eb.bottom);
-    const r = { left, top: boxTop, right, bottom, width: right - left, height: bottom - boxTop };
+    // the glyphs, not the line box around them: a round badge's corners are outside its pill
+    const padX = (bottom - boxTop) * 0.25;
+    const padY = (bottom - boxTop) * 0.2;
+    const r = {
+      left: left + padX,
+      top: boxTop + padY,
+      right: right - padX,
+      bottom: bottom - padY,
+      width: right - left - 2 * padX,
+      height: bottom - boxTop - 2 * padY,
+    };
     if (r.width < 2 || r.height < 2 || r.right <= 0 || r.bottom <= 0 || r.left >= width || r.top >= height) continue;
     // text under another box (a scrim, an open drawer) is not what a person reads here
     const top = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
