@@ -506,8 +506,9 @@ describe('what the owner reads when there is no lead', () => {
     const notice = leadOwnerNotice(buildLeadReport(WREN, died({ code: 'hourly_cap', times: 3, cap: 3 })));
 
     // Assert
-    should(notice.subject).containEql('wren');
+    should(notice.subject).containEql('Wren');
     should(notice.subject).not.containEql('\n');
+    should(notice.subject.length).be.belowOrEqual(50);
     should(notice.why).containEql('`fy resume wren-1`');
     should(notice.why).containEql('Nothing to answer');
   });

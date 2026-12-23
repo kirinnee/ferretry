@@ -54,10 +54,9 @@ const LEAD_ONLY_KINDS: ReadonlySet<string> = new Set([
   'lead_spend_cap',
   'lead_stop_unfinished',
   'lead_slow_start',
-  // A move that did not happen is the mover's own notice to tell; it never becomes a second card per ferret.
-  'lead_cannot_move',
-  'lead_move_rejected',
 ]);
+/** Reports about a move that did not happen: with no live lead they join the ONE list notice of ferrets that could not be moved, never a card of their own. */
+const MOVE_KINDS: ReadonlySet<string> = new Set(['lead_cannot_move', 'lead_move_rejected']);
 const LEAD_ONLY_RETRY_MS = 5 * 60_000;
 const LEAD_ONLY_TRIES = 6;
 const leadOnly = (payload: { readonly anomalyKind: string; readonly leadOnly?: true }): boolean =>
@@ -246,6 +245,8 @@ export interface WardenLeadTellerPorts {
   mask(text: string): Promise<string>;
   /** Whether the exact existing owner item still covers this incident. Unknown counts as absent. */
   ownerItemExists?(key: string): Promise<boolean>;
+  /** Puts a ferret on the ONE notice of ferrets that could not be moved, with this sentence. Absent: a move report falls back to `noteOwner`. */
+  noteMove?(sessionId: string, sentence: string): Promise<void>;
   /** A quiet notice for the owner. `rejected`: it was refused. Total. */
   noteOwner(notice: LeadOwnerNotice): Promise<'created' | 'unchanged' | 'refreshed' | 'rejected' | 'offline'>;
   /** What was told, kept in the Warden's state. */
@@ -742,8 +743,21 @@ export class WardenLeadTeller {
       await release();
       return 'unsent';
     }
+    const noteMove = this.ports.noteMove;
     const written =
-      notice === undefined ? 'unchanged' : await this.ports.noteOwner(notice).catch((): 'rejected' => 'rejected');
+      notice === undefined
+        ? 'unchanged'
+        : MOVE_KINDS.has(payload.anomalyKind) && noteMove !== undefined
+          ? await noteMove(
+              notice.sessionId,
+              payload.why.includes('The owner said No to moving it')
+                ? 'You said No to moving it.'
+                : (payload.why.split('\n')[1] ?? payload.why.split('\n', 1)[0] ?? ''),
+            ).then(
+              (): 'created' => 'created',
+              (): 'rejected' => 'rejected',
+            )
+          : await this.ports.noteOwner(notice).catch((): 'rejected' => 'rejected');
     if (written === 'offline') {
       await release();
       return 'unsent';

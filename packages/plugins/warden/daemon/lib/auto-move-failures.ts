@@ -45,6 +45,11 @@ const fitLines = (lines: readonly string[], limit: number): string => {
  * login it was on when it failed; it leaves the list when it is stopped, gone, or on another login, and the item
  * closes when the list is empty. A stopped ferret is never listed.
  */
+/** STAND-IN for the A branch's type (take THEIR version on merge): what the caller knows about why a ferret is on the list. */
+export interface FailedFacts {
+  readonly kind: 'waiting' | 'failed';
+}
+
 export class AutoMoveFailures {
   private readonly queue = new SerialQueue();
 
@@ -56,7 +61,7 @@ export class AutoMoveFailures {
   ) {}
 
   /** The Warden could not move `sessionId`; `detail` says why. `quiet` raises without a push (the boot folding). */
-  note(sessionId: string, detail: string, quiet = false): Promise<void> {
+  note(sessionId: string, detail: string, quiet = false, _facts?: FailedFacts): Promise<void> {
     return this.queue.run(async () => {
       const now = await this.facts.current(sessionId);
       if (now === undefined) return;

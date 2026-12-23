@@ -662,7 +662,7 @@ describe('who is told', () => {
     should(h.nudges.map(sent => sent.lead)).eql(['top']);
   });
 
-  it('should say the id when the fleet does not know the ferret', async () => {
+  it('should not say the id when the fleet does not know the ferret', async () => {
     // Arrange
     const h = harness([]);
 
@@ -670,7 +670,8 @@ describe('who is told', () => {
     await h.tell(request({ sessionId: 'ghost', causeKey: 'ghost@1' }));
 
     // Assert
-    should(h.notes[0]?.subject).containEql('ghost');
+    should(h.notes[0]?.subject).startWith('A ferret');
+    should(h.notes[0]?.subject).not.containEql('ghost');
   });
 });
 

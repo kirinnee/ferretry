@@ -82,6 +82,17 @@ function register({
         })
       ).write;
     },
+    // A move that did not happen joins the ONE list notice (set by the moves feature), never a card of its own.
+    noteMove: async (sessionId, sentence) => {
+      await late.moveList.note(
+        sessionId,
+        await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(sentence)),
+        false,
+        {
+          kind: 'failed',
+        },
+      );
+    },
     ownerItemExists: async key =>
       (await asks.find({ key: RaiseKeySchema.parse(key), state: ['open'], limit: 1 })).rows.length > 0,
     memory: leadMemory,
