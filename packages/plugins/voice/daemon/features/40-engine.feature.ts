@@ -77,6 +77,8 @@ export default {
         warn: (message, fields) => engineLog.warn(message, fields),
       },
     });
+    // One line at each daemon start: the spotter is on, or off and why.
+    void keywords.report();
     kernel.lifecycle.onStop(() => void Promise.all([engine.unload(), keywords.unload()]));
     f.late.engine = engine;
     return { routes: engineRoutes(engine), port: { engine } };

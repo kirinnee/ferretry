@@ -72,6 +72,8 @@ export class KeywordEngine {
   private generation = 0;
   /** Why the spotter is not what runs, once this process saw it fail; forgotten at a restart. */
   private failure: string | undefined;
+  /** Whether this process has said its status. */
+  private reported = false;
   private readonly stops = new StopLedger();
   private streams = 0;
 
@@ -86,6 +88,30 @@ export class KeywordEngine {
     this.touch();
     this.streams += 1;
     return new ThreadPort(this, this.streams, loaded, this.parts.log);
+  }
+
+  /**
+   * Says ONCE per daemon start whether the spotter is on, and if not why (one log line, no words, no paths): the person has nothing to repair
+   * when it is not (the stream runs today's way to stop), so nothing is shown on a page; the machine's log is where an operator reads it.
+   * Never throws and never fetches.
+   */
+  async report(): Promise<void> {
+    if (this.reported) return;
+    this.reported = true;
+    try {
+      const [state, reason] = await this.statusNow();
+      this.parts.log.info('voice.keywords.status', { state, reason });
+    } catch (error) {
+      this.parts.log.info('voice.keywords.status', { state: 'unknown', reason: reasonOf(error).slice(0, 120) });
+    }
+  }
+
+  private async statusNow(): Promise<readonly [state: string, reason: string]> {
+    if (!this.parts.enabled()) return ['off', 'switched off by the keywordSpotter setting'];
+    if (this.target === undefined) return ['unavailable', 'this machine has no native speech engine'];
+    if (!(await this.nativeInstalled())) return ['unavailable', 'the native speech engine is not installed'];
+    if (!(await this.present())) return ['missing', 'the model files are not on this machine yet'];
+    return ['on', 'ready'];
   }
 
   /** Starts fetching the model in the background when the native engine is here and the model is not (never waits, never throws). */

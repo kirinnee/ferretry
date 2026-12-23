@@ -156,6 +156,7 @@ function rig(
   const timers = new Timers();
   const requested: string[] = [];
   const logged: string[] = [];
+  const statuses: { state: unknown; reason: unknown }[] = [];
   const script = options.script ?? {};
   const engine = new KeywordEngine({
     http: {
@@ -177,12 +178,58 @@ function rig(
       threads.push(thread);
       return thread;
     },
-    log: { info: message => logged.push(message), warn: message => logged.push(message) },
+    log: {
+      info: (message, fields) => {
+        logged.push(message);
+        if (message === 'voice.keywords.status') statuses.push({ state: fields?.state, reason: fields?.reason });
+      },
+      warn: message => logged.push(message),
+    },
   });
-  return { engine, engineFiles, files, threads, timers, requested, logged, script };
+  return { engine, engineFiles, files, threads, timers, requested, logged, statuses, script };
 }
 
 const SECOND = new Float32Array(16_000);
+
+describe('the one status line of a daemon start', () => {
+  const said = (test: ReturnType<typeof rig>): { state: unknown; reason: unknown }[] => test.statuses;
+  test('on: the library and the model are here', async () => {
+    const test = rig({ model: true });
+    await test.engine.report();
+    expect(said(test)).toEqual([{ state: 'on', reason: 'ready' }]);
+  });
+  test('off by the setting, whatever else is here', async () => {
+    const test = rig({ model: true, enabled: false });
+    await test.engine.report();
+    expect(said(test)).toEqual([{ state: 'off', reason: 'switched off by the keywordSpotter setting' }]);
+  });
+  test('missing: the model files are not on this machine yet (and nothing is fetched by saying so)', async () => {
+    const test = rig();
+    await test.engine.report();
+    expect(said(test)).toEqual([{ state: 'missing', reason: 'the model files are not on this machine yet' }]);
+    expect(test.requested).toHaveLength(0);
+  });
+  test('unavailable: no native build, or the native engine not installed', async () => {
+    const none = rig({ native: undefined });
+    await none.engine.report();
+    expect(said(none)).toEqual([{ state: 'unavailable', reason: 'this machine has no native speech engine' }]);
+    const bare = rig({ engine: false });
+    await bare.engine.report();
+    expect(said(bare)).toEqual([{ state: 'unavailable', reason: 'the native speech engine is not installed' }]);
+  });
+  test('said once however often it is asked, and a failing disk is a line too, never a throw', async () => {
+    const test = rig({ model: true });
+    await test.engine.report();
+    await test.engine.report();
+    expect(said(test)).toHaveLength(1);
+    const broken = rig({ model: true });
+    (broken.files as { size: Files['size'] }).size = async () => {
+      throw new Error('disk gone');
+    };
+    await expect(broken.engine.report()).resolves.toBeUndefined();
+    expect(said(broken)[0]?.state).toBe('unknown');
+  });
+});
 
 describe('when this machine has no spotter', () => {
   test('no native build: no port, nothing fetched or started', async () => {
