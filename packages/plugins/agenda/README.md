@@ -11,7 +11,7 @@ or a page shape. The daemon serves three pass-through reads of Asks v2 (`daemon/
 | --------------------------------- | ------- | ------------------------------- |
 | `GET /v1/agenda/asks`             | `find`  | the Agenda, the badge, the line |
 | `GET /v1/agenda/asks/:ask`        | `show`  | one ask's page                  |
-| `GET /v1/agenda/asks/:ask/:child` | `child` | (paused: the item view)         |
+| `GET /v1/agenda/asks/:ask/:child` | `child` | the ferret's tabs on that page  |
 
 - **Three groups** (`app/lib/group-asks.ts`): _Needs you_ (waiting on the owner), _Waiting on a ferret_ (resting on its
   ferret, or snoozed) and _For your information_ (notices). The first screen is **one request** (`AGENDA_QUERY`: open asks,
@@ -30,7 +30,9 @@ request id per answer, resends with the same id, and the daemon replays; it is w
 **never** on a refusal, which a relay can forge. A plugin's own ask is drawn by its **raiser** (`app/features/agenda/ask-renderers.tsx`),
 never by a key prefix, and is handed its `raiseKey`.
 
-## Paused
+## One open ask
 
-The ask **item view** (recommendation, the ferret's notes, messages, the conversation panel) is paused: it becomes the topic
-document view. The ask page is title, words and answer buttons only.
+An open ask is a smaller view of its ferret's conversation ([docs/agenda.md](../../../docs/agenda.md#an-open-ask)): `ask-page.tsx`
+places its parts, `app/lib/ask-view.ts` decides their words, `ask-need.tsx` draws what the owner is to do with the options below
+it, and Conversation's panel in the `agenda.conversation` slot is the ferret's own composer at the foot. The ask's messages and
+versions (the other two child reads) are not drawn yet.
