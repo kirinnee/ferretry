@@ -10,6 +10,7 @@
  *
  * THE KEY goes in the body of one request, `POST /v1/secrets`, and nowhere else: not in an error, a sentence, a log or the kept place.
  */
+import { FerretStateSchema } from '@ferretry/core-ferrets/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import {
   LoginChangeOutcomeSchema,
@@ -35,7 +36,14 @@ import {
   ToolInstallResultSchema,
 } from '@ferretry/plugin-runtimes/contract';
 import { z } from 'zod';
-import { type ExpressTool, type Have, type KeyAnswer, type KeyPrefixes, TOOL_NAME } from './express-model.ts';
+import {
+  answerProblem,
+  type ExpressTool,
+  type Have,
+  type KeyAnswer,
+  type KeyPrefixes,
+  TOOL_NAME,
+} from './express-model.ts';
 
 type Client = Pick<PluginClient, 'call'>;
 
@@ -49,6 +57,7 @@ const RuntimesSchema = z.object({
       harness: z.string(),
       credential: z.object({ id: z.string() }),
       launch: z.object({ available: z.boolean() }),
+      models: z.object({ default: z.string().optional() }).optional(),
     }),
   ),
 });
@@ -60,10 +69,7 @@ const StartedSchema = z.object({ id: z.string().min(1) });
 const RowsSchema = z.object({
   rows: z.array(z.object({ kind: z.string(), text: z.string().optional() })),
 });
-const FerretSchema = z.object({
-  config: z.object({ callsign: z.string().optional() }),
-  turnState: z.string().optional(),
-});
+const FerretSchema = z.object({ name: z.string().optional(), state: FerretStateSchema });
 
 const NO_ANSWER = 'This computer did not answer. Check that it is awake, then try again.';
 const UNREADABLE = 'This computer answered something this page does not understand. Reload the page, then try again.';
@@ -408,7 +414,14 @@ export async function sayHello(
   const folder = await projectFolder(client);
   const ferret = StartedSchema.parse(
     await client.call('POST /v1/ferrets', {
-      body: { runtime: runtime.wrapper, folder, mode: 'interactive', prompt: HELLO },
+      body: {
+        runtime: runtime.wrapper,
+        folder,
+        mode: 'interactive',
+        prompt: HELLO,
+        // A start that names no model leaves the choice to the tool, which then asks this company for a model of its own maker.
+        ...(runtime.models?.default === undefined ? {} : { model: runtime.models.default }),
+      },
       headers: { 'x-fy-request-id': requestId },
     }),
   ).id;
@@ -417,7 +430,8 @@ export async function sayHello(
   const words = await until(
     async () => {
       // Its words count once its turn is over: what it says on the way ("I will read the task first") is not the answer.
-      const over = (await ferretNow()).turnState !== 'working';
+      const { state } = await ferretNow();
+      const over = state === 'idle' || state === 'stopped';
       const { rows } = RowsSchema.parse(
         await client.call('GET /v1/ferrets/:ferretId/conversation-rows', {
           params: { ferretId: ferret },
@@ -431,14 +445,19 @@ export async function sayHello(
         .filter(row => row.kind === 'assistant-text')
         .at(-1)
         ?.text?.trim();
-      return !over || said === undefined || said === '' ? undefined : said;
+      if (state === 'stopped' && (said === undefined || said === ''))
+        throw new FirstFerretFailed(`${TOOL_NAME[tool]} stopped before ${have.name} answered. Try again.`);
+      if (!over || said === undefined || said === '') return undefined;
+      const problem = answerProblem(have, said);
+      if (problem !== undefined) throw new FirstFerretFailed(problem);
+      return said;
     },
     1_000,
     ANSWER_MS,
   );
-  if (words === undefined) throw new Error(`${have.name} did not answer within 3 minutes. Try again.`);
+  if (words === undefined) throw new Error(`${have.name} did not answer within 3 minutes. It may be busy. Try again.`);
   const name = await ferretNow().then(
-    now => now.config.callsign,
+    now => now.name,
     () => undefined,
   );
   return { ferret, name, runtime: runtime.name, words };

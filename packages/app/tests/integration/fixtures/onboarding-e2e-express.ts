@@ -200,7 +200,8 @@ export function expressRoutes(fake: FakeDaemon) {
       return json({ path: '/home/sam', parent: null, folders: [], truncated: false });
     if (at === 'POST /v1/projects') return json({ id: 'first', name: 'my-first-ferret-project', path: body?.path });
     if (at === 'POST /v1/ferrets') return json({ id: 'fy_first_ferret' });
-    if (at === 'GET /v1/ferrets/fy_first_ferret') return json({ config: { callsign: 'juniper' } });
+    if (at === 'GET /v1/ferrets/fy_first_ferret')
+      return json({ id: 'fy_first_ferret', name: 'juniper', state: 'idle' });
     if (at === 'GET /v1/ferrets/fy_first_ferret/conversation-rows') {
       const row = (kind: string, text: string, seq: number): object => ({
         id: `r${seq}`,
