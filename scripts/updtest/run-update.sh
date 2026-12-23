@@ -25,8 +25,15 @@ ut seed 3 "$OLD" | grep -a "FAIL\|seed phase"
 dev pair "$OLD" | tail -1
 echo "## BASELINE (OLD running)"; ut inv 00-old "$OLD" | tail -1; ut check "$OLD"; dev check "$OLD" | tail -3
 START=$(date -u +%Y-%m-%dT%H:%M:%S)
+OLDFY=$UT_TREES/cbin/$(git -C $UT_TREES/wt-$OLD rev-parse HEAD)/fy; NEWFY=$UT_TREES/cbin/$(git -C $UT_TREES/wt-$NEW rev-parse HEAD)/fy
+cfy() { FY_HOME=$UT_ROOT/home HOME=$UT_ROOT/userhome FY_PORT=${UT_PORT:-7491} PATH=$UT_ROOT/bin:/usr/bin:/bin "$@" 2>&1 | cut -c1-300; }
+if [ -n "${UT_PRESTEP:-}" ]; then
+  echo "## PRE-STEP (OLD daemon running, only FY_HOME, no FY_URL): fy $UT_PRESTEP"
+  cfy $OLDFY $UT_PRESTEP
+fi
 echo "## UPDATE: stop OLD (SIGTERM), cp -a backup, fyd --check of NEW, start NEW"
 ut cycle "$NEW" 10-new 00-old term before-update
+if [ -n "${UT_PRESTEP:-}" ]; then echo "## AFTER THE SWAP (NEW daemon): Work/Agenda"; cfy $NEWFY board status; cfy $NEWFY agenda ls; cfy $NEWFY terminal slots; fi
 echo "## DEVICE"; dev check "$NEW" | tail -4; dev check "$OLD" | tail -2
 ut down term
 ut report "$UT_ROOT/backup-before-update" "${START}Z"
