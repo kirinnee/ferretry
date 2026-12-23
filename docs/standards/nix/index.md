@@ -375,10 +375,17 @@ fi
 3. `watch_file` — the input files, every directory under `nix/` (empty ones too, so a new or restored file is
    seen) and the script itself, registered **before** the copy is taken, so an edit made while the script
    runs re-runs this file instead of being missed. The watch list is read again after the copy, and when
-   it moved (a file appeared meanwhile) the file goes round again, up to three times, then falls back. **Known limits, as before**: direnv watches modification
-   times, so a change of only a file's executable bit is not seen until `direnv reload`; and when nix cannot
-   evaluate the shell (say a new `flake.nix` input with no lock entry) nix-direnv keeps the previous
-   environment and warns.
+   it moved (a file appeared meanwhile) the file goes round again, up to three times, then falls back. **Known limit, as before**: direnv watches modification
+   times, so a change of only a file's executable bit is not seen until `direnv reload`.
+   **Known limit, new**: a nix file that does not evaluate (a syntax error, a new `flake.nix` input with no
+   lock entry, or a merge conflict in `flake.nix`, `flake.lock` or `nix/*.nix`) leaves a NEW terminal without
+   the devshell until it is fixed; before, the last good one was loaded, because the profile was keyed by the
+   checkout's path and is now keyed by the content-named folder. A terminal that already holds the shell keeps it,
+   and undoing the edit brings the shell back. What a person or a ferret sees there (measured, a conflict marker in
+   each of the three files): `direnv exec . <command>` exits 1 and prints **nix's own error with a file and line**
+   (`error: syntax error, unexpected '<'` at `flake.nix:126:2`; `while updating the lock file of flake …` for
+   `flake.lock`), never a bare "command not found". The path in that message names the copy under
+   `.direnv/devshell-src/<hash>/`; the line numbers are those of the real file, which is copied byte for byte.
 4. **Completeness is a gate, not a promise**: `a-devshell-inputs` (`scripts/validate/devshell-inputs.sh`)
    evaluates the default and ci shells of every supported system from the small folder and from the whole
    repository and fails unless the derivation is the same, so a nix file that starts reading anything outside
