@@ -23,10 +23,12 @@ const pathOf = (tab: { readonly plugin: string; readonly id: string }): string =
  * Whether the open tab says something while its machine fails to answer: the offline line is on it (the shell draws it over every machine
  * page; a device page that reads the machine draws its own), or it is a page with nothing waiting and with words of its own besides its heading.
  */
-const says = (container: HTMLElement): boolean => {
+const says = (container: HTMLElement, scope: string): boolean => {
   const page = container.querySelector('.fy-settings-page');
   if (page === null) return false;
-  // A machine known to be away: the line says so and NO loader turns under it (a wheel for ever is the same fault).
+  // A machine page: the shell draws the line and marks the page, and one stylesheet rule keeps every loader under it from turning (`shell.css`).
+  if (scope !== 'device') return page.hasAttribute('data-machine-offline') && page.querySelector('[data-settings-offline]') !== null;
+  // A device page decides for itself: the line is its own, and NO loader turns under it (a wheel for ever is the same fault).
   if (page.querySelector('[data-loading]') !== null) return false;
   if (page.querySelector('[data-settings-offline]') !== null) return true;
   const copy = page.cloneNode(true) as HTMLElement;
@@ -46,8 +48,8 @@ describe('every settings tab says something while its machine fails to answer', 
         const app = await bootApp({ surfaces: generated.surfaces, machines: [MACHINE], path: pathOf(tab), reads });
         try {
           // A tab whose view loads on first use (a dynamic import) needs a few more turns before it draws anything of its own.
-          for (let turn = 0; turn < 8 && !says(app.view.container); turn += 1) await settle();
-          if (!says(app.view.container)) empty.push(`${tab.plugin}/${tab.id} (${tab.label})`);
+          for (let turn = 0; turn < 8 && !says(app.view.container, tab.scope); turn += 1) await settle();
+          if (!says(app.view.container, tab.scope)) empty.push(`${tab.plugin}/${tab.id} (${tab.label})`);
         } finally {
           await app.view.unmount();
         }
