@@ -158,6 +158,13 @@ rerun_budget="${FY_PERF_RERUN_SECONDS:-0}"
 rerun_started="$(date +%s)"
 for index in "${!failed_files[@]}"; do
   file="${failed_files[index]}"
+  # A file the first attempt KILLED (exit 124: stalled, or over its cap) is not run again: a second try spends the cap again to learn
+  # the same thing. It stays failed and is named.
+  if awk -F'\t' -v f="${file}" '$3 == f && $1 == 124 { found = 1 } END { exit !found }' "${out}"/attempt-1/process-*/exits.tsv 2>/dev/null; then
+    say "- ${file}: NOT re-run (its first attempt was KILLED at the stall/file cap: a second try would spend the cap again); it stays failed"
+    twice+=("${file}")
+    continue
+  fi
   rerun_cap="${FY_PERF_FILE_SECONDS:-420}"
   if [[ ${rerun_budget} -gt 0 ]]; then
     left=$((rerun_budget - ($(date +%s) - rerun_started)))

@@ -27,6 +27,7 @@ for f in "$@"; do
     flaky*) [[ $count -eq 1 ]] && failed=true ;;
     bad*) failed=true ;;
     slowbad*) failed=true; sleep 1.1 ;;
+    killed*) failed=true; printf '124\\tx\\t%s\\n' "$f" >>"$out/exits.tsv" ;;
     crash*) crash=true ;;
     noload*) # a file that fails to load: no test case at all, the process fails
       status=1; continue ;;
@@ -148,6 +149,15 @@ test('main, the re-run phase has a time budget: a failing file not started when 
   expect(r.summary).toContain(
     'perf-failed: packages/x/tests/perf/slowbad1.test.ts packages/x/tests/perf/slowbad2.test.ts',
   );
+});
+
+test('main, a file the first attempt KILLED at its cap is not run again: it stays failed and is named', () => {
+  const r = tier(['packages/x/tests/perf/killed.test.ts', 'packages/x/tests/perf/flaky.test.ts']);
+  expect(r.status).toBe(1);
+  expect(r.runs('killed.test.ts')).toBe(1);
+  expect(r.runs('flaky.test.ts')).toBe(2);
+  expect(r.summary).toContain('NOT re-run (its first attempt was KILLED');
+  expect(r.summary).toContain('perf-failed: packages/x/tests/perf/killed.test.ts');
 });
 
 test('FY_PERF_RERUN_SECONDS must be a whole number', () => {

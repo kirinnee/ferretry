@@ -193,7 +193,7 @@ jobs:
   #   - every file prints "▶ ... file i/n: <path>" before and "■ ... exit <code> in <s> s" after, to the job log, live (perf-run-files.sh);
   #   - a file has a hard wall cap (`FY_PERF_FILE_SECONDS`) and a silent one is killed after `FY_TEST_STALL_SECONDS`: the kill NAMES the file and the share goes on;
   #   - the second run of the failing files has a time budget (`FY_PERF_RERUN_SECONDS`): a file it has no time for stays failed and is named;
-  #   - `timeout-minutes` is only the last backstop. It is 15, not raised: a part ends in ~7 minutes.
+  #   - `timeout-minutes` is only the last backstop. It is 15, not raised: a part ends in well under 10 minutes (measured on the test servers: 2.7 to 6 min, see docs/standards/ci-cd).
   # A failing file is re-run ONCE (scripts/ci/perf-tier.sh) and fails its part only if it fails again; the verdict job reads the result of the
   # whole matrix (any part red = red). Each part uploads `perf-results-<part>`. `matrix.parts` and the `matrix.part` list are one fact: scripts/ci/perf-split.test.ts fails when they differ.
   perf:
@@ -227,8 +227,8 @@ jobs:
         env:
           FY_CI_PERF_PARALLEL: '2'
           FY_PERF_PART: ${{ matrix.part }}/${{ matrix.parts }}
-          FY_PERF_FILE_SECONDS: '420'
-          FY_PERF_RERUN_SECONDS: '240'
+          FY_PERF_FILE_SECONDS: '360'
+          FY_PERF_RERUN_SECONDS: '150'
         run: ./scripts/ci/in-devshell.sh ./scripts/ci/test.sh perf
       - name: Upload perf results
         if: always()
