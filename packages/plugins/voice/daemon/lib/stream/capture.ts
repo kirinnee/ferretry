@@ -1,4 +1,7 @@
-import { TURN_MAX_MS, UNIT_MS } from '../../../contract/index.ts';
+import { ECHO_TAIL_MS, TURN_MAX_MS, UNIT_MS } from '../../../contract/index.ts';
+
+/** The echo tail in units: how long after the last heard unit the reply may still come back through the microphone. */
+const ECHO_TAIL_UNITS = Math.ceil(ECHO_TAIL_MS / UNIT_MS);
 
 /** How far back a heard mark is kept, in units: a whole turn and its lead-in, so the onset of any open turn still has its mark. */
 const HEARD_KEPT_UNITS = Math.ceil((TURN_MAX_MS + 10_000) / UNIT_MS);
@@ -52,6 +55,26 @@ export class CaptureClock {
    */
   through(): number | undefined {
     return this.began === undefined ? undefined : this.began + this.arrived * UNIT_MS;
+  }
+
+  /**
+   * Whether `unit` (fractional) is a heard unit or within the echo tail after a run of them: where the reply's own words can come
+   * back, read from the device's own marks, so sound the phone lost while the reply played cannot move it.
+   */
+  heardNear(unit: number): boolean {
+    const whole = Math.floor(unit);
+    return this.heardRuns.some(([from, to]) => whole >= from && whole < to + ECHO_TAIL_UNITS);
+  }
+
+  /**
+   * How long after the end of the newest heard run `unit` lies, in ms from the marks (0 or less: inside a run, by how far from its
+   * end); `undefined` when no run began before it.
+   */
+  sinceHeardEndMs(unit: number): number | undefined {
+    const whole = Math.floor(unit);
+    const run = this.heardRuns.findLast(([from]) => from <= whole);
+    if (run === undefined) return undefined;
+    return whole < run[1] ? -(run[1] - whole) * UNIT_MS : (whole - run[1] + 1) * UNIT_MS;
   }
 
   /** Whether the device marked the unit that holds `unit` (fractional) as captured while its reply was heard. */

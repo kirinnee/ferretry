@@ -93,6 +93,8 @@ export interface OverReplyInput {
   readonly recentRead: readonly string[];
   /** Counts only, never words: the log line `voice.stream.echo_dropped`. */
   readonly log: { info(message: string, fields?: Record<string, string | number | boolean>): void };
+  /** Numbers the echo drop's log line also carries (how long after the reply, what the lock heard). */
+  readonly detail?: Readonly<Record<string, string | number | boolean>>;
   readonly stream: string;
   readonly turn: number;
 }
@@ -135,6 +137,9 @@ export function overReplyDrop(input: OverReplyInput): OverReplyDrop | undefined 
       stream: input.stream,
       turn: input.turn,
       words: wordsOf(input.text).length,
+      over: input.over,
+      near: input.near,
+      ...input.detail,
     });
     return 'echo';
   }
