@@ -88,6 +88,8 @@ export interface SessionAnalyticsSurfaceProps {
 const REREAD_MS = 2_500;
 /** A ferret that is running is read again this long AFTER the last read ended; one that is only settling (ended, children pending), three times as long (30 s). */
 const LIVE_POLL_MS = 10_000;
+/** The ended rows below a ferret are asked again at least this often, whatever happened (an event or a changed member asks sooner). */
+const TREE_KEEP_MS = 120_000;
 
 /** The scrolling content only; the side pane owns the titlebar and close chrome. */
 export function SessionAnalyticsSurface({
@@ -274,14 +276,21 @@ function SessionCostBody({
     if (!missed.current && !wasHidden.current) return;
     missed.current = false;
     wasHidden.current = false;
+    treeDirty.current = true;
     readAgain();
   }, [onScreen, readAgain]);
   useEffect(() => {
     const live = client as LiveUsageClient;
     const stopFerret = live.subscribe?.(FerretsChanged, change => {
-      if (change.ferret === sessionId) wake();
+      if (change.ferret === sessionId) {
+        treeDirty.current = true;
+        wake();
+      }
     });
-    const stopIndex = live.subscribe?.(InsightsChanged, () => wake());
+    const stopIndex = live.subscribe?.(InsightsChanged, () => {
+      treeDirty.current = true;
+      wake();
+    });
     return () => {
       stopFerret?.();
       stopIndex?.();
@@ -313,6 +322,12 @@ function SessionCostBody({
   const lastRow = useRef<AnalyticsRawSession | undefined>(undefined);
   const lastMicros = useRef(new Map<string, number>());
   const lastReady = useRef<Extract<CostState, { status: 'ready' }> | undefined>(undefined);
+  // The ended rows below this ferret change only when a ferret ends or the index is written, so they are kept between looks (3,000 of them cost
+  // the daemon about 0.1 s a look) and asked again on an event, when the members or their states differ, or after TREE_KEEP_MS.
+  const treeHeld = useRef<{ tree: AnalyticsResponse | undefined; signature: string; at: number } | undefined>(
+    undefined,
+  );
+  const treeDirty = useRef(true);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `round` is the trigger: a new round asks for a new read.
   useEffect(() => {
@@ -344,7 +359,26 @@ function SessionCostBody({
         }
         return rawRows(await requestAnalytics(connection, target, query)).find(row => row.id === sessionId);
       };
-      const [row, cost, tree] = await Promise.all([readOwnRow(), readMoney(client, sessionId), readTree()]);
+      const [row, cost] = await Promise.all([readOwnRow(), readMoney(client, sessionId)]);
+      const signature =
+        cost === undefined
+          ? ''
+          : cost.sessions
+              .map(member => `${String(member.id)}:${member.state}`)
+              .sort()
+              .join(',');
+      const held = treeHeld.current;
+      const askTree =
+        held === undefined ||
+        treeDirty.current ||
+        held.tree === undefined ||
+        held.signature !== signature ||
+        browserClock.now().getTime() - held.at >= TREE_KEEP_MS;
+      const tree = askTree ? await readTree() : held.tree;
+      if (askTree) {
+        treeHeld.current = { tree, signature, at: browserClock.now().getTime() };
+        treeDirty.current = false;
+      }
       const below = new Map(
         (tree === undefined ? [] : rawRows(tree))
           .filter(each => each.id !== sessionId && each.state !== 'running')
@@ -425,6 +459,7 @@ function SessionCostBody({
             lastRow.current = undefined;
             lastReady.current = undefined;
             lastMicros.current.clear();
+            treeHeld.current = undefined;
             setState({ status: 'error', error: analyticsErrorMessage(reason) });
             return;
           }

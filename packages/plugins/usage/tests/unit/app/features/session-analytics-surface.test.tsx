@@ -740,6 +740,31 @@ describe('SessionAnalyticsSurface', () => {
       expect(reads).toBeGreaterThanOrEqual(3);
     });
 
+    it('asks for the ended rows below it once, not at every look, and again on an event or when a member changes', async () => {
+      const treeCalls: string[] = [];
+      const world = {
+        row: RUNNING_ROW as ReturnType<typeof rawRow> | undefined,
+        members: [ROOT_WORKING, KID_WORKING] as readonly Member[],
+      };
+      const page = live(world, { liveMs: 15, requestFleetAnalytics: fleet([], treeCalls) });
+      await settle();
+      await until(() => page.calls.filter(call => call.route === COST).length >= 4);
+      // Several looks came and went, and the ended rows were asked for once.
+      expect(page.calls.filter(call => call.route === COST).length).toBeGreaterThanOrEqual(4);
+      expect(treeCalls).toHaveLength(1);
+
+      // The index changed: the next look asks again.
+      page.heard.emit(InsightsChanged, {});
+      await until(() => treeCalls.length >= 2);
+      expect(treeCalls.length).toBeGreaterThanOrEqual(2);
+
+      // A child ended: its state differs from the last look, so the next look asks again.
+      const before = treeCalls.length;
+      world.members = [ROOT_WORKING, { ...KID_WORKING, state: 'stopped' }];
+      await until(() => treeCalls.length > before);
+      expect(treeCalls.length).toBeGreaterThan(before);
+    });
+
     it("does not take a resumed ferret's old ended row for final while the route says it runs", async () => {
       const page = live({ row: ENDED_ROW, members: [{ id: 'root', state: 'working', micros: 3_100_000 }] });
       await settle();
