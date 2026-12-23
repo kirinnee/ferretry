@@ -137,7 +137,7 @@ function corePort(built: Awaited<ReturnType<typeof world>>['built']) {
   } as unknown as FerretsApi;
 }
 
-test('hourly cleanup: unpushed, dirty, stashed and foreign folders are never trashed or purged; a merged clean one is, then purged after seven days', async () => {
+test('hourly cleanup: unpushed, dirty, valuable-ignored and foreign folders stay; a merged clean one is trashed, then purged after seven days; a stash is kept', async () => {
   const w = await world();
   const repo = w.repository.root;
   const heads = new Map<string, string>();
@@ -157,6 +157,9 @@ test('hourly cleanup: unpushed, dirty, stashed and foreign folders are never tra
   const b = await w.make('dirty');
   await Bun.write(path.join(b, 'README.md'), 'edited, not committed\n');
   await Bun.write(path.join(b, 'untracked-notes.txt'), 'only on disk\n');
+  // (f) clean, merged and pushed, but it holds an ignored file that cannot be rebuilt: a `.env`.
+  const f = await w.make('valuable');
+  await Bun.write(path.join(f, '.env'), 'API_TOKEN=only-here\n');
   // (c) the only work is a stash.
   const c = await w.make('stashed');
   await Bun.write(path.join(c, 'README.md'), 'work that lives in the stash\n');
@@ -250,7 +253,11 @@ test('hourly cleanup: unpushed, dirty, stashed and foreign folders are never tra
   };
 
   const snaps = new Map<string, string>();
-  const keep = { a1, a2, b, d } as const;
+  const keep = { a1, a2, b, d, f } as const;
+  const tips = new Map<string, string>();
+  for (const branch of ['unpushed', 'unpushed-stale', 'dirty', 'stashed', 'finished', 'valuable'])
+    tips.set(branch, (await setupGit(repo, 'rev-parse', `refs/heads/${branch}`)).trim());
+  tips.set('foreign', (await setupGit(second, 'rev-parse', 'refs/heads/foreign')).trim());
   for (const [name, folder] of Object.entries({ ...keep, c })) snaps.set(name, await snapshot(folder));
   const stashList = await setupGit(repo, 'stash', 'list', '--format=%H %gd %gs');
   expect(stashList).toContain('keep me');
@@ -264,15 +271,16 @@ test('hourly cleanup: unpushed, dirty, stashed and foreign folders are never tra
     expect(await setupGit(repo, 'stash', 'list', '--format=%H %gd %gs')).toBe(stashList);
     expect(await setupGit(repo, 'rev-parse', 'refs/stash')).toBe(`${stashRef}\n`);
     expect(await setupGit(repo, 'stash', 'show', '-p', '--include-untracked', 'stash@{0}')).toBe(stashDiff);
-    for (const branch of ['unpushed', 'unpushed-stale', 'dirty', 'stashed', 'finished'])
-      expect((await setupGit(repo, 'rev-parse', `refs/heads/${branch}`)).trim()).toMatch(/^[0-9a-f]{40}$/u);
-    expect((await setupGit(second, 'rev-parse', 'refs/heads/foreign')).trim()).toMatch(/^[0-9a-f]{40}$/u);
+    for (const [branch, tip] of tips) {
+      const where = branch === 'foreign' ? second : repo;
+      expect((await setupGit(where, 'rev-parse', `refs/heads/${branch}`)).trim()).toBe(tip);
+    }
     const trashed = (await w.built.trash!.list()).map(row => row.branch);
-    for (const branch of ['unpushed', 'unpushed-stale', 'dirty']) expect(trashed).not.toContain(branch);
+    for (const branch of ['unpushed', 'unpushed-stale', 'dirty', 'valuable']) expect(trashed).not.toContain(branch);
     expect(w.rows().filter(row => row.branch !== 'stashed' && row.branch !== 'finished' && row.removedAt)).toEqual([]);
   };
 
-  // CONTROL: the switch is OFF by default. Ten hourly ticks past the seven days move nothing, e included.
+  // CONTROL: the switch is OFF by default. Three hourly ticks past the seven days move nothing, e included.
   w.clock.advance(WORKTREE_TRASH_KEEP_MS + 60_000);
   for (let i = 0; i < 3; i++) await hour();
   expect(await exists(e)).toBe(true);
@@ -291,9 +299,9 @@ test('hourly cleanup: unpushed, dirty, stashed and foreign folders are never tra
   for (const folder of [e, c]) expect(await exists(folder)).toBe(false);
   for (const branch of ['finished', 'stashed']) expect(await exists(quarantinePath(w.rowOf(branch)))).toBe(true);
   expect(decisions.filter(row => row.trashed).length).toBe(2);
-  // The three managed folders that must stay were each offered, refused and given a reason; which layer said so is not
+  // The four managed folders that must stay were each offered, refused and given a reason; which layer said so is not
   // asserted (several independent layers hold the same line, and the mutation runs show each one), only that none moved.
-  for (const folder of [a1, a2, b]) {
+  for (const folder of [a1, a2, b, f]) {
     const answers = decisions.filter(row => row.folder === folder);
     expect(answers.length).toBeGreaterThan(0);
     for (const answer of answers) {
@@ -307,8 +315,15 @@ test('hourly cleanup: unpushed, dirty, stashed and foreign folders are never tra
   expect(direct).toEqual({ trashed: false, reason: 'The recorded worktree is missing or ambiguous' });
   await unchanged();
 
-  // Seven days and a minute later the purge runs (and every kept folder is looked at again).
-  w.clock.advance(WORKTREE_TRASH_KEEP_MS + 60_000);
+  // One hour short of seven days the purge runs and leaves both trashed folders exactly where they are.
+  w.clock.advance(WORKTREE_TRASH_KEEP_MS - 60 * 60_000);
+  await hour();
+  expect((await w.built.trash!.list()).map(row => row.branch).sort()).toEqual(['finished', 'stashed']);
+  for (const branch of ['finished', 'stashed']) expect(await exists(quarantinePath(w.rowOf(branch)))).toBe(true);
+  await unchanged();
+
+  // Seven days (and an hour) after the move the purge runs (and every kept folder is looked at again).
+  w.clock.advance(2 * 60 * 60_000);
   await hour();
   for (const branch of ['finished', 'stashed']) {
     expect(await exists(quarantinePath(w.rowOf(branch)))).toBe(false);
