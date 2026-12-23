@@ -6,7 +6,7 @@
  * a button that opens the modal. The queue itself (order, seat, tap, dialog) is Asks' and is proved there.
  */
 import { describe, expect, it } from 'bun:test';
-import { type RequestKind, requestOpens, useRequestKinds } from '@ferretry/app';
+import { DaemonCallError, type RequestKind, requestOpens, useRequestKinds } from '@ferretry/app';
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import { signInApprovalKey } from '../../../contract/index.ts';
 import { AccountListSchema, DeviceCodeSchema, PhoneApprovalSchema } from '../../../contract/routes/index.ts';
@@ -276,9 +276,9 @@ describe('Accounts’ request kind', () => {
     const mounted = await mount(<>{card?.render({ onDone: () => undefined, onRefresh: () => undefined })}</>);
     try {
       await settle();
-      expect(
-        mounted.container.querySelector('[data-request-card="device-code"] [data-request-header]')?.textContent,
-      ).toBe('Lizzette');
+      const drawn = must(mounted.container.querySelector('[data-request-card="device-code"]'), 'card');
+      expect(drawn.querySelector('[data-request-header]')).toBeNull();
+      expect(drawn.textContent).toContain('lizzette ran');
       expect(mounted.container.querySelector('[data-device-code-value]')?.textContent).toBe('ABCD-1234');
     } finally {
       await mounted.unmount();
@@ -287,7 +287,25 @@ describe('Accounts’ request kind', () => {
     // One the daemon no longer holds, or that is over, has nothing to draw; one that could not be read is still said.
     expect(await listed([])).toEqual([]);
     expect(await listed([code({ state: 'finished' })])).toEqual([]);
-    expect((await listed([], ['GET /v1/device-codes'])).map(each => each.title)).toEqual(['Sign-in code']);
+    const [unread] = await listed([], ['GET /v1/device-codes']);
+    expect(unread?.title).toBe('Sign-in code');
+    const waiting = await mount(<>{unread?.render({ onDone: () => undefined, onRefresh: () => undefined })}</>);
+    try {
+      await settle();
+      expect(waiting.container.textContent).toBe('Could not read the code. Trying again.');
+    } finally {
+      await waiting.unmount();
+    }
+    // A device that may not read codes at all gets no window with nothing in it.
+    const limited = rig([row('A1')], { A1: keys.code });
+    const denied = {
+      ...(limited.client as object),
+      call: async (route: string, init?: object) => {
+        if (route === 'GET /v1/device-codes') throw new DaemonCallError(403, 'grant_not_granted', 'no');
+        return await (limited.client as { call: (route: string, init?: object) => Promise<unknown> }).call(route, init);
+      },
+    };
+    expect(await signInRequestKind(denied as never).list()).toEqual([]);
   });
 
   it('reads each ask’s raise key once, and skips an ask whose key cannot be read', async () => {

@@ -17,6 +17,7 @@
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import {
   type BackgroundViewProps,
+  DaemonCallError,
   type RequestCard,
   type RequestKind,
   usePasskeyAsk,
@@ -28,6 +29,7 @@ import type { AccountList, DeviceCode } from '../../../contract/routes/index.ts'
 import { bindPasskeys, type AccountsPasskeys } from '../../passkeys.ts';
 import { accountTitle } from '../../lib/accounts-screen.ts';
 import { recipeCardModel } from '../../lib/recipe-proposal-card.ts';
+import { isStepUpRefusal } from '../../lib/step-up-refusal.ts';
 import {
   accountsRows,
   deviceCodeTitle,
@@ -72,7 +74,7 @@ interface Listed {
 interface Found {
   readonly names: ReadonlyMap<string, string>;
   readonly approvals: readonly { readonly id: string; readonly facts: RequestFacts }[];
-  /** The device codes the daemon holds; absent when they could not be read. */
+  /** The device codes the daemon holds (none for a device that may not read them); absent when the read failed. */
   readonly codes: readonly DeviceCode[] | undefined;
   readonly accounts: AccountList | undefined;
 }
@@ -82,8 +84,7 @@ function factsOf({ row, ref }: Listed, found: Found, stage: { account: string } 
   const ferret = ferretLabel(found.names, row.from);
   if (ref.kind === 'phone-approval') return found.approvals.find(each => each.id === ref.id)?.facts ?? { ferret };
   const list = found.accounts;
-  // A device code's own card says who asked, for which account and where.
-  if (list === undefined || ref.kind === 'device-code') return { ferret };
+  if (list === undefined) return { ferret };
   if (ref.kind === 'recipe-proposal') {
     const model = recipeCardModel(list, ref.signIn, ref.proposal);
     return model.kind === 'ready' || model.kind === 'stale'
@@ -106,7 +107,8 @@ function draw(
   const ferret = listed.row.from ?? listed.row.about?.ref ?? '';
   return (
     <div className="flex min-w-0 flex-col gap-3" data-request-card={ref.kind}>
-      <RequestHeader facts={facts} />
+      {/* A device code's own card says who asked, for which account and where. */}
+      {ref.kind === 'device-code' ? null : <RequestHeader facts={facts} />}
       {ref.kind === 'phone-approval' ? (
         <PhoneApprovalHost approvalId={ref.id} client={client} ferret={ferret} onDone={hooks.onDone} />
       ) : ref.kind === 'device-code' ? (
@@ -126,6 +128,10 @@ function draw(
     </div>
   );
 }
+
+/** The machine will not show this to this device at all; a step-up it still waits for is not that. */
+const isDenied = (reason: unknown): boolean =>
+  reason instanceof DaemonCallError && reason.status === 403 && !isStepUpRefusal(reason);
 
 /** The kind over one machine's client. The raise key of an ask never changes, so each is read once per kind. */
 export function signInRequestKind(client: KindClient, addKey?: AccountsPasskeys['addKey']): RequestKind {
@@ -167,7 +173,8 @@ export function signInRequestKind(client: KindClient, addKey?: AccountsPasskeys[
         wants('device-code')
           ? listDeviceCodes(client, { quiet: true }).then(
               list => list.requests,
-              () => undefined,
+              // A device without the grant can never see the code: no card, never an empty window.
+              reason => (isDenied(reason) ? [] : undefined),
             )
           : [],
         wants('recipe-proposal') || wants('two-factor-seed')
