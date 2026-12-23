@@ -1206,7 +1206,7 @@ async function s9(rig: Rig, w: World): Promise<void> {
         try {
           await setLook(p, look);
           await go(p, m, chatPath(v), 3500);
-          const button = p.page.getByRole('button', { name: /voice|call|talk|speak/i }).first();
+          const button = p.page.getByRole('button', { name: /start voice mode|voice mode/i }).first();
           if (!(await button.isVisible().catch(() => false))) {
             api.notSeen(`[${p.tag} ${lookId}] no voice button to press`);
             continue;
