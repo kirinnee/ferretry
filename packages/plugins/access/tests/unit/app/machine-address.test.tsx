@@ -59,7 +59,12 @@ const settle = async () => {
 };
 
 /** The REAL prompts of a page at `origin`, on a machine that answers `view` and refuses a wrong address as it does. */
-const prompted = async (origin: string, view: PasskeysView, need: PasskeyNeed) => {
+const prompted = async (
+  origin: string,
+  view: PasskeysView | Promise<PasskeysView>,
+  need: PasskeyNeed,
+  options: Promise<void> = Promise.resolve(),
+) => {
   const asked: string[] = [];
   const snapshot = { daemons: [BOX], selected: BOX.daemon };
   const ports: PasskeyPorts = {
@@ -68,8 +73,10 @@ const prompted = async (origin: string, view: PasskeysView, need: PasskeyNeed) =
         call: async (route: string) => {
           asked.push(route);
           if (route === 'GET /v1/passkeys') return view;
-          if (route.endsWith('/options'))
+          if (route.endsWith('/options')) {
+            await options;
             throw Object.assign(new Error('refused'), { status: 403, code: 'step_up_origin_not_allowed' });
+          }
           throw Object.assign(new Error('The daemon answered 404.'), { status: 404, code: 'not_found' });
         },
         subscribe: () => () => {},
@@ -108,6 +115,27 @@ describe('the prompt of the preview page on an ordinary machine', () => {
           await screen.unmount();
         }
       });
+
+  for (const need of NEEDS)
+    it(`keeps the address that arrives while a confirmation runs, when that confirmation fails (${need.kind})`, async () => {
+      const said = Promise.withResolvers<PasskeysView>();
+      const refused = Promise.withResolvers<void>();
+      const { screen, dialog } = await prompted(PREVIEW, said.promise, need, refused.promise);
+      try {
+        const button = must(dialog().querySelector<HTMLButtonElement>('[data-step-up-confirm]'), 'the button');
+        button.focus();
+        await interact(() => button.click());
+        said.resolve({ passkeys: [], registration: 'closed', appOrigin: NORMAL });
+        await settle();
+        refused.resolve();
+        await settle();
+        expect(dialog().querySelector('[data-passkey-other-address]')?.getAttribute('href')).toBe(NORMAL);
+        expect(dialog().querySelector('[data-step-up-confirm]')).toBeNull();
+        expect(dialog().contains(document.activeElement)).toBe(true);
+      } finally {
+        await screen.unmount();
+      }
+    });
 
   it("keeps today's words at the machine's own address, for a test build and an ordinary one", async () => {
     for (const address of [PREVIEW, NORMAL]) {

@@ -293,10 +293,15 @@ export class StepUpGate {
       const proof = this.#soleProof(prompt.daemon.daemonId);
       await this.#ceremony(prompt.daemon, proof?.act, proof?.subject);
     } catch (reason) {
+      // What the machine said WHILE the confirmation ran stays: its answer may be that nothing pressed here can work.
+      const shown = this.#prompt?.daemon.daemonId === prompt.daemon.daemonId ? this.#prompt : kept;
       this.#set({
-        ...kept,
+        ...shown,
         busy: false,
-        failure: this.deps.describe(reason, kept.ownerCommand === undefined ? {} : { ownerCommand: kept.ownerCommand }),
+        failure: this.deps.describe(
+          reason,
+          shown.ownerCommand === undefined ? {} : { ownerCommand: shown.ownerCommand },
+        ),
       });
       return;
     }

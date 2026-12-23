@@ -17,7 +17,7 @@
 import { Button } from '@ferretry/app';
 import { ActionRow, browserClipboardWriter, CopyButton } from '@ferretry/app/ui';
 import { Fingerprint, ShieldCheck } from 'lucide-react';
-import { useId, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useId, useRef, useSyncExternalStore } from 'react';
 import { useDialogFocus } from '../../shell-grants.ts';
 import { otherAddressSentence } from '../../lib/machine-address.ts';
 import { AFTER_WINDOW_SENTENCE, NO_WINDOW_SENTENCE } from '../../lib/passkey-panel.ts';
@@ -127,6 +127,12 @@ export function StepUpDialog({ gate, machineName, describeLine, copy = STEP_UP_C
   const open = prompt !== null;
   const dismiss = (): void => gate.dismiss();
   const { onKeyDown } = useDialogFocus(open, dialogRef, dismiss);
+  // The button a person stood on goes when the address arrives: the keyboard stays in the dialog, not on the page behind it.
+  const moved = prompt?.otherAddress !== undefined;
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (moved && dialog !== null && !dialog.contains(document.activeElement)) dialog.focus();
+  }, [moved]);
   if (prompt === null) return null;
   const machine = machineName(prompt.daemon.daemonId);
   const acts = ACT_LIST.format(prompt.acts);
