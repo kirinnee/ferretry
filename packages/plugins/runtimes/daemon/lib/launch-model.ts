@@ -30,8 +30,8 @@ export function launchModelEnvironment(
   account: Pick<FleetManifestAccount, 'kind' | 'defaultModel' | 'launchEnv' | 'modelCatalog'>,
 ): Readonly<Record<string, string>> | undefined {
   const { kind, defaultModel, modelCatalog, launchEnv = {} } = account;
-  if (kind !== 'claude' || modelCatalog === undefined || modelCatalog.id === signInCatalogOf(kind)) return undefined;
-  if (!launchEnv[ADDRESS]) return undefined;
+  // The address variable is Claude Code's alone, so another tool's runtime never gets here past it.
+  if (!launchEnv[ADDRESS] || modelCatalog === undefined || modelCatalog.id === signInCatalogOf(kind)) return undefined;
   // A model the owner wrote on the login or in the profile wins over the runtime's default.
   const model = launchEnv[CLAUDE_MODEL] || defaultModel;
   return {

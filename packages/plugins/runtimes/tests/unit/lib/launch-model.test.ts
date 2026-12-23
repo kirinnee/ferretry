@@ -49,7 +49,7 @@ describe('launchModelEnvironment', () => {
     expect(
       launchModelEnvironment({ ...DEEPSEEK, modelCatalog: { ...DEEPSEEK.modelCatalog, id: 'anthropic' } }),
     ).toBeUndefined();
-    expect(launchModelEnvironment({ ...DEEPSEEK, kind: 'codex' })).toBeUndefined();
+    expect(launchModelEnvironment({ ...DEEPSEEK, kind: 'codex', launchEnv: { DEEPSEEK_HOME: 'x' } })).toBeUndefined();
     expect(launchModelEnvironment({ ...DEEPSEEK, modelCatalog: undefined })).toBeUndefined();
   });
 });
