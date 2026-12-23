@@ -212,7 +212,8 @@ export function registeredCodex(proxyStart?: SpawnPort['start'], clock?: KernelP
           stderr: '',
           stdout:
             program === 'which'
-              ? codexMissing
+              ? // Only Codex is found: no other `fy` lies anywhere, so a launch keeps its plain shape.
+                codexMissing || !args.includes('codex')
                 ? ''
                 : '/opt/bin/codex\n'
               : program === 'printenv' && args[0] === 'HOME'
