@@ -14,6 +14,7 @@ const ROWS = (process.env.UT_ROWS ?? 'r1').split(',');
 const codexBinary = process.env.CODEX_SIT_BINARY ?? join(process.env.HOME ?? '', '.cache/ferretry/codex/0.170.0/codex');
 const out = (line = ''): void => console.log(line);
 const toolNames = new Set<string>();
+const QUESTION = /Hooks? need|need review|Do you trust|trust this|Would you like|\(y\/n\)|Press enter to continue|approve|Update available/i;
 
 // ---- the made-up Codex model server (Responses API)
 const sseEvent = (e: Record<string, unknown>): Uint8Array => new TextEncoder().encode(`event: ${String(e.type)}\ndata: ${JSON.stringify(e)}\n\n`);
@@ -504,7 +505,6 @@ if (ROWS.includes('x')) {
 
 
 // ================= r4: starts — quiet and busy, first message once, no question in the pane
-const QUESTION = /Hooks? need|need review|Do you trust|trust this|Would you like|\(y\/n\)|Press enter to continue|approve|Update available/i;
 if (ROWS.includes('r4')) {
   out('\n=== ROW 4: Codex starts, quiet and busy: the first message once, no question in the pane');
   await stopDaemon('SIGTERM');
