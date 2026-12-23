@@ -4,7 +4,7 @@ import type { AnswerInput, RaiseParsed } from '../../../contract/v2/index.ts';
 import { summaryOf } from './rows.ts';
 
 /** At most this many OPEN asks per ferret (v4's `MAX_AGENDA_PER_SESSION`), enforced in the same statement as the insert. */
-const MAX_OPEN_PER_FERRET = 20;
+export const MAX_OPEN_PER_FERRET = 20;
 /** At most this many versions are kept of an open ask (PLAN §2.1). */
 export const MAX_VERSIONS = 20;
 
@@ -140,6 +140,8 @@ export const insertVersion = (
         options: input.options,
         urgency: input.urgency,
         tabs: input.tabs,
+        kind: input.kind,
+        fields: input.fields,
         ...extra,
       }),
     ],
@@ -148,9 +150,15 @@ export const insertVersion = (
 ];
 
 /** The ferret re-worded its standing ask: replace the words in place, one version up, only if nobody moved it first. */
-export const replaceWording = (id: number, version: number, input: RaiseParsed): Statement => ({
+export const replaceWording = (
+  id: number,
+  version: number,
+  input: RaiseParsed,
+  /** The ferret answered the owner in the same write: the turn is the owner's again. */
+  backToOwner = false,
+): Statement => ({
   sql: `UPDATE asks SET title = ?, why = ?, recommendation = ?, how_to_resolve = ?, context = ?, options_json = ?, fields_json = ?,
-        urgency = ?, summary = ?, wording = ?, version = version + 1 WHERE id = ? AND version = ? AND state = 'open'`,
+        urgency = ?, summary = ?, wording = ?${backToOwner ? ", waiting = 'owner'" : ''}, version = version + 1 WHERE id = ? AND version = ? AND state = 'open'`,
   params: [
     input.title,
     input.why,
@@ -166,6 +174,15 @@ export const replaceWording = (id: number, version: number, input: RaiseParsed):
     version,
   ],
   expectChanges: 1,
+});
+
+/**
+ * Before an item is finished, every version row that does not say what shape it had (older rows, and rows of the program of today) is told
+ * it: its kind and its form fields. The Log then draws each old version as the question it was, not as the notice the item became.
+ */
+export const backfillVersionShape = (id: number, kind: string, fieldsJson: string | null): Statement => ({
+  sql: "UPDATE ask_versions SET content_json = json_set(content_json, '$.kind', ?, '$.fields', json(?)) WHERE ask_id = ? AND json_extract(content_json, '$.kind') IS NULL",
+  params: [kind, fieldsJson ?? 'null', id],
 });
 
 /**

@@ -45,7 +45,6 @@ const askFactOf = (ask: AskRow): TidyAskFact | undefined =>
         raisedBy: ask.raisedBy,
         from: ask.from,
         state: ask.state,
-        ...(ask.finished === undefined ? {} : { finished: true }),
       }
     : undefined;
 
@@ -148,7 +147,16 @@ export class TidyService {
         boardsOn: new Set(switches.filter(([, state]) => state?.on === true).map(([project]) => project)),
         liveFerrets: live,
         gateCards: new Set(facts.filter(task => gated.has(task.id)).map(task => task.id)),
-        asks: own.flatMap(ask => askFactOf(ask) ?? []),
+        asks: await Promise.all(
+          own
+            .flatMap(ask => askFactOf(ask) ?? [])
+            .map(async fact => {
+              // Only an open notice can be finished, and only the item itself says so (a list row never carries it).
+              if (fact.kind !== 'notice' || fact.state !== 'open') return fact;
+              const item = await this.ports.asks.show(fact.id as never);
+              return item?.finished === undefined ? fact : { ...fact, finished: true as const };
+            }),
+        ),
       }),
     };
   }
