@@ -82,7 +82,7 @@ export function buildContext(deps: {
   /** What the background reader holds for each of these ferrets, for the budget meter (memory only; it queues what is missing). */
   readonly spendCells: (sessions: readonly string[]) => Promise<ReadonlyMap<string, MeterRead>>;
   /** What a finished ferret spent, read to its end by the same fold as every other number (the Insights index asks this). */
-  readonly readWhole: (session: string) => Promise<WholeSpend>;
+  readonly readWhole: (session: string, catalog: readonly AnalyticsPricingRate[]) => Promise<WholeSpend>;
   /** The same figures as last read, asking for NO read: what a poll that must never cause a transcript read uses. */
   readonly peekSpend: (sessions: readonly string[]) => Promise<ReadonlyMap<string, SessionSpend>>;
 } {
@@ -151,7 +151,7 @@ export function buildContext(deps: {
     reads,
     readsOver: readerOver,
     sessionSpend: async sessions => spend.spend(sessions, await generationsOf(sessions, generationOf)),
-    readWhole: async session => await spend.readWhole(session),
+    readWhole: async (session, catalog) => await spend.readWhole(session, catalog),
     spendCells: async sessions => {
       const read = spend.spend(sessions, await generationsOf(sessions, generationOf));
       return new Map(

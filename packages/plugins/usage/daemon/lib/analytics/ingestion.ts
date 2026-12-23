@@ -40,7 +40,12 @@ export type AnalyticsIngestCandidate = Omit<
 /** Every session the daemon holds durable documents for, parsed but unjudged. */
 /** A session's transcript, read and folded off the event loop: the fold alone comes back. */
 interface AnalyticsTranscriptFoldSource {
-  foldFor(sessionId: string, aliasGroups: readonly AnalyticsModelAliasGroup[]): Promise<AnalyticsTranscriptFold>;
+  /** `catalog` is the price list the pass signs its rows with: dollars the fold states must be made with that very list. */
+  foldFor(
+    sessionId: string,
+    aliasGroups: readonly AnalyticsModelAliasGroup[],
+    catalog: readonly AnalyticsPricingRate[],
+  ): Promise<AnalyticsTranscriptFold>;
 }
 
 /** What a stopped session's own documents add to its summary: read for a session that is DUE, never for the whole fleet. */
@@ -636,7 +641,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     const aliasGroups = analyticsCatalogAliasGroups(catalog);
     const { id } = entry.session;
     const documents = await this.parts.candidates.evidence?.(id).catch(() => undefined);
-    const folded = await this.parts.folds.foldFor(id, aliasGroups).catch(() => undefined);
+    const folded = await this.parts.folds.foldFor(id, aliasGroups, catalog).catch(() => undefined);
     const { usage: fold, activity } = folded ?? foldAnalyticsTurns(undefined, aliasGroups);
     const derived = deriveAnalyticsSessionRecord(
       {

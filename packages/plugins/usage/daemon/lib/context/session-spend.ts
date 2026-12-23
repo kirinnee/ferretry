@@ -1,5 +1,6 @@
 import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
 import type { AnalyticsPricingRate, SessionSpend } from '../../../contract/index.ts';
+import type { WholeSpend } from '../analytics/spend-fold.ts';
 import { costOfFolds } from './figures.ts';
 import type { Budget, FoldReads } from './fold-reads.ts';
 import type { FerretFold } from './fold-state.ts';
@@ -165,12 +166,20 @@ export class SessionSpendReader {
    * What a session spent, read to its END now and not by the background reader's queue: the Insights index asks this of a finished
    * ferret, once, and wants a figure or a refusal, never a 'not read yet'. It takes the same bites with the same fold as the
    * background reader and so counts the same number; a transcript that cannot be read to its end in {@link SPEND_LIMITS}.wholeRounds
-   * bites is `partial`, which the index refuses to store as a total.
+   * bites is `partial`, which the index refuses to store as a total. `catalog` is the price list the row is signed with, so its
+   * dollars are made with that very list: a fold held in memory that was priced with another one is read again from its start.
    */
-  async readWhole(session: string): Promise<{ readonly spend: SessionSpend; readonly model: string | undefined }> {
-    const catalog = await this.deps.rates().catch(() => undefined);
-    if (catalog === undefined)
-      return { spend: { status: 'unreadable', note: 'The price list could not be read.' }, model: undefined };
+  async readWhole(session: string, catalog: readonly AnalyticsPricingRate[]): Promise<WholeSpend> {
+    const otherwise = async (): Promise<boolean> => await this.deps.reads.pricedOtherwise(session as FerretId, catalog);
+    if (await otherwise()) this.deps.reads.forget(session);
+    const read = await this.#toItsEnd(session, catalog);
+    // Another reader was in the middle of this ferret with another list: no figure this time, never one signed with the wrong list.
+    return (await otherwise())
+      ? { spend: { status: 'unreadable', note: 'The price list changed while it was read.' }, model: undefined }
+      : read;
+  }
+
+  async #toItsEnd(session: string, catalog: readonly AnalyticsPricingRate[]): Promise<WholeSpend> {
     let last = -1;
     for (let round = 0; round < SPEND_LIMITS.wholeRounds; round += 1) {
       await this.#one(session, catalog, false, false);
