@@ -29,12 +29,16 @@ owner=./scripts/local/devshell-source.sh
 }
 
 tmp="$(mktemp -d)"
-trap 'chmod -R u+w "${tmp:?}" 2>/dev/null; rm -rf -- "${tmp:?}"' EXIT
+trap 'chmod -R u+w "${tmp:?}" 2>/dev/null || true; rm -rf -- "${tmp:?}"' EXIT
 # A private cache, and NO pointer: this checkout's live `.direnv/devshell-source` must keep naming the folder it really uses.
 folder="$(FY_DEVSHELL_POINTER=0 FY_DEVSHELL_SRC_DIR="${tmp}/cache" "${owner}")"
 listed="$("${owner}" --list | paste -sd' ' -)"
 
 systems="$(nix eval --no-write-lock-file --raw ".#devShells" --apply 'shells: builtins.concatStringsSep "\n" (builtins.attrNames shells)')"
+[ -n "${systems}" ] || {
+  echo "❌ devshell-inputs: the flake lists no devShells to compare" >&2
+  exit 2
+}
 failed=0
 checked=0
 for system in ${systems}; do

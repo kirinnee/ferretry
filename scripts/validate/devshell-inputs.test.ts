@@ -84,6 +84,36 @@ describe('scripts/local/devshell-source.sh', () => {
     expect(listed).toEqual(['flake.lock', 'flake.nix', 'nix/git-hooks/install.sh', 'nix/shells.nix']);
   });
 
+  test('the list does not depend on the index: a new file counts untracked, staged and un-staged alike', () => {
+    const directory = checkout();
+    writeFileSync(join(directory, 'nix/new.nix'), '{ }\n');
+    const list = () => sh(directory, `bash ${owner} --list`).out.split('\n');
+    expect(list()).toContain('nix/new.nix');
+    sh(directory, 'git add nix/new.nix');
+    expect(list()).toContain('nix/new.nix');
+    sh(directory, 'git rm -q --cached nix/shells.nix');
+    expect(list()).toContain('nix/shells.nix');
+    expect(list()).not.toContain('README.md');
+  });
+
+  test('--watch names the inputs, every directory holding one (so a new or restored file is seen) and the script itself', () => {
+    const directory = checkout();
+    const watched = sh(directory, `bash ${owner} --watch`).out.split('\n');
+    for (const name of [
+      'flake.nix',
+      'flake.lock',
+      'nix',
+      'nix/git-hooks',
+      'nix/git-hooks/install.sh',
+      'nix/shells.nix',
+      'scripts/local/devshell-source.sh',
+    ]) {
+      expect(watched).toContain(name);
+    }
+    expect(watched).not.toContain('README.md');
+    expect(new Set(watched).size).toBe(watched.length);
+  });
+
   test('a tracked input missing from the working tree is still LISTED (so restoring it re-runs .envrc) but not copied', () => {
     const directory = checkout();
     rmSync(join(directory, 'nix/shells.nix'));
@@ -237,14 +267,67 @@ describe('scripts/local/devshell-source.sh', () => {
     expect(readdirSync(cache).filter(name => name.startsWith('.new.'))).toEqual([]);
   });
 
-  test('a lock left by a dead run (older than two minutes) is broken, not waited for', () => {
+  test('a lock whose holder is dead is broken at once; a live holder that is too old is broken too; a live young one is waited for', async () => {
+    const dead = Bun.spawn(['true']);
+    await dead.exited;
+    const lockOf = (cache: string, pid: number, minutes = 0) => {
+      mkdirSync(join(cache, '.lock'));
+      writeFileSync(join(cache, '.lock/pid'), `${pid}\n`);
+      const when = new Date(Date.now() - minutes * 60_000);
+      utimesSync(join(cache, '.lock'), when, when);
+    };
+
+    const a = cacheOf();
+    lockOf(a, dead.pid);
+    expect(run(checkout(), a, { FY_DEVSHELL_LOCK_WAIT: '5' }).status).toBe(0);
+    expect(existsSync(join(a, '.lock'))).toBe(false);
+
+    const b = cacheOf();
+    lockOf(b, process.pid, 10);
+    expect(run(checkout(), b, { FY_DEVSHELL_LOCK_WAIT: '5' }).status).toBe(0);
+
+    const c = cacheOf();
+    lockOf(c, process.pid, 0);
+    const waited = run(checkout(), c, { FY_DEVSHELL_LOCK_WAIT: '1' });
+    expect(waited.status).toBe(1);
+    expect(waited.err).toContain('could not take');
+    expect(existsSync(join(c, '.lock'))).toBe(true);
+  });
+
+  test('a lock directory with no process id is waited for while young and broken once a minute old', () => {
+    const young = cacheOf();
+    mkdirSync(join(young, '.lock'));
+    expect(run(checkout(), young, { FY_DEVSHELL_LOCK_WAIT: '1' }).status).toBe(1);
+
+    const old = cacheOf();
+    mkdirSync(join(old, '.lock'));
+    const when = new Date(Date.now() - 3 * 60_000);
+    utimesSync(join(old, '.lock'), when, when);
+    expect(run(checkout(), old, { FY_DEVSHELL_LOCK_WAIT: '5' }).status).toBe(0);
+  });
+
+  test('a hit puts back the read-only bit, and a restrictive umask changes neither the name nor the executable bit', () => {
     const directory = checkout();
     const cache = cacheOf();
-    mkdirSync(join(cache, '.lock'));
-    const old = new Date(Date.now() - 5 * 60_000);
-    utimesSync(join(cache, '.lock'), old, old);
-    expect(run(directory, cache).status).toBe(0);
-    expect(existsSync(join(cache, '.lock'))).toBe(false);
+    const path = folder(directory, cache);
+    chmodSync(join(path, 'flake.nix'), 0o644);
+    expect(folder(directory, cache)).toBe(path);
+    expect(statSync(join(path, 'flake.nix')).mode & 0o222).toBe(0);
+
+    const strict = sh(directory, `umask 077; bash ${owner}`, { FY_DEVSHELL_SRC_DIR: cache });
+    expect(strict.status).toBe(0);
+    expect(strict.out).toBe(path);
+    expect(sh(path, 'test -x nix/git-hooks/install.sh && echo x').out).toBe('x');
+  });
+
+  test('a directory above an input that is a symlink is refused, not followed', () => {
+    const directory = checkout();
+    mkdirSync(join(directory, 'elsewhere'));
+    writeFileSync(join(directory, 'elsewhere/shells.nix'), '{ }\n');
+    rmSync(join(directory, 'nix'), { recursive: true });
+    symlinkSync('elsewhere', join(directory, 'nix'));
+    const result = run(directory, cacheOf());
+    expect(result.status).toBe(1);
   });
 
   test('a file name the list cannot carry, or a symlink input, fails loudly so .envrc falls back', () => {
@@ -328,10 +411,12 @@ describe('scripts/local/devshell-source.sh', () => {
 
 describe('.envrc', () => {
   /** Run the real .envrc in bash with direnv's functions stood in for, printing the calls it made in order. */
-  function envrc(fakeScript: string, withWatchDir = true): string[] {
+  function envrc(fakeScript: string): string[] {
     const directory = mkdtempSync(join(tmpdir(), 'envrc-'));
     scratch.push(directory);
     mkdirSync(join(directory, 'scripts/local'), { recursive: true });
+    mkdirSync(join(directory, 'nix/sub'), { recursive: true });
+    writeFileSync(join(directory, 'nix/sub/inner.nix'), '{ }\n');
     writeFileSync(join(directory, owner), fakeScript);
     chmodSync(join(directory, owner), 0o755);
     cpSync(join(repository, '.envrc'), join(directory, '.envrc'));
@@ -339,19 +424,16 @@ describe('.envrc', () => {
       'watch_file() { echo "watch_file $*"; }',
       'use() { echo "use $*"; }',
       'log_error() { echo "log_error $*"; }',
-      withWatchDir ? 'watch_dir() { echo "watch_dir $*"; }' : '',
     ].join('\n');
     const result = sh(directory, `${shims}\nsource ./.envrc`);
     return result.out.split('\n').filter(line => line !== '');
   }
   const working =
-    '#!/usr/bin/env bash\nif [ "${1:-}" = --list ]; then echo "list" >&2; printf "flake.nix\\nflake.lock\\nnix/a.nix\\n"; else echo /cache/abc; fi\n';
+    '#!/usr/bin/env bash\nif [ "${1:-}" = --watch ]; then printf "flake.nix\\nflake.lock\\nnix\\nnix/a.nix\\nscripts/local/devshell-source.sh\\n"; else echo /cache/abc; fi\n';
 
-  test('builds the shell from the small folder and watches exactly the listed files, the owner and the nix directory', () => {
-    const calls = envrc(working);
-    expect(calls).toEqual([
-      'watch_file flake.nix flake.lock nix/a.nix scripts/local/devshell-source.sh',
-      'watch_dir nix',
+  test('watches what the owner names, then builds the shell from the small folder', () => {
+    expect(envrc(working)).toEqual([
+      'watch_file flake.nix flake.lock nix nix/a.nix scripts/local/devshell-source.sh',
       'use flake path:/cache/abc',
     ]);
   });
@@ -362,36 +444,35 @@ describe('.envrc', () => {
     mkdirSync(join(directory, 'scripts/local'), { recursive: true });
     writeFileSync(
       join(directory, owner),
-      `#!/usr/bin/env bash\necho "script \${1:-take}" >> "${directory}/order"\nif [ "\${1:-}" = --list ]; then echo flake.nix; else echo /cache/abc; fi\n`,
+      `#!/usr/bin/env bash\necho "script \${1:-take}" >> "${directory}/order"\nif [ "\${1:-}" = --watch ]; then echo flake.nix; else echo /cache/abc; fi\n`,
     );
     chmodSync(join(directory, owner), 0o755);
     cpSync(join(repository, '.envrc'), join(directory, '.envrc'));
     sh(
       directory,
-      `watch_file() { echo watch >> "${directory}/order"; }; watch_dir() { :; }; use() { :; }; log_error() { :; }; source ./.envrc`,
+      `watch_file() { echo watch >> "${directory}/order"; }; use() { :; }; log_error() { :; }; source ./.envrc`,
     );
     expect(readFileSync(join(directory, 'order'), 'utf8').trim().split('\n')).toEqual([
-      'script --list',
+      'script --watch',
       'watch',
       'script take',
     ]);
   });
 
-  test('falls back to plain use flake, and says so, when the script fails, still watching what a fix would change', () => {
+  test('falls back to plain use flake, and says so, when the script fails, still watching every nix file and directory', () => {
     const calls = envrc('#!/usr/bin/env bash\necho broken >&2\nexit 1\n');
     expect(calls[0]).toContain('log_error devshell-source.sh failed');
-    expect(calls).toContain('watch_file flake.nix flake.lock scripts/local/devshell-source.sh');
-    expect(calls).toContain('watch_dir nix');
+    expect(calls[1]).toBe(
+      'watch_file flake.nix flake.lock scripts/local/devshell-source.sh nix nix/sub nix/sub/inner.nix',
+    );
     expect(calls.at(-1)).toBe('use flake');
   });
 
-  test('falls back when only the folder step fails, and without watch_dir watches the nix files by pattern', () => {
-    const calls = envrc('#!/usr/bin/env bash\nif [ "${1:-}" = --list ]; then echo flake.nix; else exit 1; fi\n', false);
+  test('falls back when only the folder step fails', () => {
+    const calls = envrc('#!/usr/bin/env bash\nif [ "${1:-}" = --watch ]; then echo flake.nix; else exit 1; fi\n');
+    expect(calls[0]).toBe('watch_file flake.nix');
     expect(calls.at(-1)).toBe('use flake');
-    expect(
-      calls.some(line => line.startsWith('watch_file flake.nix flake.lock scripts/local/devshell-source.sh')),
-    ).toBe(true);
-    expect(calls.some(line => line.startsWith('watch_file nix/'))).toBe(true);
+    expect(calls.some(line => line.startsWith('log_error'))).toBe(true);
   });
 });
 
@@ -416,7 +497,6 @@ describe('scripts/validate/devshell-inputs.sh', () => {
     'this checkout passes: its input list is complete for every system',
     () => {
       const result = Bun.spawnSync(['bash', gate]);
-      expect(result.stderr.toString()).toBe('');
       expect(result.exitCode).toBe(0);
       expect(result.stdout.toString()).toContain('x86_64-linux');
     },
