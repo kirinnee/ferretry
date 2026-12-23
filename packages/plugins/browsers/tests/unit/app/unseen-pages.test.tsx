@@ -1,13 +1,7 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { render, run } from '@ferretry/app/testing';
 import type { BrowserPageSummary } from '../../../contract/wire/browser.ts';
-import {
-  noteOpened,
-  notePagesListed,
-  noteSeen,
-  resetUnseenPages,
-  useUnseenPages,
-} from '../../../app/lib/unseen-pages.ts';
+import { noteOpened, notePagesListed, noteSeen, useUnseenPages } from '../../../app/lib/unseen-pages.ts';
 
 const page = (id: string, by?: 'agent' | 'human'): BrowserPageSummary => ({
   id,
@@ -25,8 +19,6 @@ function Probe({ ferret }: { readonly ferret: string }) {
 }
 const shown = (renderer: ReturnType<typeof render>): string =>
   (renderer.root.findByProps({ 'data-testid': 'unseen' }).children as string[]).join('');
-
-afterEach(() => resetUnseenPages());
 
 describe('pages a ferret opened that nobody has looked at', () => {
   test("the agent tool's page is new until its tab is selected, for its own ferret only", () => {

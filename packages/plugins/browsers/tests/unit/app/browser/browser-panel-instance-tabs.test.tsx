@@ -22,7 +22,6 @@ import {
   resetBrowserSurfaceSessions,
 } from '../../../../app/features/browser/unified-browser-model.ts';
 import { browserSessionScope } from '../../../../app/lib/scope.ts';
-import { resetUnseenPages } from '../../../../app/lib/unseen-pages.ts';
 import { browserDaemon, recordingClient } from '../../../support/app/client.ts';
 
 ensureDom();
@@ -52,7 +51,6 @@ let clock: ManualClock | null = null;
 afterEach(() => {
   clock?.restore();
   clock = null;
-  resetUnseenPages();
   resetBrowserSurfaceSessions();
   globalThis.localStorage?.removeItem('fy:app:ask-before-closing');
   writeAskBeforeClosing('on');

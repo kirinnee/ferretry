@@ -107,11 +107,3 @@ export function useUnseenPages(daemon: string, ferret: string): ReadonlySet<stri
     read,
   );
 }
-
-/** For a test: forget everything. */
-export function resetUnseenPages(): void {
-  ledgers.clear();
-  snapshots.clear();
-  version += 1;
-  for (const listener of [...listeners]) listener();
-}

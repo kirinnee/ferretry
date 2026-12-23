@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { ASK_AFTER_OPEN_MS, askOnOpen } from '../../../app/lib/ask-on-open.ts';
+import { askOnOpen } from '../../../app/lib/ask-on-open.ts';
+
+/** The window the daemon's back-to-back `opened` and `asked` fit in. */
+const ASK_AFTER_OPEN_MS = 10_000;
 
 describe('a ferret that asks on the page it just opened', () => {
   test('the page is asked on open for a moment after it opened, for that ferret and that page only', () => {
