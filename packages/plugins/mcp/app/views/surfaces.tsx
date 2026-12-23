@@ -13,7 +13,7 @@ import { createComponentStatusPanel } from './component-status.tsx';
 import { McpServersPanel } from './servers-panel.tsx';
 import { McpSettings } from './servers-settings.tsx';
 import { McpSignInsSettings } from './sign-ins-settings.tsx';
-import { EveningSignInsView } from './evening-sign-ins.tsx';
+import { createOvernightAsk } from './overnight-ask.tsx';
 
 /**
  * Whether "Add…" is offered: the view's place (shell contract S1) says what this device may do with the two routes
@@ -68,7 +68,7 @@ export interface McpSurfaces {
 }
 
 export const createSurfaces = (client: PluginClient): McpSurfaces => ({
-  renderers: { 'ask:overnight-sign-ins': EveningSignInsView },
+  renderers: { 'ask:overnight-sign-ins': createOvernightAsk(client) },
   panels: {
     'mcp-servers': mcpServersPanel(client),
     'add-mcp-row': createAddMcpRowPanel(client),
