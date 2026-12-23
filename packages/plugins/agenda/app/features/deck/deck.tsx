@@ -19,6 +19,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import { X } from 'lucide-react';
 import type { AskRow } from '../../../contract/index.ts';
@@ -30,7 +31,7 @@ import { deckActions, stamp as stampOf } from './deck-actions.ts';
 import { arrivals, isTyped, keepOpen, openDeck } from './deck-order.ts';
 import type { AskDeckSeam, DeckFact, LaterAct } from './deck-seam.ts';
 import { NOT_SURE, WITH_YOUR_FERRET } from '../../lib/answer-words.ts';
-import { CHANGED, ONLY_SKIP } from './deck-words.ts';
+import { CHANGED, ONLY_SKIP, swipeHint } from './deck-words.ts';
 import { backAt, LATER_CHOICES, ownTime } from '../../lib/later-times.ts';
 import { SwipeCard } from './swipe-card.tsx';
 import { type Direction, directionOfKey, ownsKeys } from './swipe-gesture.ts';
@@ -38,6 +39,14 @@ import './deck.css';
 
 /** The arrow keys are for a screen with room; a phone has fingers. */
 const WIDE = '(min-width: 768px)';
+/** A finger can swipe a card; a mouse cannot. */
+const COARSE = '(pointer: coarse)';
+const subscribeCoarse = (onChange: () => void): (() => void) => {
+  const query = window.matchMedia(COARSE);
+  query.addEventListener('change', onChange);
+  return () => query.removeEventListener('change', onChange);
+};
+const isCoarse = (): boolean => window.matchMedia(COARSE).matches;
 
 /** Motion is off when the system asks for it or Settings › Appearance › Motion says reduced. */
 const motionIsReduced = (): boolean =>
@@ -94,6 +103,13 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
   const actions = deckActions(sort);
   /** How Skip and Later are shown on this device: swiped (and the Later button), in the card's "…", or as two buttons. */
   const swipes = sort.show === 'swipe';
+  const coarse = useSyncExternalStore(subscribeCoarse, isCoarse, () => true);
+  /** Skip is a button in mode Buttons, and with a mouse in mode Swipe (a card cannot be swiped there); the arrow keys stand in its title. */
+  /** The one quiet line, on the first card of an opened deck, that says a finger can swipe. */
+  const hint = swipeHint(actions.left, actions.right);
+  const skipButton = sort.show === 'buttons' || (swipes && !coarse);
+  const arrowOf = (act: 'skip' | 'later'): string =>
+    !swipes ? '' : actions.left === act ? ' (Left arrow)' : actions.right === act ? ' (Right arrow)' : '';
   const laterPick = useRef<NonNullable<AskDeckSeam['laterAt']>>(() => undefined);
   const [opened, setOpened] = useState(() => openDeck(start));
   /** Items passed: skipped, put off, or answered (the deck does not come back to them unless Undo says so). */
@@ -338,8 +354,15 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
         >
           <X aria-hidden="true" size={20} />
         </Button>
-        {current === undefined || sort.show !== 'buttons' ? null : (
-          <Button data-deck-skip-button="" disabled={busy} onClick={skip} type="button" variant="outline">
+        {current === undefined || !skipButton ? null : (
+          <Button
+            data-deck-skip-button=""
+            disabled={busy}
+            onClick={skip}
+            title={`Skip${arrowOf('skip')}`}
+            type="button"
+            variant="outline"
+          >
             Skip
           </Button>
         )}
@@ -348,6 +371,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
             data-deck-later-button=""
             disabled={busy}
             onClick={() => doLater({ id: shown.id, version: shown.version })}
+            title={`Later${arrowOf('later')}`}
             type="button"
             variant="outline"
           >
@@ -355,6 +379,11 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
           </Button>
         )}
       </header>
+      {current === undefined || position !== 1 || !swipes || !coarse || hint === null ? null : (
+        <p className="fy-deck__hint" data-deck-hint="">
+          {hint}
+        </p>
+      )}
       {bar === null ? null : bar.kind === 'sent' ? (
         <p className="fy-deck__bar-note" data-deck-sent="" role="status">
           {bar.text}

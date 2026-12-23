@@ -170,6 +170,38 @@ describe('the deck', () => {
     };
   };
 
+  /** A finger: `(pointer: coarse)` is true. */
+  const touch = () => {
+    const before = window.matchMedia;
+    window.matchMedia = ((query: string) =>
+      ({
+        matches: query.includes('coarse'),
+        addEventListener() {},
+        removeEventListener() {},
+      }) as unknown as MediaQueryList) as typeof window.matchMedia;
+    return () => {
+      window.matchMedia = before;
+    };
+  };
+
+  it('with a mouse a card cannot be swiped: mode Swipe shows Skip and Later in the header, the arrow keys in their titles', async () => {
+    const root = await open(worldOf(choice(1), choice(2)));
+    expect(root.querySelector('[data-deck-skip-button]')?.getAttribute('title')).toBe('Skip (Left arrow)');
+    expect(root.querySelector('[data-deck-later-button]')?.getAttribute('title')).toBe('Later (Right arrow)');
+    expect(root.querySelector('[data-deck-hint]')).toBeNull();
+  });
+
+  it('with a finger, mode Swipe says it can swipe, once on the first card, and has no Skip button', async () => {
+    const restore = touch();
+    try {
+      const root = await open(worldOf(choice(1), choice(2)));
+      expect(root.querySelector('[data-deck-hint]')?.textContent).toBe('Swipe left: skip. Right: later.');
+      expect(root.querySelector('[data-deck-skip-button]')).toBeNull();
+    } finally {
+      restore();
+    }
+  });
+
   it('shows one card at a time, "1 of 2", and the card is the ask page', async () => {
     const root = await open(worldOf(choice(1), choice(2)));
     expect(count(root)).toBe('1 of 2');
@@ -266,13 +298,13 @@ describe('the deck', () => {
     }
   });
 
-  it('show = swipe: arrows work, the Later button stays, and there is no Skip button', async () => {
+  it('show = swipe with a mouse: arrows work, and Skip and Later are both in the header (a card cannot be swiped there)', async () => {
     const restore = wide();
     try {
       sortPreferencesStore().set({ show: 'swipe' });
       const table = worldOf(choice(1), choice(2));
       const root = await open(table);
-      expect(root.querySelector('[data-deck-skip-button]')).toBeNull();
+      expect(root.querySelector('[data-deck-skip-button]')).not.toBeNull();
       expect(root.querySelector('[data-deck-later-button]')).not.toBeNull();
       await key(root, 'ArrowLeft');
       expect(count(root)).toBe('2 of 2');

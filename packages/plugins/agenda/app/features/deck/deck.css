@@ -151,6 +151,12 @@
   outline: none;
 }
 
+/* The card is round on all four corners: the phone's flat top belongs to a page, not to a card in a deck. */
+.fy-deck .kt-panel.fy-ask-sheet {
+  border-width: var(--stroke-panel);
+  border-radius: var(--radius-panel);
+}
+
 /* The deck has its own X (always on); the page's is switched off while a card is inert. */
 .fy-deck .fy-ask-head__close {
   display: none;
