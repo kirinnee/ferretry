@@ -24,9 +24,9 @@ import {
 
 /** The words a person reads for the fixture's runtimes (the stored names stay what `--agent` takes). */
 const CODEX_WORDS = 'ChatGPT';
-const REVIEW_WORDS = 'Claude · personal, Review';
-const DEFAULT_WORDS = 'Claude · personal, Default';
-const AGENT_WORDS = 'Claude · personal, Agent work';
+const REVIEW_WORDS = 'Claude · personal 3';
+const DEFAULT_WORDS = 'Claude · personal';
+const AGENT_WORDS = 'Claude · personal 2';
 const WORK_WORDS = 'Claude · work';
 
 const PROPOSE = 'POST /v1/runtimes/proposals';

@@ -536,8 +536,8 @@ describe('quota reaches a runtime through its login', () => {
     ).toBe(true);
     await interact(() =>
       must(
-        rows.find(row => row.textContent?.includes('claude-default')),
-        'claude-default row',
+        rows.find(row => row.textContent?.includes('5h 100%')),
+        'the row at its limit',
       ).click(),
     );
     expect(page.value).toBe('claude-default');

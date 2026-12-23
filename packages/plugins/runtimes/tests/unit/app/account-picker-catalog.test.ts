@@ -64,8 +64,8 @@ describe('a picker row says its name, its login and its harness apart', () => {
     const review = glm('claude-review', { profile: 'Review' });
     const words = runtimeWords([work, review], []);
     const said = pickerAccount(work, words.get('claude-work'));
-    expect([said.displayName, said.loginName, said.toolName]).toEqual(['API key, Work', 'API key', 'Claude Code']);
-    expect(pickerAccount(review, words.get('claude-review')).displayName).toBe('API key, Review');
+    expect([said.displayName, said.loginName, said.toolName]).toEqual(['API key', 'API key', 'Claude Code']);
+    expect(pickerAccount(review, words.get('claude-review')).displayName).toBe('API key 2');
     // Handed no words (a runtime nobody read the roster for) it is told apart from nothing: its own login and harness.
     const alone = pickerAccount(work);
     expect([alone.displayName, alone.loginName, alone.toolName]).toEqual(['API key', 'API key', 'Claude Code']);

@@ -33,8 +33,8 @@ export const createAddRuntimePanel = (client: LiveRuntimesClient): AppComponent<
     return (
       <div className="fy-fleet min-w-0">
         <AddRuntimeForm
-          {...(props.subject === undefined ? {} : { on: props.subject })}
           key={props.subject ?? ''}
+          {...(props.subject === undefined ? {} : { on: props.subject })}
           data={data}
           reload={reload}
           changes={changes}

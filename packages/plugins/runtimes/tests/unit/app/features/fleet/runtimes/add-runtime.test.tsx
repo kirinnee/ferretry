@@ -301,7 +301,7 @@ describe('Add runtime: Login', () => {
     const view = await mountHost();
     await pickLogin(view.container, 'codex');
     expect(harnessesOf(view.container)).toEqual(['codex']);
-    expect(nameInput(view.container).value).toBe('ChatGPT, Codex');
+    expect(nameInput(view.container).value).toBe('ChatGPT 2');
     await typeName(view.container, 'Mine');
     await pickLogin(view.container, 'claude-work');
     expect(harnessesOf(view.container)).toEqual(['claude-code']);
@@ -471,22 +471,58 @@ describe('Add runtime: Name', () => {
     expect(submit(view.container).disabled).toBe(true);
   });
 
-  it('is offered with the harness when the login’s own name is taken, then with a number', async () => {
+  it('is offered the login’s name, then the first number that is free, and never the harness', async () => {
     const view = await mountHost();
     await pickLogin(view.container, 'claude-work');
-    expect(nameInput(view.container).value).toBe('Claude · work, Claude Code');
+    expect(nameInput(view.container).value).toBe('Claude · work 2');
     // A third one on the same login and harness is numbered from 2.
     const twins = withRuntime(
       DATA,
       runtime({
         name: 'claude-work-2',
         credential: { id: 'claude-work', store: 'ferretry', label: 'work', status: 'refresh_due' },
-        label: 'Claude · work, Claude Code',
+        label: 'Claude · work 2',
       }),
     );
     const again = await mountHost({ data: twins });
     await pickLogin(again.container, 'claude-work', twins);
-    expect(nameInput(again.container).value).toBe('Claude · work, Claude Code 2');
+    expect(nameInput(again.container).value).toBe('Claude · work 3');
+  });
+});
+
+describe('Add runtime: the runtime Ferretry made for this login', () => {
+  const GLM = credential({
+    id: 'glm',
+    label: 'GLM',
+    store: 'environment',
+    email: undefined,
+    usedBy: ['claude-glm'],
+    usedByDerived: ['claude-glm'],
+  });
+  const made = runtime({
+    name: 'claude-glm',
+    credential: { id: 'glm', store: 'environment', status: 'ready' },
+  });
+  const ONLY_MADE: MachineData = withRuntime(
+    { ...DATA, credentials: credentialsOf(GLM), runtimes: { ...DATA.runtimes, runtimes: [] } },
+    made,
+  );
+
+  it('says a new one takes the place of it, and offers the login’s own name, which that frees', async () => {
+    const view = await mountHost({ data: ONLY_MADE });
+    expect(text(view.container, '[data-add-runtime-leaving]')).toContain('This takes the place of');
+    expect(text(view.container, '[data-add-runtime-leaving]')).toContain('which Ferretry made for this login');
+    expect(nameInput(view.container).value).toBe(loginShown(view.container));
+    expect(view.container.querySelector('[data-add-runtime-name-taken]')).toBeNull();
+    expect(submit(view.container).disabled).toBe(false);
+  });
+
+  it('says nothing when the made one is the machine’s default, which stays, or when the login has no made one', async () => {
+    const keeps = await mountHost({ data: ONLY_MADE, machine: machine({ defaultRuntime: 'claude-glm' }) });
+    expect(keeps.container.querySelector('[data-add-runtime-leaving]')).toBeNull();
+    expect(nameInput(keeps.container).value).toBe(loginShown(keeps.container) + ' 2');
+    const plain = await mountHost();
+    expect(plain.container.querySelector('[data-add-runtime-leaving]')).toBeNull();
   });
 });
 
@@ -613,7 +649,7 @@ describe('Add runtime: Create', () => {
         change: {
           kind: 'runtime.put',
           name: 'claude-default-2',
-          label: nameInput(view.container).value,
+          label: 'Claude · personal 4',
           credential: 'claude-personal',
           profile: 'Default',
           create: true,

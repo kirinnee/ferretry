@@ -331,7 +331,7 @@ describe('the inline switch in a card header', () => {
     const card = must(view.container.querySelector('[data-runtime-card="claude-agent"]'), 'card');
     const toggle = switchOf(view.container, 'claude-agent');
     // The switch says the name the row shows, never the stored one.
-    expect(toggle.getAttribute('aria-label')).toBe('Claude · personal, Agent work: on for new starts');
+    expect(toggle.getAttribute('aria-label')).toBe('Claude · personal 2: on for new starts');
     // The state is a word you can see beside the track (g3-set-b): a bare shape was the complaint.
     expect(toggle.textContent).toBe('On');
     expect(card.querySelector('[data-disable-note]')).toBeNull();
@@ -350,7 +350,7 @@ describe('the inline switch in a card header', () => {
 
     // Assert
     expect(switchOf(view.container, 'claude-review').getAttribute('aria-label')).toBe(
-      'Claude · personal, Review: off for new starts',
+      'Claude · personal 3: off for new starts',
     );
     // A row says at most one line (here nothing was said, so only a hidden word for a screen reader); the long form is on the page.
     const note = must(

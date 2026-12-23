@@ -126,7 +126,7 @@ export function AddRuntimeForm({
     ...ordered,
     ...logins.filter(login => !ordered.includes(login) && login.harnesses.some(key => registered.has(key))),
     // A tool whose own CLI holds the machine's sign-in has no login record: it is picked here by what the machine says of it.
-    ...machineSignInLogins(machine, runtimes),
+    ...machineSignInLogins(machine),
   ];
   const credential =
     credentials.find(item => item.id === draft.login) ?? credentials.find(item => item.id === on) ?? credentials[0];

@@ -192,17 +192,12 @@ export interface PickableLogin extends LoginNameSource {
 
 /**
  * The tools whose own CLI holds the machine's one sign-in (the machine's `signIn: 'machine'` fact, never a tool's name),
- * installed here and with no runtime yet: each offered as a pick that needs no login record. The id is the tool's key,
+ * installed here: each offered as a pick that needs no login record. The id is the tool's key,
  * which is the login id the daemon reads its models under (`nativeModels`).
  */
-export const machineSignInLogins = (
-  machine: MachineView | null,
-  runtimes: readonly Pick<RuntimeView, 'harness'>[],
-): readonly PickableLogin[] =>
+export const machineSignInLogins = (machine: MachineView | null): readonly PickableLogin[] =>
   (machine?.tools ?? [])
-    .filter(
-      tool => tool.signIn === 'machine' && tool.installed && !runtimes.some(item => item.harness === tool.harness),
-    )
+    .filter(tool => tool.signIn === 'machine' && tool.installed)
     .map(tool => ({
       id: tool.harness,
       harness: tool.harness,

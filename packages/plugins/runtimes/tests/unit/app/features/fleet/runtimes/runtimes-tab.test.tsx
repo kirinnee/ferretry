@@ -357,7 +357,7 @@ describe('a runtime’s own page', () => {
   it('shows the login and profile as links, with the profile’s size', async () => {
     const view = await page('claude-default');
     // The login is the title, the tool is said under it; no profile and no id in it.
-    expect(text(view.container, '[data-runtime-title]')).toBe('Claude · personal, DefaultClaude Code');
+    expect(text(view.container, '[data-runtime-title]')).toBe('Claude · personalClaude Code');
     expect(text(view.container, '[data-runtime-page]')).toContain('Uses the sign-in on this machine');
     expect(text(view.container, '[data-runtime-page]')).not.toContain('Agent runtime');
     const login = must(view.container.querySelector('[data-runtime-credential]'), 'login link');
@@ -726,7 +726,7 @@ describe('Launch', () => {
     const calls: Call[] = [];
     const view = await page('claude-default', { calls });
     const launch = must(view.container.querySelector<HTMLAnchorElement>('a[data-runtime-launch]'), 'launch');
-    expect(launch.textContent).toBe('Launch Claude · personal, Default');
+    expect(launch.textContent).toBe('Launch Claude · personal');
     expect(launch.getAttribute('href')).toBe('/d/d1/new?agent=claude-default');
     expect(launchHref('d1', 'a b')).toBe('/d/d1/new?agent=a%20b');
     expect(calls.every(call => call.route.startsWith('GET '))).toBe(true);
