@@ -181,8 +181,10 @@ it.concurrent('a frozen frame is withheld when the field becomes a password exac
   // Chrome answers a FROZEN page's commands about once a second, and one capture needs a dozen: 12 s on an idle machine, 30 s on a busy one.
 }, 120_000);
 
-// Blocking: a few random rounds (the deterministic test above is the proof). FY_TEST_FULL=1: the full 50 (nightly).
-const ROUNDS = process.env.FY_TEST_FULL === '1' ? 50 : 3;
+// Blocking: ONE random round per trigger (the deterministic test above is the proof, and it is the one a code change turns red every
+// time). A round costs about 3.4 s (550+ ms of cast, the 2.5 s wait for a late frame, a close), and three of each of the two
+// triggers took 20 s of the browser-test total for a race that leaks about once in 5-20 rounds. FY_TEST_FULL=1: the full 50 (nightly).
+const ROUNDS = process.env.FY_TEST_FULL === '1' ? 50 : 1;
 // The two random-round tests share the worker's ONE Chrome context, and the capture withholds frames for the WHOLE context (a page opened, closed or
 // resized by one case moves the other's frames), so one case could hide the very frame that would leak in the other. They run one after the other
 // (the first holds the turn); both still overlap the deterministic test above, which has its own browser context.
