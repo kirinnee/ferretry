@@ -303,7 +303,7 @@
 }
 
 /* THE EDGE, for any box: `class="pp-edge"` (`--pp-fill`, the paper colour, is a token with its own default in base-style.css: set it from any rule of your own). The edge lies INSIDE the box (a transparent
-   border of the box's own width, strips drawn from the border-box edge), so nothing moves and no outer room is needed. The paper covers the padding box and lies over the strokes, so of the 3px stroke only the width of the box's own border shows: the message box sets its border to `--pp-ew` and gives the same width back from its padding; a box with no padding of its own (dialog panel, card, code box) lays the four strips BEFORE the paper instead (below), so the whole brush shows inside today's border. The edge sets no box-shadow: a control's focus ring is one. */
+   border of the box's own width, strips drawn from the border-box edge), so nothing moves and no outer room is needed. The paper covers the padding box and lies over the strokes, so of the 3px stroke only the width of the box's own border shows: the message box sets its border to `--pp-ew` and gives the same width back from its padding; a box with no padding of its own (dialog panel, code box) lays the four strips BEFORE the paper instead (below), so the whole brush shows inside today's border. The edge sets no box-shadow: a control's focus ring is one. */
 [data-style='paint']
 :is(.pp-edge, .kt-groupcard, .fy-dialog__panel, .fy-composer-row, .code-block, .kt-bubble):where(
   :not([data-swatch]:not([data-style='paint']) *)
@@ -323,11 +323,11 @@
     var(--pp-br) 100% 0 / var(--pp-ew) 100% no-repeat border-box;
 }
 
-/* The dialog's panel, the card (not the flat card, not the full-screen dialog) and the code box show the WHOLE brush: the four strips lie BEFORE the paper, so the paper covers only what is under the 1px border and the strips show their full 3px inside the box. Today's border and padding stay: no layout, no pseudo-element, nothing moves. Words never reach the first 3px of a panel (the panel's own children keep their padding); a hovered row or a full-bleed body may cover the inner 2px. */
+/* The dialog's panel (not the full-screen dialog) and the code box (a settings card keeps the thin line: its rows' own ground covers the strips, and a strong ring round every card would be loud) show the WHOLE brush: the four strips lie BEFORE the paper, so the paper covers only what is under the 1px border and the strips show their full 3px inside the box. Today's border and padding stay: no layout, no pseudo-element, nothing moves. Words never reach the first 3px of a panel (the panel's own children keep their padding); a hovered row or a full-bleed body may cover the inner 2px. */
 [data-style='paint']
-:is(.fy-dialog__panel, .kt-groupcard:where(:not(.kt-groupcard--flat)), .code-block):where(
-  :not(.fy-dialog[data-variant='fullscreen'] *)
-):where(:not([data-swatch]:not([data-style='paint']) *)) {
+:is(.fy-dialog__panel, .code-block):where(:not(.fy-dialog[data-variant='fullscreen'] *)):where(
+  :not([data-swatch]:not([data-style='paint']) *)
+) {
   background:
     var(--pp-bt) 0 0 / 100% var(--pp-ew) no-repeat border-box,
     var(--pp-bb) 0 100% / 100% var(--pp-ew) no-repeat border-box,
@@ -527,9 +527,9 @@
     linear-gradient(90deg, color-mix(in srgb, var(--warn) 85%, transparent), transparent),
     linear-gradient(
       94deg,
-      color-mix(in srgb, var(--warn-bg) 62%, var(--surface)) 0%,
-      color-mix(in srgb, var(--warn-bg) 50%, var(--surface)) 90%,
-      color-mix(in srgb, var(--warn-bg) 28%, transparent) 100%
+      color-mix(in srgb, var(--warn) 25%, var(--warn-bg)) 0%,
+      color-mix(in srgb, var(--warn-bg) 60%, var(--surface)) 30%,
+      transparent 60%
     );
   background-size:
     5px 80%,
@@ -540,7 +540,7 @@
   background-repeat: no-repeat;
   border-radius: 20px 7px 6px 18px / 22px 9px 11px 16px;
 }
-/* in dark the row is the palette's warm dark (its warn background), not yellow mixed into a blue surface (that turns grey); the amber is the left edge, which stands clear of the words: the grey words on it need a ground darker than about 2% luminance for 4.5:1. The row is two plain layers at most (no small brush marks): ten Needs-you rows in the wide column cost frames with them. */
+/* THE WARM RUN (as on the chosen sheet): amber is strongest at the left, under the mark and the name, and runs out to today's ground by about the middle, so the grey words of the right half stand on the ground they have today. In dark the amber is mixed into the palette's warm dark (its warn background), not into the blue surface (that turns grey). How warm it may be, measured on 13 palettes, light and dark, 390 and 1280: the left end takes 25% of the warn colour over the warn background; at 40% the status marks fall under 3:1 (2.7 dark Vintage, 2.96 light Geist), at 30% the weakest is 3.12; every word stays at or over 4.5 (weakest 4.76 light, 5.18 dark). The row is two plain layers at most (no small brush marks): ten Needs-you rows in the wide column cost frames with them. */
 [data-style='paint'][data-mode='dark']
 .fy-sbar__session[data-sbar-needs-you]:not([aria-current]):where(:not([data-swatch]:not([data-style='paint']) *)) {
   background-image:
@@ -553,9 +553,9 @@
     ),
     linear-gradient(
       94deg,
-      color-mix(in srgb, var(--warn-bg) 82%, var(--bg)) 0%,
-      color-mix(in srgb, var(--warn-bg) 82%, var(--bg)) 90%,
-      color-mix(in srgb, var(--warn-bg) 45%, transparent) 100%
+      color-mix(in srgb, var(--warn) 25%, var(--warn-bg)) 0%,
+      color-mix(in srgb, var(--warn-bg) 60%, var(--bg)) 30%,
+      transparent 60%
     );
   background-size:
     12px 80%,
