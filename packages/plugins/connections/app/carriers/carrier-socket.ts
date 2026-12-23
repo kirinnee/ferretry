@@ -154,6 +154,8 @@ export interface WalkObserver {
     readonly reason: string;
     readonly identityReplaced?: true;
   };
+  /** A link with no place left ended this stream for good (`4429`, its retries spent): no other leg was tried. */
+  refused?(failure: LegFailure): void;
   /**
    * The session ended, however it did: after a commit, after exhaustion, or undecided (the shell closed it mid-walk, a
    * republish withdrew its socket, a refusal ended it). It runs once, last, so what waits on this walk's answer can go on.
@@ -767,6 +769,7 @@ class WalkingSocket implements ScopedSocket {
         if (race === undefined && this.#streamRefused(code)) {
           stage = 'over';
           cancelDeadline();
+          this.walk.observer.refused?.({ method: leg.method, code, reason, opened });
           this.#end(code, reason);
           resolve(false);
           return;

@@ -23,7 +23,7 @@
  * and one that may be dialling over a link that is gone is passed when the browser says so ({@link OutageGate.again}). The carrier-control
  * lane never comes here: its requests are part of the walk that was let through.
  */
-import type { ConnectionHealth } from '../lib/connection-health.ts';
+import { ATTEMPT_LASTS_MS, type ConnectionHealth } from '../lib/connection-health.ts';
 
 /** How long an attempt waits for a request to lead it before a waiting stream does. */
 export const STREAM_LEADS_AFTER_MS = 250;
@@ -32,7 +32,7 @@ export const STREAM_LEADS_AFTER_MS = 250;
 export const TURN_KEPT_MS = 250;
 
 /** The longest anybody waits for the walk that dials: the longest wait between two retries, so a silent carrier costs no more. */
-export const TURN_LASTS_MS = 10_000;
+export const TURN_LASTS_MS = ATTEMPT_LASTS_MS;
 
 /** How old the last dial must be before an act dials for itself. */
 export const ACT_AGAIN_MS = 3_000;
@@ -52,6 +52,8 @@ export interface GateClose {
 export interface GateTurn {
   /** `undefined`: dial now. A close: end like the walk that asked last, without dialling. */
   readonly admitted: Promise<GateClose | undefined>;
+  /** This walk is the one that asks for a machine that is away: it waits on nothing an earlier walk has begun. */
+  asks(): boolean;
   /** This walk found nothing. */
   failed(close: GateClose): void;
   /** This walk's session ended. If it goes on with another one, {@link back} says so. */
@@ -84,6 +86,7 @@ interface Line {
 const nothing = (): void => undefined;
 const turnWith = (close?: GateClose): GateTurn => ({
   admitted: Promise.resolve(close),
+  asks: () => false,
   failed: nothing,
   left: nothing,
   back: nothing,
@@ -107,6 +110,7 @@ export class OutageGate {
       line.askedAt = this.now();
       return {
         ...turnWith(),
+        asks: () => true,
         failed: close => {
           line.last = close;
         },
@@ -124,6 +128,7 @@ export class OutageGate {
     this.#moved(daemonId, line);
     return {
       admitted,
+      asks: () => line.leader === waiting,
       failed: close => {
         // A walk that was passed answers for nobody any more.
         if (line.leader !== waiting) return;
@@ -134,6 +139,8 @@ export class OutageGate {
           line.waiting.delete(other);
           other.admit(close);
         }
+        // An attempt made while it dialled has had no walk of its own yet.
+        this.#moved(daemonId, line);
       },
       left: () => {
         line.waiting.delete(waiting);

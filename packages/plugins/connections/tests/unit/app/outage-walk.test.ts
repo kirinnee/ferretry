@@ -8,6 +8,7 @@ import type { PairedDaemon } from '@ferretry/app';
 import { jsonResponse } from '@ferretry/kernel/contract';
 import { RELAY_SESSION_DEADLINE_MS } from '../../../app/carriers/carrier-socket.ts';
 import { STREAM_LEADS_AFTER_MS, TURN_KEPT_MS, TURN_LASTS_MS } from '../../../app/carriers/outage-gate.ts';
+import { raceHeadStartMs } from '../../../app/carriers/router.ts';
 import type { CarrierPreference } from '../../../app/lib/carrier-preference.ts';
 import { DaemonConnectionHealth, reconnectDelayMs } from '../../../app/lib/connection-health.ts';
 import type { ScriptedHost } from '../../support/browser-network.ts';
@@ -25,7 +26,9 @@ const settle = async (): Promise<void> => {
 };
 
 /** A page whose machine is away: the outage is known, and the loop's own read asks through the page's transport. */
-async function away(options: { preference?: CarrierPreference; carriers?: readonly unknown[]; read?: boolean } = {}) {
+async function away(
+  options: { preference?: CarrierPreference | 'default'; carriers?: readonly unknown[]; read?: boolean } = {},
+) {
   let now = 1_000;
   const absent: ScriptedHost = { kind: 'absent', code: 4404 };
   const hosts: Record<string, ScriptedHost> = { [DIRECT_HOST]: { kind: 'dead' }, [RELAY_HOST]: absent };
@@ -34,7 +37,7 @@ async function away(options: { preference?: CarrierPreference; carriers?: readon
   const r = await rig(
     hosts,
     options.carriers ?? [RELAY],
-    options.preference ?? 'relay',
+    options.preference === undefined || options.preference === 'default' ? 'relay' : options.preference,
     null,
     network => url => {
       dialled.push(new URL(url).host);
@@ -61,6 +64,7 @@ async function away(options: { preference?: CarrierPreference; carriers?: readon
       page.health = health;
       return {
         ...promptBusyRetries(timers),
+        chosen: () => options.preference !== 'default',
         now: () => now,
         health,
         outages: health,
@@ -162,6 +166,102 @@ describe('while the machine is away', () => {
     w.r.fx.layer.close();
   });
 
+  test('a silent relay, one quick “no daemon here” after it, and the machine is back: the next retry finds it, not the end of the first dial', async () => {
+    const w = await away();
+    w.hosts[RELAY_HOST] = { kind: 'silent' };
+    const chat = w.stream('/v1/events');
+    const bus = w.stream('/v1/bus');
+    await settle();
+    await w.passes(FIRST_RETRY_MS);
+    w.hosts[RELAY_HOST] = { kind: 'absent', code: 4404 };
+    await w.passes(TURN_LASTS_MS);
+    await w.passes(STREAM_LEADS_AFTER_MS);
+    expect(chat.seen).toEqual(['closed 4404']);
+
+    // The loop's own read still hangs on the silent socket, and will for another half minute.
+    back(w);
+    await w.passes(reconnectDelayMs(1, 0));
+    await w.passes(STREAM_LEADS_AFTER_MS);
+
+    expect(bus.seen).toEqual(['open']);
+    expect(w.health.state(w.r.fx.daemonId)).toEqual({ kind: 'connected' });
+    w.r.fx.layer.close();
+  });
+
+  test('the same, and the browser says “online”: a session dials then, though the loop’s own read still hangs', async () => {
+    const w = await away();
+    w.hosts[RELAY_HOST] = { kind: 'silent' };
+    const chat = w.stream('/v1/events');
+    const bus = w.stream('/v1/bus');
+    await settle();
+    await w.passes(FIRST_RETRY_MS);
+    w.hosts[RELAY_HOST] = { kind: 'absent', code: 4404 };
+    await w.passes(TURN_LASTS_MS);
+    await w.passes(STREAM_LEADS_AFTER_MS);
+    expect(chat.seen).toEqual(['closed 4404']);
+
+    back(w);
+    // No time has passed since that answer: "online" is news, and the answer from before it is not believed.
+    w.r.router.dialAgain(w.r.fx.daemonId);
+    w.health.retryNow(w.r.fx.daemonId);
+    await w.passes(STREAM_LEADS_AFTER_MS);
+
+    expect(bus.seen).toEqual(['open']);
+    w.r.fx.layer.close();
+  });
+
+  test('“online” within the moment a “no daemon here” is believed really dials', async () => {
+    const w = await away();
+    back(w);
+    w.r.router.dialAgain(w.r.fx.daemonId);
+    w.health.retryNow(w.r.fx.daemonId);
+    await settle();
+    expect(w.dialled).toContain(RELAY_HOST);
+    expect(w.health.state(w.r.fx.daemonId)).toEqual({ kind: 'connected' });
+    w.r.fx.layer.close();
+  });
+
+  test('the default with a tunnel: a race where both are silent holds the next walk ten seconds, not its 49', async () => {
+    const w = await away({ preference: 'default', carriers: [RELAY, { kind: 'tunnel', url: TUNNEL_URL }] });
+    w.hosts[RELAY_HOST] = { kind: 'silent' };
+    w.hosts[TUNNEL_HOST] = { kind: 'silent' };
+    const chat = w.stream('/v1/events');
+    const bus = w.stream('/v1/bus');
+    await settle();
+    await w.passes(FIRST_RETRY_MS);
+    await w.passes(raceHeadStartMs(undefined));
+    expect(w.dialled.filter(host => host !== DIRECT_HOST)).toEqual([TUNNEL_HOST, RELAY_HOST]);
+
+    // Only the tunnel comes back, and nothing in the browser says so.
+    w.hosts[TUNNEL_HOST] = { kind: 'carries', carrier: 'tunnel' };
+    await w.passes(TURN_LASTS_MS);
+    await w.passes(STREAM_LEADS_AFTER_MS);
+
+    expect([chat.seen, bus.seen]).toEqual([['open'], ['open']]);
+    expect(w.dialled.filter(host => host === RELAY_HOST)).toHaveLength(1);
+    w.r.fx.layer.close();
+  });
+
+  test('a press under that default does not join the silent race either', async () => {
+    const w = await away({
+      preference: 'default',
+      read: false,
+      carriers: [RELAY, { kind: 'tunnel', url: TUNNEL_URL }],
+    });
+    w.hosts[RELAY_HOST] = { kind: 'silent' };
+    w.hosts[TUNNEL_HOST] = { kind: 'silent' };
+    const chat = w.stream('/v1/events');
+    await settle();
+    await w.passes(FIRST_RETRY_MS);
+    await w.passes(STREAM_LEADS_AFTER_MS);
+    expect(w.dialled).toContain(TUNNEL_HOST);
+    w.hosts[TUNNEL_HOST] = { kind: 'carries', carrier: 'tunnel' };
+    w.pass(5_000);
+    expect(await w.ask('POST')).toBe('200');
+    expect(chat.seen).toEqual([]);
+    w.r.fx.layer.close();
+  });
+
   test('a silent relay that stays silent: the walk that hung ends at its deadline, and those behind it end like it', async () => {
     const w = await away();
     w.hosts[RELAY_HOST] = { kind: 'silent' };
@@ -219,8 +319,10 @@ describe('a machine that is there, where one session is refused', () => {
     // Its turn is spent, not handed on: five more dials would only meet the same full relay.
     const dials = w.dialled.length;
     await w.passes(TURN_KEPT_MS);
-    expect(w.dialled).toHaveLength(dials);
+    await w.passes(STREAM_LEADS_AFTER_MS);
+    expect(bus.seen).toEqual([]);
     expect(await w.ask()).toContain('session limit reached (4429)');
+    expect(w.dialled).toHaveLength(dials);
 
     back(w);
     await w.passes(reconnectDelayMs(1, 0));
@@ -272,7 +374,6 @@ describe('what never waits, and what sets everybody free', () => {
     back(v);
     v.pass(1_000);
     v.r.router.rewalk(v.r.fx.daemonId);
-    v.health.retryNow(v.r.fx.daemonId);
     await settle();
     expect(waited.seen).toHaveLength(1);
     expect(v.health.state(v.r.fx.daemonId)).toEqual({ kind: 'connected' });

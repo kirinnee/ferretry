@@ -4,7 +4,7 @@ import { BoardPort } from '@ferretry/plugin-board/contract';
 import { LoopsPort } from '@ferretry/plugin-loops/contract';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { SealedDocumentsPort } from '@ferretry/core-vault/contract';
-import { definePlugin, settingsTab, verb } from '@ferretry/kernel/manifest';
+import { definePlugin, panel, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { AccountsGitView, GIT_VIEW_KEY, SshAgentsPort } from '@ferretry/plugin-accounts/contract';
 import { PullsPort } from '@ferretry/plugin-pulls/contract';
 import {
@@ -141,6 +141,8 @@ export default definePlugin({
 
   ui: {
     settings: [settingsTab('accounts', { icon: 'key-round', group: 'sites', label: 'GitHub accounts', order: 43 })],
+    // A computer's first page: an account GitHub no longer accepts (with Agenda on, Agenda draws its notice).
+    panels: [panel('home.needs', { id: 'signed-out', order: 22 })],
   },
   // A launch inside a project linked to an account gets that account's agent and git settings (B4).
   // Accounts shows each connected account's public facts beside the saved sign-ins (W4-5, `accounts.git-view`): read-only.

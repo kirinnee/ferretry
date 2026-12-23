@@ -79,6 +79,9 @@ function connectWith(
   list: ReturnType<typeof storedList>,
   webrtc?: WebRtcDialer,
   preferences?: Parameters<typeof buildConnect>[1],
+  openSocket: ConnectPorts['openSocket'] = () => {
+    throw new Error('nothing dials here');
+  },
 ) {
   const listeners: Array<(signal: ConnectionSignal) => void> = [];
   const caches: Array<{ clearDaemon(daemonId: string): void }> = [];
@@ -87,7 +90,7 @@ function connectWith(
   const ports = {
     openSocket: (url: string) => {
       opened.push(url);
-      throw new Error('nothing answers here');
+      return openSocket(url);
     },
     after: (delayMs: number, run: () => void) => void timers.push({ delayMs, run }),
     now: () => 0,
@@ -246,6 +249,31 @@ describe('the background view and the clients the router asks through', () => {
     expect(list.carriers()).toEqual([DIRECT, TUNNEL]);
   });
 
+  test('a tunnel the machine says is up is what an open page dials once it walks again', async () => {
+    const relayOnly = { kind: 'relay', url: 'wss://relay.example' } as const;
+    const list = storedList([relayOnly]);
+    const dialled: string[] = [];
+    const { connect } = connectWith(list, undefined, undefined, url => {
+      dialled.push(new URL(url).host);
+      throw new Error('scripted: nothing opens');
+    });
+    connect.introducers.attach(DAEMON, fakeClient({ 'GET /v1/tunnel': UP }).client);
+    // The transport of a page keeps the dial it was opened with.
+    const dial = connect.router.dial(list.get(DAEMON) as PairedDaemon);
+    const walk = () =>
+      new Promise<void>(resolve => {
+        dial({ onBinary: () => undefined, onText: () => undefined, onClose: () => resolve() });
+      });
+    await walk();
+    expect(dialled).toEqual(['relay.example']);
+
+    await connect.tunnelSwitch.refresh({ daemonId: DAEMON });
+    connect.router.rewalk(DAEMON);
+    dialled.length = 0;
+    await walk();
+    expect(dialled[0]).toBe('k3x9.tunnels.example.com');
+  });
+
   test('R636 a "Tunnel only" walk names a switched-off tunnel when the machine said so, and the service when it said nothing', async () => {
     const tunnelOnly = new CarrierPreferenceStore({
       getItem: () => JSON.stringify({ [DAEMON]: 'tunnel' }),
@@ -329,7 +357,7 @@ describe('the new network and the Connection panel', () => {
     const Panel = buildConnectionsApp({ manifest, client: fake.client }, measuring, undefined, {
       webrtc: stand,
       tunnelSwitch: connectWith(storedList([DIRECT])).connect.tunnelSwitch,
-    }).panels.carrier;
+    }).settings.connection;
 
     const drawn = render(createElement(Panel));
     await settle();
@@ -347,7 +375,7 @@ describe('the new network and the Connection panel', () => {
         webrtc: stand,
         tunnelSwitch: connectWith(storedList([DIRECT])).connect.tunnelSwitch,
       },
-    ).panels.carrier;
+    ).settings.connection;
     const other = render(createElement(Relay));
     await settle();
     run(() => other.unmount());
@@ -566,12 +594,18 @@ describe('a reconnecting machine and its outage sheet', () => {
   test('S-0145 the Connection panel shows one machine’s outage while it is reconnecting, and not before', async () => {
     const wired = connectWith(storedList([DIRECT]));
     const fake = fakeClient({ 'GET /v1/carriers': { carriers: [DIRECT] } });
-    const Panel = buildConnectionsApp({ manifest, client: fake.client }, undefined, undefined, {
+    const again: string[] = [];
+    const measured = {
+      choice: () => undefined,
+      subscribe: () => () => undefined,
+      dialAgain: (daemonId: string) => void again.push(daemonId),
+    };
+    const Panel = buildConnectionsApp({ manifest, client: fake.client }, measured, undefined, {
       webrtc: undefined,
       tunnelSwitch: wired.connect.tunnelSwitch,
       health: wired.connect.health,
       now: () => 0,
-    }).panels.carrier;
+    }).settings.connection;
 
     const drawn = render(createElement(Panel));
     await settle();
@@ -586,6 +620,8 @@ describe('a reconnecting machine and its outage sheet', () => {
     const retry = drawn.root.findByProps({ 'data-connection-retry': '' });
     run(() => retry.props.onClick());
     expect(wired.connect.health.state(DAEMON)).toMatchObject({ kind: 'reconnecting', attempt: 1 });
+    // What a carrier answered before the press is not believed after it.
+    expect(again).toEqual([DAEMON]);
     expect(JSON.stringify(drawn.toJSON())).toContain('1 automatic attempt');
 
     run(() => wired.connect.health.answered(DAEMON));

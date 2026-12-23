@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 
 import {
+  ATTEMPT_LASTS_MS,
+  ATTEMPT_STALE_AFTER_MS,
   browserConnectionHealthEnvironment,
   type CarrierOutage,
   CONNECTION_STALL_MS,
@@ -261,7 +263,8 @@ describe('DaemonConnectionHealth reconnect loop', () => {
     health.outage(laptop, outage());
     w.fire(must(w.retryTimers()[0], 'retry timer'));
     expect(reconnectingOf(health, laptop).nextAttemptAt).toBeNull();
-    expect(w.retryTimers()).toEqual([]);
+    // Nothing but the limit of the attempt itself.
+    expect(w.retryTimers().map(timer => timer.delayMs)).toEqual([ATTEMPT_LASTS_MS]);
     must(w.calls[0], 'call').resolve();
     await settle();
     expect(reconnectingOf(health, laptop).nextAttemptAt).not.toBeNull();
@@ -295,7 +298,7 @@ describe('DaemonConnectionHealth reconnect loop', () => {
     expect(w.retryTimers()).toHaveLength(1);
   });
 
-  it('schedules the next attempt when a recovery and a fresh outage both landed under one slow attempt', async () => {
+  it('starts the loop of a fresh outage at once, though an attempt of the last one is still under way', async () => {
     const w = world();
     const health = new DaemonConnectionHealth(w.environment, w.attempt);
     health.outage(laptop, outage());
@@ -303,7 +306,7 @@ describe('DaemonConnectionHealth reconnect loop', () => {
     health.answered(laptop);
     health.outage(laptop, outage());
     expect(health.state(laptop).kind).toBe('reconnecting');
-    expect(w.retryTimers()).toEqual([]);
+    expect(w.retryTimers().map(timer => timer.delayMs)).toEqual([reconnectDelayMs(0, 0)]);
     must(w.calls[0], 'call').resolve();
     await settle();
     expect(w.retryTimers()).toHaveLength(1);
@@ -349,6 +352,43 @@ describe('DaemonConnectionHealth retryNow', () => {
     expect(w.retryTimers()).toHaveLength(1);
     health.retryNow(laptop);
     expect(w.calls).toHaveLength(2);
+  });
+
+  it('goes beside an attempt that has hung for a second, whose end then schedules nothing', async () => {
+    const w = world();
+    const health = new DaemonConnectionHealth(w.environment, w.attempt);
+    health.outage(laptop, outage());
+    health.retryNow(laptop);
+    w.advance(ATTEMPT_STALE_AFTER_MS);
+    health.retryNow(laptop);
+    expect(w.calls).toHaveLength(2);
+    expect(reconnectingOf(health, laptop).attempt).toBe(2);
+    must(w.calls[0], 'the attempt that hung').resolve();
+    await settle();
+    expect(reconnectingOf(health, laptop).nextAttemptAt).toBeNull();
+    must(w.calls[1], 'the one beside it').resolve();
+    await settle();
+    expect(reconnectingOf(health, laptop).nextAttemptAt).not.toBeNull();
+    expect(w.retryTimers()).toHaveLength(1);
+  });
+
+  it('does not let an attempt that hangs stop the loop: after ten seconds the next one is scheduled, and its late answer still counts', async () => {
+    const w = world();
+    const health = new DaemonConnectionHealth(w.environment, w.attempt);
+    health.outage(laptop, outage());
+    health.retryNow(laptop);
+    const overdue = must(w.retryTimers()[0], 'the limit of the attempt');
+    expect(overdue.delayMs).toBe(ATTEMPT_LASTS_MS);
+    w.advance(ATTEMPT_LASTS_MS);
+    w.fire(overdue);
+    const next = must(w.retryTimers()[0], 'the next retry');
+    expect(next.delayMs).toBe(reconnectDelayMs(1, 0));
+    w.fire(next);
+    expect(w.calls).toHaveLength(2);
+    must(w.calls[0], 'the attempt that hung').resolve(true);
+    await settle();
+    expect(health.state(laptop)).toEqual({ kind: 'connected' });
+    expect(w.pending()).toEqual([]);
   });
 
   it('does nothing for a daemon nothing was ever reported about', () => {

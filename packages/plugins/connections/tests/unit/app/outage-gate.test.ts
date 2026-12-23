@@ -287,6 +287,21 @@ describe('a machine that is away', () => {
     ]);
   });
 
+  test('an attempt made while a walk still dials is not lost when that walk finds nothing', async () => {
+    const time = clock();
+    const at = page(time, { away: true }, { read: false });
+    await at.ask('the first');
+    const slow = at.gate.enter(LAPTOP, 'stream', false);
+    await time.advance(FIRST_RETRY_MS + STREAM_LEADS_AFTER_MS);
+    expect(await slow.admitted).toBeUndefined();
+    const next = at.ask('the next', 'stream');
+    at.health.retryNow(LAPTOP);
+    await time.settle();
+    slow.failed(ABSENT);
+    await time.advance(STREAM_LEADS_AFTER_MS);
+    expect(await next).toEqual(ABSENT);
+  });
+
   test('a page shown again is not held by a walk still dialling over the link from before', async () => {
     const time = clock();
     const at = page(time, { away: true }, { read: false });

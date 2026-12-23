@@ -10,9 +10,17 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
+/* One column (a phone): what follows the "Turn on" card keeps its height, or the option above slides under the finger that
+   has just pressed the button. Wider, the card stands clear of the options. */
+.fy-cp__follows {
+  min-height: 170px;
+}
 @container (min-width: 480px) {
   .fy-cp__grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .fy-cp__follows {
+    min-height: 0;
   }
   .fy-cp__wide {
     grid-column: 1 / -1;

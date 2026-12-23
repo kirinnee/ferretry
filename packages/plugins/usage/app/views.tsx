@@ -20,9 +20,8 @@ import { InsightsFrame } from './shell/insights-frame.tsx';
 import { ComposerQuota } from './shell/composer-quota.tsx';
 import { QuotaReadout, quotaChip } from './shell/quota-readout.tsx';
 import { FerretUsageInfoPanel } from './shell/info-usage.tsx';
-import { SpendTodayPanel } from './shell/spend-today.tsx';
 
-export { FerretUsageInfoPanel, SpendTodayPanel };
+export { FerretUsageInfoPanel };
 
 const noNavigate = (): void => undefined;
 

@@ -816,7 +816,8 @@ millisecond, and a redial that meets the incumbent's not-yet-evicted socket (`44
 again. The reference browser waits up to 0.3, 1, 3 and then 10 s (the last quarter of each at random) and retries at
 once on the triggers above. While it is disconnected each retry lets one session dial, whichever asks first: streams wait
 for it and open together when it gets in, reads end with what the last dial heard, and only a request that changes
-something dials for itself (at most every 3 s). So a machine that is away costs its rendezvous about ten arrivals in the
+something dials for itself (at most every 3 s). A dial still unanswered after 10 s goes on, but no longer holds the others:
+the next one goes beside it. So a machine that is away costs its rendezvous about ten arrivals in the
 first minute and seven in each later one from one page, where every session retrying alone cost two hundred.
 What it re-requests is the application's business: reads are re-sent transparently on the new
 session, a live stream reopens from its own cursor, and a write whose session died after it left is
