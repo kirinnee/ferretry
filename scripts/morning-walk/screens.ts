@@ -3104,6 +3104,164 @@ async function s20e(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S29 EXPRESS, THE FIRST RUN (4442): a fresh machine, from the first page to the first answer; "Back" once and "skip" once ────────
+// MW_S29_VIEW=phone|desk chooses the width (one fresh machine per width: the first run happens once per machine). The walk logs every page by its
+// title, its buttons and a picture, and goes on as far as the rig's made-up machine lets it (a real Claude plan sign-in or a real key cannot be made up).
+async function s29(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S29',
+    'EXPRESS: the first run of a fresh machine: first page > Continue setup > Express > What do you have > the next page > Back once > again > Skip once; as far as the first answer',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      const p = process.env.MW_S29_VIEW === 'desk' ? w.desk : w.phone;
+      const first = `${APP}/d/${m.daemonId}/`;
+      const page = async (label: string): Promise<string> => {
+        const title = flat(
+          await p.page
+            .locator('[data-step-page] h1')
+            .first()
+            .innerText()
+            .catch(() => ''),
+        );
+        const gos = await p.page
+          .locator('[data-express-go]')
+          .evaluateAll(els => els.map(e => e.getAttribute('data-express-go') ?? ''))
+          .catch(() => []);
+        const buttons = flat(
+          (
+            await p.page
+              .locator('[data-step-page] button')
+              .allInnerTexts()
+              .catch(() => [])
+          ).join(' | '),
+        ).slice(0, 220);
+        const body = flat(
+          await p.page
+            .locator('[data-step-page]')
+            .first()
+            .innerText()
+            .catch(() => ''),
+        ).slice(0, 330);
+        api.seen(
+          `[${p.tag}] ${label}: page title "${title}"; express choices: ${gos.join(', ') || 'none'}; buttons: ${buttons}; text: ${body}`,
+        );
+        return title;
+      };
+      const shot = async (name: string): Promise<void> => {
+        api.picture(await rig.shot(p, `S29-${name}`));
+      };
+      await p.page.goto(first, { waitUntil: 'domcontentloaded' });
+      await sleep(5000);
+      await dismissNotNow(p);
+      await shot('first-page');
+      const cont = p.page.getByRole('button', { name: /continue setup/i }).first();
+      if (!(await cont.isVisible().catch(() => false))) {
+        api.notSeen(
+          `[${p.tag}] no "Continue setup" on the first page: ${flat(
+            await p.page
+              .locator('body')
+              .innerText()
+              .catch(() => ''),
+          ).slice(0, 300)}`,
+        );
+        return;
+      }
+      await cont.click().catch(() => undefined);
+      await sleep(3500);
+      const t1 = await page('after Continue setup');
+      await shot('start');
+      api.check(
+        /express or advanced/iu.test(t1),
+        `[${p.tag}] Continue setup opens "Express or Advanced?" (it shows "${t1}")`,
+      );
+      await p.page
+        .locator('[data-express-go="express"]')
+        .first()
+        .click({ timeout: 5000 })
+        .catch(() => undefined);
+      await sleep(3500);
+      const t2 = await page('after Express');
+      await shot('what-do-you-have');
+      api.check(/what do you have/iu.test(t2), `[${p.tag}] Express asks "What do you have?" (it shows "${t2}")`);
+      // the one thing: a Claude plan or key; Claude is the first row
+      const haveIds = await p.page
+        .locator('[data-express-go]')
+        .evaluateAll(els => els.map(e => e.getAttribute('data-express-go') ?? ''));
+      const pick = haveIds.includes('claude') ? 'claude' : haveIds[0];
+      if (pick === undefined) {
+        api.notSeen(`[${p.tag}] no choice on "What do you have?"`);
+        return;
+      }
+      await p.page
+        .locator(`[data-express-go="${pick}"]`)
+        .first()
+        .click({ timeout: 5000 })
+        .catch(() => undefined);
+      await sleep(5000);
+      const t3 = await page(`after "${pick}"`);
+      await shot('after-pick');
+      // BACK once: it must return to "What do you have?" and leave nothing half made
+      const back = p.page.getByRole('button', { name: /^back$/i }).first();
+      if (await back.isVisible().catch(() => false)) {
+        await back.click().catch(() => undefined);
+        await sleep(3000);
+        const t4 = await page('after Back');
+        await shot('after-back');
+        api.check(
+          /what do you have/iu.test(t4),
+          `[${p.tag}] Back from "${t3}" returns to "What do you have?" (it shows "${t4}")`,
+        );
+        await p.page
+          .locator(`[data-express-go="${pick}"]`)
+          .first()
+          .click({ timeout: 5000 })
+          .catch(() => undefined);
+        await sleep(5000);
+        await page(`again "${pick}"`);
+      } else api.notSeen(`[${p.tag}] no Back button on "${t3}"`);
+      // the first answer: if the page is on its way to one (Ready) wait for the ferret's words
+      const ans = p.page.locator('[data-express-answer]').first();
+      for (let k = 0; k < 24; k += 1) {
+        if (await ans.isVisible().catch(() => false)) break;
+        await sleep(5000);
+      }
+      if (await ans.isVisible().catch(() => false)) {
+        const words = flat(await ans.innerText().catch(() => ''));
+        api.seen(`[${p.tag}] THE FIRST ANSWER came: "${words.slice(0, 200)}"`);
+        await shot('first-answer');
+        api.check(words.length > 0, `[${p.tag}] the first answer is not empty`);
+      } else {
+        await page('no first answer yet (what the page says instead)');
+        await shot('no-first-answer');
+        api.notSeen(
+          `[${p.tag}] no first answer within 2 minutes: the made-up machine cannot sign in to a plan or check a key`,
+        );
+      }
+      // SKIP once: the "Skip for now" of the setup
+      const later = p.page.locator('[data-step-later], button:has-text("Skip for now")').first();
+      if (await later.isVisible().catch(() => false)) {
+        await later.click().catch(() => undefined);
+        await sleep(4000);
+        const body = flat(
+          await p.page
+            .locator('body')
+            .innerText()
+            .catch(() => ''),
+        );
+        api.seen(`[${p.tag}] after Skip for now the page shows: ${body.slice(0, 320)}`);
+        await shot('after-skip');
+        const leftHalf =
+          (await p.page
+            .locator('[data-express-go], [data-step-page]')
+            .count()
+            .catch(() => 0)) > 0;
+        api.check(!leftHalf, `[${p.tag}] after Skip the setup pages are gone (nothing half drawn)`);
+      } else api.notSeen(`[${p.tag}] no "Skip for now" to press on the last page`);
+    },
+  );
+}
+
 async function s27(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S27',
@@ -3465,6 +3623,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     // the NO GO points of the night, named in --only (they are not part of an unqualified --final)
     if (only?.includes('S5c')) await s5c(rig, w);
     if (only?.includes('S6b')) await s6b(rig, w);
+    if (only?.includes('S29')) await s29(rig, w);
     if (only?.includes('S20b')) await s20b(rig, w);
     if (only?.includes('S20e')) await s20e(rig, w);
     if (only?.includes('S28')) await s28(rig, w);
@@ -3488,6 +3647,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S21')) await s21(rig, w);
     if (only?.includes('S5c')) await s5c(rig, w);
     if (only?.includes('S6b')) await s6b(rig, w);
+    if (only?.includes('S29')) await s29(rig, w);
     if (only?.includes('S20b')) await s20b(rig, w);
     if (only?.includes('S20e')) await s20e(rig, w);
     if (only?.includes('S28')) await s28(rig, w);
