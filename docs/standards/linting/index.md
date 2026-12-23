@@ -334,7 +334,8 @@ public by accident. It runs in four places, because a commit made by plumbing (`
   change and a message file the id is the staged tree) lets exactly that line through for that commit (the output says so). An entry
   names its commit, so it ends by itself: exported in a shell, it lets nothing of a later commit through. There is no switch for
   everything and nothing is stored. A ref name cannot be let through: change the name.
-- **Declared gaps:** a changed or shortened sentence passes (it catches copies, not paraphrases). `git push` with several refs at
+- **Declared gaps:** a changed or shortened sentence passes (it catches copies, not paraphrases). A name written as one word
+  (`zebrafishMain` for the label `Zebrafish Main`) is not seen: words are told apart by a space, `-`, `_` or `.`, never by a capital. `git push` with several refs at
   once: pre-commit hands a `pre-push` hook only the **first** ref, so only that one is judged (the repo's own tools push one ref per
   call; `no-home-content.sh --push <remote>` judges every ref git gives it, for a caller that reads them; the launcher change is
   its own piece). **A push with no new commit** (a tag, or a new branch name, on a commit that is already public) does not run the

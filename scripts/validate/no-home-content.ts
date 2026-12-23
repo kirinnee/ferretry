@@ -832,7 +832,13 @@ const messageHits = async (
   }
   if (sources.messageFile !== undefined) {
     const own = (await sources.ownId?.()) ?? '';
-    read(readFileSync(sources.messageFile, 'utf8').split(/^# -+ >8 -+$/mu)[0] ?? '', own, MESSAGE, true);
+    let written: string;
+    try {
+      written = readFileSync(sources.messageFile, 'utf8');
+    } catch {
+      throw new Error('the message file cannot be read'); // never the path: it may hold a name
+    }
+    read(written.split(/^# -+ >8 -+$/mu)[0] ?? '', own, MESSAGE, true);
   }
   return { hits, warnings };
 };
@@ -882,6 +888,8 @@ export const judgeSources = async (
           ...new Set([
             ...warnings.map(warning => warning.name),
             ...found.notCompared.flatMap(skipped => namesIn(skipped.path, pattern)),
+            // the path of an exemption is printed back ("matched no line"), so its names are looked up too
+            ...parseAllowed(allowEnv).flatMap(entry => namesIn(entry.path, pattern)),
             ...[...all.map(hit => hit.label), ...homeTexts].flatMap(text => namesIn(text, pattern)),
           ]),
         ];

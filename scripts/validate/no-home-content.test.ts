@@ -557,7 +557,10 @@ test('a commit message file is judged (comment lines are not), as the commit-msg
   expect(run.code).toBe(1);
   expect(run.out).toContain('commit-message:3');
   noLeak(run);
-  expect(guard(w, ['--message-file', join(dirname(w.repo), 'NO-SUCH-FILE')]).code).toBe(2);
+  const missing = guard(w, ['--message-file', join(dirname(w.repo), 'NO-SUCH-FILE')]);
+  expect(missing.code).toBe(2);
+  expect(missing.out).toContain('the message file cannot be read');
+  expect(missing.out).not.toContain('NO-SUCH-FILE');
 });
 
 // ---- a REAL `git push` through the real pre-commit (what a hook sees in life, not our own --push mode) ----
@@ -1000,4 +1003,17 @@ test('key text: the sentence says what to do with a real key; "example" elsewher
   put(join(w.repo, 'tests/k.ts'), `const k = "${sk}";\n`);
   git(w, 'add', '-A');
   expect(guard(w, ['--staged']).out).toContain('if it is real, stop: do not push, replace the key');
+});
+
+test('an exemption whose path holds a name that is nowhere else in the change never prints the name', () => {
+  const w = world();
+  homeFile(w, '.ferretry5/config/logins/lg1.yaml', loginFile('Zebrafish Main'));
+  homeFile(w, '.claude/CLAUDE.md', `${COPIED}\n`);
+  commit(w, { 'README.md': 'hello\n' });
+  put(join(w.repo, 'notes.md'), `${COPIED}\n`);
+  git(w, 'add', '-A');
+  const run = guard(w, ['--staged'], { env: { FY_HOME_CONTENT_OK: 'abcdef1:scenes/zebrafish-main.json:3' } });
+  expect(run.code).toBe(1);
+  expect(run.out).toContain('matched no line');
+  expect(run.out.toLowerCase()).not.toContain('zebrafish');
 });
