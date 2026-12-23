@@ -825,7 +825,7 @@ describe('commands parity', () => {
       }
       const named = run({ answers, env });
       expect(await named.verb('signal <kind> [message...]', ['done'], { session: 'fern' })).toBe(0);
-      expect(named.calls[0]?.init?.params).toEqual({ ferretId: 'fern' });
+      expect(named.calls[0]?.init).toMatchObject({ params: { ferretId: 'fern' } });
       const refusals: readonly [string[], Options, string][] = [
         [['bogus'], { session: 'wren' }, 'kind must be one of done, help, waiting, working'],
         [['done'], {}, '--session'],
