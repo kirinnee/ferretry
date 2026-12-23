@@ -69,6 +69,7 @@ import { assembleServices, unavailableCatalogDeps, unavailableSetupDeps } from '
 import type { FleetCatalogService } from './lib/service/catalog-service.ts';
 import { autoResumeAnswer, autoResumeSwitch, readAutoResume } from './lib/service/auto-resume-answer.ts';
 import { runtimeStartAnswer } from './lib/service/runtime-start-answer.ts';
+import { startByLabel } from './lib/service/start-by-label.ts';
 import { DisableExpiryWatch, earliestExpiry, keepUnpublished, runtimesBackOn } from './lib/service/disable-expiry.ts';
 import { loginUsers } from './lib/service/login-users.ts';
 import { fleetFromFiles } from './lib/service/fleet-from-files.ts';
@@ -164,7 +165,9 @@ export interface RuntimesAssembly {
   readonly repair?: RepairOwner;
 }
 
-export type RuntimesAssembler = (ctx: DaemonContext<typeof manifest>) => RuntimesAssembly;
+export type RuntimesAssembler = (
+  ctx: DaemonContext<typeof manifest> & { readonly loginsOfOtherTools?: () => ReadonlySet<string> },
+) => RuntimesAssembly;
 
 /** The assembly of a daemon whose host seams are not wired: every read and change answers in a sentence. */
 export const unavailableAssembly: RuntimesAssembler = ctx => {
@@ -336,7 +339,9 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
     build(ctx) {
       const { config, events, clock } = ctx.kernel;
       const generic = new GenericRuntimes({ kernel: ctx.kernel, ferrets: ctx.needs.ferrets, logins: ctx.needs.logins });
-      const assembly = generic.assembly(assemble({ ...ctx, kernel: generic.accountKernel() }));
+      const assembly = generic.assembly(
+        assemble({ ...ctx, kernel: generic.accountKernel(), loginsOfOtherTools: generic.loginsOfOtherTools }),
+      );
 
       const pins = statePins(ctx.kernel.state, sentence => {
         ctx.kernel.log.warn(sentence);
@@ -352,6 +357,7 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           runtimes: () => account.collection(runtimeItems),
           profiles: () => account.collection(profileItems),
           defaultSetting: () => config.file(runtimesFile)?.defaultRuntime,
+          withoutRuntime: () => config.file(runtimesFile)?.withoutRuntime,
           // Every harness the registry holds; the API refuses (by name) the ones Runtimes has no behaviour for.
           harnesses: () => ctx.needs.ferrets.harnesses(),
           logins: ctx.needs.logins,
@@ -370,6 +376,12 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           },
         }),
       );
+      // The names a start may type, read from the files alone (no login is asked before a start is judged): every runtime file with
+      // its label, and the runtimes the last read derived, which have a stored name and no label.
+      const namesOnFile = async () => [
+        ...[...config.collection(runtimeItems)].map(([id, file]) => ({ id, label: file.label })),
+        ...[...derived().runtimes.keys()].map(id => ({ id })),
+      ];
       // What a runtime's profile stack names, and the one act that edits a profile's layers: read live, written through
       // the kernel's config writer, never kept. The etag is the profile file's own, read when asked.
       const layers = generic.layers(
@@ -731,8 +743,8 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
             resolve: async id => await api.resolve(id),
           }),
           // A start that names a runtime spends that runtime's login: its harness and login, or why it cannot start now.
-          'runtime.start:runtimes': {
-            ...generic.start(
+          'runtime.start:runtimes': startByLabel(
+            generic.start(
               runtimeStartAnswer({
                 resolve: async (id, harness) => await api.resolve(id, harness),
                 default: async () => await api.default(),
@@ -748,7 +760,9 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
                 },
               }),
             ),
-          },
+            // The name the owner gave a runtime starts it too, when no runtime has that stored name.
+            namesOnFile,
+          ),
           // A start's own compaction trigger is judged against its model's window, and the facts launch.parts uses are read
           // here; with no facts to read, a Claude start of a runtime is refused.
           'start.decide': async input => (await generic.decide(input)) ?? (await launchGate.decide(input)),

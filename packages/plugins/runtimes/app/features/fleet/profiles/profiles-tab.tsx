@@ -14,7 +14,14 @@
 
 import { Loading } from '@ferretry/app/ui';
 import { daemonSettingsHref } from '@ferretry/app';
-import type { AccountChange, ComponentKind, LayeredProfileView } from '../../../../contract/index.ts';
+import {
+  type AccountChange,
+  type ComponentKind,
+  type LayeredProfileView,
+  profileDisplayName,
+} from '../../../../contract/index.ts';
+import { notChosen } from '../../../lib/chosen-runtimes.ts';
+import { runtimeWords } from '../../../lib/runtime-words.ts';
 import { useEffect, useId, useState } from 'react';
 import { Button, SelectBox } from '../../../ui.ts';
 import { type AccountCatalog, allComponents, useAccountCatalog } from '../components/account-catalog.ts';
@@ -237,14 +244,33 @@ interface DetailProps extends MachineTabProps {
   readonly onDeleted: (message: string) => void;
 }
 
+/** "GLM work (OpenCode)": a runtime is never named by its stored id. */
+const spokenIn = (catalog: AccountCatalog): ((name: string) => string) => {
+  const { runtimes } = catalog.runtimes;
+  const logins = catalog.logins ?? [];
+  const unasked = notChosen(runtimes, logins);
+  const words = runtimeWords(
+    runtimes.filter(runtime => !unasked.has(runtime.name)),
+    logins,
+    runtimes,
+  );
+  return name => {
+    const said = words.get(name);
+    return said === undefined ? name : `${said.name} (${said.harness})`;
+  };
+};
+
 function DetailPage(props: DetailProps) {
   const { catalog, profile, machineName, onBack, onOpenProfile } = props;
   const [deleting, setDeleting] = useState(false);
   const includers = includedBy(profile);
-  const runtimes = runtimesReaching(profile, catalog.runtimes.runtimes);
+  // The same runtimes Settings › Runtimes lists: one nobody chose is not offered here either.
+  const unasked = notChosen(catalog.runtimes.runtimes, catalog.logins ?? []);
+  const runtimes = runtimesReaching(profile, catalog.runtimes.runtimes).filter(use => !unasked.has(use.runtime));
+  const spoken = spokenIn(catalog);
   return (
     <>
-      <PageHead title={profile.name} sub="Profile" onBack={onBack} />
+      <PageHead title={profileDisplayName(profile.name)} sub="How its ferrets work" onBack={onBack} />
       {profile.scope.kind === 'mixed' ? (
         <CatalogNote tone="warn" spot="mixed" title={profile.scope.sentence}>
           <span>
@@ -281,10 +307,9 @@ function DetailPage(props: DetailProps) {
             {runtimes.map(use => (
               <LinkRow
                 key={use.runtime}
-                mono
-                title={use.runtime}
+                title={spoken(use.runtime)}
                 href={itemHref(machineName, 'runtimes', use.runtime)}
-                sub={use.through === undefined ? 'Runtime' : `Runtime · through ${use.through}`}
+                sub={use.through === undefined ? '' : `Through ${use.through}`}
               />
             ))}
           </RowList>
@@ -345,9 +370,7 @@ function DeletePanel(props: DetailProps & { onKeep: () => void }) {
           {profile.usedBy.length === 0 ? (
             ''
           ) : (
-            <>
-              , and these runtimes use it: <span className="font-mono">{profile.usedBy.join(', ')}</span>
-            </>
+            <>, and these runtimes use it: {profile.usedBy.map(spokenIn(catalog)).join(', ')}</>
           )}
           .
         </span>
@@ -377,8 +400,7 @@ function DeletePanel(props: DetailProps & { onKeep: () => void }) {
         <>
           <span>
             A runtime always needs a profile. {removedFrom}
-            <span className="font-mono">{profile.usedBy.join(', ')}</span>{' '}
-            {profile.usedBy.length === 1 ? 'moves' : 'move'} to:
+            {profile.usedBy.map(spokenIn(catalog)).join(', ')} {profile.usedBy.length === 1 ? 'moves' : 'move'} to:
           </span>
           {others.length === 0 ? (
             <span>There is no other profile to move to yet. Make one first.</span>

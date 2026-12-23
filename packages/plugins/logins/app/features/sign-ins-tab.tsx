@@ -12,10 +12,9 @@ import { Loading } from '@ferretry/app/ui';
 import { daemonOfClient, PanelSlot, useSlotHasUsablePanels } from '@ferretry/app';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useState } from 'react';
-import { LOGIN_METER_SLOT, type LoginView } from '../../contract/index.ts';
+import { LOGIN_METER_SLOT, type LoginView, WORKS_WITH_SLOT } from '../../contract/index.ts';
 import { renewalWords } from '../../contract/renewal-words.ts';
 import { AccountStatus, ProviderQuota } from '../components/account-status.tsx';
-import { LoginScopeChip } from '../components/login-scope-chip.tsx';
 import { harnessName } from '../../contract/harness-words.ts';
 import { type LoginsClient, refusalSentence } from '../lib/client.ts';
 import { OLLAMA_PRESET_ID } from '../lib/local-models.ts';
@@ -183,14 +182,13 @@ function RenewalLine({ login, now }: { readonly login: LoginView; readonly now: 
   );
 }
 
-/** The badges a login carries: its scope, an environment login's preset, its label, a copied slot, the terminal. */
-/** `card`: a list card sits under its tool's heading and its name already says what kind of login it is, so those two chips are left out. */
+/** The badges a login carries: an environment login's preset, its label, a copied slot, the terminal. */
+/** `card`: a list card sits under its tool's heading and its name already says what kind of login it is, so that chip is left out. */
 function LoginBadges({ login, card = false }: { readonly login: LoginView; readonly card?: boolean }) {
   const terminal = terminalBadge(login);
   const slot = slotBadge(login);
   return (
     <span className="flex min-w-0 flex-wrap gap-1" data-login-badges="">
-      {card ? null : <LoginScopeChip harnesses={loginHarnesses(login)} />}
       {login.environment === undefined || card ? null : (
         <Badge tone="accent" className="max-w-full !whitespace-normal" data-login-environment-chip="">
           {environmentChip(login.environment)}
@@ -267,6 +265,9 @@ function LoginPage({ login, machineName, client, reload, onBack, now, clock, pol
         <div className="mt-2">
           <LoginBadges login={login} />
         </div>
+        {daemon === undefined ? null : (
+          <PanelSlot daemon={daemon} slot={WORKS_WITH_SLOT} props={{ harnesses: login.harnesses }} />
+        )}
       </div>
 
       <div className="fy-lg-group" data-login-status={word}>

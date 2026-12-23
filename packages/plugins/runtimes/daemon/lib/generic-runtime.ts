@@ -27,6 +27,8 @@ import {
   RuntimesChanged,
   type AccountChange,
   type AccountChangeView,
+  labelTaken,
+  labelTakenSentence,
   type RuntimeFile,
   type MachineNativeModels,
   type RuntimeView,
@@ -52,12 +54,20 @@ import { InstallProgress } from './install-progress.ts';
 import { scrubInstallOutput } from './service/install-output.ts';
 import { FleetProposalStore, type FleetProposalRecord } from './service/proposals.ts';
 import { assertRequestLive } from './service/apply-bracket.ts';
+import { nativeModelPlan } from './native-model-profile.ts';
+import { nativeSettingsEdit } from './native-machine-settings.ts';
+import { WITHOUT_RUNTIME_WORDS } from './service/mutations.ts';
 
 type RuntimeApi = ReturnType<typeof createRuntimesApi>;
-type NativeChange = Extract<AccountChange, { kind: 'runtime.put' | 'runtime.remove' | 'runtime.channel' }>;
+type NativeChange = Extract<
+  AccountChange,
+  { kind: 'runtime.put' | 'runtime.remove' | 'runtime.channel' | 'runtime.label' | 'machine.settings' }
+>;
 interface Staged {
   readonly documents: readonly ConfigWriteAllDocument[];
   readonly dependencies: readonly ConfigWriteAllDocument[];
+  /** What the owner is told besides the summary. */
+  readonly consequences?: readonly string[];
 }
 interface Registered {
   readonly key: string;
@@ -186,6 +196,13 @@ export class GenericRuntimes {
     const found = await this.detect(item);
     return found.found && !(found.source === 'path' && item.runtime.installer !== undefined);
   }
+  /** The logins the person set another tool up on: `accountKernel` hides those files, and what is derived beside one is nobody's choice. */
+  readonly loginsOfOtherTools = (): ReadonlySet<string> =>
+    new Set(
+      [...this.deps.kernel.config.collection(runtimeItems).values()]
+        .filter(file => file.harness !== undefined && this.registered(file.harness) !== undefined)
+        .map(file => file.login as string),
+    );
   /** Native runtime files and unsupported native-only profiles stay out of the account provisioner. */
   accountKernel(): KernelPorts {
     const original = this.deps.kernel;
@@ -233,6 +250,10 @@ export class GenericRuntimes {
   }
   private file(name: string): RuntimeFile | undefined {
     return this.deps.kernel.config.collection(runtimeItems).get(name);
+  }
+  /** The logins nothing is derived for (`runtimes.yaml` `withoutRuntime`). */
+  private withoutRuntime(): readonly string[] {
+    return this.deps.kernel.config.file(runtimesConfig)?.withoutRuntime ?? [];
   }
   private nativeFile(name: string): boolean {
     const key = this.file(name)?.harness;
@@ -374,6 +395,7 @@ export class GenericRuntimes {
       login: file.login,
       profile: file.profile,
       ...(file.channel === undefined ? {} : { channel: file.channel }),
+      ...(file.label === undefined ? {} : { label: file.label }),
       launch,
     };
     const view: RuntimeView = {
@@ -387,6 +409,7 @@ export class GenericRuntimes {
           ? this.machineCredential(registered)
           : { id: file.login, store: login.store, status: login.status.word },
       profile: file.profile,
+      ...(file.label === undefined ? {} : { label: file.label }),
       stack: { harness: registered.key, available: launch, applied: [], skipped: [], conflicts: [], partial: [] },
       modelSet: { source: 'harness-default' },
       discovery,
@@ -437,13 +460,37 @@ export class GenericRuntimes {
     return rows;
   }
   /**
-   * The default when it is a tool of its own: the saved name, else `claude-default`, the one name a machine that saved none starts on.
-   * The account side does not see this file, so without this a start that names nothing would skip the person's own runtime for one
-   * derived from another login. Read from the files alone: no login is asked before the start's own gate.
+   * The default a file settles by itself, read without asking any login (a start's own gate comes first): the saved runtime when it is
+   * a tool of its own, and with none saved `claude-default`, whatever tool it runs in. The account side does not see such a file.
    */
-  private nativeDefault(): RuntimeId | undefined {
+  private nativeDefault(): string | undefined {
     const name = this.deps.kernel.config.file(runtimesConfig)?.defaultRuntime ?? FALLBACK_DEFAULT_RUNTIME;
-    return this.nativeFile(name) ? (name as RuntimeId) : undefined;
+    return this.nativeFile(name) ? name : undefined;
+  }
+  /**
+   * The default for new ferrets, asking the account side only when no file settles it. A saved one is somebody's choice and stays; a saved one that is gone
+   * counts as none. Then a tool the person set up themselves stands before a runtime made from the same login, when it can start.
+   */
+  private async standingDefault(
+    ask: () => Promise<string | undefined>,
+    loginOf: (name: string) => Promise<string | undefined>,
+    own: () => Promise<readonly RuntimeView[]>,
+  ): Promise<string | undefined> {
+    const { config } = this.deps.kernel;
+    const settled = this.nativeDefault();
+    if (settled !== undefined) return settled;
+    const account = await ask();
+    if (account === undefined || account !== config.file(runtimesConfig)?.defaultRuntime) {
+      if (this.nativeFile(FALLBACK_DEFAULT_RUNTIME)) return FALLBACK_DEFAULT_RUNTIME;
+      if (account !== undefined && !config.collection(runtimeItems).has(account)) {
+        const login = await loginOf(account);
+        const chosen = (await own()).find(
+          row => row.credential.id === login && row.launch.available && row.disabled === undefined,
+        );
+        if (chosen !== undefined) return chosen.name;
+      }
+    }
+    return account;
   }
   api(base: RuntimeApi): RuntimeApi {
     const list = async () => {
@@ -453,6 +500,7 @@ export class GenericRuntimes {
         ...generic.map(row => {
           const channel = this.file(row.name)?.channel;
           return {
+            ...(row.label === undefined ? {} : { label: row.label }),
             id: row.name as RuntimeId,
             harness: row.harness,
             login: row.credential.id,
@@ -463,6 +511,12 @@ export class GenericRuntimes {
         }),
       ];
     };
+    const standing = async () =>
+      (await this.standingDefault(
+        async () => await base.default(),
+        async name => (await base.get(name as RuntimeId))?.login,
+        async () => await this.views(),
+      )) as RuntimeId | undefined;
     return {
       ...base,
       get: async name => (this.nativeFile(name) ? (await list()).find(row => row.id === name) : await base.get(name)),
@@ -484,9 +538,9 @@ export class GenericRuntimes {
         }
         return [...(await base.listFor(logins)).filter(row => !this.nativeFile(row.id)), ...generic];
       },
-      default: async () => this.nativeDefault() ?? (await base.default()),
+      default: standing,
       resolve: async (name, harness) => {
-        name ??= this.nativeDefault();
+        name ??= await standing();
         if (name === undefined || !this.nativeFile(name)) return await base.resolve(name, harness);
         try {
           const file = this.file(name);
@@ -604,7 +658,7 @@ export class GenericRuntimes {
       revision: record.revision,
       change: record.mutation,
       summary: record.summary,
-      consequences: [],
+      consequences: [...(record.payload.consequences ?? [])],
       expiresAt: instantFromEpochMs(record.expiresAt),
       state: record.state,
       preview: {
@@ -613,7 +667,7 @@ export class GenericRuntimes {
         documents: record.payload.documents.map(document => ({
           path: Object.is(document.def, runtimesConfig)
             ? 'runtimes.yaml'
-            : `${Object.is(document.def, profileItems) ? 'profiles' : 'runtimes'}/${document.name}.yaml`,
+            : `${Object.is(document.def, profileItems) ? 'profiles' : Object.is(document.def, modelSetItems) ? 'model-sets' : 'runtimes'}/${document.name}.yaml`,
           bytes:
             typeof document.edit === 'string'
               ? Buffer.byteLength(document.edit)
@@ -646,7 +700,67 @@ export class GenericRuntimes {
         (change.harness !== undefined && supportedKindOfKey(change.harness) === undefined)
       );
     if (change.kind === 'runtime.channel') return this.channelWritable(change.name);
+    if (change.kind === 'machine.settings') return this.settingsNative(change);
+    if (change.kind === 'runtime.label') return this.nativeFile(change.name);
     return (change.kind === 'runtime.remove' || change.kind === 'runtime.rename') && this.nativeFile(change.name);
+  }
+  /**
+   * A `machine.settings` save is ours when it names a default that is a tool of its own, or clears a saved one that is: the
+   * account side cannot see that file and would refuse the whole save, its other keys too. Any other save is the account's.
+   */
+  private settingsNative(change: Extract<AccountChange, { kind: 'machine.settings' }>): boolean {
+    const saved = this.deps.kernel.config.file(runtimesConfig)?.defaultRuntime;
+    return change.defaultRuntime === null
+      ? saved !== undefined && this.nativeFile(saved)
+      : this.nativeFile(change.defaultRuntime);
+  }
+  /** Two runtimes never show the same name, ignoring case: read over every runtime file, whichever tool it runs. */
+  private assertLabelFree(name: string, label: string): void {
+    const others = [...this.deps.kernel.config.collection(runtimeItems)].flatMap(([other, file]) =>
+      other === name ? [] : [file.label],
+    );
+    const stored = label !== name && this.deps.kernel.config.collection(runtimeItems).has(label);
+    if (stored || labelTaken(others, label)) refused(labelTakenSentence(label));
+  }
+  /** Only the file's `label` key changes. */
+  private async proposeLabel(change: Extract<NativeChange, { kind: 'runtime.label' }>): Promise<AccountChangeView> {
+    const revision = await this.deps.kernel.config.etag(runtimeItems, change.name);
+    return this.view(
+      this.#changes.open({
+        revision,
+        mutation: change,
+        payload: {
+          documents: [
+            { def: runtimeItems, name: change.name, edit: { patch: { label: change.label } }, ifMatch: revision },
+          ],
+          dependencies: [],
+          consequences: [
+            `${change.name} keeps starting it: \`--agent ${change.name}\` still works. Ferrets already running keep going.`,
+          ],
+        },
+        summary: `Name runtime ${change.name} ${change.label}`,
+      }),
+    );
+  }
+  /** Only the `runtimes.yaml` keys the save moves are patched, so the others and the comments stay as written. */
+  private async proposeSettings(
+    change: Extract<NativeChange, { kind: 'machine.settings' }>,
+  ): Promise<AccountChangeView> {
+    const { config } = this.deps.kernel;
+    const edit = nativeSettingsEdit(change, config.file(runtimesConfig), this.nativeDefault());
+    const revision = await config.etag(runtimesConfig);
+    const documents: ConfigWriteAllDocument[] =
+      Object.keys(edit.patch).length === 0
+        ? []
+        : [{ def: runtimesConfig, edit: { patch: edit.patch }, ifMatch: revision }];
+    return this.view(
+      this.#changes.open({
+        revision,
+        mutation: change,
+        payload: { documents, dependencies: [] },
+        summary: edit.summary,
+      }),
+    );
   }
   /**
    * A `runtime.channel` write is taken for a non-Claude/Codex runtime file only when its harness declares a protocol WITH a typed
@@ -682,6 +796,8 @@ export class GenericRuntimes {
   }
   private async propose(change: AccountChange): Promise<AccountChangeView> {
     if (change.kind === 'runtime.channel') return this.proposeChannel(change);
+    if (change.kind === 'machine.settings') return this.proposeSettings(change);
+    if (change.kind === 'runtime.label') return this.proposeLabel(change);
     if (change.kind !== 'runtime.put' && change.kind !== 'runtime.remove') return unsupported('This harness');
     const { config } = this.deps.kernel;
     // A runtime's name is its file name: one outside the name grammar is refused in a sentence, as the other harnesses' runtimes are, never read as a file.
@@ -712,13 +828,15 @@ export class GenericRuntimes {
         harness: registered.key,
         login: registered.runtime.signIn === 'machine' ? registered.key : change.credential,
         profile: change.profile,
+        ...(change.label === undefined ? {} : { label: change.label }),
       };
       const profileEtag = await config.etag(profileItems, change.profile);
-      if (change.createPlainProfile === true) {
+      const plain = change.createPlainProfile === true;
+      let started: string | undefined;
+      if (plain) {
         if (profileEtag !== 'absent') return refused(`Profile ${change.profile} already exists`);
-        documents.push({ def: profileItems, name: change.profile, edit: 'contents: []\n', ifMatch: profileEtag });
       } else {
-        this.profile(change.profile, registered.label);
+        started = this.profile(change.profile, registered.label);
         dependencies.push({ def: profileItems, name: change.profile, edit: { patch: {} }, ifMatch: profileEtag });
         for (const reference of new Set(config.collection(profileItems).get(change.profile)?.contents ?? [])) {
           const name = reference.slice('modelSets/'.length);
@@ -730,23 +848,87 @@ export class GenericRuntimes {
           });
         }
       }
-      await this.read(change.name, value, change.createPlainProfile === true);
+      // "Start it on this model": a model set and a profile that ends with it, written in this same change.
+      const wanted = change.create ? change.model : undefined;
+      let made = false;
+      if (wanted !== undefined) {
+        const tool = await this.read(change.name, value, true);
+        const plan = nativeModelPlan({
+          runtime: change.name,
+          profile: change.profile,
+          plain,
+          model: wanted,
+          tool: registered.label,
+          offered: tool.models.choices.map(choice => choice.id),
+          startsOn: started ?? tool.models.default,
+          contents: plain ? [] : (config.collection(profileItems).get(change.profile)?.contents ?? []),
+          hasProfile: name => config.collection(profileItems).has(name),
+          hasModelSet: name => config.collection(modelSetItems).has(name),
+        });
+        if (plan !== undefined && 'refusal' in plan) return refused(plan.refusal);
+        if (plan !== undefined) {
+          made = true;
+          value.profile = plan.profile;
+          documents.push(
+            {
+              def: modelSetItems,
+              name: plan.set,
+              edit: `${JSON.stringify({ models: [wanted], default: wanted }, null, 2)}\n`,
+              ifMatch: await config.etag(modelSetItems, plan.set),
+            },
+            {
+              def: profileItems,
+              name: plan.profile,
+              edit: `${JSON.stringify({ contents: plan.contents }, null, 2)}\n`,
+              ifMatch: await config.etag(profileItems, plan.profile),
+            },
+          );
+        }
+      }
+      if (plain && !made)
+        documents.push({ def: profileItems, name: change.profile, edit: 'contents: []\n', ifMatch: profileEtag });
+      await this.read(change.name, value, plain || made);
       edit =
         current === undefined
           ? `${JSON.stringify(value, null, 2)}\n`
-          : { patch: { harness: value.harness, login: value.login, profile: value.profile } };
+          : {
+              patch: {
+                harness: value.harness,
+                login: value.login,
+                profile: value.profile,
+                ...(change.label === undefined ? {} : { label: change.label }),
+              },
+            };
     }
     documents.unshift({ def: runtimeItems, name: change.name, edit, ifMatch: revision });
-    if (change.kind === 'runtime.remove' && config.file(runtimesConfig)?.defaultRuntime === change.name)
+    // What `runtimes.yaml` changes with it: no default left on the runtime, and the logins nothing is derived for.
+    const settings: Record<string, unknown> = {};
+    const consequences: string[] = [];
+    if (change.kind === 'runtime.remove') {
+      consequences.push('Ferrets already running on it keep going. Its past sessions stay in history.');
+      if (config.file(runtimesConfig)?.defaultRuntime === change.name) settings.defaultRuntime = undefined;
+      const login = current?.login;
+      const kept = [...config.collection(runtimeItems)].some(
+        ([name, file]) => name !== change.name && file.login === login,
+      );
+      if (login !== undefined && !kept && !this.machineFile(change.name)) {
+        settings.withoutRuntime = [...new Set([...this.withoutRuntime(), login])];
+        consequences.push(WITHOUT_RUNTIME_WORDS);
+      }
+    } else if (change.create === true && this.withoutRuntime().includes(change.credential)) {
+      const rest = this.withoutRuntime().filter(login => login !== change.credential);
+      settings.withoutRuntime = rest.length === 0 ? undefined : rest;
+    }
+    if (Object.keys(settings).length > 0)
       documents.push({
         def: runtimesConfig,
-        edit: { patch: { defaultRuntime: undefined } },
+        edit: { patch: settings },
         ifMatch: await config.etag(runtimesConfig),
       });
     const record = this.#changes.open({
       revision,
       mutation: change,
-      payload: { documents, dependencies },
+      payload: { documents, dependencies, consequences },
       summary: `${change.kind === 'runtime.remove' ? 'Remove' : current === undefined ? 'Add' : 'Update'} runtime ${change.name}`,
     });
     return this.view(record);
@@ -776,6 +958,12 @@ export class GenericRuntimes {
           const nativeModels = await this.nativeModels();
           return {
             ...old,
+            defaultRuntime:
+              (await this.standingDefault(
+                async () => old.defaultRuntime ?? undefined,
+                async name => (await base.catalog.runtimes()).runtimes.find(row => row.name === name)?.credential.id,
+                async () => rows,
+              )) ?? old.defaultRuntime,
             tools: [...old.tools, ...tools],
             ...(nativeModels.length === 0 ? {} : { nativeModels }),
             runtimeCount: old.runtimeCount + rows.length,
@@ -788,6 +976,9 @@ export class GenericRuntimes {
         },
         propose: async (requested, caller) => {
           const change = await this.withLoginHarness(requested);
+          // One rule for every tool: the check reads the files of Claude, Codex and the others together.
+          if (change.kind === 'runtime.label' || (change.kind === 'runtime.put' && change.label !== undefined))
+            this.assertLabelFree(change.name, change.label as string);
           if (this.nativeChange(change)) return await this.propose(change);
           if (change.kind === 'runtime.put' && change.createPlainProfile === true) return unsupported('This harness');
           // Its protocol route is a later change of its own plugin: until then the Replies control is a line, never a write.
@@ -850,7 +1041,7 @@ export class GenericRuntimes {
               throw error;
             }
             this.deps.kernel.events.publish(RuntimesChanged, {
-              runtimes: [record.mutation.name],
+              runtimes: record.mutation.kind === 'machine.settings' ? [] : [record.mutation.name],
               profiles: [],
               modelSets: [],
             });

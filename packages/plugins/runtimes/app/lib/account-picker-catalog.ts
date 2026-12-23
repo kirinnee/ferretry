@@ -14,18 +14,19 @@
  * represented by the store's error slice and never converted into that empty array.
  */
 
+import { z } from 'zod';
 import type { HarnessKey } from '@ferretry/core-ferrets/contract';
 import { type LoginStatus, LoginListSchema, LoginViewSchema } from '@ferretry/plugin-logins/contract';
 import {
   type CredentialStore,
   type LocalModels,
   RuntimeCatalogSchema,
-  type RuntimeAccounts,
+  WITH_NAMES,
   type RuntimeView,
-  runtimeAccountsFrom,
-  runtimeDisplayName,
 } from '../../contract/index.ts';
 import { isSupportedHarnessKey, unsupportedHarnessSentence } from '../../contract/harness-words.ts';
+import { notChosen } from './chosen-runtimes.ts';
+import { type RuntimeWords, runtimeWords } from './runtime-words.ts';
 import type { RuntimesClient } from './client.ts';
 import type { PickerModel } from './picker-model.ts';
 
@@ -37,8 +38,15 @@ export interface PickerAccount {
   readonly name: string;
   /** The value a caller types as `agent` when starting or moving a ferret. */
   readonly wrapper: string;
-  /** The runtime's name, as the Runtimes tab shows it. */
+  /** The name its owner gave it, else its login's name: no two runtimes of a machine share one. */
   readonly displayName: string;
+  /** The login that pays ("GLM / Z.ai"), and the runtime's one harness ("Claude Code"). */
+  readonly loginName: string;
+  readonly toolName: string;
+  /** Ferretry made this runtime by itself on a login the person set another tool up on: named where it is used, never offered. */
+  readonly unasked?: true;
+  /** The machine's default: filled in before anybody chooses. */
+  readonly isDefault?: true;
   readonly kind: HarnessKey;
   readonly harnessDisplayName?: string;
   readonly requiresModel?: true;
@@ -98,13 +106,14 @@ export const runtimeUnavailableReason = (runtime: RuntimeView): string | null =>
 /** One runtime as the picker reads it. A model set's models are offered; the harness default offers none. */
 export const pickerAccount = (
   runtime: RuntimeView,
-  others: readonly RuntimeView[] = [],
-  accounts: RuntimeAccounts = new Map(),
+  words: RuntimeWords | undefined = runtimeWords([runtime], []).get(runtime.name),
 ): PickerAccount => ({
   id: runtime.id,
   name: runtime.name,
   wrapper: runtime.wrapper,
-  displayName: runtimeDisplayName(runtime, others, accounts),
+  displayName: words?.name ?? runtime.name,
+  loginName: words?.login ?? runtime.credential.id,
+  toolName: words?.harness ?? runtime.harness,
   kind: runtime.harness,
   ...(runtime.harnessDisplayName === undefined ? {} : { harnessDisplayName: runtime.harnessDisplayName }),
   credentialId: runtime.credential.id,
@@ -156,12 +165,35 @@ export const pickerAccount = (
   unavailableReason: runtimeUnavailableReason(runtime),
 });
 
+/** All this page needs of the machine: which runtime is its default. */
+const MachineDefaultSchema = z.looseObject({ defaultRuntime: z.string().nullable() });
+
 /** Read this machine's runtimes through the client bound to it. */
 export const readAccountPickerCatalog = async (client: RuntimesClient): Promise<AccountPickerCatalog> => {
-  const runtimes = RuntimeCatalogSchema.parse(await client.call('GET /v1/runtimes')).runtimes;
-  // Who each login is tells two runtimes of one kind apart; a read that fails only leaves them told apart by profile.
-  const accounts = runtimeAccountsFrom(await client.call(PICKER_LOGINS_ROUTE).catch(() => undefined));
-  return { accounts: runtimes.map(runtime => pickerAccount(runtime, runtimes, accounts)) };
+  // The login names and the default only help the choice: a read of either that fails leaves the roster whole.
+  const [catalog, answer, machine] = await Promise.all([
+    client.call('GET /v1/runtimes', { query: WITH_NAMES }),
+    client.call(PICKER_LOGINS_ROUTE).catch(() => undefined),
+    client.call('GET /v1/runtimes/machine').catch(() => undefined),
+  ]);
+  const runtimes = RuntimeCatalogSchema.parse(catalog).runtimes;
+  const listed = LoginListSchema.safeParse(answer);
+  const logins = listed.success ? listed.data.logins : [];
+  const standing = MachineDefaultSchema.safeParse(machine);
+  const chosen = standing.success ? standing.data.defaultRuntime : null;
+  const unasked = notChosen(runtimes, logins, chosen);
+  const words = runtimeWords(
+    runtimes.filter(runtime => !unasked.has(runtime.name)),
+    logins,
+    runtimes,
+  );
+  return {
+    accounts: runtimes.map(runtime => ({
+      ...pickerAccount(runtime, words.get(runtime.name)),
+      ...(unasked.has(runtime.name) ? { unasked: true as const } : {}),
+      ...(runtime.name === chosen ? { isDefault: true as const } : {}),
+    })),
+  };
 };
 
 const healthRow = (credentialId: string, status: LoginStatus): PickerAccountHealth => ({

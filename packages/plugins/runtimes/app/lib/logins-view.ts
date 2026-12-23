@@ -5,7 +5,7 @@
 
 import type { HarnessKey } from '@ferretry/core-ferrets/contract';
 import type { LoginView } from '@ferretry/plugin-logins/contract';
-import { harnessName, harnessWords, supportedHarnessKeys } from '../../contract/harness-words.ts';
+import { harnessWords, supportedHarnessKeys } from '../../contract/harness-words.ts';
 
 export type HarnessKind = HarnessKey;
 
@@ -25,13 +25,5 @@ export const otherHarnessesShort = (harness: HarnessKind): string =>
 export const credentialHarnesses = (credential: Pick<LoginView, 'harnesses'>): readonly HarnessKind[] =>
   credential.harnesses;
 
-/** "Claude Code", or "Claude Code + Codex" for a login that drives both. */
-export const harnessesName = (harnesses: readonly HarnessKind[]): string =>
-  harnesses.map(harness => harnessName(harness)).join(' + ');
-
 export const plural = (count: number, one: string, many = `${one}s`): string =>
   `${String(count)} ${count === 1 ? one : many}`;
-
-/** "you@example.com", or "Claude Code login" when the harness has not told us the email yet. */
-export const credentialEmail = (credential: LoginView): string =>
-  credential.email ?? `${harnessesName(credentialHarnesses(credential))} login`;

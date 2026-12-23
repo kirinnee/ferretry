@@ -4,7 +4,6 @@ import { harnessOfSubject, keysOfSubject } from '../../../app/features/add-login
 import {
   HARNESSES,
   loginGroups,
-  loginScopeWords,
   scopeOfHarnesses,
   suggestLoginId,
   terminalBadge,
@@ -24,14 +23,11 @@ describe('the app with a harness Logins has no behaviour for', () => {
     expect(suggestLoginId('codex', 'Work', new Set())).toBe('codex-work');
   });
 
-  test('offers only the harnesses it has rows for, and words a scope for each', () => {
+  test('offers only the harnesses it has rows for, and puts a login in one list for its scope', () => {
     expect(HARNESSES).toEqual(['claude-code', 'codex']);
     expect(scopeOfHarnesses(['claude-code', 'codex'])).toBe('both');
     expect(scopeOfHarnesses(['codex'])).toBe('codex');
     expect(scopeOfHarnesses([])).toBe('claude-code');
-    expect(loginScopeWords('both')).toBe('Claude + Codex');
-    expect(loginScopeWords('claude-code')).toBe('Claude only');
-    expect(loginScopeWords(THIRD_HARNESS_KEY)).toBe(`${THIRD_HARNESS_KEY} only`);
     expect(loginGroups(loginList(login({ id: 'a' }))).map(group => group.title)).toEqual(['Claude Code']);
   });
 

@@ -392,6 +392,7 @@ export function fleetHost(
  */
 export function fileAssembly(
   ctx: {
+    readonly loginsOfOtherTools?: () => ReadonlySet<string>;
     readonly kernel: Pick<KernelPorts, 'roots' | 'paths' | 'clock' | 'log' | 'identity'> &
       Pick<KernelPorts, 'state'> &
       Partial<Pick<KernelPorts, 'spawn'>> & {
@@ -456,6 +457,7 @@ export function fileAssembly(
   };
   const config = runtimesConfigFiles({
     config: ctx.kernel.config,
+    loginsOfOtherTools: ctx.loginsOfOtherTools,
     logins: ctx.needs.logins,
     pins: statePins(ctx.kernel.state, sentence => {
       ctx.kernel.log.warn(sentence);

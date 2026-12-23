@@ -56,6 +56,17 @@ describe('renderPackRecommendation', () => {
     ]);
   });
 
+  it('should show the name its owner gave the runtime, with the stored one a command takes', () => {
+    const base = recommendation();
+    const [first] = base.available;
+    const text = renderPackRecommendation({
+      ...base,
+      available: first === undefined ? [] : [{ ...first, runtimeLabel: 'For chores' }],
+    });
+
+    should(text).containEql(' · For chores (claude-work) · ');
+  });
+
   it('should keep the daemon order and show a model that cannot run with its refusal and no command', () => {
     // Arrange
     const text = renderPackRecommendation(

@@ -48,7 +48,11 @@ const withNativeModels = (models: readonly string[]): MachineView =>
   });
 
 const mountFor = async (view: MachineView) => {
-  const client = scripted(READS(FRESH_LOGIN));
+  const calls: Call[] = [];
+  const client = scripted(
+    { ...READS(FRESH_LOGIN), 'POST /v1/runtimes/proposals': (call: Call) => stagedFrom(call) },
+    calls,
+  );
   function Host() {
     const changes = useAccountChanges({ client });
     return (
@@ -68,21 +72,52 @@ const mountFor = async (view: MachineView) => {
   await interact(async () => {
     for (let turn = 0; turn < 6; turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
   });
-  return mountedView;
+  return { view: mountedView, calls };
+};
+
+/** What the form sends when it is pressed once, and the form's own view of the profile it will use. */
+const addIt = async (view: Mounted, calls: Call[]): Promise<readonly Record<string, unknown>[]> => {
+  await interact(async () => {
+    view.container.querySelector<HTMLButtonElement>('[data-change-submit]')?.click();
+    for (let turn = 0; turn < 6; turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  });
+  return calls
+    .filter(call => call.route === 'POST /v1/runtimes/proposals')
+    .map(call => (call.body as { change: Record<string, unknown> }).change);
 };
 
 describe('Add runtime: a first runtime on a native login (the daemon’s own eligibility)', () => {
-  it('offers the existing profile when its pinned model is one the login offers, with no runtime on the login yet', async () => {
-    const view = await mountFor(withNativeModels(['Sonnet 5.5']));
-    expect(view.container.querySelector('[data-native-plain-profile]')).toBeNull();
-    expect(view.container.querySelector('[data-add-runtime-no-profiles]')).toBeNull();
-    expect(view.container.querySelector('[data-add-runtime-profile-select]')?.textContent).toContain('pinned');
+  it('uses the existing profile when its pinned model is one the login offers, and makes no plain one', async () => {
+    const { view, calls } = await mountFor(withNativeModels(['Sonnet 5.5']));
+    expect(view.container.querySelector('[data-add-runtime-harness="opencode"]')?.textContent).toContain('OpenCode');
+    // One profile fits: there is nothing to choose, so "More" is not drawn.
+    expect(view.container.querySelector('[data-add-runtime-more]')).toBeNull();
+    const sent = await addIt(view, calls);
+    expect(sent).toMatchObject([
+      { kind: 'runtime.put', credential: 'deepseek-key', profile: 'pinned', harness: 'opencode' },
+    ]);
+    expect(sent[0]).not.toHaveProperty('createPlainProfile');
   });
 
-  it('offers a plain profile instead when the pinned model is not one the login offers', async () => {
-    const view = await mountFor(withNativeModels(['deepseek/deepseek-v4-pro']));
-    expect(view.container.querySelector('[data-native-plain-profile]')).not.toBeNull();
-    expect(view.container.querySelector('[data-add-runtime-profile-select]')).toBeNull();
+  it('makes a plain profile with the runtime when the pinned model is not one the login offers', async () => {
+    const { view, calls } = await mountFor(withNativeModels(['deepseek/deepseek-v4-pro']));
+    const sent = await addIt(view, calls);
+    expect(sent).toMatchObject([
+      {
+        kind: 'runtime.put',
+        credential: 'deepseek-key',
+        profile: 'plain',
+        harness: 'opencode',
+        createPlainProfile: true,
+      },
+    ]);
+  });
+
+  it('offers the models the login has when the machine names them, and starts on none of them', async () => {
+    const { view } = await mountFor(withNativeModels(['deepseek/deepseek-v4-pro', 'deepseek/deepseek-v4-flash']));
+    const model = view.container.querySelector('[data-add-runtime-model-select]');
+    expect(model).not.toBeNull();
+    expect(model?.textContent).toContain('Pick it when I start a ferret');
   });
 });
 
@@ -138,7 +173,7 @@ describe('Add runtime: a tool whose own CLI holds the machine’s sign-in (the m
             setShown(options.after ?? data);
             return options.after ?? data;
           }}
-          {...(options.tool === undefined ? {} : { tool: options.tool })}
+          {...(options.tool === undefined ? {} : { on: options.tool })}
           changes={changes}
           machine={view}
           machineName="studio-mac"
@@ -174,10 +209,6 @@ describe('Add runtime: a tool whose own CLI holds the machine’s sign-in (the m
     expect(view.container.querySelector('[data-add-runtime-login-sub]')?.textContent).toContain(
       'Signs in on this machine through agy',
     );
-    expect(view.container.querySelector('[data-add-runtime-intro]')?.textContent).toContain('signs in once');
-    await interact(async () => {
-      view.container.querySelector<HTMLInputElement>('[data-create-plain-profile]')?.click();
-    });
     await interact(async () => {
       view.container.querySelector<HTMLButtonElement>('[data-change-submit]')?.click();
       for (let turn = 0; turn < 6; turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
@@ -188,7 +219,7 @@ describe('Add runtime: a tool whose own CLI holds the machine’s sign-in (the m
     ]);
   });
 
-  it('is data-driven: the same tool without the machine fact, or already holding a runtime, is not offered', async () => {
+  it('is data-driven: the same tool without the machine fact is not offered, and one already holding a runtime is offered again for a second', async () => {
     const plain = await mountMachine(machine({ tools: tools(false) }));
     expect(plain.view.container.querySelector('[data-add-runtime-no-logins]')).not.toBeNull();
     expect(plain.view.container.textContent).not.toContain('signed in on this machine');
@@ -197,7 +228,10 @@ describe('Add runtime: a tool whose own CLI holds the machine’s sign-in (the m
       runtimes: { ...NO_LOGINS.runtimes, runtimes: [runtime({ name: 'agy', harness: 'antigravity' })] },
     };
     const once = await mountMachine(machine({ tools: tools(true) }), held);
-    expect(once.view.container.querySelector('[data-add-runtime-no-logins]')).not.toBeNull();
+    expect(once.view.container.querySelector('[data-add-runtime-no-logins]')).toBeNull();
+    expect(once.view.container.querySelector('[data-add-runtime-login-sub]')?.textContent).toContain(
+      'Signs in on this machine through agy',
+    );
   });
 
   const OTHER_LOGIN: MachineData = {
@@ -205,15 +239,17 @@ describe('Add runtime: a tool whose own CLI holds the machine’s sign-in (the m
     credentials: credentialsOf(credential({ id: 'deepseek-key', harnesses: ['opencode'], store: 'environment' })),
   };
 
-  it('opens on the tool a link names, with its plain profile already ticked, so Create is one press', async () => {
-    const { view } = await mountMachine(machine({ tools: tools(true) }), OTHER_LOGIN, { tool: 'antigravity' });
+  it('opens on the tool a link names, with its plain profile made for it, so Add runtime is one press', async () => {
+    const { view, calls } = await mountMachine(machine({ tools: tools(true) }), OTHER_LOGIN, { tool: 'antigravity' });
     expect(view.container.querySelector('[data-add-runtime-login-sub]')?.textContent).toContain(
       'Signs in on this machine through agy',
     );
-    expect(view.container.querySelector<HTMLInputElement>('[data-create-plain-profile]')?.checked).toBe(true);
+    const sent = await addIt(view, calls);
+    expect(sent).toMatchObject([{ credential: 'antigravity', harness: 'antigravity', createPlainProfile: true }]);
     // Not asked for: the same form opens on the first login.
     const plain = await mountMachine(machine({ tools: tools(true) }), OTHER_LOGIN);
-    expect(plain.view.container.querySelector<HTMLInputElement>('[data-create-plain-profile]')?.checked).not.toBe(true);
+    expect(plain.view.container.querySelector('[data-add-runtime-login-sub]')).toBeNull();
+    expect(await addIt(plain.view, plain.calls)).toEqual([]);
   });
 
   it('hands off to the tool’s own program for the machine sign-in once its runtime is made', async () => {
@@ -245,14 +281,12 @@ describe('Add runtime: a tool whose own CLI holds the machine’s sign-in (the m
       });
     };
     await press();
-    await press();
     const sent = calls.filter(call => call.route === 'POST /v1/runtimes/proposals').map(call => call.body);
     expect(sent).toMatchObject([{ change: { harness: 'antigravity', createPlainProfile: true } }]);
     const note = mounted_.container.querySelector('[data-add-runtime-machine-sign-in]');
     expect(note?.textContent).toContain(
-      'Antigravity signs in once for the whole machine, through its own program (agy)',
+      'Antigravity signs in once for the whole computer. Sign in below, then start a ferret on it.',
     );
-    expect(note?.textContent).toContain('studio-mac');
   });
 
   describe('the tool’s own sign-in panel', () => {

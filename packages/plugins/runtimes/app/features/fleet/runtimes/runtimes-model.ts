@@ -20,7 +20,9 @@ import {
   type MachineView,
   type RuntimeView,
   modelDisplayName,
+  modelWords,
   runtimeDisplayName,
+  profileDisplayName,
 } from '../../../../contract/index.ts';
 import type { LoginStatusWord } from '@ferretry/plugin-logins/contract';
 import { SCOPE_WORDS } from '../components/component-model.ts';
@@ -73,12 +75,27 @@ export const runtimeNameProblem = (
 /** The word a runtime's name starts with: the CLI's short name (`claude`, `codex`), not the wire harness key. */
 const runtimeNamePrefix = (harness: HarnessKind): string => harnessWords(harness)?.commandWord ?? harness;
 
-/** The prefilled name: harness plus profile, made unique (`claude-default`, `claude-default-2`). */
-export const suggestedRuntimeName = (harness: HarnessKind, profile: string, runtimes: readonly RuntimeView[]): string =>
-  uniqueName(
-    `${runtimeNamePrefix(harness)}-${slug(profile) || 'runtime'}`,
-    new Set(runtimes.map(runtime => runtime.name)),
+/** The longest a stored name starts out: a number still fits after it (`RuntimeNameSchema` takes 64). */
+const LONGEST_BASE = 56;
+
+/**
+ * The stored name: harness plus profile, made unique (`claude-default`, `claude-default-2`). A profile that was made for a runtime is
+ * named after it already, so its prefix and number are not said again: a name never grows from one runtime to the next.
+ */
+export const suggestedRuntimeName = (
+  harness: HarnessKind,
+  profile: string,
+  runtimes: readonly RuntimeView[],
+): string => {
+  const prefix = runtimeNamePrefix(harness);
+  const said = slug(profile)
+    .replace(new RegExp(`^${prefix}-`, 'u'), '')
+    .replace(/(-\d+)+$/u, '');
+  return uniqueName(
+    `${prefix}-${said || 'runtime'}`.slice(0, LONGEST_BASE).replace(/-+$/u, ''),
+    new Set(runtimes.flatMap(runtime => [runtime.name, runtime.label?.toLowerCase() ?? runtime.name])),
   );
+};
 
 /** A runtime that already uses this login and profile (R4, E15). */
 export const sameLoginAndProfile = (
@@ -191,17 +208,12 @@ export interface PickableLogin extends LoginNameSource {
 
 /**
  * The tools whose own CLI holds the machine's one sign-in (the machine's `signIn: 'machine'` fact, never a tool's name),
- * installed here and with no runtime yet: each offered as a pick that needs no login record. The id is the tool's key,
+ * installed here: each offered as a pick that needs no login record. The id is the tool's key,
  * which is the login id the daemon reads its models under (`nativeModels`).
  */
-export const machineSignInLogins = (
-  machine: MachineView | null,
-  runtimes: readonly Pick<RuntimeView, 'harness'>[],
-): readonly PickableLogin[] =>
+export const machineSignInLogins = (machine: MachineView | null): readonly PickableLogin[] =>
   (machine?.tools ?? [])
-    .filter(
-      tool => tool.signIn === 'machine' && tool.installed && !runtimes.some(item => item.harness === tool.harness),
-    )
+    .filter(tool => tool.signIn === 'machine' && tool.installed)
     .map(tool => ({
       id: tool.harness,
       harness: tool.harness,
@@ -238,6 +250,80 @@ export const runtimeDefaultModel = (runtime: RuntimeView): string =>
         : modelDisplayName(runtime.modelSet.default, runtime.models?.choices)
       : 'Harness default';
 
+/** The model a ferret on this runtime starts with, in words; `undefined` when it is left to the harness or picked at the start. */
+export const runtimeModelWords = (runtime: RuntimeView): string | undefined => {
+  const id =
+    runtime.discovery?.default ??
+    runtime.models?.default ??
+    (runtime.modelSet.source === 'model-set' ? runtime.modelSet.default : undefined);
+  return id === undefined ? undefined : modelWords(id, runtime.discovery?.choices ?? runtime.models?.choices);
+};
+
+/** The model line of a tool, in words only: what a ferret on this runtime starts with. */
+export const runtimeRowModel = (runtime: RuntimeView): string => {
+  if (
+    runtime.discovery === undefined &&
+    runtime.modelSet.source !== 'model-set' &&
+    runtime.models?.default === undefined
+  )
+    return 'The tool picks the model';
+  const id = runtime.discovery?.default ?? runtime.models?.default;
+  return id === undefined
+    ? modelWords(runtimeDefaultModel(runtime))
+    : modelWords(id, runtime.discovery?.choices ?? runtime.models?.choices);
+};
+
+const FEW = 4;
+/** "Main instructions, House rules", "a, b, c, d and 9 more". */
+const someOf = (names: readonly string[]): string =>
+  names.length <= FEW + 1
+    ? names.join(', ')
+    : `${names.slice(0, FEW).join(', ')} and ${String(names.length - FEW)} more`;
+
+const thinkingWords = (runtime: RuntimeView): string => {
+  const choices = runtime.discovery?.choices ?? runtime.models?.choices ?? [];
+  const start = runtime.discovery?.default ?? runtime.models?.default;
+  const choice = choices.find(each => each.id === start);
+  if (choice === undefined) return 'Picked when you start a ferret';
+  if (choice.efforts.length === 0) return 'This model has no thinking levels';
+  return choice.defaultEffort === undefined
+    ? 'Picked when you start a ferret'
+    : `${choice.defaultEffort.charAt(0).toUpperCase()}${choice.defaultEffort.slice(1)}, unless you pick another when you start a ferret`;
+};
+
+/** One line of "How its ferrets work". */
+export interface HowLine {
+  readonly name: 'Model' | 'Thinking' | 'Instructions' | 'Tools' | 'Settings';
+  readonly words: string;
+}
+
+/** What a ferret on this runtime starts with, read from what its profile really applies to it. */
+export const howItWorks = (runtime: RuntimeView): readonly HowLine[] => {
+  const named = (...kinds: readonly ComponentView['kind'][]): readonly string[] =>
+    runtime.stack.applied.flatMap(reference => {
+      const slash = reference.indexOf('/');
+      return kinds.some(kind => kind === reference.slice(0, slash)) ? [reference.slice(slash + 1)] : [];
+    });
+  const instructions = named('instructions');
+  const tools = named('mcp', 'skills');
+  const settings = named('settings', 'hooks');
+  return [
+    { name: 'Model', words: runtimeRowModel(runtime) },
+    { name: 'Thinking', words: thinkingWords(runtime) },
+    { name: 'Instructions', words: instructions.length === 0 ? 'None added' : someOf(instructions) },
+    { name: 'Tools', words: tools.length === 0 ? 'Only the ones it comes with' : `Its own, and ${someOf(tools)}` },
+    ...(settings.length === 0 ? [] : [{ name: 'Settings' as const, words: someOf(settings) }]),
+  ];
+};
+
+/** Said when changing it changes others too. */
+export const sharedWith = (runtime: RuntimeView, profile: LayeredProfileView | undefined): string | null => {
+  const others = profile?.usedBy.filter(name => name !== runtime.name).length ?? 0;
+  return others === 0
+    ? null
+    : `${plural(others, 'other runtime')} ${others === 1 ? 'works' : 'work'} the same way: a change here changes ${others === 1 ? 'it' : 'them'} too.`;
+};
+
 export interface ModelRow {
   readonly id: string;
   /** The model as a person says it (its catalog's label, else the id). */
@@ -272,7 +358,7 @@ export const modelSetNote = (runtime: RuntimeView): string => {
       : 'Models from the verified models.dev snapshot. The default matches this login’s curated catalog.';
   if (runtime.modelSet.source === 'harness-default')
     return 'No model set in this profile. The harness picks its own default.';
-  const from = `From ${runtime.modelSet.name} in the ${runtime.profile} profile.`;
+  const from = `From the profile ${profileDisplayName(runtime.profile)}.`;
   if (runtime.modelSet.note !== undefined) return `${from} ${runtime.modelSet.note}`;
   if (runtime.modelSet.default === undefined)
     return `${from} None of its models are available on this login, so this runtime can't pick one.`;

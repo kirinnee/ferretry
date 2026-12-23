@@ -1,8 +1,17 @@
 import { closeBox, labelOf, openBox, optionsOpen } from '../../../../support/select-box.ts';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { openOrder } from './order-fold.ts';
 import type { ProfileDraftView, ResolvedEntry } from '../../../../../../contract/index.ts';
 import { ProfilesTab } from '../../../../../../app/features/fleet/profiles/profiles-tab.tsx';
-import { COMMITTED, LANDED_FILE, ROLLBACK_INCOMPLETE, ROLLED_BACK, UNRESTORED_PATH } from '../account-support.ts';
+import { LoginListSchema } from '@ferretry/plugin-logins/contract';
+import {
+  COMMITTED,
+  credential,
+  LANDED_FILE,
+  ROLLBACK_INCOMPLETE,
+  ROLLED_BACK,
+  UNRESTORED_PATH,
+} from '../account-support.ts';
 import type { RuntimesClient } from '../../../../../../app/lib/client.ts';
 import { interact, type Mounted, mount } from '../../../../support/dom.ts';
 import {
@@ -107,6 +116,7 @@ describe('ProfilesTab — list', () => {
     expect(root.textContent).toContain('No profiles yet');
     expect(root.textContent).toContain('A profile is a bag of components');
     await click(root, '[data-profile-new]');
+    await openOrder(root);
     expect(root.querySelector('[data-profiles-page="new"]')).not.toBeNull();
   });
 
@@ -136,6 +146,7 @@ describe('ProfilesTab — the profile page', () => {
     const machine = scriptedMachine({ preview: defaultPreview() });
     const root = await open(machine);
     await click(root, '[data-profile-row="Default"]');
+    await openOrder(root);
     expect(text(root, 'h3')).toBe('Default');
     expect(rows(root)).toEqual([
       'instructions/Main instructions',
@@ -160,10 +171,11 @@ describe('ProfilesTab — the profile page', () => {
     expect(root.querySelector('[data-library-item="profile/Default"]')).toBeNull();
     expect(root.querySelector('[data-profile-includer="Agent work"]')?.textContent).toContain('Contains Default');
     const runtimes = [...root.querySelectorAll('[data-catalog-link]')].map(link => link.textContent);
+    // Each is said as the Runtimes screen says it: its name, the harness in brackets, and how it reaches this profile.
     expect(runtimes).toEqual([
-      'claude-agentRuntime · through Agent work',
-      'claude-defaultRuntime',
-      'claude-reviewRuntime · through Review',
+      'Claude Code login (Claude Code)Through Agent work',
+      'Claude Code login 2 (Claude Code)',
+      'Claude Code login 3 (Claude Code)Through Review',
     ]);
     expect(text(root, '[data-change-submit]')).toBe('Save changes');
     expect(q(root, '[data-change-submit]').hasAttribute('disabled')).toBe(true);
@@ -173,9 +185,43 @@ describe('ProfilesTab — the profile page', () => {
     expect(root.querySelector('[data-profiles-page="list"]')).not.toBeNull();
   });
 
+  it('names where it is used by the login the machine lists and the tool, never by an id or an email', async () => {
+    const logins = LoginListSchema.parse({
+      format: 1,
+      machine: 'studio-mac',
+      logins: [credential({ id: 'personal', store: 'host', label: 'work', email: 'kim@example.com' })],
+    });
+    const root = await open(scriptedMachine({ preview: defaultPreview(), logins }));
+    await click(root, '[data-profile-row="Default"]');
+    await openOrder(root);
+    const used = [...root.querySelectorAll('[data-catalog-link]')].map(link => link.textContent);
+    expect(used).toEqual([
+      'Claude · work (Claude Code)Through Agent work',
+      'Claude · work 2 (Claude Code)',
+      'Claude · work 3 (Claude Code)Through Review',
+    ]);
+    expect(used.join('|')).not.toContain('@');
+    expect(used.join('|')).not.toContain('claude-default');
+  });
+
+  it('leaves a runtime Ferretry made beside the person’s own out of where it is used, as the Runtimes list does', async () => {
+    const logins = LoginListSchema.parse({
+      format: 1,
+      machine: 'studio-mac',
+      logins: [credential({ id: 'claude-personal', store: 'host', label: 'work', usedByDerived: ['claude-review'] })],
+    });
+    const root = await open(scriptedMachine({ preview: defaultPreview(), logins }));
+    await click(root, '[data-profile-row="Default"]');
+    await openOrder(root);
+    const links = [...root.querySelectorAll('[data-catalog-link]')].map(link => link.getAttribute('href') ?? '');
+    expect(links.some(href => href.endsWith('/claude-review'))).toBe(false);
+    expect(links.some(href => href.endsWith('/claude-default'))).toBe(true);
+  });
+
   it('links each runtime that uses it to the Runtimes tab by its Settings path, and follows the link in the app', async () => {
     const root = await open(scriptedMachine({ preview: defaultPreview() }));
     await click(root, '[data-profile-row="Default"]');
+    await openOrder(root);
     const links = [...root.querySelectorAll('[data-catalog-link]')].map(link => link.getAttribute('href'));
     expect(links).toEqual([
       '/d/d1/settings/runtimes/runtimes#machines/studio-mac/runtimes/claude-agent',
@@ -191,6 +237,7 @@ describe('ProfilesTab — the profile page', () => {
     const machine = scriptedMachine({ preview: defaultPreview() });
     const root = await open(machine);
     await click(root, '[data-profile-row="Default"]');
+    await openOrder(root);
     await click(root, '[data-library-add="mcp/notes"]');
     expect(rows(root).at(-1)).toBe('mcp/notes');
     expect(text(root, '[data-profile-said]')).toBe('Added notes at position 5 of 5.');
@@ -234,6 +281,7 @@ describe('ProfilesTab — the profile page', () => {
       const machine = scriptedMachine({ preview: defaultPreview(), applied });
       const root = await open(machine);
       await click(root, '[data-profile-row="Default"]');
+      await openOrder(root);
       await click(root, '[data-library-add="mcp/notes"]');
       await submit(root);
       const alert = q(root, '[data-change-refusal]');
@@ -250,6 +298,7 @@ describe('ProfilesTab — the profile page', () => {
     const machine = scriptedMachine({ preview: defaultPreview(), applied: COMMITTED });
     const root = await open(machine);
     await click(root, '[data-profile-row="Default"]');
+    await openOrder(root);
     await click(root, '[data-library-add="mcp/notes"]');
     await submit(root);
     expect(text(root, '[data-profiles-saved]')).toBe('Saved. New sessions use the new contents.');
@@ -262,6 +311,7 @@ describe('ProfilesTab — the profile page', () => {
     });
     const again = await open(unknown);
     await click(again, '[data-profile-row="Default"]');
+    await openOrder(again);
     await click(again, '[data-library-add="mcp/notes"]');
     await submit(again);
     expect(again.querySelector('[data-profiles-saved]')).toBeNull();
@@ -283,6 +333,7 @@ describe('ProfilesTab — the profile page', () => {
     mounted = await mountSettled(<ProfilesTab {...tabProps(machine, { client })} />);
     const root = mounted.container;
     await click(root, '[data-profile-row="Default"]');
+    await openOrder(root);
     hold = new Promise<void>(resolve => {
       release = resolve;
     });
@@ -299,6 +350,7 @@ describe('ProfilesTab — the profile page', () => {
   it('discards an edit back to the saved contents', async () => {
     const root = await open(scriptedMachine({ preview: defaultPreview() }));
     await click(root, '[data-profile-row="Default"]');
+    await openOrder(root);
     expect(root.querySelector('[data-profile-discard]')).toBeNull();
     expect(root.querySelector('[data-unsaved-hint]'), 'nothing edited, no hint').toBeNull();
     await click(root, '[data-profile-item="mcp/github"] [data-item-remove]');
@@ -312,6 +364,7 @@ describe('ProfilesTab — the profile page', () => {
   it('drags a library item in where the line is, reorders by drag, and drags a row out to remove it', async () => {
     const root = await open(scriptedMachine({ preview: defaultPreview() }));
     await click(root, '[data-profile-row="Default"]');
+    await openOrder(root);
     const target = q(root, '[data-profile-item="settings/Claude settings"]');
     await drag(q(root, '[data-library-item="mcp/notes"]'), 'dragstart');
     await drag(target, 'dragover');
@@ -359,6 +412,7 @@ describe('ProfilesTab — the profile page', () => {
     });
     const root = await open(scriptedMachine({ catalog, preview: defaultPreview() }));
     await click(root, '[data-profile-row="Default"]');
+    await openOrder(root);
     await dragTo(q(root, '[data-library-item="profile/Codex"]'), q(root, '[data-profile-contents]'));
     expect(text(root, '[data-catalog-note="refused"]')).toContain(
       'Refused: Codex is Codex only, but Default is Claude only because of Claude settings. A profile can’t mix Claude-only and Codex-only content.',
@@ -377,6 +431,7 @@ describe('ProfilesTab — the profile page', () => {
   it('filters the library by search and by kind', async () => {
     const root = await open(scriptedMachine({ preview: defaultPreview() }));
     await click(root, '[data-profile-row="Default"]');
+    await openOrder(root);
     const library = q(root, '[data-profile-library]');
     await type(library, '[data-library-search]', 'not');
     expect(
@@ -392,6 +447,7 @@ describe('ProfilesTab — the profile page', () => {
   it('shows the Resolved view: each final value, where it came from, overridden ones struck through', async () => {
     const root = await open(scriptedMachine({ preview: defaultPreview() }));
     await click(root, '[data-profile-row="Default"]');
+    await openOrder(root);
     await click(root, '[data-profile-view="resolved"]');
     expect(q(root, '[data-profile-view="resolved"]').getAttribute('aria-pressed')).toBe('true');
     expect(root.querySelector('[data-profile-contents]')).toBeNull();
@@ -415,6 +471,7 @@ describe('ProfilesTab — the profile page', () => {
     });
     const root = await open(machine);
     await click(root, '[data-profile-row="Shared"]');
+    await openOrder(root);
     await click(root, '[data-profile-view="resolved"]');
     expect(root.querySelector('[data-resolved="claude-code"]')).not.toBeNull();
     await click(root, '[data-resolved-harness="codex"]');
@@ -439,6 +496,7 @@ describe('ProfilesTab — the profile page', () => {
     const machine = scriptedMachine();
     const root = await open(machine);
     await click(root, '[data-profile-row="Default"]');
+    await openOrder(root);
     expect(text(root, '[data-profile-preview-failed]')).toContain('studio-mac did not answer');
     machine.preview = defaultPreview({ refusal: 'no MCP server ghost exists on this machine' });
     await click(root, '[data-profile-preview-retry]');
@@ -460,6 +518,7 @@ describe('ProfilesTab — the profile page', () => {
     const root = await open(scriptedMachine({ catalog, preview: defaultPreview() }));
     expect(text(root, '[data-profile-row="Old"] [data-component-badges]')).toBe('Mixed');
     await click(root, '[data-profile-row="Old"]');
+    await openOrder(root);
     expect(text(root, '[data-catalog-note="mixed"]')).toContain(sentence);
     expect(text(root, '[data-profile-scope]')).toContain('Mixed');
     expect(root.textContent).toContain('Nothing uses this profile yet.');
@@ -474,6 +533,7 @@ describe('ProfilesTab — the profile page', () => {
     const catalog = studioCatalog({ profiles: profileCatalog([profile('Lonely', ['widgets/x', 'mcp/unknown'])]) });
     const root = await open(scriptedMachine({ catalog, preview: defaultPreview() }));
     await click(root, '[data-profile-row="Lonely"]');
+    await openOrder(root);
     expect(text(root, '[data-profile-item="widgets/x"]')).toContain('Unknownwidgets/x');
     expect(text(root, '[data-profile-item="mcp/unknown"]')).toContain('MCPunknown');
   });
@@ -482,6 +542,7 @@ describe('ProfilesTab — the profile page', () => {
     const machine = scriptedMachine({ preview: defaultPreview() });
     const root = await open(machine);
     await click(root, '[data-profile-row="Default"]');
+    await openOrder(root);
     expect(text(root, '[data-profile-file]')).toContain('config/profiles/Default.yaml');
     expect(root.querySelector('[data-profile-yaml]')).toBeNull();
     expect(machine.calls.some(call => call.route.includes('/v1/config/file'))).toBe(false);
@@ -493,6 +554,7 @@ describe('ProfilesTab — a new profile', () => {
     const machine = scriptedMachine({ preview: defaultPreview({ scope: { kind: 'scoped', scope: 'generic' } }) });
     const root = await open(machine);
     await click(root, '[data-profile-new]');
+    await openOrder(root);
     expect(text(root, 'h3')).toBe('New profile');
     expect(text(root, '[data-change-submit]')).toBe('Save profile');
     expect(q(root, '[data-change-submit]').hasAttribute('disabled')).toBe(true);
@@ -520,9 +582,11 @@ describe('ProfilesTab — a new profile', () => {
   it('cancels back to the list, and Back does too', async () => {
     const root = await open();
     await click(root, '[data-profile-new]');
+    await openOrder(root);
     await click(root, '[data-profile-cancel]');
     expect(root.querySelector('[data-profiles-page="list"]')).not.toBeNull();
     await click(root, '[data-profile-new]');
+    await openOrder(root);
     await click(root, '[data-catalog-back]');
     expect(root.querySelector('[data-profiles-page="list"]')).not.toBeNull();
   });
@@ -530,6 +594,7 @@ describe('ProfilesTab — a new profile', () => {
   it('on a phone, adds from the picker sheet, saying there why something is refused', async () => {
     const root = await open(scriptedMachine({ preview: defaultPreview() }));
     await click(root, '[data-profile-row="Default"]');
+    await openOrder(root);
     await click(root, '[data-profile-pick]');
     const picker = q(document, '[data-profile-picker]');
     expect(text(picker, 'h2')).toBe('Add to Default');
@@ -547,6 +612,7 @@ describe('ProfilesTab — a new profile', () => {
   it('holds Save while the machine is offline', async () => {
     const root = await open(scriptedMachine({ preview: defaultPreview() }), { online: false });
     await click(root, '[data-profile-row="Default"]');
+    await openOrder(root);
     await click(root, '[data-profile-item="mcp/github"] [data-item-remove]');
     expect(q(root, '[data-change-submit]').hasAttribute('disabled')).toBe(true);
   });
@@ -556,10 +622,13 @@ describe('ProfilesTab — delete (E21)', () => {
   it('is blocked while another profile contains it; Remove from those first, then switch its runtime', async () => {
     const root = await open(scriptedMachine({ preview: defaultPreview() }));
     await click(root, '[data-profile-row="Default"]');
+    await openOrder(root);
     await click(root, '[data-profile-delete]');
     const blocked = text(root, '[data-catalog-note="delete"]');
     expect(blocked).toContain('Default is in use, so it can’t be deleted');
-    expect(blocked).toContain('It is inside Agent work and Review, and these runtimes use it: claude-default.');
+    expect(blocked).toContain(
+      'It is inside Agent work and Review, and these runtimes use it: Claude Code login 2 (Claude Code).',
+    );
     await click(root, '[data-profile-keep]');
     await click(root, '[data-profile-delete]');
     await click(root, '[data-profile-detach]');
@@ -576,6 +645,7 @@ describe('ProfilesTab — delete (E21)', () => {
     });
     const root = await open(scriptedMachine({ catalog, preview: defaultPreview() }));
     await click(root, '[data-profile-row="Inner"]');
+    await openOrder(root);
     await click(root, '[data-profile-delete]');
     const blocked = text(root, '[data-catalog-note="delete"]');
     expect(blocked).toContain('Inner is in use, so it can’t be deleted');
@@ -595,8 +665,9 @@ describe('ProfilesTab — delete (E21)', () => {
     const machine = scriptedMachine({ catalog, preview: defaultPreview() });
     const root = await open(machine);
     await click(root, '[data-profile-row="Old"]');
+    await openOrder(root);
     await click(root, '[data-profile-delete]');
-    expect(text(root, '[data-catalog-note="delete"]')).toContain('a, b move to:');
+    expect(text(root, '[data-catalog-note="delete"]')).toContain('a (Claude Code), b (Claude Code) move to:');
     await openBox(q(root, '[data-profile-switch]'));
     expect(optionsOpen().map(labelOf)).toEqual(['New · Generic', 'Other · Generic']);
     await closeBox(q(root, '[data-profile-switch]'));
@@ -621,6 +692,7 @@ describe('ProfilesTab — delete (E21)', () => {
       const machine = scriptedMachine({ catalog, preview: defaultPreview(), applied });
       const root = await open(machine);
       await click(root, '[data-profile-row="Unused"]');
+      await openOrder(root);
       await click(root, '[data-profile-delete]');
       const panel = q(root, '[data-catalog-note="delete"]');
       await click(panel, '[data-change-submit]');
@@ -638,6 +710,7 @@ describe('ProfilesTab — delete (E21)', () => {
     const machine = scriptedMachine({ catalog, preview: defaultPreview(), applied: COMMITTED });
     const root = await open(machine);
     await click(root, '[data-profile-row="Unused"]');
+    await openOrder(root);
     await click(root, '[data-profile-delete]');
     await click(q(root, '[data-catalog-note="delete"]'), '[data-change-submit]');
     expect(text(root, '[data-profiles-saved]')).toBe('Deleted profile Unused.');
@@ -654,11 +727,13 @@ describe('ProfilesTab — delete (E21)', () => {
     const machine = scriptedMachine({ catalog, stage: new Error('down'), preview: defaultPreview() });
     const root = await open(machine);
     await click(root, '[data-profile-row="Spare"]');
+    await openOrder(root);
     await click(root, '[data-profile-delete]');
-    expect(text(root, '[data-catalog-note="delete"]')).toContain('solo moves to:');
+    expect(text(root, '[data-catalog-note="delete"]')).toContain('solo (Claude Code) moves to:');
     await click(root, '[data-profile-keep]');
     await click(root, '[data-catalog-back]');
     await click(root, '[data-profile-row="Unused"]');
+    await openOrder(root);
     await click(root, '[data-profile-delete]');
     const panel = q(root, '[data-catalog-note="delete"]');
     expect(panel.textContent).toContain('Nothing uses it now. Its components stay saved.');

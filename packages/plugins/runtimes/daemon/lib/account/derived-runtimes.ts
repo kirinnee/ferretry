@@ -1,8 +1,8 @@
 /**
  * The runtimes a machine has WITHOUT anybody making one: every login that is ready and has no runtime of its own yields
  * one, on Ferretry's default profile. It is derived at read time from the logins and the explicit files, never written:
- * nothing is migrated, and the moment the owner makes a Claude or Codex runtime on that login (or edits the derived one, which
- * writes it) the explicit file is the only one there is.
+ * nothing is migrated. Once the login has a Claude or Codex runtime of the owner's own nothing is derived for it: editing the derived
+ * one writes it, and adding another beside it writes it in the same change (`realisedEdits`), so both stay.
  *
  * What "Ferretry's default profile" holds (`builtin-autonomous.ts`) is a starter model set, the "work alone well"
  * instructions and Claude's comfort settings, and NO permissions. The autonomous settings (permission mode, the Ferretry
@@ -72,6 +72,8 @@ export interface DerivedFrom {
    * refused (`standInsNamedBy`), so deriving one would block every change to the files while it stood.
    */
   readonly templates?: ReadonlyMap<string, EnvironmentLoginTemplate> | undefined;
+  /** Logins the owner removed the runtime of (`runtimes.yaml` `withoutRuntime`): nothing is derived for them. */
+  readonly withoutRuntime?: readonly string[] | undefined;
 }
 
 /** What is derived, to be added beside the explicit files (an entry already there is never in here). */
@@ -186,9 +188,11 @@ export function deriveRuntimes(from: DerivedFrom): Derived {
   );
   // Every login's id is a name that login owns (derived, or held by the owner's runtime on it), so a suffixed name never takes one.
   const loginIds = new Set(from.logins.map(login => login.id as string));
+  const removed = new Set(from.withoutRuntime ?? []);
   const wanting = from.logins.filter(
     login =>
       usable(login) &&
+      !removed.has(login.id as string) &&
       !taken.has(login.id as string) &&
       (login.store !== 'environment' || from.templates?.get(login.id as string)?.kind === 'templates'),
   );

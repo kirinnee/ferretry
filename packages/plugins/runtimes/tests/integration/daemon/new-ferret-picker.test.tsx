@@ -164,9 +164,9 @@ describe('the New ferret runtime picker over a real daemon', () => {
       expect(value).toBe('claude-default');
       expect(chosen).not.toBeNull();
       expect((chosen as ChosenFerretAccount | null)?.wrapper).toBe('claude-default');
-      // The picker names a runtime in plain words (harness, how it signs in, profile), not by its id.
-      expect(mounted.container.textContent).toContain('Claude · Claude.ai sign-in — default profile');
-      expect(mounted.container.textContent).toContain('ready');
+      // The picker names a runtime by its login, a number where two read alike, and its one harness; never by its id.
+      expect(mounted.container.textContent).toContain('ClaudeClaude CodeOpus 5.5Claude 2Claude CodeOpus 5.5');
+      expect(mounted.container.textContent).not.toContain('claude-two');
       expect(mounted.container.textContent).not.toContain('can run ferrets yet');
       await mounted.unmount();
     } finally {

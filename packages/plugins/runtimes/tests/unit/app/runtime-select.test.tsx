@@ -77,7 +77,7 @@ describe('RuntimeSelect', () => {
     const store = storeOf('claude-a', 'codex-b');
     const view = await mount(host(store, state));
     await settle();
-    await choose(view.container, 'codex-b');
+    await choose(view.container, 'codex-b (Codex)');
     expect(state.value).toBe('codex-b');
     await view.render(host(store, state));
     await settle();
@@ -205,6 +205,60 @@ describe('RuntimeSelect', () => {
   });
 });
 
+describe('RuntimeSelect: what is filled in before anybody chooses', () => {
+  const withDefault = () =>
+    new AccountPickerStore({
+      catalog: async () => ({
+        accounts: [
+          pickerAccount({ wrapper: 'claude-a' }),
+          pickerAccount({ wrapper: 'claude-b', isDefault: true }),
+          pickerAccount({ wrapper: 'claude-c' }),
+        ],
+      }),
+      health: async () => ({ health: new Map(), error: null }),
+      checkHealth: async () => ({ health: new Map(), error: null }),
+    });
+  const fill = async (props: { preferred?: string } = {}) => {
+    const state: Harness = { value: '', chosen: null };
+    const store = withDefault();
+    const element = () => <RuntimeSelect {...host(store, state).props} {...props} />;
+    const view = await mount(element());
+    await settle();
+    await view.render(element());
+    await settle();
+    await view.unmount();
+    return state.value;
+  };
+
+  it('fills in the machine’s default before the first runtime the daemon lists', async () => {
+    expect(await fill()).toBe('claude-b');
+  });
+
+  it('fills in the runtime a link names before the default', async () => {
+    expect(await fill({ preferred: 'claude-c' })).toBe('claude-c');
+  });
+
+  it('skips a default that cannot start, and fills in the first that can', async () => {
+    const state: Harness = { value: '', chosen: null };
+    const store = new AccountPickerStore({
+      catalog: async () => ({
+        accounts: [
+          pickerAccount({ wrapper: 'claude-a' }),
+          pickerAccount({ wrapper: 'claude-b', isDefault: true, available: false, unavailableReason: 'Not installed' }),
+        ],
+      }),
+      health: async () => ({ health: new Map(), error: null }),
+      checkHealth: async () => ({ health: new Map(), error: null }),
+    });
+    const view = await mount(host(store, state));
+    await settle();
+    await view.render(host(store, state));
+    await settle();
+    expect(state.value).toBe('claude-a');
+    await view.unmount();
+  });
+});
+
 describe('RuntimeSelect words (O12 S2)', () => {
   it('names the default model by its catalog label and never calls a terminal sign-in ready', async () => {
     const state: Harness = { value: '', chosen: null };
@@ -264,6 +318,7 @@ describe('RuntimeSelect words (O12 S2)', () => {
     const note = must(view.container.querySelector('[data-runtime-blocked]'), 'the reason');
     expect(note.textContent).toContain('codex-b: Codex is not installed');
     expect(note.querySelector('a')?.getAttribute('href')).toBe('/d/box/settings/runtimes/runtimes');
+    expect(note.querySelector('a')?.textContent).toBe('Fix it in Settings');
     window.history.pushState({}, '', '/');
     await view.unmount();
   });

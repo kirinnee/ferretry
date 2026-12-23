@@ -29,7 +29,8 @@ import {
 } from '../account/scope.ts';
 import { resolveProfile } from '../account/layering.ts';
 import type { HarnessKind } from '../manifest.ts';
-import { displayNameOf, isSupportedKind, unsupportedHarnessSentence } from '../harness-kind.ts';
+import { displayNameOf, isSupportedKind, supportedKinds, unsupportedHarnessSentence } from '../harness-kind.ts';
+import { builtinProfileName } from '../account/builtin-autonomous.ts';
 import {
   parseSettings,
   type SettingsFormat,
@@ -40,7 +41,14 @@ import {
 } from '../settings.ts';
 import { refusedIndexes, type ShownWord, shownWords, shownWordsEtag } from './command-line.ts';
 import { slugName } from '../account/document.ts';
-import { holdsControlCharacter, INSTRUCTIONS_TEXT_LIMIT } from '../../../contract/index.ts';
+import type { ModelCatalogSources } from '../models/catalog.ts';
+import { modelProfileFor, unknownModelSentence } from './runtime-model.ts';
+import {
+  holdsControlCharacter,
+  INSTRUCTIONS_TEXT_LIMIT,
+  labelTaken,
+  labelTakenSentence,
+} from '../../../contract/index.ts';
 import type {
   AccountChange as WireAccountChange,
   ComponentInput as WireComponentInput,
@@ -147,6 +155,12 @@ export interface AccountChangeFacts {
    * the runtime it reaches, so a rename never takes a name that already starts something else.
    */
   readonly runtimeReferences?: Readonly<Record<string, string>>;
+  /** The catalogs and presets Logins holds: what a login offers, for a model asked for when a runtime is added. Absent: not known. */
+  readonly modelCatalogs?: ModelCatalogSources;
+  /** The runtimes that exist only because Ferretry derives them (no file holds them): removing one keeps it removed. */
+  readonly derivedRuntimes?: ReadonlySet<string>;
+  /** The profiles that exist only because Ferretry generates them: one can vanish, so nothing new is built on it. */
+  readonly derivedProfiles?: ReadonlySet<string>;
   /** The sessions still running on the runtime a `runtime.remove` or `runtime.rename` names, when known. */
   readonly runningOn?: readonly RunningSession[];
   /** The same, by runtime, for a change that touches several (removing a login that runtimes use). */
@@ -506,10 +520,22 @@ function applyAccountChange(
       if (model.machine.defaultRuntime === change.name) {
         refuse(`${change.name} is this machine's default runtime for new agents. Pick another default first.`);
       }
+      const removed = model.runtimes[change.name] as AccountModel['runtimes'][string];
       delete draft.runtimes[change.name];
       consequences.push(removalConsequence(facts.runningOn));
+      // The last runtime somebody made on the login (or a derived one) is gone: Ferretry makes none for it again until one is added.
+      const derived = facts.derivedRuntimes ?? new Set<string>();
+      const stays = Object.entries(model.runtimes).some(
+        ([name, runtime]) => name !== change.name && runtime.credential === removed.credential && !derived.has(name),
+      );
+      if (derived.has(change.name) || !stays) {
+        markWithoutRuntime(draft, removed.credential);
+        consequences.push(WITHOUT_RUNTIME_WORDS);
+      }
       return `Remove runtime ${change.name}`;
     }
+    case 'runtime.label':
+      return labelRuntime(model, draft, change, consequences);
     case 'runtime.rename':
       return renameRuntime(model, draft, change, facts, consequences);
     case 'profile.put':
@@ -610,6 +636,8 @@ function removeCredential(
     draft.machine.defaultRuntime = change.defaultRuntime;
   }
   for (const name of removals) delete draft.runtimes[name];
+  // The login is going: a list of logins nothing is derived for no longer needs it.
+  unmarkWithoutRuntime(draft, change.id);
 
   const left = users.filter(name => !removals.includes(name) && change.switchRuntimes?.[name] === undefined);
   // C10: a runtime on it would have nothing to launch with.
@@ -743,7 +771,11 @@ function renameRuntime(
   };
   assertFreeRuntimeName(
     to,
-    candidate => model.runtimes[candidate] !== undefined || commands.has(candidate) || claimedElsewhere(candidate),
+    candidate =>
+      model.runtimes[candidate] !== undefined ||
+      commands.has(candidate) ||
+      claimedElsewhere(candidate) ||
+      labelled(model, candidate, name),
     'runtime',
     facts.machineName,
   );
@@ -768,6 +800,52 @@ function renameRuntime(
   return `Rename runtime ${name} to ${to}`;
 }
 
+/** What a removal tells the owner when Ferretry will not derive a runtime for the login again. */
+export const WITHOUT_RUNTIME_WORDS = 'Ferretry will not make one for this login again; add one any time.';
+
+/** The logins nothing is derived for (`runtimes.yaml` `withoutRuntime`), as the draft holds them. */
+const withoutOf = (draft: Draft): string[] => (draft.machine.withoutRuntime as string[] | undefined) ?? [];
+
+function markWithoutRuntime(draft: Draft, login: string): void {
+  if (!withoutOf(draft).includes(login)) draft.machine.withoutRuntime = [...withoutOf(draft), login];
+}
+
+function unmarkWithoutRuntime(draft: Draft, login: string): void {
+  if (!withoutOf(draft).includes(login)) return;
+  const rest = withoutOf(draft).filter(id => id !== login);
+  if (rest.length === 0) delete draft.machine.withoutRuntime;
+  else draft.machine.withoutRuntime = rest;
+}
+
+/** Whether another runtime shows this name: a new stored one of that name would start in its place. */
+const labelled = (model: AccountModel, name: string, except?: string): boolean =>
+  Object.entries(model.runtimes).some(
+    ([stored, runtime]) => stored !== except && runtime.label?.toLowerCase() === name.toLowerCase(),
+  );
+
+/** Two runtimes never show the same name, ignoring case; and a label is never another's stored name, which a start would take first. */
+function assertLabelFree(model: AccountModel, name: string, label: string): void {
+  if (label !== name && Object.hasOwn(model.runtimes, label)) refuse(labelTakenSentence(label));
+  const others = Object.entries(model.runtimes).flatMap(([other, runtime]) => (other === name ? [] : [runtime.label]));
+  if (labelTaken(others, label)) refuse(labelTakenSentence(label));
+}
+
+/** `runtime.label`: the name shown for a runtime; its file name stays the id, so nothing that refers to it moves. */
+function labelRuntime(
+  model: AccountModel,
+  draft: Draft,
+  change: Extract<PlanChange, { kind: 'runtime.label' }>,
+  consequences: string[],
+): string {
+  if (model.runtimes[change.name] === undefined) return refuse(`no runtime ${change.name} exists on this machine`);
+  assertLabelFree(model, change.name, change.label);
+  (draft.runtimes[change.name] as Record<string, unknown>).label = change.label;
+  consequences.push(
+    `${change.name} keeps starting it: \`--agent ${change.name}\` still works. Ferrets already running keep going.`,
+  );
+  return `Name runtime ${change.name} ${change.label}`;
+}
+
 function putRuntime(
   model: AccountModel,
   draft: Draft,
@@ -780,7 +858,7 @@ function putRuntime(
     const commands = new Set(model.advanced.commands.map(command => command.wrapper));
     assertFreeRuntimeName(
       change.name,
-      name => model.runtimes[name] !== undefined || commands.has(name),
+      name => model.runtimes[name] !== undefined || commands.has(name) || labelled(model, name),
       'runtime',
       facts.machineName,
     );
@@ -838,15 +916,32 @@ function putRuntime(
   }
   if (twins.length > 0)
     consequences.push(`${listed(twins)} already ${twins.length === 1 ? 'uses' : 'use'} this login and profile.`);
+  // "Start it on this model": a model set and a profile named after the runtime, made in this same change.
+  let profile = change.profile;
+  if (change.create && change.model !== undefined) {
+    const unknown = unknownModelSentence(change.model, change.credential, harness, credential, facts.modelCatalogs);
+    if (unknown !== undefined) refuse(unknown);
+    const made = modelProfileFor(model, change.name, change.profile, change.model, harness, facts.derivedProfiles);
+    if (made !== undefined) {
+      draft.components.modelSets[made.name] = made.modelSet;
+      draft.profiles[made.name] = { layers: made.layers };
+      profile = made.name;
+      consequences.push(`${made.name} is a new profile and model set that start ${change.name} on ${change.model}.`);
+    }
+  }
+  const label = change.label ?? model.runtimes[change.name]?.label;
+  if (change.label !== undefined) assertLabelFree(model, change.name, change.label);
+  if (change.create) unmarkWithoutRuntime(draft, change.credential);
   draft.runtimes[change.name] = {
     credential: change.credential,
-    profile: change.profile,
+    profile,
     ...(change.harness === undefined ? {} : { harness: change.harness }),
     ...(model.runtimes[change.name]?.disabled === undefined ? {} : { disabled: model.runtimes[change.name]?.disabled }),
     ...(model.runtimes[change.name]?.compactAt === undefined
       ? {}
       : { compactAt: model.runtimes[change.name]?.compactAt }),
     ...(model.runtimes[change.name]?.channel === undefined ? {} : { channel: model.runtimes[change.name]?.channel }),
+    ...(label === undefined ? {} : { label }),
     ...((exists ? model.runtimes[change.name]?.namedByOwner : change.namedByOwner) === undefined
       ? {}
       : { namedByOwner: true }),
@@ -877,6 +972,16 @@ function putProfile(
   if (!change.create && !exists) refuse(`no profile ${change.name} exists on this machine`);
   const layers = layersRefusal(model, change.name, change.layers);
   if (layers !== undefined) refuse(layers);
+  // A profile that is there only for a runtime Ferretry made goes away with it, and would take every read of the runtimes down.
+  const stays = new Set(supportedKinds().map(builtinProfileName));
+  const passing = change.layers.find(layer => {
+    const named = layer.startsWith('profile/') ? layer.slice('profile/'.length) : undefined;
+    return named !== undefined && !stays.has(named) && facts.derivedProfiles?.has(named) === true;
+  });
+  if (passing !== undefined)
+    refuse(
+      `${passing.slice('profile/'.length)} belongs to a runtime Ferretry made and goes away with it. Pick another profile.`,
+    );
   const before = model.profiles[change.name];
   draft.profiles[change.name] = {
     layers: [...change.layers],
@@ -1029,7 +1134,7 @@ function disabledBlock(change: { readonly reason?: string | undefined; readonly 
 }
 
 /** The product's words for a Browser ports setting (docs/config-files.md). */
-function browserPortsWords(setting: BrowserPortsSetting): string {
+export function browserPortsWords(setting: BrowserPortsSetting): string {
   if (setting === 'random') return 'random';
   if (setting === 'per-user') return 'per-user (derived from the user id)';
   return `cdp ${setting.cdp}, relay ${setting.relay}, vnc ${setting.vnc}`;

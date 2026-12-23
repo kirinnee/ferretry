@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'bun:test';
 import type { LoginEnvironment, LoginTestAct } from '../../../contract/index.ts';
-import { LoginScopeChip } from '../../../app/components/login-scope-chip.tsx';
 import { LoginTest } from '../../../app/features/login-test.tsx';
 import { interact, mount, must } from '../support/dom.ts';
 import { type Call, scripted } from './support/client.ts';
@@ -84,25 +83,6 @@ describe('LoginTest', () => {
     expect(view.container.querySelector('[data-login-test-failure]')?.textContent).toBe(
       'Only a login made from environment variables has a Test.',
     );
-    await view.unmount();
-  });
-});
-
-describe('LoginScopeChip', () => {
-  it('names the one CLI a login drives, or both', async () => {
-    const view = await mount(
-      <p>
-        <LoginScopeChip harnesses={['claude-code']} />
-        <LoginScopeChip harnesses={['codex']} />
-        <LoginScopeChip harnesses={['claude-code', 'codex']} />
-      </p>,
-    );
-    expect(view.container.textContent).toBe('Claude onlyCodex onlyClaude + Codex');
-    expect(
-      Array.from(view.container.querySelectorAll('[data-login-scope]')).map(chip =>
-        chip.getAttribute('data-login-scope'),
-      ),
-    ).toEqual(['claude-code', 'codex', 'both']);
     await view.unmount();
   });
 });

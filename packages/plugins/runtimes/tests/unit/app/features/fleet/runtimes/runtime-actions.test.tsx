@@ -23,11 +23,11 @@ import {
 } from '../account-support.ts';
 
 /** The words a person reads for the fixture's runtimes (the stored names stay what `--agent` takes). */
-const CODEX_WORDS = 'Codex · signed in on this machine';
-const REVIEW_WORDS = 'Claude · signed in on this machine (personal) — Review profile';
-const DEFAULT_WORDS = 'Claude · signed in on this machine (personal) — Default profile';
-const AGENT_WORDS = 'Claude · signed in on this machine (personal) — Agent work profile';
-const WORK_WORDS = 'Claude · Claude.ai sign-in (work)';
+const CODEX_WORDS = 'ChatGPT';
+const REVIEW_WORDS = 'Claude · personal 3';
+const DEFAULT_WORDS = 'Claude · personal';
+const AGENT_WORDS = 'Claude · personal 2';
+const WORK_WORDS = 'Claude · work';
 
 const PROPOSE = 'POST /v1/runtimes/proposals';
 const MOVE = 'POST /v1/ferrets/:ferretId/move';
@@ -146,7 +146,6 @@ const open = async (options: TabOptions = {}) => {
       checking={false}
       onRetry={() => options.refreshes?.push('retry')}
       onRefresh={() => options.refreshes?.push('refresh')}
-      pollMs={5}
     />,
   );
   await settle();
@@ -174,9 +173,11 @@ describe('Runtime actions: the buttons', () => {
 
     // Assert
     expect(view.container.querySelectorAll('[data-runtime-card] [data-runtime-actions]')).toHaveLength(5);
-    expect(view.container.querySelector('[data-runtime-card] [data-runtime-rename]')).toBeNull();
+    // Rename is also the pencil beside the name; Remove is only in the menu.
+    expect(view.container.querySelectorAll('[data-runtime-card] [data-runtime-rename]')).toHaveLength(5);
+    expect(view.container.querySelector('[data-runtime-card] [data-runtime-remove]')).toBeNull();
     const trigger = menuButton(view.container, 'codex-default');
-    expect(trigger.getAttribute('aria-label')).toBe('Actions for codex-default');
+    expect(trigger.getAttribute('aria-label')).toBe('Actions for ChatGPT');
     expect(trigger.getAttribute('aria-haspopup')).toBe('menu');
     expect(trigger.getAttribute('aria-expanded')).toBe('false');
     const items = await openRuntimeMenu(view.container, 'codex-default');
@@ -241,8 +242,14 @@ describe('Runtime actions: the buttons', () => {
   });
 });
 
+const form = (container: ParentNode): HTMLElement =>
+  must(container.querySelector<HTMLElement>('[data-runtime-rename-form]'), 'the rename field');
+
+const save = (container: ParentNode): HTMLButtonElement =>
+  must(container.querySelector<HTMLButtonElement>('[data-runtime-rename-save]'), 'Save');
+
 describe('Runtime actions: Rename', () => {
-  it('opens prefilled with the current name, saying nothing restarts', async () => {
+  it('opens in place on the name it is shown by, with no dialog and nothing restarting', async () => {
     // Arrange
     const view = await open();
 
@@ -250,108 +257,144 @@ describe('Runtime actions: Rename', () => {
     await chooseRuntimeAction(view.container, 'codex-default', 'rename');
 
     // Assert
-    expect(text(view.container, '[data-runtime-dialog="rename"] h2')).toBe('Rename Codex · signed in on this machine');
-    expect(renameInput(view.container).value).toBe('codex-default');
-    expect(text(view.container, '[data-runtime-rename-notes]')).toContain(
-      'Running ferrets keep working — nothing restarts.',
-    );
-    expect(text(view.container, '[data-runtime-rename-notes]')).toContain('--agent codex-default still works');
-    expect(submit(view.container).disabled).toBe(true);
+    expect(view.container.querySelector('[data-runtime-dialog]')).toBeNull();
+    expect(form(view.container).getAttribute('data-runtime-rename-form')).toBe('codex-default');
+    expect(renameInput(view.container).value).toBe('ChatGPT');
+    expect(view.container.querySelector('[data-runtime-card="codex-default"] [data-runtime-row]')).toBeNull();
   });
 
-  it('checks the new name as it is typed, offering one that fits', async () => {
+  it('opens from the pencil beside the name too', async () => {
+    const view = await open();
+    await click(view.container, '[data-runtime-card="codex-default"] [data-runtime-rename]');
+    expect(renameInput(view.container).value).toBe('ChatGPT');
+  });
+
+  it('says so when the name is the name of another runtime, and will not save it', async () => {
     // Arrange
     const view = await open();
     await chooseRuntimeAction(view.container, 'codex-default', 'rename');
 
-    // Act + Assert
-    await type(renameInput(view.container), 'claude-agent');
-    expect(text(view.container, '[data-runtime-rename-problem]')).toContain(
-      'claude-agent is already a runtime on studio-mac.',
+    // Act
+    await type(renameInput(view.container), 'claude · WORK ');
+
+    // Assert
+    expect(text(view.container, '[data-runtime-rename-problem]')).toBe(
+      'claude · WORK is already the name of another runtime.',
     );
-    expect(submit(view.container).disabled).toBe(true);
+    expect(renameInput(view.container).getAttribute('aria-invalid')).toBe('true');
+    expect(save(view.container).disabled).toBe(true);
     await type(renameInput(view.container), 'My Codex');
-    expect(text(view.container, '[data-runtime-rename-problem]')).toContain('Use only letters, digits and dashes.');
-    await click(view.container, '[data-runtime-rename-suggestion]');
-    expect(renameInput(view.container).value).toBe('my-codex');
-    expect(submit(view.container).disabled).toBe(false);
-    expect(submit(view.container).textContent).toBe('Rename to my-codex');
+    expect(view.container.querySelector('[data-runtime-rename-problem]')).toBeNull();
+    expect(save(view.container).disabled).toBe(false);
+    await type(renameInput(view.container), '   ');
+    expect(save(view.container).disabled).toBe(true);
   });
 
-  it('renames through one reviewed change and follows the runtime to its new page', async () => {
+  it('keeps its own name without a change when it is saved as it was', async () => {
+    // Arrange
+    const calls: Call[] = [];
+    const view = await open({ calls });
+    await chooseRuntimeAction(view.container, 'codex-default', 'rename');
+
+    // Act
+    await interact(() => save(view.container).click());
+    await settle();
+
+    // Assert
+    expect(view.container.querySelector('[data-runtime-rename-form]')).toBeNull();
+    expect(proposed(calls)).toEqual([]);
+  });
+
+  it('saves the name as a label, on Enter or on Save, and the stored name stays what it was', async () => {
     // Arrange
     const calls: Call[] = [];
     const view = await page('codex-default', { calls, routes: { [PROPOSE]: stagedFrom, [APPLY]: COMMITTED } });
     await click(view.container, '[data-runtime-page] [data-runtime-rename]');
-    await type(renameInput(view.container), 'codex-work');
+    await type(renameInput(view.container), ' Work Codex ');
 
     // Act
-    await interact(() => submit(view.container).click());
+    await interact(() => (form(view.container) as HTMLFormElement).requestSubmit());
     await settle();
 
     // Assert
-    expect(proposed(calls)).toEqual([{ kind: 'runtime.rename', name: 'codex-default', to: 'codex-work' }]);
+    expect(proposed(calls)).toEqual([{ kind: 'runtime.label', name: 'codex-default', label: 'Work Codex' }]);
     expect(calls.some(call => call.route === APPLY_CALL)).toBe(true);
-    expect(view.container.querySelector('[data-runtime-dialog]')).toBeNull();
-    expect(window.location.hash).toBe('#machines/studio-mac/runtimes/codex-work');
+    expect(view.container.querySelector('[data-runtime-rename-form]')).toBeNull();
+    expect(window.location.hash).toBe('#machines/studio-mac/runtimes/codex-default');
   });
 
-  it('keeps the dialog open with the daemon’s refusal', async () => {
+  it('closes the field on Saving a list row and reads the machine again', async () => {
     // Arrange
-    const refusal = Object.assign(new Error('old-name is already a runtime on studio-mac. Use old-name-2?'), {
+    const calls: Call[] = [];
+    const view = await open({ calls, routes: { [PROPOSE]: stagedFrom, [APPLY]: COMMITTED } });
+    await chooseRuntimeAction(view.container, 'codex-default', 'rename');
+    await type(renameInput(view.container), 'Work Codex');
+    const reads = calls.filter(call => call.route === 'GET /v1/runtimes').length;
+
+    // Act
+    await interact(() => save(view.container).click());
+    await settle();
+
+    // Assert
+    expect(view.container.querySelector('[data-runtime-rename-form]')).toBeNull();
+    expect(calls.filter(call => call.route === 'GET /v1/runtimes').length).toBeGreaterThan(reads);
+  });
+
+  it('keeps the field open with the daemon’s refusal', async () => {
+    // Arrange
+    const refusal = Object.assign(new Error('That name is not allowed on studio-mac.'), {
       name: 'FyHttpError',
       status: 409,
       code: 'fleet_change_refused',
     });
     const view = await open({ routes: { [PROPOSE]: refusal } });
     await chooseRuntimeAction(view.container, 'codex-default', 'rename');
-    await type(renameInput(view.container), 'old-name');
+    await type(renameInput(view.container), 'Work Codex');
 
     // Act
-    await interact(() => submit(view.container).click());
+    await interact(() => save(view.container).click());
     await settle();
 
     // Assert
-    expect(view.container.querySelector('[data-runtime-dialog="rename"]')).not.toBeNull();
-    expect(view.container.querySelector('[data-runtime-dialog] [data-change-refusal]')).not.toBeNull();
+    expect(view.container.querySelector('[data-runtime-rename-form] [data-change-refusal]')).not.toBeNull();
+    await type(renameInput(view.container), 'Work Codex 2');
+    expect(view.container.querySelector('[data-runtime-rename-form] [data-change-refusal]')).toBeNull();
   });
 
-  it('R3-M1: a rolled-back rename keeps the dialog open and names the file that stayed', async () => {
+  it('R3-M1: a rolled-back rename keeps the field open and names the file that stayed', async () => {
     // Arrange
     const view = await page('codex-default', { routes: { [PROPOSE]: stagedFrom, [APPLY]: ROLLED_BACK } });
     await click(view.container, '[data-runtime-page] [data-runtime-rename]');
-    await type(renameInput(view.container), 'codex-work');
+    await type(renameInput(view.container), 'Work Codex');
 
     // Act
-    await interact(() => submit(view.container).click());
+    await interact(() => save(view.container).click());
     await settle();
 
     // Assert
-    const alert = must(view.container.querySelector('[data-runtime-dialog] [data-change-refusal]'), 'alert');
+    const alert = must(view.container.querySelector('[data-runtime-rename-form] [data-change-refusal]'), 'alert');
     expect(alert.getAttribute('role')).toBe('alert');
     expect(alert.textContent).toStartWith('This change was not applied: the fleet apply failed and was rolled back.');
     expect(alert.textContent).toContain(LANDED_FILE);
-    expect(view.container.querySelector('[data-runtime-dialog="rename"]')).not.toBeNull();
-    expect(window.location.hash).toBe('#machines/studio-mac/runtimes/codex-default');
+    expect(view.container.querySelector('[data-runtime-rename-form]')).not.toBeNull();
   });
 
-  it('R3-M1: a rollback-incomplete rename keeps the dialog open and names the paths left partly changed', async () => {
+  it('R3-M1: a rollback-incomplete rename keeps the field open and names the paths left partly changed', async () => {
     // Arrange
     const view = await page('codex-default', { routes: { [PROPOSE]: stagedFrom, [APPLY]: ROLLBACK_INCOMPLETE } });
     await click(view.container, '[data-runtime-page] [data-runtime-rename]');
-    await type(renameInput(view.container), 'codex-work');
+    await type(renameInput(view.container), 'Work Codex');
 
     // Act
-    await interact(() => submit(view.container).click());
+    await interact(() => save(view.container).click());
     await settle();
 
     // Assert
-    const said = text(view.container, '[data-runtime-dialog] [data-change-refusal]');
+    const said = text(view.container, '[data-runtime-rename-form] [data-change-refusal]');
     expect(said).toContain('needs a look');
     expect(said).toContain(UNRESTORED_PATH);
     expect(said).toContain(LANDED_FILE);
-    expect(view.container.querySelector('[data-runtime-dialog="rename"]')).not.toBeNull();
-    expect(window.location.hash).toBe('#machines/studio-mac/runtimes/codex-default');
+    expect(view.container.querySelector('[data-runtime-rename-form]')).not.toBeNull();
   });
 
   it('R3-M1: a rolled-back removal keeps the dialog open, names the file that stayed, and removes nothing from the list', async () => {
@@ -402,11 +445,15 @@ describe('Runtime actions: Rename', () => {
 
     // Act + Assert
     await chooseRuntimeAction(view.container, 'codex-default', 'rename');
-    await click(view.container, '[data-runtime-dialog-cancel]');
-    expect(view.container.querySelector('[data-runtime-dialog]')).toBeNull();
+    await click(view.container, '[data-runtime-rename-cancel]');
+    expect(view.container.querySelector('[data-runtime-rename-form]')).toBeNull();
     await chooseRuntimeAction(view.container, 'codex-default', 'rename');
-    await interact(() => pressKey(must(view.container.querySelector('[data-runtime-dialog]'), 'dialog'), 'Escape'));
-    expect(view.container.querySelector('[data-runtime-dialog]')).toBeNull();
+    await interact(() => pressKey(renameInput(view.container), 'Escape'));
+    expect(view.container.querySelector('[data-runtime-rename-form]')).toBeNull();
+    // A key that is not Escape leaves it open.
+    await chooseRuntimeAction(view.container, 'codex-default', 'rename');
+    await interact(() => pressKey(renameInput(view.container), 'a'));
+    expect(view.container.querySelector('[data-runtime-rename-form]')).not.toBeNull();
     expect(proposed(calls)).toEqual([]);
   });
 });
@@ -472,7 +519,7 @@ describe('Runtime actions: Remove', () => {
 
     // Assert
     expect(proposed(calls)).toEqual([{ kind: 'runtime.remove', name: 'codex-default' }]);
-    expect(text(view.container, '[data-runtime-dialog="remove"] h2')).toBe('Remove Codex · signed in on this machine?');
+    expect(text(view.container, '[data-runtime-dialog="remove"] h2')).toBe('Remove ChatGPT?');
     expect(text(view.container, '[data-runtime-remove-impact]')).toContain(
       '2 ferrets are running on it. They keep running, but restarting them later needs another runtime.',
     );
@@ -572,7 +619,7 @@ describe('Runtime actions: Remove', () => {
     // Assert
     expect(calls.some(call => call.route.endsWith('/apply'))).toBe(false);
     expect(text(view.container, '[data-runtime-move-failed]')).toContain(
-      '2 ferrets could not be moved, so Claude · Claude.ai sign-in (work) was not removed.',
+      '2 ferrets could not be moved, so Claude · work was not removed.',
     );
     expect(text(view.container, '[data-runtime-move-failed]')).toContain(
       'Fisher: Ferrets cannot start a ferret on another runtime yet.',
@@ -666,7 +713,7 @@ describe('Runtime actions: Remove', () => {
     // Assert
     expect(calls.some(call => call.route.endsWith('/apply'))).toBe(false);
     expect(text(view.container, '[data-runtime-move-failed]')).toContain(
-      'One ferret could not be moved, so Claude · Claude.ai sign-in (work) was not removed.',
+      'One ferret could not be moved, so Claude · work was not removed.',
     );
     expect(text(view.container, '[data-runtime-move-failed]')).toContain('Otter');
     expect(submit(view.container).textContent).toBe(`Remove ${WORK_WORDS}`);
@@ -820,34 +867,27 @@ describe('Runtime actions: two accounts of one kind (O9-5)', () => {
     [APPLY]: COMMITTED,
   });
 
-  it('heads Rename and Remove with the account each runtime belongs to, so the two cannot be mixed up', async () => {
+  it('names each runtime of two accounts of one kind apart in Rename and in Remove, so the two cannot be mixed up', async () => {
     const view = await open({ routes: two(['kirin@one.example', 'kirin@two.example']) });
 
     await chooseRuntimeAction(view.container, 'claude-you', 'rename');
-    expect(text(view.container, '[data-runtime-dialog="rename"] h2')).toBe(
-      'Rename Claude · signed in on this machine — kirin@one.example',
-    );
-    await click(view.container, '[data-runtime-dialog-cancel]');
+    const first = renameInput(view.container).value;
+    await click(view.container, '[data-runtime-rename-cancel]');
 
     await chooseRuntimeAction(view.container, 'claude-you-2', 'rename');
-    expect(text(view.container, '[data-runtime-dialog="rename"] h2')).toBe(
-      'Rename Claude · signed in on this machine — kirin@two.example',
-    );
-    await click(view.container, '[data-runtime-dialog-cancel]');
+    const second = renameInput(view.container).value;
+    await click(view.container, '[data-runtime-rename-cancel]');
+    expect(second).not.toBe(first);
 
     await chooseRuntimeAction(view.container, 'claude-you-2', 'remove');
-    expect(text(view.container, '[data-runtime-dialog="remove"] h2')).toBe(
-      'Remove Claude · signed in on this machine — kirin@two.example?',
-    );
-    expect(submit(view.container).textContent).toBe('Remove Claude · signed in on this machine — kirin@two.example');
+    expect(text(view.container, '[data-runtime-dialog="remove"] h2')).toBe(`Remove ${second}?`);
+    expect(submit(view.container).textContent).toBe(`Remove ${second}`);
   });
 
-  it('falls back to each runtime’s own name when both are the same account', async () => {
+  it('tells two runtimes of the same account apart by a number', async () => {
     const view = await open({ routes: two(['kirin@one.example', 'kirin@one.example']) });
 
     await chooseRuntimeAction(view.container, 'claude-you-2', 'remove');
-    expect(text(view.container, '[data-runtime-dialog="remove"] h2')).toBe(
-      'Remove Claude · signed in on this machine — claude-you-2?',
-    );
+    expect(text(view.container, '[data-runtime-dialog="remove"] h2')).toBe('Remove Claude 2?');
   });
 });

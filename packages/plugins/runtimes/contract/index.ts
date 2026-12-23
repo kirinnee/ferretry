@@ -14,6 +14,7 @@ import {
 } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import { FerretsPort, HarnessKeySchema, RUNTIME_CHANNELS } from '@ferretry/core-ferrets/contract';
+import { RuntimeLabelSchema } from './label.ts';
 import { configDef } from './config-def.ts';
 import {
   ITEM_NAME_PATTERN,
@@ -38,6 +39,7 @@ export * from './codex-launch.ts';
 export * from './display-name.ts';
 export * from './component-source.ts';
 export * from './harness-kit.ts';
+export * from './label.ts';
 export * from './harness-words.ts';
 export * from './homes.ts';
 export * from './host-mcp.ts';
@@ -90,6 +92,8 @@ export const RuntimeSummarySchema = z.strictObject({
   disabled: z.strictObject({ reason: z.string().optional(), until: InstantSchema.optional() }).optional(),
   /** The runtime file's `channel` key, left out when the file says nothing (`default`). A harness that picks its route per runtime reads it. */
   channel: z.enum(RUNTIME_CHANNELS).optional(),
+  /** The runtime file's `label`: the name the owner gave it, shown in place of the id. A start may name a runtime by it. */
+  label: RuntimeLabelSchema.optional(),
 });
 export type RuntimeSummary = z.infer<typeof RuntimeSummarySchema>;
 

@@ -24,6 +24,7 @@ import {
   type DisableTarget,
   enableChange,
   KEEPS_RUNNING,
+  offBriefly,
   offHeadline,
   REASON_LIMIT,
   reasonProblem,
@@ -46,7 +47,9 @@ export interface DisableSwitchProps {
   readonly onChanged: () => unknown;
   /** Supplied in tests. */
   readonly now?: () => number;
-  /** In a list row: the hints stay on the page and in the form. */
+  /** What the target is called on screen; its stored name when left out. */
+  readonly shown?: string;
+  /** In a list row: one line at most (why it is off, or when it comes back); the rest stays on the page and in the form. */
   readonly compact?: boolean;
   /** Class names for the details block. */
   readonly className?: string;
@@ -56,7 +59,7 @@ export interface DisableSwitchProps {
   readonly children?: (parts: DisableSwitchParts) => ReactNode;
 }
 
-export interface DisableSwitchParts {
+interface DisableSwitchParts {
   /** The small switch itself: put it in the header row, right-aligned beside the name. */
   readonly toggle: ReactNode;
   /** Everything else, only when there is something to say: the off note, the lock, an error, the form. */
@@ -79,6 +82,7 @@ export function DisableSwitch({
   changes,
   onChanged,
   now,
+  shown,
   compact = false,
   className,
   title,
@@ -92,6 +96,7 @@ export function DisableSwitch({
   const [date, setDate] = useState('');
   const [failed, setFailed] = useState<string | null>(null);
   const name = targetName(target);
+  const called = shown ?? name;
   const off = disabled !== undefined;
   const lockedToLogin = off && switchOwner(target, disabled) === 'login';
   const refusal = runtimeActionRefusal(changes.authority);
@@ -137,7 +142,7 @@ export function DisableSwitch({
         type="button"
         role="switch"
         aria-checked={!off}
-        aria-label={`${name}: ${off ? 'off' : 'on'} for new starts`}
+        aria-label={`${called}: ${off ? 'off' : 'on'} for new starts`}
         {...(off ? { 'aria-describedby': `${id}-note` } : {})}
         disabled={!online || lockedToLogin || refusal !== null || switching.pending}
         aria-busy={switching.pending || undefined}
@@ -174,7 +179,11 @@ export function DisableSwitch({
 
   const details = (
     <div className={cn('relative flex min-w-0 flex-col gap-1', className)} data-disable-details={name}>
-      {off ? (
+      {off && compact && !lockedToLogin ? (
+        <span id={`${id}-note`} className="min-w-0 text-cell text-muted" data-disable-note="">
+          {offBriefly(disabled) ?? <span className="sr-only">Switched off</span>}
+        </span>
+      ) : off ? (
         <span id={`${id}-note`} className="min-w-0 text-meta leading-base text-muted" data-disable-note="">
           <span className="block" data-disable-headline="">
             {offHeadline(target, disabled, login?.id ?? '')}
@@ -269,7 +278,7 @@ export function DisableSwitch({
             busy={changes.busy}
             busyLabel="Switching off…"
             refusal={changes.refusal}
-            submitLabel={`Switch off ${name}`}
+            submitLabel={`Switch off ${called}`}
             disabled={!online || until.kind === 'problem' || why !== null}
             onSubmit={() => void submit()}
           >

@@ -259,17 +259,94 @@ describe('runtime.remove', () => {
     should(unknown.model.runtimes.second).be.undefined();
     should(unknown.consequences).eql([
       'Running sessions of it keep going until they end. Its past sessions stay in history.',
+      'Ferretry will not make one for this login again; add one any time.',
     ]);
     should(derive({ kind: 'runtime.remove', name: 'second' }, { runningOn: [] }).consequences).eql([
       'Nothing is running on it. Its past sessions stay in history.',
+      'Ferretry will not make one for this login again; add one any time.',
     ]);
     const one = { id: 's1' } as never;
     should(derive({ kind: 'runtime.remove', name: 'second' }, { runningOn: [one] }).consequences).eql([
       '1 ferret is running on it. It keeps running, but restarting it later needs another runtime. Its past sessions stay in history.',
+      'Ferretry will not make one for this login again; add one any time.',
     ]);
     should(derive({ kind: 'runtime.remove', name: 'second' }, { runningOn: [one, one] }).consequences).eql([
       '2 ferrets are running on it. They keep running, but restarting them later needs another runtime. Its past sessions stay in history.',
+      'Ferretry will not make one for this login again; add one any time.',
     ]);
+  });
+
+  it('should keep the login off the derived list only when no runtime somebody made is left on it', () => {
+    const sibling = modelOf({
+      runtimes: {
+        'claude-default': { credential: 'claude-a', profile: 'plain' },
+        one: { credential: 'claude-b', profile: 'plain' },
+        two: { credential: 'claude-b', profile: 'plain' },
+      },
+    });
+    const first = derive({ kind: 'runtime.remove', name: 'one' }, {}, sibling);
+    should(first.model.machine.withoutRuntime).be.undefined();
+    should(first.consequences.join(' ')).not.match(/will not make one/);
+    // The other one on the login was derived (no file holds it), so nobody made one: the login is listed.
+    const derivedOther = derive(
+      { kind: 'runtime.remove', name: 'one' },
+      { derivedRuntimes: new Set(['two']) },
+      sibling,
+    );
+    should(derivedOther.model.machine.withoutRuntime).eql(['claude-b']);
+    // A derived one is always listed, and a login already listed is not listed twice.
+    const derivedOne = derive({ kind: 'runtime.remove', name: 'two' }, { derivedRuntimes: new Set(['two']) }, sibling);
+    should(derivedOne.model.machine.withoutRuntime).eql(['claude-b']);
+    const listed = modelOf({
+      machine: { defaultRuntime: 'claude-default', withoutRuntime: ['claude-b'] },
+      runtimes: {
+        'claude-default': { credential: 'claude-a', profile: 'plain' },
+        one: { credential: 'claude-b', profile: 'plain' },
+      },
+    } as never);
+    should(derive({ kind: 'runtime.remove', name: 'one' }, {}, listed).model.machine.withoutRuntime).eql(['claude-b']);
+  });
+
+  it('should take the login off the list when a runtime is added on it, or the login is removed', () => {
+    const listed = modelOf({
+      machine: { defaultRuntime: 'claude-default', withoutRuntime: ['claude-b', 'codex-a'] },
+    } as never);
+    should(
+      derive(
+        {
+          kind: 'runtime.put',
+          name: 'fresh',
+          create: true,
+          addAnother: true,
+          credential: 'claude-b',
+          profile: 'plain',
+        },
+        {},
+        listed,
+      ).model.machine.withoutRuntime,
+    ).eql(['codex-a']);
+    should(
+      derive(
+        {
+          kind: 'runtime.put',
+          name: 'fresh',
+          create: true,
+          addAnother: true,
+          credential: 'codex-a',
+          profile: 'codex-only',
+        },
+        {},
+        listed,
+      ).model.machine.withoutRuntime,
+    ).eql(['claude-b']);
+    // Editing a runtime already on the login leaves the list alone.
+    should(
+      derive(
+        { kind: 'runtime.put', name: 'second', create: false, credential: 'claude-b', profile: 'plain' },
+        {},
+        listed,
+      ).model.machine.withoutRuntime,
+    ).eql(['claude-b', 'codex-a']);
   });
 
   it('should refuse a runtime that is not there and the machine default', () => {

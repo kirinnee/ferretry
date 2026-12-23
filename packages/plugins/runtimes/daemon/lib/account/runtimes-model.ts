@@ -72,6 +72,8 @@ export interface RuntimesFiles {
   readonly modelSets: ReadonlyMap<string, ModelSetFile>;
   /** `runtimes.yaml`, or `undefined` when it does not exist. */
   readonly settings: RuntimesFile | undefined;
+  /** The logins the person set another tool up on, when `runtimes` leaves that tool's files out. Absent: none. */
+  readonly loginsOfOtherTools?: ReadonlySet<string> | undefined;
   /** Logins' safe facts: never a token and never a `${secret:NAME}` template. */
   readonly logins: readonly LoginView[];
   /** The environment logins' variable templates by login id; `undefined` when Logins could not give them. */
@@ -154,6 +156,8 @@ export interface RuntimesModel {
    */
   readonly derived: {
     readonly runtimes: ReadonlySet<string>;
+    /** Those of them nobody chose: the person set up another tool on the login, and it is not the saved default (no list shows it). */
+    readonly notChosen: ReadonlySet<string>;
     readonly profiles: ReadonlySet<string>;
     /** The model a runtime of this login and harness is pinned to (or would be pinned to now). */
     readonly pinnedModelOf: (login: string, harness: HarnessKind) => string | undefined;
@@ -275,6 +279,7 @@ function runtimeOf(file: RuntimeFile): Runtime {
     ...(file.disabled === undefined ? {} : { disabled: file.disabled }),
     ...(file.compactAt === undefined ? {} : { compactAt: file.compactAt }),
     ...(file.channel === undefined ? {} : { channel: file.channel }),
+    ...(file.label === undefined ? {} : { label: file.label }),
     ...(file.namedByOwner === undefined ? {} : { namedByOwner: true }),
     ...(file.clonedFromKey === undefined ? {} : { clonedFromKey: file.clonedFromKey }),
   } as Runtime;
@@ -319,7 +324,11 @@ export function assembleRuntimesModel(explicit: RuntimesFiles): RuntimesModel {
   // A ready login with no runtime of its own has one derived beside the files (`derived-runtimes.ts`); the files win.
   const loginOf = new Map(explicit.logins.map(login => [login.id as string, login]));
   const launch = launchOf(explicit);
-  const derived = deriveRuntimes({ ...explicit, ...(launch === undefined ? {} : { launch }) });
+  const derived = deriveRuntimes({
+    ...explicit,
+    ...(launch === undefined ? {} : { launch }),
+    withoutRuntime: explicit.settings?.withoutRuntime,
+  });
   const files: RuntimesFiles = {
     ...explicit,
     runtimes: withDerived(explicit.runtimes, derived.runtimes),
@@ -430,6 +439,7 @@ export function assembleRuntimesModel(explicit: RuntimesFiles): RuntimesModel {
     machine: {
       ...(defaultRuntime === undefined ? {} : { defaultRuntime }),
       ...(files.settings?.autoResume === undefined ? {} : { autoResume: files.settings.autoResume }),
+      ...(files.settings?.withoutRuntime === undefined ? {} : { withoutRuntime: [...files.settings.withoutRuntime] }),
       ...(files.settings?.browserPorts === undefined ? {} : { browserPorts: files.settings.browserPorts }),
       ...(files.settings?.browserFirewallFailure === undefined
         ? {}
@@ -464,6 +474,15 @@ export function assembleRuntimesModel(explicit: RuntimesFiles): RuntimesModel {
     firstSeen: derived.firstSeen,
     derived: {
       runtimes: new Set(derived.runtimes.keys()),
+      notChosen: new Set(
+        [...derived.runtimes].flatMap(([name, file]) =>
+          name !== saved &&
+          (files.loginsOfOtherTools?.has(file.login) === true ||
+            [...explicit.runtimes.values()].some(own => own.login === file.login))
+            ? [name]
+            : [],
+        ),
+      ),
       profiles: new Set(derived.profiles.keys()),
       pinnedModelOf: (login, harness) => {
         const view = loginOf.get(login);

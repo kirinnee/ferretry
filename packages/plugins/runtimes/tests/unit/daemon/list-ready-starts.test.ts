@@ -90,15 +90,20 @@ class ToolFerrets extends FakeFerrets {
   }
 }
 
-async function world(tools: readonly string[] = []) {
+/** `fresh`: a new install with only these keys, so nothing but the key's own tool was chosen by anybody. */
+async function world(tools: readonly string[] = [], fresh = false, saved?: string) {
   const logins = fakeLogins([
     ...tools.map(tool => sampleLogin(keyOf(tool), { store: 'environment', harnesses: ['claude-code', tool] })),
-    sampleLogin('claude-you', { store: 'ferretry' }),
-    sampleLogin('claude-two', { store: 'ferretry' }),
-    sampleLogin('claude-three', { store: 'ferretry' }),
-    sampleLogin('codex-main', { harness: 'codex', harnesses: ['codex'], store: 'ferretry' }),
-    sampleLogin('zai-glm', { store: 'environment', harnesses: ['claude-code'] }),
-    sampleLogin('both-key', { store: 'environment', harnesses: ['claude-code', 'codex'] }),
+    ...(fresh
+      ? []
+      : [
+          sampleLogin('claude-you', { store: 'ferretry' }),
+          sampleLogin('claude-two', { store: 'ferretry' }),
+          sampleLogin('claude-three', { store: 'ferretry' }),
+          sampleLogin('codex-main', { harness: 'codex', harnesses: ['codex'], store: 'ferretry' }),
+          sampleLogin('zai-glm', { store: 'environment', harnesses: ['claude-code'] }),
+          sampleLogin('both-key', { store: 'environment', harnesses: ['claude-code', 'codex'] }),
+        ]),
   ]);
   logins.setTemplates([
     ...tools.map(tool => ENV(keyOf(tool), 'claude-code')),
@@ -130,17 +135,22 @@ async function world(tools: readonly string[] = []) {
     },
     gate: Object.assign(new StandInAdmission(() => ownerStanding())),
     config: {
+      ...(saved === undefined ? {} : { 'runtimes.yaml': { defaultRuntime: saved } }),
       runtimes: {
         ...Object.fromEntries(
           tools.map(tool => [`on-${tool}`, { harness: tool, login: keyOf(tool), profile: 'plain' }]),
         ),
-        'claude-default': { login: 'claude-you', profile: 'default' },
-        // A runtime whose tool is not installed on this machine (only claude is).
-        'codex-work': { login: 'codex-main', profile: tools.length === 0 ? 'default' : 'codex' },
-        // A runtime whose name is not its login's.
-        'claude-zai-glm': { login: 'zai-glm', profile: 'default' },
-        // A runtime file that names its harness: a start asks its login whether that harness may spend it.
-        'claude-pinned': { login: 'claude-three', harness: 'claude-code', profile: 'default' },
+        ...(fresh
+          ? {}
+          : {
+              'claude-default': { login: 'claude-you', profile: 'default' },
+              // A runtime whose tool is not installed on this machine (only claude is).
+              'codex-work': { login: 'codex-main', profile: tools.length === 0 ? 'default' : 'codex' },
+              // A runtime whose name is not its login's.
+              'claude-zai-glm': { login: 'zai-glm', profile: 'default' },
+              // A runtime file that names its harness: a start asks its login whether that harness may spend it.
+              'claude-pinned': { login: 'claude-three', harness: 'claude-code', profile: 'default' },
+            }),
       },
       profiles: {
         plain: { contents: [] },
@@ -196,6 +206,42 @@ test('over every harness: a key another tool also spends keeps its Claude runtim
     expect.arrayContaining(['claude-default', 'codex-work', ...TOOLS.flatMap(tool => [keyOf(tool), `on-${tool}`])]),
   );
   expect(await refusedReady(host, source)).toEqual([]);
+});
+
+/** The default as a start takes it (no runtime named) and as the machine page shows it. */
+const defaults = async ({ host, source }: Awaited<ReturnType<typeof world>>) => {
+  const named = await source.defaultRuntime?.();
+  const started = named === undefined ? undefined : await source.resolve(named);
+  const machine = (await host.request('GET', '/v1/runtimes/machine')).json<{ defaultRuntime: string | null }>();
+  return { started: started?.ok === true ? named : started?.sentence, shown: machine.defaultRuntime };
+};
+
+test('the tool a person chose for a key is the default, never the Claude runtime made from the same key', async () => {
+  // The owner's fresh install: one GLM key, set up on Ferretry's own tool, and Claude Code came up as the default.
+  expect(await defaults(await world(['ferretry-strict'], true))).toEqual({
+    started: 'on-ferretry-strict',
+    shown: 'on-ferretry-strict',
+  });
+});
+
+test('a default the person saved stays, and a key with no chosen tool still has its made runtime as the default', async () => {
+  expect(await defaults(await world(['dsh'], true, keyOf('dsh')))).toEqual({
+    started: keyOf('dsh'),
+    shown: keyOf('dsh'),
+  });
+  expect(await defaults(await world(['dsh'], true, 'on-dsh'))).toEqual({ started: 'on-dsh', shown: 'on-dsh' });
+  expect(await defaults(await world())).toEqual({ started: 'claude-default', shown: 'claude-default' });
+});
+
+test('a saved default that is gone counts as none: the chosen tool, and claude-default on whatever tool it runs in', async () => {
+  const gone = await world(['ferretry-strict'], true, 'no-longer-here');
+  expect(await defaults(gone)).toEqual({ started: 'on-ferretry-strict', shown: 'on-ferretry-strict' });
+  gone.host.setConfig('runtimes', {
+    'claude-default': { harness: 'ferretry-strict', login: keyOf('ferretry-strict'), profile: 'plain' },
+  });
+  expect(await defaults(gone)).toEqual({ started: 'claude-default', shown: 'claude-default' });
+  gone.host.setConfig('runtimes.yaml', {});
+  expect(await defaults(gone)).toEqual({ started: 'claude-default', shown: 'claude-default' });
 });
 
 test('a login that went away since the last read is not listed ready, and every ready runtime still starts', async () => {

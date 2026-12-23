@@ -196,7 +196,7 @@ describe('the runtime picker in the composer row', () => {
     expect(chip.getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('says in plain words which runtime the ferret runs on, never its stored name', async () => {
+  it('says in plain words which runtime the ferret runs on, by its name and never its stored one', async () => {
     const root = await draw(daemon(true).client);
     await interact(() => must(root.querySelector<HTMLElement>('[data-runtime-chip="model"]'), 'the chip').click());
     await settleUntil(
@@ -204,9 +204,7 @@ describe('the runtime picker in the composer row', () => {
       () => `the popover named the runtime; drew: ${popover()?.textContent ?? ''}`,
       interact,
     );
-    expect(popover()?.querySelector('[data-runtime-runs-on]')?.textContent).toBe(
-      'Runs on Claude · signed in on this machine',
-    );
+    expect(popover()?.querySelector('[data-runtime-runs-on]')?.textContent).toBe('Runs on Claude Code login');
   });
 
   it('says plainly that a runtime the roster no longer has is gone, while the ferret keeps running', async () => {

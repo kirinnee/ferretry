@@ -95,6 +95,16 @@ export const disabledDetail = (disabled: Disabled): string => {
   return why === '' ? until : `${why.replace(/[.!?]$/, '')}. ${until}`;
 };
 
+/** The same as one line for a list row: the reason, when it comes back, or nothing when the switch already says it all. */
+export const offBriefly = (disabled: Disabled): string | undefined => {
+  const parts = [
+    disabled.reason?.replace(/[.!?]$/, ''),
+    disabled.until === undefined ? undefined : `back on ${untilWords(disabled.until)}`,
+  ].filter(part => part !== undefined && part !== '');
+  const said = parts.join(', ');
+  return said === '' ? undefined : `${said.charAt(0).toUpperCase()}${said.slice(1)}`;
+};
+
 /** Said wherever a switch-off is offered or shown: what it does NOT do. */
 export const KEEPS_RUNNING =
   'Nothing is stopped. Ferrets already on it keep going; move one onto another runtime from its page.';

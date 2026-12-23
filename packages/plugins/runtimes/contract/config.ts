@@ -7,6 +7,7 @@
 import { RUNTIME_CHANNELS } from '@ferretry/core-ferrets/contract';
 import { InstantSchema, ITEM_NAME_PATTERN, NonEmptyStringSchema } from '@ferretry/std';
 import { z } from 'zod';
+import { RuntimeLabelSchema } from './label.ts';
 import { BrowserFirewallFailureSchema, BrowserPortsSettingSchema } from './wire/shared.ts';
 
 /**
@@ -111,6 +112,11 @@ export const RuntimesFileSchema = z.strictObject({
    * Not a loosening: it can only make a start stricter.
    */
   browserFirewallFailure: BrowserFirewallFailureSchema.optional(),
+  /**
+   * Logins whose runtime the owner removed: nothing is derived for them again until a runtime is added on one.
+   * Left out or empty = Ferretry derives a runtime for every ready login with none, as before.
+   */
+  withoutRuntime: z.array(LoginRefSchema).optional(),
 });
 export type RuntimesFile = z.infer<typeof RuntimesFileSchema>;
 
@@ -130,6 +136,8 @@ export const RuntimeFileSchema = z.strictObject({
    * Not a loosening: same login, same spend, same approvals.
    */
   channel: z.enum(RUNTIME_CHANNELS).optional(),
+  /** The name shown for this runtime, as the owner typed it. The file name stays its id. */
+  label: RuntimeLabelSchema.optional(),
   /** Set when the owner typed this runtime's name (not one an import or the app made); it is then shown as typed. */
   namedByOwner: z.literal(true).optional(),
   /** The source's origin key for this runtime, set by Clone: how a repeat copy finds it again. */
