@@ -161,7 +161,7 @@ export class GenericRuntimes {
   constructor(
     private readonly deps: {
       readonly kernel: KernelPorts;
-      readonly ferrets: Pick<FerretsApi, 'harnesses' | 'harnessFacts' | 'harnessRuntime'>;
+      readonly ferrets: Pick<FerretsApi, 'harnesses' | 'harnessFacts' | 'harnessRuntime' | 'rereadHarnessInstall'>;
       readonly logins: Pick<LoginsApi, 'list' | 'get' | 'launchRefusal'>;
     },
   ) {
@@ -1108,7 +1108,7 @@ export class GenericRuntimes {
         },
         installTools: async (request, governance) => {
           const generic = request.harnesses.filter(key => supportedKindOfKey(key) === undefined);
-          if (generic.length === 0) return await this.installWithSteps(base, request, governance);
+          if (generic.length === 0) return await this.seenByAll(await this.installWithSteps(base, request, governance));
           const registrations = generic.map(key => this.require(key));
           const plans = await Promise.all(
             registrations.map(async item =>
@@ -1199,13 +1199,19 @@ export class GenericRuntimes {
                 ...(await this.installWithSteps(base, { ...request, harnesses: accountHarnesses }, governance))
                   .outcomes,
               );
-            return { outcomes };
+            return await this.seenByAll({ outcomes });
           } finally {
             if (began) this.#progress.end();
           }
         },
       }),
     };
+  }
+  /** Ferrets reads each tool that is here now again before the answer goes out: its held reading would tell the next page "missing" once more. */
+  private async seenByAll(result: ToolInstallResult): Promise<ToolInstallResult> {
+    const here = result.outcomes.filter(outcome => outcome.outcome !== 'failed');
+    await Promise.all(here.map(outcome => this.deps.ferrets.rereadHarnessInstall?.(outcome.harness)));
+    return result;
   }
   /**
    * Claude Code and Codex: the installer's own steps feed the same progress the page reads for every other tool (waiting with the

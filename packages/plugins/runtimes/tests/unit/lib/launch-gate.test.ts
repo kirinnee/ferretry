@@ -7,7 +7,7 @@
 import { describe, it } from 'bun:test';
 import { LaunchPartsRefusal, type LaunchSpec, type StartDecideInput } from '@ferretry/core-ferrets/contract';
 import should from 'should';
-import { LaunchGate, type RuntimeLaunchFactsSource } from '../../../daemon/lib/launch-gate.ts';
+import { factsByFormerName, LaunchGate, type RuntimeLaunchFactsSource } from '../../../daemon/lib/launch-gate.ts';
 import { FleetManifestUnreadableError } from '../../../daemon/lib/manifest-reading.ts';
 
 const FACTS = {
@@ -299,5 +299,67 @@ describe('LaunchGate.parts: the organisation type of the login a launch spends (
     await launch.decide(input());
 
     should(await launch.parts.parts(spec({ login: 'a' }))).deepEqual(AUTO_ON_1M);
+  });
+});
+
+describe('LaunchGate.parts: the models a key login’s Claude asks for', () => {
+  const PINNED = {
+    ...FACTS,
+    modelEnv: { ANTHROPIC_MODEL: 'deepseek-flash[1m]', ANTHROPIC_DEFAULT_HAIKU_MODEL: 'deepseek-flash' },
+  };
+  const partsOf = async (more: Partial<LaunchSpec> = {}) => {
+    const checked = gate(PINNED);
+    await checked.decide(input());
+    return (await checked.parts.parts(spec(more))).filter(part => part.kind === 'env');
+  };
+
+  it('should give every launch the company’s own names, so nothing in Claude asks it for a Claude model', async () => {
+    should(await partsOf()).eql([{ kind: 'env', env: PINNED.modelEnv }]);
+  });
+
+  it('should give the same names beside a chosen model: Claude Code’s own flag wins over them', async () => {
+    should(await partsOf({ model: 'deepseek-v4-pro' })).eql([{ kind: 'env', env: PINNED.modelEnv }]);
+  });
+
+  it('should keep a resumed conversation on the model it was switched to, and nothing it does not serve', async () => {
+    const LISTED = { ...PINNED, windows: { models: [{ id: 'deepseek-flash[1m]' }, { id: 'deepseek-v4-pro[1m]' }] } };
+    const modelOf = async (lastModel: () => Promise<string | undefined>, more: Partial<LaunchSpec>) => {
+      const checked = new LaunchGate({ source: { facts: async () => LISTED }, lastModel });
+      await checked.decide(input({ by: 'resume' }));
+      const env = (await checked.parts.parts(spec(more))).find(part => part.kind === 'env');
+      return env?.kind === 'env' ? env.env.ANTHROPIC_MODEL : undefined;
+    };
+    const resumed = { harnessConversation: 'c1' };
+
+    should(await modelOf(async () => 'deepseek-v4-pro', resumed)).equal('deepseek-v4-pro[1m]');
+    should(await modelOf(async () => 'claude-opus-5-5', resumed)).equal('deepseek-flash[1m]');
+    should(await modelOf(async () => Promise.reject(new Error('unread')), resumed)).equal('deepseek-flash[1m]');
+    should(await modelOf(async () => undefined, resumed)).equal('deepseek-flash[1m]');
+    // A new conversation has no earlier model.
+    should(await modelOf(async () => 'deepseek-v4-pro', {})).equal('deepseek-flash[1m]');
+  });
+
+  it('should add nothing for a login that pins none', async () => {
+    const checked = gate(FACTS);
+    await checked.decide(input());
+    should((await checked.parts.parts(spec())).some(part => part.kind === 'env')).be.false();
+  });
+});
+
+describe('factsByFormerName', () => {
+  const published: RuntimeLaunchFactsSource = { facts: async name => (name === 'now' ? FACTS : undefined) };
+
+  it('should find a runtime by the name it had before, asking for its name only when nothing has the one given', async () => {
+    const asked: string[] = [];
+    const source = factsByFormerName(published, async name => {
+      asked.push(name);
+      return { before: 'now', same: 'same' }[name];
+    });
+
+    should(await source.facts('now')).equal(FACTS);
+    should(asked).eql([]);
+    should(await source.facts('before')).equal(FACTS);
+    should(await source.facts('same')).be.undefined();
+    should(await source.facts('gone')).be.undefined();
   });
 });

@@ -3,6 +3,7 @@ import { claudeRuntimesKit } from '../../../../claude-code/daemon/lib/runtimes-k
 import { codexRuntimesKit } from '../../../../codex/daemon/lib/runtimes-kit/index.ts';
 import { definePlugin, implementDaemon, type DaemonImplementation } from '@ferretry/kernel/manifest';
 import type {
+  FerretsApi,
   HarnessFacts,
   HarnessRuntimeDescriptor,
   HarnessRuntimeModels,
@@ -174,6 +175,13 @@ async function fixture(
     }
   }
   const ferrets = new RegisteredFerrets();
+  const reread: string[] = [];
+  const seen: Pick<FerretsApi, 'rereadHarnessInstall'> = {
+    rereadHarnessInstall: async name => {
+      reread.push(name);
+    },
+  };
+  Object.assign(ferrets, seen);
   const logins = fakeLogins([
     sampleLogin('key', {
       store: 'environment',
@@ -292,6 +300,7 @@ async function fixture(
     runtime,
     facts,
     spawns,
+    reread,
     start,
     proposal,
     apply,
@@ -763,6 +772,8 @@ test('installation comes only from the registered descriptor and verifies the re
   const again = await f.host.request('POST', '/v1/runtimes/machine/tools/install', { body: { harnesses: ['fourth'] } });
   expect(again.json()).toMatchObject({ outcomes: [{ harness: 'fourth', outcome: 'already-installed' }] });
   expect(f.spawns).toEqual(['/fixture/bin/npm']);
+  // Ferrets was asked to look again each time the tool turned out to be here: the next page is not told "missing".
+  expect(f.reread).toEqual(['fourth', 'fourth']);
 });
 
 test('ONE install lock for every tool: while any install runs a second one is refused (409), whichever tool, and only one installer ran', async () => {
@@ -868,6 +879,7 @@ test('Codex too: the installer’s own steps reach the progress route (waiting w
   });
   finish();
   await running;
+  expect(f.reread).toEqual(['codex']);
   expect(assembled.installProgress?.()).toEqual({
     running: false,
     items: [{ harness: 'codex', how: 'Runs npm install -g @openai/codex.', stage: 'done' }],

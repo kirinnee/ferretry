@@ -176,6 +176,19 @@ describe('a helper start in the lead’s chat', () => {
     expect(lines(task)).toContain('decided by you');
   });
 
+  test('a start nobody said who decided names no decider, and falls back to the command for the runtime', async () => {
+    const printed: PackStartOutcome = {
+      outcome: 'started',
+      id: 'mvnadia-1',
+      name: 'nadia',
+      model: 'claude-opus-5-5',
+      attempts: [],
+    };
+    const task = await show(start({ progress: { state: 'done', value: printed } }));
+    expect(lines(task).join(' ')).not.toContain('decided by');
+    expect(lines(task)).toContain('claude-auto-work · claude-opus-5-5 · effort high');
+  });
+
   test('folds a collected result INTO the card, in every state a wait can be in', async () => {
     const cases: Array<[PackStartCall['collected'], string, string[]]> = [
       [{ state: 'running' }, 'Waiting for its result…', []],

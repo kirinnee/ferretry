@@ -1,5 +1,10 @@
 import type { CauseActor, CauseRecord } from '../../../contract/causes.ts';
-import { endedWhy as sharedEndedWhy, type FerretLiveRead, type FerretSummary } from '../../../contract/index.ts';
+import {
+  endedWhy as sharedEndedWhy,
+  type FerretLiveRead,
+  type FerretSummary,
+  ferretHeadline,
+} from '../../../contract/index.ts';
 import type { ICellColour } from './ports.ts';
 
 /** The one state a ferret leaves only by a resume; `ps` hides it unless asked for everything. */
@@ -11,21 +16,6 @@ export function displayName(callsign: string): string {
     .split('-')
     .map(part => part.charAt(0).toUpperCase() + part.slice(1))
     .join('-');
-}
-
-function headline(view: FerretSummary): string {
-  return [
-    `${view.name} (${view.id})`,
-    view.state,
-    view.harness,
-    view.runtime === undefined ? '' : `runtime=${view.runtime}`,
-    view.login === undefined ? '' : `login=${view.login}`,
-    view.pack === undefined ? '' : `pack=${view.pack}`,
-    view.parent === undefined ? '' : `parent=${view.parent}`,
-    view.role,
-  ]
-    .filter(part => part !== '')
-    .join('  ');
 }
 
 /**
@@ -158,7 +148,7 @@ export function renderFerret(
   causes?: readonly CauseRecord[],
 ): string[] {
   return [
-    headline(view),
+    ferretHeadline(view),
     `  ${view.folder ?? `${view.machineFolder ?? ''} on a linked machine`}`,
     `  ${view.state} since ${view.stateAt}; started ${view.createdAt}`,
     ...detailLines(view, live),

@@ -60,6 +60,9 @@ import {
   questionAnswerApi,
 } from '../questions/question-form.tsx';
 import { QuestionDrawer, questionTopic } from '../questions/question-drawer.tsx';
+import { askedCallsOf } from './asked-calls.ts';
+import { pendingCardId } from '../questions/question-pick-model.ts';
+import { QuestionPickContext, type QuestionPickRequest, type QuestionPickValue } from '../questions/question-pick.tsx';
 import { ChatSearch, type ChatSearchPort } from '../search/chat-search.tsx';
 import { displayCallsign, isRecordedHarness } from '@ferretry/core-ferrets/contract';
 import { usePaneActivity } from '../transcript/live-activity.tsx';
@@ -336,6 +339,34 @@ export function SessionChatPage({
   const busy = turn === 'working' || (turn === null && statusLive);
   const question = TERMINAL_STATUSES.has(session.state.status) ? null : (asked ?? null);
   const awaitingAnswer = question !== null || session.state.status === 'awaiting_question';
+  // A press on a choice in the transcript's open card: PICKED in the form below, never sent. Only the pending question
+  // (the same tool-use id) on a ferret this device may answer is pressable; anything else gets no value, so no card button.
+  const [pickRequest, setPickRequest] = useState<QuestionPickRequest | null>(null);
+  const pickSeq = useRef(0);
+  // The press names the PENDING question's own id (the card's call id only says which card may be pressed).
+  const pickChoice = useCallback(
+    (index: number, label: string) => {
+      if (question === null || !canControl) return;
+      pickSeq.current += 1;
+      setPickRequest({ seq: pickSeq.current, toolUseId: question.toolUseId, index, label });
+    },
+    [question, canControl],
+  );
+  const cardId = useMemo(
+    () => (question === null ? undefined : pendingCardId(question, askedCallsOf(shownEntries))),
+    [question, shownEntries],
+  );
+  const onPickTaken = useCallback(
+    (seq: number) => setPickRequest(current => (current?.seq === seq ? null : current)),
+    [],
+  );
+  const lentPick = useMemo<QuestionPickValue | undefined>(
+    () =>
+      question !== null && canControl
+        ? { question, cardId, answerBelow: askId === undefined, pick: pickChoice }
+        : undefined,
+    [question, cardId, canControl, askId, pickChoice],
+  );
   // What the slot above the composer is handed. `live`: this page's ferret was read from the daemon and the latest
   // refresh did not fail, so a contributor never acts on an unread or stale turn.
   const ended = TERMINAL_STATUSES.has(session.state.status);
@@ -461,25 +492,27 @@ export function SessionChatPage({
       <div className="fy-chat-log">
         <div className="fy-chat-log__messages" data-chat-messages="" ref={messagesRef}>
           <McpAppMountScope.Provider value={mcpApps}>
-            <Transcript
-              activity={pane.activity}
-              activityFallback={session.state.activity ?? null}
-              live={liveSample}
-              turnStartedAt={working ? (session.state.turnStateAt ?? null) : null}
-              agentName={agentName}
-              busy={busy}
-              daemonId={daemonId}
-              entries={shownEntries}
-              {...(onRetry === undefined ? {} : { onRetry })}
-              {...(onCancel === undefined ? {} : { onCancel })}
-              {...(onSubmit === undefined ? {} : { onSubmit })}
-              {...(onDismiss === undefined ? {} : { onDismiss })}
-              {...(onExpand === undefined ? {} : { onExpand })}
-              pinSignal={pinSignal}
-              {...(readingPosition === undefined ? {} : { readingPosition })}
-              {...(history === undefined ? {} : { history })}
-              sessionId={ferretId}
-            />
+            <QuestionPickContext.Provider value={lentPick}>
+              <Transcript
+                activity={pane.activity}
+                activityFallback={session.state.activity ?? null}
+                live={liveSample}
+                turnStartedAt={working ? (session.state.turnStateAt ?? null) : null}
+                agentName={agentName}
+                busy={busy}
+                daemonId={daemonId}
+                entries={shownEntries}
+                {...(onRetry === undefined ? {} : { onRetry })}
+                {...(onCancel === undefined ? {} : { onCancel })}
+                {...(onSubmit === undefined ? {} : { onSubmit })}
+                {...(onDismiss === undefined ? {} : { onDismiss })}
+                {...(onExpand === undefined ? {} : { onExpand })}
+                pinSignal={pinSignal}
+                {...(readingPosition === undefined ? {} : { readingPosition })}
+                {...(history === undefined ? {} : { history })}
+                sessionId={ferretId}
+              />
+            </QuestionPickContext.Provider>
           </McpAppMountScope.Provider>
         </div>
       </div>
@@ -501,6 +534,7 @@ export function SessionChatPage({
                 agentName={agentName}
                 key={`${daemonId}:${ferretId}:${question.toolUseId}`}
                 label="Answer the ferret's questions"
+                openSignal={pickRequest?.seq}
                 topic={questionTopic(question)}
               >
                 <QuestionForm
@@ -508,6 +542,8 @@ export function SessionChatPage({
                   daemon={daemonId}
                   ferretId={ferretId}
                   onAnswered={onSent}
+                  onPickTaken={onPickTaken}
+                  pick={pickRequest}
                   question={question}
                 />
               </QuestionDrawer>
@@ -518,6 +554,8 @@ export function SessionChatPage({
                 ferretId={ferretId}
                 key={`${daemonId}:${ferretId}:${question.toolUseId}`}
                 onAnswered={onSent}
+                onPickTaken={onPickTaken}
+                pick={pickRequest}
                 question={question}
               />
             )
