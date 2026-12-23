@@ -703,6 +703,8 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
       try {
         return await this.loadWith('native', generation);
       } catch (error) {
+        // A load that was given up says nothing about the engine that has taken its place: only the current one is blamed.
+        if (generation !== this.generation) throw new VoiceEngineError('not_ready', SUPERSEDED);
         // The native library failed to start here: the WebAssembly files, when they are there, carry on.
         if (error instanceof VoiceEngineError && error.code === 'not_ready') throw error;
         // A host that STOPPED (a crash, a deadline) is given another start at the next use, until it has stopped too often in a row.
