@@ -169,7 +169,10 @@ describe('what a waiting start keeps', () => {
 
 describe('the line itself', () => {
   test('an empty line says nothing waits', () => {
-    expect(lineOver().line.summary()).toEqual({ count: 0 });
+    const { line } = lineOver();
+    expect(line.summary()).toEqual({ count: 0 });
+    expect(line.release(ferretId('absent'))).toBeUndefined();
+    expect(line.has(ferretId('absent'))).toBe(false);
   });
 
   test('first come, first served, with the words and the place of each', async () => {

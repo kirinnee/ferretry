@@ -65,6 +65,27 @@ for (const scenario of ['default', 'alias']) {
   });
 }
 
+test('a canonical runtime id that now resolves to a different identity is refused before launch', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'fy-queued-identity-refusal-'));
+  try {
+    await step(directory, 'queue', 'claude-code', 'identity');
+    const result = await step(directory, 'release', 'claude-code', 'identity');
+    expect(result).toMatchObject({
+      starts: 0,
+      state: 'stopped',
+      result: {
+        ok: false,
+        error: {
+          code: 'refused',
+          reason: 'there is no runtime stable-id on this machine any more; pick a runtime to continue',
+        },
+      },
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('a changed harness/login binding is refused plainly instead of checking one identity and launching another', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'fy-queued-binding-refusal-'));
   try {

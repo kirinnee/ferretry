@@ -27,7 +27,11 @@ if (scenario !== undefined) {
     ok: true,
     harness: scenario === 'binding' && restoring ? 'codex' : harness,
     login: scenario === 'binding' && restoring ? 'new-login' : 'old-login',
-    ...(scenario === 'alias' && runtime === 'work' ? { runtime: restoring ? 'new-id' : 'stable-id' } : {}),
+    ...(scenario === 'identity' && restoring
+      ? { runtime: 'replacement-id' }
+      : (scenario === 'alias' || scenario === 'identity') && runtime === 'work'
+        ? { runtime: restoring ? 'new-id' : 'stable-id' }
+        : {}),
   });
 }
 const gate = new LaunchGate({
