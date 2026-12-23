@@ -4,10 +4,8 @@
 44	packages/core/ferrets/tests/integration/daemon/ferret-auth/ferret-auth.test.ts
 62	packages/core/kernel/tests/integration/host/secure-copy-pipeline.test.ts
 76	packages/plugins/browsers/tests/integration/worker/agent-browser-chrome.test.ts
-77	packages/plugins/browsers/tests/integration/worker/identities-parallel-chrome.test.ts
 96	packages/plugins/conversation/tests/integration/app/hypermedia-csp.visual.test.ts
 52	scripts/validate/repo-move.test.ts
-43	scripts/validate/release-guards.test.ts
 # GitHub's own seconds + 25% (run 50971932819, 2026-12-22; owner order: limits come from GitHub, the test servers are faster). Each line is a file a
 # GitHub run measured over 30 s; ferrets (trash, maryan) and the others cut or split them and delete the line.
 50	packages/plugins/warden/tests/integration/done-check.test.ts

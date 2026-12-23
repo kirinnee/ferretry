@@ -1,3 +1,4 @@
+# The five rows of the split files (identities-parallel/-collision, release-guards, -pwa-deploy, -hosted) are the longest case (the old count) of ONE server run of the split sha, not CI medians: the next refresh replaces them.
 # Measured test seconds per file: tier <TAB> seconds <TAB> file. scripts/ci/test-seconds.ts reads it.
 # A group's wall time is the sum of its files' test seconds (one bun process runs them one after another), so the groups of
 # config/test-groups.json are balanced on these numbers and group-files.sh FAILS a group over 780 s, naming it.
@@ -6719,7 +6720,8 @@ int	0	packages/plugins/browsers/tests/integration/worker/favicon-watch.test.ts
 int	2.6	packages/plugins/browsers/tests/integration/worker/first-frame-chrome.test.ts
 int	9.2	packages/plugins/browsers/tests/integration/worker/frozen-flip-leak-chrome.test.ts
 int	4.7	packages/plugins/browsers/tests/integration/worker/host-main.test.ts
-int	20.2	packages/plugins/browsers/tests/integration/worker/identities-parallel-chrome.test.ts
+int	20.2	packages/plugins/browsers/tests/integration/worker/identities-collision-chrome.test.ts
+int	9.2	packages/plugins/browsers/tests/integration/worker/identities-parallel-chrome.test.ts
 int	0.2	packages/plugins/browsers/tests/integration/worker/input-locator-chrome.test.ts
 int	5.8	packages/plugins/browsers/tests/integration/worker/launcher.test.ts
 int	0.5	packages/plugins/browsers/tests/integration/worker/loads.test.ts
@@ -7537,9 +7539,11 @@ scripts	4.4	scripts/validate/pre-push-fresh.test.ts
 scripts	0.1	scripts/validate/publish-prerelease.test.ts
 scripts	4.0	scripts/validate/release-guards-feed.test.ts
 scripts	1.7	scripts/validate/release-guards-g23.test.ts
+scripts	10.0	scripts/validate/release-guards-hosted.test.ts
 scripts	4.0	scripts/validate/release-guards-preview.test.ts
+scripts	10.5	scripts/validate/release-guards-pwa-deploy.test.ts
 scripts	5.3	scripts/validate/release-guards-try.test.ts
-scripts	42.0	scripts/validate/release-guards.test.ts
+scripts	5.3	scripts/validate/release-guards.test.ts
 scripts	52.0	scripts/validate/repo-move.test.ts
 scripts	0.0	scripts/validate/security-index.test.ts
 scripts	0.6	scripts/validate/try-instance.test.ts
