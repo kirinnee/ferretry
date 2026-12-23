@@ -12,7 +12,7 @@
  *   hook's stdout becomes context the ferret reads.
  *
  * The verbs are the ones the 5.0 CLI manifests declare (a CLI test reads the registry and fails on a verb that is not
- * there): `topic ls`, `topic show`, `topic agenda show`, `agenda ls`, `agenda show`, `logs --turn`, `transcript --tail`, `reply`. The only
+ * there): `agenda all`, `topic ls`, `topic show`, `topic agenda show`, `agenda ls`, `agenda show`, `logs --turn`, `transcript --tail`, `reply`. The only
  * ferret-specific value is `FY_SESSION_ID`, which every launch hands the pane; nothing secret is read or printed.
  */
 
@@ -41,7 +41,7 @@ const print = (lines: readonly string[], args: string): string => `printf '${lin
 
 export const CLAUDE_KEEP_COMMAND = print(CLAUDE_KEEP_LINES, '');
 
-/** How long the hook waits for `fy agenda all` (the command bounds its own reads at 3 s; `timeout` bounds a start that hangs). */
+/** How long the hook waits for `fy agenda all` before it stops it: the command ends itself at 2.5 s, this is the net for a start that hangs. */
 const PAGE_WAIT_SECONDS = 4;
 
 /**
@@ -55,7 +55,8 @@ const reabsorbCommand = (extras?: CompactionExtras): string => {
   const args = (count: number): string => Array.from({ length: count }, () => SESSION).join(' ');
   const count = (lines: readonly string[]): number => lines.join('\n').split('%s').length - 1;
   return [
-    `if command -v timeout >/dev/null 2>&1; then page="$(timeout ${PAGE_WAIT_SECONDS} fy agenda all 2>/dev/null)"; else page="$(fy agenda all 2>/dev/null)"; fi`,
+    // No `timeout` program is needed (a Mac has none): the command runs in the background and a second background job stops it.
+    `page=""; out="$(mktemp 2>/dev/null)"; if [ -n "$out" ]; then fy agenda all >"$out" 2>/dev/null & job=$!; ( sleep ${PAGE_WAIT_SECONDS}; kill $job ) >/dev/null 2>&1 & dog=$!; if wait $job; then page="$(cat "$out")"; fi; kill $dog >/dev/null 2>&1; rm -f "$out"; fi`,
     `if [ -n "$page" ]; then printf '${before.join('\\n')}\\n' ${args(count(before))}; printf '%s\\n' "$page"; printf '${after.join('\\n')}\\n' ${args(count(after))}; exit 0; fi`,
     print(compactionReabsorbTemplate(extras), args(3)),
   ].join('; ');

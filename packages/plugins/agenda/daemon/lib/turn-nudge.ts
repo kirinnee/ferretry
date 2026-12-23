@@ -62,12 +62,13 @@ export const raisesAgendaItem = (event: TranscriptEvent): boolean => {
   return RAISING_COMMAND.test(JSON.stringify(event.call.input));
 };
 
-/** A command that answers, rests, edits, closes or surfaces the item: `agenda answer|rest|edit|done|dismiss|surface` naming it. */
+/** A command that answers, rests, edits, closes or surfaces the item: `agenda answer|rest|edit|done|dismiss|surface` or `topic agenda put` naming it. */
 const handles = (event: TranscriptEvent, id: string): boolean =>
   event.kind === 'tool-call' &&
-  new RegExp(`\\b(?:attention|agenda)\\W+(?:answer|rest|edit|done|dismiss|surface)\\b.{0,400}?\\b!?${id}\\b`, 'u').test(
-    JSON.stringify(event.call.input),
-  );
+  new RegExp(
+    `\\b(?:(?:attention|agenda)\\W+(?:answer|rest|edit|done|dismiss|surface)|topic\\W+agenda\\W+put)\\b.{0,400}?\\b!?${id}\\b`,
+    'u',
+  ).test(JSON.stringify(event.call.input));
 
 /** The items an owner chat message was about: the opener the daemon words for one, `[re ^A5 «title», ^A7 «title»] …`. */
 const discussedIn = (opener: string): string[] => {

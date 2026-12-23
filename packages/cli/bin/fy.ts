@@ -25,5 +25,9 @@ if (import.meta.main) {
           : slice === 'version'
             ? await import('./version.ts')
             : await import('./program.ts');
-  process.exitCode = await execute(process.argv);
+  const code = await execute(process.argv);
+  process.exitCode = code;
+  // A command that failed has nothing left to wait for: a retry still pending (a daemon that is down is waited out for a
+  // minute) must not hold the process after its answer. A command that succeeded ends as it always did.
+  if (code !== 0) await (await import('../src/adapters/terminal/exit-now.ts')).exitNow(code);
 }

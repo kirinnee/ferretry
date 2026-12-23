@@ -47,6 +47,10 @@ export default implementCli(manifest, {
     const ferret = text(ctx.env?.FY_SESSION_ID);
     const topics = sentence(() => new TopicsController(client as never, terminal, ferret === undefined, ferret));
     const requests = sentence(() => new RequestsController(client as never, terminal));
+    const failed = (message: string): number => {
+      io.err(`${message}\n`);
+      return 1;
+    };
     const id = (invocation: VerbInvocation): string => invocation.args[0] as string;
     const word = (invocation: VerbInvocation, name: string): string | undefined => text(invocation.options[name]);
     return {
@@ -90,34 +94,37 @@ export default implementCli(manifest, {
         'agenda patch <id>': item('patch', async (c, [id], f) => void (await c.patch(id as string, f))),
         'agenda all': async () => {
           const own = text(ctx.env?.FY_SESSION_ID);
-          if (own === undefined) {
-            io.err('`fy agenda all` prints the topics and items of the ferret it runs inside: run it there\n');
-            return 1;
-          }
-          // One deadline for every read: it aborts the calls in flight, and stops its own timer once the page is done.
-          const deadline = new AbortController();
+          if (own === undefined)
+            return failed('`fy agenda all` prints the topics and items of the ferret it runs inside: run it there');
+          if (ctx.clock === undefined) return failed('this fy has no clock to read a time against');
+          // ONE deadline for the whole page. The reads are aborted at it, but the connection may be waiting out a restart
+          // where no signal reaches (the plugin list), so the verb stops waiting by itself: it answers 1 at the deadline and
+          // the shell then ends the process (bin/fy.ts) instead of letting a pending retry hold it for a minute.
+          const reads = new AbortController();
           const done = new AbortController();
-          void ctx.sleep?.(milliseconds(ALL_BUDGET_MS), done.signal).then(
-            () => deadline.abort(),
-            () => undefined,
-          );
+          const late = new Promise<never>((_resolve, reject) => {
+            void ctx.sleep?.(milliseconds(ALL_BUDGET_MS), done.signal).then(
+              () => {
+                reads.abort();
+                reject(new Error('the daemon did not answer in time'));
+              },
+              () => undefined,
+            );
+          });
+          const page = agendaAll(client, {
+            ferret: own,
+            helper: text(ctx.env?.FY_SUB_FERRET) === '1',
+            nowMs: ctx.clock.nowMs(),
+            signal: reads.signal,
+          });
+          // Whoever loses the race must not leave an unhandled rejection behind.
+          page.catch(() => undefined);
+          late.catch(() => undefined);
           try {
-            const page = await agendaAll(client, {
-              ferret: own,
-              helper: text(ctx.env?.FY_SUB_FERRET) === '1',
-              nowMs: (() => {
-                if (ctx.clock === undefined) throw new Error('this fy has no clock to read a time against');
-                return ctx.clock.nowMs();
-              })(),
-              signal: deadline.signal,
-            });
-            io.out(`${page}\n`);
+            io.out(`${await Promise.race([page, late])}\n`);
             return 0;
           } catch (error) {
-            io.err(
-              `${deadline.signal.aborted ? 'the daemon did not answer in time' : error instanceof Error ? error.message : String(error)}\n`,
-            );
-            return 1;
+            return failed(error instanceof Error ? error.message : String(error));
           } finally {
             done.abort();
           }

@@ -262,6 +262,21 @@ describe('fy topic ls inside a ferret', () => {
     expect(lines.at(-1)).toBe('3 more that are not yours');
   });
 
+  test('says where the items of a topic go on when more than a page are open', async () => {
+    const r = run(
+      {},
+      {
+        'GET /v1/topics': { rows: [row('A1', 'Release 5', { from: 'f1' })], next: null },
+        'GET /v1/agendas': {
+          agendas: [{ id: 'A2', title: 'Pick a date', state: 'open', action: 'choice' }],
+          next: 'A2',
+        },
+      },
+    );
+    await r.verb('topic ls', [], {});
+    expect(r.out[0]).toContain('  more: fy topic agenda ls --topic A1 --state open --before A2');
+  });
+
   test('stops at a page limit instead of walking a list that never ends, and says it did', async () => {
     const r = run({}, { 'GET /v1/topics': () => ({ rows: [row('A7', 'Theirs', { from: 'f9' })], next: 'again' }) });
     expect(await r.verb('topic ls', [], {})).toBe(0);

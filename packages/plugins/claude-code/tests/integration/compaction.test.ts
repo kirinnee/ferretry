@@ -188,7 +188,7 @@ describe('the re-read hook hands over `fy agenda all`, and falls back to todayâ€
   });
 
   it('an fy that fails, prints nothing, or is missing gives todayâ€™s sentence and exit 0', async () => {
-    for (const body of ['exit 1', 'exit 0', 'echo boom >&2; exit 2']) {
+    for (const body of ['exit 1', 'exit 0', 'echo boom >&2; exit 2', 'echo half a page; exit 1']) {
       await withFy(body, async path => {
         const { code, out } = await run(CLAUDE_REABSORB_COMMAND, { FY_SESSION_ID: 'sess-42', PATH: path });
         should(code).equal(0);
@@ -201,7 +201,7 @@ describe('the re-read hook hands over `fy agenda all`, and falls back to todayâ€
     should(out).containEql('fy topic ls');
   });
 
-  it('an fy that hangs is given up on (the hook waits 4 seconds), and the sentence is printed', async () => {
+  it('an fy that hangs is given up on, and the sentence is printed', async () => {
     await withFy('exec sleep 30', async path => {
       const { code, out } = await run(CLAUDE_REABSORB_COMMAND, { FY_SESSION_ID: 'sess-42', PATH: path });
       should(code).equal(0);

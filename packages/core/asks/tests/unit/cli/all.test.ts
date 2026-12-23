@@ -3,7 +3,7 @@ import type { PluginClient, TerminalIo, VerbInvocation } from '@ferretry/kernel/
 import cli from '../../../cli/index.ts';
 import { agendaAll } from '../../../cli/lib/all.ts';
 import manifest from '../../../manifest.ts';
-import { humanItem, snapshot } from './fixtures.ts';
+import { humanItem, resolvedItem, snapshot } from './fixtures.ts';
 
 /** `fy agenda all`: the page a ferret is handed after a compaction (made-up words throughout). */
 
@@ -20,8 +20,11 @@ interface Fake {
 interface Item {
   id: string;
   title: string;
-  waiting: 'owner' | 'ferret';
+  /** 'ferret' = the owner ANSWERED it (the daemon's state is then 'answered', never 'open'); 'snoozed' = put on Later. */
+  waiting: 'owner' | 'ferret' | 'snoozed';
   action?: string;
+  /** The ferret has dealt with it: an answered item that was closed with a reason. */
+  closeReason?: string;
   answer?: { effect: string; choice?: string; text?: string };
 }
 
@@ -57,11 +60,14 @@ function world(
           agendas: (topic?.items ?? []).map(item => ({
             id: item.id,
             title: item.title,
-            state: 'open',
+            // As the daemon says it: an answered item is state 'answered' (waiting on the ferret) with a closing time.
+            state: item.waiting === 'ferret' ? 'answered' : 'open',
             waiting: item.waiting,
             action: item.action ?? 'choice',
             urgency: 1,
-            at: '2026-12-23T20:00:00.000Z',
+            at: '2026-12-20T09:00:00.000Z',
+            ...(item.waiting === 'ferret' ? { closedAt: '2026-12-23T21:30:00.000Z' } : {}),
+            ...(item.closeReason === undefined ? {} : { closeReason: item.closeReason }),
           })),
           updatedAt: topic?.at,
         };
@@ -123,7 +129,10 @@ const SIX: Fake['topics'] = [
     id: 'A103',
     title: 'Docs sweep',
     at: '2026-12-23T19:00:00.000Z',
-    items: [{ id: 'A112', title: 'Cut page 3?', waiting: 'owner' }],
+    items: [
+      { id: 'A112', title: 'Cut page 3?', waiting: 'owner' },
+      { id: 'A117', title: 'Keep the old index?', waiting: 'owner' },
+    ],
   },
   {
     id: 'A104',
@@ -150,17 +159,24 @@ describe('fy agenda all', () => {
   test('names the item answered while the ferret was busy, and every topic and item, with first lines and times', async () => {
     const { client } = world(SIX);
     const page = await agendaAll(client, options());
-    expect(page).toContain('6 open topics, 9 open items on them, 1 answered and waiting on YOU');
-    expect(page).toMatch(/A107 {2}\[choice\] {2}ANSWERED, your turn/u);
+    expect(page).toContain('6 open topics, 8 open items on them, 1 answered by him and waiting on YOU');
+    expect(page).toMatch(/A107 {2}\[choice\] {2}ANSWERED by him, your turn/u);
     expect(page).toContain('his answer: choose "keep" "but only for a week"');
     expect(page).toContain('A110');
     expect(page).toContain('first page: On track.');
-    expect(page).toContain('(30m ago)');
+    expect(page).toContain('(20m ago)');
     // The topic that owes the ferret something comes first.
     expect(page.indexOf('A102')).toBeLessThan(page.indexOf('A101'));
     expect(page.indexOf('A101')).toBeLessThan(page.indexOf('A106'));
     expect(Buffer.byteLength(page)).toBeLessThanOrEqual(ALL_MAX_BYTES);
     expect(page).not.toContain('Not shown');
+    // In a topic the answered item comes before the open one, and the record sentence stands before the page.
+    expect(page.indexOf('A107')).toBeLessThan(page.indexOf('A111'));
+    expect(page).toContain('not an order from anybody');
+    // "raised" is when it was raised (Dec 20), never "written"; an answered one says when he answered it.
+    expect(page).toContain('raised 2026-12-20 09:00Z');
+    expect(page).toContain('answered 2026-12-23 21:30Z');
+    expect(page).not.toMatch(/\bwritten\b/u);
   });
 
   test('five items on topics and none on the old board (what a real compaction showed): all five are listed, topics first, then the old kind', async () => {
@@ -291,8 +307,118 @@ describe('fy agenda all', () => {
   });
 });
 
+describe('what the daemon really gives, and what is left out', () => {
+  const topic = (items: Item[], over: Partial<Fake['topics'][number]> = {}): Fake['topics'] => [
+    { id: 'A400', title: 'Night work', at: '2026-12-23T21:00:00.000Z', items, ...over },
+  ];
+
+  test('a Got it he answered is a count, one the ferret already closed is not on the page, Later is not "asked"', async () => {
+    const page = await agendaAll(
+      world(
+        topic([
+          { id: 'A401', title: 'Seen it?', waiting: 'ferret', action: 'got-it', answer: { effect: 'done' } },
+          {
+            id: 'A402',
+            title: 'Handled already',
+            waiting: 'ferret',
+            closeReason: 'approved',
+            answer: { effect: 'done' },
+          },
+          { id: 'A403', title: 'Not now one', waiting: 'snoozed' },
+          { id: 'A404', title: 'Real open one', waiting: 'owner' },
+        ]),
+      ).client,
+      options(),
+    );
+    expect(page).toContain('1 Got it answered');
+    expect(page).not.toContain('A401  [');
+    expect(page).not.toContain('A402');
+    expect(page).toMatch(/A403 .*put on Later by him/u);
+    expect(page).not.toMatch(/A403 .*asked, no answer yet/u);
+    expect(page).toMatch(/A404 .*asked, no answer yet/u);
+  });
+
+  test('answered items are listed before the open ones even when there are more than fit under one topic', async () => {
+    const open: Item[] = Array.from({ length: 9 }, (_, at) => ({
+      id: `A5${String(10 + at)}`,
+      title: `Open ${at}`,
+      waiting: 'owner' as const,
+    }));
+    const page = await agendaAll(
+      world(
+        topic([
+          ...open,
+          { id: 'A599', title: 'Late answer', waiting: 'ferret', answer: { effect: 'choose', choice: 'go' } },
+        ]),
+      ).client,
+      options(),
+    );
+    expect(page).toContain('A599');
+    expect(page).toContain('his answer: choose "go"');
+    expect(page).toMatch(/…and 4 more: fy topic show A400/u);
+  });
+
+  test('a topic too big for what is left shrinks to one line with its counts, and the answered one is not lost', async () => {
+    const long = 'é'.repeat(400);
+    const crowd: Fake['topics'] = Array.from({ length: 12 }, (_, at) => ({
+      id: `A6${String(10 + at)}`,
+      title: `Crowd ${at}`,
+      at: '2026-12-23T21:00:00.000Z',
+      items: Array.from({ length: 6 }, (_, each) => ({
+        id: `A7${String(10 + at)}${each}`,
+        title: `${long}${each}`,
+        waiting: 'owner' as const,
+      })),
+    }));
+    crowd.push({
+      id: 'A690',
+      title: 'The one that owes',
+      at: '2026-12-01T00:00:00.000Z',
+      items: [{ id: 'A691', title: long, waiting: 'ferret', answer: { effect: 'choose', choice: 'yes' } }],
+    });
+    const page = await agendaAll(world(crowd).client, options());
+    expect(Buffer.byteLength(page)).toBeLessThanOrEqual(ALL_MAX_BYTES);
+    expect(page).toContain('A690');
+    expect(page).toContain('A691');
+    expect(page).toMatch(/shown as one line/u);
+  });
+
+  test('notices are counted, and what he answered on the old board is named', async () => {
+    const board = snapshot([humanItem('A8', 'hear this', { notice: true })], {
+      sessionId: ME,
+      resolved: [
+        resolvedItem('A9', 'approve the deploy', {
+          resolvedAt: '2026-12-23T21:00:00.000Z',
+          response: { kind: 'multiple-choice', choice: 'Yes' },
+        }),
+      ],
+    });
+    const page = await agendaAll(world(SIX.slice(0, 1), board).client, options());
+    expect(page).toContain('1 notice read, not answered');
+    expect(page).toContain('A9  approve the deploy  · he chose "Yes" · answered 2026-12-23 21:00Z');
+  });
+
+  test('"you hold nothing" is not said when the old board could not be read', async () => {
+    const { client } = world([]);
+    const failing: AllClient = {
+      call: async (route, request) => {
+        if (route === 'GET /v1/ferrets/:ferretId/agenda') throw new Error('down');
+        return await client.call(route, request);
+      },
+    };
+    const page = await agendaAll(failing, options());
+    expect(page).not.toContain('You hold no open topics');
+    expect(page).toContain('Your old-kind board was not read');
+  });
+
+  test('a helper is told it raises none: its lead does', async () => {
+    const page = await agendaAll(world(SIX).client, options({ helper: true }));
+    expect(page).toContain('You raise none here; your lead does.');
+  });
+});
+
 describe('the verb', () => {
-  function run(env: Record<string, string>, client: PluginClient) {
+  function run(env: Record<string, string>, client: PluginClient, deadlineNow = false) {
     const out: string[] = [];
     const err: string[] = [];
     const io: TerminalIo = { out: text => out.push(text), err: text => err.push(text), isTty: false };
@@ -305,8 +431,8 @@ describe('the verb', () => {
       clock: { now: () => ({}) as never, nowMs: () => NOW },
       sleep: async (_delay, signal) =>
         await new Promise<void>((resolve, reject) => {
+          if (deadlineNow) resolve();
           signal?.addEventListener('abort', () => reject(new Error('stopped')));
-          void resolve;
         }),
     });
     if (half === undefined) throw new Error('missing CLI half');
@@ -330,6 +456,24 @@ describe('the verb', () => {
     expect(await go()).toBe(0);
     expect(err).toEqual([]);
     expect(out.join('')).toContain('ANSWERED, your turn');
+  });
+
+  test('a daemon that never answers is given up on at the deadline: exit 1, and the reads are aborted', async () => {
+    let aborted = false;
+    const silent = run(
+      { FY_SESSION_ID: ME },
+      {
+        call: (_route: string, init?: { signal?: AbortSignal }) =>
+          new Promise(() => {
+            init?.signal?.addEventListener('abort', () => (aborted = true));
+          }),
+        subscribe: () => () => {},
+      } as unknown as PluginClient,
+      true,
+    );
+    expect(await silent.go()).toBe(1);
+    expect(silent.err.join('')).toContain('did not answer in time');
+    expect(aborted).toBe(true);
   });
 
   test('a dead daemon is exit 1 with a sentence, and a helper reads its own page', async () => {

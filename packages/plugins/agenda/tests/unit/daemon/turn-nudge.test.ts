@@ -138,6 +138,17 @@ describe('the last finished turn of a transcript tail', () => {
     expect(turn).toMatchObject({ discussed: ['A5', 'A7'], handled: ['A5'] });
   });
 
+  test('a ferret that answers an item on a topic with `topic agenda put` has handled it', () => {
+    const opener = agendaReMessage([{ id: 'A13', quote: 'Launch day' }], 'which day?');
+    const turn = finishedTurn([
+      said('user', opener),
+      call('Bash', { command: 'fy topic agenda put A13 --file a.yaml' }),
+      result(),
+      said('assistant', 'Tuesday.'),
+    ]);
+    expect(turn).toMatchObject({ discussed: ['A13'], handled: ['A13'] });
+  });
+
   test('a command that names no discussed item, or only mentions one, handles none', () => {
     const opener = agendaReMessage([{ id: 'A5', quote: 'Region' }], 'what is EU?');
     const turn = finishedTurn([
