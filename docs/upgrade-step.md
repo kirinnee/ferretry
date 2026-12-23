@@ -150,3 +150,12 @@ The same hash with the format moved is judged like any other change: a sqlite fi
 over rows that already hold duplicates passes the check and fails on the owner's file; a new `UNIQUE` index needs a reviewer's
 eye. (3) The `earlier` check proves the rebuild's SQL runs and leaves the same tables, columns, CHECKs and indexes as a fresh file;
 it does not copy rows, which is what the test the row requires is for.
+
+**The join step.** After merging a change that adds an `earlier` entry or a step (loops' `earlier-schema`, or any later one), run
+`bun scripts/validate/store-schemas.ts --write` and commit `config/store-schemas.tsv`: the row moves to the new hash with its cover
+(`earlier`, `step <from>→<format>`, `tail`). Until then the check is red on that store, which is the point.
+
+**What a reviewer must read.** The check proves a cover is real; it cannot judge it. A reviewer reads every row whose `covered` is
+`none` (data dropped on purpose), `earlier` (the `rebuild` SQL and whether it keeps every row) and `deleted` (the reason), and every
+new `uncovered` row. A step removed later at the same hash and format is not seen by the check (the package's own tests guard it), and a
+file that changes from `json` to `jsonl` with the same schema is hashed the same: say so in review.

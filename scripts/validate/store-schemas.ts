@@ -564,6 +564,8 @@ export function judge(options: {
   }
   const known = new Set([...stores.map(store => store.id), ...gapOf.keys()]);
   for (const row of record) {
+    if ((row.kind === DELETED || row.kind === UNCOVERED) && row.covered.trim() === '')
+      say(RECORD, `${row.id}: a \`${row.kind}\` row carries its reason in the last column, and it is empty.`);
     if (row.kind === DELETED) {
       if (known.has(row.id))
         say(RECORD, `${row.id} is recorded as deleted but a def declares it: remove the deleted row.`);
@@ -669,12 +671,21 @@ export function namedIn(
     const word = new RegExp(`\\b${key}:\\s*([A-Za-z_][\\w]*)\\s*[,}]`, 'u').exec(body)?.[1];
     return word === undefined ? undefined : constant(word);
   };
-  const starts = [...source.matchAll(/defineState\(\s*\{/gu)];
+  // Every call form: `defineState({`, `defineState<Shape>({` and `defineState(spec)` (the last, whose argument is not a literal
+  // object, has nothing to read: it is named a gap). Comments that start a line are cut first so prose that quotes a call is not one (a `/*` inside a path string is not a comment).
+  const code = source
+    .replace(/^[ \t]*\/\*[\s\S]*?\*\//gmu, match => match.replace(/[^\n]/gu, ' '))
+    .replace(/^\s*\/\/.*$/gmu, '');
+  const starts = [...code.matchAll(/(?<!function\s+)\bdefineState\s*(?:<[^()]*?>)?\s*\(\s*(\{)?/gu)];
   for (const [at, match] of starts.entries()) {
+    if (match[1] === undefined) {
+      found.push({ name: undefined, path: undefined, store: undefined });
+      continue;
+    }
     const from = (match.index ?? 0) + match[0].length;
     // A call's text ends where the next call begins: a later def's literal name is never this one's.
     const to = Math.min(from + 700, starts[at + 1]?.index ?? Number.POSITIVE_INFINITY);
-    const body = source.slice(from, to);
+    const body = code.slice(from, to);
     found.push({ name: read(body, 'name'), path: read(body, 'path'), store: read(body, 'store') });
   }
   return found;
@@ -706,7 +717,7 @@ export async function load(root: string): Promise<Loaded> {
     for (const file of sourceFiles(pkg, { tests: false })) {
       const source = readFileSync(file, 'utf8');
       const where = posix(relative(root, file));
-      if (source.includes('defineState(')) {
+      if (/\bdefineState\s*[<(]/u.test(source)) {
         const named = namedIn(source);
         const own = new Set(named.flatMap(entry => (entry.name === undefined ? [] : [entry.name])));
         // A call the text cannot name (a computed or imported name) is a gap, never a store the check forgets.
@@ -867,6 +878,11 @@ async function main(argv: readonly string[]): Promise<never> {
     const at = entry.indexOf('=');
     const reason = at < 0 ? '' : entry.slice(at + 1).trim();
     if (reason === '') throw new Error(`--deleted takes <id>=<reason>, and the reason is not empty: "${entry}"`);
+    const id = entry.slice(0, at);
+    if (![...(base ?? []), ...record].some(row => row.id === id))
+      throw new Error(
+        `--deleted names "${id}", which neither the base nor the record has a row for: check the id (see --list)`,
+      );
     return { id: entry.slice(0, at), kind: DELETED, format: 0, statements: 0, hash: '-', covered: reason };
   });
   const withDeleted = [...record.filter(row => !marked.some(other => other.id === row.id)), ...marked];

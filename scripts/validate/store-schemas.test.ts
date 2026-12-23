@@ -418,6 +418,12 @@ describe('N2: a store cannot leave the record by vanishing from the code', () =>
     expect(ok.findings).toEqual([]);
     expect(ok.rows.map(item => item.id)).toContain('demo:gone.json');
   });
+  test('a hand-edited deleted or uncovered row with an empty reason is red', () => {
+    const empty: Row = { id: 'demo:gone.json', kind: 'deleted', format: 0, statements: 0, hash: '-', covered: ' ' };
+    expect(said(run([store], [row(store), empty], [row(store), gone]).findings).join()).toContain(
+      'reason in the last column',
+    );
+  });
   test('a deleted row for a store that is declared is red', () => {
     const deleted: Row = { ...row(store), kind: 'deleted', hash: '-', covered: 'x' };
     expect(said(run([store], [deleted]).findings).join()).toContain('recorded as deleted but a def declares it');
@@ -435,6 +441,16 @@ describe('N2: a store cannot leave the record by vanishing from the code', () =>
       { name: undefined, path: 'y.json', store: undefined },
       { name: 'z', path: 'z.json', store: undefined },
     ]);
+    // every other call form: a generic call is read, a call on a variable is a gap, prose and the declaration are not calls
+    expect(namedIn("defineState<Shape>({ name: 'g', path: 'g.json', store: 'json', format: 1 })")).toEqual([
+      { name: 'g', path: 'g.json', store: 'json' },
+    ]);
+    expect(namedIn('defineState(spec)')).toEqual([{ name: undefined, path: undefined, store: undefined }]);
+    expect(
+      namedIn(
+        "/** a `defineState({ name: 'doc' })` in prose */\n// defineState(spec)\nexport function defineState<N>(spec: X) {}",
+      ),
+    ).toEqual([]);
   });
 });
 
@@ -454,7 +470,10 @@ describe('the record file', () => {
     const rows = parseRecord(readFileSync(join(import.meta.dir, '..', '..', RECORD), 'utf8'));
     expect(rows.length).toBeGreaterThan(100);
     expect(new Set(rows.map(item => item.id)).size).toBe(rows.length);
-    for (const item of rows) if (item.kind !== 'uncovered') expect(item.hash).toMatch(/^[0-9a-f]{64}$/u);
+    for (const item of rows) {
+      if (item.kind === 'uncovered' || item.kind === 'deleted') expect(item.covered.trim()).not.toBe('');
+      else expect(item.hash).toMatch(/^[0-9a-f]{64}$/u);
+    }
   });
 });
 
