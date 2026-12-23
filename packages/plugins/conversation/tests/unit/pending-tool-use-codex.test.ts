@@ -92,7 +92,7 @@ describe('transcript candidates require a proved Codex pane launch', () => {
       const fake = new FakeFerrets();
       fake.add({ id, harness: 'codex', state: 'working' });
       const ferrets = Object.assign(fake, {
-        harness: async () =>
+        reading: async () =>
           ({
             transcriptBytes: async () => ({
               format: 'codex',
