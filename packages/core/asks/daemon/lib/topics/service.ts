@@ -274,18 +274,39 @@ export class TopicsService {
    * (the topic is in the query, so nothing is cut before the topic is looked at). A plugin's or the machine's agenda is never compared.
    */
   async nearOpen(by: string, kind: 'topic' | 'agenda', topic: string | undefined): Promise<readonly NearCandidate[]> {
-    const rows = await this.deps.store.rows<{ id: number; title: string; why: string; raiser: string }>(
+    type Row = { id: number; title: string; why: string; raiser: string; topic_id: number | null };
+    const base =
+      "SELECT a.id, a.title, a.why, a.raiser, o.topic_id FROM asks a JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id WHERE a.kind = 'agenda' AND a.state = 'open' AND a.raised_by = 'agent' AND a.raise_key IS NULL AND r.ask_id IS NULL";
+    const { store } = this.deps;
+    const rows: readonly Row[] =
       kind === 'agenda' && topic !== undefined
-        ? {
-            sql: "SELECT a.id, a.title, a.why, a.raiser FROM asks a JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id WHERE (o.topic_id = ? OR a.raiser = ?) AND a.kind = 'agenda' AND a.state = 'open' AND a.raised_by = 'agent' AND a.raise_key IS NULL AND r.ask_id IS NULL ORDER BY a.id DESC LIMIT 50",
-            params: [Number(topic.slice(1)), by],
-          }
-        : {
-            sql: "SELECT id, title, why, raiser FROM asks WHERE raiser = ? AND kind = ? AND state = 'open' AND raised_by = 'agent' AND raise_key IS NULL ORDER BY id DESC LIMIT 50",
-            params: [by, kind],
-          },
-    );
-    return rows.map(row => ({ id: idText(row.id), title: row.title, ask: row.why, from: row.raiser, card: topic }));
+        ? [
+            // Any ferret's open agendas on this topic, and this ferret's own on any topic: two reads, each cut at 50.
+            ...(await store.rows<Row>({
+              sql: `${base} AND o.topic_id = ? ORDER BY a.id DESC LIMIT 50`,
+              params: [Number(topic.slice(1))],
+            })),
+            ...(await store.rows<Row>({
+              sql: `${base} AND a.raiser = ? ORDER BY a.id DESC LIMIT 50`,
+              params: [by],
+            })),
+          ]
+        : (
+            await store.rows<{ id: number; title: string; why: string; raiser: string }>({
+              sql: "SELECT id, title, why, raiser FROM asks WHERE raiser = ? AND kind = ? AND state = 'open' AND raised_by = 'agent' AND raise_key IS NULL ORDER BY id DESC LIMIT 50",
+              params: [by, kind],
+            })
+          ).map(row => ({ ...row, topic_id: null }));
+    const seen = new Set<number>();
+    return rows
+      .filter(row => !seen.has(row.id) && seen.add(row.id))
+      .map(row => ({
+        id: idText(row.id),
+        title: row.title,
+        ask: row.why,
+        from: row.raiser,
+        card: row.topic_id === null ? topic : idText(row.topic_id),
+      }));
   }
 
   /** Creates an agenda on a topic: the topic must exist and be open, and the writer is the owner, the topic's lead or the topic's own raiser. */
@@ -598,8 +619,8 @@ export class TopicsService {
               before !== undefined &&
               next !== undefined &&
               askedAgain(
-                { type: before.type, question: before.why, options: before.options ?? before.fields },
-                { type: next.type, question: next.why, options: next.options ?? next.fields },
+                { type: before.type, question: row.why, options: before.options ?? before.fields },
+                { type: next.type, question: parsed.agenda.premise, options: next.options ?? next.fields },
               )
             )
               throw new AskRefusedError(
