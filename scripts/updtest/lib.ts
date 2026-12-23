@@ -97,7 +97,7 @@ export function fy(tree: TreeKey, args: readonly string[], input?: string, cwd: 
   const argv = process.env.UT_CBIN === undefined ? [bunFor(tree), join(TREES[tree], 'packages/cli/bin/fy.ts')] : [join(process.env.UT_CBIN, 'fy')];
   return run([...argv, ...args], {
     cwd,
-    env: envFor(),
+    env: (() => { const e = envFor(); if (process.env.UT_NOURL === "1") delete (e as Record<string, string | undefined>).FY_URL; return e; })(),
     ...(input === undefined ? {} : { input }),
   });
 }
