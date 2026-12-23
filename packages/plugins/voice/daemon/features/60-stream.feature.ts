@@ -5,6 +5,7 @@ import { ContextFeed, recentMessages } from '../lib/stream/context-feed.ts';
 import { ferretNow } from '../lib/stream/ferret-now.ts';
 import { conversationSend } from '../lib/stream/conversation-send.ts';
 import { StreamRegistry } from '../lib/stream/registry.ts';
+import { warmRoutes } from '../lib/stream/warm.ts';
 import { type VoiceFeature, built } from './types.ts';
 
 /**
@@ -41,6 +42,11 @@ export default {
       open: linkClass => codecOverThread(() => host.channel('opus', 'sound codec') as OpusThread, linkClass),
     };
     return {
+      routes: warmRoutes({
+        engine: built(f.late.engine, 'speech engine'),
+        reply: built(f.late.replyVoice, 'reply voice'),
+        log,
+      }),
       sockets: {
         'GET /v1/voice/stream': voiceStreamAccept({
           engine: built(f.late.engine, 'speech engine'),

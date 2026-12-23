@@ -1,7 +1,8 @@
 /**
  * Which Google model the machine's speech engine uses, as `voice.yaml` holds it (`machineEngine`): `google` (the larger Parakeet) or
  * `google-small`. Read and edited as TEXT like the reply voice's (`reply-voice-config.ts`): the owner's comments and key order survive.
- * The larger model is the default: choosing it deletes the key rather than writing the default, so a file that never named one is untouched.
+ * A pick is always WRITTEN, the larger model too: a file that names none means nothing was picked, and a fresh Install then takes the
+ * machine's fast engine, not Google's. Every build that knows the key reads both values.
  */
 
 import { editConfigText, readConfigText } from '@ferretry/std/yaml';
@@ -25,12 +26,6 @@ export const withMachineEngine = (text: string, pick: VoiceGoogleChoice): string
   const read = readConfigText(text);
   if (!read.ok || readMachineEngine(text) === null) return null;
   const raw = isRecord(read.read.value) ? read.read.value : {};
-  const { machineEngine: _was, ...rest } = raw;
-  const next = editConfigText(
-    text,
-    pick === 'google' ? rest : { ...rest, machineEngine: pick },
-    raw,
-    VOICE_SCHEMA_MODELINE,
-  );
+  const next = editConfigText(text, { ...raw, machineEngine: pick }, raw, VOICE_SCHEMA_MODELINE);
   return readMachineEngine(next) === pick ? next : null;
 };

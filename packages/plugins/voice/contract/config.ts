@@ -83,8 +83,9 @@ export const VoiceConfigSchema = z.strictObject({
    */
   defaultEngine: VoiceEngineSchema.optional(),
   /**
-   * Which Google model the MACHINE's speech engine uses (voice mode on this machine): `google` (the larger Parakeet, also what an
-   * absent key means) or `google-small` (smaller download and memory, less accurate). A person's pick; never a default switch.
+   * Which Google model the MACHINE's speech engine uses (voice mode on this machine): `google` (the larger Parakeet) or
+   * `google-small` (smaller download and memory, less accurate). A person's pick; never a default switch. Absent: nothing was picked, so a
+   * fresh Install takes the native engine where the machine has one; a machine that already has Google's files keeps them (the larger model).
    */
   machineEngine: VoiceGoogleChoiceSchema.optional(),
   /**
