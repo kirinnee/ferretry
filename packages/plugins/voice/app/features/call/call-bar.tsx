@@ -9,6 +9,7 @@ import { AudioLines, Mic, MicOff, PhoneOff, X } from 'lucide-react';
 import { useReadAloudController } from '../../hooks/use-read-aloud.ts';
 import { useVoiceMode, type VoiceModeState } from '../../lib/voice-mode/voice-mode-store.ts';
 import { Button } from '../../shell-voice.ts';
+import { CallNotes } from './call-notes.tsx';
 import { useLockMark } from '../speaker-lock/lock-mark.tsx';
 import type { CallBoard, LiveCall } from './call-board.ts';
 import { useCall } from './use-call.ts';
@@ -17,8 +18,10 @@ import './call.css';
 /** One short word for what the call is doing. A question or a paused microphone says to come back. */
 function callWord({ muted, status }: Pick<VoiceModeState, 'muted' | 'status'>, asking: boolean): string {
   if (asking) return 'Asks you';
+  if (status.reconnecting === true) return 'Reconnecting';
   if (muted) return 'Muted';
   if (status.state === 'muted') return 'Mic paused';
+  if (status.behind === true) return 'Catching up';
   if (status.voice !== 'none') return 'Speaking';
   if (status.state === 'loading') return 'Connecting';
   return status.state === 'working' ? 'Working' : 'Listening';
@@ -75,6 +78,7 @@ export function CallBar({ board, call }: { readonly board: CallBoard; readonly c
       >
         <PhoneOff aria-hidden="true" size={18} />
       </Button>
+      <CallNotes board={board} call={call} />
     </section>
   );
 }

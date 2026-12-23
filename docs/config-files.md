@@ -859,6 +859,12 @@ off, the Warden disarmed, a provider gone or a blessing that cannot be read at t
 The same switch also turns on the hourly scratch cleanup for Claude Code's `/tmp/claude-<uid>` folders
 ([docs/scratch-cleanup.md](scratch-cleanup.md)); it has no Tidy, Projects or Pulls dependency.
 
+**Tidy's own scratch sweep (`tidy.yaml` › `scratch.enabled`) is off by default.** It deletes a stopped ferret's folder for good (no
+trash). It keeps any folder with a `.git` or a bare repository in a parent or inside it, a parent it cannot read, and a folder with a
+live ferret above or below it, and looks again right before it deletes. A folder that is a link, or sits behind one, is
+kept. Switching it on is a loosening, held for the owner; `fy gc` clears nothing while it is off, and
+Settings › Tidy › Clear now (a forced sweep) still clears on an explicit ask, but now keeps any folder inside a git repository.
+
 **A silent ferret climbs a ladder: watch, nudge, interrupt, stop.** A ferret the reflex nudged that still shows no strong
 life sign (no transcript growth, counter, tokens or running command) for its frozen time is interrupted: the Warden presses
 Escape through Mailbox and types "You looked stuck. Resume, or retry the last step.", writing `interruptedAt` to its

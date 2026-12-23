@@ -20,6 +20,7 @@ import { tailBrokenIdExemption } from './tail-broken-id-exemption.ts';
 import { tailFenceExemption } from './tail-fence-exemption.ts';
 import { tailHostExemption } from './tail-host-exemption.ts';
 import { wardenBootRecoveryExemption } from './warden-boot-recovery-exemption.ts';
+import { wardenWorktreeTrashExemption } from './warden-worktree-trash-exemption.ts';
 import { wardenMoveApprovalExemption } from './warden-move-approval-exemption.ts';
 import { usageArchivedExemption } from './usage-archived-exemption.ts';
 
@@ -174,15 +175,19 @@ const ROWS: readonly Row[] = [
       file => resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file),
     ),
   // These exact composition proofs read real Conversation records for accounting, bounded cold reads, and the Time timeline
-  // (a Claude and a Codex transcript through the real reader; a 60 MB fold; what one read of each usage page costs).
+  // (a Claude and a Codex transcript through the real reader; a 60 MB fold; what one read of each usage page costs; the budget
+  // counting a Claude and a Codex conversation).
   ({ edge, from, to, toPkg }) =>
     from === 'tests' &&
     edge.fromPkg.name === '@ferretry/plugin-usage' &&
     (edge.from === `${edge.fromPkg.dir}/tests/integration/context-transcript-accounting.test.ts` ||
       edge.from === `${edge.fromPkg.dir}/tests/integration/archived-reads.test.ts` ||
+      edge.from === `${edge.fromPkg.dir}/tests/integration/budget/archive-look.test.ts` ||
       edge.from === `${edge.fromPkg.dir}/tests/integration/time-route.test.ts` ||
       edge.from === `${edge.fromPkg.dir}/tests/perf/time/fold-60mb.test.ts` ||
       edge.from === `${edge.fromPkg.dir}/tests/perf/context/cold-read.test.ts` ||
+      edge.from === `${edge.fromPkg.dir}/tests/integration/budget/budget-counts-real-shapes.test.ts` ||
+      edge.from === `${edge.fromPkg.dir}/tests/perf/budget/first-read.test.ts` ||
       edge.from === `${edge.fromPkg.dir}/tests/perf/pages/page-read-cost.test.ts`) &&
     toPkg.name === '@ferretry/plugin-conversation' &&
     to === 'daemon' &&
@@ -441,6 +446,7 @@ const ROWS: readonly Row[] = [
   ({ edge }) => modelSwitchOwnerPathExemption(edge), // The owner's model-switch path: control, Claude's switch and the tmux runner together
   ({ edge }) => usageArchivedExemption(edge), // Insights keep an archived ferret: the real Ferrets archive beside the real Usage half
   ({ edge }) => heldWholeSaveExemption(edge), // A waiting config change is not released by a whole-text save: real route, admission, step-up and savers
+  ({ edge }) => wardenWorktreeTrashExemption(edge), // The hourly worktree cleanup's data-safety proof: Warden's feature over Tidy's verdict and Core's trash
 ];
 
 /** Whether a narrow exemption lets this edge through. `to` and `toPkg` are the edge's target, known by the caller. */

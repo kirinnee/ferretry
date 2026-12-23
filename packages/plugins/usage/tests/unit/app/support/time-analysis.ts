@@ -15,25 +15,25 @@ type Part = Omit<TimeSpan, 'from' | 'to'> & { readonly minutes: number };
 
 const PARTS: readonly Part[] = [
   { kind: 'model', waiting: false, minutes: 4, turn: 1 },
-  { kind: 'command', waiting: false, minutes: 1, tool: 'Read', target: 'time.ts', offset: 4_000 },
+  { kind: 'command', waiting: false, minutes: 1, tool: 'Read', target: 'time.ts', offset: 4_000, turn: 1 },
   { kind: 'model', waiting: false, minutes: 6, turn: 2 },
   { kind: 'you', waiting: true, minutes: 38 },
   { kind: 'model', waiting: false, minutes: 5, turn: 3 },
-  { kind: 'build', waiting: false, minutes: 3.4, tool: 'Bash', target: 'bun', command: 'test', offset: 9_000 },
+  { kind: 'build', waiting: false, minutes: 3.4, tool: 'Bash', target: 'bun', command: 'test', offset: 9_000, turn: 3 },
   { kind: 'model', waiting: false, minutes: 4, turn: 4 },
-  { kind: 'build', waiting: false, minutes: 3.1, tool: 'Bash', target: 'bun', command: 'test', failed: true },
+  { kind: 'build', waiting: false, minutes: 3.1, tool: 'Bash', target: 'bun', command: 'test', failed: true, turn: 4 },
   { kind: 'model', waiting: false, minutes: 3, turn: 5 },
-  { kind: 'ci', waiting: true, minutes: 26, tool: 'Bash', target: 'gh', command: 'ci' },
+  { kind: 'ci', waiting: true, minutes: 26, tool: 'Bash', target: 'gh', command: 'ci', turn: 5 },
   { kind: 'model', waiting: false, minutes: 5, turn: 6 },
-  { kind: 'command', waiting: false, minutes: 1.5, tool: 'Bash', target: 'git', command: 'git' },
-  { kind: 'ci', waiting: true, minutes: 24, tool: 'Bash', target: 'gh', command: 'ci' },
+  { kind: 'command', waiting: false, minutes: 1.5, tool: 'Bash', target: 'git', command: 'git', turn: 6 },
+  { kind: 'ci', waiting: true, minutes: 24, tool: 'Bash', target: 'gh', command: 'ci', turn: 6 },
   { kind: 'model', waiting: false, minutes: 1, turn: 7 },
 ];
 
 /** Spans laid end to end from 0; totals add up to the wall, as the daemon promises. */
-const mainSpans = (): readonly TimeSpan[] => {
+const mainSpans = (lead: readonly Part[]): readonly TimeSpan[] => {
   let at = 0;
-  return PARTS.map(({ minutes, ...part }) => {
+  return [...lead, ...PARTS].map(({ minutes, ...part }) => {
     const span: TimeSpan = { ...part, from: at, to: at + min(minutes) };
     at = span.to;
     return span;
@@ -59,10 +59,10 @@ const breakdownOf = (spans: readonly TimeSpan[]): TimeAnalysis['breakdown'] => {
   return [...cells.values()].sort((a, b) => b.ms - a.ms);
 };
 
-const turnOf = (n: number, price: number, rebuilt: number) => ({
+const turnOf = (n: number, price: number, rebuilt: number, shift: number) => ({
   n,
-  from: min(n * 8),
-  to: min(n * 8 + 4),
+  from: shift + min(n * 8),
+  to: shift + min(n * 8 + 4),
   calls: 3,
   model: 'claude-opus-4-5',
   usdMicros: price,
@@ -74,8 +74,13 @@ const turnOf = (n: number, price: number, rebuilt: number) => ({
   },
 });
 
-export const timeAnalysis = (patch: Partial<TimeAnalysis> = {}): TimeAnalysis => {
-  const main = mainSpans();
+/**
+ * `lead` is time before the plan starts (a ferret that sat idle overnight): it is in `main`, in the totals and in the wall, and
+ * everything after it moves by its length, so the picture adds up as the daemon's always does.
+ */
+export const timeAnalysis = (patch: Partial<TimeAnalysis> = {}, lead: readonly Part[] = []): TimeAnalysis => {
+  const main = mainSpans(lead);
+  const shift = lead.reduce((total, part) => total + min(part.minutes), 0);
   const wallMs = main.at(-1)?.to ?? 0;
   const totals = new Map<string, { kind: TimeSpan['kind']; waiting: boolean; ms: number }>();
   for (const span of main) {
@@ -85,10 +90,10 @@ export const timeAnalysis = (patch: Partial<TimeAnalysis> = {}): TimeAnalysis =>
     totals.set(key, row);
   }
   const turns = [
-    turnOf(1, 620_000, 0),
-    turnOf(2, 910_000, 0),
-    turnOf(3, 740_000, 280_000),
-    turnOf(4, 1_080_000, 400_000),
+    turnOf(1, 620_000, 0, shift),
+    turnOf(2, 910_000, 0, shift),
+    turnOf(3, 740_000, 280_000, shift),
+    turnOf(4, 1_080_000, 400_000, shift),
   ];
   const sum = (pick: (turn: (typeof turns)[number]) => number): number =>
     turns.reduce((total, turn) => total + pick(turn), 0);
@@ -110,8 +115,8 @@ export const timeAnalysis = (patch: Partial<TimeAnalysis> = {}): TimeAnalysis =>
       {
         kind: 'build',
         waiting: true,
-        from: min(60),
-        to: min(100),
+        from: shift + min(60),
+        to: shift + min(100),
         tool: 'Bash',
         target: 'bun',
         command: 'build',

@@ -1,10 +1,12 @@
 /**
  * THE "ASK TO MERGED" SECTION of a task's page (`card.detail`): how long the task took from the day it was made to its merge,
- * where that time went, one timeline of the work, and the three longest waits. Closed until it is opened; the reads happen
- * once, when it opens (nothing is polled). Every figure is a recorded one (see `model.ts`).
+ * where that time went, one timeline of the work, and the three longest waits. One shared `Fold`, closed until it is opened (its
+ * body is not mounted, so a closed one reads nothing); the reads happen once, when it opens (nothing is polled). It has no closed
+ * line: the figure is only known by reading. Something that jumps into it calls `revealFold('task-detail', 'ask-to-merged')`.
+ * Every figure is a recorded one (see `model.ts`).
  */
 import { useOptionalRouter, useRead } from '@ferretry/app';
-import { RouteLink, TimelineChart, type TimelineWindow, windowOnBar } from '@ferretry/app/ui';
+import { Fold, FoldPage, RouteLink, TimelineChart, type TimelineWindow, windowOnBar } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { durationText } from './format.ts';
@@ -139,14 +141,17 @@ function Opened({ client, task }: { readonly client: Client; readonly task: stri
   return view === undefined ? <p className="fy-a2m__cap">Not available to you.</p> : <Body view={view} />;
 }
 
+/** The fold page this section is remembered under on this device (a task's page has no fold page of its own). */
+const ASK_TO_MERGED_PAGE = 'task-detail';
+
 export const createAskToMergedPanel = (client: Client) =>
   function AskToMergedPanel({ subject }: { readonly subject?: string | undefined }): ReactNode {
-    const [open, setOpen] = useState(false);
     if (subject === undefined) return null;
     return (
-      <details className="fy-a2m" onToggle={event => setOpen(event.currentTarget.open)}>
-        <summary>Ask to merged</summary>
-        {open ? <Opened client={client} task={subject} /> : null}
-      </details>
+      <FoldPage page={ASK_TO_MERGED_PAGE}>
+        <Fold className="fy-a2m" id="ask-to-merged" level={3} title="Ask to merged">
+          <Opened client={client} task={subject} />
+        </Fold>
+      </FoldPage>
     );
   };

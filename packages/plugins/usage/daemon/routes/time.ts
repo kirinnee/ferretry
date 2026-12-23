@@ -2,6 +2,7 @@ import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import { ferretOf } from '@ferretry/core-gate/contract';
 import {
   ApiError,
+  conditionalTag,
   decodeParameter,
   jsonResponse,
   type KernelPorts,
@@ -18,6 +19,7 @@ import { TimeFoldCache } from '../lib/time/cache.ts';
 import { TimeAnalyzer } from '../lib/time/analyzer.ts';
 import { TimeCallsAnalyzer } from '../lib/time/calls-analyzer.ts';
 import { TimePackAnalyzer } from '../lib/time/pack.ts';
+import { TimePackCallsAnalyzer } from '../lib/time/pack-calls.ts';
 
 /** A window edge: whole milliseconds from the start of the timeline. Anything else is no window. */
 const edge = (value: string | undefined, name: string): number | undefined => {
@@ -72,12 +74,23 @@ export function timeHandler(
  * Time: every ferret of the answer passes the caller's `mayTouch`, so a ferret never sees its lead, a sibling or a count of them.
  */
 export function timePackHandler(
-  analyzer: Pick<TimePackAnalyzer, 'analyze'>,
+  analyzer: Pick<TimePackAnalyzer, 'analyze'> & Partial<Pick<TimePackAnalyzer, 'tag' | 'whole'>>,
   ferrets: Pick<FerretsApi, 'mayTouch'>,
 ): RouteHandler {
   return async call => {
     const { id, mayRead } = askedFor(call, ferrets);
-    return jsonResponse(await analyzer.analyze(id, mayRead, { breakdown: wanted(call) }));
+    const options = { breakdown: wanted(call) };
+    // The reach was checked above, before any tag is compared. The tag is made before the answer is, and rides only a whole one.
+    const tag = await analyzer.tag?.(id, mayRead, options);
+    const named = tag === undefined ? undefined : conditionalTag(call.request, tag);
+    if (named?.held === true) return { status: 304, headers: new Map([['etag', named.etag]]), body: '' };
+    const answer = await analyzer.analyze(id, mayRead, options);
+    // Only an answer whose every lane and cost was read to its end carries the tag: a cost that could not be read is said, not tagged.
+    return jsonResponse(
+      answer,
+      200,
+      named === undefined || analyzer.whole?.(answer) !== true ? {} : { etag: named.etag },
+    );
   };
 }
 
@@ -92,6 +105,21 @@ export function timeCallsHandler(
   return async call => jsonResponse(await analyzer.analyze(askedFor(call, ferrets).id));
 }
 
+/**
+ * `GET /v1/ferrets/:ferretId/time/pack/calls`: what ran inside the shell commands of a lead and everything under it, added up
+ * (`contract/time-pack-calls.ts`). The same reach as the pack: every ferret of the answer passes the caller's `mayTouch`, and the meter
+ * is asked only for ferrets the caller may read.
+ */
+export function timePackCallsHandler(
+  analyzer: Pick<TimePackCallsAnalyzer, 'analyze'>,
+  ferrets: Pick<FerretsApi, 'mayTouch'>,
+): RouteHandler {
+  return async call => {
+    const { id, mayRead } = askedFor(call, ferrets);
+    return jsonResponse(await analyzer.analyze(id, mayRead));
+  };
+}
+
 /** The Time view's one route over what Usage already holds: Conversation's event read, Ferrets, the rates and Context's folds. */
 export function buildTime(deps: {
   readonly kernel: Pick<KernelPorts, 'clock'>;
@@ -101,7 +129,12 @@ export function buildTime(deps: {
   readonly costs: Pick<FoldReads, 'read' | 'onInvalidated'>;
   /** The call meter of Terminals, when that plugin is on and this daemon runs one. */
   readonly meter?: () => CallMeterApi | undefined;
-}): { readonly time: RouteHandler; readonly pack: RouteHandler; readonly calls: RouteHandler } {
+}): {
+  readonly time: RouteHandler;
+  readonly pack: RouteHandler;
+  readonly calls: RouteHandler;
+  readonly packCalls: RouteHandler;
+} {
   const { kernel, ferrets, conversation } = deps;
   const events: FoldReadsDeps['events'] = async (ferret, options) => {
     if (conversation.events === undefined)
@@ -132,9 +165,18 @@ export function buildTime(deps: {
     meter: deps.meter ?? (() => undefined),
     nowMs: () => kernel.clock.nowMs(),
   });
+  const packCalls = new TimePackCallsAnalyzer({
+    analyzer,
+    get: async ferret => await ferrets.get(ferret),
+    list: async () => await ferrets.list(),
+    meter: deps.meter ?? (() => undefined),
+    nowMs: () => kernel.clock.nowMs(),
+    yieldToLoop: async () => await kernel.clock.sleep(milliseconds(0)),
+  });
   return {
     time: timeHandler(analyzer, ferrets),
     pack: timePackHandler(pack, ferrets),
     calls: timeCallsHandler(calls, ferrets),
+    packCalls: timePackCallsHandler(packCalls, ferrets),
   };
 }

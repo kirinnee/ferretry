@@ -348,7 +348,8 @@ export function openVoiceStream(
     {
       onOpen: () => {
         // The audio timeline (`timeline`): this page reads `began` and marks every unit captured while its reply was heard.
-        transmit(JSON.stringify({ ...start, timeline: 1 }));
+        // `behind`: this page reads the mark that says the machine is late with the open turn (it is sent, late).
+        transmit(JSON.stringify({ ...start, timeline: 1, behind: 1 }));
         whenRouteReady(options.player, () => {
           opened = !ended;
           for (const line of opened ? held.splice(0) : []) sendLine(line.id, line.text);

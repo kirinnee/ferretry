@@ -1,6 +1,7 @@
 import type { Clock } from '@ferretry/kernel/contract';
 import { UNIT_SAMPLES, hasStopWord, isBackchannel, isStopWordOnly, wordsOf } from '../../../contract/index.ts';
 import type { CaptureClock } from './capture.ts';
+import { FINAL_BASE_MS } from './decode-within.ts';
 import { isFragment } from './echo-memory.ts';
 import type { ReplyOut } from './reply-out.ts';
 import { SECOND } from './samples.ts';
@@ -66,10 +67,10 @@ const NEAR_LEAD_UNITS = 2;
 type Phase = 'loading' | 'idle' | 'hearing' | 'working';
 
 /**
- * How long a hit waits for its own speaker windows (ms). It covers the worst window delay under load: the final decode's deadline
- * (5 s) plus the window's own round trip, doubled. Only age drops a hit that is still waiting, never how many others followed it.
+ * How long a hit waits for its own speaker windows (ms). It covers the worst window delay under load: the final decode's base deadline
+ * ({@link FINAL_BASE_MS}, 20 s; a late turn is waited for) doubled. Only age drops a hit that is still waiting, never how many others followed it.
  */
-const HIT_MAX_AGE_MS = 10_000;
+const HIT_MAX_AGE_MS = 2 * FINAL_BASE_MS;
 /** A memory guard only (a television's hits never reach it in practice): past it the NEWEST unvouched hit goes, never the oldest. */
 const HITS_GUARD = 32;
 

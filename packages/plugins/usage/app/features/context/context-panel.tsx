@@ -8,9 +8,23 @@
  */
 import { useEffect, useState } from 'react';
 import type { ContextAnalysis, ContextMember, ContextScope } from '../../../contract/index.ts';
-import { DataViewSwitch, Loading } from '@ferretry/app/ui';
+import { DataViewSwitch, Fold, FoldControls, FoldPage, Loading } from '@ferretry/app/ui';
 import type { UsageClient } from '../../shell.ts';
+import { useInsightsTimeZone } from '../../lib/insights-time-zone.ts';
+import { clockText } from '../time/format.ts';
 import { agoText } from './format.ts';
+import {
+  commandsSummary,
+  compareSummary,
+  fixedSummary,
+  growthSummary,
+  inputSummary,
+  insightsSummary,
+  repeatsSummary,
+  subFerretsSummary,
+  toolsSummary,
+  turnsSummary,
+} from './context-summaries.ts';
 import { CompareTable } from './compare-table.tsx';
 import { CommandsView } from '../commands/commands-view.tsx';
 import { FixedLoadTable } from './fixed-load-table.tsx';
@@ -25,23 +39,25 @@ import { TurnsTable } from './turns-table.tsx';
 import { useContextAnalysis, useContextPanelVisible } from './use-context.ts';
 import { WhereInputWent } from './where-input-went.tsx';
 
+/** One folding section of the page: closed at first with its one line; the hint is said once it is open. */
 function Section({
+  id,
   title,
   hint,
+  summary,
   children,
 }: {
+  readonly id: string;
   readonly title: string;
   readonly hint?: string;
+  readonly summary: string;
   readonly children: React.ReactNode;
 }) {
   return (
-    <section className="ctx-sec">
-      <div className="ctx-sh">
-        <h2>{title}</h2>
-        {hint === undefined ? null : <span>{hint}</span>}
-      </div>
+    <Fold className="mt-2 border-t border-border" id={id} summary={summary} title={title}>
+      {hint === undefined ? null : <p className="ctx-mut ctx-cap">{hint}</p>}
       {children}
-    </section>
+    </Fold>
   );
 }
 
@@ -50,11 +66,14 @@ function Header({
   analysis,
   now,
   busy,
+  upToDate,
   onReload,
 }: {
   readonly analysis: ContextAnalysis;
   readonly now: number;
   readonly busy: boolean;
+  /** When this page last heard the daemon say "nothing changed" (its own clock); the answer's `computedAt` is old by then. */
+  readonly upToDate?: number | undefined;
   readonly onReload: () => void;
 }) {
   const { kpis } = analysis;
@@ -65,7 +84,11 @@ function Header({
       </span>
       <span className="ctx-mut ctx-hint">
         ~ = estimated · the rest measured ·{' '}
-        {busy ? 'reading…' : `computed ${agoText(now - Date.parse(analysis.computedAt))}`}
+        {busy
+          ? 'reading…'
+          : upToDate === undefined
+            ? `computed ${agoText(now - Date.parse(analysis.computedAt))}`
+            : `up to date ${agoText(now - upToDate)}`}
       </span>
       <span className="ctx-view">
         <DataViewSwitch />
@@ -116,6 +139,7 @@ export function ContextPanel({
   const scope: ContextScope = chosen === undefined ? 'pack' : 'self';
   const { ref, shown } = useContextPanelVisible(ferret);
   const { read, reload } = useContextAnalysis(client, ferret, scope, shown);
+  const { zone } = useInsightsTimeZone();
   const analysis = read.kind === 'ready' ? read.analysis : read.kind === 'loading' ? read.previous : undefined;
   // The chips are the PACK's ferrets: kept while one of them is chosen, whose own answer names only itself.
   useEffect(() => {
@@ -144,7 +168,19 @@ export function ContextPanel({
         )
       ) : (
         <>
-          <Header analysis={analysis} now={now()} busy={read.kind === 'loading'} onReload={() => reload(true)} />
+          <Header
+            analysis={analysis}
+            busy={read.kind === 'loading'}
+            now={now()}
+            onReload={() => reload(true)}
+            upToDate={read.kind === 'ready' && read.unchanged ? read.readAt : undefined}
+          />
+          {read.kind === 'ready' && read.since !== undefined ? (
+            <p className="ctx-cap" data-context-stale="">
+              Not updated since {clockText(read.since, zone, { seconds: false, day: false })}: the last read failed, so
+              these figures are the ones from then.
+            </p>
+          ) : null}
           <Notes analysis={analysis} />
           <KpiStrip analysis={analysis} />
           {analysis.kpis.calls === 0 && analysis.growth.series.every(series => series.points.length === 0) ? (
@@ -152,41 +188,84 @@ export function ContextPanel({
               No model request was found in the transcripts read, so there are no per-turn numbers yet.
             </p>
           ) : (
-            <>
+            <FoldPage page="usage-context">
+              <FoldControls className="mt-3" />
               <Section
-                title="Context growth"
                 hint="size after each request vs the window · compactions and cache misses marked"
+                id="growth"
+                summary={growthSummary(analysis)}
+                title="Context growth"
               >
                 <GrowthChart analysis={analysis} selected={chosen} />
               </Section>
-              <Section title="Compared with your packs" hint="is this unusual?">
+              <Section
+                hint="is this unusual?"
+                id="compare"
+                summary={compareSummary(analysis)}
+                title="Compared with your packs"
+              >
                 <CompareTable analysis={analysis} />
               </Section>
-              <Section title="Insights" hint="ranked by savings · suggestions only">
+              <Section
+                hint="ranked by savings · suggestions only"
+                id="insights"
+                summary={insightsSummary(analysis)}
+                title="Insights"
+              >
                 <InsightList analysis={analysis} client={client} />
               </Section>
-              <Section title="Where the input went" hint="billed input by source, all calls">
+              <Section
+                hint="billed input by source, all calls"
+                id="input"
+                summary={inputSummary(analysis)}
+                title="Where the input went"
+              >
                 <WhereInputWent analysis={analysis} />
               </Section>
-              <Section title="Fixed load at start" hint="what every call carries before any work">
+              <Section
+                hint="what every call carries before any work"
+                id="fixed"
+                summary={fixedSummary(analysis)}
+                title="Fixed load at start"
+              >
                 <FixedLoadTable analysis={analysis} />
               </Section>
-              <Section title="Turns" hint="one row per turn, by start time">
+              <Section hint="one row per turn, by start time" id="turns" summary={turnsSummary(analysis)} title="Turns">
                 <TurnsTable analysis={analysis} />
               </Section>
-              <Section title="Commands" hint="what running things cost">
+              <Section
+                hint="what running things cost"
+                id="commands"
+                summary={commandsSummary(analysis)}
+                title="Commands"
+              >
                 <CommandsView cost={analysis.commands} />
               </Section>
-              <Section title="Tools" hint="result tokens added to the context">
+              <Section
+                hint="result tokens added to the context"
+                id="tools"
+                summary={toolsSummary(analysis)}
+                title="Tools"
+              >
                 <ToolsTable analysis={analysis} />
               </Section>
-              <Section title="Repeats" hint="the same file read more than once">
+              <Section
+                hint="the same file read more than once"
+                id="repeats"
+                summary={repeatsSummary(analysis)}
+                title="Repeats"
+              >
                 <RepeatsTable analysis={analysis} />
               </Section>
-              <Section title="Sub-ferrets" hint="brief down · result up">
+              <Section
+                hint="brief down · result up"
+                id="sub-ferrets"
+                summary={subFerretsSummary(analysis)}
+                title="Sub-ferrets"
+              >
                 <SubFerretsTable analysis={analysis} />
               </Section>
-            </>
+            </FoldPage>
           )}
         </>
       )}

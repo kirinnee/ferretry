@@ -7,12 +7,26 @@ const OUTCOME_SENTENCE: Readonly<Record<string, string>> = {
   cancelled: 'The machine did not hear back from this device, so nothing was sent.',
 };
 
+/** Dropped on purpose (backchannel, a bare stop, the reply's own words), or shown as a chip with the person's words (another voice, too short): no sentence. */
+const SILENT_CODES: ReadonlySet<string> = new Set([
+  'backchannel',
+  'stop_word',
+  'echo',
+  'other_speaker',
+  'speaker_unsure',
+]);
+
+/** A turn the machine was too late with and gave up: what was said is NOT sent, and the person is asked out loud to say it again. */
+export const NOT_SENT_SENTENCE = 'That was not sent. Please say it again.';
+
 /**
  * The sentence for how the last turn ended, or `null` for nothing. A backchannel ("mm-hm"), a bare stop word said over the
  * reply, or the reply's own words heard back (`echo`) is dropped by the machine on purpose (noise plan N1, voice echo fix): it
  * was never meant as a message (a stop already cut the reply), so nothing is said about it.
  */
 export const outcomeSentence = (last: TurnOutcome): string | null =>
-  last.code === 'backchannel' || last.code === 'stop_word' || last.code === 'echo'
+  SILENT_CODES.has(last.code ?? '')
     ? null
-    : (OUTCOME_SENTENCE[last.outcome] ?? null);
+    : last.outcome === 'failed' && (last.code === 'engine_behind' || last.code === 'engine_timeout')
+      ? NOT_SENT_SENTENCE
+      : (OUTCOME_SENTENCE[last.outcome] ?? null);

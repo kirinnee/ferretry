@@ -154,11 +154,11 @@ function Filter({
 }) {
   return (
     <fieldset className="tm-filter" data-tree-filter="" aria-label="Filter">
-      <div className="tm-ticks">
+      <div className="tm-kindpicks">
         {kinds.map(kind => (
           <button
             aria-pressed={kindIsOn(filter, kind)}
-            className="tm-tick"
+            className="tm-kindpick"
             key={kind}
             onClick={() => change(toggleKind(filter, kind, kinds))}
             type="button"
@@ -182,7 +182,16 @@ function Filter({
 }
 
 /** The tree itself, drawn only while its section is open. */
-export function CommandTreeBody({ tree, state }: { readonly tree: CommandTree; readonly state: MeterState }) {
+export function CommandTreeBody({
+  tree,
+  state,
+  nothing,
+}: {
+  readonly tree: CommandTree;
+  readonly state: MeterState;
+  /** What to say when there is nothing to show, when it is not about one ferret (a pack says it in its own words). */
+  readonly nothing?: string | undefined;
+}) {
   const [order, setOrder] = useState<TreeOrder>('time');
   const [view, setView] = useState<TreeView>('kind');
   const [filter, setFilter] = useState<TreeFilter>(NO_FILTER);
@@ -208,7 +217,7 @@ export function CommandTreeBody({ tree, state }: { readonly tree: CommandTree; r
     return (
       <div data-command-tree="">
         <p className="tm-say" data-tree-say="">
-          {nothingText(state)}
+          {nothing ?? nothingText(state)}
         </p>
         {note === undefined ? null : <p className="tm-cap">{note}</p>}
       </div>
@@ -249,7 +258,7 @@ export function CommandTreeBody({ tree, state }: { readonly tree: CommandTree; r
           </span>
         ))}
       </p>
-      {shown.groups.length === 0 || !hasMatch(shown, filter) ? (
+      {shown.groups.length === 0 || !hasMatch(shown, filter, view) ? (
         <p className="tm-cap" data-tree-none="">
           Nothing matches this filter.{' '}
           <button className="tm-clear" onClick={() => setFilter(NO_FILTER)} type="button">
