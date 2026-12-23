@@ -2242,7 +2242,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         await rig.sayAs(
           m,
           lead,
-          `RUN: sh -c 'fy new --runtime claude-default --cwd ${m.project} --name "${helperName}" "say hi" > ${out} 2>&1; echo "EXIT=$?" >> ${out}'`,
+          `RUN: sh -c 'echo "FY_HOME=\${FY_HOME:-unset} FY_URL=\${FY_URL:-unset}" > ${out}; fy new --runtime claude-default --cwd ${m.project} --name "${helperName}" "say hi" >> ${out} 2>&1; echo "EXIT=$?" >> ${out}'`,
         );
         await rig.waitFor(
           `${label} command to finish`,
