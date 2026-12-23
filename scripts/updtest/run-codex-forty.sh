@@ -8,9 +8,12 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 export UT_COMPILED=${UT_COMPILED:-1} UT_SH=${UT_SH:-dash}
 show() { grep -a "CODEX PROOF\|compiled fy\|^loop\|FIRST-TURN\|^start |\|^[0-9]* |\|SLOWEST\|DAEMON LOG\|did not get into\|FAILED"; }
 echo "##### FORTY $NAME tree=$KEY compiled=$UT_COMPILED sh=$UT_SH host=$(hostname) cores=$(nproc)"
-echo "== QUIET (20 starts, one after the other) load before: $(uptime | sed 's/.*load average/load average/')"
-UT_LOOP=20 bash "$HERE/run-codex-proof.sh" "$KEY" "$NAME-quiet" 2>&1 | show
-echo "load after: $(uptime | sed 's/.*load average/load average/')"
+if [ "${UT_ONLY:-}" != busy ]; then
+  echo "== QUIET (20 starts, one after the other) load before: $(uptime | sed 's/.*load average/load average/')"
+  UT_LOOP=20 bash "$HERE/run-codex-proof.sh" "$KEY" "$NAME-quiet" 2>&1 | show
+  echo "load after: $(uptime | sed 's/.*load average/load average/')"
+fi
+for old in ${UT_STALE:-}; do pf="$UT_TREES/runs/$old/daemon.pid"; [ -f "$pf" ] || continue; p=$(cat "$pf"); if tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null | grep -q "fyd"; then kill -TERM "$p" 2>/dev/null && echo "ended the left-over daemon $p of $old"; fi; done
 PIDS=""
 cleanup() { for p in $PIDS; do kill "$p" 2>/dev/null; done; PIDS=""; }
 trap cleanup EXIT
