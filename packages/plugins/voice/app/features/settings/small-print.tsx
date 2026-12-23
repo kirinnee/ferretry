@@ -19,7 +19,8 @@ export function TechnicalDetail({ detail }: { readonly detail: string | undefine
 /** Settings › Voice mode › Speech on this machine: its model, its measured numbers, its credits and licences, and the raw reasons. */
 export function EngineSmallPrint({ view }: { readonly view: VoiceEngineView }) {
   return (
-    <div className="flex min-w-0 flex-col gap-1" data-voice-engine-small-print="">
+    <div className="mt-2 flex min-w-0 flex-col gap-1 border-t border-border pt-2" data-voice-engine-small-print="">
+      <p className="m-0 font-semibold text-fg">Credits, licences and details</p>
       <p className="m-0" data-voice-engine-model="">
         Model: {view.label}.
       </p>
