@@ -10,37 +10,27 @@ test('startedByLaunchd: only a set, non-empty label that is not "0" means a laun
   expect(startedByLaunchd({ INVOCATION_ID: 'abc' })).toBe(false);
 });
 
-function fakeProcess() {
-  const handlers = new Map<string, () => void>();
+test('holdUntilStopped stays pending, keeps the loop alive, and resolves its code once the stop is heard', async () => {
   const log: string[] = [];
   const proc: HoldProcess = {
-    once: (signal, handler) => void handlers.set(signal, handler),
     keepAlive: () => {
       log.push('alive');
       return () => void log.push('released');
     },
   };
-  return { proc, handlers, log };
-}
-
-for (const signal of ['SIGTERM', 'SIGINT'] as const) {
-  test(`holdUntilStopped stays pending, keeps the loop alive, and resolves its code on ${signal}`, async () => {
-    const { proc, handlers, log } = fakeProcess();
-    let settled: number | undefined;
-    const held = holdUntilStopped(78, proc).then(code => (settled = code));
-    await Promise.resolve();
-    expect(log).toEqual(['alive']);
-    expect(settled).toBeUndefined();
-    handlers.get(signal)?.();
-    expect(await held).toBe(78);
-    expect(log).toEqual(['alive', 'released']);
-  });
-}
-
-test('holdUntilStopped with the real process seams resolves on a real SIGTERM and clears its timer', async () => {
-  const held = holdUntilStopped(78);
-  process.emit('SIGTERM');
+  const stop = Promise.withResolvers<void>();
+  let settled: number | undefined;
+  const held = holdUntilStopped(78, stop.promise, proc).then(code => (settled = code));
+  await new Promise(resolve => setImmediate(resolve));
+  expect(log).toEqual(['alive']);
+  expect(settled).toBeUndefined();
+  stop.resolve();
   expect(await held).toBe(78);
+  expect(log).toEqual(['alive', 'released']);
+});
+
+test('holdUntilStopped after a stop heard while the home was judged ends at once and clears its real timer', async () => {
+  expect(await holdUntilStopped(78, Promise.resolve())).toBe(78);
 });
 
 test('bootLog drops every line until the home is opened, then writes them', () => {

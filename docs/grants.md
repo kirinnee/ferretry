@@ -157,28 +157,30 @@ For `EACCES`, first check ownership and permissions of `state/kernel` and its le
 alone does not prove corruption and is retried.
 
 Immediately before saving new observations, the store writes and flushes `state/kernel/fence-departed.dirty`
-(`0600` in the `0700` kernel folder): `{ format: 2, unnamed, places, checksum }`, every entry the save must not lose,
+(`0600` in the `0700` kernel folder): `{ unnamed, places, checksum }`, every entry the save must not lose,
 written to a temp file, flushed and renamed. It removes and flushes that marker only after the entire pending union is
 durable, including side additions when existing history could not be loaded. Successful ordinary looks and clean
 restarts leave no marker. A failed write retains all pending observations and the loaded history in memory,
 continues refusing fenced reads, and retries their union when storage recovers.
 Removal proofs and path-only updates to an already held identity do not arm the marker. Normal daemon shutdown
-waits for in-flight private looks and saves before releasing the home lock, also when it is asked for while the daemon is still starting. A marker lookup error is treated as a
+waits for in-flight private looks and saves before releasing the home lock, also when it is asked for while the daemon is still starting; after that no save begins. A marker lookup error is treated as a
 damaged marker until the next start: new sightings still go into bounded side files; exclusive marker creation never
 replaces an existing marker, and successful side writes cannot clear the startup refusal.
 
 **A marker present at startup is a save that a crash, a hard stop or a power loss cut off, and that start finishes it.**
 The entries it names join what the first look finds; the marker goes only once all of them are durable, so a crash
-during the recovery is recovered the same way. The log says so in one line. What each marker allows:
+during the recovery is recovered the same way. The log says so in one line. A recovered entry adds to the list; it never
+replaces a stricter one. What each marker allows:
 
-| Marker                                                           | At start                                                                                            |
-| ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Names its entries, checksum holds                                | Its entries are saved again; none is lost                                                           |
-| Names none (`{"format":1}`: an older build, or a save too large) | The list is rebuilt from the private files on disk; the log names the limit below                   |
-| Damaged, or cannot be read                                       | **All fenced file reads, including public work/project files and private openings, remain refused** |
+| Marker                                                              | At start                                                                                            |
+| ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Names its entries, checksum holds                                   | Its entries are saved again; none is lost                                                           |
+| Names none (`{"format":1}`: an older build), or says one is missing | The list is rebuilt from the private files on disk; the log names the limit below                   |
+| Damaged, empty, or cannot be read                                   | **All fenced file reads, including public work/project files and private openings, remain refused** |
 
 The limit of a marker that names none: a private file first seen in that very save **and** moved out of its place
-before the start is not known to be private. Delete such a file or move it back. A crash before the marker itself is
+before the start is not known to be private. Delete such a file or move it back. The limit is also
+written to `state/kernel/fence-departed.limit.txt` before the marker goes, for a person; nothing reads it. A crash before the marker itself is
 renamed loses only what that look had seen, and no fenced read was answered from it.
 
 For a damaged marker, restart once (a passing read error ends there). If the refusal stays, the error names the marker

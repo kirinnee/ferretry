@@ -33,7 +33,12 @@ async function world(fresh: boolean) {
   await mkdir(join(home, 'state/holder'), { recursive: true, mode: 0o700 });
   for (const name of ['old', 'moved', 'kept']) await writeFile(at(name), `FAKE-${name}`, { mode: 0o600 });
   if (!fresh) await departedStore(disk, home).hold([await rowOf(at('old'))], declarations);
-  return { home, at, marker: join(home, 'state/kernel/fence-departed.dirty') };
+  return {
+    home,
+    at,
+    marker: join(home, 'state/kernel/fence-departed.dirty'),
+    limit: join(home, 'state/kernel/fence-departed.limit.txt'),
+  };
 }
 /** One look in a process of its own, killed before disk step `step`. */
 async function look(home: string, step: number, files: readonly string[]) {
@@ -100,11 +105,15 @@ for (const older of [false, true])
       const w = await cutOff();
       const crash = await look(w.home, step, w.files);
       const unfinished = (await disk.identity(w.marker)) !== undefined;
+      if (older && !unfinished) expect(await disk.readText(w.limit)).toContain('The limit:');
       const after = await start(w.home, w.files);
       expect({ step, known: after.departed.has(w.moved.key) }).toEqual({ step, known: !older });
       const sentence = older ? 'The limit:' : 'none is lost';
       expect(crash.told).toContain(sentence);
       expect(after.told.includes(sentence)).toBe(unfinished);
+      // The limit is on disk before the marker that proves it goes, so no lost log line hides it.
+      expect(await disk.readText(w.limit).catch(() => '')).toContain(older ? 'The limit:' : '');
+      if (!older) expect(await disk.identity(w.limit)).toBeUndefined();
       if (older) expect(after.told).not.toContain('none is lost');
       expect(await disk.identity(w.marker)).toBeUndefined();
     }
@@ -115,9 +124,11 @@ test('a damaged marker is not guessed at: every start refuses, and the marker st
   const row = await rowOf(w.at('moved'));
   const places = [[String(row.device), String(row.inode), '1', 'state/holder/moved']];
   for (const text of [
-    JSON.stringify({ format: 2, unnamed: false, places, checksum: 'FAKE' }),
-    '{"format":2,"unnamed":false,"pla',
+    JSON.stringify({ unnamed: false, places, checksum: 'FAKE' }),
+    '{"unnamed":false,"pla',
     'null',
+    '',
+    '{"format":1',
   ]) {
     await writeFile(w.marker, text, { mode: 0o600 });
     for (let at = 0; at < 2; at += 1)

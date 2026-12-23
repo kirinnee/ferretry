@@ -168,7 +168,7 @@ import {
 import type { HostStatePort, PrivatePin } from './state/state-port.ts';
 import { pacedUpgrade, type StateUpgradeRuntime } from './state/upgrade.ts';
 import { type StateCheckHandle, wireStateCheck } from './state-check.ts';
-import { logPrivateRecovery, type PinReport, pinCreated, settlePrivateSaves, touchesPrivate } from './fence-guard.ts';
+import { openPrivateSaves, type PinReport, pinCreated, settlePrivateSaves, touchesPrivate } from './fence-guard.ts';
 import { openHome, probeHome } from './home.ts';
 import { type HostedAdapters, hostedAtBoot } from './hosted/index.ts';
 import { receiptDoctorLines } from './receipts/doctor-lines.ts';
@@ -832,7 +832,7 @@ async function bootLocked(
    * disk, but every root refuses until a look succeeds) and the daemon says so once.
    */
   let toldUnpinned = false;
-  logPrivateRecovery(adapters.fs, sentence => log.warn(sentence));
+  openPrivateSaves(adapters.fs, (sentence, limited) => (limited ? log.error(sentence) : log.warn(sentence)));
   const pinReport: PinReport = {
     failed: refusal => {
       if (toldUnpinned) return;
