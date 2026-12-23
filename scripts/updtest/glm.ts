@@ -43,7 +43,7 @@ const dump = async (label: string, tree: string, loginId: string): Promise<void>
   const rts = (await call('GET', '/v1/runtimes')).json as { runtimes?: Record<string, unknown>[] } | undefined;
   const mine = (rts?.runtimes ?? []).filter(r => JSON.stringify(r).includes(loginId));
   console.log(`\n== ${label}: daemon's runtime entries on login ${loginId}: ${mine.length}`);
-  for (const r of mine) { const j = JSON.stringify(r); const models = (r as { models?: unknown }).models; console.log(`  entry keys: ${Object.keys(r).join(',')}`); console.log(`  models (id + available): ${JSON.stringify(models ?? null).slice(0, 700)}`); console.log(`  raw (first 900): ${j.slice(0, 900)}`); }
+  for (const r of mine) { const j = JSON.stringify(r); const models = (r as { models?: unknown }).models; console.log(`  entry keys: ${Object.keys(r).join(',')}`); const ch = ((models as { choices?: { id: string; available: boolean }[] } | undefined)?.choices ?? []).map(c => `${c.id}:${c.available}`).join(' '); console.log(`  models (id:available): ${ch}`); console.log(`  raw (first 900): ${j.slice(0, 900)}`); }
   console.log(`  fy runtimes: ${show(fy(tree, ['runtimes']))}`);
   const name = ((mine[0] as { name?: string } | undefined)?.name) ?? loginId;
   const s = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', runtime: name, mode: 'auto', prompt: 'hi' });
