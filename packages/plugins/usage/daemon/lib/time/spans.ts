@@ -186,3 +186,66 @@ export function foldSpans(
 export function boundSpans(spans: Span[]): Span[] {
   return spans.length <= MAX_SPANS ? spans : foldSpans(spans, 0, SPANS_AFTER_CUT, true);
 }
+
+/** A lane folded to its pieces, with what is needed to fold it again cheaply when only its newest span grew. */
+export interface LaneFold {
+  readonly spans: readonly Span[];
+  /** What it was folded from: how many spans, the one before the newest, and the newest. */
+  readonly length: number;
+  readonly before: Span | undefined;
+  readonly end: Span;
+  readonly strict: readonly Round[];
+  /** The rounds of the second fold, when the strict one left more than `cap`. */
+  readonly loose: readonly Round[] | undefined;
+}
+
+const sameSpan = (a: Span | undefined, b: Span | undefined): boolean =>
+  a === b ||
+  (a !== undefined &&
+    b !== undefined &&
+    a.kind === b.kind &&
+    a.waiting === b.waiting &&
+    a.from === b.from &&
+    a.to === b.to &&
+    a.id === b.id &&
+    a.folded === b.folded &&
+    a.failures === b.failures &&
+    a.failed === b.failed);
+
+/** Folds strictly first (waiting is never joined with working); what is still over `cap` is folded as Time folds: the longest kind wins, failures are kept. */
+export function foldLane(spans: readonly Span[], cap: number): LaneFold | undefined {
+  const end = spans.at(-1);
+  if (end === undefined) return undefined;
+  const strict: Round[] = [];
+  const first = foldSpans(spans, 0, cap, false, true, strict);
+  const loose: Round[] | undefined = first.length <= cap ? undefined : [];
+  return {
+    spans: loose === undefined ? first : foldSpans(first, 0, cap, false, false, loose),
+    length: spans.length,
+    before: spans.at(-2),
+    end,
+    strict,
+    loose,
+  };
+}
+
+/**
+ * The same lane folded again from `spans`, when they are those it was folded from except that the newest one grew: its rounds are
+ * replayed ({@link replayEnd}) instead of folding every span. `undefined` when that is not provably the same fold (fold again).
+ */
+export function refoldLane(from: LaneFold, spans: readonly Span[]): LaneFold | undefined {
+  const end = spans.at(-1);
+  if (
+    end === undefined ||
+    from.length !== spans.length ||
+    !sameSpan(from.before, spans.at(-2)) ||
+    end.kind !== from.end.kind ||
+    end.waiting !== from.end.waiting ||
+    end.from !== from.end.from ||
+    end.to < end.from
+  )
+    return undefined;
+  const first = replayEnd(from.strict, true, end);
+  const newest = first === undefined || from.loose === undefined ? first : replayEnd(from.loose, false, first);
+  return newest === undefined ? undefined : { ...from, spans: [...from.spans.slice(0, -1), newest], end };
+}

@@ -16,7 +16,7 @@ import { breakdownRows } from './breakdown.ts';
 import type { CostRead } from './assemble.ts';
 import type { TimeAnalyzer } from './analyzer.ts';
 import { finishedTime, foldState, splitTotalKey, type TimeFold } from './fold.ts';
-import { failuresOf, foldSpans, replayEnd, type Round, type Span } from './spans.ts';
+import { failuresOf, foldLane, type LaneFold, refoldLane, type Span } from './spans.ts';
 
 /**
  * THE PACK TIMELINE: a lead and everything under it, one lane per ferret. Each lane is the ferret's own Time fold (the very read
@@ -45,37 +45,18 @@ interface Lane {
 
 /**
  * A live ferret's folded lane, worked out from ONE state of its fold. Between two looks at a ferret that did not move only its newest
- * span grows (to the clock). The fold records, per round, where that span's pair sorted; the next look replays just that chain
- * ({@link replayEnd}) and the rest of the lane is the same, as long as the pair would still sort in the same place.
+ * span grows (to the clock): the fold records where that span's pair sorted in each round, and the next look replays just that chain
+ * (see {@link refoldLane}) while the pair would still sort in the same place.
  */
 interface Memo {
   readonly key: string;
   /** {@link foldState} of the fold it came from. */
   readonly state: number;
-  /** What it was worked out from: the spans there were, the one before the newest, and the newest (the one that grows). */
-  readonly length: number;
-  readonly before: Span | undefined;
-  readonly end: Span;
-  /** The folded lane. */
-  readonly spans: readonly Span[];
-  /** The rounds of the strict fold and, when the lane was cut again, of the second one. */
-  readonly strict: readonly Round[];
-  readonly loose: readonly Round[] | undefined;
+  readonly lane: LaneFold;
+  /** The lane folded again to the pieces of the pack it was shown in. */
+  readonly shown: { readonly pieces: number; readonly fold: LaneFold } | undefined;
   readonly bytes: number;
 }
-
-const sameSpan = (a: Span | undefined, b: Span | undefined): boolean =>
-  a === b ||
-  (a !== undefined &&
-    b !== undefined &&
-    a.kind === b.kind &&
-    a.waiting === b.waiting &&
-    a.from === b.from &&
-    a.to === b.to &&
-    a.id === b.id &&
-    a.folded === b.folded &&
-    a.failures === b.failures &&
-    a.failed === b.failed);
 
 const LANE_CACHE_LIMITS = { lanes: 400, bytes: 8 * 1024 * 1024 } as const;
 /** A cost Context answered 'unreadable' twice in a row is tried again at most this often per ferret: a failed try forgets its fold and reads the whole transcript. */
@@ -183,16 +164,10 @@ interface LaneRead {
   readonly status: PackLane['status'];
   readonly live: boolean;
   readonly lane: Lane | undefined;
+  /** A running lane's spans already folded to this pack's pieces (what `laneOf` would fold). */
+  readonly shown?: readonly Span[];
   /** Read to its end AND priced from a cost that was read to its end: only an answer of such lanes may carry a tag. */
   readonly whole?: true;
-}
-
-/** Folds strictly first (waiting is never joined with working); what is still over its share is folded as Time folds: the longest kind wins, failures are kept. */
-function foldLane(spans: readonly Span[], cap: number, rounds?: { strict: Round[]; loose?: Round[] }): Span[] {
-  const strict = foldSpans(spans, 0, cap, false, true, rounds?.strict);
-  if (strict.length <= cap) return strict;
-  if (rounds !== undefined) rounds.loose = [];
-  return foldSpans(strict, 0, cap, false, false, rounds?.loose);
 }
 
 const UNREAD_COST = 'Not read yet, so its cost is not known.';
@@ -361,10 +336,14 @@ export class TimePackAnalyzer {
     const rates = await deps.rates();
     const stamp = ratesStamp(rates);
     const budget: Budget = { bytes: CONTEXT_LIMITS.readBytes, deadline: now + CONTEXT_LIMITS.elapsedMs };
+    const pieces = Math.max(
+      1,
+      Math.min(TIME_PACK_LIMITS.lanePieces, Math.floor(TIME_PACK_LIMITS.spans / members.length)),
+    );
     const reads = new Map<string, LaneRead>();
     // The root is read first, alone; the rest three at a time, so a limit that cuts the answer short cuts the helpers, not the lead.
     const readOne = async (member: FerretSummary): Promise<void> => {
-      reads.set(member.id, await this.#read(member, stamp, budget, now, breakdown));
+      reads.set(member.id, await this.#read(member, stamp, budget, now, breakdown, pieces));
     };
     await readOne(summary);
     const rest = members.filter(member => member.id !== summary.id);
@@ -379,10 +358,6 @@ export class TimePackAnalyzer {
       return lane === undefined ? [] : [lane.startedAt];
     });
     const packStart = starts.length === 0 ? undefined : Math.min(...starts);
-    const pieces = Math.max(
-      1,
-      Math.min(TIME_PACK_LIMITS.lanePieces, Math.floor(TIME_PACK_LIMITS.spans / members.length)),
-    );
     const lanes = members.map(member =>
       laneOf(member, reads.get(member.id) as LaneRead, packStart, pieces, depth, member.id === summary.id, breakdown),
     );
@@ -417,42 +392,44 @@ export class TimePackAnalyzer {
     return answer;
   }
 
-  /** The lane's spans folded to what a lane keeps; a running ferret whose fold did not move since the last look is not folded again. */
-  #laneSpans(ferret: string, key: string, fold: TimeFold, spans: readonly Span[]): Span[] {
+  /**
+   * The lane's spans folded to what a lane keeps, and to the pieces of this pack. A running ferret whose fold did not move since the
+   * last look is not folded again: only its newest span grew.
+   */
+  #laneSpans(
+    ferret: string,
+    key: string,
+    fold: TimeFold,
+    spans: readonly Span[],
+    pieces: number,
+  ): { spans: readonly Span[]; shown: readonly Span[] | undefined } {
     const cap = TIME_PACK_LIMITS.lanePieces;
-    const end = spans.at(-1);
     const state = foldState(fold);
     const memo = this.#cache.memo(ferret, key, state);
-    const same =
-      memo !== undefined &&
-      end !== undefined &&
-      memo.length === spans.length &&
-      sameSpan(memo.before, spans.at(-2)) &&
-      end.kind === memo.end.kind &&
-      end.waiting === memo.end.waiting &&
-      end.from === memo.end.from &&
-      end.to >= end.from;
-    if (same) {
-      const first = replayEnd(memo.strict, true, end);
-      const newest = first === undefined || memo.loose === undefined ? first : replayEnd(memo.loose, false, first);
-      if (newest !== undefined) return [...memo.spans.slice(0, -1), newest];
+    let lane = memo === undefined ? undefined : refoldLane(memo.lane, spans);
+    const replayed = lane !== undefined;
+    if (lane === undefined) {
+      this.#folded += 1;
+      lane = foldLane(spans, cap);
     }
-    this.#folded += 1;
-    const rounds: { strict: Round[]; loose?: Round[] } = { strict: [] };
-    const folded = foldLane(spans, cap, rounds);
-    if (end !== undefined && spans.length > cap)
+    if (lane === undefined) return { spans: [], shown: undefined };
+    let shown: LaneFold | undefined;
+    let reused = memo?.shown === undefined;
+    if (lane.spans.length > pieces) {
+      const again = replayed && memo?.shown?.pieces === pieces ? refoldLane(memo.shown.fold, lane.spans) : undefined;
+      reused = again !== undefined;
+      shown = again ?? foldLane(lane.spans, pieces);
+    }
+    // A look that only replayed keeps what it replayed from: those rounds stay valid for any later end of the newest span.
+    if (spans.length > cap && !(replayed && reused))
       this.#cache.remember(ferret, {
         key,
         state,
-        length: spans.length,
-        before: spans.at(-2),
-        end,
-        spans: folded,
-        strict: rounds.strict,
-        loose: rounds.loose,
-        bytes: 1_024 + SPAN_BYTES * folded.length,
+        lane: replayed && memo !== undefined ? memo.lane : lane,
+        shown: shown === undefined ? undefined : { pieces, fold: shown },
+        bytes: 1_024 + SPAN_BYTES * (lane.spans.length + (shown?.spans.length ?? 0)),
       });
-    return folded;
+    return { spans: lane.spans, shown: shown?.spans };
   }
 
   /** One ferret: its finished lane from memory when nothing of it can have changed, else the shared read. */
@@ -462,6 +439,7 @@ export class TimePackAnalyzer {
     budget: Budget,
     now: number,
     breakdown: boolean,
+    pieces: number,
   ): Promise<LaneRead> {
     const { analyzer } = this.deps;
     const stopped = member.state === 'stopped';
@@ -503,10 +481,11 @@ export class TimePackAnalyzer {
       if (fold.startedAt === undefined || fold.clock === undefined)
         return { status: advanced.status === 'read' ? 'read' : 'unread', live, lane: undefined };
       const price = costOf(cost);
+      const folded = this.#laneSpans(member.id, key, advanced.fold, fold.spans, pieces);
       const lane: Lane = {
         startedAt: fold.startedAt,
         clock: fold.clock,
-        spans: this.#laneSpans(member.id, key, advanced.fold, fold.spans),
+        spans: folded.spans,
         totals: Object.entries(fold.totals)
           .map(([totalKey, ms]) => ({ ...splitTotalKey(totalKey), ms }))
           .filter(row => row.ms > 0)
@@ -528,6 +507,7 @@ export class TimePackAnalyzer {
         status: whole ? 'read' : 'partial',
         live,
         lane,
+        ...(folded.shown === undefined ? {} : { shown: folded.shown }),
         ...(whole && settled ? { whole: true as const } : {}),
       };
     } catch (error) {
@@ -552,13 +532,15 @@ function laneOf(
   const spans =
     lane === undefined
       ? []
-      : (lane.spans.length <= pieces ? lane.spans : foldLane(lane.spans, pieces)).map(span => ({
-          kind: span.kind as TimeKind,
-          waiting: span.waiting,
-          from: span.from - base,
-          to: span.to - base,
-          ...(failuresOf(span) === 0 ? {} : { failed: true as const, failures: failuresOf(span) }),
-        }));
+      : (read.shown ?? (lane.spans.length <= pieces ? lane.spans : (foldLane(lane.spans, pieces)?.spans ?? []))).map(
+          span => ({
+            kind: span.kind as TimeKind,
+            waiting: span.waiting,
+            from: span.from - base,
+            to: span.to - base,
+            ...(failuresOf(span) === 0 ? {} : { failed: true as const, failures: failuresOf(span) }),
+          }),
+        );
   return {
     ferret: member.id,
     ...(isRoot || member.parent === undefined ? {} : { parent: member.parent }),
