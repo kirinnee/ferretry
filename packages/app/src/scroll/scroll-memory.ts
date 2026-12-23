@@ -105,6 +105,29 @@ export class ScrollMemory {
     this.#write(chatKey(sessionKey), { top: Math.max(0, position.top), atLatest: position.atLatest });
   }
 
+  /**
+   * WHERE THE FERRET LIST WAS LEFT on a phone, per machine and not per history entry: the list is somewhere one comes back to by any
+   * route (the browser's Back, a tab, a link), and what is kept is one number.
+   */
+  list(machine: string): number | null {
+    const place = this.#read().places[listKey(machine)];
+    return place !== undefined && isPage(place) && finite(place.top) ? place.top : null;
+  }
+
+  rememberList(machine: string, top: number): void {
+    this.#write(listKey(machine), { top: Math.max(0, top) });
+  }
+
+  /** The conversation the reader was last in (the most recently written chat place), or `null`. Nothing new is stored for it. */
+  lastChat(): string | null {
+    const order = this.#read().order;
+    for (let at = order.length - 1; at >= 0; at -= 1) {
+      const key = order[at];
+      if (key?.startsWith(CHAT_PREFIX) === true) return key.slice(CHAT_PREFIX.length);
+    }
+    return null;
+  }
+
   /** Forgets every place: part of Settings › This device › Clear cached data. */
   clear(): void {
     try {
@@ -137,7 +160,9 @@ export class ScrollMemory {
 }
 
 const pageKey = (entryKey: string): string => `page:${entryKey}`;
-const chatKey = (sessionKey: string): string => `chat:${sessionKey}`;
+const CHAT_PREFIX = 'chat:';
+const chatKey = (sessionKey: string): string => `${CHAT_PREFIX}${sessionKey}`;
+const listKey = (machine: string): string => `list:${machine}`;
 
 /** This tab's session storage, or `null` where the browser refuses it. */
 export const browserScrollMemoryStorage = (
