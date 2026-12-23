@@ -2,6 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { ChannelPump } from '../../../cli/lib/serve/channel.ts';
 import {
+  EXIT_NOT_THE_BUILD,
   EXIT_UPDATED_AGAIN,
   HAND_BACK_PREFIX,
   HAND_OVER_COOL_MS,
@@ -298,6 +299,29 @@ describe('a fresh server refused for another build as well', () => {
     should(out.map(line => JSON.parse(line) as { id: number; result: { content: { text: string }[] } })).match([
       { id: 2, result: { content: [{ text: 'settled' }] } },
     ]);
+  });
+});
+
+describe('a successor that was not the daemon’s build', () => {
+  it('is replaced at once when it had lived a full cool-down (one package changed that it never used), and not before', async () => {
+    const { relay, successors, advance } = rig();
+    await relay.pass(CALL(1));
+    (successors[0] as FakeSuccessor).answers = false;
+    relay.divert(JSON.stringify(CALL(2)));
+    successors[0]?.note(`${HAND_BACK_PREFIX}[2]`);
+    advance(HAND_OVER_COOL_MS);
+    successors[0]?.end(EXIT_NOT_THE_BUILD);
+    await settle();
+    should(successors).have.length(2);
+    should(successors[1]?.written.filter(message => (message as { id?: number }).id === 2)).eql([CALL(2)]);
+
+    // The next one refuses at once: that is the `fy` on the PATH being old, so no third start before the cool-down ends.
+    (successors[1] as FakeSuccessor).answers = false;
+    relay.divert(JSON.stringify(CALL(3)));
+    successors[1]?.note(`${HAND_BACK_PREFIX}[3]`);
+    successors[1]?.end(EXIT_NOT_THE_BUILD);
+    await settle();
+    should(successors).have.length(2);
   });
 });
 
