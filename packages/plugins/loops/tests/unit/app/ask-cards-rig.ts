@@ -38,12 +38,12 @@ export const watchRow = (extra: Record<string, unknown> = {}, target = './check-
   ...extra,
 });
 
-export const heldTask = (hold: { readonly ask: string } | null = { ask: HOLD }) =>
+export const heldTask = (hold: { readonly ask: string } | null = { ask: HOLD }, stage = 'stalled') =>
   taskView('F12', {
     title: 'Sort the pine ledger',
     work: {
       kind: 'make',
-      stage: 'stalled',
+      stage,
       ...(hold === null
         ? {}
         : {

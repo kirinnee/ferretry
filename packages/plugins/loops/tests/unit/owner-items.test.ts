@@ -402,6 +402,8 @@ describe('the owner items: a roster that is not loaded yet knows nothing', () =>
   test('a pending watch whose lead is GONE has its item closed, silently; one not known yet is left exactly as it is', async () => {
     const r = withWatch();
     await r.items.reconcile();
+    // a lead that is gone has no folder either: the lead is asked FIRST
+    r.world.watches.set('F12', watchFacts({ folder: undefined }));
     r.world.alive.clear();
     r.world.rosterComplete = false;
     await r.items.reconcile();
