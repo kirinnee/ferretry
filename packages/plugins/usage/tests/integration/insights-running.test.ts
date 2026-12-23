@@ -297,14 +297,22 @@ describe("one running ferret's own page (GET /v1/usage/insights?session=<id>&run
     await w.h.stop();
   });
 
-  test("measures the daemon's cost of the page's WHOLE chain with 60 running ferrets at its 10 s rhythm, beside the Time panel's", async () => {
-    const w = await boot(RUNNING, 0);
+  /**
+   * What the page's WHOLE poll costs the daemon: its own row (running=true), the tree of ended rows, and the cost route, against the
+   * Time panel's read, at the page's rhythm (10 s from the END of a read: 6 polls a minute). A measurement: it prints, and only bounds.
+   */
+  const measure = async (running: number, ended: number): Promise<void> => {
+    const w = await boot(running, ended);
+    // The index takes the ended ferrets pass by pass (it reads a bounded number each time).
+    for (let pass = 0; pass < 60; pass += 1) {
+      await w.h.runJob('usage-ingest');
+      if ((await insights(w, 'sum(tokens)', false)).scope.indexed >= ended) break;
+    }
     await costRead(w);
     const chain = async (): Promise<number> => {
       const started = performance.now();
-      // What one poll of the page asks: the own row, the tree, and (only for a ferret nobody has read) the warm read.
       await own(w, 'run-0', true);
-      await w.h.request('GET', '/v1/usage/insights', { query: { q: '{tree=="run-0"}', running: 'true' } });
+      await w.h.request('GET', '/v1/usage/insights', { query: { q: '{tree=="run-0"}' } });
       await w.h.request('GET', '/v1/usage/cost', { query: { under: 'run-0' } });
       return performance.now() - started;
     };
@@ -318,13 +326,21 @@ describe("one running ferret's own page (GET /v1/usage/insights?session=<id>&run
       for (let n = 0; n < 21; n += 1) times.push(await read());
       return [...times].sort((a, b) => a - b)[10] ?? -1;
     };
+    const indexed = (await insights(w, 'sum(tokens)', false)).scope.indexed;
     const page = await median(chain);
     const time = await median(timeRead);
-    // The page asks every 10 s while the ferret runs (counted from the end of a read): 6 polls a minute.
     console.log(
-      `@@ 60 running ferrets, 10 s rhythm: the page's chain ${page.toFixed(1)} ms per poll = ${(page * 6).toFixed(0)} ms per minute; Time's read ${time.toFixed(1)} ms per poll = ${(time * 6).toFixed(0)} ms per minute (medians of 21)`,
+      `@@ ${String(running)} running + ${String(indexed)} ended rows, 10 s rhythm: the page's chain ${page.toFixed(1)} ms per poll = ${(page * 6).toFixed(0)} ms per minute; Time's read ${time.toFixed(1)} ms per poll = ${(time * 6).toFixed(0)} ms per minute (medians of 21)`,
     );
-    expect(page).toBeLessThan(500);
+    expect(page).toBeLessThan(2_000);
     await w.h.stop();
+  };
+
+  test("measures the daemon's cost of the page's WHOLE chain with 60 running ferrets, beside the Time panel's", async () => {
+    await measure(RUNNING, 0);
   });
+
+  test('measures the same with 60 running AND 3,000 ended rows in the index', async () => {
+    await measure(RUNNING, 3_000);
+  }, 600_000);
 });
