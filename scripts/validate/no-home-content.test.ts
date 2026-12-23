@@ -868,20 +868,20 @@ test('key-shaped text in a scene, fixture, test or doc warns (place only, never 
   const found = guard(w, ['--staged']);
   expect(found.code).toBe(0); // a warning, never red
   for (const place of [
-    'tests/data.json:1 (',
-    'tests/data.json:2 (',
-    'tests/data.json:3 (',
-    'tests/data.json:4 (',
-    'tests/data.json:5 (',
-    'docs/guide.md:1 (',
+    'tests/data.json:1 holds',
+    'tests/data.json:2 holds',
+    'tests/data.json:3 holds',
+    'tests/data.json:4 holds',
+    'tests/data.json:5 holds',
+    'docs/guide.md:1 holds',
   ])
     expect(found.out).toContain(place);
   for (const place of [
-    'tests/data.json:6 (',
-    'tests/data.json:7 (',
-    'tests/data.json:8 (',
-    'tests/data.json:9 (',
-    'tests/data.json:10 (',
+    'tests/data.json:6 holds',
+    'tests/data.json:7 holds',
+    'tests/data.json:8 holds',
+    'tests/data.json:9 holds',
+    'tests/data.json:10 holds',
     'src/app.ts',
   ])
     expect(found.out).not.toContain(place);
