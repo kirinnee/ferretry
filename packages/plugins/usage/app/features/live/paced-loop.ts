@@ -63,11 +63,12 @@ export class PacedLoop {
     this.#clock = options.clock ?? realClock;
   }
 
-  /** Reads now, and keeps reading. */
-  start(): void {
+  /** Reads now (or after `afterMs`, for a page whose data is fresh), and keeps reading. */
+  start(afterMs = 0): void {
     if (this.#controller !== undefined) return;
     this.#controller = new AbortController();
-    this.#run(false);
+    if (afterMs > 0) this.#arm(afterMs, false);
+    else this.#run(false);
   }
 
   /** Ends everything: the read in flight is aborted, no timer is left. */

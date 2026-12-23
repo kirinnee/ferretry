@@ -626,10 +626,7 @@ export default implementDaemon(manifest, {
             ? textResponse(renderUsageMetrics(await snapshotOf(scraped), nowMs()), 200, PROMETHEUS_CONTENT_TYPE)
             : unrouted(call.request.method, call.request.path),
         // The app polls this while a quota is on screen: somebody is looking, so a due provider quota may be read.
-        'GET /v1/usage': async () => {
-          figuresWatch.touchAll();
-          return jsonResponse(await feedView(feed));
-        },
+        'GET /v1/usage': async () => jsonResponse(await feedView(feed)),
         // The owner and a person read every login's measured budget; a FERRET reads only whether its own logins are paused.
         'GET /v1/usage/budgets': async call => {
           const caller = ferretOf(call);

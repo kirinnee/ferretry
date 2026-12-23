@@ -16,7 +16,8 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useOptionalRouter } from '@ferretry/app';
 import { Fold, FoldControls, FoldPage, RouteLink, useDataView, useDocumentVisible } from '@ferretry/app/ui';
 import type { LiveCost } from '../../../contract/index.ts';
-import { type DaemonConnection, daemonFerretPath } from '../../shell.ts';
+import { type DaemonConnection, daemonFerretPath, type UsageClient } from '../../shell.ts';
+import { listenFor, PacedLoop } from '../live/paced-loop.ts';
 import { Segmented } from '../../shell/segmented.tsx';
 import { MetricSplit } from './analytics-cost-rows.tsx';
 import { SplitDonut } from './analytics-cool.tsx';
@@ -170,6 +171,8 @@ export interface AnalyticsOverviewPageProps {
   readonly requestCost?: CostRequest;
   /** The IANA zone days are counted in; absent, UTC. The daemon is asked in the same zone. */
   readonly timeZone?: string;
+  /** This daemon's client, for its "something moved" event: the page then reads at once-ish (never over once per 2.5 s) and keeps its slow timer. */
+  readonly events?: Pick<UsageClient, 'subscribe' | 'feed'>;
 }
 
 export function AnalyticsOverviewPage({
@@ -179,6 +182,7 @@ export function AnalyticsOverviewPage({
   timeZone,
   requestCommands,
   requestCost,
+  events,
 }: AnalyticsOverviewPageProps) {
   const [range, setRange] = useState<AnalyticsRange>(DEFAULT_ANALYTICS_RANGE);
   const [bucketing, setBucketing] = useState<AnalyticsBucketing>('day');
@@ -287,25 +291,32 @@ export function AnalyticsOverviewPage({
   useEffect(() => {
     if (!ready || !visible) return;
     let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const arm = (delay: number): void => {
-      timer = setTimeout(() => {
-        void refreshNow().then(() => {
-          if (!stopped) arm(OVERVIEW_REFRESH_MS);
-        });
-      }, delay);
+    let stop: (() => void) | undefined;
+    let loop: PacedLoop | undefined;
+    // One loop reads for this page: the timer is the slow fallback (60 s), and the daemon's "something moved" event, which it sends
+    // while a ferret that runs moves, asks for the next read: at most one per 2.5 s and never more than 2 % of the time spent reading.
+    const begin = (afterMs: number): void => {
+      if (stopped) return;
+      loop = new PacedLoop({
+        costly: true,
+        fallbackMs: () => OVERVIEW_REFRESH_MS,
+        read: async () => {
+          await refreshNow();
+          return { changed: true };
+        },
+      });
+      loop.start(afterMs);
+      if (events !== undefined) stop = listenFor(events, loop);
     };
     const waiting = inflight.current;
-    if (waiting === null) arm(refreshDelay(loadedAt.current, nowRef.current().getTime()));
-    else
-      void waiting.done.then(() => {
-        if (!stopped) arm(refreshDelay(loadedAt.current, nowRef.current().getTime()));
-      });
+    if (waiting === null) begin(refreshDelay(loadedAt.current, nowRef.current().getTime()));
+    else void waiting.done.then(() => begin(refreshDelay(loadedAt.current, nowRef.current().getTime())));
     return () => {
       stopped = true;
-      clearTimeout(timer);
+      stop?.();
+      loop?.stop();
     };
-  }, [ready, visible, refreshNow]);
+  }, [ready, visible, refreshNow, events]);
 
   const answered = useMemo(
     () => reads.flatMap(outcome => (outcome.status === 'answered' ? [outcome.value] : [])),

@@ -189,6 +189,7 @@ export function GlobalAnalyticsPage({
               requestCost={requestCost}
               now={now ?? browserClock.now}
               timeZone={zone}
+              events={client}
             />
           </div>
         </main>
