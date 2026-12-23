@@ -9,11 +9,34 @@
  *     (`detect.keyPrefixes`), and only a key that plainly is another company's changes the page. A key with no known prefix is never tried at
  *     several companies: that would hand it to strangers.
  */
+import type { HarnessKey } from '@ferretry/core-ferrets/contract';
 
-/** The tools Express can choose, by registry key. */
-export type ExpressTool = 'claude-code' | 'codex';
+/** A tool by its registry key: any harness, not a closed set. One this computer cannot install is refused by name (`getTool`). */
+export type ExpressTool = HarnessKey;
 
-export const TOOL_NAME: Readonly<Record<ExpressTool, string>> = { 'claude-code': 'Claude Code', codex: 'Codex' };
+/**
+ * The tools Express sets up, the one it takes first on top, and what each can run (the ids of `HAVES`). One more tool is one more row
+ * here, and nothing else in Express changes.
+ */
+const TOOLS: readonly { readonly key: ExpressTool; readonly name: string; readonly runs: readonly string[] }[] = [
+  {
+    key: 'claude-code',
+    name: 'Claude Code',
+    runs: ['claude', 'deepseek', 'glm', 'minimax', 'kimi', 'openrouter'],
+  },
+  {
+    key: 'codex',
+    name: 'Codex',
+    runs: ['chatgpt', 'deepseek', 'minimax', 'kimi', 'openrouter', 'mistral'],
+  },
+];
+
+/** The tool's name on screen; one Express does not know keeps its key, which is never empty. */
+export const toolName = (key: ExpressTool): string => TOOLS.find(tool => tool.key === key)?.name ?? key;
+
+/** The tools that run what a person has, the one Ferretry takes first on top. */
+const toolsFor = (id: string): Have['tools'] =>
+  TOOLS.filter(tool => tool.runs.includes(id)).map(tool => tool.key) as unknown as Have['tools'];
 
 /** Something a person can have. `plan`: a sign-in (Claude and ChatGPT only); every one of them takes a key. */
 export interface Have {
@@ -33,14 +56,13 @@ export interface Have {
   readonly plan?: { readonly tool: ExpressTool; readonly line: string };
 }
 
-export const HAVES: readonly Have[] = [
+const ROWS: readonly Omit<Have, 'tools'>[] = [
   {
     id: 'claude',
     name: 'Claude',
     preset: 'anthropic-api-key',
     keyOf: 'Claude',
     keyPage: 'https://platform.claude.com/settings/keys',
-    tools: ['claude-code'],
     plan: { tool: 'claude-code', line: 'Pro or Max plan, or an API key' },
   },
   {
@@ -49,7 +71,6 @@ export const HAVES: readonly Have[] = [
     preset: 'openai-api-key',
     keyOf: 'OpenAI',
     keyPage: 'https://platform.openai.com/api-keys',
-    tools: ['codex'],
     plan: { tool: 'codex', line: 'Plus or Pro plan, or an API key' },
   },
   {
@@ -58,7 +79,6 @@ export const HAVES: readonly Have[] = [
     preset: 'deepseek',
     keyOf: 'DeepSeek',
     keyPage: 'https://platform.deepseek.com/api_keys',
-    tools: ['claude-code', 'codex'],
   },
   {
     id: 'glm',
@@ -67,7 +87,6 @@ export const HAVES: readonly Have[] = [
     keyOf: 'Z.ai',
     keyKind: 'Coding Plan',
     keyPage: 'https://z.ai/manage-apikey/apikey-list',
-    tools: ['claude-code'],
   },
   {
     id: 'minimax',
@@ -76,7 +95,6 @@ export const HAVES: readonly Have[] = [
     keyOf: 'MiniMax',
     keyKind: 'Token Plan',
     keyPage: 'https://platform.minimax.io/user-center/payment/token-plan',
-    tools: ['claude-code', 'codex'],
   },
   {
     id: 'kimi',
@@ -84,7 +102,6 @@ export const HAVES: readonly Have[] = [
     preset: 'kimi',
     keyOf: 'Kimi',
     keyPage: 'https://platform.kimi.ai/console/api-keys',
-    tools: ['claude-code', 'codex'],
   },
   {
     id: 'openrouter',
@@ -92,7 +109,6 @@ export const HAVES: readonly Have[] = [
     preset: 'openrouter',
     keyOf: 'OpenRouter',
     keyPage: 'https://openrouter.ai/settings/keys',
-    tools: ['claude-code', 'codex'],
   },
   {
     id: 'mistral',
@@ -100,9 +116,10 @@ export const HAVES: readonly Have[] = [
     preset: 'mistral',
     keyOf: 'Mistral',
     keyPage: 'https://console.mistral.ai/api-keys',
-    tools: ['codex'],
   },
 ];
+
+export const HAVES: readonly Have[] = ROWS.map(row => ({ ...row, tools: toolsFor(row.id) }));
 
 export const haveOf = (id: string): Have | undefined => HAVES.find(have => have.id === id);
 
@@ -149,10 +166,6 @@ export function backFrom(place: Place): Place | undefined {
 
 /** The three stages the bar counts. The first question is before them, so it draws no bar. */
 export const STAGES = ['What you have', 'Connect', 'First answer'] as const;
-export const stageOf = (place: Place): number | undefined =>
-  place.at === 'start' ? undefined : place.at === 'have' ? 1 : place.at === 'ready' ? 3 : 2;
-
-const TOOLS: ReadonlySet<string> = new Set(Object.keys(TOOL_NAME));
 
 /** A stored place, read back: anything damaged, or about something Express no longer knows, starts over. */
 export function readPlace(raw: string | null): Place {
@@ -164,8 +177,8 @@ export function readPlace(raw: string | null): Place {
     const have = typeof value.have === 'string' ? haveOf(value.have) : undefined;
     if (have === undefined) return START;
     if (value.at === 'plan') return have.plan === undefined ? START : { at: 'plan', have: have.id };
-    const tool = typeof value.tool === 'string' && TOOLS.has(value.tool) ? (value.tool as ExpressTool) : undefined;
-    if (tool === undefined || !have.tools.includes(tool)) return START;
+    const tool = have.tools.find(key => key === value.tool);
+    if (tool === undefined) return START;
     if (value.at === 'key') return { at: 'key', have: have.id, tool };
     if (value.at === 'ready' && typeof value.login === 'string' && value.login !== '')
       return {
@@ -208,8 +221,8 @@ export function whoseKey(key: string, presets: readonly KeyPrefixes[]): Have | u
 /** The one line that says which tool runs it, before anything is installed. */
 export const toolLine = (have: Have, tool: ExpressTool, installed: boolean | undefined): string =>
   installed === true
-    ? `${have.name} will run in ${TOOL_NAME[tool]}, which is on this computer.`
-    : `${have.name} will run in ${TOOL_NAME[tool]}. We install it for you.`;
+    ? `${have.name} will run in ${toolName(tool)}, which is on this computer.`
+    : `${have.name} will run in ${toolName(tool)}. We install it for you.`;
 
 /** What a provider answered about a key. */
 export type KeyAnswer =
@@ -270,7 +283,7 @@ export function tasksOf(
     },
     {
       id: 'tool',
-      words: stateOf(0) === 'done' ? `${TOOL_NAME[tool]} is ready` : `Getting ${TOOL_NAME[tool]} ready`,
+      words: stateOf(0) === 'done' ? `${toolName(tool)} is ready` : `Getting ${toolName(tool)} ready`,
       state: stateOf(0),
     },
     { id: 'answer', words: 'Asking it to say hello', state: stateOf(1) },

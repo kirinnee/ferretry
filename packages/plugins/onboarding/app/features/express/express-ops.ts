@@ -42,7 +42,7 @@ import {
   type Have,
   type KeyAnswer,
   type KeyPrefixes,
-  TOOL_NAME,
+  toolName,
 } from './express-model.ts';
 
 export type Client = Pick<PluginClient, 'call'>;
@@ -260,7 +260,7 @@ export async function takeKey(
     const preset = presets.find(candidate => candidate.id === have.preset);
     const variable = preset?.variables.find(item => item.kind === 'secret' && item.harnesses.includes(tool));
     if (preset === undefined || variable === undefined)
-      return { kind: 'failed', words: `This computer cannot use a ${have.keyOf} key in ${TOOL_NAME[tool]}.` };
+      return { kind: 'failed', words: `This computer cannot use a ${have.keyOf} key in ${toolName(tool)}.` };
     const name = freeName(variable.secret ?? variable.name, new Set(held));
     const id = freeName(have.id, new Set(logins.map(item => item.id)), '-');
     making({ login: id, secret: name });
@@ -313,12 +313,12 @@ export async function getTool(client: Client, tool: ExpressTool): Promise<void> 
   const scan = SetupScanSchema.parse(await client.call('GET /v1/runtimes/setup/scan', { quiet: true }));
   const found = scan.tools.find(item => item.harness === tool);
   if (found?.installed === true) return;
-  if (found === undefined) throw new Error(`${TOOL_NAME[tool]} cannot be installed on this computer.`);
+  if (found === undefined) throw new Error(`${toolName(tool)} cannot be installed on this computer.`);
   const result = ToolInstallResultSchema.parse(
     await client.call('POST /v1/runtimes/machine/tools/install', { body: { harnesses: [tool] } }),
   );
   const outcome = result.outcomes.find(item => item.harness === tool);
-  if (outcome?.outcome === 'failed') throw new Error(`${TOOL_NAME[tool]} was not installed. ${outcome.reason}`);
+  if (outcome?.outcome === 'failed') throw new Error(`${toolName(tool)} was not installed. ${outcome.reason}`);
 }
 
 /** Whether THIS login is signed in now: another one of the same tool that works is another plan. */
@@ -361,7 +361,7 @@ function signInOf(flow: HarnessLoginFlow): SignIn | undefined {
 }
 
 /** Reads a sign-in until it has something for the person: a page to open, or its end. */
-async function followSignIn(client: Client, first: HarnessLoginFlow, sent = false): Promise<SignIn> {
+async function followSignIn(client: Client, first: HarnessLoginFlow, sent = false, everyMs = 700): Promise<SignIn> {
   // Once the code is sent, "waiting for a code" is only the moment before the tool answers, unless it says that code was refused.
   const read = (flow: HarnessLoginFlow): SignIn | undefined => {
     const now = signInOf(flow);
@@ -376,7 +376,7 @@ async function followSignIn(client: Client, first: HarnessLoginFlow, sent = fals
             await client.call('GET /v1/logins/sign-in/:flowId', { params: { flowId: first.flowId }, quiet: true }),
           ),
         ),
-      700,
+      everyMs,
       60_000,
     ));
   return (
@@ -424,7 +424,7 @@ export async function startSignIn(
 }
 
 /** Brings back the one thing the sign-in page gave (Claude's code, the address ChatGPT ended on). It is kept nowhere. */
-export async function finishSignIn(client: Client, flow: string, code: string): Promise<SignIn> {
+export async function finishSignIn(client: Client, flow: string, code: string, everyMs?: number): Promise<SignIn> {
   const answer = HarnessLoginSubmissionSchema.parse(
     await client.call('POST /v1/logins/sign-in/:flowId', {
       params: { flowId: flow },
@@ -432,7 +432,7 @@ export async function finishSignIn(client: Client, flow: string, code: string): 
     }),
   );
   return answer.outcome === 'accepted'
-    ? followSignIn(client, answer.flow, true)
+    ? followSignIn(client, answer.flow, true, everyMs)
     : { kind: 'failed', words: answer.reason };
 }
 
@@ -535,7 +535,7 @@ export async function sayHello(
 ): Promise<FirstAnswer> {
   const runtime = await until(() => runtimeOf(client, login, tool), 500, 15_000);
   if (runtime === undefined)
-    throw new Error(`${TOOL_NAME[tool]} is here, but it cannot start with ${have.name} yet. Try again.`);
+    throw new Error(`${toolName(tool)} is here, but it cannot start with ${have.name} yet. Try again.`);
   const folder = await projectFolder(client);
   const body = { runtime: runtime.wrapper, folder, mode: 'interactive', prompt: HELLO };
   noting({ start: { requestId, payload: await sha256(startFingerprintText(JSON.stringify(body))) } });
@@ -562,7 +562,7 @@ export async function sayHello(
       if (last?.kind === 'error')
         throw new FirstFerretFailed(`${have.name} answered with an error: ${last.text ?? ''}`);
       if (state === 'stopped')
-        throw new FirstFerretFailed(`${TOOL_NAME[tool]} stopped before ${have.name} answered. Try again.`);
+        throw new FirstFerretFailed(`${toolName(tool)} stopped before ${have.name} answered. Try again.`);
       // A model may ask "what should we work on?" as a question of its own; that is an answer too, and the chat takes the reply.
       const said = last?.text?.trim() || (await askedOf(client, ferret));
       if (said === undefined || said === '') return undefined;
