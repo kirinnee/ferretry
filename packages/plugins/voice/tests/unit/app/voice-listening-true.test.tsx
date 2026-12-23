@@ -257,7 +257,8 @@ describe('Talk to test', () => {
 
 describe('the browser is still asking for the microphone', () => {
   /** The REAL microphone and stream over a browser whose question the suite answers by hand. */
-  const asking = (permission: PermissionState | undefined, encoder?: () => Promise<never>) => {
+  const track = { readyState: 'live', stop: () => undefined as unknown };
+  const asking = (permission: PermissionState | undefined, encoder?: () => Promise<never>, refuses = false) => {
     let grant: (() => void) | undefined;
     let refuse: ((cause: unknown) => void) | undefined;
     const log = { asked: 0, released: 0, connections: 0, closes: [] as unknown[], ended: 0, failed: 0 };
@@ -267,7 +268,10 @@ describe('the browser is still asking for the microphone', () => {
       getUserMedia: () => {
         log.asked += 1;
         return new Promise((resolve, reject) => {
-          grant = () => resolve({ getTracks: () => [{ stop: () => (log.released += 1) }] } as unknown as MediaStream);
+          grant = () =>
+            resolve({
+              getTracks: () => [Object.assign(track, { readyState: 'live', stop: () => (log.released += 1) })],
+            } as unknown as MediaStream);
           refuse = reject;
         });
       },
@@ -279,6 +283,7 @@ describe('the browser is still asking for the microphone', () => {
     const handle = openVoiceStream(
       {
         socket: (_route, _params, given) => {
+          if (refuses) throw new Error('voice is not allowed here');
           log.connections += 1;
           listeners = given;
           return { send: () => undefined, close: code => void log.closes.push(code) };
@@ -334,6 +339,26 @@ describe('the browser is still asking for the microphone', () => {
     r.open();
     await r.flush();
     expect(r.log.asked).toBe(1);
+  });
+
+  test.each(['prompt', 'granted'] as const)(
+    'permission %s and a connection that is refused by a throw: the call ends once, nothing blames the microphone, and it is let go',
+    async permission => {
+      const r = asking(permission, undefined, true);
+      await r.flush();
+      if (permission === 'prompt') await r.grant();
+      expect(r.log).toMatchObject({ connections: 0, ended: 1, failed: 0, released: permission === 'prompt' ? 1 : 0 });
+    },
+  );
+
+  test('the microphone is pulled out between the yes and the connection: the browser is asked again', async () => {
+    const r = asking('prompt');
+    await r.flush();
+    await r.grant();
+    track.readyState = 'ended';
+    r.open();
+    await r.flush();
+    expect(r.log.asked).toBe(2);
   });
 
   test('End while the question is open: no connection, ended once, and a late yes lets the microphone go', async () => {
