@@ -315,7 +315,7 @@ describe('BudgetEditor · the fields', () => {
     });
     const editor = editorOf(view.container);
     expect(editor.querySelector('[data-budget-scope]')?.textContent).toBe(
-      'Spent on studio-mac only · 2 requests without a price · Counting…',
+      'Spent on studio-mac only · Sub-agents are not counted yet · 2 requests without a price, so the amount is at least that and the hard limit can act late · Counting…',
     );
     expect(
       Array.from(editor.querySelectorAll('[data-budget-bar]')).map(bar => bar.getAttribute('data-budget-bar')),
