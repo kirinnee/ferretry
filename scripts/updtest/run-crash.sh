@@ -16,6 +16,7 @@ if [ ! -x "$CB/fyd" ]; then
   for n in fy fyd fyd-browser-worker fyw; do [ -f "$CB/raw/$n-$TGT" ] && cp "$CB/raw/$n-$TGT" "$CB/$n" && chmod 755 "$CB/$n"; done
 fi
 export UT_CBIN=$CB
+[ -n "${UT_BASE_SHA:-}" ] && export UT_CBIN_BASE="$UT_TREES/cbin/$UT_BASE_SHA"
 echo "##### CRASH WALK $NAME tree=$KEY sha=$SHA compiled sh=$UT_SH rounds A=${UT_RA:-10} B=${UT_RB:-10} C=${UT_RC:-10} D=${UT_RD:-10}"
 cd "$UT_TREES/wt-$KEY" && direnv exec . bun "$HERE/crashwalk.ts" "$KEY" 2>&1 | grep -av '^direnv' | cut -c1-500
 echo "exit ${PIPESTATUS[0]}"

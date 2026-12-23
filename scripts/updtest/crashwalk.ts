@@ -38,16 +38,17 @@ const call = async (r: Round, method: string, route: string, body?: unknown): Pr
     return { status: response.status, text, json };
   } catch (error) { return { status: 0, text: String(error), json: undefined }; }
 };
-interface Proc { pid: number; log: string; started: number }
-const boot = (r: Round, tag: string): Proc => {
+interface Proc { pid: number; log: string; started: number; exited: Promise<number> }
+const bootWith = (bin: string, r: Round, tag: string): Proc => {
   mkdirSync(join(r.home, '..'), { recursive: true });
   const log = join(ROOT, 'logs', `${r.mode}${r.n}-${tag}.log`);
   mkdirSync(join(ROOT, 'logs'), { recursive: true });
   writeFileSync(log, '');
-  const child = Bun.spawn(['setsid', join(CB, 'fyd')], { cwd: PROJ, env: envOf(r), stdin: 'ignore', stdout: Bun.file(log), stderr: Bun.file(log) });
+  const child = Bun.spawn(['setsid', join(bin, 'fyd')], { cwd: PROJ, env: envOf(r), stdin: 'ignore', stdout: Bun.file(log), stderr: Bun.file(log) });
   child.unref();
-  return { pid: child.pid, log, started: Date.now() };
+  return { pid: child.pid, log, started: Date.now(), exited: child.exited };
 };
+const boot = (r: Round, tag: string): Proc => bootWith(CB, r, tag);
 const cmd = (pid: number): string => { try { return readFileSync(`/proc/${pid}/cmdline`, 'utf8').replaceAll('\0', ' '); } catch { return ''; } };
 const isMine = (p: Proc): boolean => /\/fyd( |$)/u.test(cmd(p.pid));
 const alive = (pid: number): boolean => existsSync(`/proc/${pid}`) && !/^Z/u.test((readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1] ?? ''));
@@ -138,8 +139,10 @@ for (const mode of ['A', 'B', 'C', 'D']) {
       const term = n % 2 === 0;
       const ok = kill(p, term ? 'SIGTERM' : 'SIGKILL');
       let escalated = false;
-      if (term) { await sleep(1000); if (alive(p.pid)) escalated = kill(p, 'SIGKILL'); }
-      how = `${term ? 'SIGTERM' : 'kill -9'} at ${at} ms after the first boot began${term ? (escalated ? ' (still up after 1 s: SIGKILL)' : ' (it exited)') : ''} (${ok ? 'sent' : 'NOT MY PID'})`;
+      const tTerm = Date.now();
+      let exitInfo = '';
+      if (term) { const waited = await Promise.race([p.exited.then(c => `exit ${c} after ${Date.now() - tTerm} ms`), sleep(1000).then(() => '')]); exitInfo = waited; if (waited === '' && alive(p.pid)) { escalated = kill(p, 'SIGKILL'); exitInfo = 'still up after 1 s: SIGKILL'; } }
+      how = `${term ? 'SIGTERM' : 'kill -9'} at ${at} ms after the first boot began${term ? ` (${exitInfo})` : ''} (${ok ? 'sent' : 'NOT MY PID'})`;
       await gone(p);
     } else {
       if (!(await ready(p))) { say(`${mode}${n}: first boot did not get ready`); }
@@ -182,8 +185,48 @@ for (const mode of ['A', 'B', 'C', 'D']) {
     kill(p2, 'SIGTERM'); await gone(p2, 20_000); if (alive(p2.pid)) kill(p2, 'SIGKILL'); endTmux(r);
   }
 }
+
+// ── E: one home BROKEN by the base build (a marker left by kill -9) is started with THIS build: it must recover by itself, say the limit in the log,
+//    answer file reads, and the second start must be quiet. UT_CBIN_BASE = compiled base build; UT_RE = how many broken homes to recover (default 0).
+const baseBin = process.env.UT_CBIN_BASE;
+const wantE = Number(process.env.UT_RE ?? 0);
+const eRows: string[] = [];
+if (baseBin !== undefined && wantE > 0) {
+  let found = 0;
+  for (let tries = 1; tries <= Number(process.env.UT_EMAX ?? 60) && found < wantE; tries++) {
+    portCounter += 1;
+    const r: Round = { mode: 'E', n: tries, home: join(ROOT, 'homes', `E${tries}`), port: portCounter };
+    const pb = bootWith(baseBin, r, 'base');
+    const at = 300 + Math.floor(Math.random() * 1200);
+    await sleep(at);
+    const term = tries % 2 === 0;
+    kill(pb, term ? 'SIGTERM' : 'SIGKILL');
+    await Promise.race([pb.exited, sleep(1500)]);
+    if (alive(pb.pid)) kill(pb, 'SIGKILL');
+    await gone(pb);
+    endTmux(r);
+    const dirty = dirtyFiles(r.home);
+    if (dirty.length === 0) continue;
+    found += 1;
+    const p1 = boot(r, 'fix1');
+    const v = await check(r, p1, 0, false);
+    const text1 = existsSync(p1.log) ? readFileSync(p1.log, 'utf8') : '';
+    const said = text1.split('\n').filter(l => /cut off|The limit|fence-departed|Unfinished save/u.test(l)).map(l => l.slice(0, 260));
+    kill(p1, 'SIGTERM'); await gone(p1, 20_000); if (alive(p1.pid)) kill(p1, 'SIGKILL'); endTmux(r);
+    const p2 = boot(r, 'fix2');
+    const v2 = await check(r, p2, 0, false);
+    const text2 = existsSync(p2.log) ? readFileSync(p2.log, 'utf8') : '';
+    const quiet = !/cut off|The limit|Unfinished save/u.test(text2);
+    kill(p2, 'SIGTERM'); await gone(p2, 20_000); if (alive(p2.pid)) kill(p2, 'SIGKILL'); endTmux(r);
+    const why = [...bad(v, 0, false), ...(v2.boots ? [] : ['second start did not boot']), ...(quiet ? [] : ['second start NOT quiet'])];
+    eRows.push(`E${found} (broken by the base build after ${tries} tries; marker ${dirty.join(',')}) | first start with the fix: boots ${v.boots}, dirty after ${v.dirty.length === 0 ? 'none' : v.dirty.join(',')}, file read ${v.read}, doctor ${v.doctor}; log says: ${said.join(' / ') || '(nothing about it)'} | second start: boots ${v2.boots}, quiet ${quiet}, dirty ${v2.dirty.length === 0 ? 'none' : v2.dirty.join(',')}, file read ${v2.read} | ${why.length === 0 ? 'OK' : 'RED: ' + why.join('; ')}`);
+    console.log(eRows[eRows.length - 1]);
+  }
+  if (found < wantE) console.log(`E: only ${found} of ${wantE} homes were broken by the base build within the tries — NOT ENOUGH to count`);
+}
 console.log('\nCRASH WALK COUNT (tree ' + tree + ', compiled, own throwaway homes):');
 for (const [m, c] of Object.entries(counts)) console.log(`  ${m}: ${c.rounds} rounds, ${c.bad} RED`);
 for (const [, c] of Object.entries(counts)) for (const line of c.reasons) console.log(`  RED ${line}`);
+if (eRows.length > 0) console.log(`  E (recover a home broken by the base build): ${eRows.length} homes, ${eRows.filter(x => x.includes('RED')).length} RED`);
 console.log(`  device: not exercised (needs a browser's key); doctor 0 counted`);
 process.exit(0);
