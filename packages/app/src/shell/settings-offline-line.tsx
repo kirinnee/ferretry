@@ -8,6 +8,8 @@ export const settingsOfflineWords = (machine: string): string =>
   `${machine} is offline. Settings kept on it can’t be read or changed until it is back.`;
 
 /** What "Look again now" answers when it dialled and the machine is still not there (the words the newer-app page uses for its own Look now). */
+/** What the line says from the press until the dial has had its 3 s: it claims no result yet. */
+export const LOOKING_WORDS = 'Looking…';
 export const LOOKED_WORDS = 'Looked just now: still offline.';
 
 /**
@@ -79,27 +81,38 @@ export function SettingsOfflineLine({
   readonly machine: string;
   readonly onLookAgain: () => void;
 }) {
-  const [looked, setLooked] = useState(false);
+  // After a press: "Looking…" for the 3 s every dial gets; only if the machine is still away then, "Looked just now: still offline."
+  // for a while. A machine that is back takes the whole line away, so nothing of this is left.
+  const [phase, setPhase] = useState<'idle' | 'looking' | 'still'>('idle');
   useEffect(() => {
-    if (!looked) return;
-    const timer = setTimeout(() => setLooked(false), LOOKED_FOR_MS);
+    if (phase === 'idle') return;
+    const timer = setTimeout(
+      () => setPhase(phase === 'looking' ? 'still' : 'idle'),
+      phase === 'looking' ? MACHINE_AWAY_MS : LOOKED_FOR_MS,
+    );
     return () => clearTimeout(timer);
-  }, [looked]);
+  }, [phase]);
   const press = useCallback(() => {
     onLookAgain();
-    setLooked(true);
+    setPhase('looking');
   }, [onLookAgain]);
   return (
     <div className="fy-settings-offline" data-settings-offline="">
       <ShellLine tone="warn">{settingsOfflineWords(machine)}</ShellLine>
-      <button type="button" className="kt-btn" data-settings-look-again="" onClick={press}>
+      <button
+        type="button"
+        className="kt-btn"
+        data-settings-look-again=""
+        disabled={phase === 'looking'}
+        onClick={press}
+      >
         Look again now
       </button>
-      {looked ? (
+      {phase === 'idle' ? null : (
         <p className="fy-shell-line" role="status" data-settings-looked="">
-          {LOOKED_WORDS}
+          {phase === 'looking' ? LOOKING_WORDS : LOOKED_WORDS}
         </p>
-      ) : null}
+      )}
     </div>
   );
 }

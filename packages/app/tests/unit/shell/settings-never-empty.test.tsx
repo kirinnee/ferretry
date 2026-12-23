@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { generated } from '../../../src/generated/surfaces.ts';
 import { scopeOf } from '../../../src/shell/settings-tab.ts';
-import { LOOKED_WORDS, MACHINE_AWAY_MS, settingsOfflineWords } from '../../../src/shell/settings-offline-line.tsx';
+import {
+  LOOKED_WORDS,
+  LOOKING_WORDS,
+  MACHINE_AWAY_MS,
+  settingsOfflineWords,
+} from '../../../src/shell/settings-offline-line.tsx';
 import { interact } from '../../support/dom.ts';
 import { bootApp, pass, settle } from './frame-fixtures.tsx';
 
@@ -143,18 +148,45 @@ describe('the offline line waits out the moment a machine is still being connect
     }
   }, 60_000);
 
-  test('"Look again now" dials again and answers: when nothing changed it says it looked', async () => {
+  const looked = (app: Awaited<ReturnType<typeof boot>>): string | undefined =>
+    app.view.container.querySelector('[data-settings-looked]')?.textContent ?? undefined;
+  const lookButton = (app: Awaited<ReturnType<typeof boot>>): HTMLButtonElement | null | undefined =>
+    line(app)?.querySelector<HTMLButtonElement>('[data-settings-look-again]');
+
+  test('"Look again now" dials again, says Looking… (no result claimed) for 3 s, and only then, still away, "still offline"', async () => {
     const app = await boot();
     try {
       await pass(MACHINE_AWAY_MS + 200);
       const dialled = app.machine(MACHINE).transport.eventStreams;
-      const button = line(app)?.querySelector<HTMLButtonElement>('[data-settings-look-again]');
-      expect(button).not.toBeNull();
-      expect(app.view.container.querySelector('[data-settings-looked]')).toBeNull();
-      await interact(() => button?.click());
-      await settle();
-      expect(app.view.container.querySelector('[data-settings-looked]')?.textContent).toBe(LOOKED_WORDS);
+      expect(looked(app)).toBeUndefined();
+      await interact(() => lookButton(app)?.click());
+      expect(looked(app)).toBe(LOOKING_WORDS);
+      expect(app.view.container.querySelector('[data-settings-looked]')?.getAttribute('role')).toBe('status');
+      expect(lookButton(app)?.disabled).toBe(true);
       expect(app.machine(MACHINE).transport.eventStreams).toBeGreaterThan(dialled);
+      await pass(MACHINE_AWAY_MS - 500);
+      expect(looked(app)).toBe(LOOKING_WORDS);
+      await pass(1_000);
+      expect(looked(app)).toBe(LOOKED_WORDS);
+      expect(lookButton(app)?.disabled).toBe(false);
+    } finally {
+      await app.view.unmount();
+    }
+  }, 60_000);
+
+  test('a press, and the machine is back after 1 s: nothing of the line is left', async () => {
+    const app = await boot();
+    try {
+      await pass(MACHINE_AWAY_MS + 200);
+      await interact(() => lookButton(app)?.click());
+      await pass(1_000);
+      expect(looked(app)).toBe(LOOKING_WORDS);
+      await interact(async () => app.machine(MACHINE).transport.openFeed());
+      await pass(500);
+      expect(line(app)).toBeNull();
+      expect(looked(app)).toBeUndefined();
+      await pass(MACHINE_AWAY_MS + 7_000);
+      expect(looked(app)).toBeUndefined();
     } finally {
       await app.view.unmount();
     }
