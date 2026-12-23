@@ -12,6 +12,8 @@ export interface RelayCarrierSocket extends RelayClientSocket {
   onClose: ((code: number, reason: string) => void) | null;
   /** Said when a socket that had to wait for its place is dialled (`proving-places.ts`); never by one dialled at once. */
   onDial?: (() => void) | null;
+  /** Whether it still waits for its place; a socket dialled at once has none of these. */
+  waiting?(): boolean;
   /** Told by the session once the daemon accepted it on this socket. */
   proved?(): void;
 }
