@@ -4,6 +4,7 @@ import { interact, mount } from '@ferretry/app/testing';
 import { ContextPanel } from '../../../app/features/context/context-panel.tsx';
 import { fetchContext } from '../../../app/features/context/context-api.ts';
 import { growLive } from '../../../app/features/time/pack-model.ts';
+import { startFilters } from '../../../app/features/time/flame-model.ts';
 import { PackView } from '../../../app/features/time/pack-view.tsx';
 import { fetchPack } from '../../../app/features/time/time-api.ts';
 import { DaemonCallError } from '../../../app/shell.ts';
@@ -248,7 +249,16 @@ describe('usage#0 Context keeps its numbers when a background read fails', () =>
 describe('usage#0 Pack: what a refusal takes away, and what the page clock does', () => {
   const pack = async (client: ReturnType<typeof daemon>) => {
     const view = await mount(
-      <PackView client={client} open={() => undefined} pollMs={5_000} shown subject="f-milo" unit="time" />,
+      <PackView
+        client={client}
+        left={startFilters()}
+        onLeft={() => undefined}
+        open={() => undefined}
+        pollMs={5_000}
+        shown
+        subject="f-milo"
+        unit="time"
+      />,
     );
     await clock.wait(50);
     return view;
