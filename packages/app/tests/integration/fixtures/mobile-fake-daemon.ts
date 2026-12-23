@@ -42,6 +42,8 @@ const ferret = (id: string, title: string, state: string, minutes: number, folde
   effort: 'high',
   ...extra,
 });
+/** `?crowd=<n>`: that many more fake ferrets, so the list is longer than a phone's screen. */
+const CROWD = Number(new URLSearchParams(globalThis.location?.search ?? '').get('crowd') ?? 0);
 const FERRETS = [
   ferret('zoe', 'Fix the login redirect loop on the settings page', 'working', 2, '/work/fixture'),
   ferret('kai', 'Release train for the 5.0 preview', 'idle', 25, '/work/release'),
@@ -49,6 +51,15 @@ const FERRETS = [
   ferret('piper', 'Ledger rewrite', 'stopped', 1_900, '/work/ledger', { mode: 'auto' }),
   // A stopped ferret with a long task title: its header's name must give way to Resume, not the other way round.
   ferret('quill', 'Ferretry session turn-001: rebuild the ledger export', 'stopped', 2_000, '/work/ledger'),
+  ...Array.from({ length: CROWD }, (_, at) =>
+    ferret(
+      `fx${at + 1}`,
+      `Fake ferret number ${at + 1}`,
+      at % 3 === 0 ? 'working' : 'idle',
+      30 + at * 7,
+      '/work/crowd',
+    ),
+  ),
 ];
 const summaryOf = (id: string) => ({
   ...(FERRETS.find(entry => entry.id === id) ?? FERRETS[0]),
@@ -596,27 +607,118 @@ const boardAnswer = (request: TransportRequest): unknown => {
   return { projectId: PROJECT, laneSet, cards, counts: BOARD_COUNTS, nextCursor: null, quarantined: [] };
 };
 
-/** One page of one lane of the board (`GET /v1/board/find`), or what changed (`since`: nothing, the fixture never moves). */
-const boardFind = (request: TransportRequest): unknown => {
-  const query = request.query ?? {};
-  if (query.since !== undefined) return { v: 1, tasks: [], gone: [], reset: false, version: 1 };
-  const project = query.project;
-  const inProject = project === undefined || project === PROJECT;
-  const tasks = CARDS.filter(entry =>
-    query.lane !== undefined
-      ? inProject && entry.laneId === query.lane
-      : query.parent !== undefined
-        ? (entry.parent as { id?: string } | null)?.id === query.parent
-        : (query.ferrets ?? '').split(',').includes(entry.owner),
-  );
-  return {
-    v: 1,
-    tasks,
-    next: null,
-    version: 1,
-    category: null,
-    laneSet: project === 'unfiled' ? UNFILED_LANE_SET : laneSet,
-  };
+// ─── the Agenda and the Board with ROWS: a page that is only an error line has nothing to scroll ──────────────────────
+// Thirty open questions and twenty-five cards in one lane, in the shapes the pages read today.
+const ASK_ROWS = Array.from({ length: 30 }, (_, index) => ({
+  id: `A${index + 1}`,
+  ref: `^A${index + 1}`,
+  type: 'choice',
+  state: 'open',
+  title: `Invented question number ${index + 1}?`,
+  urgency: 1,
+  waiting: 'owner',
+  about: { kind: 'ferret', ref: 'zoe' },
+  from: 'zoe',
+  raisedBy: 'agent',
+  at: ago(60 + index),
+}));
+/** The project the rows below belong to, and what the board counts say about them. */
+const ROW_PROJECT = '00000000-0000-4000-8000-000000000001';
+const ROW_COUNTS = { closedHidden: 0, stale: 0, orphaned: 0, active: 0 };
+const ROW_LEAD = 'mvuc7tsf-0c3d50df';
+const ROW_AT = '2026-08-01T09:00:00.000Z';
+/** One card as a daemon serves it today (the shape the board page reads); every word is made up. */
+const boardRow = (index: number) => ({
+  format: 1,
+  id: `F${100 + index}`,
+  machineId: 'kirin-box',
+  projectId: ROW_PROJECT,
+  laneId: 'doing',
+  lane: 'doing',
+  work: { kind: 'make', stage: 'work' },
+  badges: [],
+  kind: 'feature',
+  title: `Invented card number ${index + 1}`,
+  summary: '',
+  ask: { text: 'do it', source: `session:${ROW_LEAD}` },
+  clarifications: [],
+  premise: '',
+  context: '',
+  terms: [],
+  brief: '',
+  owner: ROW_LEAD,
+  assignee: null,
+  parent: null,
+  dependsOn: [],
+  blocked: null,
+  dropped: null,
+  links: { prs: [], branch: null, commits: [], docs: [] },
+  files: [],
+  order: null,
+  createdAt: ROW_AT,
+  createdBy: { kind: 'ferret', name: ROW_LEAD, ferret: ROW_LEAD },
+  history: [
+    { seq: 1, at: ROW_AT, actor: { kind: 'ferret', name: ROW_LEAD, ferret: ROW_LEAD }, type: 'created', laneId: 'new' },
+  ],
+  lastTouchedAt: '2026-08-01T10:00:00.000Z',
+  touchedBy: ROW_LEAD,
+  activity: 'active',
+  rollup: {
+    children: 0,
+    byCategory: { backlog: 0, active: 0, shipped: 0, verify: 0, closed: 0 },
+    active: 0,
+    lastTouchedAt: null,
+  },
+  openAsks: [],
+  blockedBy: [],
+  blocks: [],
+  shippedIn: null,
+  askedBy: 'person',
+});
+const BOARD_ROWS = Array.from({ length: 25 }, (_, index) => boardRow(index));
+
+// The System page (Insights, third tab): a 64 GB, 16-core machine with all fine, and the last hour as 120 points 30 s apart.
+const SYSTEM_GB = 1024 ** 3;
+const SYSTEM_AT = Date.UTC(2026, 11, 22, 18, 42, 10);
+const systemFerret = (id: string, name: string, gb: number) => ({
+  id,
+  name,
+  memoryBytes: Math.round(gb * SYSTEM_GB),
+  capBytes: 12 * SYSTEM_GB,
+  slowed: false,
+});
+const SYSTEM_VIEW = {
+  v: 1,
+  at: new Date(SYSTEM_AT).toISOString(),
+  headline: { kind: 'ok', tone: 'ok', text: 'All fine. 21 GB of memory free.' },
+  load: { perCpu: 0.58, cpus: 16, problem: false },
+  memory: { freeBytes: 21 * SYSTEM_GB, totalBytes: 64 * SYSTEM_GB, problem: false },
+  disk: { freeBytes: 410 * SYSTEM_GB, totalBytes: 930 * SYSTEM_GB, problem: false },
+  daemon: { rssBytes: 620 * 1024 ** 2, p99Ms: 4, keepingUp: true, problem: false },
+  hold: { holdStarts: false, shedOptional: false, reason: 'healthy' },
+  ferrets: {
+    known: true,
+    readAt: new Date(SYSTEM_AT - 18_000).toISOString(),
+    fleetSlowed: false,
+    rows: [
+      systemFerret('f1', 'nora', 9.6),
+      systemFerret('f2', 'tess', 8.4),
+      systemFerret('f3', 'milo', 7.1),
+      systemFerret('f4', 'iris', 5.9),
+      systemFerret('f5', 'wells', 4.0),
+      systemFerret('f6', 'juno', 3.1),
+    ],
+  },
+  waiting: { restarts: [], stopped: [] },
+  history: Array.from({ length: 120 }, (_, index) => {
+    const from = 119 - index;
+    return {
+      at: new Date(SYSTEM_AT - from * 30_000).toISOString(),
+      load: from === 0 ? 0.58 : Math.max(0, 0.58 + 0.12 * Math.sin(from / 7)),
+      memoryFree: from === 0 ? 21 / 64 : Math.max(0, 21 / 64 + 0.03 * Math.sin(from / 7)),
+      diskFree: 410 / 930,
+    };
+  }),
 };
 
 // ─── insights: the sessions the usage pages read, as raw rows ───────────────────────────────────────────────────
@@ -1964,15 +2066,40 @@ const byRoute: Readonly<Record<string, (request: TransportRequest) => unknown>> 
   'GET /v1/lessons/ferrets': () => LESSONS_FERRETS_VIEW,
   'GET /v1/lessons/directory': () => LESSONS_DIRECTORY_VIEW,
   'GET /v1/daemon/update': () => UPDATES_VIEW,
+  'GET /v1/agenda/asks': (request: TransportRequest) => ({
+    v: 1,
+    entity: 'ask',
+    rows: request.query?.cursor === undefined ? ASK_ROWS : [],
+    next: null,
+    version: 1,
+    indexedAt: ago(1),
+  }),
+  'GET /v1/usage/system': () => SYSTEM_VIEW,
   'GET /v1/board': boardAnswer,
-  'GET /v1/board/find': boardFind,
-  'GET /v1/board/counts': () => ({ counts: BOARD_COUNTS, lanes: {}, version: 1, quarantined: [] }),
-  'GET /v1/board/ids': () => ({ ids: CARDS.map(entry => entry.id) }),
+  'GET /v1/board/find': (request: TransportRequest) =>
+    request.query?.since !== undefined
+      ? { v: 1, tasks: [], gone: [], reset: false, version: 1 }
+      : {
+          v: 1,
+          tasks:
+            request.query?.lane !== undefined &&
+            request.query.project === ROW_PROJECT &&
+            request.query.visibility !== 'private'
+              ? BOARD_ROWS.filter(row => row.laneId === request.query?.lane)
+              : [],
+          next: null,
+          version: 1,
+          category: null,
+        },
+  'GET /v1/board/counts': () => ({
+    counts: ROW_COUNTS,
+    lanes: { [ROW_PROJECT]: { doing: 25 } },
+    version: 1,
+    quarantined: [],
+  }),
+  'GET /v1/board/ids': () => ({ ids: BOARD_ROWS.map(row => row.id) }),
   'GET /v1/board/projects': () => ({
-    projects: [
-      { id: PROJECT, name: 'lighthouse-billing', path: '/work/lighthouse', laneSet },
-      { id: 'unfiled', name: 'Unfiled', path: null, laneSet: UNFILED_LANE_SET },
-    ],
+    projects: [{ id: ROW_PROJECT, name: 'invented-project', path: '/work/invented' }],
     current: null,
   }),
 };

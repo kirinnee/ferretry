@@ -1005,6 +1005,7 @@ export class CredentialStatusService {
     // Every read here is FRESH: the refresh is judged by the file before and after, and a kept answer
     // could hide the very write that proves it worked.
     const before = await refreshStep(signal, () => this.#codexLocal(resolution, true));
+    await refreshStep(signal, async () => await this.ports.refresh.prepare?.());
     // No await from this guard through the adapter's spawn. A launch even REQUESTED while we held the lease refuses it.
     if (canStart?.() === false) throw new Error('a launch crossed the renewal request');
     // The canonical file's directory IS a Codex home: the refresh rewrites the one file every runtime

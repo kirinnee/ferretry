@@ -125,6 +125,26 @@ describe('TimelineChart', () => {
     await view.unmount();
   });
 
+  it('dims a bar that is marked dim whatever group is lit, and says nothing about it in the markup but data-dim', async () => {
+    const lanes = [{ key: 'main', label: 'Main', bars: [bar('a', 0, 500), bar('b', 500, 1000, { dim: true })] }];
+    const view = await mount(
+      <TimelineChart
+        dimGroup={null}
+        formatAxis={String}
+        formatSpan={ms => `${String(ms)} ms`}
+        lanes={lanes}
+        length={1000}
+        minSpan={10}
+        onWindow={() => undefined}
+        title="Test timeline"
+        window={{ from: 0, to: 1000 }}
+      />,
+    );
+    const dimmed = [...view.container.querySelectorAll('[data-dim]')].map(node => node.getAttribute('data-tl-bar'));
+    expect(dimmed).toEqual(['b']);
+    await view.unmount();
+  });
+
   it('names a lane in full beside its bars and in short above them, and can leave the legend off', async () => {
     const view = await mount(
       <TimelineChart

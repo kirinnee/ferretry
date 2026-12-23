@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from 'bun:test';
-import { fakeConversation } from '../../../../../plugins/conversation/contract/testing/index.ts';
 import { fakeLogins, sampleLogin } from '../../../../../plugins/logins/contract/testing/index.ts';
 import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
 import { RUNTIME_START_KEY, RuntimeStart, Logins, Runners } from '../../../../ferrets/contract/index.ts';
@@ -13,10 +12,10 @@ import { daemonImplementations } from '../../../src/generated/plugins.ts';
 import { testHost } from '../../../testing/index.ts';
 
 /**
- * M4 / audit A fix 1, the plan's turn-budget case: the REAL Ferrets, the REAL Claude Code harness and the REAL Usage halves,
+ * M4 / audit A fix 1, the plan's turn-budget case: the REAL Ferrets, Claude Code harness, Conversation and Usage halves,
  * as the generated registry builds them, over a fixture Claude transcript in the shared history pool (Claude writes through the home's projects link). The transcript's
- * `usage` record (1200 input, 300 output tokens on a priced model) is read back by the harness, handed to Usage through
- * Ferrets' `turnUsage`, priced from the owner's catalog, and a daily budget below that figure TRIPS: the login is paused
+ * `usage` records (1200 input, 300 output tokens on a priced model) are read by the REAL Conversation (the reader Context's fold
+ * and the budget count through), handed to Usage as cost cells, priced from the owner's catalog, and a daily budget below that figure TRIPS: the login is paused
  * and a new start on it is refused. Before the transcript exists the same budget is not reached, so the pause is the
  * transcript's doing. Fixture values only; no real credential, binary or owner state.
  */
@@ -62,6 +61,9 @@ const world = async () => {
     everyDirectory: true,
     plugins: [
       real('ferrets'),
+      // The budget counts what Context reads from the transcript, through the real Conversation (built before Usage, which needs it).
+      real('mailbox'),
+      real('conversation'),
       real('usage'),
       real('claude-code'),
       // The login kind that holds "work" (the real Logins half needs the machine's sign-in files; this is its provider only).
@@ -119,7 +121,6 @@ const world = async () => {
       gate: new FakeGate(),
       vault,
       asks: new StubAsksV2(),
-      conversation: fakeConversation(),
       logins: fakeLogins([sampleLogin('work')]),
     },
   });
@@ -156,9 +157,17 @@ test('M4 a Claude transcript with spend trips the daily budget; the same ferret 
         uuid: randomUUID(),
         timestamp: at,
         message: {
+          id: `request-${randomUUID()}`,
           model: MODEL,
           content: [{ type: 'text', text: 'ok' }],
-          usage: { input_tokens: inputTokens, output_tokens: outputTokens },
+          // A real Claude request states its cache fields; without them the reader calls the usage incomplete.
+          usage: {
+            input_tokens: inputTokens,
+            output_tokens: outputTokens,
+            cache_read_input_tokens: 0,
+            cache_creation_input_tokens: 0,
+            cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 },
+          },
         },
       });
     host
@@ -167,7 +176,15 @@ test('M4 a Claude transcript with spend trips the daily budget; the same ferret 
         `history-pool/projects/-work-project/${binding.id}.jsonl`,
         `${record(1200, 100)}\n${record(0, 300)}\n`,
       );
-    await host.runJob('usage-budget');
+    // The budget counts what the background reader has read: the first check only asks it to, a later one finds the spend.
+    for (let round = 0; round < 80; round += 1) {
+      await host.runJob('usage-budget');
+      const view = (await host.request('GET', '/v1/usage/budgets')).json<{
+        budgets: { budget: { daily?: { spentUsd: number } } }[];
+      }>();
+      if ((view.budgets[0]?.budget.daily?.spentUsd ?? 0) > 0.001) break;
+      await new Promise<void>(resolve => setTimeout(resolve, 25));
+    }
 
     const after = (await host.request('GET', '/v1/usage/budgets')).json<{
       budgets: {

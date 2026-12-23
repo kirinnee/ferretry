@@ -291,6 +291,37 @@ describe('the shell remembers a live shape and forgets it on unpair and re-pair'
   });
 });
 
+describe('a machine that goes quiet after it answered keeps what the device remembered of it', () => {
+  const quiet = entryOf(
+    manifestOf('quiet', { ui: { screens: [{ id: 'q', path: 'q', nav: { label: 'Quiet', order: 1 } }] } }),
+    undefined,
+  );
+
+  test('a plugin list and a grants read that get no answer forget neither list (a short outage is not a verdict)', async () => {
+    const memory = new ShapeMemory(memoryStore());
+    const app = await bootApp({ surfaces: [quiet], machines: ['d1'], path: '/d/d1/q', shape: memory });
+    try {
+      await settle();
+      expect(memory.read('d1', 'dev').inventory).toBeDefined();
+      expect(memory.read('d1', 'dev').grants).toBeDefined();
+      // The daemon stops answering (a restart, a timeout): both reads fail on the way, with no refusal.
+      const transport = app.machine('d1').transport;
+      const answer = transport.answer;
+      transport.answer = request =>
+        request.path === '/v1/plugins' || request.path === '/v1/grants'
+          ? Promise.reject(new Error('The operation was aborted'))
+          : answer(request);
+      await app.reread('d1');
+      app.runtime.retryReads();
+      await settle();
+      expect(memory.read('d1', 'dev').inventory).toBeDefined();
+      expect(memory.read('d1', 'dev').grants).toBeDefined();
+    } finally {
+      await app.view.unmount();
+    }
+  });
+});
+
 describe('a stopped client admits nothing, and a socket waits for the live list', () => {
   const live = (gate: Promise<unknown>, overrides: Parameters<typeof inventoryOf>[1] = {}) =>
     new FakeTransport((request: TransportRequest) => {

@@ -18,14 +18,13 @@ import {
   BEHIND_END_NOTICE,
   OFF,
   STARTING_STATUS,
-  type KeptHeld,
   type SpeechOffer,
   type VoiceModeState,
   type VoiceModeStatus,
   type VoiceModeStore,
 } from './voice-mode-state.ts';
 
-export type { KeptHeld, SpeechOffer, VoiceModeState, VoiceModeStatus, VoiceModeStore };
+export type { SpeechOffer, VoiceModeState, VoiceModeStatus, VoiceModeStore };
 
 /** A fresh session name: URL-safe and inside the stream's limit for one. */
 const newVoiceSession = (): string => `vm-${globalThis.crypto.randomUUID()}`;
@@ -87,6 +86,8 @@ export function createVoiceModeStore(mint: () => string = newVoiceSession): Voic
         was.outcome?.turn === status.outcome?.turn &&
         was.outcome?.sentence === status.outcome?.sentence &&
         was.reconnecting === status.reconnecting &&
+        was.micStarting === status.micStarting &&
+        was.micPaused === status.micPaused &&
         was.behind === status.behind
       )
         return;

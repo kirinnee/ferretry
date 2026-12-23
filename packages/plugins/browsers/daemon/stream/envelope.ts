@@ -1,4 +1,5 @@
 import { BROWSER_MAX_PAGE_ID_LENGTH, BROWSER_SCALE_STEP, BrowserScaleSchema } from '../../contract/index.ts';
+import { type PictureLayout, withPictureLayout } from '../../contract/wire/picture-layout.ts';
 
 /** ASCII "FYBF" — Ferretry browser frame. */
 export const FRAME_ENVELOPE_MAGIC: readonly number[] = [0x46, 0x59, 0x42, 0x46];
@@ -26,17 +27,26 @@ const MAX_PAGE_ID_BYTES = 0xffff;
  * Version 2 is the same with ONE byte after the page-id length (so the page id starts at byte 8): the scale the pixels were
  * drawn at, times 4 (a sharp phone screen), so a viewer sizes the picture in CSS pixels truthfully. A frame at scale 1 is
  * still version 1, byte for byte, so a viewer that predates scale never sees a version it does not know.
+ *
+ * The layout size the picture was taken at (`layout`, CSS pixels) is written INTO the JPEG as a comment segment
+ * (`contract/wire/picture-layout.ts`), not into the header: no version, no hello, and a viewer that does not read it shows the picture as ever.
  */
 export type FrameEnvelopeResult =
   | { readonly ok: true; readonly value: Uint8Array }
   | { readonly ok: false; readonly message: string };
 
-export function encodeFrameEnvelope(pageId: string, jpegBytes: Uint8Array, scale = 1): FrameEnvelopeResult {
+export function encodeFrameEnvelope(
+  pageId: string,
+  pictureBytes: Uint8Array,
+  scale = 1,
+  layout?: PictureLayout,
+): FrameEnvelopeResult {
   if (pageId.length === 0) return { ok: false, message: 'pageId must not be empty' };
   if (pageId.length > BROWSER_MAX_PAGE_ID_LENGTH) return { ok: false, message: 'pageId is too long' };
-  if (jpegBytes.byteLength === 0) return { ok: false, message: 'frame must not be empty' };
-  if (jpegBytes.byteLength > MAX_FRAME_BYTES) return { ok: false, message: 'frame exceeds the byte ceiling' };
+  if (pictureBytes.byteLength === 0) return { ok: false, message: 'frame must not be empty' };
+  if (pictureBytes.byteLength > MAX_FRAME_BYTES) return { ok: false, message: 'frame exceeds the byte ceiling' };
 
+  const jpegBytes = layout === undefined ? pictureBytes : withPictureLayout(pictureBytes, layout);
   const pageIdBytes = new TextEncoder().encode(pageId);
   if (pageIdBytes.byteLength > MAX_PAGE_ID_BYTES) return { ok: false, message: 'pageId is too long' };
 

@@ -1,5 +1,5 @@
 /**
- * "OPEN THIS FILE" FROM AN ADDRESS (`/d/<daemon>/ferrets/<id>?file=<path>`): how a page that is not a panel of this ferret
+ * "OPEN THIS FILE" FROM AN ADDRESS (`/d/<daemon>/ferrets/<id>?file=<path>`, with `&line=<n>` and `&endLine=<m>` to mark lines): how a page that is not a panel of this ferret
  * (Projects' file finder, its command bar's Go to file) lands on one file of the ferret's folder. The address names a path
  * relative to the ferret's folder and nothing else: the Files panel opens it through its own gated read, so the daemon still
  * decides whether it may be read, exactly as it does for a click inside Files. A path that is absolute, climbs (`..`) or
@@ -7,6 +7,12 @@
  */
 import { codeReferenceRelativePath } from '../../../contract/index.ts';
 import type { CodeReferenceOpenRequest } from './files-tab-model.ts';
+
+/** A positive whole number written in the address, or `undefined` (absent, or anything else: it is then no selection). */
+const lineOfAddress = (search: string, name: string): number | undefined => {
+  const written = new URLSearchParams(search).get(name);
+  return written !== null && /^[1-9]\d{0,8}$/u.test(written) ? Number(written) : undefined;
+};
 
 /** The folder-relative path an address's query names, or `null` (none, or one that cannot be opened). */
 export const fileOfAddress = (search: string): string | null => {
@@ -37,9 +43,15 @@ export const addressOpenRequest = (
   search: string,
 ): CodeReferenceOpenRequest | null => {
   const path = fileOfAddress(search);
-  return path === null || lastApplied === navigationKey(entry, pathname, search)
-    ? null
-    : { sequence: 0, reference: { path } };
+  if (path === null || lastApplied === navigationKey(entry, pathname, search)) return null;
+  // `?line=` and `?endLine=` mark lines of that file; an end without a start, or one before it, is no selection
+  // (`selectionFromReference` decides).
+  const line = lineOfAddress(search, 'line');
+  const endLine = line === undefined ? undefined : lineOfAddress(search, 'endLine');
+  return {
+    sequence: 0,
+    reference: { path, ...(line === undefined ? {} : { line }), ...(endLine === undefined ? {} : { endLine }) },
+  };
 };
 
 /** Says the Files panel acted on this navigation's `?file=` (and forgets the one before it). */

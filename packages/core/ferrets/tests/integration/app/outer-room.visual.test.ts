@@ -25,7 +25,7 @@ setDefaultTimeout(180_000);
 const shotsDir = process.env.FY_OUTER_ROOM_SHOTS_DIR ?? '';
 const scene = visualScene({ entry: 'fixtures/outer-room-scene.tsx', from: import.meta.dir });
 const PROBES = { newFerret: '[data-ferret-new]', firstRow: '[data-sbar-session]', header: '.fy-sbar__filters' };
-const PICTURE_STYLES = ['studio', 'paint', 'genz', 'neo', 'antiposh', 'pixel'];
+const PICTURE_STYLES = ['studio', 'paint', 'genz', 'neo', 'antiposh', 'pixel', 'neumorphism', 'lucid'];
 /** Every style there is: one folder each. */
 const STYLE_IDS = readdirSync(join(import.meta.dir, '../../../../../app/src/theme/packs/style'), {
   withFileTypes: true,
@@ -52,6 +52,30 @@ const KNOWN_CUTS: readonly string[] = ['neumorphism light hover', 'neumorphism d
 const WIDTHS = [1_280, 390] as const;
 const scenePath = (width: number): string =>
   `/?style=studio&mode=light&rows=40&width=${width === 390 ? '390px' : '280px'}`;
+/** The OPEN side pane of a ferret (the real `PanelSlot` in `fy-ferret-side`): its panel is a box that cuts, with a button and a panel at its edges. */
+const panePath = (width: number): string =>
+  `/?style=studio&mode=light&pane=1&width=${width === 390 ? '390px' : '400px'}`;
+/** Wide: the drawer's list and the open pane in ONE page, so one switch of style judges both (the 30 s file gate). */
+const bothPath = '/?style=studio&mode=light&rows=40&width=280px&pane=both';
+interface Region {
+  /** Prefixes a cut's key: the list's own pins (`KNOWN_CUTS`) have none. */
+  readonly name: string;
+  readonly root: string;
+  /** The control hovered and keyboard-focused. */
+  readonly probe: string;
+  /** The drawer's list: its position probes and its scroller are judged. */
+  readonly list: boolean;
+}
+const LIST: Region = { name: '', root: '[data-drawer-box]', probe: '[data-ferret-new]', list: true };
+const PANE: Region = { name: 'pane ', root: '[data-pane-box]', probe: '[data-pane-btn]', list: false };
+/** The pages judged by the all-styles check, and the regions of each. Narrow, the pane is a page of its own (the phone's CSS rule), at rest. */
+const pagesFor = (width: number): readonly { path: string; regions: readonly Region[]; restOnly: boolean }[] =>
+  width === 390
+    ? [
+        { path: scenePath(390), regions: [LIST], restOnly: false },
+        { path: panePath(390), regions: [PANE], restOnly: true },
+      ]
+    : [{ path: bothPath, regions: [LIST, PANE], restOnly: false }];
 
 /** Studio on the train tip's CSS, before this change (x, y, width, height), measured in this scene on a test server, 22 Dec 2026. */
 const STUDIO_BEFORE: Readonly<Record<number, Readonly<Record<string, readonly number[]>>>> = {
@@ -63,73 +87,85 @@ describe('a style keeps the room for its shadows and focus ring inside the boxes
   for (const width of WIDTHS) {
     it(`all ${STYLE_IDS.length} styles at ${width}, light and dark: "+ New ferret" and the list are not cut (rest, hover, keyboard)`, () =>
       scene.open({ width, scheme: 'light' }, async (page, run) => {
-        await run.goto(scenePath(width));
-        await page.waitForSelector('[data-ferret-new]');
-        await settled(page);
-        // The end state is what is judged: with the fades off, 36 styles and modes take seconds, not half a minute (the 30 s file gate).
-        await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; }' });
-        expect(STYLE_IDS.length, 'the style folders were read').toBeGreaterThanOrEqual(18);
         const problems: string[] = [];
         const cuts = new Map<string, string[]>();
         const cut = (key: string, detail: string): void => void cuts.set(key, [...(cuts.get(key) ?? []), detail]);
         let judged = 0;
-        for (const mode of ['light', 'dark'] as const)
-          for (const style of STYLE_IDS) {
-            await page.evaluate(
-              ([s, m]) => {
-                const root = document.documentElement.dataset;
-                root.style = s;
-                root.mode = m;
-                root.theme = `${root.palette}-${m}`;
-              },
-              [style, mode] as const,
-            );
-            await quiet(page);
-            const at = `${style} ${mode}`;
-            const rest = await page.evaluate(measureOuterRoom, { root: '[data-drawer-box]', probes: PROBES });
-            judged += rest.judged;
-            for (const miss of rest.misses)
-              cut(`${at} rest`, `${miss.what} cut ${miss.by}px ${miss.side} by ${miss.cutter}`);
-            if (rest.sidewaysScroll) problems.push(`${at}: the page scrolls sideways`);
-            const padding = await page.evaluate(() => {
-              const list = getComputedStyle(document.querySelector('.fy-sbar__list') as Element);
-              return [list.paddingTop, list.paddingBottom];
-            });
-            if (padding[0] !== '0px' || padding[1] !== '0px')
-              problems.push(`${at}: the list scroller has padding ${padding.join(' / ')}`);
-            if (shotsDir !== '' && PICTURE_STYLES.includes(style)) {
-              await mkdir(shotsDir, { recursive: true });
-              await page.screenshot({ path: join(shotsDir, `${width}-${style}-${mode}-page.png`) });
-              const box = await page.locator('[data-ferret-new]').boundingBox();
-              if (box !== null) {
-                const x = Math.max(0, box.x - 12);
-                const y = Math.max(0, box.y - 12);
-                await page.screenshot({
-                  path: join(shotsDir, `${width}-${style}-${mode}-button.png`),
-                  clip: {
-                    x,
-                    y,
-                    width: Math.min(width - x, box.width + 28),
-                    height: Math.min((page.viewportSize()?.height ?? 800) - y, box.height + 28),
-                  },
-                });
+        for (const target of pagesFor(width)) {
+          await run.goto(target.path);
+          for (const region of target.regions) await page.waitForSelector(region.probe);
+          await settled(page);
+          // The end state is what is judged: with the fades off, 36 styles and modes take seconds, not half a minute (the 30 s file gate).
+          await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; }' });
+          expect(STYLE_IDS.length, 'the style folders were read').toBeGreaterThanOrEqual(18);
+          for (const mode of ['light', 'dark'] as const)
+            for (const style of STYLE_IDS) {
+              await page.evaluate(
+                ([s, m]) => {
+                  const root = document.documentElement.dataset;
+                  root.style = s;
+                  root.mode = m;
+                  root.theme = `${root.palette}-${m}`;
+                },
+                [style, mode] as const,
+              );
+              await quiet(page);
+              for (const region of target.regions) {
+                const at = `${region.name}${style} ${mode}`;
+                const read = (state: string) => async (): Promise<void> => {
+                  const got = await page.evaluate(measureOuterRoom, {
+                    root: region.root,
+                    probes: state === 'rest' && region.list ? PROBES : {},
+                  });
+                  if (state === 'rest') judged += got.judged;
+                  for (const miss of got.misses)
+                    cut(`${at} ${state}`, `${miss.what} cut ${miss.by}px ${miss.side} by ${miss.cutter}`);
+                  if (state === 'rest' && got.sidewaysScroll) problems.push(`${at}: the page scrolls sideways`);
+                };
+                await read('rest')();
+                if (region.list) {
+                  const padding = await page.evaluate(() => {
+                    const list = getComputedStyle(document.querySelector('.fy-sbar__list') as Element);
+                    return [list.paddingTop, list.paddingBottom];
+                  });
+                  if (padding[0] !== '0px' || padding[1] !== '0px')
+                    problems.push(`${at}: the list scroller has padding ${padding.join(' / ')}`);
+                }
+                if (shotsDir !== '' && PICTURE_STYLES.includes(style)) {
+                  await mkdir(shotsDir, { recursive: true });
+                  const box = await page.locator(region.probe).boundingBox();
+                  if (region.list)
+                    await page.screenshot({ path: join(shotsDir, `${width}-${style}-${mode}-page.png`) });
+                  else if (box !== null)
+                    await page.screenshot({ path: join(shotsDir, `${width}-${style}-${mode}-pane.png`) });
+                  if (box !== null && region.list) {
+                    const x = Math.max(0, box.x - 12);
+                    const y = Math.max(0, box.y - 12);
+                    await page.screenshot({
+                      path: join(shotsDir, `${width}-${style}-${mode}-button.png`),
+                      clip: {
+                        x,
+                        y,
+                        width: Math.min(width - x, box.width + 28),
+                        height: Math.min((page.viewportSize()?.height ?? 800) - y, box.height + 28),
+                      },
+                    });
+                  }
+                }
+                if (target.restOnly) continue;
+                await page.hover(region.probe);
+                await quiet(page);
+                await read('hover')();
+                await page.mouse.move(0, 0);
+                await quiet(page);
+                await page.focus(region.probe);
+                await page.keyboard.press('Shift+Tab');
+                await page.keyboard.press('Tab');
+                await read('keyboard')();
+                await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
               }
             }
-            await page.hover('[data-ferret-new]');
-            await quiet(page);
-            const hover = await page.evaluate(measureOuterRoom, { root: '[data-drawer-box]', probes: {} });
-            for (const miss of hover.misses)
-              cut(`${at} hover`, `${miss.what} cut ${miss.by}px ${miss.side} by ${miss.cutter}`);
-            await page.mouse.move(0, 0);
-            await quiet(page);
-            await page.focus('[data-ferret-new]');
-            await page.keyboard.press('Shift+Tab');
-            await page.keyboard.press('Tab');
-            const ring = await page.evaluate(measureOuterRoom, { root: '[data-drawer-box]', probes: {} });
-            for (const miss of ring.misses)
-              cut(`${at} keyboard`, `${miss.what} cut ${miss.by}px ${miss.side} by ${miss.cutter}`);
-            await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-          }
+        }
         expect(judged, 'a page that judged no painted box proved nothing').toBeGreaterThan(0);
         // A cut nobody pinned fails, and so does a pin whose cut is gone: the ledger neither grows silently nor goes stale.
         for (const [key, details] of cuts)

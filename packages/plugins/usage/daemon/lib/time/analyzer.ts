@@ -10,7 +10,7 @@ import { emptyTime, finishedTime, foldTime, type TimeFold } from './fold.ts';
 export interface TimeAnalyzerDeps {
   readonly events: FoldReadsDeps['events'];
   /** Context's reader of folds: the cost is taken from the very fold the Context page shows, so both pages agree to the micro. */
-  readonly costs: Pick<FoldReads, 'read'>;
+  readonly costs: Pick<FoldReads, 'read'> & Partial<Pick<FoldReads, 'stamp'>>;
   readonly cache: TimeFoldCache;
   readonly get: (ferret: FerretId) => Promise<FerretSummary | undefined>;
   /** Every ferret, to count the helpers of the one asked for; without it the answer says none. */
@@ -119,6 +119,24 @@ export class TimeAnalyzer {
       if (error instanceof ApiError && error.code === 'plugin_unavailable') throw error;
       return undefined;
     }
+  }
+
+  /**
+   * What this ferret's timeline AND its cost stand on, from a look at the files: `undefined` unless both folds are held, no read is
+   * in flight, and each ends exactly where its file does (see {@link FoldReads.stamp}). Nothing is folded or copied.
+   */
+  async stamp(ferret: FerretId): Promise<string | undefined> {
+    const fold = this.deps.cache.peek(ferret);
+    if (fold === undefined || this.#inflight.has(ferret)) return undefined;
+    const now = await this.fileState(ferret, { from: fold.offset, file: fold.file, checkpoint: fold.checkpoint }).catch(
+      () => undefined,
+    );
+    if (now === undefined || now.file !== fold.file || now.size !== fold.size || fold.offset !== fold.size)
+      return undefined;
+    const cost = await this.deps.costs.stamp?.(ferret);
+    return cost === undefined
+      ? undefined
+      : JSON.stringify([fold.file, fold.offset, fold.checkpoint, fold.spendFromOffset, fold.ownerCreatedAt, cost]);
   }
 
   /** Where the transcript ends now, by a probe that folds nothing: its file and size, or undefined when that cannot be proved. */

@@ -29,15 +29,68 @@ function jumpToHeading(event: MouseEvent<HTMLAnchorElement>): void {
   heading.scrollIntoView({ block: 'start' });
 }
 
+/**
+ * A relative link inside a FILE. A link to a file stays text until a folder listing proves the file (the same proof, grants
+ * and fence as an `@file`); proved, it is a link that opens that file in Files (at its line, for `#L10`); asked and not opened (missing, a folder, or not readable: the proof cannot tell them apart), it
+ * is text that says so. Outside a file (`fileLink` is absent) a relative link is just its words.
+ */
+function FileLink({
+  href,
+  title,
+  proof,
+  children,
+}: {
+  readonly href: string;
+  readonly title: string | undefined;
+  readonly proof: ReferenceProof;
+  readonly children: ReactNode;
+}) {
+  const state = proof.fileLink?.(href) ?? { kind: 'text' as const };
+  if (state.kind === 'text') return <>{children}</>;
+  if (state.kind === 'missing')
+    return (
+      <span
+        className="fy-file-link-missing"
+        title={`Can't open: no such file in this project, or it can't be read (${state.path})`}
+      >
+        {children}
+        <span className="fy-file-link-note"> (can't open)</span>
+      </span>
+    );
+  const { target } = state;
+  return (
+    <a
+      className="fy-file-link"
+      href={proof.destination(target)}
+      onClick={referenceClick(
+        proof,
+        target,
+        again => again.kind === 'file' && proof.trusted.file?.(again.path) != null,
+      )}
+      title={title ?? (target.kind === 'file' ? target.path : undefined)}
+    >
+      {children}
+    </a>
+  );
+}
+
 function HypermediaLink({ href, title, external, children }: LinkSlotProps) {
+  const proof = useReferenceProof();
   if (external)
     return (
       <ExternalLink href={href} title={title}>
         {children}
       </ExternalLink>
     );
-  // The URL policy lets through only `#anchor` besides the outside web; anything else is text.
-  if (!href.startsWith('#')) return <>{children}</>;
+  // The URL policy lets through only `#anchor` besides the outside web (and, in a file, a relative path); anything else is text.
+  if (!href.startsWith('#'))
+    return proof?.fileLink === undefined ? (
+      <>{children}</>
+    ) : (
+      <FileLink href={href} title={title} proof={proof}>
+        {children}
+      </FileLink>
+    );
   return (
     <a href={href} onClick={jumpToHeading} title={title}>
       {children}

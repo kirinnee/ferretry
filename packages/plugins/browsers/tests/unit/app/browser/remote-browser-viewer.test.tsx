@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { BrowserInputEvent, BrowserStatus } from '../../../../contract/wire/browser.ts';
 import { encodeBrowserStreamChunks } from '../../../../contract/wire/stream.ts';
+import { withPictureLayout } from '../../../../contract/wire/picture-layout.ts';
 import type { ReactNode } from 'react';
 import { useLayoutEffect } from 'react';
 import type { ReactTestInstance, TestRendererOptions } from 'react-test-renderer';
@@ -612,7 +613,118 @@ const keyEvent = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
+/** A frame whose picture says the layout size the page had when it was taken. */
+const framedAt = (pageId: string, width: number, height: number): ArrayBuffer => {
+  const id = new TextEncoder().encode(pageId);
+  const picture = withPictureLayout(Uint8Array.of(0xff, 0xd8, 0xff, 0xd9), { width, height });
+  const bytes = new Uint8Array(7 + id.length + picture.byteLength);
+  bytes.set([0x46, 0x59, 0x42, 0x46, 1, 0, id.length]);
+  bytes.set(id, 7);
+  bytes.set(picture, 7 + id.length);
+  return bytes.buffer;
+};
+
 describe('RemoteBrowserViewer input', () => {
+  /** A viewer whose pictures get numbered urls, so each one can be painted on its own; the status always says 640x480. */
+  const layoutRig = () => {
+    const sockets: FakeSocket[] = [];
+    let made = 0;
+    const socketFactory = () => {
+      const socket = new FakeSocket();
+      sockets.push(socket);
+      return socket;
+    };
+    const createObjectUrl = () => {
+      made += 1;
+      return `blob:layout-${String(made)}`;
+    };
+    const measureFrame = () => frameRect;
+    const now = () => 1_000;
+    const revokeObjectUrl = () => undefined;
+    const renderer = render(
+      <RemoteBrowserViewer
+        daemon={daemonA}
+        scope={daemonSessionScope(daemonA, 'session-a')}
+        status={running('session-a')}
+        interactive
+        measureFrame={measureFrame}
+        now={now}
+        socketFactory={socketFactory}
+        createObjectUrl={createObjectUrl}
+        revokeObjectUrl={revokeObjectUrl}
+      />,
+    );
+    const socket = sockets[0];
+    if (socket === undefined) throw new Error('no socket was opened');
+    run(() => {
+      socket.readyState = 1;
+      socket.emit('open', new Event('open'));
+    });
+    let shown = 0;
+    /** One picture arrives and is painted. */
+    const paint = (data: ArrayBuffer) => {
+      run(() => socket.emit('message', new MessageEvent('message', { data })));
+      shown += 1;
+      painted(renderer, `blob:layout-${String(shown)}`);
+    };
+    const canvas = () => renderer.root.find(node => node.props.className === 'fy-remote-browser-input');
+    const lastInput = () =>
+      JSON.parse(socket.sent.at(-1) ?? '{}') as {
+        x: number;
+        y: number;
+        layout?: unknown;
+        pageId?: string;
+        kind: string;
+      };
+    return { renderer, socket, paint, canvas, lastInput };
+  };
+
+  it('counts a press with the layout of the picture that is painted, not the page size of the last status, and says that size', () => {
+    // Arrange — the status says 640x480 (it is old); the picture on screen was taken at 320x240
+    const { paint, canvas, lastInput } = layoutRig();
+    paint(framedAt('page-a', 320, 240));
+
+    // Act — a press in the middle of the 320x240 box
+    run(() => canvas().props.onPointerDown(pointerEvent({ clientX: 260, clientY: 170 })));
+
+    // Assert — counted in the picture's own 320x240, not stretched to the status's 640x480; its size goes with the input
+    expect([lastInput().x, lastInput().y]).toEqual([160, 120]);
+    expect(lastInput().layout).toEqual({ width: 320, height: 240 });
+    expect(lastInput().pageId).toBe('page-a');
+  });
+
+  it('counts with the size of the NEWER picture as soon as it is painted, and with the old one until then', () => {
+    // Arrange — a picture at 320x240 is painted
+    const { renderer, socket, paint, canvas, lastInput } = layoutRig();
+    paint(framedAt('page-a', 320, 240));
+
+    // Act — a newer picture (the page was resized to 160x120) has arrived but is not painted yet; then it is
+    run(() => socket.emit('message', new MessageEvent('message', { data: framedAt('page-a', 160, 120) })));
+    run(() => canvas().props.onPointerDown(pointerEvent({ clientX: 260, clientY: 170, buttons: 0 })));
+    const beforePaint = lastInput();
+    painted(renderer, 'blob:layout-2');
+    run(() => canvas().props.onPointerDown(pointerEvent({ clientX: 260, clientY: 170, buttons: 0 })));
+
+    // Assert
+    expect(beforePaint.layout).toEqual({ width: 320, height: 240 });
+    expect([beforePaint.x, beforePaint.y]).toEqual([160, 120]);
+    expect(lastInput().layout).toEqual({ width: 160, height: 120 });
+    expect([lastInput().x, lastInput().y]).toEqual([80, 60]);
+  });
+
+  it('counts with the status size and says no layout while the picture on screen names none (an older daemon)', () => {
+    // Arrange
+    const { paint, canvas, lastInput } = layoutRig();
+    paint(frame('page-a'));
+
+    // Act
+    run(() => canvas().props.onPointerDown(pointerEvent({ clientX: 260, clientY: 170 })));
+
+    // Assert
+    expect([lastInput().x, lastInput().y]).toEqual([320, 240]);
+    expect('layout' in lastInput()).toBe(false);
+  });
+
   it('says which page the person was looking at with every input, so the daemon can drop what is for another page', () => {
     const { socket, canvas } = interactive();
     run(() => canvas.props.onPointerDown(pointerEvent()));
@@ -1592,7 +1704,9 @@ describe('RemoteBrowserViewer pictures that wait to be decoded', () => {
 
     // What was held is let go of; after that nothing is typed into or clicked on a page nobody can see
     expect(socket.inputs().map(input => ('type' in input ? input.type : input.kind))).toEqual(['keyDown', 'keyUp']);
-    expect(text(must(cover(renderer), 'the cover'))).toBe('The live picture stopped.Reload it');
+    expect(text(must(cover(renderer), 'the cover'))).toBe(
+      'The live picture stopped.The page keeps changing or does not answer, so it could not be checked for passwords.Reload it',
+    );
     expect(states.at(-1)).toBe('stopped');
     expect(surface(renderer)).toHaveLength(0);
     // The picture that was still being decoded is older than the word, and an old image loading late paints nothing

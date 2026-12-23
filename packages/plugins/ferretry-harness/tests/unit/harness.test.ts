@@ -350,7 +350,7 @@ for (const [key, mode, name, permissions] of [
       });
       expect(result.harnessConversation).toBe(SESSION);
       expect(f.acp.trusted).toEqual([FY]);
-      expect(f.acp.environment.sort()).toEqual(['FY_AGENT_HOME', 'FY_AGENT_MODE']);
+      expect(f.acp.environment.sort()).toEqual(['FY_AGENT_HOME', 'FY_AGENT_MODE', 'FY_AGENT_READABLE']);
       // The child's own environment is the one the Vault composed, handed through untouched.
       expect(run.env).toBe(env);
       await f.host.stop();

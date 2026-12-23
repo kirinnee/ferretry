@@ -70,6 +70,8 @@ let client: BrowserWorkerClient;
 let pageId = '';
 let fixtureId = 0;
 let site: ReturnType<typeof Bun.serve>;
+/** How many times Chrome asked the site for the tab icon: the withheld cases wait for this instead of a fixed three seconds. */
+let iconFetches = 0;
 let echo: { readonly header: string | null; readonly body: string } | undefined;
 
 async function opened(attributes = PASSWORD, place = 'main', icon = false, origin = ORIGIN) {
@@ -162,6 +164,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
             headers: { 'content-type': 'text/plain', 'x-response-echo': body },
           });
         }
+        if (url.pathname === '/icon.png') iconFetches += 1;
         if (url.pathname === '/icon.png') return new Response(ICON_PNG, { headers: { 'content-type': 'image/png' } });
         if (url.pathname === '/large')
           return new Response('x'.repeat(65_520) + VALUE, { headers: { 'content-type': 'text/plain' } });
@@ -269,10 +272,14 @@ describe('G27: real worker capture paths never expose filled fields', () => {
       ['a long password', VALUE],
     ] as const)
       it(`withholds it once ${what} has been typed: no icon and no reason in the status, no remembered fallback, nothing remembered`, async () => {
+        const fetched = iconFetches;
         const { field } = await opened(PASSWORD, 'main', true, what === 'a short password' ? ORIGIN : OTHER_ORIGIN());
         await field.fill(value);
         const own = new URL(ORIGIN).origin;
-        for (let spins = 0; spins < 12; spins += 1) {
+        // Chrome fetches the icon within a fraction of a second (the ordinary page above shows it on the first look): wait for
+        // that fetch, so there is something to withhold, then look five times over a second and a quarter.
+        for (const until = Date.now() + 2_000; iconFetches === fetched && Date.now() < until; ) await Bun.sleep(25);
+        for (let spins = 0; spins < 5; spins += 1) {
           const page = (await client.location(pageId)).pages.find(item => item.id === pageId);
           expect(page?.favicon).toBeUndefined();
           expect(page?.faviconWhy).toBeUndefined();
@@ -322,15 +329,16 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     expect(JSON.stringify(reply)).not.toContain(value.slice(0, 12));
   });
 
+  // One filled page per attribute, read in all three modes: the modes are three readers of the same filled field.
   for (const attributes of ATTRIBUTES) {
-    for (const mode of ['text', 'snapshot', 'a11y'] as const) {
-      it(`${mode}: masks ${attributes}, including text echoed outside the field`, async () => {
-        await fill(attributes);
+    it(`text, snapshot and a11y: mask ${attributes}, including text echoed outside the field`, async () => {
+      await fill(attributes);
+      for (const mode of ['text', 'snapshot', 'a11y'] as const) {
         const reply = await client.read(pageId, { mode });
         expect(reply.text).toContain(SIGNAL);
         expect(reply.text).not.toContain(VALUE);
-      });
-    }
+      }
+    });
   }
 
   it('eval: scrubs DOM values and outerHTML, and keeps the value masked after type and autocomplete change', async () => {
@@ -358,26 +366,20 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     expect(lifecycle.text).not.toContain(VALUE);
   });
 
-  for (const action of ['list', 'get'] as const) {
-    const source = action === 'list' ? 'a POST URL' : 'a response header and the echoed POST body';
-    it(`network ${action}: masks ${source}`, async () => {
-      const { raw } = await fill();
-      await raw.locator('body[data-sent=yes]').waitFor({ state: 'attached', timeout: 5000 });
-      expect(echo).toEqual({ header: VALUE, body: VALUE });
-      const { lifecycle: listed } = await client.lifecycle(pageId, { op: 'network', action: 'list', filter: '/echo' });
-      expect(listed.text).toMatch(/^r\d+ POST 200 fetch .*\/echo/u);
-      if (action === 'list') {
-        expect(listed.text).not.toContain(VALUE);
-      } else {
-        const [id] = listed.text.split(' ');
-        if (!id) throw new Error('the fixture request has no network log ID');
-        const { lifecycle: result } = await client.lifecycle(pageId, { op: 'network', action: 'get', id });
-        expect(result.text).toContain('x-response-echo:');
-        expect(result.text).toContain(SIGNAL);
-        expect(result.text).not.toContain(VALUE);
-      }
-    });
-  }
+  it('network list and get: mask a POST URL, a response header and the echoed POST body', async () => {
+    const { raw } = await fill();
+    await raw.locator('body[data-sent=yes]').waitFor({ state: 'attached', timeout: 5000 });
+    expect(echo).toEqual({ header: VALUE, body: VALUE });
+    const { lifecycle: listed } = await client.lifecycle(pageId, { op: 'network', action: 'list', filter: '/echo' });
+    expect(listed.text).toMatch(/^r\d+ POST 200 fetch .*\/echo/u);
+    expect(listed.text).not.toContain(VALUE);
+    const [id] = listed.text.split(' ');
+    if (!id) throw new Error('the fixture request has no network log ID');
+    const { lifecycle: result } = await client.lifecycle(pageId, { op: 'network', action: 'get', id });
+    expect(result.text).toContain('x-response-echo:');
+    expect(result.text).toContain(SIGNAL);
+    expect(result.text).not.toContain(VALUE);
+  });
 
   it('location and tabs: mask page titles and URLs', async () => {
     const { raw, field } = await fill();
@@ -498,18 +500,16 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     await expect(client.pdf(pageId)).rejects.toThrow(/secret|private|sensitive/iu);
   });
 
-  for (const action of ['notice', 'export'] as const) {
-    it(`download ${action}: protects a download made from a filled secret`, async () => {
-      const { raw } = await fill();
-      const downloaded = raw.waitForEvent('download', { timeout: 5000 });
-      const clicked = await client.click(pageId, { kind: 'selector', selector: '#download' });
-      expect((await downloaded).suggestedFilename()).toBe(`${VALUE}.txt`);
-      const notice = clicked.downloads?.[0] ?? (await client.read(pageId)).downloads?.[0];
-      if (!notice) throw new Error('the worker did not report the fixture download');
-      if (action === 'notice') expect(JSON.stringify(notice)).not.toContain(VALUE);
-      else await expect(client.download(pageId, notice.id)).rejects.toThrow(/secret|private|sensitive/iu);
-    });
-  }
+  it('download notice and export: protect a download made from a filled secret', async () => {
+    const { raw } = await fill();
+    const downloaded = raw.waitForEvent('download', { timeout: 5000 });
+    const clicked = await client.click(pageId, { kind: 'selector', selector: '#download' });
+    expect((await downloaded).suggestedFilename()).toBe(`${VALUE}.txt`);
+    const notice = clicked.downloads?.[0] ?? (await client.read(pageId)).downloads?.[0];
+    if (!notice) throw new Error('the worker did not report the fixture download');
+    expect(JSON.stringify(notice)).not.toContain(VALUE);
+    await expect(client.download(pageId, notice.id)).rejects.toThrow(/secret|private|sensitive/iu);
+  });
 
   it('inputShot: masks the field picture used by input cards', async () => {
     await fill('autocomplete="one-time-code"');
@@ -671,7 +671,9 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     }
   });
 
-  it('download and PDF: stay refused after clearing, navigation and the five-second cleanup deadline', async () => {
+  // The worker keeps no timer on a protected context (it stays protected until the identity restarts: nothing in
+  // daemon/worker reads a five-second clock), so the refusal after clearing and navigating is judged after one settle, not a fixed 5.1 s.
+  it('download and PDF: stay refused after clearing the field, the echo and navigating away', async () => {
     const { raw, field } = await fill();
     const download = raw.waitForEvent('download');
     const result = await client.click(pageId, { kind: 'selector', selector: '#download' });
@@ -681,7 +683,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
       const echo = document.querySelector('#echo');
       if (echo) echo.textContent = '';
     });
-    await raw.waitForTimeout(5100);
+    await raw.waitForTimeout(500);
     await client.navigate(pageId, `${ORIGIN}/clean`);
     await expect(client.download(pageId, result.downloads?.[0]?.id)).rejects.toThrow(/sensitive/u);
     await expect(client.pdf(pageId)).rejects.toThrow(/sensitive/u);

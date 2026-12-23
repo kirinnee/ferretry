@@ -54,6 +54,8 @@ describe('usage#0 Time page words and numbers', () => {
       totals: [
         { kind: 'ferret' as const, waiting: true, ms: 190 * 60_000 },
         { kind: 'ci' as const, waiting: true, ms: 60 * 60_000 },
+        // The totals add up to the whole, as the daemon's always do.
+        { kind: 'model' as const, waiting: false, ms: 50 * 60_000 },
       ],
       wallMs: 300 * 60_000,
     };
@@ -167,5 +169,14 @@ describe('usage#0 Time page words and numbers', () => {
     const first = turns?.bars[0];
     const own = parts?.bars.filter(bar => bar.key.startsWith('p:1:')) ?? [];
     expect(own.reduce((sum, bar) => sum + bar.to - bar.from, 0)).toBe((first?.to ?? 0) - (first?.from ?? 0));
+  });
+});
+
+describe('a stretch under half a second', () => {
+  it('is said as "under 1 s", never "0 s"; nothing at all is still "0 s"', () => {
+    expect(formatDuration(300)).toBe('under 1 s');
+    expect(formatDuration(499)).toBe('under 1 s');
+    expect(formatDuration(500)).toBe('1 s');
+    expect(formatDuration(0)).toBe('0 s');
   });
 });

@@ -49,6 +49,7 @@ function browser(count: number) {
         nodes: {
           backendNodeId: [1, 2, 3],
           attributes: [field ? [1, 2] : [], [], []],
+          nodeName: [-1, -1, -1],
           nodeValue: [-1, text === undefined ? -1 : 4, -1],
           inputValue: field ? { index: [0, 2], value: [3, 5] } : { index: [2], value: [5] },
         },
@@ -85,6 +86,8 @@ function browser(count: number) {
       if (method === 'Page.createIsolatedWorld') return { executionContextId: 1 };
       if (method === 'Page.getLayoutMetrics') return { cssVisualViewport: { clientWidth: 800, clientHeight: 600 } };
       if (method === 'Animation.getPlaybackRate') return { playbackRate: 1 };
+      if (method === 'DOM.resolveNode') return { object: { objectId: 'node' } };
+      if (method === 'Runtime.callFunctionOn') return { result: { objectId: 'covers', value: true } };
       if (method !== 'Page.captureScreenshot') return {};
       pictures.push(tab);
       return { data: JSON.stringify(now) };
@@ -267,7 +270,8 @@ describe('no picture leaves without a scan done after the page last changed', ()
           if (asked === step) {
             change(on);
             ended = false;
-            shot = tab === 0 && method === 'Page.captureScreenshot';
+            // The first one is thrown away: it only makes Chrome draw the cover.
+            shot = tab === 0 && method === 'Page.captureScreenshot' && on.pictures.length === 1;
           }
           asked += 1;
         });
@@ -284,6 +288,56 @@ describe('no picture leaves without a scan done after the page last changed', ()
       expect(outcomes).toContain('withheld');
       expect(outcomes).toContain('sent');
     });
+});
+
+describe('what a picture stopped and could not set going again', () => {
+  const picture = async (on: ReturnType<typeof browser>, tab: number) =>
+    await on.capture.frame(on.at(tab), 'native-pixels').then(
+      () => 'sent',
+      (error: unknown) => String(error),
+    );
+  /** The first picture of tab 0 can not be followed by `command` on that tab, until `lets` is called. */
+  const refusing = async (command: string, reason: string) => {
+    const on = browser(2);
+    on.shows(0, { field: FIELD });
+    await on.capture.inspect([on.at(0)]);
+    let refuses = true;
+    on.before((tab, method) => {
+      if (refuses && tab === 0 && on.pictures.length > 0 && method === command) throw new Error(reason);
+    });
+    return {
+      on,
+      lets: () => {
+        refuses = false;
+      },
+    };
+  };
+  for (const command of ['Animation.setPlaybackRate', 'Animation.disable', 'Page.setWebLifecycleState']) {
+    it(`owes nothing to a page or frame that went away: ${command}`, async () => {
+      const { on, lets } = await refusing(command, 'Target page, context or browser has been closed');
+      expect(await picture(on, 0)).toContain('the page changed during capture');
+      lets();
+      expect(await picture(on, 0)).toBe('sent');
+    });
+  }
+  for (const [command, reason] of [
+    ['Animation.setPlaybackRate', 'Internal error'],
+    ['Animation.setPlaybackRate', 'Protocol error: Inspected target navigated or closed'],
+    ['Animation.disable', 'Target crashed'],
+    ['Page.setWebLifecycleState', 'the page did not answer in time'],
+  ] as const) {
+    it(`withholds the pictures of the page that lives and refuses, and of no other, until it answers: ${command}, ${reason}`, async () => {
+      const { on, lets } = await refusing(command, reason);
+      expect(await picture(on, 0)).toContain('did not answer when it was set going again');
+      const taken = on.pictures.length;
+      expect(await picture(on, 0)).toContain('did not answer when it was set going again');
+      expect(on.pictures.length).toBe(taken);
+      if (command !== 'Page.setWebLifecycleState') expect(await picture(on, 1)).toBe('sent');
+      lets();
+      expect(await picture(on, 0)).toBe('sent');
+      expect(await picture(on, 1)).toBe('sent');
+    });
+  }
 });
 
 describe('an answer with page content', () => {

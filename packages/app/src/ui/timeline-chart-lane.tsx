@@ -84,7 +84,7 @@ function LaneView(props: TimelineLaneViewProps) {
             aria-selected={bar.key === activeKey}
             className="fy-tl-bar"
             data-active={bar.key === activeKey ? '' : undefined}
-            data-dim={dimGroup !== null && bar.group !== dimGroup ? '' : undefined}
+            data-dim={bar.dim === true || (dimGroup !== null && bar.group !== dimGroup) ? '' : undefined}
             data-failed={bar.failed === true ? '' : undefined}
             data-on={bar.key === shownKey ? '' : undefined}
             data-striped={bar.striped === true ? '' : undefined}

@@ -264,7 +264,17 @@ export function createPortClient(
 
   if (options.compiled === true)
     client.conditional = async (route, params, init = {}) => {
-      const answer = await request(route, { params, query: init.query, headers: init.headers }, init);
+      const answer = await request(
+        route,
+        {
+          params,
+          query: init.query,
+          headers: init.headers,
+          ...(init.quiet === undefined ? {} : { quiet: init.quiet }),
+          ...(init.signal === undefined ? {} : { signal: init.signal }),
+        },
+        init,
+      );
       if (answer.status === 304) return { status: 304, ...(answer.etag === undefined ? {} : { etag: answer.etag }) };
       if (answer.status !== 200) {
         const detail = answer.body as { readonly code?: unknown; readonly error?: unknown } | null;

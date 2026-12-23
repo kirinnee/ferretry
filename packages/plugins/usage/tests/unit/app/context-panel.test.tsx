@@ -17,6 +17,9 @@ import {
 import { DaemonCallError } from '../../../app/shell.ts';
 import { bigPackAnalysis, contextAnalysis, IDS } from './support/context-analysis.ts';
 import { fakeClient, type RecordedCall, refusingClient } from './support/client.ts';
+import { mountOpened, startClosed } from './support/folds.ts';
+
+startClosed();
 
 const ROUTE = 'GET /v1/ferrets/:ferretId/context';
 const NOW = Date.UTC(2026, 11, 20, 9, 0, 0) + 192 * 60_000;
@@ -24,7 +27,9 @@ const text = (container: HTMLElement): string => container.textContent ?? '';
 
 const open = async (answer: (call: RecordedCall) => unknown, scope: 'pack' | 'self' = 'pack') => {
   const client = fakeClient({ [ROUTE]: answer });
-  const view = await mount(<ContextPanel client={client} subject={IDS.mara} initialScope={scope} now={() => NOW} />);
+  const view = await mountOpened(
+    <ContextPanel client={client} subject={IDS.mara} initialScope={scope} now={() => NOW} />,
+  );
   return { client, view };
 };
 
@@ -232,7 +237,9 @@ describe('usage#0 Context panel (ferret.side)', () => {
         return contextAnalysis('self');
       },
     });
-    const view = await mount(<ContextPanel client={client} subject={IDS.mara} initialScope="self" now={() => NOW} />);
+    const view = await mountOpened(
+      <ContextPanel client={client} subject={IDS.mara} initialScope="self" now={() => NOW} />,
+    );
     try {
       expect(view.container.querySelector('[role=alert]')?.textContent).toContain('Two analyses are already running');
       busy = false;
@@ -306,7 +313,7 @@ describe('usage#0 Context panel (ferret.side)', () => {
   });
 
   it('draws nothing but a sentence without a ferret', async () => {
-    const view = await mount(<ContextPanel client={refusingClient(500, 'x', 'x')} subject={undefined} />);
+    const view = await mountOpened(<ContextPanel client={refusingClient(500, 'x', 'x')} subject={undefined} />);
     try {
       expect(text(view.container)).toContain('Open a ferret');
     } finally {
@@ -331,7 +338,7 @@ describe('usage#0 Context panel · a pack of 340 ferrets', () => {
       [ROUTE]: (call: RecordedCall) =>
         call.query?.scope === 'self' ? contextAnalysis('self', { ferret: call.params?.ferretId as never }) : big,
     });
-    const view = await mount(<ContextPanel client={client} subject={big.ferret} now={() => NOW} />);
+    const view = await mountOpened(<ContextPanel client={client} subject={big.ferret} now={() => NOW} />);
     return { big, client, view };
   };
 
@@ -595,7 +602,9 @@ const typeInto = async (element: HTMLTextAreaElement, value: string): Promise<vo
 };
 const openSuggest = async (answers: Record<string, (call: RecordedCall) => unknown>) => {
   const client = fakeClient({ [ROUTE]: () => contextAnalysis(), ...answers });
-  const view = await mount(<ContextPanel client={client} subject={IDS.mara} initialScope="pack" now={() => NOW} />);
+  const view = await mountOpened(
+    <ContextPanel client={client} subject={IDS.mara} initialScope="pack" now={() => NOW} />,
+  );
   const buttons = [...view.container.querySelectorAll<HTMLButtonElement>('[data-suggest-lesson]')];
   await interact(() => buttons[0]?.click());
   return { client, view };
@@ -864,7 +873,7 @@ describe('usage#0 Context panel · suggest a lesson', () => {
 
 describe('usage#0 Context panel · costliest turns first', () => {
   it('lists the daemon’s costliest turns of a pack of 12 000, which the newest rows do not reach', async () => {
-    const view = await mount(
+    const view = await mountOpened(
       <ContextPanel
         client={fakeClient({ [ROUTE]: () => bigPackAnalysis() })}
         subject={bigPackAnalysis().ferret}
@@ -895,7 +904,7 @@ describe('usage#0 Context panel · costliest turns first', () => {
 
 describe('usage#0 Context panel · compaction labels on a narrow chart', () => {
   it('gives each label its own row where lines are close, so none overlaps', async () => {
-    const view = await mount(
+    const view = await mountOpened(
       <ContextPanel
         client={fakeClient({ [ROUTE]: () => bigPackAnalysis() })}
         subject={bigPackAnalysis().ferret}
@@ -920,7 +929,7 @@ describe('usage#0 Context panel · compaction labels on a narrow chart', () => {
     };
     const names = (view: { readonly container: HTMLElement }) =>
       [...view.container.querySelectorAll('[data-compaction-label]')].map(label => label.textContent);
-    const dense = await mount(
+    const dense = await mountOpened(
       <ContextPanel
         client={fakeClient({ [ROUTE]: () => bigPackAnalysis() })}
         subject={bigPackAnalysis().ferret}

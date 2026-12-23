@@ -258,9 +258,14 @@ export class FrameGate {
           ...(headers === undefined ? {} : { headers }),
         };
         if (message.conditional !== undefined) {
-          // The kernel's conditional read cannot be cancelled at its source, so it is simply no longer waited for.
+          // A frame never says a read is a person's press, here either: every read is quiet, and the signal ends it, as for a call.
           const answer = await abortable(
-            this.#compiled.conditional(message.route, params, { ...init, ...message.conditional }),
+            this.#compiled.conditional(message.route, params, {
+              ...init,
+              ...message.conditional,
+              quiet: true,
+              signal: controller.signal,
+            }),
             controller.signal,
           );
           if (!this.#compiled.admitted()) {

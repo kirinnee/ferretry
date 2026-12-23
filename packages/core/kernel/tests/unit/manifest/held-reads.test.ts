@@ -124,6 +124,45 @@ describe('heldRead', () => {
     await expect(heldRead(client, 'GET /v1/x')).rejects.toThrow('304 Not Modified to a read that sent no validator');
   });
 
+  it('carries quiet and the abort signal to the request, and to the plain call of a client with no conditional read, and they are not part of the key', async () => {
+    const { client, asked } = daemon();
+    const controller = new AbortController();
+    await heldRead(client, 'GET /v1/x', { quiet: true, signal: controller.signal });
+    // The same read asked again by a caller with no signal and no quiet is the SAME held read: it sends the tag.
+    await heldRead(client, 'GET /v1/x', {});
+    expect(asked[0]?.init).toMatchObject({ quiet: true, signal: controller.signal });
+    expect(asked[1]?.init?.ifNoneMatch).toBe('"v1"');
+    expect(asked[1]?.init?.quiet).toBeUndefined();
+    const calls: unknown[] = [];
+    const plain: HeldReadClient = {
+      call: (async (_route: string, init: unknown) => {
+        calls.push(init);
+        return {};
+      }) as HeldReadClient['call'],
+    };
+    await heldRead(plain, 'GET /v1/x', { quiet: true, signal: controller.signal });
+    expect(calls).toEqual([{ quiet: true, signal: controller.signal }]);
+  });
+
+  it('a caller that passes neither quiet nor a signal sends exactly what it always did: no such key reaches the request', async () => {
+    const { client, asked } = daemon();
+    await heldRead(client, 'GET /v1/x', { query: { a: '1' } });
+    await heldRead(client, 'GET /v1/x', { query: { a: '1' } });
+    for (const each of asked) {
+      expect(Object.keys(each.init ?? {})).not.toContain('quiet');
+      expect(Object.keys(each.init ?? {})).not.toContain('signal');
+    }
+    const calls: unknown[] = [];
+    const plain: HeldReadClient = {
+      call: (async (_route: string, init: unknown) => {
+        calls.push(init);
+        return {};
+      }) as HeldReadClient['call'],
+    };
+    await heldRead(plain, 'GET /v1/x', {});
+    expect(calls).toEqual([{}]);
+  });
+
   it('reads through call, whole, from a client with no conditional read', async () => {
     const calls: unknown[] = [];
     const client: HeldReadClient = {

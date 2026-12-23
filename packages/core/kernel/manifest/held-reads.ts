@@ -25,6 +25,12 @@ export interface HeldReadInit {
   readonly params?: Readonly<Record<string, string>>;
   readonly query?: Readonly<Record<string, string>>;
   readonly headers?: PluginCallHeaders;
+  /**
+   * Carried to the request, never part of the key (what is held is the same read whoever asked): `quiet` keeps a read the page makes
+   * on its own from opening a passkey prompt, and `signal` ends it when the screen that asked has gone.
+   */
+  readonly quiet?: boolean;
+  readonly signal?: AbortSignal;
 }
 
 /**
@@ -158,6 +164,8 @@ export async function heldRead<Body = unknown>(
         ...(init.params === undefined ? {} : { params: init.params }),
         ...(init.query === undefined ? {} : { query: init.query }),
         ...(init.headers === undefined ? {} : { headers: init.headers }),
+        ...(init.quiet === undefined ? {} : { quiet: init.quiet }),
+        ...(init.signal === undefined ? {} : { signal: init.signal }),
       })) as Body,
       unchanged: false,
     };
@@ -171,6 +179,8 @@ export async function heldRead<Body = unknown>(
       ...(held === undefined ? {} : { ifNoneMatch: held.etag }),
       ...(init.query === undefined ? {} : { query: init.query }),
       ...(init.headers === undefined ? {} : { headers: init.headers }),
+      ...(init.quiet === undefined ? {} : { quiet: init.quiet }),
+      ...(init.signal === undefined ? {} : { signal: init.signal }),
     });
   } catch (failure) {
     // A device that no longer holds the grant must not keep drawing what it was once allowed to read.

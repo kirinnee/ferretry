@@ -389,7 +389,10 @@ describe('the icon reader in a real Chrome', () => {
 
   it('cannot be given an icon by the page’s own requests: a page that fetches, loads or preloads pictures plants none', async () => {
     // /planted names an icon that does not exist; its script fetches and loads a real picture itself. Only Chrome's own icon fetch counts.
-    expect(await readIn(context, `${origin}/planted`, 3_000)).toEqual({ faviconWhy: 'unavailable' });
+    // Chrome's fetch of the missing icon (a 404 within milliseconds) is awaited, then one more look: a picture the page planted would be there.
+    requested.length = 0;
+    expect(await readIn(context, `${origin}/planted`, 1_200)).toEqual({ faviconWhy: 'unavailable' });
+    expect(requested).toContain('/icons/missing.png');
   });
 
   it('cannot be steered by a page that replaces fetch, btoa, typed-array and Response methods', async () => {
@@ -423,7 +426,9 @@ describe('an SVG icon, drawn to a small PNG by the page’s own Chrome', () => {
     requested.length = 0;
     const page = await context.newPage();
     await page.goto(`${origin}/icons/hostile.svg`);
-    await page.waitForTimeout(1_000);
+    // Until the references have been asked for (about 0.2 s), at most 3 s.
+    for (const until = Date.now() + 3_000; new Set(hits()).size <= 10 && Date.now() < until; )
+      await page.waitForTimeout(50);
     await page.close();
     // As a document its script runs and its references load: the counter sees them (and the draw below must make none).
     expect(hits()).toContain('/hit/script');
@@ -461,7 +466,11 @@ describe('an SVG icon, drawn to a small PNG by the page’s own Chrome', () => {
   });
 
   it('decides SVG from the response type as well as the bytes: SVG text served as text/plain is not drawn', async () => {
-    expect((await reading('/svg-text')).favicon).toBeUndefined();
+    // No picture ever comes, so the look runs to its limit: Chrome fetches an icon in about 0.2 s, so 1.5 s is a wait for a fetch the
+    // server is then asked to confirm, not a guess.
+    requested.length = 0;
+    expect((await readIn(context, `${origin}/svg-text`, 1_500)).favicon).toBeUndefined();
+    expect(requested).toContain('/icons/text.svg');
     expect(draws()).toBe(0);
   });
 

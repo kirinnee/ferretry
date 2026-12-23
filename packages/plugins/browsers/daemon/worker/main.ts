@@ -820,6 +820,11 @@ async function anyPage(): Promise<Page> {
 async function snapshot(focus: Page, extra: Readonly<Record<string, unknown>> = {}): Promise<Record<string, unknown>> {
   const all = livePages().slice(0, MAX_PAGES);
   const shown = all.includes(focus) || focus.isClosed() ? all : [...all.slice(0, MAX_PAGES - 1), focus];
+  const listed = shown.length === 0 ? [await anyPage()] : shown;
+  const active = focus.isClosed() ? (listed[0] as Page) : focus;
+  const state = pageStates.get(active) ?? { state: 'ready' as const };
+  // The inspection comes before anything else is asked of the pages.
+  const blind = (await capture.inspect(listed).catch(() => 'blind')) === 'blind'; // a dialog-frozen tab: withhold
   let canGoBack = false;
   let canGoForward = false;
   if (!focus.isClosed()) {
@@ -834,10 +839,6 @@ async function snapshot(focus: Page, extra: Readonly<Record<string, unknown>> = 
       // A status can still be honest about tabs when CDP history is briefly unavailable.
     }
   }
-  const listed = shown.length === 0 ? [await anyPage()] : shown;
-  const active = focus.isClosed() ? (listed[0] as Page) : focus;
-  const state = pageStates.get(active) ?? { state: 'ready' as const };
-  const blind = (await capture.inspect(listed).catch(() => 'blind')) === 'blind'; // a dialog-frozen tab: withhold
   const pages = await Promise.all(
     listed.map(async item => {
       const identity = {

@@ -16,7 +16,17 @@ export { DaemonClient } from '../client/daemon-client.ts';
 export { ensureDom, interact, type Mounted, mount, must, pressKey, unregisterDom } from './dom.ts';
 export { render, run, runAsync, runUntil } from './react.ts';
 export { settleUntil } from './settle.ts';
-export { readCssWithImports, readStyleFile, readThemeCss, themeStylesDir } from './theme-css.ts';
+export {
+  readCssWithImports,
+  readPaletteCss,
+  readStyleFile,
+  readStylePackCss,
+  readThemeCss,
+  themeStylesDir,
+} from './theme-css.ts';
+// What a plugin's test needs to resolve a theme colour the way the browser would, without reaching into the app's files.
+export { PALETTE_IDS, STYLE_IDS } from '../theme/catalog.ts';
+export { type Rgba, resolveColour, type ThemeMode, tokenMap } from '../../tests/support/theme-tokens.ts';
 export { RouterProvider } from './router.tsx';
 export { WithAppHooks } from './app-hooks.tsx';
 export { type PlacedPanel, WithSlotPanels } from './slot-panels.tsx';

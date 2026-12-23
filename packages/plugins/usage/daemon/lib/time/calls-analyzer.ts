@@ -5,12 +5,13 @@ import type { TimeCalls } from '../../../contract/index.ts';
 import { CONTEXT_LIMITS } from '../context/analyzer.ts';
 import type { TimeAnalyzer } from './analyzer.ts';
 import { commandTree } from './calls-tree.ts';
-import { callsTotal, heaviestRows, type Readings, slowestRows, toolRows } from './calls.ts';
+import { callsTotal, copyRuns, heaviestRows, type Readings, slowestRows, toolRows } from './calls.ts';
 import { finishedTime } from './fold.ts';
 
-const NO_METER = 'This daemon has no call meter (it measures on Linux only), so CPU and memory are not measured here.';
+export const NO_METER =
+  'This daemon has no call meter (it measures on Linux only), so CPU and memory are not measured here.';
 const METER_FAILED = 'The call meter did not answer, so CPU and memory are not shown for now.';
-const NO_READINGS = 'No readings right now: the call meter has no numbers for this ferret yet.';
+export const NO_READINGS = 'No readings right now: the call meter has no numbers for this ferret yet.';
 
 export interface TimeCallsDeps {
   readonly analyzer: Pick<TimeAnalyzer, 'gated' | 'advance'>;
@@ -58,19 +59,21 @@ export class TimeCallsAnalyzer {
           meter: { state: 'off', why: NO_METER },
         };
       const fold = finishedTime(advanced.fold, undefined, false);
+      // The runs are the fold's own while it waits for the meter: a run that ends meanwhile must not be counted without a reading.
+      const runs = copyRuns(fold.runs);
       const started = fold.startedAt as number;
-      const found = await this.#readings(ferret, transcriptSourceIdentity(fold.file), fold.runs.long.length > 0);
-      const tools = toolRows(fold.runs, found.readings);
+      const found = await this.#readings(ferret, transcriptSourceIdentity(fold.file), runs.long.length > 0);
+      const tools = toolRows(runs, found.readings);
       return {
         ...base,
         startedAt: new Date(started).toISOString() as TimeCalls['startedAt'],
-        slowest: slowestRows(fold.runs, started, found.readings),
-        heaviest: heaviestRows(fold.runs, started, found.readings),
+        slowest: slowestRows(runs, started, found.readings),
+        heaviest: heaviestRows(runs, started, found.readings),
         tools: tools.rows,
         toolsTotal: tools.total,
-        tree: commandTree(fold.runs, found.readings),
-        callsTotal: callsTotal(fold.runs),
-        waited: fold.runs.waited,
+        tree: commandTree(runs, found.readings),
+        callsTotal: callsTotal(runs),
+        waited: runs.waited,
         meter: found.meter,
       };
     });
@@ -81,20 +84,29 @@ export class TimeCallsAnalyzer {
     identity: string | undefined,
     shellRuns: boolean,
   ): Promise<{ readonly readings: Readings; readonly meter: TimeCalls['meter'] }> {
-    const off = (why: string) => ({ readings: undefined, meter: { state: 'off' as const, why } });
-    const meter = this.deps.meter();
-    if (meter === undefined) return off(NO_METER);
-    // The meter keeps the tail's source identity (16 characters); the reader's file token (22) is the same digest, cut longer.
-    if (identity === undefined) return off(METER_FAILED);
-    try {
-      const rows = await meter.rows(ferret, identity);
-      // A meter that is down or timed out answers [] like one with nothing yet: with shell runs in the list that is "no readings".
-      return rows.length === 0 && shellRuns
-        ? off(NO_READINGS)
-        : { readings: new Map(rows.map(row => [row.offset, row])), meter: { state: 'on' } };
-    } catch (error) {
-      if (error instanceof ApiError && error.code === 'plugin_unavailable') throw error;
-      return off(METER_FAILED);
-    }
+    return await readMeter(this.deps.meter(), ferret, identity, shellRuns);
+  }
+}
+
+/** What the call meter says of ONE ferret's shell runs, and whether it answered. The Calls view and the pack's tree read it the same way. */
+export async function readMeter(
+  meter: CallMeterApi | undefined,
+  ferret: string,
+  identity: string | undefined,
+  shellRuns: boolean,
+): Promise<{ readonly readings: Readings; readonly meter: TimeCalls['meter'] }> {
+  const off = (why: string) => ({ readings: undefined, meter: { state: 'off' as const, why } });
+  if (meter === undefined) return off(NO_METER);
+  // The meter keeps the tail's source identity (16 characters); the reader's file token (22) is the same digest, cut longer.
+  if (identity === undefined) return off(METER_FAILED);
+  try {
+    const rows = await meter.rows(ferret, identity);
+    // A meter that is down or timed out answers [] like one with nothing yet: with shell runs in the list that is "no readings".
+    return rows.length === 0 && shellRuns
+      ? off(NO_READINGS)
+      : { readings: new Map(rows.map(row => [row.offset, row])), meter: { state: 'on' } };
+  } catch (error) {
+    if (error instanceof ApiError && error.code === 'plugin_unavailable') throw error;
+    return off(METER_FAILED);
   }
 }

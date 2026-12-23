@@ -19,6 +19,7 @@ import {
   type BrowserStreamAssembly,
   EMPTY_BROWSER_STREAM_ASSEMBLY,
 } from '../../contract/wire/stream.ts';
+import { type PictureLayout, readPictureLayout } from '../../contract/wire/picture-layout.ts';
 import { browsersApi } from './clients.ts';
 import { type BrowserDaemon, type BrowserSessionScope, type BrowserViewerSlot, canOpenSocket } from './scope.ts';
 
@@ -50,6 +51,8 @@ export interface RemoteBrowserFrame {
   readonly jpegBytes: ArrayBuffer;
   /** How many device pixels each CSS pixel of the picture is (1 unless the daemon drew it sharper): the picture is shown at its own size divided by this. */
   readonly scale: number;
+  /** The layout size (CSS pixels) the page had when this picture was taken, when the daemon says (an older one does not). */
+  readonly layout: PictureLayout | undefined;
 }
 
 export type RemoteViewportMode = 'responsive' | 'desktop';
@@ -424,7 +427,14 @@ export const decodeRemoteBrowserFrame = (message: ArrayBuffer): RemoteBrowserFra
       new TextEncoder().encode(id).byteLength !== pageIdBytes
     )
       return null;
-    return { kind: 'tagged', pageId: id, jpegBytes: message.slice(jpegOffset), scale: quarters / 4 };
+    const jpeg = message.slice(jpegOffset);
+    return {
+      kind: 'tagged',
+      pageId: id,
+      jpegBytes: jpeg,
+      scale: quarters / 4,
+      layout: readPictureLayout(new Uint8Array(jpeg)),
+    };
   } catch {
     return null;
   }

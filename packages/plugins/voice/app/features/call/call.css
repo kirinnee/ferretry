@@ -107,3 +107,11 @@
   min-width: 44px;
   padding: 0 var(--gap-sm);
 }
+/* A refused turn's words are one unbroken line: when they do not fit they take the first line alone, and the reason with "That was me" go to the second. */
+.fy-call-bar__note--refused {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.fy-call-bar__note--refused .fy-call-bar__words {
+  max-width: 100%;
+}

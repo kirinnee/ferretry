@@ -674,7 +674,7 @@ describe('Antigravity on one machine sign-in', () => {
     expect(f.runner.starts).toBe(0);
     expect(f.acp.trusted).toEqual([]);
     // ONE sentence, and it names the remedy: sign in to agy once on this machine.
-    expect(ANTIGRAVITY_NOT_SIGNED_IN).toContain('run agy in your terminal to sign in');
+    expect(ANTIGRAVITY_NOT_SIGNED_IN).toContain('press Sign in with Google in Settings › Logins');
     expect(ANTIGRAVITY_NOT_SIGNED_IN).not.toContain('acp');
     await f.host.stop();
   });

@@ -485,8 +485,50 @@ for (const reader of READERS)
     afterEach(() => {
       (globalThis as { AudioContext?: unknown }).AudioContext = real.audioContext;
       Reflect.deleteProperty(globalThis.navigator, 'mediaDevices');
+      Reflect.deleteProperty(globalThis.navigator, 'permissions');
       (globalThis as { document?: unknown }).document = real.document;
     });
+
+    test.each([
+      ['granted', async () => ({ state: 'granted' }), 0],
+      ['prompt', async () => ({ state: 'prompt' }), 1],
+      [
+        'not said by this browser',
+        async () => {
+          throw new TypeError('microphone is not a permission name here');
+        },
+        1,
+      ],
+    ] as const)(
+      "the browser's permission is %s: the question is asked before the connection only where it may come",
+      async (_name, query, asked) => {
+        let opened = 0;
+        const names: string[] = [];
+        Object.defineProperty(globalThis.navigator, 'mediaDevices', {
+          configurable: true,
+          value: {
+            getUserMedia: async () => {
+              opened += 1;
+              return { getTracks: () => [] } as unknown as MediaStream;
+            },
+          },
+        });
+        Object.defineProperty(globalThis.navigator, 'permissions', {
+          configurable: true,
+          value: {
+            query: async (wanted: { name: string }) => {
+              names.push(wanted.name);
+              return await query();
+            },
+          },
+        });
+        const mic = browserMic();
+        await mic.ask?.();
+        expect(names).toEqual(['microphone']);
+        expect(opened).toBe(asked);
+        mic.stop();
+      },
+    );
 
     test("getUserMedia is navigator.mediaDevices's and the context is opened at 16 kHz", async () => {
       const opened: number[] = [];
@@ -696,7 +738,7 @@ for (const reader of READERS)
           onEnded: () => undefined,
           onMicFailed: () => undefined,
         },
-        { player, onMicUnit: (_samples, _local, heard) => void told.push(heard) },
+        { muted: false, player, onMicUnit: (_samples, _local, heard) => void told.push(heard) },
       );
       await new Promise(resolve => setTimeout(resolve, 5)); // the socket opens and the microphone starts
       f.process(new Float32Array(1280).fill(0.5)); // "yes", two units, said BEFORE the reply: held in the encoder
@@ -750,7 +792,7 @@ for (const reader of READERS)
           onEnded: () => undefined,
           onMicFailed: () => undefined,
         },
-        { player, onMicUnit: (_samples, _local, _heard, _echo, _raw, place) => void told.push(place) },
+        { muted: false, player, onMicUnit: (_samples, _local, _heard, _echo, _raw, place) => void told.push(place) },
       );
       await new Promise(resolve => setTimeout(resolve, 5));
       f.process(new Float32Array(1280).fill(0.5)); // two units heard while the ears are 1.4 s into the line

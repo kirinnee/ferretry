@@ -27,6 +27,11 @@ export interface Viewer {
   readonly terminal: (signal: ViewerTerminalSignal) => void;
   /** The live picture of this page stopped (`BrowserAutomation.startScreencast`). */
   readonly pictureStopped: ((pageId: string) => void) | undefined;
+  /**
+   * Where this screen's pointer button went down and was last seen, while it is held. A release that arrives over a picture of
+   * another layout than the page has now is not dropped (that would leave the button down): it is sent here, never somewhere else.
+   */
+  heldPointer?: { readonly x: number; readonly y: number } | undefined;
 }
 
 /** The machine's agent browser while it runs. Pages are in memory: they do not outlive it. */

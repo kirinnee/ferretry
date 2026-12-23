@@ -4,6 +4,7 @@ import { openerGroup, sameOriginOrUnplaced } from './opener-group.ts';
 import { PageLifetime } from './lifetime.ts';
 import { loginEvidenceSource, recogniseLogin, unreadableFacts } from '../challenges/recognise.ts';
 import type { BrowserLoginFacts } from '../../contract/port.ts';
+import type { PictureLayout } from '../../contract/wire/picture-layout.ts';
 import { pageOf, PageObservations } from './observations.ts';
 import { mergeTotals, type NavigationEvidence, type NavigationTotals } from '../target/lib/navigation-evidence.ts';
 import { instantFromEpochMs } from '@ferretry/std';
@@ -278,7 +279,13 @@ export interface BrowserSubsystem {
     onPictureStopped?: (pageId: string) => void,
   ): Promise<ViewerAttachment>;
   /** A person's input goes to the page the NAMED live display is showing, and nowhere else. */
-  dispatchHumanInput(sessionId: string, input: BrowserInputEvent, viewer: ViewerRef, page?: string): Promise<void>;
+  dispatchHumanInput(
+    sessionId: string,
+    input: BrowserInputEvent,
+    viewer: ViewerRef,
+    page?: string,
+    layout?: PictureLayout,
+  ): Promise<void>;
   /** A person's toolbar: everything acts on the page this session's person is viewing. */
   /**
    * One toolbar act. `options` carries the ferret's whole-browser guard and the page its caller resolved; `content` is the
@@ -817,12 +824,36 @@ export class BrowserSessionService implements BrowserSubsystem {
     input: BrowserInputEvent,
     viewer: ViewerRef,
     page?: string,
+    layout?: PictureLayout,
   ): Promise<void> {
     const run = this.requireRunning();
-    const { pageId } = this.requireScreen(run, sessionId, viewer);
+    const screen = this.requireScreen(run, sessionId, viewer);
+    const { pageId } = screen;
     // `page` is the page the person was looking at: a screen that has just been moved to another page, or to another
     // identity's Chrome, is not showing it any more, so what was meant for it is dropped and lands nowhere else.
     if (page !== undefined && page !== pageId) return;
+    // `layout` is the size of the picture the person pressed over. A press counted over a picture of another size than the page has now
+    // would land on something else in it, so it is dropped (as for a page id), never moved. A screen that names none (an older app) is
+    // counted as before.
+    if (layout !== undefined && input.kind === 'mouse') {
+      // A page nobody ever laid out has no size on record (it is as the browser opened it), so there is nothing a press could disagree with.
+      const now = run.viewports.get(pageId);
+      if (now !== undefined && (now.width !== layout.width || now.height !== layout.height)) {
+        // A release the page is waiting for is sent where the press was last seen, so no button is left down; anything else is dropped.
+        const held = screen.heldPointer;
+        if (input.type === 'mouseReleased' && held !== undefined) {
+          screen.heldPointer = undefined;
+          await run.driver.dispatchInput(pageId, { ...input, x: held.x, y: held.y });
+        }
+        return;
+      }
+    }
+    if (input.kind === 'mouse') {
+      if (input.type === 'mousePressed') screen.heldPointer = { x: input.x, y: input.y };
+      else if (input.type === 'mouseMoved' && screen.heldPointer !== undefined)
+        screen.heldPointer = { x: input.x, y: input.y };
+      else if (input.type === 'mouseReleased') screen.heldPointer = undefined;
+    }
     // A person typing or pressing in the live view (an account tile in a chooser, the "pick the account" hand-off) may be
     // signing someone else in: who the session's pages sign in is no longer known. A move, a wheel or a release is not.
     if (input.kind !== 'mouse' || input.type === 'mousePressed') this.signIns?.forget(sessionId);
@@ -1187,8 +1218,18 @@ export class BrowserSessionService implements BrowserSubsystem {
         // Lowered to the pixel cap here too, so the status says what the page is really drawn at; a screen that asked for 1 sends nothing.
         const scale = cappedBrowserScale(action.width, action.height, action.scale);
         const viewport = { width: action.width, height: action.height, ...(scale > 1 ? { scale } : {}) };
+        const before = run.viewports.get(pageId);
         run.viewports.set(pageId, viewport);
-        return await run.driver.resize(pageId, viewport);
+        try {
+          return await run.driver.resize(pageId, viewport);
+        } catch (error) {
+          // A resize the browser refused left the page as it was: the record must say so, or the page's size would be one no picture has.
+          if (run.viewports.get(pageId) === viewport) {
+            if (before === undefined) run.viewports.delete(pageId);
+            else run.viewports.set(pageId, before);
+          }
+          throw error;
+        }
       }
       case 'human-activity': {
         const snapshot = await run.driver.location(pageId);

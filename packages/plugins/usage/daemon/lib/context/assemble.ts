@@ -41,6 +41,18 @@ export interface Folded {
 }
 
 const instant = (ms: number): string => new Date(ms).toISOString();
+/** What `Date.parse(instant(ms))` gives, without the string: a Date keeps whole milliseconds. */
+const wholeMs = (ms: number): number => Math.trunc(ms);
+
+/** A turn waiting to be a row: the numbers its place in an order needs, and where to find it. Rows are made only for the ones shown. */
+interface Candidate {
+  readonly ferret: FerretId;
+  readonly turn: TurnDraft;
+  readonly at: number;
+}
+const candidate = (ferret: FerretId, turn: TurnDraft): Candidate => ({ ferret, turn, at: wholeMs(turn.startAt) });
+/** The cost a turn row shows (`null`, sorted last, when nothing was priced). */
+const shownCost = (turn: TurnDraft): number => (turn.calls - turn.unpricedCalls > 0 ? turn.costMicros : -1);
 const round1 = (value: number): number => Math.round(value * 10) / 10;
 const percent = (part: number, whole: number): number | null => (whole > 0 ? round1((part / whole) * 100) : null);
 
@@ -178,11 +190,15 @@ export function assembleContext(input: {
   let lastAt: number | undefined;
   let peak: { tokens: number; window: number | null; ferret: FerretId; turn: number } | null = null;
   let window: number | null = null;
-  const rows: ContextTurn[] = [];
-  const compactions: ContextCompaction[] = [];
-  const costly: ContextTurn[] = [];
+  const rows: Candidate[] = [];
+  const compactions: {
+    readonly ferret: FerretId;
+    readonly at: number;
+    readonly item: FoldSnapshot['compactions'][number];
+  }[] = [];
+  const costly: Candidate[] = [];
   for (const { member, fold } of folded) {
-    for (const turn of [...fold.costly, ...fold.turns]) if (turn.calls > 0) costly.push(turnRow(member.id, turn));
+    for (const turn of [...fold.costly, ...fold.turns]) if (turn.calls > 0) costly.push(candidate(member.id, turn));
     totals.calls += fold.totals.calls;
     totals.turns += fold.totals.turns;
     totals.inCache += fold.totals.inCache;
@@ -193,19 +209,11 @@ export function assembleContext(input: {
     if (fold.peak !== null && (peak === null || fold.peak.tokens > peak.tokens))
       peak = { tokens: fold.peak.tokens, window: fold.peak.window, ferret: member.id, turn: fold.peak.turn };
     if (fold.window !== null) window = Math.max(window ?? 0, fold.window);
-    for (const turn of fold.turns) if (turn.calls > 0) rows.push(turnRow(member.id, turn));
-    for (const item of fold.compactions)
-      compactions.push({
-        ferret: member.id,
-        at: instant(item.at),
-        turn: item.turn,
-        trigger: item.trigger,
-        before: item.before,
-        after: item.after,
-      });
+    for (const turn of fold.turns) if (turn.calls > 0) rows.push(candidate(member.id, turn));
+    for (const item of fold.compactions) compactions.push({ ferret: member.id, at: wholeMs(item.at), item });
   }
-  rows.sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.n - b.n);
-  compactions.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  rows.sort((a, b) => a.at - b.at || a.turn.n - b.turn.n);
+  compactions.sort((a, b) => a.at - b.at);
   // The curves worth drawing: the ferrets whose context grew largest, in the order of the pack (a tie keeps it).
   const curves = folded.flatMap(({ member, fold }) =>
     fold.growth.length === 0
@@ -218,7 +226,7 @@ export function assembleContext(input: {
   const members = folded.map(entry => entry.member);
   const repeated = repeatsOf(folded.map(({ member, fold }) => ({ id: member.id, fold })));
   const helpers = subFerretsOf(folded, input.resultBytes);
-  const shownTurns = rows.slice(-TURNS_SHOWN);
+  const shownTurns = rows.slice(-TURNS_SHOWN).map(row => turnRow(row.ferret, row.turn));
   const cost = costOfFolds(folded.map(entry => entry.fold));
   return {
     v: 1,
@@ -251,12 +259,22 @@ export function assembleContext(input: {
         .sort((a, b) => a.t - b.t)
         .slice(-MISSES_SHOWN),
     },
-    compactions: compactions.slice(-COMPACTIONS_SHOWN),
+    compactions: compactions.slice(-COMPACTIONS_SHOWN).map(
+      ({ ferret, item }): ContextCompaction => ({
+        ferret,
+        at: instant(item.at),
+        turn: item.turn,
+        trigger: item.trigger,
+        before: item.before,
+        after: item.after,
+      }),
+    ),
     compactionsTotal: compactions.length,
     turns: shownTurns,
     costliest: costly
-      .sort((a, b) => (b.costUsdMicros ?? -1) - (a.costUsdMicros ?? -1) || Date.parse(a.at) - Date.parse(b.at))
-      .slice(0, COSTLIEST_SHOWN),
+      .sort((a, b) => shownCost(b.turn) - shownCost(a.turn) || a.at - b.at)
+      .slice(0, COSTLIEST_SHOWN)
+      .map(row => turnRow(row.ferret, row.turn)),
     turnsTotal: totals.turns,
     tools: toolsOf(folded),
     fixedLoad: input.fixedLoad,

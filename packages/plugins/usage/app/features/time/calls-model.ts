@@ -126,3 +126,24 @@ export function callNotes(calls: TimeCalls): readonly string[] {
     ...(rest.length === 0 ? [] : [rest.join(' ')]),
   ];
 }
+
+/** The closed line of "Slowest calls": how many calls and the slowest. */
+export function slowestSummary(calls: TimeCalls): string {
+  const row = calls.slowest[0];
+  const count = `${String(calls.callsTotal)} ${calls.callsTotal === 1 ? 'call' : 'calls'}`;
+  return row === undefined ? count : `${count}, the slowest took ${callTime(row.ms)}`;
+}
+
+/** The closed line of "Heaviest commands": the heaviest by CPU. */
+export function heaviestSummary(calls: TimeCalls): string {
+  const row = heaviestList(calls, 'cpu')[0];
+  return row === undefined ? 'No command was measured.' : `Heaviest: ${groupLabel(row.group)}, ${callCells(row).cpu}`;
+}
+
+/** The closed line of "By tool": how many tools and which took the most time. */
+export function toolsSummary(calls: TimeCalls): string {
+  const top = [...calls.tools].sort((a, b) => (b.totalMs ?? 0) - (a.totalMs ?? 0))[0];
+  return top === undefined
+    ? 'No tool was called.'
+    : `${String(calls.tools.length)} ${calls.tools.length === 1 ? 'tool' : 'tools'}, most time in ${toolName(top.tool)}`;
+}

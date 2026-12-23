@@ -358,6 +358,10 @@ export interface PluginConditionalInit {
   /** The read's query string (a page's `limit` and `before`): part of what the held etag names. */
   readonly query?: Readonly<Record<string, string>>;
   readonly headers?: PluginCallHeaders;
+  /** As `call`'s: a read the page makes on its own never opens a passkey prompt by itself. */
+  readonly quiet?: boolean;
+  /** As `call`'s: once it aborts the read ends at once (a screen that closed). */
+  readonly signal?: AbortSignal;
 }
 
 /** A conditional read's answer: the body with its etag, or `304` when the held etag is still current. */

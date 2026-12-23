@@ -475,6 +475,7 @@ describe('remote browser frame and geometry helpers', () => {
       pageId: 'page-a',
       jpegBytes: message.slice(13),
       scale: 1,
+      layout: undefined,
     });
     // A multi-byte page id is measured in BYTES, not code units, on both sides.
     const wide = daemonFrameEnvelope('päge', [9]);
@@ -483,6 +484,7 @@ describe('remote browser frame and geometry helpers', () => {
       pageId: 'päge',
       jpegBytes: wide.slice(12),
       scale: 1,
+      layout: undefined,
     });
   });
 
@@ -553,6 +555,7 @@ describe('remote browser frame and geometry helpers', () => {
       pageId: 'a'.repeat(128),
       jpegBytes: new Uint8Array([1]).buffer,
       scale: 1,
+      layout: undefined,
     });
   });
 

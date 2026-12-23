@@ -135,7 +135,7 @@ export interface CommandCostFillSummary {
   readonly unread: number;
   /** Sessions still due after this pass (fresh, and those of the backfill window): a caller asks again soon while it is above 0. */
   readonly due: number;
-  /** The pass stopped early because a page was being looked at, or its time was up. */
+  /** The pass stopped early: a page was being looked at, its time was up, or a large session has to be read on first. */
   readonly gaveWay: boolean;
 }
 
@@ -240,6 +240,12 @@ export class CommandCostFiller {
         else {
           this.#tries.set(session.id, tries);
           cut += 1;
+          // The reader keeps only a few folds: a second large session begun now would push this one's progress out, and a few of
+          // them would take turns starting from zero. So the one that moved is read on alone, first thing in the next pass.
+          if (!read.stalled) {
+            gaveWay = true;
+            break;
+          }
           continue;
         }
         this.#tries.delete(session.id);

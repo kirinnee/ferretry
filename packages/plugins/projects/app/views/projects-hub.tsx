@@ -269,7 +269,7 @@ export function ProjectsHub({
   return (
     // Its own scroller: the page host gives it a fixed height and clips, so a phone could not reach the
     // discoveries below the fold.
-    <section className="h-full min-h-0 overflow-y-auto p-panel" aria-labelledby="projects-heading">
+    <section className="relative h-full min-h-0 overflow-y-auto p-panel" aria-labelledby="projects-heading">
       <div className="mx-auto grid w-full max-w-[960px] content-start gap-panel">
         <header className="flex flex-wrap items-start justify-between gap-md">
           <div className="grid min-w-0 gap-xs">

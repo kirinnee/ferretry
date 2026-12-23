@@ -16,7 +16,10 @@ export const createFerretListScreen = (client: LiveFerretsClient): AppComponent<
   function FerretListScreen(): ReactNode {
     return (
       <FerretRowMenuProvider client={client}>
-        <FerretList client={client} />
+        {/* The page fills `.fy-main` (`.fy-page-fill`, shell.css): the rows scroll between the tabs and the foot. */}
+        <div className="fy-page-fill">
+          <FerretList client={client} />
+        </div>
       </FerretRowMenuProvider>
     );
   };

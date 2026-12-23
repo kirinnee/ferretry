@@ -13,7 +13,7 @@ import {
   resultSeen,
 } from './command-cost.ts';
 import { priceCall } from './call-cost.ts';
-import { accountCall, previousCall, rememberCall } from './call-accounting.ts';
+import { accountCall, previousCall, rememberCall, sameContextSide } from './call-accounting.ts';
 import { inheritedCall, inheritedEvent } from './call-ownership.ts';
 import {
   type FerretFold,
@@ -148,9 +148,13 @@ function recordMiss(
   turn.miss = turn.miss === null || size > turn.miss.size ? { reason, detail, calls, size } : { ...turn.miss, calls };
 }
 
-/** Named requests retain their original position. Replacements also correct the bounded context curve and turn models. */
+/**
+ * Named requests retain their original position. Replacements also correct the bounded context curve and turn models.
+ * Once records were forgotten the curve is built from what is left and would lose the early part, so it is left as it is:
+ * the money of the replacement is corrected (that is `accountCall`'s), the early curve keeps what it had.
+ */
 function replacementContext(fold: FerretFold): void {
-  if (fold.hasUnnamedUsage) return;
+  if (fold.hasUnnamedUsage || fold.forgottenRequests > 0) return;
   const calls = Object.values(fold.requests)
     .filter(call => !call.uncertain)
     .sort((a, b) => a.offset - b.offset);
@@ -212,6 +216,7 @@ function onUsage(
   raw: Usage,
   catalog: readonly AnalyticsPricingRate[],
   timeline: LoginTimeline | undefined,
+  nowMs: number | undefined,
 ): void {
   if (raw.requestIdentityUnavailable) {
     fold.accountingDoubt = 'Usage is unknown: the exact request identity is unavailable.';
@@ -230,7 +235,7 @@ function onUsage(
     if (previous === undefined) fold.incompleteUsage = true;
     if (previous !== undefined && !previous.uncertain) {
       const uncertain = { ...previous, uncertain: true };
-      accountCall(fold, uncertain, previous);
+      accountCall(fold, uncertain, previous, nowMs);
       requestDoubted(fold, event.messageId);
       rememberCall(fold, event.messageId, uncertain);
       replacementContext(fold);
@@ -349,7 +354,7 @@ function onUsage(
     rebuilt,
   };
   if (!rememberCall(fold, event.messageId, contribution)) return;
-  accountCall(fold, contribution, canonical);
+  accountCall(fold, contribution, canonical, nowMs);
   const request = {
     id: event.messageId,
     billed,
@@ -379,7 +384,9 @@ function onUsage(
         reasoning: event.reasoning,
         writeKnown: event.cachePolicy !== 'read-only' && event.cacheWrite !== undefined,
       };
-    replacementContext(fold);
+    // A repeated line that states the same context changes nothing the curve is built from (every real one: only the output
+    // grows), so the walk over every kept record is skipped.
+    if (!sameContextSide(canonical, contribution)) replacementContext(fold);
     return;
   }
   if (history) fold.carriedCalls += 1;
@@ -666,13 +673,15 @@ export function foldEvents(
   catalog: readonly AnalyticsPricingRate[],
   /** Who the session ran on, and when it moved: each call is booked to the login in force at its own time. */
   timeline?: LoginTimeline,
+  /** The time now: a line dated after it never moves the week's edge the cost cells are pruned at (a ferret can write such a line itself). */
+  nowMs?: number,
 ): void {
   for (const event of events) {
     if (fold.accountingOverflow || fold.accountingDoubt !== undefined) break;
     const history = inheritedEvent(fold, event);
     switch (event.kind) {
       case 'usage':
-        onUsage(fold, event, catalog, timeline);
+        onUsage(fold, event, catalog, timeline, nowMs);
         break;
       case 'tool-call':
         onToolCall(fold, event, history);

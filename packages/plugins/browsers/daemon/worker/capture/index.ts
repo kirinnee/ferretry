@@ -7,6 +7,8 @@ import { CaptureFields, type CaptureRect, type CaptureScan } from './fields.ts';
 import { CapturePixels } from './pixels.ts';
 import { CaptureValues } from './values.ts';
 import { CaptureFrameWindow } from './frame-window.ts';
+import { PictureCover } from './cover.ts';
+import { PictureWatch } from './picture-watch.ts';
 
 export interface CaptureFrameEvent {
   /** When the worker was handed it (the capture's own clock, ms): it was drawn before that, whatever its stamp says. */
@@ -43,13 +45,31 @@ export const PAGES_SCANNED_AT_ONCE = 4;
 /** How long one page's scan may take, inside the inspection's own 2 s: a page that hangs costs its lane this much and no other page its scan. */
 export const PAGE_SCAN_MS = 1500;
 
+/** Why there is no picture, in words for whoever asked. */
+const CHANGED = 'no picture: the page changed during capture, so it is withheld; try again';
+const FIELD_CHANGED =
+  'no picture: a password or code field on this page moved or changed during capture, so it is withheld; try again, or read the page as text';
+const NOT_SET_BACK =
+  'no picture: this page did not answer when it was set going again after its last picture, so it is withheld; try again';
+/** What a picture stopped in a page or one of its frames, and the command that sets it going again. */
+interface SetBack {
+  readonly page: Page;
+  readonly run: () => Promise<unknown>;
+}
+/** The session itself ended. "Navigated or closed" and "crashed" are not that: such a page can go on in the same session, still stopped. */
+const sessionGone = (error: unknown): boolean =>
+  /has been closed|session closed|already detached/iu.test(String(error));
+/** The fields of a page and where they are: a picture is only good while neither changes. */
+const placesOf = (scan: CaptureScan): string => JSON.stringify([scan.rects, scan.hides]);
+
 /** One capture boundary for the worker's tools, live stream and recording stream. */
 export class BrowserCapture {
   private readonly fields = new WeakMap<Page, CaptureFields>();
   private readonly pixels: CapturePixels;
   private readonly pixelTurns = new WeakMap<BrowserContext, Promise<void>>();
   private readonly writers = new WeakMap<BrowserContext, number>();
-  private readonly failedContexts = new WeakSet<BrowserContext>();
+  /** What a picture could not set back in a page that lives. That page alone gives no picture until it is done. */
+  private readonly owed = new WeakMap<Page, SetBack[]>();
   private readonly masksByContext = new WeakMap<BrowserContext, CaptureValues>();
   private readonly protectedContexts = new WeakSet<BrowserContext>();
   private readonly contextEpochs = new WeakMap<BrowserContext, number>();
@@ -58,6 +78,7 @@ export class BrowserCapture {
   /** The pages of a context whose native pictures somebody watches. */
   private readonly watchedPages = new WeakMap<BrowserContext, Set<Page>>();
   private readonly guardSessions = new WeakMap<Page, Promise<CDPSession>>();
+  private readonly pictureWatches = new WeakMap<Page, PictureWatch>();
 
   /**
    * The guard listens, looks and scans over a session of its OWN. Chrome's DOM.getDocument makes the session it is sent on forget every
@@ -259,10 +280,66 @@ export class BrowserCapture {
     }
   }
 
+  /** COVER FIRST, THEN THE PICTURE: from here to the end of `work` the cover is on the fields themselves, whatever the page does meanwhile. */
+  private async covered<T>(page: Page, scan: CaptureScan, work: () => Promise<T>): Promise<T> {
+    const cover = await PictureCover.place(await this.guardSession(page), scan.hides);
+    try {
+      await cover.drawn();
+      const result = await work();
+      if (!(await cover.holds())) throw new Error(FIELD_CHANGED);
+      return result;
+    } finally {
+      await cover.lift();
+    }
+  }
+
+  /** The page measured under its cover: nothing sensitive may be there that the cover was not placed on. */
+  private async measured(page: Page, covered: CaptureScan): Promise<CaptureScan> {
+    const scan = await this.of(page).scan();
+    if (JSON.stringify(scan.hides) !== JSON.stringify(covered.hides)) throw new Error(FIELD_CHANGED);
+    return scan;
+  }
+
+  /** What `work` takes of the page is refused when a sensitive field came into it meanwhile. */
+  private async watched<T>(page: Page, work: () => Promise<T>): Promise<T> {
+    const values = this.masks(page);
+    const watch = this.pictureWatches.get(page) ?? new PictureWatch(text => values.text(text) !== text);
+    this.pictureWatches.set(page, watch);
+    const picture = await watch.begin(await this.of(page).captureSessions());
+    try {
+      const result = await work();
+      if (!(await watch.clean(picture))) throw new Error(FIELD_CHANGED);
+      return result;
+    } finally {
+      watch.end(picture);
+    }
+  }
+
+  /** Whether it is set back. A page or frame that went away has nothing to set back, but the picture it went away from does not count. */
+  private async setBack(each: SetBack): Promise<boolean> {
+    if (each.page.isClosed()) return true;
+    try {
+      await this.bounded(each.run);
+      return true;
+    } catch (error) {
+      if (each.page.isClosed()) return true;
+      if (!sessionGone(error)) this.owed.set(each.page, [...(this.owed.get(each.page) ?? []), each]);
+      return false;
+    }
+  }
+
+  /** Before anything else is asked of a page for a picture: what the last one left stopped is set back first, or there is no picture. */
+  private async settled(page: Page): Promise<void> {
+    const owed = this.owed.get(page);
+    if (owed === undefined) return;
+    this.owed.delete(page);
+    await Promise.all(owed.map(async each => await this.setBack(each)));
+    if (this.owed.has(page)) throw new Error(NOT_SET_BACK);
+  }
+
   private async frozen<T>(page: Page, work: (session: CDPSession, scan: CaptureScan) => Promise<T>): Promise<T> {
     return await this.pixelTurn(page.context(), async () => {
-      if (this.failedContexts.has(page.context()))
-        throw new Error("browser capture state could not be restored; restart this identity's browser");
+      await this.settled(page);
       const session = await this.session(page);
       this.watchContext(page.context());
       const epoch = this.contextEpochs.get(page.context());
@@ -273,18 +350,20 @@ export class BrowserCapture {
           .filter(each => !each.isClosed())
           .map(async page => ({ page, session: await this.session(page) })),
       );
+      const active = (each: { page: Page; session: CDPSession }): SetBack => ({
+        page: each.page,
+        run: () => each.session.send('Page.setWebLifecycleState', { state: 'active' }),
+      });
       const rates: { session: CDPSession; rate: number }[] = [];
       let result: T;
       let live = true;
+      let allSetBack = false;
       try {
         await this.bounded(async () => {
           for (const each of roots) {
             if (!live) return;
             await each.session.send('Page.setWebLifecycleState', { state: 'frozen' });
-            if (!live && !each.page.isClosed())
-              await each.session.send('Page.setWebLifecycleState', { state: 'active' }).catch(() => {
-                if (!each.page.isClosed()) this.failedContexts.add(page.context());
-              });
+            if (!live) await this.setBack(active(each));
           }
         });
         result = await this.bounded(async () => {
@@ -309,40 +388,33 @@ export class BrowserCapture {
             expression: 'window.scrollTo({left:window.scrollX,top:window.scrollY,behavior:"instant"})',
             returnByValue: true,
           });
-          const scans = await this.inspectContext(page.context());
-          const scan = scans.get(page);
-          if (scan === undefined) throw new Error('capture page disappeared during inspection');
-          const answer = await work(session, scan);
+          const answer = await this.watched(page, async () => {
+            const scan = (await this.inspectContext(page.context())).get(page);
+            if (scan === undefined) throw new Error('capture page disappeared during inspection');
+            return await this.covered(page, scan, async () => await work(session, scan));
+          });
           if (epoch !== this.contextEpochs.get(page.context()))
             throw new Error('related pages changed during capture; pixels withheld');
           return answer;
         });
       } finally {
         live = false;
-        await Promise.allSettled(
-          rates.flatMap(each => [
-            this.bounded(() => each.session.send('Animation.setPlaybackRate', { playbackRate: each.rate })).catch(
-              () => {
-                if (!page.isClosed()) this.failedContexts.add(page.context());
-              },
-            ),
-            this.bounded(() => each.session.send('Animation.disable')).catch(() => {
-              if (!page.isClosed()) this.failedContexts.add(page.context());
-            }),
-          ]),
+        const animated = await Promise.all(
+          rates.map(async ({ session, rate }) => {
+            // All of it each time, so that trying again never depends on what already went through.
+            const run = async () =>
+              await Promise.all([
+                session.send('Animation.enable'),
+                session.send('Animation.setPlaybackRate', { playbackRate: rate }),
+                session.send('Animation.disable'),
+              ]);
+            return await this.setBack({ page, run });
+          }),
         );
-        await Promise.allSettled(
-          roots.map(each =>
-            each.page.isClosed()
-              ? Promise.resolve()
-              : this.bounded(() => each.session.send('Page.setWebLifecycleState', { state: 'active' })).catch(() => {
-                  if (!each.page.isClosed()) this.failedContexts.add(page.context());
-                }),
-          ),
-        );
+        const awake = await Promise.all(roots.map(async each => await this.setBack(active(each))));
+        allSetBack = [...animated, ...awake].every(Boolean);
       }
-      if (this.failedContexts.has(page.context()))
-        throw new Error("browser capture state could not be restored; restart this identity's browser");
+      if (!allSetBack) throw new Error(roots.some(each => this.owed.has(each.page)) ? NOT_SET_BACK : CHANGED);
       return result;
     });
   }
@@ -351,9 +423,9 @@ export class BrowserCapture {
     const element = options.target === undefined ? undefined : await browserElementOf(page, options.target);
     if (element !== undefined)
       await this.write(page, async () => await element.scrollIntoViewIfNeeded({ timeout: 2000 }));
-    return await this.frozen(page, async session => {
+    return await this.frozen(page, async (session, covered) => {
       const fields = this.of(page);
-      const before = await fields.scan();
+      const before = await this.measured(page, covered);
       const generation = JSON.stringify(await session.send('Page.getFrameTree'));
       const metrics = await session.send('Page.getLayoutMetrics');
       const viewport = metrics.cssVisualViewport;
@@ -387,9 +459,9 @@ export class BrowserCapture {
       const after = await fields.scan();
       const stable =
         generation === JSON.stringify(await session.send('Page.getFrameTree')) &&
-        JSON.stringify(before.rects) === JSON.stringify(after.rects) &&
+        placesOf(before) === placesOf(after) &&
         JSON.stringify(metrics) === JSON.stringify(await session.send('Page.getLayoutMetrics'));
-      if (!stable) throw new Error('the page changed during capture, so its pixels are withheld; try again');
+      if (!stable) throw new Error(placesOf(before) === placesOf(after) ? CHANGED : FIELD_CHANGED);
       const base64 = await this.pixels.paint(shot.data, format, before.rects, clip);
       if (base64.length > 24 * 1024 * 1024) throw new Error('the masked screenshot exceeds the capture limit');
       return { base64, format };
@@ -397,16 +469,16 @@ export class BrowserCapture {
   }
 
   async fieldShot(page: Page, work: () => Promise<{ shot?: unknown }>): Promise<Record<string, unknown>> {
-    return await this.frozen(page, async session => {
+    return await this.frozen(page, async (session, covered) => {
       const fields = this.of(page);
-      const before = await fields.scan();
+      const before = await this.measured(page, covered);
       const generation = JSON.stringify(await session.send('Page.getFrameTree'));
       const result = await work();
       const shot = result.shot as { pngBase64: string; clip: CaptureRect };
       const after = await fields.scan();
       if (
         generation !== JSON.stringify(await session.send('Page.getFrameTree')) ||
-        JSON.stringify(before.rects) !== JSON.stringify(after.rects)
+        placesOf(before) !== placesOf(after)
       )
         throw new Error('the page changed during its field capture');
       return { shot: { ...shot, pngBase64: await this.pixels.paint(shot.pngBase64, 'png', before.rects, shot.clip) } };
@@ -445,7 +517,7 @@ export class BrowserCapture {
   ): Promise<T | undefined> {
     const context = page.context();
     return await this.pixelTurn(context, async () => {
-      if (this.failedContexts.has(context)) throw new Error('browser capture state unavailable');
+      await this.settled(page);
       this.watchContext(context);
       const epoch = this.contextEpochs.get(context);
       const window = this.frameWindow(context);
@@ -523,8 +595,9 @@ export class BrowserCapture {
       return nativePixels;
     }
     // Native pixels have old geometry. A protected frame owns one frozen context scan and a fresh image.
-    return await this.frozen(page, async (session, scan) => {
-      const rects = scan.rects;
+    return await this.frozen(page, async (session, covered) => {
+      const scan = await this.measured(page, covered);
+      const [rects, places] = [scan.rects, placesOf(scan)];
       const generation = JSON.stringify(await session.send('Page.getFrameTree'));
       const metrics = await session.send('Page.getLayoutMetrics');
       const viewport = metrics.cssVisualViewport;
@@ -535,11 +608,11 @@ export class BrowserCapture {
       const after = (await this.inspectContext(page.context())).get(page);
       if (
         after === undefined ||
-        JSON.stringify(after.rects) !== JSON.stringify(rects) ||
+        placesOf(after) !== places ||
         generation !== JSON.stringify(await session.send('Page.getFrameTree')) ||
         JSON.stringify(metrics) !== JSON.stringify(await session.send('Page.getLayoutMetrics'))
       )
-        throw new Error('the page changed during capture, so its pixels are withheld');
+        throw new Error(FIELD_CHANGED);
       return await this.pixels.paint(shot.data, 'jpeg', rects, {
         x: 0,
         y: 0,

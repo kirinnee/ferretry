@@ -32,6 +32,8 @@ interface BudgetPeriodState {
   readonly span: BudgetSpan;
   readonly spentUsd: number;
   readonly unpriced: number;
+  /** Every request counted in the period, priced or not. */
+  readonly requests: number;
   /** A transcript on the login could not be read from the period's start: the amount may be low. */
   readonly partial: boolean;
   readonly level: BudgetLevel;
@@ -85,6 +87,7 @@ export function loginBudgetState(
       span,
       spentUsd,
       unpriced: counted.unpriced,
+      requests: counted.requests,
       partial: counted.partial,
       level: periodLevel,
     };
@@ -122,6 +125,7 @@ export function budgetView(state: LoginBudgetState, measured: boolean): LoginBud
     ...(weekly === undefined ? {} : { weekly: periodView(weekly) }),
     level: state.level,
     unpriced: Math.max(daily?.unpriced ?? 0, weekly?.unpriced ?? 0),
+    requests: Math.max(daily?.requests ?? 0, weekly?.requests ?? 0),
     ...(daily?.partial === true || weekly?.partial === true ? { partial: true } : {}),
     measured,
   };

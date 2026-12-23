@@ -23,6 +23,7 @@
 import type { LoginTokenCodeResponse, LoginTokenStartResponse } from '../../../contract/index.ts';
 import { HarnessLoginVerificationUrlSchema } from '../../../contract/index.ts';
 import { harnessKey } from '../shared/harness.ts';
+import type { LocatedProgram } from '../shared/located-program.ts';
 import { TokenOutputReader } from './capture.ts';
 
 export const TOKEN_LOGIN_WINDOW_MS = 10 * 60_000;
@@ -71,7 +72,9 @@ interface ExistingLogin {
 export type LoginWriteResult = 'written' | 'held' | 'conflict' | 'refused';
 
 export interface TokenLoginDeps {
-  readonly spawn: (handlers: TokenChildHandlers) => TokenChild;
+  readonly spawn: (handlers: TokenChildHandlers, program: string) => TokenChild;
+  /** Where Claude Code is now, asked at every start by the rule its ferrets' starts use. */
+  readonly locate: () => Promise<LocatedProgram>;
   /** `vault.put`: the one destination of the token. */
   readonly putSecret: (name: string, value: string) => Promise<void>;
   /** The login file as it is in effect, or nothing. */
@@ -131,6 +134,7 @@ const raceTimer = async <T>(
 
 export class TokenLoginService {
   #flow: Flow | undefined;
+  #stopped = false;
 
   constructor(private readonly deps: TokenLoginDeps) {}
 
@@ -147,6 +151,9 @@ export class TokenLoginService {
         `the login ${loginId} already exists and is not a Claude token login; choose a new id`,
         'login_exists',
       );
+    const program = await this.deps.locate();
+    if (!program.found) throw new TokenLoginRefusal(`${program.reason} ${program.remedy}`, 'no_link');
+    if (this.#stopped) throw new TokenLoginRefusal('this daemon is stopping, so it starts no sign-in', 'no_link');
     // Any flow still running is ended first: its link is bound to ITS child, and one pty at a time is plenty.
     this.#end(this.#flow);
 
@@ -162,7 +169,10 @@ export class TokenLoginService {
         void this.#finish(flow, found);
       },
     });
-    const child = this.deps.spawn({ output: chunk => reader.feed(chunk), stderr: bytes => reader.countStderr(bytes) });
+    const child = this.deps.spawn(
+      { output: chunk => reader.feed(chunk), stderr: bytes => reader.countStderr(bytes) },
+      program.path,
+    );
     const flow: Flow = {
       loginId,
       child,
@@ -238,6 +248,7 @@ export class TokenLoginService {
   }
 
   shutdown(): void {
+    this.#stopped = true;
     this.#end(this.#flow);
   }
 

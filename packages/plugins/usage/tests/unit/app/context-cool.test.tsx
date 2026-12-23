@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'bun:test';
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
-import { interact, mount } from '@ferretry/app/testing';
+import { interact } from '@ferretry/app/testing';
 import { ContextPanel } from '../../../app/features/context/context-panel.tsx';
 import type { ContextAnalysis } from '../../../contract/index.ts';
 import { fakeClient } from './support/client.ts';
 import { contextAnalysis, IDS } from './support/context-analysis.ts';
+import { mountOpened, startClosed } from './support/folds.ts';
+
+startClosed();
 
 const ROUTE = 'GET /v1/ferrets/:ferretId/context';
 
@@ -13,7 +16,7 @@ const withPage = async (
   analysis: ContextAnalysis,
   run: (page: { container: HTMLElement; cool: () => Promise<void> }) => Promise<void>,
 ) => {
-  const view = await mount(<ContextPanel client={fakeClient({ [ROUTE]: () => analysis })} subject={IDS.mara} />);
+  const view = await mountOpened(<ContextPanel client={fakeClient({ [ROUTE]: () => analysis })} subject={IDS.mara} />);
   const choose = (segment: string) =>
     interact(() => (view.container.querySelector(`[data-segment="${segment}"]`) as HTMLElement).click());
   try {

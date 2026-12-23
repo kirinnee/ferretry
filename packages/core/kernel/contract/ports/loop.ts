@@ -28,6 +28,13 @@ export interface MachineHold {
   readonly pressureMissing?: true;
   readonly shedOptional: boolean;
   readonly holdStarts: boolean;
+  /**
+   * Starts are held ONLY because the machine's CPU is busy (the load average or the CPU stall) and nothing else holds: free
+   * memory is readable and above its line, the disk is readable and has room, the daemon's own memory and loop are fine, and
+   * neither the memory stall nor the IO stall is closed. The hold's `reason` names one cause only, so this is the one fact a
+   * start line may let a long-waiting start through on. Internal: no daemon answer carries it.
+   */
+  readonly cpuOnly?: true;
   readonly reason: 'healthy' | 'delay' | 'memory' | 'daemon-memory' | 'load' | 'disk' | 'unknown';
 }
 

@@ -265,6 +265,9 @@ export class ShellRuntime {
         const connection = this.#connections.get(daemon);
         const inventory = connection?.kind === 'connected' ? connection.client.inventory : undefined;
         if (inventory?.kind === 'unreadable' && inventory.versionUnsupported === true) return;
+        // A grants read that failed while the plugin list got no answer either (a daemon restarting, a timeout) is the same
+        // silence: `ShapeMemory` keeps both lists through it, so it must not forget the grants one answer earlier.
+        if (rows === undefined && inventory !== undefined && saidNothing(inventory)) return;
         const device = this.daemons.get(daemon)?.deviceId;
         if (device !== undefined) this.#shape?.saveGrants(daemon, device, rows);
       },

@@ -6,6 +6,7 @@ import type {
 } from '../../contract/wire/browser.ts';
 import { encodeBrowserStreamChunks, nextBrowserStreamSerial } from '../../contract/wire/stream.ts';
 import type { FrameClock, FrameTimer } from './contracts.ts';
+import { type PictureLayout, pictureLayoutOf } from '../../contract/wire/picture-layout.ts';
 import { MAX_FRAME_BYTES, encodeFrameEnvelope } from './envelope.ts';
 import { type BrowserKeyInput, keyIdentity, keyReleaseSequence, normalizeBrowserInput } from './input.ts';
 import {
@@ -185,7 +186,7 @@ export class BrowserViewerStream {
     // Input that does not say which page it was painted over cannot be told apart from input for the page the screen has
     // just been moved to, so it goes nowhere (a screen that is switching is normal, so the stream stays open).
     if (parsed.page === undefined) return;
-    const { input: decoded, page } = parsed;
+    const { input: decoded, page, layout } = parsed;
     // Held keys are recorded on admission, not on dispatch. kteam recorded them inside the serial
     // task, so a viewer that vanished before its keyDown ran left the page with the key stuck down.
     if (decoded.kind === 'key') {
@@ -197,7 +198,7 @@ export class BrowserViewerStream {
     this.serial = this.serial
       .then(async () => {
         if (this.closed) return;
-        await this.host.dispatchHumanInput(this.sessionId, decoded, this.attachment.viewerId, page);
+        await this.host.dispatchHumanInput(this.sessionId, decoded, this.attachment.viewerId, page, layout);
       })
       .catch((error: unknown) => {
         if (error instanceof ViewerInputRefused) this.finish(VIEWER_CLOSE_POLICY, 'browser input not permitted');
@@ -214,9 +215,13 @@ export class BrowserViewerStream {
   }
 
   /** The input a screen sent and the page its frame was painted for (`undefined` when it named none). */
-  private parseInput(
-    bytes: Uint8Array,
-  ): { readonly input: BrowserInputEvent; readonly page: string | undefined } | undefined {
+  private parseInput(bytes: Uint8Array):
+    | {
+        readonly input: BrowserInputEvent;
+        readonly page: string | undefined;
+        readonly layout: PictureLayout | undefined;
+      }
+    | undefined {
     let payload: unknown;
     try {
       payload = JSON.parse(new TextDecoder().decode(bytes));
@@ -230,7 +235,10 @@ export class BrowserViewerStream {
       typeof claimed === 'string' && claimed.length > 0 && claimed.length <= BROWSER_MAX_PAGE_ID_LENGTH
         ? claimed
         : undefined;
-    return { input: result.value, page };
+    // The size of the picture a pointer input was made over (an older app names none, and is counted as before).
+    const claimedLayout = (payload as { readonly layout?: unknown }).layout;
+    const layout = pictureLayoutOf(claimedLayout);
+    return { input: result.value, page, layout };
   }
 
   private acceptFrame(frame: BrowserScreencastFrame): void {
@@ -244,7 +252,10 @@ export class BrowserViewerStream {
       this.finish(VIEWER_CLOSE_TOO_LARGE, 'browser frame exceeded');
       return;
     }
-    const envelope = encodeFrameEnvelope(frame.pageId, bytes, frame.scale);
+    const envelope = encodeFrameEnvelope(frame.pageId, bytes, frame.scale, {
+      width: frame.width,
+      height: frame.height,
+    });
     if (!envelope.ok) return;
     this.pendingNotice = undefined;
     // Replace, never queue: a viewer that fell behind wants the current pixels. Pixels it already

@@ -447,9 +447,16 @@ page's `commands` figure added up over a period; the contract's comments own wha
 - **A limit is never an answer.** A read the reader stopped at a limit (bytes, or time that ran out, also before the first page) is
   not stored: the next pass continues it. A session that moves nothing five passes in a row is remembered as not counted and left
   alone for six hours; one that keeps moving through 200 bites is stored as the floor of what was read, saying so. A read that cannot
-  go on (a record too large, the memory share) is stored as a floor that says so; a transcript that cannot be read is remembered as
+  go on (one record too large, the memory share) is stored as a floor that says so; a transcript that cannot be read is remembered as
   not counted and left alone for six hours. A cost the contract does not accept is stored as not counted, and one row the table
   refuses holds back none of the others.
+- **A long Claude session is counted to its end.** The reader keeps the exact record of only the newest requests (64 KiB, about 115) so that a repeated line of a request replaces the first one instead of adding to it; older records are forgotten, and
+  what they counted (calls, tokens, cost, the window cells, the context curve and its peak) stays. Measured on 158 real
+  conversations (67,811 requests, 50,967 repeated lines), a request's lines are always next to each other: not one other request
+  came between two lines of the same request, and input, cache and model never changed on a repeat. **Declared gap:** a repeated
+  line of a request that was already forgotten would count as a new request, so twice; it never happened in that measurement, and
+  nothing marks the fold when it does. A repeat that changes the context after records were forgotten corrects the money and
+  leaves the context curve as it was. An unreadable request that is forgotten still makes the session a floor.
 - **Two things read a session again.** The counting rules have a version (`COMMAND_COST_RULES_VERSION`, kept beside the rules),
   stored with each session: an answer made under an older version is not served (it is `notCounted`) and the session is read again,
   newest first, whatever its age. And a session that had an unpriced request is read again when the price list changes.

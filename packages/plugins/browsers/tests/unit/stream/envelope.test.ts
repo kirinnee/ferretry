@@ -105,6 +105,37 @@ describe('browser frame envelope', () => {
   });
 });
 
+describe('browser frame envelope layout', () => {
+  const pixels = jpeg(0xff, 0xd8, 0xff, 0xd9);
+
+  it('should write the layout size into the picture, where the app reads it and an older app shows the picture as ever', () => {
+    // Act
+    const result = encodeFrameEnvelope('page-1', pixels, 1, { width: 390, height: 844 });
+    if (!result.ok) throw new Error(result.message);
+    const decoded = decodeRemoteBrowserFrame(result.value.slice().buffer);
+
+    // Assert
+    should(result.value[4]).equal(FRAME_ENVELOPE_VERSION);
+    should(decoded?.layout).deepEqual({ width: 390, height: 844 });
+    // The same bytes with the comment taken out are the picture the daemon was given.
+    const picture = new Uint8Array(decoded?.jpegBytes ?? new ArrayBuffer(0));
+    should([...picture.subarray(0, 2), ...picture.subarray(13)]).deepEqual([...pixels]);
+  });
+
+  it('should say no layout when none was given, and keep a version-2 frame readable with one', () => {
+    // Act
+    const plain = encodeFrameEnvelope('page-1', pixels);
+    const sharp = encodeFrameEnvelope('page-1', pixels, 2, { width: 320, height: 240 });
+    if (!plain.ok || !sharp.ok) throw new Error('expected envelopes');
+
+    // Assert
+    should(decodeRemoteBrowserFrame(plain.value.slice().buffer)?.layout).be.undefined();
+    should(sharp.value[4]).equal(FRAME_ENVELOPE_SCALED_VERSION);
+    should(decodeRemoteBrowserFrame(sharp.value.slice().buffer)?.layout).deepEqual({ width: 320, height: 240 });
+    should(decodeRemoteBrowserFrame(sharp.value.slice().buffer)?.scale).equal(2);
+  });
+});
+
 describe('browser frame envelope scale', () => {
   const pixels = jpeg(0xff, 0xd8, 0xff, 0xd9);
 

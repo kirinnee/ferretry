@@ -296,6 +296,12 @@ export interface HarnessFile {
   readonly contents: Uint8Array;
 }
 
+/**
+ * What a READ of one ferret's transcript needs, and nothing a write goes through: the entries reader and the proved bytes
+ * of {@link FerretHarness}, the very same members. Handed out by {@link HarnessApi.reading}.
+ */
+export type FerretReading = Pick<FerretHarness, 'transcript' | 'transcriptBytes'>;
+
 /** The harness seam (decision #18): deliver, interrupt and the transcript of one ferret. */
 export interface HarnessApi {
   /**
@@ -304,4 +310,13 @@ export interface HarnessApi {
    * the same `mayTouch` rule as stop and resume: anyone else is refused with a 403 `forbidden`.
    */
   harness?(ferret: FerretId, caller?: FerretId): Promise<FerretHarness | undefined>;
+  /**
+   * The read-only door to one ferret's transcript: the `transcript` and `transcriptBytes` members {@link harness} gives, for a
+   * held ferret exactly the same (the same `mayTouch` rule with `caller`, the same 503 while its harness is off, the same
+   * `ownerCreatedAt` and `spendFromOffset`), and for an ARCHIVED ferret built from its record read from disk. UNLIKE
+   * `harness` it never brings an archived ferret back to the live list and announces nothing: a read of a transcript is a
+   * read (docs/session-archive.md). `undefined` for a ferret that is unknown, purged (also when the purge begins while it is
+   * read) or whose record cannot be read. Use it for every caller that only reads a transcript.
+   */
+  reading?(ferret: FerretId, caller?: FerretId): Promise<FerretReading | undefined>;
 }

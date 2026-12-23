@@ -153,6 +153,26 @@ test('the compiled transport preserves refusal bodies, conditional reads and eta
   s.close();
 });
 
+test('a conditional read from a frame is quiet and ends with its caller, as a call does, whatever the frame said', async () => {
+  const s = setup();
+  const controller = new AbortController();
+  await s.subject.client.conditional?.('GET /v1/board/:id', { id: 'one' }, { quiet: false, signal: controller.signal });
+  const [, , init] = s.calls.find(call => (call as unknown[])[0] === 'conditional') as [
+    string,
+    unknown,
+    { quiet?: boolean; signal?: AbortSignal },
+  ];
+  expect(init.quiet).toBe(true);
+  expect(init.signal).toBeDefined();
+  expect(init.signal?.aborted).toBe(false);
+  // A caller that gives up on a read in flight ends it at the wall too: the next ask is cancelled, not left running.
+  const gone = new AbortController();
+  const pending = s.subject.client.conditional?.('GET /v1/board/:id', { id: 'one' }, { signal: gone.signal });
+  gone.abort(new Error('screen closed'));
+  await expect(pending).rejects.toThrow('screen closed');
+  s.close();
+});
+
 test('a compiled event subscription is scoped, uses the parent schema and releases on teardown', () => {
   const s = setup();
   const heard: string[] = [];

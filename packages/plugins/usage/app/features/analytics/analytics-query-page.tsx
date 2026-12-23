@@ -15,7 +15,7 @@ import { Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { viewerClock } from '@ferretry/app';
-import { Button } from '@ferretry/app/ui';
+import { Button, useDocumentVisible } from '@ferretry/app/ui';
 import { browserClock, type DaemonConnection, daemonFerretPath, type UsageClient } from '../../shell.ts';
 import { INSIGHTS_COLUMN_CLASS } from '../../shell/insights-frame.tsx';
 import { Segmented } from '../../shell/segmented.tsx';
@@ -24,6 +24,7 @@ import { ANALYTICS_QUERY_DEFAULT, AnalyticsQueryEditor, type AnalyticsRequest } 
 import { AnalyticsFleetError, asSentence, type FleetAnswer, type MachineFailure } from './analytics-fanout.ts';
 import { ANALYTICS_QUERY_EXAMPLES } from './analytics-query-examples.ts';
 import { readAnalyticsQuery } from './analytics-query-text.ts';
+import { OVERVIEW_REFRESH_MS } from './overview-refresh.ts';
 import { type QueryView, type TrendBucket, trendPlan } from './analytics-query-trend.ts';
 import { queryViewPreference } from './analytics-query-view-preference.ts';
 import { AnalyticsResponseView, analyticsErrorMessage } from './analytics-response-view.tsx';
@@ -144,6 +145,12 @@ function QueryBody({
   const [error, setError] = useState<RunFailure | null>(null);
   const [querying, setQuerying] = useState(false);
   const [ranAt, setRanAt] = useState<string | null>(null);
+  // "Keep it fresh": off at the start. When on, the answer on screen is asked again on the Insights rhythm, quietly: the old answer
+  // stays until the new one is there, and a read that fails keeps it and says since when.
+  const [fresh, setFresh] = useState(false);
+  const [stale, setStale] = useState(false);
+  const visible = useDocumentVisible();
+  const queryingNow = useRef(false);
   // One result, or the same question day by day. Kept on this device; the bucket is per visit.
   const view = queryViewPreference.use();
   const [bucket, setBucket] = useState<TrendBucket>('day');
@@ -163,14 +170,15 @@ function QueryBody({
   textRef.current = text;
 
   const run = useCallback(
-    async (source: string, automatic = false) => {
+    async (source: string, automatic = false, quiet = false) => {
       const mine = ++serial.current;
       // What was submitted (not what is being typed) is what a zone, view or bucket change asks again.
       submitted.current = source;
       setSubmittedText(source);
-      setError(null);
+      if (!quiet) setError(null);
       const plan = view === 'trend' ? trendPlan(source, bucket) : null;
       if (plan !== null && !plan.ok) {
+        if (quiet) return;
         setAnswer(null);
         setTrendNote(null);
         setTrendRefusal(plan.reason);
@@ -183,7 +191,7 @@ function QueryBody({
           ? `No range was given, so this trend covers the last ${plan.addedRange}. Add a range such as [90d] to change it.`
           : null,
       );
-      setQuerying(true);
+      if (!quiet) setQuerying(true);
       try {
         const fleet = await requestRun((plan?.query ?? source).trim() || undefined);
         if (mine !== serial.current) return;
@@ -197,12 +205,18 @@ function QueryBody({
         submitted.current = shown;
         setSubmittedText(shown);
         setAnswer(fleet);
+        // A good answer clears an old error: a quiet read that works must not sit under "The query failed".
+        setError(null);
+        setStale(false);
         setRanAt(viewerClock(now()));
         onQueryChange?.(shown);
       } catch (reason) {
         if (mine === serial.current) {
-          setAnswer(null);
-          setError(runFailure(reason));
+          if (quiet) setStale(true);
+          else {
+            setAnswer(null);
+            setError(runFailure(reason));
+          }
         }
       } finally {
         if (mine === serial.current) setQuerying(false);
@@ -231,6 +245,19 @@ function QueryBody({
     shownRef.current = shown;
     if (submitted.current !== null) void runLatest.current(submitted.current, true);
   }, [shown]);
+
+  queryingNow.current = querying;
+  useEffect(() => {
+    if (!fresh || !visible) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = (): void => {
+      // Never over a run the reader started: it would be cancelled by the quiet one.
+      if (submitted.current !== null && !queryingNow.current) void runLatest.current(submitted.current, true, true);
+      timer = setTimeout(tick, OVERVIEW_REFRESH_MS);
+    };
+    timer = setTimeout(tick, OVERVIEW_REFRESH_MS);
+    return () => clearTimeout(timer);
+  }, [fresh, visible]);
 
   // The controls describe the submitted query (what reruns ask), not the draft being typed.
   const trend = view === 'trend' ? trendPlan(submittedText ?? text, bucket) : null;
@@ -283,7 +310,22 @@ function QueryBody({
         onBucket={setBucket}
       />
 
-      <div aria-live="polite" aria-busy={querying} className="grid min-w-0 gap-4" data-analytics-query-result="">
+      <label className="flex min-h-[44px] min-w-0 cursor-pointer items-center gap-sm text-cell text-fg">
+        <input
+          checked={fresh}
+          className="size-4"
+          data-analytics-fresh=""
+          onChange={event => setFresh(event.target.checked)}
+          type="checkbox"
+        />
+        <span>Keep it fresh</span>
+        <span className="text-meta text-muted">
+          asks again every {String(OVERVIEW_REFRESH_MS / 1000)} seconds while this page is open
+        </span>
+      </label>
+
+      {/* Not a live region: "Ran at" changes on every quiet read. The state sentences below carry role=status or alert themselves. */}
+      <div aria-busy={querying} className="grid min-w-0 gap-4" data-analytics-query-result="">
         {querying && (
           <p role="status" className="m-0 py-3 text-cell text-muted">
             Running the query…
@@ -311,7 +353,13 @@ function QueryBody({
               chart
               sessionHref={row => daemonFerretPath(answer.daemonOf(row.id) ?? connection.daemonId, row.id)}
             />
-            {ranAt && <p className="m-0 text-2xs text-faint">Ran at {ranAt}</p>}
+            {ranAt && (
+              <p className="m-0 text-2xs text-faint" data-analytics-ran-at="">
+                {stale
+                  ? `Not updated since ${ranAt}: the last read failed, so this is the answer from then.`
+                  : `Ran at ${ranAt}`}
+              </p>
+            )}
           </>
         )}
       </div>

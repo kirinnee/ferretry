@@ -15,9 +15,15 @@
  * and is cleared from this tree before the request settles.
  */
 
+import { daemonOfClient, PanelSlot, useSlotHasUsablePanels } from '@ferretry/app';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { harnessName, isHarnessKey } from '../../contract/harness-words.ts';
-import type { HarnessLoginCodexMethod, HarnessLoginFlow, LoginView } from '../../contract/index.ts';
+import {
+  type HarnessLoginCodexMethod,
+  type HarnessLoginFlow,
+  type LoginView,
+  MISSING_TOOL_SLOT,
+} from '../../contract/index.ts';
 import { refusalSentence, type LoginsClient } from '../lib/client.ts';
 import type { LoginPanelWording } from '../lib/harness-login-model.ts';
 import {
@@ -51,6 +57,8 @@ export interface LoginSignInProps {
   readonly autoStart?: boolean;
   /** A first-run page's footer takes the idle "Sign in to <tool>" press as its primary (`StepHost.act`); absent, the card draws the button. */
   readonly onAct?: ActSink;
+  /** The person cancelled, or chose not to start: a card that opened this folds it away again. Absent, there is nothing to fold. */
+  readonly onClose?: () => void;
 }
 
 const WAITING: ReadonlySet<HarnessLoginFlow['state']> = new Set([
@@ -67,6 +75,24 @@ const waiting = (flow: HarnessLoginFlow | null): boolean => flow !== null && WAI
 const onLink = (flow: HarnessLoginFlow | null): boolean =>
   flow !== null && isHarnessKey(flow, 'codex') && (flow.state === 'awaiting-callback' || flow.state === 'finishing');
 
+/** The install of the tool a sign-in did not find (Runtimes' panel, in `logins.missing-tool`); nothing where none is placed. */
+function InstallTool({
+  client,
+  harness,
+  onInstalled,
+}: {
+  readonly client: LoginsClient;
+  readonly harness: string;
+  readonly onInstalled: () => void;
+}) {
+  const daemon = daemonOfClient(client);
+  const usable = useSlotHasUsablePanels(daemon ?? '', MISSING_TOOL_SLOT);
+  if (daemon === undefined || !usable) return null;
+  return (
+    <PanelSlot daemon={daemon} slot={MISSING_TOOL_SLOT} props={{ harness, label: harnessName(harness), onInstalled }} />
+  );
+}
+
 export function LoginSignIn({
   login,
   machineName,
@@ -75,6 +101,7 @@ export function LoginSignIn({
   pollMs = SIGN_IN_POLL_MS,
   autoStart = false,
   onAct,
+  onClose,
 }: LoginSignInProps) {
   const [flow, setFlow] = useState<LoginSignInFlow | null>(null);
   const [busy, setBusy] = useState(false);
@@ -200,9 +227,17 @@ export function LoginSignIn({
     } finally {
       setBusy(false);
       setFlow(null);
+      onClose?.();
     }
   };
 
+  /** The way out while nothing is under way: before a start, and after an ending that offers only another try. */
+  const notNow =
+    onClose === undefined || busy ? null : (
+      <Button type="button" variant="ghost" className="self-start" data-login-sign-in-close="" onClick={onClose}>
+        Not now
+      </Button>
+    );
   const name = harnessName(login.harness);
   const linkStart = isHarnessKey(login, 'codex') && method === 'link';
   useStepAct(
@@ -256,6 +291,7 @@ export function LoginSignIn({
             </Button>
           </div>
         ) : null}
+        {notNow}
       </section>
     );
 
@@ -274,9 +310,12 @@ export function LoginSignIn({
     onCancel: () => void cancel(),
     ...(waiting(flow) ? { onStartOver: () => void start(true, flow.flowId) } : {}),
     ...(flow.state === 'failed' && flow.recheck === true ? { onRecheck: () => void recheck() } : {}),
+    ...(flow.state === 'failed' && flow.missingTool === true
+      ? { install: <InstallTool client={client} harness={login.harness} onInstalled={() => again()} /> }
+      : {}),
   };
   return (
-    <div data-login-sign-in={flow.state}>
+    <div className="flex min-w-0 flex-col gap-2" data-login-sign-in={flow.state}>
       {isHarnessKey(flow, 'claude-code') ? (
         <ClaudeLoginPanel key={flow.flowId} {...common} flow={flow} onSubmitCode={code => void submit(code)} />
       ) : (
@@ -297,6 +336,7 @@ export function LoginSignIn({
           onSubmitAddress={address => void submit(address)}
         />
       )}
+      {waiting(flow) || flow.state === 'complete' ? null : notNow}
     </div>
   );
 }

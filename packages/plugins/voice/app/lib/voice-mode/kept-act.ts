@@ -10,7 +10,7 @@ export const KEPT_SEND_ROUTE = 'POST /v1/voice/kept/:turn/send';
 export const KEPT_DROP_ROUTE = 'POST /v1/voice/kept/:turn/drop';
 
 /** What came of a tap: the words are settled (sent, dropped, or no longer held by the machine) or the machine said why not. */
-export type KeptResult = { readonly settled: true } | { readonly settled: false; readonly problem: string };
+type KeptResult = { readonly settled: true } | { readonly settled: false; readonly problem: string };
 
 const sentenceOf = (error: unknown): string => {
   const message = (error as { message?: unknown } | null)?.message;

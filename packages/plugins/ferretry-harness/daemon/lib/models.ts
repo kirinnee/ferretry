@@ -5,8 +5,11 @@ import type { ProviderPlan, Wire } from '../../contract/index.ts';
 /** The efforts the agent forwards to a provider as `reasoning_effort`: a launch names one of these or none. */
 export const FERRETRY_EFFORTS = ['low', 'medium', 'high'] as const;
 
-/** One plain word a model or effort may be: it is written into a protocol call, never a path or a flag. */
-export const CHOICE = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,100}$/u;
+/**
+ * One plain word a model or effort may be: it is written into a protocol call, never a path or a flag. OpenRouter's names for
+ * "the newest of a family" start with `~` (`~anthropic/claude-sonnet-latest`).
+ */
+export const CHOICE = /^~?[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,100}$/u;
 
 /**
  * The models a runtime of this harness may name: the ids the login's own provider listed (Logins keeps ids only), each shown
@@ -31,12 +34,18 @@ const HALF_OF_WIRE: Readonly<Record<Wire, string>> = {
 
 /**
  * The presets whose catalog is tied to the endpoint they resolve to, with the one host that endpoint has (z.ai's catalog lists what
- * z.ai's own endpoint serves). A generic gateway preset (custom gateway, LiteLLM, OpenRouter, Vercel) has a catalog of stock ids that
+ * z.ai's own endpoint serves). A generic gateway preset (custom gateway, LiteLLM, Vercel) has a catalog of stock ids that
  * its endpoint may not serve at all, so it never lends them to a login; and a tied preset lends them only while the login's address
  * is the preset's own host (a login may point the same preset at another endpoint), so otherwise only the login's live list and the
  * plan default are offered.
  */
-const CATALOG_TIED_PRESETS: Readonly<Record<string, string>> = { 'zai-glm': 'api.z.ai' };
+const CATALOG_TIED_PRESETS: Readonly<Record<string, string>> = {
+  'zai-glm': 'api.z.ai',
+  deepseek: 'api.deepseek.com',
+  minimax: 'api.minimax.io',
+  kimi: 'api.moonshot.ai',
+  openrouter: 'openrouter.ai',
+};
 
 /** The ids a catalog half lists, and the one it marks default (id, label and the like are not lists of models). */
 const modelsOfHalf = (value: unknown): { readonly ids: readonly string[]; readonly default?: string } => {
@@ -67,8 +76,8 @@ function resolvedHost(
 }
 
 /**
- * The model ids of a login that has no live list recorded: what the catalog behind its preset lists in the half matching the
- * wire the login resolves to (the ids that endpoint takes, never another harness's spelling), and only when the login's resolved
+ * The models Ferretry's own list knows for a login (its default, and its ids while no live list is recorded): what the catalog
+ * behind its preset lists in the half matching the wire the login resolves to (the ids that endpoint takes, never another harness's spelling), and only when the login's resolved
  * address is the host the preset's catalog describes. A list is read only when somebody's act causes it, and a preset whose Test is
  * not a model list (z.ai's is a quota read) never records one, so the catalog is what a login of it can offer. Never throws.
  */
@@ -95,7 +104,7 @@ async function catalogModels(
  * The ids to offer for a login: the live list its provider gave when one is held, else the catalog models of its preset for the
  * wire its plan resolved to and the address it really reaches (no plan, no wire, no matching host, no catalog models), and the
  * plan's own default model among them either way (a preset names it, so offering it implies nothing). When the plan names none the
- * catalog's own default stays, but only for ids the catalog gave.
+ * catalog's own default stays, but only while the ids offered hold it: a live list without it names none.
  */
 export async function loginModelIds(
   logins: Pick<LoginsApi, 'modelLists' | 'environmentTemplates' | 'modelSources'> | undefined,
@@ -105,11 +114,12 @@ export async function loginModelIds(
   const live = logins === undefined ? undefined : (await logins.modelLists().catch(() => undefined))?.[login]?.ids;
   const fromLive = live !== undefined && live.length > 0;
   const catalog =
-    fromLive || logins === undefined || plan === undefined
+    logins === undefined || plan === undefined || (fromLive && plan.defaultModel !== undefined)
       ? { ids: [] as readonly string[] }
       : await catalogModels(logins, login, plan);
   const listed = fromLive ? live : catalog.ids;
-  const defaultModel = plan?.defaultModel ?? (fromLive ? undefined : catalog.default);
+  const known = catalog.default !== undefined && listed.includes(catalog.default) ? catalog.default : undefined;
+  const defaultModel = plan?.defaultModel ?? known;
   const ids = defaultModel === undefined || listed.includes(defaultModel) ? listed : [defaultModel, ...listed];
   return { ids: [...new Set(ids)], ...(defaultModel === undefined ? {} : { defaultModel }) };
 }

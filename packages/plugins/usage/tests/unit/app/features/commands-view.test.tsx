@@ -4,8 +4,11 @@ import { CommandsView } from '../../../../app/features/commands/commands-view.ts
 import { ContextPanel } from '../../../../app/features/context/context-panel.tsx';
 
 import { fakeClient } from '../support/client.ts';
+import { openAllSections, startClosed } from '../support/folds.ts';
 import { commandCost, commandRow, SEVEN_KINDS } from '../support/command-cost.ts';
 import { contextAnalysis, IDS } from '../support/context-analysis.ts';
+
+startClosed();
 
 describe('usage#0 Commands section', () => {
   it('says the answer first, lists the kinds dearest first and ends on everything else and the billed input', async () => {
@@ -109,6 +112,7 @@ describe('usage#0 Commands on the Context page', () => {
     const analysis = contextAnalysis('pack', { commands: commandCost(SEVEN_KINDS) });
     const client = fakeClient({ 'GET /v1/ferrets/:ferretId/context': () => analysis });
     await withView(<ContextPanel client={client} subject={IDS.mara} />, async page => {
+      await openAllSections(page.container);
       const sections = [...page.container.querySelectorAll('section')];
       const at = sections.findIndex(section => section.querySelector('[data-commands]') !== null);
       expect(sections[at]?.querySelector('h2')?.textContent).toBe('Commands');

@@ -227,10 +227,8 @@ export default definePlugin({
     screens: [],
     // Settings › Agents › Pack mode: the switch, who decides, the limits, the probe and the routing prompt.
     settings: [settingsTab('pack', { icon: 'users', group: 'agent-settings', label: 'Pack mode', order: 40 })],
-    // A parent's view of the helpers it started, beside the ferret.
     panels: [
-      panel('ferret.side', { id: 'helpers', order: 40 }),
-      // The Pack view: one ferret's pack as a tree. It is in no default layout: it opens from "+" and the ferret menu.
+      // The Pack view: one ferret's family, as a Graph (a tree drawn downwards) or a List. It stands in the default side panels and also opens from "+" and the ferret menu.
       panel('ferret.side', { id: 'pack', order: 41 }),
       // "Open Pack" in a ferret's menu (Ferrets' `ferrets.actions-row` slot).
       panel(ACTIONS_ROW_SLOT, { id: 'pack-row', order: 35 }),

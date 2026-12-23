@@ -76,6 +76,8 @@ export interface FleetCredentialView {
     readonly level: string;
     readonly weekly?: BudgetPeriod;
     readonly daily?: BudgetPeriod;
+    readonly partial?: true;
+    readonly unpriced?: number;
   };
 }
 interface BudgetPeriod {
@@ -406,7 +408,9 @@ function overBudget(credential: FleetCredentialView | undefined): string | undef
   const { period, view } = speaking;
   const hard = view.level === 'over_hard';
   const limit = (hard ? view.hard : view.trigger) ?? 0;
-  return `spent ${usdWords(view.spentUsd)} of its ${usdWords(limit)} ${period} ${hard ? 'hard limit' : 'trigger'} on this machine; back at ${view.resetsAt}`;
+  // A floor is said as one: the same rule as the budget page's (Logins' `budgetIsFloor`).
+  const floor = budget.partial === true || (budget.unpriced ?? 0) > 0;
+  return `spent ${floor ? 'at least ' : ''}${usdWords(view.spentUsd)} of its ${usdWords(limit)} ${period} ${hard ? 'hard limit' : 'trigger'} on this machine; back at ${view.resetsAt}`;
 }
 
 /** Whether a runtime offers a model, from its catalog when its login reads one, else its model set. */

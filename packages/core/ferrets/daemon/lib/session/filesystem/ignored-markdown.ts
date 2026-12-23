@@ -20,7 +20,8 @@ import type { SessionGit } from './ports.ts';
  *   ignored folder (the `.gitkeep` habit) makes plain `check-ignore` answer "not ignored" for the folder, and must not open the rest;
  * - key files stay closed: the name WITHOUT its Markdown ending (`server.key` of `server.key.md`, `id_ed25519` of
  *   `id_ed25519.markdown`) must not be a name the denylist refuses (the denylist's own function, no list here); a name the denylist
- *   leaves alone (`credentials.md`, `secrets.md`) is shown, masked, as a Markdown file Git does not ignore is;
+ *   leaves alone (`secrets.md`) is shown, masked, as a Markdown file Git does not ignore is, while `credentials.md` stays closed
+ *   (`credentials` is a name the denylist refuses);
  * - any doubt (Git could not answer, the name has a second spelling, a link on the way) is closed, as it is today.
  *
  * The denylist (`.env`, key files, `.git`, `node_modules`), the state-home fence, containment, the size limit, masking and

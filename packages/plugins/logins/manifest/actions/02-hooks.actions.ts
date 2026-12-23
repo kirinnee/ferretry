@@ -4,6 +4,7 @@ import { DoctorChecks } from '@ferretry/kernel/contract';
 import {
   LOGIN_KINDS,
   LoginsBudget,
+  LoginsHarnessPrograms,
   LoginsQuota,
   LoginsRequestReminders,
   LoginsToolRenewals,
@@ -19,6 +20,8 @@ export default fragment({
     // The reminder asking ahead leaves to a sender: Agenda answers (`LoginsRequestReminders`); with no provider none is sent.
     offers: [
       { hook: LoginsUsedBy },
+      // Where each harness's program is now: Claude Code and Codex answer with the lookup their own starts use.
+      { hook: LoginsHarnessPrograms },
       { hook: LoginsBudget },
       { hook: LoginsQuota },
       { hook: LoginsToolRenewals },

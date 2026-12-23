@@ -15,8 +15,10 @@ import { aggregateResponse, group, measure } from '../support/analytics-query-fi
 import { rawResponse, rawRow } from '../support/analytics-rows.ts';
 import { ownDomAtAppOrigin } from '../support/dom.ts';
 import { daemonConnection } from '../support/shell.ts';
+import { openAllSections, startClosed } from '../support/folds.ts';
 
 beforeEach(ownDomAtAppOrigin);
+startClosed();
 
 const agg = (response: ReturnType<typeof aggregateResponse>) => response as AnalyticsAggregateResponse;
 const choose = (container: HTMLElement, segment: string) =>
@@ -260,6 +262,12 @@ describe('usage#0 the switch', () => {
       expect(elsewhere()).toBeNull();
       await choose(view.container, 'cool');
       expect(elsewhere()).not.toBeNull();
+      await settleUntil(
+        () => view.container.querySelector('[data-fold-open-all]') !== null,
+        'the page to list its sections',
+        interact,
+      );
+      await openAllSections(view.container);
       await settleUntil(
         () => view.container.querySelector('[data-analytics-split="model"] [data-donut]') !== null,
         'the model split as a ring',

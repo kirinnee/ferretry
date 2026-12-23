@@ -5,6 +5,7 @@ import { planFrame, viewsOf } from '../../../src/layout/engine.ts';
 import {
   checkLayout,
   chooseLayout,
+  currentPanelId,
   DEFAULT_LAYOUT,
   LayoutSchema,
   applyOverrides,
@@ -66,10 +67,7 @@ const surfaces = [
   plugin('devices', { panels: [{ id: 'phones', slot: 'ferret.side', order: 35 }] }),
   plugin('mcp', { panels: [{ id: 'mcp-servers', slot: 'ferret.side', order: 40 }] }),
   plugin('packs', {
-    panels: [
-      { id: 'helpers', slot: 'ferret.side', order: 40 },
-      { id: 'pack', slot: 'ferret.side', order: 41 },
-    ],
+    panels: [{ id: 'pack', slot: 'ferret.side', order: 41 }],
   }),
   plugin('skills', { panels: [{ id: 'skills', slot: 'ferret.side', order: 50 }] }),
   plugin('ferrets-instructions', { panels: [{ id: 'instructions', slot: 'ferret.side', order: 41 }] }),
@@ -205,6 +203,19 @@ describe('choosing a layout', () => {
     expect(chooseLayout([], views.installed)).toEqual({ kind: 'applied', layout: DEFAULT_LAYOUT });
   });
 
+  test('a saved layout that still names the Helpers tab is not refused: the Pack page takes its place, once', () => {
+    const saved = {
+      id: 'saved',
+      nav: { side: 'left', items: ['agenda'] },
+      panels: { 'ferret.side': ['queue', 'helpers', 'terminals', 'pack'] },
+    };
+    const choice = chooseLayout([saved], views.installed);
+    expect(choice.kind).toBe('applied');
+    if (choice.kind === 'applied') expect(choice.layout.panels['ferret.side']).toEqual(['queue', 'pack', 'terminals']);
+    expect(currentPanelId('helpers')).toBe('pack');
+    expect(currentPanelId('queue')).toBe('queue');
+  });
+
   test('a refused layout falls through and says why', () => {
     const broken = { id: 'broken', nav: { side: 'left', items: ['nowhere'] } };
     const choice = chooseLayout([broken], views.installed);
@@ -319,7 +330,6 @@ describe('the frame plan', () => {
       'files',
       'ferret-warden',
       'mcp-servers',
-      'helpers',
       'pack',
       'skills',
       'instructions',
@@ -356,7 +366,6 @@ describe('the frame plan', () => {
       'phones',
       'files',
       'mcp-servers',
-      'helpers',
       'instructions',
       'pack',
       'ferret-info',

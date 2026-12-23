@@ -83,28 +83,39 @@ export function foldSpans(
   }
   let current = out;
   while (current.length > cap) {
-    const pairs = current
-      .slice(0, keepLast ? -1 : undefined)
-      .flatMap((span, index) => {
-        const next = current[index + 1];
-        if (next === undefined || (keepLast && index + 1 === current.length - 1)) return [];
-        if (strict && span.waiting !== next.waiting) return [];
-        return [{ index, same: sameKind(span, next) ? 0 : 1, size: width(span) + width(next) }];
-      })
-      .sort((a, b) => a.same - b.same || a.size - b.size || a.index - b.index);
-    const merge = new Set<number>();
-    let excess = current.length - cap;
-    for (const pair of pairs) {
+    // The pairs that may join, cheapest first: a pair of one kind before a pair of two, then the smaller, then the earlier. The
+    // two numbers per pair live in typed arrays, so ordering thousands of them allocates nothing.
+    const count = current.length;
+    const last = Math.max(0, keepLast ? count - 2 : count - 1);
+    const unlike = new Uint8Array(last);
+    const size = new Float64Array(last);
+    const order: number[] = [];
+    for (let index = 0; index < last; index += 1) {
+      const span = current[index] as Span;
+      const next = current[index + 1] as Span;
+      if (strict && span.waiting !== next.waiting) continue;
+      unlike[index] = sameKind(span, next) ? 0 : 1;
+      size[index] = width(span) + width(next);
+      order.push(index);
+    }
+    order.sort(
+      (a, b) => (unlike[a] as number) - (unlike[b] as number) || (size[a] as number) - (size[b] as number) || a - b,
+    );
+    const merge = new Uint8Array(count + 1);
+    let merged = 0;
+    let excess = count - cap;
+    for (const index of order) {
       if (excess <= 0) break;
-      if (merge.has(pair.index - 1) || merge.has(pair.index) || merge.has(pair.index + 1)) continue;
-      merge.add(pair.index);
+      if (merge[index - 1] === 1 || merge[index + 1] === 1) continue;
+      merge[index] = 1;
+      merged += 1;
       excess -= 1;
     }
-    if (merge.size === 0) break;
+    if (merged === 0) break;
     const next: Span[] = [];
-    for (let at = 0; at < current.length; at += 1) {
+    for (let at = 0; at < count; at += 1) {
       const span = current[at] as Span;
-      if (merge.has(at)) {
+      if (merge[at] === 1) {
         next.push(joined(span, current[at + 1] as Span));
         at += 1;
       } else next.push(span);

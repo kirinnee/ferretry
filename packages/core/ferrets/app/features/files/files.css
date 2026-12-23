@@ -882,6 +882,19 @@ button.kt-fs-row:active {
   padding: var(--pad-panel);
 }
 
+/* A link in a file to a file that is not there: its words, and a plain note (never a link). */
+.kt-fs-md .fy-file-link-missing {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-style: dotted;
+}
+
+.kt-fs-md .fy-file-link-note {
+  font-size: 0.85em;
+  text-decoration: none;
+  display: inline-block;
+}
+
 /* ---- rich file previews -------------------------------------------------
    Preview URLs are local object URLs. HTML/PDF frames have a zero-permission
    sandbox; SVG is deliberately an image, never a document frame. */

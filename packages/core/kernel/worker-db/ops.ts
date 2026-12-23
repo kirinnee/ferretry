@@ -222,6 +222,24 @@ export function upgradeProgress(db: SqliteHandle, run: UpgradeRun, at = cursorOf
 export type SchemaAppends = 'creates' | 'creates-and-columns';
 
 /**
+ * A plugin list an EARLIER release built files with, and the SQL that brings such a file to the current list. It exists for
+ * ONE case: a statement of the list was EDITED while the file's format stayed put (a CHECK list that grew), so files of both
+ * shapes are in the wild. A file whose stored hash is the hash of `list` runs `rebuild` in ONE transaction together with the
+ * write of the hash of the FIRST `list.length` statements of the current list (what the file now is): every statement appended
+ * since is then built by the normal tail (a crash leaves the old file whole and its old hash; a second open finds a current
+ * prefix hash and builds only what is left). A file at a current prefix hash never meets it. `list` is WRITTEN OUT, never
+ * derived from the live list (that one grows). Nothing else is accepted: any other hash is `damaged`.
+ * `rebuild` is the SQLite "create new, copy, drop old, rename, recreate indexes" recipe, and it runs INSIDE the open (10 s):
+ * for a table that can be large, do not use it.
+ */
+export interface EarlierSchema {
+  /** The plugin list (without the standard tables) that release built files with: its hash is the one a file carries. */
+  readonly list: readonly string[];
+  /** Statements, in order, that turn a file built from `list` into one built from the current list. */
+  readonly rebuild: readonly string[];
+}
+
+/**
  * The plugin's schema is an APPEND-ONLY list: add a table or an index by appending its CREATE; never edit or reorder a
  * statement. The standard tables and the plugin's own are built in a file that holds no table at all, with the hash of
  * the full list (that list may hold anything). A file that holds tables must carry the hash of the plugin list or of a
@@ -256,6 +274,7 @@ export function openSchema(
   file = 'worker-db',
   step?: SqliteStep,
   appends: SchemaAppends = 'creates',
+  earlier: readonly EarlierSchema[] = [],
 ): { readonly run: UpgradeRun | undefined; readonly tail: TailRun } {
   if (step !== undefined) checkStep(step, file);
   const list = [...plugin, ...(step?.add ?? [])];
@@ -267,7 +286,8 @@ export function openSchema(
       for (const statement of [...STANDARD_SCHEMA, ...list]) db.run(statement);
       db.run("INSERT INTO meta (key, value) VALUES ('schema_hash', ?)", [expected]);
     });
-  const stored = storedSchemaHash(db);
+  const found = storedSchemaHash(db);
+  const stored = found !== undefined && !hashes.includes(found) ? rebuilt(db, plugin, found, earlier, hashes) : found;
   const have = stored === undefined ? -1 : hashes.lastIndexOf(stored);
   if (have < 0)
     throw new StoreDamagedError({
@@ -316,6 +336,32 @@ export function openSchema(
     hash: hashes[have + headLength + at + 1] as string,
   }));
   return { run: pending || resumed ? run() : undefined, tail: { steps, done: 0, file } };
+}
+
+/**
+ * A file whose hash is none of the current list's prefixes: when it is the hash of an {@link EarlierSchema}, its rebuild runs
+ * with the hash of the current list's first `list.length` statements in ONE transaction and that hash is answered (the tail then
+ * builds what was appended since); otherwise the hash comes back as it was.
+ */
+function rebuilt(
+  db: SqliteHandle,
+  plugin: readonly string[],
+  stored: string,
+  earlier: readonly EarlierSchema[],
+  hashes: readonly string[],
+): string {
+  const match = earlier.find(entry => schemaHash(entry.list) === stored);
+  if (match === undefined) return stored;
+  if (match.list.length > plugin.length)
+    throw new Error(
+      `an earlier schema list (${match.list.length} statements) is longer than the current plugin list (${plugin.length}): a list is append-only`,
+    );
+  const now = hashes[match.list.length] as string;
+  db.transaction(() => {
+    for (const statement of match.rebuild) db.run(statement);
+    db.run("UPDATE meta SET value = ? WHERE key = 'schema_hash'", [now]);
+  });
+  return now;
 }
 
 /** One deferred schema statement and the schema hash that holds once it has run. */

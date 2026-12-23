@@ -10,6 +10,7 @@ import type {
 } from '../../contract/wire/browser.ts';
 import type { BrowserPageLifecycleRequest } from '../../contract/wire/page-lifecycle.ts';
 import type { PageScript } from '../../contract/wire/page-script.ts';
+import type { PictureLayout } from '../../contract/wire/picture-layout.ts';
 import type { SurfaceOpener } from '../../contract/wire/surface.ts';
 import type { BrowserInputFieldsPort } from '../target/lib/contracts.ts';
 import type { BrowserCopyPort } from './copy-contracts.ts';
@@ -137,6 +138,7 @@ export class IdentityBrowsers implements BrowserSubsystem {
     input: BrowserInputEvent,
     viewer: ViewerRef,
     page?: string,
+    layout?: PictureLayout,
   ): Promise<void> {
     const identity = this.screenOf(viewer) ?? DEFAULT_BROWSER_IDENTITY;
     await this.serviceOf(identity).dispatchHumanInput(
@@ -144,6 +146,7 @@ export class IdentityBrowsers implements BrowserSubsystem {
       input,
       this.viewerIn(identity, viewer) ?? viewer,
       page,
+      layout,
     );
   }
 

@@ -2,6 +2,7 @@
 
 import type { PanelIntent } from '@ferretry/kernel/manifest';
 import type { PanelRef } from '../layout/engine.ts';
+import { currentPanelId } from '../layout/layout.ts';
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ResizeHandle } from '../ui/resize-handle.tsx';
 import { useTabOrientation } from '../ui/tab-orientation.ts';
@@ -192,7 +193,9 @@ function FerretWorkspaceBody({
     setWanted(undefined);
   }, [wanted, open, mounted, panels]);
   const reveal = useCallback(
-    (panelId: string): void => {
+    (asked: string): void => {
+      // A link or a request that still says `helpers` lands on the Pack page.
+      const panelId = currentPanelId(asked);
       const panel = panels.find(candidate => candidate.id === panelId);
       if (panel === undefined) return;
       setChosenTab(panelKey(panel));
@@ -328,7 +331,8 @@ function PhoneWorkspace({
 
   /** A panel of this ferret asks for another one (`files`): its chip becomes the one on show. */
   const showPanel = useCallback(
-    (panelId: string): void => {
+    (asked: string): void => {
+      const panelId = currentPanelId(asked);
       const panel = panels.find(candidate => candidate.id === panelId);
       if (panel !== undefined) setChosen(panelKey(panel));
     },
