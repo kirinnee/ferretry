@@ -581,6 +581,22 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
             await sleep(4500);
             api.seen(`[${ph.tag}] the list while the question waits: ${flat(await bodyText(ph)).slice(0, 220)}`);
             api.picture(await rig.shot(ph, 'S4-needs-you'));
+            if (ph === phone) {
+              await ph.page
+                .getByRole('button', { name: /open (the )?(side ?bar|menu|navigation)|^menu$|side ?bar/iu })
+                .first()
+                .click({ timeout: 5000 })
+                .catch(() =>
+                  ph.page
+                    .locator('header button')
+                    .first()
+                    .click({ timeout: 5000 })
+                    .catch(() => undefined),
+                );
+              await sleep(2500);
+              api.seen(`[${ph.tag}] the phone's ferret list (menu open): ${flat(await bodyText(ph)).slice(0, 260)}`);
+              api.picture(await rig.shot(ph, 'S4-needs-you-list'));
+            }
           }
         }
         const home = `${rig.app}/d/${encodeURIComponent(m.daemonId)}/agenda`;
