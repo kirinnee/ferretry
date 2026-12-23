@@ -145,6 +145,10 @@ const homeInPane = (id: string): string => { const e = envOfFerret(id); return e
 // ================= r1: Codex, a first ferret, reports
 if (ROWS.includes('r1')) {
   out('\n=== ROW 1: Codex — the first ferret 10 s after its start, and what reaches the daemon');
+  await stopDaemon('SIGTERM');
+  const up2 = await startDaemon('rp2', TREE);
+  out(`  the daemon was started again with the Codex runtime already linked (ready=${up2.ready}); first ferret after ${process.env.UT_FIRST_DELAY ?? '10'} s`);
+  await sleep(Number(process.env.UT_FIRST_DELAY ?? '10') * 1000);
   const id = await startCodex('R1-first', 'hi');
   await sleep(10_000);
   const p10 = paneText();
