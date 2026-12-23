@@ -47,23 +47,26 @@ type HiddenRefusal = (body: {
   readonly base_resp?: { readonly status_code?: unknown } | null;
 }) => boolean;
 /**
- * The two companies that answer a wrong key with a 200 and the refusal INSIDE the answer, by the address their Test asks. Any other code
+ * The two companies that answer a wrong key with a 200 and the refusal INSIDE the answer, by the ONE free read their
+ * Test asks. Any other code
  * in it (a plan the key does not have) says nothing against the key, and no other company's answer is read this way.
  */
 const REFUSED_IN_BODY: Readonly<Record<string, HiddenRefusal>> = {
-  'www.minimax.io': body => MINIMAX_KEY_REFUSED.has(body.base_resp?.status_code),
-  'api.z.ai': body => body.success === false && ZAI_KEY_REFUSED.has(body.code),
+  'https://www.minimax.io/v1/token_plan/remains': body => MINIMAX_KEY_REFUSED.has(body.base_resp?.status_code),
+  'https://api.z.ai/api/monitor/usage/quota/limit': body => body.success === false && ZAI_KEY_REFUSED.has(body.code),
 };
 
 /**
- * Whether a 200 answer from `host` says the KEY was refused. One such answer is not proof: MiniMax gives it under load for a key that
+ * Whether a 200 answer to `plan` says the KEY was refused. Only a free read is judged so, because a Test that spends a token is sent once
+ * and no more. One such answer is not proof: MiniMax gives it under load for a key that
  * works too (docs/design/harness-login.md), so the Test asks again before it believes it.
  */
-export const refusedInBody = (outcome: AuthorizedOutcome, host: string): boolean =>
+const refusedInBody = (plan: ProviderProbePlan, outcome: AuthorizedOutcome): boolean =>
+  plan.spends === 'nothing' &&
   outcome.kind === 'completion' &&
   typeof outcome.payload === 'object' &&
   outcome.payload !== null &&
-  REFUSED_IN_BODY[host]?.(outcome.payload) === true;
+  REFUSED_IN_BODY[plan.request.url]?.(outcome.payload) === true;
 /** How often a refusal inside an answer is asked about in all, and how long between. The reads are free. */
 const REFUSAL_ASKS = 3;
 const REFUSAL_PAUSE_MS = 1_000;
@@ -165,13 +168,12 @@ export class ProviderProbeService {
     if ('reason' in plan) return result(plan.code, 'nothing', plan.reason);
     if (plan.spends === 'one-token' && !consent.allowInference) return result('consent_required', 'nothing');
     const record = asksModelList(plan) ? this.parts.modelListRecorder?.(subject.id) : undefined;
-    const host = new URL(plan.request.url).hostname;
     let outcome = await this.parts.probe.probe(plan);
-    for (let asked = 1; asked < REFUSAL_ASKS && refusedInBody(outcome, host); asked += 1) {
+    for (let asked = 1; asked < REFUSAL_ASKS && refusedInBody(plan, outcome); asked += 1) {
       await this.parts.clock.pause(REFUSAL_PAUSE_MS);
       outcome = await this.parts.probe.probe(plan);
     }
-    const code = refusedInBody(outcome, host) ? 'rejected' : probeCode(outcome);
+    const code = refusedInBody(plan, outcome) ? 'rejected' : probeCode(outcome);
     // The Test of a provider whose Test IS its model list keeps the ids from that same reply: no second request.
     if (outcome.kind === 'completion' && record !== undefined) await record(outcome.payload).catch(() => undefined);
     // A refusal, a missing secret or a damaged store sent nothing; anything else reached the provider.

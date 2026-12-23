@@ -186,6 +186,25 @@ describe('a refusal a company hides in a 200 answer', () => {
       should((await tested('zai-glm', payload)).code).equal('ok');
   });
 
+  it('should send a Test that spends a token once only, whatever its answer says', async () => {
+    const probe = new ScriptedProbe(answers({ ...GLM, code: 403 }));
+    const qwen = login({
+      harness: 'claude',
+      preset: 'qwen-coding-plan',
+      env: {
+        ANTHROPIC_BASE_URL: 'https://api.z.ai/api/anthropic',
+        ANTHROPIC_AUTH_TOKEN: '${secret:MY_KEY}',
+        ANTHROPIC_MODEL: 'glm-5.3',
+      },
+    });
+    const actual = await serviceWith(probe).test(
+      { id: 'mine', credential: qwen, preset: preset('qwen-coding-plan') },
+      { allowInference: true },
+    );
+    should(probe.plans.map(plan => plan.kind === 'authorized' && plan.spends)).eql(['one-token']);
+    should(actual).containEql({ code: 'ok', spent: 'one-token' });
+  });
+
   it('should read no other company’s answer that way', async () => {
     should(await tested('custom-gateway', { data: [], ...MINIMAX })).containEql({ code: 'ok', asked: 1 });
     should((await tested('custom-gateway', { ...GLM, code: 403 })).code).equal('ok');
