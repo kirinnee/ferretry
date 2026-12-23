@@ -779,6 +779,10 @@ export async function startRig(options: RigOptions): Promise<Rig> {
             ? 'dark'
             : 'light',
         reducedMotion: 'no-preference',
+        // the owner's zone (Los Angeles) so "in the person's own zone" can be read; override with --tz <IANA name>
+        timezoneId: process.argv.includes('--tz')
+          ? process.argv[process.argv.indexOf('--tz') + 1]
+          : 'America/Los_Angeles',
         ignoreHTTPSErrors: true,
         serviceWorkers: 'allow',
       });
