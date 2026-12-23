@@ -54,7 +54,7 @@ describe('an ask page that is a deck card', () => {
     mounted = await mountShell(<AskPage ask="A1" deck={seam} onBack={() => {}} runtime={table.runtime} />);
     await spin();
     expect(reported.at(-1)).toEqual({ id: 'A1', kind: 'options' });
-    await click(mounted.container, { text: 'Done' });
+    await click(mounted.container, '[data-answer="done"]');
     expect(posts(table)).toHaveLength(0);
     expect(held).toHaveLength(1);
     expect(held[0]?.sentence).toBe('Sent: Home server');
@@ -104,7 +104,7 @@ describe('the deck', () => {
   it('holds a pressed answer, moves on, and Undo brings the card back with nothing sent', async () => {
     const table = worldOf(full(1), full(2));
     const root = await open(table);
-    await click(root, { text: 'Done' });
+    await click(root, '[data-answer="done"]');
     expect(count(root)).toBe('2 of 2');
     expect(root.querySelector('[data-deck-undo]')?.textContent).toContain('Sent: ');
     expect(posts(table)).toHaveLength(0);
@@ -119,7 +119,7 @@ describe('the deck', () => {
     const root = await open(table, () => {
       closed += 1;
     });
-    await click(root, { text: 'Done' });
+    await click(root, '[data-answer="done"]');
     expect(posts(table)).toHaveLength(0);
     await click(root, '[data-ask-close]');
     expect(closed).toBe(1);
@@ -129,8 +129,8 @@ describe('the deck', () => {
   it('ends on "All sorted" with the way back', async () => {
     const table = worldOf(full(1), full(2));
     const root = await open(table);
-    await click(root, { text: 'Done' });
-    await click(root, { text: 'Done' });
+    await click(root, '[data-answer="done"]');
+    await click(root, '[data-answer="done"]');
     expect(root.querySelector('[data-deck-done]')?.textContent).toContain('All sorted');
     expect([...root.querySelectorAll('button')].some(b => b.textContent === 'Back to Inbox')).toBe(true);
   });
