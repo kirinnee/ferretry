@@ -156,6 +156,8 @@ export function world(options: {
   readonly openTools?: AgentDeps['openTools'];
   /** Which option to pick when the agent asks; default allow. */
   readonly permission?: (frame: Frame) => 'allow_once' | 'reject_once' | 'hold';
+  /** The client's own program word. */
+  readonly client?: string;
 }): World {
   const home = options.home ?? mkdtempSync(join(tmpdir(), 'fyh-core-'));
   const pipe = new Pipe();
@@ -169,6 +171,7 @@ export function world(options: {
       createDriver: () => options.driver ?? plainDriver,
       shellEnv: {},
       secretVars: [],
+      ...(options.client === undefined ? {} : { client: options.client }),
       provider: options.model.provider,
       defaultModel: 'test-model',
       modelInfo: () => ({ providerId: 'test', limit: { context: 1000 } }),

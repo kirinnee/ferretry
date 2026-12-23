@@ -114,7 +114,7 @@ export async function execute(argv: readonly string[]): Promise<number> {
         log: text => void process.stderr.write(`${text}\n`),
       },
       launch.env,
-      { renewKey: renewalFor(environment, io, binary) },
+      { renewKey: renewalFor(environment, io, binary), client: binary },
     );
   } catch (error) {
     return reportFailure(error, io, binary);
