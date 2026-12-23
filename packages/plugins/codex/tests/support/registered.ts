@@ -169,6 +169,8 @@ export function registeredCodex(proxyStart?: SpawnPort['start'], clock?: KernelP
         warnings.push(message);
         warningFields.push(fields);
       },
+      info: () => undefined,
+      debug: () => undefined,
     },
     // One entry per declared file and name, as the kernel keeps them: two files never share a name's entry.
     state: {
