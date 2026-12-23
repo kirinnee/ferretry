@@ -129,6 +129,8 @@ const claudeArgs = (id: string): string => {
   return found.length === 0 ? '(no --resume/--session-id flag seen)' : [...new Set(found)].join('; ');
 };
 const bodies: { at: number; prompt: string; text: string }[] = [];
+const PHR = ['Ferretry tools: you drive terminals', 'Ferretry settings: this machine', 'Sub-ferret: you were started by a lead ferret'];
+const phr = (label: string, mk: string): void => { const bs = bodies.filter(x => x.prompt.includes(mk)); const b = bs[bs.length - 1]; out('  [' + label + '] lost rules in the request (' + bs.length + ' main request(s) named ' + mk + '; last one): ' + (b === undefined ? 'NOT LOOKED AT' : PHR.map(p => p.slice(0, 22) + '=' + countIn(b.text, p)).join(' | '))); };
 let proxy: ReturnType<typeof startProxy> | undefined;
 const proxyOn = (): void => { proxy = startProxy(HOME); };
 const proxyOff = (): void => { proxy?.stop(); proxy = undefined; };
@@ -637,7 +639,7 @@ if (ROWS.includes('d3')) {
   const marker = join(process.env.UT_ROOT as string, 'marker-shell');
   const base = reqs.filter(r => !r.nested && r.kind === 'SHELLCHK').length;
   const id = await startCC('D3', 'SHELLCHK MK-D3a hi', 'cc-shell');
-  out('  ferret ' + id + ' on runtime cc-shell; reply: ' + await waitReply(id, 'MK-D3a', 90));
+  out('  ferret ' + id + ' on runtime cc-shell; reply: ' + await waitReply(id, 'MK-D3a', 90)); phr('shell ferret', 'MK-D3a');
   const asked = reqs.filter(r => !r.nested && r.kind === 'SHELLCHK' && r.k === 0).length - base;
   out('  first message asked: ' + asked + ' time(s) (model server main-loop requests with step 0)');
   await sleep(2000);
@@ -684,10 +686,10 @@ if (ROWS.includes('r4621')) {
   await sleep(14000);
   out('  ' + send(pre, 'MK-P2 after swap, no restart')); out('  pre-swap ferret answers without a restart: ' + await waitReply(pre, 'MK-P2', 90) + '; main requests for that message: ' + bodies.filter(x => x.prompt.includes('MK-P2')).length); secs('pre-swap ferret, after the swap, no restart', pre, 'MK-P2', hsOld);
   const rs = fy(TREE, ['restart', pre]); out('  Restart CLI -> ' + rs.code); await sleep(22000);
-  out('  ' + send(pre, 'MK-P3 after restart')); out('  answers after ONE Restart CLI: ' + await waitReply(pre, 'MK-P3', 90)); const hsNew = heads(pre); out('  headings now in the ferret file: ' + hsNew.length + ' (before ' + hsOld.length + '): ' + JSON.stringify(hsNew.map(h => h.slice(0, 30)))); secs('pre-swap ferret after ONE Restart CLI', pre, 'MK-P3', hsNew);
-  const nw = await startCC('N4621', 'MK-N1 hi', 'cc-z'); out('  NEW ferret ' + nw + ' on the new build; reply ' + await waitReply(nw, 'MK-N1', 90) + '; first message reached the model ' + bodies.filter(x => x.prompt.includes('MK-N1') && !/tool_result/.test(x.text.slice(-300))).length + ' time(s) (main requests naming it, incl. any tool step)'); secs('new ferret', nw, 'MK-N1', heads(nw));
+  out('  ' + send(pre, 'MK-P3 after restart')); out('  answers after ONE Restart CLI: ' + await waitReply(pre, 'MK-P3', 90)); const hsNew = heads(pre); out('  headings now in the ferret file: ' + hsNew.length + ' (before ' + hsOld.length + '): ' + JSON.stringify(hsNew.map(h => h.slice(0, 30)))); secs('pre-swap ferret after ONE Restart CLI', pre, 'MK-P3', hsNew); phr('pre-swap ferret after ONE Restart CLI', 'MK-P3'); phr('pre-swap ferret before restart (after swap)', 'MK-P2');
+  const nw = await startCC('N4621', 'MK-N1 hi', 'cc-z'); out('  NEW ferret ' + nw + ' on the new build; reply ' + await waitReply(nw, 'MK-N1', 90) + '; first message reached the model ' + bodies.filter(x => x.prompt.includes('MK-N1') && !/tool_result/.test(x.text.slice(-300))).length + ' time(s) (main requests naming it, incl. any tool step)'); secs('new ferret', nw, 'MK-N1', heads(nw)); phr('new ferret', 'MK-N1');
   const h1 = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'claude-code', mode: 'auto', runtime: 'cc-z', name: 'H4621', prompt: 'MK-H1 hi', parent: nw });
-  out('  helper -> HTTP ' + h1.status); if (h1.status < 300) { const hid = String(h1.json?.id); out('  helper reply ' + await waitReply(hid, 'MK-H1', 90)); secs('helper', hid, 'MK-H1', heads(hid)); }
+  out('  helper -> HTTP ' + h1.status); if (h1.status < 300) { const hid = String(h1.json?.id); out('  helper reply ' + await waitReply(hid, 'MK-H1', 90)); secs('helper', hid, 'MK-H1', heads(hid)); phr('helper', 'MK-H1'); }
 }
 
 out('\nRP-CC DONE');

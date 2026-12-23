@@ -83,6 +83,8 @@ out('  ' + await cfg('runtimes/cx-z.yaml', `login: ${loginOf}\nprofile: rpz\n`))
 await sleep(3000);
 const fileOf = (id: string): string => { const p = join(HOME, 'state/codex/agent-homes', id, 'AGENTS.md'); return existsSync(p) ? readFileSync(p, 'utf8') : ''; };
 const heads = (id: string): string[] => fileOf(id).split('\n').filter(l => /^#{1,2} /.test(l)).map(l => l.replace(/^#+ /, '').trim());
+const PHR = ['Ferretry tools: you drive terminals', 'Ferretry settings: this machine', 'Sub-ferret: you were started by a lead ferret'];
+const phr = (label: string, mk: string): void => { const bs = bodies.filter(x => x.prompt === mk); const b = bs[bs.length - 1]; out(`  [${label}] lost rules in the request (${bs.length} request(s) for ${mk}): ${b === undefined ? 'NOT LOOKED AT' : PHR.map(p => p.slice(0, 22) + '=' + countIn(b.text, p)).join(' | ')}`); };
 const secs = (label: string, id: string, mk: string, hs: string[]): void => {
   const b = [...bodies].reverse().find(x => x.prompt === mk);
   if (b === undefined) { out(`  [${label}] NOT LOOKED AT: no request carrying ${mk}`); return; }
@@ -96,9 +98,9 @@ await stopDaemon('SIGTERM'); process.env.UT_CBIN = NEW; const t0 = Date.now();
 const upN = await startDaemon('r4621new', TREE); out(`SWAPPED: new daemon ready=${upN.ready} after ${((Date.now() - t0) / 1000).toFixed(1)} s`); await sleep(14000);
 out('  send -> ' + fy(TREE, ['send', pre, 'MK-P2 after swap, no restart']).code); out(`  pre-swap ferret answers without a restart: ${await waitReply(pre, 'MK-P2')}; requests for that message: ${bodies.filter(x => x.prompt === 'MK-P2').length}`); secs('pre-swap ferret, after the swap, no restart', pre, 'MK-P2', hsOld);
 out(`  Restart CLI -> ${fy(TREE, ['restart', pre]).code}`); await sleep(22000);
-out('  send -> ' + fy(TREE, ['send', pre, 'MK-P3 after restart']).code); out(`  answers after ONE Restart CLI: ${await waitReply(pre, 'MK-P3')}`); const hsNew = heads(pre); out(`  headings now in the ferret file: ${hsNew.length} (before ${hsOld.length}): ${JSON.stringify(hsNew.map(h => h.slice(0, 30)))}`); secs('pre-swap ferret after ONE Restart CLI', pre, 'MK-P3', hsNew);
-const nw = await start('N4621', 'MK-N1 hi', 'cx-z'); out(`NEW ferret ${nw}; reply ${await waitReply(nw, 'MK-N1')}; requests naming its first message: ${bodies.filter(x => x.prompt === 'MK-N1').length}`); secs('new ferret', nw, 'MK-N1', heads(nw));
-const hid = await start('H4621', 'MK-H1 hi', 'cx-z', { parent: nw }); if (hid !== '') { out(`helper ${hid} reply ${await waitReply(hid, 'MK-H1')}`); secs('helper', hid, 'MK-H1', heads(hid)); }
+out('  send -> ' + fy(TREE, ['send', pre, 'MK-P3 after restart']).code); out(`  answers after ONE Restart CLI: ${await waitReply(pre, 'MK-P3')}`); const hsNew = heads(pre); out(`  headings now in the ferret file: ${hsNew.length} (before ${hsOld.length}): ${JSON.stringify(hsNew.map(h => h.slice(0, 30)))}`); secs('pre-swap ferret after ONE Restart CLI', pre, 'MK-P3', hsNew); phr('pre-swap ferret after ONE Restart CLI', 'MK-P3'); phr('pre-swap ferret before restart (after swap)', 'MK-P2');
+const nw = await start('N4621', 'MK-N1 hi', 'cx-z'); out(`NEW ferret ${nw}; reply ${await waitReply(nw, 'MK-N1')}; requests naming its first message: ${bodies.filter(x => x.prompt === 'MK-N1').length}`); secs('new ferret', nw, 'MK-N1', heads(nw)); phr('new ferret', 'MK-N1');
+const hid = await start('H4621', 'MK-H1 hi', 'cx-z', { parent: nw }); if (hid !== '') { out(`helper ${hid} reply ${await waitReply(hid, 'MK-H1')}`); secs('helper', hid, 'MK-H1', heads(hid)); phr('helper', 'MK-H1'); }
 out('\nRP-CX5 DONE');
 model.stop(true);
 await stopDaemon('SIGTERM').catch(() => undefined);
