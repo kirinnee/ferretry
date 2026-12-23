@@ -814,9 +814,10 @@ export class FerretsService
   }
 
   /**
-   * A waiting start whose turn has come: out of the line, then through the ordinary start path with its request as it was decided
-   * when it queued. `undefined`: it was not waiting any more (stopped first). A start that cannot go on settles the ferret `stopped`
-   * (`start_failed`) like a detached one. The caller says when: this never reads the machine.
+   * A waiting start whose turn has come: out of the line, then through the ordinary start path. A start decided in this process
+   * keeps its decision; a restored start is asked again for current launch facts. `undefined`: it was not waiting any more
+   * (stopped first). A start that cannot go on settles the ferret `stopped` (`start_failed`) like a detached one.
+   * The caller says when: this never reads the machine.
    */
   async releaseQueued(
     id: FerretId,
@@ -1295,6 +1296,7 @@ export class FerretsService
                 request,
               );
         if (!decided.decision.allow) return refusedBy(decided.decision);
+        const notice = decided.notice ?? admission.released?.notice;
         request = decided.request;
         // A start that names a past conversation REQUIRES its transcript: staged before the first write, or refused here.
         const named = admission.conversationInPool === true ? undefined : request.harnessConversation;
@@ -1314,7 +1316,7 @@ export class FerretsService
             // The opening attachments are this start's request alone: their bytes are never written into `details.json`.
             const { title, initialAttachments: _attached, allowScratch: _scratch, ...options } = request.options;
             await this.saveDetails(id, {
-              ...(decided.notice === undefined ? {} : { notice: decided.notice }),
+              ...(notice === undefined ? {} : { notice }),
               ...(Object.keys(options).length === 0 ? {} : { options }),
               ...(title === undefined ? {} : { title, titleSource: 'owner' as const }),
             });
@@ -1398,15 +1400,7 @@ export class FerretsService
             }
             recordedOk();
             if (admission.queue !== undefined && this.line !== undefined)
-              return await this.holdInLine(
-                this.line,
-                admission.queue,
-                record,
-                request,
-                origin,
-                admission,
-                decided.notice,
-              );
+              return await this.holdInLine(this.line, admission.queue, record, request, origin, admission, notice);
             return await launchHere(record);
           });
           if (request.detach !== true) return await launched;
