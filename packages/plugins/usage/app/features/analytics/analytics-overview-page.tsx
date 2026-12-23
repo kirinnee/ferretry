@@ -84,6 +84,7 @@ import {
   topSessionsSummary,
   UNKNOWN_WORDS,
 } from './overview-words.ts';
+import { recountLine } from './recount-words.ts';
 import { type CostRead, runningCounts, runningEndingLine, runningNow, runningNowLine } from './running-now.ts';
 
 /** How many sessions the overview lists before "See all". */
@@ -377,6 +378,7 @@ export function AnalyticsOverviewPage({
       ? undefined
       : runningNowLine(costs === undefined ? undefined : runningNow(costs), costs?.length ?? 0, counts);
   const gaps = runningEndingLine(counts);
+  const recount = recountLine(answered.map(read => read.countedOldWay));
 
   return (
     <div className="grid min-w-0 gap-5" data-analytics-overview="">
@@ -390,6 +392,11 @@ export function AnalyticsOverviewPage({
           {gaps === null ? null : (
             <p className="m-0 min-w-0 text-meta text-warn" data-analytics-running-gaps="">
               {gaps}
+            </p>
+          )}
+          {recount === null ? null : (
+            <p className="m-0 min-w-0 text-meta text-warn" data-analytics-recount="">
+              {recount}
             </p>
           )}
           <p className="m-0 min-w-0 text-meta text-muted" data-analytics-status="">

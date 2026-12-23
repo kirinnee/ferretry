@@ -30,6 +30,7 @@ import { AnalyticsFleetError, asSentence, type FleetAnswer, type MachineFailure 
 import { ANALYTICS_QUERY_EXAMPLES } from './analytics-query-examples.ts';
 import { readAnalyticsQuery } from './analytics-query-text.ts';
 import { OVERVIEW_REFRESH_MS } from './overview-refresh.ts';
+import { recountLine } from './recount-words.ts';
 import { runningQueryNote } from './running-now.ts';
 import { type QueryView, type TrendBucket, trendPlan } from './analytics-query-trend.ts';
 import { queryViewPreference } from './analytics-query-view-preference.ts';
@@ -272,6 +273,7 @@ function QueryBody({
 
   // The controls describe the submitted query (what reruns ask), not the draft being typed.
   const trend = view === 'trend' ? trendPlan(submittedText ?? text, bucket) : null;
+  const recount = recountLine([answer?.response.scope.countedOldWay]);
   const runningNote = runningQueryNote(answer?.response.running, (answer?.response.parsed.matchers.length ?? 0) > 0);
 
   const runText = useCallback(
@@ -358,6 +360,12 @@ function QueryBody({
           </p>
         )}
       </div>
+
+      {recount === null ? null : (
+        <p className="m-0 text-meta text-warn" data-analytics-recount="">
+          {recount}
+        </p>
+      )}
 
       {/* Not a live region: "Ran at" changes on every quiet read. The state sentences below carry role=status or alert themselves. */}
       <div aria-busy={querying} className="grid min-w-0 gap-4" data-analytics-query-result="">

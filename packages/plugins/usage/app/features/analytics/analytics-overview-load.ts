@@ -36,6 +36,11 @@ export interface AnalyticsWindowRead {
    * answer of one machine carries the same counts (they ignore the query), so the first is taken, never a sum.
    */
   readonly running?: AnalyticsRunning;
+  /**
+   * How many of the sessions of the window are still counted the OLD way (their figures are in every total, too high for Claude). Absent
+   * when the daemon does not say ("not reported", never 0).
+   */
+  readonly countedOldWay?: number;
 }
 
 /** A raw matcher on the `day` label; `value` may be a month glob or one exact day. */
@@ -51,12 +56,16 @@ const readRaw = async (read: AnalyticsQueryRead, query: string): Promise<RawResp
 
 const readDay = async (read: AnalyticsQueryRead, day: string): Promise<AnalyticsWindowRead> => {
   const listed = await readRaw(read, analyticsDayQuery(day));
-  if (!listed.truncated) return { rows: listed.results, partial: [] };
+  // A day's own count is exact whether or not its rows were all listed.
+  const countedOldWay = listed.scope.countedOldWay;
+  const oldWay = countedOldWay === undefined ? {} : { countedOldWay };
+  if (!listed.truncated) return { rows: listed.results, partial: [], ...oldWay };
   const counted = await read(`sum by (day) ${analyticsDayQuery(day)}`);
   const total = counted.kind === 'aggregate' ? counted.results[0] : undefined;
   const cost = total?.equivalentApiCostUsdMicros;
   return {
     rows: listed.results,
+    ...oldWay,
     partial: [
       {
         day,
@@ -81,16 +90,23 @@ export const readAnalyticsWindow = async (
   const parts = await Promise.all(
     analyticsMonthGlobs(days).map(async (glob): Promise<readonly AnalyticsWindowRead[]> => {
       const month = await readRaw(read, analyticsDayQuery(glob));
-      if (!month.truncated) return [{ rows: month.results, partial: [] }];
+      if (!month.truncated) {
+        // The month's own count covers the whole month; the window may be a part of it, so the flagged rows of the window are counted.
+        const reported = month.scope.countedOldWay !== undefined;
+        const inWindow = month.results.filter(row => row.countedOldWay === true && days.includes(row.day ?? '')).length;
+        return [{ rows: month.results, partial: [], ...(reported ? { countedOldWay: inWindow } : {}) }];
+      }
       const prefix = glob.slice(0, -1);
       return await Promise.all(days.filter(day => day.startsWith(prefix)).map(day => readDay(read, day)));
     }),
   );
   const reads = parts.flat();
+  const said = reads.filter(part => part.countedOldWay !== undefined);
   return {
     rows: reads.flatMap(part => part.rows),
     partial: reads.flatMap(part => part.partial),
     ...(running === undefined ? {} : { running }),
+    ...(said.length === 0 ? {} : { countedOldWay: said.reduce((sum, part) => sum + (part.countedOldWay ?? 0), 0) }),
   };
 };
 
@@ -99,6 +115,8 @@ export interface MachineWindowRead {
   readonly partial: readonly AnalyticsPartialDay[];
   /** What this machine said of its running ferrets; absent when it was not asked or does not know the question. */
   readonly running?: AnalyticsRunning;
+  /** How many sessions of the window this machine still counts the old way; absent when it does not say. */
+  readonly countedOldWay?: number;
 }
 
 /** One machine's window, every row and partial day tagged with the machine it came from. */
@@ -112,5 +130,6 @@ export const readMachineWindow = async (
     rows: window.rows.map(row => overviewRow(row, machine)),
     partial: window.partial.map(day => ({ ...day, daemonId: machine.daemonId })),
     ...(window.running === undefined ? {} : { running: window.running }),
+    ...(window.countedOldWay === undefined ? {} : { countedOldWay: window.countedOldWay }),
   };
 };
