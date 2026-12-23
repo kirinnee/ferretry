@@ -105,11 +105,6 @@
   background: transparent;
 }
 
-/* The wide ferret column has an opaque ground of its own: a column that lets the page's grain through costs 2 to 3 ms a frame (6x slower CPU, 200 rows, light, two of three servers; none in dark). */
-[data-style='paint'] .fy-drawer:not(.fy-drawer--overlay):where(:not([data-swatch]:not([data-style='paint']) *)) {
-  background: var(--surface);
-}
-
 /* The step pages' stuck foot (a page taller than the window, as with the keyboard open) fills the page colour inside the column, a
    flat block with hard edges on the painted page. The same fill and the line above it, carried out to the window's edges at any
    width (an image border 100vw wide on each side; it paints, it takes no room, so nothing scrolls sideways). */
