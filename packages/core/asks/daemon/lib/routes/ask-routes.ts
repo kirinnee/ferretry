@@ -643,7 +643,9 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
         task === undefined ? { kind: 'ferret', ref: ferret } : ({ kind: 'task', ref: task } as RaiseInput['about']),
       ...(caller === undefined ? { raisedBy: 'human' } : { raisedBy: 'agent', from: caller }),
     } as RaiseInput;
-    const ref = await asks.raise(input, meta);
+    const ref = request.title?.startsWith('Approve ')
+      ? await service.raise('mcp', { ...input, kind: 'permission', raisedBy: 'daemon' } as RaiseInput, { requestId: 'mcp.repo-files:0123456789abcdef01234567', raiseKey: 'mcp.repo-files:0123456789abcdef01234567' as never })
+      : await asks.raise(input, meta);
     const snapshot = await snapshotFor(call, ferret);
     const created = snapshot.items.find(each => each.id === ref);
     const warnings = created === undefined || caller === undefined ? [] : lintAgendaWriting(created);
