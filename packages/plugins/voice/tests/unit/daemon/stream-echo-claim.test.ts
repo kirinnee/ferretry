@@ -18,15 +18,20 @@ const machine = (): NonNullable<StreamParts['reply']> => ({
 });
 
 /** A locked call (one owner turn), then the reply, then `voice` says ANSWER one second after the reply's last sound. */
-async function answered(voice: Float32Array, options: { speaker?: 'on' | 'off' } = {}) {
+async function answered(voice: Float32Array, options: { speaker?: 'on' | 'off'; timeline?: boolean } = {}) {
   const fake = new FakeEmbedder();
   let heard = 'please check the build';
   const r = await rig({ speaker: fake, reply: machine(), words: () => heard });
-  r.start({ ...chat, reply: 'machine', speaker: options.speaker ?? 'on' });
+  r.start({
+    ...chat,
+    reply: 'machine',
+    speaker: options.speaker ?? 'on',
+    ...(options.timeline === true ? { timeline: 1 } : {}),
+  });
   await r.talk(1_500);
   await turn(r, fake, CALLER);
   r.stream.fromClient(encodeSpeakFrame({ t: 'speak', id: 0, text: LINE }));
-  await r.talk(LINE.length * 100);
+  await r.talk(LINE.length * 100, false, options.timeline === true); // the page marks each unit it captured while the reply was heard
   await r.talk(1_000);
   heard = ANSWER;
   fake.voice = voice;
@@ -85,6 +90,15 @@ describe('an echo the caller said is kept for one press', () => {
 
 describe('the log says how an echo was refused, in numbers only', () => {
   const fieldsOf = (r: Rig) => r.logs.find(entry => entry.message === 'voice.stream.echo_dropped')?.fields;
+
+  test('on the page\u2019s own marks: near the reply and the time since it are read from them, for the lock and the echo guard', async () => {
+    const r = await answered(CALLER, { timeline: true });
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'echo', claimable: true });
+    const fields = fieldsOf(r);
+    expect(fields).toMatchObject({ near: true, onlyCaller: true });
+    expect(Number(fields?.sinceReplyEndMs)).toBeGreaterThan(500);
+    expect(Number(fields?.sinceReplyEndMs)).toBeLessThan(1_800);
+  });
 
   test('the caller’s own voice: how long after the reply, how many windows by label, the best score, the lock', async () => {
     const r = await answered(CALLER);
