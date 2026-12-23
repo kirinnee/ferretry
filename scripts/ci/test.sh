@@ -153,8 +153,9 @@ if [[ -n ${group} ]]; then
   # config/test-groups.json). The owner's last resort for a group that cannot get under two minutes by
   # faster tests alone: no new job, every test still blocking. See run_processes below for the isolation.
   processes="$(jq -r --arg mode "${mode}" --arg group "${group}" '.[$mode][] | select(.name == $group) | .processes // 1' "${groups}")"
-  # A group that has been cleaned of leaks turns a DOM leak guard from "clean up" into "fail" (the app's test preload reads it).
-  [[ "$(jq -r --arg mode "${mode}" --arg group "${group}" '.[$mode][] | select(.name == $group) | .leakGuard // false' "${groups}")" == "true" ]] && export FY_DOM_LEAK_GUARD=enforce
+  # The DOM leak guard (the app's test preload) only CLEANS UP after each test: it unmounts roots, empties the body and puts back the
+  # network globals. It has no failing mode, so there is nothing to switch on here; a group's "leakGuard" key is reserved and read by nothing.
+  # Measured 2026-12-22: failing on a leak would turn 102 unit files red (docs/standards/testing/index.md, "The leak guard cleans up").
 fi
 
 # The integration tier starts real Chromes, and the first one on a fresh runner is slow — paid once

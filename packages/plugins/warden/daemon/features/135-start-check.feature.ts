@@ -1,6 +1,6 @@
 import { milliseconds } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
-import { START_TICK_MS, WardenStartCheck } from '../lib/start-check.ts';
+import { START_TICK_MS, startsOnItsOwn, WardenStartCheck } from '../lib/start-check.ts';
 import { type WardenContext, type WardenBindings, scalars } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
@@ -19,7 +19,7 @@ function register({
     starting: async () => {
       try {
         return (await ferrets.list({ live: true }))
-          .filter(ferret => ferret.state === 'starting')
+          .filter(startsOnItsOwn)
           .map(ferret => ({ id: ferret.id, name: ferret.name, stateAt: ferret.stateAt }));
       } catch {
         return undefined;
@@ -27,7 +27,7 @@ function register({
     },
     stillStarting: async (id, stateAt) => {
       const found = await ferrets.get(id as FerretId).catch(() => undefined);
-      return found?.state === 'starting' && found.stateAt === stateAt;
+      return found !== undefined && startsOnItsOwn(found) && found.stateAt === stateAt;
     },
     lead: async request => await late.leadTeller.tell(request),
     journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { ProjectsClient } from './client.ts';
+import { fetchProjects } from './projects-api.ts';
 
 /**
  * THE NAMES OF A MACHINE'S PROJECTS, for labelling the cards the work search finds. A hit carries only its project's id
@@ -26,8 +27,32 @@ export const readWorkProjectNames = async (client: ProjectsClient): Promise<Read
  * fetches nothing. A read that fails (Board off, refused) leaves the map empty and is not repeated: the search then
  * shows what it shows without a name, never a guess.
  */
-export const workProjectNamesList = (
+export const workProjectNamesList = (client: ProjectsClient) => readOnceList(client, readWorkProjectNames);
+
+/**
+ * Handle to project id, for `+handle` in the work search: every project's current handle, then the old ones it kept (a current
+ * handle is never shadowed by an old one). Read from the registry once and kept, the same way as the names.
+ */
+export const workProjectHandles = (
+  projects: readonly {
+    readonly id: string;
+    readonly handle?: string | undefined;
+    readonly aliases?: readonly string[] | undefined;
+  }[],
+): ReadonlyMap<string, string> => {
+  const found = new Map<string, string>();
+  for (const project of projects) if (project.handle !== undefined) found.set(project.handle, project.id);
+  for (const project of projects)
+    for (const alias of project.aliases ?? []) if (!found.has(alias)) found.set(alias, project.id);
+  return found;
+};
+
+export const workProjectHandlesList = (client: ProjectsClient) =>
+  readOnceList(client, async source => workProjectHandles(await fetchProjects(source)));
+
+const readOnceList = (
   client: ProjectsClient,
+  read: (client: ProjectsClient) => Promise<ReadonlyMap<string, string>>,
 ): {
   readonly subscribe: (listener: () => void) => () => void;
   readonly settled: () => boolean;
@@ -57,7 +82,7 @@ export const workProjectNamesList = (
     names: () => {
       if (!started) {
         started = true;
-        readWorkProjectNames(client).then(
+        read(client).then(
           read => {
             known = read;
             for (const listener of settle()) listener();

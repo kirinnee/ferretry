@@ -30,7 +30,12 @@ export class StartSessionController {
     if (started.notice !== undefined) this.presenter.note(started.notice);
     // A launch that outran the request is not a failure: the ferret is recorded and keeps coming up, so say where to
     // watch it rather than implying something broke.
-    if (view.state === 'starting')
+    // A start the machine could not take yet is in line, not slow: say where it stands and how to wait for it or cancel it.
+    if (view.state === 'starting' && view.waiting?.condition !== undefined)
+      this.presenter.note(
+        `queued ${view.name} (${view.id}): ${view.waiting.condition}.\n  ${this.binaryName} wait ${view.id}   returns its result once it has run\n  ${this.binaryName} stop ${view.id}   cancels it; nothing has started`,
+      );
+    else if (view.state === 'starting')
       this.presenter.note(
         `note: ${view.id} is still starting — watch it with \`${this.binaryName} ps\` or \`${this.binaryName} status ${view.id}\``,
       );
