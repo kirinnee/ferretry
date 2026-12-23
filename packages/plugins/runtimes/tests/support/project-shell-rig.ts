@@ -86,6 +86,8 @@ export interface ProjectShellRig {
   folderOf(shell: string): string;
   /** Where a marker is written when the shell's own program of that name ran (`tmux` only). */
   usedMarker(shell: string, program: string): string;
+  /** The daemon's own log file, as text (`<home>/logs/fyd.log`): what it said, by line. */
+  daemonLog(): Promise<string>;
   startOn(runtime: string): Promise<{ status: number; id: string; text: string }>;
   /** What the pane wrote, as `NAME=value` (NAMES and PATH included). */
   probed(id: string): Promise<Record<string, string>>;
@@ -194,6 +196,7 @@ exec ${real} "$@"
     daemon,
     folderOf,
     usedMarker: (shell, program) => path.join(root, 'shells', shell, `${program}.used`),
+    daemonLog: async () => await readFile(path.join(daemon.home, 'logs/fyd.log'), 'utf8').catch(() => ''),
     startOn: async runtime => {
       const started = await daemon.call('POST', '/v1/ferrets', {
         folder: daemon.project,

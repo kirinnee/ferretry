@@ -41,6 +41,8 @@ describe.skipIf(!nixInstalled)('a ferret on a runtime with a built project shell
     expect(seen.FY).toBe(path.join(rig.daemon.bin, 'fy'));
     expect(seen.TOOLS).toBe(seen.FY);
     expect(seen.SIGNAL_RC, seen.SIGNAL_OUT).toBe('0');
+    // A shell with no program of the client's name says nothing: not the log, not the ferret.
+    expect(await rig.daemonLog()).not.toContain('a shell brings its own client');
   });
 
   it('a shell with its own tmux: the daemon still starts tmux itself, so the shell’s is never the server', async () => {
@@ -64,5 +66,7 @@ describe.skipIf(!nixInstalled)('a ferret on a runtime with a built project shell
     const folders = (seen.PATH ?? '').split(':');
     expect(folders.indexOf(rig.folderOf('shell-fy'))).toBeLessThan(folders.indexOf(rig.daemon.bin));
     expect(folders).toContain(rig.daemon.bin);
+    // Said, not silent: the daemon's own log names the shell that brings its own client (the shell's name, nothing else).
+    expect(await rig.daemonLog()).toContain('a shell brings its own client');
   });
 });

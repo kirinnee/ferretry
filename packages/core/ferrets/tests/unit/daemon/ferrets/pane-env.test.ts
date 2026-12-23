@@ -194,6 +194,32 @@ describe('a pane-env launch part', () => {
     expect(JSON.stringify(started)).not.toContain('SECRET-VALUE');
   });
 
+  test('a throw AFTER the runner has answered says pane-open, not runner-start', async () => {
+    const said: Array<[string, string]> = [];
+    let opened = false;
+    let thrown = false;
+    const f = fixture([], undefined, {
+      launchFailed: (step, errorClass) => said.push([step, errorClass]),
+      // The first record write once the pane is open fails; the clean-up writes after it go through.
+      save: async () => {
+        if (opened && !thrown) {
+          thrown = true;
+          throw new RangeError('the disk SECRET-VALUE');
+        }
+      },
+    });
+    const start = f.runner.start.bind(f.runner);
+    f.runner.start = async (...args: Parameters<typeof start>) => {
+      const answered = await start(...args);
+      opened = true;
+      return answered;
+    };
+    const started = await f.service.start({ folder: '/work', by: 'owner' }, PERSON_ORIGIN);
+    expect(started.ok).toBe(false);
+    expect(said).toEqual([['pane-open', 'RangeError']]);
+    expect(JSON.stringify(started)).not.toContain('SECRET-VALUE');
+  });
+
   test('a logger that throws does not change what the failed launch answers', async () => {
     const f = fixture([], undefined, {
       launchFailed: () => {

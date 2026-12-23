@@ -695,7 +695,7 @@ const refusedBy = (decision: { readonly reason: string; readonly code?: string }
 };
 
 /** The closed list of places a launch can throw from: what the one log line of a failed launch names. */
-type LaunchStep = 'session' | 'runner' | 'prepare' | 'runner-start' | 'history' | 'first-turn' | 'revive';
+type LaunchStep = 'session' | 'runner' | 'prepare' | 'runner-start' | 'pane-open' | 'history' | 'first-turn' | 'revive';
 
 /** The harness and login a runtime launches with, as Runtimes resolved them. */
 type RuntimeAccount = Pick<Extract<RuntimeStartResolution, { ok: true }>, 'harness' | 'login' | 'model' | 'runtime'>;
@@ -2446,6 +2446,8 @@ export class FerretsService
             return async (...args: Parameters<Runner['resume']>) => {
               step = 'runner-start';
               const result = property === 'start' ? await target.start(args[0]) : await target.resume(...args);
+              // The runner has answered: a throw from here on is after the pane is open, not in starting it.
+              step = 'pane-open';
               if (result.ok) created.add(result.value.handle);
               return result;
             };
