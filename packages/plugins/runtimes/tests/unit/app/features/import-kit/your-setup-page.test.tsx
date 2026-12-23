@@ -97,7 +97,7 @@ const reachOf = (name: string, runtimes: boolean): DaemonReach =>
 
 const open = async (
   table: Record<string, unknown>,
-  options: { picked?: readonly string[]; reaches?: readonly DaemonReach[] } = {},
+  options: { picked?: readonly string[]; reaches?: readonly DaemonReach[]; offerCopy?: boolean } = {},
   calls: Call[] = [],
 ): Promise<{ readonly root: HTMLElement; readonly harness: FakeStep; readonly calls: Call[] }> => {
   const harness = fakeStep(options.picked);
@@ -109,6 +109,7 @@ const open = async (
       hasSetup={false}
       step={harness.host}
       reaches={options.reaches ?? []}
+      {...(options.offerCopy === undefined ? {} : { offerCopy: options.offerCopy })}
     />,
   );
   mounted.push(view);
@@ -166,20 +167,46 @@ describe('when the page is shown', () => {
   });
 
   it('offers "Copy from <machine>" first, and only when a paired machine has runtimes', async () => {
-    const withRuntimes = await open(routes(scanOf({ claude: CLAUDE_FULL })), { reaches: [reachOf('desk-pc', true)] });
+    const withRuntimes = await open(routes(scanOf({ claude: CLAUDE_FULL })), {
+      reaches: [reachOf('desk-pc', true)],
+      offerCopy: true,
+    });
     expect(withRuntimes.root.querySelector('[data-your-setup-copy]')?.textContent).toContain('Copy from desk-pc');
     expect(
       withRuntimes.root.querySelector('[data-your-setup]')?.firstElementChild?.hasAttribute('data-your-setup-copy'),
     ).toBe(true);
-    const empty = await open(routes(scanOf({ claude: CLAUDE_FULL })), { reaches: [reachOf('desk-pc', false)] });
+    const empty = await open(routes(scanOf({ claude: CLAUDE_FULL })), {
+      reaches: [reachOf('desk-pc', false)],
+      offerCopy: true,
+    });
     expect(empty.root.querySelector('[data-your-setup-copy]')).toBeNull();
-    const alone = await open(routes(scanOf({ claude: CLAUDE_FULL })));
+    const alone = await open(routes(scanOf({ claude: CLAUDE_FULL })), { offerCopy: true });
     expect(alone.root.querySelector('[data-your-setup-copy]')).toBeNull();
+  });
+
+  it('says that a copy comes later, and offers none, where a machine to copy from would have stood', async () => {
+    const { root } = await open(routes(scanOf({ claude: CLAUDE_FULL })), { reaches: [reachOf('desk-pc', true)] });
+    expect(root.querySelector('[data-your-setup-copy]')).toBeNull();
+    expect(root.textContent).not.toContain('Copy from');
+    expect(root.querySelector('[data-your-setup-copy-later]')?.textContent).toBe(
+      'Copying a setup from another computer comes later. Sign in on this computer instead.',
+    );
+    const alone = await open(routes(scanOf({ claude: CLAUDE_FULL })));
+    expect(alone.root.querySelector('[data-your-setup-copy-later]')).toBeNull();
+  });
+
+  it('passes itself over when another machine has runtimes but nothing was found and no copy is offered', async () => {
+    const { harness, root } = await open(routes(scanOf({ claude: { instructions: undefined, settings: undefined } })), {
+      reaches: [reachOf('desk-pc', true)],
+    });
+    expect(harness.decision).toBe('passed-over');
+    expect(root.querySelector('[data-your-setup]')).toBeNull();
   });
 
   it('is shown for a machine to copy from even when the scan found nothing', async () => {
     const { harness, root } = await open(routes(scanOf({ claude: { instructions: undefined, settings: undefined } })), {
       reaches: [reachOf('desk-pc', true)],
+      offerCopy: true,
     });
     expect(harness.decision).toBe('shown');
     expect(root.querySelector('[data-your-setup-copy]')).not.toBeNull();
