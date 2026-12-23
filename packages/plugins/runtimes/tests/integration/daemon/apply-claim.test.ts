@@ -595,6 +595,62 @@ describe('a claim whose process has ended', () => {
     expect((await readdir(world.fleet)).filter(name => name.startsWith('.fy-fleet-apply'))).toEqual([]);
   });
 
+  it('reports nothing and removes nothing when another taker already removed the dead token file', async () => {
+    const world = await fleetWorld();
+    await world.claimFor(manifestOf(world.fleet), 50, 'killed-run').acquire();
+    let raced = false;
+    // Between this taker's read and its removal of the dead token file, another taker removes it.
+    const racing = faulting(world.disk, async (call, args) => {
+      if (call === 'lstat' && String(args[0]).includes('/claim-') && !raced) {
+        raced = true;
+        for (const name of await readdir(lockOf(world.fleet))) await rm(join(lockOf(world.fleet), name));
+      }
+    });
+    const taker = applyClaimFor(racing, manifestOf(world.fleet), {
+      now: () => 0,
+      sleep: async () => undefined,
+      run: 'next-run',
+      graceMs: 0,
+      reaped: sentence => world.reaped.push(sentence),
+    });
+
+    const token = await taker.acquire();
+
+    expect(raced).toBe(true);
+    expect(await readdir(lockOf(world.fleet))).toEqual([`claim-${token}.json`]);
+    // The one line is the empty folder it took over afterwards, never a second "took over the claim" for the same one.
+    expect(world.reaped.filter(sentence => sentence.includes('by a process that has ended'))).toEqual([]);
+  });
+
+  it('a release whose folder removal meets a claim that arrived leaves it alone, and names only a folder it cannot read', async () => {
+    const world = await fleetWorld();
+    for (const [content, expected] of [
+      [`${JSON.stringify({ token: 'other', at: 1, run: 'other-run' })}\n`, 'undefined'],
+      ['not json', 'lock'],
+    ] as const) {
+      let armed = false;
+      const arriving = faulting(world.disk, async (call, args) => {
+        if (call !== 'remove' || args[0] !== lockOf(world.fleet) || !armed) return;
+        armed = false;
+        await writeFile(join(lockOf(world.fleet), 'claim-other.json'), content);
+      });
+      const live = applyClaimFor(arriving, manifestOf(world.fleet), {
+        now: () => 0,
+        sleep: async () => undefined,
+        run: 'live-run',
+        graceMs: 0,
+      });
+      const token = await live.acquire();
+      armed = true;
+
+      const left = await live.release(token);
+
+      expect(left === undefined ? 'undefined' : 'lock').toBe(expected);
+      expect(await readdir(lockOf(world.fleet))).toEqual(['claim-other.json']);
+      await rm(lockOf(world.fleet), { recursive: true });
+    }
+  });
+
   it("leaves a malformed lock exactly as it is: a link at the name, and a link as the claim's token file", async () => {
     const world = await fleetWorld();
     await mkdir(join(world.fleet, 'elsewhere'));
