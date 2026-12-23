@@ -36,7 +36,9 @@ import {
   holdCard,
   keepInView,
   layoutTree,
+  neighbourColumn,
   openView,
+  steadyOrder,
   type Size,
   type View,
   viewFollowing,
@@ -77,7 +79,7 @@ export interface CardInfo {
 export function TreeCanvas({
   root,
   here = root,
-  nodes,
+  nodes: given,
   open,
   onToggle,
   renderCard,
@@ -100,6 +102,14 @@ export function TreeCanvas({
   readonly limit: number;
 }) {
   const [touch, setTouch] = useState(false);
+  // The order of the cards stays while a branch or the details are open; "Back to You are here" sorts again.
+  const kept = useRef(new Map<string, readonly string[]>());
+  const [sorted, setSorted] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `sorted` only asks for a fresh sort
+  const nodes = useMemo(
+    () => steadyOrder(given, kept.current, open.size > 0 || selected !== undefined),
+    [given, open, selected, sorted],
+  );
   // The canvas's own width decides how many columns of helpers stand under "you are here" (one on a phone).
   const [width, setWidth] = useState(0);
   const layout = useMemo(
@@ -136,7 +146,13 @@ export function TreeCanvas({
     };
     measure();
     window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
+    // The canvas's own width changes without the window's: the page's right column takes its part after the first drawing.
+    const watcher = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => measure());
+    if (frame.current !== null) watcher?.observe(frame.current);
+    return () => {
+      window.removeEventListener('resize', measure);
+      watcher?.disconnect();
+    };
   }, [treeHeight]);
   /** Every move goes through here, so none can leave the window without a card. */
   // Once the reader has moved the view (or asked for one), the canvas no longer re-opens it by itself when its own height settles.
@@ -170,6 +186,8 @@ export function TreeCanvas({
   }, [height, width, here]);
   const back = useCallback(() => {
     userMoved.current = true;
+    kept.current.clear();
+    setSorted(count => count + 1);
     setView(openView(layoutRef.current, size(), here));
   }, [size, here]);
   const fit = useCallback(() => {
@@ -372,11 +390,15 @@ export function TreeCanvas({
       if (nodes.get(id)?.more === undefined) onSelect(id);
       else toggle(id);
     } else if (event.key === 'ArrowRight') {
-      if ((info?.below ?? 0) === 0) return;
-      if (foldable && !open.has(id)) toggle(id);
-      else focusCard(layoutRef.current.nodes[at + 1]?.id);
+      // A folded card opens first; then the neighbour column (in a grid) or the card into which it opened.
+      if (foldable && (info?.below ?? 0) > 0 && !open.has(id)) toggle(id);
+      else if (layoutRef.current.columns > 1) focusCard(neighbourColumn(layoutRef.current, id, 1));
+      else if ((info?.below ?? 0) > 0) focusCard(layoutRef.current.nodes[at + 1]?.id);
+      else return;
     } else if (event.key === 'ArrowLeft') {
+      // An open card folds first; then the neighbour column (in a grid) or the parent.
       if (foldable && open.has(id) && (info?.below ?? 0) > 0) toggle(id);
+      else if (layoutRef.current.columns > 1) focusCard(neighbourColumn(layoutRef.current, id, -1));
       else focusCard(parentOf.get(id));
     } else if (event.key === 'ArrowDown') focusCard(layoutRef.current.nodes[at + 1]?.id);
     else if (event.key === 'ArrowUp') focusCard(layoutRef.current.nodes[at - 1]?.id);
@@ -496,6 +518,7 @@ export function TreeCanvas({
           aria-label="Pack tree. Drag to move it, Ctrl or ⌘ and scroll or pinch to zoom, arrow keys to move between ferrets."
           aria-orientation="horizontal"
           className="fy-pk-surface"
+          data-columns={layout.columns}
           data-scale={view.scale.toFixed(2)}
           data-fits={fits ? '' : undefined}
           onClickCapture={onClickCapture}

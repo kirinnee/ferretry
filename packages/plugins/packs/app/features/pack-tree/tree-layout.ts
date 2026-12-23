@@ -25,6 +25,9 @@ interface LaidNode {
   readonly more: boolean;
   readonly w: number;
   readonly h: number;
+  /** In the grid under "you are here": the column and the row of the helper this card hangs from (itself or an ancestor). */
+  readonly col?: number;
+  readonly row?: number;
 }
 
 interface LaidLink {
@@ -227,7 +230,15 @@ function arranged(
   const rails: LaidRail[] = [];
   let y = PAD;
   const chain = order.filter(id => chips.has(id));
-  const stand = (id: string, x: number, top: number, depth: number, small: boolean, wide = CARD_W): LaidNode => {
+  const stand = (
+    id: string,
+    x: number,
+    top: number,
+    depth: number,
+    small: boolean,
+    wide = CARD_W,
+    cell?: { col: number; row: number },
+  ): LaidNode => {
     const node: LaidNode = {
       id,
       depth,
@@ -237,6 +248,7 @@ function arranged(
       h: small ? CHIP_H : CARD_H,
       x,
       y: top,
+      ...cell,
     };
     laid.push(node);
     return node;
@@ -281,6 +293,7 @@ function arranged(
           depthOf.get(id) ?? 0,
           isMore(id),
           cardWidth(rel),
+          { col, row },
         );
         if (rel === 0) heads_.push(node);
         else inside.push(node);
@@ -531,4 +544,54 @@ export function viewRevealing(layout: TreeLayout, view: View, viewport: Size, id
   const least = MARGIN - keep.x * view.scale;
   const most = viewport.width - MARGIN - (child.x + child.w) * view.scale;
   return { ...followed, x: Math.max(least, Math.min(most, view.x)) };
+}
+
+/**
+ * The card in the next column (`step` +1 right, -1 left) of the same grid row, level with this one as far as it can be: the arrow
+ * keys' "neighbour". Nothing for the chips, "you are here" and a one-column layout, and nothing past the last column.
+ */
+export function neighbourColumn(layout: TreeLayout, id: string, step: 1 | -1): string | undefined {
+  const node = layout.nodes.find(candidate => candidate.id === id);
+  if (node === undefined || node.col === undefined || node.row === undefined) return undefined;
+  let best: LaidNode | undefined;
+  for (const other of layout.nodes) {
+    if (other.row !== node.row || other.col !== node.col + step) continue;
+    if (best === undefined || Math.abs(other.y - node.y) < Math.abs(best.y - node.y)) best = other;
+  }
+  return best?.id;
+}
+
+/**
+ * The order of everyone's children kept as it was first seen for as long as `steady` (a branch or the details are open), so a read
+ * that moves someone to "needs you" does not make cards change row and column under the reader: a new child goes last, one that is gone
+ * is dropped, the node that folds the waiting ferrets stays last. `kept` is the memory; it is cleared when nothing is steady.
+ */
+export function steadyOrder(
+  nodes: ReadonlyMap<string, PackNode>,
+  kept: Map<string, readonly string[]>,
+  steady: boolean,
+): ReadonlyMap<string, PackNode> {
+  if (!steady) {
+    kept.clear();
+    return nodes;
+  }
+  let next: Map<string, PackNode> | undefined;
+  for (const [id, node] of nodes) {
+    const before = kept.get(id);
+    if (before === undefined) {
+      kept.set(id, node.children);
+      continue;
+    }
+    const now = new Set(node.children);
+    const known = new Set(before);
+    const merged = [...before.filter(child => now.has(child)), ...node.children.filter(child => !known.has(child))];
+    const isMore = (child: string): boolean => nodes.get(child)?.more !== undefined;
+    const order = [...merged.filter(child => !isMore(child)), ...merged.filter(isMore)];
+    kept.set(id, order);
+    if (order.some((child, index) => child !== node.children[index])) {
+      next ??= new Map(nodes);
+      next.set(id, { ...node, children: order });
+    }
+  }
+  return next ?? nodes;
 }
