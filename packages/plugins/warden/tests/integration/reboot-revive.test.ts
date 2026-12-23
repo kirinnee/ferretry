@@ -21,7 +21,9 @@ const launch = { act: 'start' as const, bootId: 'boot-1', at, actor: { kind: 'ow
 function world(
   options: {
     held?: boolean;
-    budget?: 'over' | 'unreadable';
+    budget?: 'over' | 'over-daily' | 'unreadable';
+    /** What Usage's `reportedTimeZone()` answers: the zone a device really reported (Usage is off when absent). */
+    reportedZone?: string;
     evidence?: FerretCausesRead;
     redact?: (text: string) => string;
   } = {},
@@ -62,7 +64,10 @@ function world(
       ferrets,
       conversation,
       asks,
-      usage: () => undefined,
+      usage: () =>
+        options.reportedZone === undefined
+          ? undefined
+          : ({ headroomPercent: async () => undefined, reportedTimeZone: () => options.reportedZone } as never),
       board: () => undefined,
       accounts: () => ({ ownerHold: () => options.held === true }),
       runtimes: () =>
@@ -76,7 +81,22 @@ function world(
         list: async () => {
           if (options.budget === 'unreadable') throw new Error('unreadable budget');
           return {
-            logins: [credential('work-login', options.budget === 'over' ? { budget: { level: 'over_hard' } } : {})],
+            logins: [
+              credential(
+                'work-login',
+                options.budget === 'over'
+                  ? { budget: { level: 'over_hard' } }
+                  : options.budget === 'over-daily'
+                    ? {
+                        budget: {
+                          level: 'over_hard',
+                          timeZone: 'America/Los_Angeles',
+                          daily: { level: 'over_hard', resetsAt: '2026-11-08T08:00:00.000Z' },
+                        } as never,
+                      }
+                    : {},
+              ),
+            ],
           };
         },
       }),
@@ -313,6 +333,29 @@ for (const hasLead of [true, false])
       expect(JSON.stringify(open)).toContain('its work folder is missing');
     }
   });
+
+test('the lead is told when the budget is back in the zone a device reported, else the budget’s own zone', async () => {
+  const told = async (reportedZone: string | undefined) => {
+    const w = world({ budget: 'over-daily', ...(reportedZone === undefined ? {} : { reportedZone }) });
+    await w.seed;
+    w.ferrets.add({ id: ferretId('boss'), mode: 'auto', state: 'working' });
+    w.ferrets.add({
+      id: ferretId('dead'),
+      parent: ferretId('boss'),
+      mode: 'auto',
+      runtime: 'work-wrapper',
+      state: 'stopped',
+      stateAt: at,
+      cause: { kind: 'terminal_gone' },
+    });
+    await w.mount().run(false);
+    await Bun.sleep(20);
+    return (await w.conversation.sends(ferretId('boss'))).sends.map(row => row.message).join('\n');
+  };
+
+  expect(await told('Asia/Singapore')).toContain('which resets at Sun 4:00 PM GMT+8');
+  expect(await told(undefined)).toContain('which resets at Sun 12:00 AM PST');
+});
 
 test('a prior budget-hold notice never silences a later definite launch refusal', async () => {
   const options: { budget?: 'over' | 'unreadable' } = { budget: 'over' };

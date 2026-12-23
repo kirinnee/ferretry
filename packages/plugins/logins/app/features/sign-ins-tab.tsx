@@ -339,6 +339,7 @@ function LoginPage({ login, name, machineName, client, reload, onBack, now, cloc
       {needsSignIn ? (
         <LoginSignIn
           login={login}
+          title={name}
           machineName={machineName}
           client={client}
           {...(pollMs === undefined ? {} : { pollMs })}
@@ -380,7 +381,11 @@ function LoginPage({ login, name, machineName, client, reload, onBack, now, cloc
           data-login-used-by=""
           {...(login.usedBy.length === 0 ? {} : { title: login.usedBy.join(', ') })}
         >
-          {login.usedBy.length === 0 ? 'No runtime uses this login yet.' : <UsedByLine login={login} daemon={daemon} />}
+          {login.usedBy.length === 0 ? (
+            'No runtime uses this login yet.'
+          ) : (
+            <UsedByLine login={login} title={name} daemon={daemon} />
+          )}
         </p>
         {login.usedBy.length === 0 && login.cliMissing === true ? (
           <p className="mb-0 mt-1 text-cell text-muted" data-login-no-cli="">
@@ -477,7 +482,7 @@ function LoginRow({
             <LoginIds login={login} />
             <LoginBadges login={login} card />
             <span className="text-cell text-muted">
-              {login.status.label} · {loginUse(login)}
+              {login.status.label} · {loginUse(login, name)}
             </span>
             {signedOut && !login.signIn.available ? (
               <span className="text-meta text-warn" data-login-card-why="">
@@ -528,6 +533,7 @@ function LoginRow({
       {open === 'sign-in' ? (
         <LoginSignIn
           login={login}
+          title={name}
           machineName={machineName}
           client={client}
           {...(pollMs === undefined ? {} : { pollMs })}

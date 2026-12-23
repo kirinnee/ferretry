@@ -85,6 +85,12 @@ const usedTone = (used: number): GlanceTone => (used >= 90 ? 'err' : used >= 75 
 /** The one thing a login says, and why. `now` is injected so the reset times in the detail are output a test can pin. */
 export function loginGlance(login: LoginView, now: number): Glance {
   const word = login.status.word;
+  if (word === 'needs_sign_in' && login.store === 'environment')
+    return {
+      text: 'needs a key',
+      tone: 'err',
+      detail: 'Add its key: Settings › Logins says which one. No usage is reported until then.',
+    };
   if (word === 'needs_sign_in')
     return {
       text: 'needs sign-in',
