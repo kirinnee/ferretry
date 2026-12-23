@@ -399,6 +399,10 @@ test('a damaged boot ledger lists one quiet fault while an ordinary same-boot cr
   expect(w.ferrets.resumes).toHaveLength(1);
   const notices = (await w.asks.find({ state: ['open'] })).rows;
   expect(notices.filter(row => JSON.stringify(row).includes('cannot read its restart notes'))).toHaveLength(1);
+  expect(JSON.stringify(notices)).toContain(
+    'After a restart of this computer, ferrets are not started again by themselves for now.',
+  );
+  expect(JSON.stringify(notices)).not.toContain('Restart recovery is paused');
   expect(w.logged.filter(row => row.includes('fleet.warden_boot_recovery_unreadable'))).toHaveLength(1);
 });
 

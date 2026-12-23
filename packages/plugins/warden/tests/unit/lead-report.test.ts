@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import should from 'should';
 import {
   buildLeadReport,
@@ -377,8 +378,8 @@ describe('what a lead is told about a ferret that cannot be moved', () => {
 describe('what a lead is told about a ferret that did not answer', () => {
   it('should say the Warden stopped it, why, and offer to start it again', () => {
     const report = buildLeadReport(WREN, { kind: 'unanswered', stopped: true });
-    should(report.happened).equal('wren did not answer a nudge or an interrupt, so the Warden stopped it.');
-    should(report.why).containEql('five minutes after an interrupt');
+    should(report.happened).equal('wren does not answer, so the Warden stopped it.');
+    should(report.why).containEql('five minutes after the Warden pressed Escape');
     should(report.options.flatMap(option => option.commands)).containEql('fy resume wren-1');
     should(leadMessage(report)).containEql('Warden notice about your ferret wren (wren-1)');
   });
@@ -404,7 +405,7 @@ describe('what a lead is told when Escape could not be confirmed', () => {
   it('should say the Warden could not interrupt it and did not stop it', () => {
     const report = buildLeadReport(WREN, { kind: 'unanswered', stopped: false, unconfirmed: true });
     should(report.happened).equal(
-      'wren did not answer a nudge, and the Warden could not interrupt it. The Warden did not stop it.',
+      'wren does not answer, and the Warden could not press Escape for it. The Warden did not stop it.',
     );
     should(report.why).containEql('Escape could not be confirmed pressed');
     should(report.options.flatMap(option => option.commands)).eql(['fy stop wren-1']);
@@ -581,5 +582,57 @@ describe('what a lead is told about a start that is slow', () => {
     // Act / Assert
     should(causeDetail({ kind: 'slow_start', startingMin: 7, asOf: at })).equal(7);
     should(causeDetail({ kind: 'slow_start', startingMin: 9, asOf: at })).equal(9);
+  });
+});
+
+describe('the owner’s first line of a death and of a silent ferret', () => {
+  const LONG = { id: 'long-1', name: 'a-ferret-with-a-very-long-callsign-of-more-than-fifty-characters' };
+  const words = (name: typeof WREN, cause: LeadCause) => {
+    const notice = leadOwnerNotice(buildLeadReport(name, cause));
+    checkNoticeWords({ title: notice.subject, why: notice.why });
+    return notice;
+  };
+
+  it('should open with "It runs again. Nothing to do." when the Warden started it again, and keep the cause below', () => {
+    const notice = words(LONG, {
+      kind: 'died',
+      dying: 'died because its terminal disappeared',
+      diedAt: '2026-12-18T10:00:00.000Z',
+      unrecorded: true,
+      outcome: { status: 'revived' },
+    });
+    should(notice.why.split('\n')[0]).equal('It runs again. Nothing to do.');
+    should(notice.why).containEql('died because its terminal disappeared at Dec 18, 2:00 AM PST');
+    should(notice.why).containEql('nobody asked for this');
+  });
+
+  it('should open with "It is stopped. Start it again yourself." when it was not started again, with the command below', () => {
+    const notice = words(WREN, died({ code: 'hourly_cap', times: 3, cap: 3 }));
+    should(notice.why.split('\n')[0]).equal('It is stopped. Start it again yourself.');
+    should(notice.why).containEql('`fy resume wren-1`');
+  });
+
+  it('should keep the full text for the lead of an ended ferret', () => {
+    const message = leadMessage(buildLeadReport(WREN, died({ code: 'hourly_cap', times: 3, cap: 3 })));
+    should(message).not.containEql('It is stopped. Start it again yourself.');
+    should(message).containEql('The Warden did not start it again.');
+  });
+
+  it('should say a silent ferret "does not answer", in plain words, with a worst-case name', () => {
+    const notice = words(LONG, { kind: 'unanswered', stopped: true });
+    should(notice.subject).match(/ does not answer$/u);
+    should(notice.why.split('\n')[0]).containEql('does not answer, so the Warden stopped it.');
+    should(notice.why).not.match(/nudge|interrupt/iu);
+  });
+
+  it('should say a refused restart in plain words and keep the reason below', () => {
+    const notice = words(WREN, {
+      kind: 'unanswered',
+      stopped: false,
+      restart: 'refused',
+      restartWhy: 'the budget is spent',
+    });
+    should(notice.why.split('\n')[0]).equal('The Warden did not restart wren: it was not safe to do so.');
+    should(notice.why).containEql('the budget is spent');
   });
 });

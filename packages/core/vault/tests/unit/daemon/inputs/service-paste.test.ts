@@ -75,7 +75,7 @@ describe('raising a paste', () => {
     should(view.state).equal('pending');
     should(w.cards[0]).match({
       title: 'Wants to paste a secure copy',
-      ask: `Allow pasting sealed:vercel (${String(COPY_VALUE.length)} characters from /usr/bin/vercel) into the terminal. You type nothing.`,
+      ask: `Paste the secure copy vercel into the terminal. It is sealed:vercel, ${String(COPY_VALUE.length)} characters, from /usr/bin/vercel. You type nothing.`,
     });
     should(request.sensitivity).equal('secret');
     should(request.source).eql({

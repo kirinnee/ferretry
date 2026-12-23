@@ -502,7 +502,7 @@ describe('the agenda half of a tool request', () => {
       raiseKey: `tools.need:${project.id}:jq:1`,
     });
     expect(shown?.why).toBe(
-      `Allow installs jq in ${project.name}. Not now installs nothing.\n- Project: ${project.name}\njq (jq)\nflake github:x/jq\n\nA ferret says:\n> parse JSON`,
+      `It is installed in ${project.name} once you approve.\n- Tool: jq\n- Project: ${project.name}\njq (jq)\nflake github:x/jq\n\nA ferret says:\n> parse JSON`,
     );
     expect(shown?.context).toContain('- flake github:x/jq');
   });

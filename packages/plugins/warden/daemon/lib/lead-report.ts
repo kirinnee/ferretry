@@ -231,6 +231,8 @@ export interface LeadReport {
   readonly ferret: LeadFerret;
   readonly happened: string;
   readonly why: string;
+  /** The one plain first line of the OWNER's notice, when the lead's `happened` is too long or too much ours to open it. */
+  readonly ownerLine?: string;
   /** Words that came from GitHub (a check's or a branch's name): quoted on a line of their own, never part of the Warden's sentences. */
   readonly fromGithub?: string;
   readonly options: readonly LeadOption[];
@@ -300,6 +302,7 @@ function diedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'died'
     return {
       kind: 'died',
       ferret,
+      ownerLine: 'It runs again. Nothing to do.',
       happened: `${ferret.name} ${dying}. The Warden has started it again.`,
       why: 'Auto-revive brings back a ferret that died by itself: it resumed the conversation as it was and told the ferret why it was started again.',
       options: [
@@ -329,6 +332,7 @@ function diedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'died'
   return {
     kind: 'died',
     ferret,
+    ownerLine: 'It is stopped. Start it again yourself.',
     happened: `${ferret.name} ${dying}. The Warden did not start it again.`,
     why: refusal(why),
     options,
@@ -499,7 +503,7 @@ function unansweredReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
       ferret,
       happened:
         cause.restart === 'refused'
-          ? `The Warden left ${ferret.name} running because its restart prerequisites were refused.`
+          ? `The Warden did not restart ${ferret.name}: it was not safe to do so.`
           : cause.restart === 'stopped'
             ? `${ferret.name} stopped during a restart, but could not be started again.`
             : `The result of ${ferret.name}'s guarded restart is unknown. The Warden will not repeat it.`,
@@ -507,13 +511,13 @@ function unansweredReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
       options: [{ label: 'Look at it before choosing another recovery', commands: [] }],
     };
   const silence =
-    'It showed no output, token or command progress after a nudge, and none for five minutes after an interrupt (Escape) that told it to resume or retry its last step.';
+    'It showed no output, token or command progress after the Warden messaged it, and none for five minutes after the Warden pressed Escape and told it to resume or retry its last step.';
   if (cause.unconfirmed === true)
     return {
       kind: 'unanswered',
       ferret,
-      happened: `${ferret.name} did not answer a nudge, and the Warden could not interrupt it. The Warden did not stop it.`,
-      why: 'It showed no output, token or command progress after a nudge, but Escape could not be confirmed pressed, so nothing further was done to it.',
+      happened: `${ferret.name} does not answer, and the Warden could not press Escape for it. The Warden did not stop it.`,
+      why: 'It showed no output, token or command progress after the Warden messaged it, but Escape could not be confirmed pressed, so nothing further was done to it.',
       options: [
         { label: 'Look at it, and stop it if it is stuck', commands: [stop(ferret)] },
         { label: 'Leave it running if it is doing slow work you know about', commands: [] },
@@ -523,8 +527,8 @@ function unansweredReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
     return {
       kind: 'unanswered',
       ferret,
-      happened: `${ferret.name} did not answer a nudge, and the Warden interrupted it, but its words to resume never reached it. The Warden did not stop it.`,
-      why: 'It showed no output, token or command progress after a nudge. Escape was pressed, but the message that tells it to resume could not be confirmed delivered, so it was given no fair chance to answer and nothing further was done to it.',
+      happened: `${ferret.name} does not answer. The Warden pressed Escape, but its words to resume never reached it. The Warden did not stop it.`,
+      why: 'It showed no output, token or command progress after the Warden messaged it. Escape was pressed, but the message that tells it to resume could not be confirmed delivered, so it was given no fair chance to answer and nothing further was done to it.',
       options: [
         { label: 'Look at it, and stop it if it is stuck', commands: [stop(ferret)] },
         { label: 'Leave it running if it is doing slow work you know about', commands: [] },
@@ -534,7 +538,7 @@ function unansweredReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
     ? {
         kind: 'unanswered',
         ferret,
-        happened: `${ferret.name} did not answer a nudge or an interrupt, so the Warden stopped it.`,
+        happened: `${ferret.name} does not answer, so the Warden stopped it.`,
         why: silence,
         options: [
           { label: 'Start it again yourself', commands: [resume(ferret)] },
@@ -545,7 +549,7 @@ function unansweredReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
     : {
         kind: 'unanswered',
         ferret,
-        happened: `${ferret.name} did not answer a nudge or an interrupt. The Warden did not stop it.`,
+        happened: `${ferret.name} does not answer. The Warden did not stop it.`,
         why: `${silence} warden.yaml does not let the Warden stop a ferret by itself (mayActAlone.kill).`,
         options: [
           { label: 'Stop it', commands: [stop(ferret)] },
@@ -749,7 +753,7 @@ const OWNER_PREDICATE: Readonly<Record<Exclude<LeadCauseKind, 'ci_wait' | 'spend
   died: 'died',
   move_rejected: 'was not moved',
   cannot_move: 'could not be moved',
-  unanswered: 'did not answer a nudge',
+  unanswered: 'does not answer',
   finished: 'looked done and stopped',
   prompt_stuck: 'is waiting for permission',
   stop_unfinished: 'was stopped but still runs',
@@ -795,6 +799,7 @@ export function leadOwnerNotice(report: LeadReport): OwnerNoticeText {
   return fitOwnerNotice({
     subject,
     why: [
+      ...(report.ownerLine === undefined ? [] : [report.ownerLine]),
       report.happened,
       report.why,
       'You can:',

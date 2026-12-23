@@ -100,6 +100,11 @@ describe('AsksSpecAsks', () => {
     should(agenda.title.endsWith('…')).equal(true);
     should(agenda.premise.length).be.belowOrEqual(160);
     should(agenda.context).containEql('Why it needs you: his idea; it crosses a bound');
+    should(agenda.premise).match(
+      /^“A spec with a title that goes on[^”]*” has a spec that needs your yes before it moves on\.$/u,
+    );
+    should(agenda.premise).not.containEql('F1');
+    should(agenda.context.split('\n')[0]).match(/^Task: .*F1/u);
     checkNoticeWords({ title: agenda.title, why: agenda.premise, context: agenda.context });
   });
 

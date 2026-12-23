@@ -118,7 +118,9 @@ const titleOf = (title: string): string => {
 
 const wordsOf = (card: Pick<InputCard, 'title' | 'ask'>): { title: string; why: string; whole?: string } => {
   const ask = oneLine(card.ask);
-  const why = clipAtWord(ask, NOTICE_LINE_LENGTH);
+  // A paste says first what is pasted and where; its source, size and reference follow in the details.
+  const pasteEnd = ask.startsWith('Paste the secure copy ') ? ask.indexOf('. It is ') : -1;
+  const why = clipAtWord(pasteEnd < 0 ? ask : ask.slice(0, pasteEnd + 1), NOTICE_LINE_LENGTH);
   return {
     title: titleOf(card.title),
     why: why || 'Input request',

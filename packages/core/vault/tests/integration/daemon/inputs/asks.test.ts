@@ -70,6 +70,23 @@ describe('InputAsksAdapter', () => {
     expect(full.context?.split('\n')[0]).toBe(long);
   });
 
+  it('opens a paste with one short line and keeps the source, size and reference in the details', async () => {
+    const { asks } = vaultAsks();
+    const adapter = new InputAsksAdapter(asks, { promptOf: async () => undefined });
+    const ask = `Paste the secure copy vercel into a field on example.com. It is sealed:vercel, 40 characters, from /home/owner/projects/${'a-very-long-folder-name/'.repeat(4)}.env. You type nothing.`;
+    await adapter.raise('f1', card('request8', { title: 'Wants to paste a secure copy', ask }));
+    const [row] = (await asks.find({ type: ['input'], state: ['open'] })).rows;
+    const full = await asks.show(row?.id as never);
+    if (full === undefined) throw new Error('no ask');
+    checkNoticeWords({
+      title: full.title,
+      why: full.why,
+      ...(full.context === undefined ? {} : { context: full.context }),
+    });
+    expect(full.why).toBe('Paste the secure copy vercel into a field on example.com.');
+    expect(full.context?.split('\n')[0]).toBe(ask);
+  });
+
   it('a retry of the same raise is a replay, not a second ask', async () => {
     const { asks } = vaultAsks();
     const adapter = new InputAsksAdapter(asks, { promptOf: async () => undefined });

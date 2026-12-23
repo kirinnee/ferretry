@@ -3495,7 +3495,7 @@ function pasteAskOf(copy: CopyMeta, facts: InputTargetFacts): string {
       : facts.kind === 'secret'
         ? `the secret ${facts.name}${scopeWords(facts)}${facts.exists ? ', replacing its value' : ''}`
         : `a field on ${hostOf(facts.origin)}`;
-  return `Allow pasting ${copy.handle} (${String(copy.length)} characters from ${from}) into ${into}. You type nothing.`;
+  return `Paste the secure copy ${copy.name} into ${into}. It is ${copy.handle}, ${String(copy.length)} characters, from ${from}. You type nothing.`;
 }
 
 /** What the target's own turn answers when the copy ended after it was opened; it never reaches the ferret or the card. */
