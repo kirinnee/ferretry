@@ -301,15 +301,15 @@ describe('readPackCall — wait', () => {
   });
 
   test('reads the JSON state with its result, and a wait that ended without one', () => {
-    const json = JSON.stringify({ id: 'x', status: 'completed', turn: 3, result: 'All green.' });
+    const json = JSON.stringify({ id: 'x', state: 'stopped', turn: 3, result: 'All green.' });
     expect(
       done(readPackCall(codex('fy wait --json x', { text: `Process exited with code 0\nOutput:\n${json}` }), 'fy')),
-    ).toEqual({ status: 'completed', summary: 'All green.', stopped: false });
-    expect(done(readPackCall(bash('fy wait --json x', { text: '{"status":"failed"}' }), 'fy'))).toEqual({
+    ).toEqual({ status: 'stopped', summary: 'All green.', stopped: false });
+    expect(done(readPackCall(bash('fy wait --json x', { text: '{"state":"failed"}' }), 'fy'))).toEqual({
       status: 'failed',
       stopped: false,
     });
-    // A JSON line with no status falls back to the human line.
+    // A JSON line with no state falls back to the human line.
     expect(readPackCall(bash('fy wait --json x', { text: '{"id":"x"}' }), 'fy')?.progress).toEqual({
       state: 'unread',
     });

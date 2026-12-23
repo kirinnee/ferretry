@@ -238,11 +238,14 @@ describe('the line itself', () => {
     expect(line.entries()).toEqual([]);
   });
 
-  test('entries name every waiting ferret with its lead when it has one', async () => {
+  test('entries name every waiting ferret with when it began to wait and its lead when it has one', async () => {
     const { line } = lineOver();
     await line.hold(ferretId('a'), queued('2026-12-22T10:00:00.000Z', 'lead1'));
     await line.hold(ferretId('b'), queued('2026-12-22T10:01:00.000Z'));
-    expect(line.entries()).toEqual([{ id: ferretId('a'), parent: ferretId('lead1') }, { id: ferretId('b') }]);
+    expect(line.entries()).toEqual([
+      { id: ferretId('a'), since: '2026-12-22T10:00:00.000Z', parent: ferretId('lead1') },
+      { id: ferretId('b'), since: '2026-12-22T10:01:00.000Z' },
+    ]);
   });
 
   test('a start whose request cannot be written is not in the line', async () => {

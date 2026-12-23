@@ -285,15 +285,15 @@ describe('the add-login change', () => {
       facts,
     );
 
-  test('a z.ai login names OpenCode among its tools and writes the half', () => {
+  test('a z.ai login writes the OpenCode half and is named by its id', () => {
     const edit = add();
-    expect(edit.summary).toBe('Add a Claude Code + GitHub Copilot + OpenCode login zai from GLM / Z.ai');
+    expect(edit.summary).toBe('Add the login zai from GLM / Z.ai');
     expect((patchOf(edit).opencode as { env: Record<string, string> }).env).toEqual(OPENCODE_HALF);
   });
 
   test('halves claude + opencode make a login for those two', () => {
     const edit = add(['claude-code', 'opencode']);
-    expect(edit.summary).toBe('Add a Claude Code + OpenCode login zai from GLM / Z.ai');
+    expect(edit.summary).toBe('Add the login zai from GLM / Z.ai');
     expect(patchOf(edit).copilot).toBeUndefined();
     expect(patchOf(edit).opencode).toEqual({ env: OPENCODE_HALF });
   });

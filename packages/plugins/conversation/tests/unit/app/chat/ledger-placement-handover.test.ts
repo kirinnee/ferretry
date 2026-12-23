@@ -177,6 +177,117 @@ describe('a send that has landed in the transcript before the daemon confirmed i
     });
   });
 
+  describe('an owner message sent in ONE turn with ferret messages', () => {
+    const queue = { state: 'delivered', stateAt: iso(2_000), revision: 1 } as const;
+    const banner = (name: string, id: string) =>
+      `[message · action from ferret ${name} (session ${id}) — not from the owner] To reply: fy send ${name} "<reply>"\n`;
+    const fromA = `${banner('jovana', 'mxzls1ic-64a787eb')}helper-a is done`;
+    const fromB = `${banner('jacobo', 'mxzls32b-65656005')}helper-b is done`;
+    const own = send({
+      sendId: 'own',
+      message: 'status please',
+      senderKind: 'human',
+      fate: 'delivered',
+      queue: { ...queue, deliveredAs: 'lead' },
+    });
+    /** The chat an hour later on a fresh page: nothing is remembered, only the transcript and the daemon's records. */
+    const chat = (...parts: readonly string[]) => {
+      const message = parts.join('\n\n');
+      const lead = send({ sendId: 'lead', message, fromName: 'jovana', senderKind: 'human', fate: 'delivered', queue });
+      const rows = [
+        timedRow(1, 'user', message, iso(1_000)),
+        timedRow(2, 'assistant-text', 'I look.', iso(1_500)),
+        timedRow(3, 'assistant-text', 'All is green.', iso(2_000)),
+        timedRow(4, 'user', 'Thanks', iso(9_000)),
+      ];
+      return placeLedgerRows(conversationEntries(rows), [own, lead], T0 + 3_600_000).map(row => [
+        row.peer?.name ?? row.kind,
+        row.text.split('\n')[0],
+      ]);
+    };
+
+    test('stands above the answer it got, also when a ferret message came after it', () => {
+      const drawn = chat(fromA, 'status please', fromB);
+      expect(drawn.slice(0, 2)).toEqual([
+        ['jovana', 'helper-a is done'],
+        ['ledger', 'status please'],
+      ]);
+      expect(drawn.slice(-2)).toEqual([
+        ['assistant', 'All is green.'],
+        ['user', 'Thanks'],
+      ]);
+    });
+
+    test('two of them, with a ferret message between, both stand under that entry, in the order they were sent', () => {
+      const also = send({ ...own, sendId: 'own-2', message: 'and the logs', acceptedAt: iso(5) });
+      const message = [fromA, 'status please', fromB, 'and the logs'].join('\n\n');
+      const lead = send({ sendId: 'lead', message, fromName: 'jovana', senderKind: 'human', fate: 'delivered', queue });
+      const rows = [timedRow(1, 'user', message, iso(1_000)), timedRow(2, 'assistant-text', 'Green.', iso(2_000))];
+      const drawn = placeLedgerRows(conversationEntries(rows), [also, own, lead], T0 + 3_600_000);
+      expect(drawn.map(row => row.ledger?.sendId ?? row.send?.sendId ?? row.text)).toEqual([
+        'lead',
+        'own',
+        'own-2',
+        'Green.',
+      ]);
+    });
+
+    test('the same words said twice in one chat are two bubbles, each at its own entry', () => {
+      const yes = { ...own, message: 'yes' };
+      const message = [fromA, 'yes', fromB].join('\n\n');
+      const lead = send({ sendId: 'lead', message, fromName: 'jovana', senderKind: 'human', fate: 'delivered', queue });
+      const later = send({ sendId: 'later', message: 'yes', fate: 'delivered', acceptedAt: iso(8_000), queue });
+      const rows = [
+        timedRow(1, 'user', message, iso(1_000)),
+        timedRow(2, 'assistant-text', 'Green.', iso(2_000)),
+        timedRow(3, 'user', 'yes', iso(8_100)),
+        timedRow(4, 'assistant-text', 'Done.', iso(9_000)),
+      ];
+      const drawn = placeLedgerRows(conversationEntries(rows), [later, yes, lead], T0 + 3_600_000);
+      expect(drawn.map(row => row.ledger?.sendId ?? row.send?.sendId ?? row.text)).toEqual([
+        'lead',
+        'own',
+        'Green.',
+        'later',
+        'Done.',
+      ]);
+    });
+
+    test('sent first, it stays one bubble at its entry, above its answer', () => {
+      const message = ['status please', fromB].join('\n\n');
+      const first = send({ sendId: 'own', message, senderKind: 'human', fate: 'delivered', queue });
+      const rows = [timedRow(1, 'user', message, iso(1_000)), timedRow(2, 'assistant-text', 'Green.', iso(2_000))];
+      const drawn = placeLedgerRows(conversationEntries(rows), [first], T0 + 3_600_000);
+      expect(drawn.map(row => row.send?.sendId ?? row.text)).toEqual(['own', 'Green.']);
+    });
+
+    test('while it still waits it stays at the end, and one given up on keeps its own note', () => {
+      const message = [fromA, 'status please', fromB].join('\n\n');
+      const lead = send({ sendId: 'lead', message, fromName: 'jovana', senderKind: 'human', fate: 'delivered', queue });
+      const rows = [timedRow(1, 'user', message, iso(1_000)), timedRow(2, 'assistant-text', 'Green.', iso(2_000))];
+      const waiting = send({
+        sendId: 'w',
+        message: 'later on',
+        senderKind: 'human',
+        acceptedAt: iso(3_000),
+        fate: 'queued',
+      });
+      const last = placeLedgerRows(conversationEntries(rows), [waiting, own, lead], T0 + 4_000).at(-1);
+      expect(last?.ledger?.sendId).toBe('w');
+      const failed = { ...own, fate: 'cancelled' as const, fateAt: iso(500) };
+      const drawn = placeLedgerRows(conversationEntries(rows), [failed, lead], T0 + 4_000);
+      expect(drawn.filter(row => row.ledger?.sendId === 'own').map(row => row.settled !== undefined)).toEqual([true]);
+    });
+
+    test('is never drawn as the words of the ferret it was sent with', () => {
+      const drawn = chat(fromA, 'status please');
+      expect(drawn.slice(0, 2)).toEqual([
+        ['jovana', 'helper-a is done'],
+        ['user', 'status please'],
+      ]);
+    });
+  });
+
   test('a member of a combined turn whose lead is not on screen still gets its own bubble', () => {
     const rows = placeLedgerRows(
       [],

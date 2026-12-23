@@ -55,7 +55,7 @@ export async function moveToLogin(
   const { config, state } = documents;
   const record = ctx.restart.record(id);
   if (record === undefined) throw new SessionMoveError('not_found', `no ferret ${id}`);
-  const target = request.agent;
+  let target = request.agent;
   // REFUSED BEFORE ANY READ, WRITE OR KILL. A conversion is the one way across harnesses and is not built yet; the harness's
   // finder for "the earlier conversation" lists the OWNER'S own history, never the ferret's home, so answering it would
   // unbind the ferret's real conversation for one of the person's.
@@ -71,6 +71,7 @@ export async function moveToLogin(
     }),
   );
   if (!resolved.ok) throw unavailable(resolved.sentence);
+  target = resolved.runtime ?? target;
   // SAME-KIND, ENFORCED HERE: the first thing decided once the target's family is known, before anything reads a catalogue
   // or the host. A different harness cannot carry this conversation, and no converter is built yet.
   if (resolved.harness !== record.harness)
