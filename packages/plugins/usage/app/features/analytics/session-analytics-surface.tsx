@@ -303,6 +303,7 @@ function SessionCostBody({
             : state.status === 'error'
               ? settlingMs
               : undefined;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `settled` is the trigger: the timer starts again from the END of every read.
   useEffect(() => {
     if (pollMs === undefined || !onScreen) return;
     return browserClock.after(readAgain, pollMs);
@@ -313,6 +314,7 @@ function SessionCostBody({
   const lastMicros = useRef(new Map<string, number>());
   const lastReady = useRef<Extract<CostState, { status: 'ready' }> | undefined>(undefined);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `round` is the trigger: a new round asks for a new read.
   useEffect(() => {
     let current = true;
     reading.current = true;
