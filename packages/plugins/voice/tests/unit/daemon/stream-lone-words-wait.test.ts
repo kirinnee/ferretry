@@ -80,8 +80,8 @@ describe('a call that ends while the ferret is asked about', () => {
 describe('"It\'s me" tapped while the ferret is asked about, a too-short turn held before', () => {
   const scoring = (score: number): Float32Array => Float32Array.of(score, Math.sqrt(1 - score * score), 0, 0);
 
-  /** A locked call with the lock's question open, a too-short "okay" held, and a second "okay" waiting for the ferret's state. */
-  async function call() {
+  /** A locked call with the lock's question open, a too-short "okay" held, and a second word waiting for the ferret's state. */
+  async function call(second = 'sure') {
     const fake = new FakeEmbedder();
     const wait = later();
     let heard = 'please check the build';
@@ -102,7 +102,7 @@ describe('"It\'s me" tapped while the ferret is asked about, a too-short turn he
     await r.talk(600, true);
     await r.talk(1_200);
     fake.voice = CALLER;
-    heard = 'sure';
+    heard = second;
     await r.talk(2_500, true);
     await r.talk(1_200);
     expect(wait.asked()).toBe(1); // once: the turn the lock holds asks nothing
@@ -116,7 +116,7 @@ describe('"It\'s me" tapped while the ferret is asked about, a too-short turn he
       spoken(r)
         .slice(before)
         .filter(message => message.includes('okay')).length;
-    return { r, wait, claimAll, times };
+    return { r, wait, claimAll, times, before };
   }
 
   test('a call that ends while a letter the lock could not judge is asked about offers nothing back', async () => {
@@ -184,6 +184,27 @@ describe('"It\'s me" tapped while the ferret is asked about, a too-short turn he
     expect(times()).toBe(1);
     await claimAll();
     expect(times()).toBe(1);
+  });
+
+  test('a letter that is dropped then: both words are shown unsent, the letter first, and each is sent by hand once', async () => {
+    const { r, wait, claimAll, before } = await call('S.');
+    const from = r.snapshots().length;
+    wait.answer('works');
+    await r.talk(1_000);
+    const dropped = r
+      .snapshots()
+      .slice(from)
+      .flatMap(({ last }) => (last?.outcome === 'dropped' ? [last.turn] : []));
+    const [letter, held] = [...new Set(dropped)];
+    expect(letter).toBeGreaterThan(held ?? Number.POSITIVE_INFINITY);
+    expect(r.sent).toHaveLength(before);
+    await claimAll();
+    await claimAll();
+    // The claims reach every turn still kept, the other voice's sentence from the start of the call too: that one is not looked at here.
+    const sent = spoken(r)
+      .slice(before)
+      .filter(message => message !== 'please check the build');
+    expect(sent.sort()).toEqual(['S.', 'okay']);
   });
 
   test('the ferret works: nothing goes by itself, also with later words, and one claim sends it once', async () => {
