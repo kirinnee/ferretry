@@ -700,7 +700,8 @@ describe('a claim whose process has ended', () => {
       if (call === 'remove' && String(args[0]).includes('claim-')) {
         removes += 1;
         if (removes === 2) {
-          await new Promise(resolve => setTimeout(resolve, 25));
+          // Not before the first release is asking whose folder this is: its unlink is done by then.
+          await asked;
           throw Object.assign(new Error('ENOENT: no such file or directory, unlink'), { code: 'ENOENT' });
         }
       }
@@ -727,6 +728,8 @@ describe('a claim whose process has ended', () => {
     first = holder.release(token);
     second = holder.release(token);
     const both = await Promise.all([first, second]);
+    // The gate was really reached: the interleaving below is the one ordered above, not a lucky pass.
+    expect(Boolean(await Promise.resolve(held))).toBe(true);
 
     // The release that found its token already taken may say the folder is still there (it was, a moment before the other one
     // removed it); the folder itself must be gone, and only that one answer may name it.
