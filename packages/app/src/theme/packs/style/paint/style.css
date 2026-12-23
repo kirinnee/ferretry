@@ -354,7 +354,7 @@
    - every edge lies INSIDE its box (a transparent border of the box's own width, the brush drawn from the border-box edge), so nothing
      moves by a pixel and no outer room is asked for;
    - under words the fill is calm: no tile, only the colour the part has today; the main button is the one filled brush-stroke button of the parts slice, and the grain is on the bar;
-   - the plain edge is the floor: the brush only ever darkens it, so a card's edge never reads weaker than the control edge it was;
+   - the plain control edge is the floor under the brush, which keeps the edge at about 3:1 or more in every palette (uriel measured 2.9 to 3.3 in three light ones);
    - CHOSEN stays recognisable with no colour: the fill, the heavier ink and the tick (a filled circle with a check) all stay;
    - a disabled part, a pill, a field and the focus ring are left exactly as they are.
    ========================================================================== */
