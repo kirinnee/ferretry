@@ -1,14 +1,14 @@
 /**
  * Removing a login that runtimes still use, on the Logins card (Logins' `logins.remove-in-use` slot).
  *
- * Each runtime on the login is moved to another login of the same tool or removed with it; the machine's default runtime, when
- * it goes, gets another default. Then the usual two steps: the daemon's dry run is shown in its own words, and one red button
+ * Each runtime on the login is moved to another READY login of the same tool or removed with it (nothing is chosen beforehand);
+ * the machine's default runtime, when it goes, gets another default. Then the usual two steps: the daemon's dry run is shown in its own words, and one red button
  * removes the login. The daemon moves the runtimes and removes the login in ONE apply, and what it refuses is shown as it said it:
  * nothing here says "removed" before the daemon did.
  */
 import { Loading } from '@ferretry/app/ui';
 import type { LoginView } from '@ferretry/plugin-logins/contract';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import type { AccountChangeView, MachineView } from '../../../../contract/index.ts';
 import type { RuntimesClient } from '../../../lib/client.ts';
 import { loginWords } from '../../../lib/login-words.ts';
@@ -20,12 +20,13 @@ import { type MachineData, readMachineData } from './machine-data.ts';
 import {
   allChosen,
   defaultCandidates,
-  firstChoice,
   losesDefault,
   moveTargets,
   removalChange,
+  type Choices,
   type RuntimeChoice,
   runtimesOnLogin,
+  stillFit,
 } from './remove-login-model.ts';
 
 interface RemoveLoginInUseProps {
@@ -35,6 +36,11 @@ interface RemoveLoginInUseProps {
   readonly name: string;
   readonly onRemoved: () => void;
   readonly onKeep: () => void;
+}
+
+interface Was {
+  readonly id: string;
+  readonly label: string;
 }
 
 interface Read {
@@ -52,22 +58,22 @@ export function RemoveLoginInUse({ client, loginId, name, onRemoved, onKeep }: R
   const changes = useAccountChanges({ client });
   const [read, setRead] = useState<Read | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
-  const [choices, setChoices] = useState<ReadonlyMap<string, RuntimeChoice | undefined>>(new Map());
+  const [choices, setChoices] = useState<Choices>(new Map());
   const [newDefault, setNewDefault] = useState('');
   const [staged, setStaged] = useState<AccountChangeView | null>(null);
   // What the daemon said when the move landed and the removal did not: kept on screen after the page is read again.
   const [said, setSaid] = useState<string | null>(null);
-  const seeded = useRef(new Set<string>());
-  const latest = useRef(changes);
-  latest.current = changes;
 
-  const load = useCallback(async (): Promise<void> => {
+  const load = useCallback(async (): Promise<Read | null> => {
     try {
       const [data, machine] = await Promise.all([readMachineData(client), readMachine(client).catch(() => null)]);
-      setRead({ data, machine });
+      const fresh = { data, machine };
+      setRead(fresh);
       setFailed(null);
+      return fresh;
     } catch (error) {
       setFailed(changeRefusalSentence(error));
+      return null;
     }
   }, [client]);
   useEffect(() => {
@@ -85,56 +91,86 @@ export function RemoveLoginInUse({ client, loginId, name, onRemoved, onKeep }: R
   // The login as the Logins page says it; the slot's own name only when the list cannot say.
   const shown = loginNames.get(loginId)?.name ?? name;
 
-  // Preselect once per runtime: the first ready login, else nothing.
-  useEffect(() => {
-    if (login === undefined) return;
-    const next = new Map(choices);
-    let changed = false;
-    for (const row of rows) {
-      if (seeded.current.has(row.name)) continue;
-      seeded.current.add(row.name);
-      next.set(row.name, firstChoice(moveTargets(row, logins, loginId, sayLogin)));
-      changed = true;
-    }
-    if (changed) setChoices(next);
-  });
-
-  const needsDefault = losesDefault(read?.machine ?? null, choices);
-  const candidates = defaultCandidates(runtimes, choices).filter(
+  const needsDefault = losesDefault(read?.machine ?? null, rows, choices);
+  const candidates = defaultCandidates(runtimes, rows, choices).filter(
     runtime => runtime.name !== read?.machine?.defaultRuntime,
   );
-  const defaultPick = needsDefault
-    ? candidates.some(c => c.name === newDefault)
-      ? newDefault
-      : (candidates[0]?.name ?? '')
-    : '';
+  // Nothing is chosen beforehand, the new default included.
+  const defaultPick = needsDefault && candidates.some(c => c.name === newDefault) ? newDefault : '';
   const ready = allChosen(rows, choices) && (!needsDefault || defaultPick !== '');
   const selectId = useId();
 
   const stage = async (): Promise<void> => {
     setSaid(null);
     const result = await changes.stage(removalChange(loginId, rows, choices, needsDefault ? defaultPick : undefined));
-    if (result.kind === 'staged') setStaged(result.staged);
+    if (result.kind === 'staged') {
+      setStaged(result.staged);
+      return;
+    }
+    // Refused (another device may have added a runtime, or a login changed): read again, keep only the choices that
+    // still fit, and ask anew for the rest. The refusal stays on screen as the daemon said it.
+    const fresh = await load();
+    if (fresh === null) return;
+    const freshLogin = fresh.data.credentials.logins.find(each => each.id === loginId);
+    const freshRows = freshLogin === undefined ? [] : runtimesOnLogin(freshLogin, fresh.data.runtimes.runtimes);
+    const freshNames = loginWords(fresh.data.runtimes.runtimes, fresh.data.credentials.logins, true);
+    setChoices(
+      stillFit(
+        freshRows,
+        fresh.data.credentials.logins,
+        loginId,
+        choices,
+        each => freshNames.get(each.id)?.name ?? each.id,
+      ),
+    );
+  };
+
+  /** What is true now, read from the page again after the apply did not remove the login. */
+  const sayWhatIsTrue = (before: readonly Was[], fresh: Read | null, held: boolean): string => {
+    if (fresh === null)
+      return 'The page could not be read again, so what changed is not known. Check the Runtimes page.';
+    const now = fresh.data.runtimes.runtimes;
+    const names = loginWords(now, fresh.data.credentials.logins, true);
+    const parts = before.map(row => {
+      const after = now.find(each => each.id === row.id);
+      if (after === undefined) return `${row.label} is removed.`;
+      if (after.credential.id === loginId) return `${row.label} is still on this login.`;
+      return `${row.label} moved to ${names.get(after.credential.id)?.name ?? after.credential.id}.`;
+    });
+    const still = fresh.data.credentials.logins.some(each => each.id === loginId);
+    const login = !still
+      ? 'The login is gone.'
+      : held
+        ? 'The login waits for your confirmation.'
+        : 'The login is still here.';
+    return [...parts, login].join(' ');
   };
   const remove = async (): Promise<void> => {
     if (staged === null) return;
+    // The runtimes as the Runtimes page says them, before the apply changes anything.
+    const before = rows.map(row => ({ id: row.id, label: words.get(row.name)?.name ?? row.name }));
     const result = await changes.applyStaged(staged);
-    // Only the daemon's own "applied" is a removal: a login it holds for the owner is still there (its runtimes may have moved).
-    const held =
-      result.kind === 'applied' && result.outcome.outcome === 'login-changed' && result.outcome.result === 'held';
-    if (result.kind === 'applied' && !held) {
+    // Only the daemon's own "login removed" is a removal: a held one, a refused one and a lost answer are not.
+    const done =
+      result.kind === 'applied' && result.outcome.outcome === 'login-changed' && result.outcome.result === 'applied';
+    if (done) {
       setStaged(null);
       onRemoved();
       return;
     }
-    const sentence =
-      result.kind === 'applied'
-        ? `Waiting for your confirmation: ${(result.outcome.outcome === 'login-changed' ? (result.outcome.sentences ?? []) : []).join('; ')}`
-        : result.sentence;
-    // Not removed. A move may have landed first: say the daemon's sentence and read the page again.
+    const held =
+      result.kind === 'applied' && result.outcome.outcome === 'login-changed' && result.outcome.result === 'held';
+    const daemon =
+      result.kind !== 'applied'
+        ? result.sentence
+        : held
+          ? `Waiting for your confirmation: ${(result.outcome.outcome === 'login-changed' ? (result.outcome.sentences ?? []) : []).join('; ')}`
+          : '';
     setStaged(null);
-    setSaid(sentence);
-    await load();
+    const fresh = await load();
+    setSaid(`${daemon === '' ? '' : `${daemon.replace(/[.\s]+$/u, '')}. `}${sayWhatIsTrue(before, fresh, held)}`);
+    // Read again and the login is gone: the page says so; the card is told what the read showed, not what the answer said.
+    if (fresh !== null && !fresh.data.credentials.logins.some(each => each.id === loginId)) onRemoved();
   };
   const keep = (): void => {
     changes.clear();
@@ -166,6 +202,9 @@ export function RemoveLoginInUse({ client, loginId, name, onRemoved, onKeep }: R
             <li key={sentence}>• {sentence}</li>
           ))}
         </ul>
+        <p className="m-0 text-cell leading-base text-muted" data-login-remove-order="">
+          The runtimes are changed first. If the login then cannot be removed, that change stays.
+        </p>
         <ChangeApplyPanel
           machineName={machineName}
           authority={changes.authority}
@@ -208,7 +247,7 @@ export function RemoveLoginInUse({ client, loginId, name, onRemoved, onKeep }: R
       ) : (
         <>
           <p className="m-0 text-cell leading-base text-fg" data-login-remove-intro="">
-            {rows.length === 1 ? '1 runtime uses' : `${String(rows.length)} runtimes use`} {name}. Choose what happens
+            {rows.length === 1 ? '1 runtime uses' : `${String(rows.length)} runtimes use`} {shown}. Choose what happens
             to {rows.length === 1 ? 'it' : 'each'} before the login goes.
           </p>
           <ul className="m-0 flex list-none flex-col gap-3 p-0" data-login-remove-runtimes="">
@@ -216,31 +255,36 @@ export function RemoveLoginInUse({ client, loginId, name, onRemoved, onKeep }: R
               const targets = moveTargets(row, logins, loginId, sayLogin);
               const label = words.get(row.name)?.name ?? row.name;
               return (
-                <li key={row.name} className="flex min-w-0 flex-col gap-1" data-login-remove-runtime={row.name}>
+                <li key={row.id} className="flex min-w-0 flex-col gap-1" data-login-remove-runtime={row.name}>
                   <label htmlFor={`${selectId}-${row.name}`} className="text-cell font-semibold text-fg">
                     {label}
                   </label>
                   <SelectBox
                     id={`${selectId}-${row.name}`}
                     label={`What happens to ${label}`}
-                    value={keyOf(choices.get(row.name))}
+                    value={keyOf(choices.get(row.id))}
                     disabled={changes.busy}
                     onChange={value => {
                       changes.clear();
-                      setChoices(new Map(choices).set(row.name, choiceOf(value)));
+                      const next = new Map(choices);
+                      const choice = choiceOf(value);
+                      if (choice === undefined) next.delete(row.id);
+                      else next.set(row.id, choice);
+                      setChoices(next);
                     }}
                     options={[
                       { value: '', label: 'Choose…' },
                       ...targets.map(target => ({
                         value: `move:${target.id}`,
-                        label: `Move to ${target.name}${target.needsSignIn ? ' (needs sign-in)' : ''}`,
+                        label: `Move to ${target.name}`,
                       })),
                       { value: REMOVE_IT, label: 'Remove it too' },
                     ]}
                   />
                   {targets.length === 0 ? (
                     <span className="text-meta leading-base text-muted" data-login-remove-no-target="">
-                      No other login drives {row.harnessDisplayName ?? row.harness}.
+                      No other ready login drives {row.harnessDisplayName ?? row.harness}. You can remove it with this
+                      login.
                     </span>
                   ) : null}
                 </li>
@@ -263,10 +307,13 @@ export function RemoveLoginInUse({ client, loginId, name, onRemoved, onKeep }: R
             value={defaultPick}
             disabled={changes.busy}
             onChange={setNewDefault}
-            options={candidates.map(runtime => ({
-              value: runtime.name,
-              label: words.get(runtime.name)?.name ?? runtime.name,
-            }))}
+            options={[
+              { value: '', label: 'Choose…' },
+              ...candidates.map(runtime => ({
+                value: runtime.name,
+                label: words.get(runtime.name)?.name ?? runtime.name,
+              })),
+            ]}
           />
           {candidates.length === 0 ? (
             <span className="text-meta leading-base text-err" data-login-remove-no-default="">

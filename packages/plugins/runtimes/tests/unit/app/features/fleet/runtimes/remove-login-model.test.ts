@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 import {
-  firstChoice,
   losesDefault,
   moveTargets,
   removalChange,
   runtimesOnLogin,
+  stillFit,
 } from '../../../../../../app/features/fleet/runtimes/remove-login-model.ts';
 import { credential, runtime, withStatus } from '../account-support.ts';
 import { LoginListSchema } from '@ferretry/plugin-logins/contract';
@@ -25,37 +25,41 @@ describe('runtimesOnLogin', () => {
   });
 });
 
-describe('moveTargets and firstChoice', () => {
+describe('moveTargets', () => {
   const all = logins(
     credential({ id: 'gone' }),
     credential({ id: 'off', disabled: { source: 'login' } }),
     credential({ id: 'codex-x', harness: 'codex', harnesses: ['codex'] }),
     credential({ id: 'signed-out', ...withStatus('needs_sign_in') }),
+    credential({ id: 'due', ...withStatus('refresh_due') }),
+    credential({ id: 'checking', ...withStatus('checking') }),
     credential({ id: 'ready' }),
   );
   const targets = moveTargets(runtime({ name: 'r' }), all, 'gone', login => login.id);
 
-  it('keeps only other, switched-on logins of the same tool, marking one that needs sign-in', () => {
-    expect(targets.map(target => [target.id, target.needsSignIn])).toEqual([
-      ['signed-out', true],
-      ['ready', false],
-    ]);
+  it('keeps only other, switched-on, READY logins of the same tool', () => {
+    expect(targets.map(target => target.id)).toEqual(['ready']);
   });
 
-  it('preselects the first READY login, never one that needs sign-in, and nothing when none is ready', () => {
-    expect(firstChoice(targets)).toEqual({ kind: 'move', to: 'ready' });
-    expect(firstChoice(targets.filter(target => !target.ready))).toBeUndefined();
+  it('keeps a choice only while the runtime (by id) is still there and its target is still offered', () => {
+    const rows = [runtime({ name: 'a' }), runtime({ name: 'b' })];
+    const choices = new Map([
+      ['rt-a', { kind: 'move', to: 'ready' } as const],
+      ['rt-b', { kind: 'move', to: 'signed-out' } as const],
+      ['rt-gone', { kind: 'remove' } as const],
+    ]);
+    expect([...stillFit(rows, all, 'gone', choices, login => login.id).keys()]).toEqual(['rt-a']);
   });
 });
 
 describe('removalChange and losesDefault', () => {
   const rows = [runtime({ name: 'a' }), runtime({ name: 'b' })];
   const choices = new Map([
-    ['a', { kind: 'move', to: 'x' } as const],
-    ['b', { kind: 'remove' } as const],
+    ['rt-a', { kind: 'move', to: 'x' } as const],
+    ['rt-b', { kind: 'remove' } as const],
   ]);
 
-  it('sends moves, removals and the default in the one change', () => {
+  it('sends moves, removals and the default in the one change, by the runtimes’ names', () => {
     expect(removalChange('l', rows, choices, 'a')).toEqual({
       kind: 'credential.remove',
       id: 'l',
@@ -66,8 +70,8 @@ describe('removalChange and losesDefault', () => {
   });
 
   it('asks for a default only when the removed runtime was it', () => {
-    expect(losesDefault({ defaultRuntime: 'b' }, choices)).toBe(true);
-    expect(losesDefault({ defaultRuntime: 'a' }, choices)).toBe(false);
-    expect(losesDefault({ defaultRuntime: null }, choices)).toBe(false);
+    expect(losesDefault({ defaultRuntime: 'b' }, rows, choices)).toBe(true);
+    expect(losesDefault({ defaultRuntime: 'a' }, rows, choices)).toBe(false);
+    expect(losesDefault({ defaultRuntime: null }, rows, choices)).toBe(false);
   });
 });

@@ -1191,9 +1191,38 @@ export class FleetCatalogService {
       Object.keys(change.switchRuntimes ?? {}).length > 0 ||
       (change.removeRuntimes?.length ?? 0) > 0 ||
       change.defaultRuntime !== undefined;
-    if (moves) return await this.#stagePlan(reading, change);
+    if (moves) {
+      await this.#refuseUnusableTargets(change);
+      return await this.#stagePlan(reading, change);
+    }
     await this.#derive(reading, change);
     return undefined;
+  }
+
+  /**
+   * A runtime moved to a login that is switched off or needs a sign-in would launch with nothing to run on, so the
+   * move is refused, in a sentence, before anything is written. A login this list cannot show is left to the plan.
+   */
+  async #refuseUnusableTargets(change: LoginRemoval): Promise<void> {
+    const targets = [...new Set(Object.values(change.switchRuntimes ?? {}))];
+    if (targets.length === 0) return;
+    const logins = (await this.deps.credentials.list()).logins;
+    for (const to of targets) {
+      const login = logins.find(candidate => candidate.id === to);
+      if (login === undefined) continue;
+      if (login.disabled !== undefined) {
+        throw new FleetCatalogRefusal(
+          'fleet_change_refused',
+          `login ${to} is switched off. Pick a login that is on, or switch it on first.`,
+        );
+      }
+      if (login.status.word === 'needs_sign_in') {
+        throw new FleetCatalogRefusal(
+          'fleet_change_refused',
+          `login ${to} needs a sign-in. Sign it in first, or pick a login that is ready.`,
+        );
+      }
+    }
   }
 
   /** The catalogue rows of the runtimes on the login, read from the model as the change leaves it (a switch-off shows as blocked). */

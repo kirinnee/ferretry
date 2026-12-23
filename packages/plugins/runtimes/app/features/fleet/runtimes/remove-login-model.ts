@@ -11,15 +11,15 @@ import type { AccountChange, MachineView, RuntimeView } from '../../../../contra
 /** One runtime's choice: move it to another login, or remove it with this one. */
 export type RuntimeChoice = { readonly kind: 'move'; readonly to: string } | { readonly kind: 'remove' };
 
-/** A login a runtime could move to. */
+/** A login a runtime could move to: same tool, switched on and ready. */
 interface MoveTarget {
   readonly id: string;
   /** The login in the words the Logins page says it. */
   readonly name: string;
-  /** It must be signed in before the moved runtime can start: marked, never hidden. */
-  readonly needsSignIn: boolean;
-  readonly ready: boolean;
 }
+
+/** The choices, by the runtime's stable id: a name can be given to another runtime between the read and the press. */
+export type Choices = ReadonlyMap<string, RuntimeChoice>;
 
 /** The runtimes the person set up on this login (a runtime Ferretry made from it by itself goes with it, unasked). */
 export const runtimesOnLogin = (login: LoginView, runtimes: readonly RuntimeView[]): readonly RuntimeView[] => {
@@ -28,7 +28,7 @@ export const runtimesOnLogin = (login: LoginView, runtimes: readonly RuntimeView
   return runtimes.filter(runtime => names.has(runtime.name));
 };
 
-/** Logins that drive the same tool as this runtime, switched on, other than the one going. */
+/** Logins that drive the same tool as this runtime, switched on and READY, other than the one going. One that needs a sign-in, is being checked or is due a refresh is never offered. */
 export const moveTargets = (
   runtime: RuntimeView,
   logins: readonly LoginView[],
@@ -36,53 +36,66 @@ export const moveTargets = (
   said: (login: LoginView) => string,
 ): readonly MoveTarget[] =>
   logins
-    .filter(login => login.id !== removing && login.disabled === undefined && login.harnesses.includes(runtime.harness))
-    .map(login => ({
-      id: login.id,
-      name: said(login),
-      needsSignIn: login.status.word === 'needs_sign_in',
-      ready: login.status.word === 'ready',
-    }));
+    .filter(
+      login =>
+        login.id !== removing &&
+        login.disabled === undefined &&
+        login.status.word === 'ready' &&
+        login.harnesses.includes(runtime.harness),
+    )
+    .map(login => ({ id: login.id, name: said(login) }));
 
-/** The first ready login; with none ready, nothing is chosen and the person must pick. */
-export const firstChoice = (targets: readonly MoveTarget[]): RuntimeChoice | undefined => {
-  const first = targets.find(target => target.ready);
-  return first === undefined ? undefined : { kind: 'move', to: first.id };
-};
+/** Choices that still fit after a fresh read: the runtime is still on the login (same id), a move's target is still offered. */
+export const stillFit = (
+  rows: readonly RuntimeView[],
+  logins: readonly LoginView[],
+  removing: string,
+  choices: Choices,
+  said: (login: LoginView) => string,
+): Choices =>
+  new Map(
+    rows.flatMap(row => {
+      const choice = choices.get(row.id);
+      if (choice === undefined) return [];
+      if (choice.kind === 'move' && !moveTargets(row, logins, removing, said).some(target => target.id === choice.to))
+        return [];
+      return [[row.id, choice] as const];
+    }),
+  );
 
-/** The runtimes the choices remove. */
-const removedBy = (choices: ReadonlyMap<string, RuntimeChoice | undefined>): readonly string[] =>
-  [...choices].flatMap(([name, choice]) => (choice?.kind === 'remove' ? [name] : []));
+/** The runtimes the choices remove, by name. */
+const removedBy = (rows: readonly RuntimeView[], choices: Choices): readonly string[] =>
+  rows.filter(row => choices.get(row.id)?.kind === 'remove').map(row => row.name);
 
 /** The machine's default runtime goes with the removal: another default is asked for. */
 export const losesDefault = (
   machine: Pick<MachineView, 'defaultRuntime'> | null,
-  choices: ReadonlyMap<string, RuntimeChoice | undefined>,
-): boolean => machine?.defaultRuntime != null && removedBy(choices).includes(machine.defaultRuntime);
+  rows: readonly RuntimeView[],
+  choices: Choices,
+): boolean => machine?.defaultRuntime != null && removedBy(rows, choices).includes(machine.defaultRuntime);
 
 /** Runtimes that could become the new default: every one the removal leaves. */
 export const defaultCandidates = (
   runtimes: readonly RuntimeView[],
-  choices: ReadonlyMap<string, RuntimeChoice | undefined>,
-): readonly RuntimeView[] => runtimes.filter(runtime => !removedBy(choices).includes(runtime.name));
+  rows: readonly RuntimeView[],
+  choices: Choices,
+): readonly RuntimeView[] => runtimes.filter(runtime => !removedBy(rows, choices).includes(runtime.name));
 
 /** Every runtime has a choice (when none is open, nothing is left to decide). */
-export const allChosen = (
-  rows: readonly RuntimeView[],
-  choices: ReadonlyMap<string, RuntimeChoice | undefined>,
-): boolean => rows.every(row => choices.get(row.name) !== undefined);
+export const allChosen = (rows: readonly RuntimeView[], choices: Choices): boolean =>
+  rows.every(row => choices.get(row.id) !== undefined);
 
 /** The one change the choices make. */
 export const removalChange = (
   loginId: string,
   rows: readonly RuntimeView[],
-  choices: ReadonlyMap<string, RuntimeChoice | undefined>,
+  choices: Choices,
   defaultRuntime: string | undefined,
 ): AccountChange => {
   const switchRuntimes: Record<string, string> = {};
   const removeRuntimes: string[] = [];
   for (const row of rows) {
-    const choice = choices.get(row.name);
+    const choice = choices.get(row.id);
     if (choice?.kind === 'move') switchRuntimes[row.name] = choice.to;
     else if (choice?.kind === 'remove') removeRuntimes.push(row.name);
   }

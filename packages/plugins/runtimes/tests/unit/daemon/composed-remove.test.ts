@@ -132,4 +132,40 @@ describe('credential.remove with a move through the composed daemon', () => {
     expect(after).not.toContain('claude-extra');
     expect(after).toContain('claude-spare');
   });
+
+  it('refuses, in a sentence and before anything is written, a move to a login that needs a sign-in or is off', async () => {
+    const signedOut = {
+      word: 'needs_sign_in',
+      label: 'Sign in',
+      reason: 'not_signed_in',
+      explanation: 'Not signed in.',
+      lastCheckInconclusive: false,
+    } as const;
+    for (const [overrides, said] of [
+      [{ status: signedOut }, 'needs a sign-in'],
+      [{ disabled: { source: 'login' } }, 'is switched off'],
+    ] as const) {
+      const host = await compose(
+        () => ownerStanding(),
+        [
+          sampleLogin('claude-you', { store: 'ferretry' }),
+          sampleLogin('claude-spare', { store: 'ferretry', ...overrides } as never),
+        ],
+        true,
+      );
+      const staged = await host.request('POST', '/v1/runtimes/proposals', {
+        body: {
+          change: {
+            kind: 'credential.remove',
+            id: 'claude-you',
+            switchRuntimes: { 'claude-default': 'claude-spare' },
+            removeRuntimes: ['claude-extra'],
+          },
+        },
+      });
+      expect(staged.status).not.toBe(200);
+      expect(JSON.stringify(staged.json())).toContain(said);
+      expect(await names(host)).toContain('claude-extra');
+    }
+  });
 });
