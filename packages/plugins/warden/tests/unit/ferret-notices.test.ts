@@ -64,6 +64,28 @@ describe('the open notices about ferrets', () => {
     expect(await agenda.openFerretNotices()).toHaveLength(2);
   });
 
+  test('should leave out one the owner snoozed, and keep one that rests on somebody else', async () => {
+    const { asks } = rig();
+    const agenda = (waiting: string) =>
+      new AsksWardenAgenda(
+        new Proxy(asks, {
+          get: (target, property) => {
+            const value = Reflect.get(target, property) as (...args: unknown[]) => Promise<{ rows: object[] }>;
+            if (property !== 'find') return typeof value === 'function' ? value.bind(target) : value;
+            return async (...args: unknown[]) => {
+              const page = await value.apply(target, args);
+              return { ...page, rows: page.rows.map(row => ({ ...row, waiting })) };
+            };
+          },
+        }),
+        new NoticeEntries(),
+      );
+    await agenda('owner').notice('zoe', { sourceRef: 'warden-dialog:d1', subject: 'Zoe waits', ...words });
+    expect(await agenda('owner').openFerretNotices()).toHaveLength(1);
+    expect(await agenda('ferret').openFerretNotices()).toHaveLength(1);
+    expect(await agenda('snoozed').openFerretNotices()).toEqual([]);
+  });
+
   test('should throw, never say none, when Asks cannot be read', async () => {
     const { asks } = rig();
     const agenda = new AsksWardenAgenda(refusingFinds(asks), new NoticeEntries());

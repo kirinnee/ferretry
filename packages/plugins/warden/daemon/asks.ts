@@ -589,7 +589,9 @@ export class AsksWardenAgenda implements WardenAgendaPort {
       await Promise.all(FERRET_KEYS.map(async keyPrefix => await findAll(this.asks, { keyPrefix, state: ['open'] })))
     )
       .flat()
-      .filter(row => row.type === 'notice' && row.about.kind === 'ferret' && row.about.ref !== undefined)
+      // One he snoozed is quiet because he said so, until it comes back; any other open one is said.
+      .filter(row => row.type === 'notice' && row.waiting !== 'snoozed')
+      .filter(row => row.about.kind === 'ferret' && row.about.ref !== undefined)
       .sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id))
       .slice(0, FERRET_NOTICES_MAX);
     return await Promise.all(
