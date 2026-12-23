@@ -2,7 +2,7 @@
  * THE PHONE'S FERRET LIST KEEPS ITS PLACE (23 Dec 2026): `/d/ws/ferrets` at 390x844 with 45 fake ferrets, in a real browser over the REAL app
  * (`fixtures/mobile-scene.tsx`, `?crowd=40` adds the ferrets, `scroll=real` gives the shell the tab's real scroll memory; a scene
  * keeps none otherwise). Scroll far down the list, open a chat, come back, and the same row stands at the same place:
- *   - by the Ferrets tab on the screen (a NEW history entry, which used to start at the top),
+ *   - by the screen's own way (Menu, then the Ferrets place in the drawer),
  *   - by the browser's Back,
  *   - a chat opened from a link has no place to come back to: the list starts at the top, no error,
  *   - the list changed meanwhile (the stored number points at other rows): the ferret the reader was just in is brought into sight.
@@ -78,10 +78,16 @@ const toChat = async (tab: Page, ferret: string): Promise<void> => {
 };
 
 const LIST = '/d/ws/ferrets?crowd=40&theme=studio-light&scroll=real';
-const TAB = '[data-slot="bottom"] a[href$="/ferrets"]';
+
+/** The screen's own way from a chat to the list: the Menu button, then the Ferrets place in the drawer (a chat draws no bottom bar). */
+const viaMenu = async (tab: Page): Promise<void> => {
+  await tab.click('button[data-chat-menu]');
+  await tab.waitForSelector('.fy-drawer--overlay');
+  await tab.locator('.fy-drawer--overlay a[href$="/ferrets"]').first().click();
+};
 
 describe('the phone list keeps its place after a chat', () => {
-  it.concurrent('comes back by the Ferrets tab on the screen to the same row, at the same place', async () => {
+  it.concurrent('comes back by the Menu and the Ferrets place on the screen to the same row, at the same place', async () => {
     const { tab, problems, close } = await open(LIST);
     try {
       await ready(tab);
@@ -89,7 +95,7 @@ describe('the phone list keeps its place after a chat', () => {
       const before = await place(tab);
       expect(before.top, 'the list really scrolled').toBeGreaterThan(500);
       await toChat(tab, before.first ?? '');
-      await tab.locator(TAB).first().click();
+      await viaMenu(tab);
       await ready(tab);
       await tab.evaluate(() => new Promise(done => setTimeout(done, 900)));
       const after = await place(tab);
@@ -126,7 +132,7 @@ describe('the phone list keeps its place after a chat', () => {
     try {
       await tab.waitForSelector('[data-composer-send]', { timeout: 30_000 });
       await settled(tab, { within: 30_000 });
-      await tab.locator(TAB).first().click();
+      await viaMenu(tab);
       await ready(tab);
       await tab.evaluate(() => new Promise(done => setTimeout(done, 900)));
       expect((await place(tab)).top, 'a first visit starts at the top').toBe(0);
