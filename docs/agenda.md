@@ -1454,28 +1454,33 @@ its task, `&F12`), and the machine. A row whose item is about a different task t
     failed unsnooze loses nothing.
   - **Keys and focus.** The wide-screen run keys keep working after an advance. When focus was in the composer that went,
     it lands on the next item's frame — never on a removed node; reduced motion drops the fly-off as everywhere.
-- **The open items are a deck**, on a phone and a wide screen alike. Swipe with a finger — from the item's head or its
-  who-and-what line; the body scrolls — or press the arrow keys. **Only touch swipes, on every screen size** (decided by
-  the gesture's `pointerType`, never by width): a mouse or trackpad drag never swipes or pulls down anywhere — Inbox
-  items, Answer quickly, the side-panel items — and stays the reader selecting text; a mouse uses the buttons and keys:
-  - **← ↑ →** send the item's answers, which mean the same everywhere (the deck, the item, the item view, what the
-    CLI prints): a row of options is in the **options list's order** — the first ←, the second ↑, the third →
-    (two options: ← and →) — wherever the recommendation sits. **Yes and No have one fixed place: No ←, Yes →**,
-    whichever order the ferret listed them in and whatever its kind (`yesno`, or a two-way `choice` of Yes and No),
-    as a gate is Not good ← · Done →: the forward answer on the right. The row, the docked row, a task ask's own answer,
-    the deck's swipes and keys, a form's yes/no field and the CLI's `answers: ← No · → Yes` all read it from one rule
-    in `@ferretry/protocol` (`yesNoOrder`);
-  - **↓ is Skip**, everywhere an item swipes (the deck, the chat dock, the item's top bar and answer row, the ↓ key,
-    and the to-test and task-panel items): it moves on to the next one; nothing is sent, nothing is dismissed and
-    the item stays open. A single mis-swipe can therefore never close an item.
-  - **Not needed is a button, or the far side of the compass** (below) — never a plain swipe. It is a button in the open
-    item's ⋯ menu, into the same undo window as any answer. A notice has no Not needed
-    (it is cleared, not dismissed). The item's › also skips.
-
-  A held drag is stamped with what letting go would do (there is no hint line under the item); an item pulled down shows
-  "Skip" on the ground it uncovers, in the to-test rows' style. Every answer
-  goes into the same undo window as a tap. Reduced motion (the OS preference or Settings › Appearance › Motion) drops
-  the fly-off and the spring.
+- **Sort quickly is a deck**, for Inbox and for Requests alike (it replaces version 4's "Answer quickly" and its
+  compass; the older rule that every item swipes in place is gone). A **Sort quickly** button sits at the top of each place and
+  is hidden when nothing is open. It opens the deck over the place: the place's heading and tabs give way to it, ONE item at a
+  time, "3 of 12", an X back to the list. It adds no route, view, event or schema: the deck is only app code over the same asks.
+  - **Each item is shown as its own ask page**: same parts, same buttons, same real message box (Background folded). The deck draws no
+    second ask. Every option is the same size, one under the other, the pick only a small badge.
+  - **Order**: most urgent first, then the one waiting longest, the same for Inbox and Requests. The list is taken once when the
+    deck opens, from the rows of the SAME place and filter; an item answered, put off or closed elsewhere drops out, one raised since
+    waits for **All sorted**, which offers it.
+  - **A swipe never answers.** Touch only (the gesture's `pointerType`, never the width: a mouse uses the buttons). **Left is Skip**:
+    nothing is sent, the item stays open, the next item. **Right is Later**: the page's own snooze, sent at once, to tomorrow 9:00 in the
+    device's own time zone; the bar then says "Back at 9:00 AM tomorrow · Change · Undo" until the next act. Change offers 1 hour, 4 hours,
+    Tomorrow 9 AM and the device's own date and time; Undo brings the item back (an unsnooze). A refused Later brings the item back
+    with the machine's sentence; one nobody knows arrived says so and brings it back. On a wide screen ← and → do the same,
+    read on the deck's own surface: not a repeat, not in a field, not under a menu or dialog. Up and down only scroll. The item
+    moves with the finger and the ground it uncovers says what letting go does. A swipe works on EVERY item (an approval, a form too):
+    it sends no answer. Where the machine takes no Later (a notice, an agenda round that is not a choice or a got-it) the right
+    swipe springs back and says "Only Skip here". A drag never starts on a button or a field and never takes the page's own
+    scrolling; an item rewritten while the finger was down is not put off and says "This changed. Look again.". Words in the message box
+    stay there for Skip and Later (the page keeps drafts on this device); they never travel with a Later.
+  - **An answer is only pressed**, on the page, and goes out at once through the page's own path. When the machine has it the item
+    leaves by itself, the bar says "With your ferret: <the answer>" and the next item comes. Refused or unknown: the item stays,
+    with the page's own sentence. The page's own Skip is the same Skip as left; "Not needed" closes (its own "close it?" step).
+  - **What a swipe does** comes from one small object (`features/deck/deck-actions.ts`: left, right, the default time), so a setting
+    can replace it later. The times are one pure function each (`later-times.ts`).
+  - **Reduced motion** (the system's or Settings › Appearance › Motion) keeps the item still and shows what letting go does above it.
+    Focus lands on the next item. Escape on All sorted goes back to the list. X goes back to the list: nothing waits in the deck.
 
 - **A machine whose boards could not be read says so on its own line, and why** — "Couldn't read 3 items on Liftoff
   EC2 — the machine hit an error. Trying again." The reason is the last failed read's: `the machine hit an error` (a
@@ -1506,25 +1511,6 @@ Ferrets and Find filters keep, never a total taken before they applied.
   record and a task to test — names the **root of the conversation's lineage**, found client-side by walking
   `SessionConfig.parent` through the session list the app already holds (a parent that is gone ends the walk at the
   topmost session that is held; a loop ends where it repeats). Find also matches the sub-ferret's own words.
-
-### The compass
-
-Every item — a question, a gate, a notice — has a second swipe layer. Pull **down** past the Skip threshold and **keep the
-pointer down**: a small compass opens on the ground the item uncovers, and where the pointer goes from there is what
-letting go does:
-
-- **↓ (let go)** is Skip, unchanged: the plain swipe down never reaches the compass.
-- **↓ ←** is Skip too, the left arm of the compass.
-- **↓ →** is **Not needed**: the item is dismissed into the undo window, and **Undo** (about five seconds, the toast every
-  answer gets) really un-dismisses it — nothing is sent while the window is open.
-- **↓ ↓** is **Snooze**, and going further down shows the three lengths — **↓↓↓ 1 h / 4 h / 1 day**, one per column;
-  letting go over one snoozes the item until then, into the same undo window.
-- Pulling back up, or letting go before the threshold, cancels: the item springs back and nothing happens.
-
-A swipe down is therefore never destructive without Undo. The choices are a pure state machine
-(`agenda-compass.ts`: a drag path in, an intent out), so the thresholds are tested without a pointer. Nothing depends on the
-gesture: behind every open item's ⋯ are plain buttons — **Skip** and **Not needed** — and **Snooze** (1 h / 4 h /
-tomorrow / custom); the arrow keys are unchanged. Snooze is offered in the compass and in the menu alike. The touch rules stay: a drag never starts on a control, and the direction locks on its first move.
 
 ### Task asks in the Inbox
 

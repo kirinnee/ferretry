@@ -93,6 +93,8 @@ export interface AskNeedProps {
   /** The version on screen: "Close it without an answer?" is only ever asked about these words. */
   readonly version?: number | undefined;
   readonly later?: readonly AskLater[];
+  /** Sort quickly: every option is the same size, one under the other, the pick only a small badge (a short Yes / No row too). */
+  readonly equal?: boolean | undefined;
   /** One line under the options: what to type first, that it was sent, or the machine's refusal. */
   readonly note?: ReactNode;
 }
@@ -110,13 +112,14 @@ export function AskNeed({
   onNotNeeded,
   version = 0,
   later = [],
+  equal = false,
   note,
 }: AskNeedProps) {
   /** "Not needed" was pressed on this version: the item is closed by the next press, and a rewrite takes the question away. */
   const [sureOf, setSureOf] = useState<number | null>(null);
   const sure = onNotNeeded !== undefined && !disabled && sureOf === version;
   /** Answers that say what they mean are a list, one under the other; bare ones (Yes, No) stay on one row. */
-  const listed = choices.some(choice => choice.detail !== undefined) || choices.length > 3;
+  const listed = equal || choices.some(choice => choice.detail !== undefined) || choices.length > 3;
   return (
     <section aria-label="What I need from you" className="fy-ask-need" data-ask-answer="">
       <div className="fy-ask-part__head">
