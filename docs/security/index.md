@@ -5,6 +5,7 @@
 [How Ferretry keeps your machines safe](../security.md) is the short page. Each page below declares one topic in full.
 
 - [What a compressed agenda answer's size can say](agenda-answer-size.md): Agenda lists are compressed, so their size depends on their words; what is kept out and what is accepted.
+- [Faces: a front of the app written by a ferret](faces.md): A ferret's code draws the whole front of your app: what holds it, what it is told, what this device keeps, and what is not protected.
 - [What this device keeps of what you answered](held-answers.md): Answers and chat messages kept until the machine has them; not encrypted.
 - [The Board's held pages on this device](held-board.md): The Board's lane pages, lane counts and one task's read held on this device, and why that may be held.
 - [The chat's held tail on this device](held-chat-tail.md): The chat's transcript tail, send ledger and queue held on this device.
