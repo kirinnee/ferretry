@@ -10,6 +10,7 @@ import type {
   LocalUpdateHealth,
 } from '../daemon/ports.ts';
 import { launchdThrottled, servesOutsideSupervisor } from '../daemon/probe.ts';
+import { movedPortLine, portTakenSentence, type RestartFacts, restartBindOf } from '../daemon/restart-bind.ts';
 import { decideShutdown, defaultShutdownPolicy } from '../daemon/readiness.ts';
 import { UnsupportedServiceManagerError } from '../daemon/supervisor.ts';
 import type { IClockPort, IDaemonOutput, InstalledDaemonBinary } from './machine.ts';
@@ -28,6 +29,10 @@ export interface UpdateLifecycleDeps {
   executable(path: string): boolean;
   health(): Promise<LocalUpdateHealth | undefined>;
   verifyIsolated(path: string, version: string, timeoutMs: number): Promise<void>;
+  /** Where a direct daemon binds, read before it is stopped (the same read `fy daemon restart` makes). Absent: today's start. */
+  readonly restartFacts?: () => Promise<RestartFacts>;
+  /** Whether nothing holds `port` on `host` right now. Absent: not asked. */
+  readonly portFree?: (host: string, port: number) => Promise<boolean>;
 }
 
 export class UpdateLifecycle implements IUpdateLifecyclePort {
@@ -67,9 +72,24 @@ export class UpdateLifecycle implements IUpdateLifecyclePort {
         if (servesOutsideSupervisor(await service.inspect(), health)) await this.#stop(this.deps.direct, health);
         await service.restartInPlace(daemon.path);
       } else {
+        // The update and its rollback restart a direct daemon on the port it had, exactly as `fy daemon restart` does.
+        const bind =
+          owner === this.deps.direct && this.deps.restartFacts !== undefined
+            ? restartBindOf(await this.deps.restartFacts(), health?.pid)
+            : undefined;
+        if (bind?.refusal !== undefined) throw new Error(bind.refusal);
+        if (bind?.movesFrom !== undefined && bind.port !== undefined && this.deps.portFree !== undefined) {
+          if (!(await this.deps.portFree(bind.host, bind.port.value)))
+            throw new Error(portTakenSentence(this.deps.layout.daemonName, bind));
+        }
+        const moved = bind === undefined ? undefined : movedPortLine(this.deps.layout.daemonName, bind);
+        if (moved !== undefined) this.deps.out.warn(moved);
         if (!(await this.#bringDown(owner, health)))
           this.deps.out.warn(`${this.deps.layout.daemonName} was not running; starting it`);
-        await owner.start(daemon.path);
+        await owner.start(
+          daemon.path,
+          bind === undefined ? undefined : { environment: bind.environment, argv: bind.argv },
+        );
       }
     });
   }

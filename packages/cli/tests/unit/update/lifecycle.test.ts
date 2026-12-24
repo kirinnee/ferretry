@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { resolveDaemonLayout } from '../../../src/lib/daemon/layout.ts';
 import type {
+  DetachedLaunch,
   IDaemonProcessPort,
   IServiceFilePort,
   IStateHomeClaimPort,
@@ -8,6 +9,7 @@ import type {
   LocalUpdateHealth,
 } from '../../../src/lib/daemon/ports.ts';
 import { DirectSupervisor, LaunchdSupervisor, SystemdSupervisor } from '../../../src/lib/daemon/supervisor.ts';
+import type { RestartFacts } from '../../../src/lib/daemon/restart-bind.ts';
 import { UpdateLifecycle } from '../../../src/lib/update/lifecycle.ts';
 import { CapturedOutput, SteppingClock } from './support.ts';
 
@@ -18,6 +20,10 @@ interface HarnessOptions {
   readonly nix?: Partial<INixGcRootPort>;
   /** How many signals the daemon ignores before it goes down. */
   readonly ignoreSignals?: number;
+  /** What a restart knows about where a direct daemon binds. */
+  readonly facts?: RestartFacts;
+  /** Something else holds the port a restart would move to. */
+  readonly portTaken?: boolean;
 }
 
 function harness(platform: 'linux' | 'darwin', options: HarnessOptions = {}) {
@@ -36,6 +42,7 @@ function harness(platform: 'linux' | 'darwin', options: HarnessOptions = {}) {
   const disk = new Map<string, string>();
   const ran: string[][] = [];
   const signals: number[] = [];
+  const launches: DetachedLaunch[] = [];
   let current: LocalUpdateHealth | undefined = { protocol: 1, version: '5.0.0', pid: 4321 };
   let serves = true;
   let ignored = options.ignoreSignals ?? 0;
@@ -59,7 +66,8 @@ function harness(platform: 'linux' | 'darwin', options: HarnessOptions = {}) {
         current = { protocol: 1, version: '5.0.1', pid: 4322 };
       return { code: 0, stdout: `LoadState=loaded\nActiveState=active\nMainPID=${current?.pid ?? 0}`, stderr: '' };
     },
-    spawnDetached: async () => {
+    spawnDetached: async launch => {
+      launches.push(launch);
       current = { protocol: 1, version: '5.0.1', pid: 4322 };
       return { pid: 4322 };
     },
@@ -121,12 +129,19 @@ function harness(platform: 'linux' | 'darwin', options: HarnessOptions = {}) {
     verifyIsolated: async (path, version, timeoutMs) => {
       ran.push([path, version, String(timeoutMs)]);
     },
+    ...(options.facts === undefined
+      ? {}
+      : {
+          restartFacts: async () => options.facts as RestartFacts,
+          portFree: async () => options.portTaken !== true,
+        }),
   });
   return {
     layout,
     disk,
     ran,
     signals,
+    launches,
     service,
     out,
     lifecycle,
@@ -270,4 +285,52 @@ test('an install gives up, starting nothing, when the orphan daemon never goes d
   );
   expect(h.ran.filter(argv => argv.includes('bootstrap'))).toEqual([]);
   expect(h.releases()).toBe(h.locks.length);
+});
+
+const FACTS = { shellPort: undefined, homePort: undefined } as const;
+const DIRECT = { withoutService: true } as const;
+
+test('an update or rollback restarts a direct daemon on the port it had, like fy daemon restart', async () => {
+  const h = harness('linux', {
+    ...DIRECT,
+    facts: { ...FACTS, recorded: { host: '127.0.0.1', port: 7873, pid: 4321 } },
+  });
+  await h.lifecycle.restart();
+  expect(h.launches[0]?.argv).toEqual(['/fake/bin/fyd', '--port', '7873']);
+  expect('FY_PORT' in (h.launches[0]?.environment ?? {})).toBe(false);
+});
+
+test('a direct daemon on the daemon’s own default is restarted exactly as before', async () => {
+  const h = harness('linux', {
+    ...DIRECT,
+    facts: { ...FACTS, recorded: { host: '127.0.0.1', port: 7457, pid: 4321 } },
+  });
+  await h.lifecycle.restart();
+  expect('FY_PORT' in (h.launches[0]?.environment ?? {})).toBe(false);
+  expect(h.launches[0]?.argv).toEqual(['/fake/bin/fyd']);
+});
+
+test('a restart that moves to a taken port stops nothing: the old daemon keeps serving', async () => {
+  const h = harness('linux', {
+    ...DIRECT,
+    portTaken: true,
+    facts: { shellPort: '9000', homePort: undefined, recorded: { host: '127.0.0.1', port: 7873, pid: 4321 } },
+  });
+  await expect(h.lifecycle.restart()).rejects.toThrow('port 9000 (named by FY_PORT in this shell) is already in use');
+  expect(h.signals).toEqual([]);
+  expect(h.launches).toEqual([]);
+  expect(h.health()?.pid).toBe(4321);
+});
+
+test('a service-managed restart is untouched by what a direct one keeps', async () => {
+  const h = harness('linux', {
+    portTaken: true,
+    facts: { shellPort: '9000', homePort: 9100, recorded: { host: '0.0.0.0', port: 7873, pid: 4321 } },
+  });
+  await h.service.install('/fake/bin/old-fyd');
+  h.ran.length = 0;
+  await h.lifecycle.restart();
+  expect(h.launches).toEqual([]);
+  expect(h.ran.some(argv => argv.includes('restart'))).toBe(true);
+  expect(h.out.text).not.toContain('->');
 });

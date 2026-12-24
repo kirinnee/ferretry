@@ -17,7 +17,8 @@ import { PlainProgress } from '../../lib/update/progress.ts';
 import type { DaemonUpdaterDeps } from '../../lib/update/updater.ts';
 import { executable } from '../daemon/executable.ts';
 import { ServingSchema } from '../daemon/health.ts';
-import { readDaemonRunDocument, readHomePort } from '../daemon/run-file.ts';
+import { portIsFree } from '../daemon/port-free.ts';
+import { readDaemonRunDocument, readHomePort, readRestartFacts } from '../daemon/run-file.ts';
 import { FileDaemonLifecycleLock } from '../daemon/lifecycle-lock.ts';
 import { NixStoreGcRoot } from '../daemon/nix-gc-root.ts';
 import { BunDaemonProcess } from '../daemon/process.ts';
@@ -133,6 +134,8 @@ export function buildUpdateMachine(
     executable,
     verifyIsolated: (path, version, timeoutMs) =>
       verifyIsolatedDaemon(path, version, timeoutMs, environment.PATH ?? ''),
+    restartFacts: () => readRestartFacts(environment, inputs.home),
+    portFree: portIsFree,
     health: async () => {
       try {
         // Always this home's own listener, as the kernel recorded it. FY_URL may name a forwarded or remote daemon.
