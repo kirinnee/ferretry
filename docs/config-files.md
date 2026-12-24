@@ -300,7 +300,9 @@ that is not there). Three rules, in order:
 What is in effect is recorded in the state home (`state/config-accepted.json`), file by file with its text,
 so a last good version survives a restart and a confirmed loosening is not asked about again. A missing or
 unreadable record reads as empty — every file judged against the defaults — which holds back any loosening
-until it is confirmed again.
+until it is confirmed again. **That includes every login file and `limits.yaml`: with the record lost, no ferret starts
+until the owner allows the login.** `fy config status` lists what waits, one item each; `fy config confirm` (or Allow on
+the request on Settings › Runtimes) puts a file back in effect.
 
 **One bad file stops nothing else; the version in effect decides.** A login file that waits for the owner (a hand edit that
 loosens it) or has a mistake goes on giving the version in effect — the old one while an edit waits, the last good one while it
