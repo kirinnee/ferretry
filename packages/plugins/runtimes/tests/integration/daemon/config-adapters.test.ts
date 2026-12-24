@@ -372,8 +372,19 @@ describe('the model in effect over Runtimes’ files', () => {
     expect((await files.inEffect()).evaluation.fleetRevision).toBe(loaded.evaluation.fleetRevision);
   });
 
+  it('sets aside the one runtime whose profile is not there, and reads everything else', async () => {
+    const { port } = await world({ ...BASE, 'runtimes/r.yaml': 'login: claude-you\nprofile: nope\n' });
+
+    const loaded = await adapter(port).load();
+
+    const model = modelOf(loaded);
+    expect(Object.keys(model.runtimes).toSorted()).toEqual(['claude-default', 'r']);
+    expect(model.runtimes.r?.refused).toBe('Its profile nope does not exist any more. Pick another profile.');
+    expect(model.runtimes['claude-default']?.refused).toBeUndefined();
+  });
+
   it('refuses files that do not fit together, naming the rule and never a value', async () => {
-    const { port } = await world({ 'runtimes/r.yaml': 'login: claude-you\nprofile: nope\n' });
+    const { port } = await world({ ...BASE, 'runtimes/r.yaml': 'login: claude-you\nprofile: default\nharness: codex\n' });
 
     const act = adapter(port).load();
 

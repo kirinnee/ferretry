@@ -934,7 +934,10 @@ export const AccountModelSchema = z
           path: ['runtimes', name, 'harness'],
         });
       }
-      if (model.profiles[runtime.profile] === undefined) {
+      // The one runtime the files left on a profile that is not there (or cannot be used) is read SET ASIDE: it carries its
+      // own sentence (`refused`, in memory only), so the files' fault is said and the rest of the machine goes on. Every other
+      // runtime, and every runtime a change would write, is judged strictly.
+      if (model.profiles[runtime.profile] === undefined && runtime.refused === undefined) {
         push({
           code: 'custom',
           message: `runtime "${name}" uses unknown profile "${runtime.profile}" (profiles: ${listOf(Object.keys(model.profiles))})`,

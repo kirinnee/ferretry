@@ -317,6 +317,61 @@ const builtIn = (kind: ProfileComponentKind, kits: RuntimesFiles['kits']): Reado
   kind === 'instructions' || kind === 'settings' ? builtinComponents(kits)[kind] : {};
 
 /**
+ * The profiles that cannot be used, each with the one phrase of why (names and rules, never a value): a layer names a base profile
+ * or a component that is not there, the bases lead back to the profile itself, or a base it builds on is itself one of these. They
+ * are the files' own problem (a profile deleted by hand, a typo), and ONE of them must not take the whole machine down.
+ */
+function unusableProfiles(
+  profiles: ReadonlyMap<string, ProfileFile>,
+  components: Readonly<Record<string, Readonly<Record<string, unknown>>>>,
+): ReadonlyMap<string, string> {
+  const names = [...profiles.keys()].toSorted((left, right) => left.localeCompare(right));
+  const basesOf = (name: string): readonly string[] =>
+    (profiles.get(name)?.contents ?? []).flatMap(layer => {
+      const reference = parseLayerReference(layer);
+      return reference?.kind === 'profile' && profiles.has(reference.name) ? [reference.name] : [];
+    });
+  const reachedFrom = (name: string): ReadonlySet<string> => {
+    const reached = new Set<string>();
+    const pending = [name];
+    for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+      for (const base of basesOf(next)) {
+        if (reached.has(base)) continue;
+        reached.add(base);
+        pending.push(base);
+      }
+    }
+    return reached;
+  };
+  const own = new Map<string, string>();
+  for (const name of names) {
+    for (const layer of profiles.get(name)?.contents ?? []) {
+      const reference = parseLayerReference(layer);
+      if (reference === undefined) continue;
+      if (reference.kind === 'profile' && !profiles.has(reference.name)) {
+        own.set(name, `names the base profile ${reference.name}, which does not exist`);
+        break;
+      }
+      if (reference.kind === 'component' && components[reference.componentKind]?.[reference.name] === undefined) {
+        own.set(name, `names ${reference.componentKind} ${reference.name}, which does not exist`);
+        break;
+      }
+    }
+    if (!own.has(name) && reachedFrom(name).has(name)) own.set(name, 'builds on itself through its bases');
+  }
+  const unusable = new Map(own);
+  for (const name of names) {
+    if (unusable.has(name)) continue;
+    const broken = [...reachedFrom(name)]
+      .toSorted((left, right) => left.localeCompare(right))
+      .find(base => own.has(base));
+    if (broken !== undefined)
+      unusable.set(name, `builds on ${broken}, which cannot be used (${own.get(broken) as string})`);
+  }
+  return unusable;
+}
+
+/**
  * Assembles the model. Throws the account model's `ZodError` when a cross-file rule fails (a runtime naming a login or
  * profile that is not there, a layer naming a component its owner does not have): the caller words it as the files' own
  * problem.
@@ -427,6 +482,20 @@ export function assembleRuntimesModel(explicit: RuntimesFiles): RuntimesModel {
   // is read as unset, never a reason to refuse the whole model: the first runtime stands in, and a notice says so.
   const saved = files.settings?.defaultRuntime;
   const defaultRuntime = saved !== undefined && present.has(saved) ? saved : undefined;
+  // A profile that cannot be used is left out of the model, by name and reason, and every runtime on it (or on a profile that is
+  // not there at all) stays in the model SET ASIDE: its `refused` sentence is in memory only (no file carries it), the schema lets
+  // that one runtime stand on a profile it does not have, and the plan writes nothing for it and removes nothing of it. Everything
+  // else is read, listed, changed and published as always; a change that would SAVE a runtime on a missing profile is still refused.
+  const unusable = unusableProfiles(files.profiles, components);
+  for (const [name, why] of unusable)
+    refusedNotices.push(
+      `config/profiles/${name}.yaml ${why}, so this profile and the runtimes on it are not used until it is fixed`,
+    );
+  const profileSentence = (profile: string): string | undefined => {
+    if (!files.profiles.has(profile)) return `Its profile ${profile} does not exist any more. Pick another profile.`;
+    const why = unusable.get(profile);
+    return why === undefined ? undefined : `Its profile ${profile} cannot be used: it ${why}. Pick another profile.`;
+  };
   const notices: string[] = [
     ...refusedNotices,
     ...(saved === undefined || defaultRuntime !== undefined
@@ -449,20 +518,32 @@ export function assembleRuntimesModel(explicit: RuntimesFiles): RuntimesModel {
     credentials,
     components,
     profiles: Object.fromEntries(
-      [...files.profiles].map(([name, profile]) => [
-        name,
-        {
-          layers: [...profile.contents],
-          ...(profile.compactAt === undefined ? {} : { compactAt: profile.compactAt }),
-          ...(profile.clonedFromKey === undefined ? {} : { clonedFromKey: profile.clonedFromKey }),
-        },
-      ]),
+      [...files.profiles]
+        .filter(([name]) => !unusable.has(name))
+        .map(([name, profile]) => [
+          name,
+          {
+            layers: [...profile.contents],
+            ...(profile.compactAt === undefined ? {} : { compactAt: profile.compactAt }),
+            ...(profile.clonedFromKey === undefined ? {} : { clonedFromKey: profile.clonedFromKey }),
+          },
+        ]),
     ),
     runtimes: Object.fromEntries(
-      [...present].map(([name, file]) => [
-        name,
-        { ...runtimeOf(file), ...(derived.refused.has(name) ? { refused: derived.refused.get(name) } : {}) },
-      ]),
+      [...present].map(([name, file]) => {
+        const aside = profileSentence(file.profile);
+        return [
+          name,
+          {
+            ...runtimeOf(file),
+            ...(aside !== undefined
+              ? { refused: aside }
+              : derived.refused.has(name)
+                ? { refused: derived.refused.get(name) }
+                : {}),
+          },
+        ];
+      }),
     ),
   };
   const model = AccountModelSchema.parse(document);

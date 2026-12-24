@@ -324,12 +324,19 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
   const now = Date.parse(input.generatedAt);
   const binary = binaryNameOf(input.fyCommand);
   const planned: PlannedRuntime[] = [];
+  // Runtimes set aside on a profile that is not there (or cannot be used): nothing is written for them and nothing of theirs is
+  // removed (their wrapper, home and id stay as they were); they are not started, and start says why.
+  const setAside: string[] = [];
   const homeOwners = new Map<string, string>();
   for (const name of runtimeNames) {
     const runtime = model.runtimes[name];
     const credential = runtime === undefined ? undefined : model.credentials[runtime.credential];
     // The schema refused both; only a hand-built model could get here.
     if (runtime === undefined || credential === undefined) continue;
+    if (runtime.refused !== undefined && model.profiles[runtime.profile] === undefined) {
+      setAside.push(name);
+      continue;
+    }
     const entry = ids.runtimes[name] as RuntimeIds['runtimes'][string];
     const harness = runtimeHarness(model, runtime) as HarnessKind;
     const home =
@@ -605,7 +612,7 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
     kind: 'prune',
     path: layout.binDirectory,
     marker: MANAGED_MARKER,
-    keep: [...planned.map(runtime => runtime.name), ...commandNames],
+    keep: [...planned.map(runtime => runtime.name), ...setAside, ...commandNames],
   });
 
   const manifest = buildFleetManifest({

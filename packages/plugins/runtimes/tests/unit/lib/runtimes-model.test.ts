@@ -7,6 +7,7 @@ import { describe, expect, it } from 'bun:test';
 import { sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import type { ProfileFile, RuntimeFile } from '../../../contract/index.ts';
 import { ownedFileBodies, ownedFileEdits, unownedChanges } from '../../../daemon/lib/account/runtimes-edits.ts';
+import { AccountModelSchema } from '../../../daemon/lib/account/schema.ts';
 import {
   assembleRuntimesModel,
   NO_COMPONENTS,
@@ -182,6 +183,102 @@ describe('the model Runtimes assembles from its own files', () => {
     expect(
       assembleRuntimesModel(files({ runtimes: new Map([['claude-default', runtime({ shell: 'sh' })]]) })).revision,
     ).not.toBe(first);
+  });
+});
+
+describe('a runtime on a profile that is not there, or cannot be used, is set aside alone', () => {
+  const SAID = 'Its profile gone does not exist any more. Pick another profile.';
+
+  it('a missing profile: the runtime stays in the model with one sentence, and every other runtime is read as always', () => {
+    const assembled = assembleRuntimesModel(
+      files({
+        runtimes: new Map([
+          ['claude-default', runtime({})],
+          ['stray', runtime({ profile: 'gone' })],
+        ]),
+      }),
+    );
+
+    expect(Object.keys(assembled.model.runtimes).toSorted()).toEqual(['claude-default', 'stray']);
+    expect(assembled.model.runtimes.stray).toMatchObject({ profile: 'gone', refused: SAID });
+    expect(assembled.model.runtimes['claude-default']?.refused).toBeUndefined();
+    expect(assembled.unavailable).toEqual([]);
+  });
+
+  it('it is judged strictly everywhere else: a runtime a change WRITES on a missing profile is still refused', () => {
+    const assembled = assembleRuntimesModel(
+      files({ runtimes: new Map([['stray', runtime({ profile: 'gone' })]]) }),
+    );
+    const written = { ...assembled.model, runtimes: { stray: { ...(assembled.model.runtimes.stray as object), refused: undefined } } };
+
+    expect(() => AccountModelSchema.parse(written)).toThrow(/uses unknown profile "gone"/u);
+    expect(() =>
+      AccountModelSchema.parse({
+        ...assembled.model,
+        runtimes: { ...assembled.model.runtimes, second: { credential: 'claude-you', profile: 'gone' } },
+      }),
+    ).toThrow(/runtime "second" uses unknown profile "gone"/u);
+  });
+
+  it('a profile whose base is not there is left out of the model, said by name, and the runtime on it is set aside with the reason', () => {
+    const assembled = assembleRuntimesModel(
+      files({
+        runtimes: new Map([
+          ['claude-default', runtime({})],
+          ['stray', runtime({ profile: 'broken' })],
+        ]),
+        profiles: new Map([
+          ['default', profile(['modelSets/heavy'])],
+          ['broken', profile(['profile/missing-base'])],
+        ]),
+      }),
+    );
+
+    expect(Object.keys(assembled.model.profiles)).toEqual(['default']);
+    expect(assembled.model.runtimes.stray?.refused).toBe(
+      'Its profile broken cannot be used: it names the base profile missing-base, which does not exist. Pick another profile.',
+    );
+    expect(assembled.notices.join(' ')).toContain('config/profiles/broken.yaml names the base profile missing-base');
+  });
+
+  it('a profile that names a model set that is not there, and one that builds on a broken profile, are set aside too', () => {
+    const assembled = assembleRuntimesModel(
+      files({
+        runtimes: new Map([
+          ['claude-default', runtime({})],
+          ['a', runtime({ profile: 'no-set' })],
+          ['b', runtime({ profile: 'on-top' })],
+        ]),
+        profiles: new Map([
+          ['default', profile(['modelSets/heavy'])],
+          ['no-set', profile(['modelSets/not-there'])],
+          ['on-top', profile(['profile/no-set'])],
+        ]),
+      }),
+    );
+
+    expect(Object.keys(assembled.model.profiles)).toEqual(['default']);
+    expect(assembled.model.runtimes.a?.refused).toContain('names modelSets not-there, which does not exist');
+    expect(assembled.model.runtimes.b?.refused).toContain('builds on no-set, which cannot be used');
+  });
+
+  it('profiles whose bases lead back to themselves are set aside, not refused for the whole machine', () => {
+    const assembled = assembleRuntimesModel(
+      files({
+        runtimes: new Map([
+          ['claude-default', runtime({})],
+          ['loop', runtime({ profile: 'one' })],
+        ]),
+        profiles: new Map([
+          ['default', profile(['modelSets/heavy'])],
+          ['one', profile(['profile/two'])],
+          ['two', profile(['profile/one'])],
+        ]),
+      }),
+    );
+
+    expect(Object.keys(assembled.model.profiles)).toEqual(['default']);
+    expect(assembled.model.runtimes.loop?.refused).toContain('builds on itself through its bases');
   });
 });
 
