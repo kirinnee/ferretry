@@ -187,12 +187,13 @@ const dumpState = async (label: string): Promise<void> => {
         let st; try { st = statSync(p); } catch { continue; }
         if (st.isDirectory()) { if (depth === 0 || (depth === 1 && top === 'fleet')) ids.push(p.slice(root.length + 1)); wd(p, depth + 1); continue; }
         if (/(\.log|\.jsonl|\.lock|\.sock|cache|\/tmp)/.test(p) || st.size > 5_000_000) continue;
-        rows.push(p.slice(root.length + 1) + ':' + createHash('sha256').update(readFileSync(p)).digest('hex').slice(0, 6));
+        const raw = /manifest\.json$/.test(p) ? readFileSync(p, 'utf8').replace(/"generatedAt": "[^"]*",?/, '') : readFileSync(p);
+        rows.push(p.slice(root.length + 1) + ':' + createHash('sha256').update(raw).digest('hex').slice(0, 6));
       }
     };
     wd(root, 0);
     const mid = rows.filter(r => /(manifest|ids)\.json:/.test(r));
-    out('  home folders ' + top + ': ' + rows.length + ' files, folders ' + ids.sort().join(',') + ', digest ' + createHash('sha256').update(rows.sort().join('\n')).digest('hex').slice(0, 12) + (mid.length > 0 ? ', manifest/ids: ' + mid.join(' ') : ''));
+    out('  home folders ' + top + ': ' + rows.length + ' files, folders ' + ids.sort().join(',') + ', digest ' + createHash('sha256').update(rows.sort().join('\n')).digest('hex').slice(0, 12) + (mid.length > 0 ? ', manifest(without generatedAt)/ids: ' + mid.join(' ') : '') + ' | ALL: ' + rows.join(' '));
   }
   out('  logins: ' + names(fy(TREE, ['login', 'ls']).out) + ' | runtimes: ' + names(fy(TREE, ['runtime', 'ls']).out));
   const tp = fy(TREE, ['topic', 'ls']);
