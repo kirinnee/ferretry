@@ -2,9 +2,10 @@
  * WHO STILL HOLDS THE OLD KEY. A key goes into a ferret's CLI once, at launch, so after "Change key" a running ferret keeps being
  * refused and shows only "Working". The daemon knows which ferrets a restart would cure (`GET /v1/restarts`); a login's page
  * names its own, with the one press that helps. The daemon restarts the idle ones now and a busy one at its next idle moment, and
- * every conversation is kept. A machine that cannot be asked draws nothing: this is advice beside the key, never in its way.
+ * every conversation is kept. A page that stays open looks again when one of the named ferrets changes, so the line goes with
+ * its restart. A machine that cannot be asked draws nothing: this is advice beside the key, never in its way.
  */
-import { RestartResultSchema, RestartStatusSchema } from '@ferretry/core-ferrets/contract';
+import { FerretsChanged, RestartResultSchema, RestartStatusSchema } from '@ferretry/core-ferrets/contract';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import type { LoginView } from '../../contract/index.ts';
@@ -50,28 +51,47 @@ export function OldKeyFerrets({ login, client }: { readonly login: LoginView; re
   const [ferrets, setFerrets] = useState<readonly OldKeyFerret[]>([]);
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
+  // Whether what is said promises a restart that has not come yet.
+  const promised = useRef(false);
 
   // Only the newest look is drawn: one that began before a key was saved knows nothing of it.
   const newest = useRef(0);
   const look = useCallback(async () => {
     newest.current += 1;
     const mine = newest.current;
-    const found = await ferretsOnOldKey(client, login.id).catch(() => []);
-    if (mine === newest.current) setFerrets(found);
+    // A look that fails takes nothing away: what the last one found is still the best there is.
+    const found = await ferretsOnOldKey(client, login.id).catch(() => undefined);
+    if (mine !== newest.current || found === undefined) return;
+    setFerrets(found);
+    if (promised.current && !found.some(ferret => ferret.queued)) {
+      promised.current = false;
+      setSaid(null);
+    }
   }, [client, login.id]);
   // `login` is a new object after every read of the page, so a saved key is looked at again at once.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `login` itself is the signal, not only its id
   useEffect(() => void look(), [look, login]);
+  // Only while somebody is named, and only for them: every other ferret's change is none of this line's business.
+  const named = ferrets.map(ferret => ferret.id).join(' ');
+  useEffect(() => {
+    if (named === '') return;
+    const ids = new Set(named.split(' '));
+    return client.subscribe?.(FerretsChanged, change => {
+      if (ids.has(change.ferret)) void look();
+    });
+  }, [client, look, named]);
 
   const waiting = ferrets.filter(ferret => !ferret.queued);
   const restart = async (): Promise<void> => {
     setBusy(true);
+    promised.current = false;
     setSaid(null);
     try {
       const answer = RestartResultSchema.parse(
         await client.call('POST /v1/restarts', { body: { scope: 'ids', ids: waiting.map(ferret => ferret.id) } }),
       );
       setSaid(restarted(answer.restarted.length, answer.queued.length, answer.failed.length));
+      promised.current = answer.queued.length > 0;
       await look();
     } catch (error) {
       setSaid(refusalSentence(error));

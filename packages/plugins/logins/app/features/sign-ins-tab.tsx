@@ -334,7 +334,7 @@ function LoginPage({ login, name, machineName, client, reload, onBack, now, cloc
             reload={reload}
           />
         )}
-        {login.environment === undefined ? null : <OldKeyFerrets login={login} client={client} />}
+        {login.environment === undefined ? null : <OldKeyFerrets key={login.id} login={login} client={client} />}
         <Quota login={login} now={now} daemon={daemon} machineName={machineName} />
       </div>
 
