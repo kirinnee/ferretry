@@ -55,14 +55,14 @@ describe('the Claude fixed layer', () => {
     });
   });
 
-  it('should name the mode in the --settings overlay, with Remote Control off and pkill and killall refused', () => {
+  it('should name the mode in the --settings overlay and Remote Control off, and refuse no command', () => {
     expect(layerOf().settingsOverlay).toEqual({
-      permissions: { defaultMode: 'auto', deny: ['Bash(pkill:*)', 'Bash(killall:*)'] },
+      permissions: { defaultMode: 'auto' },
       remoteControlAtStartup: false,
       skipAutoPermissionPrompt: true,
     });
     expect(layerOf({ agentPermissions: 'skip' }).settingsOverlay).toEqual({
-      permissions: { defaultMode: 'bypassPermissions', deny: ['Bash(pkill:*)', 'Bash(killall:*)'] },
+      permissions: { defaultMode: 'bypassPermissions' },
       remoteControlAtStartup: false,
       skipDangerousModePermissionPrompt: true,
     });

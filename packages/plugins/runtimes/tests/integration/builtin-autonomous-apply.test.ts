@@ -234,7 +234,7 @@ describe('the first runtimes of a fresh machine', () => {
     should(claude).not.have.property('permissions');
     // The fixed layer's mode is the machine's (default skip), exactly as with no profile at all.
     should(JSON.parse(await text(path.join(host.claudeHome, '.fy', 'fixed.json')))).eql({
-      permissions: { defaultMode: 'bypassPermissions', deny: ['Bash(pkill:*)', 'Bash(killall:*)'] },
+      permissions: { defaultMode: 'bypassPermissions' },
       remoteControlAtStartup: false,
       skipDangerousModePermissionPrompt: true,
     });
@@ -243,15 +243,13 @@ describe('the first runtimes of a fresh machine', () => {
     should(codex).not.match(/approval_policy|sandbox_mode|shell_environment_policy/);
   });
 
-  it('should write the Codex home a rules file forbidding pkill and killall, and leave config.toml alone (E176)', async () => {
+  it('should write the Codex home no rules file, and name no kill command in its config.toml', async () => {
     const host = await freshMachine();
 
-    const rules = await text(path.join(host.codexHome, 'rules', 'ferretry.rules'));
-    should(rules).match(/prefix_rule\(pattern=\[.pkill.\], decision=.forbidden./);
-    should(rules).match(/prefix_rule\(pattern=\[.killall.\], decision=.forbidden./);
+    should(await readdir(host.codexHome)).not.containEql('rules');
     should(await text(path.join(host.codexHome, 'config.toml'))).not.match(/pkill|killall/);
     const record = JSON.parse(await text(path.join(host.codexHome, '.fy', 'materialised.json')));
-    should(record.entries).containEql('rules/ferretry.rules');
+    should(record.entries).not.containEql('rules/ferretry.rules');
   });
 
   it('should let an explicit instructions file of the same name win over the built-in', async () => {

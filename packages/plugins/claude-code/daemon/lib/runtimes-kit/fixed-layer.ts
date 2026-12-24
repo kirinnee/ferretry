@@ -1,6 +1,6 @@
 /**
  * What Runtimes builds the layer a launched Claude agent gets last from (E-276 PR 2): the permission mode, the one-time
- * screens recorded as seen, the kill-deny rules, the question flag and the Ferretry tools server. Runtimes owns the
+ * screens recorded as seen, the question flag and the Ferretry tools server. Runtimes owns the
  * words every agent is told (`input.instruction`), the key each entry shows under, and how the layer is applied.
  */
 import {
@@ -15,16 +15,6 @@ import {
 } from '@ferretry/plugin-runtimes/contract';
 import { CLAUDE_PROMPTS_SEEN } from '../harness/fixed-layer.ts';
 import { CLAUDE_NO_QUESTIONS_FLAG } from '../harness/launch.ts';
-
-/**
- * The shell commands no ferret may run (E176, owner): a pattern kill (`pkill -f`) or a kill by name (`killall`) reaches every
- * process on the machine, not only the caller's. Claude refuses them as `permissions.deny` in the `--settings` overlay, which
- * outranks every file a person can edit and holds in the skip mode too. Settings, never a hook.
- */
-const KILL_COMMANDS = ['pkill', 'killall'] as const;
-
-/** Claude's `permissions.deny` rules for {@link KILL_COMMANDS}, with any arguments. */
-const CLAUDE_KILL_DENY: readonly string[] = KILL_COMMANDS.map(command => `Bash(${command}:*)`);
 
 /** Claude's spelling of each Agent permissions choice (§3.6). */
 const CLAUDE_PERMISSION_MODES: Readonly<Record<KitAgentPermissions, string>> = {
@@ -98,7 +88,7 @@ function fixedLayer(input: KitFixedLayerInput): KitFixedLayerResult {
       // The mode is named HERE too: the overlay is the flag settings source, and a mode named by one
       // is what keeps the auto-default dialog away (a mode only the settings entry names parks a launch on Claude's dialog).
       settingsOverlay: {
-        permissions: { defaultMode: mode, deny: CLAUDE_KILL_DENY },
+        permissions: { defaultMode: mode },
         [CLAUDE_REMOTE_CONTROL_KEY]: false,
         ...(skip ? { skipDangerousModePermissionPrompt: true } : { skipAutoPermissionPrompt: true }),
       },

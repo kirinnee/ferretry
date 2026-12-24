@@ -257,6 +257,7 @@ describe('materialiseFleet', () => {
       ['directory', '/.fy'],
       ['prune-directory', '/.fy'],
       ['prune-directory', ''],
+      ['prune-directory', '/rules'],
       ['symlink', '/CLAUDE.md'],
       ['directory', '/skills'],
       ['symlink', '/skills/review'],
@@ -282,6 +283,13 @@ describe('materialiseFleet', () => {
       recordedAs: RUNTIME_STATE_DIRECTORY,
     });
     should(inHome[4]).eql({
+      kind: 'prune-directory',
+      path: `${HOME_A}/rules`,
+      keep: [],
+      record: `${HOME_A}/${RUNTIME_STATE_DIRECTORY}/${MATERIALISED_RECORD_FILE}`,
+      recordedAs: 'rules',
+    });
+    should(inHome[5]).eql({
       kind: 'symlink',
       source: '/fy/fleet/assets/components/instructions/main.md',
       path: `${HOME_A}/CLAUDE.md`,
@@ -291,7 +299,7 @@ describe('materialiseFleet', () => {
         ownLinksUnder: '/fy/fleet/assets',
       },
     });
-    should(inHome[6]).eql({
+    should(inHome[7]).eql({
       kind: 'symlink',
       source: '/fy/fleet/assets/skills/review',
       path: `${HOME_A}/skills/review`,
@@ -301,7 +309,7 @@ describe('materialiseFleet', () => {
         ownLinksUnder: '/fy/fleet/assets',
       },
     });
-    should(inHome[7]).eql({
+    should(inHome[8]).eql({
       kind: 'prune-directory',
       path: `${HOME_A}/skills`,
       keep: ['review'],
@@ -309,7 +317,7 @@ describe('materialiseFleet', () => {
       recordedAs: 'skills',
       ownLinksUnder: '/fy/fleet/assets/skills',
     });
-    should(inHome[8]).eql({
+    should(inHome[9]).eql({
       kind: 'settings',
       path: `${HOME_A}/settings.json`,
       format: 'json',
@@ -317,7 +325,7 @@ describe('materialiseFleet', () => {
       mode: 0o600,
       preserveExisting: true,
     });
-    should(inHome[9]).eql({
+    should(inHome[10]).eql({
       kind: 'settings',
       path: `${HOME_A}/.claude.json`,
       format: 'json',
@@ -342,8 +350,8 @@ describe('materialiseFleet', () => {
       record: `${HOME_A}/${RUNTIME_STATE_DIRECTORY}/${MATERIALISED_RECORD_FILE}`,
       priorMembers: { mcpServers: {} },
     });
-    should(inHome[10]).match({ kind: 'file', path: `${HOME_A}/.fy/fixed.json` });
-    should(inHome[11]).eql({
+    should(inHome[11]).match({ kind: 'file', path: `${HOME_A}/.fy/fixed.json` });
+    should(inHome[12]).eql({
       kind: 'file',
       path: `${HOME_A}/.fy/materialised.json`,
       content: '{"version":1,"entries":[".fy/fixed.json","CLAUDE.md","skills/review"]}\n',
@@ -389,7 +397,7 @@ describe('materialiseFleet', () => {
     });
     should(JSON.parse((only(result, `${HOME_B}/.fy/materialised.json`) as { content: string }).content)).eql({
       version: 1,
-      entries: ['AGENTS.md', 'rules/ferretry.rules', 'skills/review'],
+      entries: ['AGENTS.md', 'skills/review'],
     });
   });
 
@@ -869,7 +877,7 @@ describe('materialiseFleet', () => {
         `exec claude '--model' 'claude-opus-5-5' '--permission-mode' 'auto' '--mcp-config={"mcpServers":{"ferretry":{"type":"stdio","command":"/opt/ferretry/bin/fy","args":["mcp","serve"],"env":{"FY_TOKEN":""}}}}' ${shellQuote(`--append-system-prompt=${AGENT_BASE_INSTRUCTION('fy')}`)}"$_fy_sections" '--settings' '${overlay}' "$@"\n`,
       );
       should(JSON.parse((only(result, overlay) as { content: string }).content)).eql({
-        permissions: { defaultMode: 'auto', deny: ['Bash(pkill:*)', 'Bash(killall:*)'] },
+        permissions: { defaultMode: 'auto' },
         remoteControlAtStartup: false,
         skipAutoPermissionPrompt: true,
       });
@@ -892,7 +900,7 @@ describe('materialiseFleet', () => {
         path: overlay,
         content: `${JSON.stringify(
           {
-            permissions: { defaultMode: 'bypassPermissions', deny: ['Bash(pkill:*)', 'Bash(killall:*)'] },
+            permissions: { defaultMode: 'bypassPermissions' },
             remoteControlAtStartup: false,
             skipDangerousModePermissionPrompt: true,
           },

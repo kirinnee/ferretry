@@ -91,13 +91,11 @@ describe('the Codex fixed layer', () => {
     expect(layerOf({ instruction: 'a "b"\nc' }).args.at(-1)).toBe('developer_instructions="a \\"b\\"\\u000ac"');
   });
 
-  it('should forbid pkill and killall in a rules file and nowhere else, whatever the mode', () => {
+  it('should carry no rule about killing processes, whatever the mode', () => {
     for (const agentPermissions of ['auto', 'skip'] as const) {
       const layer = layerOf({ agentPermissions });
-      expect(layer.rules).toMatch(/prefix_rule\(pattern=\[.pkill.\], decision=.forbidden./);
-      expect(layer.rules).toMatch(/prefix_rule\(pattern=\[.killall.\], decision=.forbidden./);
-      expect(layer.rules?.split('\n').filter(line => line.startsWith('prefix_rule'))).toHaveLength(2);
-      expect(layer.args.join(' ')).not.toMatch(/kill/);
+      expect(Object.keys(layer)).not.toContain('rules');
+      expect(JSON.stringify(layer)).not.toMatch(/kill/);
     }
   });
 

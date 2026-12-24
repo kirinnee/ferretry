@@ -106,7 +106,7 @@ describe('a Codex fixed layer through its kit', () => {
     expect(fixedLayerFor(CODEX, claudeOnly)).toEqual(CODEX_OFF);
   });
 
-  it('should hand the kit the launch facts and the words every agent is told, key each entry from its path and carry its rules', () => {
+  it('should hand the kit the launch facts and the words every agent is told, key each entry from its path', () => {
     const asked: KitFixedLayerInput[] = [];
     const kit: RuntimesHarnessKit = {
       fixedLayer: input => {
@@ -120,7 +120,6 @@ describe('a Codex fixed layer through its kit', () => {
             ],
             args: ['--a'],
             supersededFlags: {},
-            rules: 'its rules\n',
           },
         };
       },
@@ -148,7 +147,6 @@ describe('a Codex fixed layer through its kit', () => {
           { purpose: 'no-alt-screen', target: 'launch', path: ['--flag'], key: '--flag', value: true },
         ],
         args: ['--a'],
-        codexRules: 'its rules\n',
       },
     });
   });

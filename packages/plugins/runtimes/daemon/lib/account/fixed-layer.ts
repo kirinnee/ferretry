@@ -8,9 +8,6 @@
  * there to answer an UNATTENDED agent: Claude's `--disallowed-tools=AskUserQuestion` (withheld from every ferret,
  * owner !A527) and Codex's `--no-alt-screen`.
  *
- * It also refuses `pkill` and `killall` in every agent runtime (E176), in each harness's own settings
- * and not by a hook: Claude's `permissions.deny` in the overlay below, Codex's forbidden prefix rules in its `rules/` folder.
- *
  * It also puts the Ferretry tools in every agent runtime — the `fy mcp serve` MCP server, through which
  * an agent drives terminals and browser pages by name — and a short instruction saying they exist and
  * how names work (`--mcp-config` and `--append-system-prompt` for Claude; `mcp_servers.ferretry` and
@@ -130,8 +127,6 @@ export interface FixedLayer {
    * it and passes `--settings <file>` after {@link FixedLayer.args}.
    */
   readonly claudeSettingsOverlay?: SettingsObject;
-  /** Codex only: the text of the home's {@link CODEX_KILL_RULES_FILE}, a rules file the harness reads itself (E176). */
-  readonly codexRules?: string;
   /** Claude only: the keys re-asserted into the config directory's `.claude.json` before launch. */
   readonly claudeJson?: SettingsObject;
 }
@@ -157,9 +152,6 @@ export interface FixedLayerInput {
   /** Whether the installed harness accepts `--permission-mode auto` (O4); only a harness that asks reads it. */
   readonly acceptsAutoPermissionMode?: boolean;
 }
-
-/** The Codex home file the kill-deny rules (Codex's plugin writes their text, `rules` of its fixed layer) are written to (beside `default.rules`, which Codex keeps for itself). */
-export const CODEX_KILL_RULES_FILE = 'rules/ferretry.rules';
 
 /** A TOML basic string, as a `-c` override spells one (the one spelling, in the contract); Runtimes' wrapper and the person's own instruction use it too. */
 export { tomlString };
@@ -500,7 +492,6 @@ export function fixedLayerFor(
     entries: layer.entries.map(fixed => entry(fixed.purpose, fixed.target, fixed.path, fixed.value)),
     args: layer.args,
     ...(layer.settingsOverlay === undefined ? {} : { claudeSettingsOverlay: layer.settingsOverlay }),
-    ...(layer.rules === undefined ? {} : { codexRules: layer.rules }),
     ...(layer.configJson === undefined ? {} : { claudeJson: layer.configJson }),
   };
   FLAG_RULES.set(made, {

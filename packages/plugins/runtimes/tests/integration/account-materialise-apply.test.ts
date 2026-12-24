@@ -99,8 +99,11 @@ interface Machine {
   readonly codexHome: string;
   /** What the last apply left undone and said so (the history pooling this host does not have). */
   readonly skippedByLastApply: () => readonly { readonly path: string; readonly reason: string }[];
-  /** Plan and apply `layers`, carrying `ids.json` forward from the previous apply. */
-  readonly apply: (layers: readonly string[]) => Promise<FleetModelApplyPlan>;
+  /** Plan and apply `layers`, carrying `ids.json` forward from the previous apply; `change` may rewrite the plan before it is applied. */
+  readonly apply: (
+    layers: readonly string[],
+    change?: (plan: FleetModelApplyPlan) => FleetModelApplyPlan,
+  ) => Promise<FleetModelApplyPlan>;
 }
 
 async function machine(): Promise<Machine> {
@@ -124,8 +127,8 @@ async function machine(): Promise<Machine> {
     skippedByLastApply: () => skipped,
     claudeHome: path.join(layout.homesDirectory, ID_CLAUDE),
     codexHome: path.join(layout.homesDirectory, ID_CODEX),
-    apply: async layers => {
-      const plan = materialiseFleet({
+    apply: async (layers, change = same => same) => {
+      const planned = materialiseFleet({
         model: parseAccountModel(documentWith(layers)),
         layout,
         ids,
@@ -137,6 +140,7 @@ async function machine(): Promise<Machine> {
         acceptsAutoPermissionMode: true,
         kits: REAL_KITS,
       });
+      const plan = change(planned);
       const applied = await provisioner.apply(plan);
       skipped = applied.skipped ?? [];
       ids = plan.ids;
@@ -182,7 +186,7 @@ describe('materialising the account model onto disk', () => {
     });
     // The overlay names the mode as well: a flag-settings mode keeps the auto-default dialog away.
     should(JSON.parse(await readFile(path.join(host.claudeHome, '.fy', 'fixed.json'), 'utf8'))).eql({
-      permissions: { defaultMode: 'bypassPermissions', deny: ['Bash(pkill:*)', 'Bash(killall:*)'] },
+      permissions: { defaultMode: 'bypassPermissions' },
       remoteControlAtStartup: false,
       skipDangerousModePermissionPrompt: true,
     });
@@ -280,6 +284,75 @@ describe('materialising the account model onto disk', () => {
     // Assert
     should(await readdir(path.join(host.codexHome, 'skills'))).eql(['.system']);
     should(await readdir(path.join(host.claudeHome, 'skills'))).eql([]);
+  });
+
+  describe('the rules file an earlier Ferretry wrote in a Codex home', () => {
+    const RULES_FILE = path.join('rules', 'ferretry.rules');
+    /** A made-up rule text: only that the file was written and recorded matters here. */
+    const OLD_RULES = 'prefix_rule(pattern=["made-up-command"], decision="forbidden")\n';
+
+    /** What an earlier apply did: the same plan, plus the rules folder and file, and a record that names the file. */
+    const asEarlierPlan =
+      (home: string) =>
+      (plan: FleetModelApplyPlan): FleetModelApplyPlan => {
+        const record = path.join(home, '.fy', 'materialised.json');
+        const recordOperation = plan.operations.find(
+          operation => operation.kind === 'file' && operation.path === record,
+        );
+        if (recordOperation?.kind !== 'file') throw new Error('the plan carries no record for the Codex home');
+        const recorded = JSON.parse(recordOperation.content) as { entries: string[] };
+        const earlierRecord = {
+          ...recordOperation,
+          content: `${JSON.stringify({ ...recorded, entries: [...recorded.entries, RULES_FILE].toSorted() })}\n`,
+        };
+        const rulesOperations: FleetWriteOperation[] = [
+          { kind: 'directory', path: path.join(home, 'rules'), mode: 0o700 },
+          {
+            kind: 'file',
+            path: path.join(home, RULES_FILE),
+            content: OLD_RULES,
+            mode: 0o600,
+            unlessUnrecorded: { record, key: RULES_FILE, byName: true },
+          },
+        ];
+        return {
+          ...plan,
+          operations: plan.operations.flatMap(operation =>
+            operation === recordOperation ? [...rulesOperations, earlierRecord] : [operation],
+          ),
+        };
+      };
+
+    it('should be taken away by the next apply, while a rules file of the person stays', async () => {
+      // Arrange — an apply of the earlier shape, then a rules file the person wrote beside it
+      const host = await machine();
+      await host.apply(['skills/mine'], asEarlierPlan(host.codexHome));
+      should(await readFile(path.join(host.codexHome, RULES_FILE), 'utf8')).equal(OLD_RULES);
+      const own = path.join(host.codexHome, 'rules', 'mine.rules');
+      await writeFile(own, '# written by hand\n');
+
+      // Act
+      await host.apply(['skills/mine']);
+
+      // Assert
+      should(await exists(path.join(host.codexHome, RULES_FILE))).be.false();
+      should(await readFile(own, 'utf8')).equal('# written by hand\n');
+      const record = JSON.parse(await readFile(path.join(host.codexHome, '.fy', 'materialised.json'), 'utf8'));
+      should(record.entries).not.containEql(RULES_FILE);
+    });
+
+    it('should stay when the person has edited it since', async () => {
+      // Arrange
+      const host = await machine();
+      await host.apply(['skills/mine'], asEarlierPlan(host.codexHome));
+      await writeFile(path.join(host.codexHome, RULES_FILE), '# my own words now\n');
+
+      // Act
+      await host.apply(['skills/mine']);
+
+      // Assert
+      should(await readFile(path.join(host.codexHome, RULES_FILE), 'utf8')).equal('# my own words now\n');
+    });
   });
 });
 

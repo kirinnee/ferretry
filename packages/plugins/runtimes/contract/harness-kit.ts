@@ -105,7 +105,6 @@ export type KitFixedLayerResult =
         /** Launch arguments, appended after every flag the profile carries. */
         readonly args: readonly string[];
         readonly settingsOverlay?: KitSettingsObject;
-        readonly rules?: string;
         readonly configJson?: KitSettingsObject;
         /**
          * The flags this layer takes over from a profile, by how much of the command line each uses (`bare`: the flag alone,

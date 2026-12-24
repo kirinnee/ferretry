@@ -82,13 +82,7 @@ import {
   resolveCredentialStore,
 } from './credentials.ts';
 import { type BudgetHolds, binaryNameOf, runtimeDisable } from './disabled-runtime.ts';
-import {
-  applyFixedLayer,
-  CODEX_KILL_RULES_FILE,
-  type FixedLayer,
-  fixedLayerOf,
-  permissionModeOf,
-} from './fixed-layer.ts';
+import { applyFixedLayer, type FixedLayer, fixedLayerOf, permissionModeOf } from './fixed-layer.ts';
 import { assignRuntimeIds, type RuntimeIds, runtimeIdsPath, serializeRuntimeIds } from './ids.ts';
 import { resolveProfile } from './layering.ts';
 import type { AccountModel } from './schema.ts';
@@ -109,7 +103,11 @@ export const MATERIALISED_RECORD_FILE = 'materialised.json';
 /** The `--settings` overlay a Claude agent runtime launches with when the fixed layer needs one. */
 export const FIXED_SETTINGS_FILE = 'fixed.json';
 
-/** The folder of a Codex home Codex reads its rules from: the one place a rule outranks the approval policy. */
+/**
+ * The folder of a Codex home Codex reads its rules from, and the one file an earlier Ferretry wrote there (a ban on `pkill` and
+ * `killall`, dropped by the owner). It is no longer written; each apply takes the old file away when the record proves it is
+ * still the one Ferretry wrote, and leaves every other file in the folder alone.
+ */
 const CODEX_RULES_DIRECTORY = 'rules';
 
 /** The folder the fixed layer is computed for while planning; the wrapper fills in the real one. */
@@ -508,7 +506,6 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
             kit,
           ),
           overlay: fixed?.claudeSettingsOverlay,
-          codexRules: fixed?.codexRules,
           credentialLink: codexCredentialLink(home, store),
           layout,
           kit,
@@ -654,8 +651,6 @@ interface ConfigDirectoryInput {
   /** The machine's MCP servers the profile in effect does not have, as they would be written. */
   readonly priorServers: Readonly<Record<string, SettingsObject>>;
   readonly overlay: SettingsObject | undefined;
-  /** The text of the rules file a Codex agent runtime's home holds (`rules/ferretry.rules`: the commands it forbids). */
-  readonly codexRules: string | undefined;
   /** The model catalog file a Codex runtime on a third-party provider reads: its name and text. */
   readonly codexCatalog: { readonly file: string; readonly text: string } | undefined;
   readonly credentialLink: ReturnType<typeof codexCredentialLink>;
@@ -703,6 +698,15 @@ function configDirectoryOperations(input: ConfigDirectoryInput): readonly FleetW
       record,
       // A link an earlier Ferretry made, before the record held links, is still provably its own.
       ownLinksUnder: layout.assetsDirectory,
+    },
+    // An earlier Ferretry wrote `rules/ferretry.rules` (a ban on `pkill` and `killall`). Only that recorded, unedited file goes; a rules
+    // file the person or Codex wrote stays, and a folder with no record of it is left alone.
+    {
+      kind: 'prune-directory',
+      path: joinPath(home, CODEX_RULES_DIRECTORY),
+      keep: [],
+      record,
+      recordedAs: CODEX_RULES_DIRECTORY,
     },
   ];
 
@@ -754,18 +758,6 @@ function configDirectoryOperations(input: ConfigDirectoryInput): readonly FleetW
       unlessUnrecorded: { record, key: `${RUNTIME_STATE_DIRECTORY}/${FIXED_SETTINGS_FILE}`, byName: true },
     });
   }
-  if (input.codexRules !== undefined) {
-    operations.push(
-      { kind: 'directory', path: joinPath(home, CODEX_RULES_DIRECTORY), mode: DIRECTORY_MODE },
-      {
-        kind: 'file',
-        path: joinPath(home, CODEX_KILL_RULES_FILE),
-        content: input.codexRules,
-        mode: PRIVATE_FILE_MODE,
-        unlessUnrecorded: { record, key: CODEX_KILL_RULES_FILE, byName: true },
-      },
-    );
-  }
   if (input.codexCatalog !== undefined) {
     operations.push({
       kind: 'file',
@@ -796,7 +788,6 @@ function configDirectoryOperations(input: ConfigDirectoryInput): readonly FleetW
         ...[...ownEntries, ...skillEntries].map(entry => entry.dest),
         ...(input.overlay === undefined ? [] : [`${RUNTIME_STATE_DIRECTORY}/${FIXED_SETTINGS_FILE}`]),
         ...(input.codexCatalog === undefined ? [] : [`${RUNTIME_STATE_DIRECTORY}/${input.codexCatalog.file}`]),
-        ...(input.codexRules === undefined ? [] : [CODEX_KILL_RULES_FILE]),
         ...(input.credentialLink === undefined ? [] : [CODEX_CREDENTIAL_FILE]),
       ]),
     ].toSorted(),

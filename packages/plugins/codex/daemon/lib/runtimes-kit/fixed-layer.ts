@@ -1,6 +1,6 @@
 /**
  * What Runtimes builds the layer a launched Codex agent gets last from (E-276 PR 3): the approval policy and sandbox, the
- * trusted launch folder, the hidden one-time notices, `--no-alt-screen`, the kill-deny rules file and the Ferretry tools
+ * trusted launch folder, the hidden one-time notices, `--no-alt-screen` and the Ferretry tools
  * server. Runtimes owns the words every agent is told (`input.instruction`), the key each entry shows under and how the layer
  * is applied.
  */
@@ -17,20 +17,6 @@ import {
   tomlString,
 } from '@ferretry/plugin-runtimes/contract';
 import { codexProjectFolders, codexProjectTrustOverride } from '../fixed-layer.ts';
-
-/**
- * The shell commands no ferret may run (E176, owner): a pattern kill (`pkill -f`) or a kill by name (`killall`) reaches every
- * process on the machine, not only the caller's. Codex refuses them as a `forbidden` prefix rule in the home's `rules/` folder,
- * which holds whatever the approval policy is and in the skip mode too. Settings, never a hook.
- */
-const KILL_COMMANDS = ['pkill', 'killall'] as const;
-
-/** Codex's rules (Starlark): one `forbidden` prefix rule per {@link KILL_COMMANDS}. */
-const codexKillRules = (): string =>
-  `${KILL_COMMANDS.map(
-    command =>
-      `prefix_rule(pattern=[${JSON.stringify(command)}], decision="forbidden", justification="${command} can stop other ferrets' processes; stop the one process you started instead")`,
-  ).join('\n')}\n`;
 
 /** Codex's spelling of each Agent permissions choice (§3.6). */
 const CODEX_PERMISSIONS: Readonly<
@@ -121,7 +107,6 @@ function fixedLayer(input: KitFixedLayerInput): KitFixedLayerResult {
         '-c',
         `developer_instructions=${tomlString(instruction)}`,
       ],
-      rules: codexKillRules(),
       supersededFlags: SUPERSEDED_FLAGS,
       carriedFlags: [CODEX_NO_ALT_SCREEN_FLAG],
       fixedConfigKeys: ['approval_policy', 'sandbox_mode', 'developer_instructions'],
