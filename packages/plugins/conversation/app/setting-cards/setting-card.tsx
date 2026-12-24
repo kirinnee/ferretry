@@ -395,15 +395,15 @@ function Line({
             <Words line={line} />
           )}
         </span>
-        {!settled && (state.kind === 'offer' || state.kind === 'already') ? (
-          here.decl.value.kind === 'times' ? (
-            <TimesEditor onMove={onMove} target={state.target} />
-          ) : (
-            <Steppers here={here} onMove={onMove} target={state.target} />
-          )
+        {!settled && (state.kind === 'offer' || state.kind === 'already') && here.decl.value.kind !== 'times' ? (
+          <Steppers here={here} onMove={onMove} target={state.target} />
         ) : null}
         {named && open ? <SettingSwitch checked={chosen} labelledBy={nameId} onChange={onChoose} /> : null}
       </div>
+      {/* Two fields do not fit beside the words at 390: they stand under them, the whole width. */}
+      {!settled && (state.kind === 'offer' || state.kind === 'already') && here.decl.value.kind === 'times' ? (
+        <TimesEditor onMove={onMove} target={state.target} />
+      ) : null}
       {warning === undefined ? null : (
         <p className="fy-setting-note" data-tone="warn">
           {warning}

@@ -122,12 +122,12 @@
   font-size: var(--text-sm, 13px);
   min-height: 44px;
 }
-/* Quiet hours: the two times, each a native time field at 44 px, side by side where there is room and stacked where not. */
+/* Quiet hours: the two times under the words, each a native time field at 44 px, side by side where there is room and stacked where not. */
 .fy-setting-times {
   align-items: center;
   display: flex;
-  flex: none;
   flex-wrap: wrap;
+  padding-top: 4px;
   gap: 4px 10px;
   min-width: 0;
 }
