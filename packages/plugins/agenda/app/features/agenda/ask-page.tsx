@@ -994,7 +994,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
         </AskHead>
         <AskReferences ferret={subject.from} runtime={runtime}>
           <div className="fy-ask-parts">
-            {open && readyRound !== undefined && readyRound.state === 'open' ? (
+            {readyRound !== undefined && !owned && subject.type !== 'input' ? (
               <EarlierWords daemon={daemon} id={id} owner={runtime.store} rounds={currentRound(readyRound)} />
             ) : null}
             {open ? null : (
@@ -1236,7 +1236,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                 )}
               </AskNeed>
             )}
-            {after === undefined ? null : (
+            {after === undefined || !open ? null : (
               <p className="fy-ask-page__line" data-agenda-after="">
                 After you reply: {after}
               </p>

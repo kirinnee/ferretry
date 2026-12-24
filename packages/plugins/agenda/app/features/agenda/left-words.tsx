@@ -14,20 +14,31 @@ import './left-words.css';
 export function LeftBlock({
   words,
   heading = 'You had typed for the old question:',
+  earlier = false,
   onRemove,
 }: {
   readonly words: LeftWords;
   readonly heading?: string;
+  /** The question's title is the same, only its words changed: one line says so, and no second line repeats the title. */
+  readonly earlier?: boolean;
   /** None: the block is one of several in a group that has ONE Remove of its own. */
   readonly onRemove?: () => void;
 }) {
   const [copy, setCopy] = useState<'idle' | 'copied' | 'refused'>('idle');
   return (
     <div className="fy-left" data-left-words="">
-      <p className="fy-left__line">{heading}</p>
-      <p className="fy-left__line" data-left-question="">
-        {words.question}
-      </p>
+      {earlier ? (
+        <p className="fy-left__line" data-left-question="">
+          {`Typed for an earlier wording of “${words.question}”:`}
+        </p>
+      ) : (
+        <>
+          <p className="fy-left__line">{heading}</p>
+          <p className="fy-left__line" data-left-question="">
+            {words.question}
+          </p>
+        </>
+      )}
       <p className="fy-left__text" data-left-answer="">
         {words.answer}
       </p>
