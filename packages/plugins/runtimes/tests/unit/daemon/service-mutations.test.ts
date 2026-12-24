@@ -971,7 +971,8 @@ describe('credential.remove (the Runtimes half)', () => {
     should(edit.summary).equal('Remove login claude-b, removing 1 runtime');
     should(edit.consequences).eql([
       'Removes 1 runtime: second. Their past sessions stay in history.',
-      '1 ferret is running on that runtime. It keeps running, but restarting one on a removed runtime later needs another runtime.',
+      '1 ferret is running on this runtime. It keeps running, but it cannot be restarted or resumed: move it to another runtime first.',
+      'A ferret on a sign-in may stop answering when its old sign-in next needs renewing: move it to another runtime soon.',
     ]);
   });
 
@@ -988,13 +989,18 @@ describe('credential.remove (the Runtimes half)', () => {
       model,
     );
     should(edit.summary).equal('Remove login claude-b, switching 1 runtime to claude-a and removing 1 runtime');
-    should(edit.consequences[edit.consequences.length - 1]).equal(
-      '2 ferrets are running on those runtimes. They keep running, but restarting one on a removed runtime later needs another runtime.',
-    );
+    should(edit.consequences.slice(2)).eql([
+      '1 ferret is running on this runtime. It keeps running on the old login until you restart it; then it uses login claude-a.',
+      'A ferret on a sign-in may stop answering when its old sign-in next needs renewing: restart it soon.',
+      '1 ferret is running on this runtime. It keeps running, but it cannot be restarted or resumed: move it to another runtime first.',
+      'A ferret on a sign-in may stop answering when its old sign-in next needs renewing: move it to another runtime soon.',
+    ]);
     const switchedOnly = derive(remove({ switchRuntimes: { second: 'claude-a' } }), {
       runningByRuntime: { second: [{ id: 's1' } as never] },
     });
-    should(switchedOnly.consequences[1]).equal('1 ferret is running on that runtime. It keeps running.');
+    should(switchedOnly.consequences[1]).equal(
+      '1 ferret is running on this runtime. It keeps running on the old login until you restart it; then it uses login claude-a.',
+    );
   });
 
   it('should refuse a login a runtime still uses, saying what to do', () => {

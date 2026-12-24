@@ -89,6 +89,8 @@ export function RemoveLoginInUse({ client, loginId, name, onRemoved, onKeep }: R
   const loginNames = loginWords(runtimes, logins, true);
   const words = runtimeWords(runtimes, logins);
   const sayLogin = (each: LoginView): string => loginNames.get(each.id)?.name ?? each.id;
+  // Runtimes Ferretry made by itself from this login go with it, unasked: said here, and by the daemon's own sentence below.
+  const madeByFerretry = (login?.usedByDerived ?? []).map(each => words.get(each)?.name ?? each);
   const machineName = read?.data.credentials.machine ?? 'This machine';
   // The login as the Logins page says it; the slot's own name only when the list cannot say.
   const shown = loginNames.get(loginId)?.name ?? name;
@@ -304,6 +306,15 @@ export function RemoveLoginInUse({ client, loginId, name, onRemoved, onKeep }: R
             {rows.length === 1 ? '1 runtime uses' : `${String(rows.length)} runtimes use`} {shown}. Choose what happens
             to {rows.length === 1 ? 'it' : 'each'} before the login goes.
           </p>
+          <p className="m-0 text-meta leading-base text-muted" data-login-remove-kind="">
+            Only logins of the same kind are offered, because another company has other models.
+          </p>
+          {madeByFerretry.length === 0 ? null : (
+            <p className="m-0 text-meta leading-base text-muted" data-login-remove-made="">
+              {madeByFerretry.join(', ')} {madeByFerretry.length === 1 ? 'is' : 'are'} made by Ferretry from this login
+              and go with it.
+            </p>
+          )}
           <ul className="m-0 flex list-none flex-col gap-3 p-0" data-login-remove-runtimes="">
             {rows.map(row => {
               const targets = moveTargets(row, logins, loginId, sayLogin);

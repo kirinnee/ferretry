@@ -235,6 +235,20 @@ describe('removing a login a runtime still uses', () => {
     expect(view.view.container.querySelector('[data-login-remove-no-target]')?.textContent).toContain('same kind');
   });
 
+  it('says why only logins of the same kind are offered, and names a runtime Ferretry made that goes along', async () => {
+    const view = await open({
+      data: {
+        credentials: logins(work(['claude-work', 'made-one'], { usedByDerived: ['made-one'] }), spare),
+        runtimes: catalog(onLogin('claude-work'), onLogin('made-one')),
+      },
+    });
+    expect(view.view.container.querySelector('[data-login-remove-kind]')?.textContent).toContain(
+      'Only logins of the same kind are offered, because another company has other models.',
+    );
+    expect(view.view.container.querySelector('[data-login-remove-made]')?.textContent).toContain('made by Ferretry');
+    expect(view.view.container.querySelector('[data-login-remove-runtime="made-one"]')).toBeNull();
+  });
+
   it('no other login of the tool: only "Remove it with this login"', async () => {
     const view = await open({
       data: { credentials: logins(work(['claude-work'])), runtimes: catalog(onLogin('claude-work')) },
