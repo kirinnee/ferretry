@@ -66,3 +66,23 @@
   min-height: 44px;
   min-width: 44px;
 }
+
+/* The same card in the transcript, for `fy show sign-in`: one part per login, and one quiet line once a newer card stands below. */
+.fy-lg-chat__login {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.fy-lg-chat__login + .fy-lg-chat__login {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.fy-lg-chat__why:empty {
+  display: none;
+}
+.fy-lg-chat--old {
+  background: transparent;
+  box-shadow: none;
+  padding-block: 4px;
+}

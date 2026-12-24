@@ -179,7 +179,10 @@ describe('the sign-in card above a chat’s message box', () => {
     expect(view.container.querySelectorAll('button')).toHaveLength(1);
     await settle();
     expect(w.writes()).toEqual([]);
-    expect(harnessPromptCardsOf('f1')).toEqual([{ kind: 'login', prompt: 'sign-in' }]);
+    expect(harnessPromptCardsOf('f1')).toEqual([
+      { kind: 'login', prompt: 'sign-in' },
+      { kind: 'sign-in', prompt: 'claude-work' },
+    ]);
   });
 
   it('starts no sign-in when the chat is opened again, on this page or another', async () => {
@@ -277,7 +280,7 @@ describe('the sign-in card above a chat’s message box', () => {
 
   it('is reported only while it is on screen, so the tool’s own “sign-in ended” card never stands back for nothing', async () => {
     const w = world({}, good());
-    const reported = (): number => harnessPromptCardsOf('f1').length;
+    const reported = (): number => harnessPromptCardsOf('f1').filter(each => each.kind === 'login').length;
     const view = await show(w);
     expect([card(view), reported()]).toEqual([null, 0]);
     w.at.prompt = { dialog: { kind: 'login-ended', title: 'Login expired' } };

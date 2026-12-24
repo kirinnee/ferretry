@@ -237,6 +237,8 @@ function SignInCard({
   // Said for exactly as long as this card is drawn: Claude Code's own "sign-in ended" card stands back for it, never for nothing.
   const shown = sight.kind !== 'none' && read.kind === 'ready';
   useReportHarnessPromptCard(ferret, 'login', shown ? 'sign-in' : undefined);
+  // Which login it is about, for the card of a `fy show sign-in` in the same chat.
+  useReportHarnessPromptCard(ferret, 'sign-in', shown ? sight.login.id : undefined);
 
   /** One write at a time. What it says when it did not work stands in the card, whose button then does the rest. */
   const act = useCallback(async (write: () => Promise<string | undefined>): Promise<void> => {
