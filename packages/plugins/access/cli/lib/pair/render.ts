@@ -209,9 +209,12 @@ export function renderInvitation(invitation: PairingInvitation): string {
       .map(line => `${INDENT}${line}`)
       .join('\n');
   const offer = invitation.offer;
+  // The link stands first, alone on its line: a person who sits at this computer needs only that, and it used to stand under four
+  // other blocks. The code, the QR and who may use them follow for everybody else.
+  const link = offer.kind === 'refusal' ? [] : [text('At this computer? Open this link:'), '', offer.link, ''];
   const headline =
     offer.kind === 'qr'
-      ? "Scan this with your phone's camera — it opens Ferretry ready to pair."
+      ? "On your phone? Scan this with the phone's camera — it opens Ferretry ready to pair."
       : offer.notice.audience;
   const body =
     offer.kind === 'qr'
@@ -220,23 +223,12 @@ export function renderInvitation(invitation: PairingInvitation): string {
           // who scans before reading it has already made the decision the disclosure is for.
           ...(offer.notice === undefined ? [] : ['', text(offer.notice.audience), '', text(offer.notice.remedy)]),
           '',
-          text('Or scan this compact QR:'),
+          text('Scan this compact QR:'),
           qrBlock(invitation, offer.qr),
-          '',
-          text('Or open this link — copy the complete line below:'),
-          offer.link,
         ]
-      : offer.kind === 'local-only'
-        ? [
-            '',
-            text('Open this link in a browser on THIS machine — copy the complete line below:'),
-            offer.link,
-            '',
-            text(offer.notice.remedy),
-            '',
-          ]
-        : ['', text(offer.notice.remedy), ''];
+      : ['', text(offer.notice.remedy), ''];
   return [
+    ...link,
     text(headline),
     '',
     'PAIRING CODE',
@@ -291,16 +283,16 @@ export function renderPaired(deviceName: string, daemonName: string, daemonHost?
   return `${deviceName} is paired with ${where} — it holds its own token now.`;
 }
 
-/** The other ordinary ending: nobody scanned it. */
+/** The other ordinary ending: nobody used the link or the code in time. */
 export function renderExpired(binaryName: string): string {
-  return `The code expired unused. Run \`${binaryName} pair\` for a new one.`;
+  return `The link and its code expired: nobody used them in time. For new ones, run \`${binaryName} pair\`.`;
 }
 
 /**
  * The ending that must not be mistaken for either of the other two.
  *
  * The daemon stopped answering, so whether the code was claimed is genuinely unknown. Reporting the
- * benign reading — "expired unused" — would tell the operator a device is not enrolled when it may
+ * benign reading — "nobody used them" — would tell the operator a device is not enrolled when it may
  * be, so this says what it does not know and refuses to round it off.
  */
 export function renderUnconfirmed(reason: string, binaryName: string): string {

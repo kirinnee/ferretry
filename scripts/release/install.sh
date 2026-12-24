@@ -681,7 +681,7 @@ main() {
   fi
 
   # At a terminal, stay and report the scan; with no terminal, print the link and return.
-  echo "📱 pairing your phone ..."
+  echo "📱 pairing your first browser ..."
   if [ -t 1 ]; then
     pair_ok=0
     "${cli}" pair </dev/null || pair_ok=1
@@ -690,12 +690,13 @@ main() {
     "${cli}" pair --no-wait </dev/null || pair_ok=1
   fi
   if [ "${pair_ok}" -ne 0 ]; then
-    echo "❌ the daemon is running, but no pairing link could be made. Try again with:  ${cli} pair" >&2
+    echo "❌ no browser is paired yet: the reason is above. Ferretry itself is installed and running." >&2
+    echo "   For a new link, which works for 2 minutes:  ${cli} pair" >&2
     exit 1
   fi
 
   # This is a real build: the phone must pair first, and the app then asks for a passkey.
-  echo "✅ Next: pair your phone, then set up a passkey."
+  echo "✅ Next: go on in the browser. Not paired yet? Open the link above."
 }
 
 main "$@"

@@ -153,7 +153,9 @@ describe('fy pair', () => {
     await pair(h);
 
     // Assert
-    should(h.progress.ending).equal('fail:The code expired unused. Run `fy pair` for a new one.');
+    should(h.progress.ending).equal(
+      'fail:The link and its code expired: nobody used them in time. For new ones, run `fy pair`.',
+    );
     should(h.exit.code).equal(1);
   });
 
@@ -166,7 +168,9 @@ describe('fy pair', () => {
 
     // Assert
     should(h.gateway.polled).have.length(120);
-    should(h.progress.ending).equal('fail:The code expired unused. Run `fy pair` for a new one.');
+    should(h.progress.ending).equal(
+      'fail:The link and its code expired: nobody used them in time. For new ones, run `fy pair`.',
+    );
     should(h.exit.code).equal(1);
   });
 
@@ -181,7 +185,7 @@ describe('fy pair', () => {
     should(h.progress.ending).startWith(
       'fail:The code has expired and whether anything used it is unknown: fetch failed',
     );
-    should(h.progress.ending).not.containEql('expired unused');
+    should(h.progress.ending).not.containEql('nobody used them');
     should(h.exit.code).equal(1);
   });
 
@@ -193,7 +197,9 @@ describe('fy pair', () => {
     await pair(h);
 
     // Assert — a recovered daemon means the ordinary ending, not the unknown one.
-    should(h.progress.ending).equal('fail:The code expired unused. Run `fy pair` for a new one.');
+    should(h.progress.ending).equal(
+      'fail:The link and its code expired: nobody used them in time. For new ones, run `fy pair`.',
+    );
   });
 
   it('should print the screen and leave under --no-wait, with nothing polled', async () => {
@@ -531,7 +537,7 @@ describe('fy pair --limited', () => {
     should(gateway.mintedWith).eql(['limited']);
     const screen = h.screen.writes.join('\n');
     should(screen).containEql('LIMITED:');
-    should(screen.indexOf('LIMITED:')).be.below(screen.indexOf('Or scan this compact QR:'));
+    should(screen.indexOf('LIMITED:')).be.below(screen.indexOf('Scan this compact QR:'));
   });
 
   it('should ask for the full set by default, and never call the device limited', async () => {

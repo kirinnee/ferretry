@@ -107,7 +107,7 @@ export interface PairDeps {
  *
  * THREE ENDINGS, AND THEY ARE NOT INTERCHANGEABLE. Redeemed, expired-unused, and expired-with-no-answer.
  * The third exists because a daemon that stops answering mid-countdown is not evidence that nobody
- * scanned the code, and saying "expired unused" there would be a confident report of something this
+ * scanned the code, and saying "nobody used them" there would be a confident report of something this
  * command does not know.
  */
 export class PairController {

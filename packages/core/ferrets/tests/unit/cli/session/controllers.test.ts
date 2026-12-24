@@ -64,7 +64,7 @@ describe('fy ps', () => {
     });
     expect((JSON.parse(io.out[0] ?? '[]') as { id: string }[]).map(row => row.id)).toEqual(['solo']);
     expect(selectSessions(fleet, { pack: 'none' }).emptyMessage).toBe('no ferrets in pack "none"');
-    expect(selectSessions([fleet[3]!]).emptyMessage).toBe('no running ferrets (use -a to show stopped ones)');
+    expect(selectSessions([fleet[3]!]).emptyMessage).toBe('no running ferrets; 1 is stopped (use -a to show it)');
     expect(selectSessions([]).emptyMessage).toBe('no ferrets');
   });
 
