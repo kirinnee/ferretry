@@ -5,7 +5,17 @@
  * that client, for the ferret the slot hands it, and fails closed on a refusal.
  */
 import { ACTIONS_ROW_SLOT, type ActionsRowOffer } from '@ferretry/core-ferrets/contract';
-import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import {
+  dialogSeen,
+  focusBackOnMenuButton,
+  interact,
+  type Mounted,
+  mount,
+  must,
+  pressKey,
+  runMenuRow,
+  ShuttingMenu,
+} from '@ferretry/app/testing';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { createElement, Suspense } from 'react';
@@ -230,6 +240,45 @@ describe('the ask-warden-row panel', () => {
     });
     expect(root.querySelector('[data-ask-warden-dialog]')).toBeNull();
     expect(root.querySelector('[data-ask-warden-notice]')?.textContent).toContain('queued');
+  });
+
+  it('is seen and has the focus once the menu it was run from is shut; X and Escape give the focus back; its answer goes to the toast', async () => {
+    const client = daemon({
+      'GET /v1/grants': grants(true, 'granted'),
+      'GET /v1/warden/status': wardenStatus(),
+      'POST /v1/warden/investigate': { ferret: MINE, state: 'queued', position: 1, message: 'Queued.' },
+    });
+    const offers: (ActionsRowOffer | null)[] = [];
+    const said: string[] = [];
+    const props = {
+      ferret: MINE,
+      name: 'denisha',
+      canControl: true,
+      offer: (_id: string, row: ActionsRowOffer | null) => offers.push(row),
+      notify: (sentence: string) => said.push(sentence),
+    };
+    const row = createElement(panel(client, 'ask-warden-row') as never, props);
+    view = await mount(createElement(ShuttingMenu, null, createElement(Suspense, { fallback: null }, row)));
+    await settle();
+    const open = async (): Promise<void> => {
+      await runMenuRow(() => must(offers.at(-1), 'the row').run());
+      await settle();
+      expect(dialogSeen('[data-ask-warden-dialog]')).toEqual({ seen: true, focused: true });
+    };
+    for (const leave of [
+      () => must(document.querySelector<HTMLElement>('[data-ask-warden-dialog] header button'), 'X').click(),
+      () => pressKey(document, 'Escape'),
+    ]) {
+      await open();
+      await interact(leave);
+      expect(document.querySelector('[data-ask-warden-dialog]')).toBeNull();
+      expect(focusBackOnMenuButton()).toBe(true);
+    }
+    await open();
+    await interact(() => must(document.querySelector('form'), 'form').requestSubmit());
+    await settle();
+    expect(said.join()).toContain('queued');
+    expect(document.querySelector('[data-ask-warden-notice]')).toBeNull();
   });
 
   it('keeps the form open with the daemon’s refusal when the request is refused', async () => {

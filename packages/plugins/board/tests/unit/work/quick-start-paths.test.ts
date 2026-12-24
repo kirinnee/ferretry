@@ -5,7 +5,7 @@ import { FerretTasks } from '../../../daemon/lib/board/ferret-tasks.ts';
 import { admitNamedTask } from '../../../daemon/lib/board/start-hooks.ts';
 import { BoardService } from '../../../daemon/lib/board/service.ts';
 import { waitingOn } from '../../../daemon/lib/work/dependencies.ts';
-import { boardTask, NOW, PROJECT } from '../../support/board.ts';
+import { AGENT_ASK, boardTask, NOW, PROJECT } from '../../support/board.ts';
 import { workWorld } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
@@ -16,7 +16,7 @@ const owner = { kind: 'owner' } as const;
 
 /** F2 waits on F1 (build-after) and nobody triaged it: every real start path meets the same admission. */
 async function startRig(boardOver: object = {}) {
-  const rig = workWorld([blocker(), boardTask({ id: 'F2', dependsOn: [buildAfter] })]);
+  const rig = workWorld([blocker(), boardTask({ ask: AGENT_ASK, id: 'F2', dependsOn: [buildAfter] })]);
   const tasks = new FerretTasks({
     board: Object.assign(Object.create(rig.board), boardOver),
     work: rig.work,
@@ -71,7 +71,7 @@ test('fy new --task refuses a blocked quick start before handing over', async ()
 });
 
 test('a handover that a dependency overtakes after the judgement still assigns nothing', async () => {
-  const { board, store, ports } = workWorld([blocker(), boardTask({ id: 'F2' })]);
+  const { board, store, ports } = workWorld([blocker(), boardTask({ ask: AGENT_ASK, id: 'F2' })]);
   const held = { owner: 'lead', assignee: null };
   const stored = await store.get('F2');
   store.cards.set('F2', { ...stored!, owner: 'lead' });
@@ -94,7 +94,7 @@ test('approval settles an open spec-after and finishes a recorded done without a
     work: { kind: 'make', stage: 'spec', triage: triaged, spec: workSpecOf({ version: 1, markdown }) },
     askedBy: 'person',
   });
-  const { board, work, spec, store, ports } = workWorld([before, boardTask({ id: 'F2' })]);
+  const { board, work, spec, store, ports } = workWorld([before, boardTask({ ask: AGENT_ASK, id: 'F2' })]);
   await work.quickStart('F2', helper);
   await board.act('F2', { action: 'depend', task: { id: 'F1' }, until: 'spec-after' }, owner);
   expect(await waitingOn((await store.get('F2'))!, ports)).toHaveLength(1);
@@ -113,7 +113,7 @@ test.each([
 ] as const)(
   'with the watcher off and a cached %s PR, a recorded done goes to %s when its dependency clears',
   async (state, expected) => {
-    const { work, store, ports } = workWorld([blocker(), boardTask({ id: 'F2' })]);
+    const { work, store, ports } = workWorld([blocker(), boardTask({ ask: AGENT_ASK, id: 'F2' })]);
     await work.quickStart('F2', helper);
     const task = (await store.get('F2'))!;
     const pr = PrLinkSchema.parse({
@@ -184,4 +184,40 @@ test("an unexpected failure of the owner's admission reads as the board being un
     refusal: 'the board could not be read: disk gone',
     notes: [],
   });
+});
+
+test('fy new with no task, by a lead anchored on his untriaged ask, is refused by the start.decide taker before any launch', async () => {
+  const tasks = {
+    startOn: async () => ({ notes: [] }),
+    newUnderRefusal: async () => 'F1 is the owner’s own ask: triage it',
+  };
+  expect(await admitNamedTask(tasks, { by: 'ferret', parent: 'lead' as FerretId })).toEqual({
+    allow: false,
+    reason: 'F1 is the owner’s own ask: triage it',
+  });
+  expect(await admitNamedTask(tasks, { by: 'owner' })).toEqual({ allow: true });
+  expect(await admitNamedTask({ startOn: tasks.startOn }, { by: 'ferret', parent: 'lead' as FerretId })).toEqual({
+    allow: true,
+  });
+});
+
+test('fy start --task of HIS ask that waits on another task is refused for the dependency first: the hold does not hide it', async () => {
+  const rig = workWorld([blocker(), boardTask({ id: 'F2', dependsOn: [buildAfter] })]);
+  const tasks = new FerretTasks({
+    board: rig.board,
+    work: rig.work,
+    projectBoards: rig.ports.projects,
+    starts: { projectForStart: async () => PROJECT },
+    switches: { isOn: async () => true },
+    projects: { nameOf: async () => 'Ferretry' },
+    focus: rig.ports.focus,
+    diagnostics: { warn: () => undefined },
+    bin: 'fy',
+  });
+  const owner = await tasks.startOn(undefined, 'F2');
+  const lead = await tasks.startOn('lead', 'F2');
+  expect(owner.delegation).toBeUndefined();
+  expect(owner.refusal).toContain('waits on &F1');
+  expect(lead.refusal).toContain('waits on &F1');
+  expect((await rig.store.get('F2'))?.assignee).toBeNull();
 });

@@ -37,7 +37,13 @@ export function askWhileGone(ask: () => void): () => void {
 }
 
 /** The shell owns the connection and resume/cache. This chat owns only its separately requested older pages. */
-export function useConversationLog(sync: DeviceSync | undefined, client: PluginClient, ferretId: string) {
+export function useConversationLog(
+  sync: DeviceSync | undefined,
+  client: PluginClient,
+  ferretId: string,
+  /** The ferret's own status, once it is read. */
+  ferretStatus: string | undefined,
+) {
   const id = `conversation:${ferretId}`;
   const history = useMemo(
     () =>
@@ -77,12 +83,13 @@ export function useConversationLog(sync: DeviceSync | undefined, client: PluginC
       history.stop();
     };
   }, [sync, history, id]);
-  const gone = view.status === 'gone' || view.missing;
+  const { absent } = view;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a ferret that starts brings its log with it, so its new status starts the short waits again.
   useEffect(() => {
-    if (sync === undefined || !gone) return;
+    if (sync === undefined || !absent) return;
     // A second follow of an object that is gone subscribes again; the first one still holds it.
     return askWhileGone(() => sync.store.follow(id)());
-  }, [sync, id, gone]);
+  }, [sync, id, absent, ferretStatus]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a different conversation owns a new projection cache.
   const projection = useMemo(() => new ConversationProjection(), [history]);
   const entries = useMemo(
