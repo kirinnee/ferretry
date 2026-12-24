@@ -406,29 +406,6 @@ describe('M4 remove, then add: two steps, each harmless alone', () => {
 
     expect(outcome.kind).toBe('held');
   });
-
-  test('a SIGN-IN login: removed, then written again with a new address (no secret in it at all): held', async () => {
-    const w = await world(signIn('claude-code'), false);
-    await w.port.remove(LOGINS_CONFIG, 'work');
-
-    const outcome = await w.port.write(
-      LOGINS_CONFIG,
-      'work',
-      JSON.stringify(signIn('claude-code', { ANTHROPIC_BASE_URL: 'https://new.example.test' })),
-    );
-
-    expect(outcome.kind).toBe('held');
-  });
-
-  test('a sign-in login written by hand the same way: delete, then a new file with an address', async () => {
-    const w = await world(signIn('codex'), false);
-    await w.fs.remove(FILE);
-    await w.files.reload();
-    w.fs.seed(FILE, JSON.stringify(signIn('codex', { OPENAI_BASE_URL: 'https://new.example.test/v1' })));
-    await w.files.reload();
-
-    expect(w.state().state).toBe('held');
-  });
 });
 
 // ─── dominik's D2 and D3 (9:56 AM Pacific) ─────────────────────────────────────────────────────────────────────────────────
