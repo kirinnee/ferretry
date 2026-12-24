@@ -98,14 +98,27 @@ const SUBJECT_KIND: Readonly<Record<PromptAskRef['kind'], string>> = {
 export const promptSubject = (name: string | undefined, ref: PromptAskRef): string =>
   `${ferretInTitle(name)} is waiting ${SUBJECT_KIND[ref.kind]}`;
 
-/** The card's one line of what to do: the subject already says who and on what, so this only says where. */
-export const PROMPT_WHY = 'Answer it in its terminal. Then this closes by itself.';
+/** The card's one line of why: the subject already says who and on what, so this says what the wait is. */
+export const PROMPT_WHY = 'It cannot go on until it gets an answer.';
 
 /**
- * What `fy agenda` prints under the why, and only what the why does not say: the card takes no answer, and
- * it clears itself.
+ * What the card says to do (maleigha's words, agreed): its chat carries the card to answer a permission question or a
+ * dialog. The card takes no answer itself and closes by itself when the wait ends.
  */
-export const PROMPT_HOW_TO_RESOLVE = 'Nothing to answer here; it closes by itself when the wait ends.';
+export const PROMPT_HOW_TO_RESOLVE = 'Open its chat and answer there. Then this closes by itself.';
+
+/** The same, for a wait whose answer is only possible in the ferret's terminal: the pane's own words, or a screen that could not be read. */
+export const PROMPT_HOW_TO_RESOLVE_TERMINAL = 'Open its terminal and answer there. Then this closes by itself.';
+
+/** The one line of how to resolve a wait: the chat where the chat can answer it, the terminal where only the terminal can. */
+export const promptHowToResolve = (ref: PromptAskRef): string =>
+  ref.kind === 'prompt' ? PROMPT_HOW_TO_RESOLVE_TERMINAL : PROMPT_HOW_TO_RESOLVE;
+
+/** The context of a wait whose screen could not be read: no word of the screen is claimed. */
+const UNREAD_WORDS = 'could not read this question';
+
+/** The wait of a ferret parked on a screen nobody could read: one id, so it stays one wait for as long as it stands. */
+export const UNREAD_WAIT: PromptWait = { ref: { kind: 'prompt', prompt: 'unread' }, words: UNREAD_WORDS };
 
 /**
  * A ferret's name as the card may say it: the roster's `name` is the callsign, else the title made into a name, else (with

@@ -5,12 +5,13 @@ import {
   nameOfFerret,
   promptEntry,
   promptKey,
-  PROMPT_HOW_TO_RESOLVE,
+  promptHowToResolve,
   PROMPT_WHY,
   promptRefOfKey,
   promptSubject,
   readPrompt,
   type PromptRead,
+  UNREAD_WAIT,
 } from '../lib/prompt-wait.ts';
 
 /** What every prompt card's raise key starts with (Asks' chat panel reads `conversation.prompt:p:<kind>:` to skip a card the chat already has). */
@@ -104,6 +105,8 @@ export class PromptAsks {
     private readonly warn: (message: string) => void,
     /** The time in ms, from the daemon's clock. */
     private readonly now: () => number = Date.now,
+    /** Whether the ferret has a structured question open (it has its own card, which this one must not double). */
+    private readonly hasQuestion: (ferret: string) => Promise<boolean> = async () => false,
   ) {}
 
   /** Ferrets said this ferret changed (its state, its stop, its removal): the next sweep reads its pane. */
@@ -184,7 +187,10 @@ export class PromptAsks {
   /** Reads the pane once: `false` when the reading was unknown (no evidence), `true` when it settled the ferret. */
   async #look(id: string, name: string | undefined): Promise<boolean> {
     const read = await this.read(id);
-    const reading = readPrompt(read);
+    let reading = readPrompt(read);
+    // Parked on a screen nobody could read (no question of its own either) still waits on the owner: it says so, in words that claim nothing.
+    if (reading.kind === 'ended' && read?.turnState === 'needs-input' && !(await this.hasQuestion(id)))
+      reading = { kind: 'waiting', wait: UNREAD_WAIT };
     if (reading.kind === 'unknown') return false;
     if (reading.kind === 'ended') {
       await this.#ended(id, false);
@@ -208,7 +214,7 @@ export class PromptAsks {
       kind: 'task' as const,
       title: promptSubject(name, ref),
       why: PROMPT_WHY,
-      howToResolve: PROMPT_HOW_TO_RESOLVE,
+      howToResolve: promptHowToResolve(ref),
       ...(words.trim() === '' ? {} : { context: clipLines(words, MAX_CONTEXT) }),
       urgency: 2,
       about: { kind: 'ferret' as const, ref: id },
@@ -226,8 +232,9 @@ export class PromptAsks {
   /**
    * When this wait began. A question this process has looked at before keeps the time it was first held at; a wait the
    * record already held (a restart) or a first look takes the turn watch's stored instant, so the count is from when the
-   * question came, never from this look. Another question straight after a question that was never seen to end starts
-   * now: the stored instant belongs to the turn, which did not change.
+   * question came, never from this look. Another question straight after one that was never seen to end starts now (the
+   * stored instant belongs to the turn, which did not change), unless the first had already been told: the owner is
+   * already being asked, so the new question replaces it at once and keeps the time of the wait it replaces.
    */
   #sinceOf(id: string, key: string, record: PromptWaitRecord | undefined, stored: string | undefined): number {
     const held = this.#since.get(id);
@@ -240,7 +247,9 @@ export class PromptAsks {
     }
     const parsed = stored === undefined ? Number.NaN : Date.parse(stored);
     const another = record?.waiting === true && record.key !== key;
-    const ms = another || Number.isNaN(parsed) ? now : Math.min(parsed, now);
+    const told = record?.ask !== undefined || (held !== undefined && now - held.ms >= HOLD_MS);
+    const carried = another && told ? held?.ms : undefined;
+    const ms = carried ?? (another || Number.isNaN(parsed) ? now : Math.min(parsed, now));
     this.#since.set(id, { key, ms });
     return ms;
   }

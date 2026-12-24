@@ -14,7 +14,8 @@ import { promptEntry, type PromptRead } from '../../../daemon/prompts/lib/prompt
 const permission = { id: '0123456789abcdef', tool: 'Bash', what: 'ls', question: 'Do you want to proceed?' };
 /** The daemon's clock when a harness starts (see `harness`): a question recorded an hour earlier has long been held. */
 const CLOCK_START = Date.UTC(2026, 11, 24, 17, 0, 0);
-const parked = (id = permission.id, since = new Date(CLOCK_START - 3_600_000).toISOString()): PromptRead => ({
+const LONG_AGO = new Date(CLOCK_START - 3_600_000).toISOString();
+const parked = (id = permission.id, since = LONG_AGO): PromptRead => ({
   turnState: 'needs-input',
   turnStateAt: since,
   permissionRequest: { ...permission, id },
@@ -119,6 +120,8 @@ function harness(options: Parameters<typeof board>[0] = {}, store = records()) {
   const state: { read: (ferret: string) => PromptRead | undefined | Error } = { read: () => parked() };
   /** The daemon's clock, in ms: a test moves it. */
   const clock = { ms: CLOCK_START };
+  /** The ferrets that have a structured question open (it has its own card). */
+  const questions = new Set<string>();
   const make = () =>
     new PromptAsks(
       asks.port,
@@ -131,8 +134,9 @@ function harness(options: Parameters<typeof board>[0] = {}, store = records()) {
       store,
       message => said.push(message),
       () => clock.ms,
+      async ferret => questions.has(ferret),
     );
-  return { asks, said, reads, state, store, make, clock, prompts: make() };
+  return { asks, said, reads, state, store, make, clock, questions, prompts: make() };
 }
 
 describe('a ferret parked on a prompt', () => {
@@ -147,7 +151,7 @@ describe('a ferret parked on a prompt', () => {
     expect(asks.raises[0]).toMatchObject({
       kind: 'task',
       subject: 'A ferret is waiting for permission',
-      why: 'Answer it in its terminal. Then this closes by itself.',
+      why: 'It cannot go on until it gets an answer.',
       context: 'Permission: Bash ls. Do you want to proceed?',
       ferret: 'f1',
       urgency: 2,
@@ -168,15 +172,19 @@ describe('a ferret parked on a prompt', () => {
   test('says the ferret’s NAME in the card’s subject and never its id, and one short sentence of what to do', async () => {
     const { prompts, asks, state } = harness();
     const id = 'mxkpfrbl-1dcb94eb';
-    state.read = () => ({ turnState: 'needs-input', dialog: { id: 'abc', title: 'Hooks need review' } });
+    state.read = () => ({
+      turnState: 'needs-input',
+      turnStateAt: LONG_AGO,
+      dialog: { id: 'abc', title: 'Hooks need review' },
+    });
 
     await prompts.sweep([{ id, name: 'zelda', state: 'idle' }]);
 
     expect(asks.raises).toHaveLength(1);
     expect(asks.raises[0]).toMatchObject({
       subject: 'Zelda is waiting for your choice',
-      why: 'Answer it in its terminal. Then this closes by itself.',
-      howToResolve: 'Nothing to answer here; it closes by itself when the wait ends.',
+      why: 'It cannot go on until it gets an answer.',
+      howToResolve: 'Open its chat and answer there. Then this closes by itself.',
       context: 'Dialog: Hooks need review',
       ferret: id,
     });
@@ -189,7 +197,7 @@ describe('a ferret parked on a prompt', () => {
   test("the raise key ends in the prompt's own id, the identity the card reports, and Asks reads it back", async () => {
     const { prompts, asks, state } = harness();
     const dialog = { id: '0123456789abcdef', title: 'Hooks need review' };
-    state.read = () => ({ turnState: 'needs-input', dialog });
+    state.read = () => ({ turnState: 'needs-input', turnStateAt: LONG_AGO, dialog });
     await prompts.sweep(idle('f1'));
     state.read = () => parked();
     await prompts.sweep(idle('f1'));
@@ -303,9 +311,9 @@ describe('a ferret parked on a prompt', () => {
     const { prompts, asks, state } = harness();
     const prefix = 'y'.repeat(300);
 
-    state.read = () => ({ turnState: 'needs-input', prompt: `${prefix} first` });
+    state.read = () => ({ turnState: 'needs-input', turnStateAt: LONG_AGO, prompt: `${prefix} first` });
     await prompts.sweep(idle('f1'));
-    state.read = () => ({ turnState: 'needs-input', prompt: `${prefix} second` });
+    state.read = () => ({ turnState: 'needs-input', turnStateAt: LONG_AGO, prompt: `${prefix} second` });
     await prompts.sweep(idle('f1'));
 
     expect(new Set(asks.raises.map(draft => draft.entry)).size).toBe(2);
@@ -974,5 +982,67 @@ describe('a question is held for its first minute', () => {
     made.clock.ms = CLOCK_START + 40_000 + HOLD_MS;
     await made.prompts.sweep(idle('f1'));
     expect(made.asks.raises).toHaveLength(1);
+  });
+});
+
+describe('a ferret parked on a screen nobody could read', () => {
+  const unread: PromptRead = { turnState: 'needs-input', turnStateAt: LONG_AGO };
+
+  test('is told like any other wait, in words that claim nothing, and the answer is in its terminal', async () => {
+    const made = harness();
+    made.state.read = () => unread;
+    made.prompts.changed('f1');
+
+    await made.prompts.sweep(idle('f1'));
+    await made.prompts.sweep(idle('f1'));
+
+    expect(made.asks.raises).toHaveLength(1);
+    expect(made.asks.raises[0]).toMatchObject({
+      subject: 'A ferret is waiting for your answer',
+      context: 'could not read this question',
+      howToResolve: 'Open its terminal and answer there. Then this closes by itself.',
+    });
+  });
+
+  test('has no card of its own when its turn waits on a question of the structured kind (that question has the card)', async () => {
+    const made = harness();
+    made.questions.add('f1');
+    made.state.read = () => unread;
+    made.prompts.changed('f1');
+
+    await made.prompts.sweep(idle('f1'));
+
+    expect(made.asks.raises).toEqual([]);
+  });
+
+  test('is closed when the turn moves on', async () => {
+    const made = harness();
+    made.state.read = () => unread;
+    made.prompts.changed('f1');
+    await made.prompts.sweep(idle('f1'));
+    made.state.read = () => working;
+    await made.prompts.sweep(idle('f1'));
+
+    expect(made.asks.open()).toHaveLength(0);
+  });
+});
+
+describe('the way to answer, by the kind of wait', () => {
+  test('a permission question and a dialog are answered in the chat, the pane own words only in the terminal', async () => {
+    const made = harness();
+    made.state.read = () => parked();
+    made.prompts.changed('f1');
+    await made.prompts.sweep(idle('f1'));
+    expect(made.asks.raises[0]?.howToResolve).toBe('Open its chat and answer there. Then this closes by itself.');
+
+    const words = harness();
+    words.state.read = () => ({
+      turnState: 'needs-input',
+      turnStateAt: LONG_AGO,
+      prompt: 'Press enter to continue',
+    });
+    words.prompts.changed('f1');
+    await words.prompts.sweep(idle('f1'));
+    expect(words.asks.raises[0]?.howToResolve).toBe('Open its terminal and answer there. Then this closes by itself.');
   });
 });

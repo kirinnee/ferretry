@@ -1,6 +1,7 @@
 import { PromptAsks, type PromptRoster } from '../prompts/adapters/prompt-asks.ts';
 import { StatePromptRecords } from '../prompts/adapters/state-prompt-records.ts';
 import type { PromptRead } from '../prompts/lib/prompt-wait.ts';
+import { QUESTION_STATE } from '../../contract/index.ts';
 import { parseSessionId } from '../seams/ferret-id.ts';
 import type { ConversationFeature } from './types.ts';
 
@@ -19,6 +20,10 @@ export default {
       new StatePromptRecords(kernel.state),
       message => kernel.log.warn(message),
       () => Date.parse(kernel.clock.now()),
+      async ferret => {
+        const stored = await kernel.state.read(QUESTION_STATE, ferret);
+        return stored.ok && stored.value !== undefined;
+      },
     );
     /** Said once until the ferret list reads again, not on every 2 s look. */
     let promptRosterFailing = false;
