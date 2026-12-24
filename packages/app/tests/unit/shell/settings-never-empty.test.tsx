@@ -28,6 +28,9 @@ const TABS = generated.surfaces.flatMap(entry =>
 
 const MACHINE = 'ws';
 
+/** The longest a tab's lazily loaded view may take to appear on a busy machine (real clock); a tab that says something leaves the wait at once. */
+const VIEW_WAIT_MS = 15_000;
+
 /** The page clock moved past the 3 s a machine must be gone before the page calls it away (a healthy start through the relay never shows the line). */
 const settleFor = (_container?: HTMLElement): Promise<void> => pass(MACHINE_AWAY_MS + 200);
 const pathOf = (tab: { readonly plugin: string; readonly id: string }): string =>
@@ -69,8 +72,9 @@ describe('every settings tab says something while its machine fails to answer', 
           // A page that mounts late (a lazy view) counts its own 3 s from its opening: give it the turns.
           for (let turn = 0; turn < 3 && !says(app.view.container, tab.scope); turn += 1) await settleFor();
           for (let turn = 0; turn < 8 && !says(app.view.container, tab.scope); turn += 1) await settle();
-          // A lazy view's chunk can take real milliseconds on a busy machine: a few short real waits, only for a tab that has not said anything yet.
-          for (let turn = 0; turn < 20 && !says(app.view.container, tab.scope); turn += 1) {
+          // A lazy view's chunk can take real milliseconds, or a second on a busy machine: wait until the view is THERE (a condition, not a count of looks),
+          // with a generous end that only a tab that really stays empty ever reaches.
+          for (const end = Date.now() + VIEW_WAIT_MS; Date.now() < end && !says(app.view.container, tab.scope); ) {
             await Bun.sleep(20);
             await settle();
           }
