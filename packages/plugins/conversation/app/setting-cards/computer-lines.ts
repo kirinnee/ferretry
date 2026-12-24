@@ -90,6 +90,12 @@ const toldChanges = (
   }));
 };
 
+/** Whether a call of this row printed the line of a changed setting, however its command was written. */
+export const saysAChange = (entry: Pick<TranscriptEntry, 'kind' | 'sent' | 'tools'>): boolean =>
+  entry.kind === 'tool' &&
+  entry.sent === undefined &&
+  (entry.tools ?? []).some(call => settingAnswersIn(printedBy(call).text).length > 0);
+
 /** What the commands of a row changed on the computer, in order. */
 export function computerChanges(
   entry: Pick<TranscriptEntry, 'kind' | 'sent' | 'tools'>,

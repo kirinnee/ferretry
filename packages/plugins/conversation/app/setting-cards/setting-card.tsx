@@ -40,6 +40,7 @@ import {
   shown,
 } from './card-lines.ts';
 import { ComputerSettingCards } from './computer-card.tsx';
+import { saysAChange } from './computer-lines.ts';
 import { keptChanges, type KeptChanges } from './kept-changes.ts';
 import { isSuperseded, noteCard, subscribeToCards } from './newest-card.ts';
 
@@ -55,7 +56,9 @@ const BUTTON_NAME = 24;
 export function RowSettingCard({ entry }: { readonly entry: TranscriptEntry }) {
   const place = useRowSlotPlace();
   const commands = useMemo(() => rowFyCommands(entry).filter(command => command.words[0] === 'setting'), [entry]);
-  if (place === null || commands.length === 0) return null;
+  // A command nobody can read (`fy setting set … "$(cat new.txt)"`) changed the computer all the same: its printed line says so.
+  const told = useMemo(() => saysAChange(entry), [entry]);
+  if (place === null || (commands.length === 0 && !told)) return null;
   return <SettingRequestCard commands={commands} entry={entry} saidAt={entry.at} {...place} />;
 }
 
