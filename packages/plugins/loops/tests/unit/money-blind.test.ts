@@ -12,8 +12,9 @@ function listen(w: World) {
   (w.deps as unknown as { raise: (item: BlindItem) => Promise<void> }).raise = async item => {
     items.push(item);
   };
-  w.deps.warn = (what: string) => {
+  w.deps.warn = (what: string, detail?: Readonly<Record<string, string>>) => {
     said.push(what);
+    console.log('SAID', what, JSON.stringify(detail ?? {}).slice(0, 200));
   };
   return { items, said };
 }
