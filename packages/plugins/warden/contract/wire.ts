@@ -310,7 +310,7 @@ export function wardenNotes(written: unknown): readonly string[] {
     ...(jobKeys.length === 0
       ? []
       : [
-          `Not in effect yet, so a change does nothing: ${jobKeys.join('; ')}. The Warden waits autoMove.waitMinutes for a ferret’s background jobs to end by itself, but does not stop them, and does not move a ferret while background jobs that block the move are still running after the wait.`,
+          `Not in effect yet: ${jobKeys.join('; ')}. This version does not use it; a later update may, with the value that stands here. The Warden waits autoMove.waitMinutes for a ferret’s background jobs to end by itself, but does not stop them, and does not move a ferret while background jobs that block the move are still running after the wait.`,
         ]),
     ...(Array.isArray(when) && when.some(trigger => NOT_ACTIVE_TRIGGERS.some(inactive => inactive === trigger))
       ? [

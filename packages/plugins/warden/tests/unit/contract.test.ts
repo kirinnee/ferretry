@@ -51,13 +51,13 @@ describe('warden wire schemas', () => {
     // forceStopBackground: true stops nothing (proved in auto-move-service.test.ts), and the warning says the wait still happens.
     expect(wardenNotes({ autoMove: { forceStopBackground: true } })).toEqual([
       expect.stringContaining(
-        'does nothing: stopping background jobs (autoMove.forceStopBackground). The Warden waits',
+        'Not in effect yet: stopping background jobs (autoMove.forceStopBackground). This version does not use it; a later update may, with the value that stands here. The Warden waits',
       ),
     ]);
     expect(wardenNotes({ autoMove: { forceStopBackground: false } })).toEqual([]);
     expect(wardenNotes({ autoMove: { forceStopBackground: true, waitMinutes: 30 } })).toEqual([
       expect.stringContaining(
-        'does nothing: stopping background jobs (autoMove.forceStopBackground). The Warden waits',
+        'Not in effect yet: stopping background jobs (autoMove.forceStopBackground). This version does not use it; a later update may, with the value that stands here. The Warden waits',
       ),
     ]);
     expect(wardenNotes({})).toEqual([]);

@@ -12,6 +12,7 @@ import type { ConversationFeature } from './types.ts';
  * a paired device's session, never a ferret's or the warden's token or the host's admin token, which the read route still admits
  * for itself: this is stricter, and nobody follows Device Sync from the CLI). `fleet.use` and the unlock are the socket's, the
  * same demand the read route makes, asked again by the kernel while the stream is open. Until Ferrets has wired its mirror there is no view, and every object is gone.
+ * A daemon that has just started keeps a follower waiting until the first rows of that ferret are in (`tailHost.ready`), instead of calling every conversation gone.
  */
 export default {
   id: 'tail',
@@ -23,6 +24,11 @@ export default {
       host: {
         down: () => f.ferrets.tailHost?.down() === true,
         onDown: listener => f.ferrets.tailHost?.onDown(listener) ?? (() => undefined),
+        get ready() {
+          const ready = f.ferrets.tailHost?.ready;
+          return ready === undefined ? undefined : async (ferret: string) => await ready(ferret as FerretId);
+        },
+        late: ferret => f.ferrets.tailHost?.late(ferret as FerretId) === true,
       },
     });
     // Scroll back: the rows before the ones the chat holds, and one whole record, from the Tail's log. The ports are read at the

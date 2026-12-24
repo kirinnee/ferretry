@@ -22,7 +22,7 @@ test('the file warns once for a changed value, not for the default, and not for 
   const [note] = GateConfigFile.notes?.({ security: { memberUnlockDays: 60 } }) ?? [];
   expect(note).toMatchObject({
     message:
-      'Not in effect yet, so a change does nothing: how many days a member unlock lasts (security.memberUnlockDays). The value that counts is memberUnlockDays in registries.yaml.',
+      'Not in effect yet: how many days a member unlock lasts (security.memberUnlockDays). This version does not use it; a later update may, with the value that stands here. The value that counts is memberUnlockDays in registries.yaml.',
   });
   expect(GateConfigFile.notes?.({ security: { memberUnlockDays: MEMBER_UNLOCK_DAYS_DEFAULT } })).toEqual([]);
   expect(GateConfigFile.notes?.({ security: {} })).toEqual([]);
