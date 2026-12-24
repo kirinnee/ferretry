@@ -321,7 +321,7 @@ curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferre
 `curl` with the rest, because it downloads the programs with it. A Mac has no `wget`, so neither line fits every computer.
 
 ```bash
-wget -qO- https://github.com/kirinnee/ferretry/releases/latest/download/install.sh | bash
+wget -nv -O- https://github.com/kirinnee/ferretry/releases/latest/download/install.sh | bash
 ```
 
 What it may change on your machine, and only after a yes:
@@ -356,7 +356,7 @@ curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v5-preview/ins
 On an Ubuntu desktop, which has no `curl`:
 
 ```bash
-wget -qO- https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview sh
+wget -nv -O- https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview sh
 ```
 
 It prints the commit it installed. It is **unsigned** (checksums only) and does not update itself: run the command again to take the next build.

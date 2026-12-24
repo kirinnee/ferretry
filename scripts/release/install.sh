@@ -11,7 +11,7 @@ set -eu
 # One-line installer served from the GitHub release:
 #   curl -fsSL https://github.com/kirinnee/ferretry/releases/latest/download/install.sh | sh
 # An Ubuntu desktop has wget and no curl, and there it is the same line with wget; this script then installs curl itself:
-#   wget -qO- https://github.com/kirinnee/ferretry/releases/latest/download/install.sh | sh
+#   wget -nv -O- https://github.com/kirinnee/ferretry/releases/latest/download/install.sh | sh
 # The rolling 5.0 test build is picked with CHANNEL=preview (an exact tag, such as a v5.0.0-rc.N, with VERSION=<tag>):
 #   curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview sh
 # That build is replaced when the app of a newer one goes live (scripts/release/preview.sh); running this again takes

@@ -98,7 +98,7 @@ curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferre
 On an Ubuntu desktop, which has no \`curl\`:
 
 \`\`\`bash
-wget -qO- https://github.com/kirinnee/ferretry/releases/download/${PREVIEW_TAG}/install.sh | CHANNEL=preview sh
+wget -nv -O- https://github.com/kirinnee/ferretry/releases/download/${PREVIEW_TAG}/install.sh | CHANNEL=preview sh
 \`\`\`
 
 ${ACCEPTED_FIELD}: ${sha}
