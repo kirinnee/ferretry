@@ -36,6 +36,7 @@ import {
 import { type RepoFacts, repoIdentity } from '../catalog/repo-identity.ts';
 import { coversOf } from '../catalog/trust.ts';
 import { McpDocumentUnreadable, McpInventoryRefusal } from '../inventory/service.ts';
+import { anchorRulePaths, RulePathRefusal } from './rule-paths.ts';
 import {
   baselineOf,
   CLAUDE_SETTINGS_SOURCES,
@@ -227,7 +228,10 @@ export class RepoFiles {
           state: 'unreadable',
           folder,
           entries: [],
-          line: `${await this.deps.redact(error.message)} The harness would read it and Ferretry cannot tell what it runs, so this ferret did not start: make it a plain file Ferretry can read, or remove it.`,
+          line:
+            error instanceof RulePathRefusal
+              ? `${await this.deps.redact(error.message)} This ferret did not start.`
+              : `${await this.deps.redact(error.message)} The harness would read it and Ferretry cannot tell what it runs, so this ferret did not start: make it a plain file Ferretry can read, or remove it.`,
         },
         raw: [],
       };
@@ -462,7 +466,10 @@ export class RepoFiles {
     return {
       entries: await this.#scrubbed([...settings, ...scripts]),
       pin: {
-        documents: documents.flatMap(({ document }) => (isRecord(document) ? [document] : [])),
+        // The entries above are of the files as they are; the PIN carries their path rules anchored to the working folder (rule-paths.ts).
+        documents: documents.flatMap(({ document }) =>
+          isRecord(document) ? [anchorRulePaths(document, subject.folder)] : [],
+        ),
         directories: [subject.folder],
       },
     };
