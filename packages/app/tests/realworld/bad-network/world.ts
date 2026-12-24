@@ -62,6 +62,8 @@ export interface World {
   readonly boardItems: number;
   /** The talking ferret (started only when the world was asked for it): its id and the transcript the rig writes its replies to. */
   readonly talk: { readonly ferret: string; readonly transcript: TalkTranscript } | undefined;
+  /** Runs `work` with the daemon's PATH on the fake harness folder, so a ferret it starts runs the stand-in `claude` (talking worlds only). */
+  readonly withTalkPath?: <T>(work: () => Promise<T>) => Promise<T>;
   setProfile(profile: LinkProfile): void;
   /** Stops both shaped links (the whole signal gone). */
   blackout(): void;
@@ -118,6 +120,8 @@ interface RaiseAsInput {
 export const startWorld = async (options: {
   readonly seed: number;
   readonly talk?: boolean;
+  /** More of the sandbox home to plant before the daemon starts (a second ferret, say). */
+  readonly plant?: (home: string) => Promise<void>;
   /** `false` skips the lead-sized board: a measurement that never reads it need not pay for raising it. */
   readonly board?: boolean;
   readonly voiceModels?: string;
@@ -145,6 +149,7 @@ export const startWorld = async (options: {
       }
       await plantFerrets(home);
       if (harness !== undefined) await plantTalk(home);
+      await options.plant?.(home);
       // Speech already installed elsewhere: its model files are COPIED (the source is only read) into this home.
       if (options.voiceModels !== undefined)
         await cp(options.voiceModels, join(home, 'state', 'voice', 'models'), {
@@ -247,6 +252,7 @@ export const startWorld = async (options: {
       daemonId: identity.daemonId,
       boardItems,
       talk,
+      ...(harness === undefined ? {} : { withTalkPath: <T>(work: () => Promise<T>) => harness.withPath(work) }),
       setProfile: profile => {
         siteShaper.setProfile(profile);
         daemonShaper.setProfile(profile);
@@ -350,7 +356,12 @@ const startTalkingFerret = async (
 ): Promise<{ readonly ferret: string; readonly transcript: TalkTranscript }> => {
   await confirmTalkLogin(admin);
   const resumed = await harness.withPath(async () => {
-    const answer = await admin('POST', `/v1/ferrets/${TALK_FERRET}/resume`, {});
+    let answer = await admin('POST', `/v1/ferrets/${TALK_FERRET}/resume`, {});
+    // The daemon may have looked for the harness a moment before the PATH was set: "not installed" (409) is tried again.
+    for (let again = 0; again < 10 && answer.status === 409; again += 1) {
+      await new Promise(done => setTimeout(done, 3_000));
+      answer = await admin('POST', `/v1/ferrets/${TALK_FERRET}/resume`, {});
+    }
     // The daemon looks the harness up on the PATH while it starts the ferret: stay on the fake PATH until it is up.
     for (let wait = 0; wait < 100 && answer.status === 200; wait += 1) {
       const state = (JSON.parse((await admin('GET', `/v1/ferrets/${TALK_FERRET}`)).text) as { state?: string }).state;
