@@ -43,8 +43,15 @@ export function useJustAsked({ client, connection }: AgendaRuntime, wanted: bool
     const again = (): void => {
       if (document.visibilityState !== 'hidden') ferrets.ferretChanged();
     };
+    // A list that failed is asked for again by itself: on a quiet machine no change would ever ask, and the line would say "Checking" for good.
+    let retry: ReturnType<typeof setTimeout> | undefined;
     const offs = [
-      ferrets.subscribe(() => setRows(rowsOf(ferrets, connection.daemonId))),
+      ferrets.subscribe(() => {
+        const read = rowsOf(ferrets, connection.daemonId);
+        setRows(read);
+        clearTimeout(retry);
+        if (read === undefined) retry = setTimeout(again, LIST_MIN_MS);
+      }),
       client.subscribe?.(FerretsChanged, again),
       client.feed?.subscribeLive(live => {
         if (live) again();
@@ -53,6 +60,7 @@ export function useJustAsked({ client, connection }: AgendaRuntime, wanted: bool
     document.addEventListener('visibilitychange', again);
     return () => {
       for (const off of offs) off?.();
+      clearTimeout(retry);
       document.removeEventListener('visibilitychange', again);
       ferrets.stop();
       setRows(undefined);

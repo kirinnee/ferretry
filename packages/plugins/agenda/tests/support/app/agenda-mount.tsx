@@ -24,7 +24,7 @@ export interface AgendaTable {
   /** The ferrets `GET /v1/ferrets` answers. */
   ferrets: { id: string; name?: string; folder?: string; state?: string; stateAt?: string; parent?: string }[];
   /** While set, the ferret list refuses with this status. */
-  refuseFerrets?: number;
+  refuseFerrets?: number | undefined;
   /** The files the ferret's folder lists (`GET /v1/ferrets/:ferretId/fs`). */
   files: string[];
   /** What `GET /v1/ferrets/:ferretId/agenda-mode` answers, by ferret (absent: refused). */
@@ -47,7 +47,7 @@ export const tableOf = (
     ferrets: AgendaTable['ferrets'];
     files: string[];
     modes: AgendaTable['modes'];
-    refuseFerrets?: number;
+    refuseFerrets?: number | undefined;
     routes: string[];
   };
   const client = {
