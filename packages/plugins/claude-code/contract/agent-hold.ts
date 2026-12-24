@@ -90,13 +90,20 @@ export function hooksItemAgentHeld(before: HooksItem | undefined, after: HooksIt
     count += 1;
   }
   const more = words.length - count;
+  // What the change takes away is named too, beside what it adds: a guard can go in the same save that brings a new hook.
+  const goneOn = Object.entries(before?.hooks ?? {})
+    .filter(([event, entries]) =>
+      entries.some(old => !(after.hooks[event] ?? []).some(now => JSON.stringify(now) === JSON.stringify(old))),
+    )
+    .map(([event]) => event);
+  const takes = goneOn.length === 0 ? '' : ` and takes hooks (a guard may be among them) away on ${goneOn.join(', ')}`;
   const programs = [
     ...new Set(lines.flatMap(({ commands }) => (commands.length === 0 ? ['a hook'] : commands.map(programWord)))),
   ].slice(0, 6);
   return [
     {
-      words: `${lead} Claude Code hook will run ${shown === '' ? 'nothing the machine can describe' : shown}${more > 0 ? ` and ${String(more)} more (see the file)` : ''}`,
-      plain: `${lead} Claude Code hook that runs ${programs.length === 0 ? 'a command' : programs.join(', ')}`,
+      words: `${lead} Claude Code hook will run ${shown === '' ? 'nothing the machine can describe' : shown}${more > 0 ? ` and ${String(more)} more (see the file)` : ''}${takes}`,
+      plain: `${lead} Claude Code hook that runs ${programs.length === 0 ? 'a command' : programs.join(', ')}${takes}`,
     },
   ];
 }

@@ -325,7 +325,9 @@ for (const row of HOLD_EVERY)
     const ownerWrites = async (files: ReturnType<typeof world>['files'], text: string): Promise<void> => {
       const { plugin, def } = owning(row.path);
       const name = def.shape === 'file' ? undefined : row.path.slice(def.collection.length + 1, -'.yaml'.length);
-      expect((await files.write(plugin, def, name, text, { confirmedLoosening: true })).kind).toBe('applied');
+      expect((await files.write(plugin, def, name, text, { confirmedLoosening: true, byPerson: true })).kind).toBe(
+        'applied',
+      );
       await files.reload();
     };
     const agentWrites = async (agent: ReturnType<typeof world>['agent'], text: string) =>
@@ -395,7 +397,7 @@ async function putBase(
     return await agent.run(call({ tool: 'config.write', path: row.path, text: row.base }), ferret);
   const { plugin, def } = owning(row.path);
   const name = def.shape === 'file' ? undefined : row.path.slice(def.collection.length + 1, -'.yaml'.length);
-  await files.write(plugin, def, name, row.base, { confirmedLoosening: true });
+  await files.write(plugin, def, name, row.base, { confirmedLoosening: true, byPerson: true });
   await files.reload();
   return { summary: `Wrote ${row.path}; it is in effect.` };
 }
@@ -439,9 +441,9 @@ for (const row of ROWS)
         await putBase(agent, files, row);
         const { plugin, def } = owning(row.path);
         const name = def.shape === 'file' ? undefined : row.path.slice(def.collection.length + 1, -'.yaml'.length);
-        expect((await files.write(plugin, def, name, loosening.text, { confirmedLoosening: true })).kind).toBe(
-          'applied',
-        );
+        expect(
+          (await files.write(plugin, def, name, loosening.text, { confirmedLoosening: true, byPerson: true })).kind,
+        ).toBe('applied');
         await files.reload();
         expect(files.status().held).toEqual([]);
       });
@@ -952,7 +954,7 @@ describe("T-0034 every loosening today's hold held, for every file in the agent'
         await files.reload();
         const { plugin, def } = owning(edit.path);
         const name = def.shape === 'file' ? undefined : edit.path.slice(def.collection.length + 1, -'.yaml'.length);
-        const owner = await files.write(plugin, def, name, edit.base, { confirmedLoosening: true });
+        const owner = await files.write(plugin, def, name, edit.base, { confirmedLoosening: true, byPerson: true });
         expect(owner.kind).toBe('applied');
         await files.reload();
         const before = inEffect(files, edit.path);
@@ -1026,7 +1028,9 @@ for (const { path, program } of HARNESS_FILES)
     /** The owner's own write (confirmed), then a reload: what the agent then edits is this. */
     const ownerWrites = async (files: ReturnType<typeof world>['files'], text: string): Promise<void> => {
       const { plugin, def } = owning(path);
-      expect((await files.write(plugin, def, undefined, text, { confirmedLoosening: true })).kind).toBe('applied');
+      expect((await files.write(plugin, def, undefined, text, { confirmedLoosening: true, byPerson: true })).kind).toBe(
+        'applied',
+      );
       await files.reload();
     };
     const agentWrites = async (agent: ReturnType<typeof world>['agent'], text: string) =>

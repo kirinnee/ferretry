@@ -1141,8 +1141,11 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     // loosens in it confirms once more.
     const overHeld = wholeOverWaiting && !unchanged && loosens.length > 0;
     const ownerAdds = !overHeld && byCaller.length > 0 && !fromHeld && askSecretAdds(writeOptions, byCaller);
+    // What a def holds for an agent is its OWN decision: neither `confirmedLoosening` nor the ordinary judge clears it. A
+    // caller that is a proved person has no such sentence to begin with; the owner's own yes is `confirm`, by etag.
     const confirmed =
       !overHeld &&
+      program.length === 0 &&
       (added.length === 0 || ownerAdds) &&
       (writeOptions.confirmedLoosening === true ||
         (loosens.length > 0 && (other.length === 0 || askJudge(writeOptions, other, false))));
@@ -1362,6 +1365,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     const fromHeld = added.length > byCaller.length;
     const ownerAdds = asCaller && byCaller.length > 0 && !fromHeld && askSecretAdds(writeOptions, byCaller);
     const confirmed =
+      program.length === 0 &&
       (added.length === 0 || ownerAdds) &&
       (writeOptions.confirmedLoosening === true ||
         (loosens.length > 0 && (other.length === 0 || askJudge(writeOptions, other, false))));
@@ -1440,7 +1444,8 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
           ? []
           : [...judgeLoosening(def, current.evaluated.value, defaults), ...program];
       const confirmed =
-        writeOptions.confirmedLoosening === true || (sentences.length > 0 && askJudge(writeOptions, sentences, true));
+        program.length === 0 &&
+        (writeOptions.confirmedLoosening === true || (sentences.length > 0 && askJudge(writeOptions, sentences, true)));
       // Asked to refuse rather than hold: decided by this one judgement, before the disk is touched.
       if (sentences.length > 0 && !confirmed && writeOptions.refuseIfHeld === true)
         return { kind: 'refused', reason: 'would_hold', sentences };
@@ -1520,15 +1525,14 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     const { edit } = document;
     if (typeof edit === 'object' && 'remove' in edit) {
       // A removal is judged against the defaults, as `remove` judges it (K5).
-      const loosens =
+      const program =
         entry?.evaluated.inEffect === undefined
           ? []
-          : [
-              ...judgeLoosening(def, before, defaultsOf(def)),
-              ...heldForAgentsOf(def, slot.path, before, undefined, writeOptions, false),
-            ];
+          : heldForAgentsOf(def, slot.path, before, undefined, writeOptions, false);
+      const loosens =
+        entry?.evaluated.inEffect === undefined ? [] : [...judgeLoosening(def, before, defaultsOf(def)), ...program];
       return {
-        verdict: { kind: 'ready', document: ref, removal: true, loosens, added: [] },
+        verdict: { kind: 'ready', document: ref, removal: true, loosens, added: [], program: program.length > 0 },
         planned: { slot, text: undefined, checked: undefined, prior, stored },
       };
     }
@@ -1551,7 +1555,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
       return { verdict: refusedDocument('already_held', ref, [BROKEN_UNDER_SET_ISSUE(slot.path)]) };
     const loosens = [...widened, ...added];
     return {
-      verdict: { kind: 'ready', document: ref, removal: false, loosens, added },
+      verdict: { kind: 'ready', document: ref, removal: false, loosens, added, program: program.length > 0 },
       planned: { slot, text, checked, prior, stored },
     };
   };

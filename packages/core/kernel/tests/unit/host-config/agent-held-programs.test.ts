@@ -48,7 +48,7 @@ const call = (body: Record<string, unknown>): AgentConfigCall => AgentConfigCall
 /** Who the scripted judge says is calling, for the one question Gate answers: is the ambient call a person? */
 type Caller = 'person' | 'ferret' | 'job' | 'throws';
 
-function world(caller: Caller = 'person') {
+function world(caller: Caller = 'person', ordinary = false) {
   const fs = createMemoryHostFs();
   const clock = manualClock();
   const asked: { readonly agentCall?: true; readonly sentences: readonly string[] }[] = [];
@@ -63,7 +63,8 @@ function world(caller: Caller = 'person') {
       defs: DECLARED,
       judge: input => {
         asked.push({ ...(input.agentCall === true ? { agentCall: true } : {}), sentences: input.sentences });
-        if (input.agentCall !== true) return false;
+        // The ORDINARY judge (a plugin's own loosening question): `ordinary` says yes to it, as Gate does for an owner at the machine.
+        if (input.agentCall !== true) return ordinary;
         if (caller === 'throws') throw new Error('the judge failed');
         return caller === 'person';
       },
@@ -88,7 +89,10 @@ const inEffect = (files: ReturnType<typeof world>['files'], declared: Declared, 
 
 /** The OWNER's confirmed write: in effect, as the app's or `fy`'s own route puts it. */
 async function ownerPuts(files: ReturnType<typeof world>['files'], declared: Declared, path: string, text: string) {
-  const result = await files.write(declared.plugin, declared.def, nameOf(path), text, { confirmedLoosening: true });
+  const result = await files.write(declared.plugin, declared.def, nameOf(path), text, {
+    confirmedLoosening: true,
+    byPerson: true,
+  });
   expect(result.kind).toBe('applied');
   await files.reload();
 }
@@ -431,5 +435,85 @@ describe('the ONE rule: a caller that is not proved to be a person counts as a f
     const set = await port.writeAll([{ def: MCP.def as never, name: 'second', edit: BASE_MCP }] as never);
     expect(set.kind).toBe('written');
     expect(w.files.held()).toEqual([]);
+  });
+});
+
+describe('the program hold is its own decision: no confirmation and no ordinary yes clears it, in every writer outcome', () => {
+  const NOT_PROVED = ['ferret', 'job', 'throws'] as const;
+
+  for (const caller of NOT_PROVED) {
+    test(`${caller}: a single write, with confirmedLoosening on and an ordinary judge that says yes, is HELD`, async () => {
+      const w = world(caller, true);
+      await w.files.reload();
+      const result = await w.files.write(MCP.plugin, MCP.def, nameOf(MCP_PATH), BASE_MCP, { confirmedLoosening: true });
+      expect(result.kind).toBe('held');
+      expect(inEffect(w.files, MCP, MCP_PATH)).toBeUndefined();
+      const viaPlugin = await w.files.port(MCP.plugin).write(MCP.def as never, 'second', BASE_MCP);
+      expect(viaPlugin.kind).toBe('held');
+    });
+
+    test(`${caller}: a patch (writeAsCaller, writeAsOwner) is HELD and the version in effect stays`, async () => {
+      const w = world(caller, true);
+      await w.files.reload();
+      await ownerPuts(w.files, MCP, MCP_PATH, BASE_MCP);
+      const before = inEffect(w.files, MCP, MCP_PATH);
+      const port = w.files.port(MCP.plugin);
+      expect(
+        (await port.writeAsCaller(MCP.def as never, nameOf(MCP_PATH), { patch: { command: 'other-mcp' } })).kind,
+      ).toBe('held');
+      expect(
+        (await port.writeAsOwner(MCP.def as never, nameOf(MCP_PATH), { patch: { command: 'third-mcp' } })).kind,
+      ).toBe('held');
+      expect(inEffect(w.files, MCP, MCP_PATH)).toEqual(before);
+    });
+
+    test(`${caller}: a removal of a hooks file (confirmedLoosening on, ordinary yes) is HELD, the hook stays in the launch input`, async () => {
+      const w = world(caller, true);
+      await w.files.reload();
+      await ownerPuts(w.files, HOOKS, HOOK_PATH, BASE_HOOK);
+      expect(
+        (await w.files.remove(HOOKS.plugin, HOOKS.def, nameOf(HOOK_PATH), { confirmedLoosening: true })).kind,
+      ).toBe('held');
+      expect((await w.files.port(HOOKS.plugin).remove(HOOKS.def as never, nameOf(HOOK_PATH))).kind).toBe('held');
+      expect(JSON.stringify(inEffect(w.files, HOOKS, HOOK_PATH))).toContain('echo done');
+    });
+
+    test(`${caller}: a set of files with a server in it (confirmedLoosening on, ordinary yes) writes NOTHING`, async () => {
+      const w = world(caller, true);
+      await w.files.reload();
+      const result = await w.files.port(MCP.plugin).writeAll([
+        { def: MCP.def as never, name: 'one', edit: BASE_MCP },
+        { def: MCP.def as never, name: 'two', edit: BASE_MCP },
+      ] as never);
+      expect(result.kind).not.toBe('written');
+      expect(inEffect(w.files, MCP, 'mcp/one.yaml')).toBeUndefined();
+      expect(inEffect(w.files, MCP, 'mcp/two.yaml')).toBeUndefined();
+    });
+  }
+
+  test('a proved person writes all four outcomes with no program hold, the ordinary judge saying no', async () => {
+    const w = world('person', false);
+    await w.files.reload();
+    const port = w.files.port(MCP.plugin);
+    expect((await port.writeAsCaller(MCP.def as never, 'one', BASE_MCP)).kind).toBe('written');
+    expect((await port.writeAsCaller(MCP.def as never, 'one', { patch: { command: 'other-mcp' } })).kind).toBe(
+      'written',
+    );
+    expect((await port.writeAll([{ def: MCP.def as never, name: 'two', edit: BASE_MCP }] as never)).kind).toBe(
+      'written',
+    );
+    expect((await port.remove(MCP.def as never, 'two')).kind).toBe('written');
+  });
+});
+
+describe('a change that adds a hook and takes one away says both in the owner’s sentence', () => {
+  test('a new hook beside a removed one names the removal', async () => {
+    const w = world();
+    await w.files.reload();
+    await ownerPuts(w.files, HOOKS, HOOK_PATH, BASE_HOOK);
+    const swapped = 'hooks:\n  PreToolUse:\n    - hooks:\n        - type: command\n          command: ./check.sh\n';
+    const answer = await w.agent.run(call({ tool: 'config.write', path: HOOK_PATH, text: swapped }), ferretCall);
+    expect(answer.summary).toContain('on PreToolUse: `./check.sh`');
+    expect(answer.summary).toContain('takes hooks (a guard may be among them) away on Stop');
   });
 });
