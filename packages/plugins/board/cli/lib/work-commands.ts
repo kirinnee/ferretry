@@ -170,6 +170,12 @@ export class WorkController {
     });
     if (flags.json === true) return this.deps.output.success(asJson(workWire(response)));
     const made = response.made.length === 0 ? '' : `; made ${response.made.map(formatTaskRef).join(', ')}`;
+    // A tiny ask of his goes to work in the same write: there is no spec to write, so say that instead of "next: spec".
+    if (response.card.work.stage === 'work') {
+      return this.deps.output.success(
+        `${formatTaskRef(response.card)} triaged — tiny, low risk and clear: it is at work (lane ${response.card.lane}), no spec; hand it on${made}.`,
+      );
+    }
     this.deps.output.success(
       `${formatTaskRef(response.card)} triaged — next: ${response.route ?? 'spec'}${made}. Move it with \`${this.deps.binary} task stage ${formatTaskRef(response.card)} <stage>\``,
     );
