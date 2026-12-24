@@ -146,9 +146,7 @@ describe('a silent sweep', () => {
     await pass(w, 30_000);
     should(w.writes).eql([`raise ${SWEEP_SILENT_REF}`]);
     should(w.raised[0]?.notice).be.true();
-    should(w.raised[0]?.subject).match(
-      /No Warden sweep has finished for 3 min since 14:00 PST; restart the daemon if it stays\./u,
-    );
+    should(w.raised[0]?.subject).match(/No Warden check has finished for 3 min, since .*2:00 PM PST\./u);
     await pass(w, 10 * MIN);
     should(w.writes).eql([`raise ${SWEEP_SILENT_REF}`]);
     should(w.journal).containEql('warden.sweep_silent_raised');
@@ -282,9 +280,7 @@ describe('failing sweeps', () => {
     w.sweep(false);
     await w.watch.look();
     should(w.writes).eql([`raise ${SWEEP_FAILING_REF}`]);
-    should(w.raised[0]?.subject).match(
-      /The last 3 Warden sweeps all failed, since 14:00 PST; restart the daemon if it stays\./u,
-    );
+    should(w.raised[0]?.subject).match(/The last 3 Warden checks all failed, since .*2:00 PM PST\./u);
     w.sweep(false);
     await w.watch.look();
     await w.watch.look();
@@ -305,7 +301,7 @@ describe('failing sweeps', () => {
     const w = world({ cadence: MIN });
     for (let run = 0; run < 3; run += 1) w.sweep(false);
     await w.watch.look();
-    const said = JSON.stringify(w.raised);
+    const said = JSON.stringify(w.raised).replaceAll('\\n', ' ');
     should(said).not.match(/[/\\]|token|secret|password/iu);
   });
 });

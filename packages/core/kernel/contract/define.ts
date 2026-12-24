@@ -417,6 +417,13 @@ interface ConfigBase<Shape> {
    * only fault is a typo key its text too.
    */
   readonly credentialRecords?: true;
+  /**
+   * A file of this def may carry `clonedFromKey` at its top level: the origin key of an item copied from another machine (16
+   * random bytes in base32). It ends in "key" and reads as random but opens nothing, so the check of such a file, and only
+   * that check, takes a value of exactly that form there for what it is. Every other rule about secrets, here and in every
+   * scanner that hides text, stays as it is. The field and the form are the kernel's: a def only says that it has one.
+   */
+  readonly originKey?: true;
 }
 
 /** One path under `config/` (YAML). */
@@ -464,6 +471,7 @@ export function defineConfig<Shape>(spec: {
   notes?(written: unknown): readonly string[];
   readonly personOnly?: true;
   readonly credentialRecords?: true;
+  readonly originKey?: true;
 }): ConfigCollectionDef<Shape>;
 export function defineConfig(spec: Record<string, unknown>): ConfigDef {
   return Object.freeze(

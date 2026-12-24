@@ -202,7 +202,7 @@ describe('a refusal that names what landed', () => {
         throw Object.assign(new Error('the disk is full. Part of this change was applied.'), {
           status: 409,
           code: 'fleet_change_failed',
-          body: { landed: ['learning.yaml'], notLanded: ['voice.yaml'] },
+          body: { landed: ['lessons.yaml'], notLanded: ['voice.yaml'] },
         });
       }) as RuntimesClient['call'],
     };
@@ -218,7 +218,7 @@ describe('a refusal that names what landed', () => {
 
     expect(held.current?.partial).toEqual({
       label: 'Claude Code',
-      landed: ['learning.yaml'],
+      landed: ['lessons.yaml'],
       notLanded: ['voice.yaml'],
     });
     await view.unmount();

@@ -65,7 +65,11 @@ import { harnessName } from '../../../../contract/harness-words.ts';
 export interface FileEditorProps {
   readonly path: string;
   readonly onClose: () => void;
-  readonly onChanged: () => void;
+  /** After a save: it is in effect (`applied`), or it waits for the owner's confirmation (`held`). */
+  readonly onChanged: (as: 'applied' | 'held') => void;
+  /** For a file that is not there yet: the sheet's title, and the text it starts with. */
+  readonly title?: string;
+  readonly starter?: string;
 }
 
 /** `POST /v1/runtimes/profiles/preview`: a profile's layers before it is saved, resolved per harness. Writes nothing. */

@@ -11,6 +11,7 @@
  *    More rounds, New spec, Drop it. The fourth stored choice (Split) has no code behind it, so it is kept in `BreakerTripSchema` (stored
  *    rows need it) and never offered.
  */
+import { clipAtWord, NOTICE_LINE_LENGTH, NOTICE_TITLE_LENGTH } from '@ferretry/core-asks/contract/v2';
 import {
   BREAKER_MESSAGES,
   type BreakerReason,
@@ -85,6 +86,33 @@ export const stoppedWhen = (round: number): string =>
 export const tripKey = (task: string, generation: number, round: number): string =>
   `loops.trip:${task}:g${String(generation)}:${String(round)}`;
 
+/** "<what it is> stopped after round 3": the task's title cut at a word so the whole title is at most a title's length; its ref when there is no title. */
+export const tripTitle = (taskTitle: string | undefined, task: string, round: number): string => {
+  const tail = ` stopped ${stoppedWhen(round)}`;
+  const name =
+    taskTitle === undefined || taskTitle.trim() === ''
+      ? task
+      : clipAtWord(taskTitle, NOTICE_TITLE_LENGTH - tail.length);
+  return `${name}${tail}`;
+};
+
+/** The details of a stopped loop's item: the task, every reason, where the task stands, and the commands that answer it without the buttons. */
+const heldContext = (input: {
+  readonly task: string;
+  readonly outcome: TripOutcome;
+  readonly board: { readonly moved: boolean; readonly reason?: string };
+}): string =>
+  [
+    `Task: ${input.task}`,
+    ...input.outcome.reasons.map(reason => `- ${BREAKER_MESSAGES[reason]}`),
+    input.board.moved
+      ? `The task is ${input.outcome.stage}.`
+      : `The Board did not move the task to ${input.outcome.stage}: ${input.board.reason ?? 'the Board said no'}.`,
+    'It needs your choice: use the buttons on the item (More rounds, New spec, Drop it).',
+    `Without them, type \`${SHOWN_COMMANDS.taskStageWork(input.task)}\` for more rounds, or \`${SHOWN_COMMANDS.taskDrop(input.task)}\` to drop it.`,
+    `Read the rounds with \`${SHOWN_COMMANDS.roundShow(input.task)}\`.`,
+  ].join('\n');
+
 export const tripAsk = (input: {
   readonly task: string;
   readonly generation: number;
@@ -92,12 +120,17 @@ export const tripAsk = (input: {
   readonly outcome: TripOutcome;
   readonly choices: readonly OwnerChoice[];
   readonly board: { readonly moved: boolean; readonly reason?: string };
+  /** The task's own title, when the Board gave it: the card says it instead of the task's ref. */
+  readonly taskTitle?: string | undefined;
 }): TripAsk => ({
   task: input.task,
   key: heldAskKey(input.task, input.generation, input.round),
-  title: `${input.task} stopped ${stoppedWhen(input.round)}`,
-  why: `${input.outcome.text} The loop does not go on by itself: it needs your choice. Use the buttons on the item (More rounds, New spec, Drop it), or type \`${SHOWN_COMMANDS.taskStageWork(input.task)}\` for more rounds, or \`${SHOWN_COMMANDS.taskDrop(input.task)}\` to drop it.`,
-  context: `Reasons: ${input.outcome.reasons.join(', ')}. ${input.board.moved ? `The task is ${input.outcome.stage}.` : `The Board did not move the task to ${input.outcome.stage}: ${input.board.reason ?? 'the Board said no'}.`} Read the rounds with \`${SHOWN_COMMANDS.roundShow(input.task)}\`.`,
+  title: tripTitle(input.taskTitle, input.task, input.round),
+  why: clipAtWord(
+    `${BREAKER_MESSAGES[input.outcome.reasons[0] ?? 'round-cap']} Nothing goes on until you choose.`,
+    NOTICE_LINE_LENGTH,
+  ),
+  context: heldContext(input),
   options: input.choices
     .filter((choice): choice is OfferedChoice => (OFFERED_CHOICES as readonly string[]).includes(choice))
     .map(choice => ({ choice, ...CHOICE_WORDS[choice] })),

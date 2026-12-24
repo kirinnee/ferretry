@@ -18,14 +18,14 @@ describe('a staged 2FA seed card on the owner’s asks', () => {
     // Act
     const id = await adapter.raise('s1', {
       stage: STAGE,
-      subject: 'Save automatic codes to your account on github.com?',
-      why: 'Asked by `fy` on kirin-box at 14:02 UTC.',
+      subject: 'Save automatic codes to an account?',
+      why: 'Save automatic codes to your account on github.com? Deny it if you did not ask.',
       context: '- Password and code both come from this machine then.',
       expiresAt: '2026-10-31T12:02:00.000Z',
     });
     const again = await adapter.raise('s1', {
       stage: STAGE,
-      subject: 'Save automatic codes to your account on github.com?',
+      subject: 'Save automatic codes to an account?',
       why: 'Asked again.',
       context: '-',
       expiresAt: '2026-10-31T12:02:00.000Z',

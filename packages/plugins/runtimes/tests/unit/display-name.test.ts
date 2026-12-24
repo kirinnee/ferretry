@@ -217,6 +217,9 @@ describe('how a runtime is named for a person (O9-5)', () => {
     expect(profileDisplayName('ferretry-codex')).toBe('Ferretry standard for Codex');
     expect(profileDisplayName('ferretry-claude-code')).toBe('Ferretry standard for Claude');
     expect(profileDisplayName('ferretry-claude-pinned-opus-5')).toBe('Ferretry standard for Claude, pinned to opus-5');
+    expect(profileDisplayName('ferretry-claude-pinned-opus-5-own')).toBe(
+      "Ferretry standard for Claude, pinned to opus-5 (this machine's own)",
+    );
     expect(profileDisplayName('Review')).toBe('Review');
     expect(profileDisplayName('ferretry-codexy')).toBe('ferretry-codexy');
   });

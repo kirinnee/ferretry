@@ -5,11 +5,33 @@
  * closes it when the digest is approved.
  */
 import { createHash } from 'node:crypto';
-import { AskConflictError, AskIdSchema, type AsksApiV2, RaiseKeySchema } from '@ferretry/core-asks/contract/v2';
+import {
+  AskConflictError,
+  AskIdSchema,
+  type AsksApiV2,
+  type AskSourceV2,
+  RaiseKeySchema,
+} from '@ferretry/core-asks/contract/v2';
 import type { RepoFilesAsks } from '../lib/repo-files/service.ts';
 
+const KEY_PREFIX = 'mcp.repo-files:';
+
 const requestIdOf = (key: string): string =>
-  `mcp.repo-files:${createHash('sha256').update(key).digest('hex').slice(0, 24)}`;
+  `${KEY_PREFIX}${createHash('sha256').update(key).digest('hex').slice(0, 24)}`;
+
+/**
+ * MCP's `apply`: a generic Approve or Reject of a repository-files ask (an inbox row of an older app, the command line) is REFUSED,
+ * so the ask is never closed as approved while its ferret stays stopped. Every other ask of MCP's is taken as before; closing the
+ * ask unanswered is no answer, and Asks does not run `apply` for it.
+ */
+export const MCP_ASK_SOURCE: AskSourceV2 = {
+  apply: async ({ raiseKey }) =>
+    raiseKey?.startsWith(KEY_PREFIX) === true
+      ? {
+          refused: 'Open this item to approve it: it shows every command first, and its own Approve starts the ferret.',
+        }
+      : 'applied',
+};
 
 export class AsksRepoFiles implements RepoFilesAsks {
   /** `asks()` is the agenda's port (Asks is a required need of this plugin; `undefined` stays a safe no-op). */

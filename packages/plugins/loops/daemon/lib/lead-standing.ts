@@ -12,9 +12,12 @@ export async function leadStandingOf(
   lead: string,
 ): Promise<LeadStanding> {
   try {
+    // Ask FIRST whether the roster is complete, THEN look the lead up: a roster that finishes loading while the lookup runs may have
+    // missed the lead, so only "complete before the lookup, and nobody found" is gone. A port that cannot say (no `rosterComplete`)
+    // or says no is not known yet.
+    const complete = (await ferrets.rosterComplete?.()) === true;
     if ((await ferrets.get(lead as FerretId)) !== undefined) return 'live';
-    // Gone only when the roster says it is COMPLETE. A port that cannot say (no `rosterComplete`) or says no is not known yet.
-    return (await ferrets.rosterComplete?.()) === true ? 'gone' : 'unknown';
+    return complete ? 'gone' : 'unknown';
   } catch {
     return 'unknown';
   }

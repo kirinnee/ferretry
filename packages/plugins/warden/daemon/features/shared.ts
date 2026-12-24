@@ -28,6 +28,7 @@ import type { builtInDialogRules } from '../dialog-rules-source.ts';
 import type { LivenessSample } from '../lib/liveness.ts';
 import { ownerHoldReason } from '../lib/owner-hold.ts';
 import type { WardenAutoMoveService } from '../lib/auto-move-service.ts';
+import type { AutoMoveFailures } from '../lib/auto-move-failures.ts';
 import type { WardenInboxFix } from '../lib/inbox-fix.ts';
 import type { WardenLeadTeller } from '../lib/lead-teller.ts';
 import type { WardenAgentInventory, WardenSweepService, WardenSpawner } from '../lib/sweep.ts';
@@ -98,6 +99,8 @@ export interface WardenBindings {
   facts: WardenFleetFacts;
   waitingForReset: () => Promise<readonly string[]>;
   autoMove: WardenAutoMoveService;
+  /** The ONE notice of ferrets that wait for a login or could not be moved (`050-moves.feature.ts`): a ferret whose move did not happen is put on it, never given a card of its own. */
+  moveList: AutoMoveFailures;
   inboxFix: WardenInboxFix;
   investigationsHeld: () => boolean;
   stuckPorts: StuckAskerPorts;
@@ -136,7 +139,13 @@ export function createWardenShared(host: WardenHost) {
   const nowMs = (): number => kernel.clock.nowMs();
   const turns = new TurnOrdinals();
   const entries = new NoticeEntries();
-  const agenda = new AsksWardenAgenda(asks, entries);
+  // A board that cannot be read is said once per ferret and reason, not every sweep: the sweep reads the whole fleet.
+  const unreadableBoards = new Map<string, string>();
+  const agenda = new AsksWardenAgenda(asks, entries, (ferret, reason) => {
+    if (unreadableBoards.get(ferret) === reason) return;
+    unreadableBoards.set(ferret, reason);
+    kernel.log.warn('warden: agenda board unreadable', { ferret, reason });
+  });
   const machineNotices = agenda.machineNotices(new StateListedNotices(kernel.state));
   const machineReadingNotice = new MachineReadingNotice(machineNotices);
   const nowIso = (): string => new Date(kernel.clock.nowMs()).toISOString();

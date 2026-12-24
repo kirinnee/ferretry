@@ -322,6 +322,8 @@ export class ProbeRunner {
     // The last question again, directly before the read (the stat above awaited): a watch stopped or changed since is read by nobody.
     // Nothing awaits between this answer and the start of the read.
     if (signal.aborted || !(await this.deps.confirm(approved, folder.value))) return finish('error');
+    // Cancelled while the approval was being confirmed: nothing is read.
+    if (signal.aborted) return finish('error');
     const text = await root.readText(path.value, MAX_PROBE_FILE_BYTES);
     return finish('ok', decide(clipTail(text), {}));
   }

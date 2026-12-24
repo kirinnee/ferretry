@@ -19,7 +19,7 @@
  *   (`--mcp-config` / `mcp_servers.ferretry`), so naming them here would add them twice.
  * - **Skills.** None; the owner's catalogs add their own.
  *
- * An imported setup layers OVER these (these are its oldest layers), so the owner's own words win where they say anything.
+ * An imported setup layers OVER these (these are its oldest layers), so the person's own words win where they say anything.
  *
  * Pure: values only.
  */
@@ -44,7 +44,7 @@ export const pinnedProfileName = (harness: HarnessKind, model: string): string =
   `${builtinProfileName(harness)}-pinned-${slugName(model, 'model')}`;
 
 /** The generic instructions component every built-in profile names. */
-const AUTONOMOUS_INSTRUCTIONS_NAME = 'ferretry-work-alone';
+export const AUTONOMOUS_INSTRUCTIONS_NAME = 'ferretry-work-alone';
 
 /** The comfort settings component of a harness (a component is named once across harnesses, so it says which). */
 const comfortName = (harness: HarnessKind): string => `ferretry-${harness}-comfort`;

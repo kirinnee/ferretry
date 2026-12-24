@@ -4,7 +4,8 @@
  * to type; the title goes on a lock screen, so it never holds a command or any text a ferret wrote.
  */
 import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
-import { stoppedWhen } from '../rounds/breaker.ts';
+import { clipAtWord, NOTICE_LINE_LENGTH } from '@ferretry/core-asks/contract/v2';
+import { tripTitle } from '../rounds/breaker.ts';
 
 export interface WatchItemFacts {
   readonly task: string;
@@ -12,22 +13,48 @@ export interface WatchItemFacts {
   readonly lead: string;
 }
 
+/** "F12: a watch waits for your approval": who and what, no command and nothing a ferret wrote. */
 export const watchItemTitle = (task: string): string => `${task}: a watch waits for your approval`;
 
-export const watchItemWhy = (facts: WatchItemFacts): string =>
-  `A ferret asks to run a check on this machine as ${facts.lead}. Nothing runs until you approve it. Use the buttons on the item. Without them, type \`${SHOWN_COMMANDS.watchShow(facts.task)}\`, read the command, then \`${SHOWN_COMMANDS.watchApprove(facts.task, facts.digest)}\`; or \`${SHOWN_COMMANDS.watchStop(facts.task)}\` to refuse.`;
+/** The first line: what is asked. */
+export const watchItemWhy = (): string =>
+  'A ferret asks to run a check on this machine. Nothing runs until you approve it.';
+
+/** The details: the buttons, then the commands that answer without them. */
+export const watchItemContext = (facts: WatchItemFacts): string =>
+  [
+    `Task: ${facts.task}. It runs as \`${facts.lead}\`.`,
+    'Use the buttons on the item.',
+    `Without them, type \`${SHOWN_COMMANDS.watchShow(facts.task)}\`, read the command, then \`${SHOWN_COMMANDS.watchApprove(facts.task, facts.digest)}\`; or \`${SHOWN_COMMANDS.watchStop(facts.task)}\` to refuse.`,
+  ].join('\n');
 
 export interface HeldItemFacts {
   readonly task: string;
   readonly round: number;
   /** The Board hold's own words (the trip's reasons). */
   readonly words: string;
+  /** The task's own title, when the Board gave it. */
+  readonly taskTitle?: string | undefined;
 }
 
-export const heldItemTitle = (facts: HeldItemFacts): string => `${facts.task} stopped ${stoppedWhen(facts.round)}`;
+/** "<task title> stopped after round 3", the title cut at a word; the ref when there is none. */
+export const heldItemTitle = (facts: HeldItemFacts): string => tripTitle(facts.taskTitle, facts.task, facts.round);
 
-export const heldItemWhy = (facts: HeldItemFacts): string =>
-  `${facts.words} The loop does not go on by itself: it needs your choice. Use the buttons on the item: More rounds, New spec or Drop it. Without them, type \`${SHOWN_COMMANDS.taskStageWork(facts.task)}\` for more rounds, or \`${SHOWN_COMMANDS.taskDrop(facts.task)}\` to drop it. Read the rounds with \`${SHOWN_COMMANDS.roundShow(facts.task)}\`.`;
+/** The first line: the first reason, then that nothing goes on until he chooses. */
+export const heldItemWhy = (facts: HeldItemFacts): string => {
+  const first = /^[\s\S]*?[.!?](?=\s|$)/u.exec(facts.words.trim())?.[0] ?? facts.words.trim();
+  return clipAtWord(`${first} Nothing goes on until you choose.`, NOTICE_LINE_LENGTH);
+};
+
+/** The details: every reason, the buttons, and the commands that answer without them. */
+export const heldItemContext = (facts: HeldItemFacts): string =>
+  [
+    `Task: ${facts.task}`,
+    facts.words,
+    'It needs your choice: use the buttons on the item (More rounds, New spec, Drop it).',
+    `Without them, type \`${SHOWN_COMMANDS.taskStageWork(facts.task)}\` for more rounds, or \`${SHOWN_COMMANDS.taskDrop(facts.task)}\` to drop it.`,
+    `Read the rounds with \`${SHOWN_COMMANDS.roundShow(facts.task)}\`.`,
+  ].join('\n');
 
 /** What a lead is told when its watch's item closes, by how it ended. */
 export const watchClosedWords = (task: string, how: 'approved' | 'withdrawn' | 'superseded'): string =>
@@ -94,9 +121,17 @@ export const heldClosedMessages = (input: {
     ];
   if (stage === 'parked') {
     const parked = `${task}: ${person ? 'the owner chose New spec' : `${who} parked the task`}; the task is parked.`;
-    if (ownerFerret === undefined || ownerFerret === holder)
+    // Three owners: the holder itself writes it; the person (or nobody left) is asked by the holder; another ferret is named.
+    if (ownerFerret === holder)
       return [
         { to: holder, text: `${parked} ${tail} Write the new spec with \`${SHOWN_COMMANDS.taskSupersede(task)}\`.` },
+      ];
+    if (ownerFerret === undefined)
+      return [
+        {
+          to: holder,
+          text: `${parked} ${tail} Ask the owner for the new spec: only he, or the task's owner ferret, may write it, and you only hold the task.`,
+        },
       ];
     return [
       {
