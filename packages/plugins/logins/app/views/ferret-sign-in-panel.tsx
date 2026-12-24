@@ -13,9 +13,24 @@ import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useCallback, useEffect, useId, useReducer, useRef, useState } from 'react';
 import { canFixHere, LoginFix } from '../features/login-fix.tsx';
-import { refusalCode, refusalSentence } from '../lib/client.ts';
-import { chatSignInOf, type ChatSignIn, type FerretFacts, goOnMessage, type GoOnWay } from '../lib/ferret-login.ts';
-import { goOn, readFerretFacts, readToolSaysEnded } from '../lib/ferret-login-api.ts';
+import { refusalSentence } from '../lib/client.ts';
+import {
+  type ChatSignIn,
+  chatSignInOf,
+  type FerretFacts,
+  goOnId,
+  goOnMessage,
+  type GoOnWay,
+} from '../lib/ferret-login.ts';
+import {
+  readFerretFacts,
+  readRestartWaits,
+  readToolSaysEnded,
+  restartFerret,
+  startFerret,
+  tellFerret,
+} from '../lib/ferret-login-api.ts';
+import { type Memory, memoryOf, remember } from '../lib/ferret-login-memory.ts';
 import { type HomeLogins, homeLoginsOf, useHomeLogins } from '../lib/home-logins-store.ts';
 import { loginExplanation, loginTitles, refusedKey } from '../lib/logins-view.ts';
 import { Button } from '../ui.ts';
@@ -24,30 +39,15 @@ type PanelClient = Pick<PluginClient, 'call' | 'subscribe'>;
 
 /** How long a ferret that was told to go on may show nothing new before what it shows counts as its answer. */
 const ANSWER_MS = 15_000;
+/** How often a restart that waits is asked about: one that gave up moves nothing that would say so. */
+const RESTART_LOOK_MS = 15_000;
+const GAVE_UP = 'It was not restarted. Press the button to try again.';
 
 /** What Conversation says the ferret's tool asks for, as far as this panel relies on it: that there is something, and its title. */
 export const needsInputOf = (props: Readonly<Record<string, unknown>>): string | undefined => {
   const needs = props.needsInput as { readonly harnessDialog?: { readonly title?: unknown } } | undefined;
   const dialog = needs?.harnessDialog;
   return dialog === undefined ? undefined : typeof dialog.title === 'string' ? dialog.title : '';
-};
-
-/** What this page remembers of one ferret while its login waits, so leaving the chat and coming back loses nothing. */
-interface Memory {
-  /** The login that was seen waiting. */
-  sawNeed?: string | undefined;
-  /** "Go on" was pressed; `moved` once the ferret did something after it. */
-  pressed?: { readonly moved: boolean } | undefined;
-}
-
-const MEMORIES = new WeakMap<object, Map<string, Memory>>();
-
-const memoryOf = (client: object, ferret: string): Memory => {
-  const mine = MEMORIES.get(client) ?? new Map<string, Memory>();
-  MEMORIES.set(client, mine);
-  const known = mine.get(ferret) ?? {};
-  mine.set(ferret, known);
-  return known;
 };
 
 /** The ferret and its tool's line, read together, so one never stands beside an older other. */
@@ -64,6 +64,7 @@ export interface FerretSignInPanelProps {
   /** Supplied in tests. */
   readonly store?: HomeLogins;
   readonly answerMs?: number;
+  readonly restartLookMs?: number;
   readonly pollMs?: number;
 }
 
@@ -131,6 +132,7 @@ function SignInCard({
   readAgain,
   store = homeLoginsOf(client),
   answerMs = ANSWER_MS,
+  restartLookMs = RESTART_LOOK_MS,
   pollMs,
 }: SignInCardProps): ReactNode {
   const read = useHomeLogins(client, store);
@@ -142,9 +144,6 @@ function SignInCard({
   const [, redraw] = useReducer((count: number) => count + 1, 0);
   /** Set the moment a press starts, so a second one in the same tick finds it taken. */
   const pressing = useRef(false);
-  /** The id of a press whose answer never came: pressed again, it is the same message. */
-  const sendId = useRef<string | undefined>(undefined);
-  const restarted = useRef(false);
   const drawn = useRef<ChatSignIn>({ kind: 'none' });
   const card = useRef<HTMLElement>(null);
   const hadFocus = useRef(false);
@@ -155,19 +154,22 @@ function SignInCard({
   // An old list that is being read again draws no new card, and takes none away.
   const settled = read.kind === 'ready' && (read.checking !== true || drawn.current.kind !== 'none');
   const list = settled ? read.list : undefined;
+  const { owed, pressed } = memory;
+  const restartDone = owed !== undefined && seen.facts.launches > owed.launches;
   const now = chatSignInOf({
     ferret: seen.facts,
     list,
-    sawNeed: memory.sawNeed,
+    sawNeed: memory.sawNeed?.login,
     toolSaysEnded: seen.toolSaysEnded,
-    wentOn: memory.pressed?.moved === true,
+    wentOn: pressed?.moved === true,
+    // Until the message is out it is one step for the person, so the card stays the same one.
+    restart: owed === undefined ? undefined : memory.watching === true ? 'waits' : restartDone ? 'done' : undefined,
   });
   // A restart moves the ferret while its press is still out: the card stays where it is until the press has its answer.
   const sight = busy && drawn.current.kind !== 'none' ? drawn.current : now;
-  const told = !busy && sight.kind === 'go-on' && memory.pressed !== undefined;
+  const told = !busy && sight.kind === 'go-on' && pressed !== undefined;
   const need = now.kind === 'needs' ? now.login.id : undefined;
   const loginGood = list !== undefined && now.kind !== 'needs';
-  const { pressed } = memory;
   const waits = sight.kind === 'needs' || sight.kind === 'stuck';
   const open = waits && openFor === sight.login.id;
 
@@ -177,41 +179,103 @@ function SignInCard({
   useEffect(() => {
     drawn.current = sight;
   });
+  const { since } = seen.facts;
   useEffect(() => {
     if (need === undefined) return;
-    memory.sawNeed = need;
-    memory.pressed = undefined;
+    remember(client, ferret, { sawNeed: { login: need, at: since }, pressed: undefined });
     redraw();
-  }, [memory, need]);
+  }, [client, ferret, need, since]);
   useEffect(() => {
     if (busy || !loginGood) return;
     const moving = state === 'working' || state === 'starting';
     if (pressed === undefined) {
       // It goes on by itself, or another device told it to: nothing is left to say here.
-      if (moving) memory.sawNeed = undefined;
+      if (moving && owed === undefined) remember(client, ferret, { sawNeed: undefined });
       return;
     }
     if (!pressed.moved) {
       if (moving) {
-        memory.pressed = { moved: true };
+        remember(client, ferret, { pressed: { moved: true } });
         redraw();
         return;
       }
       const timer = globalThis.setTimeout(() => {
-        memory.pressed = { moved: true };
+        remember(client, ferret, { pressed: { moved: true } });
         void readAgain().then(redraw);
       }, answerMs);
       return () => globalThis.clearTimeout(timer);
     }
-    if (!moving && now.kind === 'none') {
-      memory.sawNeed = undefined;
-      memory.pressed = undefined;
-    }
-  }, [answerMs, busy, loginGood, memory, now.kind, pressed, readAgain, state]);
+    if (!moving && now.kind === 'none') remember(client, ferret, { sawNeed: undefined, pressed: undefined });
+  }, [answerMs, busy, client, ferret, loginGood, now.kind, owed, pressed, readAgain, state]);
+  useEffect(() => {
+    // Nobody waits here and it stopped, or it works because somebody told it: nothing is owed any more.
+    if (busy || owed === undefined || memory.watching === true || (state !== 'stopped' && state !== 'working')) return;
+    remember(client, ferret, { owed: undefined });
+    redraw();
+  }, [busy, client, ferret, memory, owed, state]);
 
   // Said for exactly as long as this card is drawn: Claude Code's own "sign-in ended" card stands back for it, never for nothing.
   const shown = sight.kind !== 'none' && read.kind === 'ready';
   useReportHarnessPromptCard(ferret, 'login', shown ? 'sign-in' : undefined);
+
+  /** One write at a time. What it says when it did not work stands in the card, whose button then does the rest. */
+  const act = useCallback(async (write: () => Promise<string | undefined>): Promise<void> => {
+    if (pressing.current) return;
+    pressing.current = true;
+    setBusy(true);
+    setRefusal(null);
+    try {
+      const refused = await write();
+      if (refused !== undefined) setRefusal(refused);
+    } catch (error) {
+      setRefusal(refusalSentence(error));
+    } finally {
+      pressing.current = false;
+      setBusy(false);
+    }
+  }, []);
+  const wentOn = useCallback(
+    (): void =>
+      remember(client, ferret, {
+        pressed: { moved: latestState.current !== 'idle' && latestState.current !== 'stopped' },
+        owed: undefined,
+        watching: undefined,
+      }),
+    [client, ferret],
+  );
+
+  // The restart the person asked for here is done: the message that belongs to it goes, once.
+  const owes = restartDone && memory.watching === true && loginGood && !busy ? owed : undefined;
+  const loginNow = now.kind === 'none' ? undefined : now.login;
+  useEffect(() => {
+    if (owes === undefined || loginNow === undefined || (state !== 'idle' && state !== 'working')) return;
+    // Whatever becomes of it, it is tried by itself only this once; the button is there for more.
+    remember(client, ferret, { watching: undefined });
+    void act(async () => {
+      await tellFerret(client, ferret, goOnMessage(loginNow), owes.sendId);
+      wentOn();
+      return undefined;
+    });
+  }, [act, client, ferret, loginNow, owes, state, wentOn]);
+  // A restart that gave up changes nothing of the ferret, so the daemon's own queue is asked now and then.
+  const restarting = now.kind === 'restarting';
+  useEffect(() => {
+    if (!restarting) return;
+    const timer = globalThis.setInterval(() => {
+      void (async () => {
+        if ((await readRestartWaits(client, ferret)) !== false) return;
+        const facts = await readFerretFacts(client, ferret);
+        const { owed: still } = memory;
+        if (facts !== undefined && still !== undefined && facts.launches <= still.launches) {
+          remember(client, ferret, { owed: undefined, watching: undefined, gaveUp: (memory.gaveUp ?? 0) + 1 });
+          setRefusal(GAVE_UP);
+        }
+        await readAgain();
+        redraw();
+      })();
+    }, restartLookMs);
+    return () => globalThis.clearInterval(timer);
+  }, [client, ferret, memory, readAgain, restartLookMs, restarting]);
 
   // What had the focus was taken away with the step it belonged to: the card takes it, so the next Tab goes on from here.
   const step = `${sight.kind} ${String(open)} ${String(told)}`;
@@ -228,41 +292,36 @@ function SignInCard({
   const refused = refusedKey(login);
   const missing = login.environment?.missingSecrets.length ?? 0;
 
-  const press = async (way: GoOnWay): Promise<void> => {
-    if (pressing.current) return;
-    pressing.current = true;
-    setBusy(true);
-    setRefusal(null);
-    sendId.current ??= `go-on-${globalThis.crypto.randomUUID()}`;
-    try {
-      const ended = await goOn(
-        client,
-        ferret,
-        way === 'restart' && restarted.current ? 'message' : way,
-        goOnMessage(login),
-        sendId.current,
-        () => {
-          restarted.current = true;
-        },
-      );
-      sendId.current = undefined;
-      if (ended.ok) {
-        restarted.current = false;
-        memory.pressed = { moved: latestState.current !== 'idle' && latestState.current !== 'stopped' };
-      } else setRefusal(ended.sentence);
-    } catch (error) {
-      // The machine answered no, so that message is over; with no answer it may have arrived, and stays the same one.
-      if (refusalCode(error) !== undefined) sendId.current = undefined;
-      setRefusal(refusalSentence(error));
-    } finally {
-      pressing.current = false;
-      setBusy(false);
-    }
-  };
+  const press = (way: GoOnWay): Promise<void> =>
+    act(async () => {
+      const message = goOnMessage(login);
+      // A ferret that says it ended, or has stopped, stands since that; any other since the login was last seen waiting.
+      const waited = memory.sawNeed?.login === login.id ? memory.sawNeed.at : since;
+      const id = goOnId(login, seen.toolSaysEnded || state === 'stopped' ? since : waited);
+      if (way === 'resume') await startFerret(client, ferret, message, id);
+      else if (way === 'message') await tellFerret(client, ferret, message, restartDone ? owed.sendId : id);
+      else {
+        const told = `${id}-restarted`;
+        // Written down first: with no answer, or after a reload, it is known that a message is owed once it was launched again.
+        remember(client, ferret, { owed: { sendId: told, launches: seen.facts.launches } });
+        const answer = await restartFerret(client, ferret, `${id}-restart${String(memory.gaveUp ?? '')}`);
+        if (answer.kind === 'refused') {
+          remember(client, ferret, { owed: undefined });
+          return answer.sentence;
+        }
+        if (answer.kind === 'waits') {
+          remember(client, ferret, { watching: true });
+          return undefined;
+        }
+        remember(client, ferret, { owed: { sendId: told, launches: -1 } });
+        await tellFerret(client, ferret, message, told);
+      }
+      wentOn();
+      return undefined;
+    });
 
   const signedIn = (): void => {
-    memory.sawNeed = login.id;
-    memory.pressed = undefined;
+    remember(client, ferret, { sawNeed: { login: login.id, at: since }, pressed: undefined });
     // The sign-in's own "Signed in" stays until the logins are read again; the card then says what is next.
     void store.again().then(() => setOpenFor(undefined));
   };
@@ -288,7 +347,11 @@ function SignInCard({
           : { title: `This ferret stopped on ${name} again` }
         : {
             title: keyed ? `${name} has its key` : `${name} is signed in`,
-            ...(told ? {} : sight.way === 'restart' ? { why: 'This ferret restarts, with its conversation.' } : {}),
+            ...(sight.kind === 'restarting'
+              ? { why: 'This ferret restarts as soon as it can. Then it goes on.' }
+              : !told && sight.way === 'restart'
+                ? { why: 'This ferret restarts, with its conversation.' }
+                : {}),
           };
 
   const fixable = (sight.kind === 'needs' || (sight.kind === 'stuck' && sight.way === 'sign-in')) && canFixHere(login);

@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { harnessPromptCardsOf } from '@ferretry/app';
+import { noteClientDaemon } from '@ferretry/app/testing';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { ferretSummary } from '@ferretry/core-ferrets/contract/testing';
 import type { PluginClient } from '@ferretry/kernel/manifest';
@@ -21,6 +22,9 @@ const CODE = 'POST /v1/logins/sign-in/:flowId';
 const SEND = 'POST /v1/ferrets/:ferretId/send';
 const RESUME = 'POST /v1/ferrets/:ferretId/resume';
 const RESTART = 'POST /v1/restarts';
+const QUEUE = 'GET /v1/restarts';
+const FIRST = '2026-11-01T10:00:00.000Z';
+const LATER = '2026-11-01T12:00:00.000Z';
 const SECRETS = 'POST /v1/secrets';
 const GRANTS = 'GET /v1/grants';
 const OPEN = { capabilities: [{ capability: 'fleet', use: true, configure: true, configureRefusal: 'granted' }] };
@@ -140,7 +144,22 @@ const press = async (view: Mounted, label: string): Promise<void> => {
   await settle();
 };
 
+/** Another device or another tab on the same computer: its own client, and nothing of what the first one remembers. */
+const another = (w: World): World => ({ ...w, client: { ...w.client } });
+const sendIds = (w: World): string[] =>
+  w
+    .writes()
+    .filter(call => call.route === SEND)
+    .map(call => (call.body as { readonly sendId: string }).sendId);
+const requestIds = (w: World): (string | undefined)[] =>
+  w
+    .writes()
+    .filter(call => call.route === RESTART)
+    .map(call => call.headers?.['x-fy-request-id']);
+
 describe('the sign-in card above a chat’s message box', () => {
+  afterEach(() => sessionStorage.clear());
+
   it('draws nothing for a ferret on a good login, for no ferret, and for one that is done', async () => {
     const w = world({}, good());
     expect(card(await show(w))).toBeNull();
@@ -330,8 +349,8 @@ describe('the sign-in card above a chat’s message box', () => {
     answer = { ferret: 'f1', disposition: 'sent' };
     await press(view, 'Go on');
     const ids = w.writes().map(call => (call.body as { readonly sendId: string }).sendId);
-    expect(ids[1]).toBe(ids[0]);
-    expect(ids[2]).not.toBe(ids[1]);
+    // A refused one was taken back by the machine, so the same id may be sent again.
+    expect(new Set(ids).size).toBe(1);
     expect(view.container.querySelector('[role="alert"]')).toBeNull();
   });
 
@@ -349,18 +368,135 @@ describe('the sign-in card above a chat’s message box', () => {
     expect(w.writes()).toHaveLength(1);
   });
 
-  it('a restart that must wait for running work sends nothing and says so', async () => {
-    const w = world({ harness: 'codex' });
+  it('two devices press one and the same message, and a later end of the login is another one', async () => {
+    const w = world({ stateAt: FIRST }, good());
+    w.at.prompt = { dialog: { kind: 'login-ended', title: 'Login expired' } };
+    w.at.routes = { [SEND]: { ferret: 'f1', disposition: 'sent' } };
+    const [phone, desk] = [
+      await show(w, { toolAsks: 'Login expired', answerMs: 60_000 }),
+      await show(another(w), { toolAsks: 'Login expired', answerMs: 60_000 }),
+    ];
+    await press(phone, 'Go on');
+    await press(desk, 'Go on');
+    expect(sendIds(w)).toHaveLength(2);
+    expect(new Set(sendIds(w)).size).toBe(1);
+
+    await phone.unmount();
+    await desk.unmount();
+    w.put('f1', { stateAt: LATER });
+    await press(await show(another(w), { toolAsks: 'Login expired' }), 'Go on');
+    expect(new Set(sendIds(w)).size).toBe(2);
+  });
+
+  it('two devices restart a ferret by one and the same request, and tell it once', async () => {
+    const w = world({ harness: 'codex', stateAt: FIRST });
     w.at.routes = {
-      [RESTART]: { restarted: [], queued: [{ id: 'f1', reason: 'in-flight' }], skipped: [], failed: [] },
+      [RESTART]: { restarted: [{ id: 'f1' }], queued: [], skipped: [], failed: [] },
+      [SEND]: { ferret: 'f1', disposition: 'sent' },
     };
-    const view = await show(w);
+    const [phone, desk] = [await show(w), await show(another(w))];
+    await w.signedIn();
+    // The other device was looked at last, before the ferret was started again: it still presses the same thing.
+    await press(phone, 'Restart and go on');
+    await press(desk, 'Restart and go on');
+    expect(requestIds(w)).toHaveLength(2);
+    expect(new Set(requestIds(w)).size).toBe(1);
+    expect(new Set(sendIds(w)).size).toBe(1);
+  });
+
+  it('a restart that waits is one step: it says so, and the message goes once when it is done', async () => {
+    const w = world({ harness: 'codex', launchCount: 1 });
+    w.at.routes = {
+      [RESTART]: { restarted: [], queued: [{ id: 'f1', reason: 'blocked' }], skipped: [], failed: [] },
+      [QUEUE]: { outdated: [], queued: [{ id: 'f1' }] },
+      [SEND]: { ferret: 'f1', disposition: 'sent' },
+    };
+    const view = await show(w, { restartLookMs: 20, answerMs: 60_000 });
     await w.signedIn();
     // It says that it restarts before the press, not after it.
     expect(button(view, 'Go on')).toBeUndefined();
     await press(view, 'Restart and go on');
-    expect(w.writes().map(call => call.route)).toEqual([RESTART]);
-    expect(view.container.querySelector('[role="alert"]')?.textContent).toContain('still has work running');
+    expect(kind(view)).toBe('restarting');
+    expect(card(view)?.textContent).toContain('Then it goes on.');
+    expect(view.container.querySelectorAll('button')).toHaveLength(0);
+    expect(view.container.querySelector('[role="alert"]')).toBeNull();
+    await w.ferretMoved({ harness: 'codex', launchCount: 2, state: 'starting' });
+    expect([kind(view), sendIds(w).length]).toEqual(['restarting', 0]);
+    await w.ferretMoved({ harness: 'codex', launchCount: 2 });
+    await settle();
+    expect(w.writes().map(call => call.route)).toEqual([RESTART, SEND]);
+    expect(kind(view)).toBe('told');
+    await w.ferretMoved({ harness: 'codex', launchCount: 2, state: 'working' });
+    await w.ferretMoved({ harness: 'codex', launchCount: 2 });
+    expect(card(view)).toBeNull();
+    expect(sendIds(w)).toHaveLength(1);
+  });
+
+  it('a reload while a restart waits shows the button again, and sends nothing by itself', async () => {
+    const w = world({ harness: 'codex', launchCount: 1 });
+    noteClientDaemon(w.client, 'one-computer');
+    w.at.routes = {
+      [RESTART]: { restarted: [], queued: [{ id: 'f1', reason: 'blocked' }], skipped: [], failed: [] },
+      [SEND]: { ferret: 'f1', disposition: 'sent' },
+    };
+    const first = await show(w);
+    await w.signedIn();
+    await press(first, 'Restart and go on');
+    await first.unmount();
+
+    const reloaded = another(w);
+    noteClientDaemon(reloaded.client, 'one-computer');
+    const second = await show(reloaded);
+    expect(button(second, 'Restart and go on')).toBeDefined();
+    await press(second, 'Restart and go on');
+    // The same request: the machine answers it from what it knows, or finds the ferret in its queue already.
+    expect(new Set(requestIds(w)).size).toBe(1);
+    await second.unmount();
+
+    // It was restarted while nobody looked: what is left is the message, on a press.
+    w.put('f1', { harness: 'codex', launchCount: 2, stateAt: LATER });
+    const later = another(w);
+    noteClientDaemon(later.client, 'one-computer');
+    const third = await show(later);
+    await settle();
+    expect(sendIds(w)).toEqual([]);
+    await press(third, 'Go on');
+    expect(sendIds(w)).toHaveLength(1);
+    expect(requestIds(w)).toHaveLength(2);
+  });
+
+  it('a restart that gave up says so and gives the button back, for a new request', async () => {
+    const w = world({ harness: 'codex', launchCount: 1 });
+    w.at.routes = {
+      [RESTART]: { restarted: [], queued: [{ id: 'f1', reason: 'blocked' }], skipped: [], failed: [] },
+      [QUEUE]: { outdated: [], queued: [] },
+    };
+    const view = await show(w, { restartLookMs: 20 });
+    await w.signedIn();
+    await press(view, 'Restart and go on');
+    await until(() => button(view, 'Restart and go on') !== undefined, 'the button is back');
+    expect(view.container.querySelector('[role="alert"]')?.textContent).toContain('It was not restarted');
+    await press(view, 'Restart and go on');
+    expect(new Set(requestIds(w)).size).toBe(2);
+    expect(sendIds(w)).toEqual([]);
+  });
+
+  it('a restart the machine refuses is said, and one whose message was lost only sends the message again', async () => {
+    const w = world({ harness: 'codex' });
+    w.at.routes = {
+      [RESTART]: { restarted: [], queued: [], skipped: [], failed: [{ id: 'f1', reason: 'Its folder is gone.' }] },
+      [SEND]: Object.assign(new Error('gone'), { name: 'RelaySessionError' }),
+    };
+    const view = await show(w);
+    await w.signedIn();
+    await press(view, 'Restart and go on');
+    expect(view.container.querySelector('[role="alert"]')?.textContent).toBe('Its folder is gone.');
+    w.at.routes[RESTART] = { restarted: [{ id: 'f1' }], queued: [], skipped: [], failed: [] };
+    await press(view, 'Restart and go on');
+    w.at.routes[SEND] = { ferret: 'f1', disposition: 'sent' };
+    await press(view, 'Go on');
+    expect(w.writes().map(call => call.route)).toEqual([RESTART, RESTART, SEND, SEND]);
+    expect(new Set(sendIds(w)).size).toBe(1);
   });
 
   it('takes a missing key here, into the secret store only', async () => {

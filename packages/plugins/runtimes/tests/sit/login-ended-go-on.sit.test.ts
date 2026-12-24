@@ -108,18 +108,28 @@ const signIn = async (code: string): Promise<void> => {
   expect(sent.outcome, JSON.stringify(sent)).toBe('accepted');
   await until('the sign-in', async () => await reaches('complete'), 30_000);
 };
-/** The card's three ways to go on, call by call (`goOn` in Logins' app, whose own tests pin these bodies). */
+/**
+ * The card's three ways to go on, call by call (Logins' `ferret-login-api.ts`, whose own tests pin these bodies), pressed on
+ * TWO DEVICES AT ONCE: both work the ids out from the moment the ferret stands still since, so they press the same thing.
+ */
 const press = async (id: string, way: 'message' | 'resume' | 'restart'): Promise<void> => {
-  if (way === 'resume') {
-    await ok('POST', `/v1/ferrets/${id}/resume`, { message: MESSAGE });
-    return;
-  }
-  if (way === 'restart') {
-    const answer = await ok('POST', '/v1/restarts', { scope: 'ids', ids: [id], when: 'now' });
-    expect(answer).toMatchObject({ restarted: [{ id }], queued: [], failed: [] });
-  }
-  const sendId = `go-on-${crypto.randomUUID()}`;
-  await ok('POST', `/v1/ferrets/${id}/send`, { message: MESSAGE, sendId }, sendId);
+  const { stateAt, launchCount } = await ferret(id);
+  const stand = `go-on-${LOGIN}-${(stateAt as string).replace(/[^0-9]/gu, '')}`;
+  const device = async (): Promise<void> => {
+    if (way === 'resume') {
+      await ok('POST', `/v1/ferrets/${id}/resume`, { message: MESSAGE }, stand);
+      return;
+    }
+    if (way === 'restart') {
+      const answer = await ok('POST', '/v1/restarts', { scope: 'ids', ids: [id], when: 'now' }, `${stand}-restart`);
+      expect(answer).toMatchObject({ restarted: [{ id }], queued: [], failed: [] });
+    }
+    const sendId = way === 'restart' ? `${stand}-restarted` : stand;
+    await ok('POST', `/v1/ferrets/${id}/send`, { message: MESSAGE, sendId }, sendId);
+  };
+  await Promise.all([device(), device()]);
+  // The count the card reads to know that its restart is done: one more, however many devices asked.
+  expect((await ferret(id)).launchCount).toBe((launchCount ?? 0) + (way === 'message' ? 0 : 1));
 };
 const start = async (): Promise<string> => {
   const made = await ok('POST', '/v1/ferrets', {

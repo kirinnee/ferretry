@@ -6,7 +6,7 @@
 import { FY_REQUEST_ID_HEADER } from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
-import { type FerretFacts, ferretFactsOf, type GoOnWay } from './ferret-login.ts';
+import { type FerretFacts, ferretFactsOf } from './ferret-login.ts';
 
 type Calls = Pick<PluginClient, 'call'>;
 
@@ -40,13 +40,15 @@ const RestartRead = z.looseObject({
   failed: z.array(z.looseObject({ id: z.string(), reason: z.string() })),
 });
 
-/** What a press ended with: the ferret goes on, or the sentence that says why not yet. */
-export type WentOn = { readonly ok: true } | { readonly ok: false; readonly sentence: string };
+/** What asking for a restart ended with. A queued one is the daemon's to do as soon as it can; asking again never queues a second. */
+export type Restart =
+  | { readonly kind: 'restarted' | 'waits' }
+  | { readonly kind: 'refused'; readonly sentence: string };
 
-const RESTART_WAITS = 'It still has work running, so it restarts when that work ends. Press the button again then.';
 const RESTART_GONE = 'It could not be restarted, because it is not running any more.';
 
-const send = async (client: Calls, ferretId: string, message: string, sendId: string): Promise<void> => {
+/** Tells the running ferret, once per `sendId`: the daemon keeps every id it took and answers a repeat with the first. */
+export const tellFerret = async (client: Calls, ferretId: string, message: string, sendId: string): Promise<void> => {
   await client.call('POST /v1/ferrets/:ferretId/send', {
     params: { ferretId },
     body: { message, sendId },
@@ -54,40 +56,36 @@ const send = async (client: Calls, ferretId: string, message: string, sendId: st
   });
 };
 
-/**
- * One press. `sendId` belongs to the press that is still unanswered: the same one again is the same message, so a lost
- * answer and a second press never tell the ferret twice.
- */
-export const goOn = async (
-  client: Calls,
-  ferretId: string,
-  way: GoOnWay,
-  message: string,
-  sendId: string,
-  /** The restart is done: a press after a failed message only sends the message. */
-  restarted: () => void,
-): Promise<WentOn> => {
-  if (way === 'resume') {
-    await client.call('POST /v1/ferrets/:ferretId/resume', {
-      params: { ferretId },
-      body: { message },
-      headers: { [FY_REQUEST_ID_HEADER]: sendId },
-    });
-    return { ok: true };
+/** Starts a stopped ferret with the message. One that another device has started meanwhile runs on and is told nothing twice. */
+export const startFerret = async (client: Calls, ferretId: string, message: string, sendId: string): Promise<void> => {
+  await client.call('POST /v1/ferrets/:ferretId/resume', {
+    params: { ferretId },
+    body: { message },
+    headers: { [FY_REQUEST_ID_HEADER]: sendId },
+  });
+};
+
+export const restartFerret = async (client: Calls, ferretId: string, requestId: string): Promise<Restart> => {
+  const answer = RestartRead.parse(
+    await client.call('POST /v1/restarts', {
+      body: { scope: 'ids', ids: [ferretId], when: 'now' },
+      headers: { [FY_REQUEST_ID_HEADER]: requestId },
+    }),
+  );
+  const mine = (each: { readonly id: string }): boolean => each.id === ferretId;
+  if (answer.restarted.some(mine)) return { kind: 'restarted' };
+  if (answer.queued.some(mine)) return { kind: 'waits' };
+  return { kind: 'refused', sentence: answer.failed.find(mine)?.reason ?? RESTART_GONE };
+};
+
+const QueueRead = z.looseObject({ queued: z.array(NamedRead) });
+
+/** Whether the daemon still holds a restart of this ferret; `undefined` when it could not be asked now. */
+export const readRestartWaits = async (client: Calls, ferretId: string): Promise<boolean | undefined> => {
+  try {
+    const { queued } = QueueRead.parse(await client.call('GET /v1/restarts', { quiet: true }));
+    return queued.some(each => each.id === ferretId);
+  } catch {
+    return undefined;
   }
-  if (way === 'restart') {
-    const answer = RestartRead.parse(
-      await client.call('POST /v1/restarts', {
-        body: { scope: 'ids', ids: [ferretId], when: 'now' },
-        headers: { [FY_REQUEST_ID_HEADER]: `${sendId}-restart` },
-      }),
-    );
-    const failed = answer.failed.find(each => each.id === ferretId);
-    if (failed !== undefined) return { ok: false, sentence: failed.reason };
-    if (answer.queued.some(each => each.id === ferretId)) return { ok: false, sentence: RESTART_WAITS };
-    if (!answer.restarted.some(each => each.id === ferretId)) return { ok: false, sentence: RESTART_GONE };
-    restarted();
-  }
-  await send(client, ferretId, message, sendId);
-  return { ok: true };
 };

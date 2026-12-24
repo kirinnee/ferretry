@@ -5,6 +5,7 @@ import {
   type ChatSignInFacts,
   type FerretFacts,
   ferretFactsOf,
+  goOnId,
   goOnMessage,
   loginOfFerret,
 } from '../../../app/lib/ferret-login.ts';
@@ -68,7 +69,14 @@ describe('what a chat’s ferret needs of its login', () => {
     ])
       expect(decide({ ferret: facts(over), list: waiting }).kind).toBe('none');
     for (const over of [{ movedTo: { daemonId: 'd', ferretId: 'f', machine: 'other' } }, { machine: 'other' }]) {
-      const read = ferretFactsOf({ id: 'f1', state: 'idle', login: 'claude-work', ...over });
+      const read = ferretFactsOf({
+        id: 'f1',
+        state: 'idle',
+        stateAt: '2026-11-01T10:00:00.000Z',
+        login: 'claude-work',
+        ...over,
+      });
+      expect(read).toBeDefined();
       expect(decide({ ferret: read, list: waiting }).kind).toBe('none');
     }
   });
@@ -106,6 +114,25 @@ describe('what a chat’s ferret needs of its login', () => {
     });
     expect(decide({ wentOn: true, sawNeed: 'claude-work' }).kind).toBe('none');
     expect(decide({ wentOn: true, ferret: facts(STOPPED) })).toMatchObject({ kind: 'stuck', way: 'sign-in' });
+  });
+
+  it('a restart the person asked for is one step until its message is out, unless the login ends or the ferret stops', () => {
+    const codex = facts({ harness: 'codex' });
+    expect(decide({ ferret: codex, restart: 'waits' }).kind).toBe('restarting');
+    expect(decide({ ferret: facts({ state: 'working' }), restart: 'waits' }).kind).toBe('restarting');
+    expect(decide({ ferret: codex, restart: 'done' })).toMatchObject({ kind: 'go-on', way: 'message' });
+    expect(decide({ list: loginList(ended()), restart: 'waits' }).kind).toBe('needs');
+    expect(decide({ ferret: facts(STOPPED), restart: 'waits' })).toMatchObject({ kind: 'go-on', way: 'resume' });
+  });
+
+  it('one stand of the ferret is one message id everywhere, and a later stand is another', () => {
+    const one = goOnId({ id: 'claude-work' as never }, '2026-11-01T10:00:00.000Z');
+    expect(goOnId({ id: 'claude-work' as never }, '2026-11-01T10:00:00.000Z')).toBe(one);
+    expect(goOnId({ id: 'claude-work' as never }, '2026-11-01T12:00:00.000Z')).not.toBe(one);
+    expect(goOnId({ id: 'codex-work' as never }, '2026-11-01T10:00:00.000Z')).not.toBe(one);
+    expect(`${goOnId({ id: 'a'.repeat(64) as never }, '2026-11-01T10:00:00.000Z')}-restarted`).toMatch(
+      /^[A-Za-z0-9_.:-]{1,128}$/u,
+    );
   });
 
   it('reads nothing from a summary it does not understand', () => {

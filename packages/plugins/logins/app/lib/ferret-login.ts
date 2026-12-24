@@ -19,6 +19,8 @@ const FerretRead = z.looseObject({
   finishedAt: z.unknown().optional(),
   movedTo: z.unknown().optional(),
   cause: z.looseObject({ kind: z.string() }).optional(),
+  stateAt: z.string().min(1),
+  launchCount: z.number().optional(),
 });
 
 /** What the chat's ferret is, as far as its login matters. */
@@ -32,13 +34,17 @@ export interface FerretFacts {
   readonly endedWithLogin: boolean;
   /** It said its work is done, was moved elsewhere, or runs on another computer: its login is not this chat's business. */
   readonly over: boolean;
+  /** Since when it stands where it stands: the same on every device that looks at it. */
+  readonly since: string;
+  /** How often it was launched: one more once a restart is done. */
+  readonly launches: number;
 }
 
 /** Ferrets' summary of one ferret, narrowed; `undefined` when this build cannot read it. */
 export const ferretFactsOf = (raw: unknown): FerretFacts | undefined => {
   const read = FerretRead.safeParse(raw);
   if (!read.success) return undefined;
-  const { id, state, harness, login, runtime, machine, finishedAt, movedTo, cause } = read.data;
+  const { id, state, harness, login, runtime, machine, finishedAt, movedTo, cause, stateAt, launchCount } = read.data;
   return {
     id,
     state,
@@ -47,6 +53,8 @@ export const ferretFactsOf = (raw: unknown): FerretFacts | undefined => {
     ...(runtime === undefined ? {} : { runtime }),
     endedWithLogin: state === 'stopped' && cause?.kind === 'login_ended',
     over: finishedAt !== undefined || movedTo !== undefined || machine !== undefined || cause?.kind === 'completed',
+    since: stateAt,
+    launches: launchCount ?? 0,
   };
 };
 
@@ -70,6 +78,8 @@ export type ChatSignIn =
   | { readonly kind: 'none' }
   | { readonly kind: 'needs'; readonly login: LoginView; readonly need: LoginNeed }
   | { readonly kind: 'go-on'; readonly login: LoginView; readonly way: GoOnWay }
+  /** The person let it restart; it is told by itself once that restart is done. */
+  | { readonly kind: 'restarting'; readonly login: LoginView }
   /** It went on and met the same end. Running, a restart takes the new sign-in up; stopped, it had it, so the sign-in is done anew. */
   | { readonly kind: 'stuck'; readonly login: LoginView; readonly way: 'restart' | 'sign-in' };
 
@@ -87,10 +97,12 @@ export interface ChatSignInFacts {
   readonly toolSaysEnded: boolean;
   /** "Go on" was pressed here and the ferret has moved since, so what it shows now is its answer to that press. */
   readonly wentOn: boolean;
+  /** A restart was asked for here: it is still to come, or it is done and the message that follows it is not sent. */
+  readonly restart?: 'waits' | 'done' | undefined;
 }
 
 export const chatSignInOf = (facts: ChatSignInFacts): ChatSignIn => {
-  const { ferret, list, sawNeed, toolSaysEnded, wentOn } = facts;
+  const { ferret, list, sawNeed, toolSaysEnded, wentOn, restart } = facts;
   if (ferret === undefined || list === undefined || ferret.over) return NONE;
   const login = loginOfFerret(ferret, list);
   if (login === undefined) return NONE;
@@ -101,12 +113,22 @@ export const chatSignInOf = (facts: ChatSignInFacts): ChatSignIn => {
     if (wentOn && ferret.endedWithLogin) return { kind: 'stuck', login, way: 'sign-in' };
     return ferret.endedWithLogin || sawNeed === login.id ? { kind: 'go-on', login, way: 'resume' } : NONE;
   }
+  if (restart === 'waits') return { kind: 'restarting', login };
+  if (restart === 'done') return { kind: 'go-on', login, way: 'message' };
   if (ferret.state !== 'idle') return NONE;
   if (wentOn) return toolSaysEnded ? { kind: 'stuck', login, way: 'restart' } : NONE;
   if (!toolSaysEnded && sawNeed !== login.id) return NONE;
   const seen = login.store !== 'environment' && ferret.harness === SAYS_IT_ENDED;
   return { kind: 'go-on', login, way: seen ? 'message' : 'restart' };
 };
+
+/**
+ * WHICH message a press is: worked out from the login and the moment the ferret has stood still since, never made up, so two
+ * devices, two chats and a reload press the same one and the ferret is told once. A later end of the login finds the ferret
+ * standing since another moment, which is another message.
+ */
+export const goOnId = (login: Pick<LoginView, 'id'>, since: string): string =>
+  `go-on-${login.id}-${since.replace(/[^0-9]/gu, '')}`;
 
 /** The one ordinary message "Go on" sends: it names the login and nothing else. */
 export const goOnMessage = (login: Pick<LoginView, 'id' | 'store'>): string =>
