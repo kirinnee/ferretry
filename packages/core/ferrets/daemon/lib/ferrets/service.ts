@@ -1203,6 +1203,12 @@ export class FerretsService
     });
   }
 
+  /** Whether the ferret carries a loop stamp now (the registry's read, fresher than a record handed in), a damaged one included. */
+  private isLoopMember(record: FerretRecord): boolean {
+    const live = this.registry.get(record.id) ?? record;
+    return live.loopRun !== undefined || live.loopRunUnreadable === true;
+  }
+
   /** Loops refreshes the side file in this ferret's queue; ordinary reads stay in memory. */
   async refreshLoopRun(ferret: FerretId): Promise<boolean> {
     return await this.exclusive(ferret, async () => (await this.refreshLoopStamp(ferret)).missing === true);
@@ -2930,6 +2936,9 @@ export class FerretsService
       ...(prompt === undefined ? {} : { prompt }),
       ...(conversation === undefined ? {} : { harnessConversation: conversation }),
       ...(readable.length === 0 ? {} : { readable }),
+      // A member of a loop run (or a damaged mark, which is read as a member) launches without the harness's agent tools: the
+      // run's money counts only the ferrets Ferretry starts. The lead and every ordinary ferret keep them.
+      ...(this.isLoopMember(record) ? { holdAgents: true as const } : {}),
     };
     // A `launch.parts` taker receives no sign-in files: only the harness asks the kernel to link them.
     const { credential: _kept, credentialFiles: _keptFiles, ...forTakers } = base;

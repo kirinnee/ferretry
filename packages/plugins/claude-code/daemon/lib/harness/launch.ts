@@ -266,6 +266,8 @@ export interface CommandInputs {
   readonly readable?: readonly string[] | undefined;
   /** The approved project settings the launch is pinned to ({@link projectPinOf}); absent: Claude reads the project's own files. */
   readonly pin?: ProjectPin | undefined;
+  /** `LaunchSpec.holdAgents`: a member of a loop run, whose agents are held back ({@link CLAUDE_AGENT_TOOLS}). */
+  readonly holdAgents?: boolean | undefined;
 }
 
 /**
@@ -386,7 +388,7 @@ export const TOKEN_FD_SCRIPT = [
 
 /** Claude itself and its flags: what the seed `exec`s. */
 function claudeCommand(inputs: CommandInputs): readonly string[] {
-  const itemFlags = launchFlagsKept(inputs.flags ?? []);
+  const { kept: itemFlags, disallowed } = splitDisallowed(launchFlagsKept(inputs.flags ?? []));
   return [
     inputs.binary,
     // The items' flags come BEFORE every flag the launch sets: Claude takes the last of a repeated flag, and the ones the
@@ -402,7 +404,7 @@ function claudeCommand(inputs: CommandInputs): readonly string[] {
     `${inputs.home}/${HOME_FILES.overlay}`,
     '--permission-mode',
     inputs.permissionMode === 'skip' ? 'bypassPermissions' : 'auto',
-    CLAUDE_NO_QUESTIONS_FLAG,
+    disallowedToolsFlag(disallowed, inputs.holdAgents === true),
     // The merged MCP catalog is the ONLY source (REG-W1): Claude reads no `.mcp.json`, user or local list of its own, so a
     // repository's server runs only once approved, and under the name and on/off switch the catalog gave it. Always set,
     // and the file named below always holds at least Ferretry's own tools server.
@@ -426,3 +428,44 @@ export const CLAUDE_STRICT_MCP_FLAG = '--strict-mcp-config';
  * through the agenda instead. Not part of the fixed layer's fingerprint, so it never reads a ferret as outdated.
  */
 export const CLAUDE_NO_QUESTIONS_FLAG = '--disallowed-tools=AskUserQuestion';
+
+/**
+ * The tools of Claude Code that start an agent of their own (a loop run's money counts only the ferrets Ferretry starts, so
+ * an agent started INSIDE a member's harness would spend unseen). Held back from a member of a loop run and its helpers,
+ * never from the lead or an ordinary ferret. `Agent` and `Workflow` are what Claude Code 2.1.353 sends to the model (read
+ * off the tool list it sends, on a test server); `Task` is the older name of `Agent`, held back too in case a version
+ * still sends it. A name a newer version adds is found by the realworld row that reads the list.
+ */
+const CLAUDE_AGENT_TOOLS: readonly string[] = ['Agent', 'Task', 'Workflow'];
+
+const DISALLOWED = /^--disallowed-?[tT]ools=/u;
+
+/** The items’ flags without any `--disallowed-tools` list, and the names those lists hold (the owner's own, kept). */
+function splitDisallowed(words: readonly string[]): {
+  readonly kept: readonly string[];
+  readonly disallowed: readonly string[];
+} {
+  const kept: string[] = [];
+  const disallowed: string[] = [];
+  for (const word of words) {
+    if (DISALLOWED.test(word))
+      disallowed.push(
+        ...word
+          .slice(word.indexOf('=') + 1)
+          .split(/[\s,]+/u)
+          .filter(name => name !== ''),
+      );
+    else kept.push(word);
+  }
+  return { kept, disallowed };
+}
+
+/**
+ * THE ONE `--disallowed-tools` flag of a launch: the question tool always, the agent tools for a loop member, and whatever
+ * list the owner's own settings item already holds, JOINED (Claude would take only the last of two flags). Only the plain
+ * question flag is left as it was, so the Runtimes wrapper still recognises and supplies it.
+ */
+function disallowedToolsFlag(owners: readonly string[], holdAgents: boolean): string {
+  const names = [...new Set(['AskUserQuestion', ...(holdAgents ? CLAUDE_AGENT_TOOLS : []), ...owners])];
+  return names.length === 1 ? CLAUDE_NO_QUESTIONS_FLAG : `--disallowed-tools=${names.join(',')}`;
+}

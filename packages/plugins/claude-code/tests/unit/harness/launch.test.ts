@@ -731,3 +731,37 @@ describe('Ferretry’s message channel in a launch (the pure parts)', () => {
     should(off).not.containEql(FLAG);
   });
 });
+
+describe('the one --disallowed-tools flag of a launch', () => {
+  const base = {
+    binary: '/bin/claude',
+    home: '/home/x',
+    permissionMode: 'auto',
+    conversation: { kind: 'new', id: 'c1' },
+  } as const;
+  const lists = (argv: readonly string[]): string[] => argv.filter(word => word.startsWith('--disallowed-tools'));
+
+  it('an ordinary ferret keeps the plain question flag and every agent tool', () => {
+    should(lists(launchCommand({ ...base }))).eql([CLAUDE_NO_QUESTIONS_FLAG]);
+    should(lists(launchCommand({ ...base, holdAgents: false }))).eql([CLAUDE_NO_QUESTIONS_FLAG]);
+  });
+
+  it('a loop member holds back every tool that starts an agent, in ONE flag, and the question tool stays held back', () => {
+    should(lists(launchCommand({ ...base, holdAgents: true }))).eql([
+      '--disallowed-tools=AskUserQuestion,Agent,Task,Workflow',
+    ]);
+  });
+
+  it('the owner’s own list is joined, never replaced, and stays one flag', () => {
+    const own = { ...base, flags: ['--disallowed-tools=WebFetch,Bash(rm *)'] };
+    should(lists(launchCommand({ ...own, holdAgents: true }))).eql([
+      '--disallowed-tools=AskUserQuestion,Agent,Task,Workflow,WebFetch,Bash(rm *)',
+    ]);
+    should(lists(launchCommand({ ...own }))).eql(['--disallowed-tools=AskUserQuestion,WebFetch,Bash(rm *)']);
+  });
+
+  it('a name the owner already holds back is named once', () => {
+    const own = { ...base, flags: ['--disallowed-tools=Agent'], holdAgents: true };
+    should(lists(launchCommand(own))).eql(['--disallowed-tools=AskUserQuestion,Agent,Task,Workflow']);
+  });
+});

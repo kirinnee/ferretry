@@ -355,6 +355,18 @@
               fi
             fi
             set -- --disallowed-tools=AskUserQuestion "$@"
+            _fy_tools=''
+            _fy_add() { set -f; _fy_o=$IFS; IFS=,; for _fy_t in $1; do case ",$_fy_tools," in *",$_fy_t,"*) ;; *) _fy_tools="${_fy_tools:+$_fy_tools,}$_fy_t" ;; esac; done; IFS=$_fy_o; set +f; }
+            _fy_add ''
+            _fy_n=$#
+            while [ "$_fy_n" -gt 0 ]; do
+              _fy_a=$1; shift; _fy_n=$((_fy_n - 1))
+              case "$_fy_a" in
+                --disallowed-tools=*) _fy_add "${_fy_a#*=}" ;;
+                *) set -- "$@" "$_fy_a" ;;
+              esac
+            done
+            [ -z "$_fy_tools" ] || set -- "--disallowed-tools=$_fy_tools" "$@"
 
             # This ferret's own sections of the appended system prompt: each switch the daemon set to 1.
             if [ "${FY_SUB_FERRET:-0}" = 1 ]; then _fy_sections='

@@ -203,6 +203,31 @@ const promptSnapshotLines = (command: string): readonly string[] => [
  */
 const questionLines = (): readonly string[] => [`set -- ${CLAUDE_NO_QUESTIONS_FLAG} "$@"`];
 
+/**
+ * ONE `--disallowed-tools` flag in the final command line (Claude takes the last of a repeated flag, so a second list would
+ * silently replace the first): the lists of the runtime itself (`staticValues`, taken out of the exec line), then every
+ * list in `"$@"` (the question tool above, a loop member's held-back agents and the owner's own list from the launch) are
+ * collected, and ONE flag leads. POSIX `sh`, no array, every word re-quoted by the shell's own `"$@"`.
+ */
+function joinToolLists(staticValues: readonly string[]): readonly string[] {
+  const own = staticValues.join(',').replaceAll("'", "'\\''");
+  return [
+    "_fy_tools=''",
+    // Each name once, in the order met; `set -f` so a name with a `*` is never expanded as a file pattern.
+    '_fy_add() { set -f; _fy_o=$IFS; IFS=,; for _fy_t in $1; do case ",$_fy_tools," in *",$_fy_t,"*) ;; *) _fy_tools="${_fy_tools:+$_fy_tools,}$_fy_t" ;; esac; done; IFS=$_fy_o; set +f; }',
+    `_fy_add '${own}'`,
+    '_fy_n=$#',
+    'while [ "$_fy_n" -gt 0 ]; do',
+    '  _fy_a=$1; shift; _fy_n=$((_fy_n - 1))',
+    '  case "$_fy_a" in',
+    '    --disallowed-tools=*) _fy_add "${_fy_a#*=}" ;;',
+    '    *) set -- "$@" "$_fy_a" ;;',
+    '  esac',
+    'done',
+    '[ -z "$_fy_tools" ] || set -- "--disallowed-tools=$_fy_tools" "$@"',
+  ];
+}
+
 /** Claude's launch line. */
 export const claudeWrapperKit: RuntimesHarnessKit = {
   wrapper: {
@@ -211,6 +236,7 @@ export const claudeWrapperKit: RuntimesHarnessKit = {
     quoteSection,
     instructionArgument,
     questionLines,
+    joinedFlag: { prefix: '--disallowed-tools=', joinLines: joinToolLists },
     // The wrapper prepends this flag itself (`questionLines`), so the exec line drops the copy the fixed layer carries.
     suppliedArguments: [CLAUDE_NO_QUESTIONS_FLAG],
     autonomousPrelude: firstRunSeedLines,

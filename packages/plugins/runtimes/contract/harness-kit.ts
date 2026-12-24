@@ -304,6 +304,14 @@ export interface KitWrapper {
   instructionArgument(arg: string): KitInstructionArgument | undefined;
   /** The lines that withhold the question tool from an agent. */
   questionLines(): readonly string[];
+  /**
+   * The one flag whose lists are JOINED into a single flag at launch (Claude's `--disallowed-tools=`): the runtime's own lists,
+   * the question tool and the lists a launch brings (a loop member's held-back agents, the owner's own) stand together in ONE
+   * flag, never two beside each other (Claude takes the last of a repeated flag, so a second one would replace the first).
+   * `joinLines` receives the values the runtime's own arguments hold and returns the lines that join them with the ones in `"$@"`.
+   * Absent: nothing is joined.
+   */
+  readonly joinedFlag?: { readonly prefix: string; joinLines(staticValues: readonly string[]): readonly string[] };
   /** Arguments the wrapper supplies itself (`questionLines`), which the exec line drops from the launch's own. */
   readonly suppliedArguments?: readonly string[];
   /** What an auto launch prepares first (Claude's first-run seed). Absent: nothing. */
