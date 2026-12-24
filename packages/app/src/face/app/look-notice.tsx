@@ -60,7 +60,6 @@ function noticeWords(notice: LookNotice, name: string): string {
   if (notice.kind === 'ended') {
     return `${name} ${ENDED[notice.why] ?? 'stopped'}. This is the Normal look.`;
   }
-  if (notice.kind === 'problem') return `${name} could not draw what is new. You may see an old picture.`;
   if (notice.kind === 'gone')
     return 'The computer this look came from is not paired with this device any more, so the look was removed. This is the Normal look.';
   if (notice.note === 'did-not-end-well') return `${name} did not end well last time. Try it again?`;
@@ -69,31 +68,39 @@ function noticeWords(notice: LookNotice, name: string): string {
   return 'This is the Normal look.';
 }
 
+/**
+ * The look is on and could not draw what is new: ONE sentence of ours, never a word of the look's own. Drawn by the stage only while the
+ * look is on the screen and no chat of ours is open, so it never lies over Send or Allow.
+ */
+export function ProblemBar({ onNormal, onDismiss }: { readonly onNormal: () => void; readonly onDismiss: () => void }) {
+  return (
+    <div className="fy-face__problem" role="status">
+      <p>The look could not draw what is new. You may see an old picture.</p>
+      <div>
+        <button type="button" onClick={onNormal}>
+          Normal look
+        </button>
+        <button type="button" onClick={onDismiss}>
+          Dismiss
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function LookNoticeBar() {
   const notice = useLookNotice();
   const kept = useKeptFace();
   if (notice === undefined) return null;
   const parsed = kept === undefined ? undefined : readFaceFile(kept);
   const name = parsed?.ok === true ? quotedTitle(parsed.title) : 'The look';
-  const quote = (notice.kind === 'ended' || notice.kind === 'problem') && notice.words !== undefined ? oneLine(notice.words, QUOTE_MAX) : undefined;
+  const quote = notice.kind === 'ended' && notice.words !== undefined ? oneLine(notice.words, QUOTE_MAX) : undefined;
   return (
     <div className="fy-face__notice" role="status">
       <p>{noticeWords(notice, name)}</p>
       {quote === undefined || quote === '' ? null : <p className="fy-face__notice-quote">{`It said: “${quote}”`}</p>}
       <div className="fy-face__notice-actions">
-        {notice.kind === 'problem' ? (
-          <button
-            type="button"
-            onClick={() => {
-              lookStore.markEnded();
-              lookStore.turnOff();
-              setNotice(undefined);
-            }}
-          >
-            Normal look
-          </button>
-        ) : null}
-        {kept === undefined || notice.kind === 'problem' ? null : (
+        {kept === undefined ? null : (
           <button
             type="button"
             onClick={() => {
@@ -107,7 +114,7 @@ export function LookNoticeBar() {
         <button type="button" onClick={() => setNotice(undefined)}>
           Dismiss
         </button>
-        {kept === undefined || notice.kind === 'problem' ? null : (
+        {kept === undefined ? null : (
           <button
             type="button"
             onClick={() => {

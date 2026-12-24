@@ -49,7 +49,6 @@ import {
   dropIfComputerGone,
   lookStore,
   setComputerReader,
-  noteProblem,
   noteShownInTab,
   reloadShowsLook,
   setNotice,
@@ -57,7 +56,7 @@ import {
   useActiveFace,
   useLookNotice,
 } from './look.ts';
-import { LookNoticeBar, oneLine, quotedTitle } from './look-notice.tsx';
+import { LookNoticeBar, ProblemBar, oneLine, quotedTitle } from './look-notice.tsx';
 import { watchRealAsk } from './real-ask.ts';
 import { isTyping } from './typing.ts';
 import { type FaceView, WorldMaker } from './world.ts';
@@ -196,6 +195,17 @@ export function FaceLayer({ onFind }: { readonly onFind?: () => void }) {
     };
   }, [runtime]);
   const leave = useAskBeforeLeaving();
+  // THE WAIT AFTER ANY CHANGE OF WHAT STANDS ON THE SCREEN lives HERE, in the layer that stays: when the look leaves (it ended by itself, a
+  // flood, a throw, Normal look, Remove, another look, another tab took it away) the stage is gone in one turn and the real page below
+  // comes back; a press 100 ms later must not land on an Allow. So the cover is put up in the same turn and holds 750 ms without a press.
+  const [windowDead, setWindowDead] = useState(false);
+  const windowTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const quietWindow = useCallback(() => {
+    clearTimeout(windowTimer.current);
+    setWindowDead(true);
+    windowTimer.current = setTimeout(() => setWindowDead(false), ARM_MS);
+  }, []);
+  useEffect(() => () => clearTimeout(windowTimer.current), []);
   // Decided once per page, BEFORE anything reads the look: a freeze, three quick opens or `/look` open the Normal look. (Read the
   // look first and a face that froze the app would be mounted once more for a frame before it was turned off.)
   const start = useMemo(() => startOfPage(window.location.pathname), []);
@@ -214,21 +224,43 @@ export function FaceLayer({ onFind }: { readonly onFind?: () => void }) {
   useEffect(() => {
     if (parsed?.ok === true) firstStage.current = false;
   }, [parsed]);
+  const cover = windowDead ? <DeadCover scope="window" onPress={quietWindow} /> : null;
   if (parsed?.ok === true)
-    return <FaceStage key={active} file={parsed} onFind={onFind} awayAtStart={awayAtStart} />;
-  return notice === undefined ? null : <LookNoticeBar />;
+    return (
+      <>
+        <FaceStage
+          key={active}
+          file={parsed}
+          onFind={onFind}
+          awayAtStart={awayAtStart}
+          quietWindow={quietWindow}
+          windowDead={windowDead}
+        />
+        {cover}
+      </>
+    );
+  return (
+    <>
+      {notice === undefined ? null : <LookNoticeBar />}
+      {cover}
+    </>
+  );
 }
 
 function FaceStage({
   file,
   onFind,
   awayAtStart,
+  quietWindow,
+  windowDead,
 }: {
   readonly file: FaceFile & { readonly ok: true };
   readonly onFind: (() => void) | undefined;
   readonly awayAtStart: boolean;
+  /** Puts up the layer's cover over the whole window for one dead time. */
+  readonly quietWindow: () => void;
+  readonly windowDead: boolean;
 }) {
-  const notice = useLookNotice();
   const { runtime } = useShell();
   const router = useRouter();
   const leave = useAskBeforeLeaving();
@@ -444,21 +476,23 @@ function FaceStage({
   // (`DeadCover`) over the whole window swallows them, so a finger tapping on one spot presses nothing, below or in the face.
   // The cover lies over the STAGE when only the chat moved, and over the whole WINDOW only when the face went away or came back. The corner
   // and **Normal look** are above both and always take presses and keys.
-  const [dead, setDead] = useState<'stage' | 'window' | undefined>(undefined);
-  const deadScope = useRef<'stage' | 'window' | undefined>(undefined);
+  const [dead, setDead] = useState<'stage' | undefined>(undefined);
   const deadTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const quiet = useCallback((scope: 'stage' | 'window') => {
-    clearTimeout(deadTimer.current);
-    deadScope.current = deadScope.current === 'window' || scope === 'window' ? 'window' : 'stage';
-    setDead(deadScope.current);
-    deadTimer.current = setTimeout(() => {
-      deadScope.current = undefined;
-      setDead(undefined);
-    }, ARM_MS);
-  }, []);
-  const again = useCallback(() => quiet(deadScope.current ?? 'stage'), [quiet]);
+  const quiet = useCallback(
+    (scope: 'stage' | 'window') => {
+      if (scope === 'window') {
+        quietWindow();
+        return;
+      }
+      clearTimeout(deadTimer.current);
+      setDead('stage');
+      deadTimer.current = setTimeout(() => setDead(undefined), ARM_MS);
+    },
+    [quietWindow],
+  );
+  const again = useCallback(() => quiet('stage'), [quiet]);
   useEffect(() => () => clearTimeout(deadTimer.current), []);
-  const armed = dead === undefined && !stateUnknown;
+  const armed = dead === undefined && !windowDead && !stateUnknown;
   const before = useRef<ChatShown>(undefined);
   useLayoutEffect(() => {
     const moved = movesChat(before.current, shown);
@@ -472,6 +506,27 @@ function FaceStage({
     if (wasOnScreen.current !== onScreen) quiet('window');
     wasOnScreen.current = onScreen;
   }, [onScreen, quiet]);
+  // The look leaving (this stage unmounting) while it or our chat was the screen: the layer puts the wait up in the same turn.
+  useLayoutEffect(
+    () => () => {
+      if (wasOnScreen.current !== 'app') quietWindow();
+    },
+    [quietWindow],
+  );
+
+  // The line "could not draw what is new": OUR sentence only, drawn while the look is on the screen and no chat of ours is open (it
+  // waits until then), once; after Dismiss it stays away until this look is chosen again or the page is loaded again, whatever the look says.
+  const [problem, setProblem] = useState(false);
+  const problemOff = useRef(false);
+  const onProblem = useCallback(() => {
+    if (!problemOff.current) setProblem(true);
+  }, []);
+  const barOn = problem && visible && shown === undefined;
+  const barBefore = useRef(false);
+  useLayoutEffect(() => {
+    if (barBefore.current !== barOn) quiet('stage');
+    barBefore.current = barOn;
+  }, [barOn, quiet]);
 
   // Focus is taken OUT of the frame the moment the face is hidden: a hidden face holds no keys either.
   useLayoutEffect(() => {
@@ -547,7 +602,6 @@ function FaceStage({
   const onEscape = useCallback(() => {
     if (!busyNow()) setOpenKey(undefined);
   }, [busyNow]);
-  const onProblem = useCallback((problem: FaceProblem) => noteProblem(problem.words), []);
   const onEnded = useCallback((why: FaceEnd, problem?: FaceProblem) => {
     lookStore.markEnded();
     lookStore.turnOff();
@@ -577,8 +631,15 @@ function FaceStage({
       data-visible={visible ? '' : undefined}
     >
       <FaceInert layer={layer} on={visible || chatHeld} />
-      {notice?.kind === 'problem' ? <LookNoticeBar /> : null}
-      {dead === 'window' ? <DeadCover scope="window" onPress={again} /> : null}
+      {barOn ? (
+        <ProblemBar
+          onNormal={normal}
+          onDismiss={() => {
+            problemOff.current = true;
+            setProblem(false);
+          }}
+        />
+      ) : null}
       <CornerMenu
         title={file.title}
         away={away}
@@ -702,7 +763,6 @@ function chatLine(name: string, tie: string, asking: 'asks' | 'gone' | 'answered
   return held ? `${base} · Not sent yet: send or clear it first.` : base;
 }
 
-/** OUR line over the real chat: the ferret's real name from the feed, one clean line. It is ours and outside the frame; it never reaches the world. */
 /** The two names of one ferret: its real name and the number the face knows it by (our own, never the face's words). */
 function tieOf(shown: ChatShown, maker: WorldMaker, ferrets: readonly FaceFeedFerret[]): string {
   if (shown === undefined) return '';
@@ -711,6 +771,7 @@ function tieOf(shown: ChatShown, maker: WorldMaker, ferrets: readonly FaceFeedFe
   return real === undefined || oneLine(real, 40) === '' || number === undefined ? '' : `, Ferret ${number} in your look`;
 }
 
+/** OUR line over the real chat: the ferret's real name from the feed, one clean line. It is ours and outside the frame; it never reaches the world. */
 function nameOf(ferrets: readonly FaceFeedFerret[], shown: ChatShown, maker: WorldMaker): string {
   if (shown === undefined) return '';
   const real = ferrets.find(ferret => ferret.key === shown.key)?.name;

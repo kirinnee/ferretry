@@ -28,6 +28,9 @@ function needsWords(count: number | undefined): string {
   return count === 1 ? '1 needs you' : `${count} need you`;
 }
 
+/** The words on the corner: the number, or "?" while the answer of Asks is not here. */
+const cornerWords = (count: number | undefined): string => (count === undefined ? '? need you' : needsWords(count));
+
 export function CornerMenu(props: CornerMenuProps) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement | null>(null);
@@ -61,7 +64,8 @@ export function CornerMenu(props: CornerMenuProps) {
     setOpen(false);
     run?.();
   };
-  const waiting = props.needsYou !== undefined && props.needsYou > 0;
+  // Not known is said as not known ("? need you"), never as nothing waiting: the page on security tells a person to trust this number.
+  const waiting = props.needsYou === undefined || props.needsYou > 0;
   // In the document body, above every cover of ours: the corner and **Normal look** take every press and key, always, whatever the face
   // does. Nothing in it approves anything.
   return createPortal(
@@ -70,14 +74,14 @@ export function CornerMenu(props: CornerMenuProps) {
       <button type="button" className="fy-face__normal" onClick={props.onNormal}>
         Normal look
       </button>
-      {/* The others who need the person: a second, small thing; it opens that list. Nothing is drawn while nothing waits or it is not known. */}
+      {/* The others who need the person: a second, small thing; it opens that list. Nothing is drawn only while the answer is "nothing waits". */}
       {waiting && props.onNeeds !== undefined ? (
         <button type="button" className="fy-face__needs" onClick={props.onNeeds}>
-          {needsWords(props.needsYou)}
+          {cornerWords(props.needsYou)}
         </button>
       ) : waiting ? (
         <span className="fy-face__needs" role="status">
-          {needsWords(props.needsYou)}
+          {cornerWords(props.needsYou)}
         </span>
       ) : null}
       <button

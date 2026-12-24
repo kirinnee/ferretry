@@ -51,25 +51,12 @@ export const lookStore = new LookStore(lateStorage, () => Date.now(), tabNumber)
 export type LookNotice =
   | { readonly kind: 'start'; readonly note: StartNote }
   | { readonly kind: 'ended'; readonly why: string; readonly words?: string }
-  | { readonly kind: 'gone' }
-  /** The look stays on, but the face could not draw what is new (a list that grew too heavy): the frame keeps the last good picture. */
-  | { readonly kind: 'problem'; readonly words?: string };
+  | { readonly kind: 'gone' };
 
 let notice: LookNotice | undefined;
 const noticeListeners = new Set<() => void>();
 
 const currentNotice = (): LookNotice | undefined => notice;
-
-/** The words of the last problem told: the same words are said once, however often the frame repeats them. */
-let lastProblem: string | undefined;
-
-/** The frame says it could not draw what is new: one line of ours, the look stays on; the same words once. A graver notice is never replaced. */
-export function noteProblem(words: string): void {
-  if (words === lastProblem) return;
-  lastProblem = words;
-  if (notice !== undefined && notice.kind !== 'problem') return;
-  setNotice({ kind: 'problem', words });
-}
 
 export function setNotice(next: LookNotice | undefined): void {
   notice = next;
@@ -122,7 +109,6 @@ export function dropIfComputerGone(paired: readonly string[]): void {
 /** Pressed **Use this look**: this file is the front of the app on this device. Does nothing for a file the app cannot read. */
 export function chooseFace(file: string): void {
   if (!lookStore.choose(file)) return;
-  lastProblem = undefined;
   lookStore.keepComputer(computerNow());
   setNotice(undefined);
 }
@@ -130,7 +116,6 @@ export function chooseFace(file: string): void {
 /** Pressed **Undo**: the face before, or the Normal look when there was none. */
 export function undoFace(): void {
   lookStore.undo();
-  lastProblem = undefined;
   setNotice(undefined);
 }
 
@@ -161,14 +146,14 @@ export function reloadShowsLook(): boolean {
 }
 
 let started: ReturnType<LookStore['decideStart']> | undefined;
-/**
- * The address the DOCUMENT was loaded with: the navigation entry of the browser does not change with pushState, and this module may be
- * evaluated (a late chunk) after the router has already moved on. The page's own location is the fallback.
- */
 /** `/look` however the host spells it: with the app's own prefix or a closing slash. */
 const isLookAddress = (path: string | undefined): boolean =>
   path === '/look' || path === '/look/' || path === '/app/look' || path === '/app/look/';
 
+/**
+ * The address the DOCUMENT was loaded with: the navigation entry of the browser does not change with pushState, and this module may be
+ * evaluated (a late chunk) after the router has already moved on. The page's own location is the fallback.
+ */
 const loadedPath = (): string | undefined => {
   try {
     const entry = globalThis.performance?.getEntriesByType?.('navigation')?.[0];
@@ -197,5 +182,4 @@ export function startOfPage(pathname: string): ReturnType<LookStore['decideStart
 export function resetStartOfPage(): void {
   started = undefined;
   notice = undefined;
-  lastProblem = undefined;
 }

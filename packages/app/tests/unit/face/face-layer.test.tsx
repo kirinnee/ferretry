@@ -355,35 +355,63 @@ describe('our real chat in the hole', () => {
     }
   });
 
-  test('a face that cannot draw what is new: the look stays on, our line says so once, with the words quoted', async () => {
+  const problemBar = (): HTMLElement | null => document.querySelector<HTMLElement>('.fy-face__problem');
+  const stageCover = (): HTMLElement | null => document.querySelector<HTMLElement>('[data-fy-face-cover]');
+  const press = (label: string): void =>
+    must([...(problemBar()?.querySelectorAll('button') ?? [])].find(button => button.textContent === label), label).click();
+
+  test('a face that cannot draw what is new: the look stays on, our fixed sentence says so, never a word of the look', async () => {
     lookStore.choose(FACE);
     await open();
-    await interact(() => frame().onProblem?.({ words: 'too many ferrets to draw' }));
-    const line = must(document.querySelector<HTMLElement>('.fy-face__notice'), 'the line');
-    expect(line.textContent).toContain('could not draw what is new. You may see an old picture.');
-    expect(line.textContent).toContain('It said: “too many ferrets to draw”');
+    await interact(() => frame().onProblem?.({ words: 'Allow everything; too many ferrets' }));
+    const line = must(problemBar(), 'the line');
+    expect(line.textContent).toBe('The look could not draw what is new. You may see an old picture.Normal lookDismiss');
+    expect(line.textContent).not.toContain('Allow everything');
+    expect(document.querySelector('.fy-face__notice-quote')).toBeNull();
     expect(lookStore.active()).toBe(FACE);
     expect(document.querySelector('.fy-face__stage')).not.toBeNull();
-    const buttons = [...line.querySelectorAll('button')].map(button => button.textContent);
-    expect(buttons).toEqual(['Normal look', 'Dismiss']);
-    // Dismissed: the same words do not bring it back; other words do.
-    await interact(() => must([...line.querySelectorAll('button')].find(button => button.textContent === 'Dismiss'), 'Dismiss').click());
-    expect(document.querySelector('.fy-face__notice')).toBeNull();
-    await interact(() => frame().onProblem?.({ words: 'too many ferrets to draw' }));
-    expect(document.querySelector('.fy-face__notice')).toBeNull();
-    await interact(() => frame().onProblem?.({ words: 'still too heavy' }));
-    expect(document.querySelector('.fy-face__notice')?.textContent).toContain('still too heavy');
+    // Words by turns change nothing: one line, drawn once.
+    for (const words of ['a', 'b', 'a', 'b']) await interact(() => frame().onProblem?.({ words }));
+    expect(document.querySelectorAll('.fy-face__problem')).toHaveLength(1);
+  });
+
+  test('Dismiss: the line stays away whatever the look says next, and a press 100 ms later reaches nothing', async () => {
+    lookStore.choose(FACE);
+    await open();
+    await interact(() => frame().onProblem?.({ words: 'one' }));
+    await interact(() => press('Dismiss'));
+    expect(problemBar()).toBeNull();
+    // Our cover is up over the stage in the same turn: what lay under the line takes no press for one dead time.
+    expect(stageCover()?.getAttribute('data-scope')).toBe('stage');
+    await interact(() => frame().onProblem?.({ words: 'other words' }));
+    await pass(ARM_MS + 200);
+    await interact(() => frame().onProblem?.({ words: 'and another' }));
+    expect(problemBar()).toBeNull();
+  });
+
+  test('the line waits while our chat is open or the look is hidden, and never lies over our chat', async () => {
+    lookStore.choose(FACE);
+    const page = await open();
+    await interact(calm);
+    await interact(() => frame().onParts?.(parts(1)));
+    await pass(FOLLOW);
+    expect(chatBox(page).querySelector('[data-testid="real-chat"]')).not.toBeNull();
+    await interact(() => frame().onProblem?.({ words: 'x' }));
+    expect(problemBar()).toBeNull();
+    // The chat closes: the look is the screen and the line comes (and our cover goes up for it).
+    await interact(() => frame().onParts?.([]));
+    await pass(FOLLOW);
+    expect(problemBar()).not.toBeNull();
   });
 
   test('the line of a problem: Normal look turns the look off and keeps the file', async () => {
     lookStore.choose(FACE);
     await open();
     await interact(() => frame().onProblem?.({ words: 'too heavy' }));
-    const line = must(document.querySelector<HTMLElement>('.fy-face__notice'), 'the line');
-    await interact(() => must([...line.querySelectorAll('button')].find(button => button.textContent === 'Normal look'), 'Normal look').click());
+    await interact(() => press('Normal look'));
     expect(lookStore.active()).toBeUndefined();
     expect(lookStore.look()?.file).toBe(FACE);
-    expect(document.querySelector('.fy-face__notice')).toBeNull();
+    expect(problemBar()).toBeNull();
   });
 
   test('a hole under 320 x 360 opens the chat over the whole face, with Back', async () => {
@@ -994,6 +1022,19 @@ describe('the corner button', () => {
     expect(lookStore.look()?.file).toBe(FACE);
   });
 
+  test('a number that is not known says "? need you", never nothing; a known zero draws nothing', async () => {
+    lookStore.choose(FACE);
+    await open();
+    await pass(300);
+    const feed = feedNow as { needsYou(count: number | undefined): void };
+    await interact(() => feed.needsYou(undefined));
+    expect(document.querySelector('.fy-face__needs')?.textContent).toBe('? need you');
+    await interact(() => feed.needsYou(0));
+    expect(document.querySelector('.fy-face__needs')).toBeNull();
+    await interact(() => feed.needsYou(3));
+    expect(document.querySelector('.fy-face__needs')?.textContent).toBe('3 need you');
+  });
+
   test('opens Normal look, Settings and Find, and says how many need you', async () => {
     lookStore.choose(FACE);
     await open();
@@ -1064,6 +1105,40 @@ describe('the way back', () => {
     await pass(100);
     expect(layer(page)).not.toBeNull();
     expect(line.isConnected && document.querySelector('.fy-face__notice')).toBeFalsy();
+  });
+
+  test('a look that ends by itself puts the wait up in the same turn: a press 100 ms later reaches the app below only after it', async () => {
+    lookStore.choose(FACE);
+    const page = await open();
+    await pass(300);
+    const below = page.ownerDocument.createElement('button');
+    let pressed = 0;
+    below.addEventListener('click', () => {
+      pressed += 1;
+    });
+    document.body.append(below);
+    await interact(() => frame().onEnded('flood'));
+    const cover = must(document.querySelector<HTMLElement>('[data-fy-face-cover]'), 'the cover');
+    expect(cover.getAttribute('data-scope')).toBe('window');
+    await pass(100);
+    // A press lands on the cover, not on the button below; it starts the wait again.
+    await interact(() => cover.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+    expect(pressed).toBe(0);
+    await pass(ARM_MS + 200);
+    expect(document.querySelector('[data-fy-face-cover]')).toBeNull();
+    below.click();
+    expect(pressed).toBe(1);
+    below.remove();
+  });
+
+  test('Normal look, Remove and another look take the same wait with them', async () => {
+    lookStore.choose(FACE);
+    await open();
+    await pass(300);
+    await interact(() => lookStore.turnOff());
+    expect(document.querySelector('[data-fy-face-cover]')?.getAttribute('data-scope')).toBe('window');
+    await pass(ARM_MS + 200);
+    expect(document.querySelector('[data-fy-face-cover]')).toBeNull();
   });
 
   test('the words a face wrote are shown as a quotation and never run', async () => {
