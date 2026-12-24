@@ -28,6 +28,7 @@ import { QuestionRenderer } from './questions/question-renderer.tsx';
 import { AllQueuesScreen } from './queue/all-queues-screen.tsx';
 import { QueuePanel } from './queue/queue-page.tsx';
 import { AgendaConversationPanel } from './slots/agenda-conversation-panel.tsx';
+import { FaceChatPanel } from './slots/face-chat-panel.tsx';
 import { FilesSearchPanel } from './slots/files-search-panel.tsx';
 import { ForkRowPanel } from './slots/fork-row-panel.tsx';
 import { InterruptRowPanel } from './slots/interrupt-row-panel.tsx';
@@ -61,6 +62,7 @@ export interface ConversationSurfaces {
     readonly 'fork-row': AppComponent<PanelProps>;
     readonly 'stuck-messages-row': AppComponent<PanelProps>;
     readonly 'agenda-conversation': AppComponent<PanelProps>;
+    readonly 'face-chat': AppComponent<PanelProps>;
     readonly 'new-ferret-continue': AppComponent<PanelProps>;
   };
   readonly settings: { readonly conversation: AppComponent<SettingsProps> };
@@ -99,6 +101,7 @@ export const createSurfaces = (client: PluginClient): ConversationSurfaces => ({
     'fork-row': scoped<PanelProps>(client, ForkRowPanel),
     'stuck-messages-row': scoped<PanelProps>(client, StuckMessagesRowPanel),
     'agenda-conversation': scoped<PanelProps>(client, AgendaConversationPanel),
+    'face-chat': scoped<PanelProps>(client, FaceChatPanel),
     'new-ferret-continue': scoped<PanelProps>(client, NewFerretContinuePanel),
   },
   settings: { conversation: scoped<SettingsProps>(client, ConversationSettings) },

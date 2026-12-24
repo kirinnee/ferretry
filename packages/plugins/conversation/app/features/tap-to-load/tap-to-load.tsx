@@ -28,23 +28,25 @@ export interface TapToLoadProps {
   readonly what: string;
   /** The size in bytes when the message carries it (it is only an estimate); absent says just "Tap to load". */
   readonly bytes?: number | undefined;
+  /** The whole sentence of the placeholder, when "Tap to load" alone would not tell what waits there (a look for the app). */
+  readonly says?: string | undefined;
   readonly children: ReactNode;
 }
 
 /** The children as they are in the normal mode; one "Tap to load" button until tapped in the saver mode. */
-export function TapToLoad({ what, bytes, children }: TapToLoadProps) {
+export function TapToLoad({ what, bytes, says, children }: TapToLoadProps) {
   const mode = useLinkMode();
   const [tapped, setTapped] = useState(false);
   if (mode === 'normal' || tapped) return <>{children}</>;
   return (
     <button
-      aria-label={`Tap to load ${what}${sizeHint(bytes)}`}
+      aria-label={says ?? `Tap to load ${what}${sizeHint(bytes)}`}
       className="inline-flex min-h-[44px] items-center rounded-control border border-line px-3 text-meta text-muted hover:bg-surface-2 hover:text-fg"
       data-tap-to-load={what}
       onClick={() => setTapped(true)}
       type="button"
     >
-      {`Tap to load${sizeHint(bytes)}`}
+      {says ?? `Tap to load${sizeHint(bytes)}`}
     </button>
   );
 }
