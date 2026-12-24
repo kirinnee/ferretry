@@ -42,5 +42,5 @@ export function moneyRoutes(money: MoneyControls) {
         sentence: 'This ferret is out of the run. Its work is kept; it is now outside this run’s money limit.',
       };
     },
-  }, restate);
+  });
 }

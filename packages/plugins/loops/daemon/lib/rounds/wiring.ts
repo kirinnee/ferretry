@@ -205,7 +205,6 @@ export function buildRounds(input: {
     },
   });
   // The money look has its own job: the rounds job above awaits a task's commands (up to ten minutes each).
-  kernel.jobs.add(moneyJob({ money, warn: (what, detail) => warn(what, detail) }));
   const detail = new RoundDetailService({
     rounds: input.rounds,
     runs,
