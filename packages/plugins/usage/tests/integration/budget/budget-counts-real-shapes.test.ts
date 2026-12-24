@@ -154,6 +154,8 @@ interface Spec {
   readonly state: 'working' | 'stopped';
   /** The login it runs on now (default `work`, the budgeted one). */
   readonly login?: string;
+  /** The lead whose helper it is: a ferret a LOOP's round started is one (`by: 'loop'`, parent = the lead). */
+  readonly helperOf?: string;
   /** A transcript made on demand (a conversation too big for one bite of the reader), in place of `records`. */
   readonly big?: { readonly size: number; readonly read: (offset: number, length: number) => Promise<Uint8Array> };
 }
@@ -231,6 +233,7 @@ async function boot(specs: readonly Spec[], reportedZone?: string) {
       harness: spec.format === 'codex' ? 'codex' : 'claude-code',
       state: spec.state,
       login: spec.login ?? 'work',
+      ...(spec.helperOf === undefined ? {} : { parent: ferretId(spec.helperOf) }),
       createdAt: stamp(0),
       stateAt: stamp(50),
     });
@@ -759,6 +762,56 @@ test('past the HARD limit the owner notice says when the budget resets in the de
     expect(w.reached()).toHaveLength(1);
     expect(w.reached()[0]?.body).toContain('It resets Sun 4:00 PM PST.');
     expect(w.reached()[0]?.body).not.toContain('UTC');
+  } finally {
+    await w.h.stop();
+  }
+});
+
+/**
+ * THE LIMIT THAT WORKS FOR A LOOP (24 Dec 2026): the dollar and run limits of config/loops.yaml and config/loop-projects do nothing yet
+ * (loops/tests/unit/limits-not-in-effect.test.ts); the limit of a LOGIN in usage.yaml does. The ferret a loop's round starts is a helper of
+ * the lead (`by: 'loop'`, runner adapters.ts ferretsAdapter) on a login like any other, so the budget treats it like any other: past the
+ * hard limit the RUNNING one is stopped, past the soft limit a NEW start by a loop is refused. (The daily limit of work.yaml is not part
+ * of this: it only holds back what the Board starts (board/daemon/lib/work/to-scheduler.ts), and no code of the round runner reads it; read from the code, not proved by a test.)
+ */
+const LOOP_START = { ...START, role: 'helper', by: 'loop', parent: ferretId('lead') } as unknown as StartDecideInput;
+
+test('a ferret a loop started, running past the HARD limit of its login, is stopped', async () => {
+  // Arrange: $18.30 for the helper alone is under the hard limit, so give it three requests ($27.45, past the $20 hard limit).
+  const w = await boot([
+    { id: 'lead', format: 'claude', records: claudeFile(0), state: 'working' },
+    { id: 'round-helper', format: 'claude', records: claudeFile(3), state: 'working', helperOf: 'lead' },
+  ]);
+  try {
+    // Act
+    const standing = await w.settle();
+
+    // Assert
+    expect(standing?.budget.level).toBe('over_hard');
+    expect(w.fake.stops.map(stop => stop.ferret)).toContain(ferretId('round-helper'));
+  } finally {
+    await w.h.stop();
+  }
+});
+
+test('past the SOFT limit of a login, a start by a loop on it is refused, with the same sentence as any other start', async () => {
+  // Arrange: $18.30 spent by a ferret of a loop: past the $10 trigger, under the $20 hard limit.
+  const w = await boot(
+    [
+      { id: 'lead', format: 'claude', records: claudeFile(0), state: 'working' },
+      { id: 'round-helper', format: 'claude', records: claudeFile(2), state: 'working', helperOf: 'lead' },
+    ],
+    'America/Los_Angeles',
+  );
+  try {
+    // Act
+    await w.settle();
+    const refused = await ask?.(LOOP_START);
+
+    // Assert
+    expect(refused?.allow).toBe(false);
+    expect(refused?.reason).toContain('login "work" is paused: over its daily budget');
+    expect(w.fake.stops).toEqual([]);
   } finally {
     await w.h.stop();
   }

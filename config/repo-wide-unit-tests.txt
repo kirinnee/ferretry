@@ -84,6 +84,7 @@ packages/plugins/conversation/tests/unit/app/render/fy-render-opt-in.test.ts
 packages/plugins/git-accounts/tests/unit/gh-shim-security.test.ts
 packages/plugins/git-accounts/tests/unit/run-folder-turns.test.ts
 packages/plugins/layouts/tests/unit/default-side-panels.test.ts
+packages/plugins/loops/tests/unit/round-starts-guard.test.ts
 packages/plugins/mcp/tests/unit/adopt/host-port.test.ts
 packages/plugins/runtimes/tests/unit/daemon/composed-daemon.test.ts
 packages/plugins/runtimes/tests/unit/daemon/masking-walk.test.ts

@@ -161,10 +161,16 @@ describe('the words for a write, the settings and the brake', () => {
       defaults: {},
       sentences: [],
     };
-    expect(renderSettings(base)).toBe('machine ceiling (no file: the defaults)\n  usdPerDay: 50\n');
-    expect(renderSettings({ ...base, scope: 'unfiled', file: 'valid', outcome: 'applied' })).toBe(
-      'project unfiled (file valid)\n  usdPerDay: 50\nsaved.\n',
+    expect(renderSettings(base)).toStartWith('machine ceiling (no file: the defaults)\n  usdPerDay: 50\n');
+    expect(renderSettings({ ...base, scope: 'unfiled', file: 'valid', outcome: 'applied' })).toStartWith(
+      'project unfiled (file valid)\n  usdPerDay: 50\n',
     );
+    expect(renderSettings({ ...base, scope: 'unfiled', file: 'valid', outcome: 'applied' })).toEndWith('saved.\n');
+    // The dollar and run limits are shown, so it is said plainly that they do nothing yet, and what does stop a round.
+    expect(renderSettings(base)).toContain(
+      'Not in effect yet, so a change does nothing: usdPerDay, runsPerDay, startsPerMinute, queueMax.',
+    );
+    expect(renderSettings(base)).toContain('NOT stopped by these dollar and run limits');
     expect(renderSettings({ ...base, outcome: 'held', sentences: ['usdPerDay goes up from 50 to 80'] })).toContain(
       '  - usdPerDay goes up from 50 to 80',
     );
