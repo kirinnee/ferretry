@@ -340,8 +340,13 @@ describe('a WebRTC offer that got no answer', () => {
     w.goesAway();
     expect(await w.another()).toBe(200);
     expect(w.offers()).toBe(2);
-    expect(await w.another()).toBe(200);
-    expect(w.offers()).toBe(2);
+    // No session inside the half minute asks again, however many get in, one on the control lane included.
+    for (let i = 0; i < 3; i += 1) {
+      expect(await w.another()).toBe(200);
+      const transport = await w.r.connect();
+      await transport?.request({ method: 'POST', path: '/v1/webrtc/offer' });
+      expect(w.offers()).toBe(2);
+    }
 
     w.comesBack();
     w.clock.at += 30_000;

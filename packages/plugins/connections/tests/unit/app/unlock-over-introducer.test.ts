@@ -11,7 +11,8 @@ import type { PluginClient } from '@ferretry/kernel/manifest';
 import { createBrowserRelayDial } from '../../../app/adapters/browser-relay-dial.ts';
 import type { CarrierPreference } from '../../../app/lib/carrier-preference.ts';
 import { IntroducerRegistry } from '../../../app/lib/introducers.ts';
-import { type WebRtcAttempt, WebRtcDialer } from '../../../app/lib/webrtc-carrier.ts';
+import type { WebRtcAttempt } from '../../../app/lib/webrtc-carrier.ts';
+import { offeringDialer } from '../../support/offering-dialer.ts';
 import { carriedOver, rig } from '../../support/router-rig.ts';
 
 const RELAY = 'wss://relay.example';
@@ -30,33 +31,6 @@ const UNLOCK = [
   ['POST', '/v1/unlock'],
 ] as const;
 
-/** The browser's own WebRTC dialer over a peer that gathers at once and never connects: only its offers matter here. */
-const realDialer = () =>
-  new WebRtcDialer({
-    iceServers: [],
-    timers: { setTimeout: () => 0, clearTimeout: () => undefined },
-    createPeer: () => {
-      const peer = {
-        connectionState: 'new',
-        iceGatheringState: 'new',
-        localDescription: null as { sdp: string } | null,
-        onicecandidate: null as ((event: { readonly candidate: null }) => void) | null,
-        onicegatheringstatechange: null,
-        onconnectionstatechange: null,
-        createDataChannel: () => ({ readyState: 'connecting', binaryType: '', send() {}, close() {} }),
-        createOffer: async () => ({ type: 'offer', sdp: 'browser offer' }),
-        setLocalDescription: async () => {
-          peer.localDescription = { sdp: 'browser offer' };
-          peer.onicecandidate?.({ candidate: null });
-        },
-        setRemoteDescription: async () => undefined,
-        getStats: async () => [],
-        close() {},
-      };
-      return peer as never;
-    },
-  });
-
 /** A device that chose `preference` for a machine with a relay, locked or not, and a WebRTC path that needs an offer. */
 async function device(
   preference: CarrierPreference,
@@ -67,7 +41,7 @@ async function device(
   const introduced: string[] = [];
   let lanes = 0;
   const introducers = new IntroducerRegistry();
-  const real = options.realDialer === true ? realDialer() : undefined;
+  const real = options.realDialer === true ? offeringDialer().dialer : undefined;
   const r = await rig(
     {
       [new URL(RELAY).host]: options.relayDead === true ? { kind: 'dead' } : { kind: 'carries', carrier: 'relay' },

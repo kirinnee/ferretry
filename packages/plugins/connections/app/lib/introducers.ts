@@ -32,13 +32,17 @@ export const UNLOCK_REQUIRED_CODE = 'unlock_required';
 /** Said when a request names a route that is not carrier control. */
 const NOT_INTRODUCED = 'only carrier-control routes may be asked over an introducer';
 
+/** Nobody was there to ask through: no client yet, or one that sends nothing. The machine was not asked at all. */
+export class NobodyToAskError extends Error {}
+
 const jsonResponse = (body: unknown, status: number): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 /**
  * A client's call, as the response the daemon gave. An answer comes back with the status the daemon gave it (a `202` held
  * for the owner stays a `202`; a refusal carries the daemon's own sentence in `error`); a call that never got an
- * answer rejects, as a failed request does.
+ * answer rejects, as a failed request does; a client that sent nothing (its plugin is paused, or it was closed) rejects with
+ * {@link NobodyToAskError}.
  */
 function introducerRequest(current: () => HeldClient): IntroducerRequest {
   return async (path, init = {}) => {
@@ -66,6 +70,8 @@ function introducerRequest(current: () => HeldClient): IntroducerRequest {
     } catch (error) {
       // A refusal is the daemon's answer; anything else (a carrier that ended, a deadline) is no answer at all.
       if (error instanceof DaemonCallError && error.carrier !== true) {
+        // Status 0 is the client's own refusal, never the machine's, so it says nothing about the lock either.
+        if (error.status === 0) throw new NobodyToAskError(error.message);
         lock.held = error.code === UNLOCK_REQUIRED_CODE;
         return jsonResponse({ error: error.message, code: error.code }, error.status);
       }
@@ -82,6 +88,8 @@ interface HeldClient {
   readonly client: PluginClient;
   /** Replaced by a confirmed unlock: a call writes to the one it started with, so an answer from before is read by nobody. */
   lock: { held: boolean };
+  /** What {@link IntroducerRegistry.request} hands out while this client is the one held. */
+  request?: IntroducerRequest;
 }
 
 /**
@@ -151,15 +159,20 @@ export class IntroducerRegistry {
     return true;
   }
 
-  /** The request for this pairing, or `undefined` while no half of Connections holds a client for it. */
+  /**
+   * The request for this pairing, or `undefined` while no half of Connections holds a client for it. The same function for
+   * as long as the same client is held, so a caller can tell that there is somebody new to ask through.
+   */
   request(daemonId: string): IntroducerRequest | undefined {
     const pairing = this.#pairings.get(daemonId);
-    if (pairing?.held === undefined) return undefined;
-    // Asked per call: a dialer keeps its first request, and the client may have been replaced within the pairing.
-    return introducerRequest(() => {
-      if (pairing.held === undefined) throw new Error(PAIRING_OVER);
+    const held = pairing?.held;
+    if (held === undefined) return undefined;
+    // Asked per call: who keeps a request asks through the client held then, which may have been replaced meanwhile.
+    held.request ??= introducerRequest(() => {
+      if (pairing?.held === undefined) throw new NobodyToAskError(PAIRING_OVER);
       return pairing.held;
     });
+    return held.request;
   }
 
   /** The lock of this pairing, for one transport's lanes. */
