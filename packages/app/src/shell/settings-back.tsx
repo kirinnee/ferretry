@@ -86,7 +86,7 @@ function SettingsBackLine({ machine, onRead }: { readonly machine: string; reado
   };
   return (
     <div className="fy-settings-offline" data-settings-back="">
-      <ShellLine tone="warn">{settingsBackWords(machine)}</ShellLine>
+      <ShellLine>{settingsBackWords(machine)}</ShellLine>
       <button type="button" className="kt-btn" data-settings-read-again="" onClick={press}>
         Read again
       </button>

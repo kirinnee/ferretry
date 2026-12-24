@@ -12,7 +12,10 @@ const listOfflineWords = (machine: string): string =>
  */
 export function useListOffline(daemon: string | undefined, waiting: boolean): ReactNode {
   const away = useMachineAway(daemon ?? '');
+  // `fy-sbar__empty` is the list's own inner space for its empty and failed lines: the sentence lines up with the rows and the Find box.
   return waiting && away && daemon !== undefined ? (
-    <MachineOfflineLine daemon={daemon} away words={listOfflineWords} />
+    <div className="fy-sbar__empty">
+      <MachineOfflineLine daemon={daemon} away words={listOfflineWords} />
+    </div>
   ) : null;
 }
