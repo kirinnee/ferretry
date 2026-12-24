@@ -10825,11 +10825,25 @@ async function s100(rig: Rig, w: World): Promise<void> {
           tool: 'WebFetch ## {"url":"https://example.invalid/walk","prompt":"summarise"}',
         },
         {
-          key: 'write',
+          key: 'newfile',
           command: '',
           reason: '',
           answer: 'allow',
-          tool: 'Write ## {"file_path":"PROJECT/permit-write.txt","content":"hello"}',
+          tool: 'Write ## {"file_path":"PROJECT/permit-new-TAG.txt","content":"hello"}',
+        },
+        {
+          key: 'editfile',
+          command: '',
+          reason: '',
+          answer: 'allow',
+          tool: 'Edit ## {"file_path":"PROJECT/permit-edit.txt","old_string":"hello","new_string":"howdy"}',
+        },
+        {
+          key: 'overwrite',
+          command: '',
+          reason: '',
+          answer: 'allow',
+          tool: 'Write ## {"file_path":"PROJECT/permit-over.txt","content":"new"}',
         },
         { key: 'mcp', command: '', reason: '', answer: 'allow', tool: 'mcp__demo__ping ## {}' },
         {
@@ -10895,12 +10909,14 @@ async function s100(rig: Rig, w: World): Promise<void> {
           x => (process.env.MW_S100_CASES ?? '').split(',').includes(x.key) || (process.env.MW_S100_CASES ?? '') === '',
         )) {
           const tag = `${String(cols)}x${String(rows)}-${c.key}`;
+          writeFileSync(join(PROJECT, 'permit-edit.txt'), 'hello world\n');
+          writeFileSync(join(PROJECT, 'permit-over.txt'), 'old\n');
           const before = marked().length;
           await rig.sayAs(
             m,
             id,
             c.tool !== undefined
-              ? `PERMIT-TOOL: ${c.tool.replace('PROJECT', PROJECT)}`
+              ? `PERMIT-TOOL: ${c.tool.replace('PROJECT', PROJECT).replace('TAG', `${String(cols)}x${String(rows)}`)}`
               : `PERMIT: ${c.command} ## ${c.reason}`,
             'owner',
           );
@@ -10921,6 +10937,14 @@ async function s100(rig: Rig, w: World): Promise<void> {
             )
               await sleep(800);
             const body = flat(await bodyText(p));
+            if (label === '390' && pane !== undefined) {
+              mkdirSync('/tmp/mw-frames', { recursive: true });
+              writeFileSync(
+                `/tmp/mw-frames/claude-2.1.353-card-${c.key}-${String(cols)}x${String(rows)}.txt`,
+                spawnSync('tmux', ['-S', pane.sock, 'capture-pane', '-p', '-t', pane.target], { encoding: 'utf8' })
+                  .stdout,
+              );
+            }
             const at = body.indexOf('wants to run');
             const hasAllow =
               (await p.page
