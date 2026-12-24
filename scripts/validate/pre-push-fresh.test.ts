@@ -95,7 +95,7 @@ test('a branch behind its base is refused, with the fixed sentence', () => {
   const { code, out } = box.push();
   expect(code).toBe(1);
   expect(out).toContain(
-    'feature is behind main: rebase onto origin/main first (or merge it on a shared branch). Set FY_ALLOW_BEHIND_PUSH=1 to push anyway.',
+    'feature is behind main: bring it up to date first: rebase if this branch was never pushed, otherwise merge origin/main in. Set FY_ALLOW_BEHIND_PUSH=1 to push anyway.',
   );
 });
 
@@ -177,7 +177,9 @@ test('branch.<name>.ferretry-base names the base, and a branch behind THAT base 
   box.git('checkout', '-q', 'feature');
   const { code, out } = box.push();
   expect(code).toBe(1);
-  expect(out).toContain('feature is behind release: rebase onto origin/release first');
+  expect(out).toContain(
+    'feature is behind release: bring it up to date first: rebase if this branch was never pushed, otherwise merge origin/release in.',
+  );
 });
 
 test('a branch cut from another branch uses that upstream as its base, not the default branch', () => {
@@ -231,7 +233,9 @@ test('a self-tracking branch behind its integration base is refused, naming that
   box.advanceBase();
   const { code, out } = box.push();
   expect(code).toBe(1);
-  expect(out).toContain('feature is behind rebuild/5.0-after: rebase onto origin/rebuild/5.0-after first');
+  expect(out).toContain(
+    'feature is behind rebuild/5.0-after: bring it up to date first: rebase if this branch was never pushed, otherwise merge origin/rebuild/5.0-after in.',
+  );
 });
 
 test('when two long-lived branches fork from the same commit, containing either is enough', () => {

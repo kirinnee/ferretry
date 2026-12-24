@@ -71,7 +71,11 @@ export async function collectLaunchParts(
   const later = await Promise.all(
     sources.map(async (source, at) => {
       if (source.after === undefined || !answers[at]?.ok) return [];
-      return await source.after(base, first).catch((): readonly LaunchPart[] => []);
+      try {
+        return await source.after(base, first);
+      } catch {
+        return [];
+      }
     }),
   );
   return ok(

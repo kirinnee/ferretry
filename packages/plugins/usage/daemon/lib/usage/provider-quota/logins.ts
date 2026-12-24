@@ -34,6 +34,7 @@ export function providerQuotaLogins(list: LoginList, presets: ProviderPresetCata
         builtIn: preset?.origin === 'built-in',
         unverified: (preset?.unverified.length ?? 0) > 0,
         agent: login.id,
+        ...(login.disabled === undefined ? {} : { disabled: true as const }),
       },
     ];
   });

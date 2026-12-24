@@ -191,6 +191,8 @@ function autoMoveFailedWords(
   const passed = (row: FailedRow): boolean => row.resetAtMs !== undefined && row.resetAtMs <= nowMs;
   const timed = (row: FailedRow): string => dayTimeOf(row.resetAtMs ?? nowMs, zone);
   let why: string;
+  // The first line already says when they go on (or that the time passed or is unknown): a ferret's own point then says only the cause.
+  let timeSaid = false;
   if (failed) {
     const switchable = rows.some(row => row.candidate !== undefined && !row.midTurn);
     const turn = rows.some(row => row.midTurn);
@@ -209,6 +211,7 @@ function autoMoveFailedWords(
   } else if (rows.some(row => row.kind === 'failed')) {
     why = 'Some wait for their login and some could not switch. Each is described below.';
   } else if (rows.every(passed)) {
+    timeSaid = true;
     // A time that passed is no proof that the ferret went on: say what to do, not that it did.
     why =
       count === 1
@@ -217,6 +220,7 @@ function autoMoveFailedWords(
   } else if (rows.some(passed)) {
     why = 'Some reset times have passed. Each ferret is described below.';
   } else if (rows.every(row => row.resetAtMs === undefined)) {
+    timeSaid = true;
     // Without a reset time the Warden resumes nothing by itself (`resumeAtReset`), so nothing is promised.
     why =
       count === 1
@@ -227,6 +231,7 @@ function autoMoveFailedWords(
     const times = new Set(rows.map(row => ahead(row)));
     const [one] = [...times];
     const at = times.size === 1 && one !== undefined ? dayTimeOf(one, zone) : undefined;
+    timeSaid = at !== undefined && (count === 1 || rows.every(row => row.resumes === 'yes'));
     if (rows.every(row => row.resumes === 'yes')) {
       why =
         at !== undefined
@@ -245,16 +250,19 @@ function autoMoveFailedWords(
     const name = row.name === undefined ? `A ferret (\`${row.id}\`)` : ferretInTitle(row.name);
     const lead = `${name} on \`${row.agent}\`:`;
     if (row.kind === 'waiting') {
-      const when = passed(row)
-        ? 'Its reset time has passed. Start it again if it has not gone on.'
-        : ahead(row) !== undefined
-          ? row.resumes === 'yes'
-            ? `It goes on ${timed(row)}.`
-            : row.resumes === 'no'
-              ? `Start it again after ${timed(row)}.`
-              : `Its login resets ${timed(row)}.`
-          : `${NO_RESET_TIME} Start it again if it does not go on.`;
-      lines.push(`${lead} ${waitingOn(row.trigger, row.candidate !== undefined)} ${when}`);
+      const when = timeSaid
+        ? undefined
+        : passed(row)
+          ? 'Its reset time has passed. Start it again if it has not gone on.'
+          : ahead(row) !== undefined
+            ? row.resumes === 'yes'
+              ? `It goes on ${timed(row)}.`
+              : row.resumes === 'no'
+                ? `Start it again after ${timed(row)}.`
+                : `Its login resets ${timed(row)}.`
+            : `${NO_RESET_TIME} Start it again if it does not go on.`;
+      const cause = `${lead} ${waitingOn(row.trigger, row.candidate !== undefined)}`;
+      lines.push(when === undefined ? cause : `${cause} ${when}`);
       // A login that can take it NOW contradicts "no other login is set up" and the logins that were looked at earlier.
       if (row.candidate === undefined) {
         if (row.looked === NO_OTHER_LOGIN) lines.push('No other login is set up.');
