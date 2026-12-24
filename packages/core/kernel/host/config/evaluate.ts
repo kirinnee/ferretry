@@ -119,14 +119,17 @@ const kept = (
   ...(held === undefined ? {} : { held }),
 });
 
+/** A file's own name: `logins/walk.yaml` is `walk` (a collection item's id). */
+export const configNameOf = (path: string): string => (path.split('/').at(-1) ?? path).replace(/\.ya?ml$/u, '');
+
 /** The "not active yet" sentences a def says about a file that checks, as warnings: the file stays in effect as written. */
 function notesOf(def: ConfigDef, path: string, written: unknown): readonly ConfigIssue[] {
   try {
-    return (def.notes?.(written) ?? []).map(message => ({
+    return (def.notes?.(written, configNameOf(path)) ?? []).map(note => ({
       path,
       severity: 'warning' as const,
-      message,
-      fix: 'nothing needs doing; remove the key if you do not want the reminder',
+      message: typeof note === 'string' ? note : note.message,
+      fix: typeof note === 'string' ? 'nothing needs doing; remove the key if you do not want the reminder' : note.fix,
     }));
   } catch {
     return [];

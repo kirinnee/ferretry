@@ -71,6 +71,7 @@ import {
   type EvaluatedConfig,
   defaultsOf,
   evaluateConfig,
+  configNameOf,
 } from './evaluate.ts';
 import { assertDistinctSchemaNames, schemaModeline, schemaPublications } from './schemas.ts';
 import { type ConfigTreeEvents, watchConfigFiles } from './watcher.ts';
@@ -443,7 +444,29 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
    */
   const judgeWrite = (def: ConfigDef, path: string, text: string, prior: string | undefined): Checked => {
     const checked = check(def, path, text);
-    return checked.ok ? (writeRefusal(path, text, checked.written, prior, binary) ?? checked) : checked;
+    if (!checked.ok) return checked;
+    return writeRefusal(path, text, checked.written, prior, binary) ?? refusedByDef(def, path, checked, prior) ?? checked;
+  };
+  /** What the def itself refuses to see newly written (`ConfigDef.refuses`): one issue per sentence, never a throw. */
+  const refusedByDef = (def: ConfigDef, path: string, checked: Checked & { ok: true }, prior: string | undefined): Checked | undefined => {
+    if (def.refuses === undefined) return undefined;
+    try {
+      const was = prior === undefined ? undefined : check(def, path, prior);
+      const found = def.refuses(was?.ok === true ? was.value : undefined, checked.value, configNameOf(path));
+      if (found.length === 0) return undefined;
+      return {
+        ok: false,
+        reason: 'schema',
+        issues: found.map(note => ({
+          path,
+          severity: 'error' as const,
+          message: typeof note === 'string' ? note : note.message,
+          fix: typeof note === 'string' ? 'save it without this key' : note.fix,
+        })),
+      };
+    } catch {
+      return undefined;
+    }
   };
   /** A check inside a load: kept, since this load settles the file. */
   const checkInLoad = (def: ConfigDef, path: string, text: string): Checked => {
