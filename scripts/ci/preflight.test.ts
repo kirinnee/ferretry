@@ -437,3 +437,43 @@ test('waitUntilAlone past its limit says NOT alone instead of hanging', async ()
   const dir = mkdtempSync(join(tmpdir(), 'alone-'));
   expect(await waitUntilAlone({ FY_READY_QUIET_DIR: dir }, 10, 80)).toContain('NOT alone');
 });
+
+// THE REAL GROUPS: a package's integration tests can sit in several groups (ferrets: shard-1, 4, 8, 12 on 2026-12-23), and a touched source file
+// of the package must run ALL of them. Train D head 54444fad94 was READY while `ferret-auth.test.ts` (shard-4) was red 6 of 6, because the
+// preflight ran only shard-12: for a `lib/` file it ran NO int group, and for any other file the ONE group of a probe path.
+const realGroups = JSON.parse(readFileSync('config/test-groups.json', 'utf8')) as { unit: never[]; int: never[] };
+const ferretsInt = [
+  'packages/core/ferrets/tests/integration/acp-harnesses.test.ts', // shard-12
+  'packages/core/ferrets/tests/integration/app/list-compact.visual.test.ts', // shard-8
+  'packages/core/ferrets/tests/integration/daemon/agent-pins/file-agent-pin-repository.test.ts', // shard-1
+  'packages/core/ferrets/tests/integration/daemon/ferret-auth/ferret-auth.test.ts', // shard-4
+];
+const ferretsGroups = ['shard-1', 'shard-12', 'shard-4', 'shard-8'];
+
+test('plan, real groups: a changed lib file of a package runs EVERY int group of that package (cause 1: the lib file skipped them)', () => {
+  const p = plan(['packages/core/ferrets/daemon/lib/session.ts'], [], finder(ferretsInt), realGroups as never);
+  expect(groupsOf(p, 'int')).toEqual(ferretsGroups);
+  expect(p.testGroups.get('int')?.get('shard-4')).toEqual(['changed packages/core/ferrets/daemon/lib/session.ts']);
+});
+
+test('plan, real groups: any other changed or deleted source file of a package runs EVERY int group of it (cause 2: one probe path found ONE group)', () => {
+  const changed = plan(['packages/core/ferrets/contract/types.ts'], [], finder(ferretsInt), realGroups as never);
+  expect(groupsOf(changed, 'int')).toEqual(ferretsGroups);
+  const deleted = plan([], ['packages/core/ferrets/daemon/gone.ts'], finder(ferretsInt), realGroups as never);
+  expect(groupsOf(deleted, 'int')).toEqual(ferretsGroups);
+  expect(deleted.testGroups.get('int')?.get('shard-4')).toEqual(['deleted packages/core/ferrets/daemon/gone.ts']);
+});
+
+test('plan, real groups: a changed adapter still runs them all, a doc or a test file of another package does not add the package', () => {
+  const adapter = plan(['packages/core/ferrets/daemon/adapters/a.ts'], [], finder(ferretsInt), realGroups as never);
+  expect(groupsOf(adapter, 'int')).toEqual(ferretsGroups);
+  const doc = plan(['packages/core/ferrets/README.md'], [], finder(ferretsInt), realGroups as never);
+  expect(groupsOf(doc, 'int')).toEqual([]);
+  const none = plan(['packages/core/mailbox/daemon/a.ts'], [], finder(ferretsInt), realGroups as never);
+  expect(groupsOf(none, 'int')).toEqual([]);
+});
+
+test('plan, real groups: the unit ledger of a changed lib file is untouched by the package rule', () => {
+  const p = plan(['packages/core/ferrets/daemon/lib/session.ts'], [], finder(ferretsInt), realGroups as never);
+  expect(p.picks.map(pick => pick.tier)).toEqual(['unit']);
+});
