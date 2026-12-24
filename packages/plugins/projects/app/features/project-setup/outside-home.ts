@@ -52,14 +52,16 @@ const is403 = (cause: unknown): boolean =>
   typeof cause === 'object' && cause !== null && 'status' in cause && cause.status === 403;
 
 /** A refusal that is not for want of the step-up: a GRANT is off (a `--limited` device, say; Gate's codes all start `grant_`). */
-const refusedForGood = (cause: unknown): boolean =>
+export const refusedForGood = (cause: unknown): boolean =>
   is403(cause) &&
   !isStepUpRefusal(cause) &&
   typeof cause === 'object' &&
   cause !== null &&
   'code' in cause &&
   typeof cause.code === 'string' &&
-  cause.code.startsWith('grant_');
+  cause.code.startsWith('grant_') &&
+  // The daemon could not decide: asking again may pass, so it is not a refusal for good.
+  cause.code !== 'grant_undetermined';
 
 export const outsideAskFor = (client: ProjectsClient, projectPath: string): OutsideAsk => {
   /** One listing of the project's own folder, as a press (`quiet: false`: the step-up may be asked for) or quietly. */

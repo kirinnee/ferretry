@@ -5,7 +5,7 @@
  * marks, machine switcher, finder and foot places (not Ferrets'), and the ⋯ options menu's other rows (Show stopped is the menu's toggle here).
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { RouterProvider, WithViewPlace } from '@ferretry/app/testing';
+import { forgetPageLines, pageSays, RouterProvider, WithViewPlace } from '@ferretry/app/testing';
 import { deviceControls, type ModeFilter, type ScreenRef } from '@ferretry/app';
 import { FerretList } from '../../../../app/features/list/ferret-list.tsx';
 import type { FerretSummary } from '../../../../contract/index.ts';
@@ -55,6 +55,7 @@ beforeEach(() => {
 afterEach(async () => {
   await mounted?.unmount();
   mounted = undefined;
+  forgetPageLines();
   window.history.pushState(null, '', '/');
 });
 
@@ -425,7 +426,7 @@ describe('sub-ferrets, the pin button and density', () => {
 
     refuse = true;
     await click(root.querySelector('[data-sbar-pin]'), 'the pin button');
-    expect(root.querySelector('[data-sbar-pin-failure]')?.textContent).toBe('only a person may pin');
+    expect(pageSays('refused')).toEqual([expect.stringMatching(/ was not (un)?pinned: only a person may pin$/u)]);
   });
 
   it('marks the list with the device density, full until one was chosen', async () => {

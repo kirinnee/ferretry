@@ -125,7 +125,7 @@ export async function confirmHeld(
     const result = ConfigConfirmResultSchema.parse(
       await client.call('POST /v1/config/confirm', { body: { path: pending.path, etag: pending.etag } }),
     );
-    // A hold that cannot be allowed from here says so itself; any other `false` is a stale request.
+    // A hold that says you cannot allow it here says so itself; any other `false` is a stale request.
     return result.confirmed ? null : (result.reason ?? STALE_CONFIRM);
   } catch (cause) {
     return reasonOf(cause);

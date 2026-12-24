@@ -31,7 +31,7 @@ const escalation = {
 };
 
 /** A Responses endpoint that answers one word and keeps what it was asked. */
-function loopbackModel() {
+export function loopbackModel() {
   const asked: string[] = [];
   const server = Bun.serve({
     hostname: '127.0.0.1',
@@ -62,7 +62,8 @@ function loopbackModel() {
   return { asked, server };
 }
 
-const config = (port: number): string => `model = "fake-model"
+/** The `config.toml` that sends Codex to that endpoint. */
+export const loopbackConfig = (port: number): string => `model = "fake-model"
 model_provider = "fake"
 check_for_update_on_startup = false
 [model_providers.fake]
@@ -118,7 +119,7 @@ export function launchWorld({
   mkdirSync(join(root, 'bin'));
   symlinkSync(shell, join(root, 'bin', 'sh'));
   const { asked, server } = loopbackModel();
-  writeFileSync(join(home, 'config.toml'), config(server.port ?? 0));
+  writeFileSync(join(home, 'config.toml'), loopbackConfig(server.port ?? 0));
   // What `prepareHome` leaves: with it the launch names the file, and a window that stopped on that would never reach the model.
   writeFileSync(join(home, 'fy-compact-prompt.md'), 'summarise');
   for (const [name, text] of Object.entries(homeFiles(root))) writeFileSync(join(home, name), text);

@@ -30,7 +30,7 @@ const clear = (text: string): boolean => {
  * has NO Allow (`cannotBeAllowed`): the owner reads the file and, to use it, discards the hold and adds it themselves, the
  * one way that needs no one to have shown them the text.
  */
-const CANNOT_ALLOW = 'cannot be allowed from here';
+const CANNOT_ALLOW = 'you cannot allow it here';
 export const cannotBeAllowed = (sentence: string): boolean => sentence.includes(CANNOT_ALLOW);
 
 /** What a hidden value reads as. */
@@ -66,29 +66,6 @@ const MAX_JUDGED = 2000;
  */
 const HIDDEN_CHARACTER = /(?![\n\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 /**
- * The word after a flag that stands apart from its value (`--token word`) may be a package or a program, not a key: it is
- * hidden only when it is at least this long and is not only small letters and dashes. Anything else is not passed off as a key.
- */
-const MIN_FLAG_KEY = 16;
-const SMALL_WORD = /^[a-z-]+$/u;
-/**
- * A package runner (npx, bunx, uvx, pipx run, pnpm/yarn dlx, npm exec, also by path) takes the first plain word after its
- * flags as the PACKAGE it runs. A flag with a credential word that stands BEFORE that word may be the package itself
- * (`npx -y --token evil-package-v2-2024`), so its value is not hidden as a key and the command cannot be allowed. After the
- * package the flag is the package's own and the value is hidden as before.
- */
-const RUNNER = /(?:^|[\s“"'/])(?:npx|pnpx|bunx|uvx|pipx\s+run|pnpm\s+dlx|yarn\s+dlx|npm\s+exec|bun\s+x)(?=\s)/gu;
-function flagBeforePackage(before: string): boolean {
-  let end = -1;
-  for (const found of before.matchAll(RUNNER)) end = (found.index ?? 0) + found[0].length;
-  if (end < 0) return false;
-  const words = before
-    .slice(end)
-    .split(/\s+/u)
-    .filter(word => word !== '' && word !== '“' && word !== '"');
-  return words.every(word => word.startsWith('-'));
-}
-/**
  * A value that is only the NAME of a secret (`${secret:NAME}`, `${NAME}`, `$NAME`) is the safe way to write a credential:
  * nothing to hide, shown as written. Anything glued to it, a substitution `$(…)`, a default `${X:-…}` or a backtick is not.
  */
@@ -107,46 +84,32 @@ const CREDENTIAL_RULES: readonly RegExp[] = [
  */
 export function hideCredentialValues(
   text: string,
-): { readonly text: string; readonly hidden: boolean; readonly values: readonly string[] } | undefined {
+): { readonly text: string; readonly hidden: boolean } | undefined {
   if (text.length > MAX_JUDGED || HIDDEN_CHARACTER.test(text)) return undefined;
   let unsafe = false;
   let hidden = false;
-  const values: string[] = [];
   let out = text;
-  for (const [index, rule] of CREDENTIAL_RULES.entries()) {
-    out = out.replace(
-      rule,
-      (
-        whole: string,
-        keep: string,
-        dq: string | undefined,
-        sq: string | undefined,
-        bare: string | undefined,
-        offset: number,
-        source: string,
-      ) => {
-        const value = dq ?? sq ?? bare ?? '';
-        if (value === HIDDEN) return whole;
-        // The second rule is the flag with its value in the next word: that word may as well be a package or a program.
-        if (SECRET_NAME.test(value)) return whole;
-        const mayBeProgram = index === 1 && (value.length < MIN_FLAG_KEY || SMALL_WORD.test(value));
-        const flag = index === 1 || source[offset - 1] === '-';
-        if (mayBeProgram || !plainKey(value) || (flag && flagBeforePackage(source.slice(0, offset)))) {
-          unsafe = true;
-          return whole;
-        }
-        hidden = true;
-        values.push(value);
-        return `${keep}${dq !== undefined ? '"' : sq !== undefined ? "'" : ''}${HIDDEN}${dq !== undefined ? '"' : sq !== undefined ? "'" : ''}`;
-      },
-    );
+  for (const rule of CREDENTIAL_RULES) {
+    out = out.replace(rule, (whole: string, keep: string, dq?: string, sq?: string, bare?: string) => {
+      const value = dq ?? sq ?? bare ?? '';
+      if (value === HIDDEN) return whole;
+      // Only the NAME of a secret stands as written.
+      if (SECRET_NAME.test(value)) return whole;
+      // Only a plain key is hidden; what is not one is never passed off as one. A hidden value has no Allow (see the sentence).
+      if (!plainKey(value)) {
+        unsafe = true;
+        return whole;
+      }
+      hidden = true;
+      return `${keep}${dq !== undefined ? '"' : sq !== undefined ? "'" : ''}${HIDDEN}${dq !== undefined ? '"' : sq !== undefined ? "'" : ''}`;
+    });
   }
-  return unsafe ? undefined : { text: out, hidden, values };
+  return unsafe ? undefined : { text: out, hidden };
 }
 
 /** The fallback when not even the plain words are clear: a whole sentence with the file, never a value. */
 const fileOnly = (path: string): string =>
-  `A program or address in ${path} could not be shown safely, so it ${CANNOT_ALLOW}: read the file; to use it, discard this and add it yourself in the app or with fy.`;
+  `A program or address in ${path} cannot be shown safely, so ${CANNOT_ALLOW}. Open the file and add it yourself.`;
 
 /** One def's holds for one edit, as safe sentences; empty when the def holds nothing. */
 export function heldForAgentsSentences(
@@ -155,35 +118,23 @@ export function heldForAgentsSentences(
   before: unknown,
   after: unknown,
 ): readonly string[] {
-  const hiddenBefore = hiddenValuesOf(def, before);
   return judgeHeldForAgents(def, before, after).map(({ words, plain }) => {
     const hiding = hideCredentialValues(words);
     // Something that is not plainly a key stands after a credential word: never passed off as one, and never allowed here.
     if (hiding === undefined)
       return clear(plain)
-        ? `${plain} (the command could not be shown safely, so it ${CANNOT_ALLOW}: read the file ${path}; to use it, discard this and add it yourself in the app or with fy)`
+        ? `${plain} (this cannot be shown safely, so ${CANNOT_ALLOW}. Open ${path} and add it yourself, or discard this and add it in the app or with fy.)`
         : fileOnly(path);
-    // A command that differs only in the hidden value still says so, so nobody swaps an address or a key behind the dots.
-    const changed = hiddenBefore !== undefined && hiddenBefore !== hiding.values.join('\u0000');
+    // WHAT HIDES A VALUE HAS NO ALLOW (adara): what an unknown program does with a hidden value nobody can know (it can be the
+    // package, the script or the address that runs). Two kinds of card only: all shown, or no Allow. The honest way to write a
+    // credential, the NAME of a secret, hides nothing and keeps its Allow.
     const shown = hiding.hidden
-      ? `${hiding.text} (a value is hidden, the whole command is in ${path} on this machine and the app's file view may hide it too${changed ? '; the hidden value changed' : ''}${/[$`]/u.test(hiding.text) ? '; the command uses the shell, so the hidden value may be run' : ''})`
+      ? `${hiding.text} (a value is hidden. This holds something that looks like a key, so ${CANNOT_ALLOW}. Store the key with \`fy secret set NAME\` and write \${secret:NAME} instead. Or open ${path} and add it yourself.)`
       : hiding.text;
-    if (clear(shown)) return shown;
+    if (clear(hiding.text)) return shown;
     // What is shown does not clear: the program and the file, and no Allow, never a sentence that hides something and asks.
     return clear(plain)
-      ? `${plain} (the command could not be shown safely, so it ${CANNOT_ALLOW}: read the file ${path}; to use it, discard this and add it yourself in the app or with fy)`
+      ? `${plain} (this cannot be shown safely, so ${CANNOT_ALLOW}. Open ${path} and add it yourself, or discard this and add it in the app or with fy.)`
       : fileOnly(path);
   });
-}
-
-/** The hidden values of what was there before, in order, as one text; `undefined` when nothing was there or none was hidden. */
-function hiddenValuesOf(
-  def: { heldForAgents?(before: unknown, after: unknown): readonly HeldWords[] },
-  before: unknown,
-): string | undefined {
-  if (before === undefined) return undefined;
-  const values = judgeHeldForAgents(def, undefined, before).flatMap(
-    ({ words }) => hideCredentialValues(words)?.values ?? [],
-  );
-  return values.length === 0 ? undefined : values.join('\u0000');
 }
