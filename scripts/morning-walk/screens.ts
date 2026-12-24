@@ -7876,6 +7876,190 @@ async function s71x(rig: Rig, w: World): Promise<void> {
   });
 }
 
+// ── S72 TRAIN G G11 (4731, raisa's kept form): a half filled agenda form (picks AND words) survives a reload, is gone after Send, and is not in another item's form ──
+async function s72(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S72',
+    'TRAIN G G11 4731: a half filled form (a pick, a tick, words) is still there after a reload and after leaving and coming back; another form has none of it; after Send it is gone and the ferret got it once',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      const sha = (process.env.MW_SHA10 ?? 'unknownsha').slice(0, 10);
+      const dir = join(process.env.MW_OUT ?? '.', 'pictures');
+      mkdirSync(dir, { recursive: true });
+      const helperA = await newFerret(rig, m, 'Formfiller', 'SAY: ready');
+      await sleep(6000);
+      const raise = async (title: string): Promise<void> => {
+        const r = await rig.fy(m, [
+          'agenda',
+          'add',
+          '--kind',
+          'form',
+          '--title',
+          title,
+          '--ask',
+          'Please fill in this made-up form.',
+          '--field',
+          '1|one|Which made-up colour?|Red|Blue|Green',
+          '--field',
+          '2|many|Which made-up extras?|Alpha|Beta|Gamma',
+          '--field',
+          '3|text|Anything else to say?',
+          '--premise',
+          'made up for the walk',
+          '--context',
+          'nothing real, a made-up fact',
+          '--session',
+          helperA,
+        ]);
+        api.seen(`agenda add form "${title}": exit ${String(r.code)} ${flat(r.out + r.err).slice(0, 200)}`);
+      };
+      await raise('Walk form one');
+      await raise('Walk form two');
+      await sleep(3000);
+      const p = w.phone;
+      const shot = async (name: string): Promise<void> => {
+        const f = join(dir, `${sha}-G11-${name}-390.jpg`);
+        await p.page.screenshot({ path: f, type: 'jpeg', quality: 90 }).catch(() => undefined);
+        rig.log(`picture ${f}`);
+        api.picture(f);
+      };
+      const toInbox = async (): Promise<void> => {
+        await p.page.goto(`${APP}/d/${m.daemonId}/agenda`, { waitUntil: 'domcontentloaded' });
+        await sleep(4000);
+        await dismissNotNow(p);
+        await p.page
+          .getByText(/^Inbox/u)
+          .first()
+          .click({ timeout: 2500 })
+          .catch(() => undefined);
+        await sleep(1000);
+      };
+      const open = async (title: string): Promise<boolean> => {
+        await toInbox();
+        const row = p.page.getByText(new RegExp(title, 'u')).first();
+        if ((await row.count().catch(() => 0)) === 0) return false;
+        await row.click({ timeout: 3000 }).catch(() => undefined);
+        await sleep(2500);
+        return true;
+      };
+      const state = async (): Promise<string> => {
+        const radios = p.page.getByRole('radio');
+        const checks = p.page.getByRole('checkbox');
+        const boxes = p.page.getByRole('textbox');
+        const rc = await radios.count().catch(() => 0);
+        const cc = await checks.count().catch(() => 0);
+        const tc = await boxes.count().catch(() => 0);
+        const picked: string[] = [];
+        for (let i = 0; i < rc; i += 1)
+          if (
+            await radios
+              .nth(i)
+              .isChecked()
+              .catch(() => false)
+          )
+            picked.push(
+              await radios
+                .nth(i)
+                .innerText()
+                .catch(() => `radio ${String(i)}`),
+            );
+        const ticked: string[] = [];
+        for (let i = 0; i < cc; i += 1)
+          if (
+            await checks
+              .nth(i)
+              .isChecked()
+              .catch(() => false)
+          )
+            ticked.push(
+              await checks
+                .nth(i)
+                .innerText()
+                .catch(() => `box ${String(i)}`),
+            );
+        const typed: string[] = [];
+        for (let i = 0; i < tc; i += 1) {
+          const v = await boxes
+            .nth(i)
+            .inputValue()
+            .catch(() => '');
+          if (v !== '') typed.push(v);
+        }
+        return `radios ${String(rc)} (picked: ${picked.join('|') || 'none'}), checkboxes ${String(cc)} (ticked: ${ticked.join('|') || 'none'}), text boxes ${String(tc)} (typed: ${typed.join('|') || 'nothing'})`;
+      };
+      if (!(await open('Walk form one'))) {
+        api.notSeen('the first form is not in the Inbox');
+        return;
+      }
+      await shot('1-form-opened');
+      api.seen(`form one as it opens: ${await state()}`);
+      // a pick, a tick, words
+      await p.page
+        .getByRole('radio', { name: /Blue/u })
+        .first()
+        .click({ timeout: 3000 })
+        .catch(async () =>
+          p.page
+            .getByText(/^Blue$/u)
+            .first()
+            .click({ timeout: 3000 })
+            .catch(() => undefined),
+        );
+      await p.page
+        .getByRole('checkbox', { name: /Beta/u })
+        .first()
+        .click({ timeout: 3000 })
+        .catch(async () =>
+          p.page
+            .getByText(/^Beta$/u)
+            .first()
+            .click({ timeout: 3000 })
+            .catch(() => undefined),
+        );
+      const box = p.page.getByRole('textbox').last();
+      await box.click({ timeout: 3000 }).catch(() => undefined);
+      await p.page.keyboard.type('half written made-up words', { delay: 40 });
+      await sleep(1500);
+      const filled = await state();
+      api.seen(`form one half filled: ${filled}`);
+      await shot('2-half-filled');
+      // 1. reload
+      await p.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
+      await sleep(5000);
+      await dismissNotNow(p);
+      const afterReload = await state();
+      api.seen(`after a reload: ${afterReload}`);
+      await shot('3-after-reload');
+      // 2. leave to the second form and come back
+      const twoOpened = await open('Walk form two');
+      const two = twoOpened ? await state() : 'the second form is not in the Inbox';
+      api.seen(`form TWO (never touched), must be empty: ${two}`);
+      await shot('4-other-form-two');
+      const back = await open('Walk form one');
+      const afterBack = back ? await state() : 'form one not found';
+      api.seen(`back on form one: ${afterBack}`);
+      await shot('5-form-one-back');
+      // 3. Send
+      await p.page
+        .getByRole('button', { name: /^(Send|Answer|Done)/u })
+        .first()
+        .click({ timeout: 4000 })
+        .catch(() => api.notSeen('no Send button found on form one'));
+      await sleep(4000);
+      await shot('6-after-send');
+      const gone = !(await open('Walk form one'));
+      api.seen(`after Send, form one ${gone ? 'is gone from the Inbox' : 'is STILL in the Inbox'}`);
+      await toInbox();
+      const left = await open('Walk form two');
+      api.seen(`form two after form one was sent: ${left ? await state() : 'not found'}`);
+      await shot('7-form-two-after-send-of-one');
+      const shown = await rig.fy(m, ['agenda', 'show', '--session', helperA]);
+      api.seen(`what the ferret reads: ${flat(shown.out + shown.err).slice(0, 900)}`);
+    },
+  );
+}
+
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
   APP = rig.app;
@@ -7927,6 +8111,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S69')) await s69(rig, w);
     if (only?.includes('S70')) await s70(rig, w);
     if (only?.includes('S71x')) await s71x(rig, w);
+    if (only?.includes('S72')) await s72(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
@@ -7979,6 +8164,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S69')) await s69(rig, w);
     if (only?.includes('S70')) await s70(rig, w);
     if (only?.includes('S71x')) await s71x(rig, w);
+    if (only?.includes('S72')) await s72(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
