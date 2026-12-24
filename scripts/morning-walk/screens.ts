@@ -9790,7 +9790,7 @@ async function s95(rig: Rig, w: World): Promise<void> {
           .filter(l => /warden|prompt|permission/iu.test(l))
           .slice(-8)
           .join(' // ');
-        api.seen(`DIAG daemon log (warden/prompt/permission lines): ${wl.slice(0, 900) || '(none)'}`);
+        api.seen(`DIAG daemon log (warden/prompt/permission lines): ${wl.slice(0, 2400) || '(none)'}`);
         const st = await rig.fy(m, ['status', id]);
         api.seen(`DIAG fy status: ${flat(st.out + st.err).slice(0, 520)}`);
       }
