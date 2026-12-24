@@ -883,9 +883,9 @@ turning it back on from off is held for the owner); with it off the lead is only
 > approval per ferret on your Asks — "Move <ferret> to <login>?" — and makes the move, through the same safety checks
 > below, only when you approve it; reject it and the ferret stays where it is. It asks once per limit or ended login
 > (a hard spend-limit stop is not one: Usage stops that ferret and the Warden does not move it), and a ferret that only waits for its own limit to reset is still resumed by rule. Read "is moved" below
-> as "is moved once you approve". The approval is also when its background jobs are looked at: with
-> `forceStopBackground` on they are stopped as described below, otherwise the move is refused with the jobs named and the
-> approval stays open. The Warden does not stop a ferret's jobs and does not wait for it to: it does not move the ferret while background jobs that block the move are running, so `waitMinutes` has no effect and `forceStopBackground: true` stops nothing.
+> as "is moved once you approve". The approval is also when its background jobs are looked at: while
+> jobs that block the move are running, the ferret stays where it is, the notice names the jobs, and you approve again once they have
+> ended. `forceStopBackground` and `waitMinutes` change nothing about that today (see **Background jobs** below).
 
 **On by default** (owner ruling 2026-11-15; v4 shipped it off). Unless `warden.yaml` says `enabled: false` under
 this section — an explicit `false` is kept exactly as written, including in a home converted from v4 — a ferret
@@ -900,8 +900,8 @@ autoMigrate:
   enabled: true
   when: [rate_limited, login_ended] # a usage limit; the login's sign-in ended
   targets: [] # empty: any ready login of the same harness and provider; or runtimes, in order
-  forceStopBackground: false
-  waitMinutes: 10 # how long the ferret has to stop its own background jobs
+  forceStopBackground: false # not in effect yet: the Warden stops no background job
+  waitMinutes: 10 # not in effect yet: nothing waits this long
   maxMovesPerHour: 1 # 1 to 6, per ferret
   minHeadroomPercent: 20 # 0 to 90: a target must have at least this share of its quota left
 ```
@@ -953,9 +953,12 @@ ago)` (or `unknown (never read)`) instead. An unknown login ranks **below** ever
   replaced by the best candidate, and the action says so; with no candidate, the move is refused with the
   reason. The sweep prompt lists every candidate with the reason it was or was not usable. When no
   mover is wired in, the move is refused, never done unchecked.
-- **Background jobs.** Off (`forceStopBackground: false`): the ferret is asked, with `fy migrate`'s own message,
-  to stop the jobs in the way, and given `waitMinutes`; still running after that, the owner is told and the
-  ferret stays. On: the Warden stops only the jobs the ferret started from its own
+- **Background jobs.** The Warden does not stop a ferret's background jobs. While jobs that block the move are running, the move
+  is refused and the notice names them; jobs Ferretry keeps running move along and block nothing. After a move you approved, you
+  approve it again once they have ended; a move the Warden may make by itself is checked again at a later sweep. **Not in effect yet:**
+  `waitMinutes` has no reader, and `forceStopBackground` is read but the part that stops a job is not built, so `true`
+  and `false` give the same result (one warning says so when either is not at its default).
+- **How the forced stop is meant to work once it is built** (a declared GAP: today nothing stops a job): the Warden stops only the jobs the ferret started from its own
   tool shell, under its own tmux pane — children first, SIGTERM then SIGKILL. Each one is followed by its pid and
   start time wherever it goes (a child its dying shell left behind included), and signalled only while it is
   still the same process, so a reused pid is never hit; init, the daemon and its parent are never signalled. Any
@@ -1053,11 +1056,11 @@ with a degraded banner when a board, the reports or the sweep could not be read.
 
 ## Settings that are saved but not in effect
 
-A few money and authority keys are accepted and kept but **nothing reads them yet**. Each file that holds one gets ONE warning
+A few money and authority keys are accepted and kept but **change nothing yet**. Each file that holds one gets ONE warning
 (`fy config check`, Settings › Files, and the Allow screen of a held change), in plain words: "These settings are not in effect yet:
 a, b." It names only keys that are not at their default, so a file that never touched them is quiet, and it says what does hold. A
-key goes on this list only with two proofs: no code reads it (the search and where the value ends), and a test where changing the
-value changes nothing. One proof is "not sure" and gets no warning. The list today: `lessons.yaml` `maxMinersPerRun` and
+key goes on this list only with two proofs: the trace of why it has no effect (no code reads it, or what reads it is wired so that it does nothing), and a
+test where changing the value changes nothing. One proof is "not sure" and gets no warning. The list today: `lessons.yaml` `maxMinersPerRun` and
 `minSpawnGapMinutes`; `packs.yaml` `decision` and `jev.usdPerDay`; `gate.yaml` `security.memberUnlockDays` (the
 registry reads its own in `registries.yaml`); `warden.yaml` `autoMove.waitMinutes` and `autoMove.forceStopBackground: true` (the Warden stops no background job and does not move a ferret while background jobs that block the move are running). A page that draws one of them says "not in
 effect yet" beside it. No stored value is dropped.

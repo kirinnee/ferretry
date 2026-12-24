@@ -36,7 +36,7 @@ export const PACKS_CONFIG = defineConfig({
           ? []
           : ['jev.usdPerDay']),
       ],
-      'The ferret that asks still picks the model; with --auto, the first ready model the routing prompt names (in its order), else the ready model with the most headroom, decides.',
+      'The ferret that asks still picks the model; `fy recommend` shows it which ones are ready.',
     );
   },
 });
