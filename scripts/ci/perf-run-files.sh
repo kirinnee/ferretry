@@ -40,7 +40,7 @@ share="$(basename "${out_dir}")"
 file_seconds="${FY_PERF_FILE_SECONDS:-420}"
 [[ ${file_seconds} =~ ^[0-9]+$ ]] || { echo "❌ FY_PERF_FILE_SECONDS must be a whole number of seconds (0 = no cap)" >&2 && exit 2; }
 disk_list="${FY_PERF_DISK_LIST:-config/perf-disk.txt}"
-[[ -r ${disk_list} ]] || { echo "❌ ${disk_list} is not readable: it names the files that need a disk" >&2 && exit 2; }
+[[ -f ${disk_list} && -r ${disk_list} ]] || { echo "❌ ${disk_list} is not readable: it names the files that need a disk" >&2 && exit 2; }
 for file in "$@"; do
   one="${out_dir}/files/$(printf '%03d' "${index}")"
   mkdir -p "${one}"
