@@ -1206,6 +1206,15 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
 | where the yes stands (read) | none (a screen's read)                           | `GET /v1/board/tasks/:taskId/spec`          |
 
 - **Where the yes stands is read, never guessed.** `GET /v1/board/tasks/:taskId/spec` answers `{version, stage, state, approver, canApprove, reasons}` from the stored task and the same rules `approve` reads (`state` is `none` when no yes is awaited: no spec, or the task is past `spec` or parked), so a label and a button cannot disagree with the click; the detail draws both from it and uses the history only for the version list.
+- **The owner's word on a plan is told to the task's lead, once.** When Approve, Change or Not now is RECORDED (the answers feed, after
+  Asks recorded it; never the hook before it) or `fy task approve` is typed at the machine, the task's owner ferret gets one line through
+  Asks' own `tell` (the Board is one of the plugins whose Asks view has it): "The owner approved the spec of &F12 (version 2): go on with
+  it." / "…wants changes to …: <the owner's words, whole>. Write a new version." / "The owner parked &F12 for now: do not go on with it until the
+  owner asks for it." (with `work.dispatch` on, an approval says "the board starts it"). The send id is made from the answer's id (a typed approval: task,
+  version and verb), so a replay, a retry or a restart is the same line; it is sent BEFORE the feed moves past the answer, a line that could not
+  be written for now keeps the answer owed, and Asks' outbox carries it until the ferret takes it (a sleeping or ended one included; after ten
+  failed tries, about half an hour, it is given up, as for every answer). A lead that cannot be named, or an Asks that cannot tell, is never
+  silent: the line is written as a note on the task. An answer refused as stale tells nobody.
 - **A spec is written while the task stands at `spec`**, whole, and every write is the next version. It is refused naming each
   section the triage depth asks for that is missing (`validateSpec`). The text that stands lives in `work_specs`, and EVERY version is
   also kept, once and never replaced, in `work_spec_versions` (written with the task, so a change of mind loses nothing; a spec stored

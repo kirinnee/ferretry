@@ -249,7 +249,7 @@ at most **1,200 characters**. Both deciders read the same text, in either mode:
 
 - **The asking ferret** reads it whole in the Pack section of its system prompt, and again in `fy recommend`.
 - **Jev** is given it as its guidance once Jev is connected (it is not today).
-- **`fy new --auto`** starts on the first ready model it **names**, in the order it names them, and on no other: a model the prompt never names, or says "never" about (a name in a sentence that holds never, not, no, don't, avoid, without, except or instead of, so "never Astra models" rules them out), is never started by it, only listed by `fy recommend` with its command. The daemon asks Packs (the `start.choose` hook); `--model`, `--harness` and `--effort` only narrow that choice and are never changed, `--login` is refused with it, and nothing ready is a refusal that says why: it never falls back to the default runtime. Nothing retries with the next model.
+- **`fy new --auto`** starts on the first ready model it **names**, in the order it names them, and on no other: a model the prompt never names, or says "never" about (a name in a sentence that holds never, not, no, don't, avoid, without, except or instead of: it forbids the model names that FOLLOW it up to the next comma, semicolon, colon or full stop, going on over "or" and "and" only between names, so "never Astra models" rules them out and "never at max" rules out nothing; a name followed by its own ban, or a family word, counts too, and in doubt a name is forbidden), is never started by it, only listed by `fy recommend` with its command. The daemon asks Packs (the `start.choose` hook); `--model`, `--harness` and `--effort` only narrow that choice and are never changed, `--login` is refused with it, and nothing ready is a refusal that says why: it never falls back to the default runtime. When the runtime it chose is refused for its own sake (no quota, a login that needs signing in, a model not offered), the NEXT model the prompt names is tried, each once, only before anything is written or launched, and the answer lists every one it skipped and why. A refusal about the caller, the project or the run (a limited helper, a budget, a money stop, a grant) ends the start at once with its own sentence, as does a check that failed or timed out.
 
 ```yaml
 # yaml-language-server: $schema=.schema/modelsGuide.json
@@ -375,7 +375,7 @@ fy new --auto --name "Fix Login Redirect" "<complete brief>"   # the decision mo
    `probe.timeoutSeconds` (45 s). A probe spends a token or two, and only when a ferret asked for a start —
    never on a timer. A **pass** is kept per runtime, model and effort for `probe.cacheSeconds` (180 s) and probes
    already running are shared, so twenty sub-ferrets started at once probe once; a failure is not kept, so the
-   next start asks again. A failed probe will refuse that candidate and the next will be tried (there is no retry with the next model today); nothing is launched for
+   next start asks again. A failed probe will refuse that candidate and the next will be tried; nothing is launched for
    it. The CLI's own words say which failure it was — `out_of_quota`, `not_logged_in` or `model_unavailable` —
    and anything else is `probe_failed`; the words themselves are never repeated. The start line shows the
    check: `started claude-work (probe OK 640 ms)`, `(probe OK, cached)`, `refused … (probe failed 3436 ms)`.

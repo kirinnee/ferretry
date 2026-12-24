@@ -12,7 +12,7 @@ Each line names the seam it waits on and who owns it. Nothing here is stood in f
   for an order; copy them from today's `packages/daemon/src/lib/pack/service.ts` (and this package's history). Packs
   therefore needs no Vault, calls no host and names no secret.
   `fy new --auto` is back: the daemon asks Packs through the `start.choose` hook (`daemon/lib/choose.ts`; the order is
-  `automaticOrder`). Still pending: Jev's ranking and spend ledger, the probe-then-start loop and the retry with the next model.
+  `automaticOrder`). The next named model is tried after a refusal about the runtime (`service.ts`, runtime step). Still pending: Jev's ranking and spend ledger and the probe-then-start loop.
 - **Card reservation** (a helper started without `--card` gets a child card under the lead's focus card, as today):
   returns when Ferrets' helper start lands with `start.decide` carrying the brief and card, plus an additive Board
   `delegate`/`reserve` member. Packs → Board is an approved optional `uses` (D2 #15) with no call site until then.
