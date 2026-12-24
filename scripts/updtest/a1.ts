@@ -315,13 +315,38 @@ await snap('P0 old, mid-turn ferrets working');
 await dumpState('P0 OLD');
 const dh = fy(TREE, ['agenda', 'done', '--help']); out('  agenda done --help: ' + j(dh.out + dh.err, 900));
 
+// ---- HELD APPROVAL on the old build (S78): lessons.yaml maxMinersPerRun 2 -> 5, and an answer given just before the swap
+const lf = join(HOME, 'config', 'lessons.yaml');
+out('\n=== HELD APPROVAL: config/lessons.yaml before: ' + (existsSync(lf) ? j(readFileSync(lf, 'utf8'), 300) : '(absent)'));
+const cur = existsSync(lf) ? readFileSync(lf, 'utf8') : '';
+writeFileSync(lf, /maxMinersPerRun:/.test(cur) ? cur.replace(/maxMinersPerRun:\s*\d+/, 'maxMinersPerRun: 5') : cur + (cur.endsWith('\n') || cur === '' ? '' : '\n') + 'maxMinersPerRun: 5\n');
+await sleep(15_000);
+const hold = (label: string): void => {
+  const st = fy(TREE, ['config', 'status']); const ck = fy(TREE, ['config', 'check']);
+  out('  [held ' + label + '] config status: ' + j(st.out + st.err, 420));
+  out('  [held ' + label + '] config check: exit ' + ck.code + ' ' + j(ck.out + ck.err, 300));
+  out('  [held ' + label + '] lessons.yaml now: ' + (existsSync(lf) ? j(readFileSync(lf, 'utf8'), 200) : '(absent)'));
+  const op = fy(TREE, ['agenda', 'open']).out; out('  [held ' + label + '] agenda open mentions lessons/config/held: ' + j((op.match(/[^\n]*(lesson|held|config|loosen)[^\n]*/gi) ?? ['(no line)']).join(' | '), 300));
+};
+hold('old, before the swap');
+const ch = fy(TREE, ['config', '--help']); out('  fy config --help: ' + j(ch.out + ch.err, 500));
+items = agendaState('P0b OLD, with the held change raised');
+// the owner answers m1's own question just before the swap (m1 may still be mid-turn)
+const a1id = items.find(i => i.title.includes('Walk question'))?.id ?? '';
+const alphaB = asked.get('Alpha') ?? 0;
+const preAns = await call('POST', '/v1/ferrets/' + (ferrets.m1 as string) + '/agenda', { action: 'resolve', id: a1id, response: { kind: 'multiple-choice', choice: 'Alpha' } });
+out('  OWNER ANSWER just before the swap (old build, m1 state ' + fy(TREE, ['ps']).out.split('\n').filter(l => /m1-mid/.test(l)).join(' ').replace(/\s+/g, ' ').slice(0, 60) + ') ^' + a1id + ' choice Alpha -> HTTP ' + preAns.status + ' ' + j(preAns.text, 160));
+
 // ---- P1: swap to the NEW build
 await stopDaemon('SIGTERM');
 process.env.UT_CBIN = NEW; relink(NEW);
 up = await startDaemon('a1-new', TREE);
 out('\n=== P1 SWAP old -> new (e82d5f1b5a): ready=' + up.ready);
 await sleep(20_000);
+hold('P1 new, after the swap');
 items = agendaState('P1 NEW, right after the swap');
+await sleep(25_000);
+out('  Alpha answer delivered to m1: asked ' + ((asked.get('Alpha') ?? 0) - alphaB) + ' time(s) (exactly 1); queued messages asked: q1 ' + (asked.get('MK-q1') ?? 0) + ' q2 ' + (asked.get('MK-q2') ?? 0) + ' q3 ' + (asked.get('MK-q3') ?? 0) + ' (exactly 1 each)');
 await dumpState('P1 NEW');
 for (const it of items.slice(0, 2)) { const old = prev; void old; }
 // answer one of each answerable kind ON THE NEW BUILD
@@ -336,6 +361,7 @@ process.env.UT_CBIN = OLD; relink(OLD);
 up = await startDaemon('a1-back', TREE);
 out('\n=== P2 WAY BACK new -> old: ready=' + up.ready);
 await sleep(15_000);
+hold('P2 back on old');
 items = agendaState('P2 BACK on the OLD build (reads what the new build wrote)');
 await dumpState('P2 BACK');
 await answer(idOf(items, 'Which jam first'), ferrets.c3 as string, ['--answer', 'MK-reply raspberry'], 'MK-reply', 'reply (old build, after the way back)');
@@ -348,12 +374,16 @@ process.env.UT_CBIN = NEW; relink(NEW);
 up = await startDaemon('a1-fwd', TREE);
 out('\n=== P3 FORWARD old -> new again: ready=' + up.ready);
 await sleep(20_000);
+hold('P3 forward on new');
 items = agendaState('P3 FORWARD on the NEW build');
 await dumpState('P3 FORWARD');
 await answer(idOf(items, 'Review the jar page'), ferrets.c3 as string, ['--good', '--note', 'MK-review looks good'], 'MK-review', 'review (new build, forward)');
 await answer(idOf(items, 'Jar order form'), ferrets.c1 as string, ['--answer', 'MK-form size=small'], 'MK-form', 'form (new build, forward)');
 await answer(idOf(items, 'Prices changed'), ferrets.c2 as string, ['--note', 'MK-info seen'], 'MK-info', 'info (new build, forward)');
 items = agendaState('P3a after form+info');
+const cf = await call('POST', '/v1/config/confirm', {}); out('  ALLOW the held change (POST /v1/config/confirm) -> HTTP ' + cf.status + ' ' + j(cf.text, 200));
+await sleep(10_000);
+hold('P3 after allow'); const cf2 = await call('POST', '/v1/config/confirm', {}); out('  second allow (nothing should be left) -> HTTP ' + cf2.status + ' ' + j(cf2.text, 160));
 // what an OLD-rules ferret reads on the new build (no restart): the old commands
 const someId = items[0]?.id ?? '';
 for (const args of [['agenda', 'patch', someId], ['agenda', 'answer', someId, 'MK-oldrule text']]) { const r = fy(TREE, [...args, '--session', ferrets.c1 as string]); out('  OLD COMMAND ' + args.slice(0, 2).join(' ') + ' -> exit ' + r.code + ' ' + j(r.out + r.err, 400)); }
