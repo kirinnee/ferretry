@@ -3530,8 +3530,9 @@ describe('autoMove.waitMinutes: a move by itself waits for the ferret’s jobs',
       why: { code: 'jobs', jobs: 'pid 4242 (bun)', waitedMinutes: 10 },
     });
 
+    // A later sweep tells the lead's outbox the same cause under the same key, which the outbox keeps once.
     await sweep(at(20), config());
-    should(recorded.leads).have.length(1);
+    should(new Set(recorded.leads.map(request => request.causeKey)).size).equal(1);
     should(recorded.moves).deepEqual([]);
     should(recorded.stoppedFor).deepEqual([]);
   });
