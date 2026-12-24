@@ -327,6 +327,35 @@ describe('On all my devices', () => {
     });
   });
 
+  test('Undo leaves a phone value chosen after the press, and still puts the wide key back', async () => {
+    const { menu, layouts, machine, at } = rig();
+    const mark = (await menu?.everywhere?.write('bottom')) as string;
+    // Later, on this phone, the person chose the other bar: the machine now holds that, beside the wide key.
+    at('phone');
+    machine.phoneRaw = 'bottom';
+    at('wide');
+    await menu?.everywhere?.undo(mark, 'bottom');
+    expect(machine.puts).toHaveLength(1);
+    expect(overrideIn(machine.puts[0] as string, 'nav.side')).toBeUndefined();
+    expect(machine.phoneRaw).toBe('bottom');
+    expect(layouts.snapshot()).toEqual({});
+  });
+
+  test('Undo of a press on this device leaves a phone value chosen after the press', () => {
+    const { menu, layouts, at } = rig();
+    const mark = menu?.mark?.() as string;
+    menu?.write('bottom');
+    at('phone');
+    menu?.write('bottom');
+    at('wide');
+    menu?.restore?.(mark);
+    expect(layouts.snapshot()).toEqual({ phone: { nav: { side: 'bottom' } } });
+    at('phone');
+    expect(menu?.read()).toBe('bottom');
+    at('wide');
+    expect(menu?.read()).toBe('side');
+  });
+
   test('on a phone it is the phone’s key', async () => {
     const { menu, machine } = rig({ viewport: 'phone' });
     await menu?.everywhere?.write('bottom');
