@@ -12,7 +12,7 @@ import type {
 } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
 import { HarnessKeySchema } from '@ferretry/core-ferrets/contract';
-import { ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
+import { governedDeviceStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import type { HookDecision, KernelPorts } from '@ferretry/kernel/contract';
 import { testHost, type TestHost } from '@ferretry/kernel/testing';
@@ -95,6 +95,8 @@ async function fixture(
     /** The login `key` drives this tool alone, so no Claude runtime comes with it. */
     keyOfThisToolOnly?: true;
     solo?: boolean;
+    /** A paired phone that holds every grant; `fresh` is how many passkey proofs it can still give (each is taken once). */
+    governed?: { fresh: number };
     /** Whose copy `detect` reports; the installer's own run replaces it with the pinned copy. */
     source?: 'configured' | 'pinned' | 'path';
   } = {},
@@ -249,9 +251,23 @@ async function fixture(
       loginEnvImport: fakeLoginEnvImport(),
       vault: new FakeVault(),
     },
-    gate: Object.assign(new StandInAdmission(() => ownerStanding()), {
-      judgeConfigWrite: () => (options.allowWrite === false ? ('hold' as const) : ('apply' as const)),
-    }),
+    gate: Object.assign(
+      new StandInAdmission(() =>
+        options.governed === undefined
+          ? ownerStanding()
+          : {
+              ...governedDeviceStanding('phone'),
+              claimFreshStepUp: (() => {
+                if (options.governed === undefined || options.governed.fresh <= 0) return false;
+                options.governed.fresh -= 1;
+                return true;
+              }) as ReturnType<typeof governedDeviceStanding>['claimFreshStepUp'],
+            },
+      ),
+      {
+        judgeConfigWrite: () => (options.allowWrite === false ? ('hold' as const) : ('apply' as const)),
+      },
+    ),
     config: {
       runtimes: {
         ...(options.configured === false ? {} : { custom: { harness: key, login: 'key', profile: 'plain' } }),
@@ -2199,5 +2215,43 @@ test('the start check reads a name the owner gave a runtime as that runtime, and
   expect(await f.decide({ ...named, runtime: 'custom' })).toEqual({ allow: true });
   expect(await f.decide({ ...named, runtime: undefined })).not.toMatchObject({
     reason: expect.stringContaining('fourth'),
+  });
+});
+
+describe('native tools: a governed device removes or moves a runtime with ONE passkey', () => {
+  test('remove: 403 loosen-config before any write, still pending; with a fresh proof it lands once', async () => {
+    const governed = { fresh: 0 };
+    const f = await fixture({ governed });
+    const staged = await f.proposal({ kind: 'runtime.remove', name: 'custom' });
+    expect(staged.status).toBe(200);
+    const id = staged.json<{ id: string }>().id;
+    const refused = await f.apply(id);
+    expect(refused.status).toBe(403);
+    expect(refused.json()).toMatchObject({
+      code: 'grant_step_up_required',
+      demand: { capability: 'fleet', axis: 'configure', act: 'loosen-config', subject: id },
+    });
+    expect(await f.api.get(RuntimeIdSchema.parse('custom'))).toBeDefined();
+    expect((await f.host.request('GET', `/v1/runtimes/proposals/${id}`)).json()).toMatchObject({ state: 'pending' });
+    governed.fresh = 1;
+    expect((await f.apply(id)).status).toBe(200);
+    expect(await f.api.get(RuntimeIdSchema.parse('custom'))).toBeUndefined();
+    expect(governed.fresh).toBe(0);
+    expect((await f.apply(id)).status).toBeGreaterThanOrEqual(400);
+  });
+
+  test('a rename, off and on ask nothing', async () => {
+    const governed = { fresh: 0 };
+    const f = await fixture({ governed });
+    for (const change of [
+      { kind: 'runtime.label', name: 'custom', label: 'Fourth tool' },
+      { kind: 'runtime.disable', name: 'custom' },
+      { kind: 'runtime.enable', name: 'custom' },
+    ]) {
+      const staged = await f.proposal(change);
+      if (staged.status !== 200) continue;
+      const applied = await f.apply(staged.json<{ id: string }>().id);
+      expect([change.kind, applied.status === 403 ? 'asked' : 'not asked']).toEqual([change.kind, 'not asked']);
+    }
   });
 });
