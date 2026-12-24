@@ -167,7 +167,7 @@ Agents rebase their own branch before every push (owner, 2026-11-16). `a-pre-pus
 the push unless `git merge-base --is-ancestor origin/<base> <pushed sha>` holds, and says:
 
 ```text
-<branch> is behind <base>: rebase onto origin/<base> first (or merge it on a shared branch). Set FY_ALLOW_BEHIND_PUSH=1 to push anyway.
+<branch> is behind <base>: bring it up to date first: rebase if this branch was never pushed, otherwise merge origin/<base> in. Set FY_ALLOW_BEHIND_PUSH=1 to push anyway.
 ```
 
 - **Branch and commit** are the push's DESTINATION (`refs/heads/<branch>`) and the pushed sha, so `git push origin <sha>:refs/heads/<branch>` is gated like a branch push.
