@@ -113,7 +113,7 @@ it('the Budgets form route and `fy login budget` write config/usage.yaml, nothin
   const cli = Bun.spawn(
     [
       process.execPath,
-      path.resolve(import.meta.dir, '../../../../cli/bin/fy.ts'),
+      path.resolve(import.meta.dir, '../../../../../cli/bin/fy.ts'),
       'login',
       'budget',
       'walk-2',
