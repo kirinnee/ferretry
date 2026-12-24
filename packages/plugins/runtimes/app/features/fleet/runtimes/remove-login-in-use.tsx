@@ -15,7 +15,7 @@ import { loginWords } from '../../../lib/login-words.ts';
 import { runtimeWords } from '../../../lib/runtime-words.ts';
 import { Button, SelectBox } from '../../../ui.ts';
 import { ChangeApplyPanel, useAccountChanges } from '../shell/apply-change-panel.tsx';
-import { changeRefusalSentence, readMachine } from '../shell/apply-change.ts';
+import { changeRefusalSentence, isNotConfirmed, readMachine } from '../shell/apply-change.ts';
 import { type MachineData, readMachineData } from './machine-data.ts';
 import {
   allChosen,
@@ -178,7 +178,7 @@ export function RemoveLoginInUse({ client, loginId, name, onRemoved, onKeep }: R
     const before = rows.map(row => ({ id: row.id, label: words.get(row.name)?.name ?? row.name }));
     const result = await changes.applyStaged(staged);
     // The passkey window closed without a proof: nothing was written, the step stays as it was and the button works again.
-    if (result.kind === 'refused' && result.sentence.startsWith('Waiting for your confirmation. Try again')) return;
+    if (isNotConfirmed(result)) return;
     // Only the daemon's own "login removed" is a removal: a held one, a refused one and a lost answer are not.
     const done =
       result.kind === 'applied' && result.outcome.outcome === 'login-changed' && result.outcome.result === 'applied';
