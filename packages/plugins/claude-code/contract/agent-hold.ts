@@ -14,21 +14,23 @@ import type { HeldWords } from '@ferretry/kernel/contract';
 import type { HooksItem } from './wire.ts';
 
 /** How much of one command a sentence shows before it says it was cut; the owner's file view shows the whole. */
-const COMMAND_SHOWN = 120;
+const COMMAND_SHOWN = 2000;
 /** How much of the whole list a sentence shows before it counts the rest. */
-const LIST_SHOWN = 240;
+const LIST_SHOWN = 2000;
+/** What a cut says: it cannot be allowed (the kernel gives a card no Allow when its words say it). */
+const TOO_LONG = ' (too long to show here, so you cannot allow it here: open the file and add it yourself)';
 const DEPTH = 4;
 
 /** A command line as a sentence shows it: cut at the limit AND saying so, because the dangerous part can stand at the end. */
 const commandShown = (raw: string, limit: number): string => {
   // A curved quote inside the command becomes a plain one, so a curved quote on the card is always ours, never the command's.
   const text = raw.replace(/[“”]/gu, '"');
-  return text.length <= limit ? `“${text}”` : `“${text.slice(0, limit - 1)}…” (cut, the whole command is in the file)`;
+  return text.length <= limit ? `“${text}”` : `“${text.slice(0, limit - 1)}…”${TOO_LONG}`;
 };
 
 /** The whole list as a sentence shows it: cut at the limit AND saying so. */
 const listShown = (text: string, limit: number): string =>
-  text.length <= limit ? text : `${text.slice(0, limit - 1)}… (cut, the rest is in the file)`;
+  text.length <= limit ? text : `${text.slice(0, limit - 1)}…${TOO_LONG}`;
 
 /** What an entry runs: each command line (a command's string `args` joined on, as Claude Code's exec form runs them) and how many hooks of another kind sit beside them. */
 interface Runs {
@@ -146,7 +148,7 @@ export function hooksItemAgentHeld(before: HooksItem | undefined, after: HooksIt
   const programs = allPrograms.slice(0, 6);
   return [
     {
-      words: `${lead} Claude Code hook ${shown === '' ? 'has no command' : `will run ${shown}`}${more > 0 ? ` and ${String(more)} more (see the file)` : ''}${takes}`,
+      words: `${lead} Claude Code hook ${shown === '' ? 'has no command' : `will run ${shown}`}${more > 0 ? ` and ${String(more)} more${TOO_LONG}` : ''}${takes}`,
       plain: `${lead} Claude Code hook that runs ${programs.length === 0 ? 'a command' : programs.join(', ')}${allPrograms.length > programs.length ? ' and more (see the file)' : ''}${lines.some(({ entry, commands, others }) => others > 0 || (commands.length === 0 && !isEmptyEntry(entry))) ? ' and a hook of a kind this machine does not know' : ''}${takes}`,
     },
   ];
