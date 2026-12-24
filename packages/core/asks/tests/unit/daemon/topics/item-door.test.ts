@@ -784,6 +784,9 @@ describe('read 3, the two parts meeting', () => {
     const refused = await send('POST', '/v1/agendas', agentIn(LEAD), again(), { strict: true });
     expect(refused.status).toBe(400);
     expect(jsonBody(refused).error).toContain('This looks like');
+    // an item with a page is shown and put with the item verbs, never `fy topic agenda`
+    expect(jsonBody(refused).error).toContain('fy agenda show');
+    expect(jsonBody(refused).error).not.toContain('fy topic agenda');
     const topics = jsonBody(await send('GET', '/v1/topics', human)) as { rows: { title: string }[] };
     expect(topics.rows.filter(row => row.title === 'Quarry gates')).toHaveLength(0);
     const passed = await send(
@@ -794,5 +797,21 @@ describe('read 3, the two parts meeting', () => {
       { strict: true },
     );
     expect(passed.status).toBe(200);
+  });
+});
+
+describe('read 4: a to-do is compared by its steps, not by its words around them', () => {
+  test('all steps done and sent: the same list with only the need reworded is already answered', async () => {
+    const topic = await makeTopic('Reworded shed');
+    const made = await makeItem(topic.id);
+    for (const step of ['level', 'brace', 'paint']) await tick(made.id, { round: 1, step, done: true });
+    const current = await read(made.id);
+    await send('POST', `/v1/agendas/${made.id}/answer`, human, { etag: current.etag, reply: { type: 'form', values: {} } });
+    const after = await read(made.id);
+    const again = await send('PUT', `/v1/agendas/${made.id}`, agentIn(LEAD), { etag: after.etag, item: todo(topic.id, { need: 'Tick them off one by one.' }) });
+    expect(again.status).toBe(400);
+    expect(jsonBody(again).error).toContain('already answered');
+    // the way out is in the sentence: the same job a second time is a new step id
+    expect(jsonBody(again).error).toContain('new id');
   });
 });

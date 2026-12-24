@@ -305,10 +305,16 @@ export class TopicsService {
       raiser: string;
       has_page: number | null;
     }>(
-      kind === 'agenda' && topic !== undefined
+      kind === 'agenda' && topic === undefined
+        ? {
+            // every topic of this ferret: the same joins, so an item is told from an old agenda and a Request is never compared
+            sql: "SELECT a.id, a.title, a.why, a.raiser, json_type(o.body_json, '$.page') IS NOT NULL AS has_page FROM asks a JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id WHERE a.raiser = ? AND a.kind = 'agenda' AND a.state = 'open' AND a.raised_by = 'agent' AND a.raise_key IS NULL AND r.ask_id IS NULL ORDER BY a.id DESC LIMIT 50",
+            params: [by],
+          }
+        : kind === 'agenda'
         ? {
             sql: "SELECT a.id, a.title, a.why, a.raiser, json_type(o.body_json, '$.page') IS NOT NULL AS has_page FROM asks a JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id WHERE (o.topic_id = ? OR a.raiser = ?) AND a.kind = 'agenda' AND a.state = 'open' AND a.raised_by = 'agent' AND a.raise_key IS NULL AND r.ask_id IS NULL ORDER BY a.id DESC LIMIT 50",
-            params: [Number(topic.slice(1)), by],
+            params: [Number((topic as string).slice(1)), by],
           }
         : {
             sql: "SELECT id, title, why, raiser, 0 AS has_page FROM asks WHERE raiser = ? AND kind = ? AND state = 'open' AND raised_by = 'agent' AND raise_key IS NULL ORDER BY id DESC LIMIT 50",
@@ -999,7 +1005,7 @@ export class TopicsService {
         if (merged.problems.length > 0) throw new AskRefusedError(merged.problems.join('; '), 'invalid');
         // His order: the status of the list stays across rewrites. The same list may come back while a step of it is still open; all ticked and sent, it is asked again.
         const stepsOpen = (projection.page.steps ?? []).some(step => !Object.hasOwn(merged.ticks.done, step.id));
-        // The question is its title and its need: "Paint the door?" and then "Paint the window?" with the same Yes / No are two questions.
+        // A choice's question is its title and its need ("Paint the door?", then "Paint the window?", with the same Yes / No: two questions); a to-do is its steps and a form its fields.
         const questionOf = (title: string, need: string | undefined): string => `${title}\n${need ?? ''}`;
         const wasQuestion = questionOf(row.title, stored.page?.need);
         const nowQuestion = questionOf(item.title, item.need === NOT_NEEDED ? undefined : item.need);
@@ -1014,12 +1020,14 @@ export class TopicsService {
           !stepsOpen &&
           (finishedOne ||
             askedAgain(
-              { type: last.action.type, question: wasQuestion, options: optionsOf(last.action) },
-              { type: current.action.type, question: nowQuestion, options: optionsOf(current.action) },
+              { type: last.action.type, question: last.action.type === 'choice' ? wasQuestion : undefined, options: optionsOf(last.action) },
+              { type: current.action.type, question: current.action.type === 'choice' ? nowQuestion : undefined, options: optionsOf(current.action) },
             ))
         )
           throw new AskRefusedError(
-            'the owner already answered this: write the next question, or close the item',
+            (projection.page.steps?.length ?? 0) > 0
+              ? 'the owner already answered this list: write the next question, or close the item. If it is the same job a second time, give each step a new id'
+              : 'the owner already answered this: write the next question, or close the item',
             'invalid',
           );
         const written: readonly AgendaRoundWrite[] = [
