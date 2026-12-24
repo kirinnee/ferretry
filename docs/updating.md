@@ -264,9 +264,15 @@ at any step names the manual recovery. The cask clears macOS quarantine in its o
 By hand:
 
 ```bash
-brew update && brew upgrade --cask ferretry && fy daemon restart
+brew update && brew upgrade --cask kirinnee/ferretry/ferretry && fy daemon restart
 # if the tap is wedged:
-brew untap kirinnee/ferretry && brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry && brew reinstall --cask ferretry
+brew untap kirinnee/ferretry && brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry && brew reinstall --cask kirinnee/ferretry/ferretry
+```
+
+If `brew upgrade` says that the tap `kirinnee/ferretry` is not trusted, it skips Ferretry. Run this once; it trusts Ferretry alone:
+
+```bash
+brew upgrade --cask kirinnee/ferretry/ferretry
 ```
 
 ### The standalone binary

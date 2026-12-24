@@ -809,7 +809,7 @@ describe('the install step', () => {
     expect(visibleCommand(view.container)).not.toContain('sudo apt install fy');
 
     await click(buttonWith(view.container, '[data-onboarding-channel="brew"]'));
-    expect(visibleCommand(view.container)).toContain('brew install --cask ferretry');
+    expect(visibleCommand(view.container)).toContain('brew install --cask kirinnee/ferretry/ferretry');
     await click(buttonWith(view.container, '[data-onboarding-channel="nix"]'));
     expect(visibleCommand(view.container)).toContain('nix profile install github:kirinnee/ferretry');
     await view.unmount();
