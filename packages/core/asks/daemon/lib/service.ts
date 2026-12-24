@@ -137,7 +137,7 @@ import {
   sameReply,
 } from './agenda-answers.ts';
 import type { AgendaFormField } from '../../contract/snapshot/agenda.ts';
-import { deliveryText } from './delivery-text.ts';
+import { deliveryText, type StepsNote } from './delivery-text.ts';
 
 /** What the service needs from the daemon: a clock, the wake-ups it publishes, and who may `tell`. */
 export interface AsksServiceDeps {
@@ -710,6 +710,12 @@ export class AsksService {
     const found = parsed.success ? await readDocument(this.#deps.store, idNumber(parsed.data)) : undefined;
     if (found === undefined) return undefined;
     requireOwnerOrRaiser(by, found.row.raiser);
+    // An agenda has its own document (`fy agenda show --yaml` reads the item, `fy topic agenda show` the old shape): this one is for the other asks.
+    if (found.row.kind === 'agenda')
+      throw new AskRefusedError(
+        `${ref} is an agenda: read it with \`fy agenda show ${ref} --yaml\` (an item) or \`fy topic agenda show ${ref} --yaml\``,
+        'invalid',
+      );
     return found.read;
   }
 
@@ -1174,6 +1180,7 @@ export class AsksService {
     answerId: AnswerId,
     answer: AnswerInput,
     fields?: readonly AgendaFormField[],
+    steps?: StepsNote,
   ): NonNullable<Decision['outbox']>[number][] {
     if (row.raised_by !== 'agent' || row.from_ferret === null) return [];
     return [
@@ -1182,7 +1189,7 @@ export class AsksService {
         kind: 'deliver',
         payload: JSON.stringify({
           ferret: row.from_ferret,
-          text: deliveryText(`^${idText(row.id)}`, row.title, answer, by, fields),
+          text: deliveryText(`^${idText(row.id)}`, row.title, answer, by, fields, steps),
         }),
       },
     ];
@@ -1238,7 +1245,16 @@ export class AsksService {
     // A late allow to an expired Request (the topics service decides that): recorded for its raiser, who raises it again. The raiser's `apply` never runs.
     if (answer.effect === 'ask-again') {
       if (!options.durable) throw new AskRefusedError('ask-again answers an expired Request only', 'invalid');
-      return this.#answered(row, by, answer, act, talk, options.durable, await this.#formFields(row, answer));
+      return this.#answered(
+        row,
+        by,
+        answer,
+        act,
+        talk,
+        options.durable,
+        await this.#formFields(row, answer),
+        await this.#stepsNote(row),
+      );
     }
     if (answer.effect === 'needs-info')
       return {
@@ -1250,7 +1266,16 @@ export class AsksService {
     // producer: it is recorded here and the raiser's `apply` never runs (a source that refuses every answer, as Vault does for its inputs,
     // would otherwise make the one action the agenda names always fail). The request stays with its producer, which closes the agenda by key.
     if (options.durable && oneOffProducerKey(row.raise_key ?? undefined) !== undefined)
-      return this.#answered(row, by, answer, act, talk, options.durable, await this.#formFields(row, answer));
+      return this.#answered(
+        row,
+        by,
+        answer,
+        act,
+        talk,
+        options.durable,
+        await this.#formFields(row, answer),
+        await this.#stepsNote(row),
+      );
     const applying: ApplyingAnswer = {
       answerId: act.answerId,
       ask: idText(row.id),
@@ -1290,7 +1315,37 @@ export class AsksService {
       if (holding) await this.#unmark(row.id, given.attempt);
       throw new AskRefusedError(applied.refused, 'source_refused');
     }
-    return this.#answered(row, by, answer, act, talk, options.durable, await this.#formFields(row, answer));
+    return this.#answered(
+      row,
+      by,
+      answer,
+      act,
+      talk,
+      options.durable,
+      await this.#formFields(row, answer),
+      await this.#stepsNote(row),
+    );
+  }
+
+  /**
+   * The steps of an item's to-do and which of them he had ticked when he answered: the ferret is told 'done: …' and 'still open: …' from what the
+   * daemon holds, so an empty send with two of three ticked is never read as finished. Only an item with steps has one.
+   */
+  async #stepsNote(row: AskDb): Promise<StepsNote | undefined> {
+    if (row.kind !== 'agenda') return undefined;
+    const object = await this.#deps.store.one<ObjectDb>(planObject(row.id));
+    if (object === undefined) return undefined;
+    const page = (
+      JSON.parse(object.body_json) as {
+        page?: { steps?: readonly { id: string; text: string }[]; ticks?: { done?: Record<string, unknown> } };
+      }
+    ).page;
+    if (page?.steps === undefined || page.steps.length === 0) return undefined;
+    const ticked = page.ticks?.done ?? {};
+    return {
+      done: page.steps.filter(step => Object.hasOwn(ticked, step.id)).map(step => step.text),
+      open: page.steps.filter(step => !Object.hasOwn(ticked, step.id)).map(step => step.text),
+    };
   }
 
   /** The decision that records an answer the raiser applied: the ask answered, the act in the feed, and (an agenda) the round no longer answering. */
@@ -1302,6 +1357,7 @@ export class AsksService {
     talk: readonly Statement[],
     durable: boolean,
     fields?: readonly AgendaFormField[],
+    steps?: StepsNote,
   ): Decision {
     return {
       statements: [
@@ -1317,7 +1373,7 @@ export class AsksService {
         ...(durable ? [clearAnswering(row.id)] : []),
       ],
       changes: [mark(row.id)],
-      outbox: this.#deliver(row, by, act.answerId, answer, fields),
+      outbox: this.#deliver(row, by, act.answerId, answer, fields, steps),
       answered: { answerId: act.answerId, raiser: row.raiser },
     };
   }
@@ -1548,6 +1604,7 @@ export class AsksService {
       talk,
       true,
       await this.#formFields(row, pending.answer),
+      await this.#stepsNote(row),
     );
     const done = unwrap(
       await this.#deps.store.commit({

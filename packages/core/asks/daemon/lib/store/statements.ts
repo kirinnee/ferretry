@@ -4,7 +4,7 @@ import type { AnswerInput, RaiseParsed } from '../../../contract/v2/index.ts';
 import { summaryOf } from './rows.ts';
 
 /** At most this many OPEN asks per ferret (v4's `MAX_AGENDA_PER_SESSION`), enforced in the same statement as the insert. */
-const MAX_OPEN_PER_FERRET = 20;
+export const MAX_OPEN_PER_FERRET = 20;
 /** At most this many versions are kept of an open ask (PLAN §2.1). */
 export const MAX_VERSIONS = 20;
 

@@ -13,6 +13,11 @@ import {
   type RequestMeta,
   AgendaReplaceSchema,
   AgendaReplyInputSchema,
+  type ItemCreate,
+  ItemCreateSchema,
+  ItemReplaceSchema,
+  TickInputSchema,
+  eitherBody,
   AskIdSchema,
   ClosedCursorSchema,
   TopicCreateSchema,
@@ -21,6 +26,7 @@ import {
   isOwner,
   requireOwner,
 } from '../../../contract/v2/index.ts';
+import { SUB_FERRET_MAY_ON_AGENDA, type SubFerretDirectory, subFerretRefusal } from '../sub-ferret/index.ts';
 import type { TopicsService } from '../topics/service.ts';
 import { parseBody } from './body.ts';
 import { actorId, refusal, requestIdOf } from './ask-routes.ts';
@@ -50,6 +56,8 @@ export function topicRoutes(
   createWith?: (caller: string, body: AgendaCreate, meta: RequestMeta, near: boolean) => Promise<object>,
   /** The near check and the still-true check on a ferret's writes. On unless a rig that writes the same thing many times says `false`. */
   checks = true,
+  /** Who started whom: a sub-ferret raises nothing for the owner, the same refusal as `add` with flags. */
+  subFerrets?: SubFerretDirectory,
 ) {
   const create =
     createWith ??
@@ -65,6 +73,19 @@ export function topicRoutes(
       }
     };
   const existing = (call: Call): boolean => isOwner(actorId(call));
+
+  /**
+   * An item written through the one door. A sub-ferret raises nothing for the owner. The near checks (the item against the ferret's own open ones,
+   * a new topic against its own topics, the topic a stopped write left behind) are the service's, inside the ferret's one-at-a-time queue, so two
+   * equal adds at once make one; a repeat of a request finds what it made and is never refused.
+   */
+  const itemCreated = async (body: ItemCreate, by: string, requestId: string): Promise<object> => {
+    if (subFerrets !== undefined && !isOwner(by)) {
+      const refused = await subFerretRefusal(subFerrets, by, 'raise an agenda item', SUB_FERRET_MAY_ON_AGENDA);
+      if (refused !== null) throw new NoEffectError(403, refused, 'forbidden');
+    }
+    return await service.createItem('asks', body, { requestId, by }, { near: checks });
+  };
 
   return {
     'POST /v1/topics': guarded(async call => {
@@ -110,8 +131,10 @@ export function topicRoutes(
       );
     }),
     'POST /v1/agendas': guarded(async call => {
-      const body = await parseBody(call.request, AgendaCreateSchema);
-      return jsonResponse(await create('asks', body, { requestId: requestIdOf(call), by: actorId(call) }, checks));
+      const either = await parseBody(call.request, eitherBody(AgendaCreateSchema, ItemCreateSchema));
+      const by = actorId(call);
+      if (either.door === 'item') return jsonResponse(await itemCreated(either.body, by, requestIdOf(call)));
+      return jsonResponse(await create('asks', either.body, { requestId: requestIdOf(call), by }, checks));
     }),
     'GET /v1/agendas': guarded(async call => {
       const topic = queryValue(call.request, 'topic');
@@ -152,7 +175,15 @@ export function topicRoutes(
       return read === undefined ? notThere() : jsonResponse(read);
     }),
     'PUT /v1/agendas/:id': guarded(async call => {
-      const body = await parseBody(call.request, AgendaReplaceSchema);
+      const either = await parseBody(call.request, eitherBody(AgendaReplaceSchema, ItemReplaceSchema));
+      const meta = { requestId: requestIdOf(call), by: actorId(call) };
+      if (either.door === 'item')
+        return jsonResponse(
+          await service.replaceItem('asks', pathId(call) as never, either.body, meta, {
+            ferret: checks && !isOwner(meta.by),
+          }),
+        );
+      const body = either.body;
       return jsonResponse(
         await service.replaceAgenda(
           'asks',
@@ -161,6 +192,16 @@ export function topicRoutes(
           { requestId: requestIdOf(call), by: actorId(call) },
           { ferret: checks && !isOwner(actorId(call)) },
         ),
+      );
+    }),
+    // His tick on a step of the current round: the owner only, moves no version and starts no turn (it is never an answer).
+    'PUT /v1/agendas/:id/ticks': guarded(async call => {
+      const body = await parseBody(call.request, TickInputSchema);
+      return jsonResponse(
+        await service.tickItem('asks', pathId(call) as never, body, {
+          requestId: requestIdOf(call),
+          by: actorId(call),
+        }),
       );
     }),
     'POST /v1/agendas/:id/answer': guarded(async call => {

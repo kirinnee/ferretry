@@ -5,6 +5,7 @@ import { sha256Hex } from '../snapshot/sha256.ts';
 import { AskIdSchema, RaiseKeySchema, type AskId } from './ids.ts';
 import { type RequestRead, RequestInputSchema } from './requests.ts';
 import { requireOwner } from './authority.ts';
+import type { ItemPage } from './item-page.ts';
 import { UNSTORABLE_TEXT_MESSAGE, storableText } from './text.ts';
 import {
   type AnswerInput,
@@ -480,6 +481,8 @@ export interface AgendaRead {
   readonly action: AgendaAction;
   /** Set when the agenda is a Request (or carries the fields of one); absent on an agenda written before them. */
   readonly request?: RequestRead;
+  /** The item's own page (type, parts left out, steps and his ticks), when the agenda was written as an item; absent on every other agenda. Beside `agenda`, never inside it. */
+  readonly page?: ItemPage;
   /** Once it is closed (answered, dismissed or archived afterwards): a real answer, or a dismissal that carries none. */
   readonly closedAs?: AgendaClosedAs;
 }
