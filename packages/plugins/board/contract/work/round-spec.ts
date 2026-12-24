@@ -22,8 +22,11 @@
  *
  * Pure: it reads the text and says what it holds or what is wrong, in sentences a lead can act on. Sections and their lists are read by the Board's
  * own spec reader (`specSectionList`), so a heading inside a code block or a comment is never one here either.
+ *
+ * ONE READER, in the Board's contract: the round runner (Loops) reads a spec with these functions, and the Board asks the same ones when a
+ * make spec is written (`roundSpecRefusal`), so a plan the rounds would refuse never reaches the owner for a yes.
  */
-import { specSectionList, type SpecList } from '@ferretry/plugin-board/contract';
+import { specSectionList, type SpecList } from './spec.ts';
 import { err, ok, type Result } from '@ferretry/std';
 
 /** Goal ids as the spec names them. */
@@ -197,4 +200,27 @@ export const readMakeSpec = (markdown: string): Result<MakeSpecChecks, readonly 
     if (!checks.some(check => check.proves.includes(goal.id)))
       problems.push(`no check proves ${goal.id}: add \`(proves ${goal.id})\` to the check that shows it`);
   return problems.length === 0 ? ok({ goals, checks }) : err(problems);
+};
+
+/** The right form, shown with every refusal and in the template: two sections, a goal with its id, a check that names the goal it proves. */
+export const ROUND_SPEC_EXAMPLE = [
+  '## Done when',
+  '',
+  '- G1: a blank name writes no row',
+  '',
+  '## Built check',
+  '',
+  '- run: bun test packages/x (proves G1)',
+].join('\n');
+
+/**
+ * Whether the round runner could read this make spec, and if not, EVERYTHING wrong with it in one answer: each sentence once (a line that
+ * repeats a fault says it once), then the right form. `undefined` when it reads. The runner and the Board both call {@link readMakeSpec},
+ * so they cannot give two answers for one text.
+ */
+export const roundSpecRefusal = (markdown: string): string | undefined => {
+  const read = readMakeSpec(markdown);
+  if (read.ok) return undefined;
+  const problems = [...new Set(read.error)];
+  return `the rounds could not read this spec, so it is not stored: ${problems.join('; ')}. The form they read:\n${ROUND_SPEC_EXAMPLE}`;
 };

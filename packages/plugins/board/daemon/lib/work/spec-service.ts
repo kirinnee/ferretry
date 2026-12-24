@@ -43,6 +43,7 @@ import {
   specPhaseFacts,
   supersede as planSupersede,
   triageDepth,
+  roundSpecRefusal,
   validateSpec,
   whoApproves,
   workLaneOfTask,
@@ -56,6 +57,7 @@ import { requireStanding, withEvent } from '../board/task-actions.ts';
 import { openWorking, writeStamp } from '../board/working-index.ts';
 import { cycleCheck } from './blocks-service.ts';
 import { waitingOn } from './dependencies.ts';
+import { asksMergedGreen } from './github-moves.ts';
 import {
   approvalAnswer,
   freeSpecDecision,
@@ -120,6 +122,11 @@ export interface SpecEffects {
    * when the lead could not be told FOR NOW: the answer is then not finished and its caller tries it again.
    */
   told?(event: SpecTold): Promise<void>;
+  /**
+   * Whether rounds are in use (Loops is on). Then a make spec the rounds cannot read is refused when it is written, before it is stored or
+   * shown to the owner. Absent: no such check, as before.
+   */
+  roundsInUse?(): boolean;
 }
 
 /** What the owner decided about a plan, for the line the task's lead is told. */
@@ -216,6 +223,7 @@ export class SpecService {
           `${formatTaskRef(held)} is at ${work.stage}: a spec is written while a task stands at spec; after a yes, a change of mind is \`fy task supersede\``,
         );
       this.requireComplete(work, request.markdown);
+      this.requireReadableByRounds(work, request.markdown);
       const version = (work.spec?.version ?? 0) + 1;
       // A bound the discovery or an earlier rewrite crossed stays crossed until a yes settles it.
       const next: WorkBlock = {
@@ -359,6 +367,8 @@ export class SpecService {
       const plan = planned.value;
       const text = request.markdown ?? old.markdown ?? '';
       this.requireComplete(work, text);
+      // Only text written now: a plan kept as it was (a change of mind with words only) is not read again.
+      if (request.markdown !== undefined) this.requireReadableByRounds(work, text);
       await this.requireNoLoop(held);
       // The old version's build and proof are history now: the new spec stands on none of it.
       const { milestones: earlierMilestones, ...stripped } = voided(work);
@@ -608,6 +618,19 @@ export class SpecService {
         'invalid',
         `the spec lacks ${missing.map(name => `"${name}"`).join(', ')}: write each as a \`## Section\` with words under it`,
       );
+  }
+
+  /**
+   * A make task that rounds will build is refused its spec when the rounds could not read it, ALL faults at once, before anything is
+   * stored or asked of the owner (the rounds refuse the same text with the same words). Left alone: a quick task, another kind, a spec
+   * whose one built check is "merged green" (the merge of its pull requests finishes that task, no rounds), and any case where rounds are
+   * not in use.
+   */
+  private requireReadableByRounds(work: WorkBlock, markdown: string): void {
+    if (this.effects.roundsInUse?.() !== true || work.kind !== 'make' || work.triage?.quick === true) return;
+    if (asksMergedGreen(markdown)) return;
+    const refusal = roundSpecRefusal(markdown);
+    if (refusal !== undefined) throw new BoardError('invalid', refusal);
   }
 
   /** WHO may say yes: the model's approver, decided from the stored spec. A helper never does. */

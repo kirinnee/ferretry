@@ -27,6 +27,15 @@ interface SectionDef {
   readonly conditional?: 'performance';
 }
 
+/**
+ * What the rounds read of a make spec (`round-spec.ts`): one goal per line with its id, one check per line naming the goals it proves.
+ * Shown in the template, so a writer sees the form the rounds need before the owner is asked for a yes to a plan they would refuse.
+ */
+const DONE_WHEN_HINT =
+  'Goals, one line each, every line starting with its id and nothing else in the section:\n- G1: what is true when it is done\n- G2: what else is true';
+const BUILT_CHECK_HINT =
+  'The checks, one line each: `- run: <command>` or `- check: <CI check name>`, ending (proves G1) with the goals it proves; every goal is proved by some check:\n- run: bun test packages/x (proves G1)\n- check: lint (proves G2)';
+
 const SECTIONS: Readonly<Record<WorkKind, readonly SectionDef[]>> = {
   'find-out': [
     { name: 'Question', from: 'minimal', hint: 'The one question this task answers, in a sentence.' },
@@ -47,7 +56,7 @@ const SECTIONS: Readonly<Record<WorkKind, readonly SectionDef[]>> = {
   ],
   make: [
     { name: 'Goal', from: 'minimal', hint: "The owner's own words." },
-    { name: 'Done when', from: 'minimal', hint: 'Goals G1, G2, ... each with a check that passes or fails.' },
+    { name: 'Done when', from: 'minimal', hint: DONE_WHEN_HINT },
     { name: 'Approach', from: 'standard', hint: 'The decided approach. Link the Discovery report; no research here.' },
     {
       name: 'Decisions',
@@ -67,7 +76,7 @@ const SECTIONS: Readonly<Record<WorkKind, readonly SectionDef[]>> = {
       from: 'full',
       hint: 'Every repository this touches, one per line: `<repo> into <branch>` when it merges into a branch other than the integration branch (a stacked task names the branch of the task below it), else just `<repo>`.',
     },
-    { name: 'Built check', from: 'standard', hint: 'The command or check that says it is built.' },
+    { name: 'Built check', from: 'standard', hint: BUILT_CHECK_HINT },
     {
       name: 'Proven check',
       from: 'full',

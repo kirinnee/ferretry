@@ -124,6 +124,8 @@ export interface BoardWiringNeeds {
   readonly defs: BoardDefs;
   /** Told after every board write that published `board.changed`: the planner is kicked to look again. */
   readonly onChanged?: () => void;
+  /** Whether rounds are in use (Loops is on): a make spec the rounds cannot read is then refused when it is written. Absent: off. */
+  readonly roundsInUse?: () => boolean;
 }
 
 /** Everything the plugin assembles, so `index.ts` stays a table of what is provided. */
@@ -355,6 +357,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     projectName: async project => (await projectBoards.project(project))?.name ?? project,
     // What the owner decided about a plan is told to the task's lead; with the board's own dispatch on, the lead is told the board starts it.
     dispatching: () => kernel.config.file(defs.config)?.work.dispatch === 'on',
+    ...(needs.roundsInUse === undefined ? {} : { roundsInUse: needs.roundsInUse }),
     note: async (task, text, requestId) => {
       await service.act(task, { action: 'note', text }, { kind: 'daemon' }, requestId);
     },

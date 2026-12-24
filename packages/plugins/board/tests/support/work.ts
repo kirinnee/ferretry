@@ -56,6 +56,8 @@ export const workWorld = (
     readonly pause?: (ids: readonly TaskId[]) => Promise<void>;
     /** Told when a task a helper holds under his ask could not start after the triage (the holder and why). */
     readonly startRefused?: (task: Task, holder: string, sentence: string) => Promise<void>;
+    /** Rounds are in use (Loops is on): a make spec they cannot read is refused when it is written. Absent: off. */
+    readonly roundsInUse?: boolean;
   } = {},
 ) => {
   const store = new MemoryBoardStore(tasks);
@@ -138,13 +140,10 @@ export const workWorld = (
       return { ferret: 'board', id: `A${String(900 + standingMade.indexOf(project))}` };
     },
   };
-  const spec = new SpecService(
-    workPorts,
-    board,
-    topics,
-    asks,
-    options.pause === undefined ? {} : { pause: options.pause },
-  );
+  const spec = new SpecService(workPorts, board, topics, asks, {
+    ...(options.pause === undefined ? {} : { pause: options.pause }),
+    ...(options.roundsInUse === true ? { roundsInUse: () => true } : {}),
+  });
   // As the daemon wires it: work starting on a topic asks the topic's word once, whichever way the task got there.
   const work = new WorkService(workPorts, board, (task, caller) => spec.topicWord(task, caller), options.startRefused);
   return { store, ports, board, work, prove, rounds, spec, raised };
