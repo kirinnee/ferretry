@@ -202,6 +202,36 @@ describe('the deck', () => {
     }
   });
 
+  it('the hint says only what THIS card allows: a notice (no Later) does not say "Right: later."', async () => {
+    const restore = touch();
+    try {
+      const root = await open(worldOf(full(1, { type: 'notice' }), choice(2)));
+      expect(root.querySelector('[data-deck-hint]')?.textContent).toBe('Swipe left: skip.');
+    } finally {
+      restore();
+    }
+  });
+
+  it('the hint stands on the first card only', async () => {
+    const restore = touch();
+    try {
+      const root = await open(worldOf(choice(1), choice(2)));
+      expect(root.querySelector('[data-deck-hint]')).not.toBeNull();
+      await skipFrom(root);
+      await settle();
+      expect(count(root)).toBe('2 of 2');
+      expect(root.querySelector('[data-deck-hint]')).toBeNull();
+    } finally {
+      restore();
+    }
+  });
+
+  it('a mouse on a card without a Later: Skip names its arrow, nothing names a key that does nothing', async () => {
+    const root = await open(worldOf(full(1, { type: 'notice' }), choice(2)));
+    expect(root.querySelector('[data-deck-skip-button]')?.getAttribute('title')).toBe('Skip (Left arrow)');
+    expect(root.querySelector('[data-deck-later-button]')).toBeNull();
+  });
+
   it('shows one card at a time, "1 of 2", and the card is the ask page', async () => {
     const root = await open(worldOf(choice(1), choice(2)));
     expect(count(root)).toBe('1 of 2');
@@ -561,6 +591,8 @@ describe('the deck', () => {
     expect(count(root)).toBe('1 of 1');
     await skipFrom(root);
     expect(root.querySelector('[data-deck-typed]')?.textContent).toBe('1 item wants a typed value. It is in the list.');
+    // Never "Nothing is open." beside items that still want a typed value.
+    expect(root.textContent).not.toContain('Nothing is open');
   });
 
   it('ends on "That was the last one. 1 stays open." when something was skipped', async () => {
