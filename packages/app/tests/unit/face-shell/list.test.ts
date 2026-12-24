@@ -91,6 +91,8 @@ describe('the values in the CSS of a face', () => {
       'var(--a, url(x))',
       'attr(x type(<url>))',
       '--f()',
+      'repeating-conic-gradient(red, blue)',
+      'translate3d(0, 0, 1px)',
       'u\\72l(x)',
     ])
       should(cssAllowed(value)).be.false();

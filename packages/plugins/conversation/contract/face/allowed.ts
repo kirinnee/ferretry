@@ -205,7 +205,6 @@ export const FACE_CSS_FUNCTIONS = [
   'min',
   'max',
   'clamp',
-  'env',
   // colours
   'rgb',
   'rgba',
@@ -224,34 +223,21 @@ export const FACE_CSS_FUNCTIONS = [
   'radial-gradient',
   'conic-gradient',
   'repeating-linear-gradient',
-  'repeating-radial-gradient',
-  'repeating-conic-gradient',
   // sizes of a grid
   'minmax',
   'repeat',
   'fit-content',
   // transforms
-  'matrix',
-  'matrix3d',
   'translate',
   'translateX',
   'translateY',
-  'translateZ',
-  'translate3d',
   'rotate',
-  'rotateX',
-  'rotateY',
-  'rotateZ',
-  'rotate3d',
   'scale',
   'scaleX',
   'scaleY',
-  'scaleZ',
-  'scale3d',
   'skew',
   'skewX',
   'skewY',
-  'perspective',
   // timing of a `@keyframes` animation or a transition
   'cubic-bezier',
   'steps',
@@ -272,9 +258,30 @@ export const FACE_CSS_FUNCTIONS = [
   'ellipse',
   'inset',
   'polygon',
-  'path',
-  'rect',
-  'xywh',
+] as const;
+
+/**
+ * CSS properties a face does not have, by how their name begins. Not because they load something: each one cost a browser more than a look
+ * is worth (seconds in Safari), or cannot be weighed before it is painted. More may be allowed later, never less.
+ */
+export const FACE_CSS_NEVER = [
+  'animation-range',
+  'animation-timeline',
+  'background-blend-mode',
+  'box-reflect',
+  'mask',
+  'mix-blend-mode',
+  'offset',
+  'perspective',
+  'scroll-timeline',
+  'shape-',
+  'text-wrap-style',
+  'timeline-scope',
+  'transform-style',
+  'view-timeline',
+  'view-transition',
+  'will-change',
+  'zoom',
 ] as const;
 
 // url(#name) ──────────────────────────────────────────────────────────────────────────────────────────────────────
