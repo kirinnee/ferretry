@@ -9,7 +9,7 @@
  */
 
 import { test } from 'bun:test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type BrowserContext, chromium, type Page } from 'playwright-core';
 import { moneyDaemon, TALK_FERRET } from '../../../../scripts/test/loop-money/daemon.ts';
@@ -99,16 +99,6 @@ const DIR = process.env.RIG_DIR ?? '/tmp/money-rig';
   // The app and a paired Chrome with a virtual passkey.
   const site = serveSite(built.files);
   const siteOrigin = `http://127.0.0.1:${site.port}`;
-  const minted = await w.call('POST', '/v1/pair/code', { form: 'phone' });
-  const body = minted.json() as { code: string; pairUrl?: string };
-  const fields = new Map(
-    new URL(body.pairUrl ?? '').hash
-      .slice(1)
-      .split(';')
-      .slice(1)
-      .map(part => [part.slice(0, part.indexOf('=')), part.slice(part.indexOf('=') + 1)] as const),
-  );
-  const fragment = `v1;url=${encodeURIComponent(w.daemon.url)};code=${body.code};fp=${fields.get('fp') ?? ''}`;
   const width = Number(process.env.RIG_WIDTH ?? 390);
   const context: BrowserContext = await chromium.launchPersistentContext(join(DIR, 'chrome'), {
     executablePath: Bun.which('google-chrome') ?? undefined,
@@ -149,25 +139,39 @@ const DIR = process.env.RIG_DIR ?? '/tmp/money-rig';
       automaticPresenceSimulation: true,
     },
   });
-  await page.goto('https://ferretry.pages.dev/pair');
-  await page.evaluate(f => {
-    window.location.hash = f;
-  }, fragment);
-  await page.getByRole('button', { name: 'Connect', exact: true }).waitFor({ timeout: 30_000 });
-  await sleep(1500);
-  await page.getByRole('button', { name: 'Connect', exact: true }).click();
-  const skip = page.getByRole('button', { name: 'Skip for now' });
-  const offer = page.locator('[data-first-passkey-offer]');
-  await skip.or(offer).or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 }).catch(async () => {
-    log('pairing page says:', (await page.locator('body').innerText()).replace(/\s+/gu, ' ').slice(0, 400));
-    throw new Error('pairing did not finish');
-  });
-  if (await offer.isVisible().catch(() => false)) await page.getByRole('button', { name: 'Not now' }).click().catch(() => undefined);
-  if (await skip.isVisible().catch(() => false)) await skip.click();
-    log('Chrome paired', page.url());
+  const pairBrowser = async (): Promise<void> => {
+    const minted = await w.call('POST', '/v1/pair/code', { form: 'phone' });
+    const body = minted.json() as { code: string; pairUrl?: string };
+    const fields = new Map(
+      new URL(body.pairUrl ?? '').hash
+        .slice(1)
+        .split(';')
+        .slice(1)
+        .map(part => [part.slice(0, part.indexOf('=')), part.slice(part.indexOf('=') + 1)] as const),
+    );
+    const fragment = `v1;url=${encodeURIComponent(w.daemon.url)};code=${body.code};fp=${fields.get('fp') ?? ''}`;
+    await page.goto('https://ferretry.pages.dev/pair');
+    await page.evaluate(f => {
+      window.location.hash = f;
+    }, fragment);
+    await page.getByRole('button', { name: 'Connect', exact: true }).waitFor({ timeout: 30_000 });
+    await sleep(1500);
+    await page.getByRole('button', { name: 'Connect', exact: true }).click();
+    const skip = page.getByRole('button', { name: 'Skip for now' });
+    const offer = page.locator('[data-first-passkey-offer]');
+    await skip.or(offer).or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 }).catch(async () => {
+      log('pairing page says:', (await page.locator('body').innerText()).replace(/\s+/gu, ' ').slice(0, 400));
+      throw new Error('pairing did not finish');
+    });
+    if (await offer.isVisible().catch(() => false)) await page.getByRole('button', { name: 'Not now' }).click().catch(() => undefined);
+    if (await skip.isVisible().catch(() => false)) await skip.click();
+      };
+  await pairBrowser();
+  log('Chrome paired', page.url());
     log('page says:', (await page.locator('body').innerText()).replace(/\s+/gu, ' ').slice(0, 300));
 
   // The control port: the money side by hand.
+  const switches: Record<string, string> = { work: 'on', usage: 'on' };
   const status = async () => ({
     task,
     lead: TALK_FERRET,
@@ -175,6 +179,7 @@ const DIR = process.env.RIG_DIR ?? '/tmp/money-rig';
     daemon: w.daemon.url,
     app: 'https://ferretry.pages.dev (answered from this machine)',
     cdp: CDP,
+    switches,
     home: w.daemon.home,
     work: w.work(),
     stops: await w.sql<unknown>('SELECT * FROM round_money_stops'),
@@ -194,9 +199,35 @@ const DIR = process.env.RIG_DIR ?? '/tmp/money-rig';
         }
         if (url.pathname === '/restart') {
           await w.restart();
+          await pairBrowser();
           return Response.json({ restarted: true, daemon: w.daemon.url });
         }
-        return new Response('spend?ferret=&usd= | status | restart', { status: 404 });
+        if (url.pathname === '/switch') {
+          // usage | board, on | off. Plugins are chosen at boot, so the daemon restarts; the browser is paired again.
+          const name = arg('name');
+          const state = arg('state');
+          if (!['usage', 'board'].includes(name) || !['on', 'off'].includes(state))
+            return new Response('switch?name=usage|board&state=on|off', { status: 400 });
+          switches[name === 'board' ? 'work' : 'usage'] = state;
+          const text = `work: ${switches.work}\nplugins:\n  usage: ${switches.usage}\n`;
+          const found = await w.call('GET', '/v1/config/file?path=plugins.yaml');
+          await ok('PUT', '/v1/config/file', { path: 'plugins.yaml', text, ...(found.status === 200 ? { etag: found.json().etag } : {}) });
+          await w.restart();
+          await pairBrowser();
+          return Response.json({ switches, daemon: w.daemon.url });
+        }
+        if (url.pathname === '/prices') {
+          // off: the price list is unreadable (garbage in the file); on: the made-up list is back.
+          const file = join(w.daemon.home, 'state/usage/pricing.json');
+          if (arg('state') === 'off') {
+            if (!existsSync(file + '.good')) copyFileSync(file, file + '.good');
+            writeFileSync(file, 'this is not a price list');
+          } else copyFileSync(file + '.good', file);
+          await w.restart();
+          await pairBrowser();
+          return Response.json({ prices: arg('state'), daemon: w.daemon.url });
+        }
+        return new Response('spend?ferret=&usd= | status | restart | switch?name=&state= | prices?state=', { status: 404 });
       } catch (error) {
         return new Response(String(error), { status: 500 });
       }
