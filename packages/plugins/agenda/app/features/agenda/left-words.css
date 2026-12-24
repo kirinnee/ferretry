@@ -58,3 +58,7 @@
   color: var(--muted);
   font-size: var(--text-sm);
 }
+.fy-left__undo button {
+  min-height: 2.75rem;
+  min-width: 2.75rem;
+}
