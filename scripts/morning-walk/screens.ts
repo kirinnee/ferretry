@@ -8160,18 +8160,27 @@ async function s73(rig: Rig, w: World): Promise<void> {
       const template = await rig.fy(m, ['task', 'spec', '--template', 'make']);
       const specDir = join(process.env.MW_OUT ?? '.', 'spec');
       mkdirSync(specDir, { recursive: true });
-      const spec = (version: number): string =>
-        template.out
-          .replace(/<!--[\s\S]*?-->/gu, '')
-          .replace(
-            /## Goal\s*/u,
-            `## Goal\n\nA made-up stop button for a made-up job, version ${String(version)} of this text.\n\n`,
-          )
-          .replace(
-            /## Done when\s*/u,
-            '## Done when\n\n- G1: pressing the button stops the made-up job. Check: the job state reads stopped.\n\n',
-          )
-          .replace(/## Approach\s*/u, `## Approach\n\nOne button on the job page; wording ${String(version)}.\n\n`);
+      const spec = (version: number): string => {
+        const words: Record<string, string> = {
+          Goal: `A made-up stop button for a made-up job, version ${String(version)} of this text.`,
+          'Done when': '- G1: pressing the button stops the made-up job. Check: the job state reads stopped.',
+          Approach: `One button on the job page; wording ${String(version)}.`,
+          Decisions: '- D1: the button sits top right. Decided by: the lead.',
+          'Not doing': 'Nothing about made-up jobs that start by themselves.',
+          Risk: 'Low: it only touches a made-up page.',
+          Repos: 'made-up repository, nothing real',
+          'Built check': 'The made-up job page shows the button and a press stops the job.',
+          'Proven check': 'A made-up job was stopped with the button.',
+          Rollback: 'Remove the button again.',
+        };
+        const out: string[] = [];
+        for (const line of template.out.replace(/<!--[\s\S]*?-->/gu, '').split('\n')) {
+          out.push(line);
+          const head = /^##\s+(.+?)\s*$/u.exec(line);
+          if (head?.[1] !== undefined) out.push('', words[head[1]] ?? 'Made-up words for the walk.');
+        }
+        return out.join('\n');
+      };
       const file1 = join(specDir, 'spec1.md');
       writeFileSync(file1, spec(1));
       say('spec file 1 (first 600)', spec(1).slice(0, 600));
