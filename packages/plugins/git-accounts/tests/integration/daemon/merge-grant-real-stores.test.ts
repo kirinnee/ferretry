@@ -130,6 +130,8 @@ async function stack() {
 
   const boardAsks = asksView('board');
   const wiring = specWiring({
+    tell: undefined,
+    lines: { judge: async () => 'tell' },
     ports: {
       store: boardDb.store,
       clock: ports.clock,

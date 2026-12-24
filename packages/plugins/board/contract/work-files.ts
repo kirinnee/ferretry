@@ -1,4 +1,5 @@
 /** The Work part of the board's contract, one export line per file: add a new `work-*.ts` here, not to `index.ts`. */
+export * from './held-lines.ts';
 export * from './work-blocks.ts';
 export * from './work-config.ts';
 export * from './work-events.ts';

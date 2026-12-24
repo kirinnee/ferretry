@@ -12,6 +12,7 @@ import {
   BoardFileSchema,
   BoardPort,
   GithubFileSchema,
+  HeldLinesFileSchema,
   RoundsSwitchFileSchema,
   SweepFileSchema,
   workLoosenings,
@@ -38,6 +39,15 @@ const ROUNDS_SWITCH = defineState({
   maxBytes: 1024,
   format: 1,
   schema: RoundsSwitchFileSchema,
+});
+/** What the owner decided while a task's ferret was stopped: told once it runs again. */
+const HELD_LINES = defineState({
+  name: 'held-lines',
+  path: 'held-lines.json',
+  store: 'json',
+  maxBytes: 3 * 1024 * 1024,
+  format: 1,
+  schema: HeldLinesFileSchema,
 });
 /** How far the board has read Asks' answers (an answer committed while the board was off is owed). */
 const ANSWERS = defineState({
@@ -105,7 +115,7 @@ export default definePlugin({
   ui,
 
   data: {
-    state: [CARDS, BOARDS, SWEEP, ROUNDS_SWITCH, ANSWERS, GITHUB, PLANNING_SKILL],
+    state: [CARDS, BOARDS, SWEEP, ROUNDS_SWITCH, HELD_LINES, ANSWERS, GITHUB, PLANNING_SKILL],
     config: [BOARD_CONFIG],
     readModels: ['tasks', 'progress', 'lanes'],
     ...data,

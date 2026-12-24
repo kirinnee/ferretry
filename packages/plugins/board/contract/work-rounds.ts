@@ -22,7 +22,7 @@ export const WorkSelfStartSchema = z.strictObject({
       version: PositiveIntegerSchema,
       nth: PositiveIntegerSchema,
       about: z.enum(['lead', 'own', 'gone', 'start']),
-      said: z.enum(['go-on', 'mine', 'leave']),
+      said: z.enum(['go-on', 'start', 'mine', 'leave']),
       at: InstantSchema,
     })
     .optional(),

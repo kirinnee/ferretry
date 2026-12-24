@@ -43,6 +43,8 @@ const rig = (setAutonomy?: (...args: unknown[]) => Promise<void>) => {
   const raised: unknown[] = [];
   const actors: unknown[] = [];
   const wiring = specWiring({
+    tell: undefined,
+    lines: { judge: async () => 'tell' },
     ports: {
       store: world.store,
       clock: world.ports.clock,
@@ -124,8 +126,8 @@ describe('specWiring.apply: a spec’s yes, from the committed answer (the feed)
         { by: 'device:d1', mayStartFerrets: false },
         { kind: 'owner', via: 'limited-device' },
       ],
-      // not known is never taken as a yes
-      [{ by: 'device:d1' }, { kind: 'owner', via: 'limited-device' }],
+      // not known is never taken as a yes, and is told apart from a device that may not
+      [{ by: 'device:d1' }, { kind: 'owner', via: 'limited-device', rightsUnknown: true }],
     ] as const) {
       const { wiring, record, actors } = rig();
       await wiring.service.write(F1, { markdown: spec(record) }, OWNER);

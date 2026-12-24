@@ -17,15 +17,18 @@ import {
   type WorkDispatchTaker,
 } from '../contract/index.ts';
 import type { RoundsAsks } from './adapters/rounds-asks.ts';
+import { stoppedLead } from './adapters/stopped-lead.ts';
 import type { RoundsSwitch } from './adapters/store/rounds-switch.ts';
 import { blockedBy, BoardIndex } from './lib/board/graph.ts';
 import type { BoardStore } from './lib/board/index.ts';
 import { pastDeadline } from './lib/work/deadline.ts';
 import { configDigestOf, isOpen } from './lib/work/intent.ts';
-import { endedAs, leadResume } from './lib/work/lead-resume.ts';
+import { START_WITHIN_MS } from './lib/work/lead-lines.ts';
+import { leadResume } from './lib/work/lead-resume.ts';
 import {
   ROUNDS_GO_ON,
   ROUNDS_MINE,
+  ROUNDS_START,
   type RoundsPick,
   type RoundsQuestion,
   stillAsked,
@@ -121,26 +124,26 @@ export const roundsParts = (needs: RoundsWiringNeeds): RoundsParts => {
   const lead = async (task: WorkTask, version: number): Promise<RoundsLead | undefined> => {
     const ferret = await leadOf(task);
     if (ferret === undefined) return undefined;
-    if ((await liveNow()).has(ferret)) return { ferret, state: 'running' };
-    const id = FerretIdSchema.safeParse(ferret);
+    const seen = await stoppedLead(needs.ferrets, ferret);
+    if (seen === 'running') return { ferret, state: 'running' };
     const pick = task.work.selfStart?.pick;
     // A "Try again" was asked about the start: it says nothing about who stopped the ferret since.
     const saidAt = (said: RoundsPick): string | undefined =>
       pick?.version === version && pick.said === said && pick.about !== 'start' ? pick.at : undefined;
-    const record = id.success ? await needs.ferrets.get(id.data) : undefined;
+    const pressed = saidAt(ROUNDS_START);
     return {
       ferret,
       state: leadResume({
         version,
         resumed: task.work.selfStart?.leadResumed,
-        ended: record === undefined ? 'gone' : endedAs(record.cause?.kind),
+        ...seen,
         goOn: saidAt(ROUNDS_GO_ON),
         mine: saidAt(ROUNDS_MINE),
-        // A read that fails tells nothing, as a record that cannot be read does: the owner is asked, once.
-        causes: (id.success ? await needs.ferrets.causes?.(id.data).catch(() => undefined) : undefined) ?? {
-          kind: 'unavailable',
-        },
-        loginOut: record === undefined ? undefined : await loginOut(ferret),
+        pressed:
+          pressed === undefined
+            ? undefined
+            : { at: pressed, late: Date.parse(needs.now()) - Date.parse(pressed) >= START_WITHIN_MS },
+        loginOut: seen.ended === 'gone' ? undefined : await loginOut(ferret),
       }),
     };
   };

@@ -46,7 +46,7 @@ export const buildWorkReadings = (input: {
   const { ctx, world, config } = input;
   const { kernel } = ctx;
   const defs = { config };
-  const roundsAsks = new RoundsAsks(ctx.needs.asks);
+  const roundsAsks = new RoundsAsks(ctx.needs.asks, world.leadLines.press);
   const planner = workPlanner(
     {
       kernel,
@@ -120,6 +120,8 @@ export const buildWorkReadings = (input: {
     id: WORK_PLAN_JOB,
     schedule: { every: milliseconds(WORK_PLAN_INTERVAL_MS) },
     run: async () => {
+      // In every mode: a ferret that runs again gets what the owner decided meanwhile.
+      await world.leadLines.look();
       const line = dispatchLine((await planner.tick()).dispatch);
       if (line !== undefined) kernel.log.info(line);
     },

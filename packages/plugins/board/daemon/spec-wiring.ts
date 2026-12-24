@@ -12,7 +12,6 @@
 import {
   type ApplyingAnswer,
   type AsksApiV2,
-  AskConflictError,
   AskForbiddenError,
   AskIdSchema,
   isOwner,
@@ -36,9 +35,11 @@ import {
   type SpecEffects,
   type SpecTold,
 } from './lib/work/spec-service.ts';
+import type { LeadLines } from './lib/work/lead-lines.ts';
 import type { GoesOn } from './lib/work/rounds-orders.ts';
 import { NOT_STARTED_BY_ITSELF } from './lib/work/start-authority.ts';
 import type { WorkHost, WorkPorts } from './lib/work/stage-service.ts';
+import type { TellLead } from './tell-lead.ts';
 
 /** What applying one answer came to, in the words `wiring.ts`'s apply hook speaks. */
 export type SpecApplied = 'applied' | { readonly refused: string; readonly kind: 'gone' | 'transient' | 'final' };
@@ -49,8 +50,11 @@ export interface SpecWiringPorts {
   readonly asks: Pick<
     AsksApiV2,
     'raiseAgenda' | 'find' | 'close' | 'topicFields' | 'setTopicAutonomy' | 'standingTopic'
-  > &
-    Partial<Pick<AsksApiV2, 'tell'>>;
+  >;
+  /** Sends a line to the task's ferret, as the owner; absent when Asks cannot. */
+  readonly tell: TellLead | undefined;
+  /** Whether a line may be sent now: one to a stopped ferret may have to wait. */
+  readonly lines: Pick<LeadLines, 'judge'>;
   /** Whether the board itself starts THIS task on this yes: its lead is then not asked to do what is started without it. Absent: the lead goes on. */
   readonly goesOn?: (task: Task) => GoesOn | Promise<GoesOn>;
   /** A note on a task by the board, once per `requestId`: where the owner's word is written when no lead can be told. */
@@ -75,6 +79,11 @@ export const ownerOf = (
   if (answer.by === 'host') return { kind: 'owner', via: 'admin-token' };
   return answer.mayStartFerrets === true ? OWNER : LIMITED_OWNER;
 };
+/** The same, with what a limited device cannot say of itself: that nobody knew its rights. The answer is limited then, but a ferret that ended is still told. */
+const answererOf = (answer: ApplyingAnswer): BoardCaller => ({
+  ...ownerOf(answer),
+  ...(answer.by !== 'host' && answer.mayStartFerrets === undefined ? { rightsUnknown: true as const } : {}),
+});
 const SPEC_CHOICES: readonly string[] = [SPEC_APPROVE, SPEC_CHANGE, SPEC_NOT_NOW];
 const AUTONOMY_CHOICES: readonly string[] = [AUTONOMY_OWN, AUTONOMY_ASK];
 
@@ -115,14 +124,15 @@ const leadLine = (told: SpecTold, goesOn: GoesOn): string => {
 export function specWiring(wiring: SpecWiringPorts) {
   /**
    * The owner's word on a plan reaches the task's LEAD once, through Asks' own `tell` (its outbox: one row per send id, kept across restarts,
-   * sent until it is taken, a sleeping or ended ferret included). It is written before the answers feed moves its cursor past the answer, and a
+   * sent until it is taken). A line there speaks as the owner and starts a stopped ferret, so `lines` says first whether it may be sent now. It is written before the answers feed moves its cursor past the answer, and a
    * replay of the same answer is the same send id, so it is never twice and, once the write is done, never none. A lead that cannot be named,
    * or an Asks that cannot tell, is never silent: the word is noted on the task, where the page already says to write the lead a line.
    */
   const told = async (event: SpecTold): Promise<void> => {
-    const line = leadLine(event, (await wiring.goesOn?.(event.task)) ?? 'lead');
+    const goesOn = (await wiring.goesOn?.(event.task)) ?? 'lead';
+    const line = leadLine(event, goesOn);
     const lead = event.task.owner;
-    const tell = wiring.asks.tell;
+    const { tell } = wiring;
     if (tell === undefined || !FerretIdSchema.safeParse(lead).success) {
       await wiring.note?.(
         event.task.id,
@@ -135,11 +145,9 @@ export function specWiring(wiring: SpecWiringPorts) {
       return;
     }
     try {
-      await tell(lead, line, sendIdOf(event));
+      if ((await wiring.lines.judge({ ...event, line, goesOn, sendId: sendIdOf(event) })) === 'tell')
+        await tell(lead, line, sendIdOf(event));
     } catch (error) {
-      // The same send id with other words (another lead, the dispatch switch turned between the first try and a replay) is refused by Asks for
-      // good, and it means the line is ALREADY stored: that is told, not "try again" (which would hold every answer of the owner's behind it).
-      if (error instanceof AskConflictError) return;
       const why = error instanceof Error ? error.message : String(error);
       // An answer of the owner's comes through the feed: it is not finished until the lead is told, and the feed tries it again. A yes typed at
       // the machine is written and cannot be asked again (a second one is "approved already"): the word is noted on the task instead.
@@ -204,15 +212,15 @@ export function specWiring(wiring: SpecWiringPorts) {
     try {
       const choice = answer.answer.choice;
       if (choice === SPEC_APPROVE)
-        await service.approve(id, { version: spec.version }, ownerOf(answer), `board.spec-approve.${at}`);
+        await service.approve(id, { version: spec.version }, answererOf(answer), `board.spec-approve.${at}`);
       else if (choice === SPEC_CHANGE)
         await service.change(
           id,
           { version: spec.version, text: answer.answer.text },
-          ownerOf(answer),
+          answererOf(answer),
           `board.spec-change.${at}`,
         );
-      else await service.park(id, { version: spec.version }, ownerOf(answer), `board.spec-park.${at}`);
+      else await service.park(id, { version: spec.version }, answererOf(answer), `board.spec-park.${at}`);
       return 'applied';
     } catch (error) {
       return failed(error);

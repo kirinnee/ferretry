@@ -9,7 +9,6 @@ import type { UsageApi } from '@ferretry/plugin-usage/contract';
 import {
   BoardChanged,
   type WorkDispatchTaker,
-  type AskRef,
   type BoardConfig,
   DEFAULT_WORK_CONFIG,
   type RoundRole,
@@ -35,11 +34,11 @@ import { idleHolder } from './lib/work/occupancy.ts';
 import { Reconciler } from './lib/work/reconciler.ts';
 import { startAuthorityRefusal } from './lib/work/start-authority.ts';
 import { ROUNDS_START_BY_THEMSELVES } from './lib/work/rounds-orders.ts';
-import { effectiveTopicOf } from './lib/work/view-facts.ts';
 import { WorkPlanJob } from './lib/work/plan-job.ts';
 import { WorkPlanner } from './lib/work/planner.ts';
 import { isWorkTask } from './lib/work/to-scheduler.ts';
 import { type RoundsNeeds, roundsParts } from './rounds-wiring.ts';
+import { topicReader } from './topic-of.ts';
 
 export interface WorkPlannerNeeds {
   readonly kernel: KernelPorts;
@@ -89,7 +88,6 @@ const HELD_PAGE = 50;
 const MAX_HELD_PAGES = 20;
 
 /** The most parents a topic lookup climbs: a task tree is never this deep, and a loop in `parent` ends the walk long before. */
-const MAX_TOPIC_DEPTH = 64;
 
 /** `roundsAllowed` is the code's own word on rounds that start by themselves; nothing but a test gives another. */
 export const workPlanner = (
@@ -121,16 +119,7 @@ export const workPlanner = (
     write: async (id, decide) => await needs.store.write(id, decide),
   });
   // The lead of the topic the task's TOP task carries: the chain is read up to the top, one point read each. The planner and the dispatcher ask the SAME rule.
-  const topicOfTask = async (task: Task): Promise<AskRef | null> => {
-    const chain: Task[] = [task];
-    for (let current = task; current.parent !== null && chain.length < MAX_TOPIC_DEPTH; ) {
-      const parent: Task | undefined = await needs.store.get(current.parent.id);
-      if (parent === undefined || chain.some(each => each.id === parent.id)) break;
-      chain.push(parent);
-      current = parent;
-    }
-    return effectiveTopicOf(task, new BoardIndex(chain, needs.machineId() ?? ''));
-  };
+  const topicOfTask = topicReader(needs.store, needs.machineId);
   const leadOfTask = async (task: Task): Promise<string | undefined> => (await topicOfTask(task))?.ferret;
   const work = (): WorkConfig => needs.config()?.work ?? DEFAULT_WORK_CONFIG;
   const rounds =

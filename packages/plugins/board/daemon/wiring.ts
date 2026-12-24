@@ -14,6 +14,7 @@ import {
   type FocusTask,
   type OrphanedTasks,
   BoardQuerySchema,
+  type HeldLinesFile,
   type RoundsSwitchFile,
   type SweepFile,
   type AnswersFile,
@@ -21,6 +22,7 @@ import {
 import type { z } from 'zod';
 import { AsksTaskAskReader, AsksOptIn, AsksThreads } from './adapters/asks.ts';
 import { buildAnswers } from './answers-wiring.ts';
+import { leadLinesWiring, type LeadLinesWiring } from './lead-lines-wiring.ts';
 import { buildFerretLife, buildTurnCheck } from './ferret-life-wiring.ts';
 import { buildGithubWatch } from './github-wiring.ts';
 import { buildStartPorts } from './start-wiring.ts';
@@ -97,6 +99,7 @@ export interface BoardDefs {
   readonly sweep: StateFileDef<string, SweepFile>;
   readonly answers: StateFileDef<string, AnswersFile>;
   readonly roundsSwitch: StateFileDef<string, RoundsSwitchFile>;
+  readonly heldLines: StateFileDef<string, HeldLinesFile>;
   readonly config: ConfigFileDef<BoardConfig>;
 }
 
@@ -124,6 +127,8 @@ export interface BoardWorld {
   readonly topicHooks: BoardTopics;
   readonly service: BoardService;
   readonly store: import('./lib/board/index.ts').BoardStore;
+  /** What the owner decided while a task's ferret was stopped, and the press that starts it. */
+  readonly leadLines: Pick<LeadLinesWiring, 'look' | 'press'>;
   /** Triage and stage moves of a Work task. */
   readonly work: WorkService;
   /** A Work task's spec, its yes and a change of mind (E3'). */
@@ -336,6 +341,20 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     valid: requireValidTask,
     actorOf: (caller: BoardCaller) => actorOf(caller, names),
   };
+  const noted = async (task: TaskId, text: string, requestId: string): Promise<void> => {
+    await service.act(task, { action: 'note', text }, { kind: 'daemon' }, requestId);
+  };
+  const leadLines = leadLinesWiring({
+    kernel,
+    file: defs.heldLines,
+    asks,
+    ferrets,
+    store,
+    machineId,
+    serial,
+    diagnostics,
+    note: noted,
+  });
   // The spec (E3'): its three writes, the asks they raise and what the owner's answer to them comes to.
   const specs = specWiring({
     ports: workPorts,
@@ -349,9 +368,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
         since: await new RoundsSwitch(kernel.state, defs.roundsSwitch, diagnostics).since(),
         parent: (await store.childrenOf([task.id])).length > 0,
       }),
-    note: async (task, text, requestId) => {
-      await service.act(task, { action: 'note', text }, { kind: 'daemon' }, requestId);
-    },
+    note: noted,
+    tell: leadLines.tell,
+    lines: leadLines.lines,
   });
   // Work starting on a topic asks the topic's word once, whichever way the task got there (the spec path asks it itself).
   const work = new WorkService(
@@ -434,6 +453,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     answerLog,
     specs,
     picks: new RoundsPicks(workPorts, service),
+    lead: leadLines,
     askLinks,
     diagnostics,
     nowMs: () => kernel.clock.nowMs(),
@@ -472,6 +492,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     topicHooks: topicsWiring(cardsDb, store),
     service,
     store,
+    leadLines,
     work,
     spec: specs.service,
     outcomes,

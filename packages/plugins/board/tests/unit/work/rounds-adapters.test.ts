@@ -36,15 +36,21 @@ test('the question is one Asks takes, names the task and the reason, and is aske
     expect(parseRoundsEntry(other)).toBeUndefined();
 });
 
-test('what each kind offers: only a ferret somebody else may start again has a "Go on"', async () => {
-  const { asks, items } = roundsAgenda();
+test('what each kind offers: only a ferret somebody else may start again has a "Go on", and Start stands only where a press can count', async () => {
+  let press = false;
+  const { asks, items } = roundsAgenda({ press: () => press });
   for (const about of ['lead', 'own', 'start', 'gone'] as const)
     await asks.ask(task, 3, TOPIC, { why: 'w', about, code: 'refused' });
-  const options = items.map(each => {
-    const action = each.agenda.rounds[0]?.action;
-    return action?.type === 'choice' ? action.options.map(option => option.id) : action?.type;
-  });
-  expect(options).toEqual([['go-on', 'leave'], ['mine', 'leave'], ['go-on', 'leave'], 'got-it']);
+  const options = () =>
+    items.map(each => {
+      const action = each.agenda.rounds[0]?.action;
+      return action?.type === 'choice' ? action.options.map(option => option.id) : action?.type;
+    });
+  expect(options()).toEqual([['go-on', 'leave'], ['mine', 'leave'], ['go-on', 'leave'], 'got-it']);
+  expect(items[1]?.agenda.rounds[0]?.after).toContain('on its own page');
+  press = true;
+  await asks.ask(task, 4, TOPIC, { why: 'w', about: 'own', code: 'warden' });
+  expect(options().at(-1)).toEqual(['start', 'leave']);
 });
 
 test('one open question for each version: the same trouble with another amount is no new one, another trouble closes it, and a closed one is never handed back', async () => {

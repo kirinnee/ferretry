@@ -1212,9 +1212,25 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   it." / "…wants changes to …: <the owner's words, whole>. Write a new version." / "The owner parked &F12 for now: do not go on with it until the
   owner asks for it." (with `work.dispatch` on, an approval says "the board starts it"). The send id is made from the answer's id (a typed approval: task,
   version and verb), so a replay, a retry or a restart is the same line; it is sent BEFORE the feed moves past the answer, a line that could not
-  be written for now keeps the answer owed, and Asks' outbox carries it until the ferret takes it (a sleeping or ended one included; after ten
+  be written for now keeps the answer owed, and Asks' outbox carries it until the ferret takes it (after ten
   failed tries, about half an hour, it is given up, as for every answer). A lead that cannot be named, or an Asks that cannot tell, is never
   silent: the line is written as a note on the task. An answer refused as stale tells nobody.
+- **An answer does not start a ferret somebody stopped** (`lib/work/line-rule.ts`, in every mode). A line through `tell` speaks as the owner, and that starts a stopped ferret and lifts any
+  stop. So the board looks first whether it runs:
+
+  | The owner's answer                      | It runs | It ended by itself                     | Stopped by the owner or the Warden, or nobody can tell |
+  | --------------------------------------- | ------- | -------------------------------------- | ------------------------------------------------------ |
+  | yes, and the board starts the rounds    | told    | not told: the start of the rounds does | not told: the start of the rounds asks                 |
+  | yes, and the ferret goes on; or changes | told    | told, and that starts it               | the words wait, a note on the task, ONE question       |
+  | not now                                 | told    | a note on the task                     | a note on the task                                     |
+  | from a device that may not start any    | told    | the words wait, a note, ONE question   | the same                                               |
+
+  The words that wait (`state/board/held-lines.json`, `lib/work/lead-lines.ts`) go out once, as soon as the ferret runs again by whatever way; a newer plan, a newer answer or a task that is over
+  drops them. The question has one press, **Start**: the owner's own act, so it counts only from a device known to start ferrets, and there the line in the owner's voice is right. If the ferret is
+  not up ten minutes later, that is asked. While Asks does not say what a device may do (`mayStartFerrets` missing on the newest answer of a device), no press could count, so the item shows the way by the
+  ferret's own page instead, and an answer from such a device still tells a ferret that ended by itself. GAP: a ferret stopped between the look and the send (about a second), or while
+  Asks tries a send again, is started all the same; and the board's other messages (reminders, notices) still speak as the owner. Both need a kind of caller of the board's own in Mailbox.
+
 - **A spec is written while the task stands at `spec`**, whole, and every write is the next version. It is refused naming each
   section the triage depth asks for that is missing (`validateSpec`). The text that stands lives in `work_specs`, and EVERY version is
   also kept, once and never replaced, in `work_spec_versions` (written with the task, so a change of mind loses nothing; a spec stored
@@ -1761,9 +1777,9 @@ effect is one order to the round runner (Loops, through `board.work-dispatch`'s 
   day without a break ONE item names the tasks that wait for it (five of them, then the number), and it is closed when all of it can be read again. Since when it
   stands is kept beside the switch (`state/board/rounds-switch.json`, `unread`).
 - **The question is a choice** (`lib/work/rounds-choice.ts`, `rounds-answers.ts`). "Go on" (or "Try again") ends the wait and the planner looks at the
-  task as at any other; "Leave it" holds for this version of the plan: its ferret can still start the rounds by hand. "Go on" starts ferrets, so it counts only from a device that may, and never with the
+  task as at any other; "Leave it" holds for this version of the plan: its ferret can still start the rounds by hand. "Go on" and "Start" start ferrets, so they count only from a device that may, and never with the
   computer's own key. The questions of a version are numbered: an answer that arrives twice counts once. A "Try again" was asked about the start, so it answers no stop of the ferret. A
-  ferret the owner stopped is never offered "Go on", because Ferrets lets only the owner start it again: "I start it myself" waits for that, and the rounds follow. What is asked, and a fixed code for the trouble, is part of the
+  ferret the owner or the Warden stopped (or nobody can tell) is never offered "Go on": it is **Start**, the owner's own press, which starts the ferret, and the rounds follow; where a press cannot count it is "I start it myself". What is asked, and a fixed code for the trouble, is part of the
   question's key: another trouble closes the old question and asks a new one, and the same one with another amount or time in its words does not. One the owner closed
   without a pick ("Got it", a dismissal) stays closed, whatever a ferret writes on the task: only the owner's own act on the task brings it back, or a new trouble, and a new stop is one. A question of an older version, of a version that had its run (by hand too), of a task that is over, or one left when
   the switch went off is closed by the next look. A ferret that is gone cannot go on: that item

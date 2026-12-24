@@ -9,6 +9,7 @@ const DEVICE = { by: 'device:phone', mayStartFerrets: true };
 
 const played = (was: 'open' | 'answered' | 'over' | Error = 'open') => {
   const written: unknown[] = [];
+  const pressed: string[] = [];
   const picks: Pick<RoundsPicks, 'state' | 'apply'> = {
     state: async () => {
       if (was instanceof Error) throw was;
@@ -21,16 +22,20 @@ const played = (was: 'open' | 'answered' | 'over' | Error = 'open') => {
     },
   };
   const say = async (choice: string | undefined, who: object = DEVICE, committed = true, entry = ENTRY) =>
-    await roundsAnswers(picks)(
+    await roundsAnswers(
+      picks,
+      async (asked, answer) => void pressed.push(`${asked.task}:${String(asked.version)} ${answer}`),
+    )(
       entry,
       {
         at: '2026-10-30T10:00:00.000Z',
+        answerId: 'ans-1',
         answer: choice === undefined ? { effect: 'dismiss' } : { effect: 'choose', choice },
         ...who,
       } as unknown as ApplyingAnswer,
       committed,
     );
-  return { say, written };
+  return { say, written, pressed };
 };
 
 describe('the owner’s pick about rounds that did not start', () => {
@@ -59,6 +64,24 @@ describe('the owner’s pick about rounds that did not start', () => {
     for (const said of ['leave', 'mine'])
       expect(await p.say(said, { by: 'device:phone', mayStartFerrets: false })).toBe('applied');
     expect(p.written).toHaveLength(2);
+  });
+
+  test('"Start" starts its ferret once it is recorded, from a device that may; the same answer again keeps its name', async () => {
+    const p = played();
+    expect(await p.say('start', DEVICE, false)).toBe('applied');
+    for (const who of [{ by: 'host' }, { by: 'device:phone', mayStartFerrets: false }, { by: 'device:phone' }])
+      expect(await p.say('start', who)).toMatchObject({ kind: 'final' });
+    expect(p.pressed).toEqual([]);
+    expect(await p.say('start')).toBe('applied');
+    expect(p.pressed).toEqual(['F2:3 ans-1']);
+    // written before, and the daemon ended before the line went out
+    const again = played('answered');
+    expect(await again.say('start')).toBe('applied');
+    expect(again.pressed).toEqual(['F2:3 ans-1']);
+    const over = played('over');
+    expect(await over.say('start')).toMatchObject({ kind: 'gone' });
+    for (const said of ['go-on', 'leave', 'mine']) await again.say(said);
+    expect([over.pressed, again.pressed]).toEqual([[], ['F2:3 ans-1']]);
   });
 
   test('from anyone else, or with another word, it moves nothing', async () => {

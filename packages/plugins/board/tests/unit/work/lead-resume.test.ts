@@ -5,6 +5,7 @@ import {
   endedAs,
   leadResume,
   resumeRefused,
+  stopOf,
   type StoppedLead,
 } from '../../../daemon/lib/work/lead-resume.ts';
 
@@ -108,6 +109,44 @@ describe('a stopped lead of a task whose rounds may start', () => {
     const started = read(OWNER_STOP, fact('revive', { kind: 'owner' }), OWN_END);
     expect(leadResume(lead({ causes: started, mine: said }))).toEqual({ do: 'resume' });
     expect(leadResume(lead({ causes: started, mine: '2026-12-20T10:00:00.000Z' }))).toEqual(wait as never);
+  });
+
+  test('the press on Start waits until its ferret is up; after its time it is asked about again, under the time of that press', () => {
+    const at = '2026-12-20T09:59:00.000Z';
+    const stopped = lead({ ended: 'stopped', causes: read(OWNER_STOP) });
+    expect(leadResume({ ...stopped, pressed: { at, late: false } })).toEqual({
+      do: 'wait',
+      why: 'its ferret is being started',
+    });
+    expect(leadResume({ ...stopped, pressed: { at, late: true } })).toMatchObject({
+      do: 'ask',
+      about: 'own',
+      code: 'not-up',
+      at,
+    });
+    const started = read(OWNER_STOP, fact('revive', { kind: 'owner' }), OWN_END);
+    for (const late of [false, true])
+      expect(leadResume(lead({ causes: started, pressed: { at, late } }))).toEqual({ do: 'resume' });
+    // stopped once more after it came up: that stop is a trouble of its own
+    const again = read(fact('revive', { kind: 'owner' }), fact('stop', { kind: 'warden' }));
+    expect(leadResume(lead({ ended: 'stopped', causes: again, pressed: { at, late: true } }))).toMatchObject({
+      code: 'warden',
+    });
+  });
+
+  test('whoever stopped it, or nobody can tell: only the owner’s own start helps', () => {
+    for (const actor of [{ kind: 'owner' }, { kind: 'warden' }, { kind: 'plugin', id: 'relocate' }])
+      expect(leadResume(lead({ ended: 'stopped', causes: read(STARTED, fact('stop', actor)) }))).toMatchObject({
+        do: 'ask',
+        about: 'own',
+      });
+    for (const over of [{ causes: { kind: 'unavailable' } }, { ended: 'closed', causes: read(STARTED) }] as const)
+      expect(leadResume(lead(over))).toMatchObject({ do: 'ask', about: 'own' });
+    expect(stopOf({ ended: 'completed', causes: read(STARTED, OWN_END) })).toBeUndefined();
+    expect(stopOf({ ended: 'stopped', causes: read(OWNER_STOP) })).toMatchObject({
+      code: 'your-stop',
+      at: OWNER_STOP.at,
+    });
   });
 
   test('a question says when its stop was, so a second one is another question', () => {

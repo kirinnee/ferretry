@@ -17,7 +17,7 @@ interface PlayedItem {
   closeReason?: 'dismissed' | 'superseded';
 }
 
-export const roundsAgenda = (hooks: { readonly raising?: () => void } = {}) => {
+export const roundsAgenda = (hooks: { readonly raising?: () => void; readonly press?: () => boolean } = {}) => {
   const items: PlayedItem[] = [];
   /** What is raised about no one task. */
   const others: Omit<PlayedItem, 'asked'>[] = [];
@@ -57,7 +57,7 @@ export const roundsAgenda = (hooks: { readonly raising?: () => void } = {}) => {
     Object.assign(item, { state, closedAt, ...(state === 'archived' ? { closeReason: 'dismissed' } : {}) });
   };
   return {
-    asks: new RoundsAsks(port as never),
+    asks: new RoundsAsks(port as never, async () => hooks.press?.() === true),
     items,
     others,
     shut,

@@ -8,6 +8,7 @@ import { AnswerFeed, type FeedOutcome } from './adapters/answer-feed.ts';
 import { entryOfKey, isBoardKey } from './adapters/asks.ts';
 import type { KernelAnswerLog } from './adapters/store/answer-log.ts';
 import type { TaskAskLinks } from './lib/board/index.ts';
+import type { LeadLinesWiring } from './lead-lines-wiring.ts';
 import { roundsAnswers } from './rounds-answers.ts';
 import type { RoundsPicks } from './lib/work/rounds-choice.ts';
 import type { specWiring } from './spec-wiring.ts';
@@ -24,12 +25,13 @@ export const buildAnswers = (input: {
   readonly answerLog: KernelAnswerLog;
   readonly specs: Pick<ReturnType<typeof specWiring>, 'apply'>;
   readonly picks: Pick<RoundsPicks, 'state' | 'apply'>;
+  readonly lead: Pick<LeadLinesWiring, 'answer' | 'startForRounds' | 'heard'>;
   readonly askLinks: Pick<TaskAskLinks, 'invalidate'>;
   readonly diagnostics: { readonly warn: (message: string) => void };
   readonly nowMs: () => number;
 }): AnswersWiring => {
   const { asks, answerLog, specs, askLinks, diagnostics } = input;
-  const rounds = roundsAnswers(input.picks);
+  const rounds = roundsAnswers(input.picks, input.lead.startForRounds);
   /**
    * Asks calls this BEFORE it records the answer: a refusal leaves the ask open and is the sentence the owner is told. A
    * replay finds the task already past that question and moves nothing.
@@ -42,11 +44,14 @@ export const buildAnswers = (input: {
     // The board applies only answers to asks in its own key namespace.
     if (!isBoardKey(answer.raiseKey ?? ''))
       return refusal('that question is not one the board raised, so nothing was moved', 'final');
+    await input.lead.heard(answer);
     // A spec's yes or a topic's word (E3'): its own entries, answered by its own service.
     const specAnswer = await specs.apply(entry, answer, committed);
     if (specAnswer !== undefined) return specAnswer;
     const pick = await rounds(entry, answer, committed);
     if (pick !== undefined) return pick;
+    const line = await input.lead.answer(entry, answer, committed);
+    if (line !== undefined) return line;
     // Any other question under the board's key is not one it answers: nothing to apply.
     return refusal('that question is not one the board answers, so nothing was moved', 'final');
   };

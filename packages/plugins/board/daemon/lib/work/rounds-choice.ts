@@ -1,6 +1,6 @@
 /**
- * WHAT THE OWNER PICKED WHEN THE ROUNDS OF A TASK DID NOT START. "Go on" (the same ferret is started again, then the rounds), "I start it myself" (the
- * rounds follow once its ferret runs) or "Leave it" (they never start by themselves for this version of the plan). The pick is ONE write on the task, for
+ * WHAT THE OWNER PICKED WHEN THE ROUNDS OF A TASK DID NOT START. "Go on" (the same ferret is started again, then the rounds), "Start" (their
+ * own press starts the ferret), "I start it myself" (the rounds follow once its ferret runs) or "Leave it" (they never start by themselves for this version of the plan). The pick is ONE write on the task, for
  * exactly the version and the question it was asked about: the questions of a version are numbered, so an answer that is delivered twice, or after a
  * restart, is applied once. The name of a question says what it was about, since a word about the start is no word about who stopped the ferret.
  *
@@ -14,9 +14,10 @@ import type { AskedAbout } from './rounds-step.ts';
 import type { WorkHost, WorkPorts } from './stage-service.ts';
 
 export const ROUNDS_GO_ON = 'go-on';
+export const ROUNDS_START = 'start';
 export const ROUNDS_MINE = 'mine';
 export const ROUNDS_LEAVE = 'leave';
-export type RoundsPick = typeof ROUNDS_GO_ON | typeof ROUNDS_MINE | typeof ROUNDS_LEAVE;
+export type RoundsPick = typeof ROUNDS_GO_ON | typeof ROUNDS_START | typeof ROUNDS_MINE | typeof ROUNDS_LEAVE;
 
 export interface RoundsQuestion {
   readonly task: TaskId;
@@ -74,6 +75,7 @@ const questionState = (task: Task | undefined, asked: RoundsQuestion): 'open' | 
 
 const WORDS: Readonly<Record<RoundsPick, string>> = {
   [ROUNDS_GO_ON]: 'its rounds go on: they start as soon as nothing is in the way',
+  [ROUNDS_START]: 'its ferret is started, and its rounds then start by themselves',
   [ROUNDS_MINE]: 'its ferret is started by hand, and its rounds then start by themselves',
   [ROUNDS_LEAVE]: 'its rounds are left alone: they do not start by themselves for this version of the plan',
 };

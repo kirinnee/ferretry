@@ -7,9 +7,8 @@
  * - `ask`: the owner is asked, in ONE item, because going on would undo what they did, or because it cannot go on: they stopped it by
  *   hand, the Warden braked it, nobody can tell who stopped it, it cannot be resumed, or the one resume did not hold.
  *
- * The owner's "Go on" to a question about the ferret answers every stop before it but one: the ferret is resumed once more, and only a stop after it
- * is asked about. The owner's OWN stop is lifted by the owner's own start and by nothing else (Ferrets refuses everybody else), so there "Go on" is
- * never offered: they start it themselves, or leave it.
+ * One that the owner or the Warden stopped, or nobody can tell, is started by the owner and by nobody else: their press on Start, or its own page.
+ * "Go on" is offered only where no stop stands in the way; it answers what was before it, and only a stop after it is asked about.
  *
  * "Nobody can tell" is read as "the owner did": the record of causes is written before each stop, so a ferret whose record cannot be
  * read, or a stopped one whose record is missing or silent about the stop, may be one the owner ended.
@@ -34,6 +33,8 @@ export interface StoppedLead {
   readonly goOn?: string | undefined;
   /** When the owner said they start it themselves, if they did: until they do, nobody else tries. */
   readonly mine?: string | undefined;
+  /** When the owner pressed Start, if they did, and whether it had the time to come up since. */
+  readonly pressed?: { readonly at: string; readonly late: boolean } | undefined;
   /** Why its login cannot run a ferret now (out of quota, signed out), or nothing when it can. */
   readonly loginOut?: string | undefined;
 }
@@ -117,18 +118,34 @@ const braked = (lead: StoppedLead): Ask | undefined => {
     return ask('your-stop', 'you stopped its ferret, so it is not started again without you', 'own');
   if (answered(lead)) return undefined;
   // A record that cannot be read may hold a stop by the owner. None at all holds no stop: then how it ended says it.
-  if (lead.causes.kind !== 'read' && lead.causes.kind !== 'absent') return ask('unknown-stop', UNKNOWN);
+  if (lead.causes.kind !== 'read' && lead.causes.kind !== 'absent') return ask('unknown-stop', UNKNOWN, 'own');
   // The record holds no stop after its last start: an end nobody chose, or its own `signal done`, is told by Ferrets itself.
   if (last?.act !== 'stop') {
-    if (lead.ended === 'closed') return ask('closed', CLOSED);
-    return lead.ended === 'stopped' || lead.ended === 'unknown' ? ask('unknown-stop', UNKNOWN) : undefined;
+    if (lead.ended === 'closed') return ask('closed', CLOSED, 'own');
+    return lead.ended === 'stopped' || lead.ended === 'unknown' ? ask('unknown-stop', UNKNOWN, 'own') : undefined;
   }
   const { actor } = last;
   if (actor.kind === 'warden')
-    return ask('warden', 'the Warden stopped its ferret (its page says why), so it is not started again without you');
+    return ask(
+      'warden',
+      'the Warden stopped its ferret (its page says why), so it is not started again without you',
+      'own',
+    );
   return actor.kind !== 'plugin' || actor.id === BUDGET_PLUGIN || TIDY_PLUGINS.includes(actor.id)
     ? undefined
-    : ask('plugin', `${actor.id} stopped its ferret, so it is not started again without you`);
+    : ask('plugin', `${actor.id} stopped its ferret, so it is not started again without you`, 'own');
+};
+
+const since = (found: Ask, lead: StoppedLead): Ask => {
+  const at = lastOf(lead)?.at;
+  return at === undefined ? found : { at, ...found };
+};
+
+/** Why an answer of the owner's starts this ferret no more: somebody stopped it, or may have. Nothing when it ended by itself. */
+export const stopOf = (stopped: Pick<StoppedLead, 'ended' | 'causes'>): Ask | undefined => {
+  const lead = { version: 0, ...stopped };
+  const found = braked(lead);
+  return found === undefined ? undefined : since(found, lead);
 };
 
 /**
@@ -142,7 +159,15 @@ const cameBack = ({ version, resumed, causes }: StoppedLead): boolean =>
 
 const judged = (lead: StoppedLead): LeadResume => {
   if (lead.ended === 'gone') return ask('gone', 'its ferret is gone and cannot go on', 'gone');
-  if (lead.mine !== undefined && !startedSince(lead, lead.mine))
+  const { pressed, mine } = lead;
+  if (pressed !== undefined && !startedSince(lead, pressed.at))
+    return pressed.late
+      ? {
+          ...ask('not-up', 'you pressed Start, and its ferret did not come up (its page says why)', 'own'),
+          at: pressed.at,
+        }
+      : { do: 'wait', why: 'its ferret is being started' };
+  if (mine !== undefined && !startedSince(lead, mine))
     return { do: 'wait', why: 'it waits for you to start its ferret', open: true };
   const brake = braked(lead);
   if (brake !== undefined) return brake;
@@ -156,8 +181,7 @@ const judged = (lead: StoppedLead): LeadResume => {
 
 export const leadResume = (lead: StoppedLead): LeadResume => {
   const found = judged(lead);
-  const at = lastOf(lead)?.at;
-  return found.do === 'ask' && at !== undefined ? { ...found, at } : found;
+  return found.do === 'ask' ? since(found, lead) : found;
 };
 
 /** What a resume that was refused means: a login that cannot run now is waited for. Anything else would be refused again, so the owner starts it. */

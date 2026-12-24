@@ -99,6 +99,8 @@ const play = async (
     /** What else happens the moment the questions of a task are read. */
     onQuestions: (): void => undefined,
     askFails: 0,
+    /** Whether a press on Start can count. */
+    press: false,
     /** What happens the moment the owner is asked. */
     onAsk: async (): Promise<void> => undefined,
     /** What the owner turned the switch to since. */
@@ -115,6 +117,7 @@ const play = async (
     meanwhile: (): void => undefined,
   };
   const agenda = roundsAgenda({
+    press: () => set.press,
     raising: () => {
       if (set.askFails === 0) return;
       set.askFails -= 1;
@@ -822,9 +825,77 @@ describe('the owner’s own choice', () => {
     w.ferrets.ends.set('lead', 'stopped');
     w.causes.set('lead', { kind: 'read', causes: [{ at: OLD, act: 'stop', actor: { kind } }] });
     await w.planner.tick();
-    expect(w.about()).toEqual([kind === 'owner' ? 'own' : 'lead']);
+    expect(w.about()).toEqual(['own']);
     return w;
   };
+  /** Its one resume did not hold: nobody stopped it, so somebody else may start it again. */
+  const fell = async (onAsk?: (w: Awaited<ReturnType<typeof play>>) => Promise<void>) => {
+    const w = await play([top(), approved('F2')]);
+    const ended = { act: 'stop', actor: { kind: 'ferret', id: 'lead' } };
+    w.ferrets.live.delete('lead');
+    w.ferrets.ends.set('lead', 'completed');
+    w.causes.set('lead', { kind: 'read', causes: [{ at: OLD, ...ended }] });
+    w.set.answer = () => ({ said: 'later', until: 0, why: 'not now' });
+    await w.planner.tick();
+    await w.planner.tick();
+    expect(w.ferrets.calls.resumes).toEqual(['lead']);
+    const { causes } = w.causes.get('lead') as { causes: object[] };
+    w.later(1000);
+    w.causes.set('lead', { kind: 'read', causes: [...causes, { at: clock.now, ...ended }] });
+    w.ferrets.live.delete('lead');
+    w.set.answer = () => ({ said: 'started' });
+    w.seen.orders.length = 0;
+    w.later(3_600_000);
+    if (onAsk !== undefined) w.set.onAsk = async () => await onAsk(w);
+    await w.planner.tick();
+    expect(w.about()).toEqual(['lead']);
+    return w;
+  };
+
+  test('Start: their press, then its rounds; nobody else starts it, and the wait is no open end', async () => {
+    const w = await play([top(), approved('F2')]);
+    w.set.press = true;
+    w.ferrets.live.delete('lead');
+    w.ferrets.ends.set('lead', 'stopped');
+    w.causes.set('lead', { kind: 'read', causes: [{ at: OLD, act: 'stop', actor: { kind: 'warden' } }] });
+    await w.planner.tick();
+    expect(w.agenda.items[0]?.agenda.rounds[0]?.action).toMatchObject({ options: [{ id: 'start' }, { id: 'leave' }] });
+    await w.pick('start');
+    await w.planner.tick();
+    expect(await w.waits('F2')).toBe('its ferret is being started');
+    w.causes.set('lead', { kind: 'read', causes: [{ at: clock.now, act: 'revive', actor: { kind: 'owner' } }] });
+    w.ferrets.live.add('lead');
+    w.later(300_001);
+    await w.planner.tick();
+    expect(w.started()).toEqual(['F2']);
+    expect(w.ferrets.calls.resumes).toEqual([]);
+    expect(w.asked()).toHaveLength(1);
+  });
+
+  test('Start, and it does not come up: asked again after ten minutes, once for each press', async () => {
+    const w = await play([top(), approved('F2')]);
+    w.set.press = true;
+    w.ferrets.live.delete('lead');
+    w.ferrets.ends.set('lead', 'stopped');
+    w.causes.set('lead', { kind: 'read', causes: [{ at: OLD, act: 'stop', actor: { kind: 'owner' } }] });
+    const minutes = async (count: number): Promise<void> => {
+      for (let minute = 0; minute < count; minute += 1) {
+        await w.planner.tick();
+        w.later(60_000);
+      }
+    };
+    await w.planner.tick();
+    await w.pick('start');
+    await minutes(9);
+    expect(w.asked()).toHaveLength(1);
+    await minutes(20);
+    expect(w.asked()).toHaveLength(2);
+    expect(w.asked()[1]).toContain('did not come up');
+    await w.pick('start', 2);
+    await minutes(30);
+    expect(w.asked()).toHaveLength(3);
+    expect(w.ferrets.calls.resumes).toEqual([]);
+  });
 
   test('their own stop: no "Go on" that Ferrets would refuse; once they start it, the rounds follow', async () => {
     const w = await braked('owner');
@@ -858,19 +929,16 @@ describe('the owner’s own choice', () => {
   });
 
   test('"Go on", and Ferrets refuses all the same: the next question offers no second one', async () => {
-    const w = await play([top(), approved('F2')]);
-    w.ferrets.live.delete('lead');
-    w.ferrets.ends.set('lead', 'stopped');
-    w.causes.set('lead', { kind: 'unavailable' });
+    const w = await fell();
     w.ferrets.refusals.set('lead', 'you stopped this ferret: only you can start it again');
-    await w.planner.tick();
     await w.pick('go-on');
     for (let tick = 0; tick < 4; tick += 1) await w.planner.tick();
     expect(w.about()).toEqual(['lead', 'own']);
     await w.pick('mine', 2);
     for (let tick = 0; tick < 4; tick += 1) await w.planner.tick();
     expect(w.about()).toEqual(['lead', 'own']);
-    expect(w.ferrets.calls.resumes).toHaveLength(1);
+    // the one of the yes, and the one of "Go on"
+    expect(w.ferrets.calls.resumes).toHaveLength(2);
   });
 
   test('"Try again" says nothing about the ferret: a stop by the Warden since then is a question of its own', async () => {
@@ -885,7 +953,7 @@ describe('the owner’s own choice', () => {
     await w.pick('go-on');
     for (let tick = 0; tick < 3; tick += 1) await w.planner.tick();
     expect(w.ferrets.calls.resumes).toEqual([]);
-    expect(w.about()).toEqual(['start', 'lead']);
+    expect(w.about()).toEqual(['start', 'own']);
   });
 
   test('the same trouble with another amount in its words is no new question, whatever they write on the task meanwhile', async () => {
@@ -1019,26 +1087,22 @@ describe('the owner’s own choice', () => {
   });
 
   test('Go on: the same ferret runs again, then the rounds; the same answer twice is one', async () => {
-    const w = await braked();
+    const w = await fell();
     expect(await w.pick('go-on')).toBe('open');
     expect(await w.pick('go-on')).toBe('answered');
     const { history } = (await stored(w.rig, 'F2')) as Task;
     expect(history.filter(each => each.type === 'note' && each.actor.kind === 'owner')).toHaveLength(1);
     await w.planner.tick();
     await w.planner.tick();
-    expect(w.ferrets.calls.resumes).toEqual(['lead']);
+    expect(w.ferrets.calls.resumes).toEqual(['lead', 'lead']);
     expect(w.started()).toEqual(['F2']);
     expect(w.asked()).toHaveLength(1);
   });
 
   test('Go on answered in the very moment it was asked is not lost', async () => {
-    const w = await play([top(), approved('F2')]);
-    w.ferrets.live.delete('lead');
-    w.ferrets.ends.set('lead', 'stopped');
-    w.causes.set('lead', { kind: 'read', causes: [{ at: OLD, act: 'stop', actor: { kind: 'warden' } }] });
-    w.set.onAsk = async () => void (await w.pick('go-on'));
+    const w = await fell(async each => void (await each.pick('go-on')));
     for (let tick = 0; tick < 3; tick += 1) await w.planner.tick();
-    expect(w.ferrets.calls.resumes).toEqual(['lead']);
+    expect(w.ferrets.calls.resumes).toEqual(['lead', 'lead']);
     expect(w.started()).toEqual(['F2']);
   });
 

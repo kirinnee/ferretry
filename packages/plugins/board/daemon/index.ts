@@ -71,6 +71,7 @@ export default implementDaemon(manifest, {
       sweep: stateOf('sweep') as BoardDefs['sweep'],
       answers: stateOf('answers') as BoardDefs['answers'],
       roundsSwitch: stateOf('rounds-switch') as BoardDefs['roundsSwitch'],
+      heldLines: stateOf('held-lines') as BoardDefs['heldLines'],
       config: manifest.data.config[0] as unknown as ConfigFileDef<BoardConfig>,
     };
     // The planner is built after the world (it reads its store); a write before then has nothing to wake.

@@ -15,6 +15,7 @@ import {
   ROUNDS_GO_ON,
   ROUNDS_LEAVE,
   ROUNDS_MINE,
+  ROUNDS_START,
   roundsEntry,
   roundsOfTask,
   roundsOfVersion,
@@ -80,6 +81,17 @@ const ROUNDS: Readonly<Record<AskedAbout, Round>> = {
   },
 };
 
+/** The same question where a press can count: it starts the ferret as the owner. */
+const START: Round = {
+  action: {
+    type: 'choice',
+    options: [{ id: ROUNDS_START, label: 'Start', detail: 'Its ferret is started now, then its rounds.' }, LEAVE],
+    recommended: ROUNDS_START,
+    why: 'You approved this plan, and nobody but you can start its ferret again.',
+  },
+  after: `Start starts its ferret, whoever stopped it, then its rounds, when there is room and money. ${LEFT}`,
+};
+
 interface Item {
   readonly id: AskId;
   readonly open: boolean;
@@ -104,7 +116,11 @@ const unreadKey = (since: string): string => boardKeyOf(`rounds-unread:${String(
  * Only the owner's own act on the task, or a new trouble, does.
  */
 export class RoundsAsks {
-  constructor(private readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close'>) {}
+  constructor(
+    private readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close'>,
+    /** Whether a press on Start can count here: Asks says of an answer whether its device may start ferrets. */
+    private readonly press: () => Promise<boolean>,
+  ) {}
 
   async ask(task: Task, version: number, topic: AskRef, { why, about, code, at }: Trouble): Promise<void> {
     const since = at === undefined ? undefined : Date.parse(at);
@@ -134,7 +150,7 @@ export class RoundsAsks {
           premise: `You approved the plan of ${name}, but its rounds did not start by themselves.`,
           context: `Task: ${formatTaskRef(task)}\nWhy: ${why}.`,
           whereWeAre: `${name} waits: ${why}.`,
-          rounds: [ROUNDS[about]],
+          rounds: [about === 'own' && (await this.press()) ? START : ROUNDS[about]],
           links: { tasks: [task.id], artifacts: [] },
         },
         urgency: 1,
