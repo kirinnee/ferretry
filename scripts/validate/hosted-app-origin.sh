@@ -243,6 +243,7 @@ workflow_origin() {
   printf '%s\n' "${value}"
 }
 
+# Whether <text> holds <line> as a whole ACTIVE line: leading blanks are ignored, but a line that merely contains it (a comment, a
 # string, a longer command) is not it. A substring test passes on "# export FY_TRY_INSTANCE=1", which builds nothing.
 has_line() {
   local text="$1" line="$2"
@@ -351,6 +352,9 @@ check_nix() {
     # The preview is the TEST build: it is the one that sets the switch, on a line of its own.
     has_line "${preview_phase}" "export FY_TRY_INSTANCE=1" ||
       fail "the nix ${attr}-preview output must run 'export FY_TRY_INSTANCE=1' as its own line (it is the test build)" || status=1
+    # ...and names it exactly once: an unset or a second setting inside the block (a comment, a repeat) is refused.
+    [[ "$(grep -c FY_TRY_INSTANCE <<<"${preview_phase}")" -eq 1 ]] ||
+      fail "the nix ${attr}-preview output must name FY_TRY_INSTANCE exactly once (the active export), not $(grep -c FY_TRY_INSTANCE <<<"${preview_phase}") times" || status=1
     # The real build of the same app does not name the switch at all (not even in a comment): a passkey stays on.
     if [[ ${v5_phase} == *FY_TRY_INSTANCE* ]]; then
       fail "the nix ${attr}-v5 output must not carry the test switch FY_TRY_INSTANCE (it is the real build: a passkey stays on)" || status=1

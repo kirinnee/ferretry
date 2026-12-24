@@ -233,8 +233,8 @@ let
   # carries the app's own release key) and passes each line as a --define.
   #
   # `testInstance` is the ONE switch between the two builds of a named origin: true is the `-preview` TEST build
-  # (the test switch: no passkey, two-hour codes), false is the real build for the same app (`-v5`: passkey on, the
-  # ordinary port and home). It means nothing without an origin, and only `tryInstanceStep` below acts on it.
+  # (the test switch: no passkey, two-hour codes), false is the real build for the same app (`-v5`: passkey on, ordinary
+  # pairing codes, no `FY_PREVIEW_INSTANCE`). It means nothing without an origin, and only `tryInstanceStep` below acts on it.
   mkBinary =
     {
       pname,
@@ -378,8 +378,8 @@ let
     };
   production = binariesFor null false;
   preview = binariesFor previewOrigin true;
-  # The REAL build for the 5.0 preview's app: the same origin and release key, no test switch (passkey on, the ordinary
-  # port and home). With no preview origin (no preview workflow in this tree) it IS the production build, so a machine
+  # The REAL build for the 5.0 preview's app: the same origin and release key, no test switch (passkey on, ordinary
+  # pairing codes, no `FY_PREVIEW_INSTANCE`). With no preview origin (no preview workflow in this tree) it IS the production build, so a machine
   # that installed `#v5` always has an output to update to.
   real = if previewOrigin == null then production else binariesFor previewOrigin false;
 in
@@ -396,9 +396,9 @@ in
 // lib.optionalAttrs (previewOrigin != null) {
   # The TEST build for the 5.0 preview's own hosted app (nix profile install <flake>#preview). A separate
   # output, never a switch on `default`: this branch lands on main, and main's default must keep linking
-  # to the production app. It is a TEST build (no passkey, two-hour codes): its daemon boots only on port 7457 with FY_PREVIEW_INSTANCE=1.
+  # to the production app. It is a TEST build (no passkey, two-hour codes): its daemon boots only with FY_PREVIEW_INSTANCE=1.
   # For real use, install `#v5` (above) instead: the same app, no test switch.
-  # The fy5 unit needs a systemd drop-in with Environment=FY_PREVIEW_INSTANCE=1 (and the daemon on port 7457); without it this
+  # The fy5 unit needs a systemd drop-in with Environment=FY_PREVIEW_INSTANCE=1; without it this
   # test build refuses to boot (exit 78) and says why.
   fy-preview = preview.fy;
   fyd-preview = preview.fyd;

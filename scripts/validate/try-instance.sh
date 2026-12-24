@@ -48,7 +48,8 @@ mentions() {
 # opened by a line that is exactly `tryInstanceStep = lib.optionalString testBuild ''` (any indentation, nothing after it) and closed by the
 # first line that is only `'';` (any indentation). Refused: a naming line outside the block (the shared `definesStep` that the real `-v5`
 # build runs too, a release derivation, a module, a helper), a block that is never closed (it would swallow the rest of the file), and a second
-# block (the guard reads the first; a second is somewhere else to hide the switch).
+# block (the guard reads the first; a second is somewhere else to hide the switch). The block names the switch on EXACTLY one line: none
+# means the test build does not set it, two means a repeat or a comment that a later edit could turn into a second setting.
 nix_only_in_preview_block() {
   local file="$1/${nix_file}"
   [[ -f ${file} ]] || return 0
@@ -57,9 +58,10 @@ nix_only_in_preview_block() {
       if (inside || opened) bad = 1
       inside = 1; opened = 1; next
     }
+    inside && index($0, name) > 0 { named++ }
     inside && $0 ~ ("^[ \t]*" quote ";[ \t]*$") { inside = 0; next }
     index($0, name) > 0 && !inside { bad = 1 }
-    END { if (inside) bad = 1; exit bad }
+    END { if (inside || (opened && named != 1)) bad = 1; exit bad }
   ' "${file}"
 }
 
@@ -146,12 +148,13 @@ if check "${scratch}/nix-v5" >/dev/null 2>&1; then
 fi
 # The block must be well formed: never left open (it would swallow the rest of the file), never a second one, and a closing line at any indentation counts.
 open="  tryInstanceStep = lib.optionalString testBuild ''\n    export %s=1\n"
-for shape in unclosed second; do
+for shape in unclosed second twice; do
   clean "${scratch}/nix-${shape}"
   mkdir -p "${scratch}/nix-${shape}/nix"
   case ${shape} in
   unclosed) body="${open}  other = x %s;\n" ;;
   second) body="${open}      '';\n  other = 1;\n${open}      '';\n" ;;
+  twice) body="${open}    # %s again\n      '';\n" ;;
   esac
   # shellcheck disable=SC2059 # the format is built from the shapes above
   printf "${body}" "${name}" "${name}" >"${scratch}/nix-${shape}/${nix_file}"

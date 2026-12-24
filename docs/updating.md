@@ -109,13 +109,15 @@ curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v5-preview/ins
 
 ## The real 5.0 by Nix
 
-`nix profile install github:kirinnee/ferretry/rebuild/preview#v5` is the real 5.0 for use: the preview's hosted app, passkey on, the ordinary
-port and `~/.ferretry` ([INSTALLATION.md](../INSTALLATION.md#the-real-50-by-nix-linux-and-apple-silicon)). It is the `-preview` build
+`nix profile install github:kirinnee/ferretry/rebuild/preview#v5` is the real 5.0 for use: the preview's hosted app, passkey on,
+`~/.ferretry` as usual ([INSTALLATION.md](../INSTALLATION.md#the-real-50-by-nix-linux-and-apple-silicon)). It is the `-preview` build
 without the test switch. Plain `github:kirinnee/ferretry` is the production build and still links to the version 4 app.
 The branch is `rebuild/preview` because the live app is built from that branch, and the app refuses a daemon whose plugin contracts differ.
 It is built and run on Intel Linux; `aarch64-linux` and `aarch64-darwin` are defined, not tried.
+Nix needs its `nix-command` and `flakes` features switched on for the install line to work.
+The test build turns the passkey off, keeps pairing codes for two hours and starts only with `FY_PREVIEW_INSTANCE=1`; this one does none of that.
 
-**`fy daemon update` cannot update a branch install.** It compares versions, both builds say `5.0.0`, so it reports "up to date" while a newer commit exists.
+**fy daemon update cannot update an install that follows a branch: it compares release numbers and does not see new commits, and it refuses a branch as a source.**
 
 - **Update to a newer commit of the branch:** _to be decided by the test run; no command is claimed here yet._
 - **Move to the main branch once 5.0 is merged:** _to be decided by the test run; no command is claimed here yet._
