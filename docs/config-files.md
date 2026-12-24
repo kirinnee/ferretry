@@ -193,7 +193,7 @@ that is not there). Three rules, in order:
    In a terminal it names only `fy config confirm` without a file, which lists what waits.
    A ferret's words are made safe for one line first (`contract/terminal-line.ts`).
    These `fy` verbs exit non-zero when the save they made is held:
-   `config write`, `machine set agent-control`, `daemon simple`, `plugin on|off`, `login budget`,
+   `config write`, `machine set agent-control`, `daemon simple`, `plugin on|off`, `login budget`, `shell add` and `shell relock`,
    and every item verb (`mcp add|edit|rm`, and the same for the other item kinds).
 
    **What agents may control is saved one switch at a time.** `PATCH /v1/ferrets/agent-control` (Ferrets owns it) takes

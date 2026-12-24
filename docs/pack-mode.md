@@ -514,7 +514,9 @@ cy       gpt-6.1-sol  ended 25m  &F768 Done       #320 merged      [25m] merged;
   of at most 100 characters (`…`; an emoji counts as one). A tie goes to the note. "The asking ferret" is the caller the
   daemon derives from its credential, not the id in the path: when lead A asks for `--subtree B`, a grandchild's result
   sent to A shows, not only what was sent to B. The owner outside a pane has no such caller, so it sees messages sent to the
-  named root. The outbox is read backwards in 64 KiB chunks, whole records at a time, up to 1 MiB: a long report never
+  named root. (In 5.0 the message is read from that one ferret's delivery queue, once per table, newest first and at most 2,000
+  messages; the note is the member's own on a task it holds. A "N messages are waiting" line is the daemon's, not the ferret's, and
+  never shows here.) The outbox is read backwards in 64 KiB chunks, whole records at a time, up to 1 MiB: a long report never
   hides the message under it, and only a message older than the last megabyte falls back to the task's note.
 - **Secrets never reach the line.** The whole note or message is run through the same fail-closed redactor the
   operator transcript reads use (the vault, logins and just-typed values) **before** it is cut to a line, in one batch

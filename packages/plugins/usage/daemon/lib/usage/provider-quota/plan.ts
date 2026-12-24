@@ -79,6 +79,8 @@ export interface ProviderQuotaLogin {
   readonly unverified: boolean;
   /** The ferret-visible name a usage-feed row carries for it. */
   readonly agent: string;
+  /** Switched off: nothing asks its provider unless somebody looks. */
+  readonly disabled?: true;
 }
 
 /** One endpoint read, ready to send through the Vault. */
