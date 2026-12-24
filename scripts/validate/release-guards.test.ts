@@ -4,6 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gate, refusal, repository } from './release-guards-kit.ts';
 
+// The two ways in of the hosted app: the exact opening of every job's `if` in pwa-pages-v5.yaml (release-guards.sh holds the same text).
+const TWO_WAYS =
+  "(github.ref == 'refs/heads/rebuild/preview' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-')))";
+
 // release-guards.sh: the release, preview and live-record rules. The deploy-job and token-job rules are in release-guards-pwa-deploy.test.ts and
 // release-guards-hosted.test.ts, split out of this file when its measured time passed 30 s; each part builds its own throwaway checkouts.
 
@@ -245,7 +249,7 @@ describe.concurrent('scripts/validate/release-guards.sh', () => {
     expect(result.err).toContain('names Casks/');
   });
 
-  const triggerMessage = 'triggered by pushes to rebuild/preview alone';
+  const triggerMessage = 'triggered by pushes to rebuild/preview and to v*.*.* tags alone';
   const workflowPath = '.github/workflows/pwa-pages-v5.yaml';
   const triggerEdit = async (branches: string) =>
     await refusal(
@@ -254,7 +258,9 @@ describe.concurrent('scripts/validate/release-guards.sh', () => {
     );
 
   test('the preview is triggered by rebuild/preview and no other branch', async () => {
-    expect(readFileSync(join(repository, workflowPath), 'utf8')).toContain('    branches: [rebuild/preview]\n');
+    expect(readFileSync(join(repository, workflowPath), 'utf8')).toContain(
+      "    branches: [rebuild/preview]\n    tags: ['v*.*.*']\n",
+    );
   });
 
   test('the preview triggered by main is refused', async () => {
@@ -295,8 +301,8 @@ describe.concurrent('scripts/validate/release-guards.sh', () => {
           checkout(p =>
             edit(
               p(workflowPath),
-              /    needs: \[gate, build\]\n    if: github\.ref == 'refs\/heads\/rebuild\/preview'/,
-              `    needs: [gate, build]\n    if: github.ref == 'refs/heads/${ref}'`,
+              /    needs: \[gate, build\]\n    if: [^\n]*\n/,
+              `    needs: [gate, build]\n    if: github.ref == 'refs/heads/${ref}'\n`,
             ),
           ),
           ['must open its if with'],
@@ -312,8 +318,8 @@ describe.concurrent('scripts/validate/release-guards.sh', () => {
       checkout(p =>
         edit(
           p(workflowPath),
-          /    needs: \[gate, build\]\n    if: github\.ref == 'refs\/heads\/rebuild\/preview'/,
-          "    needs: [gate, build]\n    if: github.ref == 'refs/heads/rebuild/preview' || github.ref == 'refs/heads/main'",
+          /    needs: \[gate, build\]\n    if: [^\n]*\n/,
+          `    needs: [gate, build]\n    if: ${TWO_WAYS} || github.ref == 'refs/heads/main'\n`,
         ),
       ),
       ['followed only by && conditions'],
@@ -327,8 +333,8 @@ describe.concurrent('scripts/validate/release-guards.sh', () => {
       checkout(p =>
         edit(
           p(workflowPath),
-          /    needs: \[gate, build\]\n    if: github\.ref == 'refs\/heads\/rebuild\/preview'/,
-          "    needs: [gate, build]\n    if: github.ref == 'refs/heads/rebuild/preview' || github.event_name == 'push'",
+          /    needs: \[gate, build\]\n    if: [^\n]*\n/,
+          `    needs: [gate, build]\n    if: ${TWO_WAYS} || github.event_name == 'push'\n`,
         ),
       ),
       ['followed only by && conditions'],
@@ -338,7 +344,7 @@ describe.concurrent('scripts/validate/release-guards.sh', () => {
   });
 
   test('a top-level || hidden after an && condition is refused, but one inside parentheses or a string is not', async () => {
-    const guard = "github.ref == 'refs/heads/rebuild/preview'";
+    const guard = TWO_WAYS;
     const withTail = async (tail: string) =>
       await gate(
         checkout(p =>
@@ -400,7 +406,7 @@ describe.concurrent('scripts/validate/release-guards.sh', () => {
       expect(deploy).toBeGreaterThan(compare);
       expect(text).toContain('a newer commit ${current} is on ${BRANCH}; its own run deploys it');
       // The shared non-cancelling group stays: it serialises, the check above orders.
-      expect(text).toContain('group: pwa-pages-v5\n  cancel-in-progress: false');
+      expect(text).toContain('    concurrency:\n      group: pwa-pages-v5\n      cancel-in-progress: false');
       // The never-backwards gate before it compares with the last deployed commit.
       expect(text).toContain('compare/${live}...${AFTER}');
     });

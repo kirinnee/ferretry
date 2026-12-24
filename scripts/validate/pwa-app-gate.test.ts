@@ -165,10 +165,8 @@ describe('the way in: a release tag', () => {
 });
 
 describe('waiting for a release to be public with all its files', () => {
-  const release = (
-    extra: Record<string, unknown> = {},
-    names = ['checksums.txt', 'checksums.txt.sig', 'install.sh', 'fy_linux_amd64'],
-  ) => JSON.stringify({ draft: false, prerelease: false, assets: names.map(name => ({ name })), ...extra });
+  const release = (extra: Record<string, unknown> = {}, names = ['checksums.txt', 'install.sh', 'fy_linux_amd64']) =>
+    JSON.stringify({ draft: false, prerelease: false, assets: names.map(name => ({ name })), ...extra });
   const checksums = 'aaaa  fy_linux_amd64\nbbbb  install.sh\n';
   const now = { FY_RELEASE_WAIT_SECONDS: '0', FY_RELEASE_POLL_SECONDS: '0' };
 
@@ -185,13 +183,13 @@ describe('waiting for a release to be public with all its files', () => {
       'draft or a pre-release',
     ],
     [
-      'a missing signature',
-      { 'release.json': release({}, ['checksums.txt', 'install.sh', 'fy_linux_amd64']), 'checksums.txt': checksums },
-      'checksums.txt.sig is not an asset yet',
+      'a missing install.sh',
+      { 'release.json': release({}, ['checksums.txt', 'fy_linux_amd64']), 'checksums.txt': checksums },
+      'install.sh is not an asset yet',
     ],
     [
       'a file checksums.txt names that is not there',
-      { 'release.json': release({}, ['checksums.txt', 'checksums.txt.sig', 'install.sh']), 'checksums.txt': checksums },
+      { 'release.json': release({}, ['checksums.txt', 'install.sh']), 'checksums.txt': checksums },
       'fy_linux_amd64 (named in checksums.txt) is not an asset yet',
     ],
     ['a release that does not exist yet', { 'release.err': 'gh: Not Found (HTTP 404)' }, 'does not exist yet'],
@@ -202,9 +200,32 @@ describe('waiting for a release to be public with all its files', () => {
     expect(result.text).toContain(reason);
   });
 
-  test('another answer from GitHub ends red at once, without waiting', () => {
+  test('a release without a .sig is public: the signature is not waited for', () => {
+    const gh = fakeGh({ 'release.json': release(), 'checksums.txt': checksums });
+    expect(run(PUBLIC, ['v5.0.0'], now, gh, gh).status).toBe(0);
+  });
+
+  test('one bad answer from GitHub does not end the run: it asks again and then passes', () => {
+    const gh = fakeGh({ 'release.json': release(), 'checksums.txt': checksums, flaky: '' });
+    // The first call fails once (HTTP 502), the second answers.
+    writeFileSync(
+      join(gh, 'gh'),
+      `#!/usr/bin/env bash\nd="$(dirname "$0")"\ncase "$*" in\n  *"/releases/tags/"*) if [[ -f $d/flaky ]]; then rm "$d/flaky"; echo "gh: Server Error (HTTP 502)" >&2; exit 1; fi; cat "$d/release.json" ;;\n  "release download"*) cat "$d/checksums.txt" ;;\n  *) exit 2 ;;\nesac\n`,
+    );
+    const result = run(PUBLIC, ['v5.0.0'], { FY_RELEASE_WAIT_SECONDS: '60', FY_RELEASE_POLL_SECONDS: '0' }, gh, gh);
+    expect(result.status).toBe(0);
+    expect(result.text).toContain('asking again');
+  });
+
+  test('GitHub answering wrongly for the whole bad window ends red', () => {
     const gh = fakeGh({ 'release.err': 'gh: Server Error (HTTP 502)' });
-    const result = run(PUBLIC, ['v5.0.0'], { FY_RELEASE_WAIT_SECONDS: '600', FY_RELEASE_POLL_SECONDS: '600' }, gh, gh);
+    const result = run(
+      PUBLIC,
+      ['v5.0.0'],
+      { FY_RELEASE_WAIT_SECONDS: '600', FY_RELEASE_POLL_SECONDS: '0', FY_RELEASE_BAD_SECONDS: '0' },
+      gh,
+      gh,
+    );
     expect(result.status).toBe(1);
     expect(result.text).toContain('GitHub did not answer');
   });

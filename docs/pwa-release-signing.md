@@ -525,8 +525,9 @@ every real user "Update <machine> to keep using it". So the workflow has **two w
    run is red and nothing deploys.
 2. **A release** — a push of a stable tag `vX.Y.Z` of major 5 (never one with a `-`). The commit must be on `origin/main`
    (what `cd.yaml` proves for a release). A 4.x repair or a later 6.0.0 skips quietly, with the reason. The deploy waits
-   until the GitHub release is public with every file `checksums.txt` names, plus `checksums.txt`, its signature and
-   `install.sh` (job `wait-release`, up to 50 minutes, read-only, no secret). Then it builds, signs, verifies and
+   until the GitHub release is public with every file `checksums.txt` names, plus `checksums.txt` and
+   `install.sh` (the `.sig` is not waited for: it exists only once a release key is set) (job `wait-release`, up to 50 minutes, read-only, no secret). Then it builds, signs, verifies and
+   Then it builds, signs, verifies and
    deploys the same way as the preview, from the same environments and key, and the same never-backwards rule holds.
 
 Facts that hold in both:

@@ -169,6 +169,13 @@ describe('scripts/ci/check-served-app.sh', () => {
       expect(result.out).not.toContain('serves the signed release');
     });
 
+    test('a listing that ends well but is one complete line short is RED: the count comes from the signed list', async () => {
+      const { origin, keyFile } = serve();
+      const result = await check(origin, keyFile, [], withJq(`${Bun.which('jq')} "$@" | head -n -1; exit 0`));
+      expect(result.status).toBe(1);
+      expect(result.err).toContain('compared 2 files but the signed list names 3');
+    });
+
     test('fewer files compared than the list names is RED: a last entry the loop cannot read is not skipped silently', async () => {
       const { origin, keyFile } = serve();
       // the real listing, but the last line has no newline: a plain `read` loop would stop one short

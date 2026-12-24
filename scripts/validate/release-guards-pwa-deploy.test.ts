@@ -507,7 +507,7 @@ describe.concurrent('the Cloudflare token never meets checkout code (the PWA dep
     const addJob = (name: string, body: string) => (text: string) => {
       const at = tokenJobStart(text);
       const guard = file.includes('-v5')
-        ? "github.ref == 'refs/heads/rebuild/preview'"
+        ? "(github.ref == 'refs/heads/rebuild/preview' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-')))"
         : "github.ref == 'refs/heads/main'";
       return `${text.slice(0, at)}  ${name}:\n    if: ${guard}\n${body}\n${text.slice(at)}`;
     };

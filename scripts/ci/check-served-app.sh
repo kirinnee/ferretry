@@ -15,8 +15,8 @@
 #
 # --commit <sha>: the signed list must name EXACTLY this commit (the one that was just deployed), else it fails: an edge that still serves a
 # complete older release is a good signature on the wrong release. A caller that has no commit to name (the nightly run) passes none.
-# The list of files is read into a file first, jq's exit status is checked, the count must be above zero, and exactly as many files must
-# have been compared as the list names, so a failure to list can never end as a success with fewer files.
+# The list of files is read into a file first, jq's exit status is checked, the count (taken from the signed list itself) must be above
+# zero, and exactly as many files must have been compared as the signed list names, so a failure to list can never end as a success with fewer files.
 #
 # It holds no secret and needs none: curl, openssl, jq and coreutils only. <origin> is https (http only on a loopback address,
 # for the test's own small server).
@@ -74,8 +74,9 @@ fi
 # The list of files goes into a file FIRST: a failure of jq inside a process substitution is ignored, and the loop would run on nothing.
 jq -r '.files | to_entries[] | "\(.key)\t\(.value)"' "${work_dir}/signed/release-manifest.json" >"${work_dir}/listed.tsv" ||
   fail "the signed list at ${origin} could not be turned into a list of files"
-listed="$(grep -c . "${work_dir}/listed.tsv" || true)"
-[[ ${listed} -gt 0 ]] || fail "the signed list at ${origin} names no files"
+# What the list SHOULD hold comes from the signed list itself, never from the file just written from it.
+listed="$(jq '.files | length' "${work_dir}/signed/release-manifest.json")" || fail "the signed list at ${origin} could not be counted"
+[[ ${listed} =~ ^[0-9]+$ && ${listed} -gt 0 ]] || fail "the signed list at ${origin} names no files"
 
 count=0
 status=0
