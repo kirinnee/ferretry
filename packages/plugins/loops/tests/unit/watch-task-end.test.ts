@@ -5,7 +5,8 @@ import type { TaskEnd } from '../../daemon/lib/watch/timer.ts';
 import { quiet, spec, timerRig } from '../support/watch-rig.ts';
 
 const MIN = 60_000;
-const ENDS: readonly TaskEnd[] = ['dropped', 'done', 'superseded'];
+/** The two that end a watch at once. A DONE task lets the next due check run once more first. */
+const AT_ONCE: readonly TaskEnd[] = ['dropped', 'superseded'];
 type Rig = Awaited<ReturnType<typeof timerRig>>;
 
 /** A probe that finds what the lead is woken for, every time. */
@@ -13,7 +14,7 @@ const alarming = (r: Rig) =>
   r.script(() => ({ startedAtMs: r.time.clock.nowMs(), observation: quiet(r.time.clock, { text: 'ERROR boom' }) }));
 
 describe('a task that ended ends its watches', () => {
-  for (const how of ENDS) {
+  for (const how of AT_ONCE) {
     test(`${how}: the watch is stopped at once and the lead is never woken`, async () => {
       const r = await timerRig();
       await r.start('F1', spec(), true);
@@ -109,7 +110,7 @@ describe('a task that ended ends its watches', () => {
     await r.start('F1', spec(), true);
     await r.start('F2', spec(), true);
     alarming(r);
-    r.endTask('F1', 'done');
+    r.endTask('F1', 'dropped');
     await r.fire();
     expect(r.ran).toEqual(['F2']);
     expect((await r.store.get('F1'))?.state).toBe('stopped');
@@ -134,19 +135,25 @@ describe('a task that ended ends its watches', () => {
     }
   });
 
-  test('a watch whose window ended still delivers what it owed, though the Board then finished its task', async () => {
-    const r = await timerRig();
-    await r.start('F1', spec({ everySec: 3600 }), true);
-    alarming(r);
-    r.failWake();
-    await r.fire();
-    const row = await r.store.get('F1');
-    await r.store.finish('F1', row!, 'ended', row!.stats);
-    r.endTask('F1', 'done');
-    r.restoreWake();
-    r.time.advance(15_000);
-    await r.fire();
-    expect(r.woke).toHaveLength(1);
+  test('a watch whose window ended sends what it owed when its task is done, and nothing when it was dropped or superseded after', async () => {
+    for (const [how, sent] of [
+      ['done', 1],
+      ['dropped', 0],
+      ['superseded', 0],
+    ] as const) {
+      const r = await timerRig();
+      await r.start('F1', spec({ everySec: 3600 }), true);
+      alarming(r);
+      r.failWake();
+      await r.fire();
+      const row = await r.store.get('F1');
+      await r.store.finish('F1', row!, 'ended', row!.stats);
+      r.endTask('F1', how);
+      r.restoreWake();
+      r.time.advance(15_000);
+      await r.fire();
+      expect(r.woke).toHaveLength(sent);
+    }
   });
 
   test('a watch that was already stopped is left alone', async () => {
@@ -157,6 +164,85 @@ describe('a task that ended ends its watches', () => {
     r.endTask('F1', 'dropped');
     await r.fire();
     expect(r.boardAsked).toEqual([]);
+  });
+});
+
+describe('a task that is DONE: the due check runs once more, tells once, then the watch ends', () => {
+  test('a merge makes the task done and the watch waits for the merge: one wake, then ended', async () => {
+    const r = await timerRig();
+    await r.start('F1', spec({ everySec: 60 }), true);
+    alarming(r);
+    r.endTask('F1', 'done');
+    await r.fire();
+    expect(r.ran).toEqual(['F1']);
+    expect(r.woke).toHaveLength(1);
+    expect((await r.store.get('F1'))?.state).toBe('stopped');
+    for (let i = 0; i < 3; i += 1) {
+      r.time.advance(MIN);
+      await r.fire();
+    }
+    expect(r.ran).toEqual(['F1']);
+    expect(r.woke).toHaveLength(1);
+  });
+
+  test('a done task whose check says nothing: no wake, and the watch is ended', async () => {
+    const r = await timerRig();
+    await r.start('F1', spec(), true);
+    r.script(() => ({ startedAtMs: r.time.clock.nowMs(), observation: quiet(r.time.clock) }));
+    r.endTask('F1', 'done');
+    await r.fire();
+    expect(r.ran).toEqual(['F1']);
+    expect(r.woke).toEqual([]);
+    expect((await r.store.get('F1'))?.state).toBe('stopped');
+  });
+
+  test('a done task waits for its next check: until then the watch stays', async () => {
+    const r = await timerRig();
+    await r.start('F1', spec({ everySec: 3600 }), true);
+    r.script(() => ({ startedAtMs: r.time.clock.nowMs(), observation: quiet(r.time.clock) }));
+    await r.fire();
+    r.endTask('F1', 'done');
+    r.time.advance(15_000);
+    await r.fire();
+    expect(r.ran).toEqual(['F1']);
+    expect((await r.store.get('F1'))?.state).toBe('active');
+    r.time.advance(3600_000);
+    alarming(r);
+    await r.fire();
+    expect(r.ran).toEqual(['F1', 'F1']);
+    expect(r.woke).toHaveLength(1);
+    expect((await r.store.get('F1'))?.state).toBe('stopped');
+  });
+
+  test('done, then a restart, then the due check: at most one wake in all', async () => {
+    const r = await timerRig();
+    await r.start('F1', spec({ everySec: 3600 }), true);
+    r.script(() => ({ startedAtMs: r.time.clock.nowMs(), observation: quiet(r.time.clock) }));
+    await r.fire();
+    r.endTask('F1', 'done');
+    alarming(r);
+    const restarted = r.restart();
+    for (let i = 0; i < 4; i += 1) {
+      r.time.advance(3600_000);
+      await restarted.tick();
+      await restarted.settled();
+    }
+    expect(r.ran).toEqual(['F1', 'F1']);
+    expect(r.woke).toHaveLength(1);
+    expect((await r.store.get('F1'))?.state).toBe('stopped');
+  });
+
+  test('a wake owed before the task was done is still retried, as today', async () => {
+    const r = await timerRig();
+    await r.start('F1', spec({ everySec: 3600 }), true);
+    alarming(r);
+    r.failWake();
+    await r.fire();
+    r.endTask('F1', 'done');
+    r.restoreWake();
+    r.time.advance(15_000);
+    await r.fire();
+    expect(r.woke).toHaveLength(1);
   });
 });
 

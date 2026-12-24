@@ -155,6 +155,8 @@ export async function timerRig(
     setLead: (next: 'live' | 'gone' | 'unknown') => {
       standing = next;
     },
+    /** What the Board says of a task, as the service and the timer ask it. */
+    taskEnd: deps.taskEnd,
     /** A daemon restart: a new timer on the same rows and the same ports. */
     restart: () => new WatchTimer(deps),
     /** The Board says this task ended. */

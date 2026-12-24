@@ -68,8 +68,10 @@ export class WatchTimer {
     const now = this.deps.clock.now();
     const rows = await this.deps.store.active(WATCH_LIST_LIMIT);
     for (const row of rows) {
-      // A task that is dropped, done or superseded ends its watch AT ONCE, with no last wake (the Board is asked before the first probe too).
-      if (await this.endedWithTask(row)) continue;
+      // A task that is dropped or superseded ends its watch AT ONCE, with no last wake (the Board is asked before the first probe too). A task
+      // that is DONE lets the check that is due next run once more (a merge that makes the task done must still be told), then ends the watch.
+      const taskNow = await this.endedWithTask(row);
+      if (taskNow === 'stopped') continue;
       if (this.#flying.has(row.task)) continue;
       const step = plan(row.spec, row.stats, now);
       if (step.kind === 'end') {
@@ -97,6 +99,12 @@ export class WatchTimer {
       this.#flying.set(row.task, control);
       const work = this.check(row, step.tick, control)
         .catch((error: unknown) => this.deps.warn('a watch check failed', { task: row.task, error: String(error) }))
+        .then(async () => {
+          if (taskNow === 'done') await this.stopAfterDone(row.task);
+        })
+        .catch((error: unknown) =>
+          this.deps.warn('a watch could not be ended', { task: row.task, error: String(error) }),
+        )
         .finally(() => {
           this.#flying.delete(row.task);
           this.#settling.delete(work);
@@ -141,7 +149,16 @@ export class WatchTimer {
       // A wake already owed by an ACTIVE watch whose task ended is never sent: the watch ends, which deletes what it owed. A watch whose window
       // ended still delivers (the Board finishing its own task is how a window ends, not a reason to say nothing).
       const row = await this.deps.store.get(wake.task);
-      if (row?.state === 'active' && (await this.endedWithTask(row))) continue;
+      if (row?.state === 'active' && (await this.endedWithTask(row)) === 'stopped') continue;
+      // A watch whose window ended still sends what it owed when the task is DONE (that is how a window ends); one whose task was dropped or
+      // superseded after that sends nothing.
+      if (row?.state === 'ended') {
+        const end = await this.taskEnd(wake.task);
+        if (end === 'dropped' || end === 'superseded') {
+          await this.deps.store.sent(wake.task, wake.tickAt);
+          continue;
+        }
+      }
       if (await this.send(wake.lead as FerretId, wake.sendId, wake.message))
         await this.deps.store.sent(wake.task, wake.tickAt);
     }
@@ -158,16 +175,31 @@ export class WatchTimer {
   }
 
   /**
-   * Ends the watch of a task the Board says is dropped, done or superseded: stopped like any stop (the probe in flight is killed, what it
-   * owed is deleted), nobody is woken and the Board is not told (it ended the task itself). `true` when the task has ended, so the caller
-   * does nothing more with this watch now; a stop that lost a race to a check is repeated on the next pass. Nothing brings the watch
-   * back: a task that returns needs a new start.
+   * What the Board says of the watch's task. Dropped or superseded: the watch is stopped like any stop (the probe in flight is killed, what it
+   * owed is deleted), nobody is woken and the Board is not told (it ended the task itself): `'stopped'`, and the caller does nothing more with
+   * it now (a stop that lost a race to a check is repeated on the next pass). Done: `'done'`, the watch is left to its next check, which
+   * ends it (`stopAfterDone`). Anything else, or a Board that cannot be read: `'open'`. Nothing brings a stopped watch back: a task that
+   * returns needs a new start.
    */
-  private async endedWithTask(row: WatchRecord): Promise<boolean> {
-    if ((await this.taskEnd(row.task)) === undefined) return false;
+  private async endedWithTask(row: WatchRecord): Promise<'stopped' | 'done' | 'open'> {
+    const end = await this.taskEnd(row.task);
+    if (end === undefined) return 'open';
+    if (end === 'done') return 'done';
+    await this.stopForTask(row, end);
+    return 'stopped';
+  }
+
+  /** The one place a watch ends with its task, and the one line that says why (`fy watch show` has no place for a reason without a contract change). */
+  private async stopForTask(row: WatchRecord, end: TaskEnd): Promise<void> {
     this.abort(row.task);
+    this.deps.warn('a watch ended because its task is over', { task: row.task, end });
     await this.deps.store.finish(row.task, row, 'stopped', stopWatch(row.stats, this.deps.clock.now()));
-    return true;
+  }
+
+  /** The check of a done task has run (and told the lead once if it had something to tell): the watch ends, whatever the check said. */
+  private async stopAfterDone(task: string): Promise<void> {
+    const row = await this.deps.store.get(task);
+    if (row?.state === 'active') await this.stopForTask(row, 'done');
   }
 
   /** A send that throws is a send that did not happen: the wake is kept, never lost and never the reason a probe runs twice. */
@@ -248,8 +280,9 @@ export class WatchTimer {
     if (settled.wake !== undefined) {
       // A stop that landed while the probe ran says nothing to the lead, and writes nothing.
       if (control.signal.aborted) return;
-      // A task that ended while the probe ran: no wake. The Board is asked again right before the send, the last thing before it.
-      if (await this.endedWithTask(row)) return;
+      // A task dropped or superseded while the probe ran: no wake. The Board is asked again right before the send, the last thing before it
+      // (a done task still gets this one wake: it is the last, the watch ends after it).
+      if ((await this.endedWithTask(row)) === 'stopped') return;
       if (control.signal.aborted) return;
       const sendId = wakeSendId(row.task, tick);
       const message = wakeMessage(row.task, settled.wake);
