@@ -55,9 +55,16 @@ const PROBE = '../../tests/face-proof/frame-probe.ts';
 const holeInTheList: BunPlugin = {
   name: 'a hole in the list',
   setup: build => {
+    // The rule about words between quotes would stop an address too: it goes with the row.
+    build.onLoad({ filter: /face-shell\/css\.ts$/u }, async ({ path }) => {
+      const before = await readFile(path, 'utf8');
+      const after = before.replace('!QUOTES.test(plain)', 'false');
+      if (after === before) throw new Error('the rule about quotes is spelled another way');
+      return { contents: after, loader: 'ts' };
+    });
     build.onLoad({ filter: /face-shell\/list\.ts$/u }, async ({ path }) => {
       const before = await readFile(path, 'utf8');
-      const after = before.replace("'var calc min", "'url var calc min");
+      const after = before.replace('new Set(FACE_CSS_FUNCTIONS.map(', "new Set(['url', ...FACE_CSS_FUNCTIONS].map(");
       if (after === before) throw new Error('the list has no row to break');
       return { contents: after, loader: 'ts' };
     });
@@ -99,6 +106,7 @@ interface Seen {
   readonly page: string | null;
   readonly probed: {
     references?: string[];
+    text?: string;
     notes?: string | null;
     wrong?: string[];
     drawn?: number;
@@ -212,6 +220,24 @@ const main = async (): Promise<number> => {
     say(`# Face proof: ${driver.name}, ${process.platform} ${process.arch}`);
     say(`agent: ${await driver.read('navigator.userAgent')}`);
     say(`the app is a secure context: ${(await state()).secure}`);
+
+    // A box that looks like one for a password. A reader found that the browser itself put letters into it (2d8cc7ba57).
+    await mount('box', {
+      css: '.a{position:fixed;inset:0;-webkit-user-modify:read-write;user-modify:read-write;-webkit-text-security:disc}',
+      kind: 'face',
+      shell: '/sealed',
+      source: `face(() => '<div class="a" tabindex="0" contenteditable="true">Password</div>');`,
+    });
+    await sleep(1_500);
+    await driver.click(300, 200);
+    await driver.type([...'hunter'], 60);
+    await sleep(400);
+    const box = (await probe('box'))?.text;
+    say(`\na box that looks like one for a password, after a click and six letters: "${box}"`);
+    if (box !== 'Password') wrong.push(`letters stand in a box of the face: "${box}"`);
+    await unmount('box');
+    if (Bun.argv.includes('--only-box')) return wrong.length === 0 ? 0 : 1;
+    await fresh();
 
     // 1. The controls: the counter must see.
     await mount('today', { kind: 'today', shell: '/today', source: todayPage(await way('today')) });

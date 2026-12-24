@@ -421,7 +421,9 @@ const option = (name: string): string | undefined =>
   Bun.argv.includes(name) ? Bun.argv[Bun.argv.indexOf(name) + 1] : undefined;
 /** `--only 'wide cells;gradient'`: these kinds. `--ways-round`: only the ways round the counting. */
 const only = option('--only')?.split(';');
-const kinds = Object.entries({ ...(Bun.argv.includes('--ways-round') ? {} : KINDS), ...WAYS_ROUND }).filter(([name]) => only?.includes(name) !== false);
+const kinds = Object.entries({ ...(Bun.argv.includes('--ways-round') ? {} : KINDS), ...WAYS_ROUND }).filter(
+  ([name]) => only?.includes(name) !== false,
+);
 if (only !== undefined && kinds.length !== only.length) throw new Error('no such kind');
 let now = '';
 /** `--steps 20,40`: exactly these, to find where something breaks. */
@@ -449,6 +451,8 @@ interface Tried {
   readonly ms: number;
   readonly said: string;
   readonly refused: boolean;
+  /** Neither drawn nor refused in two seconds: the browser is busy with it where the app's own clock does not see it. */
+  readonly stuck: boolean;
 }
 const attempt = async (html: string, css: string): Promise<Tried> => {
   const source = `let n = 0; const html = ${JSON.stringify(html)}; const acts = face(() => html + '<p>' + n++ + '</p>'); setInterval(() => acts.redraw(), 400);`;
@@ -471,7 +475,12 @@ const attempt = async (html: string, css: string): Promise<Tried> => {
   const ms = Math.round(Math.max(slowest, slowestPicture));
   const why = String(last.refused?.why ?? '').replace(/^the drawing is too heavy: .*/u, 'too heavy');
   const said = events.refused > 0 ? `refused (${why}), ${ms}` : events.drawn > 0 ? `${ms}` : `${ms} NOT DRAWN`;
-  return { ms, refused: events.refused > 0, said: said + (endedAfter === null ? '' : ' ended') };
+  return {
+    ms,
+    refused: events.refused > 0,
+    stuck: events.refused === 0 && events.drawn === 0,
+    said: said + (endedAfter === null ? '' : ' ended'),
+  };
 };
 
 try {
@@ -495,13 +504,13 @@ try {
         // A drawing that takes the browser away is the worst there is: said, and the rest goes on in a new one.
         await browser.close().catch(() => undefined);
         browser = await start();
-        return { ms: 99_999, refused: false, said: `THE BROWSER DIED (${String(error).slice(0, 80)})` };
+        return { ms: 99_999, refused: false, stuck: true, said: `THE BROWSER DIED (${String(error).slice(0, 80)})` };
       });
       last = { ms: tried.ms, n };
       line.push(`${n}: ${tried.said}`);
       if (tried.refused) refused = n;
       else allowed = n;
-      if (!free && tried.ms > 1_000) wrong.push(`${name}, ${n}: ${tried.said}`);
+      if (!free && (tried.ms > 1_000 || tried.stuck)) wrong.push(`${name}, ${n}: ${tried.said}`);
     };
     for (const n of steps ?? (free ? [10, 30, 100, 300, 1_000, 2_400, 4_800] : [10, 100, 1_000, 4_800])) {
       // Not further than about 15 s of standing still, by what the step before took.
