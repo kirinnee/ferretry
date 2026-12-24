@@ -1,3 +1,4 @@
+import { leftOutSays } from '../layout/required-parts.ts';
 import { SettingGroup } from '../compose/setting-row.tsx';
 import { distinctDaemonName } from '../daemons/machine-names.ts';
 import { daemonSettingsHref, deviceSettingsHref } from '../router/routes.ts';
@@ -104,13 +105,23 @@ export function DeviceSettingsBody() {
             {` — the layout "${layout.refused}" was refused: ${layout.issues[0]?.message ?? 'a name it holds is not installed'}`}
           </span>
         ) : null}
-        {/* What the file left out that no file may (a permission prompt, "Needs you", the way to Settings): said in one plain sentence each, the part is drawn anyway. */}
-        {plan.notes.map(note => (
-          <span className="text-warn" key={note} role="status">
-            {` — ${note}`}
+        {/* What the file left out that no file may (a permission prompt, "Needs you", the way to Settings): one plain sentence, the parts are drawn anyway. */}
+        {plan.leftOut.length > 0 ? (
+          <span className="text-warn" role="status">
+            {` — ${leftOutSays(plan.leftOut.length)}`}
           </span>
-        ))}
+        ) : null}
       </p>
+      {plan.leftOut.length > 0 ? (
+        <details className="m-0 px-1 text-meta text-muted" data-layout-left-out="">
+          <summary className="min-h-[44px] cursor-pointer text-accent underline">Show</summary>
+          <ul className="m-0 pl-5">
+            {plan.leftOut.map(name => (
+              <li key={name}>{name}</li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
     </>
   );
 }

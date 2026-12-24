@@ -77,10 +77,17 @@ export function isRequiredPanel(slot: string, plugin: string, id: string): boole
   return REQUIRED_PARTS.some(part => part.slot === slot && part.plugin === plugin && part.id === id);
 }
 
-/** What a required panel is called in the check's sentence. */
+/** What a required panel is called in the list behind "Show". */
 export function requiredSays(slot: string, plugin: string, id: string): string {
   const says = REQUIRED_PARTS.find(part => part.slot === slot && part.plugin === plugin && part.id === id)?.says;
   if (says !== undefined) return says;
   const whole = REQUIRED_WHOLE_SLOTS[slot];
   return whole === undefined ? `${plugin}.${id}` : `${whole} (${plugin}.${id})`;
+}
+
+/** @public §5.3: the one sentence Settings says about the parts a layout left out: how many, and that they are shown anyway. */
+export function leftOutSays(count: number): string {
+  return count === 1
+    ? 'This layout leaves out 1 part that must be seen. It is shown anyway.'
+    : `This layout leaves out ${count} parts that must be seen, such as Needs you and Settings. They are shown anyway.`;
 }

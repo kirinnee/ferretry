@@ -6,6 +6,7 @@ import { chooseLayout, layoutCandidates, LayoutSchema, resolveLayout } from '../
 import {
   GUARDED_SLOTS,
   isRequiredPanel,
+  leftOutSays,
   MAY_BE_HIDDEN,
   REQUIRED_PARTS,
   REQUIRED_WHOLE_SLOTS,
@@ -105,14 +106,13 @@ describe('the two files that used to hide what must be seen', () => {
     );
   });
 
-  test('the check says one plain sentence for each, and the file still loads', () => {
-    const notes = planFrame(resolveLayout(noCards, 'wide'), views).notes;
-    expect(notes).toContain(
-      'The layout leaves out a notice above the message box (claude-code.permission-request); it is shown anyway.',
+  test('the check names each part, says one plain sentence, and the file still loads', () => {
+    const left = planFrame(resolveLayout(noCards, 'wide'), views).leftOut;
+    expect(left).toContain('a notice above the message box (claude-code.permission-request)');
+    expect(leftOutSays(19)).toBe(
+      'This layout leaves out 19 parts that must be seen, such as Needs you and Settings. They are shown anyway.',
     );
-    expect(
-      notes.every(note => note.startsWith('The layout leaves out ') && note.endsWith('; it is shown anyway.')),
-    ).toBe(true);
+    expect(leftOutSays(1)).toBe('This layout leaves out 1 part that must be seen. It is shown anyway.');
     for (const file of [noCards, noNeeds]) {
       expect(chooseLayout(layoutCandidates(file, {}), views.installed)).toEqual({ kind: 'applied', layout: file });
     }
@@ -123,7 +123,7 @@ describe('the two files that used to hide what must be seen', () => {
       'conversation.above-composer': ['permission-request', 'harness-dialog', 'ferret-asks', 'ferret-agenda-line'],
       'home.needs': [...new Set(declared('home.needs').map(panel => panel.id))],
     });
-    expect(planFrame(resolveLayout(whole, 'wide'), views).notes).toEqual([]);
+    expect(planFrame(resolveLayout(whole, 'wide'), views).leftOut).toEqual([]);
   });
 });
 
