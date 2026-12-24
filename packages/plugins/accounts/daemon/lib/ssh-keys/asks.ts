@@ -14,7 +14,8 @@ export class SshGrantAsksAdapter implements SshGrantAsksPort {
       key: card.key,
       kind: 'task',
       standing: true,
-      subject: card.subject,
+      ferretDoes: card.ferretDoes,
+      why: card.why,
       context: card.context,
       howToResolve: card.howToResolve,
     });

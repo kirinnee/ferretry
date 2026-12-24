@@ -192,7 +192,7 @@ describe('the paste screen', () => {
     // The value went to the secrets route, under the preset's own secret name, and nowhere else.
     expect(calls.map(call => [call.route, call.body])).toEqual([
       ['GET /v1/secrets', undefined],
-      ['POST /v1/secrets', { name: 'ZAI_API_KEY', value: KEY }],
+      ['POST /v1/secrets', { name: 'ZAI_API_KEY', value: KEY, onlyNew: true }],
     ]);
     expect(given.value?.[0]).toBe('zai-glm');
     expect(given.value?.[1].values).toEqual({ ANTHROPIC_BASE_URL: 'https://api.z.ai/api/paas/v4' });
@@ -267,7 +267,62 @@ describe('the paste screen', () => {
     expect(button.disabled).toBe(true);
     await interact(() => button.click());
     expect(calls.filter(call => call.route === 'POST /v1/secrets')).toHaveLength(1);
+    // A paste read now would mix up which of its keys are filed: Read waits for the save.
+    const field = must(view.container.querySelector('[data-paste-input]') as HTMLTextAreaElement | null, 'the box');
+    await interact(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(field, 'export A=b');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect((view.container.querySelector('[data-paste-read]') as HTMLButtonElement | null)?.disabled).toBe(true);
     await interact(() => release?.());
+    await view.unmount();
+  });
+
+  it('files the first of two keys once, stops at the one that is there, and then goes on without it', async () => {
+    const both = preset({
+      id: 'two-keys',
+      label: 'Two keys',
+      variables: ['FIRST_KEY', 'SECOND_KEY'].map(name => ({
+        name,
+        kind: 'secret' as const,
+        secret: name,
+        required: true,
+        allowEmpty: false,
+        harnesses: ['claude-code' as const],
+      })),
+      detect: { hosts: [], variables: ['FIRST_KEY'], keyPrefixes: [] },
+    });
+    const calls: Call[] = [];
+    let went = 0;
+    const client = scripted(
+      {
+        'GET /v1/secrets': NONE_HELD,
+        'POST /v1/secrets': (call: Call) => {
+          if ((call.body as { name: string }).name === 'FIRST_KEY') return { name: 'x' };
+          throw Object.assign(new Error('x'), { status: 409, code: 'secret_exists', message: 'It is there.' });
+        },
+      },
+      calls,
+    );
+    const view = await mount(
+      <PasteVariables client={client} presets={[both]} onBack={() => undefined} onContinue={() => (went += 1)} />,
+    );
+    await paste(view, 'export FIRST_KEY=SENTINEL-one\nexport SECOND_KEY=SENTINEL-two');
+    const go = () =>
+      interact(() =>
+        must(view.container.querySelector('[data-paste-continue]') as HTMLButtonElement | null, 'Continue').click(),
+      );
+
+    await go();
+    expect(went).toBe(0);
+    expect(view.container.querySelector('[data-paste-refused]')?.textContent).toContain('SECOND_KEY is already');
+    await go();
+
+    expect(went).toBe(1);
+    const sent = calls
+      .filter(call => call.route === 'POST /v1/secrets')
+      .map(call => (call.body as { name: string }).name);
+    expect(sent).toEqual(['FIRST_KEY', 'SECOND_KEY']);
     await view.unmount();
   });
 
@@ -328,6 +383,32 @@ describe('the paste screen', () => {
       );
 
       expect(posts(calls).map(call => call.body)).toEqual([{ name: 'ZAI_API_KEY', value: KEY }]);
+      await view.unmount();
+    });
+
+    it('is kept when it was saved from somewhere else after the look, and can then be replaced', async () => {
+      const { view, calls } = await mountPaste({
+        'GET /v1/secrets': NONE_HELD,
+        'POST /v1/secrets': (call: Call) => {
+          if ((call.body as { onlyNew?: boolean }).onlyNew !== true) return { name: 'x' };
+          throw Object.assign(new Error('x'), { status: 409, code: 'secret_exists', message: 'It is there.' });
+        },
+      });
+      const c = view.container;
+      const go = () =>
+        interact(() => must(c.querySelector('[data-paste-continue]') as HTMLButtonElement | null, 'Continue').click());
+
+      await go();
+      expect(c.textContent).toContain('ZAI_API_KEY is already in the secret store, so the pasted key was not saved.');
+      await interact(() =>
+        must(c.querySelector('[data-paste-replace="ZAI_API_KEY"]') as HTMLInputElement | null, 'Replace').click(),
+      );
+      await go();
+
+      expect(posts(calls).map(call => call.body)).toEqual([
+        { name: 'ZAI_API_KEY', value: KEY, onlyNew: true },
+        { name: 'ZAI_API_KEY', value: KEY },
+      ]);
       await view.unmount();
     });
 

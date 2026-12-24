@@ -5,7 +5,7 @@
 
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useEffect, useState } from 'react';
-import { daemonOfClient } from '@ferretry/app';
+import { daemonOfClient, MachineOfflineLine, useMachineBack } from '@ferretry/app';
 import type {
   ConversationAboveComposerProps,
   ConversationComposerProps,
@@ -123,13 +123,17 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
   );
 
   /** Settings › Audio › Voice mode: the speech engine this machine runs, the reply voice and the phone option. */
-  const VoiceModeTab = () => (
-    <Boundary>
-      <div className="fy-vs">
-        <VoiceModeSettings connection={THIS_DAEMON} />
-      </div>
-    </Boundary>
-  );
+  const VoiceModeTab = () => {
+    const { away, back } = useMachineBack(call.daemon);
+    return (
+      <Boundary>
+        <div className="fy-vs">
+          <MachineOfflineLine daemon={call.daemon} away={away} />
+          <VoiceModeSettings connection={THIS_DAEMON} away={away} backSignal={back} />
+        </div>
+      </Boundary>
+    );
+  };
 
   /** Settings › Speed-up keys › This browser: the Groq and Cerebras keys this browser holds. */
   const SpeedupKeysTab = () => (

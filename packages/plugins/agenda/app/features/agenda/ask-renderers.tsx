@@ -48,12 +48,17 @@ const MCP_REPO_FILES_PREFIX = 'mcp.repo-files:';
 /** The raise-key prefix of MCP's evening list of sign-ins (`mcp.evening:<day>`). */
 const MCP_EVENING_PREFIX = 'mcp.evening:';
 
+/** The raise-key prefix of Accounts' "link a site to a browser identity again" ask (accounts/contract/sign-in-approval-keys.ts `identityRelinkKey`). */
+const ACCOUNTS_RELINK_PREFIX = 'accounts.identity-relink:';
+
 /** Where a raiser's renderer is drawn: its own slot, except that one raiser (MCP) lets the raise key pick it, or none. */
 const slotFor = (
   raiser: string,
   slot: 'plan' | 'input' | 'details',
   raiseKey = '',
 ): 'plan' | 'input' | 'details' | undefined => {
+  // Accounts' link-again ask is informational: the list says Open, so its page keeps the ordinary Approve, Reject and Not needed beside the card.
+  if (raiser === 'accounts' && raiseKey.startsWith(ACCOUNTS_RELINK_PREFIX)) return 'details';
   if (raiser !== 'mcp') return slot;
   if (raiseKey.startsWith(MCP_REPO_FILES_PREFIX)) return 'plan';
   return raiseKey.startsWith(MCP_EVENING_PREFIX) ? slot : undefined;

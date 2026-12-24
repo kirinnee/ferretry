@@ -155,13 +155,14 @@ test('a reply must fit the action of the round it answers', () => {
   ).toBeUndefined();
 });
 
-test('a form reply names known fields, answers the required ones and keeps one-of values to their options', () => {
+test('a form reply names known fields, may leave any field empty and keeps one-of values to their options', () => {
   const reply = (values: Record<string, string>) => replyProblem(form, { type: 'form', values });
   expect(reply({ region: 'eu', ok: 'Yes' })).toBeUndefined();
   expect(reply({ region: 'eu', ok: 'Yes', note: 'hi' })).toBeUndefined();
   expect(reply({ region: 'eu', ok: 'Yes', zzz: 'x' })).toContain('no field zzz');
-  expect(reply({ region: 'eu' })).toContain('field ok needs an answer');
-  expect(reply({ region: 'eu', ok: '  ' })).toContain('field ok needs an answer');
+  expect(reply({ region: 'eu' })).toBeUndefined();
+  expect(reply({ region: 'eu', ok: '  ' })).toBeUndefined();
+  expect(reply({})).toBeUndefined();
   expect(reply({ region: 'asia', ok: 'Yes' })).toContain('field region is one of: eu, us');
   expect(reply({ region: 'eu', ok: 'Maybe' })).toContain('field ok is one of: Yes, No');
 });
@@ -178,7 +179,7 @@ test('a pick-many reply lists the options it picked, each one an option the fiel
   expect(reply({ regions: ['eu', 'mars'] })).toContain('mars is not an option');
   expect(reply({ regions: 'eu' })).toContain('takes a list');
   expect(reply({ regions: ['eu', ' eu '] })).toContain('lists an option twice');
-  expect(reply({ regions: [] })).toContain('needs an answer');
+  expect(reply({ regions: [] })).toBeUndefined();
   expect(reply({ regions: [' '] })).toContain('is not an option of field regions');
   // a field that takes one answer takes a string, not a list
   expect(replyProblem(form, { type: 'form', values: { region: ['eu'], ok: 'Yes' } })).toContain('takes one answer');

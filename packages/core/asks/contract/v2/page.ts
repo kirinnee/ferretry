@@ -1,4 +1,4 @@
-import { clipText } from './text.ts';
+import { clipAtWord } from '../snapshot/agenda-task.ts';
 import { z } from 'zod';
 import { AskQueryError } from './api.ts';
 import { type AnswerId, type AskAnswerV2, answerCursor, compareAnswers, parseAnswerCursor } from './answers.ts';
@@ -38,16 +38,20 @@ export function parseFindQuery(query: AskFindQuery): AskFindParsed {
   throw new AskQueryError(`${parsed.error.issues[0]?.message ?? 'bad query'}${valid}`);
 }
 
-/** A row that fits its 512 B: the summary shrinks first, then the title; nothing else is ever cut. */
+/** Under this many characters a summary says nothing any more: it is left out instead. */
+const MIN_SUMMARY = 20;
+
+/** A row that fits its 512 B: the summary shrinks first, then the title, each at a word and ending in `…`; nothing else is ever cut. */
 export function fitRow(row: AskRow): AskRow {
   let fitted = row;
   while (bytes(fitted) > ASK_ROW_MAX_BYTES && fitted.summary !== undefined) {
-    const next = clipText(fitted.summary, Math.max(0, fitted.summary.length - 40));
+    const room = fitted.summary.length - 40;
+    const next = room < MIN_SUMMARY ? '' : clipAtWord(fitted.summary, room);
     const { summary: _drop, ...rest } = fitted;
     fitted = next === '' ? rest : { ...rest, summary: next };
   }
   while (bytes(fitted) > ASK_ROW_MAX_BYTES && fitted.title.length > 20)
-    fitted = { ...fitted, title: `${clipText(fitted.title, fitted.title.length - 20)}…` };
+    fitted = { ...fitted, title: clipAtWord(fitted.title, fitted.title.length - 20) };
   return fitted;
 }
 

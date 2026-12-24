@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
-import { StubAsksV2Store, withOneOff } from '@ferretry/core-asks/contract/v2/testing';
+import { checkNoticeWords, StubAsksV2Store, withOneOff } from '@ferretry/core-asks/contract/v2/testing';
 import {
   InputAgentNotifierAdapter,
   InputAsksAdapter,
@@ -46,9 +46,86 @@ describe('InputAsksAdapter', () => {
       about: { kind: 'ferret', ref: 'f1' },
       raisedBy: 'daemon',
       urgency: 2,
-      title: 'Type the value',
+      title: 'Input',
     });
     expect(full?.context).toContain('Value:');
+  });
+
+  it('words a long ask so the title and first line are short and the whole ask is in the details', async () => {
+    const { asks } = vaultAsks();
+    const adapter = new InputAsksAdapter(asks, { promptOf: async () => undefined });
+    const long = `Allow pasting sealed:vercel (40 characters from /home/owner/projects/${'a-very-long-folder-name/'.repeat(4)}.env) into a field on the-longest-site-name-in-the-world.example.com. You type nothing.`;
+    await adapter.raise('f1', card('request9', { title: 'Wants to paste a secure copy', ask: long }));
+    const [row] = (await asks.find({ type: ['input'], state: ['open'] })).rows;
+    const full = await asks.show(row?.id as never);
+    if (full === undefined) throw new Error('no ask');
+    checkNoticeWords({
+      title: full.title,
+      why: full.why,
+      ...(full.context === undefined ? {} : { context: full.context }),
+    });
+    expect(full.title).toBe('A ferret wants to paste a secure copy');
+    expect((full.why.split('\n')[0] ?? '').length).toBeLessThanOrEqual(160);
+    // Nothing is cut: the whole ask follows the short first line in the reason, and is the first line of the details.
+    expect(full.why.split('\n').slice(1).join('\n')).toBe(long);
+    expect(full.context?.split('\n')[0]).toBe(long);
+  });
+
+  const words = async (request: string, title: string, ask: string) => {
+    const { asks } = vaultAsks();
+    const adapter = new InputAsksAdapter(asks, { promptOf: async () => undefined });
+    await adapter.raise('f1', card(request, { title, ask }));
+    const [row] = (await asks.find({ type: ['input'], state: ['open'] })).rows;
+    const full = await asks.show(row?.id as never);
+    if (full === undefined) throw new Error('no ask');
+    checkNoticeWords({
+      title: full.title,
+      why: full.why,
+      ...(full.context === undefined ? {} : { context: full.context }),
+    });
+    return full;
+  };
+  const PASTE = 'Wants to paste a secure copy';
+
+  it('opens a short paste with one short line and keeps the source, size and reference as lines below it', async () => {
+    const full = await words(
+      'request8',
+      PASTE,
+      'Paste the secure copy vercel into the terminal. It is sealed:vercel, 40 characters, from /usr/bin/vercel. You type nothing.',
+    );
+    expect(full.why).toBe(
+      'Paste the secure copy vercel into the terminal.\nIt is sealed:vercel, 40 characters, from /usr/bin/vercel.\nYou type nothing.',
+    );
+  });
+
+  it('keeps every fact of a paste with a very long path and secret name in the reason', async () => {
+    const path = `/home/owner/projects/${'a-very-long-folder-name/'.repeat(4)}.env`;
+    const name = `the secret ${'A_VERY_LONG_SECRET_NAME_'.repeat(8)} on this machine, replacing its value`;
+    const ask = `Paste the secure copy vercel into ${name}. It is sealed:vercel, 40 characters, from ${path}. You type nothing.`;
+    const full = await words('request7', PASTE, ask);
+    expect((full.why.split('\n')[0] ?? '').length).toBeLessThanOrEqual(160);
+    expect(full.why).toContain(ask);
+    expect(full.why).toContain(path);
+    expect(full.why).toContain('sealed:vercel, 40 characters');
+  });
+
+  it('does not cut a source path that holds a full stop and a capital', async () => {
+    const path = '/x/My notes. Final.txt';
+    const full = await words(
+      'request5',
+      PASTE,
+      `Paste the secure copy vercel into the terminal. It is sealed:vercel, 40 characters, from ${path}. You type nothing.`,
+    );
+    expect(full.why).toBe(
+      `Paste the secure copy vercel into the terminal.\nIt is sealed:vercel, 40 characters, from ${path}.\nYou type nothing.`,
+    );
+  });
+
+  it('keeps every fact of a long ask that is not a paste in the reason, and tells the owner to type', async () => {
+    const ask = `Give the token for ${'the-longest-site-name-in-the-world.'.repeat(6)}example.com, the one the ferret read from its settings file. Nothing else.`;
+    const full = await words('request6', 'Needs a login', ask);
+    expect(full.why.split('\n')[0]?.length).toBeLessThanOrEqual(160);
+    expect(full.why).toContain(ask);
   });
 
   it('a retry of the same raise is a replay, not a second ask', async () => {
@@ -192,7 +269,7 @@ describe('InputAsksAdapter: the request’s own small topic and agenda (D19)', (
     const adapter = new InputAsksAdapter(view, { promptOf: async () => undefined });
     expect(await adapter.raise('f1', card('request1', { blocking: false }))).toEqual({ ok: true, id: 'A1' });
     expect(made).toMatchObject([
-      { key: 'vault.input:request1', title: 'Type the value', premise: 'Type the value', urgency: 1 },
+      { key: 'vault.input:request1', title: 'Input', premise: 'Type the value', urgency: 1 },
     ]);
     expect((made[0] as { context: string }).context).toContain('Value:');
     expect((made[0] as { after: string }).after).toContain('type the value in the input');

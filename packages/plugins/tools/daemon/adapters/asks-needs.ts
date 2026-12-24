@@ -3,7 +3,16 @@
  * closed (allowed, declined, withdrawn) the next need is a new ask, so a decline is not for life. The ask approves nothing by being
  * raised: the owner's answer reaches {@link import('../lib/need-apply.ts').NeedApply} before Asks marks it answered.
  */
-import { AskRefusedError, type AsksApiV2, MAX_WHY, RaiseKeySchema } from '@ferretry/core-asks/contract/v2';
+import {
+  AskRefusedError,
+  type AsksApiV2,
+  clipAtWord,
+  clipLines,
+  ferretInTitle,
+  MAX_WHY,
+  NOTICE_LINE_LENGTH,
+  RaiseKeySchema,
+} from '@ferretry/core-asks/contract/v2';
 import { needKey, parseNeedKey } from '../lib/need-key.ts';
 import type { ApprovalStore, NeedAsks, NeedRaised, NeedRequest, OpenNeed, OpenNeeds } from '../lib/ports.ts';
 
@@ -46,27 +55,36 @@ export class AsksNeeds implements NeedAsks {
 
   async #raise(request: NeedRequest, key: string): Promise<string> {
     const { project, tool, ferret, why, update } = request;
+    const who = ferretInTitle(request.ferretName);
+    const version = update?.approval.to.version ?? 'a newer version';
     return await this.asks.raise(
       {
         kind: 'permission',
         title:
           update === undefined
-            ? `${ferret} wants the tool ${tool} in ${project.name}`
-            : `${ferret} wants to update ${tool} to ${update.approval.to.version ?? 'a newer version'} in ${project.name}`,
-        // The ask's page shows this and not the context, so what an Allow changes is said here, ahead of the ferret's words.
-        why: [
-          ...request.about,
-          '',
-          `${ferret} says:`,
-          ...why.split(/\r\n|[\r\n\u2028\u2029]/u).map(line => `> ${line}`),
-        ]
-          .join('\n')
-          .slice(0, MAX_WHY),
-        context: ['Tool', ...request.about.map(line => `- ${line}`), '', `Project: ${project.name}`].join('\n'),
+            ? `${who} wants the tool ${clipAtWord(tool, 12)}`
+            : `${who} wants to update ${clipAtWord(tool, 10)}`,
+        // The ask's page shows this and not the context, so what an Approve changes is said here, ahead of the ferret's words. Its
+        // first line says what Approve does; every line after it is a point.
+        why: clipLines(
+          [
+            update === undefined
+              ? clipAtWord(`It is installed in ${project.name} once you approve.`, NOTICE_LINE_LENGTH)
+              : clipAtWord(`It is updated to ${version} in ${project.name} once you approve.`, NOTICE_LINE_LENGTH),
+            `- Tool: ${tool}`,
+            `- Project: ${project.name}`,
+            ...request.about,
+            '',
+            `${who} says:`,
+            ...why.split(/\r\n|[\r\n\u2028\u2029]/u).map(line => `> ${line}`),
+          ].join('\n'),
+          MAX_WHY,
+        ),
+        context: ['Tool', ...request.about.map(line => `- ${line}`)].join('\n'),
         howToResolve:
           update === undefined
-            ? `Allow installs ${tool} in ${project.name}; ${ferret} can then use it with fy tool run ${tool} -- … (once any sign-in it needs is done) and has it on its path from its next start. Not now installs nothing.`
-            : `Allow updates ${tool} to ${update.approval.to.version ?? 'the newer version'} in ${project.name} only; fy tool undo ${tool} goes back. Not now changes nothing.`,
+            ? `Approve installs ${tool} in ${project.name}; ${who} can then use it with \`fy tool run ${tool} -- …\` (once any sign-in it needs is done) and has it on its path from its next start. Reject installs nothing.`
+            : `Approve updates ${tool} to ${update.approval.to.version ?? 'the newer version'} in ${project.name} only; \`fy tool undo ${tool}\` goes back. Reject changes nothing.`,
         about: { kind: 'ferret', ref: ferret },
         from: ferret,
         raisedBy: 'daemon',

@@ -4,6 +4,7 @@ import { agentControlRefusal, ApiError } from '@ferretry/kernel/contract';
 import {
   boardProjectOf,
   DEFAULT_SIGN_IN_PROFILE,
+  ferretNameOf,
   homeProfileOfFerret,
   ownerFerretOf,
   pageAddressOf,
@@ -51,6 +52,15 @@ describe('the reads Accounts takes from Browsers, Ferrets, the Board and Project
       await ownerFerretOf(handle({ list: async () => Promise.reject(new Error('down')) }) as never),
     ).be.undefined();
     should(await registeredProjects(handle({ list: async () => Promise.reject(new Error('down')) }) as never)).eql([]);
+  });
+
+  it('should read a ferret’s name for the owner’s words, and nothing when Ferrets is off, does not know it or fails', async () => {
+    const ferrets = { get: async (id: string) => (id === 'F1' ? { name: 'Willow' } : undefined) };
+    should(await ferretNameOf(handle(ferrets) as never)('F1')).equal('Willow');
+    should(await ferretNameOf(handle(ferrets) as never)('F2')).be.undefined();
+    should(await ferretNameOf(handle(undefined) as never)('F1')).be.undefined();
+    const failing = { get: async () => Promise.reject(new Error('down')) };
+    should(await ferretNameOf(handle(failing) as never)('F1')).be.undefined();
   });
 
   it('S13 should read a named page’s address through Browsers’ gated read, for the asking ferret alone', async () => {

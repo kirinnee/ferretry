@@ -1407,6 +1407,44 @@ describe('materialiseFleet', () => {
       should(result.manifest.accounts[0]?.defaultModel).equal('glm-5.3-flash');
     });
 
+    it('should keep a pinned model of the last row that this release does not know, only while the login can use it', () => {
+      // Arrange — the row was published with glm-5.3; the release that starts now knows glm-5.3-flash alone
+      const { zai } = sources.catalogs;
+      if (zai?.claude === undefined) throw new Error('the fixture has no zai catalog');
+      const flash = zai.claude.models.filter(model => model.id === 'glm-5.3-flash');
+      const release = {
+        ...sources,
+        catalogs: {
+          ...sources.catalogs,
+          zai: {
+            ...zai,
+            claude: { ...zai.claude, tiers: undefined, models: flash.map(m => ({ ...m, default: true })) },
+          },
+        },
+      };
+      const last = plan(glmModel({}), { modelCatalogs: sources }).manifest;
+      const refused = 'glm-5.3 is no longer offered for claude-you; pick a model or use Update now';
+      const base = glmModel({});
+      const model = {
+        ...base,
+        runtimes: { ...base.runtimes, 'claude-default': { ...base.runtimes['claude-default'], refused } },
+      } as AccountModel;
+
+      // Act
+      const kept = plan(model, { modelCatalogs: release, last });
+      const gone = plan(model, {
+        modelCatalogs: release,
+        last,
+        availableModels: { 'claude-you': ['glm-5.3-flash'] },
+      });
+
+      // Assert
+      should(kept.manifest.accounts[0]).match({ available: true, defaultModel: 'glm-5.3' });
+      should(wrapperOf(kept, 'claude-default')).not.containEql('no longer offered');
+      should(gone.manifest.accounts[0]).match({ available: false, defaultModel: 'glm-5.3-flash' });
+      should(wrapperOf(gone, 'claude-default')).containEql('no longer offered');
+    });
+
     describe("a Codex runtime's own picker", () => {
       const deepseekModel = (settings?: Record<string, unknown>) =>
         modelOf({

@@ -348,20 +348,20 @@ describe('a form field named like an Object property is an ordinary field (r4 #6
     expect(response.status).toBe(200);
   });
 
-  test('an answered field named constructor is its own value, and a required one left out is asked for', async () => {
+  test('an answered field named constructor is its own value, and one left out is left empty', async () => {
     const field = (required: boolean) => ({ id: 'constructor', type: 'text', label: 'Author', required });
     const action = (required: boolean) => ({ type: 'form', fields: [field(required)] }) as never;
     expect(replyProblem(action(false), { type: 'form', values: { constructor: 'me' } })).toBeUndefined();
-    expect(replyProblem(action(true), { type: 'form', values: {} })).toBe('field constructor needs an answer');
+    expect(replyProblem(action(true), { type: 'form', values: {} })).toBeUndefined();
   });
 
   test('constructor, toString and __proto__ are read as own properties only', () => {
     for (const name of ['constructor', 'toString', '__proto__', 'hasOwnProperty', 'valueOf']) {
       const action = { type: 'form', fields: [{ id: name, type: 'text', label: 'x', required: false }] } as never;
       const required = { type: 'form', fields: [{ id: name, type: 'text', label: 'x' }] } as never;
-      // absent: an optional field is skipped, a required one is asked for
+      // absent: nothing is required, so every field is skipped
       expect(replyProblem(action, { type: 'form', values: {} })).toBeUndefined();
-      expect(replyProblem(required, { type: 'form', values: {} })).toBe(`field ${name} needs an answer`);
+      expect(replyProblem(required, { type: 'form', values: {} })).toBeUndefined();
       // present as an own property (JSON.parse makes an own `__proto__`): it is the field's value
       const values = JSON.parse(`{"${name}":"mine"}`);
       expect(replyProblem(action, { type: 'form', values })).toBeUndefined();

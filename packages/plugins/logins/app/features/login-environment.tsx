@@ -4,8 +4,7 @@
  * provider, what it still needs, and its Test. No value of a secret is ever on this wire.
  */
 
-import { daemonOfClient, daemonSettingsHref, useOptionalRouter } from '@ferretry/app';
-import { type ReactNode, useState } from 'react';
+import { useState } from 'react';
 import type { LoginEnvironment, LoginEnvironmentVariable } from '../../contract/index.ts';
 import type { LoginsClient } from '../lib/client.ts';
 import type { LoginChanges } from '../lib/login-changes.ts';
@@ -30,28 +29,6 @@ function VariableValue({ variable }: { readonly variable: LoginEnvironmentVariab
         <SecretPill key={name} name={name} set={variable.set} />
       ))}
     </span>
-  );
-}
-
-/** Opens this machine's Settings › Secrets; the plain words when the machine has no address here. */
-function SecretsLink({ daemon, children }: { readonly daemon: string | undefined; readonly children: ReactNode }) {
-  const router = useOptionalRouter();
-  if (daemon === undefined) return <>{children}</>;
-  const to = daemonSettingsHref(daemon, 'vault', 'secrets');
-  return (
-    <a
-      className="text-accent underline"
-      href={to}
-      data-login-secrets-link=""
-      onClick={event => {
-        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-        if (router === null) return;
-        event.preventDefault();
-        router.navigate(to);
-      }}
-    >
-      {children}
-    </a>
   );
 }
 
@@ -134,11 +111,8 @@ export function LoginEnvironmentSection({
       )}
       {environment.missingSecrets.length === 0 ? null : (
         <p className="m-0 text-cell font-semibold text-warn" data-login-needs="">
-          needs: {environment.missingSecrets.join(', ')} —{' '}
-          <SecretsLink daemon={daemonOfClient(client)}>
-            add {environment.missingSecrets.length === 1 ? 'it' : 'them'} in Settings › Secrets
-          </SecretsLink>{' '}
-          before a runtime on it launches.
+          needs: {environment.missingSecrets.join(', ')} — add {environment.missingSecrets.length === 1 ? 'it' : 'them'}{' '}
+          above before a runtime on it launches.
         </p>
       )}
       <div className="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-2" data-login-env-actions="">

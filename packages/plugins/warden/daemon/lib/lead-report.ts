@@ -18,6 +18,7 @@
  * Pure: no IO, no clock, no globals.
  */
 
+import { ferretInTitle } from '@ferretry/core-asks/contract/v2';
 import { fitOwnerNotice, type OwnerNoticeText } from './owner-notice.ts';
 import { instantMs, pacificOf } from './time.ts';
 
@@ -84,6 +85,11 @@ export type LeadCause =
       readonly diedAt?: string;
       /** Its cause record holds no stop for this death, so nobody asked for it: the Warden treats it as a crash (lifecycle case 15). */
       readonly unrecorded?: true;
+      /**
+       * What the Warden does NOT know about the start (kept apart from `outcome`, which is what is saved and keyed): `start_unknown` — it asked for a
+       * start and cannot say whether the ferret began; `not_told` — it runs, but the message that says why never reached it.
+       */
+      readonly doubt?: 'start_unknown' | 'not_told';
       readonly outcome: { readonly status: 'revived' } | { readonly status: 'left'; readonly why: LeftWhy };
     }
   | {
@@ -230,6 +236,8 @@ export interface LeadReport {
   readonly ferret: LeadFerret;
   readonly happened: string;
   readonly why: string;
+  /** The one plain first line of the OWNER's notice, when the lead's `happened` is too long or too much ours to open it. */
+  readonly ownerLine?: string;
   /** Words that came from GitHub (a check's or a branch's name): quoted on a line of their own, never part of the Warden's sentences. */
   readonly fromGithub?: string;
   readonly options: readonly LeadOption[];
@@ -295,10 +303,35 @@ const MOVE_TO_ANOTHER_FOR = (ferret: LeadFerret): LeadOption => ({
 function diedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'died' }>): LeadReport {
   const at = when(cause.diedAt);
   const dying = `${cause.dying}${at === undefined ? '' : ` at ${at}`}${cause.unrecorded === true ? '. No stop was recorded for it, so nobody asked for this and the Warden treats it as a crash' : ''}`;
+  if (cause.outcome.status === 'revived' && cause.doubt === 'start_unknown')
+    return {
+      kind: 'died',
+      ferret,
+      ownerLine: 'It may still be stopped. Have a look at it.',
+      happened: `${ferret.name} ${dying}. The Warden tried to start it again; whether it runs is not known.`,
+      why: 'Auto-revive asked for the start, but Ferrets did not confirm that the ferret began.',
+      options: [
+        { label: 'Look at it, and leave it if it runs', commands: [] },
+        { label: 'Start it again yourself if it does not run', commands: [resume(ferret)] },
+      ],
+    };
+  if (cause.outcome.status === 'revived' && cause.doubt === 'not_told')
+    return {
+      kind: 'died',
+      ferret,
+      ownerLine: 'It runs again, but the Warden could not tell it why. Send it a message if needed.',
+      happened: `${ferret.name} ${dying}. The Warden has started it again, but could not confirm that it told it why.`,
+      why: 'Auto-revive started the ferret, but the message that says why it was started again could not be confirmed delivered.',
+      options: [
+        { label: 'Send it a message if it needs to know why', commands: [] },
+        { label: 'Stop it if it should not run', commands: [stop(ferret)] },
+      ],
+    };
   if (cause.outcome.status === 'revived')
     return {
       kind: 'died',
       ferret,
+      ownerLine: 'It runs again. Nothing to do.',
       happened: `${ferret.name} ${dying}. The Warden has started it again.`,
       why: 'Auto-revive brings back a ferret that died by itself: it resumed the conversation as it was and told the ferret why it was started again.',
       options: [
@@ -308,8 +341,26 @@ function diedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'died'
     };
   const { why } = cause.outcome;
   const until = why.code === 'breaker_open' ? when(why.until) : undefined;
-  const options: LeadOption[] =
-    why.code === 'lease_held'
+  const unknownStart = why.code === 'refused' && cause.doubt === 'start_unknown';
+  const ownerLine = unknownStart
+    ? 'It may still be stopped. Have a look at it.'
+    : why.code === 'stopped'
+      ? 'It was stopped on purpose. Nothing to do.'
+      : why.code === 'lease_held'
+        ? 'It is stopped. Start it again when the other writer is done.'
+        : why.code === 'hourly_cap'
+          ? 'It is stopped for now. Start it again if it is still stopped in an hour.'
+          : why.code === 'breaker_open'
+            ? until === undefined
+              ? 'It is stopped. Restarts are paused because ferrets kept dying.'
+              : `It is stopped. Start it again after ${until} if it is still stopped.`
+            : 'It is stopped. Start it again if you still need it.';
+  const options: LeadOption[] = unknownStart
+    ? [
+        { label: 'Look at it, and leave it if it runs', commands: [] },
+        { label: 'Start it again yourself if it does not run', commands: [resume(ferret)] },
+      ]
+    : why.code === 'lease_held'
       ? [
           { label: 'Wait until that writer is done, then start it again', commands: [resume(ferret)] },
           {
@@ -324,12 +375,15 @@ function diedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'died'
           },
           MOVE_TO_ANOTHER_FOR(ferret),
         ];
-  options.push({ label: 'Leave it stopped if its work is done', commands: [] });
+  if (!unknownStart) options.push({ label: 'Leave it stopped if its work is done', commands: [] });
   return {
     kind: 'died',
     ferret,
-    happened: `${ferret.name} ${dying}. The Warden did not start it again.`,
-    why: refusal(why),
+    ownerLine,
+    happened: unknownStart
+      ? `${ferret.name} ${dying}. The Warden does not know whether it started it again.`
+      : `${ferret.name} ${dying}. The Warden did not start it again.`,
+    why: unknownStart ? `${why.reason}.` : refusal(why),
     options,
   };
 }
@@ -498,7 +552,7 @@ function unansweredReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
       ferret,
       happened:
         cause.restart === 'refused'
-          ? `The Warden left ${ferret.name} running because its restart prerequisites were refused.`
+          ? `The Warden did not restart ${ferret.name}: it was not safe to do so.`
           : cause.restart === 'stopped'
             ? `${ferret.name} stopped during a restart, but could not be started again.`
             : `The result of ${ferret.name}'s guarded restart is unknown. The Warden will not repeat it.`,
@@ -506,13 +560,13 @@ function unansweredReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
       options: [{ label: 'Look at it before choosing another recovery', commands: [] }],
     };
   const silence =
-    'It showed no output, token or command progress after a nudge, and none for five minutes after an interrupt (Escape) that told it to resume or retry its last step.';
+    'It showed no output, token or command progress after the Warden messaged it, and none for five minutes after the Warden pressed Escape and told it to resume or retry its last step.';
   if (cause.unconfirmed === true)
     return {
       kind: 'unanswered',
       ferret,
-      happened: `${ferret.name} did not answer a nudge, and the Warden could not interrupt it. The Warden did not stop it.`,
-      why: 'It showed no output, token or command progress after a nudge, but Escape could not be confirmed pressed, so nothing further was done to it.',
+      happened: `${ferret.name} does not answer, and the Warden could not press Escape for it. The Warden did not stop it.`,
+      why: 'It showed no output, token or command progress after the Warden messaged it, but Escape could not be confirmed pressed, so nothing further was done to it.',
       options: [
         { label: 'Look at it, and stop it if it is stuck', commands: [stop(ferret)] },
         { label: 'Leave it running if it is doing slow work you know about', commands: [] },
@@ -522,8 +576,8 @@ function unansweredReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
     return {
       kind: 'unanswered',
       ferret,
-      happened: `${ferret.name} did not answer a nudge, and the Warden interrupted it, but its words to resume never reached it. The Warden did not stop it.`,
-      why: 'It showed no output, token or command progress after a nudge. Escape was pressed, but the message that tells it to resume could not be confirmed delivered, so it was given no fair chance to answer and nothing further was done to it.',
+      happened: `${ferret.name} does not answer. The Warden pressed Escape, but its words to resume never reached it. The Warden did not stop it.`,
+      why: 'It showed no output, token or command progress after the Warden messaged it. Escape was pressed, but the message that tells it to resume could not be confirmed delivered, so it was given no fair chance to answer and nothing further was done to it.',
       options: [
         { label: 'Look at it, and stop it if it is stuck', commands: [stop(ferret)] },
         { label: 'Leave it running if it is doing slow work you know about', commands: [] },
@@ -533,7 +587,7 @@ function unansweredReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
     ? {
         kind: 'unanswered',
         ferret,
-        happened: `${ferret.name} did not answer a nudge or an interrupt, so the Warden stopped it.`,
+        happened: `${ferret.name} does not answer, so the Warden stopped it.`,
         why: silence,
         options: [
           { label: 'Start it again yourself', commands: [resume(ferret)] },
@@ -544,7 +598,7 @@ function unansweredReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
     : {
         kind: 'unanswered',
         ferret,
-        happened: `${ferret.name} did not answer a nudge or an interrupt. The Warden did not stop it.`,
+        happened: `${ferret.name} does not answer. The Warden did not stop it.`,
         why: `${silence} warden.yaml does not let the Warden stop a ferret by itself (mayActAlone.kill).`,
         options: [
           { label: 'Stop it', commands: [stop(ferret)] },
@@ -742,12 +796,60 @@ export const NO_LEAD_TAIL =
 export const UNREAD_TAIL =
   'Nothing to answer: the lead did not read its notice in 30 minutes, so the Warden is telling you.';
 
-/** The same report as a quiet notice for the owner, when nobody leads the ferret: one line, and the rest as the reason. */
+/** What went wrong, as a title predicate after the ferret's name (at most 27 characters, so the title fits in 50). */
+const OWNER_PREDICATE: Readonly<Record<Exclude<LeadCauseKind, 'ci_wait' | 'spend_cap'>, string>> = {
+  tool_loop: 'seems stuck in a loop',
+  died: 'died',
+  move_rejected: 'was not moved',
+  cannot_move: 'could not be moved',
+  unanswered: 'does not answer',
+  finished: 'looked done and stopped',
+  prompt_stuck: 'is waiting for permission',
+  stop_unfinished: 'was stopped but still runs',
+  slow_start: 'is slow to start',
+};
+
+/** The owner's title for a report of this kind: the ferret by callsign and what went wrong, never its id; a report about a login or a check names neither. */
+export function ownerTitleOf(kind: LeadCauseKind, name: string | undefined): string {
+  if (kind === 'ci_wait') return 'A check looks stuck';
+  if (kind === 'spend_cap') return 'A login hit its spend limit';
+  return `${ferretInTitle(name)} ${OWNER_PREDICATE[kind]}`;
+}
+
+const leadOwnerTitle = (report: LeadReport): string => ownerTitleOf(report.kind, report.ferret.name);
+
+/** The line that opens the options in an owner notice's reason. */
+const OPTIONS_MARK = 'You can:';
+
+/**
+ * A report's reason as the owner notice stored it, read back: the cause (the line just before `You can:`, which is the reason in
+ * an older report too, where it was the first line), and the options without their numbers. A text that holds no options gives the
+ * first line as the cause and no options.
+ */
+export function readOwnerReason(why: string): { readonly cause: string; readonly options: readonly string[] } {
+  const lines = why.split('\n');
+  const at = lines.indexOf(OPTIONS_MARK);
+  if (at < 0) return { cause: lines[0] ?? '', options: [] };
+  const tail = new Set([NO_LEAD_TAIL, UNREAD_TAIL]);
+  const options = lines
+    .slice(at + 1)
+    .filter(line => !tail.has(line) && /^\d+\. /u.test(line))
+    .map(line => line.replace(/^\d+\. /u, ''));
+  return { cause: lines[Math.max(at - 1, 0)] ?? '', options };
+}
+
+/**
+ * The same report as a quiet notice for the owner, when nobody leads the ferret: a short title, then what happened as the first line
+ * of the reason (the card cuts it at a word) and the rest, one point per line, after it.
+ */
 export function leadOwnerNotice(report: LeadReport): OwnerNoticeText {
-  if (report.kind === 'tool_loop') return fitOwnerNotice({ subject: report.happened, why: report.happened });
+  const subject = leadOwnerTitle(report);
+  if (report.kind === 'tool_loop') return fitOwnerNotice({ subject, why: report.happened });
   return fitOwnerNotice({
-    subject: report.happened,
+    subject,
     why: [
+      ...(report.ownerLine === undefined ? [] : [report.ownerLine]),
+      report.happened,
       report.why,
       'You can:',
       ...report.options.map((option, index) => optionLine(option, index + 1)),

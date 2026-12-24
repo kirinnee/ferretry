@@ -7,6 +7,7 @@ import { spendHeldReason } from '../lib/revive-spend.ts';
 import { reviveEventsOf, wardenFleetSession } from '../fleet.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
 import { WardenReviveService } from '../lib/revive-service.ts';
+import { reviveNoticeWords } from '../lib/revive-notice.ts';
 import { type WardenContext, type WardenBindings, scalars } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
@@ -66,9 +67,12 @@ function register({
       await machineNotices.raiseOrUpdate(
         'warden-boot-recovery-unreadable',
         {
-          subject: 'Warden cannot read its boot recovery ledger',
-          why: 'Boot recovery is paused. Core retains new restart recoveries; ordinary crash revival continues.',
-          howToResolve: 'Check boot-recovery.json in Warden state and repair the unreadable file.',
+          title: 'Warden cannot read its restart notes',
+          subject: 'The file that records which ferrets to bring back after a restart cannot be read.',
+          why: 'Some ferrets may stay stopped after a restart. Have a look at them.',
+          context:
+            'The Warden cannot bring back the ferrets from its notes until it can read them.\nFerrets that crash are still brought back.\nThe file is `boot-recovery.json` in Warden’s state folder.',
+          howToResolve: 'Repair or remove the unreadable `boot-recovery.json` in Warden’s state folder.',
         },
         ['boot-recovery'],
       );
@@ -103,27 +107,17 @@ function register({
     notifyOwner: async notice => {
       // The breaker's one notice lands on the ferret that tripped it, as a plain notification (today's); a ferret left
       // dead at the hourly cap gets the same kind of notice, one per ferret per hour.
-      await agenda.notice(
-        notice.sessionId,
-        notice.kind === 'cap'
-          ? {
-              sourceRef: 'warden-revive-cap',
-              subject: await maskedRedactor(kernel.redaction).batch(
-                async scrub => await scrub.text(`${notice.title}: ${notice.subject}`),
-              ),
-              why: notice.why,
-              context: 'Auto-revive left one ferret stopped after it died four times in an hour.',
-              howToResolve: 'Nothing to answer. Look at why it keeps dying, then resume it yourself.',
-            }
-          : {
-              sourceRef: 'warden-revive-breaker',
-              subject: `${notice.title}: ${notice.subject}`,
-              why: notice.why,
-              context: 'Auto-revive paused itself after revived sessions kept dying.',
-              howToResolve:
-                'Nothing to answer. Look at why sessions keep dying; revives resume by themselves after the pause.',
-            },
-      );
+      const name = (await ferrets.get(notice.sessionId as FerretId).catch(() => undefined))?.name;
+      const words = reviveNoticeWords(notice, name);
+      const mask = async (text: string): Promise<string> =>
+        await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(text));
+      await agenda.notice(notice.sessionId, {
+        sourceRef: notice.kind === 'cap' ? 'warden-revive-cap' : 'warden-revive-breaker',
+        subject: await mask(words.subject),
+        why: await mask(words.why),
+        context: await mask(words.context),
+        howToResolve: words.howToResolve,
+      });
     },
     journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },
     lead: async request => await late.leadTeller.tell(request),

@@ -7,6 +7,7 @@ import {
   LoginsPort,
   LoginsUsedBy,
   MISSING_TOOL_SLOT,
+  ModelsChanged,
   REMOVE_IN_USE_SLOT,
   WORKS_WITH_SLOT,
 } from '@ferretry/plugin-logins/contract';
@@ -517,7 +518,8 @@ export default definePlugin({
     // An ended Codex ferret's runtime has its app-server pair stopped, and a Codex that could not start offline says so.
     // A login switched off or on moves the disable-until timer (docs/disabling.md).
     // A login its spend budget starts or stops holding is published unavailable or runnable again (docs/budgets.md).
-    subscribes: [FerretsChanged, LoginChanged, LoginPaused, LoginResumed],
+    // Other model catalogs in effect: what each runtime offers and is launched with is published again (docs/model-catalog.md).
+    subscribes: [FerretsChanged, LoginChanged, LoginPaused, LoginResumed, ModelsChanged],
     // `items` stays empty: it lists items this package SHIPS. Runtimes are items the owner (or a catalog) installs.
   },
 

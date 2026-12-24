@@ -32,12 +32,12 @@ describe('connections manifest', () => {
     expect(manifest.hooks.takes.some(take => take.hook.name === 'doctor.checks')).toBe(true);
   });
   test('R225 first run has no carrier chooser: Connections offers a machine tab and a status panel, nothing on the onboarding rail', () => {
-    // What Connections contributes to any screen: one settings tab (a machine already paired), one status panel and a device-level Connection panel.
+    // What Connections contributes to any screen: one settings tab (a machine already paired), one first-page fact and a device-level Connection panel.
     expect(manifest.ui.settings).toHaveLength(1);
     expect(manifest.ui.settings[0]).toMatchObject({ id: 'connection' });
     // The status panel, and this device's own Connection panel (device settings: no machine needed to change the carrier).
     expect(manifest.ui.panels.map(panel => `${panel.slot}:${panel.id}`)).toEqual([
-      'daemon.status:carrier',
+      'home.foot:connection-foot',
       'device.settings:connection',
     ]);
     expect(JSON.stringify(manifest.ui)).not.toMatch(/onboarding|first-run|setup/iu);

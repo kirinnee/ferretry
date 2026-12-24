@@ -19,6 +19,10 @@ export default implementDaemon(manifest, {
       clock: kernel.clock,
       events: kernel.events,
       log: kernel.log,
+      client: {
+        name: kernel.identity.binaries.client,
+        find: async (name, directories) => await kernel.paths.which(name, { directories }),
+      },
     });
     const source: LaunchPartSource = { parts: async spec => await service.launchParts(spec.runtime) };
     return {
