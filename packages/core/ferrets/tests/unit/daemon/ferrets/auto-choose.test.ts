@@ -192,7 +192,7 @@ describe('a start that asked Ferretry to choose', () => {
       await no.service.start(request(), PERSON_ORIGIN),
       (async () => {
         const pending = late.service.start(request(), PERSON_ORIGIN);
-        await Promise.resolve();
+        await new Promise(resolve => setTimeout(resolve, 20));
         clock.advance(RUNTIME_START_DEADLINE_MS);
         return await pending;
       })(),

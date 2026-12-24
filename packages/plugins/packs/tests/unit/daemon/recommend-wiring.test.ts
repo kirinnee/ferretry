@@ -147,7 +147,7 @@ describe('packs.yaml decision and jev.usdPerDay change no recommendation', () =>
 
 describe('fy recommend and fy guide on the real ports', () => {
   test('POST /v1/pack/recommend lists every usable model with its start command, and what to try first', async () => {
-    const { h } = await host();
+    const { h } = await host({ config: { 'packs.yaml': { routing: { prompt: 'Opus for everything I do.' } } } });
 
     const response = await h.request('POST', '/v1/pack/recommend', { body: {} });
 
