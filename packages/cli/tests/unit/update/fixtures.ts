@@ -2,6 +2,8 @@ import type { Health } from '@ferretry/kernel/contract';
 import { type DaemonUpdateView, DaemonUpdateViewSchema, type InstallFacts } from '@ferretry/plugin-updates/contract';
 import type { InstalledDaemonBinary } from '../../../src/lib/update/machine.ts';
 import type { CommandOutcome } from '../../../src/lib/update/machine.ts';
+import type { DaemonStartHandle } from '../../../src/lib/daemon/ports.ts';
+import type { RecordedBind } from '../../../src/lib/daemon/restart-bind.ts';
 import type { UpdateActivity, UpdateObserver } from '../../../src/lib/update/activity.ts';
 import type {
   IDaemonUpdateViewPort,
@@ -304,12 +306,42 @@ export class FakeLifecycle implements IUpdateLifecyclePort {
   }
 
   readonly restarts: (number | undefined)[] = [];
+  /** The address each restart was told to return to (`undefined` for an ordinary one). */
+  readonly returns: (RecordedBind | undefined)[] = [];
+  /** The address of the daemon that serves, as the first restart reads it inside its claim. */
+  incumbentBind: RecordedBind | undefined;
+  /** The pid of the daemon that serves now; absent: the pid the saved address names. */
+  servingPid: number | undefined;
+  /** ANOTHER home's daemon answering the general lookup (the fallback address) while ours is down. */
+  foreign: { readonly version: string; readonly pid: number } | undefined;
+  /** The first restart stops the daemon and then fails to start the new one. */
+  failFirstRestart: Error | undefined;
+  /** What each look for the serving build was told: the process launched, and the saved address asked at. */
+  readonly probes: { launched: DaemonStartHandle | undefined; at: RecordedBind | undefined }[] = [];
+  /** The line a restart that moved the port says once it ran there. */
+  movedLine: string | undefined;
 
-  restart(options?: { readonly ferretsKeepRunning?: number }): Promise<void> {
+  movedFrom(): Promise<string | undefined> {
+    return Promise.resolve(this.movedLine);
+  }
+
+  restart(options?: {
+    readonly ferretsKeepRunning?: number;
+    readonly returnTo?: RecordedBind;
+    readonly onIncumbent?: (bind: RecordedBind | undefined) => void;
+  }): Promise<DaemonStartHandle | undefined> {
     this.restarts.push(options?.ferretsKeepRunning);
+    this.returns.push(options?.returnTo);
     this.host.trail.push('restart');
+    options?.onIncumbent?.(this.incumbentBind);
+    if (this.failFirstRestart !== undefined) {
+      const failure = this.failFirstRestart;
+      this.failFirstRestart = undefined;
+      this.host.running = undefined;
+      return Promise.reject(failure);
+    }
     this.host.bringUp();
-    return Promise.resolve();
+    return Promise.resolve({ pid: 5000 + this.restarts.length });
   }
 
   installAt(path: string): Promise<void> {
@@ -323,8 +355,23 @@ export class FakeLifecycle implements IUpdateLifecyclePort {
     return Promise.resolve(this.stale);
   }
 
-  probe(): Promise<Health | undefined> {
-    return Promise.resolve(this.host.running === undefined ? undefined : health({ version: this.host.running }));
+  probe(
+    launched?: DaemonStartHandle,
+    at?: RecordedBind,
+  ): Promise<(Health & { readonly pid?: number | undefined }) | undefined> {
+    this.probes.push({ launched, at });
+    if (this.host.running !== undefined)
+      return Promise.resolve({
+        ...health({ version: this.host.running }),
+        pid: this.servingPid ?? this.incumbentBind?.pid,
+      });
+    // Ours is down: the general lookup falls back to the default address, where another home's daemon may answer;
+    // an ask at the saved address finds nothing there.
+    return Promise.resolve(
+      at === undefined && this.foreign !== undefined
+        ? { ...health({ version: this.foreign.version }), pid: this.foreign.pid }
+        : undefined,
+    );
   }
 }
 

@@ -1,4 +1,5 @@
 import { describe, it } from 'bun:test';
+import { HOSTED_APP_ORIGIN } from '../../../../contract/index.ts';
 import type { BrowserPushSubscription } from '../../../../daemon/lib/wire.ts';
 import should from 'should';
 import { WebPushFetchTransport } from '../../../../daemon/adapters/push/web-push-transport.ts';
@@ -192,7 +193,7 @@ describe('WebPushFetchTransport', () => {
       // another service on the same host.
       aud: 'https://fcm.googleapis.com',
       exp: 1_780_000_000 + 12 * 60 * 60,
-      sub: 'https://ferretry.pages.dev',
+      sub: HOSTED_APP_ORIGIN,
     });
     should(
       await crypto.subtle.verify(

@@ -33,6 +33,8 @@ export interface FreshDaemon {
     method: string,
     route: string,
     body?: unknown,
+    /** The request's own id, where a route ties it to one in the body (a message's `sendId`). */
+    requestId?: string,
   ) => Promise<{ status: number; text: string; json: any }>;
   readonly stop: () => Promise<void>;
   /**
@@ -49,10 +51,17 @@ export interface FreshDaemonOptions {
   /** No Claude Code on the machine at all (no `claude` on PATH, none named to the daemon): a machine whose only AI tool is the built-in agent. */
   readonly withoutClaude?: boolean;
   /**
+   * Codex is on the machine: a stand-in `codex` that prints the home it was given and that home's sign-in, and signs in when asked to
+   * `made-up-sign-in`. `signed-in` has a synthetic `~/.codex/auth.json`; `never-started` has no `~/.codex` at all.
+   */
+  readonly codex?: 'signed-in' | 'never-started';
+  /**
    * The daemon runs from an installed layout: its executable is named `fyd` and the `fy` client (this script's text) sits BESIDE it, the one
    * place the daemon trusts a client from (`bindProgram`). The built-in agent is launched through that client (`fy acp`).
    */
   readonly clientBesideDaemon?: string;
+  /** When the housekeeping jobs may begin, in seconds after the start (default: an hour, so never within a test). */
+  readonly backgroundDelaySeconds?: number;
   /** Where a port comes from; a test swaps it to hand out a port that is taken, to prove the start is repeated on a fresh one. */
   readonly pick?: () => Promise<number> | number;
   /** Runs once the folders exist and BEFORE the daemon starts: files a machine already had (a built shell, say). */
@@ -90,6 +99,26 @@ async function startOnPort(options: FreshDaemonOptions, port: number): Promise<F
   if (options.withoutClaude !== true) {
     await copyFile(FAKE_CLAUDE, path.join(bin, 'claude'));
     await chmod(path.join(bin, 'claude'), 0o755);
+  }
+  if (options.codex !== undefined) {
+    await writeFile(
+      path.join(bin, 'codex'),
+      [
+        '#!/bin/sh',
+        '[ "$1" = --version ] && { echo "codex-cli 0.170.0"; exit 0; }',
+        'echo "home=$CODEX_HOME"',
+        'for word in "$@"; do [ "$word" = made-up-sign-in ] && echo signed-in-through-the-link >"$CODEX_HOME/auth.json"; done',
+        '[ ! -e "$CODEX_HOME/auth.json" ] || cat "$CODEX_HOME/auth.json"',
+        '',
+      ].join('\n'),
+      { mode: 0o755 },
+    );
+  }
+  if (options.codex === 'signed-in') {
+    await mkdir(path.join(userHome, '.codex'), { recursive: true });
+    await writeFile(path.join(userHome, '.codex', 'auth.json'), '{"tokens":{"account_id":"made-up-account"}}\n', {
+      mode: 0o600,
+    });
   }
   for (const tool of ['git', 'tmux']) {
     const found = Bun.which(tool);
@@ -148,7 +177,7 @@ async function startOnPort(options: FreshDaemonOptions, port: number): Promise<F
         FY_LOCAL_MODELS: 'off',
         FY_RELAY_DIRECTORY_ORIGIN: 'off',
         FY_UPDATE_CHECK: 'off',
-        FYD_BACKGROUND_DELAY_SECONDS: '3600',
+        FYD_BACKGROUND_DELAY_SECONDS: String(options.backgroundDelaySeconds ?? 3600),
         ...launch.env,
       },
       stdout: 'pipe',
@@ -237,13 +266,13 @@ async function startOnPort(options: FreshDaemonOptions, port: number): Promise<F
     logs: () => logs,
     stop,
     restart,
-    call: async (method, route, body) => {
+    call: async (method, route, body, requestId = crypto.randomUUID()) => {
       const response = await fetch(`${url}${route}`, {
         method,
         headers: {
           authorization: `Bearer ${admin}`,
           'content-type': 'application/json',
-          'x-fy-request-id': crypto.randomUUID(),
+          'x-fy-request-id': requestId,
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });

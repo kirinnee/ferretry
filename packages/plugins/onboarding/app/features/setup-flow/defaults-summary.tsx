@@ -80,6 +80,9 @@ const WORDS: Readonly<Record<string, Words>> = {
   },
 };
 
+/** What a default is called in words, wherever it is named; undefined for a step that is none. */
+export const defaultName = (key: string): string | undefined => WORDS[key]?.name;
+
 /** The one default with real authority is listed first. */
 const FIRST = 'onboarding.permissions';
 

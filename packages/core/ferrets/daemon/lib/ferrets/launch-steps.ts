@@ -7,7 +7,7 @@
  * pane it opens (the conversation lease is the built-in innermost one; see `conversation-lease-guard.ts`).
  */
 import { err, ok, type Result } from '@ferretry/std';
-import type { FencedPath, FerretId, FerretRecord, StartFailure } from '../../../contract/index.ts';
+import type { FerretId, FerretRecord, StartFailure } from '../../../contract/index.ts';
 
 /** A guard's answer. It can never invent another failure code (no `harness_unavailable`, `login_unavailable`...). */
 export type GuardVerdict =
@@ -55,10 +55,12 @@ export interface SessionStore {
   /** The ONE variable the pane is handed. `FY_*`, distinct from every other store's, never one of {@link RESERVED_PANE_VARIABLES}. */
   readonly variable: `FY_${string}`;
   /**
-   * Where the pane's file or folder is, made if missing. A throw or `undefined`: the variable is not set and the launch
-   * goes on, because a ferret without one of these is still a ferret (never a refusal).
+   * Where the pane's file or folder is (or the home it belongs to), made if missing. A throw or `undefined`: the variable is
+   * not set and the launch goes on, because a ferret without one of these is still a ferret; {@link unlocated} is the exception.
    */
-  readonly locate: (ferret: FerretId) => Promise<FencedPath | undefined>;
+  readonly locate: (ferret: FerretId) => Promise<string | undefined>;
+  /** Given: a throw of {@link locate} refuses the launch with this sentence, because the pane may not run without the variable. */
+  readonly unlocated?: string;
 }
 
 /** What the service reads: the lists a launch asks, and whether the features have finished adding to them. */
@@ -141,18 +143,23 @@ export class LaunchStepRegistry implements LaunchSteps, LaunchStepRegistrar {
 
 /**
  * The variable each store names for `ferret`, asked in registration order (so any side effect of locating, a folder made,
- * happens in that order). A store that throws or answers nothing sets no variable and never stops the rest.
+ * happens in that order). A store that throws or answers nothing sets no variable and never stops the rest, unless it names
+ * the sentence that refuses the launch (`unlocated`); the error itself is never quoted.
  */
 export async function paneVariables(
   stores: readonly SessionStore[],
   ferret: FerretId,
-): Promise<Readonly<Record<string, string>>> {
+): Promise<Result<Readonly<Record<string, string>>, string>> {
   const variables: Record<string, string> = {};
   for (const store of stores) {
-    const found = await store.locate(ferret).catch(() => undefined);
-    if (found !== undefined) variables[store.variable] = found;
+    try {
+      const found = await store.locate(ferret);
+      if (found !== undefined) variables[store.variable] = found;
+    } catch {
+      if (store.unlocated !== undefined) return err(store.unlocated);
+    }
   }
-  return variables;
+  return ok(variables);
 }
 
 /** Fixed sentences: a guard that throws is never quoted (its text could carry a path or a secret). */

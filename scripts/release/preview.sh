@@ -95,6 +95,12 @@ This page's files are replaced when the app of a newer green build of \`rebuild/
 curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/download/${PREVIEW_TAG}/install.sh | CHANNEL=preview sh
 \`\`\`
 
+On an Ubuntu desktop, which has no \`curl\`:
+
+\`\`\`bash
+wget -nv -O- https://github.com/kirinnee/ferretry/releases/download/${PREVIEW_TAG}/install.sh | CHANNEL=preview sh
+\`\`\`
+
 ${ACCEPTED_FIELD}: ${sha}
 EOT
 }

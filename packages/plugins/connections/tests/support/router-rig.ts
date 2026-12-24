@@ -8,6 +8,7 @@ import { connector, fakeDeviceClaims, WebCryptoRelayCrypto } from '@ferretry/app
 import type { BrowserSocket } from '../../app/adapters/browser-relay-dial.ts';
 import { CarrierRouter, type CarrierRouterDependencies } from '../../app/carriers/router.ts';
 import type { CarrierPreference } from '../../app/lib/carrier-preference.ts';
+import { busyRetryDelayMs } from '../../app/lib/keepalive-timing.ts';
 import { BrowserNetwork, HandTimers, type ScriptedHost } from './browser-network.ts';
 import { type KernelFixture, kernelFixture } from './kernel-session.ts';
 
@@ -94,9 +95,12 @@ export const promptRedials = (timers: HandTimers): Partial<CarrierRouterDependen
 
 /**
  * For a suite that is not about the retry itself: a refused-full leg's waits (with no jitter spread — `random` is
- * fixed at 0.5, so exactly 375, 750, 1500 and 3000 ms) pass at once, and every other timer stays in hand.
+ * fixed, at 0.5 exactly 375, 750, 1500 and 3000 ms) pass at once, and every other timer stays in hand.
  */
-export const promptBusyRetries = (timers: HandTimers): Partial<CarrierRouterDependencies> => ({
-  random: () => 0.5,
-  after: (ms, run) => ([375, 750, 1_500, 3_000].includes(ms) ? void setTimeout(run, 0) : timers.after(ms, run)),
-});
+export const promptBusyRetries = (timers: HandTimers, random = 0.5): Partial<CarrierRouterDependencies> => {
+  const waits = [0, 1, 2, 3].map(retry => busyRetryDelayMs(retry, random));
+  return {
+    random: () => random,
+    after: (ms, run) => (waits.includes(ms) ? void setTimeout(run, 0) : timers.after(ms, run)),
+  };
+};
