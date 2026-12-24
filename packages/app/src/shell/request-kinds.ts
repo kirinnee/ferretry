@@ -41,6 +41,8 @@ export interface RequestCard {
   readonly staleAfterMs?: number;
   /** Looks at the card's target again (the daemon re-observes a stale one); the host reads the list again after. */
   readonly observe?: () => Promise<void>;
+  /** Once done, the card leaves by itself after this many ms when nothing else waits. Absent: it stays until it is closed. */
+  readonly leaveAfterMs?: number;
   /** Draws the card (an `embedded` form; the host draws the dialog around it). */
   readonly render: (hooks: RequestCardHooks) => ReactNode;
 }

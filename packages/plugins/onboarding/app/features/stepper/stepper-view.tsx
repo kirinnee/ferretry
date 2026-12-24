@@ -62,7 +62,8 @@ export function StepperView({ steps, action, onDismiss, onSkip }: StepperViewPro
       className="mx-auto mt-2 w-full max-w-[1320px] min-w-0 rounded-panel border border-border-strong bg-surface-2 px-panel py-2"
       data-first-run-stepper={finished ? 'done' : 'open'}
     >
-      <LivingBackground fill="parent" />
+      {/* the breathing dots the owner asked for; the drifting glow read as a grey smudge behind the title */}
+      <LivingBackground fill="parent" glow={false} />
       <div className="flex min-h-9 min-w-0 items-center justify-between gap-2">
         <h2 id="first-run-stepper-heading" className="m-0 text-row font-semibold text-fg">
           {finished ? 'This machine is set up' : 'Get this machine ready'}

@@ -32,18 +32,20 @@ describe('the Codex compaction prompt', () => {
   });
 });
 
-describe('the Codex launch argv carries the compaction prompt', () => {
-  test('as one -c compact_prompt override, a TOML string with the newlines escaped', () => {
-    const argv = buildCodexLaunchArgv({ executable: 'codex', compactPrompt: CODEX_COMPACT_PROMPT });
-    expect(argv).toEqual(['codex', '-c', `compact_prompt=${tomlString(CODEX_COMPACT_PROMPT)}`]);
-    expect(argv[2]).not.toContain('\n');
+describe('the Codex launch argv names the file of the compaction prompt', () => {
+  test('as a TOML string, after an empty text that takes any other layer’s own prompt away', () => {
+    const argv = buildCodexLaunchArgv({ executable: 'codex', compactPromptFile: '/h/a "b"/p.md' });
+    expect(argv).toEqual([
+      ...['codex', '-c', 'compact_prompt=""'],
+      ...['-c', `experimental_compact_prompt_file=${tomlString('/h/a "b"/p.md')}`],
+    ]);
   });
 
   test('before the launch’s own flags, and next to the trigger', () => {
     const argv = buildCodexLaunchArgv({
       executable: 'codex',
       compactAt: 1000,
-      compactPrompt: 'p',
+      compactPromptFile: '/p',
       harnessFlags: ['--sandbox=workspace-write'],
     });
     expect(argv).toEqual([
@@ -51,7 +53,9 @@ describe('the Codex launch argv carries the compaction prompt', () => {
       '-c',
       'model_auto_compact_token_limit=1000',
       '-c',
-      'compact_prompt="p"',
+      'compact_prompt=""',
+      '-c',
+      'experimental_compact_prompt_file="/p"',
       '--sandbox=workspace-write',
     ]);
   });
@@ -63,14 +67,15 @@ describe('the Codex launch argv carries the compaction prompt', () => {
 
 /** The prompt's two tails before the work switch moved Board's lines out (the base wording, Board on). */
 const BASE_KEEP =
-  'When you summarise this conversation, keep: your assignment and how far you are; your task id and its status (now, done so far, next); your open agenda item ids; every message you still owe a reply to and who sent it; and the branch and PR links you own. After the compaction you will be told to read the assignment, the task, the agenda and the owed messages again, so the summary must name where each one is.';
+  'When you summarise this conversation, keep: your assignment and how far you are; your task id and its status (now, done so far, next); your topic ids and open agenda item ids; every message you still owe a reply to and who sent it; and the branch and PR links you own. After the compaction you will be told to read the assignment, the task, the agenda and the owed messages again, so the summary must name where each one is.';
 const BASE_REABSORB = [
   `You were just compacted, so part of your earlier context is gone. This is session ${SESSION}.`,
   'Before you continue, take back in everything you still owe:',
   `1. Your assignment: read your first turn again with \`fy logs ${SESSION} --turn 1\`; it names the turn file to read and follow.`,
   '2. Your board task, if you have one: `fy task show <task id>` (add --yaml for the editable form); if you do not know the id, `fy board status` says whether the board is on.',
-  '3. Your open agenda items: `fy agenda ls`, then `fy agenda show <id>` for each.',
-  `4. Messages you still owe a reply to: \`fy transcript ${SESSION} --tail\`, then answer with \`fy reply <id> <text>\`.`,
+  '3. Your topics, if you have any: `fy agenda all` prints them with every open item on one page; `fy topic ls` marks yours; `fy topic show <id>` for each of yours, `fy topic agenda show <id>` for each item.',
+  '4. Your other open agenda items: `fy agenda ls`, then `fy agenda show <id>` for each.',
+  `5. Messages you still owe a reply to: \`fy transcript ${SESSION} --tail\`, then answer with \`fy reply <id> <text>\`.`,
   'Then carry on with your next step. Do not ask the owner for what your assignment or agenda already says.',
 ].join('\n');
 
@@ -96,6 +101,6 @@ describe('the Codex compaction prompt, with the work switch on and off', () => {
   test('with Board off (no part) it is core’s alone and names no task or board verb', () => {
     expect(codexCompactPrompt(SESSION)).toBe(CODEX_COMPACT_PROMPT);
     expect(CODEX_COMPACT_PROMPT).not.toMatch(/\bfy (?:task|board)\b/u);
-    expect(CODEX_COMPACT_PROMPT).toContain('3. Messages you still owe');
+    expect(CODEX_COMPACT_PROMPT).toContain('4. Messages you still owe');
   });
 });

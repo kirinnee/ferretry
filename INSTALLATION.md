@@ -268,7 +268,9 @@ answering for the state home that the service manager did not start — typicall
 spawned before the first `fy daemon install` — holds the state home's lock, so the manager's own
 daemon exits at once (systemd marks the unit `failed`, status 78) while the stray serves unsupervised.
 
-`fy daemon status` reports that as serving **outside** systemd or launchd and names the remedy.
+`fy daemon status` reports that as serving **outside** systemd or launchd and names the remedy. A daemon that
+another systemd user unit of this same home holds (one you wrote yourself) is named with that unit and is not
+reported as outside.
 `install`, `start`, `restart` and `stop` hand it over: they stop the stray the way a direct child is
 stopped (only once it is proved to hold this state home's lock) and then let the manager own the
 daemon. On systemd, `fy daemon restart` is one `systemctl --user restart` after rewriting the unit.
@@ -344,6 +346,27 @@ curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v5-preview/ins
 It prints the commit it installed. It is **unsigned** (checksums only) and does not update itself: run the command again to take the next build.
 It is never GitHub's "latest", so no Ferretry 4 machine, package manager or updater is offered it, and it touches no Homebrew cask, apt or yum
 package. Use a fresh machine: nothing carries over from 4.x. The design is [docs/updating.md](docs/updating.md#the-rolling-preview-build).
+
+### The real 5.0 by Nix (Linux and Apple silicon)
+
+For real use of 5.0 today, not for testing: an empty machine, passkey on, `~/.ferretry` as usual.
+The output is defined for `x86_64-linux`, `aarch64-linux` and `aarch64-darwin`. It has been built and run on Intel Linux only; the other two are
+defined, not tried, until somebody has seen them work.
+
+```bash
+nix profile install github:kirinnee/ferretry/rebuild/preview#v5
+```
+
+- Nix needs its `nix-command` and `flakes` features switched on for this line to work.
+- Use the branch `rebuild/preview`, not `rebuild/5.0-after`: the live app is built from this branch, a few minutes after each move of it, and
+  the app refuses a daemon whose plugin contracts differ, so a daemon built from any other commit may not be able to talk to it.
+
+- `#v5` is the same build as the test build `#preview` (the same hosted app), **without** the test switch.
+  The test build turns the passkey off, keeps pairing codes for two hours and starts only with `FY_PREVIEW_INSTANCE=1`; this one does none of that.
+- Do not use plain `github:kirinnee/ferretry` yet: it still links to the version 4 app, which cannot talk to a 5.0 daemon.
+- `#v5` keeps existing: if a tree has no preview app, `#v5` is the production build, so the name `#v5` keeps working.
+- **fy daemon update cannot update an install that follows a branch: it compares release numbers and does not see new commits, and it refuses a branch as a source.**
+- How this machine updates, and how it moves to the main branch later: _the command is not written here yet; it follows from the test run, see [docs/updating.md](docs/updating.md#the-real-50-by-nix)._
 
 ## Daemon credential
 

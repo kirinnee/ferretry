@@ -230,8 +230,8 @@ A ferret may read only its own and its helpers' answer, as for every move route.
 offers no comparison, has no record for the ferret (launched before this, or its record could not be written),
 or cannot read it answers `{ current: true, reasons: [] }`: nothing to say, so no Restart is offered on it.
 
-**Info › Runtime › Instructions** says what the running process was told: which Ferretry sections of its
-appended system prompt it carries (the tools, the settings rules, the Notify rule, the Board rules, and each of Hypermedia, Pack mode, Agenda mode and
+**Info › Runtime › Instructions** says what the running process was told: which Ferretry sections its launch put into
+its instruction file (`CLAUDE.md`, `AGENTS.md`) it carries (the tools, the settings rules, the Notify rule, the Board rules, and each of Hypermedia, Pack mode, Agenda mode and
 Learning whose switch was on) with each one's size, its mode, and whether it may ask the owner a question.
 It reads `state.launchInstructions` (`SessionLaunchInstructionsSchema`), which the daemon records from the
 environment each pane is launched with — at every start, restart and revive — so a switch flipped since
@@ -281,6 +281,52 @@ snapshot reads the words through `instructionText`, and `fyd` answers it from `p
 words. A declaration without that map reaches no ferret, and a file the map cannot read is left out rather than guessed.
 `scripts/gen/tests/instruction-texts.test.ts` pins it over the real workspace.
 
+### Ferretry's own rules
+
+The words Ferretry itself tells every ferret stand as `instruction` launch parts, written into every harness home like a plugin's
+rule (Claude's `CLAUDE.md`, Codex's `AGENTS.md`). They once stood only in a runtime's wrapper file, which a 5.0 launch never runs
+(the harness program is started directly), so no ferret held them. The words stay where they were, in
+`packages/plugins/runtimes/daemon/lib/account/fixed-layer.ts`: the wrapper and the launch read the same constants, so a rule is
+changed in one place. Runtimes' source (`lib/own-rules.ts`) answers in an `after` step, once every other source has said its
+switches (`LaunchPartSource.after`, Ferrets), and reads them as the wrapper did: the last `env` part wins, a switch nobody set is off.
+
+| Section (part id)                                                        | Said to                                                        | Switch                                        |
+| ------------------------------------------------------------------------ | -------------------------------------------------------------- | --------------------------------------------- |
+| Ferretry tools (`ferretry-tools`)                                        | every ferret                                                   | always                                        |
+| Ferretry settings files (`ferretry-settings`)                            | every ferret                                                   | always                                        |
+| Sub-ferret: report to your lead, never the owner (`ferretry-sub-ferret`) | a helper (role `helper`, or any ferret with a parent)          | the record                                    |
+| Browser (`ferretry-browser`)                                             | every ferret; the words follow the stealth switch              | `FY_BROWSER_STEALTH` (`1`: the stealth words) |
+| Hypermedia (`ferretry-hypermedia`)                                       | a ferret whose switch is `1`; an interactive ferret by default | `FY_HYPERMEDIA`                               |
+| Pack mode (`ferretry-pack`), with the routing line                       | a ferret whose switch is `1`                                   | `FY_PACK`, `FY_PACK_ROUTING`                  |
+
+- **Agenda mode has no text at launch.** Its old words taught verbs and an item shape 5.0 does not have. `FY_AGENDA` is not a
+  permission and withholds no instruction: the chat draws the ferret's agenda line, and the reminder at the end of a turn says to raise
+  an item (on) or send a notice (off). The rules for asking are the Asks instructions (`asks.md`, `notify.md`), which reach a lead
+  whatever the switch says. `fy instructions` says this on the Agenda line, and tells a helper (`FY_SUB_FERRET=1`): "not for a helper;
+  report to your lead". A new section added to the wrapper's lists must be said here or named in
+  `NOT_SAID_AT_LAUNCH`: the launch test walks both lists.
+- **Order**: every plugin's instruction files first (they are in the launch's own list), then Ferretry's own sections (contribution order 20),
+  then the other plugins' parts (the default, 50), and the person's profile rules LAST (90). Only the last place is a promise: a
+  plugin's rule file may stand before Ferretry's own sections, because all of them are Ferretry's words. Nothing is said twice: the
+  wrapper's copy of these words is not on any launch.
+- **By file only, never by command line.** No rule text of Ferretry's or the person's stands in a harness's argv (Claude's
+  `CLAUDE.md`, Codex's `AGENTS.md`); everybody on the machine can read an argv. A launch test over a real daemon (Claude Code) and the
+  real-Codex test read the whole command line of every launch through a shim and find no sentence of any section in it. The one
+  value that is text and stays an environment variable is the Pack routing line (`FY_PACK_ROUTING`, readable by the same user only); its
+  words are also in the home file.
+- **Never silent when a rule is missing.** If Ferretry's own rules cannot be worked out (or take longer than 5 s), the ferret still starts,
+  its home holds a part `ferretry-rules-missing` that says so and tells it to tell the person (Restart CLI tries again), and the
+  daemon log says it. If only Pack mode's routing line cannot be worked out, Pack mode stays on, the routing line is left out, the
+  part `ferretry-pack-routing-missing` says so, and the log says it (Packs sets `FY_PACK_ROUTING_FAILED=1`).
+- **The switches are read as the pane reads them**: `env` and `shell` launch parts, the last one winning, EXCEPT that a plugin's `env` part
+  wins over a person's shell export of a `FY_*` name (the pane and this source fold the same way); a switch nobody set is off
+  (hypermedia: on for an interactive ferret).
+- **Words a Codex ferret replays after a resume** (its earlier turns hold the rules it was started with) may differ from today's files
+  until its next Restart CLI: the launch rewrites `AGENTS.md`, never the conversation already held.
+- **When a running ferret gets them**: at its next launch (a Restart CLI, a resume after a stop, a move, a revive). A ferret that is
+  running now holds what it started with.
+- The launch record names each part by id and size, never the words.
+
 ### Profile instructions: the person's own rules
 
 A profile's `contents:` may name `instructions/<name>` items (`config/instructions/<name>.yaml`). Runtimes hands every
@@ -319,7 +365,7 @@ profile (`selectedComponents`); instructions need no harness-specific form, so t
 
 ### Instructions that changed since the launch
 
-A harness reads its appended system prompt once, at launch, and neither Claude Code nor Codex can re-read
+A harness reads its instruction file (`CLAUDE.md`, `AGENTS.md`) once, at launch, and neither Claude Code nor Codex can re-read
 it mid-conversation. So a rule Ferretry tightens would otherwise reach a long-running ferret only when it
 restarted. The four sections every agent gets (the tools, the settings rules, the Notify rule and the Board rules
 ([board.md](board.md#the-board-rules)), `ALWAYS_ON_SECTIONS` in `@ferretry/fleet`) depend on nothing but the binary's name. Each launch now records
@@ -366,9 +412,9 @@ thing that can apply something, and the daemon says WHICH in words. There are ex
 
 **Never a reason: Ferretry's own instructions.** A Ferretry build rewording its prompt, adding or dropping a section, or a
 switch the live note already delivers does NOT mark a ferret, and neither does the harness's `fixed-layer` (Ferretry's
-tools and words): after an update of Ferretry no ferret shows the mark. The always-on sections still reach a running
-ferret live (the instructions-updated note above); the per-ferret ones (Hypermedia, Pack mode, Agenda mode, Learning)
-reach it at its next restart for any reason, and **Info › Runtime › Settings** still says "Running with older settings —
+tools and words): after an update of Ferretry no ferret shows the mark. No live note is made in 5.0 (`InstructionRefresh` is
+defined and nothing constructs it): every section, the always-on and the per-ferret ones (Hypermedia, Pack mode), reaches a
+running ferret at its next launch (Restart CLI) for any reason, and **Info › Runtime › Settings** still says "Running with older settings —
 Restart to apply" for every launch difference (it is a read on its own, not a mark).
 
 ### What "outdated" means
@@ -546,18 +592,23 @@ A compaction keeps a summary and drops the rest, so a ferret can lose its assign
 items and the messages it still owes a reply to. The **fixed layer** puts two more hooks into the `--settings` overlay
 (`daemon/lib/harness/compaction.ts` in the Claude Code plugin), and never in a settings entry:
 
-- `PreCompact` (manual and auto) prints what the summary must keep — assignment, agenda item ids, owed
+- `PreCompact` (manual and auto) prints what the summary must keep — assignment, topic ids, agenda item ids, owed
   messages, PR links;
 - `SessionStart` with the matcher `compact` prints, once the compaction is done, what to read again:
-  `fy logs <session> --turn 1`, `fy agenda ls` and
+  `fy logs <session> --turn 1`, `fy topic ls`, `fy topic show <id>`, `fy topic agenda show <id>`, `fy agenda ls` and
   `fy agenda show <id>`, `fy transcript <session> --tail` and `fy reply <id> <text>`. The only value it reads is
   `FY_SESSION_ID`; it prints no credential and always exits 0. Core's own words name no Board verb: the work switch (`work:` in `config/plugins.yaml`) can turn Board off. While Board is on it hands every launch (a lead's and a sub-ferret's) a `compaction` launch part in its own words (`plugins/board/daemon/lib/compaction.ts`), and the payloads then carry the task lines too: the task id and status to keep, the re-read step (`fy task show <task id>`, the editable form, `fy board status`) numbered after the assignment, and the word "task" in the re-read sentence. With Board on the payload is word for word the one before the switch; with Board off it is core's alone. The task is also in Board's own instruction (`board.md`, and `board-helper.md` for a sub-ferret) in the system prompt.
 
 Both are in the `fixed-layer` fingerprint, so a ferret launched before them reads as **Restart needed**. A Codex ferret
 gets the same two texts (written once, in `compaction-text.ts` of the Ferrets contract, with Board's lines added the same way) through Codex's own
-`-c compact_prompt=...`, which replaces Codex's summary prompt: it asks for the summary, asks it to keep the same things
-and ends it with the same re-read instructions. No hook is involved, so no `hooks.state` trust entry is needed. It is on
-the launch argv (`daemon/lib/compact-prompt.ts` in the Codex plugin), never in a settings entry.
+compaction prompt, which replaces Codex's summary prompt: it asks for the summary, asks it to keep the same things
+and ends it with the same re-read instructions. No hook is involved, so no `hooks.state` trust entry is needed. The
+text is a file in the ferret's own Codex home (`fy-compact-prompt.md`, written before every launch; `daemon/lib/compact-prompt.ts` in the
+Codex plugin). The command line only names it (`-c experimental_compact_prompt_file=...`) and carries no text of it, because everybody on
+the computer can read command lines and a search by name hits them. An empty `-c compact_prompt=""` stands beside it: Codex takes a text
+in any `config.toml`, the project's included, over a file, so without it a person's own prompt would now win where it never did.
+Codex does not start on a file that is missing, so a launch that does not find it leaves Codex's own prompt in charge and says so in the
+daemon's log. This text is in no fingerprint: a changed one reaches a running Codex ferret at its next launch and marks nothing.
 
 The model a relaunch asks for is the one the ferret is on: the CLI's own report when it is newer than the
 daemon's last decision (start, migration, or the previous relaunch) and names a model the login serves;
