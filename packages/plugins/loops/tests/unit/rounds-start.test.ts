@@ -142,6 +142,19 @@ describe('putting a task on rounds', () => {
 });
 
 describe('the request words', () => {
+  test('the refusal of the builder as reviewer names that runtime and says what to do', () => {
+    const refused = RoundStartRequestSchema.safeParse({
+      folder: '/work/x',
+      runtimes: { builder: 'claude-work', reviewers: ['claude-work'] },
+    });
+    expect(refused.success).toBe(false);
+    const message = refused.success ? '' : refused.error.issues.map(issue => issue.message).join('; ');
+    expect(message).toContain('reviewer claude-work builds already');
+    expect(message).toContain('take another runtime');
+    expect(message).toContain('fy recommend');
+    expect(message).toContain('Settings > Runtimes');
+  });
+
   test('two reviewers must be two runtimes, and none may be the builder’s', () => {
     const base = { folder: '/work/x', runtimes: { builder: 'a', reviewers: ['b', 'b'] } };
     expect(RoundStartRequestSchema.safeParse(base).success).toBe(false);

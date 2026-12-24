@@ -65,7 +65,7 @@ export const RoundRuntimesSchema = z
       context.addIssue({
         code: 'custom',
         path: ['reviewers'],
-        message: 'a reviewer may not run on the builder’s runtime: it would find what the builder did not',
+        message: `reviewer ${runtimes.builder} builds already (a reviewer may not run on the builder’s runtime: it would find what the builder did not): take another runtime for it, of another maker than the builder's if you name two (\`fy recommend\` lists the runtimes of this machine; Settings > Runtimes adds one)`,
       });
   });
 export type RoundRuntimes = z.infer<typeof RoundRuntimesSchema>;
