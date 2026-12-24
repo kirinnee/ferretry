@@ -22,7 +22,7 @@ import type { WatchFilters } from './filters.ts';
 import { endFacts } from './window-end.ts';
 import type { WindowEnds } from './window-ends.ts';
 import { countsForTick, plan, settle } from './step.ts';
-import type { UnsentWake, WatchRecord, WatchStore } from './store.ts';
+import { MAX_UNSENT_WAKES, type UnsentWake, type WatchRecord, type WatchStore } from './store.ts';
 import { pacificTime, type WakeSender, wakeMessage, wakeSendId } from './wake.ts';
 
 const WATCH_LIST_LIMIT = 200;
@@ -216,10 +216,14 @@ export class WatchTimer {
       const live = await this.deps.store.get(newest.task);
       if (live === undefined || live.state === 'stopped') continue;
       const earlier = same.length - 1;
-      const message =
-        earlier === 0
-          ? newest.message
-          : `${newest.message} ${earlier === 1 ? '1 earlier check found' : `${earlier} earlier checks found`} the same while you were away.`;
+      // The store keeps the newest MAX_UNSENT_WAKES of a watch: when it was full, older ones were dropped and N is a floor.
+      const full = waiting.filter(wake => wake.task === newest.task).length >= MAX_UNSENT_WAKES;
+      const count = full
+        ? `${earlier} or more earlier checks found`
+        : earlier === 1
+          ? '1 earlier check found'
+          : `${earlier} earlier checks found`;
+      const message = earlier === 0 ? newest.message : `${newest.message} ${count} the same while you were away.`;
       // The older ones are marked only after the newest was sent (a failed send loses none), and the newest last: a daemon that ends in between repeats at most one.
       if (!(await this.send(newest.lead as FerretId, newest.sendId, message))) continue;
       for (const wake of same) await this.deps.store.sent(wake.task, wake.tickAt);

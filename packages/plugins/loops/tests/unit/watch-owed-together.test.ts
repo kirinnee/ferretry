@@ -119,6 +119,33 @@ describe('a lead that was away is told once', () => {
     expect(owedCount(r)).toBe(0);
   });
 
+  test('a watch whose store was full says "or more": the count is a floor', async () => {
+    const r = await timerRig();
+    await r.start('F1', spec({ everySec: 60 }), true);
+    await awayFor(r, 20);
+    // 25 checks were owed, the store keeps the newest 20
+    r.script(() => ({ startedAtMs: r.time.clock.nowMs(), observation: quiet(r.time.clock, { text: 'ERROR boom' }) }));
+    r.failWake();
+    for (let i = 0; i < 5; i += 1) {
+      await r.fire();
+      r.time.advance(MIN);
+    }
+    expect(owedCount(r)).toBe(20);
+    await back(r);
+    expect(r.woke).toHaveLength(1);
+    expect(r.woke[0]?.message).toContain('19 or more earlier checks found the same while you were away.');
+  });
+
+  test('the lead changed while wakes were owed: the present lead gets the one message', async () => {
+    const r = await timerRig();
+    await r.start('F1', spec({ everySec: 60 }), true);
+    await awayFor(r, 3);
+    r.db.exec("UPDATE watches SET lead = 'new-lead' WHERE task = 'F1'");
+    await back(r);
+    expect(r.woke).toHaveLength(1);
+    expect(r.woke[0]?.lead).toBe('new-lead');
+  });
+
   test('a watch that is stopped by a later wake of the same list sends nothing of what it owed', async () => {
     const r = await timerRig();
     await r.start('F1', spec({ everySec: 60 }), true);
