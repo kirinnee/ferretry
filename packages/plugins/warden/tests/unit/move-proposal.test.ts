@@ -62,7 +62,7 @@ describe('the words of a move proposal', () => {
     // Assert
     should(words.title).equal('Move Planner to claude-b-wrapper?');
     should(words.because).equal('claude-a-wrapper hit its usage limit');
-    should(words.why).equal('Its login hit its usage limit. Yes moves it to claude-b-wrapper now.');
+    should(words.why).equal('Its login hit its usage limit. It moves to claude-b-wrapper once you approve.');
     should((words.details ?? []).join('\n')).containEql(
       'moves a ferret to another login by itself only between two logins you marked',
     );
