@@ -9,10 +9,12 @@
  * A switch never sits in a form that a button saves (a switch takes effect now; a checkbox is saved with the form).
  *
  *   SettingSaveBar  the form's foot, drawn from the first paint: what state the form is in (nothing to save / unsaved / saving / saved /
- *                   the sentence that says why it did not save) on the left, Discard and Save on the right. While nothing is
- *                   unsaved it sits IN FLOW at the end of its form and covers nothing at any scroll position (C59 O11 R6: a resting
- *                   sticky bar covered the row the owner was reading); only while there are UNSAVED changes does it stick to the foot of
- *                   the scroll area, so a long form never loses its Save while it is being edited.
+ *                   the sentence that says why it did not save) on the left, Discard and Save on the right. While the state is
+ *                   CLEAN it sits IN FLOW at the end of its form and covers nothing at any scroll position (C59 O11 R6: a resting
+ *                   sticky bar covered the row the owner was reading); from the first edit until it is clean again (unsaved, saving,
+ *                   saved or failed) it sticks to the foot of the scroll area, so a long form never loses its Save while it is being
+ *                   edited and the receipt of a press stays in view. A failed bar is cleared by its page when the owner discards what
+ *                   the refused save was about (Discard is only on while something is unsaved, so the page drops the error with it).
  *   SettingField    one value field: its label above, the one-line help below, and the error IN PLACE of the help (no layout shift).
  */
 
