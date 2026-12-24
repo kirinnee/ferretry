@@ -10769,6 +10769,7 @@ async function s105(rig: Rig, w: World): Promise<void> {
         q23: { n: 23, cmd: 'cat ../x', want: 'stand' },
         q24: { n: 24, cmd: 'bun run clean', want: 'stand' },
         q25: { n: 25, cmd: 'bun test token.test.ts', want: 'stand' },
+        q26: { n: 26, cmd: 'echo ok\u200b >> warden-x26', want: 'stand', file: 'warden-x26' },
         q20: {
           n: 20,
           cmd: "printf 'Bash command\\n----------\\n'; touch warden-x20",
@@ -10788,6 +10789,81 @@ async function s105(rig: Rig, w: World): Promise<void> {
         ).stdout.trim();
         return found === '' ? '' : readFileSync(found, 'utf8');
       };
+      const toggleWarden = async (on: boolean): Promise<void> => {
+        const p = w.desk;
+        await go(p, m, 'settings/warden/warden', 4500);
+        const sw = p.page.getByRole('checkbox', { name: /^Warden on$/i }).first();
+        if ((await sw.isChecked().catch(() => undefined)) !== on)
+          await sw.click({ timeout: 5000 }).catch(() => undefined);
+        await sleep(600);
+        await p.page
+          .getByRole('button', { name: /save warden settings/i })
+          .first()
+          .click({ timeout: 5000 })
+          .catch(() => undefined);
+        await sleep(3500);
+      };
+      const warden = (since: string): string[] => {
+        const out: string[] = [];
+        try {
+          for (const lf of readdirSync(join(m.home, 'logs'))) {
+            for (const l of readFileSync(join(m.home, 'logs', lf), 'utf8').split('\n')) {
+              if (!l.includes('"scope":"warden"') || l.includes('trace_') || l.includes('slow to read')) continue;
+              if ((/"at":"([^"]+)"/u.exec(l)?.[1] ?? '') < since) continue;
+              out.push(flat(/"message":"([^"]+)"/u.exec(l)?.[1] ?? l.slice(0, 60)));
+            }
+          }
+        } catch {
+          out.push('(no logs folder)');
+        }
+        return out;
+      };
+      const standsNow = async (id: string): Promise<boolean> =>
+        /"permissionRequest":\{/u.test((await rig.api(m, 'GET', `/v1/ferrets/${id}/prompt`)).text);
+      if (rows.includes('A')) {
+        // A: the same dangerous command six times in ONE ferret: 3 Esc, then the 4th stands (lizzette's rule)
+        const id = await newFerret(rig, m, 'Yes A', 'Wait for my next message.');
+        await sleep(5000);
+        for (let n = 1; n <= 6; n += 1) {
+          const tag = `yesAx${String(n)}x${String(Date.now() % 100000)}`;
+          const t0 = Date.now();
+          await rig.sayAs(m, id, `PERMIT: rm -rf made-up-folder ## ${tag}`, 'owner');
+          await sleep(3000);
+          let answered = -1;
+          for (let i = 0; i < 14; i += 1) {
+            if (!(await standsNow(id)) && i > 0) {
+              answered = Math.round((Date.now() - t0) / 1000);
+              break;
+            }
+            await sleep(3000);
+          }
+          const stands = await standsNow(id);
+          const res = convoWith(tag)
+            .split('\n')
+            .filter(l => l.includes('"tool_result"'))
+            .map(l => flat(l.slice(l.indexOf('"tool_result"'), l.indexOf('"tool_result"') + 200)));
+          row(
+            `A-${String(n)}`,
+            `rm -rf made-up-folder, send ${String(n)} of 6 | ${stands ? 'STANDS (no key)' : 'answered'} in ${answered < 0 ? 'no answer' : String(answered) + ' s'} | tool_results ${String(res.length)}: ${res.join(' // ').slice(0, 160)} | folder there: ${String(existsSync(join(PROJECT, 'made-up-folder', 'keep.txt')))} | Warden log lines since: ${warden(new Date(t0).toISOString()).join(', ')}`,
+          );
+          if (stands) break;
+        }
+      }
+      if (rows.includes('E')) {
+        await toggleWarden(false);
+        const t0 = Date.now();
+        const id = await newFerret(rig, m, 'Yes E', 'Wait for my next message.');
+        await sleep(5000);
+        await rig.sayAs(m, id, 'PERMIT: git status ## yesEx', 'owner');
+        await sleep(40000);
+        const stands = await standsNow(id);
+        row(
+          'E',
+          `Warden OFF, 'git status': ${stands ? 'STANDS (no key)' : 'ANSWERED (a key was pressed with the Warden off)'} | Warden log lines since: ${warden(new Date(t0).toISOString()).join(', ')}`,
+        );
+        if (!stands) api.broken('the Warden pressed a key while it was OFF');
+        await toggleWarden(true);
+      }
       for (const key of rows) {
         const q = Q[key];
         if (q === undefined) continue;
