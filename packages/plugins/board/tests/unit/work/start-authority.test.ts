@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import type { Task } from '../../../contract/index.ts';
-import { startAuthorityRefusal } from '../../../daemon/lib/work/start-authority.ts';
+import {
+  NOT_STARTED_BY_ITSELF,
+  startAuthorityRefusal,
+  yesIsFromLimitedDevice,
+} from '../../../daemon/lib/work/start-authority.ts';
 import { boardCaller } from '../../../daemon/routes/http.ts';
 import { NOW } from '../../support/board.ts';
 
@@ -10,11 +14,17 @@ const FERRET = { kind: 'ferret', name: 'lanie', ferret: 'lanie-1' } as const;
 const DAEMON = { kind: 'daemon' } as const;
 
 /** A task whose history is these events, oldest first. */
-const history = (...events: { actor: unknown; type: string; to?: string }[]): Pick<Task, 'history' | 'id'> =>
+const history = (
+  ...events: { actor: unknown; type: string; to?: string; version?: number }[]
+): Pick<Task, 'history' | 'id'> =>
   ({
     id: 'F1',
     history: events.map((event, index) => ({ seq: index + 1, at: NOW, laneId: 'x', ...event })),
   }) as never;
+
+/** The same, for a task whose spec stands at `version`. */
+const historyAt = (version: number, ...events: Parameters<typeof history>): ReturnType<typeof history> =>
+  ({ ...history(...events), work: { kind: 'make', stage: 'work', spec: { version } } }) as never;
 
 describe('who may lead the scheduler to start a ferret (E6h item 6)', () => {
   test('the owner, a ferret and the daemon acting for a ferret may: a task they moved into work is started', () => {
@@ -25,7 +35,7 @@ describe('who may lead the scheduler to start a ferret (E6h item 6)', () => {
 
   test('a device that holds only fleet.use is recorded as a limited device, and the task it moved into work is not started', () => {
     const refusal = startAuthorityRefusal(history({ actor: LIMITED, type: 'staged', to: 'work' }));
-    expect(refusal).toContain('fleet.configure');
+    expect(refusal).toBe(NOT_STARTED_BY_ITSELF);
   });
 
   test('a capacity resume by the daemon never launders the move of a limited device', () => {
@@ -34,7 +44,7 @@ describe('who may lead the scheduler to start a ferret (E6h item 6)', () => {
       { actor: DAEMON, type: 'staged', to: 'stalled' },
       { actor: DAEMON, type: 'staged', to: 'work' },
     );
-    expect(startAuthorityRefusal(task)).toContain('fleet.configure');
+    expect(startAuthorityRefusal(task)).toBe(NOT_STARTED_BY_ITSELF);
   });
 
   test('a later move by someone entitled stands: the owner moving it again makes it startable', () => {
@@ -43,10 +53,67 @@ describe('who may lead the scheduler to start a ferret (E6h item 6)', () => {
   });
 
   test('a task with no move into work reads its triage record, then its creation; one with neither is unattributable and waits', () => {
-    expect(startAuthorityRefusal(history({ actor: LIMITED, type: 'triaged' }))).toContain('fleet.configure');
+    expect(startAuthorityRefusal(history({ actor: LIMITED, type: 'triaged' }))).toBe(NOT_STARTED_BY_ITSELF);
     expect(startAuthorityRefusal(history({ actor: OWNER, type: 'created' }))).toBeUndefined();
     expect(startAuthorityRefusal(history({ actor: DAEMON, type: 'created' }))).toContain('nothing records who');
     expect(startAuthorityRefusal(history({ actor: OWNER, type: 'note' }))).toContain('nothing records who');
+  });
+});
+
+describe('a plan approved by a limited device stays unstarted when the lead moves the task into work later', () => {
+  test('a waiting task: the yes of a limited device, then the lead moves it into work: still not started', () => {
+    const task = historyAt(
+      1,
+      { actor: OWNER, type: 'created' },
+      { actor: LIMITED, type: 'spec-approved', version: 1 },
+      { actor: FERRET, type: 'staged', to: 'work' },
+    );
+    expect(startAuthorityRefusal(task)).toBe(NOT_STARTED_BY_ITSELF);
+  });
+
+  test('a task with a Plans part: approved by a limited device (to plans), the lead moves it on to work: still not started', () => {
+    const task = historyAt(
+      1,
+      { actor: OWNER, type: 'created' },
+      { actor: LIMITED, type: 'spec-approved', version: 1 },
+      { actor: LIMITED, type: 'staged', to: 'plans' },
+      { actor: FERRET, type: 'staged', to: 'work' },
+    );
+    expect(startAuthorityRefusal(task)).toBe(NOT_STARTED_BY_ITSELF);
+  });
+
+  test('the check the lead’s words use says the same: true for the limited yes of the version that stands, false for the others', () => {
+    const limited = historyAt(1, { actor: LIMITED, type: 'spec-approved', version: 1 });
+    const full = historyAt(1, { actor: OWNER, type: 'spec-approved', version: 1 });
+    const older = historyAt(2, { actor: LIMITED, type: 'spec-approved', version: 1 });
+    expect([yesIsFromLimitedDevice(limited), yesIsFromLimitedDevice(full), yesIsFromLimitedDevice(older)]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+  });
+
+  test('the yes of a full device, or of the host, for the version that stands is not held back', () => {
+    for (const actor of [OWNER, { kind: 'owner', via: 'admin-token' }]) {
+      const task = historyAt(
+        1,
+        { actor: OWNER, type: 'created' },
+        { actor, type: 'spec-approved', version: 1 },
+        { actor: FERRET, type: 'staged', to: 'work' },
+      );
+      expect(startAuthorityRefusal(task)).toBeUndefined();
+    }
+  });
+
+  test('only the version that stands counts: a limited yes to version 1, then version 2 approved by a full device', () => {
+    const task = historyAt(
+      2,
+      { actor: OWNER, type: 'created' },
+      { actor: LIMITED, type: 'spec-approved', version: 1 },
+      { actor: OWNER, type: 'spec-approved', version: 2 },
+      { actor: FERRET, type: 'staged', to: 'work' },
+    );
+    expect(startAuthorityRefusal(task)).toBeUndefined();
   });
 });
 

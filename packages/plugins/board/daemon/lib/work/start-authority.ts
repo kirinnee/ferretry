@@ -10,8 +10,36 @@
  */
 import type { Task } from '../../../contract/index.ts';
 
-/** The reason a task may not be started, or `undefined` when whoever put it into `work` may start ferrets. */
-export function startAuthorityRefusal(task: Pick<Task, 'history' | 'id'>): string | undefined {
+/**
+ * The ONE sentence a task says when its yes or its move came from a caller that may not start ferrets: a device without `fleet.configure`, or a
+ * device that holds it but gave the yes without the passkey this computer asks for each time (`stepUpOnActions`). The same words stand wherever
+ * the owner reads it (the agenda and the task page).
+ */
+export const NOT_STARTED_BY_ITSELF =
+  'approved from a device that may not start ferrets, or without the passkey this computer asks for each time: it does not start by itself';
+
+/** What the start rule reads of a task: its history and the version of the plan that stands. */
+export type StartAuthorityTask = Pick<Task, 'history' | 'id'> & { readonly work?: Task['work'] };
+
+/**
+ * Whether the yes of the plan version that stands was given by a limited device (or a device that gave it without the passkey asked each time).
+ * Exported for the words the lead is told (PR 4747), which say the same thing about the same yes.
+ */
+export function yesIsFromLimitedDevice(task: StartAuthorityTask): boolean {
+  const version = task.work?.spec?.version;
+  if (version === undefined) return false;
+  const approved = [...task.history]
+    .reverse()
+    .find(event => event.type === 'spec-approved' && event.version === version);
+  return approved !== undefined && approved.actor.kind === 'owner' && approved.actor.via === 'limited-device';
+}
+
+/**
+ * The reason a task may not be started, or `undefined` when whoever put it into `work` may start ferrets. A plan approved by a limited device
+ * stays that way for the version that stands: moving the task into `work` later (a waiting task, a task with a Plans part) does not launder it.
+ */
+export function startAuthorityRefusal(task: StartAuthorityTask): string | undefined {
+  if (yesIsFromLimitedDevice(task)) return NOT_STARTED_BY_ITSELF;
   const decisive = [...task.history]
     .reverse()
     .find(
@@ -20,7 +48,6 @@ export function startAuthorityRefusal(task: Pick<Task, 'history' | 'id'>): strin
         ((event.type === 'staged' && event.to === 'work') || event.type === 'triaged' || event.type === 'created'),
     );
   if (decisive === undefined) return 'nothing records who moved it into work, so no ferret is started for it';
-  if (decisive.actor.kind === 'owner' && decisive.actor.via === 'limited-device')
-    return 'it was moved into work from a device that may not start ferrets (it lacks fleet.configure): the owner or a lead moves it again';
+  if (decisive.actor.kind === 'owner' && decisive.actor.via === 'limited-device') return NOT_STARTED_BY_ITSELF;
   return undefined;
 }

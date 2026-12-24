@@ -149,3 +149,99 @@ describe('a build from before the mark still reads every answer', () => {
     expect(marks.length).toBeGreaterThan(0);
   });
 });
+
+/**
+ * The mark survives every road an answer takes after the click: a reply that outlives the raiser's deadline and lands late, one the daemon
+ * left out when it restarted, and one the sweep settles once it is overdue. Each of these builds the act again from what was stored.
+ */
+describe('a late answer keeps the mark it was given', () => {
+  const outer: { r: RequestsRig | undefined; hookedOn: unknown } = { r: undefined, hookedOn: undefined };
+  const gate = () => {
+    let release!: () => void;
+    const open = new Promise<void>(resolve => (release = resolve));
+    return { open, release };
+  };
+  beforeAll(async () => {
+    Object.assign(outer, { r, hookedOn });
+    r = await requestsRig({ applyDeadlineMs: 60 });
+    hookedOn = undefined;
+  });
+  afterAll(async () => {
+    await r.dispose();
+    ({ r, hookedOn } = outer as { r: RequestsRig; hookedOn: unknown });
+  });
+  const LIMITED_DEVICE = () => governedDeviceStanding('phone-late', { stepUp: true, grants: LIMITED });
+
+  /** The raiser's hook: the FIRST call is held until released, so the click times out; later calls answer at once. */
+  const slowRaiser = () => {
+    const held = gate();
+    const applied: ApplyingAnswer[] = [];
+    const register = (): void =>
+      void r.rig
+        .service()
+        .view(FERRET)
+        .registerSource({
+          apply: async (answer: ApplyingAnswer) => {
+            applied.push(answer);
+            if (applied.length === 1) await held.open;
+            return 'applied';
+          },
+        } as never);
+    return { held, applied, register };
+  };
+  const clickAndTimeOut = async (title: string) => {
+    const made = await raise(title);
+    const sent = await r.send('POST', `/v1/agendas/${made.id}/answer`, LIMITED_DEVICE(), {
+      etag: made.etag,
+      reply: { type: 'choice', choice: 'small' },
+    });
+    expect(sent.status).toBe(503);
+    return made;
+  };
+  const feedRow = async (id: string) =>
+    (
+      await r.rig
+        .service()
+        .view(FERRET)
+        .answers({ ask: id as never })
+    ).rows[0];
+  const until = async (done: () => Promise<boolean>): Promise<void> => {
+    for (let tries = 0; tries < 5000 && !(await done()); tries += 1)
+      await new Promise(resolve => setImmediate(resolve));
+  };
+
+  test('landing late: the raiser finishes after the deadline, and the recorded answer says false', async () => {
+    const raiser = slowRaiser();
+    raiser.register();
+    const made = await clickAndTimeOut('Late landing');
+    raiser.held.release();
+    await until(async () => (await feedRow(made.id)) !== undefined);
+    expect(raiser.applied[0]?.mayStartFerrets).toBe(false);
+    expect((await feedRow(made.id))?.mayStartFerrets).toBe(false);
+  });
+
+  test('a restart in the middle: the daemon comes back, settles the answer with the raiser, and it still says false', async () => {
+    const raiser = slowRaiser();
+    raiser.register();
+    const made = await clickAndTimeOut('Restart in the middle');
+    await r.restart();
+    const again = slowRaiser();
+    again.held.release();
+    again.register();
+    await r.rig.service().exclusive(made.id, async () => undefined);
+    expect(again.applied.at(0)?.mayStartFerrets).toBe(false);
+    expect((await feedRow(made.id))?.mayStartFerrets).toBe(false);
+    raiser.held.release();
+  });
+
+  test('overdue: the sweep settles the answer again with the raiser and the mark is the one stored', async () => {
+    const raiser = slowRaiser();
+    raiser.register();
+    const made = await clickAndTimeOut('Overdue');
+    r.at += 60 * 60_000;
+    expect(await r.rig.service().settleOverdue(made.id as never)).toBe(true);
+    expect(raiser.applied.at(1)?.mayStartFerrets).toBe(false);
+    expect((await feedRow(made.id))?.mayStartFerrets).toBe(false);
+    raiser.held.release();
+  });
+});
