@@ -206,6 +206,8 @@ export interface AccountDocumentReading {
   readonly derivedRuntimes?: ReadonlySet<string>;
   /** The profiles that exist only because Ferretry generates them (no file holds them); absent: none known. */
   readonly derivedProfiles?: ReadonlySet<string>;
+  /** The model a runtime of a login is pinned to; absent: not known. */
+  readonly pinnedModelOf?: AccountChangeFacts['pinnedModelOf'];
   /**
    * The writes that move the configuration files from this model to `next` (docs/config-files.md):
    * each changed file rewritten key by key with its comments kept, each file `next` drops removed —
@@ -1002,6 +1004,7 @@ export class FleetCatalogService {
         ...(this.deps.kits === undefined ? {} : { kits: this.deps.kits() }),
         ...(reading.derivedRuntimes === undefined ? {} : { derivedRuntimes: reading.derivedRuntimes }),
         ...(reading.derivedProfiles === undefined ? {} : { derivedProfiles: reading.derivedProfiles }),
+        ...(reading.pinnedModelOf === undefined ? {} : { pinnedModelOf: reading.pinnedModelOf }),
         ...(await this.#modelCatalogs()),
         ...runtimeFacts,
       });
