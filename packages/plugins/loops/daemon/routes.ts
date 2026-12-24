@@ -155,7 +155,8 @@ export function loopRoutes(deps: LoopRouteDeps) {
         await watches.start(askerOf(call), requestId(call), cardOf(params.task), body),
       approveWatch: async ({ call, params, body }) =>
         await watches.approve(askerOf(call), requestId(call), cardOf(params.task), body),
-      stopWatch: async ({ call, params }) => await watches.stop(loopCaller(call), cardOf(params.task)),
+      stopWatch: async ({ call, params, body }) =>
+        await watches.stop(loopCaller(call), cardOf(params.task), body.digest),
     },
     restate,
   );

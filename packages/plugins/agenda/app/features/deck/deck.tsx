@@ -30,7 +30,8 @@ import { useSortPreferences } from '../../lib/sort-preferences.ts';
 import { deckActions, stamp as stampOf } from './deck-actions.ts';
 import { arrivals, isTyped, keepOpen, openDeck } from './deck-order.ts';
 import type { AskDeckSeam, DeckFact, LaterAct } from './deck-seam.ts';
-import { NOT_SURE, WITH_YOUR_FERRET } from '../../lib/answer-words.ts';
+import { plainTitle } from '../../lib/ask-view.ts';
+import { NOT_SURE, sentLine } from '../../lib/answer-words.ts';
 import { CHANGED, type DeckSide, ONLY_SKIP, swipeHint } from './deck-words.ts';
 import { backAt, LATER_CHOICES, ownTime } from '../../lib/later-times.ts';
 import { SwipeCard } from './swipe-card.tsx';
@@ -89,6 +90,8 @@ type Bar =
   | {
       readonly kind: 'later';
       readonly id: string;
+      /** The title of the card that went, so the line names it while the NEXT card is already on screen. */
+      readonly title: string;
       readonly at: Date;
       readonly later: LaterAct;
       /** The Change row is open. */
@@ -193,12 +196,12 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
       facts: setFact,
       laterAt: (seen, at) => laterPick.current(seen, at),
       onSending: id => !freshNow.current && take(id, 'answer'),
-      onSent: (id, label) => {
+      onSent: (id, sent) => {
         if (lockNow.current?.item !== id || lockNow.current.act !== 'answer') return;
         pass(id, true);
         setUnsure(null);
         setNotice(null);
-        setBar({ kind: 'sent', text: label === undefined ? WITH_YOUR_FERRET : `${WITH_YOUR_FERRET}: ${label}` });
+        setBar({ kind: 'sent', text: sentLine(sent) });
         free();
       },
       onRefused: id => {
@@ -275,7 +278,12 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
       setNotice(CHANGED);
       return;
     }
-    const act = now.later;
+    // The act of THIS press: what the bar keeps for Undo and Change, whatever the page draws afterwards.
+    const act = now.capture();
+    if (act === null || act === 'changed') {
+      setNotice(act === null ? ONLY_SKIP : CHANGED);
+      return;
+    }
     const at = picked ?? actions.laterAt(new Date());
     void run(
       now.id,
@@ -283,7 +291,14 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
       () => act(at.toISOString()),
       () => {
         pass(now.id, true);
-        setBar({ kind: 'later', id: now.id, at, later: act, changing: false });
+        setBar({
+          kind: 'later',
+          id: now.id,
+          title: plainTitle(rows.find(each => each.id === now.id)?.title ?? '').trim(),
+          at,
+          later: act,
+          changing: false,
+        });
       },
       failure => {
         // Nobody knows: the card stays until the owner looks and moves on.
@@ -407,7 +422,12 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
       ) : (
         <div data-deck-later="" role="status">
           <p className="fy-deck__bar-note">
-            <span>Back at {backAt(bar.at, new Date())}</span>
+            <span className="fy-deck__bar-text">
+              {bar.title === '' ? null : <span className="fy-deck__bar-title">{bar.title}</span>}
+              <span className="fy-deck__bar-when">
+                {bar.title === '' ? 'Back at' : ': back at'} {backAt(bar.at, new Date())}
+              </span>
+            </span>
             <Button
               data-deck-change=""
               disabled={busy || fresh}

@@ -355,7 +355,13 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     projectName: async project => (await projectBoards.project(project))?.name ?? project,
   });
   // Work starting on a topic asks the topic's word once, whichever way the task got there (the spec path asks it itself).
-  const work = new WorkService(workPorts, service, (task, caller) => specs.service.topicWord(task, caller));
+  const work = new WorkService(
+    workPorts,
+    service,
+    (task, caller) => specs.service.topicWord(task, caller),
+    // A task a helper holds under his ask could not start after the triage: its holder is told why.
+    async (task, holder, sentence) => await messages.send(holder, sentence, `board-start-refused-${task.id}`),
+  );
   // E14: what a watch window's end does to a task (the loops plugin tells it through the board port).
   const outcomes = new WorkOutcomes(workPorts, service);
 
@@ -370,6 +376,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const startResults = new Map<string, import('../contract/index.ts').TaskStartResponse>();
   const startPorts: StartOnTaskPorts = {
     card: async id => await service.card(id),
+    heldIn: async id => {
+      const held = await service.heldInNew(id);
+      // A task only assigned waits on nothing: the first turn speaks of New only when his ask is not triaged yet or needs its spec.
+      return held?.kind === 'waits' ? undefined : held?.sentence;
+    },
     mergeTargetOf: async id => await stack.mergeTarget(id),
     folderOf: async task => {
       const project = ProjectIdSchema.safeParse(task.projectId);
@@ -409,6 +420,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
           throw error;
         });
       await focus.setFocus(ferret, { id: task.id } as TaskRef, task.title, { anchor: true });
+      // His Start IS the work starting, as a start by a ferret is: a task nobody triaged takes the quick path (his own untriaged ask
+      // stays in New and the ferret is told). Best effort: the ferret is already running on the task.
+      await work.quickStart(task.id, { kind: 'ferret', ferret }).catch(() => null);
       return { ferret, status: 'started' as const };
     },
     recall: key => startResults.get(key),
@@ -555,6 +569,10 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   };
 
   // ── a started ferret's task (Ferrets' `ferret.started`; today's SessionCards) ───────────────────────────────
+  // What the board says to a ferret about its own task (his untriaged ask stays in New): Conversation when it is on, held with a warning when off.
+  const tellFerret = async (ferret: string, message: string, key: string): Promise<void> => {
+    await messages.send(ferret, message, `board-${key}`);
+  };
   const ferretTasks = new FerretTasks({
     board: service,
     work,
@@ -572,8 +590,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     focus,
     diagnostics,
     bin: 'fy',
+    tell: tellFerret,
   });
-  const { ferretStarted, ferretDone } = ferretLife(ferretTasks, ferrets, kernel.log);
+  const { ferretStarted, ferretDone } = ferretLife(ferretTasks, ferrets, kernel.log, tellFerret);
 
   /**
    * Asks calls this BEFORE it records the answer: a refusal leaves the ask open and is the sentence the owner is told. A
