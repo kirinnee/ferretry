@@ -1018,7 +1018,7 @@ describe('the Warden save bar, when a change waits for the owner', () => {
 
   it('should say the whole change waits, and link Settings › Files, when the save only loosened', async () => {
     // Arrange + Act
-    const renderer = await saveWith({ ...view(), held: [LOOSEN] });
+    const renderer = await saveWith({ ...view(), held: [LOOSEN] }, quiet({ pending: async () => true }));
 
     // Assert
     expect(json(renderer)).toContain(WAITS);
@@ -1043,7 +1043,7 @@ describe('the Warden save bar, when a change waits for the owner', () => {
 
   it('should say the whole change waits when one save loosened one thing and tightened another', async () => {
     // Arrange + Act — the daemon holds the whole patch and names only what loosens
-    const renderer = await saveWith({ ...view(), held: [LOOSEN] });
+    const renderer = await saveWith({ ...view(), held: [LOOSEN] }, quiet({ pending: async () => true }));
 
     // Assert
     expect(json(renderer)).toContain(WAITS);
