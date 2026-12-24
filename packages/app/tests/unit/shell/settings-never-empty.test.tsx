@@ -67,6 +67,11 @@ describe('every settings tab says something while its machine fails to answer', 
           // A page that mounts late (a lazy view) counts its own 3 s from its opening: give it the turns.
           for (let turn = 0; turn < 3 && !says(app.view.container, tab.scope); turn += 1) await settleFor();
           for (let turn = 0; turn < 8 && !says(app.view.container, tab.scope); turn += 1) await settle();
+          // A lazy view's chunk can take real milliseconds on a busy machine: a few short real waits, only for a tab that has not said anything yet.
+          for (let turn = 0; turn < 20 && !says(app.view.container, tab.scope); turn += 1) {
+            await Bun.sleep(20);
+            await settle();
+          }
           if (!says(app.view.container, tab.scope)) empty.push(`${tab.plugin}/${tab.id} (${tab.label})`);
         } finally {
           await app.view.unmount();

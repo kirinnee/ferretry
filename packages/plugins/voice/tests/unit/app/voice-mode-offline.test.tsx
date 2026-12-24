@@ -128,6 +128,8 @@ describe('Voice mode keeps what it read through a short drop of the machine', ()
     let reads = 0;
     const client = {
       request: async (path: string, schema: { parse: (value: unknown) => unknown }) => {
+        // The panel also reads voice.yaml (the speech model row): an empty file.
+        if (path.startsWith('/v1/config/file?')) return schema.parse({ text: '', etag: 'etag-0' });
         if (path.split('?')[0] !== '/v1/voice/engine') throw new Error(`not used here: ${path}`);
         reads += 1;
         return schema.parse(answer);
