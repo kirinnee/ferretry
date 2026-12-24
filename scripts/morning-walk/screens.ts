@@ -8574,6 +8574,66 @@ async function s80(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S80c SETTINGS > UPDATES on the preview build (nella/dominik, 4697): the true words, 390 and 1280 ──
+async function s80c(rig: Rig, w: World): Promise<void> {
+  await rig.step('S80c', 'SETTINGS > UPDATES on a preview build: the words, 390 and 1280', async api => {
+    api.seen(`${STAND_IN}; build ${rig.build}; app ${rig.app}`);
+    const say = (label: string, text: string): void => {
+      const t = flat(text);
+      for (let i = 0; i < Math.min(Math.max(t.length, 1), 2600); i += 290)
+        api.seen(`${label}${i === 0 ? '' : ' (cont.)'}: ${t.slice(i, i + 290)}`);
+    };
+    for (const [p, width] of [
+      [w.phone, 390],
+      [w.desk, 1280],
+    ] as const) {
+      await go(p, w.m, 'settings', 3000);
+      const links = await p.page
+        .locator('a[href*="update"]')
+        .evaluateAll(els =>
+          els.map(
+            e =>
+              `${(e as HTMLAnchorElement).getAttribute('href') ?? ''} "${(e.textContent ?? '').trim().slice(0, 30)}"`,
+          ),
+        );
+      api.seen(`settings @${String(width)}: links with "update": ${links.join(' || ') || 'none'}`);
+      let opened = false;
+      for (const path of ['settings/updates', 'settings/machine/updates', 'settings/device/updates']) {
+        await go(p, w.m, path, 3000);
+        const text = await p.page
+          .locator('body')
+          .innerText()
+          .catch(() => '');
+        if (/update/iu.test(text) && !/not found|404/iu.test(text.slice(0, 200))) {
+          opened = true;
+          api.seen(`settings @${String(width)}: opened at ${path}`);
+          break;
+        }
+      }
+      if (!opened && links.length > 0) {
+        const href = /^(\S+)/u.exec(links[0] ?? '')?.[1] ?? '';
+        await p.page
+          .goto(href.startsWith('http') ? href : `${APP}${href}`, { waitUntil: 'domcontentloaded' })
+          .catch(() => undefined);
+        await sleep(3000);
+      }
+      await sleep(4000);
+      api.picture(await rig.shot(p, `S80c-settings-updates-w${String(width)}`));
+      say(
+        `settings > updates @${String(width)} words`,
+        await p.page
+          .locator('main, body')
+          .first()
+          .innerText()
+          .catch(() => ''),
+      );
+      await p.page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)).catch(() => undefined);
+      await sleep(500);
+      api.picture(await rig.shot(p, `S80c-settings-updates-end-w${String(width)}`));
+    }
+  });
+}
+
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
   APP = rig.app;
@@ -8628,6 +8688,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S72')) await s72(rig, w);
     if (only?.includes('S73')) await s73(rig, w);
     if (only?.includes('S80')) await s80(rig, w);
+    if (only?.includes('S80c')) await s80c(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
@@ -8683,6 +8744,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S72')) await s72(rig, w);
     if (only?.includes('S73')) await s73(rig, w);
     if (only?.includes('S80')) await s80(rig, w);
+    if (only?.includes('S80c')) await s80c(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
