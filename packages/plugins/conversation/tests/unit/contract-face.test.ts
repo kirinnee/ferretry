@@ -36,7 +36,7 @@ const FACE = `${FACE_FIRST_LINE}\n<title>Garden</title>\n<style>button { font: i
 describe('a world', () => {
   test('of level 1 is accepted', () => {
     expect(faceWorldProblem(world())).toBeUndefined();
-    expect(faceWorldProblem({ ...world(), ferrets: [] })).toBeUndefined();
+    expect(faceWorldProblem({ ...world(), ferrets: [], open: undefined })).toBeUndefined();
   });
 
   test('with a title key is refused, in the world and in a ferret', () => {
