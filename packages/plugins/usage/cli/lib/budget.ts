@@ -27,7 +27,7 @@ export const OWNER_ONLY_WORDS =
  * "Nothing was changed." ({@link UNREADABLE_FIRST_READ_WORDS}); a read again after a 409 never does: a save may have been made.
  */
 export const UNREADABLE_WORDS =
-  "fy could not read the budgets: the daemon's answer is not one this fy understands (is the daemon a different version?).";
+  "fy could not read the budgets: the daemon's answer is not one this fy understands (is the daemon a different version, or does usage.yaml name a login id longer than 64 characters?).";
 
 /** The first read found nothing it could use, so nothing was sent. */
 export const UNREADABLE_FIRST_READ_WORDS = `${UNREADABLE_WORDS} Nothing was changed.`;

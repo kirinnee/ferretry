@@ -179,6 +179,7 @@ test('an answer that fits neither view: a plain sentence and exit 1, for a read 
       const w = half(() => answer);
       expect(await w.fy('work', options)).toBe(1);
       expect(w.err.join('')).toContain('not one this fy understands');
+      expect(w.err.join('')).toContain('longer than 64 characters');
       expect(w.err.join('')).not.toMatch(/TypeError|hasOwn/u);
       expect(w.calls.filter(route => route.startsWith('PATCH'))).toEqual([]);
     }
@@ -219,6 +220,18 @@ test('a budget that SAVED, then a zone call whose 409 re-read is of another shap
   expect(said).toContain('Could not read what is in effect now.');
   expect(said).not.toContain('Nothing was changed');
   expect(w.err.join('')).toBe('');
+});
+
+test('--json of the owner for a login whose spend is partial keeps the key order of the daemon answer (the answer itself, not the parsed copy)', async () => {
+  // Keys written in the REVERSE of the schema's order: a parsed copy would put them back in the schema's order.
+  const standing = {
+    login: 'work',
+    budget: { partial: true, measured: true, unpriced: 0, level: 'ok', timeZoneSet: true, timeZone: 'UTC' },
+  };
+  const w = half(() => ({ ...OWNER_VIEW, budgets: [standing] }));
+  expect(await w.fy('work', { json: true })).toBe(0);
+  const said = JSON.parse(w.out.join('')) as { standing: typeof standing };
+  expect(Object.keys(said.standing.budget)).toEqual(Object.keys(standing.budget));
 });
 
 test('the owner reads through the same reader: the budget in effect, what it spent, exit 0', async () => {

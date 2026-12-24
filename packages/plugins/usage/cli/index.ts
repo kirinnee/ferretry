@@ -112,8 +112,9 @@ export default implementCli(manifest, {
       | { readonly kind: 'unknown' }
     > => {
       const answer: unknown = await client.call('GET /v1/usage/budgets');
-      const owner = BudgetsViewSchema.safeParse(answer);
-      if (owner.success) return { kind: 'owner', view: owner.data };
+      // The schema CHECKS the answer; what is returned is the answer itself, so the owner's output (the key order of `--json`
+      // included) stays as it was when the answer was cast.
+      if (BudgetsViewSchema.safeParse(answer).success) return { kind: 'owner', view: answer as BudgetsView };
       const ferret = FerretBudgetsViewSchema.safeParse(answer);
       return ferret.success ? { kind: 'ferret', view: ferret.data } : { kind: 'unknown' };
     };
