@@ -14,6 +14,12 @@ export type WakeReceipt =
 export interface WakeDelivery {
   /** Hand the wake to whoever delivers messages; `key` is the park's (`wakeSendId`), so a repeat is the same message. */
   wake(ferret: FerretId, request: { readonly key: string; readonly text: string }): Promise<WakeReceipt>;
+  /**
+   * Whether a message to the ferret is queued, being typed, held or accepted and not yet delivered: `none` is a positive "no",
+   * `some` a yes, `unknown` when the ledger could not be read in full. Only `none` lets the over-without-done judge ask. Absent
+   * (an older deliverer): unknown.
+   */
+  pendingFor?(ferret: FerretId): Promise<'none' | 'some' | 'unknown'>;
 }
 
 /**

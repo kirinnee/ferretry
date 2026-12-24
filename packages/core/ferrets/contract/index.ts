@@ -29,6 +29,7 @@ export * from './hooks.ts';
 export * from './ids.ts';
 export * from './ended-why.ts';
 export * from './last-words.ts';
+export * from './over-without-done.ts';
 export * from './new-ferret-handoff.ts';
 export * from './pinned-archive.ts';
 export * from './pinned-program.ts';

@@ -183,6 +183,8 @@ const composedIsTheBaseInterface: Equal<
     | 'restoreScratch'
     | 'purgeScratch'
     | 'reading'
+    | 'waited'
+    | 'claimTurnQuestion'
   >
 > = true;
 
