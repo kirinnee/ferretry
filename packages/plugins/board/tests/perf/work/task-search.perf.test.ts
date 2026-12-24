@@ -17,7 +17,8 @@ import { boardTask } from '../../support/board.ts';
  * THE TASK SEARCH BENCH (Work wiring E22): 5,000 tasks in the REAL `board.sqlite` on its REAL
  * worker thread, searched through the REAL `TaskSearch`.
  * The gate is the shared verdict on timed calls (`@ferretry/std/testing/gaps`): a p90 within 50 ms and no call at 10x it,
- * never the one slowest; every plan names the full-text index and scans no table.
+ * for EACH kind of query by itself (a kind that is slow every time must not hide among the others), and no answer is `partial`:
+ * a search gives up at 400 ms, so its time alone would never show a stall; every plan names the full-text index and scans no table.
  *
  *   nice -n 10 bun test --config=bunfig.perf.toml --timeout 600000 packages/plugins/board/tests/perf/work/task-search.perf.test.ts
  */
@@ -83,20 +84,28 @@ describe('the task search at 5,000 tasks', () => {
       { q: 'brief word5', state: 'open' as const },
       { q: 'summary', closedSince: '2000-01-01T00:00:00.000Z' },
     ];
-    const samples: number[] = [];
+    const samples = queries.map((): number[] => []);
+    let partial = 0;
     for (let n = 0; n < WARMUP + CALLS; n += 1) {
       const started = performance.now();
       // The answer's own cost: the window of candidates WITH their rows and indexed text, as the search reads them.
-      await search.find({
+      const answer = await search.find({
         state: 'all',
         limit: 300,
         deadline: deadlineIn(400),
         ...(queries[n % queries.length] as { q: string }),
       });
-      if (n >= WARMUP) samples.push(performance.now() - started);
+      if (n >= WARMUP) samples[n % queries.length]?.push(performance.now() - started);
+      if (answer.partial) partial += 1;
     }
-    console.log(`GATE task search p90: ${describeCalls(samples, BUDGET_MS)} (budget ${String(BUDGET_MS)} ms)`);
-    expect(callProblems(samples, BUDGET_MS)).toEqual([]);
+    for (const [at, kind] of samples.entries())
+      console.log(
+        `GATE task search p90, ${JSON.stringify(queries[at])}: ${describeCalls(kind, BUDGET_MS)} (budget ${String(BUDGET_MS)} ms)`,
+      );
+    expect(
+      samples.flatMap((kind, at) => callProblems(kind, BUDGET_MS).map(why => `${JSON.stringify(queries[at])}: ${why}`)),
+    ).toEqual([]);
+    expect(partial).toBe(0);
   });
 
   test('plans every statement through the full-text index, never a scan of the tasks', async () => {

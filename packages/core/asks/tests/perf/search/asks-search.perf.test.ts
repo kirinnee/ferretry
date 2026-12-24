@@ -9,7 +9,8 @@ import { type AsksRig, asksRig } from '../../support/daemon/asks-db-rig.ts';
  * THE AGENDA SEARCH BENCH (Work wiring E22): 2,000 agendas, each with a body and two tabs, in the REAL `asks.sqlite` on its REAL
  * worker thread, searched through the REAL `AskSearch` (index, masking and judgement included).
  * The gate is the shared verdict on timed calls (`@ferretry/std/testing/gaps`): a p90 within 50 ms and no call at 10x it,
- * never the one slowest; the plan names the full-text index.
+ * for EACH kind of query by itself (a kind that is slow every time must not hide among the others), and no answer is `partial`:
+ * a search gives up at 400 ms, so its time alone would never show a stall; the plan names the full-text index.
  *
  *   nice -n 10 bun test --config=bunfig.perf.toml --timeout 600000 packages/core/asks/tests/perf/search/asks-search.perf.test.ts
  */
@@ -123,15 +124,23 @@ describe('the agenda search at 2,000 agendas and 200 topics with their agendas',
       { q: 'afterword9', kind: 'agenda' },
       { q: 'topic', topic: firstTopic },
     ];
-    const samples: number[] = [];
+    const samples = queries.map((): number[] => []);
+    let partial = 0;
     for (let n = 0; n < WARMUP + CALLS; n += 1) {
       const started = performance.now();
       // The whole window of candidates (300), read, authorized, masked and judged: not only the index statement.
-      await search({ ...(queries[n % queries.length] as object), limit: 300 } as never);
-      if (n >= WARMUP) samples.push(performance.now() - started);
+      const answer = await search({ ...(queries[n % queries.length] as object), limit: 300 } as never);
+      if (n >= WARMUP) samples[n % queries.length]?.push(performance.now() - started);
+      if (answer.partial) partial += 1;
     }
-    console.log(`GATE agenda search p90: ${describeCalls(samples, BUDGET_MS)} (budget ${String(BUDGET_MS)} ms)`);
-    expect(callProblems(samples, BUDGET_MS)).toEqual([]);
+    for (const [at, kind] of samples.entries())
+      console.log(
+        `GATE agenda search p90, ${JSON.stringify(queries[at])}: ${describeCalls(kind, BUDGET_MS)} (budget ${String(BUDGET_MS)} ms)`,
+      );
+    expect(
+      samples.flatMap((kind, at) => callProblems(kind, BUDGET_MS).map(why => `${JSON.stringify(queries[at])}: ${why}`)),
+    ).toEqual([]);
+    expect(partial).toBe(0);
   });
 
   test('plans every statement through the full-text index, never a scan of the asks', async () => {

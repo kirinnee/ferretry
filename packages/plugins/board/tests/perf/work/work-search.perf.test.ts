@@ -27,7 +27,8 @@ import { workTask } from '../../support/work.ts';
  * (`BoardWorkSource`, `asksSource`, `AskSearch`) and the REAL `WorkSearchService`: candidates read, masked, hydrated into
  * answers, judged again on masked text and ranked in one order.
  * The gate is the shared verdict on timed calls (`@ferretry/std/testing/gaps`): a p90 within 50 ms and no call at 10x it,
- * never the one slowest, over a MIX that includes a deep legal page (`offset=250&limit=50`), a topic filter, an exact id and a query that matches every item.
+ * for EACH kind of query by itself (a kind that is slow every time must not hide among the others), and no answer is `partial`:
+ * a search gives up at 400 ms, so its time alone would never show a stall, over a MIX that includes a deep legal page (`offset=250&limit=50`), a topic filter, an exact id and a query that matches every item.
  *
  *   nice -n 10 bun test --config=bunfig.perf.toml --timeout 600000 packages/plugins/board/tests/perf/work/work-search.perf.test.ts
  */
@@ -36,7 +37,8 @@ const AGENDAS = 2_000;
 const BUDGET_MS = 50;
 /** A loaded runner reports what it measured: bun's own 5 s per-test default would end a test before its 230 timed queries do. */
 setDefaultTimeout(120_000);
-const CALLS = 200;
+/** 15 timed calls for each of the 14 kinds of the mix: the shared verdict asks for 11. */
+const CALLS = 210;
 const WARMUP = 30;
 const WORDS = Array.from({ length: 400 }, (_, n) => `word${n}`);
 const KINDS = ['B', 'F', 'I', 'C'] as const;
@@ -177,15 +179,25 @@ describe('the whole search at 5,000 tasks and 2,000 agenda items', () => {
       { query: ask('numb', { kind: 'ask' }), ferret: 'lead' },
     ];
     const mix = [...queries.map(query => ({ query, ferret: undefined as string | undefined })), ...asFerret];
-    const samples: number[] = [];
+    const samples = mix.map((): number[] => []);
+    let partial = 0;
     for (let n = 0; n < WARMUP + CALLS; n += 1) {
       const started = performance.now();
       const probe = mix[n % mix.length] as (typeof mix)[number];
-      await service.search(probe.query as never, probe.ferret === undefined ? {} : { ferret: probe.ferret });
-      if (n >= WARMUP) samples.push(performance.now() - started);
+      const answer = await service.search(
+        probe.query as never,
+        probe.ferret === undefined ? {} : { ferret: probe.ferret },
+      );
+      if (n >= WARMUP) samples[n % mix.length]?.push(performance.now() - started);
+      if (answer.partial === true) partial += 1;
     }
-    console.log(`GATE combined search p90: ${describeCalls(samples, BUDGET_MS)} (budget ${String(BUDGET_MS)} ms)`);
-    expect(callProblems(samples, BUDGET_MS)).toEqual([]);
+    const name = (at: number): string => `${mix[at]?.ferret ?? 'owner'} ${JSON.stringify(mix[at]?.query)}`;
+    for (const [at, kind] of samples.entries())
+      console.log(
+        `GATE combined search p90, ${name(at)}: ${describeCalls(kind, BUDGET_MS)} (budget ${String(BUDGET_MS)} ms)`,
+      );
+    expect(samples.flatMap((kind, at) => callProblems(kind, BUDGET_MS).map(why => `${name(at)}: ${why}`))).toEqual([]);
+    expect(partial).toBe(0);
   });
 
   for (const [label, ferret] of [
@@ -198,6 +210,7 @@ describe('the whole search at 5,000 tasks and 2,000 agenda items', () => {
       // The common word matches every agenda item: the owner reads 300 of them, a ferret reads the ten on its own board (and
       // judges the other 1,990 on their board columns, never reading their text).
       const samples: number[] = [];
+      let partial = 0;
       for (let n = 0; n < WARMUP + CALLS; n += 1) {
         const started = performance.now();
         const answer = await service.search(
@@ -205,6 +218,7 @@ describe('the whole search at 5,000 tasks and 2,000 agenda items', () => {
           ferret === undefined ? {} : { ferret },
         );
         if (n >= WARMUP) samples.push(performance.now() - started);
+        if (answer.partial === true) partial += 1;
         if (n === 0)
           expect(answer.hits.length).toBe(
             ferret === ferretId(4) ? 10 : ferret === undefined || ferret === 'lead' ? 20 : 0,
@@ -214,6 +228,7 @@ describe('the whole search at 5,000 tasks and 2,000 agenda items', () => {
         `GATE ${label} agenda search p90: ${describeCalls(samples, BUDGET_MS)} (budget ${String(BUDGET_MS)} ms)`,
       );
       expect(callProblems(samples, BUDGET_MS)).toEqual([]);
+      expect(partial).toBe(0);
     });
 
   test('the deep legal page is a full page, and the topic filter finds only the topic’s tasks', async () => {
