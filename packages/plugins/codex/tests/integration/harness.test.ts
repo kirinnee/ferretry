@@ -37,6 +37,9 @@ const FERRET = 'f1' as FerretId;
 const HOME = '/state/codex/agent-homes/f1' as FencedPath;
 const FOLDER = '/work/project' as FencedPath;
 
+/** Every text a launch of this file wrote, by path: what the command of a protocol launch only names. */
+const onDisk = new Map<string, string>();
+
 /** A ferret's home that remembers what was written into it, and which folders were made private. */
 function fakeRoots() {
   const written = new Map<string, string>();
@@ -50,7 +53,10 @@ function fakeRoots() {
     makeDirectory: async () => undefined,
     entries: async () => [],
     stat: async () => undefined,
-    writeText: async (path: FencedPath, text: string) => void written.set(path, text),
+    writeText: async (path: FencedPath, text: string) => {
+      written.set(path, text);
+      onDisk.set(path, text);
+    },
     ensurePrivateDirectory: async (path: FencedPath) => void privateDirectories.push(path),
   } as unknown as RootHandle;
   return { written, privateDirectories, roots: { root: () => handle } as unknown as KernelPorts['roots'] };
@@ -175,8 +181,8 @@ const ENV = {} as RunSpec['env'];
 
 const SOCKET = `${HOME}/fy/app.sock`;
 
-/** The script of a protocol launch: the last word of its command. */
-const scriptOf = (command: readonly string[]): string => command.at(-1) ?? '';
+/** The script of a protocol launch: what stands in the file its command names (`sh <file>`). */
+const scriptOf = (command: readonly string[]): string => onDisk.get(command.at(-1) ?? '') ?? '';
 
 describe('the Codex harness', () => {
   it('is keyed codex and spends the sign-ins Codex can use', () => {
@@ -1049,10 +1055,9 @@ describe('the Codex harness: the channel a launch runs on', () => {
       }
       const script = scriptOf(command);
 
-      // The wrapper: the same env prefix, then one `sh -c` that carries the whole launch.
+      // The wrapper: the same env prefix, then `sh` and the file that carries the whole launch.
       should(command.slice(0, 3)).eql(['env', `CODEX_HOME=${HOME}`, `CODEX_SQLITE_HOME=${HOME}`]);
-      should(command.slice(3, 5)).eql(['sh', '-c']);
-      should(command).have.length(6);
+      should(command.slice(3)).eql(['sh', `${HOME}/fy-pane.sh`]);
       // The TUI is the typed argv with --remote after the resume pair; every other word is the typed launch's.
       const tui = (script.split('\n').find(line => line.endsWith(' <&3 3<&- &')) ?? '')
         .slice(0, -"' <&3 3<&- &".length)
@@ -1236,7 +1241,7 @@ describe("the Codex harness: the ferret's PATH over Codex's shell snapshot", () 
 
       it(`${what} where another fy lies pins the pane's PATH, once, and writes the two apply_patch files for the program it starts`, async () => {
         const { command, written } = await launchOf(channel, ANOTHER, undefined, resume);
-        const pinned = command.join('\n');
+        const pinned = (channel === 'typed' || resume ? command : [scriptOf(command)]).join('\n');
         should(pinned).containEql(SHIM_FOLDER);
         // One place where the value is read, one place where it is handed on.
         should(pinned.split('shell_environment_policy.set.PATH=').length - 1).equal(1);
