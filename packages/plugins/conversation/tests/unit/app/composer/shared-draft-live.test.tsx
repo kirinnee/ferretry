@@ -94,6 +94,8 @@ class FakeDaemon {
   readonly queries: (Readonly<Record<string, string>> | undefined)[] = [];
   devices: string[] = [];
   refuseNext = false;
+  /** Nothing was missed since the position a composer came back with: only `ready`, no whole draft. */
+  inStep = false;
 
   readonly open: DaemonStreamOpener = (request: StreamRequest) => {
     const peer = `peer-${this.streams.length + 1}`;
@@ -109,7 +111,7 @@ class FakeDaemon {
     };
     this.streams.push(stream);
     // Whatever position the composer sent, the stream starts from the whole draft: a resync is always safe.
-    stream.deliver({
+    const whole: DraftServerFrame = {
       kind: 'snapshot',
       snapshot: {
         v: 1,
@@ -121,7 +123,8 @@ class FakeDaemon {
         items: this.items,
         updatedAt: AT,
       },
-    });
+    };
+    if (!this.inStep) stream.deliver(whole);
     stream.deliver({ kind: 'ready' });
     const session = {
       sendStream: (frame: { kind: string; text?: string }) => this.receive(stream, frame.text ?? ''),
@@ -313,6 +316,55 @@ describe('useSharedDraft', () => {
     run(() => devices.timers.advance(6_000));
     await settle();
     expect(devices.hooks.laptop?.typing).toEqual([]);
+    devices.unmount();
+  });
+
+  test('typed while the line was away, and the machine answers with its whole draft: the words are there once', async () => {
+    const daemonSide = new FakeDaemon();
+    const devices = mountDevices(daemonSide, { laptop: '' });
+    await settle();
+    run(() => daemonSide.kill(daemonSide.streams[0] as FakeStream));
+    devices.type('laptop', 'typed in the dark');
+    run(() => devices.timers.advance(1_000));
+    await settle();
+    expect(daemonSide.text).toBe('typed in the dark');
+    expect(devices.texts.laptop).toBe('typed in the dark');
+    devices.unmount();
+  });
+
+  test('a stream that opens and says nothing: a send does not wait for it, and once it dies the words go over the next one, once', async () => {
+    const daemonSide = new FakeDaemon();
+    let silent = false;
+    const closers: ((closed: { code: number; reason: string }) => void)[] = [];
+    const quiet: StreamSession = {
+      sendStream: () => undefined,
+      closeStream: () => undefined,
+      onStreamClosed: listener => closers.push(listener),
+    };
+    const devices = mountDevices(
+      daemonSide,
+      { laptop: '' },
+      { open: request => (silent ? quiet : daemonSide.open(request)) },
+    );
+    await settle();
+    run(() => daemonSide.kill(daemonSide.streams[0] as FakeStream));
+    silent = true;
+    run(() => devices.timers.advance(1_000));
+    await settle();
+    devices.type('laptop', 'held back');
+    await settle();
+    const laptop = devices.hooks.laptop as SharedDraft;
+    const mark = laptop.markSend();
+    expect(laptop.sendClear(mark)).toBeUndefined();
+    laptop.abandonSend(mark);
+    expect(closers).toHaveLength(1);
+    silent = false;
+    daemonSide.inStep = true;
+    run(() => closers[0]?.({ code: 1006, reason: 'gone' }));
+    run(() => devices.timers.advance(2_000));
+    await settle();
+    expect(daemonSide.text).toBe('held back');
+    expect(devices.texts.laptop).toBe('held back');
     devices.unmount();
   });
 
@@ -1555,6 +1607,44 @@ describe('the message box of a tab nobody looks at', () => {
     run(tab.show);
     await settle();
     expect(streamsHeld(daemonSide)).toBe(1);
+    devices.unmount();
+  });
+
+  test('refused at once when the tab is shown: it asks again after a second, and words typed meanwhile stay, once', async () => {
+    const daemonSide = new FakeDaemon();
+    const tab = handTab();
+    let refusing = false;
+    const devices = mountDevices(
+      daemonSide,
+      { laptop: '', phone: '' },
+      {
+        tabs: { laptop: tab },
+        open: request => {
+          if (refusing) throw new Error('no place yet');
+          return daemonSide.open(request);
+        },
+      },
+    );
+    await settle();
+    run(tab.rest);
+    devices.type('phone', 'from the phone. ');
+    await settle();
+    refusing = true;
+    run(tab.show);
+    await settle();
+    expect(streamsHeld(daemonSide)).toBe(1);
+    devices.type('laptop', 'typed here');
+    await settle();
+    expect(devices.texts.laptop).toBe('typed here');
+    refusing = false;
+    run(() => devices.timers.advance(1_000));
+    await settle();
+    expect(streamsHeld(daemonSide)).toBe(2);
+    const kept = `${daemonSide.text} ${devices.hooks.laptop?.conflict ?? ''}`;
+    expect(kept.split('typed here')).toHaveLength(2);
+    expect(kept.split('from the phone. ')).toHaveLength(2);
+    expect(devices.texts.laptop).toBe(daemonSide.text);
+    expect(devices.texts.phone).toBe(daemonSide.text);
     devices.unmount();
   });
 

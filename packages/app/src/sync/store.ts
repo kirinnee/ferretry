@@ -13,7 +13,14 @@ import {
   MAX_GAPS,
   MAX_IDLE_ENTRIES,
 } from './limits.ts';
-import { LinkKeeper, type LinkState, type SyncTransport, type TimerPort, type WakePort } from './resume.ts';
+import {
+  LinkKeeper,
+  type LinkState,
+  type SyncTransport,
+  type TimerPort,
+  WAKE_PROBE_MS,
+  type WakePort,
+} from './resume.ts';
 
 /**
  * How one KIND of object (the text before the first `:` of its id) shows the acts a person made: given a row the daemon
@@ -134,6 +141,9 @@ export class SyncStore {
   #cancelLoad: (() => void) | undefined;
   /** Whether the device's copy has been read into memory. */
   #read = false;
+  /** What was live when the tab went to rest, until the machine speaks of it again (see {@link rest}). */
+  readonly #unanswered = new Set<string>();
+  #cancelDoubt: (() => void) | undefined;
 
   constructor(private readonly deps: SyncStoreDeps) {
     this.echo = new EchoLedger(deps.now);
@@ -173,6 +183,9 @@ export class SyncStore {
     this.#cancelLoad = undefined;
     if (this.#keeper.state === 'stopped') {
       this.#connection = 'connecting';
+      this.#cancelDoubt?.();
+      this.#cancelDoubt =
+        this.#unanswered.size === 0 ? undefined : this.deps.timers.after(WAKE_PROBE_MS, () => this.#doubt());
       this.#keeper.start();
       this.#changed();
     }
@@ -231,14 +244,32 @@ export class SyncStore {
   }
 
   /** Leave: write what is pending, close the link, and drop every subscription (the copies are kept in the cache). */
-  async stop(): Promise<void> {
-    if (!this.#started) return;
+  stop(): Promise<void> {
+    return this.#leave(false);
+  }
+
+  /**
+   * Leave for as long as nobody looks (a hidden tab). The copies keep their standing: shown again ({@link start}) they are
+   * asked about as after any wake, and one the machine has not spoken of within {@link WAKE_PROBE_MS}, or whose link fails, is
+   * `stale` then. Said at once, "as of" would come and go over the chat at every return.
+   */
+  rest(): Promise<void> {
+    return this.#leave(true);
+  }
+
+  async #leave(resting: boolean): Promise<void> {
+    if (!this.#started) {
+      if (!resting && this.#unanswered.size > 0) this.#down();
+      return;
+    }
     this.#started = false;
     this.#lifecycle += 1;
     this.#cancelLoad?.();
     this.#cancelLoad = undefined;
     this.#keeper.stop();
-    this.#down();
+    if (resting)
+      for (const entry of this.#wanted()) if (entry.view.status === 'live') this.#unanswered.add(entry.view.id);
+    this.#down(resting);
     // Nothing new can arrive after stopping the keeper. Drain generations queued behind an old write or wipe.
     for (;;) {
       const wiping = this.#wiping;
@@ -273,6 +304,7 @@ export class SyncStore {
       this.#generation += 1;
       this.#cancelLoad?.();
       this.#cancelLoad = undefined;
+      this.#cancelDoubt?.();
       this.#cancelFlush?.();
       this.#cancelFlush = undefined;
       this.#keeper.stop();
@@ -443,12 +475,27 @@ export class SyncStore {
     this.#changed();
   }
 
-  #down(): void {
+  #down(resting = false): void {
     this.#connection = 'offline';
     this.echo.linkLost();
-    for (const entry of this.#entries.values()) {
-      if (entry.view.status === 'live') this.#put(entry, { status: 'stale' });
+    this.#cancelDoubt?.();
+    this.#cancelDoubt = undefined;
+    if (!resting) {
+      this.#unanswered.clear();
+      for (const entry of this.#entries.values())
+        if (entry.view.status === 'live') this.#put(entry, { status: 'stale' });
     }
+    this.#changed();
+  }
+
+  /** The tab is back, and the machine has said nothing yet of these. */
+  #doubt(): void {
+    this.#cancelDoubt = undefined;
+    for (const id of this.#unanswered) {
+      const entry = this.#entries.get(id);
+      if (entry?.view.status === 'live') this.#put(entry, { status: 'stale' });
+    }
+    this.#unanswered.clear();
     this.#changed();
   }
 
@@ -479,6 +526,7 @@ export class SyncStore {
     }
     const entry = this.#entries.get(frame.object);
     if (entry === undefined || entry.followers === 0 || entry.view.status === 'unsupported') return true;
+    this.#unanswered.delete(frame.object);
     const shown = this.#apply(entry, frame);
     entry.usedAt = this.deps.now();
     // The daemon's row and the end of the echo that stood for it are ONE update: the echo is settled before anyone is told.

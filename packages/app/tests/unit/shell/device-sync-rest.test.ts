@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test';
 import { createDeviceSync, SYNC_GRACE_MS } from '../../../src/shell/device-sync.ts';
 import { createTabRest, TAB_REST_MS } from '../../../src/shell/tab-rest.ts';
 import { MemorySyncCache } from '../../../src/sync/cache.ts';
+import { WAKE_PROBE_MS } from '../../../src/sync/resume.ts';
 import { FakeTransport, ManualTimers, ManualWake } from '../sync/support.ts';
 
 const LOG = 'conversation:f1';
@@ -145,6 +146,49 @@ test('no place is free when it is shown: the chat stays, the link says it waits,
   r.transport.last.open();
   r.transport.last.frame(append(3, 'three'));
   expect(r.sync.store.get(LOG)?.value).toEqual(['one', 'two', 'three']);
+});
+
+test('the retries had grown long before it was hidden: shown again a dial that fails is tried again soon', async () => {
+  const r = rig();
+  await chat(r);
+  for (let turn = 0; turn < 6; turn += 1) {
+    r.drop('the machine is away', 1006);
+    r.timers.advance(15_000);
+  }
+  await r.hideFor(TAB_REST_MS);
+  await r.show();
+  r.drop('the relay has no free place', 1013);
+  r.timers.advance(1_000);
+  expect(r.held()).toBe(1);
+});
+
+test('shown again the chat is not called old for the moment the dial takes, only once the machine stays silent', async () => {
+  const r = rig();
+  await chat(r);
+  const said: (string | undefined)[] = [];
+  r.sync.store.subscribe(() => said.push(r.sync.store.get(LOG)?.status));
+  await r.hideFor(TAB_REST_MS);
+  await r.show();
+  r.transport.last.open();
+  r.transport.last.frame({ t: 'sync-idle', object: LOG, version: v(2) });
+  r.timers.advance(WAKE_PROBE_MS);
+  expect(new Set(said)).toEqual(new Set(['live']));
+
+  await r.hideFor(TAB_REST_MS);
+  await r.show();
+  r.transport.last.open();
+  r.timers.advance(WAKE_PROBE_MS - 1);
+  expect(r.sync.store.get(LOG)?.status).toBe('live');
+  r.timers.advance(1);
+  expect(r.sync.store.get(LOG)?.status).toBe('stale');
+});
+
+test('a machine that is left while the tab is hidden leaves no copy that is called live', async () => {
+  const r = rig();
+  await chat(r);
+  await r.hideFor(TAB_REST_MS);
+  await r.sync.stop();
+  expect(r.sync.store.get(LOG)?.status).toBe('stale');
 });
 
 test('the unlock ran out while it was hidden: shown again the link is locked, not lost, and the unlock brings the rest', async () => {

@@ -254,6 +254,12 @@ export function useSharedDraft({
    * them is then resent by the next stream, see `applyDisconnect`).
    */
   const queued = useRef<DraftClientFrame[]>([]);
+  /**
+   * Whether the stream open now has said where the draft stands. An edit made before that waits for it, as one whose stream
+   * died does: sent at once, it would go a second time when the machine cannot catch this copy up and answers with the whole
+   * draft, on which the same words are made an edit anew.
+   */
+  const greeted = useRef(false);
   const textNow = useRef(text);
   textNow.current = text;
   const callbacks = useRef({ setText, onRemote });
@@ -364,7 +370,8 @@ export function useSharedDraft({
         marked.current = { ...marked.current, op: undefined };
       state.current = step.state;
       for (const frame of step.send) {
-        if (link.current === null) queued.current.push(frame);
+        if (!greeted.current) state.current = applyDisconnect(state.current);
+        else if (link.current === null) queued.current.push(frame);
         else link.current.send(frame);
       }
       if (step.conflict !== undefined) {
@@ -431,6 +438,7 @@ export function useSharedDraft({
     // A send pressed in the ferret before is not this ferret's: its mark goes with it, and a send
     // waiting to name its clear stops waiting now.
     marked.current = null;
+    greeted.current = false;
     for (const listener of [...settled.current]) listener();
     setItems([]);
     // Words still waiting from an earlier visit, a reload, or another ferret's switch come back with it.
@@ -491,6 +499,7 @@ export function useSharedDraft({
       if (frame.kind === 'ready' || frame.kind === 'snapshot') attempt = 0;
       // Words of this box not yet made an edit go first, so the frame is merged with them, never drawn over them.
       publish();
+      greeted.current = true;
       run(applyServerFrame(state.current, frame, ids));
     };
     /**
@@ -526,6 +535,7 @@ export function useSharedDraft({
     /** The stream is gone: what was not answered is kept, and sent again by the next one. */
     const lost = (next: SharedDraftSyncState): void => {
       queued.current = [];
+      greeted.current = false;
       state.current = next;
       setLive(false);
       setPeers(new Map());
@@ -658,10 +668,11 @@ export function useSharedDraft({
       if (now !== undefined || !enabled) return now;
       // Answered at once, not on a later tick, whenever there is nothing to wait for.
       // Worth waiting for only an answer that is on its way: an edit in flight on a live stream. With no
-      // stream, or nothing sent, there is nothing to wait for and the send goes now.
+      // stream, one that has said nothing yet, or nothing sent, there is nothing to wait for and the send goes now.
       const current = state.current;
       const answering =
         link.current !== null &&
+        greeted.current &&
         current.position !== undefined &&
         !current.resyncing &&
         (current.inflight !== undefined || current.buffer !== undefined);

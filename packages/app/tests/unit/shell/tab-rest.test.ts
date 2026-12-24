@@ -50,6 +50,19 @@ test('hidden and shown quickly, again and again: nothing happens, and the short 
   expect(timers.pending).toBe(0);
 });
 
+test('one listener that throws keeps no other from hearing it', () => {
+  const { tab, timers, hide, show } = rig();
+  tab.subscribe(() => {
+    throw new Error('this client is paused');
+  });
+  const after: boolean[] = [];
+  tab.subscribe(() => after.push(tab.resting()));
+  hide();
+  timers.advance(TAB_REST_MS);
+  show();
+  expect(after).toEqual([true, false]);
+});
+
 test('a tab opened behind another one rests too', () => {
   const { tab, timers } = rig(true);
   timers.advance(TAB_REST_MS);

@@ -62,12 +62,23 @@ const openChat = async (): Promise<Page> => {
     });
   return page;
 };
-/** Shows the page and answers how long it took until `words` was on it. */
+/** Shows the page and answers how long it took until `words` was on it. Nothing may say "As of ..." on the way. */
 const shownWith = async (page: Page, words: string): Promise<number> => {
+  await page.evaluate(() => {
+    const seen = { times: 0 };
+    (window as unknown as { __asOf: typeof seen }).__asOf = seen;
+    new MutationObserver(() => {
+      if (document.querySelector('[data-stale-mark]') !== null) seen.times += 1;
+    }).observe(document.body, { childList: true, subtree: true });
+  });
   const from = performance.now();
   await see(page, 'visible');
   await page.waitForFunction(text => document.body.innerText.includes(text), words, { timeout: 30_000, polling: 20 });
-  return performance.now() - from;
+  const ms = performance.now() - from;
+  const asOf = await page.evaluate(() => (window as unknown as { __asOf: { times: number } }).__asOf.times);
+  log(`"As of" drawn on the way: ${asOf}`);
+  expect(asOf).toBe(0);
+  return ms;
 };
 
 /** Pairs a fresh phone and closes the page it did it on. The one-time code is never in an error. */
@@ -99,7 +110,7 @@ const paired = async (): Promise<BrowserContext> => {
 describe.skipIf(!enabled)('a tab nobody looks at', () => {
   beforeAll(async () => {
     process.env.FY_BROWSER_LOOPBACK_ONLY = '1';
-    world = await startWorld({ seed: 20261224, board: false, talk: true, relay: true });
+    world = await startWorld({ seed: 20261224, board: false, talk: true, relay: true, tailHost: true });
     context = await paired();
   }, 600_000);
   afterAll(async () => {

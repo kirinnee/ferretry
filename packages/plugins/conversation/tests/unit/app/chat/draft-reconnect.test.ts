@@ -49,8 +49,10 @@ const chat = () => {
   const tab = handTab();
   /** The places this chat holds for its live text now, as the machine counts them. */
   const held = new Set<Opened>();
+  const paused = { now: false };
   const client = {
     socket: (_key: string, _params: unknown, listeners: Opened) => {
+      if (paused.now) throw new Error('this client is paused');
       opened.push(listeners);
       held.add(listeners);
       return { send: () => undefined, close: () => held.delete(listeners) };
@@ -64,7 +66,7 @@ const chat = () => {
     { transcript: () => undefined, draft: next => heard.push(next) },
     tab,
   );
-  return { opened, heard, close, tab, held, hub };
+  return { opened, heard, close, tab, held, hub, paused };
 };
 
 describe('the live text through a dropped stream', () => {
@@ -174,6 +176,18 @@ describe('the live text of a tab nobody looks at', () => {
     opened[1]?.onClose('the relay has no free place', 1013);
     expect(fire(5_000)).toBe(true);
     expect(opened).toHaveLength(3);
+  });
+
+  test('a client that cannot open a stream in that moment is asked again after the same pause', () => {
+    const { opened, tab, held, paused } = chat();
+    tab.rest();
+    paused.now = true;
+    tab.show();
+    expect(fire(5_000)).toBe(true);
+    paused.now = false;
+    expect(fire(5_000)).toBe(true);
+    expect(opened).toHaveLength(2);
+    expect(held.size).toBe(1);
   });
 
   test('a stream that was refused, and a chat that was left, are not dialled when the tab is shown', () => {

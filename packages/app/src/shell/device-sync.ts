@@ -127,7 +127,7 @@ export function createDeviceSync(deps: DeviceSyncDeps): DeviceSync {
   const leaveTab = tab?.subscribe(() => {
     if (started === undefined) return;
     if (!resting()) started = store.start();
-    else void started.then(() => (resting() ? store.stop() : undefined));
+    else void started.then(() => (resting() ? store.rest() : undefined));
   });
   return {
     store,

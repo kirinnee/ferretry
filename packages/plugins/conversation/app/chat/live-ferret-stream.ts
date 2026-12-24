@@ -193,7 +193,7 @@ export function openLiveFerretStream(
           }
           lost();
           if (refused) return;
-          timer = setTimeout(() => open(true), LIVE_STREAM_RETRY_MS);
+          again();
         },
       },
       { sessionId: ferretId, from: 'now', live: '1', transcript: '1', draft: SESSION_DRAFT_STREAM_FLAG },
@@ -203,11 +203,24 @@ export function openLiveFerretStream(
       socket.close();
     };
   };
-  if (!tab.resting()) open(false);
+  const again = (): void => {
+    clearTimeout(timer);
+    timer = setTimeout(() => dial(true), LIVE_STREAM_RETRY_MS);
+  };
+  /** A client that cannot open one now (it is paused, or ended) is a drop like any other. */
+  const dial = (reopened: boolean): void => {
+    try {
+      open(reopened);
+    } catch {
+      lost();
+      again();
+    }
+  };
+  if (!tab.resting()) dial(false);
   const leaveTab = tab.subscribe(() => {
     if (refused) return;
     if (!tab.resting()) {
-      open(true);
+      dial(true);
       return;
     }
     clearTimeout(timer);

@@ -39,7 +39,13 @@ export function createTabRest(page: TabRestPage): TabRest {
   const turn = (next: boolean): void => {
     if (resting === next) return;
     resting = next;
-    for (const listener of [...listeners]) listener();
+    for (const listener of [...listeners]) {
+      try {
+        listener();
+      } catch {
+        // One owner that cannot take its stream back keeps no other from hearing it.
+      }
+    }
   };
   const look = (): void => {
     const idle = page.hidden() && kept === 0;
