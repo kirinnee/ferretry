@@ -10985,7 +10985,6 @@ async function s101(rig: Rig, w: World): Promise<void> {
               for (const k of await caches.keys()) await caches.delete(k);
             })
             .catch(() => undefined);
-          await go(p, m, chatPath(id), 2500);
           writeFileSync(holdFile, 'slow');
           arrival.length = 0;
           t0 = Date.now();
