@@ -318,8 +318,8 @@ function serviceOf(
         seen.push(`check ${subject.id}`);
         return statusOf(subject.id);
       },
-      readHostUsage: async subject => {
-        seen.push(`host usage ${subject.id}`);
+      readHostUsage: async (subject, by) => {
+        seen.push(`host usage ${subject.id} ${by}`);
         return statusOf(subject.id);
       },
       renewCodex: async subject => {
@@ -621,7 +621,7 @@ describe('FleetCredentialsService — the usage pass and Check now', () => {
     const person = serviceOf({}, host);
     should((await person.service.list()).logins.find(login => login.id === 'claude-you')?.checkNow.available).be.true();
     await person.service.check('claude-you', GOVERNANCE, true);
-    should(person.seen.filter(entry => !entry.startsWith('view'))).eql(['host usage claude-you']);
+    should(person.seen.filter(entry => !entry.startsWith('view'))).eql(['host usage claude-you person']);
 
     const ferret = serviceOf({}, host);
     should((await rejection(ferret.service.check('claude-you', GOVERNANCE, false))).code).equal(
@@ -636,10 +636,11 @@ describe('FleetCredentialsService — the usage pass and Check now', () => {
 
   it('should read a login that was just added once: the terminal’s own by its own door, any other as the usage pass does', async () => {
     const { service, seen } = serviceOf();
-    await service.readNewUsage('claude-you');
-    await service.readNewUsage('claude-work');
-    await service.readNewUsage('nobody');
-    should(seen).eql(['host usage claude-you', 'observe claude-work']);
+    await service.readNewUsage('claude-you', 'file');
+    await service.readNewUsage('claude-you', 'person');
+    await service.readNewUsage('claude-work', 'file');
+    await service.readNewUsage('nobody', 'file');
+    should(seen).eql(['host usage claude-you file', 'host usage claude-you person', 'observe claude-work']);
   });
 
   it('should refuse a Check now for a login that does not exist, or one that has nothing to check', async () => {

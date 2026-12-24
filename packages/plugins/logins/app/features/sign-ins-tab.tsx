@@ -93,7 +93,7 @@ function UsageBars({ login, now }: { readonly login: LoginView; readonly now: nu
     return (
       <p className="m-0 text-meta text-muted" data-login-usage="unknown">
         {login.store === 'host'
-          ? 'No number yet. Check now reads it with your terminal’s sign-in. If none comes, there is no sign-in file (a Mac keeps it in the keychain), the sign-in ran out, or the company did not answer.'
+          ? 'No number yet. Check now reads it with your terminal’s sign-in. If none comes, there is no sign-in file in its usual place (a Mac keeps it in the keychain), the sign-in ran out, or the company did not answer.'
           : 'Usage not measured yet'}
       </p>
     );
