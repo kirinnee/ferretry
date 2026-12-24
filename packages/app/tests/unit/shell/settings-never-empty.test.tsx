@@ -28,8 +28,10 @@ const TABS = generated.surfaces.flatMap(entry =>
 
 const MACHINE = 'ws';
 
-/** The longest a tab's lazily loaded view may take to appear on a busy machine (real clock); a tab that says something leaves the wait at once. */
+/** The longest a tab's lazily loaded view may take to appear on a busy machine; a tab that says something leaves the wait at once. */
 const VIEW_WAIT_MS = 15_000;
+/** The REAL clock in ms: `Date.now` and `performance.now` are the page clock here (it moves with every `settle`), so a real wait is measured with this. */
+const realNow = (): number => Number(process.hrtime.bigint() / 1_000_000n); // not-a-budget: the end of a wait for a lazy view, not a speed limit
 
 /** The page clock moved past the 3 s a machine must be gone before the page calls it away (a healthy start through the relay never shows the line). */
 const settleFor = (_container?: HTMLElement): Promise<void> => pass(MACHINE_AWAY_MS + 200);
@@ -74,7 +76,7 @@ describe('every settings tab says something while its machine fails to answer', 
           for (let turn = 0; turn < 8 && !says(app.view.container, tab.scope); turn += 1) await settle();
           // A lazy view's chunk can take real milliseconds, or a second on a busy machine: wait until the view is THERE (a condition, not a count of looks),
           // with a generous end that only a tab that really stays empty ever reaches.
-          for (const end = Date.now() + VIEW_WAIT_MS; Date.now() < end && !says(app.view.container, tab.scope); ) {
+          for (const end = realNow() + VIEW_WAIT_MS; realNow() < end && !says(app.view.container, tab.scope); ) {
             await Bun.sleep(20);
             await settle();
           }
