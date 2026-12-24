@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { boardErr, boardOk } from '../../../contract/index.ts';
-import { NO_BOARD_FILTERS, toServerQuery } from '../../../app/lib/board-model.ts';
+import { type BoardCountsResponse, boardErr, boardOk, type FindPage } from '../../../contract/index.ts';
+import { NO_BOARD_FILTERS, toServerQuery, unitKey } from '../../../app/lib/board-model.ts';
 import { laneKeyOf } from '../../../app/lib/board-model.ts';
 import { BOARD_DERIVE_MS, DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import type { DaemonId } from '../../../app/lib/machine.ts';
@@ -191,6 +191,107 @@ describe('DaemonBoardStore reads', () => {
     await flush();
     expect(store.view(key)?.slices.get(laptop.daemonId)?.cards.get('F1')?.title).toBe('fresh');
     expect(store.view(key)?.slices.get(laptop.daemonId)?.status).toBe('ready');
+  });
+
+  /** A device that keeps the last answer of each read across page loads, as the held store does; `keepsCounts: false` is one that lost them. */
+  const keptDevice = (daemon: ReturnType<typeof fakeDaemon>, keepsCounts = true) => {
+    const pages = new Map<string, FindPage>();
+    let counts: BoardCountsResponse | undefined;
+    const served = fakePort({ ...daemon.port });
+    return fakePort({
+      ...daemon.port,
+      find: async (machine, asked, unit, cursor) => {
+        const page = await served.find(machine, asked, unit, cursor);
+        if (cursor === undefined) pages.set(unitKey(unit), page);
+        return page;
+      },
+      peekFind: async (_machine, _asked, unit) => pages.get(unitKey(unit)),
+      counts: async (machine, asked) => {
+        counts = await served.counts(machine, asked);
+        return counts;
+      },
+      peekCounts: async () => (keepsCounts ? counts : undefined),
+    });
+  };
+  const KEPT = [
+    ['the device holds its lane and the counts', true],
+    ['the device holds no counts', false],
+  ] as const;
+
+  for (const [name, keepsCounts] of KEPT)
+    it(`takes out a kept task that left the shown lanes while the page was closed (${name})`, async () => {
+      const ready = { laneId: 'ready', lane: 'ready', title: 'old title' } as const;
+      const daemon = fakeDaemon([boardTask('F1'), boardTask('F2', ready)]);
+      const port = keptDevice(daemon, keepsCounts);
+      const { store } = open(port);
+      const page = store.watch(query, [laptop]);
+      await flush();
+      expect(tasksOf(store, page.key, laptop.daemonId)).toEqual(['F1:doing', 'F2:ready']);
+      page.release();
+
+      // Built, done and renamed while no board page was open.
+      daemon.on(laptop).set(boardTask('F2', { laneId: 'built', lane: 'built', title: 'new title' }));
+      daemon.on(laptop).set(boardTask('F2', { laneId: 'done', lane: 'done', title: 'new title' }));
+
+      // The page opens again in the same app, then after a reload and after a daemon restart (new stores, the same device).
+      const again = store.watch(query, [laptop]);
+      await flush();
+      expect(tasksOf(store, again.key, laptop.daemonId)).toEqual(['F1:doing']);
+      for (let load = 0; load < 2; load += 1) {
+        const reloaded = open(port);
+        const { key } = reloaded.store.watch(query, [laptop]);
+        await flush();
+        expect(tasksOf(reloaded.store, key, laptop.daemonId)).toEqual(['F1:doing']);
+      }
+    });
+
+  it('never paints the kept page of a lane the kept counts call empty', async () => {
+    const daemon = fakeDaemon([boardTask('F1'), boardTask('F2', { laneId: 'ready', lane: 'ready' })]);
+    const port = keptDevice(daemon);
+    open(port).store.watch(query, [laptop]);
+    await flush();
+    daemon.on(laptop).set(boardTask('F2', { laneId: 'done', lane: 'done' }));
+    // One open after the move: the kept counts now say Ready is empty, and Ready is not asked again, so its kept page stays old.
+    open(port).store.watch(query, [laptop]);
+    await flush();
+    const reloaded = open(port);
+    const painted = new Set<string>();
+    const { key } = reloaded.store.watch(query, [laptop]);
+    reloaded.store.subscribe(() => {
+      for (const task of tasksOf(reloaded.store, key, laptop.daemonId)) painted.add(task);
+    });
+    await flush();
+    expect([...painted]).toEqual(['F1:doing']);
+  });
+
+  it('keeps what the device held when the first read fails, and takes the old task out with the next good one', async () => {
+    const daemon = fakeDaemon([boardTask('F1'), boardTask('F2', { laneId: 'ready', lane: 'ready' })]);
+    const port = keptDevice(daemon);
+    open(port).store.watch(query, [laptop]);
+    await flush();
+    daemon.on(laptop).set(boardTask('F2', { laneId: 'done', lane: 'done' }));
+    let down = true;
+    const { store, environment } = open({
+      ...port,
+      find: async (...asked) => {
+        if (down) throw new Error('daemon down');
+        return await port.find(...asked);
+      },
+      counts: async (...asked) => {
+        if (down) throw new Error('daemon down');
+        return await port.counts(...asked);
+      },
+    });
+    const { key } = store.watch(query, [laptop]);
+    await flush();
+    expect(store.view(key)?.slices.get(laptop.daemonId)?.status).toBe('error');
+    expect(tasksOf(store, key, laptop.daemonId).sort()).toEqual(['F1:doing', 'F2:ready']);
+    down = false;
+    environment.advance(BOARD_DERIVE_MS);
+    environment.fire();
+    await flush();
+    expect(store.view(key)?.slices.get(laptop.daemonId)?.status).toBe('ready');
+    expect(tasksOf(store, key, laptop.daemonId)).toEqual(['F1:doing']);
   });
 
   it('takes out of the view a task a re-read no longer finds, and keeps one it did not read', async () => {

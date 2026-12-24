@@ -527,9 +527,9 @@ export class DaemonBoardStore {
       if (listing.failure !== null && before.projects.size === 0 && lanesView) throw listing.failure;
       const { listed } = listing;
       const projects = new Set<BoardProjectId>([...before.projects, ...(listed ?? []).map(project => project.id)]);
-      // The planned units before the counts: what the device holds paints at once, then the daemon's answer replaces it.
+      // What the device holds paints at once, then the daemon's answer replaces it.
       const first = this.#plan(view.query, projects, null);
-      if (before.status === 'idle') await this.#paintHeld(view, daemonId, machine, stamp, projects, first);
+      if (before.status === 'idle') await this.#paintHeld(view, daemonId, machine, stamp, projects);
       const counts = lanesView ? await this.#port.counts(machine, view.query, press).catch(() => null) : null;
       let pressed = true;
       const units = counts === null ? first : this.#plan(view.query, projects, counts);
@@ -592,23 +592,34 @@ export class DaemonBoardStore {
     return { tasks, next, pages: Math.max(1, pages), version };
   }
 
-  /** What the device holds for the units' first pages, drawn before the daemon has said anything. */
+  /**
+   * What the device holds for the view's first pages, drawn before the daemon has said anything. A lane the held counts
+   * call empty is not drawn: it is never asked for while it is empty, so its held page stays as old as its last task.
+   * Every page drawn is held by its unit, so the read that follows takes out each task it no longer finds.
+   */
   async #paintHeld(
     view: View,
     daemonId: DaemonId,
     machine: DaemonConnection,
     stamp: number,
     projects: ReadonlySet<BoardProjectId>,
-    units: readonly BoardUnit[],
   ): Promise<void> {
+    const generation = this.#generation(daemonId);
+    const counts = (await this.#port.peekCounts(machine, view.query).catch(() => undefined)) ?? null;
     const peeks = await Promise.all(
-      units.map(async unit => ({
+      this.#plan(view.query, projects, counts).map(async unit => ({
         unit,
         page: await this.#port.peekFind(machine, view.query, unit).catch(() => undefined),
       })),
     );
     const held = peeks.flatMap(({ page }) => (page === undefined ? [] : page.tasks));
-    if (held.length === 0 || !this.#publishes(view, daemonId, this.#generation(daemonId))) return;
+    if (held.length === 0 || !this.#publishes(view, daemonId, generation)) return;
+    const units = new Map(view.units.get(daemonId) ?? []);
+    for (const { unit, page } of peeks) {
+      if (page === undefined || units.has(unitKey(unit))) continue;
+      units.set(unitKey(unit), { unit, ids: page.tasks.map(task => task.id), next: null, pages: scopePages(unit) });
+    }
+    view.units.set(daemonId, units);
     const stamps = this.#stampsOf(view, daemonId);
     const current = this.#slice(view, daemonId);
     const tasks = new Map(current.cards);
