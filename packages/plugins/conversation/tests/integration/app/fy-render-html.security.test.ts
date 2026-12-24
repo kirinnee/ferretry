@@ -1082,19 +1082,27 @@ describe('a face — the walls', () => {
         for (const [way, rule] of Object.entries(ways)) {
           // A blur can not come with the pointer at all, and an attribute is there or not.
           if (way === 'it comes with the pointer' && !['opacity'].includes(look)) continue;
-          const many = 100;
-          const all = given.one(more).repeat(many);
-          const html = `<main>${drawing ? svg(`<defs>${defs}</defs>${all}`) : `<svg><defs>${defs}</defs></svg>${all}`}</main>`;
-          await mount(`face(() => ${JSON.stringify(html)})`, `${given.css}${rule(css)}`);
-          asked += 1;
-          const why = await Promise.race([
-            said('ended').then(([ended]) => String(ended), () => 'silent'),
-            said('ready').then(() => 'drawn', () => 'silent'),
-          ]);
-          if (why !== 'failed') passed.push(`${wearer}, ${look}, ${way}: ${why}`);
+          for (const many of way === 'it stands' ? [1, 100] : [100]) {
+            const all = given.one(more).repeat(many);
+            const html = `<main>${drawing ? svg(`<defs>${defs}</defs>${all}`) : `<svg><defs>${defs}</defs></svg>${all}`}</main>`;
+            await mount(`face(() => ${JSON.stringify(html)})`, `${given.css}${rule(css)}`);
+            asked += 1;
+            const why = await Promise.race([
+              said('ended').then(
+                ([, problem]) => String((problem as { words?: string } | undefined)?.words),
+                () => 'silent',
+              ),
+              said('ready').then(
+                () => 'drawn',
+                () => 'silent',
+              ),
+            ]);
+            // One alone is a drawing like any other; a hundred are too heavy, and nothing else is wrong with them.
+            if (many === 1 ? why !== 'drawn' : !why.includes('too heavy')) passed.push(`${many} of ${wearer}, ${look}, ${way}: ${why}`);
+          }
         }
       }
-    should(asked).be.above(150);
+    should(asked).be.above(200);
     should(passed).eql([]);
   });
 

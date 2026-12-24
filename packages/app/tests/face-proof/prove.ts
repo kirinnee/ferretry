@@ -259,7 +259,7 @@ const main = async (): Promise<number> => {
       wrong.push("CONTROL: today's frame navigated itself and the counter did not see it");
     if (!counter.arrivals('page').has('navigate'))
       wrong.push('CONTROL: the page navigated itself and the counter did not see it');
-    if (pageNotes['rtc'] === 'absent') say('this browser has no WebRTC on this computer, so nothing is said about it here');
+    if (pageNotes.rtc === 'absent') say('this browser has no WebRTC on this computer, so nothing is said about it here');
     else if (counter.arrivals('page').get('rtc-datagram')?.has('udp') !== true)
       wrong.push('CONTROL: WebRTC of a page did not reach the counter');
 

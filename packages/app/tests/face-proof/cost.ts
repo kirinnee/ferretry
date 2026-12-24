@@ -449,11 +449,11 @@ const WAYS_ROUND: typeof KINDS = {
     'div{opacity:.9}p{width:1px;height:1px}p::before{content:"";position:fixed;inset:0;background:#f001}',
   ],
   'very many rules for the pointer': n => [
-    '<b class="a"></b><b class="b"></b>'.repeat(1_000),
+    '<b class="a"></b><b class="b"></b>'.repeat(900),
     Array.from({ length: Math.ceil(n / 320) }, () => `${Array(26).fill('.a:hover + .b').join(',')}{color:red;transform:translate(1px)}`).join(''),
   ],
   'very many rules for what is in it': n => [
-    '<b class="a"></b><b class="b"></b>'.repeat(1_000),
+    '<b class="a"></b><b class="b"></b>'.repeat(900),
     Array.from({ length: Math.ceil(n / 320) }, () => `${Array(30).fill('.a:hover .b').join(',')}{color:red;transform:translate(1px)}`).join(''),
   ],
   'parts that grow with the pointer': n => [
