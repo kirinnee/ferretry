@@ -8634,6 +8634,88 @@ async function s80c(rig: Rig, w: World): Promise<void> {
   });
 }
 
+// ── S80d THE LOOK FOR UPDATES (4697, dominik 6:00 AM): Settings > Updates check + `fy update --check` + `fy daemon update` (no --yes, shows only); never version 4, true words, an unreachable list is a sentence ──
+async function s80d(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S80d',
+    'LOOK FOR UPDATES on a preview build: the check in Settings > Updates and in the terminal, no install',
+    async api => {
+      api.seen(`${STAND_IN}; build ${rig.build}; sha ${rig.sha}`);
+      const say = (label: string, text: string): void => {
+        const t = flat(text);
+        for (let i = 0; i < Math.min(Math.max(t.length, 1), 2600); i += 290)
+          api.seen(`${label}${i === 0 ? '' : ' (cont.)'}: ${t.slice(i, i + 290)}`);
+      };
+      const v4 = /\b4\.\d{1,3}\.\d{1,3}\b/u;
+      const terminal = async (args: string[]): Promise<string> => {
+        const r = await rig.fy(w.m, args, { timeoutMs: 90_000 });
+        const text = `${r.out}\n${r.err}`;
+        say(`fy ${args.join(' ')} -> exit ${String(r.code)}`, text);
+        if (v4.test(text))
+          api.seen(
+            `NOTE fy ${args.join(' ')} names a 4.x number: ${v4.exec(text)?.[0] ?? ''} (read the words around it: a 'newest' or an offer?)`,
+          );
+        return text;
+      };
+      await terminal(['update', '--check']);
+      await terminal(['daemon', 'update']);
+      for (const [p, width] of [
+        [w.phone, 390],
+        [w.desk, 1280],
+      ] as const) {
+        await go(p, w.m, 'settings/updates', 4000);
+        const buttons = await p.page
+          .getByRole('button')
+          .allInnerTexts()
+          .catch(() => []);
+        api.seen(`updates @${String(width)}: buttons: ${flat(buttons.join(' | ')).slice(0, 260)}`);
+        const before = await p.page
+          .locator('main, body')
+          .first()
+          .innerText()
+          .catch(() => '');
+        say(`updates @${String(width)} BEFORE`, before);
+        api.picture(await rig.shot(p, `S80d-updates-before-w${String(width)}`));
+        const check = p.page.getByRole('button', { name: /check|look|refresh|again/i }).first();
+        if ((await check.count()) === 0) {
+          api.notSeen(`updates @${String(width)}: no button to check for updates on this page`);
+        } else {
+          await check.click({ timeout: 5000 }).catch(() => undefined);
+          await sleep(9000);
+          const after = await p.page
+            .locator('main, body')
+            .first()
+            .innerText()
+            .catch(() => '');
+          say(`updates @${String(width)} AFTER the check`, after);
+          api.picture(await rig.shot(p, `S80d-updates-after-w${String(width)}`));
+          if (v4.test(after))
+            api.seen(`NOTE updates @${String(width)} AFTER names a 4.x number: ${v4.exec(after)?.[0] ?? ''}`);
+        }
+        const auto = p.page.getByRole('checkbox').first();
+        if ((await auto.count()) > 0) {
+          await auto.click({ timeout: 4000 }).catch(() => undefined);
+          await sleep(3000);
+          const on = await p.page
+            .locator('main, body')
+            .first()
+            .innerText()
+            .catch(() => '');
+          say(
+            `updates @${String(width)} AFTER switching automatic on`,
+            on.slice(on.indexOf('AUTOMATIC') >= 0 ? on.indexOf('AUTOMATIC') : 0),
+          );
+          api.picture(await rig.shot(p, `S80d-updates-automatic-w${String(width)}`));
+          await sleep(6000);
+        }
+      }
+      await terminal(['update', '--check']);
+      const version = await rig.fy(w.m, ['--version']);
+      api.seen(`fy --version after everything: ${flat(version.out)}`);
+    },
+  );
+}
+
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
   APP = rig.app;
@@ -8689,6 +8771,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S73')) await s73(rig, w);
     if (only?.includes('S80')) await s80(rig, w);
     if (only?.includes('S80c')) await s80c(rig, w);
+    if (only?.includes('S80d')) await s80d(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
@@ -8745,6 +8828,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S73')) await s73(rig, w);
     if (only?.includes('S80')) await s80(rig, w);
     if (only?.includes('S80c')) await s80c(rig, w);
+    if (only?.includes('S80d')) await s80d(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
