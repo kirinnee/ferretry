@@ -13,27 +13,29 @@
 import type { HeldWords } from '@ferretry/kernel/contract';
 import type { McpItem } from './wire.ts';
 
-/** How much of a command line a sentence shows before it says it was cut; the owner's file view shows the whole. */
-const COMMAND_SHOWN = 160;
-/** The longest a name or a host is shown: a longer one is cut (a file may hold a name of any length, and the rule that judges the sentence is bounded). */
-const MAX_NAME = 64;
-/** How many environment variable names a sentence lists before it counts the rest. */
-const ENV_NAMES_SHOWN = 6;
+/**
+ * NOTHING IS CUT BESIDE AN ALLOW (dominik): a sentence shows the whole command, the whole host and every name. What is longer
+ * than the limit is cut AND says so, and says it cannot be allowed here (the kernel gives a card no Allow when its words say it).
+ */
+const COMMAND_SHOWN = 2000;
+const HOST_SHOWN = 253;
+const NAMES_SHOWN = 600;
+const TOO_LONG = ' (too long to show here, so you cannot allow it here: open the file and add it yourself)';
 
-/** A command line as a sentence shows it: cut at the limit AND saying so, because the dangerous part can stand at the end. */
+/** A command line as a sentence shows it: whole, or cut AND saying it cannot be allowed. */
 const commandShown = (raw: string, limit: number): string => {
   // A curved quote inside the command becomes a plain one, so a curved quote on the card is always ours, never the command's.
   const text = raw.replace(/[“”]/gu, '"');
-  return text.length <= limit ? `“${text}”` : `“${text.slice(0, limit - 1)}…” (cut, the whole command is in the file)`;
+  return text.length <= limit ? `“${text}”` : `“${text.slice(0, limit - 1)}…”${TOO_LONG}`;
 };
 
-/** The scheme and host of an address; nothing after them (a path or a query may carry a token). */
+/** The scheme and host of an address; nothing after them (a path or a query may carry a token). A host that is too long cannot be allowed. */
 function addressHost(address: string): string {
   try {
     const parsed = new URL(address);
-    // The END of a host says whose it is: a long one keeps its last letters, with a sign in front that the start is cut.
-    const host = parsed.host.length > MAX_NAME ? `…${parsed.host.slice(-MAX_NAME)}` : parsed.host;
-    return `${parsed.protocol}//${host}`;
+    return parsed.host.length > HOST_SHOWN
+      ? `${parsed.protocol}//${parsed.host.slice(0, 64)}…${TOO_LONG}`
+      : `${parsed.protocol}//${parsed.host}`;
   } catch {
     return 'an address that does not parse';
   }
@@ -45,11 +47,34 @@ export function programWord(commandLine: string): string {
   return /^[\w./+@-]{1,80}$/u.test(first) ? `“${first}”` : 'a command';
 }
 
-const listed = (names: readonly string[]): string =>
-  `${names
-    .slice(0, ENV_NAMES_SHOWN)
-    .map(name => (name.length > MAX_NAME ? `${name.slice(0, MAX_NAME)}…` : name))
-    .join(', ')}${names.length > ENV_NAMES_SHOWN ? ` and ${String(names.length - ENV_NAMES_SHOWN)} more` : ''}`;
+const listed = (names: readonly string[]): string => {
+  const all = names.join(', ');
+  return all.length <= NAMES_SHOWN ? all : `${all.slice(0, NAMES_SHOWN - 1)}…${TOO_LONG}`;
+};
+
+/** The names a command reads from the environment (`$NAME`, `${NAME}`); `${secret:NAME}` is no name: only the person sets a secret. */
+const readNames = (line: string): readonly string[] => [
+  ...new Set([...line.matchAll(/\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)/gu)].map(found => found[1] ?? found[2] ?? '')),
+];
+
+/**
+ * A name the command reads keeps its Allow (adara: taking it away would hit every ordinary hook and stop nobody, since a
+ * settings file or a login may set the same name and is not held for an agent yet), and the card says what it stands for: the
+ * value this server sets, whole, and that another place may set it and change it later without asking.
+ */
+const readEnv = (after: McpItem): string => {
+  const names = readNames([after.command ?? '', ...(after.args ?? [])].join(' '));
+  if (names.length === 0) return '';
+  const own = names.filter(name => after.env?.[name] !== undefined);
+  const shown = own.map(name => `${name}=${String(after.env?.[name]).replace(/[“”]/gu, '"')}`).join(' ');
+  const tooLong = shown.length > NAMES_SHOWN;
+  return [
+    own.length === 0
+      ? ''
+      : `, reading ${tooLong ? `${shown.slice(0, NAMES_SHOWN - 1)}…${TOO_LONG}` : `“${shown}” from its own environment`}`,
+    `, it uses ${names.join(', ')}, which is set somewhere else and can change later without asking`,
+  ].join('');
+};
 
 /** The words for one held MCP server edit; empty only when nothing changed. */
 export function mcpItemAgentHeld(before: McpItem | undefined, after: McpItem | undefined): readonly HeldWords[] {
@@ -65,6 +90,7 @@ export function mcpItemAgentHeld(before: McpItem | undefined, after: McpItem | u
   const removed = Object.keys(before?.env ?? {}).filter(name => after.env?.[name] === undefined);
   const env = [
     set.length === 0 ? '' : ` with ${listed(set)} set in its environment (values in the file)`,
+    readEnv(after),
     removed.length === 0 ? '' : `, no longer setting ${listed(removed)}`,
   ].join('');
   const where = after.everywhere === true ? ' in every ferret on this machine' : ' in ferrets that use it';
