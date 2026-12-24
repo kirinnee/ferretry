@@ -47,6 +47,7 @@ import { MARK_REFRESH_MS } from './look-store.ts';
 import { ARM_MS, CORNER_ROOM_PX, type ChatShown, chooseChat, clampRect, movesChat, settle, tooSmall } from './hole.ts';
 import {
   dropIfComputerGone,
+  forgetLook,
   lookStore,
   setComputerReader,
   noteShownInTab,
@@ -241,7 +242,7 @@ export function FaceLayer({ onFind }: { readonly onFind?: () => void }) {
     );
   return (
     <>
-      {notice === undefined ? null : <LookNoticeBar />}
+      {notice === undefined ? null : <LookNoticeBar onAct={quietWindow} />}
       {cover}
     </>
   );
@@ -610,14 +611,15 @@ function FaceStage({
 
   // Deletes what this device keeps of the face: the file, the one before it and the marks. Nothing else held it.
   const remove = useCallback(() => {
-    lookStore.clear();
+    forgetLook();
     setNotice(undefined);
   }, []);
   const settings = targets.find(target => target.key === 'settings');
+  // Normal look: the look is off but kept, and a line says so with the way back and the way to delete what is kept.
   const normal = useCallback(() => {
     lookStore.markEnded();
     lookStore.turnOff();
-    setNotice(undefined);
+    setNotice({ kind: 'left' });
   }, []);
   // Not known is said as not known: never "nothing needs you" without an answer from Asks.
   const needsYou = snapshot.needsKnown ? snapshot.needsYou : undefined;

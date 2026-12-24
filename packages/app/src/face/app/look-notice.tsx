@@ -3,7 +3,7 @@
  * start did not end well, or the app was opened three times in a minute. It offers **Try again** and **Dismiss**, and it is
  * ours: the words a face wrote are shown as a quotation, never as ours, and never run.
  */
-import { lookStore, setNotice, useKeptFace, useLookNotice } from './look.ts';
+import { forgetLook, lookStore, setNotice, useKeptFace, useLookNotice } from './look.ts';
 import { readFaceFile } from '../../fy-render/bounds.ts';
 import type { LookNotice } from './look.ts';
 
@@ -60,12 +60,13 @@ function noticeWords(notice: LookNotice, name: string): string {
   if (notice.kind === 'ended') {
     return `${name} ${ENDED[notice.why] ?? 'stopped'}. This is the Normal look.`;
   }
+  if (notice.kind === 'left') return 'You are in the Normal look.';
   if (notice.kind === 'gone')
     return 'The computer this look came from is not paired with this device any more, so the look was removed. This is the Normal look.';
   if (notice.note === 'did-not-end-well') return `${name} did not end well last time. Try it again?`;
   if (notice.note === 'opened-three-times')
     return `You opened the app three times in a minute. This is the Normal look. Try ${name} again?`;
-  return 'This is the Normal look.';
+  return 'You are in the Normal look.';
 }
 
 /**
@@ -88,15 +89,21 @@ export function ProblemBar({ onNormal, onDismiss }: { readonly onNormal: () => v
   );
 }
 
-export function LookNoticeBar() {
+export function LookNoticeBar({ onAct }: { readonly onAct: () => void }) {
   const notice = useLookNotice();
   const kept = useKeptFace();
   if (notice === undefined) return null;
   const parsed = kept === undefined ? undefined : readFaceFile(kept);
   const name = parsed?.ok === true ? quotedTitle(parsed.title) : 'The look';
   const quote = notice.kind === 'ended' && notice.words !== undefined ? oneLine(notice.words, QUOTE_MAX) : undefined;
+  const again = notice.kind === 'left' || (notice.kind === 'start' && notice.note === 'address') ? 'Back to my look' : 'Try again';
   return (
-    <div className="fy-face__notice" role="status">
+    <div
+      className="fy-face__notice"
+      role="status"
+      // Every press on the line, which leaves it or brings the look back, starts the wait of the layer: the next press lands on nothing real.
+      onClickCapture={onAct}
+    >
       <p>{noticeWords(notice, name)}</p>
       {quote === undefined || quote === '' ? null : <p className="fy-face__notice-quote">{`It said: “${quote}”`}</p>}
       <div className="fy-face__notice-actions">
@@ -108,7 +115,7 @@ export function LookNoticeBar() {
               setNotice(undefined);
             }}
           >
-            Try again
+            {again}
           </button>
         )}
         <button type="button" onClick={() => setNotice(undefined)}>
@@ -118,7 +125,7 @@ export function LookNoticeBar() {
           <button
             type="button"
             onClick={() => {
-              lookStore.clear();
+              forgetLook();
               setNotice(undefined);
             }}
           >

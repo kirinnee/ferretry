@@ -1169,10 +1169,59 @@ describe('the way back', () => {
     await pass(300);
     expect(layer(page)).toBeNull();
     const line = must(document.querySelector<HTMLElement>('.fy-face__notice'), 'the line');
-    expect(line.textContent).toContain('This is the Normal look.');
+    expect(line.textContent).toContain('You are in the Normal look.');
     await interact(() => must([...line.querySelectorAll('button')].find(b => b.textContent === 'Remove this look'), 'Remove this look').click());
     expect(window.localStorage.getItem(LOOK_KEY)).toBeNull();
     expect(window.localStorage.getItem(COMPUTER_KEY)).toBeNull();
+    expect(lookStore.look()).toBeUndefined();
+    expect(document.querySelector('.fy-face__notice')).toBeNull();
+  });
+
+  test('Normal look: a line of ours offers the way back and the way to delete what is kept, and the wait stands when it comes and when it goes', async () => {
+    lookStore.choose(FACE);
+    const page = await open();
+    await pass(300);
+    await interact(() => must(document.querySelector<HTMLButtonElement>('.fy-face__normal'), 'Normal look').click());
+    expect(layer(page)).toBeNull();
+    const line = must(document.querySelector<HTMLElement>('.fy-face__notice'), 'the line');
+    expect(line.textContent).toContain('You are in the Normal look.');
+    expect([...line.querySelectorAll('button')].map(button => button.textContent)).toEqual([
+      'Back to my look',
+      'Dismiss',
+      'Remove this look',
+    ]);
+    // Up in the same turn the look went: a press right now reaches nothing below.
+    expect(document.querySelector('[data-fy-face-cover]')?.getAttribute('data-scope')).toBe('window');
+    await pass(ARM_MS + 200);
+    await interact(() => must([...line.querySelectorAll('button')].find(b => b.textContent === 'Dismiss'), 'Dismiss').click());
+    // Dismissing starts the wait again: the second press of a double tap lands on the cover.
+    expect(document.querySelector('.fy-face__notice')).toBeNull();
+    expect(document.querySelector('[data-fy-face-cover]')).not.toBeNull();
+    expect(lookStore.look()?.file).toBe(FACE);
+  });
+
+  test('Normal look, then Back to my look: the look is on again and the line is gone', async () => {
+    lookStore.choose(FACE);
+    const page = await open();
+    await pass(300);
+    await interact(() => must(document.querySelector<HTMLButtonElement>('.fy-face__normal'), 'Normal look').click());
+    await pass(ARM_MS + 200);
+    const line = must(document.querySelector<HTMLElement>('.fy-face__notice'), 'the line');
+    await interact(() => must([...line.querySelectorAll('button')].find(b => b.textContent === 'Back to my look'), 'Back').click());
+    await pass(100);
+    expect(layer(page)).not.toBeNull();
+    expect(document.querySelector('.fy-face__notice')).toBeNull();
+  });
+
+  test('Normal look, then Remove this look: nothing of the look is kept', async () => {
+    lookStore.choose(FACE);
+    await open();
+    await pass(300);
+    await interact(() => must(document.querySelector<HTMLButtonElement>('.fy-face__normal'), 'Normal look').click());
+    await pass(ARM_MS + 200);
+    const line = must(document.querySelector<HTMLElement>('.fy-face__notice'), 'the line');
+    await interact(() => must([...line.querySelectorAll('button')].find(b => b.textContent === 'Remove this look'), 'Remove').click());
+    expect(window.localStorage.getItem(LOOK_KEY)).toBeNull();
     expect(lookStore.look()).toBeUndefined();
     expect(document.querySelector('.fy-face__notice')).toBeNull();
   });

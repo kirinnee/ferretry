@@ -51,7 +51,9 @@ export const lookStore = new LookStore(lateStorage, () => Date.now(), tabNumber)
 export type LookNotice =
   | { readonly kind: 'start'; readonly note: StartNote }
   | { readonly kind: 'ended'; readonly why: string; readonly words?: string }
-  | { readonly kind: 'gone' };
+  | { readonly kind: 'gone' }
+  /** A person left the look by pressing Normal look: the line that offers the way back and the way to delete what is kept. */
+  | { readonly kind: 'left' };
 
 let notice: LookNotice | undefined;
 const noticeListeners = new Set<() => void>();
@@ -121,6 +123,20 @@ export function undoFace(): void {
 
 /** In the session storage of THIS tab: the look was on the screen when the tab last said. A reload keeps it; another tab or window never has it. */
 const SHOWN_KEY = 'fy.face.shown.v1';
+
+/**
+ * Deletes everything this device keeps of a look, all six names: the file and the computer it came from, the start mark and the count of
+ * opens (local storage), and this tab's own number and "on the screen" flag (session storage).
+ */
+export function forgetLook(): void {
+  lookStore.clear();
+  try {
+    globalThis.sessionStorage?.removeItem(SHOWN_KEY);
+    globalThis.sessionStorage?.removeItem(TAB_KEY);
+  } catch {
+    // a browser that refuses storage keeps nothing here either
+  }
+}
 
 /** The tab says whether the look is on its screen now (not away at another page of the app). */
 export function noteShownInTab(on: boolean): void {

@@ -1,5 +1,31 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { noteShownInTab, reloadShowsLook, resetStartOfPage, startOfPage } from '../../../src/face/app/look.ts';
+import {
+  forgetLook,
+  lookStore,
+  noteShownInTab,
+  reloadShowsLook,
+  resetStartOfPage,
+  startOfPage,
+} from '../../../src/face/app/look.ts';
+import { COMPUTER_KEY, LOOK_KEY, OPENS_KEY, STARTING_KEY } from '../../../src/face/app/look-store.ts';
+
+describe('Remove this look', () => {
+  test('takes all six names this device keeps away: four in local storage, two in this tab', () => {
+    const FACE = '<!-- fy face 1 -->\n<title>Garden</title>\n<script type="fy/face">face(() => "<main></main>");</script>';
+    expect(lookStore.choose(FACE)).toBe(true);
+    lookStore.keepComputer('d1');
+    lookStore.markStarting(); // the start mark, and this tab's number
+    window.localStorage.setItem(OPENS_KEY, JSON.stringify([Date.now()]));
+    noteShownInTab(true);
+    const local = [LOOK_KEY, COMPUTER_KEY, STARTING_KEY, OPENS_KEY];
+    const tab = ['fy.face.tab.v1', 'fy.face.shown.v1'];
+    for (const key of local) expect(window.localStorage.getItem(key)).not.toBeNull();
+    for (const key of tab) expect(window.sessionStorage.getItem(key)).not.toBeNull();
+    forgetLook();
+    for (const key of local) expect(window.localStorage.getItem(key)).toBeNull();
+    for (const key of tab) expect(window.sessionStorage.getItem(key)).toBeNull();
+  });
+});
 
 /** `/look` is the way out of a broken look: it counts by the address the DOCUMENT was loaded with, not by where the router is by now. */
 
