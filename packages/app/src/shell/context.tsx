@@ -23,6 +23,7 @@ import {
 } from '../theme/preferences.ts';
 import { DEFAULT_PALETTE, DEFAULT_STYLE, isPaletteId, isStyleId, type PaletteId } from '../theme/catalog.ts';
 import type { ScrollMemory } from '../scroll/scroll-memory.ts';
+import { pageReadability } from '../theme/contrast-floor.ts';
 import { applyThemeItem, type ThemeItem } from '../theme/tokens.ts';
 import type { OwnerLayout } from '../layout/daemon-layout.ts';
 import type { BuildStanding, ShellRuntime } from './runtime.ts';
@@ -196,7 +197,7 @@ function useAppliedTheme(
     applyThemeAxes(root, look, resolved);
     root.dataset.density = density;
     applyTextScale(root, preference.textScale);
-    applyThemeItem(root, ownerTheme, resolved);
+    applyThemeItem(root, ownerTheme, resolved, ownerTheme === undefined ? undefined : pageReadability(root));
     applyWindowColour(browser.document, look.palette, resolved);
   }, [browser, dark, density, preference, ownerTheme]);
 }
