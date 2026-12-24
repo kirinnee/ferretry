@@ -24,6 +24,7 @@ import {
   fakeLoginChanges,
   fakeLoginEnvImport,
   fakeLogins,
+  sampleLogin,
 } from '../../../../../plugins/logins/contract/testing/index.ts';
 import { deviceStanding, StandInAdmission } from '../../../contract/testing/index.ts';
 import { judgeLooseningWrite } from '../../../daemon/lib/policy/config-judge.ts';
@@ -87,7 +88,10 @@ function phone() {
   return { proof, standing };
 }
 
-async function machine(): Promise<{ host: TestHost; proof: { fresh: number; taken: number }; asked: string[] }> {
+/** `login`: one that is here already, by id. */
+async function machine(
+  login?: string,
+): Promise<{ host: TestHost; proof: { fresh: number; taken: number }; asked: string[] }> {
   const world = await fleetWorld();
   const person = world.person;
   await writeFile(join(person, '.claude', 'CLAUDE.md'), 'Be kind to Claude.\n');
@@ -116,13 +120,13 @@ async function machine(): Promise<{ host: TestHost; proof: { fresh: number; take
     plugins: [overRealRoots, half('claude-code'), half('codex')],
     fakes: {
       ferrets: new FakeFerrets(),
-      logins: fakeLogins([]),
+      logins: fakeLogins(login === undefined ? [] : [sampleLogin(login, { store: 'ferretry' })]),
       loginChanges: fakeLoginChanges(),
       loginEnvImport: fakeLoginEnvImport(),
       vault: new FakeVault(),
     },
     gate,
-    config: {},
+    config: login === undefined ? {} : { logins: { [login]: { harness: 'claude-code', store: 'ferretry' } } },
     ownerHome: person,
     executables: ['/fixture/bin/claude'],
     searchPath: '/fixture/bin',
@@ -190,5 +194,22 @@ describe('C59 O5-10b a remote device imports Claude Code as ONE act on one passk
     expect(asked.filter(line => !line.endsWith(' apply'))).toEqual([]);
     // The first press's refusal is the only line: the applied import says nothing more.
     expect(notApplied(host)).toHaveLength(1);
+  });
+
+  test('a runtime of the import named like a login that is here asks for the same one passkey, says so in words, then lands', async () => {
+    const { host, proof, asked } = await machine('claude-default');
+    const id = await stage(host);
+    const first = await host.request('POST', `/v1/runtimes/proposals/${id}/apply`, { body: {} });
+    expect(first.status).toBe(403);
+    expect(first.json<{ error: string }>().error).toStartWith(
+      'to import this setup from this device, confirm with a passkey',
+    );
+
+    proof.fresh = 1;
+    const applied = await host.request('POST', `/v1/runtimes/proposals/${id}/apply`, { body: {} });
+    expect([applied.status, applied.status === 200 ? '' : applied.body]).toEqual([200, '']);
+    expect(written(host)).toContain('runtimes/claude-default.yaml');
+    expect(asked).toContain('runtimes/claude-default.yaml apply');
+    expect(proof.taken).toBe(1);
   });
 });

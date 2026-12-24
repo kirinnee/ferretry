@@ -68,7 +68,7 @@ async function machine(
 }
 const path = (name: string): string => `${HOME}/config/runtimes/${name}.yaml`;
 const WORDS =
-  'the runtime "amber", which Ferretry makes for login "amber", would run on login "birch", which may leave a budget that counts and stops it';
+  'runtime "amber" would run on login "birch" instead of "amber", so limits set on "amber" would no longer stop it; new ferrets on it use login "amber" until you say yes';
 
 describe('a first runtime file under another login’s name waits for the owner', () => {
   it('written by hand: nothing of it is in effect, and the sentence names both logins', async () => {
@@ -93,7 +93,7 @@ describe('a first runtime file under another login’s name waits for the owner'
       return [kind, m.loginOf('amber')];
     };
     expect(await save(false)).toEqual(['held', undefined]);
-    expect(await save(true)).toEqual(['written', 'birch']);
+    expect(await save(true)).toEqual(['applied', 'birch']);
   });
 
   it('in a set: none of the set is written', async () => {

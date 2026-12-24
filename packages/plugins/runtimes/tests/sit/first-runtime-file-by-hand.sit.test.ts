@@ -80,6 +80,14 @@ it('a file copied in while the daemon was down waits after the start too; with t
     ),
   ).toBe('amber');
 
+  // It is a Request, so it stands under "Needs you" with both logins named.
+  const asked = await until(
+    async () => (await daemon.call('GET', '/v1/requests')).text,
+    text => text.includes('runtimes/amber.yaml'),
+  );
+  for (const words of ['would run on login', 'new ferrets on it use login', 'amber', 'birch'])
+    expect(asked).toContain(words);
+
   const pending = (await daemon.call('GET', '/v1/config/status')).json.pending as { path: string; etag: string }[];
   const etag = pending[0]?.etag;
   expect((await daemon.call('POST', '/v1/config/confirm', { path: 'runtimes/amber.yaml', etag })).status).toBe(200);

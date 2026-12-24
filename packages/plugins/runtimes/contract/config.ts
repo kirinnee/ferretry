@@ -254,7 +254,7 @@ function takesALoginsName(after: RuntimeFile | undefined, place: LooseningPlace 
   return owner === undefined || owner === after.login
     ? []
     : [
-        `the runtime "${place.name}", which Ferretry makes for login "${owner}", would run on login "${after.login}", which may leave a budget that counts and stops it`,
+        `runtime "${place.name}" would run on login "${after.login}" instead of "${owner}", so limits set on "${owner}" would no longer stop it; new ferrets on it use login "${owner}" until you say yes`,
       ];
 }
 
@@ -302,7 +302,7 @@ export const runtimeFileLoosens = (
     : [
         after === undefined
           ? `a runtime is removed from login "${before.login}", which may leave a budget that counts and stops it; until you confirm it, the runtime stays on that login`
-          : `a runtime moves off login "${before.login}" to "${after.login}", which may leave a budget that counts and stops it`,
+          : `a runtime moves off login "${before.login}" to "${after.login}", so limits set on "${before.login}" would no longer stop it`,
       ]),
   ...(after?.shell === undefined || after.shell === before?.shell
     ? []

@@ -74,6 +74,19 @@ describe('the place a file is judged at', () => {
     expect(w.told()).toEqual([{ name: 'two', logins: both }]);
   });
 
+  test('a file whose removal still waits for the owner is named: what it stands for is still in effect', async () => {
+    const w = world();
+    w.fs.seed(`${HOME}/config/logins/amber.yaml`, 'budget: 5\n');
+    await w.files.reload();
+    await w.fs.remove(`${HOME}/config/logins/amber.yaml`);
+    await w.files.reload();
+    expect(w.files.held().map(edit => edit.path)).toEqual(['logins/amber.yaml']);
+    w.told();
+    w.fs.seed(`${HOME}/config/things/one.yaml`, 'size: 1\n');
+    await w.files.reload();
+    expect(w.told()).toEqual([{ name: 'one', logins: both }]);
+  });
+
   test('a single file has no name, a collection nobody declares has no files, and a login that is gone is not named', async () => {
     const w = world();
     await w.files.reload();
