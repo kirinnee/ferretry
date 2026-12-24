@@ -341,6 +341,38 @@ if [[ -f ${preview} ]]; then
                   and ($r | contains("exit 1"))))] | length > 0)
       and ([$steps | to_entries[] | select((.value.run // "") | contains("git ls-remote --exit-code --heads")) | .value.if // ""] | all(. == "github.ref_type != '"'"'tag'"'"'"))' >/dev/null ||
     fail "${preview}: the deploy job must refuse a moved release tag before wrangler pages deploy (git ls-remote --exit-code --tags, compared with GITHUB_SHA, exit 1), and read a branch head only when the ref is not a tag"
+  # GITHUB SKIPS A JOB WITHOUT A STATUS FUNCTION WHEN ANY ANCESTOR (not only a direct need) WAS SKIPPED (actions/runner#2205). So a job that has a job
+  # which can be skipped by mode (one whose if names needs.gate.outputs.mode) in its ANCESTRY, computed here from the file's own needs, must carry
+  # !failure() and !cancelled() after the ref guard and name every direct need's result == 'success'. Never a list of job names.
+  json "${preview}" | jq -e '
+    . as $w
+    | def anc($j): (($w.jobs[$j].needs // []) | if type == "string" then [.] else . end) as $n | ($n + ($n | map(anc(.)) | add // [])) | unique;
+    ([$w.jobs | to_entries[] | select((.value.if // "") | contains("needs.gate.outputs.mode ==")) | .key]) as $skippable
+    | [$w.jobs | to_entries[]
+        | select(.key != "gate" and .key != "outcome")
+        | select(anc(.key) | any(. as $a | $skippable | index($a) != null))
+        | select(
+            (.value.if // "") as $if
+            | (($if | contains("!failure()")) and ($if | contains("!cancelled()"))
+               and ((.value.needs // []) | if type == "string" then [.] else . end | all(. as $n | $if | contains("needs.\($n).result == '"'"'success'"'"'")))) | not)
+        | .key] == []' >/dev/null ||
+    fail "${preview}: every job with a skippable job in its ancestry must have !failure() && !cancelled() and each direct need's result == 'success' in its if (GitHub skips it otherwise, green): $(json "${preview}" | jq -r '. as $w | def anc($j): (($w.jobs[$j].needs // []) | if type == "string" then [.] else . end) as $n | ($n + ($n | map(anc(.)) | add // [])) | unique; ([$w.jobs | to_entries[] | select((.value.if // "") | contains("needs.gate.outputs.mode ==")) | .key]) as $s | [$w.jobs | to_entries[] | select(.key != "gate" and .key != "outcome") | select(anc(.key) | any(. as $a | $s | index($a) != null)) | select(((.value.if // "") as $if | (($if | contains("!failure()")) and ($if | contains("!cancelled()")) and ((.value.needs // []) | if type == "string" then [.] else . end | all(. as $n | $if | contains("needs.\($n).result == '"'"'success'"'"'")))) | not)) | .key] | join(", ")')"
+  # THE RUN CANNOT BE GREEN WITHOUT THE APP: the last job `outcome` runs whatever happened (after the ref guard, always()), holds no checkout, no
+  # secret, no environment and no permission, and is red unless deploy AND served-app (a preview also publish-build) succeeded when the gate said so.
+  json "${preview}" | jq -e '
+    .jobs.outcome as $o
+    | $o != null
+      and ($o.if | startswith("'"${preview_ref_guard}"'") and contains("&& always()"))
+      and ($o.permissions == {})
+      and ($o | has("environment") | not)
+      and (($o | tostring | contains("secrets.")) | not)
+      and ([$o.steps[] | has("uses")] | any | not)
+      and ($o["timeout-minutes"] == 5)
+      and ((["gate", "deploy", "served-app", "publish-build"] - ($o.needs // [])) == [])
+      and ([$o.steps[] | .env // {}] | add | (.GATE == "${{ needs.gate.result }}" and .DEPLOY_FLAG == "${{ needs.gate.outputs.deploy }}" and .WAY == "${{ needs.gate.outputs.mode }}"
+          and .DEPLOY == "${{ needs.deploy.result }}" and .SERVED == "${{ needs.served-app.result }}" and .PUBLISH == "${{ needs.publish-build.result }}"))
+      and ([$o.steps[] | .run // ""] | any(contains("[[ ${DEPLOY} == success ]]") and contains("[[ ${SERVED} == success ]]") and contains("${PUBLISH} != success") and contains("[[ ${GATE} != success ]]") and contains("exit 1")))' >/dev/null ||
+    fail "${preview}: the last job 'outcome' must run always() after the ref guard, hold no checkout, secret, environment or permission, and be RED unless gate, deploy and served-app (and publish-build on a preview) all say success"
   # THE LAST LOOK, INSIDE THE SERIALISED DEPLOY JOB (no checkout: curl, jq and git ls-remote only), right before the upload:
   # (a) the project's canonical_deployment id is read again with the token, in a step of its own, and compared with the id `verify` approved ("none"
   #     counts as a value); different or unreadable exits 1, and says to re-run ALL jobs; `verify` hands that id on as a job output;
@@ -429,7 +461,7 @@ if [[ -f ${preview} ]]; then
     fail "${preview}: before the upload, the project job (token, no checkout) must read the production deployment from the Cloudflare Pages API, then the verify job (no secret, no Cloudflare variable) must verify the signed record and refuse (git merge-base --is-ancestor) a commit that is not a descendant of it; deploy must need both, and their hand-off artifacts must be named with github.run_attempt (a re-run of the deploy job alone must not reuse a stale decision, and the token must not reach the pushed commit's scripts)"
   json "${preview}" | jq -e '(.jobs.sign.environment == "pwa-release-v5") and (.jobs.deploy.environment == "pwa-deploy-v5") and (.jobs.project.environment == "pwa-deploy-v5") and ((.jobs.verify.environment // null) == null)' >/dev/null ||
     fail "${preview}: sign must use pwa-release-v5, project and deploy pwa-deploy-v5, and verify no environment"
-  json "${preview}" | jq -e '[.jobs | to_entries[] | select(.key != "publish-build") | .value.permissions // {} | .["contents"] // "none"] | all(. == "read")' >/dev/null ||
+  json "${preview}" | jq -e '[.jobs | to_entries[] | select(.key != "publish-build" and .key != "outcome") | .value.permissions // {} | .["contents"] // "none"] | all(. == "read")' >/dev/null ||
     fail "${preview} may only read contents, but for its publish-build job"
   # THE APP AND THE PUBLIC TEST BUILD MOVE TOGETHER (4e): found before the deploy, public only after it.
   json "${preview}" | jq -e '
@@ -441,7 +473,8 @@ if [[ -f ${preview} ]]; then
       and ($publish.permissions == {contents: "write"})
       and ($publish | tostring | test("secrets\\.|\"environment\"") | not)
       and ($publish.needs | index("public-build") != null and index("deploy") != null)
-      and ($publish.if | tostring | test("always|failure|cancelled") | not)
+      and ($publish.if | test("always\\(") | not)
+      and ($publish.if | contains("needs.deploy.result == '"'"'success'"'"'"))
       and ($find.outputs.checked == "${{ steps.checked.outputs.artifact-id }}")
       and ([$publish.steps[] | select(.uses // "" | startswith("actions/download-artifact")) | .with["artifact-ids"]] == ["${{ needs.public-build.outputs.checked }}"])' >/dev/null ||
     fail "${preview}: publish-build must be the one writer (contents: write alone, no secret, no environment), on the copy public-build checked and only after deploy succeeded; deploy must need public-build"

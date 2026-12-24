@@ -210,6 +210,72 @@ describe.concurrent('the hosted app has two ways in, and only two', () => {
         ),
       'must go RED when the live commit is behind or diverged',
     ],
+    [
+      'verify without its status function (a skipped ancestor would skip it, green)',
+      (t: string) =>
+        t.replace(
+          "&& !failure() && !cancelled() && needs.gate.result == 'success' && needs.build.result == 'success' && needs.sign.result == 'success' && needs.project.result == 'success'",
+          "&& needs.gate.result == 'success' && needs.build.result == 'success' && needs.sign.result == 'success' && needs.project.result == 'success'",
+        ),
+      'every job with a skippable job in its ancestry must have !failure() && !cancelled()',
+    ],
+    [
+      'served-app without its status function',
+      (t: string) =>
+        t.replace(
+          "&& !failure() && !cancelled() && needs.gate.result == 'success' && needs.deploy.result == 'success'",
+          "&& needs.gate.result == 'success' && needs.deploy.result == 'success'",
+        ),
+      'every job with a skippable job in its ancestry must have !failure() && !cancelled()',
+    ],
+    [
+      'publish-build without its status function',
+      (t: string) =>
+        t.replace(
+          "&& !failure() && !cancelled() && needs.gate.result == 'success' && needs.public-build.result == 'success'",
+          "&& needs.gate.result == 'success' && needs.public-build.result == 'success'",
+        ),
+      'every job with a skippable job in its ancestry must have !failure() && !cancelled()',
+    ],
+    [
+      'verify not naming the result of one direct need',
+      (t: string) => t.replace(" && needs.project.result == 'success'\n    permissions:", '\n    permissions:'),
+      'every job with a skippable job in its ancestry must have !failure() && !cancelled()',
+    ],
+    [
+      'the outcome job dropped',
+      (t: string) => t.slice(0, t.indexOf('\n  # THE RUN THAT CANNOT BE GREEN')),
+      "the last job 'outcome'",
+    ],
+    [
+      'the outcome job not looking at served-app',
+      (t: string) => t.replace('[[ ${SERVED} == success ]] ||', 'true ||'),
+      "the last job 'outcome'",
+    ],
+    [
+      'the outcome job not looking at publish-build',
+      (t: string) => t.replace('${PUBLISH} != success', 'false'),
+      "the last job 'outcome'",
+    ],
+    [
+      'the outcome job not receiving the deploy result',
+      (t: string) => t.replace('          DEPLOY: ${{ needs.deploy.result }}\n', ''),
+      "the last job 'outcome'",
+    ],
+    [
+      'the outcome job given a permission',
+      (t: string) =>
+        t.replace(
+          '    permissions: {}\n    runs-on: ubuntu-latest\n    steps:\n      - name: Red unless',
+          '    permissions:\n      contents: read\n    runs-on: ubuntu-latest\n    steps:\n      - name: Red unless',
+        ),
+      "the last job 'outcome'",
+    ],
+    [
+      'the outcome job that does not run always()',
+      (t: string) => t.replace(' && always()', ''),
+      "the last job 'outcome'",
+    ],
   ] as const)('%s is refused', async (_name, mutate, message) => {
     const result = await refusal(checkout(mutate), [message]);
     expect(result.status).toBe(1);

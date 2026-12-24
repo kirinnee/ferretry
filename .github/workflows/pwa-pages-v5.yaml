@@ -340,7 +340,7 @@ jobs:
     # A RELEASE RUN READS THE PROJECT ONLY AFTER THE RELEASE IS PUBLIC (`wait-release`), not beside its 50 minutes: what is live is read as late as
     # possible, so the last look in `deploy` normally finds nothing new. A preview run does not wait (`wait-release` is skipped there).
     needs: [gate, build, sign, wait-release]
-    if: (github.ref == 'refs/heads/rebuild/preview' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-'))) && needs.gate.outputs.deploy == 'true' && !failure() && !cancelled() && needs.build.result == 'success' && needs.sign.result == 'success' && (needs.gate.outputs.mode == 'preview' || needs.wait-release.result == 'success')
+    if: (github.ref == 'refs/heads/rebuild/preview' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-'))) && needs.gate.outputs.deploy == 'true' && !failure() && !cancelled() && needs.gate.result == 'success' && needs.build.result == 'success' && needs.sign.result == 'success' && (needs.gate.outputs.mode == 'preview' || needs.wait-release.result == 'success')
     # The Cloudflare credentials live in this environment, which only `rebuild/preview` may deploy
     # to, so no other branch can reach them; it is not the signing key's environment, so no job here holds that key. They are named
     # CLOUDFLARE_PAGES_V5_* and nothing at repository level has those names, so this job can NEVER fall back to
@@ -438,7 +438,10 @@ jobs:
     timeout-minutes: 10
     name: Verify PWA release
     needs: [gate, build, sign, project]
-    if: (github.ref == 'refs/heads/rebuild/preview' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-'))) && needs.gate.outputs.deploy == 'true'
+    # GITHUB RUNS A JOB WITHOUT A STATUS FUNCTION ONLY WHEN **EVERY ANCESTOR** SUCCEEDED, not only its direct needs: on a preview push `wait-release`
+    # (an ancestor through `project`) is skipped, so a bare `if` would skip this job, `deploy` and the run would be GREEN with nothing deployed
+    # (actions/runner#2205). Hence the status functions here, and each direct need named by its own result.
+    if: (github.ref == 'refs/heads/rebuild/preview' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-'))) && needs.gate.outputs.deploy == 'true' && !failure() && !cancelled() && needs.gate.result == 'success' && needs.build.result == 'success' && needs.sign.result == 'success' && needs.project.result == 'success'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -658,7 +661,7 @@ jobs:
     needs: [gate, build, sign, project, verify, public-build, wait-release]
     # A skipped needed job (the preview's `public-build` on a release run, `wait-release` on a preview push) must not skip this one, so the
     # status functions are here, AFTER the guard; each way still needs ITS OWN job to have succeeded.
-    if: (github.ref == 'refs/heads/rebuild/preview' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-'))) && needs.gate.outputs.deploy == 'true' && !failure() && !cancelled() && needs.build.result == 'success' && needs.sign.result == 'success' && needs.project.result == 'success' && needs.verify.result == 'success' && (needs.gate.outputs.mode == 'preview' && needs.public-build.result == 'success' || needs.gate.outputs.mode == 'release' && needs.wait-release.result == 'success')
+    if: (github.ref == 'refs/heads/rebuild/preview' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-'))) && needs.gate.outputs.deploy == 'true' && !failure() && !cancelled() && needs.gate.result == 'success' && needs.build.result == 'success' && needs.sign.result == 'success' && needs.project.result == 'success' && needs.verify.result == 'success' && (needs.gate.outputs.mode == 'preview' && needs.public-build.result == 'success' || needs.gate.outputs.mode == 'release' && needs.wait-release.result == 'success')
     # The same environment as `project`: the Cloudflare credentials, which only `rebuild/preview` may deploy to.
     environment: pwa-deploy-v5
     # The one group of the workflow (see the note at the top): it serialises uploads only.
@@ -817,7 +820,9 @@ jobs:
     timeout-minutes: 15
     name: The served app is the signed release
     needs: [gate, deploy]
-    if: (github.ref == 'refs/heads/rebuild/preview' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-'))) && needs.gate.outputs.deploy == 'true'
+    # A status function again (see `verify`): `public-build` or `wait-release` is skipped on one of the two ways in, and without it this job would be
+    # SKIPPED and nobody would check the served app. It runs only after a deploy that SUCCEEDED: a failed, refused or skipped one leaves it off.
+    if: (github.ref == 'refs/heads/rebuild/preview' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-'))) && needs.gate.outputs.deploy == 'true' && !failure() && !cancelled() && needs.gate.result == 'success' && needs.deploy.result == 'success'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -842,9 +847,10 @@ jobs:
   publish-build:
     timeout-minutes: 20
     name: Publish the build of this app
-    # `deploy` must have SUCCEEDED: no status function here, so a failed, refused or skipped deploy skips this job.
+    # `deploy` must have SUCCEEDED: a failed, refused or skipped deploy leaves this job off (its result is named below, with `!failure()` for the skipped
+    # ancestors of the other way in, see `verify`).
     needs: [gate, public-build, deploy]
-    if: (github.ref == 'refs/heads/rebuild/preview' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-'))) && needs.gate.outputs.mode == 'preview' && needs.gate.outputs.deploy == 'true'
+    if: (github.ref == 'refs/heads/rebuild/preview' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-'))) && needs.gate.outputs.mode == 'preview' && needs.gate.outputs.deploy == 'true' && !failure() && !cancelled() && needs.gate.result == 'success' && needs.public-build.result == 'success' && needs.deploy.result == 'success'
     # Two runs never publish at once and a running one is never cancelled. Order is not left to the queue: preview.sh reads what is
     # published, twice, and skips a commit that does not descend from it.
     concurrency:
@@ -877,3 +883,50 @@ jobs:
           done
           echo "❌ the app is live but its build is not public: re-run this job" >&2
           exit 1
+
+  # THE RUN THAT CANNOT BE GREEN WITHOUT THE APP. The jobs above are skipped by GitHub in more ways than one (a skipped ancestor, a refused deploy), and
+  # a skipped job is not a red one. This last job runs whatever happened (after the ref guard), holds no checkout, no secret and no permission, and is
+  # RED unless the run did what the gate said: gate said "deploy" -> `deploy` AND `served-app` succeeded (a preview also `publish-build`); gate said
+  # "nothing to deploy" -> green; gate failed, was cancelled or said nothing -> red. "The app run of the tag is green" means this.
+  outcome:
+    timeout-minutes: 5
+    name: The run did what the gate said
+    needs: [gate, deploy, served-app, publish-build]
+    if: (github.ref == 'refs/heads/rebuild/preview' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-'))) && always()
+    permissions: {}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Red unless the app is live and checked
+        env:
+          GATE: ${{ needs.gate.result }}
+          DEPLOY_FLAG: ${{ needs.gate.outputs.deploy }}
+          WAY: ${{ needs.gate.outputs.mode }}
+          DEPLOY: ${{ needs.deploy.result }}
+          SERVED: ${{ needs.served-app.result }}
+          PUBLISH: ${{ needs.publish-build.result }}
+        run: |
+          set -euo pipefail
+          if [[ ${GATE} != success ]]; then
+            echo "❌ the gate did not succeed (${GATE}): nothing says what this run should have done" >&2
+            exit 1
+          fi
+          case "${DEPLOY_FLAG}" in
+            false)
+              echo "the gate said there is nothing to deploy: this run is green on purpose"
+              exit 0
+              ;;
+            true) ;;
+            *)
+              echo "❌ the gate's answer is '${DEPLOY_FLAG}', neither true nor false" >&2
+              exit 1
+              ;;
+          esac
+          status=0
+          [[ ${DEPLOY} == success ]] || { echo "❌ deploy: ${DEPLOY}" >&2; status=1; }
+          [[ ${SERVED} == success ]] || { echo "❌ served-app: ${SERVED}" >&2; status=1; }
+          if [[ ${WAY} == preview && ${PUBLISH} != success ]]; then
+            echo "❌ publish-build: ${PUBLISH}" >&2
+            status=1
+          fi
+          ((status == 0)) || { echo "the gate said to deploy, and the app is not live and checked: this run is RED" >&2; exit 1; }
+          echo "deploy and the served-app check succeeded: the app is live"

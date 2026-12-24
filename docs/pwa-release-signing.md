@@ -548,9 +548,16 @@ What a release run does, in this order:
    tag once more; one that exists is red, never a green run that deployed nothing. It also refuses a ref that moved (a branch whose head
    is not this commit, a tag that no longer names it).
 5. `served-app` compares every served file with the signed list.
+6. `outcome` runs last, whatever happened, with no checkout, no secret and no permission. It is **red** unless the gate said "nothing to
+   deploy", or `deploy` and `served-app` (a preview push also `publish-build`) succeeded; a failed, cancelled or silent gate is red too. So a
+   green run of the tag means the app is live and checked.
 
 Facts that hold in both:
 
+- **Skipped jobs.** GitHub skips a job whose `if` has no status function when _any_ ancestor was skipped, not only a direct need
+  (actions/runner#2205). `wait-release` is skipped on a preview push and `public-build` on a release, so every job below them carries
+  `!failure() && !cancelled()` and names each direct need's result. `release-guards.sh` computes that from the file's own `needs`, and
+  `pwa-pages-needs.test.ts` evaluates `if` and `needs` the way GitHub does for each way in, each failure and "nothing to deploy".
 - The major (`5`) is held in one place: `env.FY_APP_MAJOR` of the workflow.
 - On a release the build gets `FY_RELEASE_TAG=<tag>`, which `packages/app/vite.config.ts` reads for the install lines; on a preview
   push it gets nothing, so a preview app never offers a release that does not exist yet.
@@ -559,7 +566,8 @@ Facts that hold in both:
   push behind a release run that waits.
 - The owner runs `scripts/local/setup-pwa-release-v5.sh --rules-only` once so both environments also allow the tags `v*.*.*`.
   Until then a release run is stopped at the environment gate and nothing is published.
-- **Merge day:** from `merge-check.sh` until the app of 5.0.0 is live, nobody moves `rebuild/preview`.
+- **Merge day:** from `merge-check.sh` until the app of 5.0.0 is live, nobody moves `rebuild/preview`. The app is live when the run of the tag
+  is green, and `outcome` makes that true.
 
 #### When the app of a release did not go live
 
