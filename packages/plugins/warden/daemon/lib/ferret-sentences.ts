@@ -12,9 +12,13 @@
  * rather than a silent hole. Pure: no inputs but the classification.
  */
 import { FERRET_NOTICE_SENTENCES } from '@ferretry/core-asks/contract/v2';
-import type { WardenActionKindSchema, WardenAnomalyKindSchema, WardenVerdictKindSchema } from '../../contract/index.ts';
+import {
+  UNREAD_QUESTION_NOTE,
+  type WardenActionKindSchema,
+  type WardenAnomalyKindSchema,
+  type WardenVerdictKindSchema,
+} from '../../contract/index.ts';
 import type { z } from 'zod';
-import { UNREAD_QUESTION_NOTE } from './unread-question.ts';
 
 type AnomalyKind = z.infer<typeof WardenAnomalyKindSchema>;
 type VerdictKind = z.infer<typeof WardenVerdictKindSchema>;

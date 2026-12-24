@@ -31,6 +31,7 @@ import type {
   WardenStatusView,
   WardenVerdictKind,
 } from '../../wire.ts';
+import { UNREAD_QUESTION_NOTE } from '../../../contract/unread-question.ts';
 import { displaySystemCallsign, wardenActionActor } from '../../wire.ts';
 import { jevBeforeLine, jevCost } from './warden-jev-line.ts';
 import { agoLabel, compactAgo, fullTime, optional, percent } from './warden-overview-model.ts';

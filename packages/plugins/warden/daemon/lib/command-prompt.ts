@@ -54,6 +54,7 @@ import {
   type BashDialogReading,
   byRecordedHarness,
   type FormKey,
+  hasHidden,
   isRecordedHarness,
   type RecordedFamily,
   withoutKnownTip,
@@ -78,7 +79,7 @@ import { fyRmPaths } from './fy-rm-command.ts';
 import { hasMaskMarker } from './command-overrules.ts';
 import { isRecordedBashPrompt } from './owner-prompt-frame.ts';
 import { readClaudeBashFrame } from './claude-dialog.ts';
-import { UNREAD_QUESTION_NOTE } from './unread-question.ts';
+import { UNREAD_QUESTION_NOTE } from '../../contract/index.ts';
 
 /** The key the unresolved episodes are kept under in the Warden's state file. */
 export const COMMAND_PROMPT_REF = 'warden:command-prompt';
@@ -356,7 +357,15 @@ function showsFencedPrompt(reading: BashDialogReading, read: CommandPromptRead, 
   if (!reading.sure) return false;
   if (read.command === undefined) return true;
   // ONE line (a command broken over two rows by a narrow pane is two lines here), byte for byte the record's.
-  if (approve) return !reading.command.includes('\n') && reading.command === read.command;
+  // A character nobody sees (the card's own `hasHidden`: zero width, bidi, braille blank ...) in the frame or in the record: whatever
+  // the rules say, no Yes: it may run something other than what a person would read.
+  if (approve)
+    return (
+      !reading.command.includes('\n') &&
+      reading.command === read.command &&
+      !hasHidden(reading.command) &&
+      !hasHidden(read.command)
+    );
   return collapse(reading.command) === collapse(read.command);
 }
 

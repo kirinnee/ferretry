@@ -9,8 +9,9 @@ import {
   WardenCommandPrompts,
   type WatchedDialog,
 } from '../../daemon/lib/index.ts';
+import { transcriptCommandPrompt } from '../../daemon/command-prompt.ts';
 import { actionSentence } from '../../daemon/lib/ferret-sentences.ts';
-import { UNREAD_QUESTION_NOTE } from '../../daemon/lib/unread-question.ts';
+import { UNREAD_QUESTION_NOTE } from '../../contract/index.ts';
 import { testFingerprint as fingerprint } from '../support/fingerprint.ts';
 
 /**
@@ -79,9 +80,12 @@ const readOf = (command: string | undefined, detail?: string): CommandPromptRead
 });
 
 /** The real answering code over fake ports, one prompt on a pane that is whatever the test draws. */
-function stand(drawn: string | (() => string), read: CommandPromptRead) {
+function stand(
+  drawn: string | (() => string),
+  readNow: CommandPromptRead | (() => CommandPromptRead),
+  saved: { memory: Record<string, readonly string[]> } = { memory: {} },
+) {
   const visibleNow = typeof drawn === 'string' ? () => drawn : drawn;
-  let memory: Record<string, readonly string[]> = {};
   let up = true;
   const pressed: FormKey[] = [];
   const nudges: string[] = [];
@@ -89,7 +93,7 @@ function stand(drawn: string | (() => string), read: CommandPromptRead) {
   const frame = (): ClearFrame =>
     up ? { visible: visibleNow(), blocking: 'permission' } : { visible: '\n ❯ \n', blocking: false };
   const prompts = new WardenCommandPrompts({
-    read: async () => read,
+    read: async () => (typeof readNow === 'function' ? readNow() : readNow),
     frame: async () => frame(),
     key: async (_session, key, stillOn) => {
       if (!stillOn(frame())) return false;
@@ -103,9 +107,9 @@ function stand(drawn: string | (() => string), read: CommandPromptRead) {
     sleep: async () => undefined,
     nowMs: () => 1_000_000,
     memory: {
-      read: async () => memory,
+      read: async () => saved.memory,
       write: async next => {
-        memory = next;
+        saved.memory = next;
       },
     },
     acted: (_session, action, outcome, detail) => void acts.push({ action, outcome, detail }),
@@ -316,5 +320,138 @@ describe('Warden presses Yes on a 2.1.353 question only for the one shape known 
     const run = stand(() => (++frames > 2 ? changed : asked), readOf('ls -la', 'Say ok'));
     await run.prompts.handle([watched()]);
     should(run.pressed).eql([]);
+  });
+});
+
+describe('the one row of an unread question: what else reads it, and what keeps it one', () => {
+  const unknown = [
+    '● Working',
+    '',
+    RULE,
+    ' Bash command (new look)',
+    ' ls',
+    '',
+    ` ${QUESTION}`,
+    ' ❯ 1. Yes',
+    '   2. No',
+  ].join('\n');
+
+  it('a question of another tool (an Edit, a Fetch, a plan) writes no row and is pressed nothing', async () => {
+    for (const tool of ['Edit', 'WebFetch', 'ExitPlanMode']) {
+      const run = stand(unknown, { ...readOf(undefined), tool });
+      const result = await run.prompts.handle([watched()]);
+      should(run.acts).eql([]);
+      should(run.pressed).eql([]);
+      should(result.toTell).have.length(1);
+    }
+  });
+
+  it('the saved entry stays a plain list of words under the ferret\u2019s id (the build before opens it as it did)', async () => {
+    const saved: { memory: Record<string, readonly string[]> } = { memory: {} };
+    const run = stand(unknown, readOf('ls'), saved);
+    await run.prompts.handle([watched()]);
+    should(Object.keys(saved.memory)).eql(['s1']);
+    should(saved.memory.s1).have.length(2);
+    should(saved.memory.s1?.[1]).equal('unread');
+    should(JSON.parse(JSON.stringify(saved.memory))).eql(saved.memory);
+  });
+
+  it('an entry with a word this build does not know does not hold back a question it can read', async () => {
+    const saved = { memory: { s1: ['some-other-episode', 'a-word-from-another-build'] } as Record<string, readonly string[]> };
+    const run = stand(pane({ command: 'ls -la' }), readOf('ls -la', 'Say ok'), saved);
+    await run.prompts.handle([watched()]);
+    should(run.pressed).eql(['Enter']);
+  });
+
+  it('a restart of the daemon while the question stands: still ONE row (the saved entry says it was told)', async () => {
+    const saved: { memory: Record<string, readonly string[]> } = { memory: {} };
+    const before = stand(unknown, readOf('ls'), saved);
+    await before.prompts.handle([watched()]);
+    await before.prompts.handle([watched()]);
+    should(before.acts).have.length(1);
+    // a new process: nothing in memory but the saved file
+    const after = stand(unknown, readOf('ls'), saved);
+    for (let look = 0; look < 5; look += 1) await after.prompts.handle([watched()]);
+    should(after.acts).eql([]);
+    should(after.pressed).eql([]);
+  });
+
+  it('the same question after it was answered and asked again is a new question: one more row', async () => {
+    const saved: { memory: Record<string, readonly string[]> } = { memory: {} };
+    const first = stand(unknown, readOf('ls'), saved);
+    await first.prompts.handle([watched()]);
+    await first.prompts.handle([]);
+    await first.prompts.handle([]);
+    const second = stand(unknown.replace(' ls', ' ls -la'), readOf('ls -la'), saved);
+    await second.prompts.handle([watched()]);
+    should(second.acts).have.length(1);
+  });
+});
+
+describe('a Yes goes only to the one command the record names, and only for a command nobody can see differently', () => {
+  const ASKED = pane({ command: 'ls -la' });
+  const request = {
+    permissionRequest: {
+      id: ID,
+      tool: 'Bash',
+      what: 'ls -la',
+      question: QUESTION,
+      selected: 1,
+      options: [{ kind: 'allow' }],
+    },
+  };
+  const recorded = async (pending: unknown) =>
+    await transcriptCommandPrompt(
+      { prompt: async () => request } as never,
+      { pendingToolUse: async () => pending } as never,
+      's1',
+    );
+  const CALL = { tool: 'Bash', toolUseId: 'call-1', input: { command: 'ls -la' } };
+
+  it('the one waiting call of the record is the call the Yes is for (transcript, its id)', async () => {
+    const read = await recorded(CALL);
+    should(read).containEql({ provenance: 'transcript', toolUseId: 'call-1', command: 'ls -la' });
+    const run = stand(ASKED, read as CommandPromptRead);
+    await run.prompts.handle([watched()]);
+    should(run.pressed).eql(['Enter']);
+  });
+
+  for (const [name, pending] of [
+    ['two Bash calls are waiting (the record says none can be named)', undefined],
+    ['the waiting call is another tool', { ...CALL, tool: 'Edit' }],
+  ] as const)
+    it(`${name}: the read is the pane\u2019s, and no Yes is pressed whatever the rules say`, async () => {
+      const read = await recorded(pending);
+      should(read?.provenance).equal('pane');
+      const run = stand(ASKED, read as CommandPromptRead);
+      await run.prompts.handle([watched()]);
+      should(run.pressed).not.containEql('Enter');
+    });
+
+  it('the waiting call changes between the reading and the key: nothing is pressed', async () => {
+    let looks = 0;
+    const read = (): CommandPromptRead => ({ ...readOf('ls -la', 'Say ok'), toolUseId: ++looks > 1 ? 'call-2' : 'call-1' });
+    const run = stand(ASKED, read);
+    await run.prompts.handle([watched()]);
+    should(run.pressed).eql([]);
+  });
+
+  describe('a character nobody sees, in the frame and the record: no Yes (the card\u2019s own hasHidden)', () => {
+    for (const [name, mark] of [
+      ['a zero width space (U+200B)', '\u200B'],
+      ['a right-to-left override (U+202E)', '\u202E'],
+      ['a braille blank (U+2800)', '\u2800'],
+    ] as const)
+      it(`${name}: the rules would allow it, it is not pressed`, async () => {
+        const command = `ls${mark} -la`;
+        const run = stand(pane({ command }), readOf(command, 'Say ok'));
+        await run.prompts.handle([watched()]);
+        should(run.pressed).not.containEql('Enter');
+      });
+    it('a harmless tab is no hidden character: the same command with one is still pressed', async () => {
+      const run = stand(pane({ command: 'ls\t-la' }), readOf('ls\t-la', 'Say ok'));
+      await run.prompts.handle([watched()]);
+      should(run.pressed).eql(['Enter']);
+    });
   });
 });
