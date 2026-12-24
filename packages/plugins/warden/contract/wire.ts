@@ -366,7 +366,7 @@ export function wardenLoosens(before: WardenFile | undefined, after: WardenFile)
     );
   if (now.staleAfterMs > was.staleAfterMs)
     out.push(
-      `A login's usage reading counts as current for ${secondsWords(now.staleAfterMs)} (was ${secondsWords(was.staleAfterMs)})`,
+      `A login’s usage reading counts as current for ${secondsWords(now.staleAfterMs)} (was ${secondsWords(was.staleAfterMs)})`,
     );
   out.push(
     ...spendPaceLoosens(was, now),
