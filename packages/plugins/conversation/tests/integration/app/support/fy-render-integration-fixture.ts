@@ -69,6 +69,7 @@ let buildTimeoutMs = DEFAULT_BUILD_TIMEOUT_MS;
 const EXPECTED_FILENAMES = {
   appCss: 'app.css',
   appJs: 'app.js',
+  face: 'fy-face.html',
   html: 'fy-render-html.html',
   mcpApp: 'mcp-app.html',
   lottie: 'fy-render-lottie.js',
