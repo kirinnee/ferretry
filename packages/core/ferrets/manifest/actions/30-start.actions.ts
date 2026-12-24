@@ -122,7 +122,7 @@ export default fragment({
         },
         {
           flag: '--auto',
-          help: 'cannot choose a model yet: it refuses and starts nothing; run `fy recommend` and take its first ready line',
+          help: 'cannot choose a model yet: it refuses and starts nothing; `fy recommend` lists the ready models',
         },
         { flag: '--allow-scratch', help: 'run it in a temporary or scratch folder anyway (refused otherwise)' },
         {

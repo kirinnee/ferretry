@@ -129,7 +129,7 @@ called `fy`:
 
 ```text
 Pack mode: hand self-contained parts of your task to sub-ferrets (each on the model that suits it). Prefer them to built-in subagents for real work; do small things yourself. Pick models by the Routing line.
-1. `fy recommend` lists usable models, most quota first, with start commands; take its first ready line.
+1. `fy recommend` lists usable models, most quota first, with start commands.
 2. `fy new --runtime <runtime> --model <model> [--effort <level>] --name "<short task title>" "<complete brief>"` starts one. Always pass `--name` (2–5 Title Case words). The brief is all it knows: what to do, where, what to report.
 3. If refused (out_of_quota, not_logged_in, cli_missing, probe_failed, …), read why, try the next. limit_reached/depth_exceeded: do it yourself. Queued: carry on.
 4. `fy wait <id>` prints its result; check it, then combine. Done ends a helper; to go on: `fy resume <id> "<message>"`. Label sends: `--kind blocker|action|fyi` (fyi rarely).
@@ -249,7 +249,7 @@ at most **1,200 characters**. Both deciders read the same text, in either mode:
 
 - **The asking ferret** reads it whole in the Pack section of its system prompt, and again in `fy recommend`.
 - **Jev** is given it as its guidance once Jev is connected (it is not today).
-- **`fy new --auto`** is not available yet: it refuses and starts nothing, because nothing chooses a model for it today. A ferret runs `fy recommend` and takes its first ready line. The order below is what `fy recommend` lists and what `next` names.
+- **`fy new --auto`** is not available yet: it refuses and starts nothing, because nothing chooses a model for it today. `fy recommend` lists the ready models, most quota first; its `next` line follows this prompt's order, and `--auto` will too once it is wired in.
 
 ```yaml
 # yaml-language-server: $schema=.schema/modelsGuide.json
@@ -416,7 +416,7 @@ refusal (a failure of the command itself is 1).
 
 - **`agent`** (default) — the asking ferret picks, reading the routing prompt in its system prompt and the live
   list from `fy recommend`, and names `--runtime/--model/--effort`.
-- **`jev`** — `fy new --auto` will ask Jev, once it is connected (it refuses today), (TypeSafe AI's System One model, the Warden's guard) to rank the ready
+- **`jev`** — once Jev is connected, `fy new --auto` will ask Jev (TypeSafe AI's System One model, the Warden's guard) to rank the ready
   models for the task, **guided by the same routing prompt**: one cheap question per start, only when a ferret asks, within `jev.usdPerDay`
   (default $0.25 per UTC day, counted at the Warden's `guard.usdPerMillionInputTokens` (default $0.042 per million), separate from the
   Warden's own cap). Jev sees the task text (bounded), the routing prompt, and up to twelve ready models — the prompt's
@@ -677,7 +677,7 @@ are kept out of the session list and the palette, though a link to one still ope
 - **A clean-up's session stays on record.** Once its rewrite is read the ferret is stopped and its run folder
   is pruned after five newer runs, but the session itself is kept like any stopped ferret, only hidden from the
   list.
-- **The order reads names, not meaning.** `fy recommend` lists the models the prompt names in the order they first appear;
+- **The order reads names, not meaning.** `next` (and `--auto`, once it is wired in) takes the models the prompt names in the order they first appear;
   "never use claude-opus-5-6 for chores" still names Opus first. Write the prompt in the order to try, or let
   Clean up reorder it; Jev and the asking ferret read the meaning.
 - **No burn rate.** Headroom is what is left now; how fast a login is spending is not measured, so two logins

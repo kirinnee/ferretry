@@ -786,7 +786,7 @@ describe('Pack mode teaching', () => {
     for (const step of [
       '`zz recommend`',
       '`zz new --runtime',
-      'take its first ready line',
+      'lists usable models, most quota first, with start commands.',
       '--name "<short task title>"',
       '`zz wait <id>`',
       'Done ends a helper; to go on: `zz resume <id> "<message>"`.',
