@@ -84,7 +84,7 @@ v4_origin="https://ferretry"".pages.dev"
 origin_script="$(git show "${commit}:scripts/ci/hosted-app-origin.sh" 2>/dev/null)"
 origin_source="$(git show "${commit}:packages/core/kernel/contract/hosted-app.ts" 2>/dev/null)"
 app_origin=""
-if printf '%s\n' "${origin_script}" | grep -q '^preview_origin='; then
+if printf '%s\n' "${origin_script}" | grep >/dev/null '^preview_origin='; then
   app_origin="$(printf '%s\n' "${origin_script}" | sed -n "s/^preview_origin='\(https:\/\/[A-Za-z0-9.-]*\)'\$/\1/p" | head -n1)"
 else
   app_origin="$(printf '%s\n' "${origin_source}" | sed -n "s/^export const DEFAULT_HOSTED_APP_ORIGIN = '\(https:\/\/[A-Za-z0-9.-]*\)';\$/\1/p" | head -n1)"
@@ -126,7 +126,7 @@ if [ -n "${app_origin}" ]; then
       [ -s "${key}" ] &&
       "${work}/tree/scripts/ci/verify-pwa-release.sh" "${rec}" "${key}" >/dev/null 2>&1; then
       if live="$(jq -e -r '.commit | select(type == "string")' "${rec}/release-manifest.json" 2>/dev/null)" &&
-        printf '%s' "${live}" | grep -Eq '^[0-9a-f]{40}$'; then
+        printf '%s' "${live}" | grep -E '^[0-9a-f]{40}$' >/dev/null; then
         report ok "live record is signed by the commit's key"
       else
         live=""
