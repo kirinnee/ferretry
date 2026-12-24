@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
-import { HOME, USER_HOME, call, fy, prepWorld, say, sleep, startDaemon, stopDaemon, U } from './lib.ts';
+import { BIN, HOME, USER_HOME, call, fy, prepWorld, say, sleep, startDaemon, stopDaemon, U } from './lib.ts';
 
 const TREE = process.env.UT_TREE_KEY ?? 'f5-base';
 const out = (l = ''): void => console.log(l);
@@ -38,6 +38,7 @@ const person = (...args: string[]) => Bun.spawnSync(args, { env: { HOME: USER_HO
 const say2 = (label: string, r: ReturnType<typeof person>): void => out(`  [${label}] exit ${r.exitCode}; stdout: ${r.stdout.toString().replace(/\s+/g, ' ').slice(0, 500)}; stderr: ${r.stderr.toString().replace(/\s+/g, ' ').slice(0, 500)}`);
 
 prepWorld();
+try { Bun.spawnSync(['ln', '-sfn', realCodex, join(BIN, 'codex')]); } catch { /* none */ }
 out(`##### H4627 build ${(process.env.UT_CBIN as string).split('/').pop()}; real Codex ${realCodex}`);
 const up = await startDaemon('h4627', TREE);
 out(`daemon ready=${up.ready}`);
