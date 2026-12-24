@@ -124,6 +124,27 @@ describe('approving commits exactly what was compared', () => {
   });
 });
 
+describe('a write that fails shows on the row', () => {
+  test('the file reads but cannot be written: the row says it cannot be read or written, and no wake is reserved; it clears when a write works', async () => {
+    const r = await rig();
+    await r.service.start(OWNER, 'req-1', 'F1', { spec: spec() });
+    r.wakeState.unwritable();
+    const door = await r.wakes.reserveWake({
+      task: 'F1',
+      generation: 1,
+      nowMs: T0,
+      tick: T0,
+      reported: undefined,
+      setReported: false,
+    });
+    expect(door.kind).toBe('unavailable');
+    expect((await r.service.show('F1')).notes.join(' ')).toContain('cannot be read or written');
+    r.wakeState.writable();
+    await r.wakes.change('F1', 1, T0, entry => entry);
+    expect((await r.service.show('F1')).notes.join(' ')).not.toContain('cannot be read or written');
+  });
+});
+
 describe('a watch the limit stopped starts again only by a person', () => {
   test("a ferret's start is refused; the owner's is not, and starts a new, empty count", async () => {
     const r = await rig();

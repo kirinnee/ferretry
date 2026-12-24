@@ -5,7 +5,9 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { DEFAULT_MAX_WAKES_PER_DAY, WAKE_DAY_MS } from '../../contract/index.ts';
-import { quiet, spec, T0, timerRig } from '../support/watch-rig.ts';
+import { emptyStats } from '../../contract/index.ts';
+import { bindingDigest } from '../../daemon/lib/watch/approval.ts';
+import { LEAD, quiet, spec, T0, timerRig } from '../support/watch-rig.ts';
 
 const HOUR = 60 * 60 * 1000;
 
@@ -80,6 +82,57 @@ describe('asked again directly before the send', () => {
     expect(await r.inDay()).toBe(1);
   });
 
+  test('the last check itself: a stop that lands during it, an unreadable file or a stop mark that appeared sends nothing', async () => {
+    for (const what of ['abort', 'unreadable', 'mark'] as const) {
+      const r = await rig();
+      const original = r.wakes.reserveWake.bind(r.wakes);
+      r.wakes.reserveWake = async (...args: Parameters<typeof original>) => {
+        const answer = await original(...args);
+        if (what === 'unreadable') r.wakeState.unreadable();
+        if (what === 'mark')
+          await r.wakes.change('F1', 1, T0, entry => ({ ...entry, limitStopped: { at: T0, limit: 24 } }));
+        if (what === 'abort') {
+          const read = r.wakes.read.bind(r.wakes);
+          r.wakes.read = async (...readArgs: Parameters<typeof read>) => {
+            r.timer.abort('F1'); // the stop lands while the final check reads
+            return await read(...readArgs);
+          };
+        }
+        return answer;
+      };
+      await r.fire();
+      expect(r.woke).toHaveLength(0);
+    }
+  });
+
+  test('a first tick a fraction of a second before the row time is still retried', async () => {
+    const r = await timerRig();
+    r.script(() => ({ startedAtMs: r.time.clock.nowMs(), observation: quiet(r.time.clock, { text: 'ERROR boom' }) }));
+    const watch = spec({ rules: [{ kind: 'contains', text: 'ERROR' }] });
+    await r.store.start('owner', 'start-F1-0', {
+      task: 'F1',
+      spec: watch,
+      stats: emptyStats(r.time.clock.now()), // the grid starts at T0 ...
+      lead: LEAD,
+      creator: 'owner',
+      approvedDigest: bindingDigest({
+        spec: watch,
+        lead: LEAD,
+        folder: r.folder.current,
+        startedAt: T0 + 500,
+        generation: 1,
+      }),
+      approvedBy: 'owner',
+      startedAt: T0 + 500, // ... the row's own time is read a moment later
+    });
+    r.failWake();
+    await r.fire();
+    expect(await r.store.unsent(10, 0)).toHaveLength(1);
+    r.restoreWake();
+    await r.fire();
+    expect(r.woke).toHaveLength(1);
+  });
+
   test('an owed wake of an earlier start is never sent under a new start that waits for approval', async () => {
     const r = await rig();
     r.failWake();
@@ -95,6 +148,14 @@ describe('asked again directly before the send', () => {
 });
 
 describe('tidying up', () => {
+  test('a start that slipped in after the active list was taken keeps its fresh entry', async () => {
+    const r = await rig();
+    const stale = new Map([['F1', 1]]); // the snapshot, taken before F2 started
+    await r.wakes.begin({ task: 'F2', generation: 1, nowMs: T0, limit: 48, endFilled: false });
+    await r.wakes.prune(stale, T0 + 1000);
+    expect(r.wakeState.now()?.watches.F2?.limit).toBe(48);
+  });
+
   const entry = {
     generation: 1,
     limit: 48,

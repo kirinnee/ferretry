@@ -281,9 +281,10 @@ export class OwnerItems {
         // One message per event. A stop already told the LEAD (unless the lead stopped it), so a rejected or ended watch tells only a
         // creator who is neither the lead nor the owner; the other two endings tell the lead and that creator.
         // A stop by the LIMIT closes the item silently: after it nothing more is sent, not even to a separate creator.
-        const byLimit =
-          how === 'withdrawn' &&
-          ((await this.deps.watches.limitStopped())?.some(stop => stop.task === card.task) ?? false);
+        const stops = how === 'withdrawn' ? await this.deps.watches.limitStopped() : [];
+        // The stop reason cannot be established (the wake file is unreadable): the item stays open and nothing is sent; the next pass decides.
+        if (stops === undefined) return;
+        const byLimit = stops.some(stop => stop.task === card.task);
         if (now !== undefined && !byLimit) {
           const creator = now.creator === 'owner' || now.creator === now.lead ? undefined : now.creator;
           const told = await this.tellAll(

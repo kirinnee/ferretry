@@ -149,8 +149,8 @@ export class WatchTimer {
     for (const wake of waiting) {
       const row = await this.deps.store.get(wake.task);
       if (row === undefined) continue;
-      // Dropped, never sent: a lead told a day late is told nothing useful, and an owed wake of an EARLIER start is never sent under a new one.
-      if (wake.tickAt < this.deps.clock.nowMs() - WAKE_RETRY_WINDOW_MS || wake.tickAt < row.startedAt) {
+      // Dropped, never sent: a lead told a day late is told nothing useful, (an owed wake of an EARLIER start is gone: a start deletes it in its own transaction).
+      if (wake.tickAt < this.deps.clock.nowMs() - WAKE_RETRY_WINDOW_MS) {
         await this.deps.store.sent(wake.task, wake.tickAt);
         continue;
       }
@@ -179,7 +179,10 @@ export class WatchTimer {
   private async standing(row: WatchRecord): Promise<ReturnType<typeof approvedWatch>> {
     const now = await this.deps.store.get(row.task);
     if (now === undefined || now.state !== 'active' || now.generation !== row.generation) return undefined;
-    const approved = this.approvedNow(now, await this.limitOf(now));
+    // The wake file must be READABLE and hold no stop mark: a failed read is never the default limit here.
+    const filed = await this.deps.wakes.read(now.task, now.generation, this.deps.clock.nowMs());
+    if (!filed.ok || filed.facts.entry.limitStopped !== undefined) return undefined;
+    const approved = this.approvedNow(now, filed.facts.entry.limit);
     return approved === undefined || approved.folder === undefined ? undefined : approved;
   }
 
@@ -282,7 +285,9 @@ export class WatchTimer {
       });
       if (door.kind === 'ok') {
         // Asked again directly before the send: a stop or a new approval that landed while the file was written sends nothing. The stamp stays.
-        if (control.signal.aborted || (await this.standing(row)) === undefined) return;
+        const standing = await this.standing(row);
+        // Cancellation is asked once more AFTER the last awaited check, with nothing awaited between it and the send.
+        if (standing === undefined || control.signal.aborted) return;
         if (!(await this.send(approved.lead, sendId, message))) unsent = { sendId, message };
       } else if (door.kind === 'limit' || door.kind === 'stopped') {
         limited = true;

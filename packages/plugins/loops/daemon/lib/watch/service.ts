@@ -328,7 +328,7 @@ export class WatchService {
       notes.push(
         `No end was given, so it ends on ${endDay(row.spec.window.until)} (${String(DEFAULT_WATCH_DAYS)} days).`,
       );
-    if (!filed.ok) notes.push(FILE_UNREADABLE);
+    if (!filed.ok || this.deps.wakes.writeFailed(task)) notes.push(FILE_UNREADABLE);
     if (entry?.limitStopped !== undefined)
       notes.push(
         `Stopped: it used its ${String(entry.limitStopped.limit)} wakes in 24 hours. Only the owner starts it again.`,

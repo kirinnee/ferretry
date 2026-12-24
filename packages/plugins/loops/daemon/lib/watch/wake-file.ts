@@ -84,6 +84,27 @@ const tidy = (file: WatchWakesFile, _keep: string, _nowMs: number): WatchWakesFi
 export class WakeFile {
   constructor(private readonly state: Pick<StatePort, 'read' | 'update'>) {}
 
+  /** The tasks whose last write failed (the file may still read): their row says so, and no ferret is woken (the door refuses). */
+  readonly #failed = new Set<string>();
+
+  /** Whether the last write for this watch failed and none has worked since (memory is enough). */
+  writeFailed(task: string): boolean {
+    return this.#failed.has(task);
+  }
+
+  /** Every write goes through here so a failed one (readable but unwritable: no space, no permission) is remembered per watch and shown. */
+  private async write(task: string, fn: (current: WatchWakesFile | undefined) => WatchWakesFile) {
+    try {
+      const result = await this.state.update(WATCH_WAKES_STATE, fn);
+      if (result.ok) this.#failed.delete(task);
+      else this.#failed.add(task);
+      return result;
+    } catch (error) {
+      this.#failed.add(task);
+      throw error;
+    }
+  }
+
   /** What this start of a watch may do now. `ok: false`: the file cannot be read, so nothing may be sent. */
   async read(task: string, generation: number, nowMs: number): Promise<WakeRead> {
     const read = await this.state.read(WATCH_WAKES_STATE);
@@ -116,7 +137,7 @@ export class WakeFile {
     const { task, generation, nowMs, tick } = input;
     let answer: Reservation = { kind: 'unavailable' };
     try {
-      const result = await this.state.update(WATCH_WAKES_STATE, current => {
+      const result = await this.write(task, current => {
         const file = current ?? EMPTY_WATCH_WAKES;
         const stored = file.watches[task];
         if (stored !== undefined && stored.generation > generation) return file; // another start holds it: write nothing
@@ -189,7 +210,7 @@ export class WakeFile {
   ): Promise<WakeRead> {
     const out: { made: WatchWakeEntry | typeof NEWER } = { made: empty(generation) };
     try {
-      const result = await this.state.update(WATCH_WAKES_STATE, current => {
+      const result = await this.write(task, current => {
         const file = current ?? EMPTY_WATCH_WAKES;
         const stored = file.watches[task];
         if (stored !== undefined && stored.generation > generation) {
@@ -231,7 +252,7 @@ export class WakeFile {
     let used: number | undefined;
     let usedUp = false;
     try {
-      const result = await this.state.update(WATCH_WAKES_STATE, current => {
+      const result = await this.write(task, current => {
         const file = current ?? EMPTY_WATCH_WAKES;
         const stored = file.watches[task];
         if (stored !== undefined && stored.generation > generation) {
@@ -267,12 +288,15 @@ export class WakeFile {
    */
   async prune(active: ReadonlyMap<string, number>, nowMs: number): Promise<void> {
     try {
-      await this.state.update(WATCH_WAKES_STATE, current => {
+      await this.write('*', current => {
         const file = current ?? EMPTY_WATCH_WAKES;
         const kept = Object.entries(file.watches).filter(
           ([task, entry]) =>
             entry.limitStopped !== undefined ||
             active.get(task) === entry.generation ||
+            // An entry written in the last 24 hours is never dropped on a snapshot of the active list taken before: a start that
+            // slipped in between holds a fresh entry (begin writes seenAt) that the snapshot cannot know.
+            (entry.seenAt ?? 0) > nowMs - WAKE_DAY_MS ||
             entry.wakes.some(wake => wake.at > Math.max(nowMs, entry.seenAt ?? 0) - WAKE_DAY_MS),
         );
         return kept.length === Object.keys(file.watches).length ? file : { watches: Object.fromEntries(kept) };

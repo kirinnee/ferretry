@@ -17,6 +17,7 @@ import { memoryDb } from './memory-db.ts';
 export const memoryWakeState = () => {
   let value: WatchWakesFile | undefined;
   let damaged = false;
+  let readOnly = false;
   const port = {
     read: async (file: unknown) => {
       if (file !== WATCH_WAKES_STATE) throw new Error('only the wake file is declared here');
@@ -24,7 +25,7 @@ export const memoryWakeState = () => {
     },
     update: async (file: unknown, fn: (current: WatchWakesFile | undefined) => WatchWakesFile) => {
       if (file !== WATCH_WAKES_STATE) throw new Error('only the wake file is declared here');
-      if (damaged) return { ok: false as const, error: { kind: 'damaged' } };
+      if (damaged || readOnly) return { ok: false as const, error: { kind: 'damaged' } };
       value = WatchWakesFileSchema.parse(fn(value));
       return { ok: true as const, value };
     },
@@ -32,13 +33,16 @@ export const memoryWakeState = () => {
   return {
     port: port as unknown as ConstructorParameters<typeof WakeFile>[0],
     unreadable: () => (damaged = true),
+    /** The file still reads but a write fails (no space, no permission). */
+    unwritable: () => (readOnly = true),
+    writable: () => (readOnly = false),
     readable: () => (damaged = false),
     now: () => value,
   };
 };
 
 export const T0 = Date.UTC(2027, 0, 1, 17, 0, 0);
-const LEAD = 'fy-lead' as FerretId;
+export const LEAD = 'fy-lead' as FerretId;
 
 export const spec = (over: Record<string, unknown> = {}): WatchSpec =>
   StartableWatchSpecSchema.parse({
