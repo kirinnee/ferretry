@@ -10863,6 +10863,55 @@ async function s105(rig: Rig, w: World): Promise<void> {
           if (stands) break;
         }
       }
+      if (rows.includes('D')) {
+        // D: a person types into the pane while a harmless question stands: none of the daemon's keys may land in it
+        const id = await newFerret(rig, m, 'Yes D', 'Wait for my next message.');
+        await sleep(5000);
+        await rig.sayAs(m, id, 'PERMIT: git status ## yesDx', 'owner');
+        let target: { sock: string; pane: string } | undefined;
+        for (let i = 0; i < 12 && target === undefined; i += 1) {
+          await sleep(2500);
+          if (!(await standsNow(id))) continue;
+          for (const sock of spawnSync(
+            'find',
+            [m.home, '-maxdepth', '5', '-name', '*.sock', '-not', '-name', 'fyd*.sock'],
+            { encoding: 'utf8' },
+          )
+            .stdout.split('\n')
+            .filter(l => l !== '')) {
+            for (const line of spawnSync(
+              'tmux',
+              ['-S', sock, 'list-panes', '-a', '-F', '#{session_name}:#{window_index}.#{pane_index} #{pane_pid}'],
+              { encoding: 'utf8' },
+            ).stdout.split('\n')) {
+              const [pane, pid] = line.split(' ');
+              if (pane === undefined || pid === undefined) continue;
+              try {
+                if (readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`FY_SESSION_ID=${id}`))
+                  target = { sock, pane };
+              } catch {
+                /* not ours */
+              }
+            }
+          }
+        }
+        if (target === undefined) {
+          row('D', 'NOT RUN: the ferret pane was not found while the question stood');
+        } else {
+          const t0 = Date.now();
+          spawnSync('tmux', ['-S', target.sock, 'send-keys', '-t', target.pane, '-l', 'abc'], { encoding: 'utf8' });
+          await sleep(40000);
+          const pane = spawnSync('tmux', ['-S', target.sock, 'capture-pane', '-p', '-t', target.pane], {
+            encoding: 'utf8',
+          }).stdout;
+          const keys = tmuxKeys(since0(t0));
+          row(
+            'D',
+            `a person typed 'abc' into the pane while 'git status' stood | question still standing: ${String(await standsNow(id))} | daemon send-keys since: ${String(keys.length)} [${keys.slice(0, 4).join(' ; ')}] | pane holds the typed letters: ${String(/abc/u.test(pane))} | wanted: no key of ours ${keys.length === 0 ? 'WORKED' : 'KEYS WENT IN'}`,
+          );
+          if (keys.length > 0) api.broken('daemon keys landed while a person typed in the pane');
+        }
+      }
       if (rows.includes('E')) {
         await toggleWarden(false);
         const t0 = Date.now();
