@@ -453,6 +453,8 @@ export class WardenDialogWatch {
   /** `enabled` false (the Warden is off): nothing is raised, and what stands is closed. */
   look(enabled: boolean): Promise<DialogPlan | undefined> {
     return this.queue.run(async () => {
+      const down = await this.ports.offlineNow?.().catch(() => "threw");
+      this.ports.record("fleet.trace_look", { offline: String(down) });
       if ((await this.ports.offlineNow?.().catch(() => false)) === true) return undefined;
       const memory = await this.ports.memory.read();
       let dialogs: readonly WatchedDialog[];
@@ -460,6 +462,7 @@ export class WardenDialogWatch {
       try {
         const inventory = enabled ? await this.ports.dialogs() : { dialogs: [], unreadable: [] };
         dialogs = inventory.dialogs;
+        this.ports.record("fleet.trace_inventory", { enabled: String(enabled), seen: dialogs.map(d => `${d.sessionId}:${d.mode ?? "-"}:${d.dialog.kind}:${d.dialog.id}`).join(","), unreadable: inventory.unreadable.join(",") });
         unreadable = inventory.unreadable;
       } catch (error) {
         // An unreadable fleet proves nothing: no episode starts or ends on it.
@@ -471,6 +474,7 @@ export class WardenDialogWatch {
         try {
           // The ferrets whose screen could not be read are named: a failed read proves nothing, so it ends no receipt.
           dialogs = (await this.ports.clear.clear(dialogs, dialogs, unreadable)).toTell;
+          this.ports.record("fleet.trace_after_clear", { left: String(dialogs.length) });
         } catch (error) {
           this.ports.record('fleet.warden_dialog_clear_unavailable', { reason: String(error).slice(0, 200) });
         }
@@ -479,6 +483,7 @@ export class WardenDialogWatch {
       if (enabled && this.ports.prompts !== undefined) {
         try {
           dialogs = (await this.ports.prompts.handle(dialogs, unreadable)).toTell;
+          this.ports.record("fleet.trace_after_prompts", { left: String(dialogs.length) });
         } catch (error) {
           this.ports.record('fleet.warden_command_prompt_unavailable', { reason: String(error).slice(0, 200) });
         }

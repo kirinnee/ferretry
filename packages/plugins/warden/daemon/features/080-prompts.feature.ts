@@ -232,6 +232,7 @@ function register({
       // The dialog look: its own tick (the liveness one needs Terminals), one at a time, off with the Warden.
       let dialogLooking = false;
       const lookForDialogs = async (): Promise<void> => {
+        kernel.log.info("fleet.trace_tick", { looking: String(dialogLooking), stopped: String(stopped()) });
         if (dialogLooking || stopped()) return;
         dialogLooking = true;
         try {

@@ -523,6 +523,7 @@ export class WardenCommandPrompts {
           return { toTell: dialogs, pressed };
         }
         const outcome = await this.one(watched, memory[watched.sessionId], next, requests);
+        this.ports.record("fleet.trace_one", { session: watched.sessionId, tell: String(outcome.tell), pressed: String(outcome.pressed), entry: JSON.stringify(next[watched.sessionId] ?? null) });
         // A prompt handed back carries the transcript's own call id where there is one: that, not the pane's digest, is its identity.
         if (outcome.pressed > 0 || outcome.attempted === true) {
           const entry = next[watched.sessionId];
