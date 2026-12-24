@@ -23,6 +23,8 @@ const THIS_MACHINE_NAME = 'This machine';
 
 /** How soon a change is read again: quick enough to feel live, slow enough that a burst is one read. */
 const REFRESH_MIN_MS = 1_000;
+/** A connection that drops and returns several times in a row tells the open page ONCE, a moment after the first return (the rest are the same burst). */
+const BACK_COALESCE_MS = 250;
 
 /** The machine's client, with its events where the shell hands them. */
 export type RuntimeClient = AgendaCall & Partial<Pick<PluginClient, 'subscribe' | 'feed'>>;
@@ -37,6 +39,11 @@ export interface AgendaRuntime {
   readonly clearPort: ClearPort;
   /** Reads this machine's lists again (what an `asks.v2.changed`, a reconnect and a given answer do). Coalesced. */
   readonly refresh: () => void;
+  /**
+   * Says it when the connection of this machine is BACK after it was away (the event stream came live again): what changed meanwhile was never
+   * heard, so a page that is open reads what it shows once more. Returns what lets go.
+   */
+  readonly onBack?: (listener: () => void) => () => void;
   /** Lets go of the transport events this runtime listens to. A disposed runtime does not read again. */
   readonly dispose: () => void;
 }
@@ -70,14 +77,33 @@ export const createAgendaRuntime = (
   // The bus has no memory: when the feed comes live after being away, what it said meanwhile is re-read.
   let wasLive = client.feed?.isLive() ?? false;
   let everLive = wasLive;
+  const backListeners = new Set<() => void>();
+  let cancelBack: (() => void) | undefined;
+  const notifyBack = (): void => {
+    if (cancelBack !== undefined) return;
+    cancelBack = environment.schedule(() => {
+      cancelBack = undefined;
+      for (const listener of [...backListeners]) listener();
+    }, BACK_COALESCE_MS);
+  };
   const feed = client.feed?.subscribeLive(live => {
     const reopened = live && !wasLive;
+    const wasAway = everLive;
     wasLive = live;
     if (reopened) (everLive ? refresh : again)();
     everLive ||= live;
+    // The page that is open learns it only when this was a RETURN: the first coming live is the page opening.
+    if (reopened && wasAway) notifyBack();
   });
   return {
+    onBack: listener => {
+      backListeners.add(listener);
+      return () => void backListeners.delete(listener);
+    },
     dispose: () => {
+      backListeners.clear();
+      cancelBack?.();
+      cancelBack = undefined;
       feed?.();
       for (const off of transport.splice(0)) off?.();
       read.stop();

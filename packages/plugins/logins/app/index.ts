@@ -8,6 +8,7 @@ import { addRuntimeLoginPanel, addRuntimeSignInPanel } from './features/add-runt
 import { HomeLeftPanel } from './home/home-left-panel.tsx';
 import { HomePausedPanel } from './home/home-paused-panel.tsx';
 import { HomeSignedOutPanel } from './home/home-signed-out-panel.tsx';
+import { FerretSignInPanel, needsInputOf } from './views/ferret-sign-in-panel.tsx';
 import { tokenLoginPanels } from './views/token-login.tsx';
 import { AddLoginPanel, LocalModelsSurface, LoginSignInPanel, SignInsTab } from './views.tsx';
 
@@ -62,6 +63,13 @@ export default implementApp(manifest, {
       left: () => createElement(HomeLeftPanel, { client }),
       'signed-out': () => createElement(HomeSignedOutPanel, { client }),
       paused: () => createElement(HomePausedPanel, { client }),
+      // In a chat, above the message box: the sign-in or key this ferret's login waits for, and nothing otherwise.
+      'ferret-sign-in': props =>
+        createElement(FerretSignInPanel, {
+          client,
+          toolAsks: needsInputOf({ ...props }),
+          ...(props.subject === undefined ? {} : { ferret: props.subject }),
+        }),
       // A harness's first-run "Sign in" page offers a slot each; the sign-in drawn there is this one.
       'claude-code-sign-in': props => harnessSignIn(client, 'claude-code', { ...props }),
       'codex-sign-in': props => harnessSignIn(client, 'codex', { ...props }),

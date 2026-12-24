@@ -14,7 +14,7 @@
  * their folders, still bold and badged. Without a provider the list draws none of it.
  */
 
-import { useAppHook, useDeviceControls, useDeviceViewport, useOptionalRouter } from '@ferretry/app';
+import { useAppHook, useDeviceControls, useDeviceViewport, useFerretsAsking, useOptionalRouter } from '@ferretry/app';
 import { EmptyFerret, Loading, StaleMark } from '@ferretry/app/ui';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import {
@@ -34,6 +34,7 @@ import { useListScope } from './use-list-scope.ts';
 import { useNeedsYou } from './use-needs-you.ts';
 import { ferretOfRoute } from '../header/header-paths.ts';
 import { useListDaemon } from './use-list-daemon.ts';
+import { useListOffline } from './list-offline.tsx';
 import { useListFreeze, useSettledRows } from './settled-rows.ts';
 import { useListExtras } from './use-list-extras.ts';
 import { useListPlace } from './use-list-place.ts';
@@ -101,6 +102,8 @@ export function FerretListBody({
   const extras = useListExtras(client, read);
   const freeze = useListFreeze();
   const ferrets = useSettledRows(extras.ferrets, freeze.frozen);
+  // A question just asked has no line for its first minute (its first five when its lead can answer): the row says who it waits for.
+  const asking = useFerretsAsking(client, read.kind === 'ready' ? ferrets : undefined);
   const { device, set } = useDeviceControls();
   const showStopped = device.showStopped;
   // The branches the reader flipped from how they would open by themselves (`openByDefault`). Kept while the list lives.
@@ -117,6 +120,7 @@ export function FerretListBody({
   // The phone's page list keeps its place (`use-list-place.ts`): the scroll box is a state because it is not drawn until the list is read.
   const [listBox, setListBox] = useState<HTMLDivElement | null>(null);
   useListPlace(listBox, daemon, useDeviceViewport() === 'phone');
+  const offline = useListOffline(daemon, read.kind === 'loading' && !locked);
   if (daemon === undefined) return null;
   const onNavigate = router === null ? undefined : (to: string) => router.navigate(to);
   const navigation = onNavigate === undefined ? {} : { onNavigate };
@@ -131,7 +135,8 @@ export function FerretListBody({
       </button>
     </div>
   );
-  if (read.kind === 'loading') return locked ? lockedLine : <Loading kind="page" compact label="Reading ferrets…" />;
+  if (read.kind === 'loading')
+    return locked ? lockedLine : (offline ?? <Loading kind="page" compact label="Reading ferrets…" />);
   if (read.kind === 'failed' && locked) return lockedLine;
   if (read.kind === 'failed')
     return (
@@ -174,6 +179,7 @@ export function FerretListBody({
     (groupPath?: string, startedBy?: string) =>
     ({ ferret, children }: FerretNode): ReactNode => {
       const waiting: FerretNeedsYou | undefined = needing.get(ferret.id);
+      const waits = asking.get(ferret.id);
       const branch =
         children.length === 0
           ? undefined
@@ -196,6 +202,7 @@ export function FerretListBody({
           overlayKey={client}
           {...(branch === undefined ? {} : { branch })}
           {...(waiting === undefined ? {} : { needsYou: waiting })}
+          {...(waits === undefined ? {} : { asking: waits })}
           {...navigation}
         >
           {children.length === 0 ? undefined : children.map(node(groupPath, ferretTitles(ferret).title))}

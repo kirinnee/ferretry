@@ -193,7 +193,7 @@ export {
 /** @public docs/home-page.md: a place on the first page reads again when its computer comes back (`home/computer-back.ts`). */
 export { answeredNow, staleAfterGap, useComputerBack } from './home/computer-back.ts';
 export { isOfNow, useAnswersSince } from './home/returned-at.ts';
-export { type JustAsked, type JustAskedRow, useFerretJustAsked } from './home/just-asked.ts';
+export { type JustAsked, type JustAskedRow, useFerretJustAsked, useFerretsAsking } from './home/just-asked.ts';
 export { FRAME_SLOTS, isFrameSlot, isSlotName, PANEL_SLOTS, SHELL_ITEMS } from './layout/slots.ts';
 /** @public Layouts' Settings tab reads and writes this device's own layout choice (§5.3: the app's saved data, no route). */
 export { type DeviceLayout, useDeviceLayout, useDeviceViewport } from './shell/use-device-layout.ts';
@@ -613,7 +613,8 @@ export {
 export { PluginsSettings } from './loading/plugins-settings.tsx';
 
 // ─── plugin hooks (docs/code-plugins): what a half uses to show what a plugin supplied, never what it may do ───────────────
-export { ProcessedText, useHasProcessors, useSeenOnScreen } from './hooks/processed-text.tsx';
+export { useHasProcessors, useSeenOnScreen } from './hooks/processor-gate.tsx';
+export { ProcessedText } from './hooks/processed-text.tsx';
 export { usePluginMenuItems } from './hooks/use-plugin-menu.ts';
 
 // ─── the one "this machine is offline" line a settings page shows (the shell draws it over machine pages; a device page draws its own) ───

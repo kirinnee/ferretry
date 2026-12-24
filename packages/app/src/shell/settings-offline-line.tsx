@@ -48,7 +48,8 @@ function useMachineOnline(daemon: string): boolean {
     runtime?.version ?? noVersion,
     runtime?.version ?? noVersion,
   );
-  if (runtime === undefined || runtime.daemons.get(daemon) === undefined) return true;
+  // A test's partial shell may hold no machine list: that is a machine the shell does not know, so never away.
+  if (runtime === undefined || runtime.daemons?.get(daemon) === undefined) return true;
   return runtime.online(daemon);
 }
 
@@ -77,9 +78,12 @@ export function useMachineAway(daemon: string, onBack?: () => void): boolean {
 export function SettingsOfflineLine({
   machine,
   onLookAgain,
+  words = settingsOfflineWords,
 }: {
   readonly machine: string;
   readonly onLookAgain: () => void;
+  /** The sentence, when the line stands where it is not a settings page (the ferret list says what it cannot read). */
+  readonly words?: (machine: string) => string;
 }) {
   // After a press: "Looking…" for the 3 s every dial gets; only if the machine is still away then, "Looked just now: still offline."
   // for a while. A machine that is back takes the whole line away, so nothing of this is left.
@@ -100,7 +104,7 @@ export function SettingsOfflineLine({
   }, [onLookAgain, phase]);
   return (
     <div className="fy-settings-offline" data-settings-offline="">
-      <ShellLine tone="warn">{settingsOfflineWords(machine)}</ShellLine>
+      <ShellLine tone="warn">{words(machine)}</ShellLine>
       <button
         type="button"
         className="kt-btn"
@@ -125,11 +129,25 @@ export function SettingsOfflineLine({
  * machine pages only). The same words and the same way out, drawn by the page itself; nothing while the machine is not away or
  * when there is no shell.
  */
-export function MachineOfflineLine({ daemon, away }: { readonly daemon: string; readonly away: boolean }) {
+export function MachineOfflineLine({
+  daemon,
+  away,
+  words,
+}: {
+  readonly daemon: string;
+  readonly away: boolean;
+  readonly words?: (machine: string) => string;
+}) {
   const shell = useOptionalShell();
   const paired = shell?.runtime.daemons.get(daemon);
   if (!away || shell === null || paired === undefined) return null;
-  return <SettingsOfflineLine machine={daemonTitle(paired)} onLookAgain={() => shell.runtime.retryReads()} />;
+  return (
+    <SettingsOfflineLine
+      machine={daemonTitle(paired)}
+      onLookAgain={() => shell.runtime.retryReads()}
+      {...(words === undefined ? {} : { words })}
+    />
+  );
 }
 
 /**

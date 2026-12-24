@@ -1,0 +1,6 @@
+# Performance files that write several GB (a store of 600,000 asks, 1,100,000 cards). On CI the test homes are on a tmpfs of half the runner's
+# memory (scripts/ci/test-tmp-base.sh), which such a file fills ("database or disk is full") before it measured anything. scripts/ci/perf-run-files.sh
+# runs these under /tmp, the runner's own disk. Not for a file that fences a home: the private-files fence refuses that disk (docs/standards/testing).
+packages/core/asks/tests/perf/work/asks-index-fill.perf.test.ts
+packages/core/asks/tests/perf/work/asks-work.perf.test.ts
+packages/plugins/board/tests/perf/work/board-work.perf.test.ts

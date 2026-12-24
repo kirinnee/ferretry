@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, normalize } from 'node:path';
 import { parsePart, parseWeights, partFiles, splitByWeight, weightsFromReports } from './perf-split.ts';
 
 const REPO = join(import.meta.dir, '..', '..');
@@ -58,6 +58,22 @@ test('refresh sums each file`s test seconds from JUnit reports, sorted', () => {
   expect(parseWeights(table).size).toBe(2);
 });
 
+// The runner compares a row letter by letter, so a row that only MEANS a perf file (`./`, `..`, `//`) would send that file to the memory disk.
+test('every file of config/perf-disk.txt is a perf file that exists, spelled as the runner names it', () => {
+  const rows = readFileSync(join(REPO, 'config/perf-disk.txt'), 'utf8')
+    .split('\n')
+    .filter(row => row !== '' && !row.startsWith('#'));
+  expect(rows.length).toBeGreaterThan(0);
+  expect(
+    rows.filter(
+      row =>
+        row !== normalize(row) ||
+        !/^packages\/.+\/tests\/perf\/.+\.test\.tsx?$/u.test(row) ||
+        !existsSync(join(REPO, row)),
+    ),
+  ).toEqual([]);
+});
+
 test('every row of config/perf-seconds.tsv names a perf file that exists', () => {
   const path = join(REPO, 'config/perf-seconds.tsv');
   expect(existsSync(path)).toBe(true);
@@ -98,16 +114,16 @@ test('the parts of a run are every file exactly once, and the heavy files sit in
   expect(partFiles(files, weights, 1, 4)).toEqual(partFiles([...files].reverse(), weights, 1, 4));
 });
 
-test('the nightly perf matrix lists parts 1..n and says n once: no part is left unrun by a list that and a count that disagree', () => {
-  const workflow = readFileSync(join(REPO, '.github/workflows/int-after.yaml'), 'utf8');
-  const job = workflow.slice(workflow.indexOf('\n  perf:\n'), workflow.indexOf('\n  full-counts:'));
+test('the daily speed matrix lists parts 1..n and says n once: no part is left unrun by a list that and a count that disagree', () => {
+  const workflow = readFileSync(join(REPO, '.github/workflows/perf-daily.yaml'), 'utf8');
+  const job = workflow.slice(workflow.indexOf('\n  speed:\n'), workflow.indexOf('\n  verdict:'));
   const listed = /^\s+part: \[([0-9, ]+)\]\s*$/mu
     .exec(job)?.[1]
     ?.split(',')
     .map(value => Number(value.trim()));
   const count = Number(/^\s+parts: \[([0-9]+)\]\s*$/mu.exec(job)?.[1]);
-  expect(listed, 'the perf job has a `part: [...]` matrix list').toBeDefined();
-  expect(Number.isInteger(count) && count >= 1, 'the perf job has `parts: [n]`').toBe(true);
+  expect(listed, 'the speed job has a `part: [...]` matrix list').toBeDefined();
+  expect(Number.isInteger(count) && count >= 1, 'the speed job has `parts: [n]`').toBe(true);
   expect(listed).toEqual(Array.from({ length: count }, (_, index) => index + 1));
   expect(job).toContain('FY_PERF_PART: ${{ matrix.part }}/${{ matrix.parts }}');
 });

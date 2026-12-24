@@ -41,8 +41,8 @@ const overriddenDirectory = process.env.FY_RELAY_DIRECTORY_ORIGIN?.trim() ?? '';
 
 /**
  * THE HOSTED APP'S ORIGIN this bundle links to, from the one script every build route asks
- * (`scripts/ci/hosted-app-origin.sh`, switched by `FY_HOSTED_APP_ORIGIN`): the production address unless a build
- * names another (the 5.0 preview). The daemon compile sets the same define from the same script, so a pairing link,
+ * (`scripts/ci/hosted-app-origin.sh`, switched by `FY_HOSTED_APP_ORIGIN`): Ferretry 5's one address unless a build
+ * names another (a try app). The daemon compile sets the same define from the same script, so a pairing link,
  * a catalog and a share link point at one app on both ends. Plugin code reads it through the kernel's
  * `hosted-app` module, the only place the address is spelled.
  */
