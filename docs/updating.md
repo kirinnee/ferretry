@@ -39,15 +39,15 @@ Walking the launched path's links therefore shows it (`passes through home-manag
   anything under `/run/current-system/sw/bin` (`environment.systemPackages`): no `home-manager-path`
   on the chain. Reported as a **nix-darwin** or **NixOS** module.
 
-| method           | how it is recognised                                                                 | update                                                                         |
-| ---------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
-| `homebrew`       | the resolved path is under `…/Caskroom/<product>/`, `<product>@4/` or `<product>@5/` | **self**: `brew update`, `brew upgrade --cask <product>`, restart              |
-| `nix-profile`    | a store path reached through the user's nix profile, held by a profile element       | **self**: install a guarded locked revision, replace the element, then restart |
-| `nix-shell`      | the launched path is itself a `/nix/store/…` path (an ephemeral `nix shell`)         | **switch**: offer a nix profile install; never silently                        |
-| `nix-module`     | a store path reached through home-manager, nix-darwin or NixOS (see above)           | **manual**: bump the flake input, then switch                                  |
-| `system-package` | `dpkg` or `rpm` owns the file (`/usr/bin/<daemon>` from the deb/rpm)                 | **manual**: the exact `sudo apt`/`sudo dnf` command                            |
-| `standalone`     | a release archive or `install.sh` binary anywhere else                               | **self**: download, verify the signature, swap, keep a rollback                |
-| `unknown`        | a development build (`bun …/fyd.ts`) or anything the rules above do not recognise    | **manual**: none — said so                                                     |
+| method           | how it is recognised                                                                                           | update                                                                         |
+| ---------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `homebrew`       | the resolved path is under `…/Caskroom/<cask>/`, where `<cask>` is `<product>`, `<product>@4` or `<product>@5` | **self**: `brew update`, `brew upgrade --cask <product>`, restart              |
+| `nix-profile`    | a store path reached through the user's nix profile, held by a profile element                                 | **self**: install a guarded locked revision, replace the element, then restart |
+| `nix-shell`      | the launched path is itself a `/nix/store/…` path (an ephemeral `nix shell`)                                   | **switch**: offer a nix profile install; never silently                        |
+| `nix-module`     | a store path reached through home-manager, nix-darwin or NixOS (see above)                                     | **manual**: bump the flake input, then switch                                  |
+| `system-package` | `dpkg` or `rpm` owns the file (`/usr/bin/<daemon>` from the deb/rpm)                                           | **manual**: the exact `sudo apt`/`sudo dnf` command                            |
+| `standalone`     | a release archive or `install.sh` binary anywhere else                                                         | **self**: download, verify the signature, swap, keep a rollback                |
+| `unknown`        | a development build (`bun …/fyd.ts`) or anything the rules above do not recognise                              | **manual**: none — said so                                                     |
 
 Two things deliberately do NOT self-update:
 

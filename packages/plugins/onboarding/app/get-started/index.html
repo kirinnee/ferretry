@@ -648,10 +648,7 @@
               </div>
               <div class="panel" id="panel-brew" role="tabpanel" aria-labelledby="tab-brew" data-method="brew">
                 <h3 class="panel-title">Homebrew</h3>
-                <div class="command">
-                  <header><span>Homebrew · macOS</span><button class="copy" type="button" hidden>Copy</button></header>
-                  <pre><code data-command>brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry</code>%FY_BREW_INSTALL%<code data-command>fy onboard</code></pre>
-                </div>
+                %FY_BREW_BLOCK%
                 <p class="note">%FY_BREW_NOTE%</p>
               </div>
               <div class="panel" id="panel-nix" role="tabpanel" aria-labelledby="tab-nix" data-method="nix">
@@ -660,7 +657,7 @@
                   <header>
                     <span>Nix · macOS or Linux</span><button class="copy" type="button" hidden>Copy</button>
                   </header>
-                  <pre><code data-command>nix profile install github:kirinnee/ferretry</code><code data-command>fy onboard</code></pre>
+                  <pre><code data-command>%FY_NIX_INSTALL%</code><code data-command>fy onboard</code></pre>
                 </div>
                 <p class="note">Updates with <code>fy update</code>, no config to edit.</p>
               </div>
@@ -674,7 +671,7 @@
                 <h3 class="panel-title">Home Manager or nix-darwin</h3>
                 <div class="command">
                   <header><span>Add to your flake</span><button class="copy" type="button" hidden>Copy</button></header>
-                  <pre><code class="config" data-command>inputs.ferretry.url = &quot;github:kirinnee/ferretry&quot;;</code><code class="config" data-command>home.packages = [ inputs.ferretry.packages.${pkgs.stdenv.hostPlatform.system}.default ];</code></pre>
+                  <pre><code class="config" data-command>inputs.ferretry.url = &quot;%FY_NIX_INPUT%&quot;;</code><code class="config" data-command>home.packages = [ inputs.ferretry.packages.${pkgs.stdenv.hostPlatform.system}.%FY_NIX_PACKAGE% ];</code></pre>
                 </div>
                 <div class="command">
                   <header><span>Then rebuild</span><button class="copy" type="button" hidden>Copy</button></header>
@@ -695,7 +692,7 @@
                 <h3 class="panel-title">Installer</h3>
                 <div class="command">
                   <header><span>Any Mac or Linux</span><button class="copy" type="button" hidden>Copy</button></header>
-                  <pre><code data-command>curl -fsSL --connect-timeout 30 --max-time 600 %FY_SCRIPT_INSTALL%</code><code data-command>PATH=&quot;$HOME/.local/bin:$PATH&quot; fy onboard</code></pre>
+                  <pre><code data-command>%FY_SCRIPT_INSTALL%</code><code data-command>PATH=&quot;$HOME/.local/bin:$PATH&quot; fy onboard</code></pre>
                 </div>
                 <p class="note">
                   It checks the download and puts both programs in <code>~/.local/bin</code>; add that to your

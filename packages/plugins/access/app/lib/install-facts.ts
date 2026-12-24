@@ -1,4 +1,4 @@
-import { BREW_CASK, PREVIEW_INSTALLER, releaseInstaller, releaseVersionOfTag } from '@ferretry/std';
+import { BREW_CASK, nixProfileInstall, PREVIEW_INSTALLER, releaseInstaller, releaseVersionOfTag } from '@ferretry/std';
 
 /**
  * FERRETRY'S OWN INSTALL FACTS, for the Connect page's one disclosure ("Ferretry isn't on that computer yet").
@@ -62,7 +62,7 @@ export const installChannels = (tag: string | undefined): readonly InstallChanne
     Object.freeze({
       id: 'nix' as const,
       label: 'Nix',
-      command: 'nix profile install github:kirinnee/ferretry',
+      command: nixProfileInstall(tag),
     }),
     Object.freeze({
       id: 'curl' as const,

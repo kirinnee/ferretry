@@ -26,19 +26,34 @@ export const PREVIEW_INSTALLER =
 export const releaseInstaller = (version: string): string =>
   `curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/download/v${version}/install.sh | VERSION=v${version} bash`;
 
+/**
+ * The Nix lines. A release build keeps the plain flake (`main`, which IS the release once it is merged). Before
+ * v5.0.0 exists `main` is version 4, so a preview build names the preview branch and its `v5` output instead
+ * (`nix/ferretry.nix`; INSTALLATION.md "Nix"): the flake address and the package attribute are both different.
+ */
+export const nixFlake = (tag: string | undefined): string =>
+  releaseVersionOfTag(tag) === undefined ? 'github:kirinnee/ferretry/rebuild/preview' : 'github:kirinnee/ferretry';
+export const nixPackage = (tag: string | undefined): string =>
+  releaseVersionOfTag(tag) === undefined ? 'v5' : 'default';
+export const nixProfileInstall = (tag: string | undefined): string =>
+  `nix profile install ${nixFlake(tag)}${releaseVersionOfTag(tag) === undefined ? '#v5' : ''}`;
+
 /** The lines the static get-started page stamps in. */
 const getStartedInstallLines = (
   tag: string | undefined,
-): { readonly brewInstall: string; readonly brewNote: string; readonly script: string } => {
+): { readonly brewBlock: string; readonly brewNote: string; readonly script: string } => {
   const version = releaseVersionOfTag(tag);
   return version === undefined
     ? {
-        brewInstall: '',
-        brewNote: 'There is no Homebrew cask for 5.0 before its release: use the Installer tab for the preview.',
+        brewBlock: '',
+        brewNote: 'There is no Homebrew cask for 5.0 before its release: use the Installer tab or Nix for the preview.',
         script: PREVIEW_INSTALLER,
       }
     : {
-        brewInstall: `<code data-command>brew install --cask ${BREW_CASK}</code>`,
+        brewBlock: `<div class="command">
+                  <header><span>Homebrew · macOS</span><button class="copy" type="button" hidden>Copy</button></header>
+                  <pre><code data-command>brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry</code><code data-command>brew install --cask ${BREW_CASK}</code><code data-command>fy onboard</code></pre>
+                </div>`,
         brewNote: "The cask clears macOS's quarantine flag for you, so the first run just works.",
         script: releaseInstaller(version),
       };
@@ -48,7 +63,10 @@ const getStartedInstallLines = (
 export const stampGetStarted = (page: string, version: string, tag: string | undefined): string => {
   const lines = getStartedInstallLines(tag);
   return page
-    .replaceAll('%FY_BREW_INSTALL%', lines.brewInstall)
+    .replaceAll('%FY_BREW_BLOCK%', lines.brewBlock)
+    .replaceAll('%FY_NIX_INSTALL%', nixProfileInstall(tag))
+    .replaceAll('%FY_NIX_INPUT%', nixFlake(tag))
+    .replaceAll('%FY_NIX_PACKAGE%', nixPackage(tag))
     .replaceAll('%FY_BREW_NOTE%', lines.brewNote)
     .replaceAll('%FY_SCRIPT_INSTALL%', lines.script)
     .replaceAll('%FY_RELEASE_VERSION%', version);

@@ -106,6 +106,58 @@ describe('the stamped page', () => {
     expect(preview).not.toContain('%FY_');
   });
 
+  it('gives a preview build NO line that gives version 4 and none that points at what does not exist yet', () => {
+    const preview = stampGetStarted(source, '5.0.0', undefined);
+    const lines = commands(preview);
+    for (const line of lines) {
+      expect(line).not.toMatch(/github:kirinnee\/ferretry(?![\w/])/u); // the plain flake is main: version 4
+      expect(line).not.toMatch(/brew (install|tap)/u); // Homebrew has no 5.0 cask yet
+      expect(line).not.toContain('ferretry@4');
+      expect(line).not.toContain('ferretry@5');
+      expect(line).not.toContain('releases/latest');
+      expect(line).not.toMatch(/apt|dnf/u);
+      expect(line).not.toContain('v5.0.0');
+      expect(line).not.toMatch(/\.default\b/u);
+    }
+    expect(lines).toContain('nix profile install github:kirinnee/ferretry/rebuild/preview#v5');
+    expect(preview).toContain('inputs.ferretry.url = &quot;github:kirinnee/ferretry/rebuild/preview&quot;;');
+    expect(preview).toContain('.v5 ]');
+    // The Homebrew tab is the note alone: no commands at all.
+    const brewPanel = preview.slice(preview.indexOf('id="panel-brew"'), preview.indexOf('id="panel-nix"'));
+    expect(brewPanel).not.toContain('data-command');
+    expect(brewPanel).toContain('There is no Homebrew cask for 5.0 before its release');
+  });
+
+  /** Every command on the page that installs something, exactly as a person copies it. */
+  const installing = (html: string): string[] =>
+    commands(html).filter(line => /^(curl|brew|nix profile)|ferretry\.url|home\.packages/u.test(line));
+
+  it('copies EXACTLY these install commands from a release build, each once and none doubled', () => {
+    expect(installing(page)).toEqual([
+      'brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry',
+      'brew install --cask ferretry@5',
+      'nix profile install github:kirinnee/ferretry',
+      'inputs.ferretry.url = &quot;github:kirinnee/ferretry&quot;;',
+      'home.packages = [ inputs.ferretry.packages.${pkgs.stdenv.hostPlatform.system}.default ];',
+      'curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/download/v5.0.1/install.sh | VERSION=v5.0.1 bash',
+    ]);
+  });
+
+  it('copies EXACTLY these install commands from a preview build', () => {
+    expect(installing(stampGetStarted(source, '5.0.0', undefined))).toEqual([
+      'nix profile install github:kirinnee/ferretry/rebuild/preview#v5',
+      'inputs.ferretry.url = &quot;github:kirinnee/ferretry/rebuild/preview&quot;;',
+      'home.packages = [ inputs.ferretry.packages.${pkgs.stdenv.hostPlatform.system}.v5 ];',
+      'curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview bash',
+    ]);
+  });
+
+  it('keeps the plain flake and the default package in a release build', () => {
+    expect(commands(page)).toContain('nix profile install github:kirinnee/ferretry');
+    expect(page).toContain('inputs.ferretry.url = &quot;github:kirinnee/ferretry&quot;;');
+    expect(page).toContain('.default ]');
+  });
+
   it('turns red when any install line points at releases/latest or installs the plain cask', () => {
     for (const html of [page, stampGetStarted(source, '5.0.0', undefined)]) {
       for (const line of commands(html)) {

@@ -28,6 +28,13 @@ describe('the install lines of a release build (FY_RELEASE_TAG=vX.Y.Z)', () => {
 });
 
 describe('the install lines before v5.0.0 exists (unset tag or v5-preview)', () => {
+  it('name the preview branch and its v5 output for Nix, since main is version 4 until the merge', () => {
+    expect(installChannel('nix', undefined)?.command).toBe(
+      'nix profile install github:kirinnee/ferretry/rebuild/preview#v5',
+    );
+    expect(installChannel('nix', 'v5.0.1')?.command).toBe('nix profile install github:kirinnee/ferretry');
+  });
+
   for (const tag of [undefined, '', 'v5-preview', 'v5.0.0-rc.1', 'latest'] as const) {
     it(`give only what exists for ${JSON.stringify(tag)}: the preview installer, no release address, no cask`, () => {
       const text = all(tag);
@@ -49,12 +56,15 @@ describe('the install lines before v5.0.0 exists (unset tag or v5-preview)', () 
 });
 
 describe('the get-started page lines come from the same facts', () => {
-  const page = '%FY_BREW_INSTALL%|%FY_SCRIPT_INSTALL%|%FY_RELEASE_VERSION%';
+  const page = '%FY_BREW_BLOCK%|%FY_SCRIPT_INSTALL%|%FY_NIX_INSTALL%|%FY_RELEASE_VERSION%';
   it('stamp the release lines for a release tag and the preview line otherwise', () => {
     const release = stampGetStarted(page, '5.0.1', 'v5.0.1');
     expect(release).toContain('brew install --cask ferretry@5');
     expect(release).toContain('VERSION=v5.0.1');
-    expect(stampGetStarted(page, '5.0.1', undefined)).toBe(`|${PREVIEW_INSTALLER}|5.0.1`);
+    expect(release).toContain('|nix profile install github:kirinnee/ferretry|');
+    expect(stampGetStarted(page, '5.0.1', undefined)).toBe(
+      `|${PREVIEW_INSTALLER}|nix profile install github:kirinnee/ferretry/rebuild/preview#v5|5.0.1`,
+    );
   });
 });
 

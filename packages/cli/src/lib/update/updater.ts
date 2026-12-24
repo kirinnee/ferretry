@@ -249,8 +249,14 @@ export class DaemonUpdater {
         (options.major === true || options.to !== undefined) &&
         isNewerMajorVersion('4.0.0', target)
       ) {
+        // A pinned cask exists only for 4 and 5: for a later major the reader is sent to the release notes.
+        const toMajor = target.split('.')[0] ?? '';
+        const there =
+          toMajor === '5'
+            ? `run: brew uninstall --cask ${this.deps.product}@4 && brew install --cask ${releaseTapName()}/${this.deps.product}@5`
+            : `read the release notes first: https://github.com/${RELEASE_SLUG}/releases/tag/v${target}`;
         throw new DaemonUpdateRefusedError(
-          `The ${this.deps.product}@4 package stays on v4. To move to ${target.split('.').slice(0, 2).join('.')} after preparing the home, run: brew uninstall --cask ${this.deps.product}@4 && brew install --cask ${releaseTapName()}/${this.deps.product}@${target.split('.')[0] ?? '5'}`,
+          `The ${this.deps.product}@4 package stays on v4. To move to ${target.split('.').slice(0, 2).join('.')} after preparing the home, ${there}`,
         );
       }
       let intent: UpdateIntent = { daemon, method, plan, current, target, running: health !== undefined, startedAt };
@@ -310,7 +316,7 @@ export class DaemonUpdater {
     const major = current.split('.')[0] ?? '';
     const plainCask = method.kind === 'homebrew' && method.cask === `${releaseTapName()}/${this.deps.product}`;
     const way =
-      plainCask && Number(major) >= 5
+      plainCask && major === '5'
         ? ` While 5.x is held, 5.x comes from its own cask: brew uninstall --cask ${this.deps.product} && brew install --cask ${releaseTapName()}/${this.deps.product}@${major} && ${this.deps.clientName} daemon restart`
         : '';
     throw new DaemonUpdateRefusedError(
