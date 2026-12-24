@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { type AgendaCreate, type AsksApiV2, AskIdSchema } from '@ferretry/core-asks/contract/v2';
-import { formatTaskRef, SPEC_APPROVE } from '../../contract/index.ts';
+import { formatTaskRef, ROUNDS_STOPS, SPEC_APPROVE } from '../../contract/index.ts';
 import {
   autonomyEntry,
   specEntry,
@@ -59,8 +59,10 @@ export class AsksSpecAsks implements SpecAsks {
               recommended: SPEC_APPROVE,
               why: 'Approve starts the work when you say yes; Change or Not now keep it from starting.',
             },
-            after:
+            after: [
               'Approve starts the work, Change sends it back to its lead for a new version, Not now parks the task.',
+              ...(draft.task.work?.kind === 'make' ? [ROUNDS_STOPS] : []),
+            ].join(' '),
           },
         ],
         links: { tasks: [draft.task.id], artifacts: [] },
