@@ -198,6 +198,62 @@ jobs:
             run 'brew list --cask --versions'
             run 'brew upgrade --cask kirinnee/ferretry/ferretry 2>&1 | tail -20'
           }
+          untrustall() { run 'brew untrust --cask kirinnee/ferretry/ferretry 2>&1; brew untrust --cask kirinnee/ferretry/ferretry@4 2>&1; brew untrust kirinnee/ferretry 2>&1; brew tap-info kirinnee/ferretry 2>&1 | head -6'; }
+          case_u() {
+            unset HOMEBREW_NO_AUTO_UPDATE
+            say "u1: a stranger, word for word, today (HOMEBREW_NO_AUTO_UPDATE not set, nothing trusted by me)"
+            run 'brew --version'
+            run 'brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry'
+            run 'brew install --cask ferretry'
+            echo "U1 RESULT: exit ${LAST_RC}"
+            run 'brew list --cask --versions | grep -i ferretry'
+            run 'brew uninstall --cask ferretry 2>&1 | tail -5'
+            say "u2: clean state, brew install --cask ferretry@4"
+            run 'brew install --cask ferretry@4'
+            echo "U2 RESULT: exit ${LAST_RC}"
+            local refused=${LAST_RC}
+            run 'brew list --cask --versions | grep -i ferretry'
+            if [ "${refused}" != 0 ]; then
+              say "u3: refused. cure 1: the full name alone"
+              run 'brew install --cask kirinnee/ferretry/ferretry@4'
+              run 'brew list --cask --versions | grep -i ferretry'
+              run 'brew uninstall --cask ferretry@4'
+              untrustall
+              say "u3: cure 2: brew trust (whole tap), then the short name"
+              run 'brew trust kirinnee/ferretry'
+              run 'brew install --cask ferretry@4'
+              run 'brew list --cask --versions | grep -i ferretry'
+              run 'brew uninstall --cask ferretry@4'
+              untrustall
+            else
+              run 'brew uninstall --cask ferretry@4'
+            fi
+            say "u4: 4.297.4 installed (plain ferretry, by the full name), tap and casks then untrusted"
+            run 'brew install --cask kirinnee/ferretry/ferretry'
+            untrustall
+            run 'brew list --cask'
+            run 'brew uninstall --cask ferretry'
+            run 'brew install --cask kirinnee/ferretry/ferretry'
+            untrustall
+            run 'brew uninstall --cask kirinnee/ferretry/ferretry'
+            run 'brew install --cask kirinnee/ferretry/ferretry'
+            untrustall
+            say "u4: upgrade lines, tap holds nothing newer"
+            run 'brew upgrade --cask ferretry'
+            run 'brew upgrade --cask kirinnee/ferretry/ferretry'
+            untrustall
+            run 'fy update'
+            say "u4: the same with a newer plain cask (5.0.0) in the tap, untrusted"
+            NOTRUST=1 localtap "ferretry:${WALK}/casks/ferretry.rb"
+            untrustall
+            run 'brew upgrade --cask ferretry'
+            run 'brew list --cask --versions | grep -i ferretry'
+            run 'fy update'
+            run 'fy --version'
+            untrustall
+            run 'brew upgrade --cask kirinnee/ferretry/ferretry'
+            run 'fy --version'
+          }
           case_a() {
             install4
             local p0
@@ -459,12 +515,11 @@ jobs:
     name: Homebrew case ${{ matrix.case }}
     needs: build
     timeout-minutes: 45
-    runs-on: macos-15
+    runs-on: macos-14
     strategy:
       fail-fast: false
-      max-parallel: 1
       matrix:
-        case: [c, a, d, e]
+        case: [c, u]
     permissions:
       contents: read
     steps:
@@ -487,6 +542,7 @@ jobs:
 
   linux:
     name: Linux ARM ${{ matrix.case }}
+    if: ${{ false }}
     needs: build
     timeout-minutes: 45
     runs-on: ubuntu-24.04-arm
