@@ -69,7 +69,14 @@ const rig = (script?: Parameters<typeof fakeRuntime>[0], file = '/t/a.jsonl') =>
   const { runtime, state } = fakeRuntime(script);
   let told = 0;
   const time = fixedClock();
-  const tap = createTap({ file, files, runtime, clock: time, onIngest: () => (told += 1) });
+  const tap = createTap({
+    file,
+    files,
+    runtime,
+    clock: time,
+    onIngest: () => (told += 1),
+    turn: async () => undefined,
+  });
   return { files, state, tap, time, told: () => told };
 };
 
@@ -406,7 +413,14 @@ describe('a tap whose log refuses the loss it must record says so and reads agai
     const files = memoryFiles();
     files.watch = () => () => undefined;
     const { runtime } = fakeRuntime(['whole-lines', refusal]);
-    const tap = createTap({ file: '/t/a.jsonl', files, runtime, clock: fixedClock(), onIngest: () => undefined });
+    const tap = createTap({
+      file: '/t/a.jsonl',
+      files,
+      runtime,
+      clock: fixedClock(),
+      onIngest: () => undefined,
+      turn: async () => undefined,
+    });
     files.append('/t/a.jsonl', line('a') + line('b') + line('c'));
     tap.poke();
     await tap.settled();

@@ -54,6 +54,7 @@ import {
 import { createDelivery, routeChannels } from './channels.ts';
 import { createTailSync, type TailSync } from './sync.ts';
 import { createRowsTap, rowsFile, rowsSession, rowsTarget, type RowsSource } from './rows-tap.ts';
+import { loopTurns } from './loop-turns.ts';
 import { type Tap, type TranscriptFiles, createTap } from './taps.ts';
 
 /** How often every tap is looked at whether or not its file said anything (S4, "Keep a 1 s sweep behind inotify"). */
@@ -162,6 +163,7 @@ const recordHead = (head: HeadWire | undefined): HeadWire | null =>
   head === undefined || head.seq === 0 ? null : head;
 
 export function createTailHost(deps: TailHostDeps): TailHost {
+  const turn = loopTurns(deps.clock);
   const sync: TailSync = createTailSync({
     reader: deps.reader,
     ready: () => deps.masker.ready?.() !== false,
@@ -367,7 +369,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
       ],
       tap:
         rows === undefined || deps.rows === undefined
-          ? createTap({ file: previousFile, files: deps.files, runtime, clock: deps.clock, onIngest })
+          ? createTap({ file: previousFile, files: deps.files, runtime, clock: deps.clock, onIngest, turn })
           : createRowsTap({
               target,
               open: at => (deps.rows as NonNullable<typeof deps.rows>).source(rowsFile(at), rows.descriptor),
