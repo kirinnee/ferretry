@@ -341,6 +341,47 @@ if [[ -f ${preview} ]]; then
                   and ($r | contains("exit 1"))))] | length > 0)
       and ([$steps | to_entries[] | select((.value.run // "") | contains("git ls-remote --exit-code --heads")) | .value.if // ""] | all(. == "github.ref_type != '"'"'tag'"'"'"))' >/dev/null ||
     fail "${preview}: the deploy job must refuse a moved release tag before wrangler pages deploy (git ls-remote --exit-code --tags, compared with GITHUB_SHA, exit 1), and read a branch head only when the ref is not a tag"
+  # THE LAST LOOK, INSIDE THE SERIALISED DEPLOY JOB (no checkout: curl, jq and git ls-remote only), right before the upload:
+  # (a) the project's canonical_deployment id is read again with the token, in a step of its own, and compared with the id `verify` approved ("none"
+  #     counts as a value); different or unreadable exits 1, and says to re-run ALL jobs; `verify` hands that id on as a job output;
+  # (b) on a preview run, no stable tag of the app's major may exist by now (git ls-remote --tags, exit 1 when one does or the read fails).
+  json "${preview}" | jq -e '
+    .jobs.deploy.steps as $steps
+    | ([$steps | to_entries[] | select((.value.run // "") | contains("wrangler pages deploy")) | .key] | first) as $deploy_at
+    | .jobs.verify.outputs.deployment == "${{ steps.live.outputs.deployment }}"
+      and ([$steps | to_entries[]
+            | select(.key < $deploy_at)
+            | select(((.value.env // {}) | tostring | contains("secrets.CLOUDFLARE_PAGES_V5_API_TOKEN"))
+                and ((.value.env // {}).APPROVED == "${{ needs.verify.outputs.deployment }}")
+                and ((.value.run // "") as $r
+                  | ($r | contains("canonical_deployment"))
+                  and ($r | contains("--header @-"))
+                  and ($r | contains("${current} == \"${APPROVED}\""))
+                  and ($r | contains("re-run ALL jobs"))
+                  and ($r | contains("exit 1"))))] | length == 1)' >/dev/null ||
+    fail "${preview}: deploy must, in a step of its own before wrangler pages deploy, read the project's canonical_deployment id again and compare it with the one verify approved (verify outputs it), failing with 're-run ALL jobs'"
+  json "${preview}" | jq -e '
+    .jobs.deploy.steps as $steps
+    | ([$steps | to_entries[] | select((.value.run // "") | contains("wrangler pages deploy")) | .key] | first) as $deploy_at
+    | ([$steps | to_entries[]
+        | select(.key < $deploy_at)
+        | select((.value.if // "") | startswith("github.ref_type != '"'"'tag'"'"'"))
+        | select((.value.run // "") as $r | ($r | contains("git ls-remote --tags")) and ($r | contains(">= MAJOR")) and ($r | contains("exit 1")))] | length == 1)' >/dev/null ||
+    fail "${preview}: on a preview run, deploy must look for a stable tag of the app's major (git ls-remote --tags) before wrangler pages deploy and exit 1 when one exists"
+  # ON A RELEASE RUN `project` AND `verify` COME AFTER `wait-release`, not beside its 50 minutes (a preview run does not wait).
+  json "${preview}" | jq -e '
+    (.jobs.project.needs | index("wait-release") != null)
+    and (.jobs.project.if | contains("needs.wait-release.result == '"'"'success'"'"'") and contains("needs.gate.outputs.mode == '"'"'preview'"'"'"))
+    and (.jobs.verify.needs | index("project") != null)' >/dev/null ||
+    fail "${preview}: on a release run project (and so verify) must wait for wait-release; on a preview run they do not"
+  # A RELEASE THAT CANNOT GO LIVE IS RED, never a quiet green: the gate and verify run pwa-live-is-newer-release.sh (the one green case) and otherwise exit 1.
+  json "${preview}" | jq -e '
+    ([.jobs.gate.steps[] | select(.id == "rule") | .run] | any(contains("pwa-live-is-newer-release.sh") and contains("exit 1") and contains("MODE} == release")))
+    and ([.jobs.verify.steps[] | select(.id == "live") | .run] | any(contains("pwa-live-is-newer-release.sh") and contains("MODE} == release") and contains("fail \"the live")))' >/dev/null ||
+    fail "${preview}: in release mode the gate and verify must go RED when the live commit is behind or diverged (way out in the text), except when a newer release is live (pwa-live-is-newer-release.sh)"
+  # THE PREVIEW ENDS WITH THE TAG: the gate script reads the tags with git ls-remote --tags.
+  [[ ! -f scripts/ci/pwa-app-gate.sh ]] || rg -q 'git ls-remote --tags' scripts/ci/pwa-app-gate.sh ||
+    fail "scripts/ci/pwa-app-gate.sh must end the preview as soon as a stable tag of the app's major exists (git ls-remote --tags), not only a public release"
   # A RELEASE MUST BE PUBLIC FIRST: `deploy` needs the read-only `wait-release` job, which holds no secret, runs only for a release and runs
   # pwa-release-public.sh; and the rolling build's two jobs run for the preview alone, never for a tag.
   json "${preview}" | jq -e '

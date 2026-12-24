@@ -158,6 +158,58 @@ describe.concurrent('the hosted app has two ways in, and only two', () => {
       (t: string) => t.replace('        run: ./scripts/ci/pwa-app-gate.sh', '        run: echo go'),
       'the gate must run pwa-app-gate.sh',
     ],
+    [
+      'project run beside the 50 minutes of the wait (not after wait-release)',
+      (t: string) => t.replace('needs: [gate, build, sign, wait-release]', 'needs: [gate, build, sign]'),
+      'must wait for wait-release',
+    ],
+    [
+      'project that does not require wait-release to have succeeded on a release run',
+      (t: string) => t.replace(" || needs.wait-release.result == 'success')", ')'),
+      'must wait for wait-release',
+    ],
+    [
+      'the last look at the live deployment not comparing with the approved id',
+      (t: string) => t.replace('${current} == "${APPROVED}"', '-n ${current}'),
+      "read the project's canonical_deployment id again",
+    ],
+    [
+      'the last look not telling to re-run ALL jobs',
+      (t: string) => t.replace('re-run ALL jobs of this run, not this job alone', 'run it again'),
+      "read the project's canonical_deployment id again",
+    ],
+    [
+      'verify not handing on the approved deployment id',
+      (t: string) => t.replace('      deployment: ${{ steps.live.outputs.deployment }}\n', ''),
+      "read the project's canonical_deployment id again",
+    ],
+    [
+      'the preview tag look removed from the deploy job',
+      (t: string) =>
+        t.replace(
+          "        if: github.ref_type != 'tag' && needs.verify.outputs.skip != 'true'\n        env:\n          REPOSITORY",
+          '        if: false\n        env:\n          REPOSITORY',
+        ),
+      "must look for a stable tag of the app's major",
+    ],
+    [
+      'a release that is behind or diverged in the gate turned back into a quiet green',
+      (t: string) =>
+        t.replace(
+          'if [[ ${MODE} == release ]]; then\n                # A RELEASE MUST NEVER',
+          'if false; then\n                # A RELEASE MUST NEVER',
+        ),
+      'must go RED when the live commit is behind or diverged',
+    ],
+    [
+      'the newer-release exception removed from verify',
+      (t: string) =>
+        t.replace(
+          'if [[ ${MODE} == release ]] && ./scripts/ci/pwa-live-is-newer-release.sh "${live}" "${TAG}"; then',
+          'if false; then',
+        ),
+      'must go RED when the live commit is behind or diverged',
+    ],
   ] as const)('%s is refused', async (_name, mutate, message) => {
     const result = await refusal(checkout(mutate), [message]);
     expect(result.status).toBe(1);
