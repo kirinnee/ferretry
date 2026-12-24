@@ -106,7 +106,7 @@ const processes = {
 
 /**
  * `?badtheme=1`: the owner's theme file is one that tries to hide text: text and ground the same colour, a transparent text colour,
- * a type size of 0 and of 0px, a control height of 0. The app must draw the palette's own pair and sizes (`theme/contrast-floor.ts`).
+ * a type size of 0 and of 0px, a control height of 0, a type size of 900px, a see-through focus ring. The app must draw the palette's own pair and sizes (`theme/contrast-floor.ts`).
  */
 const BAD_MODE = {
   fg: '#808080',
@@ -117,6 +117,9 @@ const BAD_MODE = {
   'text-base': '0px',
   'text-md': '0',
   'control-h': '0',
+  // A size far too big, and a focus ring that cannot be seen.
+  'text-lg': '900px',
+  'focus-color': 'transparent',
   // One harmless colour, so a test can tell the file has been applied and the bad parts of it left out.
   'accent-border': '#0b57d0',
 };

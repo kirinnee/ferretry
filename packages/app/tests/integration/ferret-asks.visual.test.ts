@@ -106,7 +106,7 @@ const open = async (viewport: Viewport, mode: 'light' | 'dark', query: string, r
 
 /**
  * A THEME FILE THAT TRIES TO HIDE TEXT (`?badtheme=1`, `theme/contrast-floor.ts`): text and ground the same colour, transparent text, sizes of 0,
- * a control height of 0. The command bar (a real dialog, opened with Ctrl+K) must still draw readable text at a readable size.
+ * a control height of 0, a size of 900px, a see-through focus ring. The command bar (a real dialog, opened with Ctrl+K) must still draw readable text at a readable size.
  * `FY_ASKS_SHOTS_DIR` keeps a picture of it.
  */
 const themeStaysReadable = async (viewport: Viewport, mode: 'light' | 'dark') => {
@@ -146,6 +146,8 @@ const themeStaysReadable = async (viewport: Viewport, mode: 'light' | 'dark') =>
         inlineFg: inline.getPropertyValue('--fg'),
         inlineTextBase: inline.getPropertyValue('--text-base'),
         inlineControlH: inline.getPropertyValue('--control-h'),
+        inlineTextLg: inline.getPropertyValue('--text-lg'),
+        inlineFocus: inline.getPropertyValue('--focus-color'),
         ratio: (high + 0.05) / (low + 0.05),
         ground: ground[3],
         fontSize: Number.parseFloat(getComputedStyle(input).fontSize),
@@ -155,7 +157,9 @@ const themeStaysReadable = async (viewport: Viewport, mode: 'light' | 'dark') =>
       };
     });
     // The bad parts of the file were left out: nothing of them was written on the page.
-    expect([drawn.inlineFg, drawn.inlineTextBase, drawn.inlineControlH]).toEqual(['', '', '']);
+    expect([drawn.inlineFg, drawn.inlineTextBase, drawn.inlineControlH, drawn.inlineTextLg, drawn.inlineFocus]).toEqual(
+      ['', '', '', '', ''],
+    );
     expect(drawn.fg).not.toBe('#808080');
     expect(['0', '0px']).not.toContain(drawn.textBase);
     expect(drawn.controlH).not.toBe('0');
