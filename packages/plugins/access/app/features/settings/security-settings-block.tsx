@@ -30,11 +30,12 @@ import {
   type SecuritySettingsView,
   type SecuritySwitchField,
   SETTING_MOVED_CODE,
+  SETTING_MOVED_SENTENCE,
   widensSecurity,
   widensWithPasskey,
 } from '@ferretry/core-gate/contract';
 import { SettingGroup, SettingRow, SettingSaveBar, SettingStatus, Segmented } from '@ferretry/app';
-import { useCallback, useId, useState } from 'react';
+import { useCallback, useId, useRef, useState } from 'react';
 import { useQuietRead } from '../../hooks/use-quiet-read.ts';
 import { type DaemonConnection, FyHttpError } from '../../shell-grants.ts';
 import { AccessTab, LabelledSwitch, Notice, StateBlock } from './access-kit.tsx';
@@ -277,7 +278,28 @@ export function SecuritySettingsBlock({ connection, createClient }: SecuritySett
     const client = await createClient(connection);
     return { client, view: await fetchSecuritySettings(client) };
   }, [connection, createClient]);
-  const page = useQuietRead(String(connection.daemonId), read);
+  // The page sends only the value a person typed, never the one they saw, so a typed number over a value that moved
+  // elsewhere would be written blindly. A quiet answer that brings another value for a field with a typed number drops
+  // THAT number and says so, as the refusal of a save does; a re-read with the same value changes nothing, and the page's
+  // own save (which sets `seen` itself) never trips it.
+  const seen = useRef<SecuritySettingsView | undefined>(undefined);
+  const draftsNow = useRef(drafts);
+  draftsNow.current = drafts;
+  const answered = useCallback((answer: { readonly view: SecuritySettingsView }) => {
+    const before = seen.current;
+    seen.current = answer.view;
+    if (before === undefined) return;
+    const moved = (Object.keys(draftsNow.current) as NumericSecuritySetting[]).filter(
+      field => draftsNow.current[field] !== undefined && before.settings[field] !== answer.view.settings[field],
+    );
+    if (moved.length === 0) return;
+    setDrafts(current =>
+      Object.fromEntries(Object.entries(current).filter(([key]) => !moved.includes(key as NumericSecuritySetting))),
+    );
+    setFormFailure(SETTING_MOVED_SENTENCE);
+    setSaved(false);
+  }, []);
+  const page = useQuietRead(String(connection.daemonId), read, answered);
   const replaceView = page.replace;
   const loaded: Loaded =
     page.state.kind === 'ready'
@@ -320,6 +342,7 @@ export function SecuritySettingsBlock({ connection, createClient }: SecuritySett
     setSaved(false);
     try {
       const change = await changeSecuritySettings(client, patch);
+      seen.current = change.view;
       replaceView({ client, view: change.view });
       setDrafts(current =>
         Object.fromEntries(Object.entries(current).filter(([key]) => !fields.includes(key as SecuritySettingField))),
@@ -351,6 +374,7 @@ export function SecuritySettingsBlock({ connection, createClient }: SecuritySett
       if (reason instanceof FyHttpError && reason.code === SETTING_MOVED_CODE)
         await fetchSecuritySettings(client).then(
           fresh => {
+            seen.current = fresh;
             replaceView({ client, view: fresh });
             setDrafts(current =>
               Object.fromEntries(

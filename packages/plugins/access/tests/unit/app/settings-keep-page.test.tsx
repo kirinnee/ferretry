@@ -2,7 +2,12 @@ import '../../support/app/dom.ts';
 import { describe, expect, it } from 'bun:test';
 import { DaemonCallError, useViewPlace } from '@ferretry/app';
 import { WithViewPlace } from '@ferretry/app/testing';
-import { CAPABILITY_NAMES, type CapabilityGrants, type CapabilityName } from '@ferretry/core-gate/contract';
+import {
+  CAPABILITY_NAMES,
+  type CapabilityGrants,
+  type CapabilityName,
+  SETTING_MOVED_SENTENCE,
+} from '@ferretry/core-gate/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { InstantSchema } from '@ferretry/std';
 import { type ReactNode, useState } from 'react';
@@ -561,6 +566,63 @@ describe('a save is not overtaken by an older read', () => {
     slow.release();
     await turns();
     expect(mark(), 'the older read (still off) came back last').toBe('yes');
+    await shown.unmount();
+  });
+});
+
+describe('Security limits: a typed number over a value that moved elsewhere', () => {
+  const settingsWith = (over: Record<string, number>) => ({ ...SETTINGS, settings: { ...SETTINGS.settings, ...over } });
+  const input = (container: HTMLElement, field: string) =>
+    container.querySelector(`[data-security-input="${field}"]`) as HTMLInputElement;
+  const typed = async (container: HTMLElement, field: string, value: string) => {
+    await interact(async () => typeInto(input(container, field), value));
+  };
+  const sent = () => world.calls.filter(route => route.startsWith('PATCH'));
+
+  it('is dropped, with the moved-setting sentence, when a quiet answer brings another value; another typed number stays; nothing is sent', async () => {
+    const shown = await open(SECURITY);
+    await typed(shown.container, 'idleExpiryDays', '4');
+    await typed(shown.container, 'deviceKeyRotationDays', '10');
+    world.answers = { ...SECURITY.first, 'GET /v1/security': now(settingsWith({ idleExpiryDays: 1 })) };
+    await again();
+    await settleUntil(
+      () => (shown.container.textContent ?? '').includes(SETTING_MOVED_SENTENCE),
+      'the moved-setting sentence',
+      runAsync,
+    );
+    expect(input(shown.container, 'idleExpiryDays').value, 'the typed 4 is gone, the machine now says 1').toBe('1');
+    expect(input(shown.container, 'deviceKeyRotationDays').value, 'the other typed number stays').toBe('10');
+    expect(sent()).toEqual([]);
+    await shown.unmount();
+  });
+
+  it('stays when the re-read brings the same value, and says nothing', async () => {
+    const shown = await open(SECURITY);
+    await typed(shown.container, 'idleExpiryDays', '4');
+    world.answers = { ...SECURITY.first, 'GET /v1/security': now(settingsWith({})) };
+    await again();
+    await turns();
+    expect(input(shown.container, 'idleExpiryDays').value).toBe('4');
+    expect(shown.container.textContent ?? '').not.toContain(SETTING_MOVED_SENTENCE);
+    await shown.unmount();
+  });
+
+  it('is not tripped by the page’s own save', async () => {
+    const shown = await open(SECURITY);
+    await typed(shown.container, 'idleExpiryDays', '4');
+    const saved = settingsWith({ idleExpiryDays: 4 });
+    world.answers = {
+      ...SECURITY.first,
+      'PATCH /v1/security': now({ view: saved, devicesExpiring: 0 }),
+      'GET /v1/security': now(saved),
+    };
+    const save = shown.container.querySelector('[data-security-save="form"]') as HTMLElement;
+    await interact(async () => save.click());
+    await settleUntil(() => sent().length === 1, 'the save to be sent', runAsync);
+    await again();
+    await turns();
+    expect(input(shown.container, 'idleExpiryDays').value).toBe('4');
+    expect(shown.container.textContent ?? '').not.toContain(SETTING_MOVED_SENTENCE);
     await shown.unmount();
   });
 });
