@@ -40,6 +40,8 @@ async function away(
   const absent: ScriptedHost = { kind: 'absent', code: 4404 };
   const hosts: Record<string, ScriptedHost> = { [DIRECT_HOST]: { kind: 'dead' }, [RELAY_HOST]: absent };
   const dialled: string[] = [];
+  /** What each dial of a host meets, where one fate for all is not enough. */
+  const scripts: Record<string, () => ScriptedHost> = {};
   /** What the page counts: the drops it books, and the carriers its live figures name. */
   const booked = { drops: [] as string[], figures: new Set<string>() };
   const page: { read?: () => Promise<unknown>; health?: DaemonConnectionHealth } = {};
@@ -49,7 +51,10 @@ async function away(
     options.preference === undefined || options.preference === 'default' ? 'relay' : options.preference,
     null,
     network => url => {
-      dialled.push(new URL(url).host);
+      const { host } = new URL(url);
+      dialled.push(host);
+      const next = scripts[host]?.();
+      if (next !== undefined) hosts[host] = next;
       return network.openSocket(url);
     },
     (_fx, _network, timers) => {
@@ -72,7 +77,8 @@ async function away(
       );
       page.health = health;
       return {
-        ...promptBusyRetries(timers),
+        // None of a busy link's waits is the 3 s of a look at the tunnel, which stays in hand.
+        ...promptBusyRetries(timers, 0.6),
         chosen: () => options.preference !== 'default',
         now: () => now,
         health,
@@ -121,6 +127,9 @@ async function away(
     r,
     hosts,
     dialled,
+    answers: (host: string, script: () => ScriptedHost) => {
+      scripts[host] = script;
+    },
     booked,
     ask,
     stream,
@@ -377,6 +386,31 @@ describe('while the machine is away', () => {
     w.r.fx.layer.close();
   });
 
+  test('two sessions hang on silent races of their own: when a third gets in, all of them are in at that moment', async () => {
+    const w = await away({ preference: 'default', carriers: [RELAY, { kind: 'tunnel', url: TUNNEL_URL }] });
+    w.hosts[RELAY_HOST] = { kind: 'silent' };
+    w.hosts[TUNNEL_HOST] = { kind: 'silent' };
+    const streams = ['/v1/events', '/v1/bus', '/v1/draft', '/v1/sync'].map(path => w.stream(path));
+    await settle();
+    await w.passes(FIRST_RETRY_MS);
+    await w.passes(raceHeadStartMs(undefined));
+    // The loop's read is passed, the first stream goes beside it, and hangs as well.
+    await w.passes(TURN_LASTS_MS);
+    await w.passes(STREAM_LEADS_AFTER_MS);
+    await w.passes(raceHeadStartMs(undefined));
+    expect(w.dialled.filter(host => host !== DIRECT_HOST)).toEqual([TUNNEL_HOST, RELAY_HOST, TUNNEL_HOST, RELAY_HOST]);
+    expect(streams.map(stream => stream.seen)).toEqual([[], [], [], []]);
+
+    w.hosts[TUNNEL_HOST] = { kind: 'carries', carrier: 'tunnel' };
+    await w.passes(TURN_LASTS_MS);
+    await w.passes(STREAM_LEADS_AFTER_MS);
+
+    // No time has passed since the third got in.
+    expect(streams.map(stream => stream.seen)).toEqual([['open'], ['open'], ['open'], ['open']]);
+    expect(await w.ask()).toBe('200');
+    w.r.fx.layer.close();
+  });
+
   test('sessions that joined a silent race before the outage was known go the way of the one that gets in later', async () => {
     const w = await away({
       preference: 'default',
@@ -397,6 +431,48 @@ describe('while the machine is away', () => {
     expect([leads.seen, joined.seen]).toEqual([['open'], ['open']]);
     w.r.fx.layer.close();
   });
+
+  for (const first of ['says a first word and hangs', 'is silent, and so is the tunnel it goes to next'] as const)
+    test(`an old race ${first}: who waited on it is in when another gets in, and its end changes nothing`, async () => {
+      const w = await away({
+        preference: 'default',
+        unknown: true,
+        carriers: [RELAY, { kind: 'tunnel', url: TUNNEL_URL }],
+      });
+      const answers: ScriptedHost = { kind: 'carries', carrier: 'tunnel' };
+      const fails: ScriptedHost =
+        first === 'says a first word and hangs'
+          ? { kind: 'impostor', answer: () => new Promise(() => undefined) }
+          : { kind: 'silent' };
+      w.hosts[RELAY_HOST] = { kind: 'silent' };
+      w.hosts[TUNNEL_HOST] = fails;
+      const leads = w.stream('/v1/events');
+      const joined = w.stream('/v1/bus');
+      await settle();
+      expect(w.dialled).toEqual([TUNNEL_HOST]);
+      w.health.outage(w.r.fx.daemonId, { failures: [], daemonAbsent: false, relaysNeverOpened: false });
+      // The loop's read gets in; every tunnel dialled after it by the one that led the old race is bad again.
+      let got = 0;
+      w.answers(TUNNEL_HOST, () => {
+        got += 1;
+        return first === 'says a first word and hangs' || got !== 2 ? answers : fails;
+      });
+      await w.passes(FIRST_RETRY_MS);
+
+      expect(joined.seen).toEqual(['open']);
+      expect(leads.seen).toEqual([]);
+      const said = w.r.router.choice(w.r.fx.daemonId);
+      expect(said?.ok === true && said.method.kind).toBe('tunnel');
+      expect(w.health.state(w.r.fx.daemonId)).toEqual({ kind: 'connected' });
+
+      // The way it was sent to may be bad for it as well: then it goes on with what it had not tried.
+      w.hosts[RELAY_HOST] = { kind: 'carries', carrier: 'relay' };
+      await w.passes(DIRECT_ACCEPT_CAP_MS);
+      expect(leads.seen).toEqual(['open']);
+      if (first === 'says a first word and hangs') expect(w.r.router.choice(w.r.fx.daemonId)).toBe(said);
+      expect(w.health.state(w.r.fx.daemonId)).toEqual({ kind: 'connected' });
+      w.r.fx.layer.close();
+    });
 
   test('a press that shares a hanging read goes through as soon as another session gets in', async () => {
     const w = await away();

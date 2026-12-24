@@ -18,6 +18,10 @@
  * - an ACT (a request that changes something: a person pressed) dials for itself, unless the machine was asked within
  *   {@link ACT_AGAIN_MS}, which is an answer young enough to give.
  *
+ * ONLY THE RELAY'S DIALS ARE SCARCE. A machine with a tunnel is looked for there as well, every {@link TUNNEL_TRY_EVERY_MS}
+ * for the first {@link TUNNEL_TRIES_MS} (an update, a restart, a short loss): one waiting stream dials the tunnel alone and,
+ * if nobody is there, waits on. That is no turn, no relay dial and no failure anybody hears of; when it gets in, all follow.
+ *
  * And nobody waits for somebody who is gone or stuck: a walk let through that ends undecided hands its turn on; one that
  * is still dialling after {@link TURN_LASTS_MS} (a silent relay is given 45 s) keeps dialling, but the next goes beside it;
  * and one that may be dialling over a link that is gone is passed when the browser says so ({@link OutageGate.again}). The carrier-control
@@ -40,6 +44,10 @@ export const ACT_AGAIN_MS = 3_000;
 /** A walk let through at least this long ago may be dialling over a link that is gone: {@link OutageGate.again} passes it. */
 export const LEADER_STALE_AFTER_MS = 1_000;
 
+/** How often a machine that is away is looked for at its tunnel alone, and for how long after it was lost. */
+export const TUNNEL_TRY_EVERY_MS = 3_000;
+export const TUNNEL_TRIES_MS = 120_000;
+
 export type WalkPurpose = 'stream' | 'read' | 'act';
 
 /** How the walk that was let through ended, for the ones that waited on it. */
@@ -50,8 +58,11 @@ export interface GateClose {
 
 /** One walk's place at the gate. */
 export interface GateTurn {
-  /** `undefined`: dial now. A close: end like the walk that asked last, without dialling. */
-  readonly admitted: Promise<GateClose | undefined>;
+  /**
+   * `undefined`: dial now. A close: end like the walk that asked last, without dialling. `try`: dial the tunnel alone and,
+   * if that finds nobody, ask here again.
+   */
+  admitted(): Promise<GateClose | 'try' | undefined>;
   /** This walk is the one that asks for a machine that is away: it waits on nothing an earlier walk has begun. */
   asks(): boolean;
   /** This walk found nothing. */
@@ -64,7 +75,9 @@ export interface GateTurn {
 
 interface Waiting {
   readonly purpose: WalkPurpose;
-  readonly admit: (close?: GateClose) => void;
+  /** Its machine has a tunnel it may be sent to. */
+  readonly tries: boolean;
+  admit: (said?: GateClose | 'try') => void;
   /** When it was let through. */
   since: number;
   gone: boolean;
@@ -81,11 +94,13 @@ interface Line {
   /** When a walk last dialled, and what the last one that found nothing ended with. */
   askedAt: number | undefined;
   last: GateClose | undefined;
+  /** The next look at the tunnel is timed, or it is due and no stream was waiting for it. */
+  look: 'timed' | 'due' | undefined;
 }
 
 const nothing = (): void => undefined;
 const turnWith = (close?: GateClose): GateTurn => ({
-  admitted: Promise.resolve(close),
+  admitted: () => Promise.resolve(close),
   asks: () => false,
   failed: nothing,
   left: nothing,
@@ -101,8 +116,11 @@ export class OutageGate {
     private readonly now: () => number,
   ) {}
 
-  /** `carrying`: another session to this machine is alive, so it is not away, whatever one request met. */
-  enter(daemonId: string, purpose: WalkPurpose, carrying: boolean): GateTurn {
+  /**
+   * `carrying`: another session to this machine is alive, so it is not away, whatever one request met. `tunnel`: this walk
+   * may go there and nowhere else.
+   */
+  enter(daemonId: string, purpose: WalkPurpose, carrying: boolean, tunnel = false): GateTurn {
     const state = this.health.state(daemonId);
     if (state.kind !== 'reconnecting' || carrying) return turnWith();
     const line = this.#line(daemonId);
@@ -119,15 +137,21 @@ export class OutageGate {
     // The attempt has had its walk and nobody dials: what it heard is the answer.
     if (purpose !== 'stream' && line.led === state.attempt && line.leader === undefined && line.last !== undefined)
       return turnWith(line.last);
-    let admit: Waiting['admit'] = nothing;
-    const admitted = new Promise<GateClose | undefined>(resolve => {
-      admit = resolve;
-    });
-    const waiting: Waiting = { purpose, admit, since: 0, gone: false };
-    line.waiting.add(waiting);
-    this.#moved(daemonId, line);
+    const waiting: Waiting = { purpose, tries: tunnel && purpose === 'stream', admit: nothing, since: 0, gone: false };
+    const waits = (): Promise<GateClose | 'try' | undefined> =>
+      new Promise(resolve => {
+        waiting.admit = resolve;
+        line.waiting.add(waiting);
+        this.#moved(daemonId, line);
+      });
+    // Its place is taken now, not when it is asked.
+    let first: ReturnType<typeof waits> | undefined = waits();
     return {
-      admitted,
+      admitted: () => {
+        const said = first ?? waits();
+        first = undefined;
+        return said;
+      },
       asks: () => line.leader === waiting,
       failed: close => {
         // A walk that was passed answers for nobody any more.
@@ -184,6 +208,7 @@ export class OutageGate {
       offered: undefined,
       askedAt: undefined,
       last: undefined,
+      look: undefined,
     };
     this.#lines.set(daemonId, line);
     this.health.subscribe(daemonId, () => this.#moved(daemonId, line));
@@ -198,18 +223,37 @@ export class OutageGate {
       line.offered = undefined;
       line.askedAt = undefined;
       line.last = undefined;
+      if (line.look === 'due') line.look = undefined;
       for (const waiting of [...line.waiting]) {
         line.waiting.delete(waiting);
         waiting.admit();
       }
       return;
     }
+    this.#look(daemonId, line);
     if (state.attempt === 0 || line.led === state.attempt) return;
     const { attempt } = state;
     if (this.#lead(daemonId, line, attempt, false) || line.offered === attempt) return;
     line.offered = attempt;
     this.after(STREAM_LEADS_AFTER_MS, () => {
       if (line.offered === attempt && line.led !== attempt) this.#lead(daemonId, line, attempt, true);
+    });
+  }
+
+  /** Keeps the tunnel looked at while a stream waits that may go there. */
+  #look(daemonId: string, line: Line): void {
+    const state = this.health.state(daemonId);
+    if (line.look === 'timed' || state.kind !== 'reconnecting' || this.now() - state.since > TUNNEL_TRIES_MS) return;
+    const next = [...line.waiting].find(waiting => waiting.tries);
+    if (next === undefined) return;
+    if (line.look === 'due') {
+      line.waiting.delete(next);
+      next.admit('try');
+    }
+    line.look = 'timed';
+    this.after(TUNNEL_TRY_EVERY_MS, () => {
+      line.look = 'due';
+      this.#look(daemonId, line);
     });
   }
 

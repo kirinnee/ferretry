@@ -75,8 +75,8 @@ const page = (time: Clock, machine: { away: boolean }, options: { read?: boolean
   const gate = new OutageGate(health, time.after, time.now);
   const ask = async (who: string, purpose: WalkPurpose = 'read'): Promise<'carried' | GateClose> => {
     const turn = gate.enter(LAPTOP, purpose, false);
-    const waitedOut = await turn.admitted;
-    if (waitedOut !== undefined) {
+    const waitedOut = await turn.admitted();
+    if (waitedOut !== undefined && waitedOut !== 'try') {
       turn.left();
       return waitedOut;
     }
@@ -100,10 +100,10 @@ describe('a machine that is there', () => {
     const time = clock();
     const { gate } = page(time, { away: false });
     const turn: GateTurn = gate.enter(LAPTOP, 'stream', false);
-    expect(await turn.admitted).toBeUndefined();
+    expect(await turn.admitted()).toBeUndefined();
     turn.failed(ABSENT);
     turn.left();
-    expect(await gate.enter(LAPTOP, 'read', false).admitted).toBeUndefined();
+    expect(await gate.enter(LAPTOP, 'read', false).admitted()).toBeUndefined();
   });
 });
 
@@ -166,7 +166,7 @@ describe('a machine that is away', () => {
     closed.left();
     const asked = at.gate.enter(LAPTOP, 'stream', false);
     await time.advance(FIRST_RETRY_MS + STREAM_LEADS_AFTER_MS);
-    expect(await asked.admitted).toBeUndefined();
+    expect(await asked.admitted()).toBeUndefined();
     const next = at.ask('the next');
     asked.left();
     await time.advance(TURN_KEPT_MS);
@@ -184,7 +184,7 @@ describe('a machine that is away', () => {
     const leading = at.gate.enter(LAPTOP, 'read', false);
     const waiting = at.ask('a panel');
     await time.advance(FIRST_RETRY_MS);
-    expect(await leading.admitted).toBeUndefined();
+    expect(await leading.admitted()).toBeUndefined();
     leading.left();
     leading.back();
     await time.advance(TURN_KEPT_MS);
@@ -201,7 +201,7 @@ describe('a machine that is away', () => {
     await time.advance(30_000);
     const before = at.dials.length;
     const asked = at.gate.enter(LAPTOP, 'read', false);
-    expect(await asked.admitted).toEqual(ABSENT);
+    expect(await asked.admitted()).toEqual(ABSENT);
     asked.failed({ code: 1006, reason: 'said by nobody who dialled' });
     asked.left();
     asked.back();
@@ -236,7 +236,7 @@ describe('a machine that is away', () => {
     const time = clock();
     const at = page(time, { away: true });
     await at.ask('the first');
-    expect(await at.gate.enter(LAPTOP, 'stream', true).admitted).toBeUndefined();
+    expect(await at.gate.enter(LAPTOP, 'stream', true).admitted()).toBeUndefined();
   });
 
   test('one machine that is away holds nobody back who asks for another', async () => {
@@ -247,12 +247,12 @@ describe('a machine that is away', () => {
     const waiting = at.gate.enter(LAPTOP, 'stream', false);
     const other = at.gate.enter('workstation-fingerprint', 'stream', false);
     at.health.answered('workstation-fingerprint');
-    expect(await other.admitted).toBeUndefined();
+    expect(await other.admitted()).toBeUndefined();
     const went: string[] = [];
-    void waiting.admitted.then(() => went.push('the laptop'));
+    void waiting.admitted().then(() => went.push('the laptop'));
     await time.settle();
     expect(went).toEqual([]);
-    expect(await at.gate.enter('a machine never heard of', 'read', false).admitted).toBeUndefined();
+    expect(await at.gate.enter('a machine never heard of', 'read', false).admitted()).toBeUndefined();
   });
 
   test('“online” and a page shown again dial at once, whatever the wait still was', async () => {
@@ -293,7 +293,7 @@ describe('a machine that is away', () => {
     await at.ask('the first');
     const slow = at.gate.enter(LAPTOP, 'stream', false);
     await time.advance(FIRST_RETRY_MS + STREAM_LEADS_AFTER_MS);
-    expect(await slow.admitted).toBeUndefined();
+    expect(await slow.admitted()).toBeUndefined();
     const next = at.ask('the next', 'stream');
     at.health.retryNow(LAPTOP);
     await time.settle();
@@ -310,9 +310,9 @@ describe('a machine that is away', () => {
     const stuck = at.gate.enter(LAPTOP, 'read', false);
     const waiting = at.gate.enter(LAPTOP, 'read', false);
     await time.advance(FIRST_RETRY_MS);
-    expect(await stuck.admitted).toBeUndefined();
+    expect(await stuck.admitted()).toBeUndefined();
     const went: string[] = [];
-    void waiting.admitted.then(() => went.push('the next'));
+    void waiting.admitted().then(() => went.push('the next'));
 
     // A signal right after it was let through changes nothing: that walk IS the dial the signal asks for.
     at.gate.again(LAPTOP);
@@ -326,7 +326,7 @@ describe('a machine that is away', () => {
     const later = at.gate.enter(LAPTOP, 'read', false);
     stuck.failed(ABSENT);
     waiting.failed(ABSENT);
-    expect(await later.admitted).toEqual(ABSENT);
+    expect(await later.admitted()).toEqual(ABSENT);
   });
 
   test('a device the machine refused, or a pairing that ended, keeps nobody waiting', async () => {
@@ -335,11 +335,11 @@ describe('a machine that is away', () => {
     await at.ask('the first');
     const settled = at.gate.enter(LAPTOP, 'stream', false);
     at.health.settled(LAPTOP);
-    expect(await settled.admitted).toBeUndefined();
+    expect(await settled.admitted()).toBeUndefined();
     at.health.outage(LAPTOP, OUTAGE);
     const cleared = at.gate.enter(LAPTOP, 'stream', false);
     at.health.clearDaemon(LAPTOP);
-    expect(await cleared.admitted).toBeUndefined();
+    expect(await cleared.admitted()).toBeUndefined();
   });
 });
 
