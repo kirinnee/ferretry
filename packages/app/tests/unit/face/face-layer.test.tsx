@@ -1277,6 +1277,32 @@ describe('the way back', () => {
       await pass(ARM_MS + 300);
     });
 
+    test('our line of the Normal look tells its height, the page lines stand below it, and with the line gone the margin is gone', async () => {
+      lookStore.choose(FACE);
+      await open();
+      await pass(300);
+      const proto = window.HTMLElement.prototype;
+      const real = proto.getBoundingClientRect;
+      proto.getBoundingClientRect = function (this: HTMLElement): DOMRect {
+        const height = this.classList.contains('fy-face__notice') ? 120 : 0;
+        return { x: 0, y: 0, left: 0, top: 0, right: 0, bottom: height, width: 0, height, toJSON: () => ({}) } as DOMRect;
+      };
+      try {
+        const root = document.documentElement;
+        expect(root.style.getPropertyValue('--fy-face-notice-h')).toBe('');
+        await interact(() => must(document.querySelector<HTMLButtonElement>('.fy-face__normal'), 'Normal look').click());
+        expect(root.style.getPropertyValue('--fy-face-notice-h')).toBe('120px');
+        const line = must(document.querySelector<HTMLElement>('.fy-face__notice'), 'the line');
+        await pass(ARM_MS + 200);
+        await interact(() => must([...line.querySelectorAll('button')].find(b => b.textContent === 'Dismiss'), 'Dismiss').click());
+        expect(root.style.getPropertyValue('--fy-face-notice-h')).toBe('');
+      } finally {
+        proto.getBoundingClientRect = real;
+      }
+      const css = readFileSync(new URL('../../../src/face/app/face-layer.css', import.meta.url), 'utf8');
+      expect(css).toMatch(/\[data-page-lines\]\s*\{[^}]*margin-top:[^;]*--fy-face-notice-h/);
+    });
+
     test('with the app below as the screen nothing is covered for a line', async () => {
       lookStore.choose(FACE);
       await open();

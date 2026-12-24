@@ -3,6 +3,7 @@
  * start did not end well, or the app was opened three times in a minute. It offers **Try again** and **Dismiss**, and it is
  * ours: the words a face wrote are shown as a quotation, never as ours, and never run.
  */
+import { useEffect, useRef } from 'react';
 import { forgetLook, lookStore, setNotice, useKeptFace, useLookNotice } from './look.ts';
 import { readFaceFile } from '../../fy-render/bounds.ts';
 import type { LookNotice } from './look.ts';
@@ -89,8 +90,26 @@ export function ProblemBar({ onNormal, onDismiss }: { readonly onNormal: () => v
   );
 }
 
+/** The page's own lines (drawn in the body from 56 px down) read this to stand BELOW our line; it is gone with the line. */
+const NOTICE_HEIGHT_VAR = '--fy-face-notice-h';
+
 export function LookNoticeBar({ onAct }: { readonly onAct: () => void }) {
   const notice = useLookNotice();
+  const box = useRef<HTMLDivElement>(null);
+  const shown = notice !== undefined;
+  useEffect(() => {
+    const element = box.current;
+    if (!shown || element === null) return;
+    const root = document.documentElement;
+    const tell = (): void => root.style.setProperty(NOTICE_HEIGHT_VAR, `${Math.ceil(element.getBoundingClientRect().height)}px`);
+    tell();
+    const watch = typeof ResizeObserver === 'function' ? new ResizeObserver(tell) : undefined;
+    watch?.observe(element);
+    return () => {
+      watch?.disconnect();
+      root.style.removeProperty(NOTICE_HEIGHT_VAR);
+    };
+  }, [shown]);
   const kept = useKeptFace();
   if (notice === undefined) return null;
   const parsed = kept === undefined ? undefined : readFaceFile(kept);
@@ -99,6 +118,7 @@ export function LookNoticeBar({ onAct }: { readonly onAct: () => void }) {
   const again = notice.kind === 'left' || (notice.kind === 'start' && notice.note === 'address') ? 'Back to my look' : 'Try again';
   return (
     <div
+      ref={box}
       className="fy-face__notice"
       role="status"
       // Every press on the line, which leaves it or brings the look back, starts the wait of the layer: the next press lands on nothing real.

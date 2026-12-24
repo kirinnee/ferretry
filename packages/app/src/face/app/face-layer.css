@@ -193,6 +193,11 @@
   box-shadow: 0 6px 24px rgb(0 0 0 / 0.25);
 }
 
+/* The page's own lines stand below our line of the Normal look (its height is told by the line itself); with no line of ours the margin is 0. */
+[data-page-lines] {
+  margin-top: max(0px, calc(var(--fy-face-notice-h, 0px) - 40px));
+}
+
 .fy-face__notice p {
   margin: 0 0 8px;
 }
