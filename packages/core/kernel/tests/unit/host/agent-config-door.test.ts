@@ -377,7 +377,7 @@ test('T-0032 T-0033 T-0034 a person-only file (gate.yaml) and a file outside tod
         const refused = await host.dispatch(post('/v1/agent/config', body, 'wren'));
         expect(refused.status).toBe(400);
         expect(json(refused).code).toBe('invalid_request');
-        expect(String(json(refused).error)).toContain('not a Ferretry configuration file — use machine.yaml');
+        expect(String(json(refused).error)).toContain('not a configuration file an agent may name — use warden.yaml');
       }
     }
     // Nothing was written, and the listing does not even name them.

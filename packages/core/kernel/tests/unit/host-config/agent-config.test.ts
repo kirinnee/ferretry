@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
-import { AGENT_CONFIG_TOOLS, AgentConfigCallSchema, type AgentConfigCall } from '../../../contract/agent-config.ts';
+import {
+  AGENT_CONFIG_TOOLS,
+  AgentConfigCallSchema,
+  AgentConfigCallSchemas,
+  type AgentConfigCall,
+} from '../../../contract/agent-config.ts';
 import {
   AGENT_CONTROL_KINDS,
   type AgentControlKind,
@@ -601,7 +606,18 @@ describe('an agent write is as untrusted as a plugin’s own (C1, NN2)', () => {
 
 describe('the files an agent may name are today’s and no more (C2)', () => {
   const REACH_WORDS =
-    'not a Ferretry configuration file — use machine.yaml, warden.yaml, learning.yaml, voice.yaml, logins/<id>.yaml, profiles/<name>.yaml, runtimes/<name>.yaml or components/<kind>/<name>.yaml';
+    'not a configuration file an agent may name — use warden.yaml, voice.yaml, limits.yaml, lessons.yaml, packs.yaml, accounts.yaml, runtimes.yaml, agenda.yaml, harness-claude-code.yaml, harness-codex.yaml, browsers.yaml, usage.yaml, conversation.yaml, logins/<name>.yaml, profiles/<name>.yaml, runtimes/<name>.yaml, models/<name>.yaml, mcp/<name>.yaml, skills/<name>.yaml, claude-code/settings/<name>.yaml, codex/settings/<name>.yaml, claude-code/hooks/<name>.yaml, instructions/<name>.yaml, codex/hooks/<name>.yaml, model-sets/<name>.yaml';
+
+  test('every file the tools’ description and the refusal name is one an agent may name', () => {
+    const described = JSON.stringify(z.toJSONSchema(AgentConfigCallSchemas.config_read));
+    for (const words of [described, REACH_WORDS]) {
+      const names = (words.match(/[a-z-]+(?:\/[a-z-]+)*(?:\/<name>)?\.yaml/gu) ?? []).map(name =>
+        name.replace('<name>', 'example'),
+      );
+      expect(names.length).toBeGreaterThan(2);
+      expect(names.filter(name => !agentMayName(name))).toEqual([]);
+    }
+  });
 
   for (const path of ['gate.yaml', 'plugins.yaml', 'updates.yaml']) {
     test(`T-0032 T-0033 T-0034 ${path} is refused on read, validate AND write with today’s words, and nothing is written`, async () => {

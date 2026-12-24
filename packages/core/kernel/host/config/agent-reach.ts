@@ -89,8 +89,10 @@ export function agentMayName(relativePath: string): boolean {
 }
 
 /**
- * Today's refusal for a path outside the reach (`400 invalid_request`, from the body schema every call passed
- * through): the words are today's, word for word.
+ * The refusal for a path outside the reach (`400 invalid_request`). It names every file and folder an agent may name, made
+ * from the two maps above, so it can never send an agent to a file that does not exist or that is refused.
  */
-export const AGENT_REACH_WORDS =
-  'not a Ferretry configuration file — use machine.yaml, warden.yaml, learning.yaml, voice.yaml, logins/<id>.yaml, profiles/<name>.yaml, runtimes/<name>.yaml or components/<kind>/<name>.yaml';
+export const AGENT_REACH_WORDS = `not a configuration file an agent may name — use ${[
+  ...FILES.keys(),
+  ...[...FOLDERS.keys()].map(folder => `${folder}/<name>${EXTENSION}`),
+].join(', ')}`;
