@@ -15,6 +15,8 @@ import type { McpItem } from './wire.ts';
 
 /** How much of a command line a sentence shows before it says it was cut; the owner's file view shows the whole. */
 const COMMAND_SHOWN = 160;
+/** The longest a name or a host is shown: a longer one is cut (a file may hold a name of any length, and the rule that judges the sentence is bounded). */
+const MAX_NAME = 64;
 /** How many environment variable names a sentence lists before it counts the rest. */
 const ENV_NAMES_SHOWN = 6;
 
@@ -29,7 +31,7 @@ const commandShown = (raw: string, limit: number): string => {
 function addressHost(address: string): string {
   try {
     const parsed = new URL(address);
-    return `${parsed.protocol}//${parsed.host}`;
+    return `${parsed.protocol}//${parsed.host.slice(0, MAX_NAME)}`;
   } catch {
     return 'an address that does not parse';
   }
@@ -42,7 +44,10 @@ export function programWord(commandLine: string): string {
 }
 
 const listed = (names: readonly string[]): string =>
-  `${names.slice(0, ENV_NAMES_SHOWN).join(', ')}${names.length > ENV_NAMES_SHOWN ? ` and ${String(names.length - ENV_NAMES_SHOWN)} more` : ''}`;
+  `${names
+    .slice(0, ENV_NAMES_SHOWN)
+    .map(name => (name.length > MAX_NAME ? `${name.slice(0, MAX_NAME)}…` : name))
+    .join(', ')}${names.length > ENV_NAMES_SHOWN ? ` and ${String(names.length - ENV_NAMES_SHOWN)} more` : ''}`;
 
 /** The words for one held MCP server edit; empty only when nothing changed. */
 export function mcpItemAgentHeld(before: McpItem | undefined, after: McpItem | undefined): readonly HeldWords[] {

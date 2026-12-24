@@ -3,7 +3,7 @@
  * held-for-agents.ts: a key-shaped value planted in a program line never reaches the sentence.
  */
 import { describe, expect, test } from 'bun:test';
-import { heldForAgentsSentences, hideCredentialValues } from '../../../host/config/held-for-agents.ts';
+import { cannotBeAllowed, heldForAgentsSentences, hideCredentialValues } from '../../../host/config/held-for-agents.ts';
 
 /** Fake only: shaped like a key, never one. */
 const FAKE_KEY =
@@ -34,7 +34,7 @@ describe('what an owner reads of a hold passes the kernel’s own masking first'
     );
     // The value after the credential word `--key` is hidden whatever it looks like and the rest of the command stays.
     expect(sentence).toBe(
-      'a new MCP server will start “tool --key ••••” (a value is hidden, the whole command is in the file)',
+      "a new MCP server will start “tool --key ••••” (a value is hidden, the whole command is in mcp/x.yaml on this machine and the app's file view may hide it too)",
     );
     expect(sentence).not.toContain(FAKE_KEY);
   });
@@ -71,6 +71,9 @@ describe('what an owner reads of a hold passes the kernel’s own masking first'
  * And the other side: a value is hidden only when it is plain key letters, so a command can never pass for a key.
  */
 describe('a value after a credential word is hidden, and only a plain key is hidden as one', () => {
+  const SK = ['abcDEF', '123456'].join('');
+  /** A value of 11 letters: the shared rule alone lets it stand, so a row with it proves the hiding here (adara). */
+  const SHORT = ['hunt', 'er2', 'blue'].join('');
   const keyOf = (length: number): string =>
     ['aB3dE5', 'gH7jK9', 'mN1pQ3', 'sT5vW7', 'yZ2bD4', 'fG6hJ8', 'kL0'].join('').slice(0, length);
   const HEX = ['a1b2c3d4', 'e5f60718', '293a4b5c', '6d7e8f90', '12345678'].join('');
@@ -109,11 +112,170 @@ describe('a value after a credential word is hidden, and only a plain key is hid
         );
         expect(sentence).not.toContain(value);
         expect(sentence).toContain('••••');
-        expect(sentence).toContain('a value is hidden, the whole command is in the file');
+        expect(sentence).toContain('a value is hidden, the whole command is in mcp/x.yaml on this machine');
         expect(sentence).toContain('in ferrets that use it');
       });
     }
   }
+
+  // Something a ferret could hide from the owner behind a credential word: an address, a path, a word with a dot, a very long
+  // value, a second value, the word inside an address. None of it is hidden as a key; the sentence says the program and the file.
+  const HIDERS = [
+    'tool --token evil.example.com',
+    'tool --token=evil.example.com:8080',
+    'tool --token /usr/bin/evil',
+    'tool --token ./evil.sh',
+    'tool --token ~/bin/evil',
+    'tool --token run.sh',
+    ['curl -H "Authorization: ', 'Bearer', ' evil.example.com"'].join(''),
+    'curl -u someone:/tmp/evil https://x.example/',
+    'tool --token ' + 'a'.repeat(201),
+    'tool TOKEN=https://evil.example.com/x run-it',
+    'curl "https://token=evil@host.example/x"',
+    'tool --token a,b',
+    'tool --token a@b',
+    'tool --token a:b',
+  ];
+  for (const hider of HIDERS) {
+    test(`something that is not plainly a key is NOT hidden as one: ${hider.slice(0, 60)}`, () => {
+      const [sentence] = heldForAgentsSentences(
+        defSaying(
+          `a new MCP server will start “${hider}” in ferrets that use it`,
+          'a new MCP server that starts a program',
+        ),
+        'mcp/x.yaml',
+        undefined,
+        {},
+      );
+      expect(sentence).not.toContain('••••');
+      expect(sentence).toBe(
+        'a new MCP server that starts a program (the command could not be shown safely, so it cannot be allowed from here: read the file mcp/x.yaml; to use it, discard this and add it yourself in the app or with fy)',
+      );
+      expect(cannotBeAllowed(sentence ?? '')).toBe(true);
+    });
+  }
+
+  test('two values: only the one after the word is hidden, the second stays on the card', () => {
+    const [sentence] = heldForAgentsSentences(
+      defSaying(`a new MCP server will start “tool --token ${SK} evil-program” in ferrets that use it`, 'p'),
+      'mcp/x.yaml',
+      undefined,
+      {},
+    );
+    expect(sentence).toContain('tool --token •••• evil-program');
+    expect(sentence).toContain('a value is hidden');
+  });
+
+  test('a command that changes ONLY in the hidden value still says the hidden value changed', () => {
+    const word = (value: string) => ({
+      heldForAgents: (_before: unknown, after: unknown) => [
+        {
+          words: `a changed MCP server will start “tool --token ${String(after === undefined ? value : after)}”`,
+          plain: 'p',
+        },
+      ],
+    });
+    const [sentence] = heldForAgentsSentences(
+      word('x'),
+      'mcp/x.yaml',
+      ['old', 'Key123456'].join(''),
+      ['new', 'Key123456'].join(''),
+    );
+    expect(sentence).toBe(
+      "a changed MCP server will start “tool --token ••••” (a value is hidden, the whole command is in mcp/x.yaml on this machine and the app's file view may hide it too; the hidden value changed)",
+    );
+    const [same] = heldForAgentsSentences(
+      word('x'),
+      'mcp/x.yaml',
+      ['same', 'Key123456'].join(''),
+      ['same', 'Key123456'].join(''),
+    );
+    expect(same).not.toContain('the hidden value changed');
+  });
+
+  test('a signed token (dots, eyJ…) is hidden as a key', () => {
+    expect(hideCredentialValues('tool --token eyJhbGciOiJI.eyJzdWIiOiIx.c2ln')).toMatchObject({
+      text: 'tool --token ••••',
+      hidden: true,
+    });
+  });
+
+  // Adara: a PROGRAM or a place stands behind these names and is shown as written (it starts or reaches it), not hidden as a key;
+  // `monkey` and `--author` are no credential names; `--basic` is a flag of curl, not the scheme word.
+  // ONE table, both lists: a name that ends in a credential word is hidden whatever it looks like, glued or not; a name with
+  // something after the word names a program or a place and is shown as written.
+  const NAMES: readonly (readonly [string, boolean])[] = [
+    [`PGPASSWORD=${SHORT} psql`, true],
+    [`accessToken=${SHORT} run`, true],
+    [`tool --authToken=${SHORT}`, true],
+    [`APITOKEN=${SHORT} run`, true],
+    [`GITHUBTOKEN=${SHORT} run`, true],
+    [`SSHPASS=${SHORT} sshpass ssh host`, true],
+    [`MYSQL_PWD=${SHORT} mysql`, true],
+    [`tool --passphrase=${SHORT}`, true],
+    [`tool passphrase=${SHORT}`, true],
+    [`tool --access-token ${SHORT}`, true],
+    [`MY_API_KEY=${SHORT} run`, true],
+    [`x.password=${SHORT}`, true],
+    ['GIT_ASKPASS=evil-helper git fetch', false],
+    ['SSH_ASKPASS=evil-helper ssh host', false],
+    ['SUDO_ASKPASS=evil-helper sudo -A ls', false],
+    ['git -c credential.helper=evil-helper fetch', false],
+    ['restic --password-command=evil-helper backup', false],
+    ['tool --keyserver=evilhost', false],
+    ['monkey=x run-it', false],
+    ['tool --author=x', false],
+    ['curl --basic localhost', false],
+  ];
+  for (const [command, hides] of NAMES) {
+    test(`${hides ? 'hidden' : 'shown as written'}: ${command.replace(SHORT, '<value>')}`, () => {
+      const hiding = hideCredentialValues(command);
+      expect(hiding?.hidden).toBe(hides);
+      if (hides) expect(hiding?.text).not.toContain(SHORT);
+      else expect(hiding?.text).toBe(command);
+    });
+  }
+
+  const SHOWN_AS_WRITTEN = [
+    'GIT_ASKPASS=evil-helper git fetch',
+    'git -c credential.helper=evil-helper fetch',
+    'restic --password-command=evil-helper backup',
+    'tool --keyserver=evilhost',
+    'monkey=x run-it',
+    'tool --author=x',
+    'curl --basic localhost',
+  ];
+  for (const row of SHOWN_AS_WRITTEN) {
+    test(`a program or a place behind a name is shown as written, never hidden: ${row}`, () => {
+      const hiding = hideCredentialValues(row);
+      expect(hiding?.hidden).toBe(false);
+      expect(hiding?.text).toBe(row);
+    });
+  }
+
+  test('a name of twenty thousand letters falls back to the program and the file (its speed is held in tests/perf)', () => {
+    const long = 'key'.repeat(7000);
+    const [sentence] = heldForAgentsSentences(
+      defSaying(
+        `a new MCP server will start “tool” with ${long} set in its environment`,
+        'a new MCP server that starts a program',
+      ),
+      'mcp/x.yaml',
+      undefined,
+      {},
+    );
+    expect(cannotBeAllowed(sentence ?? '')).toBe(true);
+  });
+
+  test('a command that uses the shell with a hidden value says so', () => {
+    const [sentence] = heldForAgentsSentences(
+      defSaying(`a new MCP server will start “run KEY=${SK} && echo $KEY | sh” in ferrets that use it`, 'p'),
+      'mcp/x.yaml',
+      undefined,
+      {},
+    );
+    expect(sentence).toContain('the command uses the shell, so the hidden value may be run');
+  });
 
   const TRICKS = [
     'TOKEN=$(rm${IFS}-rf${IFS}x) run-it',
@@ -143,14 +305,14 @@ describe('a value after a credential word is hidden, and only a plain key is hid
   }
 
   test('a command with no credential word is left as it is', () => {
-    expect(hideCredentialValues('tool --port 4000 --name notes')).toEqual({
+    expect(hideCredentialValues('tool --port 4000 --name notes')).toMatchObject({
       text: 'tool --port 4000 --name notes',
       hidden: false,
     });
   });
 
   test('the scheme word itself stays, only what follows is hidden', () => {
-    expect(hideCredentialValues('Authorization: Bearer abcDEF123456')).toEqual({
+    expect(hideCredentialValues(`Authorization: Bearer ${SK}`)).toMatchObject({
       text: 'Authorization: Bearer ••••',
       hidden: true,
     });

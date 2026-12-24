@@ -20,22 +20,45 @@ import { type HeldWords, judgeHeldForAgents } from '../../contract/define.ts';
 /** Whether the kernel's rule lets a text be shown: no key-shaped line, nothing a hidden-value rule hides. */
 const clear = (text: string): boolean => !rawTextHoldsSecret(text) && !hiddenValue('', text, 'words');
 
+/**
+ * The words a held sentence carries when something stands where a key should be and is not one. A sentence that says them
+ * has NO Allow (`cannotBeAllowed`): the owner reads the file and, to use it, discards the hold and adds it themselves, the
+ * one way that needs no one to have shown them the text.
+ */
+const CANNOT_ALLOW = 'cannot be allowed from here';
+export const cannotBeAllowed = (sentence: string): boolean => sentence.includes(CANNOT_ALLOW);
+
 /** What a hidden value reads as. */
 const HIDDEN = '••••';
-/** A value that may be hidden as a key: plain key letters only. */
-const KEY_LETTERS = /^[A-Za-z0-9._~+/=-]+$/u;
+/**
+ * A value that may be hidden as a key: plain key letters only, and short enough to be one. A dot or a slash is NOT a key
+ * letter (an address, a path or a program file name stands there), except in a signed token, which starts `eyJ` and holds
+ * dots. Hiding is only ever of a value, so a ferret cannot put a program, an address or a path behind a credential word to
+ * keep it off the owner's screen: what is not plainly a key makes the whole sentence fall back to the program and the file.
+ */
+const KEY_LETTERS = /^[A-Za-z0-9_~+=-]+$/u;
+const SIGNED_TOKEN = /^eyJ[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+){1,2}$/u;
+const MAX_KEY = 200;
+const plainKey = (value: string): boolean =>
+  value.length <= MAX_KEY && (KEY_LETTERS.test(value) || SIGNED_TOKEN.test(value));
 /** One value after a credential word: a quoted text or a run up to a blank or a quote. */
 const VALUE = '(?:"([^"]*)"|\'([^\']*)\'|([^\\s"\'“”]+))';
-const CREDENTIAL_NAME =
-  '(?:api[-_]?key|apikey|x-api-key|token|secret|passw(?:or)?d|passwd|credential|auth(?:orization)?|key|pass)';
+/**
+ * The credential words. A short word that sits inside other words (key, auth, pass, credential) counts only after a
+ * non-letter or at the start of a name (`monkey`, `--author`, `--keyserver` are not names, `GIT_ASKPASS` is not `PASS`); a long
+ * word (password, passwd, passphrase, token, secret, apikey) counts when the name ENDS in it, glued or not (`PGPASSWORD`,
+ * `accessToken`, `GITHUBTOKEN`); `SSHPASS` and `MYSQL_PWD` are names as a whole. A name with something after the word
+ * (`credential.helper`, `--password-command`) names a program or a place and is shown as written.
+ */
+const SHORT_WORDS = 'api[-_]?key|x-api-key|key|auth(?:orization)?|pass|credential|sshpass|mysql_pwd';
+const LONG_WORDS = 'password|passwd|passphrase|token|secret|apikey';
+const CREDENTIAL_NAME = `(?:(?<![A-Za-z0-9])(?:${SHORT_WORDS})|(?:${LONG_WORDS}))`;
+const MAX_JUDGED = 2000;
 /** Each rule: the text that stays (group 1) and the value that goes (groups 2 to 4). Order matters: a scheme word first. */
 const CREDENTIAL_RULES: readonly RegExp[] = [
-  new RegExp(`(\\b(?:Bearer|Basic)\\s+)${VALUE}`, 'giu'),
-  new RegExp(`(--?${CREDENTIAL_NAME}\\s+)${VALUE}`, 'giu'),
-  new RegExp(
-    `((?:--?)?[\\w.-]*${CREDENTIAL_NAME}[\\w.-]*\\s*[=:]\\s*)(?!(?:Bearer|Basic|Token)\\b|••••)${VALUE}`,
-    'giu',
-  ),
+  new RegExp(`((?<![-\\w])(?:Bearer|Basic)\\s+)${VALUE}`, 'giu'),
+  new RegExp(`(--?[\\w.-]{0,64}?${CREDENTIAL_NAME}\\s+)${VALUE}`, 'giu'),
+  new RegExp(`(${CREDENTIAL_NAME}\\s{0,3}[=:]\\s{0,3})(?!(?:Bearer|Basic|Token)\\b|••••)${VALUE}`, 'giu'),
   new RegExp(`(\\s-u\\s+[^\\s:"'“”]+:)${VALUE}`, 'gu'),
 ];
 
@@ -43,27 +66,33 @@ const CREDENTIAL_RULES: readonly RegExp[] = [
  * `text` with every value after a credential word hidden, or `undefined` when a value stands there that is not plain key
  * letters (then nothing is hidden and the caller falls back to the plain words). `hidden` says whether anything was hidden.
  */
-export function hideCredentialValues(text: string): { readonly text: string; readonly hidden: boolean } | undefined {
+export function hideCredentialValues(
+  text: string,
+): { readonly text: string; readonly hidden: boolean; readonly values: readonly string[] } | undefined {
+  if (text.length > MAX_JUDGED) return undefined;
   let unsafe = false;
   let hidden = false;
+  const values: string[] = [];
   let out = text;
   for (const rule of CREDENTIAL_RULES) {
     out = out.replace(rule, (whole: string, keep: string, dq?: string, sq?: string, bare?: string) => {
       const value = dq ?? sq ?? bare ?? '';
       if (value === HIDDEN) return whole;
-      if (!KEY_LETTERS.test(value)) {
+      if (!plainKey(value)) {
         unsafe = true;
         return whole;
       }
       hidden = true;
+      values.push(value);
       return `${keep}${dq !== undefined ? '"' : sq !== undefined ? "'" : ''}${HIDDEN}${dq !== undefined ? '"' : sq !== undefined ? "'" : ''}`;
     });
   }
-  return unsafe ? undefined : { text: out, hidden };
+  return unsafe ? undefined : { text: out, hidden, values };
 }
 
 /** The fallback when not even the plain words are clear: a whole sentence with the file, never a value. */
-const fileOnly = (path: string): string => `A program or address in ${path} could not be shown safely; see the file.`;
+const fileOnly = (path: string): string =>
+  `A program or address in ${path} could not be shown safely, so it ${CANNOT_ALLOW}: read the file; to use it, discard this and add it yourself in the app or with fy.`;
 
 /** One def's holds for one edit, as safe sentences; empty when the def holds nothing. */
 export function heldForAgentsSentences(
@@ -72,13 +101,32 @@ export function heldForAgentsSentences(
   before: unknown,
   after: unknown,
 ): readonly string[] {
+  const hiddenBefore = hiddenValuesOf(def, before);
   return judgeHeldForAgents(def, before, after).map(({ words, plain }) => {
     const hiding = hideCredentialValues(words);
-    // A value that is not plain key letters stands after a credential word: it is never passed off as a key.
+    // Something that is not plainly a key stands after a credential word: never passed off as one, and never allowed here.
     if (hiding === undefined)
-      return clear(plain) ? `${plain} (could not be shown safely; see the file ${path})` : fileOnly(path);
-    const shown = hiding.hidden ? `${hiding.text} (a value is hidden, the whole command is in the file)` : hiding.text;
+      return clear(plain)
+        ? `${plain} (the command could not be shown safely, so it ${CANNOT_ALLOW}: read the file ${path}; to use it, discard this and add it yourself in the app or with fy)`
+        : fileOnly(path);
+    // A command that differs only in the hidden value still says so, so nobody swaps an address or a key behind the dots.
+    const changed = hiddenBefore !== undefined && hiddenBefore !== hiding.values.join('\u0000');
+    const shown = hiding.hidden
+      ? `${hiding.text} (a value is hidden, the whole command is in ${path} on this machine and the app's file view may hide it too${changed ? '; the hidden value changed' : ''}${/[$`]/u.test(hiding.text) ? '; the command uses the shell, so the hidden value may be run' : ''})`
+      : hiding.text;
     if (clear(shown)) return shown;
     return clear(plain) ? `${plain} (file ${path})` : fileOnly(path);
   });
+}
+
+/** The hidden values of what was there before, in order, as one text; `undefined` when nothing was there or none was hidden. */
+function hiddenValuesOf(
+  def: { heldForAgents?(before: unknown, after: unknown): readonly HeldWords[] },
+  before: unknown,
+): string | undefined {
+  if (before === undefined) return undefined;
+  const values = judgeHeldForAgents(def, undefined, before).flatMap(
+    ({ words }) => hideCredentialValues(words)?.values ?? [],
+  );
+  return values.length === 0 ? undefined : values.join('\u0000');
 }
