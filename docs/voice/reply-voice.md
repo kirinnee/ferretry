@@ -433,7 +433,7 @@ refused storage keeps the choice in memory and says so. Nothing in it is a secre
 | Longest reading                   | 30 seconds · 1 · 2 · 5 minutes · No limit            | 1 minute                 |
 | What to read                      | Last message of the turn · Every message             | Last message of the turn |
 
-**The computer's voice has its own speed** (Settings › Voice › Voice mode › "Computer's voice", `replyVoice.speed` in `voice.yaml`: 0.8 to 2.0 in steps of 0.1, absent = 1.0 =
+**The computer's voice has its own speed** (Settings › Voice › Voice mode › "Computer's voice", `replyVoice.speed` in `voice.yaml`: 0.8 to 2.0 in steps of 0.1 in the file, **offered as 0.8 to 1.2** by the slider for now, absent = 1.0 =
 the voice exactly as before). The two lines never share a value: "This device's voice" (the table above, kept in this browser, its saved value unchanged by the rename) is the
 device's own voice; "Computer's voice" is Kokoro on the machine. The daemon reads it at each line (`ReplyEngineParts.speed`), so a change is heard from the next sentence in a
 call that is open, a sentence already made finishes at its old speed, and nothing is cut. It reaches the model as Kokoro's own `speed` input (sherpa-onnx `generate({ speed })`: the

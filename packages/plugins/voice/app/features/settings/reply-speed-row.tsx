@@ -5,7 +5,7 @@
  * what the file says: nothing is drawn as set until it was read.
  */
 import { useEffect, useState } from 'react';
-import { REPLY_SPEED_DEFAULT, REPLY_SPEED_MAX, REPLY_SPEED_MIN, REPLY_SPEED_STEP } from '../../../contract/index.ts';
+import { REPLY_SPEED_DEFAULT, REPLY_SPEED_MIN, REPLY_SPEED_STEP } from '../../../contract/index.ts';
 import { readReplySpeed, withReplySpeed } from '../../lib/reply-speed-config.ts';
 import {
   changeRefusalSentence,
@@ -19,6 +19,12 @@ import './voice-settings.css';
 import type { VoiceEngineClient } from './voice-engine-api.ts';
 
 const VOICE_FILE = 'voice.yaml';
+/**
+ * The most this line OFFERS for now. The file's key takes 0.8 to 2.0 (the contract keeps that, so a later change of this number is no second contract round).
+ * Measured on a quiet server with the real recogniser (reply alone, the echo check): the reply's own words stopped the reply 6 to 9 times in 8 runs at 1.0
+ * and 16 times at 1.5 and at 2.0, so nothing above this is offered until that is understood.
+ */
+const OFFERED_MAX = 1.2;
 const FILE_PROBLEM = 'voice.yaml has a problem; fix it in the Files panel first.';
 
 /** "1.5×" and, at the shipped speed, "Normal". */
@@ -112,9 +118,9 @@ export function ReplySpeedRow({
       wide
       explanation={
         <p className="m-0">
-          How fast the voice on your computer speaks in voice mode, from the next sentence on; a sentence already made
-          finishes as it was. ElevenLabs is not covered by this line. The voice on this device has its own line, under
-          Read aloud.
+          How fast the voice on your computer speaks in voice mode, from 0.8 to 1.2 times, from the next sentence on; a
+          sentence already made finishes as it was. ElevenLabs is not covered by this line. The voice on this device has
+          its own line, under Read aloud.
           {slowEngine
             ? ' Nothing faster than Normal is offered here: this computer makes its voice with the slow engine, which already works slower than the sound plays.'
             : ''}
@@ -127,7 +133,7 @@ export function ReplySpeedRow({
             id="reply-voice-speed"
             type="range"
             min={REPLY_SPEED_MIN}
-            max={slowEngine ? REPLY_SPEED_DEFAULT : REPLY_SPEED_MAX}
+            max={slowEngine ? REPLY_SPEED_DEFAULT : OFFERED_MAX}
             step={REPLY_SPEED_STEP}
             value={shown}
             disabled={client === null || speed === null || saving || elevenlabs}

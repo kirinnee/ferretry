@@ -46,13 +46,13 @@ describe("Settings › Voice mode › Computer's voice", () => {
     expect(mounted.container.textContent).toContain("Computer's voice");
     expect(shown()).toBe('Normal');
     expect(slider().min).toBe('0.8');
-    expect(slider().max).toBe('2');
+    expect(slider().max).toBe('1.2');
     expect(slider().step).toBe('0.1');
     await mounted.unmount();
-    mounted = await mount(<ReplySpeedRow client={machine('replyVoice:\n  speed: 1.5\n').client} />);
+    mounted = await mount(<ReplySpeedRow client={machine('replyVoice:\n  speed: 1.1\n').client} />);
     await idle();
-    expect(shown()).toBe('1.5×');
-    expect(slider().value).toBe('1.5');
+    expect(shown()).toBe('1.1×');
+    expect(slider().value).toBe('1.1');
   });
 
   test('a move is saved in the machine’s file next to the owner’s own lines, and Normal takes the key away again', async () => {
