@@ -424,10 +424,12 @@ hosted app** (a passkey and each browser's device key belong to the address, so 
   number.
 - **The public test build follows the app.** Before the deploy, `public-build` finds the finished `v5-preview` files of the same code (none:
   no deploy); after `Deploy PWA` succeeded, `publish-build` replaces the release ([CI/CD](standards/ci-cd/index.md#rolling-preview)). If only
-  that last job fails the RUN is red and the app IS live, so a consumer reads the `Deploy PWA` job, never the run. `served-app` and `outcome`
-  can also make the run red after a good upload: the `Deploy PWA` job says "uploaded", `served-app` says "and it is the right one" (it checks the
-  commit `verify` handed on: this run's own, or the newer release's when that overtook this run). Red `Deploy PWA`: nothing is live from this run, re-run
-  all jobs; red `served-app`: the upload happened but the live site is not what was checked, wait a minute and re-run that job, then look at the site.
+  that last job fails the RUN is red and the app IS live, so a consumer reads the `Deploy PWA` job, never the run.
+  `served-app` and `outcome` can also make the run red after a green `Deploy PWA`. A green `Deploy PWA` says "uploaded, or already live": a re-run
+  of the live commit and a release that a newer one overtook upload nothing. `served-app` says "and the right one is served"; it checks the commit
+  `verify` handed on (this run's own, or the newer release's). Red `Deploy PWA`: do not assume that nothing arrived, look at which commit is live,
+  then re-run all jobs. Red `served-app`: look in the run whether it uploaded anything and which commit `verify` named, wait a minute and re-run that
+  job. Roll back only a bad upload of this very run, never a newer release that overtook it.
 - **Never backwards, in two layers.** An installed copy refuses a release whose sequence is lower than the one it holds,
   so an older commit behind a newer run number would strand the preview. (1) The `gate` job is a **fast pre-filter**:
   it downloads the live site's `release-manifest.json` and `.sig`, proves the signature with
@@ -579,11 +581,15 @@ Facts that hold in both:
 - **(b) The live commit is not in the tag's history** (gate or `verify` red, "behind" or "diverged"): merge the live commit into `main` by a
   normal pull request with a `fix:` title; the next 5.0.x release brings the app.
 - **(c) Uploaded, but the served bytes are wrong** (`served-app` red): a re-run of the same commit uploads nothing, because the live commit is
-  then the run's own commit and `verify` skips. Roll back to the deployment before in Cloudflare Pages first, then re-run ALL jobs: the live
+  then the run's own commit and `verify` skips. Only when this very run uploaded the bad app; an overtaken or repeated run uploaded nothing.
+  Roll back to the deployment before in Cloudflare Pages first, then re-run ALL jobs: the live
   sequence is then lower than the run's, so the build is uploaded again. (A new patch tag does the same with a new sequence.) An app that
   received wrong bytes refuses them: every file is checked against the signed list.
 - **(d) More than two uploads waiting:** GitHub keeps one waiting run per group and drops the middle one; it shows as cancelled. Re-run it
   if it was the newest.
+
+An older release checks a newer live app with its own copy of the check, so a change of the signing key, of the address or of the signed list's
+format makes that one check red although the newer app is healthy.
 
 **Two gaps, said plainly.** After 5.0.0 the preview slot no longer moves this address; it needs an address of its own, and that is a later part, not built here.
 After 5.0.0 a Nix user follows `main`; between a push to `main` and its release (about 30 to 40 minutes) the machine is newer than the app and reads
