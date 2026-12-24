@@ -10,7 +10,8 @@ import { viewerTime } from '@ferretry/app';
 import { SettingGroup, SettingRow } from '@ferretry/app';
 import type { LinkedHostView } from '@ferretry/core-gate/contract';
 import { Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useId, useState } from 'react';
+import { useQuietRead } from '../../hooks/use-quiet-read.ts';
 import type { PairingClient } from './add-device-api.ts';
 import { AccessTab, ConfirmStrip } from './access-kit.tsx';
 import { pairingFailure, type PairingFailure } from './add-device-api.ts';
@@ -93,40 +94,31 @@ function LinkedHostRow({
 
 /** The hosts of ONE machine, read with the client the caller bound to it. */
 export function LinkedHostsSection({ client }: { readonly client: PairingClient }) {
-  const [hosts, setHosts] = useState<readonly LinkedHostView[] | null>(null);
-  const [failure, setFailure] = useState<PairingFailure | null>(null);
+  // Every read of the Devices page hands this section a new client; it reads again behind its rows, not after emptying them
+  // (an open "Revoke?" question stays). The caller keys it on its machine.
+  const read = useCallback(async () => (await readLinkedHosts(client)).hosts, [client]);
+  const page = useQuietRead('linked-hosts', read);
+  const { begin, commit } = page;
+  const hosts = page.state.kind === 'ready' ? page.state.value : null;
+  const [revokeFailure, setRevokeFailure] = useState<PairingFailure | null>(null);
+  const failure = revokeFailure ?? (page.state.kind === 'failed' ? pairingFailure(page.state.cause) : null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    let current = true;
-    setHosts(null);
-    setFailure(null);
-    readLinkedHosts(client).then(
-      view => {
-        if (current) setHosts(view.hosts);
-      },
-      (cause: unknown) => {
-        if (current) setFailure(pairingFailure(cause));
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [client]);
 
   const revoke = useCallback(
     async (id: string) => {
       setBusy(true);
-      setFailure(null);
+      setRevokeFailure(null);
       try {
         await revokeLinkedHost(client, id);
-        setHosts((await readLinkedHosts(client)).hosts);
+        const ticket = begin();
+        commit(ticket, (await readLinkedHosts(client)).hosts, false);
       } catch (cause) {
-        setFailure(pairingFailure(cause));
+        setRevokeFailure(pairingFailure(cause));
       } finally {
         setBusy(false);
       }
     },
-    [client],
+    [client, begin, commit],
   );
 
   const label =
