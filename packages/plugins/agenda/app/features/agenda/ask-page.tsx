@@ -195,7 +195,10 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     void runtime.names.read(runtime.client);
   }, [runtime]);
   /** The words typed where no composer can take them (see the header). */
-  const [text, setText] = useKept<string>(runtime.store, `${runtime.connection.daemonId}/${id}/words`);
+  // On the device too (a reload keeps what he typed): it is emptied below when the machine has taken the answer.
+  const [text, setText] = useKept<string>(runtime.store, `${runtime.connection.daemonId}/${id}/words`, {
+    persist: true,
+  });
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   /** A line about the composer: what to type first, or that a reply went. */
   const [hint, setHint] = useState<string | null>(null);
@@ -1019,7 +1022,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                     owner={runtime.store}
                     round={readyRound}
                     sending={phase.kind === 'sending'}
-                    taken={phase.kind === 'sent'}
+                    taken={phase.kind === 'sent' && !phase.maybe}
                     wordsStay={text.trim() !== '' || typedWords}
                   />
                 )}
