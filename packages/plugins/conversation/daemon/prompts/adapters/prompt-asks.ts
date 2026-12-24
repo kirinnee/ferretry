@@ -23,6 +23,13 @@ const promptKeyOf = (entry: string, ref: PromptAskRef): string => `${PROMPT_KEY_
 /** A request id is the act it is: one close of one card is one request. */
 const closeRequest = (id: string): string => `p-close-${id}`;
 
+/**
+ * How often every ferret that could be parked (`idle`) is looked at again, whatever was or was not reported: a safety net
+ * under the event, so a question whose announcement was lost (or never made) is found within a minute. A look is a read of
+ * the stored state document, never of the pane.
+ */
+export const LOOK_AGAIN_MS = 60_000;
+
 /** The most words a task carries as context (Asks' own bound is far larger; a prompt is never near it). */
 const MAX_CONTEXT = 8_000;
 
@@ -58,9 +65,10 @@ export interface PromptRoster {
  * ends (answered in the console, the pane moved on, the ferret stopped or went away). Nothing here answers the prompt.
  *
  * The question watch's tick drives it, but a tick reads nothing on its own: a pane is read only for a ferret that was
- * REPORTED CHANGED since the last sweep ({@link changed}: Ferrets said its state moved), that is owed a task (its record
- * says it is waiting) or whose last look failed, plus ONE reconciliation of every ferret that could be parked (`idle`) on
- * the first sweep after boot. Twenty idle ferrets nobody touched cost no read. A task is closed by the ref this sweep
+ * REPORTED CHANGED since the last sweep ({@link changed}: Ferrets said its state moved, or a turn moved inside `idle`), that
+ * is owed a task (its record says it is waiting) or whose last look failed, plus a reconciliation of every ferret that
+ * could be parked (`idle`) on the first sweep after boot and again once every {@link LOOK_AGAIN_MS}. Between those, twenty
+ * idle ferrets nobody touched cost no read. A task is closed by the ref this sweep
  * was handed when it raised it, kept in {@link PromptRecords}; a raise that succeeded but whose ref was not saved (the
  * save failed, the daemon died) is found again by its durable `(source, entry)` before its record is cleared, replaced
  * or removed, so no task is stranded and none is doubled (a child's task lands on its lead's board: the board a task is
@@ -77,6 +85,8 @@ export class PromptAsks {
   /** The ferrets reported changed since the last sweep took them. */
   #changed = new Set<string>();
   #reconciled = false;
+  /** When every idle ferret was last looked at (ms on the injected clock). */
+  #lookedAllAt = 0;
   #records: Map<string, PromptWaitRecord> | undefined;
 
   constructor(
@@ -84,6 +94,8 @@ export class PromptAsks {
     private readonly read: (ferret: string) => Promise<PromptRead | undefined>,
     private readonly store: PromptRecords,
     private readonly warn: (message: string) => void,
+    /** The time in ms, from the daemon's clock. */
+    private readonly now: () => number = Date.now,
   ) {}
 
   /** Ferrets said this ferret changed (its state, its stop, its removal): the next sweep reads its pane. */
@@ -110,8 +122,11 @@ export class PromptAsks {
     this.#changed = new Set();
     const first = !this.#reconciled;
     this.#reconciled = true;
+    const at = this.now();
+    const everyone = first || at - this.#lookedAllAt >= LOOK_AGAIN_MS;
+    if (everyone) this.#lookedAllAt = at;
     const candidates = new Set([
-      ...(first ? roster.filter(ferret => ferret.state === 'idle').map(ferret => ferret.id) : []),
+      ...(everyone ? roster.filter(ferret => ferret.state === 'idle').map(ferret => ferret.id) : []),
       ...reported.filter(id => live.get(id) === 'idle'),
       ...owed,
       ...[...this.#failing].filter(id => live.get(id) === 'idle'),

@@ -18,6 +18,7 @@ export default {
       async ferret => (await ferrets.prompt?.(parseSessionId(ferret))) as PromptRead | undefined,
       new StatePromptRecords(kernel.state),
       message => kernel.log.warn(message),
+      () => Date.parse(kernel.clock.now()),
     );
     /** Said once until the ferret list reads again, not on every 2 s look. */
     let promptRosterFailing = false;

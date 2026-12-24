@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { type AskId, type AskRow, harnessPromptIdOfKey, harnessPromptKindOfKey } from '@ferretry/core-asks/contract/v2';
 import type { PromptWaitRecord } from '../../../contract/index.ts';
 import {
+  LOOK_AGAIN_MS,
   PromptAsks,
   type PromptAsksPort,
   type PromptRecords,
@@ -112,6 +113,8 @@ function harness(options: Parameters<typeof board>[0] = {}, store = records()) {
   const said: string[] = [];
   const reads: string[] = [];
   const state: { read: (ferret: string) => PromptRead | undefined | Error } = { read: () => parked() };
+  /** The daemon's clock, in ms: a test moves it. */
+  const clock = { ms: Date.UTC(2026, 11, 24, 17, 0, 0) };
   const make = () =>
     new PromptAsks(
       asks.port,
@@ -123,8 +126,9 @@ function harness(options: Parameters<typeof board>[0] = {}, store = records()) {
       },
       store,
       message => said.push(message),
+      () => clock.ms,
     );
-  return { asks, said, reads, state, store, make, prompts: make() };
+  return { asks, said, reads, state, store, make, clock, prompts: make() };
 }
 
 describe('a ferret parked on a prompt', () => {
@@ -814,5 +818,57 @@ describe('the ferrets that still owe a card', () => {
     expect(said.join('\n')).toContain('state folder unreadable');
     broken = false;
     expect(await prompts.owed()).toEqual(['f1']);
+  });
+});
+
+describe('a ferret parked whose announcement was lost', () => {
+  const calm: PromptRead = { turnState: 'your-turn' };
+
+  test('is found by the look at every idle ferret once a minute, and by no look in between', async () => {
+    const made = harness();
+    made.state.read = () => calm;
+    await made.prompts.sweep(idle('f1', 'f2'));
+    expect(made.reads).toEqual(['f1', 'f2']);
+
+    // The question comes with no announcement at all.
+    made.state.read = ferret => (ferret === 'f2' ? parked() : calm);
+    made.clock.ms += LOOK_AGAIN_MS - 2_000;
+    await made.prompts.sweep(idle('f1', 'f2'));
+    expect(made.reads).toEqual(['f1', 'f2']);
+    expect(made.asks.open()).toHaveLength(0);
+
+    made.clock.ms += 2_000;
+    await made.prompts.sweep(idle('f1', 'f2'));
+    expect(made.reads).toEqual(['f1', 'f2', 'f1', 'f2']);
+    expect(made.asks.open()).toHaveLength(1);
+    expect(made.asks.raises[0]?.ferret).toBe('f2');
+  });
+
+  test('costs one read of each idle ferret a minute and nothing between: twenty idle ferrets, five minutes', async () => {
+    const made = harness();
+    made.state.read = () => calm;
+    const ids = Array.from({ length: 20 }, (_, index) => `f${index}`);
+
+    // A sweep every 2 s, as the question watch ticks.
+    for (let tick = 0; tick < 150; tick += 1) {
+      await made.prompts.sweep(idle(...ids));
+      made.clock.ms += 2_000;
+    }
+
+    // The first sweep and one more each minute that passed: 1 + 4 looks of 20 ferrets in 300 s.
+    expect(made.reads).toHaveLength(20 * 5);
+  });
+
+  test('looks only at a ferret that is idle: a working or stopped one is no look', async () => {
+    const made = harness();
+    made.state.read = () => parked();
+    await made.prompts.sweep([
+      { id: 'w', state: 'working' },
+      { id: 's', state: 'stopped' },
+    ]);
+    made.clock.ms += LOOK_AGAIN_MS;
+    await made.prompts.sweep([{ id: 'w', state: 'working' }]);
+
+    expect(made.reads).toEqual([]);
   });
 });
