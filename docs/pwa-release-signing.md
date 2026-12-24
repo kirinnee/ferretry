@@ -125,7 +125,7 @@ No second key exists for it.
 | `scripts/ci/check-pwa-release.sh`                 | proves the list says only what the run decided, before signing/deploy |
 | `scripts/ci/verify-pwa-release.sh`                | proves the signature before a deploy                                  |
 | `packages/pwa/release-signing-key.pub`            | the public key, compiled into every worker                            |
-| `.github/workflows/pwa-pages.yaml`                | four jobs — build, sign, verify, deploy — key never meets the build   |
+| `.github/workflows/pwa-pages-v5.yaml`             | four jobs — build, sign, verify, deploy — key never meets the build   |
 
 ### Wire formats
 
@@ -163,9 +163,9 @@ outranks.
 
 Two consequences to know:
 
-- **Re-running an old workflow run republishes an old release** (a re-run keeps its run number), and
-  installed copies refuse it. Deploy a fix by pushing to `main` or starting a new `workflow_dispatch`.
-- **Renaming `pwa-pages.yaml` restarts the counter at 1**, and every installed copy would refuse every
+- **Re-running an old run of the 5.0 workflow is refused**: its deploy job sees that the release is older than the live one and
+  publishes nothing. Deploy a fix by pushing a new commit to `rebuild/preview` (the workflow has no manual trigger).
+- **Renaming `pwa-pages-v5.yaml` restarts the counter at 1**, and every installed copy would refuse every
   later release as `older`. Do not rename it. If it must be renamed, add the old workflow's last run
   number to `PWA_RELEASE_SEQUENCE` in the build job.
 
@@ -211,12 +211,12 @@ decision the build made out loud, never a missing upload.
 ### Where it lives
 
 - **Private key:** the GitHub Actions secret `PWA_RELEASE_SIGNING_KEY` (PKCS#8 PEM), defined on the
-  `pwa-release` **environment**, not as a repository secret. Protect that environment **before the
-  workflow first runs**: **Settings → Environments → pwa-release → Deployment branches and tags →
-  Selected branches → `main`**. Add required reviewers if you want a human to approve each deploy.
+  `pwa-release-v5` **environment**, not as a repository secret. Protect that environment **before the
+  workflow first runs**: **Settings → Environments → pwa-release-v5 → Deployment branches and tags →
+  Selected branches → `rebuild/preview`**. Add required reviewers if you want a human to approve each deploy.
   GitHub creates a referenced environment that does not exist yet with **no** branch policy, so
   until this is set, a workflow on any branch could name the environment and read the secret.
-- **Only the `sign` job holds it.** `pwa-pages.yaml` runs four jobs:
+- **Only the `sign` job holds it.** `pwa-pages-v5.yaml` runs the jobs below (the version 4 workflow is gone: its Pages project keeps its last deployment, and a push to `main` deploys nothing):
   - **`build`** installs dependencies and builds the release, and holds no secret. Any dependency's
     install script or build plugin runs here, so nothing it produces is trusted downstream.
   - **`sign`** holds the key. It installs nothing and runs no build: it checks out the repository for
@@ -265,7 +265,7 @@ chmod 600 pwa-release-signing-key.pem
 ```
 
 Paste the whole `.pem` (including the `BEGIN`/`END` lines) into the `PWA_RELEASE_SIGNING_KEY`
-secret of the `pwa-release` environment, commit the `.pub`, then delete the local `.pem` or move it to
+secret of the `pwa-release-v5` environment, commit the `.pub`, then delete the local `.pem` or move it to
 offline storage you trust.
 
 ### Rotating a key (planned)
@@ -296,8 +296,8 @@ trusts the new key. Clearing the site's data (below) gets there at once.
 Someone holding the private key can sign a release every installed copy will accept, if they can
 also get it served from the Pages address. Act in this order:
 
-1. **Remove the secret** from the `pwa-release` environment and revoke the Cloudflare token used by
-   `pwa-pages.yaml` if the same machine or account was involved.
+1. **Remove the secret** from the `pwa-release-v5` environment and revoke the Cloudflare token used by
+   `pwa-pages-v5.yaml` if the same machine or account was involved.
 2. **Generate a new key pair** and commit the new public key as `release-signing-key.pub` (do not
    announce it through `nextKey` — that would be signed by the compromised key).
 3. **Deploy** a release signed with the new key. Installed copies refuse it ("a key this app does not

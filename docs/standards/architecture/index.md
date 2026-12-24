@@ -207,7 +207,7 @@ section in the same commit.
 
 ## The app ships before the daemon
 
-The PWA deploys from `main` the moment a change merges (`pwa-pages.yaml`). A machine's daemon changes
+The hosted app deploys from `rebuild/preview` (`pwa-pages-v5.yaml`); a merge into `main` deploys nothing. A machine's daemon changes
 only after the release cut **and** the owner's `fy daemon update`. So the app in front of an owner is
 routinely newer than the daemon behind it — version skew is the normal case, not an edge case. PR #789
 raised the Pack idea limit from 500 to 4,000; the new app sent a 794-character idea to a 4.84.0 daemon

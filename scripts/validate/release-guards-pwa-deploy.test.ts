@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gate, refusal, repository } from './release-guards-kit.ts';
 
-// release-guards.sh: the deploy job's re-check against the Pages API and the token rules of both PWA deploy workflows (split out of release-guards.test.ts).
+// release-guards.sh: the deploy job's re-check against the Pages API and the token rules of the PWA deploy workflows (split out of release-guards.test.ts).
 
 // Every test runs the whole gate (yq and jq over every workflow) at least once, and a loaded host takes seconds for it.
 setDefaultTimeout(120_000);
@@ -410,9 +410,8 @@ describe.concurrent('the deploy job re-checks, before the upload and on every at
   });
 });
 
-describe.concurrent('the Cloudflare token never meets checkout code (both PWA deploy workflows)', () => {
+describe.concurrent('the Cloudflare token never meets checkout code (the PWA deploy workflows)', () => {
   const workflows = [
-    { file: '.github/workflows/pwa-pages.yaml', tokenJob: 'deploy', secret: 'secrets.CLOUDFLARE_API_TOKEN' },
     {
       file: '.github/workflows/pwa-pages-v5.yaml',
       tokenJob: 'deploy',
@@ -421,7 +420,7 @@ describe.concurrent('the Cloudflare token never meets checkout code (both PWA de
   ];
   const message = 'the token must never meet checkout code';
 
-  test('this checkout passes, and the token-holding jobs are the two that were meant to hold it', async () => {
+  test('this checkout passes, and the token-holding jobs are the ones that were meant to hold it', async () => {
     expect(await gate(checkout())).toMatchObject({ status: 0 });
     for (const { file, secret } of workflows) {
       const text = readFileSync(join(repository, file), 'utf8');
@@ -630,10 +629,10 @@ describe.concurrent('the Cloudflare token never meets checkout code (both PWA de
     });
   }
 
-  test('the two workflows must pin the same wrangler', async () => {
+  test('the token workflows must pin the same wrangler', async () => {
     const result = await refusal(
       checkout(p =>
-        edit(p('.github/workflows/pwa-pages.yaml'), /WRANGLER_VERSION: [^\n]+/u, 'WRANGLER_VERSION: 4.92.0'),
+        edit(p('.github/workflows/relay-hosted.yaml'), /WRANGLER_VERSION: [^\n]+/u, 'WRANGLER_VERSION: 4.92.0'),
       ),
       ['pin different wrangler versions'],
     );
@@ -643,7 +642,7 @@ describe.concurrent('the Cloudflare token never meets checkout code (both PWA de
 
   test('a token secret read in no job at all fails the check instead of passing it vacuously', async () => {
     const result = await gate(
-      checkout(p => edit(p('.github/workflows/pwa-pages.yaml'), /secrets\.CLOUDFLARE_/gu, 'secrets.RENAMED_')),
+      checkout(p => edit(p('.github/workflows/pwa-pages-v5.yaml'), /secrets\.CLOUDFLARE_/gu, 'secrets.RENAMED_')),
     );
     expect(result.status).toBe(1);
     expect(result.err).toContain('no job reads a CLOUDFLARE secret');

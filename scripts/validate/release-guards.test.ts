@@ -216,15 +216,15 @@ describe.concurrent('scripts/validate/release-guards.sh', () => {
     const result = await refusal(
       checkout(p =>
         edit(
-          p('.github/workflows/pwa-pages.yaml'),
-          /    needs: build\n    if: github.ref == 'refs\/heads\/main'\n/,
-          '    needs: build\n',
+          p('.github/workflows/relay-hosted.yaml'),
+          /(name: Runtime Control\n    if: >-\n)      github\.ref == 'refs\/heads\/main' &&\n/,
+          '$1',
         ),
       ),
-      ['pwa-pages.yaml: job sign'],
+      ['relay-hosted.yaml: job control'],
     );
     expect(result.status).toBe(1);
-    expect(result.err).toContain('pwa-pages.yaml: job sign');
+    expect(result.err).toContain('relay-hosted.yaml: job control');
   });
 
   test('a tag trigger outside CD is refused', async () => {

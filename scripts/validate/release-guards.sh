@@ -211,6 +211,47 @@ for workflow in "${workflows[@]}"; do
     | "\(.key)\t\(if ((.value.if // "") | tostring | contains($ref)) then "yes" else "no" end)"')
 done
 
+# 3b. A MERGE INTO MAIN DEPLOYS NOTHING. The version 4 hosted app and the hosted Worker are shared with 5.0, so what a push to main
+#     starts must hold no Cloudflare secret, no environment and no wrangler. GitHub's branch-pattern language is not parsed here: a
+#     workflow may be started by a push only if it is ci.yaml, or the push is tags only, or `branches` is a list of exact names (never
+#     `main`); a workflow_run workflow is release.yaml or refused. ci.yaml, release.yaml and the local workflows they call hold nothing above.
+ls .github/workflows/*.yml >/dev/null 2>&1 && fail ".github/workflows holds a *.yml file; every rule here reads *.yaml only (rename it)"
+for workflow in "${workflows[@]}"; do
+  triggers "${workflow}" | jq -e --arg ci ".github/workflows/ci.yaml" --arg release "${release}" --arg me "${workflow}" '
+    (if type == "string" then {(.): null} elif type == "array" then (map({(.): null}) | add // {}) else . end) as $t
+    | (($t | has("push") | not) or $me == $ci
+       or ($t.push | type == "object" and (has("branches") | not) and (has("branches-ignore") | not) and has("tags"))
+       or ($t.push | type == "object" and (has("branches-ignore") | not) and (.branches | type == "array") and (.branches | all(type == "string" and test("^[A-Za-z0-9._/-]+$") and . != "main"))))
+      and (($t | has("workflow_run") | not) or $me == $release)' >/dev/null ||
+    fail "${workflow}: a push or workflow_run may start only ci.yaml, release.yaml, a tags-only push, or a push on a list of exact branch names other than main (no pattern, no branches-ignore, no filter at all)"
+done
+declare -A reached=()
+reach() { # a workflow and every local workflow it calls
+  [[ -z ${reached[$1]:-} && -f $1 ]] || return 0
+  reached[$1]=1
+  local next
+  while IFS= read -r next; do reach "${next#./}"; done < <(json "$1" | jq -r '.jobs[]? | .uses // empty | select(startswith("./.github/workflows/"))')
+}
+reach .github/workflows/ci.yaml
+reach "${release}"
+for workflow in "${!reached[@]}"; do
+  json "${workflow}" | jq -e '[.. | strings | select(test("secrets\\.cloudflare|secrets\\[|tojson\\(\\s*secrets|^inherit$|wrangler"; "i"))] == [] and ([.. | objects | has("environment")] | any | not)' >/dev/null ||
+    fail "${workflow}: what a push to main starts (this file, or one it calls) reads a Cloudflare secret, uses an environment or runs wrangler"
+done
+# Every Pages deploy names its project, as a literal from this list (never a variable), and so does every --project-name. A run step is
+# read whole, its backslash-newline continuations joined: a step that holds `pages deploy` anywhere must hold a listed --project-name.
+# The version 4 project name `ferretry` is refused in every other place a project is named (project create/delete, an API path).
+pages_projects='ferretry-v5|ferretry-try|ferretry-feed'
+for workflow in "${workflows[@]}"; do
+  json "${workflow}" | jq -e --arg names "${pages_projects}" '
+    [.jobs[]?.steps[]? | (.run // "") | gsub("\\\\\n"; " ")] as $steps
+    | ("--project-name(=|\\s+)[\"\u0027]?(" + $names + ")[\"\u0027]?(\\s|$)") as $named
+    | ([$steps[] | select(test("pages\\s+deploy"))] | all(test($named)))
+      and ([$steps[] | scan("--project-name(?:=|\\s+)(\\S+)") | .[0] | gsub("[\"\u0027]"; "") | select(test("^(" + $names + ")$") | not)] == [])
+      and ([.. | strings | select(test("pages\\s+project\\s+(create|delete)\\s+[\"\u0027]?ferretry(?![\\w.-])|pages/projects/ferretry(?![\\w.-])|project_name\\s*==\\s*\"ferretry\"|projectName:\\s*[\"\u0027]?ferretry(?![\\w.-])"))] == [])' >/dev/null ||
+    fail "${workflow}: every step with \`pages deploy\` and every --project-name must name a literal Pages project from (${pages_projects//|/, }); never a variable, never \`ferretry\` itself (the version 4 app), in a deploy, a project create or an API path"
+done
+
 # 4e. The rolling preview
 if [[ -f ${rolling} ]]; then
   can_write='test("contents\": *\"write|secrets\\.|\"environment\"")'
@@ -587,7 +628,7 @@ forbidden_run_re='(^|[^A-Za-z0-9_./-])(nix|bun|bunx|npx|npm\s+(-\S+\s+)*(exec|x)
 #   forbidden_exec_re: a token job runs nothing it did not install: no `bash`, `sh`, `dash`, `zsh`, `ksh`, `source`, `.` or
 #           `node` on a file (`env` in front changes nothing, a path to the shell neither). `node -p` / `node -e` (inline
 #           code, as the install's version check) are the only `node` it may use.
-pages_workflows=(.github/workflows/pwa-pages.yaml "${preview}" "${try_app}")
+pages_workflows=("${preview}" "${try_app}")
 worker_workflows=(.github/workflows/relay-hosted.yaml .github/workflows/link-store-hosted.yaml)
 command_start="(^|[\n;&|(])[[:space:]]*(env[[:space:]]+(-[^[:space:]]+[[:space:]]+)*)?"
 wrangler_use_re="(^|[\n;&|(])[[:space:]]*(node[[:space:]]+)?[\"']?([^[:space:]\"';&|()]*/)?(wrangler(\\.js)?|cli\\.js)[\"']?[[:space:]]"
