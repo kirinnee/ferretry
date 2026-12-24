@@ -27,7 +27,7 @@
  * Anything else is just talked to: a thinking part, one small Bash call, and an answer that quotes the message.
  */
 import { spawn } from 'node:child_process';
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -219,7 +219,9 @@ if (process.env.MW_REAL_CLAUDE !== undefined && process.env.MW_REAL_CLAUDE !== '
       return sseOf(ev);
     },
   });
-  const realChild = spawn(process.env.MW_REAL_CLAUDE, process.argv.slice(2), {
+  const dynMcp = join(process.cwd(), '.mcp-dyn.json');
+  const realArgs = existsSync(dynMcp) ? ['--mcp-config', dynMcp, ...process.argv.slice(2)] : process.argv.slice(2);
+  const realChild = spawn(process.env.MW_REAL_CLAUDE, realArgs, {
     stdio: 'inherit',
     env: {
       ...process.env,
