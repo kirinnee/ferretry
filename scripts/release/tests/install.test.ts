@@ -51,6 +51,8 @@ const REAL_TOOLS = [
   'chmod',
   'true',
   'sha256sum',
+  'find',
+  'wc',
   'shasum',
 ];
 
