@@ -256,7 +256,7 @@ function takesALoginsName(after: RuntimeFile | undefined, place: LooseningPlace 
     : [
         `runtime "${place.name}" would run on login "${after.login}" instead of "${owner}"`,
         `limits set on "${owner}" would no longer stop it`,
-        `new ferrets on it use login "${owner}" until you say yes`,
+        'until you say yes, this file is not used',
       ];
 }
 

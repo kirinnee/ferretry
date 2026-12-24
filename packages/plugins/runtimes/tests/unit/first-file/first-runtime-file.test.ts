@@ -77,7 +77,7 @@ const path = (name: string): string => `${HOME}/config/runtimes/${name}.yaml`;
 const WORDS = [
   'runtime "amber" would run on login "birch" instead of "amber"',
   'limits set on "amber" would no longer stop it',
-  'new ferrets on it use login "amber" until you say yes',
+  'until you say yes, this file is not used',
 ];
 
 describe('a first runtime file under another login’s name waits for the owner', () => {
