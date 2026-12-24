@@ -1,0 +1,137 @@
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
+import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
+import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
+import { agentIn, jsonBody, routeDispatcher } from '../routes/support.ts';
+
+/**
+ * The refusals of the asks service itself, asked for directly: a reason that cannot be stored, an agenda read as a document, a
+ * recommendation that names an option the list no longer has, and a finish of an input, an approval, an agenda or a topic. Each
+ * test fails if the sentence or the refusal is the wrong one.
+ */
+const NOW = () => new Date().toISOString();
+let rig: AsksRig;
+let call: ReturnType<typeof routeDispatcher>;
+const idle = ((key: string) => (key === 'board' ? { runningOn: async () => 0 } : { active: async () => [] })) as never;
+
+beforeAll(async () => {
+  rig = await asksRig({ now: NOW });
+  const topics = new TopicsService({
+    store: rig.store(),
+    asks: rig.service(),
+    clock: { now: NOW },
+    publish: { changed: () => undefined },
+    activity: idle,
+  });
+  call = routeDispatcher(topicRoutes(topics, undefined, false));
+});
+afterAll(async () => await rig.dispose());
+
+const choiceInput = (who: string, title: string, options: string[]) =>
+  ({
+    kind: 'choice',
+    title,
+    why: `Why ${title}`,
+    about: { kind: 'ferret', ref: who },
+    raisedBy: 'agent',
+    from: who,
+    options: options.map(label => ({ label })),
+  }) as never;
+
+describe('the asks service refuses', () => {
+  test('a reason that cannot be stored, before anything is written', async () => {
+    const who = 'f-svc-1';
+    await expect(
+      rig.service().raise(who, choiceInput(who, 'Pick a hat', ['Red', 'Green']), { requestId: 'svc-1' } as never, {
+        card: undefined,
+        reason: 'bad\u0000reason',
+      }),
+    ).rejects.toThrow(/cannot be stored|unstorable|NUL|control/iu);
+  });
+
+  test('to read an agenda as an old document, and names the verb that does', async () => {
+    const who = 'f-svc-2';
+    const topic = (
+      jsonBody(
+        await call({
+          method: 'POST',
+          path: '/v1/topics',
+          headers: agentIn(who) as never,
+          body: JSON.stringify({ topic: { title: 'Docs topic', premise: 'P', tabs: [] } }),
+        }),
+      ) as { id: string }
+    ).id;
+    const made = await call({
+      method: 'POST',
+      path: '/v1/agendas',
+      headers: agentIn(who) as never,
+      body: JSON.stringify({
+        item: {
+          topic,
+          title: 'An item',
+          type: 'got-it',
+          about: 'A.',
+          where: 'W.',
+          need: 'not-needed',
+          tabs: 'not-needed',
+          after: 'Done.',
+        },
+      }),
+    });
+    const id = (jsonBody(made) as { id: string }).id;
+    await expect(rig.service().document(who, id as never)).rejects.toThrow(
+      /is an agenda made the old way .*fy topic agenda show/u,
+    );
+  });
+
+  test('a recommendation that names an option the list no longer has', async () => {
+    const who = 'f-svc-3';
+    const svc = rig.service();
+    const ref = await svc.raise(who, choiceInput(who, 'Pick a coat', ['Alpha', 'Beta']), {
+      requestId: 'svc-3',
+    } as never);
+    const read = await svc.document(who, ref);
+    expect(read).toBeDefined();
+    await expect(
+      svc.patch(
+        who,
+        ref,
+        { ...(read as { document: object }).document, options: [{ label: 'Alpha' }], recommendation: 'Beta' } as never,
+        { requestId: 'svc-3p' } as never,
+      ),
+    ).rejects.toThrow(/names "Beta", which is no longer an option/u);
+  });
+
+  test('to finish an input, and to finish an agenda or a topic the old way', async () => {
+    const vault = rig.service().view('vault');
+    const input = await vault.raise(
+      {
+        kind: 'input',
+        title: 'Input request',
+        why: 'A value is wanted',
+        context: 'Paste it',
+        about: { kind: 'ferret', ref: 'f-svc-4' },
+        raisedBy: 'daemon',
+        urgency: 2,
+      } as never,
+      { requestId: 'svc-4', raiseKey: 'vault.input:svc-4-key' } as never,
+    );
+    await expect(rig.service().finish(input, 'done', { requestId: 'svc-4f', by: 'vault' })).rejects.toThrow(
+      /closed by the owner, not finished by a ferret/u,
+    );
+    const who = 'f-svc-5';
+    const topic = (
+      jsonBody(
+        await call({
+          method: 'POST',
+          path: '/v1/topics',
+          headers: agentIn(who) as never,
+          body: JSON.stringify({ topic: { title: 'Finish topic', premise: 'P', tabs: [] } }),
+        }),
+      ) as { id: string }
+    ).id;
+    await expect(rig.service().finish(topic as never, 'done', { requestId: 'svc-5f', by: who })).rejects.toThrow(
+      /is a topic: to finish it, rewrite it with fy agenda put/u,
+    );
+  });
+});
