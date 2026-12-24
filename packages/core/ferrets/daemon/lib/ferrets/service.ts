@@ -1,5 +1,5 @@
 import { reserveForLogin } from './login-owned-env.ts';
-import { inheritedLoop, loopAdmission } from './loop-admission.ts';
+import { inheritedLoop, loopAdmission, damagedLoopMarkSentence } from './loop-admission.ts';
 import type { LoopRunMembership, LoopStartSource } from '../../../contract/hooks/loop-start.hook.ts';
 import { machineStartRefusal } from './machine-start-hold.ts';
 import {
@@ -1206,7 +1206,7 @@ export class FerretsService
       return {
         allow: false as const,
         refusal: { kind: 'unknown' as const },
-        sentence: 'This ferret’s run stamp cannot be read. Take it out of the run from the app on a paired device.',
+        sentence: damagedLoopMarkSentence(this.registry.get(ferret)?.folder),
       };
     if (run !== undefined && this.ports.after === undefined)
       return { allow: false as const, sentence: 'Loops could not check this run’s money: the clock is unavailable.' };

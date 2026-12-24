@@ -40,6 +40,7 @@ import { MoneyStore } from './money-store.ts';
 import { MoneyService } from './money-service.ts';
 import { moneyViews } from './money-view.ts';
 import { moneyItems } from '../items/money-items.ts';
+import { moneyRecovery } from './money-recovery.ts';
 
 /** How often the runner looks at its runs. A step is one row; a kick (a start, a verdict) makes it look now. */
 const ROUNDS_TICK_SECONDS = 15;
@@ -48,6 +49,7 @@ const ROUNDS_JOB = 'loops-rounds';
 export interface RoundsWiring {
   readonly hasRunFor: (task: string, version: number) => Promise<'yes' | 'no' | 'unknown'>;
   readonly money: MoneyService;
+  readonly recovery: ReturnType<typeof moneyRecovery>;
   readonly moneyView: RoundMoneySource;
   readonly service: RunsService;
   readonly runner: RoundRunner;
@@ -99,7 +101,12 @@ export function buildRounds(input: {
     machine: () => kernel.config.file(LOOP_CEILING_CONFIG),
     project: project => kernel.config.collection(LOOP_PROJECTS_CONFIG).get(project),
   });
-  const items = moneyItems({ asks: input.asks, displayZone: () => input.usage?.()?.reportedTimeZone() });
+  let recovery: ReturnType<typeof moneyRecovery>;
+  const items = moneyItems({
+    asks: input.asks,
+    displayZone: () => input.usage?.()?.reportedTimeZone(),
+    recoveryPending: key => recovery.pending(key),
+  });
   let runner: RoundRunner;
   const moneyStore = new MoneyStore(input.store, input.db);
   const money = new MoneyService({
@@ -117,6 +124,7 @@ export function buildRounds(input: {
     tell: stops => items.reconcile(stops),
     warn,
   });
+  recovery = moneyRecovery({ money, store: moneyStore, runs, board, ferrets: input.ferrets });
   runner = new RoundRunner({
     money,
     rounds: input.rounds,
@@ -150,6 +158,8 @@ export function buildRounds(input: {
     schedule: { every: seconds(ROUNDS_TICK_SECONDS) },
     run: async () => {
       await runner.tick();
+      // The last allowance may leave no live/held money run to tick. Its item still waits for the task's second step.
+      await items.reconcile(await moneyStore.stops());
     },
   });
   const detail = new RoundDetailService({
@@ -174,6 +184,7 @@ export function buildRounds(input: {
     runs,
     money,
     moneyView: views.view,
+    recovery,
     hasRunFor: async (task, version) => {
       await moneyStore.backfill();
       return await moneyStore.hasRunFor(task, version);

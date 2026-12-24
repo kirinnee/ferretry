@@ -2974,6 +2974,14 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/ferrets/:id/runtime-models",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
       "key": "GET /v1/ferrets/:ferretId/sends",
       "minimum": "operator",
       "caller": "any",
@@ -3194,14 +3202,6 @@
         "capability": "fleet",
         "axis": "use"
       }
-    },
-    {
-      "table": "route",
-      "key": "GET /v1/ferrets/:id/runtime-models",
-      "minimum": "operator",
-      "caller": "any",
-      "noStore": true,
-      "guard": "none"
     },
     {
       "table": "route",
@@ -5041,6 +5041,22 @@
       "demand": {
         "capability": "fleet",
         "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/rounds/money-stops/:key",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
       }
     },
     {
@@ -8248,6 +8264,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/ferrets/:id/runtime",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/ferrets/:ferretId/send",
       "minimum": "operator",
       "caller": "any",
@@ -8472,22 +8504,6 @@
     },
     {
       "table": "route",
-      "key": "POST /v1/ferrets/:id/runtime",
-      "minimum": "operator",
-      "caller": "any",
-      "capability": {
-        "capability": "fleet",
-        "axis": "configure"
-      },
-      "noStore": true,
-      "guard": "none",
-      "demand": {
-        "capability": "fleet",
-        "axis": "configure"
-      }
-    },
-    {
-      "table": "route",
       "key": "POST /v1/ferrets/hook-event",
       "minimum": "operator",
       "caller": "any",
@@ -8528,7 +8544,7 @@
     },
     {
       "table": "route",
-      "key": "POST /v1/git-accounts/:id/keys",
+      "key": "POST /v1/git-accounts/:provider/device",
       "minimum": "operator",
       "caller": "person",
       "capability": {
@@ -8544,7 +8560,7 @@
     },
     {
       "table": "route",
-      "key": "POST /v1/git-accounts/:provider/device",
+      "key": "POST /v1/git-accounts/:id/keys",
       "minimum": "operator",
       "caller": "person",
       "capability": {

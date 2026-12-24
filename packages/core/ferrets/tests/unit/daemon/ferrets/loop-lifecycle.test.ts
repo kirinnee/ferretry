@@ -89,7 +89,24 @@ test('an unreadable caller stamp refuses a helper before any new ferret is recor
   w.ports.newName = () => 'child';
   const started = await w.service.start({ folder: '/work', by: 'ferret' }, { kind: 'agent', ferret: w.id });
   expect(started).toMatchObject({ ok: false, error: { money: { kind: 'unknown' } } });
+  if (!started.ok) {
+    expect(started.error.reason).toContain('start a new ferret there yourself');
+    expect(started.error.reason).toContain(w.registry.get(w.id)?.folder ?? '/work');
+    expect(started.error.reason).not.toContain('paired device');
+  }
   expect(w.registry.get(child)).toBeUndefined();
+});
+
+test('R19: a damaged own mark names the kept folder and the available manual way on', async () => {
+  const w = world();
+  w.disk.plant(FerretLoopRunFiles, '{', w.id);
+  const resumed = await w.service.resume(w.id, undefined, { origin: PERSON_ORIGIN });
+  expect(resumed.ok).toBe(false);
+  if (!resumed.ok) {
+    expect(resumed.error.reason).toContain('start a new ferret there yourself');
+    expect(resumed.error.reason).toContain(w.registry.get(w.id)?.folder ?? '/work');
+    expect(resumed.error.reason).not.toContain('paired device');
+  }
 });
 
 test('R6: cached ordinary and member reads never re-read the run stamp', async () => {

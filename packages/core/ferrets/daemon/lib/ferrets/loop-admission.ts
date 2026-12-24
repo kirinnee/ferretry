@@ -12,6 +12,10 @@ const same = (a: LoopRunMembership, b: LoopRunMembership): boolean =>
   a.generation === b.generation &&
   (a.home === undefined || b.home === undefined || a.home === b.home);
 
+/** No repair control is offered yet: name the kept work and the manual way that is available. */
+export const damagedLoopMarkSentence = (folder?: string): string =>
+  `This ferret's run mark is damaged, so it cannot start again. Its work is kept in ${folder ?? 'its work folder'}: start a new ferret there yourself.`;
+
 /** The caller's own stamp cannot be escaped by naming another parent, or leaving the parent out. */
 export function inheritedLoop(input: {
   readonly origin: LaunchOrigin;
@@ -19,7 +23,9 @@ export function inheritedLoop(input: {
   readonly trusted?: LoopRunMembership;
   readonly record: (
     id: string,
-  ) => { readonly loopRun?: LoopRunMembership; readonly loopRunUnreadable?: true } | undefined;
+  ) =>
+    | { readonly loopRun?: LoopRunMembership; readonly loopRunUnreadable?: true; readonly folder?: string }
+    | undefined;
 }):
   | { readonly ok: true; readonly run?: LoopRunMembership }
   | { readonly ok: false; readonly sentence: string; readonly refusal?: LoopMoneyRefusal } {
@@ -30,8 +36,7 @@ export function inheritedLoop(input: {
     return {
       ok: false,
       refusal: { kind: 'unknown' },
-      sentence:
-        'The caller’s or parent’s run stamp cannot be read. Take that ferret out of the run from the app on a paired device.',
+      sentence: damagedLoopMarkSentence((callerRecord?.loopRunUnreadable ? callerRecord : parentRecord)?.folder),
     };
   const caller = callerRecord?.loopRun;
   const parent = parentRecord?.loopRun;

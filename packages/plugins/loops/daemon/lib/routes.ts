@@ -2,6 +2,7 @@
 import type { LoopsApi } from '../../contract/index.ts';
 import { loopRoutes } from '../routes.ts';
 import { moneyRoutes } from '../money-routes.ts';
+import { moneyRecoveryRoutes } from '../money-recovery-routes.ts';
 import type { buildDefinitions } from './definitions/wiring.ts';
 import type { buildRoundRecords } from './round-records.ts';
 import type { RoundsWiring } from './rounds/wiring.ts';
@@ -27,5 +28,6 @@ export function buildRoutes(input: {
       watches: watches.service,
     }),
     ...moneyRoutes(runner.money),
+    ...moneyRecoveryRoutes(runner.recovery),
   };
 }

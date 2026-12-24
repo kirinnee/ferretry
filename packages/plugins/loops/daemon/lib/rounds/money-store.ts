@@ -189,7 +189,10 @@ export class MoneyStore {
   }
 
   /** undefined is a full history read; null is bounded while Usage's day is unknown. */
-  async members(dayStart?: number | null, runs: readonly MoneyRun[] = []): Promise<readonly MoneyMemberRow[]> {
+  async members(
+    dayStart?: number | null,
+    runs: readonly Pick<MoneyRun, 'task' | 'generation'>[] = [],
+  ): Promise<readonly MoneyMemberRow[]> {
     const result: MoneyMemberRow[] = [];
     let after = '';
     let task = '';
@@ -379,6 +382,19 @@ export class MoneyStore {
       if (last === undefined || rows.length < PAGE) return out;
       after = last.key;
     }
+  }
+
+  /** One item's saved decision, including after allowance, so an interrupted second step remains recoverable. */
+  async stopSnapshot(key: string): Promise<MoneyStop | undefined> {
+    const row = unwrap(
+      await this.db.read<Omit<MoneyStop, 'runs' | 'resetsAtMs' | 'timeZone' | 'setBy'> & { details: string }>(
+        `SELECT ${STOP_COLUMNS} FROM round_money_stops WHERE key = ?`,
+        [key],
+      ),
+    )[0];
+    if (row === undefined) return undefined;
+    const { details, ...rest } = row;
+    return { ...rest, ...(JSON.parse(details) as Pick<MoneyStop, 'runs' | 'resetsAtMs' | 'timeZone' | 'setBy'>) };
   }
 
   async clearStop(run: MoneyRun, at: number): Promise<void> {

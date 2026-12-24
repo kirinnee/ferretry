@@ -461,8 +461,7 @@ export class MoneyService implements RoundMoney {
     const run = await this.deps.runs.get(task);
     if (run === undefined) throw new ApiError(404, 'This task has no run.', 'not-found');
     const facts = await this.deps.facts(task);
-    if (facts === undefined || !facts.specApproved)
-      throw new ApiError(409, 'Approve the current spec before allowing more money.', 'version-conflict');
+    if (facts === undefined) throw new ApiError(409, 'The current spec could not be read.', 'version-conflict');
     const version = facts.specVersion ?? Number(/^([1-9][0-9]*):/u.exec(facts.specDigest ?? '')?.[1]);
     if (!Number.isSafeInteger(version) || version < 1)
       throw new ApiError(503, 'The current spec version could not be read.', 'unavailable');
@@ -479,7 +478,9 @@ export class MoneyService implements RoundMoney {
     const stop = (await this.deps.store.stops()).find(each => each.key === saved?.stopKey);
     let allowAvailable = false;
     let sentence = stop?.sentence ?? `May use up to $${amountUsd.toFixed(2)}. Today’s spend still counts.`;
-    if (stop !== undefined) {
+    let refusal: MoneySnapshot['refusal'];
+    if (!facts.specApproved) sentence = 'Approve the current spec before allowing more money.';
+    else if (stop !== undefined || (run.state !== 'active' && run.reason?.startsWith('budget-used'))) {
       const reading = await this.readMoney(await this.deps.runs.active());
       const preview = decideMoney({
         run: { ...run, generation: run.generation + 1, startedAt: this.deps.nowMs() },
@@ -492,11 +493,11 @@ export class MoneyService implements RoundMoney {
         unknownForMs: 0,
       });
       allowAvailable = preview.kind === 'allow';
-      if (stop.setBy === 'spec')
-        sentence =
-          preview.kind === 'allow'
-            ? `May use up to $${amountUsd.toFixed(2)}. Allow the run again on this page, then choose More rounds. What this task used today counts toward it.`
-            : `${preview.sentence} ${SPEC_MONEY_RECOVERY}`;
+      if (preview.kind !== 'allow') {
+        refusal = preview.refusal;
+        sentence = `${preview.sentence}${preview.bound?.limit.setBy === 'spec' ? ` ${SPEC_MONEY_RECOVERY}` : ''}`;
+      } else if (stop?.setBy === 'spec')
+        sentence = `May use up to $${amountUsd.toFixed(2)}. Allow the run again on this page, then choose More rounds. What this task used today counts toward it.`;
     }
     return {
       task,
@@ -506,6 +507,7 @@ export class MoneyService implements RoundMoney {
       settingUsd,
       sentence,
       allowAvailable,
+      ...(refusal === undefined ? {} : { refusal }),
     };
   }
 
@@ -533,6 +535,8 @@ export class MoneyService implements RoundMoney {
         throw new ApiError(409, 'This run has no money hold to allow.', 'conflict');
       const facts = await this.deps.facts(task);
       if (facts === undefined) throw new ApiError(503, 'The task could not be read.', 'unavailable');
+      if (!facts.specApproved)
+        throw new ApiError(409, 'Approve the current spec before allowing more money.', 'version-conflict');
       await this.deps.store.finish(run);
       const probe = { ...run, generation: run.generation + 1, startedAt: this.deps.nowMs() };
       const decision = await this.checkLocked(probe, true, facts, undefined, false);

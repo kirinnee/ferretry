@@ -107,6 +107,41 @@
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
+.fy-money-card__run {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--gap-sm);
+  padding-block: var(--gap-md);
+  border-top: 1px solid var(--border);
+}
+.fy-money-card__ref {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+}
+.fy-money-card__folder,
+.fy-money-card__members {
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.fy-money-card__folder summary,
+.fy-money-card__members summary {
+  cursor: pointer;
+  padding-block: var(--gap-xs);
+  min-height: var(--control-h);
+  box-sizing: border-box;
+}
+.fy-money-card__folder code {
+  overflow-wrap: anywhere;
+}
+.fy-money-card__members li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+}
 @media (max-width: 640px) {
   /* A phone: the label sits over its value and the buttons share the row, each a finger wide. */
   .fy-ask-card__fact {
@@ -116,5 +151,9 @@
   .fy-ask-card__button {
     flex: 1 1 8rem;
     min-width: var(--control-h);
+  }
+  .fy-money-card [data-money-go] {
+    flex-basis: 100%;
+    white-space: normal;
   }
 }

@@ -20,7 +20,7 @@ const Detach = MoneyConsentSchema.extend({
     .max(100)
     .regex(/^[A-Za-z0-9_-]+$/u),
 });
-const MoneySnapshotSchema = z.strictObject({
+export const MoneySnapshotSchema = z.strictObject({
   task: RoundTaskSchema,
   generation: z.number().int().positive(),
   version: z.number().int().positive(),
@@ -29,6 +29,13 @@ const MoneySnapshotSchema = z.strictObject({
   sentence: z.string(),
   /** A read of current capacity, never approval. Missing on an older response means do not offer Allow. */
   allowAvailable: z.boolean().optional(),
+  refusal: z
+    .strictObject({
+      kind: z.enum(['later', 'unknown', 'needs-yes']),
+      scope: z.enum(['run', 'task-day', 'project-day', 'machine-day']).optional(),
+      laterAtMs: z.number().optional(),
+    })
+    .optional(),
 });
 export type MoneySnapshot = z.infer<typeof MoneySnapshotSchema>;
 const Answer = z.strictObject({ ok: z.literal(true), sentence: z.string() });

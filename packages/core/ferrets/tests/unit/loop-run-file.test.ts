@@ -47,7 +47,7 @@ test('a damaged existing stamp is inside and refuses inherited starts; a proved 
   expect(await w.stamp.read(id)).toEqual({ unreadable: true });
   const answer = inheritedLoop({ origin: { kind: 'agent', ferret: id }, record: () => ({ loopRunUnreadable: true }) });
   expect(answer.ok).toBe(false);
-  if (!answer.ok) expect(answer.sentence).toContain('paired device');
+  if (!answer.ok) expect(answer.sentence).toContain('start a new ferret there yourself');
   await w.stamp.write(id, undefined);
   expect(await w.stamp.read(id)).toEqual({});
   expect((await w.state.read(FerretLoopRunFiles, id)).ok).toBe(true);

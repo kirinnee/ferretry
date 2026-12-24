@@ -2,6 +2,8 @@ import { expect, test } from 'bun:test';
 import { roundsStops } from '@ferretry/plugin-board/contract';
 import { moneyItems } from '../../daemon/lib/items/money-items.ts';
 import { moneyViews } from '../../daemon/lib/rounds/money-view.ts';
+import { loopsAskCardOf } from '../../contract/ask-keys.ts';
+import { moneyWorld } from '../support/money-world.ts';
 import type { MoneyStop } from '../../daemon/lib/rounds/money-store.ts';
 
 const allowance = {
@@ -78,4 +80,89 @@ test('R9: a day limit names Settings and reset, with no invented task reference'
   expect(item?.context).toContain('Settings');
   expect(item?.context).toContain('The day turns');
   expect(item).not.toHaveProperty('about');
+});
+
+test('R19: an allowed item stays open while its second step is pending, then closes', async () => {
+  let pending = true;
+  const closed: string[] = [];
+  const items = moneyItems({
+    displayZone: () => undefined,
+    recoveryPending: async () => pending,
+    asks: () =>
+      ({
+        find: async (query: { keyPrefix?: string }) => ({ rows: query.keyPrefix ? [{ id: 'A1' }] : [] }),
+        show: async () => ({ raiseKey: 'loops.money:invented' }),
+        close: async () => {
+          closed.push('A1');
+        },
+        raise: async () => 'A1',
+      }) as never,
+  });
+  await items.reconcile([]);
+  expect(closed).toEqual([]);
+  pending = false;
+  await items.reconcile([]);
+  expect(closed).toEqual(['A1']);
+});
+
+test('R19: an ended task closes its item even while the durable money stop remains', async () => {
+  const value = stop('run');
+  const closed: string[] = [];
+  const items = moneyItems({
+    displayZone: () => undefined,
+    recoveryPending: async () => false,
+    asks: () =>
+      ({
+        find: async () => ({ rows: [{ id: 'A1' }] }),
+        show: async () => ({ raiseKey: `loops.money:${value.key}` }),
+        close: async () => {
+          closed.push('A1');
+        },
+        raise: async () => 'A1',
+      }) as never,
+  });
+  await items.reconcile([value]);
+  expect(closed).toEqual(['A1']);
+});
+
+test('R19 keys: every actual run, task-day, project-day, machine-day and unknown stop round-trips through its card key', async () => {
+  for (const scope of ['run', 'task-day', 'project-day', 'machine-day', 'unknown'] as const) {
+    const w = await moneyWorld();
+    const limits = w.deps.limits();
+    const field =
+      scope === 'task-day'
+        ? 'loopUsdPerDay'
+        : scope === 'project-day'
+          ? 'projectUsdPerDay'
+          : scope === 'machine-day'
+            ? 'machineUsdPerDay'
+            : 'runUsd';
+    w.deps.limits = () => ({ ...limits, [field]: { value: 1, setBy: 'project' } });
+    await w.add('builder', 1.12);
+    if (scope === 'unknown') {
+      w.spends.delete('builder');
+      await w.money.tick();
+      w.r.fakes.now += 5 * 60_000;
+    }
+    await w.money.tick();
+    const saved = (await w.store.stops())[0];
+    expect(saved?.scope).toBe(scope);
+    if (saved === undefined) throw new Error('no stop');
+    const keys: string[] = [];
+    await moneyItems({
+      displayZone: () => undefined,
+      asks: () =>
+        ({
+          find: async () => ({ rows: [] }),
+          show: async () => undefined,
+          close: async () => {},
+          raise: async (_value: unknown, options: { raiseKey: string }) => {
+            keys.push(options.raiseKey);
+            return 'A1';
+          },
+        }) as never,
+    }).reconcile([saved]);
+    expect(keys).toEqual([`loops.money:${saved.key}`]);
+    expect(loopsAskCardOf(keys[0])).toEqual({ kind: 'money', key: saved.key });
+  }
 });

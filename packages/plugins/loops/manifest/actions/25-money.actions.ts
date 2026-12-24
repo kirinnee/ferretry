@@ -4,6 +4,14 @@ import { configure, configured, READ, TEXT } from '../shared.ts';
 
 export default manifestFragment({
   routes: [
+    route('GET /v1/rounds/money-stops/:key', {
+      minimum: 'operator',
+      caller: 'any',
+      capability: configure,
+      noStore: true,
+      audit: READ,
+      guard: TEXT,
+    }),
     route('GET /v1/rounds/:task/money', {
       minimum: 'operator',
       caller: 'any',

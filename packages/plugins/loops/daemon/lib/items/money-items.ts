@@ -7,6 +7,7 @@ import { SPEC_MONEY_RECOVERY } from '../rounds/money-words.ts';
 export function moneyItems(input: {
   readonly asks: () => Pick<AsksApiV2, 'find' | 'raise' | 'close' | 'show'> | undefined;
   readonly displayZone: () => string | undefined;
+  readonly recoveryPending?: (key: string) => Promise<boolean>;
 }): { reconcile(stops: readonly MoneyStop[]): Promise<void> } {
   return {
     reconcile: async stops => {
@@ -56,7 +57,12 @@ export function moneyItems(input: {
       const open = await asks.find({ keyPrefix: 'loops.money:', state: ['open'], limit: 100 });
       for (const item of open.rows) {
         const full = await asks.show(item.id);
-        if (full?.raiseKey !== undefined && !wanted.has(full.raiseKey))
+        if (
+          full?.raiseKey !== undefined &&
+          !(input.recoveryPending === undefined
+            ? wanted.has(full.raiseKey)
+            : await input.recoveryPending(full.raiseKey.slice('loops.money:'.length)))
+        )
           await asks.close(item.id, { reason: 'approved' }, { requestId: `money-closed:${full.raiseKey}` });
       }
     },

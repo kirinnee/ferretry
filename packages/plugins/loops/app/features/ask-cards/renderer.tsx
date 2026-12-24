@@ -8,6 +8,7 @@ import type { ReactNode } from 'react';
 import { loopsAskCardOf } from '../../../contract/ask-keys.ts';
 import { HeldCard } from './held-card.tsx';
 import { WatchCard } from './watch-card.tsx';
+import { MoneyCard } from './money-card.tsx';
 
 /** The raise key out of what the Agenda handed over (`RendererValue.raiseKey`), or `undefined` for anything else. */
 const raiseKeyOf = (value: unknown): string | undefined => {
@@ -22,6 +23,7 @@ export function loopsAskRenderer(
   return function LoopsAsk({ value }: RendererProps): ReactNode {
     const card = loopsAskCardOf(raiseKeyOf(value));
     if (card === undefined) return null;
+    if (card.kind === 'money') return <MoneyCard client={client} stopKey={card.key} key={card.key} />;
     // Keyed by the whole card so a different watch or hold is a fresh card with fresh typed words.
     return card.kind === 'watch' ? (
       <WatchCard approvalOn={options.watchApprovalOn} card={card} client={client} key={`${card.task}:${card.digest}`} />

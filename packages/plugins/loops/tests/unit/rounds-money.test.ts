@@ -89,18 +89,18 @@ describe('money admission and the live stop', () => {
   });
   test('a root and a helper of a helper each count once, even if the root appears twice', () => {
     const root = session({ usdMicros: 1_000_000 });
-    expect(
-      decideMoney(
-        input({
-          sessions: [
-            root,
-            root,
-            session({ id: 'helper', usdMicros: 1_000_000 }),
-            session({ id: 'grandchild', usdMicros: 1_000_000 }),
-          ],
-        }),
-      ).kind,
-    ).toBe('stop');
+    const result = decideMoney(
+      input({
+        sessions: [
+          root,
+          root,
+          session({ id: 'helper', usdMicros: 1_000_000 }),
+          session({ id: 'grandchild', usdMicros: 1_000_000 }),
+        ],
+      }),
+    );
+    expect(result.kind).toBe('stop');
+    if (result.kind !== 'allow') expect(result.bound?.usedUsd).toBe(3);
   });
   test('unknown spend blocks starts immediately and stops after five observed minutes', () => {
     const unknown = session({ usdMicros: undefined, unknown: 'The model has no price.' });
