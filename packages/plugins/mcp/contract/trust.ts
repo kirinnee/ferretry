@@ -22,7 +22,8 @@ export type McpTrustConfig = z.infer<typeof McpTrustConfigSchema>;
 
 /**
  * The sentence the kernel holds an organization's addition under: what widened, by name (the held list is told apart by it).
- * It says ALL of what the yes does: a repository the owner trusts, now or later, may run the servers approved in any of its
+ * It says ALL of what the yes does: EVERY repository of the organization (every repository whose GitHub remote is under it, now or
+ * later) may run the servers approved in any of its
  * siblings AND load its own skills, agents and commands into Claude ferrets (a command can run shell lines, a skill can allow
  * tools without asking), because "covered by an approval" is "trusted" for both.
  */

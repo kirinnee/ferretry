@@ -183,7 +183,8 @@ const ROWS: readonly Row[] = [
     base: 'settings:\n  theme: dark\n',
     loosening: {
       text: 'settings:\n  theme: dark\nflags:\n  - --dangerously-skip-permissions\n',
-      sentence: 'a launch flag sets the permission mode (--dangerously-skip-permissions)',
+      sentence:
+        'the launch flag --dangerously-skip-permissions is saved, but the launch drops it, so it changes nothing today',
     },
     secretAdded: 'settings:\n  theme: dark\n  env:\n    TOKEN: ${secret:OWNER_KEY}\n',
   },
@@ -192,7 +193,7 @@ const ROWS: readonly Row[] = [
     base: 'settings:\n  model: m\n',
     loosening: {
       text: 'settings:\n  model: m\nflags:\n  - --sandbox\n  - danger-full-access\n',
-      sentence: 'a launch flag sets the permission mode (--sandbox)',
+      sentence: 'the launch flag --sandbox is saved, but the launch drops it, so it changes nothing today',
     },
     secretAdded: 'settings:\n  model: m\n  env:\n    TOKEN: ${secret:OWNER_KEY}\n',
   },

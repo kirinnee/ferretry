@@ -78,7 +78,9 @@ export function projectSettingsLoosens(
   const rank = { never: 0, ask: 1, always: 2 } as const;
   return [
     ...(rank[mergeConsentOf(after)] > rank[mergeConsentOf(before)]
-      ? ['ferrets gain permission to merge pull requests of this project']
+      ? [
+          'the merge setting of this project goes up (it allows no merge by itself: each merge still needs the judge and a yes or a topic grant)',
+        ]
       : []),
     ...(secureBrowserOf(before) && !secureBrowserOf(after)
       ? ['ferrets started in this project no longer browse in secure mode by default']
