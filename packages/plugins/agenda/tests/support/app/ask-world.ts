@@ -190,7 +190,13 @@ export const askWorld = (pages: Record<string, AskRowsPage> = {}, now: () => num
       init?: { ifNoneMatch?: string; query?: Record<string, string> },
     ) => {
       record(route, { query: init?.query, ifNoneMatch: init?.ifNoneMatch });
-      if (route !== 'GET /v1/agenda/asks') throw Object.assign(new Error('not served here'), { status: 404 });
+      if (route !== 'GET /v1/agenda/asks') {
+        // A held read of another route (the ferret list, say) is served by the test's own scripted route, when it has one.
+        const scripted = daemon.routes?.[route];
+        if (scripted === undefined) throw Object.assign(new Error('not served here'), { status: 404 });
+        const scriptedBody = scripted({});
+        return { status: 200, etag: tagOf(scriptedBody), body: scriptedBody };
+      }
       if (daemon.hang) return await new Promise(() => undefined);
       if (daemon.refuse !== undefined)
         throw Object.assign(new Error('refused'), { status: daemon.refuse, code: 'refused' });
