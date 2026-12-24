@@ -279,6 +279,15 @@ export function SettingCard({
       line.state.record.scope !== 'everywhere' &&
       line.asked.here.binding?.kept?.() === false,
   );
+  // Where it holds. A card with nothing to press says nothing of it for a setting that can also be kept for every device: the value
+  // may be this device's own or the machine's, and the card cannot tell which.
+  const scope = keptEverywhere
+    ? 'All my devices'
+    : everywhereOffer
+      ? 'This device or all'
+      : !pressed && offered.length === 0 && lines.some(line => line.asked.here.binding?.everywhere !== undefined)
+        ? undefined
+        : 'Only this device';
   const href = asked[0]?.here.href;
   const only = offered.length === 1 && asked.length === 1 ? offered[0] : undefined;
   const wanted = only === undefined ? undefined : targetText(only);
@@ -293,9 +302,7 @@ export function SettingCard({
     >
       <header className="fy-setting-head">
         <b id={titleId}>{asked.length === 1 ? heading : `${String(asked.length)} settings`}</b>
-        <span className="fy-setting-quiet">
-          {keptEverywhere ? 'All my devices' : everywhereOffer ? 'This device or all' : 'Only this device'}
-        </span>
+        {scope === undefined ? null : <span className="fy-setting-quiet">{scope}</span>}
       </header>
       <ul className="fy-setting-lines">
         {lines.map(line => {
@@ -338,12 +345,14 @@ export function SettingCard({
         </p>
       )}
       <div className="fy-setting-foot">
-        {href === undefined ? (
-          <span />
-        ) : (
-          <RouteLink className="fy-setting-link" to={href}>
-            Open in Settings
-          </RouteLink>
+        {/* The link keeps its own row above the buttons and never moves into a button's place: a second tap on the spot of the
+            button that was pressed lands on nothing, or on a button, never on a link that takes the person out of the chat. */}
+        {href === undefined ? null : (
+          <div className="fy-setting-linkrow">
+            <RouteLink className="fy-setting-link" to={href}>
+              Open in Settings
+            </RouteLink>
+          </div>
         )}
         {pressed ? (
           <Button className="fy-setting-press" disabled={busy} onClick={undo} ref={action}>

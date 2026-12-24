@@ -111,9 +111,20 @@
   color: var(--err);
   font-size: var(--text-sm, 13px);
 }
+/* The foot is a column: the link to Settings has its own row at the top, the buttons the row below it, at the right. The link never
+   wraps into a button's place, so after a press nothing but a button (or nothing) stands under a finger that comes down again on it. */
 .fy-setting-foot {
-  /* A card held at its old height keeps its one button at the foot, where the finger is. */
-  margin-top: auto;
+  align-items: stretch;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 0;
+}
+.fy-setting-linkrow {
+  align-self: flex-start;
+}
+.fy-setting-foot > .fy-setting-press,
+.fy-setting-foot > .fy-setting-keeps {
+  align-self: flex-end;
 }
 .fy-setting-link {
   align-items: center;
