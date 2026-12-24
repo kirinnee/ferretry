@@ -26,6 +26,14 @@ export const noteAnswered = (label: string | undefined): void => {
   changed();
 };
 
+/** Says that the owner's yes went through (the place the page goes back to reads "Approved: <title>"), for a few seconds. */
+export const noteApproved = (title: string): void => {
+  line = `Approved: ${title}`;
+  if (timer !== undefined) clearTimeout(timer);
+  timer = setTimeout(clearAnswered, NOTICE_MS);
+  changed();
+};
+
 function clearAnswered(): void {
   if (timer !== undefined) clearTimeout(timer);
   timer = undefined;

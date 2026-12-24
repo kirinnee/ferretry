@@ -41,7 +41,7 @@ import { mayHaveArrived } from '../../lib/agenda-call.ts';
 import { useAgendaLinks } from '../../lib/agenda-links.ts';
 import type { AnswerOutcome } from '../../lib/ask-answers.ts';
 import { laterAct } from '../../lib/later-act.ts';
-import { noteAnswered } from '../../lib/answered-notice.ts';
+import { noteAnswered, noteApproved } from '../../lib/answered-notice.ts';
 import { closedWord } from '../../lib/closed-words.ts';
 import { FORM_SENT_LABEL, NOT_SURE } from '../../lib/answer-words.ts';
 import {
@@ -314,6 +314,18 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       here.current = false;
     };
   }, []);
+  // An ask this page saw OPEN that its writer then closes with the owner's yes (a repository's commands approved on the page): the page
+  // leaves by itself, and the place it goes back to says "Approved: <title>". A closed ask opened from the Log never leaves.
+  const sawOpen = useRef(false);
+  useEffect(() => {
+    if (shown === undefined) return;
+    if (shown.state === 'open') sawOpen.current = true;
+    else if (sawOpen.current && shown.closeReason === 'approved' && deck === undefined && here.current) {
+      sawOpen.current = false;
+      noteApproved(shown.title);
+      onBack();
+    }
+  }, [shown, deck, onBack]);
   const give = async (key: string, body: ReturnType<AskAnswer['body']>, said = '', label?: string): Promise<void> => {
     if (subject === undefined || giving.current) return;
     if (deck?.onSending(id) === false) return;
