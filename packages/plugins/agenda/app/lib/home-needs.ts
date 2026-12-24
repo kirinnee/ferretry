@@ -81,7 +81,7 @@ const ferretLines = (
         {
           key: 'ferrets-more',
           tone: 'accent',
-          title: `${plural(rest, 'more ferret', 'more ferrets')} ask you`,
+          title: `${plural(rest, 'more ferret', 'more ferrets')} ${rest === 1 ? 'asks' : 'ask'} you`,
           why: 'They are waiting on an answer.',
           act: 'Open Agenda',
           to: { kind: 'agenda' },
@@ -132,7 +132,7 @@ const approvalLines = (rows: readonly AskRow[]): readonly HomeNeedLine[] => {
         {
           key: 'approvals-more',
           tone: 'accent',
-          title: `${plural(rest, 'more approval', 'more approvals')} wait for you`,
+          title: `${plural(rest, 'more approval', 'more approvals')} ${rest === 1 ? 'waits' : 'wait'} for you`,
           why: 'Warden is asking before it moves a ferret.',
           act: 'Open Agenda',
           to: { kind: 'agenda' },
@@ -203,7 +203,7 @@ const machineLines = (rows: readonly AskRow[], options: HomeNeedOptions): readon
         {
           key: 'machine-more',
           tone: 'quiet',
-          title: `${plural(rest, 'more notice', 'more notices')} wait for you`,
+          title: `${plural(rest, 'more notice', 'more notices')} ${rest === 1 ? 'waits' : 'wait'} for you`,
           why: 'This computer has more to tell you.',
           act: 'Open Agenda',
           to: { kind: 'agenda' },

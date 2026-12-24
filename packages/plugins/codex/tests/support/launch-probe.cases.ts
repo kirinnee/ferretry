@@ -82,6 +82,7 @@ function world(manualDeadlines = false) {
   } as unknown as Runner;
   const lifecycle = lifecyclePart({
     kernel: { clock, state: { write: async () => {} } },
+    say: () => undefined,
     probe,
     locate: async () => ({ outcome: 'located', path: executable }),
     permissionModeNow: () => 'auto',

@@ -23,6 +23,9 @@ export const AUTONOMY_ASK = 'ask';
 const requestIdOf = (verb: string, ...parts: readonly string[]): string =>
   `board.${verb}.${createHash('sha256').update(parts.join('\u0000')).digest('hex').slice(0, 40)}`;
 
+/** How much of the task's name the first line takes, so the line stays short. */
+const SPEC_NAME_LENGTH = 60;
+
 /** What the title takes of the task's own: "Approve the spec of " is 21 of the 50. */
 const APPROVAL_TITLE_TASK = 29;
 
@@ -39,17 +42,19 @@ export class AsksSpecAsks implements SpecAsks {
 
   async approval(draft: SpecApprovalDraft): Promise<void> {
     const ref = formatTaskRef(draft.task);
+    const name = `“${clipAtWord(draft.task.title, SPEC_NAME_LENGTH)}”`;
     const because = draft.reasons.join('; ');
     await this.raise(specEntry(draft.task.id, draft.version), {
       agenda: {
         title: `Approve the spec of ${clipAtWord(draft.task.title, APPROVAL_TITLE_TASK)}`,
         topic: AskIdSchema.parse(draft.topic.id),
-        premise: `${ref} has a spec that needs your yes before it moves on.`,
+        premise: `${name} has a spec that needs your yes before it moves on.`,
         context: [
+          `Task: ${ref}`,
           draft.intent === '' ? `The spec of ${ref}, version ${String(draft.version)}.` : `Intent: ${draft.intent}`,
           ...(because === '' ? [] : [`Why it needs you: ${because}.`]),
         ].join('\n'),
-        whereWeAre: `${ref} waits at spec version ${String(draft.version)}: it does not move on until you say yes.`,
+        whereWeAre: `${name} waits at spec version ${String(draft.version)}: it does not move on until you say yes.`,
         rounds: [
           {
             action: {

@@ -57,7 +57,7 @@ describe('AsksSpecAsks', () => {
     const agenda = (raised[0] as Raised).input.agenda;
     should(agenda.topic).equal('A7');
     should(agenda.links).eql({ tasks: ['F1'], artifacts: [] });
-    should(agenda.context).equal('Intent: Ship it.\nWhy it needs you: his idea.');
+    should(agenda.context).match(/^Task: .*F1\nIntent: Ship it\.\nWhy it needs you: his idea\.$/u);
     should(agenda.rounds).have.length(1);
     should(agenda.rounds[0]?.action.type).equal('choice');
     should(agenda.rounds[0]?.action.options.map((option: { id: string }) => option.id)).eql([
@@ -130,6 +130,11 @@ describe('AsksSpecAsks', () => {
     should(agenda.title.endsWith('…')).equal(true);
     should(agenda.premise.length).be.belowOrEqual(160);
     should(agenda.context).containEql('Why it needs you: his idea; it crosses a bound');
+    should(agenda.premise).match(
+      /^“A spec with a title that goes on[^”]*” has a spec that needs your yes before it moves on\.$/u,
+    );
+    should(agenda.premise).not.containEql('F1');
+    should(agenda.context.split('\n')[0]).match(/^Task: .*F1/u);
     checkNoticeWords({ title: agenda.title, why: agenda.premise, context: agenda.context });
   });
 
