@@ -1,7 +1,7 @@
 /**
  * A page that is back before the machine has its transcripts: a device follows `conversation:<id>` over the kernel's REAL
  * `/v1/sync` handler, through the Conversation `tail` feature and its source, over the REAL Tail mirror; the Tail host's far end
- * and Ferrets' word that its first tails are in are stand-ins (that word has its own tests, `tails-ready.test.ts` of Ferrets).
+ * and Ferrets' word that a ferret's first rows are in are stand-ins (that word has its own tests, `tails-ready.test.ts` of Ferrets).
  * The device is told nothing until then, and then its rows: never `sync-gone`, which would blank the chat.
  */
 import { describe, expect, test } from 'bun:test';
@@ -23,8 +23,21 @@ function startingDaemon(written: number) {
   const first = new Promise<void>(resolve => {
     say = resolve;
   });
-  const tailHost = { down: () => false, onDown: () => () => undefined, ready: async () => await first };
+  const asked: string[] = [];
+  const late = new Set<string>();
+  const tailHost = {
+    down: () => false,
+    onDown: () => () => undefined,
+    ready: async (ferret: string) => {
+      asked.push(ferret);
+      await first;
+    },
+    late: (ferret: string) => late.has(ferret),
+  };
   return {
+    asked,
+    late,
+    mirror,
     follow: async (object: string, from?: unknown) => {
       const device = await syncSocket(
         contributions((ferret: string) => mirror.view(ferret), tailHost),
@@ -55,8 +68,23 @@ describe('a conversation followed while the machine is still starting', () => {
     await daemon.ready();
 
     expect(early).toEqual([]);
+    expect(daemon.asked).toEqual(['f1']);
     expect(wire.of('sync-gone')).toEqual([]);
     expect(wire.rows()).toEqual(['r2', 'r3']);
+  });
+
+  test('a wait that ran out before the first rows is said as gone, never as an empty conversation; asked again, the rows are there', async () => {
+    const daemon = startingDaemon(3);
+    void daemon.mirror.attach('f1', 'h', '/f1.jsonl'); // attached, and nothing read yet: the host is not linked
+    daemon.late.add('f1');
+    await daemon.ready();
+    const early = await daemon.follow('conversation:f1');
+    await daemon.tails();
+    daemon.late.delete('f1');
+    const again = await daemon.follow('conversation:f1');
+
+    expect(early.frames.map(frame => frame.t)).toEqual(['sync-gone']);
+    expect(again.rows()).toEqual(['r1', 'r2', 'r3']);
   });
 
   test('a ferret that has no tail even then is gone, said once', async () => {
