@@ -18,6 +18,7 @@ import type { ShellContext, ShellVerb } from './shell-context.ts';
 import { renderGroupHelp, renderRootHelp, renderVerbHelp, usageLine, verbsUnder } from './help.ts';
 import { forwardNewToLink } from './forwards.ts';
 import { buildVerbTable, expandAlias, resolveVerb, type VerbEntry, type VerbTable } from './verbs.ts';
+import type { IDaemonPrompt } from './update/machine.ts';
 import type { CliWorld } from './world.ts';
 
 /**
@@ -308,6 +309,12 @@ function missingRequiredOption(
   });
 }
 
+/** A yes/no at the terminal: only a typed yes is one. A question that does not say how to answer gets the usual ending. */
+async function saidYes(prompt: IDaemonPrompt, question: string): Promise<boolean> {
+  const answer = await prompt.ask(question.endsWith('[y/N]') ? question : `${question} [y/N]`);
+  return ['y', 'yes'].includes(answer.trim().toLowerCase());
+}
+
 async function runPluginVerb(
   world: CliWorld,
   entry: VerbEntry,
@@ -324,6 +331,7 @@ async function runPluginVerb(
     io.err(`${half.instead ?? skeletonSentence(plugin.facts.title)}\n`);
     return EXIT.unavailable;
   }
+  const { prompt } = world;
   const built = half.build({
     manifest,
     // The client opens lazily: a verb that never calls the daemon never reads a credential.
@@ -336,6 +344,10 @@ async function runPluginVerb(
     readBytes: path => world.host.readBytes(path),
     exists: path => world.host.exists(path),
     stdin: () => world.host.stdin(),
+    // Only at a terminal: with nobody to ask, a verb is told so and refuses, and never waits on a pipe.
+    ...(prompt === undefined || !io.isTty
+      ? {}
+      : { prompt: question => prompt.ask(question), confirm: question => saidYes(prompt, question) }),
     ...(world.promptHidden === undefined ? {} : { promptHidden: world.promptHidden }),
     env: pluginEnvironment(world.environment, world.host.cwd()),
     readEnvironment: names => declaredEnvironment(world.environment, plugin.facts.cliEnvReads, names),

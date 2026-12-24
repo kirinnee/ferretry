@@ -109,6 +109,32 @@ describe('runFy', () => {
     should(io.stderr()).equal('Cards are on the Work page.\n');
   });
 
+  it('should hand a plugin verb the terminal question, and none when nobody is at a terminal', async () => {
+    const said: unknown[] = [];
+    const asking = entry(
+      boardManifest,
+      'h-board',
+      implementCli(boardManifest, {
+        build: ctx => {
+          const ask = async (): Promise<number> => {
+            said.push(await ctx.prompt?.('Name?'), await ctx.confirm?.('Go on?'), await ctx.confirm?.('Sure? [y/N]'));
+            return 0;
+          };
+          return { verbs: { board: ask, 'task show': ask, 'task move': ask } };
+        },
+      }),
+    );
+    for (const isTty of [true, false]) {
+      const { world, io } = fakeWorld({ registry: registryOf(asking) });
+      await runFy(['board'], {
+        ...world,
+        io: Object.assign(io, { isTty }),
+        prompt: { ask: async question => (question === 'Go on? [y/N]' ? ' Yes ' : question) },
+      });
+    }
+    should(said).eql(['Name?', true, false, undefined, undefined, undefined]);
+  });
+
   it('should hand a plugin verb events through the guarded connection, opened when it first listens', async () => {
     // Arrange
     const calls: { client?: PluginClient } = {};
