@@ -48,6 +48,23 @@ describe('the picture viewer, fetched when a picture is on screen', () => {
     await view.unmount();
   });
 
+  it('says it is opening when the tap comes before the viewer is here (a slow connection), then opens', async () => {
+    const slow = Promise.withResolvers<{ default: typeof FakeViewer }>();
+    restores.push(LazyImageViewer.swapLoader(() => slow.promise));
+    const view = await mount(<FyRenderZoomImage alt="A red square" src="data:image/png;base64,AAAA" />);
+    await clock.wait(5);
+    expect(view.container.textContent).not.toContain('Opening the picture');
+    await interact(() => (view.container.querySelector('[data-fy-render-zoom-trigger]') as HTMLElement).click());
+    await clock.wait(5);
+    expect(view.container.textContent).toContain('Opening the picture…');
+    expect(view.container.querySelector('img')).not.toBeNull();
+    await interact(() => slow.resolve({ default: FakeViewer }));
+    await clock.wait(400);
+    expect(view.container.querySelector('[data-testid="image-viewer"]')?.textContent).toContain('A red square');
+    expect(view.container.textContent).not.toContain('Opening the picture');
+    await view.unmount();
+  });
+
   it('says so in one small line when it cannot be fetched, and the picture stays', async () => {
     restores.push(LazyImageViewer.swapLoader(() => Promise.reject(new Error('offline'))));
     const warn = console.warn;
