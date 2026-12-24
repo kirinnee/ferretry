@@ -244,6 +244,9 @@ describe('the stamped page', () => {
       'The last line begins with a green tick when it worked and with a red cross when it did not, and says what is true now. If you see neither, it was cut off: run `fy daemon status`, and if Ferretry is off, `fy daemon restart`. Then run the line again.',
       '- `nix-collect-garbage -d` removes the older versions, and with them the way back; the line then says so.',
       '- If the computer loses power in the second in which the folders are renamed, Ferretry starts empty. Your data is safe: run the back line again.',
+      '- GitHub answers a computer only so often in an hour. If it does not answer, the line says so and changes nothing: try again in an hour.',
+      '- A shell of su, sudo or cron cannot reach the service Ferretry runs in; the line refuses there. Log in as yourself, for example over SSH.',
+      '- **Update to a newer commit of the branch:** one line that makes a copy first, see [Going back to an older build](#going-back-to-an-older-build).',
       'Your folder is somewhere else: run `export FY_HOME=<that folder>` first.',
       'Linux only. On a Mac the script refuses.',
     ])
