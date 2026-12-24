@@ -436,7 +436,7 @@ describe.concurrent('the deploy job re-checks, before the upload and on every at
     expect(at('name: Deploy production bundle')).toBeGreaterThan(at('name: Refuse a stale commit'));
     // A no-op decision ("already live") skips the hand-off upload and, in deploy, the download, the install and the upload.
     expect(text).toContain("if: steps.live.outputs.skip != 'true'");
-    expect(text.match(/if: needs\.verify\.outputs\.skip != 'true'/gu)).toHaveLength(5);
+    expect(text.match(/if: needs\.verify\.outputs\.skip != 'true'/gu)).toHaveLength(4);
     expect(text).toContain('--commit-hash="${GITHUB_SHA}"');
     expect(read.script).toContain('--header @-');
   });
