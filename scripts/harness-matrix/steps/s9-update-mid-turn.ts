@@ -247,7 +247,11 @@ const makeStep9 = (v: Variant): StepDef => ({
     // a ferret's pane has no state home: when the run file is gone it dials the well-known port, where ANOTHER daemon on this server
     // (a second Ferretry) answers "unauthorized" in milliseconds. That is the rig's server, not the build: said as RIG, never as red.
     const foreignOn7457 = samples.some(x => /port 7457 \d{3}/u.test(x.s));
-    const wordSaid = refused.length > 0;
+    // the word alone is excused, never a different refusal beside it (a real fault shows as another error text: "Asks … differs between fy and the daemon")
+    const otherRefusals = requests
+      .flatMap(r => r.results)
+      .filter(x => x.error && !/unauthori[sz]ed/iu.test(x.text)).length;
+    const wordSaid = refused.length > 0 && otherRefusals === 0;
     // only a pane that really has no FY_HOME is excused: a build that puts FY_HOME into the pane carries the cure, and the word is then red
     // even with a foreign daemon on the port (the cure's own proof); a pane that could not be read is never excused
     const paneKnown = paneEnv.startsWith('claude pid');
