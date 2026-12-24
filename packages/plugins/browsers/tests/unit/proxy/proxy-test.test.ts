@@ -98,6 +98,12 @@ describe('testing the browser proxy', () => {
 });
 
 describe('reading what the network said', () => {
+  // A resolver that fails answers with its own code, not the socket's: the name was not found all the same.
+  for (const code of ['ESERVFAIL', 'EREFUSED', 'ENODATA', 'ETIMEOUT'])
+    it(`reads the resolver's ${code} as a name that could not be looked up`, () => {
+      should(classifyNetworkError({ code })).equal('dns');
+    });
+
   it('classifies socket errors by their code', () => {
     should(classifyNetworkError({ code: 'ENOTFOUND' })).equal('dns');
     should(classifyNetworkError({ code: 'EAI_AGAIN' })).equal('dns');
