@@ -112,11 +112,18 @@ export class CommandPackageManagers implements IPackageManagerPort {
     element: string,
   ): Promise<NixBranchFollow | { readonly failure: string } | undefined> {
     try {
-      const entry = await this.#profileEntry(element);
+      // The profile link is found once and given to every profile call that follows: list, upgrade and rollback.
+      const link = await this.#profileLink();
+      const entry = await this.#profileEntry(element, link);
       // An element that cannot be read cannot be judged either way: that is a refusal, never a fall through.
       if ('failure' in entry) return { failure: `${entry.failure}; refusing to update` };
       const branch = branchSource(entry.originalUrl, flake);
       if (branch === undefined) return undefined;
+      if (link === undefined)
+        return {
+          failure:
+            'could not find the Nix profile link (~/.nix-profile), so a branch install cannot be updated and undone safely; refusing to update',
+        };
       const held = lockedRevision(entry.url, branch);
       if (held === undefined) return { failure: 'could not read the revision this Nix profile element holds' };
       return {
@@ -200,8 +207,10 @@ export class CommandPackageManagers implements IPackageManagerPort {
       entry.originalUrl === target.source &&
       entry.attrPath === profile.attribute &&
       entry.priority === profile.priority;
+    const link = await this.#profileLink();
+    if (link === undefined) return failed('could not find the Nix profile link (~/.nix-profile); nothing was changed');
     const readEntry = async (): Promise<ProfileEntry | undefined> => {
-      const read = await this.#profileEntry(element).catch(() => undefined);
+      const read = await this.#profileEntry(element, link).catch(() => undefined);
       return read === undefined || 'failure' in read ? undefined : read;
     };
     // Right before the move: the entry must still be exactly the one that was judged.
@@ -210,14 +219,16 @@ export class CommandPackageManagers implements IPackageManagerPort {
       return failed(
         'the Nix profile element is not the one that was judged any more (its source, attribute, priority or revision changed, or it cannot be read); nothing was changed. Run the update again',
       );
-    const first = await this.#generation();
+    const first = await this.#generation(link);
     if (first === undefined)
       return failed(
         'could not read the number of the current Nix profile generation, so the update could not be undone; nothing was changed',
       );
     // One `nix profile upgrade` is ONE new generation and keeps the element's source, attribute and priority by itself.
-    const upgraded = await this.#nix(['profile', 'upgrade', '--refresh'], element, observer);
-    const second = await this.#generation();
+    const upgraded = await this.#nix(['profile', 'upgrade', '--profile', link, '--refresh'], element, observer);
+    // The new generation is whatever number stands there NOW: Nix numbers after the highest that exists, so it is not
+    // `first + 1` after a way back (8 back to 7, then the next move makes 9).
+    const second = await this.#generation(link);
     if (upgraded.code !== 0) {
       const said =
         second === first
@@ -227,7 +238,8 @@ export class CommandPackageManagers implements IPackageManagerPort {
     }
     const after = await readEntry();
     const holds = after !== undefined && judged(after) && lockedRevision(after.url, branch) === branch.revision;
-    if (holds && second === first + 1) return { ...upgraded, generation: { before: first, after: second } };
+    if (holds && second !== undefined && second > first)
+      return { ...upgraded, generation: { before: first, after: second } };
     if (second === first)
       return failed(
         `nix profile upgrade did not move ${element}: it still holds ${shortRevision(lockedRevision(after?.url, branch) ?? branch.held)}, not ${shortRevision(branch.revision)} of ${branch.ref}; nothing was changed`,
@@ -235,9 +247,9 @@ export class CommandPackageManagers implements IPackageManagerPort {
     const saw =
       after === undefined ? 'an entry that cannot be read' : shortRevision(lockedRevision(after.url, branch) ?? '?');
     const wrong = `nix profile upgrade left ${element} at ${saw}, not the judged ${shortRevision(branch.revision)} of ${branch.ref} (the branch may have moved meanwhile)`;
-    if (second !== first + 1)
+    if (second === undefined || second < first)
       return failed(
-        `${wrong}; the profile is at generation ${shown(second)} (it was ${String(first)}), which is not exactly the one this update made, so it was NOT rolled back: read nix profile history`,
+        `${wrong}; the profile is at generation ${shown(second)} (it was ${String(first)}), which cannot be told to be the one this update made, so it was NOT rolled back: read nix profile history`,
       );
     const back = await this.nixBranchRollback({ before: first, after: second });
     return failed(
@@ -248,14 +260,15 @@ export class CommandPackageManagers implements IPackageManagerPort {
   }
 
   async nixBranchRollback(generation: NixGeneration): Promise<CommandOutcome> {
-    const present = await this.#generation();
+    const link = await this.#profileLink();
+    const present = link === undefined ? undefined : await this.#generation(link);
     if (present !== generation.after)
       return {
         code: 1,
         stdout: '',
         stderr: `the profile is at generation ${shown(present)}, not ${String(generation.after)}, which is the one this update made; it was not rolled back`,
       };
-    return this.run([...NIX, 'profile', 'rollback', '--to', String(generation.before)]);
+    return this.run([...NIX, 'profile', 'rollback', '--profile', link ?? '', '--to', String(generation.before)]);
   }
 
   brewUpgrade(cask: string, observer?: UpdateObserver): Promise<CommandOutcome> {
@@ -309,8 +322,14 @@ export class CommandPackageManagers implements IPackageManagerPort {
   }
 
   /** The profile element's own record: its source, its lock and the attribute and priority it was installed with. */
-  async #profileEntry(element: string): Promise<ProfileEntry | { readonly failure: string }> {
-    const listed = await this.run([...NIX, 'profile', 'list', '--json']);
+  async #profileEntry(element: string, link?: string): Promise<ProfileEntry | { readonly failure: string }> {
+    const listed = await this.run([
+      ...NIX,
+      'profile',
+      'list',
+      '--json',
+      ...(link === undefined ? [] : ['--profile', link]),
+    ]);
     if (listed.code !== 0) return { failure: 'could not read the Nix profile source' };
     const entrySchema = z.object({
       originalUrl: z.string(),
@@ -360,23 +379,33 @@ export class CommandPackageManagers implements IPackageManagerPort {
     return parsed.data;
   }
 
+  #link: Promise<string | undefined> | undefined;
+
   /**
-   * The number of the profile generation now in force, read from the profile's own links
-   * (`~/.nix-profile` → `…/profile` → `profile-<n>-link`); `undefined` when they cannot be read.
+   * The profile link this user's `~/.nix-profile` points at (`…/profiles/profile`), found ONCE. Every profile call of a
+   * branch update names it with `--profile`, so list, upgrade and rollback cannot act on different profiles.
    */
-  async #generation(): Promise<number | undefined> {
-    const home = this.options.homeDirectory;
+  #profileLink(): Promise<string | undefined> {
+    this.#link ??= this.#findProfileLink();
+    return this.#link;
+  }
+
+  async #findProfileLink(): Promise<string | undefined> {
+    const home = this.options.homeDirectory?.replace(/\/+$/u, '');
     if (home === undefined) return undefined;
-    let link = `${home.replace(/\/+$/u, '')}/.nix-profile`;
-    for (let hop = 0; hop < 4; hop += 1) {
-      const read = await this.run(['readlink', link]);
-      const target = read.stdout.trim();
-      if (read.code !== 0 || target === '') return undefined;
-      const number = /(?:^|\/)profile-(\d+)-link$/u.exec(target)?.[1];
-      if (number !== undefined) return Number(number);
-      link = target.startsWith('/') ? target : `${link.slice(0, link.lastIndexOf('/') + 1)}${target}`;
-    }
-    return undefined;
+    const read = await this.run(['readlink', `${home}/.nix-profile`]);
+    const target = read.stdout.trim();
+    if (read.code !== 0 || target === '') return undefined;
+    const link = target.startsWith('/') ? target : `${home}/${target}`;
+    // It is the profile link when it points at a numbered generation.
+    return (await this.#generation(link)) === undefined ? undefined : link;
+  }
+
+  /** The number of the generation a profile link points at (`profile-<n>-link`); `undefined` when it cannot be read. */
+  async #generation(link: string): Promise<number | undefined> {
+    const read = await this.run(['readlink', link]);
+    const number = /(?:^|\/)profile-(\d+)-link$/u.exec(read.stdout.trim())?.[1];
+    return read.code === 0 && number !== undefined ? Number(number) : undefined;
   }
 
   async #nix(verb: readonly string[], target: string, observer: UpdateObserver | undefined): Promise<CommandOutcome> {

@@ -1,4 +1,6 @@
 /** Production composition copied from today's bin/program.ts: package managers, verified releases and lifecycle. */
+import { realpathSync } from 'node:fs';
+import { readlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { createInterface } from 'node:readline/promises';
@@ -11,6 +13,7 @@ import { DirectSupervisor, LaunchdSupervisor, SystemdSupervisor } from '../../li
 import type { Environment } from '../../lib/credential.ts';
 import { daemonRunPath, explicitHome } from '../../lib/home.ts';
 import { parseDaemonRun, resolveDaemonUrl } from '../../lib/address.ts';
+import { programRoot } from '../../lib/update/branch-follow.ts';
 import { UpdateLifecycle } from '../../lib/update/lifecycle.ts';
 import type { IDaemonUpdateViewPort } from '../../lib/update/ports.ts';
 import { NixProfileSwitch } from '../../lib/update/profile-switch.ts';
@@ -125,6 +128,15 @@ export function buildUpdateMachine(
       await readHomePort(inputs.home),
       explicitHome(environment, inputs.home, inputs.clientName),
     );
+  const ownHealth = async () => {
+    try {
+      const response = await fetch(`${await ownUrl()}/healthz`, { signal: AbortSignal.timeout(3_000) });
+      if (!response.ok) return undefined;
+      return ServingSchema.parse(await response.json());
+    } catch {
+      return undefined;
+    }
+  };
   const lifecycle = new UpdateLifecycle({
     layout,
     service,
@@ -145,11 +157,20 @@ export function buildUpdateMachine(
     executable,
     verifyIsolated: (path, version, timeoutMs) =>
       verifyIsolatedDaemon(path, version, timeoutMs, environment.PATH ?? ''),
-    health: async () => {
+    health: ownHealth,
+    // The program a path resolves into, and the one the serving process runs (Linux only: `/proc/<pid>/exe`).
+    program: path => {
       try {
-        const response = await fetch(`${await ownUrl()}/healthz`, { signal: AbortSignal.timeout(3_000) });
-        if (!response.ok) return undefined;
-        return ServingSchema.parse(await response.json());
+        return programRoot(realpathSync(path));
+      } catch {
+        return undefined;
+      }
+    },
+    servingProgram: async () => {
+      if ((inputs.platform ?? process.platform) !== 'linux') return undefined;
+      try {
+        const serving = await ownHealth();
+        return serving === undefined ? undefined : programRoot(await readlink(`/proc/${String(serving.pid)}/exe`));
       } catch {
         return undefined;
       }

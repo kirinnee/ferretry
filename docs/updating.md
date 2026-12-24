@@ -190,7 +190,9 @@ source change.
 **An install that follows a branch.** `nix profile install github:kirinnee/ferretry/rebuild/preview#v5`
 follows the branch `rebuild/preview`; so does `nix profile install 'git+https://github.com/kirinnee/ferretry?ref=rebuild/preview#v5'`.
 Both ways of naming our own repository are read from the profile element's own source, and a slash in the
-branch name is fine (a `refs/heads/` start is dropped). Version numbers cannot tell such an install what is
+branch name is fine (a `refs/heads/` start is dropped). Nix stores the slash encoded in the first form
+(`github:kirinnee/ferretry/rebuild%2Fpreview`), so the branch is read decoded; the element's source is compared
+exactly as Nix gives it. Version numbers cannot tell such an install what is
 new: the branch can hold a new build under the same `5.0.0`. So `fy update` (the same command as
 `fy daemon update`) compares revisions and never asks the release list:
 
@@ -199,28 +201,39 @@ new: the branch can hold a new build under the same `5.0.0`. So `fy update` (the
    a pin and is refused. No git, or no answer: one sentence and nothing changes. It asks no GitHub API, so
    it has no rate limit.
 2. **Same revision as the entry holds.** The update says `up to date with <branch> (<short commit>)`, and
-   changes nothing. One check first: the running daemon must be that build. The daemon says its build
-   (the commit time, `build` of `GET /v1/health`); the commit's own time is read with
-   `nix flake metadata --json <immutable reference>`. If they differ (somebody ran `nix profile upgrade` by hand, or
-   an update stopped before its restart) the update asks, restarts, and proves a new process of that build.
-   If either time cannot be read it says so in one sentence and names `fy daemon restart`.
+   changes nothing. One check first: the running daemon must be the program the profile holds. **The identity is the
+   program file, not a time**: the installed `fyd` is resolved to its store package, and on Linux the serving
+   process's `/proc/<pid>/exe` must be in the same package (the store package, not the file, because `fyd` may be a
+   wrapper that runs another file of the same package). If they differ (somebody ran `nix profile upgrade` by hand,
+   or an update stopped before its restart) the update asks, restarts, and proves a new process of that program.
+   **Where `/proc` cannot be read (macOS)** it falls back to the version and the build time (`build` of
+   `GET /v1/health`, against the commit's own time from `nix flake metadata --json <immutable reference>`); that is
+   weaker, since two commits can share a second and `#preview` and `#v5` of one commit report the same time. If
+   neither can be read the result is **not a success**: one sentence, and `fy daemon restart` named. An installed
+   daemon of an **older major** than the one that runs is refused before any restart, `--major` or not.
 3. **Another revision: build first.** `nix build --no-link --print-out-paths <immutable reference>#<attribute>`,
    then `<out>/bin/fyd --version`, all before the profile is touched. A build that fails, or a version that cannot be
    read, changes nothing. A newer major is refused as always (`--major` allows it). An **older** major is
    refused whatever you pass: such a machine never moves back to version 4.
 4. **The usual questions** (`--yes`, `--when-idle`, a running turn).
-5. **The move.** The profile generation number is remembered (read from the profile's own links; if they cannot
-   be read the update refuses before moving). Right before the move the entry is read again: its source,
+5. **The move.** The profile link (`~/.nix-profile`, found once) is given as `--profile <link>` to every
+   `nix profile` call of the update (list, upgrade, rollback), so they cannot act on different profiles. The profile
+   generation number is remembered (read from that link; if it cannot be read the update refuses before moving). If
+   the daemon that serves is not the program the profile holds now, the update refuses and names
+   `fy daemon restart` (reconcile first), so a way back always has one program to return to. Right before the move the entry is read again: its source,
    attribute, priority and held revision must still be the judged ones, else the update refuses. Then one
    `nix profile upgrade --refresh <element>` (Nix keeps its branch source, attribute and priority, so the next update
-   works the same way). Afterwards the entry must hold exactly the judged revision, in exactly the next generation.
-   If not, the update goes back with `nix profile rollback --to <remembered generation>`, and only while the profile is
-   still the generation this update made. Anything else (another operation moved the profile too) is only told, never
+   works the same way). Afterwards the entry must hold exactly the judged revision, in the generation that
+   stands there now (larger than the remembered one; Nix numbers after the highest that exists, so after a rollback
+   from 8 to 7 the next move makes 9, not 8). If not, the update goes back with
+   `nix profile rollback --profile <link> --to <remembered generation>`, and only while the profile is still the
+   generation this update made. Anything else (another operation moved the profile too) is only told, never
    rolled back. A way back that fails says so and names the command. The words never claim "nothing changed" then.
-6. **Restart and proof.** A **new serving process** (the `pid` of `/healthz`) of the **judged build** (its `build`
-   equals the commit time of the judged revision), reporting the judged version. Equal version numbers before and
-   after cannot fool it. A failure after the switch rolls the profile back the same careful way and restarts the old
-   daemon, which must serve its own build again.
+6. **Restart and proof.** A **new serving process** (the `pid` of `/healthz`) running the **program the
+   profile now holds** (on Linux `/proc/<pid>/exe`; elsewhere its `build` equals the commit time of the judged
+   revision), reporting the judged version. Equal version numbers before and after cannot fool it. A failure after the
+   switch rolls the profile back the same careful way and restarts the old daemon, and **the program the profile
+   held before the move** (remembered before it) must serve again, not whatever happened to run.
 
 An entry that cannot be read is a refusal with a sentence, never a fall through to the release list.
 `--check` says which of the cases it found, builds nothing and changes nothing. Tags, forks, sources with a query

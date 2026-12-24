@@ -295,8 +295,11 @@ describe('the words of each page', () => {
     // `fy update` moves a branch install by revision; the nix line is the second way, for an older fy, with no fixed name.
     expect(stop.command).toBe('fy update');
     expect(stop.why).not.toContain('already up to date');
-    expect(stop.next).toContain('nix profile upgrade --refresh <name> && fy daemon restart');
-    expect(stop.next).toContain('nix profile list');
+    expect(stop.next).toContain('If this machine was installed from a branch with Nix and its fy is older');
+    expect(stop.next).toContain(
+      'nix profile upgrade --refresh <the name nix profile list shows>, then fy daemon restart',
+    );
+    expect(stop.next).toContain('does not check major versions');
     expect(stop.next).not.toContain('preview');
     expect(stop.primary.action).toBe('reload');
     expect(stop.reference).toBe(
@@ -319,7 +322,10 @@ describe('the words of each page', () => {
   test('a machine older on the same version is told `fy update`, with the nix line as the second way for an older fy', () => {
     const same = describeStop({ kind: 'needs-update', machine: 'laptop', sameVersion: '5.0.0' });
     expect(same.command).toBe('fy update');
-    expect(same.next).toContain('nix profile upgrade --refresh <name> && fy daemon restart');
+    expect(same.next).toContain('installed from a branch with Nix');
+    expect(same.next).toContain(
+      'nix profile upgrade --refresh <the name nix profile list shows>, then fy daemon restart',
+    );
     const plain = describeStop({ kind: 'needs-update', machine: 'laptop' });
     expect(plain.command).toBe('fy update');
     expect(plain.next).toBeUndefined();

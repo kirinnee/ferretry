@@ -29,6 +29,10 @@ export interface UpdateLifecycleDeps {
   health(): Promise<LocalUpdateHealth | undefined>;
   /** The commit time the serving daemon says it was built from; `undefined` when it does not answer or does not say. */
   build?(): Promise<number | undefined>;
+  /** The program a path stands for (see `IUpdateLifecyclePort.programOf`). */
+  program?(path: string): string | undefined;
+  /** The program the serving process runs; `undefined` where it cannot be read. */
+  servingProgram?(): Promise<string | undefined>;
   verifyIsolated(path: string, version: string, timeoutMs: number): Promise<void>;
 }
 
@@ -48,6 +52,12 @@ export class UpdateLifecycle implements IUpdateLifecyclePort {
   }
   async servingBuild(): Promise<number | undefined> {
     return await this.deps.build?.();
+  }
+  programOf(path: string): string | undefined {
+    return this.deps.program?.(path);
+  }
+  async servingProgram(): Promise<string | undefined> {
+    return await this.deps.servingProgram?.();
   }
   async verifyIsolated(path: string, version: string, timeoutMs: number): Promise<void> {
     await this.deps.verifyIsolated(path, version, timeoutMs);

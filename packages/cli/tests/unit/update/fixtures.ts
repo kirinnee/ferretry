@@ -115,6 +115,12 @@ export class FakeHost {
   runningBuild: number | undefined;
   /** The commit time of the executable the definition now names: what the next restart serves. */
   installedBuild: number | undefined;
+  /** The program (store package) the definition's executable resolves into; `undefined` where it cannot be read (macOS). */
+  installedProgram: string | undefined;
+  /** The program the serving process runs; `undefined` where it cannot be read. */
+  runningProgram: string | undefined;
+  /** A restart that brings up another program than the installed one (a daemon started from elsewhere). */
+  restartProgram: string | undefined;
   readonly trail: string[] = [];
 
   constructor(daemonPath: string, version: string, running: boolean) {
@@ -133,6 +139,7 @@ export class FakeHost {
     this.pid += 1;
     this.running = this.serveOnce.length > 0 ? this.serveOnce.shift() : this.versions.get(this.definition);
     this.runningBuild = this.installedBuild;
+    this.runningProgram = this.restartProgram ?? this.installedProgram;
   }
 }
 
@@ -156,6 +163,8 @@ export class FakePackages implements IPackageManagerPort {
   buildFailure: string | undefined;
   /** The commit time of the judged revision (and of the held one, when that is asked): `undefined` when unreadable. */
   commitTime: number | undefined = 2_000;
+  /** The program a move installs; `undefined` leaves the program as it was. */
+  moveProgram: string | undefined;
   /** A move that leaves the old executable named: the restart serves the old build again. */
   moveKeepsBuild = false;
   /** What the move says when it fails (the adapter's own sentence), when it does. */
@@ -164,6 +173,7 @@ export class FakePackages implements IPackageManagerPort {
   generation: NixGeneration = { before: 7, after: 8 };
   /** The build the profile held before a move, for the way back. */
   #priorBuild: number | undefined;
+  #priorProgram: string | undefined;
 
   constructor(
     private readonly host: FakeHost,
@@ -185,6 +195,7 @@ export class FakePackages implements IPackageManagerPort {
 
   #upgrade(): void {
     this.#priorBuild = this.host.installedBuild;
+    this.#priorProgram = this.host.installedProgram;
     this.#previous = this.host.versions.get(this.daemonPath);
     if (this.upgradeTo !== undefined) this.host.versions.set(this.daemonPath, this.upgradeTo);
   }
@@ -250,6 +261,7 @@ export class FakePackages implements IPackageManagerPort {
     return this.#ran(`nix-branch-upgrade:${element}`, () => {
       this.#upgrade();
       if (!this.moveKeepsBuild) this.host.installedBuild = this.commitTime;
+      if (this.moveProgram !== undefined) this.host.installedProgram = this.moveProgram;
     }).then(outcome => ({ ...outcome, generation: this.generation }));
   }
 
@@ -275,6 +287,7 @@ export class FakePackages implements IPackageManagerPort {
     return this.#ran('nix-rollback', () => {
       this.host.versions.set(this.daemonPath, this.#previous);
       this.host.installedBuild = this.#priorBuild;
+      this.host.installedProgram = this.#priorProgram;
     });
   }
 
@@ -407,6 +420,14 @@ export class FakeLifecycle implements IUpdateLifecyclePort {
 
   servingBuild(): Promise<number | undefined> {
     return Promise.resolve(this.host.running === undefined ? undefined : this.host.runningBuild);
+  }
+
+  programOf(): string | undefined {
+    return this.host.installedProgram;
+  }
+
+  servingProgram(): Promise<string | undefined> {
+    return Promise.resolve(this.host.running === undefined ? undefined : this.host.runningProgram);
   }
 
   probe(): Promise<(Health & { readonly pid?: number }) | undefined> {

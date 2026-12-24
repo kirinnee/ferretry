@@ -24,7 +24,17 @@ const slugOf = (repository: string): string => repository.replace(/^github:/u, '
 /** The git form's repository part for a product flake `github:<owner>/<repo>`. */
 const gitBase = (repository: string): string => `git+https://github.com/${slugOf(repository)}`;
 
-function isBranch(ref: string): boolean {
+/** Nix writes a slash in a branch as `%2F` in the source it records; the branch is the decoded name. */
+function decoded(written: string): string | undefined {
+  try {
+    return decodeURIComponent(written);
+  } catch {
+    return undefined;
+  }
+}
+
+function isBranch(ref: string | undefined): ref is string {
+  if (ref === undefined || ref.startsWith('refs/')) return false;
   if (!BRANCH_NAME.test(ref) || ref.includes('..')) return false;
   return !/^[a-f0-9]{40}$/u.test(ref) && !VERSION_TAG.test(ref);
 }
@@ -42,14 +52,14 @@ function isBranch(ref: string): boolean {
  */
 export function branchSource(source: string, repository: string): BranchSource | undefined {
   if (source.startsWith(`${repository}/`)) {
-    const ref = source.slice(repository.length + 1);
+    const ref = decoded(source.slice(repository.length + 1));
     return isBranch(ref) ? { kind: 'github', base: repository, ref } : undefined;
   }
   const base = gitBase(repository);
   for (const repo of [base, `${base}.git`]) {
     if (!source.startsWith(`${repo}?ref=`)) continue;
-    const written = source.slice(repo.length + '?ref='.length);
-    const ref = written.startsWith('refs/heads/') ? written.slice('refs/heads/'.length) : written;
+    const written = decoded(source.slice(repo.length + '?ref='.length));
+    const ref = written?.startsWith('refs/heads/') === true ? written.slice('refs/heads/'.length) : written;
     return isBranch(ref) ? { kind: 'git', base: repo, ref } : undefined;
   }
   return undefined;
@@ -93,6 +103,9 @@ export function lockedRevision(
     .find(rev => rev !== undefined);
   return found;
 }
+
+/** The program a path stands for: the Nix store package it lives in (a wrapper and what it runs are one package), else the path. */
+export const programRoot = (path: string): string => /^\/nix\/store\/[^/]+/u.exec(path)?.[0] ?? path;
 
 /** A revision as a person reads it: the first seven characters. */
 export const shortRevision = (revision: string): string => revision.slice(0, 7);

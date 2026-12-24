@@ -196,6 +196,13 @@ export interface IUpdateLifecyclePort {
    * launchd job with no `ProcessType` is throttled by macOS — or `undefined` when it does not.
    */
   staleDefinition(): Promise<string | undefined>;
+  /**
+   * The program a path stands for: the Nix store package it resolves into, else the resolved file. `undefined` when it
+   * cannot be resolved.
+   */
+  programOf(path: string): string | undefined;
+  /** The program the serving process runs (on Linux its `/proc/<pid>/exe`); `undefined` where that cannot be read. */
+  servingProgram(): Promise<string | undefined>;
   /** The commit time the serving daemon was built from (`build` of `GET /v1/health`), or `undefined` when it does not say. */
   servingBuild(): Promise<number | undefined>;
   /**

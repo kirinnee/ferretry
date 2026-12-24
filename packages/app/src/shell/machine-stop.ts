@@ -78,13 +78,14 @@ export interface MachineStop {
 }
 
 /**
- * The second way for a machine on the same version number but an older build. `fy update` does it for an install that
- * follows a branch (it compares revisions), but an OLDER fy on that machine still answers "already up to date" on equal
- * versions, and this app also talks to such machines. The entry is named as `nix profile list` shows it (it comes from
- * the attribute the machine was installed with, e.g. `#v5`), never a name fixed here.
+ * The second way, only for a machine that follows a branch with Nix. `fy update` does it there (it compares revisions),
+ * but an OLDER fy on that machine still answers "already up to date" on equal versions, and this app also talks to such
+ * machines. The page cannot know how the machine was installed, so the line is a CONDITION, never offered as a plain
+ * install's fix. The entry is named as `nix profile list` shows it (it comes from the attribute the machine was
+ * installed with, e.g. `#v5`), never a name fixed here. That route does not check major versions, and says so.
  */
 const NIX_SECOND_WAY =
-  'If that machine\u2019s fy is older and says it is already up to date, run this instead: nix profile upgrade --refresh <name> && fy daemon restart. Use the name that nix profile list shows for the Ferretry entry.';
+  'If this machine was installed from a branch with Nix and its fy is older (it says it is already up to date), run nix profile upgrade --refresh <the name nix profile list shows>, then fy daemon restart. That older route does not check major versions.';
 
 const the = (machine: string | undefined): string => machine ?? 'that machine';
 
