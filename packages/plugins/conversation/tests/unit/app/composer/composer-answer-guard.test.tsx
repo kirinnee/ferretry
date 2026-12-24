@@ -1,0 +1,131 @@
+/**
+ * The ONE guard of a message box while an answer that carries files is on its way: taken at once by the press, bound to this mounted box,
+ * the whole box stands still, ordinary Send finds it taken (and the other way round), and it is given back. Over the REAL composer.
+ */
+
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { composerMarksOf, composerQuoteTarget, setComposerMarks, writeMdComposePref } from '@ferretry/app';
+import { ensureDom, render, run } from '@ferretry/app/testing';
+import type { ReactTestRenderer } from 'react-test-renderer';
+import { Composer, type ComposerProps } from '../../../../app/composer/composer.tsx';
+import { fileIdOfEntry } from '../../../../app/composer/composer-shared-items.ts';
+import { daemonConnection } from '../../../../app/composer/seam.ts';
+
+ensureDom();
+
+beforeEach(() => writeMdComposePref('off'));
+afterEach(() => writeMdComposePref('on'));
+
+const renderers: ReactTestRenderer[] = [];
+afterEach(() => {
+  run(() => {
+    for (const renderer of renderers.splice(0)) renderer.unmount();
+  });
+});
+
+const daemon = daemonConnection('daemon-guard');
+const FERRET = 'session-guard';
+const scope = { daemonId: daemon.daemonId, ferretId: FERRET };
+
+const mount = (props: Partial<ComposerProps> = {}) => {
+  const sends: unknown[] = [];
+  const api = {
+    send: (...args: unknown[]) => {
+      sends.push(args);
+      return new Promise(() => undefined);
+    },
+  } as never;
+  const view = render(<Composer api={api} daemon={daemon} ferretId={FERRET} {...props} />, {
+    createNodeMock: node => (node.type === 'textarea' ? { value: '', style: {}, focus: () => undefined } : null),
+  });
+  renderers.push(view);
+  return { view, sends };
+};
+
+const textarea = (view: ReactTestRenderer) => view.root.findByType('textarea');
+const type = (view: ReactTestRenderer, value: string): void => {
+  run(() =>
+    textarea(view).props.onChange({
+      currentTarget: { value, selectionStart: value.length, selectionEnd: value.length },
+    }),
+  );
+};
+/** `run` returns nothing: the value a call gives is carried out through a variable. */
+const taking = <T,>(call: () => T): T => {
+  let value: T | undefined;
+  run(() => {
+    value = call();
+  });
+  return value as T;
+};
+const target = () => {
+  const found = composerQuoteTarget(scope);
+  if (found === null) throw new Error('no composer is registered for the scope');
+  return found;
+};
+
+describe('the box guard of an answer with files, over the real composer', () => {
+  test('taken at once: the box stands still, says so, refuses a second taker, and is given back', () => {
+    const { view } = mount();
+    const first = taking(() => target().grab?.(files => `Sending your answer with ${files} files…`));
+    expect(first).toMatchObject({ ok: true });
+    expect(textarea(view).props.disabled).toBe(true);
+    expect(JSON.stringify(view.toJSON())).toContain('Sending your answer with 0 files…');
+    expect(taking(() => target().grab?.(() => 'x'))).toMatchObject({ ok: false });
+    // the answer's own words may still be cleared by the page, but nothing else of the box moves
+    run(() => target().free?.());
+    expect(textarea(view).props.disabled).toBeFalsy();
+    expect(taking(() => target().grab?.(() => 'again'))).toMatchObject({ ok: true });
+  });
+
+  test('ordinary Send finds the guard taken and sends nothing', () => {
+    const { view, sends } = mount();
+    type(view, 'a message');
+    run(() => target().grab?.(() => 'Sending your answer…'));
+    const send = view.root.findAll(node => node.type === 'button' && String(node.props.title ?? '').startsWith('Send'));
+    for (const button of send) expect(button.props.disabled).toBe(true);
+    expect(sends).toEqual([]);
+  });
+
+  test('a box that is itself sending a message refuses the guard with a sentence', async () => {
+    const { view, sends } = mount();
+    type(view, 'a message');
+    await run(async () => view.root.findByType('form').props.onSubmit({ preventDefault: () => undefined }));
+    await run(async () => {
+      for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+    });
+    expect(sends.length).toBeGreaterThan(0);
+    const refused = taking(() => target().grab?.(() => 'x'));
+    expect(refused).toMatchObject({ ok: false });
+  });
+
+  test('once unmounted the box confirms nothing and shows no files (an unmounted box is never the same box)', () => {
+    const { view } = mount();
+    const handle = target();
+    run(() => handle.grab?.(() => 'x'));
+    run(() => view.unmount());
+    expect(handle.same?.([])).toBe(false);
+  });
+});
+
+describe('a file named in a recorded answer is marked by its stable id, and the mark waits for the box', () => {
+  test('a shared (remote) chip has no view: its id comes from the shared id, a local one from its view', () => {
+    const remote = { localId: 'shared:att_remote', file: new File([], 'a.png'), status: 'ready' as const };
+    const local = { localId: 'x1', file: new File([], 'b.png'), status: 'ready' as const, view: { id: 'att_local' } };
+    expect(fileIdOfEntry(remote as never)).toBe('att_remote');
+    expect(fileIdOfEntry(local as never)).toBe('att_local');
+    expect(
+      fileIdOfEntry({ localId: 'uploading:0:x:b.png', file: new File([], 'c.png'), status: 'uploading' } as never),
+    ).toBeUndefined();
+  });
+
+  test('a mark asked for BEFORE the box mounted (a lazy composer) is still there when it does, and nothing is removed by it', () => {
+    const asked = { daemonId: daemon.daemonId, ferretId: 'session-lazy' };
+    setComposerMarks(asked, ['att_remote'], 'went with your last answer');
+    expect(composerMarksOf(asked).get('att_remote')).toBe('went with your last answer');
+    const { view } = mount();
+    // another item's box never wears it
+    expect(composerMarksOf(scope).size).toBe(0);
+    expect(JSON.stringify(view.toJSON())).not.toContain('went with your last answer');
+  });
+});

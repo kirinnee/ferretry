@@ -529,7 +529,8 @@ export function Composer({
   const [held, setHeld] = useState<string | null>(null);
   const heldRef = useRef(false);
   const alive = useRef(true);
-  useEffect(() => {
+  // A LAYOUT effect: the box is gone the instant it unmounts, so nothing that still holds this guard acts on it afterwards.
+  useLayoutEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
