@@ -1,0 +1,293 @@
+/**
+ * WHAT HE TYPED OR PICKED FOR A QUESTION THAT WAS THEN REWORDED, in a LONG form, on a page that closed, and in the earlier rounds: a pick is as
+ * safe as a text, a body reworded twice loses neither text, the closed page shows what was left, and one Remove of an earlier round takes only
+ * that round's entry. Made-up content.
+ */
+
+import { afterEach, describe, expect, it } from 'bun:test';
+import { ensureDom, type Mounted } from '@ferretry/app/testing';
+import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
+import { wordsOf } from '../../../../app/features/agenda/item/item-sections.tsx';
+import { flushKept, KEPT_STORAGE_KEY } from '../../../../app/hooks/use-kept.ts';
+import { type FormField, keepForm } from '../../../../app/lib/form-values.ts';
+import { askWorld, full } from '../../../support/app/ask-world.ts';
+import { click, mountShell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
+
+ensureDom();
+
+let mounted: Mounted | null = null;
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = null;
+  globalThis.localStorage.clear();
+});
+
+const FIELDS = (colour = 'The colour'): readonly FormField[] => [
+  { id: 'colour', type: 'one', label: colour, options: [{ label: 'Red' }, { label: 'Blue' }] },
+  { id: 'note', type: 'text', label: 'A note' },
+];
+const section = (id: string, title: string, body: string) => ({ id, title, body });
+const SECTIONS = (colourBody = 'Pick a colour for the gate.', noteBody = 'Anything to add?') => [
+  section('colour', 'The colour', colourBody),
+  section('note', 'A note', noteBody),
+];
+const page = (sections: ReturnType<typeof SECTIONS>) => ({
+  type: 'long-form',
+  need: 'Answer what you like.',
+  leftOut: [],
+  tabs: [],
+  sections,
+  ticks: { round: 1, done: {} },
+});
+const longRound = (
+  state: 'open' | 'answered',
+  fields: readonly FormField[],
+  sections: ReturnType<typeof SECTIONS>,
+  rounds = 1,
+) => ({
+  id: 'A9',
+  etag: state === 'open' ? 'etag-1' : 'etag-2',
+  state,
+  waiting: 'owner',
+  topic: 'A7',
+  agenda: {
+    title: 'The gate',
+    topic: 'A7',
+    premise: 'A few questions about the gate.',
+    context: '',
+    whereWeAre: 'Waiting for your thoughts.',
+    links: { tasks: [], artifacts: [] },
+    rounds: Array.from({ length: rounds }, () => ({ action: { type: 'form', fields } })),
+  },
+  action: { type: 'form', fields },
+  page: page(sections),
+});
+const open = async (agenda: unknown, state: 'open' | 'answered' = 'open'): Promise<HTMLElement> => {
+  const world = askWorld();
+  world.daemon.asks.A9 = full(9, {
+    type: 'agenda',
+    state,
+    from: undefined,
+    about: { kind: 'machine' },
+    raiser: 'board',
+  });
+  world.daemon.agendas.A9 = agenda;
+  const table = tableOf(world);
+  mounted = await mountShell(<AskPage ask="A9" onBack={() => {}} runtime={table.runtime} />);
+  await spin(20);
+  return mounted.container;
+};
+const stored = (): Record<string, { text: string }> =>
+  (
+    JSON.parse(globalThis.localStorage.getItem(KEPT_STORAGE_KEY) ?? '{"format":1,"kept":{}}') as {
+      kept: Record<string, { text: string }>;
+    }
+  ).kept;
+const keep = (key: string, text: string): void => {
+  const held = { format: 1, kept: { ...stored(), [key]: { text, at: Date.now() } } };
+  globalThis.localStorage.setItem(KEPT_STORAGE_KEY, JSON.stringify(held));
+};
+/** The entry a long form wrote when he answered: the form's draft, the fingerprints and titles of the sections, the texts that left. */
+const entryFor = (
+  fields: readonly FormField[],
+  draft: Record<string, string | readonly string[]>,
+  sections: ReturnType<typeof SECTIONS>,
+  wrote: Record<string, { title: string; text: string }> = {},
+): string =>
+  JSON.stringify({
+    form: keepForm(fields, draft),
+    sig: Object.fromEntries(sections.map(each => [each.id, wordsOf(each)])),
+    titles: Object.fromEntries(sections.map(each => [each.id, each.title])),
+    wrote,
+  });
+const daemonKey = async (): Promise<string> => {
+  // The machine id of the test world: the page keeps its entry under it; find it from a first open.
+  const world = askWorld();
+  return tableOf(world).runtime.connection.daemonId;
+};
+const left = (root: ParentNode): string[] =>
+  [...root.querySelectorAll('[data-left-words]')].map(each => each.textContent ?? '');
+const allStored = (): string => JSON.stringify(stored());
+
+describe('a LONG form keeps what was typed or picked for a reworded question', () => {
+  it('a PICK whose label was reworded: it stays under the old question, is not picked now, and is still on the device after the page wrote', async () => {
+    const day = await daemonKey();
+    keep(`${day}/A9/item/1`, entryFor(FIELDS(), { colour: 'Red' }, SECTIONS()));
+    const root = await open(longRound('open', FIELDS('Which colour?'), SECTIONS()));
+    // It stands under the question it was typed for, not at the end of the page.
+    expect(root.querySelector('[data-section="colour"] [data-left-words]')?.textContent).toContain('Red');
+    expect(root.querySelector('[data-section="note"] [data-left-words]')).toBeNull();
+    expect(left(root).join(' ')).toContain('The colour');
+    expect(left(root).join(' ')).toContain('Red');
+    expect(
+      root.querySelectorAll('[data-section="colour"] [aria-checked="true"], [data-section="colour"] input:checked'),
+    ).toHaveLength(0);
+    flushKept();
+    expect(allStored()).toContain('Red');
+    await mounted?.unmount();
+    // A reload keeps it (the page wrote the entry with the words in it, not an empty one).
+    const again = await open(longRound('open', FIELDS('Which colour?'), SECTIONS()));
+    expect(left(again).join(' ')).toContain('Red');
+  });
+
+  it('a PICK under a reworded BODY (same title, same label): it goes to the left part, never erased', async () => {
+    const day = await daemonKey();
+    keep(`${day}/A9/item/1`, entryFor(FIELDS(), { colour: 'Red' }, SECTIONS()));
+    const root = await open(longRound('open', FIELDS(), SECTIONS('Shall we keep the gate shut?')));
+    expect(left(root).join(' ')).toContain('The colour');
+    expect(left(root).join(' ')).toContain('Red');
+    flushKept();
+    expect(allStored()).toContain('Red');
+    await mounted?.unmount();
+    expect(left(await open(longRound('open', FIELDS(), SECTIONS('Shall we keep the gate shut?')))).join(' ')).toContain(
+      'Red',
+    );
+  });
+
+  it('a TEXT under a body reworded TWICE: both texts stay, neither overwrites the other', async () => {
+    const day = await daemonKey();
+    keep(`${day}/A9/item/1`, entryFor(FIELDS(), { note: 'first words' }, SECTIONS()));
+    let root = await open(
+      longRound('open', FIELDS(), SECTIONS('Pick a colour for the gate.', 'Anything about the latch?')),
+    );
+    expect(root.textContent).toContain('first words');
+    flushKept();
+    await mounted?.unmount();
+    // He types again for the second wording, then the ferret rewords it once more.
+    const now = JSON.parse(stored()[`${day}/A9/item/1`]?.text ?? '{}') as { form: string; sig: Record<string, string> };
+    keep(
+      `${day}/A9/item/1`,
+      JSON.stringify({ ...now, form: JSON.stringify({ ...JSON.parse(now.form), draft: { note: 'second words' } }) }),
+    );
+    root = await open(
+      longRound('open', FIELDS(), SECTIONS('Pick a colour for the gate.', 'Anything about the hinges?')),
+    );
+    expect(root.textContent).toContain('first words');
+    expect(root.textContent).toContain('second words');
+  });
+});
+
+describe('a LONG form, page OPEN: the words typed for a reworded question never stand bare under the new one', () => {
+  const treeFields: readonly FormField[] = [{ id: 'tree', type: 'text', label: 'The tree' }];
+  const tree = (title: string, body: string) => [section('tree', title, body)];
+
+  it('the TITLE turned round: the old question is named over his words', async () => {
+    const day = await daemonKey();
+    keep(
+      `${day}/A9/item/1`,
+      entryFor(treeFields, { tree: 'yes, cut it down' }, tree('Cut the tree down?', 'The old tree.')),
+    );
+    const root = await open(longRound('open', treeFields, tree('Keep the tree?', 'The old tree.')));
+    const wrote = root.querySelector('[data-section="tree"] [data-item-wrote]')?.textContent ?? '';
+    expect(wrote).toContain('You wrote, for “Cut the tree down?”:');
+    expect(wrote).toContain('yes, cut it down');
+    expect(wrote).not.toContain('You wrote:yes');
+  });
+
+  it('only the BODY turned round (same title): it says typed for an earlier wording of that title', async () => {
+    const day = await daemonKey();
+    keep(
+      `${day}/A9/item/1`,
+      entryFor(treeFields, { tree: 'yes, cut it down' }, tree('The old tree', 'Shall I cut it down?')),
+    );
+    const root = await open(longRound('open', treeFields, tree('The old tree', 'Shall I keep it standing?')));
+    const wrote = root.querySelector('[data-section="tree"] [data-item-wrote]')?.textContent ?? '';
+    expect(wrote).toContain('Typed for an earlier wording of “The old tree”:');
+    expect(wrote).toContain('yes, cut it down');
+  });
+});
+
+describe('a page that closed shows what was left by a reworded question, and an earlier round is one block with one Remove', () => {
+  it('a short form reworded while open, then answered elsewhere: the left words show under the old question; a question taken out says so', async () => {
+    const day = await daemonKey();
+    const fields: readonly FormField[] = [{ id: 'restart', type: 'yesno', label: 'Keep it running?' }];
+    keep(
+      `${day}/A9/form/1`,
+      keepForm(fields, {}, [
+        { id: 'restart', question: 'Restart at night?', answer: 'Yes' },
+        { id: 'gone', question: 'Anything else?', answer: 'A word' },
+      ]),
+    );
+    const round = {
+      id: 'A9',
+      etag: 'etag-2',
+      state: 'answered',
+      waiting: 'owner',
+      topic: 'A7',
+      agenda: {
+        title: 'Night settings',
+        topic: 'A7',
+        premise: 'The night job needs your settings.',
+        context: '',
+        whereWeAre: 'Waiting.',
+        links: { tasks: [], artifacts: [] },
+        rounds: [
+          {
+            action: { type: 'form', fields },
+            reply: {
+              at: '2026-12-24T01:00:00.000Z',
+              by: 'owner',
+              answer: { effect: 'answer', values: { restart: 'No' } },
+            },
+          },
+        ],
+      },
+      action: { type: 'form', fields },
+    };
+    const root = await open(round, 'answered');
+    const block = root.querySelector('[data-ask-unsent]')?.textContent ?? '';
+    expect(block).toContain('Typed for an earlier wording of “Restart at night?”:');
+    expect(block).toContain('Yes');
+    expect(block).toContain('Typed for a question that is not asked any more: “Anything else?”:');
+    expect(block).toContain('A word');
+  });
+
+  it('two earlier rounds, one of them a long form, with the round now a CHOICE: one block each, one Remove each, and Remove takes only its own round', async () => {
+    const day = await daemonKey();
+    const fields: readonly FormField[] = [
+      { id: 'region', type: 'one', label: 'Which region?', options: [{ label: 'EU' }, { label: 'US' }] },
+      { id: 'note', type: 'text', label: 'Anything else?' },
+    ];
+    keep(`${day}/A9/form/1`, keepForm(fields, { region: 'EU', note: 'a note for one' }));
+    keep(
+      `${day}/A9/item/2`,
+      entryFor(FIELDS(), {}, SECTIONS(), { note: { title: 'A note', text: 'a long text that left' } }),
+    );
+    const round = {
+      id: 'A9',
+      etag: 'etag-3',
+      state: 'open',
+      waiting: 'owner',
+      topic: 'A7',
+      agenda: {
+        title: 'The gate',
+        topic: 'A7',
+        premise: 'A few questions.',
+        context: '',
+        whereWeAre: 'Waiting.',
+        links: { tasks: [], artifacts: [] },
+        rounds: [
+          { action: { type: 'form', fields } },
+          { action: { type: 'form', fields: FIELDS() } },
+          { action: { type: 'choice', options: [{ id: 'go', label: 'Go' }] } },
+        ],
+      },
+      action: { type: 'choice', options: [{ id: 'go', label: 'Go' }] },
+    };
+    const root = await open(round);
+    const blocks = [...root.querySelectorAll('[data-earlier-round]')];
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0]?.textContent).toContain('EU');
+    expect(blocks[0]?.textContent).toContain('a note for one');
+    expect(blocks[0]?.querySelectorAll('[data-left-remove]')).toHaveLength(1);
+    expect(blocks[1]?.textContent).toContain('a long text that left');
+    // Remove on the first round takes that round's entry, and not the other one.
+    await click(blocks[0] as HTMLElement, '[data-left-remove]');
+    await spin();
+    flushKept();
+    expect(root.querySelectorAll('[data-earlier-round]')).toHaveLength(1);
+    expect(root.textContent).toContain('a long text that left');
+    expect(allStored()).not.toContain('a note for one');
+    expect(allStored()).toContain('a long text that left');
+  });
+});
