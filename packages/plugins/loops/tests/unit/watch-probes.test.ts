@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { ChildHandle, SpawnOptions, SpawnPort } from '@ferretry/kernel/contract';
 import { err, ok } from '@ferretry/std';
-import { approvedWatch, specDigest } from '../../daemon/lib/watch/approval.ts';
+import { approvedWatch, bindingDigest, specDigest } from '../../daemon/lib/watch/approval.ts';
 import { type GithubReader, httpArgv, lastNumber } from '../../daemon/lib/watch/probes.ts';
 import { clipTail } from '../../daemon/lib/watch/clip.ts';
 import { MAX_OBSERVATION_TEXT, WatchSpecSchema } from '../../contract/index.ts';
@@ -102,11 +102,20 @@ const signal = new AbortController().signal;
 describe('approval is the only door (rule 1)', () => {
   test('a row is approved only while active and only for the digest it holds now', () => {
     const watch = spec();
-    const row = { task: 'F1', state: 'active', spec: watch, lead: LEAD, approvedDigest: specDigest(watch) };
+    const binding = { spec: watch, lead: LEAD, folder: '/w', startedAt: 1, generation: 1 };
+    const row = { task: 'F1', state: 'active', ...binding, approvedDigest: bindingDigest(binding) };
     expect(approvedWatch(row)).toBeDefined();
     expect(approvedWatch({ ...row, approvedDigest: null })).toBeUndefined();
     expect(approvedWatch({ ...row, state: 'stopped' })).toBeUndefined();
     expect(approvedWatch({ ...row, spec: spec({ everySec: 90 }) })).toBeUndefined();
+    // The same command under another lead, another folder or another start is another thing to approve.
+    expect(approvedWatch({ ...row, lead: 'another-lead' })).toBeUndefined();
+    expect(approvedWatch({ ...row, folder: '/elsewhere' })).toBeUndefined();
+    expect(approvedWatch({ ...row, folder: undefined })).toBeUndefined();
+    expect(approvedWatch({ ...row, startedAt: 2 })).toBeUndefined();
+    expect(approvedWatch({ ...row, generation: 2 })).toBeUndefined();
+    // An approval stored before the binding digest existed (the spec alone) stands until its watch stops.
+    expect(approvedWatch({ ...row, approvedDigest: specDigest(watch) })).toBeDefined();
   });
 });
 
@@ -345,6 +354,64 @@ describe('http and file probes keep to their own doors (rule 5)', () => {
     expect(read).toBe(0);
   });
 
+  test('the approval is asked again directly before the file is read: taken back after the stat, nothing is read', async () => {
+    let read = 0;
+    let stats = 0;
+    const root = folderRoot('/w', {
+      stat: async () => {
+        stats += 1;
+        return { kind: 'file', size: 10 };
+      },
+      read: async () => {
+        read += 1;
+        return 'a\nERROR';
+      },
+    });
+    const file = approve(spec({ probe: { kind: 'file', target: 'logs/app.log', timeoutSec: 5 } }));
+    // the approval stands for the first question (before the stat) and is gone for the second (before the read)
+    let asks = 0;
+    const run = probeRunner({
+      spawn: recorder().port,
+      folder: '/w',
+      root,
+      confirm: async () => {
+        asks += 1;
+        return asks < 2;
+      },
+    });
+    expect((await run.run(file, signal)).observation.status).toBe('error');
+    expect(stats).toBe(1);
+    expect(asks).toBe(2);
+    expect(read).toBe(0);
+  });
+
+  test('cancelled while the approval is being confirmed, directly before the read: nothing is read', async () => {
+    let read = 0;
+    const root = folderRoot('/w', {
+      stat: async () => ({ kind: 'file', size: 10 }),
+      read: async () => {
+        read += 1;
+        return 'a';
+      },
+    });
+    const file = approve(spec({ probe: { kind: 'file', target: 'logs/app.log', timeoutSec: 5 } }));
+    const controller = new AbortController();
+    let asks = 0;
+    const run = probeRunner({
+      spawn: recorder().port,
+      folder: '/w',
+      root,
+      confirm: async () => {
+        asks += 1;
+        if (asks === 2) controller.abort();
+        return true;
+      },
+    });
+    expect((await run.run(file, controller.signal)).observation.status).toBe('error');
+    expect(asks).toBe(2);
+    expect(read).toBe(0);
+  });
+
   test('a file over the cap and a directory are failed probes; a github probe with no reader is a failed probe', async () => {
     const big = folderRoot('/w', { stat: async () => ({ kind: 'file', size: 99_000_000 }), read: async () => 'x' });
     const file = approve(spec({ probe: { kind: 'file', target: 'huge.log', timeoutSec: 5 } }));
@@ -444,6 +511,40 @@ describe('a child that misbehaves is still one bounded reading', () => {
   });
 });
 
+describe('the last question before a launch (the approval is checked directly before the start)', () => {
+  test('zero launches when the approval stops holding DURING the preparation, and the child is never started', async () => {
+    let valid = true;
+    const spawn = recorder({});
+    const run = probeRunner({
+      spawn: spawn.port,
+      folder: '/w',
+      // the placement awaits: the watch is stopped (or its folder moves) while it does
+      place: async (_ferret, command) => {
+        valid = false;
+        return ok(command);
+      },
+      confirm: async () => valid,
+    });
+    const got = await run.run(approve(commandSpec('true')), signal);
+    expect(got.observation.status).toBe('error');
+    expect(spawn.calls).toHaveLength(0);
+  });
+
+  test('the folder the run is about to use is handed to the question, so another folder can be refused', async () => {
+    const asked: string[] = [];
+    const spawn = recorder({});
+    await probeRunner({
+      spawn: spawn.port,
+      folder: '/w',
+      confirm: async (_approved, folder) => {
+        asked.push(folder);
+        return folder === '/approved-elsewhere';
+      },
+    }).run(approve(commandSpec('true')), signal);
+    expect(asked).toEqual(['/w']);
+    expect(spawn.calls).toHaveLength(0);
+  });
+});
 describe('a github probe reads through the reader E8 wires', () => {
   const gh = approve(spec({ probe: { kind: 'github', target: 'a/b#1', timeoutSec: 5 } }));
   const readerOf = (answer: Awaited<ReturnType<GithubReader['read']>>): { reader: GithubReader; seen: string[] } => {

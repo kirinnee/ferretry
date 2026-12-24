@@ -624,6 +624,51 @@ describe('the composer under an open ask', () => {
   });
 });
 
+describe('the words left in the message box, named before the press (read 2, block 4)', () => {
+  const todo = (table: ReturnType<typeof tableOf>) => {
+    table.world.daemon.agendas.A1 = {
+      id: 'A1',
+      etag: 'etag-1',
+      state: 'open',
+      waiting: 'owner',
+      topic: 'A7',
+      agenda: {
+        title: 'Garden chores',
+        topic: 'A7',
+        premise: 'Two chores.',
+        context: '',
+        whereWeAre: 'Both are open.',
+        links: { tasks: [], artifacts: [] },
+        rounds: [{ action: { type: 'got-it' }, after: 'Done.' }],
+      },
+      action: { type: 'got-it' },
+      page: {
+        type: 'todo',
+        need: 'Do the chore.',
+        leftOut: [],
+        tabs: [],
+        steps: [{ id: 'water', text: 'Water the ferns' }],
+        ticks: { round: 1, done: {} },
+      },
+    };
+  };
+
+  it('a to-do says so the moment words are typed in the real box, and not before', async () => {
+    const { root, type } = await open(
+      { type: 'agenda', about: { kind: 'machine' }, raiser: 'board' } as never,
+      undefined,
+      {
+        before: todo,
+      },
+    );
+    expect(root.querySelector('[data-item-words]')).toBeNull();
+    await type('the third depends on the price');
+    expect(root.querySelector('[data-item-words]')).not.toBeNull();
+    await type('');
+    expect(root.querySelector('[data-item-words]')).toBeNull();
+  });
+});
+
 describe('an ask approved from outside while its page is open', () => {
   const approve = async (world: ReturnType<typeof askWorld>, over: Parameters<typeof full>[1] = {}) => {
     world.daemon.asks.A1 = full(1, {
