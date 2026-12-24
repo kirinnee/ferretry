@@ -442,6 +442,24 @@ describe('the money of the day', () => {
 });
 
 describe('a run that goes on', () => {
+  test.each(['on', 'rounds', 'off'] as const)(
+    'is left alone between two of its ferrets, also when every place is taken (dispatch: %s)',
+    async mode => {
+      const config = { capacity: { machine: { maxRunning: 2 }, defaultProject: { maxRunning: 2 } } };
+      const tasks = [top(), approved('F2'), child('F3', {}, { assignee: 'h-8' }), child('F4', {}, { assignee: 'h-9' })];
+      const w = await play(tasks, { mode, config });
+      for (const each of ['h-8', 'h-9']) w.ferrets.live.add(each);
+      w.set.running.set('F2', 2);
+      w.set.alive.set('F2', 0);
+      w.set.runs.add('F2:1');
+      const out = await w.planner.tick();
+      expect(out.stalled).toEqual([]);
+      expect((await stored(w.rig, 'F2'))?.work?.stage).toBe('work');
+      w.set.running.delete('F2');
+      expect((await w.planner.tick()).stalled).toEqual(['F2']);
+    },
+  );
+
   test('its reviewers that are not live yet count as money at the next look too, until it ends', async () => {
     // half a dollar for each ferret: three of F2 and two of F3 are more than the day has
     const config = { capacity: { machine: { maxRunning: 9, usdPerDay: 1.9 }, defaultProject: { maxRunning: 9 } } };

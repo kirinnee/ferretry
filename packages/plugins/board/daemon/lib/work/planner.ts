@@ -469,8 +469,10 @@ export class WorkPlanner {
     const dispatching = mode === 'on';
     if (board.dispatchMode !== undefined && mode !== 'off' && board.dispatchMode !== mode)
       return { problem: 'dispatch changed during the board read: it is planned again next tick' };
-    const weights = mode !== 'off' ? await this.readStartFerrets(workTasks, say) : new Map<TaskId, number>();
-    if ('problem' in weights) return weights;
+    // Whose rounds go on is asked also while dispatch is off: stalling a task between two of its ferrets ends its run.
+    const active = await this.readStartFerrets(workTasks, say);
+    if ('problem' in active) return active;
+    const weights = mode !== 'off' ? active : new Map<TaskId, number>();
     const spent = await this.spentIn(scopes, say);
     // The ONE occupancy list: who works what, from the roster, the rounds and the OPEN intents. The plan, the resume rule, a task's
     // state and the unit steps all read it.
@@ -491,6 +493,7 @@ export class WorkPlanner {
       index,
       holdings,
       startFerrets: new Map([...weights, ...rounds.weights]),
+      going: new Set(active.keys()),
       ...(dispatching ? { dispatching: true } : {}),
       ...(units === undefined ? {} : { units }),
       ...(dispatching ? { cannotStart: await this.refusals(workTasks, digest, say) } : {}),
