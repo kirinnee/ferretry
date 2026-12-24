@@ -33,14 +33,12 @@
  */
 import type { LoginLaunchStore } from '@ferretry/plugin-logins/contract';
 import type { AccountModel } from '../account/schema.ts';
-import { derivedNamesOf } from '../account/derived-runtimes.ts';
 import { standInsNamedBy, type StoodInLogin, stoodInLoginSentence } from '../account/runtimes-model.ts';
 import { type ClaudeStatuslineCommand, skillFrontmatterKeys, skillSourceReference } from '../account/adapt.ts';
 import {
   EMPTY_RUNTIME_IDS,
   shownAsNone,
   type RuntimeIds,
-  endRuntimeIds,
   renameRuntimeId,
   resolveRuntimeReference,
 } from '../account/ids.ts';
@@ -272,8 +270,8 @@ export interface FleetCatalogServiceDeps {
   ids(): Promise<RuntimeIds | undefined>;
   /** The harness command this daemon's one rule resolves. Nothing is launched to find it. */
   locate(harness: HarnessKind): string | undefined;
-  /** Whether nothing can be said of this harness's tool now: its plugin has not started yet, or the search for it failed. */
-  readonly toolUnanswered?: (harness: HarnessKind) => boolean;
+  /** Why "not found" says nothing about this harness's tool (`harness-facts.ts`). Absent: it always counts. */
+  toolSilent?(harness: HarnessKind): 'failed' | 'unasked' | undefined;
   /** What each harness's own plugin hands Runtimes, read live. Absent: no plugin gives any. */
   kits?(): ReadonlyMap<HarnessKind, RuntimesHarnessKit>;
   /**
@@ -621,33 +619,6 @@ export class FleetCatalogService {
     return await this.#exclusively(async () => await this.#republish(true, true));
   }
 
-  /** Logins the owner removed since the last publish: the ids of the runtimes made from them end with it. */
-  readonly #removedLogins = new Set<string>();
-
-  /** The owner removed this login. The next publish ends the id of the runtime Ferretry had made from it. */
-  loginRemoved(login: string): void {
-    this.#removedLogins.add(login);
-  }
-
-  /** The ids as they are (`known`), and without those of the runtimes that were made from a login the owner has removed. */
-  async #lastingIds(reading: AccountDocumentReading) {
-    const removedLogins = [...this.#removedLogins];
-    let known: RuntimeIds;
-    try {
-      known = (await this.deps.ids()) ?? EMPTY_RUNTIME_IDS;
-    } catch (error) {
-      throw new FleetCatalogRefusal('fleet_change_refused', errorMessage(error));
-    }
-    // A runtime the owner made under such a name, on another login, keeps its id.
-    const ids = endRuntimeIds(
-      known,
-      removedLogins
-        .flatMap(derivedNamesOf)
-        .filter(name => reading.model.runtimes[name] === undefined || reading.derivedRuntimes?.has(name) === true),
-    );
-    return { ids, known, removedLogins };
-  }
-
   /** {@link republish} for a caller that already holds the section (a login change republishes from inside its apply). */
   async #republish(rebuild = false, onlyMissing = false): Promise<'applied' | 'unchanged' | 'skipped'> {
     const reading = await this.#read(true);
@@ -655,7 +626,6 @@ export class FleetCatalogService {
     if (reading.format === 'none' || (sources.modelCatalogs === undefined && !rebuild)) return 'skipped';
     // Logins that could not be read answer NO catalogs at all (`adapters/model-sources.ts`); a machine always holds the built-in ones.
     if (onlyMissing && Object.keys(sources.modelCatalogs?.catalogs ?? {}).length === 0) return 'skipped';
-    const { ids, known, removedLogins } = await this.#lastingIds(reading);
     // A reading that holds a stand-in is never published: it would replace what the homes hold with what stands in. This is
     // the guard every caller of a republish (a timer, a budget pause, a login change) passes through.
     if (reading.unreadable.length > 0)
@@ -667,7 +637,7 @@ export class FleetCatalogService {
       plan = materialiseFleet({
         model: reading.model,
         layout: this.deps.layout,
-        ids,
+        ids: (await this.deps.ids()) ?? EMPTY_RUNTIME_IDS,
         mint: () => this.deps.mint(),
         generatedAt: new Date(this.deps.now()).toISOString(),
         bodies: await this.#bodies(reading.model),
@@ -688,26 +658,16 @@ export class FleetCatalogService {
       const rows = missingRows(published as FleetManifest | undefined, plan.manifest);
       if (rows !== 'missing') return rows === 'complete' ? 'unchanged' : 'skipped';
     }
-    // "Could not look" is not "not there": the list stays as it is, with the paths in it, until the tool answers.
+    // While the plugins start a runtime would be written without its models, so the list stays: the publish after the start follows.
     const rows = (published as FleetManifest | undefined)?.accounts ?? [];
-    if (rows.some(row => this.deps.toolUnanswered?.(row.kind) === true)) return 'skipped';
-    const ended = (): void => {
-      for (const login of removedLogins) this.#removedLogins.delete(login);
-    };
-    if (
-      ids === known &&
-      sameManifest(plan.manifest, published) &&
-      (await this.deps.wrappersCurrent?.(plan)) !== false
-    ) {
-      ended();
+    if (rows.some(row => this.deps.toolSilent?.(row.kind) === 'unasked')) return 'skipped';
+    if (sameManifest(plan.manifest, published) && (await this.deps.wrappersCurrent?.(plan)) !== false)
       return 'unchanged';
-    }
     try {
       await this.deps.provisioner.apply(plan, []);
     } catch (error) {
       throw new FleetCatalogRefusal('fleet_change_failed', errorMessage(error));
     }
-    ended();
     return 'applied';
   }
 
@@ -1076,14 +1036,7 @@ export class FleetCatalogService {
         layout,
         // A rename moves the runtime's id to its new name in this same apply, so its config directory,
         // its sessions and its history stay exactly where they are.
-        // A runtime this change removes is the owner's delete: the only thing that ends an id.
-        ids:
-          change.kind === 'runtime.rename'
-            ? renameRuntimeId(ids, change.name, change.to)
-            : endRuntimeIds(
-                ids,
-                Object.keys(reading.model.runtimes).filter(name => edit.model.runtimes[name] === undefined),
-              ),
+        ids: change.kind === 'runtime.rename' ? renameRuntimeId(ids, change.name, change.to) : ids,
         mint: () => this.deps.mint(),
         generatedAt: new Date(this.deps.now()).toISOString(),
         bodies,
@@ -1149,8 +1102,6 @@ export class FleetCatalogService {
   ): Promise<Pick<AccountChangeFacts, 'runtimeReferences' | 'runningOn'>> {
     const runtimeReferences: Record<string, string> = {};
     for (const [owner, entry] of Object.entries(ids.runtimes)) {
-      // Its name too: a runtime that is not there just now comes back under it.
-      runtimeReferences[owner] = owner;
       runtimeReferences[entry.id] = owner;
       for (const former of entry.formerNames) runtimeReferences[former] = owner;
     }

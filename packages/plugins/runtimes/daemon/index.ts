@@ -109,12 +109,7 @@ export interface RuntimesAssembly {
     Partial<
       Pick<
         FleetCatalogService,
-        | 'republish'
-        | 'runtimesAfterLoginChange'
-        | 'publishFromFiles'
-        | 'publishMissing'
-        | 'currentRuntimeName'
-        | 'loginRemoved'
+        'republish' | 'runtimesAfterLoginChange' | 'publishFromFiles' | 'publishMissing' | 'currentRuntimeName'
       >
     >;
   /** What the tool install now running is doing, per tool (generic harnesses only). Absent: nothing is running. */
@@ -877,8 +872,7 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
         subscribers: {
           'ferrets.changed': async change => await ending.onChanged(change),
           // A login switched off or on, or its `until` moved: the expiry timer reads the logins again.
-          'logins.changed': async ({ loginId, change }) => {
-            if (change === 'removed') assembly.catalog.loginRemoved?.(loginId);
+          'logins.changed': async () => {
             fromFiles.soon();
             await expiry.rearm();
           },

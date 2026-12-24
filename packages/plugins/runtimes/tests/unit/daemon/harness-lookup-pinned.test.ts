@@ -1,6 +1,6 @@
 /**
  * Ferretry's own pinned copy of a harness is found before anything on PATH, for the two harness commands only, and a pinned
- * lookup that throws is a miss where the tool is found elsewhere, and no answer where it is not.
+ * lookup that throws is no answer, never the copy on PATH, and no failure of the whole scan.
  */
 import { describe, it } from 'bun:test';
 import should from 'should';
@@ -33,23 +33,17 @@ describe('harnessAwareWhich with a pinned copy', () => {
     should(await which('claude')).equal('/usr/bin/claude');
   });
 
-  it('treats a pinned lookup that throws as a miss', async () => {
-    const { which } = lookup(async () => {
-      throw new Error('disk gone');
+  it('gives no answer when a pinned lookup throws: PATH is not asked, and the scan of the others goes on', async () => {
+    const { which, asked } = lookup(async name => {
+      if (name === 'claude') throw new Error('disk gone');
+      return '/fy/downloads/codex';
     });
-    should(await which('claude')).equal('/usr/bin/claude');
-  });
-
-  it('gives no answer when the look for the pinned copy fails and the tool is nowhere else', async () => {
-    const failure = new Error('disk gone');
-    const { which } = lookup(() => {
-      throw failure;
-    });
-    let answered: unknown = 'an answer';
-    await which('codex').catch((error: unknown) => {
-      answered = error;
-    });
-    should(answered).equal(failure);
+    const cache = new CommandCache({ which }, () => 1);
+    await cache.prime(['claude', 'codex']);
+    should(asked).deepEqual([]);
+    should(cache.which('claude')).equal(undefined);
+    should(cache.silent('claude')).equal('failed');
+    should(cache.which('codex')).equal('/fy/downloads/codex');
   });
 
   it('never asks for a pinned copy of a command that is not a harness', async () => {

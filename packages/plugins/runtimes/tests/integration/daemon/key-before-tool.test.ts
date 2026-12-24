@@ -27,7 +27,7 @@ import {
   fakeLogins,
   sampleLogin,
 } from '@ferretry/plugin-logins/contract/testing';
-import { ProfileClaudeSettingsSource } from '../../../contract/index.ts';
+import { ProfileClaudeSettingsSource, ProfileCodexSettingsSource } from '../../../contract/index.ts';
 import { MANIFEST_REPAIR_JOB } from '../../../daemon/host-assembly.ts';
 import { hostAssembly, runtimesDaemon } from '../../../daemon/index.ts';
 import type { FleetManifest } from '../../../daemon/lib/manifest.ts';
@@ -52,6 +52,7 @@ class CheckedFerrets extends FakeFerrets {
 }
 
 const CLAUDE = '/fixture/bin/claude';
+const CODEX = '/fixture/bin/codex';
 const NPM = '/fixture/bin/npm';
 const ADDRESS = {
   deepseek: 'https://api.deepseek.com/anthropic',
@@ -74,9 +75,18 @@ const key = (company: Company, harnesses: ('claude-code' | 'codex')[]) =>
     },
   } as never);
 
-/** An empty computer: no tool, no login, no file. `gate` is what a start is really asked, taken from the daemon itself. */
-async function emptyComputer() {
-  const logins = fakeLogins([]);
+/** What a restart leaves as it is: the files, the logins, and the tools that are there. */
+interface Kept {
+  readonly world: Awaited<ReturnType<typeof fleetWorld>>;
+  readonly logins: ReturnType<typeof fakeLogins>;
+  readonly templates: EnvironmentLoginTemplate[];
+  readonly executables: string[];
+  readonly own: { path?: string; started: boolean; broken?: Error; codexBroken?: Error };
+}
+
+/** An empty computer: no tool, no login, no file (or, after a restart, what `kept` holds), with the real daemon half over it. */
+async function emptyComputer(kept?: Kept) {
+  const logins = kept?.logins ?? fakeLogins([]);
   logins.setModelSources(
     ModelCatalogSourcesSchema.parse({
       catalogs: builtInModelCatalogs(),
@@ -87,18 +97,23 @@ async function emptyComputer() {
       })),
     }),
   );
-  const world = await fleetWorld();
+  const world = kept?.world ?? (await fleetWorld());
   const clock = fixedClock();
-  const executables: string[] = [NPM];
-  const templates: EnvironmentLoginTemplate[] = [];
+  const executables: string[] = kept?.executables ?? [NPM];
+  const templates: EnvironmentLoginTemplate[] = kept?.templates ?? [];
   /** `held`: a publish waits for it before it begins. */
   const seen: { publishes: number; broken?: Error; held?: Promise<void> } = { publishes: 0 };
   /** Ferretry's own copy of Claude Code, which Claude Code's plugin knows of, and whether that plugin has started. */
-  const own: { path?: string; started: boolean; broken?: Error } = { started: true };
+  const own: Kept['own'] = kept?.own ?? { started: true };
   let hooks: Record<string, unknown> | undefined;
   const daemon = runtimesDaemon(ctx => {
     const provider = (hook: never, key: never): unknown => {
       const given = ctx.hooks.provider(hook, key) as 'unavailable' | { readonly kit?: object };
+      if (hook === ProfileCodexSettingsSource && given !== 'unavailable' && own.codexBroken !== undefined)
+        return {
+          ...given,
+          kit: { ...given.kit, installer: { installed: async () => await Promise.reject(own.codexBroken) } },
+        };
       if (hook !== ProfileClaudeSettingsSource || given === 'unavailable') return given;
       if (!own.started) return 'unavailable';
       return {
@@ -184,6 +199,31 @@ async function emptyComputer() {
     }
   };
   return {
+    /** The daemon ends, and a new one starts over the same files: it knows nothing of what the old one had found. */
+    restart: async () => {
+      await host.stop();
+      hosts.splice(hosts.indexOf(host), 1);
+      return await emptyComputer({ world, logins, templates, executables, own });
+    },
+    /** The login `id` is now a key of another company, under the same name. */
+    moveTo: async (id: Company, company: Company) => {
+      const { logins: before } = await logins.list();
+      logins.setLogins(
+        before.map(login => ((login.id as string) === id ? { ...key(company, ['claude-code']), id: login.id } : login)),
+      );
+      templates.splice(
+        templates.findIndex(template => template.id === id),
+        1,
+        {
+          kind: 'templates',
+          id,
+          harness: 'claude-code',
+          preset: company,
+          env: { ANTHROPIC_BASE_URL: ADDRESS[company], ANTHROPIC_AUTH_TOKEN: '${secret:THE_KEY}' },
+        },
+      );
+      logins.setTemplates(templates);
+    },
     logins,
     manifest: async () => await readFile(join(world.fleet, 'manifest.json'), 'utf8'),
     /** What Ferretry keeps of each runtime by its name: its id, and the folder that goes with it once it is published. */
@@ -197,6 +237,8 @@ async function emptyComputer() {
       (JSON.parse(await readFile(join(world.fleet, 'manifest.json'), 'utf8')) as FleetManifest).accounts.map(
         row => row.home,
       ),
+    /** What the runtime's own command in a terminal is. */
+    wrapper: async (name: string) => await readFile(join(world.fleet, 'bin', name), 'utf8'),
     available: async () =>
       (JSON.parse(await readFile(join(world.fleet, 'manifest.json'), 'utf8')) as FleetManifest).accounts.map(
         row => row.available,
@@ -208,32 +250,12 @@ async function emptyComputer() {
       await writeFile(at, JSON.stringify({ ...manifest, accounts: [], runtimes: [] }));
       await writeFile(join(world.fleet, 'ids.json'), JSON.stringify({ version: 1, runtimes: {} }));
     },
-    /** The owner removes a runtime in Settings. */
-    remove: async (name: string) => {
-      const change = { kind: 'runtime.remove', name };
-      const staged = await host.request('POST', '/v1/runtimes/proposals', { body: { change } });
-      const { proposalId, id } = staged.json<{ proposalId?: string; id?: string }>();
-      expect(
-        (await host.request('POST', `/v1/runtimes/proposals/${proposalId ?? id}/apply`, { body: {} })).status,
-      ).toBe(200);
-      await host.settle();
-    },
     /** Something published the fleet from its files. */
     publishNow: async () => {
       const before = seen.publishes;
       host.emit(LoginChanged, { loginId: 'deepseek' as never, change: 'edited' });
       await host.settle();
       await soon(async () => seen.publishes > before);
-      await Bun.sleep(300);
-    },
-    /** What Logins says of its logins now, and that it changed. */
-    loginsNow: async (views: Parameters<typeof logins.setLogins>[0], change: 'removed' | 'status') => {
-      logins.setLogins(views);
-      const before = seen.publishes;
-      host.emit(LoginChanged, { loginId: 'deepseek' as never, change });
-      await host.settle();
-      await soon(async () => seen.publishes > before);
-      await host.settle();
       await Bun.sleep(300);
     },
     damage: async () => await writeFile(join(world.fleet, 'manifest.json'), '{"runtimes": ['),
@@ -385,64 +407,91 @@ test('installed by hand in a terminal: the first auto start waits for its row an
   ]);
 });
 
-for (const [who, mode] of [
-  ['by hand', 'interactive'],
-  ['by itself', 'auto'],
-] as const) {
-  test(`a restart, and the runtimes are asked for before the plugin that owns Claude Code has started: the row stays, and the first start ${who} goes at once`, async () => {
-    const computer = await emptyComputer();
-    await computer.saveKey('deepseek');
-    computer.own.path = '/fixture/own/claude';
-    await computer.checkAgain();
-    await computer.soon(async () => (await computer.published()).includes('deepseek'));
-    await computer.settled();
-    // What a restart is to the lookup: nothing it found before counts any more.
-    await computer.clock.advance(17_000);
-
-    computer.own.started = false;
-    await computer.list();
-    computer.own.started = true;
-    await computer.afterStart();
-
-    expect(await computer.published()).toEqual(['deepseek']);
-    const publishes = computer.seen.publishes;
-    expect((await computer.start('deepseek', mode)).env?.ANTHROPIC_MODEL).toMatch(/^deepseek-/u);
-    expect(computer.seen.publishes).toBe(publishes);
-    expect(computer.checks()).toEqual([]);
-  });
-}
-
-/** A key and Ferretry's own copy of Claude Code, its runtime published. `beside`: a second key, for Codex, which is not here. */
+/** A key and Ferretry's own copy of Claude Code, its runtime published. `beside`: a second key, for a Codex on the `PATH`. */
 async function setUp(beside = false) {
   const computer = await emptyComputer();
-  if (beside) await computer.saveKey('openrouter', ['codex']);
+  if (beside) {
+    computer.executables.push(CODEX);
+    await computer.saveKey('openrouter', ['codex']);
+  }
   await computer.saveKey('deepseek', ['claude-code'], beside);
   computer.own.path = '/fixture/own/claude';
   await computer.checkAgain();
   await computer.soon(async () => (await computer.published()).includes('deepseek'));
   await computer.settled();
   const kept = { ids: await computer.ids(), homes: await computer.homes() };
-  expect(Object.keys(kept.ids)).toEqual(['deepseek']);
+  expect(Object.keys(kept.ids).toSorted()).toEqual(beside ? ['deepseek', 'openrouter'] : ['deepseek']);
   return { computer, kept };
 }
 
-test('five restarts, the tool gone and back each time: the same id and the same folder', async () => {
-  const { computer, kept } = await setUp();
+/** A new daemon that is asked for its runtimes before Claude Code's plugin has started, and then does its publish after the start. */
+async function restarted(computer: Awaited<ReturnType<typeof emptyComputer>>) {
+  computer.own.started = false;
+  const next = await computer.restart();
+  await next.list();
+  computer.own.started = true;
+  await next.afterStart();
+  return next;
+}
 
-  for (let restart = 1; restart <= 5; restart += 1) {
-    delete computer.own.path;
-    await computer.clock.advance(17_000);
-    await computer.afterStart();
-    expect(await computer.published()).toEqual([]);
-    expect(await computer.ids()).toEqual(kept.ids);
+test('five restarts, the runtimes asked for each time before Claude Code’s plugin has started: nothing is written, and the first start goes at once', async () => {
+  let { computer, kept } = await setUp();
+  const good = await computer.manifest();
 
-    computer.own.path = '/fixture/own/claude';
-    await computer.clock.advance(17_000);
-    await computer.afterStart();
-    expect(await computer.published()).toEqual(['deepseek']);
+  for (const mode of ['interactive', 'auto', 'interactive', 'auto', 'auto'] as const) {
+    computer = await restarted(computer);
+    expect(await computer.manifest()).toBe(good);
     expect({ ids: await computer.ids(), homes: await computer.homes() }).toEqual(kept);
+    const publishes = computer.seen.publishes;
+    expect((await computer.start('deepseek', mode)).env?.ANTHROPIC_MODEL).toMatch(/^deepseek-/u);
+    expect(computer.seen.publishes).toBe(publishes);
+    expect(computer.checks()).toEqual([]);
   }
+
+  // Really gone, it takes its runtime out, as before.
+  delete computer.own.path;
+  computer = await restarted(computer);
+  expect(await computer.published()).toEqual([]);
 });
+
+for (const [what, fail] of [
+  [
+    'of the same tool',
+    (computer: Awaited<ReturnType<typeof emptyComputer>>) => (computer.own.broken = new Error('not read')),
+  ],
+  [
+    'of another tool',
+    (computer: Awaited<ReturnType<typeof emptyComputer>>) => {
+      computer.executables.splice(computer.executables.indexOf(CODEX), 1);
+      computer.own.codexBroken = new Error('not read');
+    },
+  ],
+] as const) {
+  test(`a login moved to another company while the daemon was off, and the search ${what} fails: every runtime stays, and the ferret asks for the new company’s model`, async () => {
+    const { computer, kept } = await setUp(true);
+    await computer.moveTo('deepseek', 'openrouter');
+    fail(computer);
+
+    const next = await restarted(computer);
+
+    expect((await next.published()).toSorted()).toEqual(['deepseek', 'openrouter']);
+    expect(await next.ids()).toEqual(kept.ids);
+    expect(await next.manifest()).not.toContain('"deepseek-');
+    for (const mode of ['interactive', 'auto'] as const)
+      expect((await next.start('deepseek', mode)).env?.ANTHROPIC_MODEL).toMatch(/sonnet/u);
+
+    // It answers again: at the next look at the runtimes the daemon publishes by itself, with the path.
+    delete next.own.broken;
+    delete next.own.codexBroken;
+    if (!next.executables.includes(CODEX)) next.executables.push(CODEX);
+    const publishes = next.seen.publishes;
+    await next.list();
+    await next.soon(async () => next.seen.publishes > publishes);
+    await next.soon(async () => (await next.available()).every(Boolean));
+    await next.settled();
+    expect(await next.ids()).toEqual(kept.ids);
+  });
+}
 
 test('a publish before the plugin that owns Claude Code has started, or while its folder cannot be read, takes no row out', async () => {
   const { computer, kept } = await setUp();
@@ -457,7 +506,10 @@ test('a publish before the plugin that owns Claude Code has started, or while it
     next();
     await computer.clock.advance(17_000);
     await computer.publishNow();
-    expect(await computer.manifest()).toBe(good);
+    expect(await computer.published()).toEqual(['deepseek']);
+    expect({ ids: await computer.ids(), homes: await computer.homes() }).toEqual(kept);
+    // Not written at all while the plugin has not started.
+    if (!computer.own.started) expect(await computer.manifest()).toBe(good);
   }
 
   delete computer.own.broken;
@@ -465,21 +517,23 @@ test('a publish before the plugin that owns Claude Code has started, or while it
   expect({ ids: await computer.ids(), homes: await computer.homes() }).toEqual(kept);
 });
 
-test('the search for Claude Code fails after the start: the list stays as it is and a start goes; when it answers again, the daemon publishes by itself', async () => {
+test('the search for Claude Code fails while the daemon runs: a ferret still gets its model, and the command in a terminal refuses until the search answers', async () => {
   const { computer } = await setUp();
-  const good = await computer.manifest();
+  const good = await computer.wrapper('deepseek');
+  expect(good).toContain('/fixture/own/claude');
   computer.own.broken = new Error('the folder cannot be read');
   await computer.clock.advance(17_000);
   await computer.afterStart();
-  expect(await computer.manifest()).toBe(good);
+  expect(await computer.available()).toEqual([false]);
+  expect(await computer.wrapper('deepseek')).toContain('Ferretry could not look for Claude Code on this machine');
+  expect(await computer.wrapper('deepseek')).not.toMatch(/^\s*exec /mu);
   expect((await computer.start('deepseek', 'auto')).env?.ANTHROPIC_MODEL).toMatch(/^deepseek-/u);
 
   delete computer.own.broken;
-  const publishes = computer.seen.publishes;
   await computer.list();
-  await computer.soon(async () => computer.seen.publishes > publishes);
+  await computer.soon(async () => (await computer.available())[0] === true);
   await computer.settled();
-  expect(await computer.published()).toEqual(['deepseek']);
+  expect(await computer.wrapper('deepseek')).toBe(good);
 });
 
 test('the plugin that owns Claude Code is off: the row stays and says why it cannot start; when it is back, the daemon publishes by itself', async () => {
@@ -517,58 +571,6 @@ test('a list that lost its runtimes before the update: the publish after the sta
   expect(await computer.homes()).not.toEqual(good);
   expect((await computer.start('deepseek', 'auto')).env?.ANTHROPIC_MODEL).toMatch(/^deepseek-/u);
 });
-
-test('the login needs signing in, and is signed in again: the same id and the same folder', async () => {
-  const { computer, kept } = await setUp();
-  const { logins } = await computer.logins.list();
-
-  await computer.loginsNow(
-    logins.map(login => ({ ...login, status: { ...login.status, word: 'needs_sign_in' as const } })),
-    'status',
-  );
-  expect(await computer.published()).toEqual([]);
-  await computer.loginsNow(logins, 'status');
-
-  expect({ ids: await computer.ids(), homes: await computer.homes() }).toEqual(kept);
-});
-
-test('the owner removes the runtime: its id ends', async () => {
-  const { computer } = await setUp();
-
-  await computer.remove('deepseek');
-
-  expect(await computer.ids()).toEqual({});
-});
-
-for (const [when, away, beside] of [
-  ['beside another login', false, true],
-  ['beside another login, while its runtime is not there', true, true],
-  ['the only one there is', false, false],
-] as const) {
-  test(`the owner removes a login, ${when}: its runtime's id ends, and the same login added again gets a new runtime`, async () => {
-    const { computer, kept } = await setUp(beside);
-    const { logins } = await computer.logins.list();
-    if (away) {
-      delete computer.own.path;
-      await computer.clock.advance(17_000);
-      await computer.afterStart();
-      expect(await computer.published()).toEqual([]);
-    }
-
-    await computer.loginsNow(
-      logins.filter(login => (login.id as string) !== 'deepseek'),
-      'removed',
-    );
-    // With no login left the computer is not set up, and nothing is published: the next publish ends the id.
-    if (beside) expect(await computer.ids()).toEqual({});
-
-    computer.own.path = '/fixture/own/claude';
-    await computer.clock.advance(17_000);
-    await computer.loginsNow(logins, 'status');
-    expect(await computer.published()).toEqual(['deepseek']);
-    expect((await computer.ids()).deepseek?.id).not.toBe(kept.ids.deepseek?.id);
-  });
-}
 
 test('two auto starts at once wait for one publish, and both go', async () => {
   const computer = await installedByHand();

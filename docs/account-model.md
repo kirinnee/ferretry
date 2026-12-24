@@ -81,10 +81,9 @@ Under `<FY_HOME>/fleet/`:
 | `ids.json`             | each runtime's opaque id                                                    |
 | `manifest.json`        | the runtimes Ferretry published, which launches read                        |
 
-**An id lasts until you delete its runtime, or the login the runtime was made from.** A runtime made from a login is not published
-while its tool is not found or its login needs signing in. It keeps its id and its config directory (`fleet/homes/<id>`) for when
-it comes back. A search for the tool that has no answer (its plugin has not started yet, is off, or the search failed) is not "not
-installed": the runtime stays in the published list, and is published again when the tool answers.
+**A restart changes no row and no id.** A search for a tool that has no answer (its plugin has not started yet, is off, or the
+search failed) is not "not installed": the runtimes made from a login for that tool stay in the published list, and are published
+again when the tool answers. A tool that is really gone, or a login that needs signing in, still takes them out.
 
 A change is a reviewed **proposal**: the person or agent proposes it, reads what it would do, and
 applies it. No route, command or log line ever returns a credential value

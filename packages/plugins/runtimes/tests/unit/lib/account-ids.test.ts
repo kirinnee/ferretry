@@ -2,7 +2,6 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import {
   assignRuntimeIds,
-  endRuntimeIds,
   EMPTY_RUNTIME_IDS,
   parseRuntimeIds,
   RuntimeIdExhaustedError,
@@ -72,25 +71,18 @@ describe('runtime ids', () => {
     should(text.endsWith('}\n')).be.true();
   });
 
-  it('should keep every entry as it is, also of a runtime that is not there just now, and mint one for a new name', () => {
+  it('should keep existing ids, mint new ones and drop runtimes no longer configured', () => {
     // Act
     const assigned = assignRuntimeIds(['claude-default', 'new-one'], IDS, minter(ID_C));
 
     // Assert
     should(assigned).eql({
       version: 1,
-      runtimes: { ...IDS.runtimes, 'new-one': { id: ID_C, formerNames: [] } },
+      runtimes: {
+        'claude-default': IDS.runtimes['claude-default'],
+        'new-one': { id: ID_C, formerNames: [] },
+      },
     });
-  });
-
-  it('should end the entries of the runtimes that were removed, and no other', () => {
-    // Act
-    const left = endRuntimeIds(IDS, ['claude-default', 'nobody']);
-
-    // Assert
-    const { 'claude-default': _ended, ...others } = IDS.runtimes;
-    should(left).eql({ version: 1, runtimes: others });
-    should(endRuntimeIds(IDS, ['nobody'])).equal(IDS);
   });
 
   it('should mint again past an id that is taken or not a UUID', () => {

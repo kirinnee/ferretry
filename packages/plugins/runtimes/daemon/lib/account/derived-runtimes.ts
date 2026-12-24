@@ -148,12 +148,6 @@ export function stableSuffix(text: string): string {
   return hash.toString(36).padStart(5, '0').slice(-5);
 }
 
-/** Every name the runtime Ferretry makes from this login can have ({@link derivedRuntimeName}). */
-export const derivedNamesOf = (login: string): readonly string[] =>
-  [derivedRuntimeName(login, () => false), derivedRuntimeName(login, candidate => candidate === login)].filter(
-    name => name !== undefined,
-  );
-
 /**
  * The name a login's runtime gets, a pure function of THAT login's own id and of what is already named: the login's id when
  * nothing holds it, else `<id>-<suffix>` where the suffix is derived from the id alone. Nothing about any OTHER login enters

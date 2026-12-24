@@ -113,16 +113,19 @@ export class RuntimeIdExhaustedError extends Error {
 const MINT_ATTEMPTS = 8;
 
 /**
- * The ids with one for each of `names`: a new name gets a freshly minted id, and EVERY entry there is stays as it is, also
- * one whose runtime is not among them. A runtime made from a login is not there while its tool is not found or its login
- * needs signing in, and it comes back: with a new id it would come back to an empty config directory, its old one still on
- * disk and nobody's. Only the owner's delete ends an entry ({@link endRuntimeIds}).
+ * The ids for exactly `names`: an existing entry is kept as it is, and a new name gets a freshly
+ * minted id. An entry whose runtime is no longer configured is dropped — its config directory stays
+ * on disk, and the name is free for a new runtime.
  */
 export function assignRuntimeIds(names: readonly string[], existing: RuntimeIds, mint: () => string): RuntimeIds {
   const taken = new Set(Object.values(existing.runtimes).map(entry => entry.id));
-  const runtimes: Record<string, RuntimeIdEntry> = { ...existing.runtimes };
+  const runtimes: Record<string, RuntimeIdEntry> = {};
   for (const name of names) {
-    if (Object.hasOwn(runtimes, name)) continue;
+    const kept = existing.runtimes[name];
+    if (kept !== undefined) {
+      runtimes[name] = kept;
+      continue;
+    }
     let id = mint();
     for (let attempt = 1; taken.has(id) || !AccountIdSchema.safeParse(id).success; attempt++) {
       if (attempt >= MINT_ATTEMPTS) throw new RuntimeIdExhaustedError(name);
@@ -132,16 +135,6 @@ export function assignRuntimeIds(names: readonly string[], existing: RuntimeIds,
     runtimes[name] = { id, formerNames: [] };
   }
   return parseRuntimeIds({ version: RUNTIME_IDS_VERSION, runtimes });
-}
-
-/**
- * `ids` without the entries of `names`: the owner removed these runtimes, or the login they were made from. Their config
- * directories stay on disk, and the names are free for new runtimes.
- */
-export function endRuntimeIds(ids: RuntimeIds, names: readonly string[]): RuntimeIds {
-  const gone = new Set(names);
-  if (!Object.keys(ids.runtimes).some(name => gone.has(name))) return ids;
-  return { ...ids, runtimes: Object.fromEntries(Object.entries(ids.runtimes).filter(([name]) => !gone.has(name))) };
 }
 
 /**

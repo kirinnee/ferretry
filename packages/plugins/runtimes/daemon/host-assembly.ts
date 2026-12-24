@@ -470,7 +470,7 @@ export function fileAssembly(
   /** The harnesses of which nothing could be said at the last look. While the plugins start, none is. */
   let off: readonly HarnessKind[] = [];
   // Only a harness's plugin knows Ferretry's own copy of it, so without its answer "not found" is not "not there": its runtimes
-  // stay, and say why they cannot start.
+  // stay in the list. They are made from the files as always, so a login that has moved since is the one in the row.
   const installed = (): readonly HarnessKind[] =>
     INSTALLABLE.filter(harness => commands.which(harness) !== undefined || standing.has(harness));
   const { host, directory } = fleetHost(ctx.kernel, commands, sentence => ctx.kernel.log.warn(sentence));
@@ -523,10 +523,10 @@ export function fileAssembly(
     loginStores: loginsLaunchStores(ctx.needs.logins),
     configWriter: writeAllConfigWriter(ctx.kernel.config, configDirectory),
     locate: harness => commands.which(harness),
-    // A plugin that is off later is an answer: its rows are published, and say so.
-    toolUnanswered: harness =>
-      commands.silent(harness) === 'failed' ||
-      (commands.silent(harness) === 'unasked' && !publication.everyPluginStarted),
+    toolSilent: harness => {
+      const silent = commands.silent(harness);
+      return silent === 'unasked' && publication.everyPluginStarted ? undefined : silent;
+    },
     // The daemon's own display name (the host name, normalised by the kernel): what `fy machine` and a copy's source say.
     machineName: () => ctx.kernel.identity.daemonName,
     clientName: CLIENT_NAME,
