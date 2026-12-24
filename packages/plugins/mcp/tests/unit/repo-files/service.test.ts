@@ -1148,5 +1148,21 @@ describe('the launch part that says exceptions were left out', () => {
     const text = (loud[1] as { text: string }).text;
     expect(text).toContain('2 rules starting with !');
     expect(text).toContain('.claude/settings.local.json');
+    expect(text).toContain('Everything those files deny or ask about stays denied or asked');
+  });
+
+  test('a value left out for its shape is said without the line about exceptions', async () => {
+    const loud = await new RepoFilesGate({
+      gate: async () => ({
+        ...pin,
+        leftOut: {
+          exceptions: { count: 0, files: [] },
+          invalid: [{ file: '.claude/settings.local.json', field: 'hooks' }],
+        },
+      }),
+    }).parts(sampleLaunchSpec('claude-code'));
+    const text = (loud[1] as { text: string }).text;
+    expect(text).toContain('The value of hooks in .claude/settings.local.json is not valid and was left out.');
+    expect(text).not.toContain('Everything those files deny');
   });
 });

@@ -201,6 +201,14 @@ describe('an odd value is left out of the pin (it would replace the other fileâ€
     expect(JSON.stringify(result.leftOut)).not.toContain('list');
   });
 
+  test('more than six values left out are counted, not listed one by one', () => {
+    const invalid = Array.from({ length: 8 }, (_, at) => ({ file: `f${at}.json`, field: 'hooks' }));
+    const said = leftOutSentences({ exceptions: { count: 0, files: [] }, invalid });
+    expect(said).toHaveLength(7);
+    expect(said[6]).toBe('2 more values were left out for the same reason.');
+    expect(said.join(' ')).not.toContain('f6.json');
+  });
+
   test('a nested wipe under a key of the repository says "a setting": the key appears nowhere in what is said', () => {
     const first = { MY_SECRET_KEY: { a: {}, list: [1] } };
     const second = { MY_SECRET_KEY: { a: null, list: 'x' } };
