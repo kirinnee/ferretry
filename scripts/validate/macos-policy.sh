@@ -44,13 +44,15 @@ mapfile -t mac_runner_files < <(rg -l -i 'macos|mac-os|darwin.*runs-on' .github/
 for file in "${mac_runner_files[@]}"; do
   case "${file}" in
   .github/workflows/smoke-darwin.yaml | .github/workflows/ci.yaml | .github/workflows/cd.yaml) ;;
+  # proof/face-worker only, and must not land: one proof in real Safari, started by hand (its own header says so).
+  .github/workflows/proof-face-safari.yaml) ;;
   *) fail "${file}: a workflow outside the macOS policy mentions macOS; route it through smoke-darwin.yaml or declare it here" ;;
   esac
 done
 unexpected_macos="$(rg -N --no-filename -v '^[[:space:]]*#' .github/workflows | rg -o 'macos-[0-9]+[A-Za-z0-9-]*' | rg -v '^macos-15$' || true)"
 [ -z "${unexpected_macos}" ] || fail "a macOS runner other than the free standard macos-15 is named: ${unexpected_macos}"
 macos_jobs="$(rg -c '^    runs-on: macos-15$' .github/workflows | sort | tr '\n' ' ')"
-[ "${macos_jobs}" = '.github/workflows/smoke-darwin.yaml:3 ' ] ||
+[ "${macos_jobs}" = '.github/workflows/proof-face-safari.yaml:1 .github/workflows/smoke-darwin.yaml:3 ' ] ||
   fail "the macOS job inventory changed (smoke-darwin.yaml: 3 attempts, nothing else); update this validator and docs/standards/ci-cd together: ${macos_jobs}"
 if rg -n -i 'runs-on:.*(macos-[0-9]+-(large|xlarge|intel)|nscloud-mac|macos-latest-(large|xlarge))|runs-on:.*self-hosted' .github/workflows >/dev/null; then
   fail 'a workflow asks for a paid or self-hosted macOS runner; the macOS pool is the free standard macos-15 only (docs/standards/ci-cd, "macOS runner shortage")'

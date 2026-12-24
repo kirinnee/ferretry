@@ -1,0 +1,41 @@
+name: Face proof in real Safari
+
+# A THROWAWAY OF ONE PROOF (packages/app/tests/face-proof): does the code of a face have a way out in real Safari? It starts only when
+# somebody pushes the branch named here, which nothing else listens to, and it must not land: piece 1 decides where a lasting Safari
+# check belongs (docs/standards/ci-cd, "macOS runner shortage").
+on:
+  push:
+    branches: [proof/face-worker-mac]
+
+jobs:
+  safari:
+    name: Safari
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-nix
+      - name: Install dependencies
+        run: ./scripts/ci/in-devshell.sh bun install --frozen-lockfile
+      # Every name under `.test` is answered by the proof's own counter, on this computer. Nothing real is asked.
+      # Safari takes no "never mind the certificate", so this throwaway computer trusts the proof's own for the length of the job.
+      - name: Send the proof's names to its own counter
+        run: |
+          sudo mkdir -p /etc/resolver
+          printf 'nameserver 127.0.0.1\nport 53535\n' | sudo tee /etc/resolver/test
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=face proof' -addext 'subjectAltName=IP:127.0.0.1' \
+            -addext 'extendedKeyUsage=serverAuth' -keyout "${RUNNER_TEMP}/key.pem" -out "${RUNNER_TEMP}/cert.pem"
+          sudo security authorizationdb write com.apple.trust-settings.admin allow
+          sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "${RUNNER_TEMP}/cert.pem"
+          sudo safaridriver --enable
+          sw_vers
+      - name: The proof, over TLS as the app is
+        run: ./scripts/ci/in-devshell.sh timeout --kill-after=15 1500 bun packages/app/tests/face-proof/prove.ts safari --dns-port 53535 --cert "${RUNNER_TEMP}/cert.pem" --key "${RUNNER_TEMP}/key.pem"
+      # In case Safari does not trust the certificate, one start still says something.
+      - name: The proof, plain
+        if: ${{ !cancelled() }}
+        run: ./scripts/ci/in-devshell.sh timeout --kill-after=15 900 bun packages/app/tests/face-proof/prove.ts safari --dns-port 53535 --plain --fuzz 1000 --skip-memory
