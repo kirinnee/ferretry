@@ -61,5 +61,7 @@
 6.5	packages/plugins/runtimes/tests/sit/many-starts-at-once.sit.test.ts
 # approve-soon-after-restart (4687): no row until now. 27.5 s = its 4 cases alone on a test server (train E head 69a56c99f9, Dec 24); peak memory alone 757 MiB, one real daemon (startFreshDaemon), so not a sit-heavy file. The first GitHub round replaces it.
 27.5	packages/plugins/runtimes/tests/sit/approve-soon-after-restart.sit.test.ts
+# shell-lock-after-edit (PR 2a, the lock-maker): no row until now. 43.8 s = the file alone on a test server, 3 cases with REAL nix builds of small package lists (the new lock is built before it replaces the old one), mean of three green runs (44.3, 44.9, 42.3 s; Dec 24); one real daemon (startFreshDaemon). The first GitHub round replaces it.
+43.8	packages/plugins/runtimes/tests/sit/shell-lock-after-edit.sit.test.ts
 # shell-lock-goes-with-file (4723): no row until now. 17.5 s = its 3 cases alone on a test server, the mean of three runs (17.8, 17.3, 17.4 s; Dec 24); one real daemon (startFreshDaemon), so not a sit-heavy file (peak memory not measured). The first GitHub round replaces it.
 17.5	packages/plugins/runtimes/tests/sit/shell-lock-goes-with-file.sit.test.ts

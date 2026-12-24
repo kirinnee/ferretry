@@ -167,11 +167,15 @@ describe('a shell added again after it was removed starts with the NEW content o
 
     await startFerret(name);
 
-    // Which content did the ferret really get? No lock exists for the new shell, so no build was tried: the old lock built nothing.
+    // Which content did the ferret really get? Never the old lock: the new shell has NO lock yet, or (since the lock-maker) one made for
+    // its NEW content, by itself, after the Allow.
     // (The admin token removes at once, so this row also holds on the base: the held removal is the by-hand row below.)
     const detail = await shellOf(name);
-    expect(detail.lock?.source?.packages, 'the OLD lock is still there').toBeUndefined();
-    expect(detail.summary.build, 'a build was tried for the OLD content').toBe('not-built');
+    const locked = detail.lock?.source?.packages as string[] | undefined;
+    expect(
+      locked === undefined || locked.includes('figlet'),
+      `the OLD lock is still there: ${JSON.stringify(locked)}`,
+    ).toBe(true);
   });
 
   it('its file deleted by hand, then the same name written again with other packages and allowed: the same', async () => {
@@ -196,13 +200,15 @@ describe('a shell added again after it was removed starts with the NEW content o
     );
     expect(detail.item.packages).toEqual(['hello', 'jq']);
 
-    // A ferret started on it: which content does it really get? The launch reads the lock: none, so no build is tried for old content.
+    // A ferret started on it: which content does it really get? The launch reads the lock: none yet, or the one the lock-maker made for the
+    // NEW content by itself. The lock of the removed shell never outlives its file.
     await startFerret(name);
     const after = await shellOf(name);
-    expect(after.summary.build, 'a build was tried for the OLD content').toBe('not-built');
-    // The lock never outlives its file: the new shell has no lock until the owner locks it.
-    expect(after.lock?.source?.packages, 'the OLD lock is still there').toBeUndefined();
-    expect(await exists(lockOf(name))).toBe(false);
+    const locked = after.lock?.source?.packages as string[] | undefined;
+    expect(
+      locked === undefined || locked.includes('jq'),
+      `the OLD lock is still there: ${JSON.stringify(locked)}`,
+    ).toBe(true);
   });
 
   it('a daemon that starts again keeps EVERY lock, also one with no file; a removal allowed later takes only its own lock', async () => {

@@ -9,3 +9,7 @@ export * from './repeats.ts';
 export * from './review-plan.ts';
 export * from './ruling.ts';
 export * from './step-back.ts';
+export * from '../round-detail.ts';
+export * from '../round-run.ts';
+export * from '../round-spec.ts';
+export * from '../rounds.ts';
