@@ -17,10 +17,10 @@ export interface DeckFact {
   /** The Later the machine takes for this item; `null` where it cannot (a notice, an agenda round). */
   readonly later: LaterAct | null;
   /**
-   * A new press takes the page's live act at that instant (`null` = the page has none: refused, no fallback). The deck keeps exactly
+   * A new press takes the page's live act at that instant (`null` = the page has none: refused, no fallback; `'changed'` = the page already draws another version than this fact). The deck keeps exactly
    * that act for the bar's Undo and Change, so a newer render never repoints it.
    */
-  readonly capture: () => LaterAct | null;
+  readonly capture: () => LaterAct | null | 'changed';
 }
 
 export interface AskDeckSeam {

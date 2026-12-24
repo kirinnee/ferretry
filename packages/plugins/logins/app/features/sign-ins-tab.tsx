@@ -11,7 +11,7 @@
 import { Loading } from '@ferretry/app/ui';
 import { daemonOfClient, PanelSlot, useSlotHasUsablePanels } from '@ferretry/app';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { Fragment, useCallback, useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { keyRefused, LOGIN_METER_SLOT, type LoginView, WORKS_WITH_SLOT } from '../../contract/index.ts';
 import { renewalWords } from '../../contract/renewal-words.ts';
 import { AccountStatus, ProviderQuota } from '../components/account-status.tsx';
@@ -34,9 +34,11 @@ import {
   type UsageBar,
   usageBars,
   usageBarText,
+  usageReadAgo,
 } from '../lib/logins-view.ts';
 import { Badge, Button, ChangeApplyPanel, cn, InlineCode } from '../ui.ts';
 import { useSignInsLogin } from '../lib/sign-ins-route.ts';
+import { useLoginReads } from '../lib/use-login-reads.ts';
 import { AddLoginPanel } from './add-login-panel.tsx';
 import {
   authorityRefusal,
@@ -86,10 +88,13 @@ const METER_WORDS = 'fy-lg-meter__words min-w-0 flex-1 basis-0 text-right text-m
 
 function UsageBars({ login, now }: { readonly login: LoginView; readonly now: number }) {
   const bars = usageBars(login, now);
+  const readAgo = usageReadAgo(login.usage.at, now);
   if (bars === null)
     return (
       <p className="m-0 text-meta text-muted" data-login-usage="unknown">
-        Usage not measured yet
+        {login.store === 'host'
+          ? 'This sign-in is shared with your terminal, so what is left on it is not read here. To see it, add a login and sign in here.'
+          : 'Usage not measured yet'}
       </p>
     );
   return (
@@ -113,6 +118,11 @@ function UsageBars({ login, now }: { readonly login: LoginView; readonly now: nu
           </span>
         </div>
       ))}
+      {readAgo === null ? null : (
+        <p className="m-0 text-meta text-muted" data-login-usage-age="">
+          {readAgo}
+        </p>
+      )}
     </div>
   );
 }
@@ -641,11 +651,6 @@ export interface SignInsTabProps {
   readonly browser?: Window;
 }
 
-type ReadState =
-  | { readonly kind: 'loading' }
-  | { readonly kind: 'failed'; readonly sentence: string }
-  | { readonly kind: 'ready'; readonly list: Awaited<ReturnType<typeof readLogins>> };
-
 /** The tab, in the container its columns are measured against (the Settings panel's width, never the window's). */
 export function SignInsTab(props: SignInsTabProps) {
   return (
@@ -656,11 +661,14 @@ export function SignInsTab(props: SignInsTabProps) {
 }
 
 function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browser }: SignInsTabProps) {
-  const [state, setState] = useState<ReadState>({ kind: 'loading' });
+  const [state, reload, settle] = useLoginReads(client);
   const [adding, setAdding] = useState(false);
   // The page the address names, and the way the tab opens one: a link from another tab (Runtimes'
   // "Add a new login in Sign-ins", a runtime's login that needs sign-in) lands on the login's page.
   const [detail, openDetail] = useSignInsLogin(state.kind === 'ready' ? state.list.machine : null, browser);
+  // Opening or leaving a login's page is the moment to show what was held back: nobody has begun anything on it yet.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `detail` is the moment, not a value the effect reads
+  useEffect(() => settle(), [detail, settle]);
   // One change state for every card on the list: only one act is under way at a time.
   const cardChanges = useLoginChanges(client);
   // The ONE card act open on the list, by login: opening another card's act waits for this one to finish or be cancelled.
@@ -668,18 +676,6 @@ function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browse
 
   /** The login last signed in from its card, said above the groups until another card's act starts. */
   const [signedIn, setSignedIn] = useState<string | null>(null);
-
-  const reload = useCallback(async (): Promise<void> => {
-    try {
-      setState({ kind: 'ready', list: await readLogins(client) });
-    } catch (error) {
-      setState({ kind: 'failed', sentence: refusalSentence(error) });
-    }
-  }, [client]);
-
-  useEffect(() => {
-    void reload();
-  }, [reload]);
 
   if (state.kind === 'loading') return <Loading kind="page" label="Reading the logins on this machine…" />;
   if (state.kind === 'failed')
