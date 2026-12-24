@@ -95,11 +95,13 @@ export function EndPage({
   const notSaved = [...new Set(unsaved.map(item => stepName(item.step)))];
   const heading = waiting
     ? { title: 'This machine does not answer', line: 'It is offline. This page goes on by itself when it is back.' }
-    : unsure
-      ? { title: 'Done', line: failedRead ? "Could not check this machine's runtimes." : 'Checking this machine…' }
-      : left.length === 0
-        ? { title: "You're set.", line: 'Your machine is ready.' }
-        : { title: 'Setup is partly done', line: `Still to finish: ${left.join(', ')}.` };
+    : unsaved.length > 0 && unsure && !failedRead
+      ? { title: 'Setup is partly done', line: 'Some of your answers are not saved yet.' }
+      : unsure
+        ? { title: 'Done', line: failedRead ? "Could not check this machine's runtimes." : 'Checking this machine…' }
+        : left.length === 0
+          ? { title: "You're set.", line: 'Your machine is ready.' }
+          : { title: 'Setup is partly done', line: `Still to finish: ${left.join(', ')}.` };
   const home = (): void => router?.navigate(opens?.href ?? daemonHomeHref(daemon));
   return (
     <StepPageFrame
@@ -137,7 +139,7 @@ export function EndPage({
           daemon={daemon}
           steps={summary}
           standing={permissionsStanding}
-          away={waiting}
+          still={waiting || unsaved.length > 0}
           onTakeOver={onTakeOver}
         />
         {lateInstalls === undefined ? null : (

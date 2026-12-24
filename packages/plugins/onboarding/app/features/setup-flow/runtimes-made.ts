@@ -45,7 +45,8 @@ export function useRuntimesRead(
               : 'unread',
           );
       },
-      () => live && setRead('unread'),
+      // Asked again when the machine is back: a read that fails then takes no good answer away.
+      () => live && setRead(known => (known === 'reading' ? 'unread' : known)),
     );
     return () => {
       live = false;

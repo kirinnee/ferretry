@@ -182,13 +182,13 @@ export function DefaultsSummary({
   daemon,
   steps,
   standing,
-  away = false,
+  still = false,
   onTakeOver,
 }: {
   readonly daemon: string;
   readonly steps: readonly SummaryStep[];
-  /** The machine does not answer now: nothing is being set, and the page's heading says so. */
-  readonly away?: boolean;
+  /** The machine does not answer, or something was not saved: nothing is being set now, and the page says which. */
+  readonly still?: boolean;
   /** What the permission files say now (the Permissions row's words), when it was read; the row is not listed without it. */
   readonly standing?: StandingRow | undefined;
   /** A row's Change link was followed: the person has it from here. */
@@ -198,7 +198,7 @@ export function DefaultsSummary({
   if (rows.length === 0) return null;
   // Still being set (a default is on its way): say so rather than list a tick that may not come.
   if (steps.some(step => step.asked === false && step.state === 'pending'))
-    return away ? null : (
+    return still ? null : (
       <p role="status" className="fy-end__note" data-defaults-pending="">
         Setting up your defaults…
       </p>

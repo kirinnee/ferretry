@@ -92,8 +92,7 @@ export function UnreadNotice({
           </>
         ) : kind === 'unsaved' ? (
           <>
-            Setup steps not saved on <strong>{machine}</strong>: {inWords(unsaved)}.{' '}
-            {unsaved.length === 1 ? 'It keeps its current setting.' : 'They keep their current settings.'}
+            Setup steps not finished on <strong>{machine}</strong>: {inWords(unsaved)}.
           </>
         ) : trying ? (
           <span data-setup-unread-trying="">Trying again…</span>

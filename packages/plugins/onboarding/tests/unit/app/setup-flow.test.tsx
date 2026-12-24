@@ -569,7 +569,7 @@ function setup(options: {
   };
   const harness = deviceViewHarness({ plugin: 'onboarding', fragments: [] });
   /** Every machine this device reaches; `reach(false)`: none of them for the moment, as while the shell reads a machine's list again. */
-  const reach = (on: boolean, online = true): void =>
+  const reach = (on: boolean, online = true, locked = false): void =>
     harness.setRows(
       on
         ? machines.map(machine =>
@@ -577,6 +577,7 @@ function setup(options: {
               daemon: machine.id,
               machine: machine.name,
               online,
+              locked,
               client: must(clients.get(machine.id), 'a client'),
             }),
           )
@@ -1061,6 +1062,83 @@ describe('answers the machine did not take', () => {
     expect(unsavedSteps()).toEqual([]);
     expect(says()).not.toContain('This machine does not answer');
     expect(run.answers.filter(answer => ['name', 'finish'].includes(answer.step))).toHaveLength(2);
+  });
+
+  /** The walk to the end with one answer not saved, and the machine gone for good after it. */
+  const endThenAway = async (options: Parameters<typeof setup>[0], walk = walkToEnd) => {
+    const run = setup(options);
+    view = await mount(run.tree);
+    await settle();
+    await walk();
+    await interact(() => run.reach(true, false));
+    await later(3_100);
+    return { run, sent: run.arrived.length };
+  };
+
+  it('the first send after the return may still be lost with the old connection: it is sent once more, and never a third time', async () => {
+    let lost = 0;
+    const { run, sent } = await endThenAway({
+      gate: async (_state, step) => {
+        if (step !== 'name' || lost === 2) return;
+        lost += 1;
+        throw new Error('the connection died');
+      },
+    });
+    expect(lost).toBe(1);
+    await interact(() => run.reach(true));
+    await later(200);
+    expect(lost).toBe(2);
+    expect(run.arrived.length - sent).toBe(2);
+    expect(unsavedSteps()).toEqual([]);
+    await view?.unmount();
+
+    const refused = await endThenAway({ failSteps: new Set(['name']) });
+    await interact(() => refused.run.reach(true));
+    await later(5_000);
+    expect(refused.run.arrived.length - refused.sent).toBe(2);
+    expect(unsavedSteps()).toHaveLength(1);
+    expect(view?.container.querySelector('[data-flow-retry-save]')).not.toBeNull();
+    // It is there again and one answer is open: nothing is "checked" for good.
+    expect(view?.container.textContent).not.toContain('Checking this machine');
+  });
+
+  it('a machine that is back but locked is sent nothing until it is unlocked', async () => {
+    const failSteps = new Set(['name']);
+    const { run, sent } = await endThenAway({ failSteps });
+    failSteps.clear();
+    await interact(() => run.reach(true, true, true));
+    await later(5_000);
+    expect(run.arrived).toHaveLength(sent);
+    await interact(() => run.reach(true));
+    await later(100);
+    expect(run.arrived.length - sent).toBe(1);
+    expect(unsavedSteps()).toEqual([]);
+  });
+
+  it('a "later" that waited here never goes over what another device finished meanwhile', async () => {
+    for (const elsewhere of [true, false]) {
+      const machine = fakeDaemon(A, 'Studio');
+      const failSteps = new Set(['welcome']);
+      const { run, sent } = await endThenAway({ machines: [machine], failSteps }, async () => {
+        await next(); // name
+        await settle();
+        await click('Skip for now'); // welcome
+        await settle();
+        await walkToEnd();
+      });
+      expect(unsavedSteps()).toHaveLength(1);
+      if (elsewhere) {
+        const steps = machine.steps as unknown as { id: string; state: string }[];
+        for (const [index, step] of steps.entries())
+          if (step.id === 'welcome') steps[index] = { ...step, state: 'done' };
+      }
+      failSteps.clear();
+      await interact(() => run.reach(true));
+      await later(100);
+      expect(run.arrived.slice(sent)).toEqual(elsewhere ? [] : [{ step: 'welcome', state: 'later' }]);
+      expect(unsavedSteps()).toEqual([]);
+      await view?.unmount();
+    }
   });
 
   it('a short drop sends nothing again and says nothing', async () => {

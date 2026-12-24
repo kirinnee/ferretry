@@ -211,6 +211,9 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     direction: 'forward',
     visit: 0,
   });
+  const targetRow = rows.find(row => row.daemon === target);
+  // Back after it was away: the answers it did not take are sent again (use-answers.ts), so the closing page goes on by itself.
+  const { away, returns } = useAway(targetRow?.online ?? false, targetRow?.locked ?? false);
   const {
     failed,
     outcomes,
@@ -225,7 +228,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     tookOver,
     retrySave,
     reset,
-  } = useAnswers(client, target, env);
+  } = useAnswers(client, target, env, returns);
   /** The run as the last render saw it (for guards that must not wait for the next render). */
   const runNow = useRef<RunState | undefined>(undefined);
   const [attempt, setAttempt] = useState(0);
@@ -248,7 +251,6 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
   const stage = useRef(loading);
   stage.current = loading;
   runNow.current = run;
-  const targetRow = rows.find(row => row.daemon === target);
   const targetReady = targetRow !== undefined;
 
   // C59 O8-4 / O8-15: the machine's own Claude Code and Codex setup (tools, logins, runtimes, versions) is read ONCE, the moment
@@ -418,14 +420,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
   }, [run.at, run.notNeeded, pages, answered, sendDaemon, answeredOf, target, ready]);
 
   // The closing summary ticks Runtimes only when the machine has a runtime (runtimes-made.ts).
-  const { away, returns } = useAway(targetRow?.online ?? true);
   const runtimesRead = useRuntimesRead(targetRow?.client, run.at === END, returns);
-  // Back after it was away: what it did not take is sent again, so the closing page goes on by itself.
-  const sendAgain = useRef(retrySave);
-  sendAgain.current = retrySave;
-  useEffect(() => {
-    if (returns > 0) sendAgain.current();
-  }, [returns]);
 
   // An offer reached with nothing drawn before it (a finished setup whose project page passed itself over) is passed over too.
   // It is decided here, before the page is drawn (a page draws, and so counts as drawn, the moment it mounts), and kept by the effect.
