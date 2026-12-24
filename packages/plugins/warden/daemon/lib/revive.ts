@@ -73,6 +73,7 @@ export type ReviveRefusal =
   | 'stopped'
   | 'breaker_open'
   | 'too_old'
+  | 'held_too_long'
   | 'parent_stopped'
   | 'hourly_cap'
   | `refused:${string}`;
@@ -232,6 +233,9 @@ export interface ReviveSubject {
   readonly login?: string;
   /** Its cause record was read cleanly and holds no stop for this death: nobody asked for it, so it is a crash (lifecycle case 15). */
   readonly unrecorded?: true;
+  /** What the Warden wrote down of this death's waiting: busy time and time nobody looked (see `ReviveState.held`). */
+  readonly busyMs?: number;
+  readonly awayMs?: number;
 }
 
 /** A session as the planner sees the fleet: enough to walk ancestry. */
@@ -289,6 +293,20 @@ export interface ReviveState {
   readonly offSince?: string;
   /** When the switch was last turned on after being off: a death before this is not revived. Absent: never seen off. */
   readonly armedAt?: string;
+  /**
+   * Time a death spent waiting that is NOT its age, by `<id>@<finishedAt>`: `busy` is the computer awake with starts held (at most
+   * `HELD_BUSY_CAP_MS`), `gap` is nobody looking, the daemon down or the machine asleep (at most `AWAY_CAP_MS`); `gapOver` says
+   * the gap ran past its cap. Two sums, so a night asleep never eats the busy allowance.
+   */
+  readonly held?: Readonly<Record<string, HeldTime>>;
+  /** When the Warden last looked at the fleet for deaths: a longer silence than two of its own passes is a gap. */
+  readonly lastPassAt?: string;
+}
+
+export interface HeldTime {
+  readonly busy?: number;
+  readonly gap?: number;
+  readonly gapOver?: true;
 }
 
 export const EMPTY_REVIVE_STATE: ReviveState = { sessions: {}, batches: [], refused: {} };
@@ -310,6 +328,12 @@ const MINUTE_MS = 60_000;
 
 /** A ferret is revived at most this many times in any rolling hour; the next death inside it is left dead. */
 export const REVIVE_HOURLY_CAP = 3;
+/** A ferret waits at most this long for a busy computer (time awake with starts held) before it is left, and the lead told. */
+export const HELD_BUSY_CAP_MS = 120 * MINUTE_MS;
+/** Time nobody looked (daemon down, machine asleep) is taken off a death's age up to this much; beyond it the death is too old. */
+export const AWAY_CAP_MS = 12 * 60 * MINUTE_MS;
+/** A death held this long by the busy computer is said once: its lead and Recent actions. */
+export const BUSY_WORD_AFTER_MS = MINUTE_MS;
 export const REVIVE_CAP_WINDOW_MS = 60 * MINUTE_MS;
 
 /** The revives of one ferret that still count toward the hourly cap at `nowMs`, oldest first. */
@@ -468,9 +492,12 @@ export function planRevives(
     const record = state.sessions[subject.id];
     const diedMs = instantMs(subject.diedAt) ?? 0;
     const why: ReviveRefusal | undefined =
-      subject.cause.kind !== 'reboot' && nowMs - diedMs > config.windowMinutes * MINUTE_MS
-        ? 'too_old'
-        : breakerOpen
+      subject.cause.kind !== 'reboot' && (subject.busyMs ?? 0) >= HELD_BUSY_CAP_MS
+        ? 'held_too_long'
+        : subject.cause.kind !== 'reboot' &&
+            nowMs - diedMs - (subject.busyMs ?? 0) - (subject.awayMs ?? 0) > config.windowMinutes * MINUTE_MS
+          ? 'too_old'
+          : breakerOpen
           ? 'breaker_open'
           : ancestorStopped(subject.id, byId)
             ? 'parent_stopped'
