@@ -10841,7 +10841,9 @@ async function s100(rig: Rig, w: World): Promise<void> {
             `pane size now: ${spawnSync('tmux', ['-S', pane.sock, 'display-message', '-p', '-t', pane.target, '#{pane_width}x#{pane_height}'], { encoding: 'utf8' }).stdout.trim()}`,
           );
         } else row(`W${String(cols)}`, 'NOT SEEN: pane not found');
-        for (const c of CASES) {
+        for (const c of CASES.filter(
+          x => (process.env.MW_S100_CASES ?? '').split(',').includes(x.key) || (process.env.MW_S100_CASES ?? '') === '',
+        )) {
           const tag = `${String(cols)}x${String(rows)}-${c.key}`;
           const before = marked().length;
           await rig.sayAs(m, id, `PERMIT: ${c.command} ## ${c.reason}`, 'owner');
