@@ -46,12 +46,26 @@ export function moneySource(input: {
           !member.unlaunched &&
           (member.live || member.finalUsdMicros === undefined || member.finalPartial),
       );
-      let reads: ReadonlyMap<string, SessionSpend> | undefined;
+      // One call PER member, side by side: a file that hangs or throws leaves only ITS member unread (unknown, never zero), never every run.
+      let usage: ReturnType<typeof input.usage>;
       try {
-        reads = wanted.length === 0 ? new Map() : await input.usage()?.sessionSpend(wanted.map(member => member.id));
+        usage = input.usage();
       } catch {
-        // Unreachable Usage is unknown, never zero.
+        usage = undefined; // a port that throws is unreachable Usage: unknown, never zero
       }
+      const reads = new Map<string, SessionSpend>();
+      const unreached = new Set<string>();
+      await Promise.all(
+        wanted.map(async member => {
+          try {
+            if (usage === undefined) throw new Error('Usage is not running');
+            const read = (await usage.sessionSpend([member.id])).get(member.id);
+            if (read !== undefined) reads.set(member.id, read);
+          } catch {
+            unreached.add(member.id);
+          }
+        }),
+      );
       return await Promise.all(
         members.map(async member => {
           if (member.unlaunched) return { ...member, usdMicros: 0 };
@@ -65,9 +79,10 @@ export function moneySource(input: {
                 ? { unknown: `The final spend of ${member.id} is not known.` }
                 : {}),
             };
-          const read = reads?.get(member.id);
-          const reported: Pick<MoneySession, 'usdMicros' | 'unknown'> =
-            reads === undefined ? { unknown: 'Usage could not be reached.' } : figures(read);
+          const read = reads.get(member.id);
+          const reported: Pick<MoneySession, 'usdMicros' | 'unknown'> = unreached.has(member.id)
+            ? { unknown: 'Usage could not be reached.' }
+            : figures(read);
           // A floor never falls: only a WHOLE read may lower a figure. A partial read (a fresh conversation after a move, a first
           // bite after a restart) keeps the highest of what it reads, what was last known and what is stored.
           const whole = read?.status === 'read' && reported.unknown === undefined;

@@ -43,7 +43,14 @@ export class Fakes {
   private byRequest = new Map<string, string>();
   standings = new Map<string, RoleStanding>();
   stopped: string[] = [];
-  startRefusal: string | undefined;
+  startRefusal:
+    | string
+    | {
+        readonly kind: 'unknown' | 'later' | 'needs-yes';
+        readonly scope?: 'run' | 'task-day' | 'project-day' | 'machine-day';
+        readonly sentence: string;
+      }
+    | undefined;
   leads = new Set(['fy-lead']);
   /** `false`: the Ferrets records are still loading, so a lead that is not found is not known to be gone. */
   rosterComplete = true;

@@ -146,3 +146,51 @@ test('e2: two decisions about one run side by side make ONE stop row and stamp t
   expect(rows).toHaveLength(1);
   expect((await w.store.run(w.run.task, w.run.generation))?.stopKey).toBe(rows[0]?.key);
 });
+
+test('d2: Ferrets never answers about 12 members: all twelve are asked side by side, so one bound is the whole cost of the look', async () => {
+  const w = await moneyWorld();
+  for (let index = 0; index < 12; index += 1) await w.add(`member-${String(index)}`, 0.01);
+  let asked = 0;
+  (w.ferrets as unknown as { get: (id: string) => Promise<unknown> }).get = () => {
+    asked += 1;
+    return never();
+  };
+  const timers = new Set<() => void>();
+  const manual = (_ms: number, fire: () => void): (() => void) => {
+    timers.add(fire);
+    return () => timers.delete(fire);
+  };
+  const money = new MoneyService({ ...w.deps, after: manual } as never);
+  const look = money.tick();
+  for (let turn = 0; turn < 600 && asked < 12; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+  // One at a time, only the first would have been asked before its bound fired.
+  expect(asked).toBeGreaterThanOrEqual(12);
+  for (let turn = 0; turn < 60; turn += 1) {
+    for (const fire of [...timers]) fire();
+    timers.clear();
+    for (let wait = 0; wait < 20; wait += 1) await Promise.resolve();
+  }
+  expect(await within(look)).not.toBe('hung');
+  // The look reads the members once to decide and once more inside the lane: every read is twelve at once, never one after another.
+  expect(asked % 12).toBe(0);
+  expect(asked).toBeLessThanOrEqual(24);
+});
+
+test('g6: a step that hangs is not started again while it still runs; when it has ended, the next one runs', async () => {
+  const { oneAtATime } = await import('../../daemon/lib/bounded.ts');
+  const once = oneAtATime();
+  let started = 0;
+  let release = () => {};
+  const hang = once(async () => {
+    started += 1;
+    await new Promise<void>(resolve => {
+      release = resolve;
+    });
+  });
+  expect(await once(async () => (started += 1))).toBeUndefined();
+  expect(started).toBe(1);
+  release();
+  await hang;
+  await once(async () => (started += 1));
+  expect(started).toBe(2);
+});

@@ -648,7 +648,7 @@ export class RoundRunner {
       return await this.tell(
         step,
         step.round.visit,
-        `refused:${intent.slot}:v${String(intent.visit)}:${refusedKind(refusal)}`,
+        `refused:${intent.slot}:v${String(intent.visit)}:${refusedKind(started.error)}`,
         `Round ${String(step.round.n)}: the ${intent.role} could not start: ${refusal}`,
       );
     }
@@ -1388,8 +1388,8 @@ export class RoundRunner {
 }
 
 /** The kind of a refused start, so that two different reasons are two lines and the same reason with other figures is one. */
-function refusedKind(sentence: string): 'unknown' | 'limit' | 'other' {
-  if (sentence.startsWith('No new ferret may start until spend is known')) return 'unknown';
-  if (/limit|too little|money/iu.test(sentence)) return 'limit';
-  return 'other';
+function refusedKind(error: string | { readonly kind: string; readonly scope?: string | undefined }): string {
+  // The money door's refusal says its own kind and scope; the words never decide (two different reasons can share most of a sentence).
+  if (typeof error === 'string') return 'other';
+  return error.scope === undefined ? error.kind : `${error.kind}:${error.scope}`;
 }

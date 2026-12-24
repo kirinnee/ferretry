@@ -440,7 +440,13 @@ function MoneyBody({
                     </p>
                     <p className="fy-ask-card__line">
                       {run.recovery === 'day' && scope !== 'unknown'
-                        ? moneyStopSentence(scope, run.usedUsd, run.limitUsd, run.money?.refusal?.setBy)
+                        ? moneyStopSentence(
+                            scope,
+                            run.usedUsd,
+                            run.limitUsd,
+                            run.money?.refusal?.setBy,
+                            run.money?.refusal?.passes,
+                          )
                         : moneyScopeLabel(scope, spec ? 'spec' : value.setBy)}
                     </p>
                   </>

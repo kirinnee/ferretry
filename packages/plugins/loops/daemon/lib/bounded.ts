@@ -11,3 +11,17 @@ export function bounded<T>(after: After, ms: number, what: string, work: () => P
   });
   return Promise.race([work(), late]).finally(() => cancel());
 }
+
+/** Runs `work` only when the last run of it has ENDED: `bounded` lets go of a hung step but cannot stop it, so a new one each tick would pile up. */
+export function oneAtATime(): <T>(work: () => Promise<T>) => Promise<T | undefined> {
+  let running = false;
+  return async work => {
+    if (running) return undefined;
+    running = true;
+    try {
+      return await work();
+    } finally {
+      running = false;
+    }
+  };
+}

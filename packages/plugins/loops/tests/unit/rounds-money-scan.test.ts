@@ -69,5 +69,6 @@ test('R5: all active runs share one Usage snapshot in a money tick', async () =>
     return await read(ids);
   };
   await w.money.tick();
-  expect(calls).toBe(1);
+  // One snapshot per tick: every member is asked ONCE (a call each, side by side), never once per run that counts it.
+  expect(calls).toBe(2);
 });

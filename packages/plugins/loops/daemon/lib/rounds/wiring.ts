@@ -43,7 +43,7 @@ import { moneyContinuation } from '../items/money-continuation.ts';
 import { moneyItems } from '../items/money-items.ts';
 import { moneyRecovery } from './money-recovery.ts';
 import { moneyJob } from './money-job.ts';
-import { bounded } from '../bounded.ts';
+import { bounded, oneAtATime } from '../bounded.ts';
 
 /** How often the runner looks at its runs. A step is one row; a kick (a start, a verdict) makes it look now. */
 const ROUNDS_TICK_SECONDS = 15;
@@ -169,6 +169,9 @@ export function buildRounds(input: {
     nowMs: () => kernel.clock.nowMs(),
     kick: () => kernel.jobs.kick(ROUNDS_JOB),
   });
+  // The bound lets go of a hung step after 15 s but cannot stop it: a new one starts only when the last one has ended, so a send that never
+  // answers adds nothing every tick.
+  const itemsOnce = oneAtATime();
   kernel.jobs.add({
     id: ROUNDS_JOB,
     schedule: { every: seconds(ROUNDS_TICK_SECONDS) },
@@ -180,7 +183,7 @@ export function buildRounds(input: {
         (ms, fire) => kernel.clock.after(milliseconds(ms), fire),
         ITEMS_BOUND_MS,
         'the money items',
-        async () => await items.reconcile(await moneyStore.stops()),
+        async () => await itemsOnce(async () => await items.reconcile(await moneyStore.stops())),
       ).catch((error: unknown) => warn('the money items could not be updated', { error: String(error) }));
     },
   });

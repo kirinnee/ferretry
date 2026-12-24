@@ -115,6 +115,13 @@ export class StartLine {
     this.reshow(ferret);
   }
 
+  /** The look ended at the COMPUTER's hold, never reaching the money door: no member waits for money now, so none says so. */
+  computerHolds(): void {
+    const marked = [...this.moneyWait];
+    this.moneyWait.clear();
+    for (const ferret of marked) if (this.has(ferret)) this.reshow(ferret);
+  }
+
   /** How many are ahead of `ferret` (0: next); `undefined` when it is not waiting. */
   ahead(ferret: FerretId): number | undefined {
     const at = this.order.findIndex(each => each.id === ferret);

@@ -197,6 +197,9 @@ export function ferretsAdapter(ferrets: FerretsApi, nowMs: () => number): RoundF
       const endedAtMs = Date.parse(summary.stateAt);
       const afterThisStart = endedAtMs >= bootedAtMs - BOOT_SLACK_MS && nowMs() - bootedAtMs < RESTART_GRACE_MS;
       if (summary.cause?.kind !== 'terminal_gone') return 'ended';
+      // standing() is also asked about FORMER roles. A ferret with no loop mark at all (and none that could not be read) is no longer in the run
+      // (somebody took it out): it is over for the run and nothing is written down about it, or it would be recorded as stopped by us.
+      if (summary.loopRun === undefined && summary.loopRunUnreadable !== true) return 'ended';
       if (afterThisStart && nowMs() - endedAtMs < RESTART_GRACE_MS) {
         // The resume of the restart may still be on its way. Its pass writes its report at its END, so a final no for this ferret ends the
         // grace only then (the ten minutes are the bound), and only a report of THIS ferret's end counts, never an older pass's.

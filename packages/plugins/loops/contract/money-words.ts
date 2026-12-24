@@ -32,6 +32,13 @@ export function moneyLimitSentence(
   return `Used ${used}. The limit for ${owner} is ${limit}${scope === 'run' ? '' : ' a day'}.`;
 }
 
+const moneyNearWho = (scope: 'task-day' | 'project-day' | 'machine-day'): string =>
+  scope === 'task-day'
+    ? 'Today this task'
+    : scope === 'project-day'
+      ? 'Today this project'
+      : 'Today all loops on this machine';
+
 /**
  * A stop made BEFORE the limit was reached: the next ferret's reserve no longer fits, nobody is working, and no figure can change.
  * The words say what is true: how much was used, and that what is left is too little to start the next ferret.
@@ -41,15 +48,7 @@ export function moneyNearSentence(
   usedUsd: number,
   limitUsd: number,
 ): string {
-  const who =
-    scope === 'run'
-      ? 'This run'
-      : scope === 'task-day'
-        ? 'Today this task'
-        : scope === 'project-day'
-          ? 'Today this project'
-          : 'Today all loops on this machine';
-  return `${scope === 'run' ? 'Used' : `${who} used`} $${usedUsd.toFixed(2)} of $${limitUsd.toFixed(2)}. Too little is left to start the next ferret.`;
+  return `${scope === 'run' ? 'Used' : `${moneyNearWho(scope)} used`} $${usedUsd.toFixed(2)} of $${limitUsd.toFixed(2)}. Too little is left to start the next ferret.`;
 }
 
 /** The words of a stop that holds a measured amount: the reached limit, or (used below it) the near one. */
@@ -58,10 +57,20 @@ export function moneyStopSentence(
   usedUsd: number,
   limitUsd: number,
   setBy?: string,
+  /** The door's own word that ONE reserve still fits: then only money kept for other ferrets fills the limit, and "too little" would be untrue. */
+  passes?: boolean,
 ): string {
-  return usedUsd < limitUsd
-    ? moneyNearSentence(scope, usedUsd, limitUsd)
-    : moneyLimitSentence(scope, usedUsd, limitUsd, setBy);
+  if (usedUsd >= limitUsd) return moneyLimitSentence(scope, usedUsd, limitUsd, setBy);
+  return passes === true ? moneyKeptSentence(scope, usedUsd, limitUsd) : moneyNearSentence(scope, usedUsd, limitUsd);
+}
+
+/** Below the limit, with room for one more ferret, but money kept for other ferrets' late spend fills it: that is all it says. */
+export function moneyKeptSentence(
+  scope: 'run' | 'task-day' | 'project-day' | 'machine-day',
+  usedUsd: number,
+  limitUsd: number,
+): string {
+  return `${scope === 'run' ? 'Used' : `${moneyNearWho(scope)} used`} $${usedUsd.toFixed(2)} of $${limitUsd.toFixed(2)}. The rest is kept for other ferrets that may still spend.`;
 }
 
 export const MONEY_RAISE_LIMIT = 'Or ask a ferret to raise the limit: you confirm it here in the app.';

@@ -239,6 +239,33 @@ export class MoneyService implements RoundMoney {
     const members = await this.deps.store.members(dayStart, runs);
     const complete = (await this.deps.ferrets.rosterComplete?.().catch(() => false)) === true;
     const roster = complete ? await this.deps.ferrets.list().catch(() => undefined) : undefined;
+    // Ferrets is asked about every open member SIDE BY SIDE, before the loop (each read has its own 5 s bound, so twelve members on a slow
+    // disk cost five seconds, not a minute); the loop below only decides. Reads of the same record's launch proof start as soon as it is found.
+    const reads = new Map(
+      members
+        .filter(member => !member.closed)
+        .map(member => [
+          member.id,
+          this.deps.ferrets.get(member.id as FerretId).then(
+            (record): { readonly record: FerretSummary | undefined; readonly problem: boolean } => ({
+              record,
+              problem: false,
+            }),
+            (): { readonly record: FerretSummary | undefined; readonly problem: boolean } => ({
+              record: undefined,
+              problem: true,
+            }),
+          ),
+        ]),
+    );
+    const launchProofs = new Map<string, Promise<boolean>>();
+    await Promise.all(
+      [...reads.values()].map(async read => {
+        const { record } = await read;
+        if (record !== undefined && !launchProofs.has(record.id))
+          launchProofs.set(record.id, this.neverLaunched(record));
+      }),
+    );
     const out: MoneyMember[] = [];
     for (const member of members) {
       if (member.closed) {
@@ -251,11 +278,10 @@ export class MoneyService implements RoundMoney {
         out.push({ ...member, endedAt: history.endedAt, live: false });
         continue;
       }
-      let readProblem: string | undefined;
-      const found = await this.deps.ferrets.get(member.id as FerretId).catch(() => {
-        readProblem = 'This ferret’s state could not be read.';
-        return undefined;
-      });
+      const read = await reads.get(member.id);
+      const found = read?.record;
+      const readProblem: string | undefined =
+        read?.problem === true ? 'This ferret’s state could not be read.' : undefined;
       if (found === undefined) {
         const absent = readProblem === undefined && roster !== undefined && !roster.some(each => each.id === member.id);
         const intended =
@@ -290,7 +316,7 @@ export class MoneyService implements RoundMoney {
         const never =
           member.finalUsdMicros === undefined &&
           (member.startUsdMicros ?? 0) === 0 &&
-          (await this.neverLaunched(found));
+          (await (launchProofs.get(found.id) ?? this.neverLaunched(found)));
         if (never && found.state !== 'stopped') {
           // Waiting in the start line: it holds one reserve and spends nothing yet. It is counted when it launches.
           out.push({ ...member, live: member.detached === 0, endedAt: null, unlaunched: true });
@@ -433,7 +459,7 @@ export class MoneyService implements RoundMoney {
       const since = this.#tightSince.get(key) ?? now;
       this.#tightSince.set(key, since);
       if (now - since >= MONEY_LIVE_WAIT_MS) decision = ask(true);
-    } else if (start) this.#tightSince.delete(key);
+    } else if (settleTight && (decision.kind === 'allow' || decision.unknown !== true)) this.#tightSince.delete(key);
     const missing = decision.kind !== 'allow' && decision.observeUnknown === true;
     if (missing) this.#lastUnknownObservation.set(key, now);
     else this.#lastUnknownObservation.delete(key);

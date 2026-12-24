@@ -113,7 +113,10 @@ export class StartQueueTick {
     this.lastObservedAt = now;
     this.cpuOnlyLooks = Math.min(12, this.cpuOnlyLooks + 1);
     let hold = this.ports.hold();
-    if (hold === undefined) return;
+    if (hold === undefined) {
+      this.ports.line.computerHolds();
+      return;
+    }
     const waiting = this.ports.line
       .entries()
       .filter(each => each.parent === undefined || this.ports.leadState(each.parent) === 'alive');
@@ -124,14 +127,20 @@ export class StartQueueTick {
     for (const next of waiting) {
       if (signal.aborted) return;
       if (next.parent !== undefined && passed.has(next.parent)) continue;
-      if (hold === undefined) return;
+      if (hold === undefined) {
+        this.ports.line.computerHolds();
+        return;
+      }
       const spacing: { at: number | undefined; seen: number | undefined; looks: number } = {
         at: this.lastCpuOnlyAt,
         seen: this.lastObservedAt,
         looks: this.cpuOnlyLooks,
       };
       if (hold.holdStarts) {
-        if (!this.cpuOnlyMayStart(hold, next.since)) return;
+        if (!this.cpuOnlyMayStart(hold, next.since)) {
+          this.ports.line.computerHolds();
+          return;
+        }
         this.spaceCpuOnly();
       }
       const done = await this.ports.release(next.id).catch((): undefined => {

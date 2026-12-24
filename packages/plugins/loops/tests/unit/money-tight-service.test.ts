@@ -89,3 +89,49 @@ test('c2: a helper that stays in the line keeps its reserve: a later refused ask
   const member = await w.store.member('helper', run);
   expect(member?.endedAt).toBeNull();
 });
+
+test('d1: just under the limit with a living builder, a helper asked at the door every ten minutes does not restart the wait: stopped after one role time all the same', async () => {
+  const w = await moneyWorld();
+  const run = { task: w.run.task, generation: w.run.generation };
+  await w.add('builder', 2.8);
+  expect((await w.money.check(w.run, true)).kind).toBe('refuse');
+  const fresh = () =>
+    w.spends.set('builder', { ...(w.spends.get('builder') as object), readAtMs: w.r.fakes.now } as never);
+  for (let waited = 0; waited < ROUND_TIMES.reviewMs; waited += 600_000) {
+    w.r.fakes.advance(Math.min(600_000, ROUND_TIMES.reviewMs - waited));
+    fresh();
+    const asked = await w.money.admit({
+      ferret: `helper-${String(waited)}`,
+      run,
+      by: 'start',
+      signal: new AbortController().signal,
+    });
+    expect(asked.allow).toBe(false);
+  }
+  w.r.fakes.advance(1_000);
+  fresh();
+  const last = await w.money.check(w.run, true);
+  expect(last.kind).toBe('stop');
+  expect(await w.store.stops()).toHaveLength(1);
+});
+
+test('g2: a look with unknown spend does not reset the wait either: stopped after one role time all the same', async () => {
+  const w = await moneyWorld();
+  await w.add('builder', 2.8);
+  expect((await w.money.check(w.run, true)).kind).toBe('refuse');
+  const fresh = () =>
+    w.spends.set('builder', { ...(w.spends.get('builder') as object), readAtMs: w.r.fakes.now } as never);
+  w.r.fakes.advance(ROUND_TIMES.reviewMs - 60_000);
+  fresh();
+  // One look where Usage cannot say what the builder spent (unknown), then the figure is back.
+  w.spends.delete('builder');
+  expect((await w.money.check(w.run, true)).kind).not.toBe('allow');
+  w.r.fakes.advance(61_000);
+  w.spends.set('builder', {
+    status: 'read',
+    cost: { usdMicros: 2_800_000, unpricedCalls: 0 },
+    readAtMs: w.r.fakes.now,
+  } as never);
+  const last = await w.money.check(w.run, true);
+  expect(last.kind).toBe('stop');
+});

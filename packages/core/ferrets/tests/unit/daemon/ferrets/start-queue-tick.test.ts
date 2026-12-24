@@ -44,6 +44,7 @@ function fixture(files: Map<string, QueuedStart>) {
     during: undefined as (() => void) | undefined,
   };
   const released: string[] = [];
+  const shown = new Map<string, string>();
   const stopped: { ferret: string; reason: string }[] = [];
   const told: { lead: string; ferret: string; text: string }[] = [];
   const line = new StartLine({
@@ -54,7 +55,10 @@ function fixture(files: Map<string, QueuedStart>) {
     remove: async ferret => {
       files.delete(ferret);
     },
-    show: () => {},
+    show: (ferret, waiting) => {
+      if (waiting === undefined) shown.delete(ferret);
+      else shown.set(ferret, waiting.condition ?? '');
+    },
     now: () => T0,
   });
   const tick = new StartQueueTick({
@@ -66,7 +70,10 @@ function fixture(files: Map<string, QueuedStart>) {
       released.push(ferret);
       await state.release?.();
       state.during?.();
-      if (state.stays.has(ferret)) return 'stays';
+      if (state.stays.has(ferret)) {
+        line.waitsForMoney(ferretId(ferret), true);
+        return 'stays';
+      }
       const left = line.leave(ferret);
       return left === undefined
         ? undefined
@@ -83,7 +90,7 @@ function fixture(files: Map<string, QueuedStart>) {
     nowMs: () => state.now,
     log: { warn: () => {} },
   });
-  return { state, tick, line, released, stopped, told };
+  return { state, tick, line, released, stopped, told, shown };
 }
 
 const FILES = () =>
@@ -571,6 +578,18 @@ describe('a member the money door could not answer yet', () => {
     f.state.stays.add('a');
     await f.tick.run(signal);
     expect(f.released).toEqual(['a', 'c']);
+  });
+
+  test('g5: a member the door held says so; when the look ends at the computer’s hold it no longer says "waiting for the money check"', async () => {
+    const f = fixture(FILES());
+    f.state.hold = OPEN;
+    await f.tick.run(signal);
+    f.state.stays.add('a');
+    await f.tick.run(signal);
+    expect(f.shown.get('a')).toContain('waiting for the money check');
+    f.state.hold = undefined;
+    await f.tick.run(signal);
+    expect(f.shown.get('a')).not.toContain('money');
   });
 
   test('the machine is read again after a stay, and an aborted look stops at once', async () => {

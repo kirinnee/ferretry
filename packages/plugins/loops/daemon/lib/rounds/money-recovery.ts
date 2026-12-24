@@ -128,7 +128,13 @@ export function moneyRecovery(input: {
                 const used = money.refusal.usedUsd;
                 const limit = money.refusal.limitUsd;
                 if (used !== undefined && limit !== undefined && money.refusal.scope !== undefined)
-                  sentence = moneyStopSentence(money.refusal.scope, used, limit, money.refusal.setBy);
+                  sentence = moneyStopSentence(
+                    money.refusal.scope,
+                    used,
+                    limit,
+                    money.refusal.setBy,
+                    money.refusal.passes,
+                  );
                 sentence += ` ${moneyDayRecovery(money.refusal.laterAtMs ?? stop.resetsAtMs, stop.timeZone)}`;
               } else if (money.refusal?.setBy === 'spec') {
                 recovery = 'spec';
@@ -139,6 +145,7 @@ export function moneyRecovery(input: {
                     used,
                     money.refusal.limitUsd ?? money.amountUsd,
                     'spec',
+                    money.refusal.passes,
                   );
               }
             }

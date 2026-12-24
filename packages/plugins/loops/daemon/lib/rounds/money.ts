@@ -42,6 +42,8 @@ interface MoneyBound {
   readonly limit: Limit;
   readonly usedUsd: number;
   readonly reservedUsd: number;
+  /** How many of THIS run's own members hold a reserve inside this bound (the reserves of other runs are not counted). */
+  readonly ownHeld: number;
 }
 
 export type MoneyDecision =
@@ -77,6 +79,13 @@ export interface MoneyInput {
   /** A member that still lives has been waited for long enough: it no longer keeps the just-under-the-limit stop from being made. */
   readonly liveWaitedOut?: boolean;
 }
+
+/** Whether a member holds a reserve: it lives, its final read is pending, it is unread, or it was closed with a partial figure. */
+const holdsReserve = (session: MoneySession): boolean =>
+  session.live ||
+  session.finalPending === true ||
+  (!session.closed && session.unknown !== undefined) ||
+  (session.closed === true && session.finalPartial === true && session.usdMicros !== undefined);
 
 const dollars = (usd: number): string => `$${usd.toFixed(2)}`;
 const sameRun = (a: Pick<MoneyRun, 'task' | 'generation'>, b: Pick<MoneyRun, 'task' | 'generation'>): boolean =>
@@ -127,14 +136,8 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
       usedUsd: members.reduce((sum, session) => sum + (session.usdMicros ?? 0), 0) / MICROS,
       reservedUsd:
         Math.min(input.reserveUsd ?? MONEY_RESERVE_USD, limit.value / 10) *
-        (members.filter(
-          session =>
-            session.live ||
-            session.finalPending ||
-            (!session.closed && session.unknown !== undefined) ||
-            (session.closed && session.finalPartial && session.usdMicros !== undefined),
-        ).length +
-          (input.start ? 1 : 0)),
+        (members.filter(holdsReserve).length + (input.start ? 1 : 0)),
+      ownHeld: members.filter(session => sameRun(session, run) && holdsReserve(session)).length,
     };
   });
   // Enforce an already-known floor even when some other spend is unknown.
@@ -189,20 +192,17 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
   // ONE reserve no longer fits. Waiting would stand the loop still for good with nobody asked, so it is the ordinary stored stop, for this run
   // only (other runs under the same day limit go on; their own stop comes when it is their turn). While a member lives, or only the reserves
   // of other runs fill the limit, the start waits as before.
-  const working = sessions.some(
-    session =>
-      sameRun(session, run) &&
-      (session.live ||
-        session.finalPending ||
-        (!session.closed && session.unknown !== undefined) ||
-        (session.closed && session.finalPartial && session.usdMicros !== undefined)),
-  );
+  const working = sessions.some(session => sameRun(session, run) && holdsReserve(session));
+  // The seat that is asked for needs one reserve, and so does every member of THIS run that still holds one (an idle reviewer's terminal, a
+  // member closed with a partial figure): what is used never falls, so when those fill the limit the loop is as stuck as with no room at
+  // all. The reserves of OTHER runs stay out of it: they are let go of, and the start passes.
   const tightBound =
     input.settleTight === true
       ? bounds.find(
           bound =>
             bound.usedUsd < bound.limit.value &&
-            bound.usedUsd + Math.min(input.reserveUsd ?? MONEY_RESERVE_USD, bound.limit.value / 10) >=
+            bound.usedUsd +
+              Math.min(input.reserveUsd ?? MONEY_RESERVE_USD, bound.limit.value / 10) * (1 + bound.ownHeld) >=
               bound.limit.value,
         )
       : undefined;

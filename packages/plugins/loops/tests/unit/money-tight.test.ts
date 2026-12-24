@@ -120,3 +120,37 @@ test('e4: a limit that is final is named before one that only other runs’ rese
   expect(result.refusal).toMatchObject({ kind: 'needs-yes', scope: 'run' });
   expect('passes' in result.refusal).toBe(false);
 });
+
+describe('g1: this run’s own members that hold a reserve fill the limit too', () => {
+  test('$2.50 of $3.00 with one idle reviewer open: refused, the wait begins; after the role time the same stop', () => {
+    const sessions = [ended(2.4), working(0.1, { id: 'invented-reviewer' })];
+    const first = decideMoney(input({ sessions }));
+    expect(first.kind).toBe('refuse');
+    if (first.kind === 'allow') throw new Error('expected a refusal');
+    expect(first.tightWaits).toBe(true);
+    const later = decideMoney(input({ sessions, liveWaitedOut: true }));
+    expect(later.kind).toBe('stop');
+    if (later.kind !== 'stop') throw new Error('expected a stop');
+    expect(later.onlyThisRun).toBe(true);
+    expect(later.sentence).toBe('Used $2.50 of $3.00. Too little is left to start the next ferret.');
+  });
+
+  test('the reserves of ANOTHER run never start the wait and never make a stop: the start passes', () => {
+    const tight = { ...limits, projectUsdPerDay: { ...limits.projectUsdPerDay, value: 10 } };
+    const others = ['a', 'b', 'c'].map(id => working(2.5, { ...other, id: `invented-${id}` }));
+    const result = decideMoney(input({ limits: tight, sessions: others, liveWaitedOut: true }));
+    expect(result.kind).toBe('refuse');
+    if (result.kind === 'allow') throw new Error('expected a refusal');
+    expect(result.tightWaits).toBeUndefined();
+    expect(result.refusal).toMatchObject({ passes: true });
+  });
+
+  test('$2.50 with a member the owner took out while its spend was read only in part: stop after the role time', () => {
+    const sessions = [ended(2.5, { finalPartial: true })];
+    const first = decideMoney(input({ sessions }));
+    if (first.kind === 'allow') throw new Error('expected a refusal');
+    expect(first.kind).toBe('refuse');
+    expect(first.tightWaits).toBe(true);
+    expect(decideMoney(input({ sessions, liveWaitedOut: true })).kind).toBe('stop');
+  });
+});

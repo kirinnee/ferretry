@@ -9,12 +9,17 @@ const world = (
   agoMs: number,
   skipped: readonly string[] = [],
   bootAgoMs = 120_000,
-  options: { readonly reportAgoMs?: number; readonly stopThrows?: boolean } = {},
+  options: { readonly reportAgoMs?: number; readonly stopThrows?: boolean; readonly mark?: boolean } = {},
 ) => {
   let now = T0 - bootAgoMs;
   const stops: unknown[][] = [];
   const api = {
-    get: async () => ({ state: 'stopped', cause, stateAt: new Date(T0 - agoMs).toISOString() }),
+    get: async () => ({
+      state: 'stopped',
+      cause,
+      stateAt: new Date(T0 - agoMs).toISOString(),
+      ...(options.mark === false ? {} : { loopRun: { task: 'F12', generation: 1 } }),
+    }),
     lastAutoResume: async () => ({
       at: new Date(T0 - (options.reportAgoMs ?? 0)).toISOString(),
       resumed: 0,
@@ -85,6 +90,11 @@ describe('standing of a stopped member', () => {
     const waiting = world({ kind: 'terminal_gone' }, 60_000);
     expect(await waiting.standing('b')).toBe('live');
     expect(waiting.stops).toEqual([]);
+  });
+  test('r6: a former role (no loop mark any more) that ended as terminal_gone is ended and nothing is stopped for it', async () => {
+    const taken = world({ kind: 'terminal_gone' }, 60_000, [], 120_000, { mark: false });
+    expect(await taken.standing('b')).toBe('ended');
+    expect(taken.stops).toEqual([]);
   });
   test('a skip report older than the end does not count', async () => {
     const old = world({ kind: 'terminal_gone' }, 60_000, ['b'], 120_000, { reportAgoMs: 3_600_000 });
