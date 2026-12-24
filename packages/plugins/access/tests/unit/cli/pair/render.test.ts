@@ -223,16 +223,16 @@ describe('pairing screen', () => {
   });
 
   it('should distinguish a code nobody used from a code whose fate is unknown', () => {
-    should(renderExpired('fy', 'link')).equal(
+    should(renderExpired('fy pair', 'link')).equal(
       'The link and its code expired: nobody used them in time. For new ones, run `fy pair`.',
     );
-    should(renderExpired('fy', 'code')).equal(
+    should(renderExpired('fy pair', 'code')).equal(
       'The code expired: nobody used it in time. For a new one, run `fy pair`.',
     );
-    should(renderExpired('fy', 'host')).equal(
+    should(renderExpired('fy pair --host', 'code')).equal(
       'The code expired: nobody used it in time. For a new one, run `fy pair --host`.',
     );
-    const unconfirmed = renderUnconfirmed('fetch failed', 'fy');
+    const unconfirmed = renderUnconfirmed('fetch failed', 'fy pair');
     should(unconfirmed).containEql('whether anything used it is unknown: fetch failed');
     should(unconfirmed).containEql('Treating it as unpaired');
     should(unconfirmed).not.containEql('nobody used them');

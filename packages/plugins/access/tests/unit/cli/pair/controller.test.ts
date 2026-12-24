@@ -289,6 +289,16 @@ describe('fy pair', () => {
     should(h.progress.ending).equal('succeed:Pixel is paired with workstation — it holds its own token now.');
   });
 
+  it('should name the same kind of code again when it expired, never a wider one', async () => {
+    const h = harness({}, new ScriptedPairGateway([expired]));
+
+    await pair(h, { limited: true, form: 'phone' });
+
+    should(h.progress.ending).equal(
+      'fail:The link and its code expired: nobody used them in time. For new ones, run `fy pair --limited --phone`.',
+    );
+  });
+
   it('should tell an operator who asked for --open that there was no link to open', async () => {
     const h = harness({}, new ScriptedPairGateway([expired], NO_LINK_MINT));
 

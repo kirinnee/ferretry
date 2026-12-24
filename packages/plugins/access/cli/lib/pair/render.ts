@@ -283,16 +283,11 @@ export function renderPaired(deviceName: string, daemonName: string, daemonHost?
   return `${deviceName} is paired with ${where} — it holds its own token now.`;
 }
 
-/** What the screen offered, and so what expired: a link with its code, a code alone, or a code for a host. */
-export type ExpiredOffer = 'link' | 'code' | 'host';
-
-/** The other ordinary ending: nobody used what was offered in time. A new host code needs `--host`: without it a DEVICE code is minted. */
-export function renderExpired(binaryName: string, offered: ExpiredOffer): string {
-  const what =
-    offered === 'link'
-      ? 'The link and its code expired: nobody used them in time. For new ones, run'
-      : 'The code expired: nobody used it in time. For a new one, run';
-  return `${what} \`${binaryName} pair${offered === 'host' ? ' --host' : ''}\`.`;
+/** The other ordinary ending: nobody used what the screen offered (a link with its code, or a code alone) in time. `again`: the command for a new one. */
+export function renderExpired(again: string, offered: 'link' | 'code'): string {
+  return offered === 'link'
+    ? `The link and its code expired: nobody used them in time. For new ones, run \`${again}\`.`
+    : `The code expired: nobody used it in time. For a new one, run \`${again}\`.`;
 }
 
 /**
@@ -302,11 +297,11 @@ export function renderExpired(binaryName: string, offered: ExpiredOffer): string
  * benign reading — "nobody used them" — would tell the operator a device is not enrolled when it may
  * be, so this says what it does not know and refuses to round it off.
  */
-export function renderUnconfirmed(reason: string, binaryName: string): string {
+export function renderUnconfirmed(reason: string, again: string): string {
   return [
     `The code has expired and whether anything used it is unknown: ${reason}.`,
     'Treating it as unpaired rather than reporting an ending on no evidence.',
-    `Run \`${binaryName} pair\` again once the daemon answers.`,
+    `Run \`${again}\` again once the daemon answers.`,
   ].join(' ');
 }
 
