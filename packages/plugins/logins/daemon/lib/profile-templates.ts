@@ -10,6 +10,9 @@
  * good version in effect, or a loosening edit held for the owner) or one of whose variables holds something that looks like a
  * raw secret is WITHHELD: its name and the NAMES of its variables, never a value, so a value that should not be read is not
  * reachable through this method whatever state the file is in.
+ *
+ * A file that was taken away and whose REMOVAL waits for the owner is no such file: there is no new text, and what stays in effect is
+ * the last version that passed its check. It counts as `valid` (`templateStates`), or the login would stay in name only.
  */
 import { type EnvironmentLoginTemplate, EnvironmentLoginTemplateSchema, type LoginFile } from '../../contract/index.ts';
 import { looksLikeRawSecret, looksSecret } from '../../contract/secret-shape.ts';
@@ -25,6 +28,21 @@ function variablesOf(file: LoginFile): Readonly<Record<string, string>> {
 /** Whether a variable holds a value that is neither plain text nor a reference: it looks like a raw secret. */
 const rawSecretIn = (name: string, value: string): boolean =>
   secretReferencesIn(value).length === 0 && (looksSecret(name, value) || looksLikeRawSecret(name, value));
+
+/** How each login's file counts for {@link environmentTemplates}: as it stands, a held removal as the valid version in effect. */
+export async function templateStates(
+  ids: Iterable<string>,
+  stateOf: (id: string) => FileState,
+  /** The file's etag on the disk, `'absent'` when it is not there. */
+  etagOf: (id: string) => Promise<string>,
+): Promise<(id: string) => FileState> {
+  const states = new Map<string, FileState>();
+  for (const id of ids) {
+    const state = stateOf(id);
+    states.set(id, state === 'held' && (await etagOf(id)) === 'absent' ? 'valid' : state);
+  }
+  return id => states.get(id) ?? 'absent';
+}
 
 export function environmentTemplates(
   files: ReadonlyMap<string, LoginFile>,

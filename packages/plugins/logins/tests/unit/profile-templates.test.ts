@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'bun:test';
 import { type EnvironmentLoginTemplate, EnvironmentLoginTemplateSchema, type LoginFile } from '../../contract/index.ts';
-import { environmentTemplates } from '../../daemon/lib/profile-templates.ts';
+import { environmentTemplates, templateStates } from '../../daemon/lib/profile-templates.ts';
 
 const RAW = 'sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 
@@ -47,6 +47,17 @@ describe('the environment login templates', () => {
     ]);
 
     expect(environmentTemplates(files, valid)).toEqual([]);
+  });
+
+  it('a login whose file was taken away keeps its templates until the owner says yes; an edit that waits does not', async () => {
+    const stateOf = await templateStates(
+      ['gone', 'edited', 'fine'],
+      id => (id === 'fine' ? 'valid' : 'held'),
+      async id => (id === 'gone' ? 'absent' : 'etag'),
+    );
+    expect(['gone', 'edited', 'fine', 'nobody'].map(stateOf)).toEqual(['valid', 'held', 'valid', 'absent']);
+    const files = new Map<string, LoginFile>([['gone', environmentLogin({ REGION: 'here' })]]);
+    expect(environmentTemplates(files, stateOf)).toMatchObject([{ kind: 'templates', id: 'gone' }]);
   });
 
   it.each(['invalid', 'held', 'absent'] as const)(

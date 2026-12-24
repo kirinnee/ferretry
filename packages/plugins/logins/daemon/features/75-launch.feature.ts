@@ -1,6 +1,6 @@
 import { err } from '@ferretry/std';
 import { LOGINS_CONFIG, opencodeKeyMissing } from '../../contract/index.ts';
-import { environmentTemplates } from '../lib/profile-templates.ts';
+import { environmentTemplates, templateStates } from '../lib/profile-templates.ts';
 import { ferretryLaunchRefusal, isFerretryKey, planProvider, plannable } from '../lib/provider-plan/index.ts';
 import { ambiguousLoginSentence, credentialHarnessKeys, loginOwner, SPENDER_TOOLS } from '../lib/shared/halves.ts';
 import { supportedKindOfKey } from '../lib/shared/harness.ts';
@@ -57,8 +57,18 @@ export default {
             : planProvider(id, login);
         },
         // Read live from each login's own file, kept nowhere: Runtimes asks on every read of its model.
-        environmentTemplates: async () =>
-          environmentTemplates(files(), id => kernel.config.fileState(LOGINS_CONFIG, id).state),
+        environmentTemplates: async () => {
+          const inEffect = files();
+          const { config } = kernel;
+          return environmentTemplates(
+            inEffect,
+            await templateStates(
+              inEffect.keys(),
+              id => config.fileState(LOGINS_CONFIG, id).state,
+              async id => await config.etag(LOGINS_CONFIG, id),
+            ),
+          );
+        },
         // The stores a person-run wrapper signs in through: the one projection a ferret's launch also uses.
         launchStores: () => built(late.credentials, 'credentials service').launchStores(),
       },

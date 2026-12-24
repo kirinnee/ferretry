@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { type FreshDaemon, startFreshDaemon } from '../support/fresh-daemon.ts';
 
@@ -8,7 +8,7 @@ setDefaultTimeout(240_000);
 /**
  * THE FIRST FILE OVER A RUNTIME FERRETRY MAKES ITSELF, on a REAL `fyd`: a login has a runtime without any file, and somebody who can
  * only write files (a ferret can) writes that runtime's first file with another login in it, or lists the login in `withoutRuntime`.
- * Nothing of it is in effect until the owner says yes: while the daemon runs, and after a start that finds the file. The logins and
+ * The same with the login's own file taken away first, which would leave the name to anybody. Nothing of it is in effect until the owner says yes: while the daemon runs, and after a start that finds the file. The logins and
  * their environment are made up.
  */
 let daemon: FreshDaemon;
@@ -66,6 +66,30 @@ it('a login listed in `withoutRuntime` keeps its runtime until the owner says ye
   expect(await loginOf('amber')).toBe('amber');
   await rm(at('runtimes.yaml'));
   expect(await until(waiting, paths => paths.length === 0)).toEqual([]);
+});
+
+it('the login’s own file taken away waits, over a restart too, and the name stays that login’s', async () => {
+  const kept = await readFile(at('logins/amber.yaml'), 'utf8');
+  await rm(at('logins/amber.yaml'));
+  expect(await until(waiting, paths => paths.length > 0)).toEqual(['logins/amber.yaml']);
+  await writeFile(at('runtimes/amber.yaml'), 'login: birch\nprofile: ferretry-claude\n');
+  const both = ['logins/amber.yaml', 'runtimes/amber.yaml'];
+  expect((await until(waiting, paths => paths.length > 1)).toSorted()).toEqual(both);
+  expect(await loginOf('amber')).toBe('amber');
+
+  await daemon.restart(async () => {});
+  expect((await until(waiting, paths => paths.length > 1)).toSorted()).toEqual(both);
+  expect(
+    await until(
+      () => loginOf('amber'),
+      login => login !== undefined,
+    ),
+  ).toBe('amber');
+
+  await rm(at('runtimes/amber.yaml'));
+  await writeFile(at('logins/amber.yaml'), kept);
+  expect(await until(waiting, paths => paths.length === 0)).toEqual([]);
+  expect(await loginOf('amber')).toBe('amber');
 });
 
 it('a file copied in while the daemon was down waits after the start too; with the owner’s yes it is in effect', async () => {

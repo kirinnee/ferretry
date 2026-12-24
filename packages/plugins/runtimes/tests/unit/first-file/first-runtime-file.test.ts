@@ -27,6 +27,7 @@ const HOME = '/home/fy';
 const silent = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent } as unknown as Log;
 const runtimes = RUNTIME_ITEMS as unknown as ConfigCollectionDef<RuntimeFile>;
 const settings = RUNTIMES_CONFIG as unknown as ConfigFileDef<RuntimesFile>;
+const loginItems = LOGINS_CONFIG as unknown as ConfigCollectionDef<unknown>;
 const profiles = PROFILE_ITEMS as unknown as ConfigCollectionDef<ProfileFile>;
 const modelSets = MODEL_SET_ITEMS as unknown as ConfigCollectionDef<ModelSetFile>;
 const login = JSON.stringify({ harness: 'claude-code', store: 'ferretry' });
@@ -170,6 +171,49 @@ describe('the way back', () => {
   });
 });
 
+describe('a login’s own file', () => {
+  const TAKEN_AWAY = [
+    'login "amber" is removed, which may leave a budget that counts and stops it',
+    'it stays in effect until you say yes',
+  ];
+
+  it('removed by hand waits, so a runtime file under its name written next waits as well', async () => {
+    const m = await machine();
+    await m.fs.remove(`${HOME}/config/logins/amber.yaml`);
+    await m.files.reload();
+    expect(m.files.held()).toMatchObject([{ path: 'logins/amber.yaml', removal: true, sentences: TAKEN_AWAY }]);
+    m.fs.seed(path('amber'), on('birch'));
+    await m.files.reload();
+    expect(m.held().toSorted()).toEqual(['logins/amber.yaml', 'runtimes/amber.yaml']);
+    expect(m.loginOf('amber')).toBeUndefined();
+  });
+
+  it('removed while the daemon was down waits at the start; with the owner’s yes it is gone', async () => {
+    const before = await machine();
+    await before.fs.remove(`${HOME}/config/logins/amber.yaml`);
+    const m = await machine({ fs: before.fs });
+    const logins = m.files.port('logins').collection(loginItems);
+    expect(m.held()).toEqual(['logins/amber.yaml']);
+    expect(logins.has('amber')).toBe(true);
+    expect(await m.yes()).toBe(true);
+    expect(m.held()).toEqual([]);
+    expect(m.files.port('logins').collection(loginItems).has('amber')).toBe(false);
+  });
+
+  it('put back again asks nothing, and a login that was gone before this build is not asked about', async () => {
+    const m = await machine();
+    await m.fs.remove(`${HOME}/config/logins/amber.yaml`);
+    await m.files.reload();
+    m.fs.seed(`${HOME}/config/logins/amber.yaml`, login);
+    await m.files.reload();
+    expect(m.held()).toEqual([]);
+    const gone = await machine({ owner: true });
+    await gone.files.port('logins').remove(loginItems, 'amber');
+    const next = await machine({ fs: gone.fs });
+    expect(next.held()).toEqual([]);
+  });
+});
+
 describe('what asks nothing', () => {
   it('the file of a login’s own runtime, on that login (what a first setup writes), and a name that is no login’s', async () => {
     const m = await machine();
@@ -274,6 +318,12 @@ describe('a home from before', () => {
       const said: string[] = [];
       return { fs, said, m: await machine({ fs, said }) };
     }
+
+    it('edited in its profile only: it is asked about like the first file it is', async () => {
+      const { m } = await touched(on('birch').replace('ferretry-claude', 'work'));
+      expect(m.files.held()).toMatchObject([{ path: 'runtimes/amber.yaml', sentences: expect.arrayContaining(WORDS) }]);
+      expect(m.loginOf('amber')).toBeUndefined();
+    });
 
     it('put right by hand: that move off login birch still waits', async () => {
       const { m } = await touched(on('amber'));

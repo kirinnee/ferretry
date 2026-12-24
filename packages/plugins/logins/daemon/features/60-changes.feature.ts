@@ -1,5 +1,5 @@
 import type { LoginId } from '../../contract/index.ts';
-import { LOGINS_CONFIG, LoginChanged, LoginsUsedBy } from '../../contract/index.ts';
+import { LOGINS_CONFIG, LoginChanged, LoginsBudget, LoginsUsedBy } from '../../contract/index.ts';
 import { loginChangesPort } from '../lib/changes/port.ts';
 import { LoginChangeService } from '../lib/changes/service.ts';
 import { changeRoutes } from '../lib/routes/changes.ts';
@@ -14,8 +14,8 @@ import { type LoginsFeature, built } from './types.ts';
 export default {
   id: 'changes',
   register: f => {
-    const { kernel, hooks, files, late } = f;
-    const { clock, config, events } = kernel;
+    const { kernel, hooks, files, late, uses } = f;
+    const { clock, config, events, log } = kernel;
     const changes: LoginChangeService = new LoginChangeService({
       files,
       etag: id => config.etag(LOGINS_CONFIG, id),
@@ -39,12 +39,32 @@ export default {
       write: (id, patch, ifMatch) => config.writeAsCaller(LOGINS_CONFIG, id, { patch }, { ifMatch }),
       // A removal that the kernel would hold is refused instead: a held removal would leave the login in effect and be
       // put through later by a path that does not ask what uses it.
-      remove: (id, ifMatch) => config.remove(LOGINS_CONFIG, id, { ifMatch, refuseIfHeld: true }),
+      // Taking back one's own fresh add asks nobody; the config layer checks that the file is still that one.
+      remove: async (id, ifMatch, takenBackBy) => {
+        if (takenBackBy !== undefined)
+          log.info(`logins/${id}.yaml: taken back by ${takenBackBy}, who had just added it`);
+        return await config.remove(LOGINS_CONFIG, id, {
+          ifMatch,
+          refuseIfHeld: true,
+          ...(takenBackBy === undefined ? {} : { takesBack: true }),
+        });
+      },
+      absent: id => config.fileState(LOGINS_CONFIG, id).state === 'absent',
+      // Fails closed: a budget Usage cannot answer for, and ferrets nobody can list, count.
+      countedOn: async id => {
+        const budgets = hooks.provider(LoginsBudget, 'usage');
+        if (budgets === 'unavailable' || budgets.names?.(id) !== false) return true;
+        const ferrets = await uses.ferrets.current()?.list();
+        return ferrets === undefined || ferrets.some(ferret => ferret.login === id && ferret.state !== 'stopped');
+      },
       changed: (loginId, change) => {
         events.publish(LoginChanged, { loginId: loginId as LoginId, change });
       },
       now: () => clock.nowMs(),
       mintId: () => String(kernel.ids.mint('change')),
+    });
+    config.watchState(LOGINS_CONFIG, ({ name, state, etag }) => {
+      if (name !== undefined) changes.moved(name, etag, state === 'absent');
     });
     return {
       routes: changeRoutes(changes),
