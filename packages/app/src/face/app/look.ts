@@ -124,6 +124,10 @@ let started: ReturnType<LookStore['decideStart']> | undefined;
  * The address the DOCUMENT was loaded with: the navigation entry of the browser does not change with pushState, and this module may be
  * evaluated (a late chunk) after the router has already moved on. The page's own location is the fallback.
  */
+/** `/look` however the host spells it: with the app's own prefix or a closing slash. */
+const isLookAddress = (path: string | undefined): boolean =>
+  path === '/look' || path === '/look/' || path === '/app/look' || path === '/app/look/';
+
 const loadedPath = (): string | undefined => {
   try {
     const entry = globalThis.performance?.getEntriesByType?.('navigation')?.[0];
@@ -141,7 +145,7 @@ const loadedPath = (): string | undefined => {
 export function startOfPage(pathname: string): ReturnType<LookStore['decideStart']> {
   if (started !== undefined) return started;
   // `/look` is the way back and must always work: the address the page was LOADED at counts, also when the router has already moved on.
-  started = lookStore.decideStart(loadedPath() === '/look' ? '/look' : pathname);
+  started = lookStore.decideStart(isLookAddress(loadedPath()) || isLookAddress(pathname) ? '/look' : pathname);
   if (started.mode === 'normal' && started.note !== undefined && started.note !== 'address') {
     notice = { kind: 'start', note: started.note };
   }

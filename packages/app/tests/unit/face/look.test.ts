@@ -42,6 +42,11 @@ describe('the page loaded at /look', () => {
     expect(startOfPage('/d/some-computer')).toEqual({ mode: 'normal', note: 'address' });
   });
 
+  test.each(['/look/', '/app/look', '/app/look/'])('%s is the way back too', path => {
+    navigationEntry(`https://app.example${path}`);
+    expect(startOfPage('/d/some-computer')).toEqual({ mode: 'normal', note: 'address' });
+  });
+
   test('a page loaded elsewhere is not the Normal look by the address', () => {
     navigationEntry('https://app.example/d/some-computer');
     expect(startOfPage('/d/some-computer')).not.toEqual({ mode: 'normal', note: 'address' });
