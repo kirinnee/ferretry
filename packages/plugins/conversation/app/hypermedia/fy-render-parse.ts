@@ -1,6 +1,6 @@
 import type { BlockDef } from 'durian-hypermedia';
 import { tolerateAuthoringNoise } from '../render/authoring-noise.ts';
-import { parseFyRender } from '../render/fy-render.ts';
+import { FACE_FILE_START, parseFyRender } from '../render/fy-render.ts';
 import { type CommonMarkFence, DURIAN_FENCE, linesOf, type SettledFences } from './fence-boundaries.ts';
 
 /**
@@ -23,6 +23,8 @@ export interface FyRenderHostData {
   readonly reason: string | null;
   /** The description the author wrote, when it is a block: what another agent reads in its place. */
   readonly alt: string | null;
+  /** The block is a look for the app (an `html` block whose text is a face file): the placeholder on a slow line says so. */
+  readonly face?: boolean;
   /** The text Durian makes of this fence for an LLM when the author wrote none, or null: see {@link durianAsIs}. */
   readonly generated: string | null;
 }
@@ -60,7 +62,14 @@ function parseFyRenderBlock(
 export function readBody(body: string, generated: string | null): FyRenderHostData {
   const parsed = parseFyRender(tolerateAuthoringNoise(body));
   return parsed.ok
-    ? { ok: true, body, reason: null, alt: parsed.block.alt, generated }
+    ? {
+        ok: true,
+        body,
+        reason: null,
+        alt: parsed.block.alt,
+        generated,
+        face: parsed.block.type === 'html' && FACE_FILE_START.test(parsed.block.payload),
+      }
     : { ok: false, body, reason: parsed.reason, alt: null, generated };
 }
 
