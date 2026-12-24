@@ -774,6 +774,9 @@ if (ROWS.includes('h4635')) {
   out(`  F1 right now: ${(await record(F1)).state}; F1 login ${whichL(F1)}`);
   const before = snapH();
   const beforeRt = rtState(); out('  runtimes BEFORE apply (after the stages = Cancel proof):\n         ' + beforeRt);
+  const capFiles = ['fleet/bin/cc-c', 'fleet/bin/cc-b', 'fleet/bin/rb1', 'state/usage/quotas/cc-b.json'];
+  const cap = (): Map<string, string> => new Map(capFiles.map(rel => { let t = '(missing)'; try { t = readFileSync(join(HOME, rel), 'utf8'); } catch { /* none */ } return [rel, t] as const; }));
+  const capBefore = cap();
   if (good.id !== undefined && process.env.UT_H_APPLY !== '0') {
     const ap = await call('POST', `/v1/runtimes/proposals/${good.id}/apply`, {});
     out(`  [S3 APPLY] HTTP ${ap.status}; ${JSON.stringify(ap.json ?? ap.text).replace(/\s+/g, ' ').slice(0, 900)}`);
@@ -781,6 +784,7 @@ if (ROWS.includes('h4635')) {
     const after = snapH();
     diffH('S3 after apply (guarded = cc-b, rb1, F3, project, cc-c, cc-d must NOT change)', before, after, guard);
     out('  runtimes AFTER apply:\n         ' + rtState());
+    { const capAfter = cap(); for (const rel of capFiles) { const a = capBefore.get(rel) ?? ''; const b = capAfter.get(rel) ?? ''; if (a === b) { out(`  content of ${rel}: identical`); continue; } const al = a.split('\n'); const bl = b.split('\n'); const d = bl.map((l, i) => (al[i] === l ? '' : `line ${i + 1}: was [${String(al[i] ?? '').slice(0, 150)}] now [${l.slice(0, 150)}]`)).filter(x => x !== '').slice(0, 5); out(`  content of ${rel}: CHANGED (${al.length} -> ${bl.length} lines); ${d.join(' | ')}`); } }
     out('  logins after:    ' + fy(TREE, ['login', 'ls']).out.replace(/\s+/g, ' ').slice(0, 500));
     out(`  F1 after: state ${(await record(F1)).state}; still on the OLD login (${whichL(F1)}); F2 state ${(await record(F2)).state}; F3 state ${(await record(F3)).state}`);
     for (let i = 0; i < 40 && !(await waitReply(F1, 'MK-F1', 1)); i++) await sleep(3000);
