@@ -17,17 +17,23 @@ export const GONE_RETRIES_MS = [1_000, 2_000, 4_000, 8_000, 15_000] as const;
 /** Asks again and again, each time later, until the returned function is called. */
 export function askWhileGone(ask: () => void): () => void {
   let timer: ReturnType<typeof setTimeout>;
+  let stopped = false;
   const next = (turn: number): void => {
     timer = setTimeout(
       () => {
-        ask();
+        if (stopped) return;
+        // Armed first: the question itself may bring the answer that stops this, and one that throws ends nothing.
         next(turn + 1);
+        ask();
       },
       GONE_RETRIES_MS[Math.min(turn, GONE_RETRIES_MS.length - 1)],
     );
   };
   next(0);
-  return () => clearTimeout(timer);
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
 }
 
 /** The shell owns the connection and resume/cache. This chat owns only its separately requested older pages. */

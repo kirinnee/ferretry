@@ -199,8 +199,10 @@ describe('the chat screen', () => {
     const real = globalThis.setTimeout;
     const asks: (() => void)[] = [];
     const spy = spyOn(globalThis, 'setTimeout').mockImplementation(((tick: () => void, ms?: number) => {
-      if (ms === GONE_RETRIES_MS[0]) asks.push(tick);
-      return real(tick, ms);
+      // Held here and run by hand below, never by the clock too.
+      if (ms !== GONE_RETRIES_MS[0]) return real(tick, ms);
+      asks.push(tick);
+      return real(() => undefined, 0);
     }) as typeof setTimeout);
     try {
       const view = await open(
@@ -244,6 +246,17 @@ describe('the chat screen', () => {
       expect(waits).toEqual([1_000, 2_000, 4_000, 8_000, 15_000, 15_000, 15_000]);
       stop();
       expect(due).toBeUndefined();
+
+      // The answer can come while it asks: then that question was the last.
+      const once = askWhileGone(() => {
+        asked += 1;
+        once();
+      });
+      const first = due;
+      first?.();
+      expect(due).toBeUndefined();
+      first?.();
+      expect(asked).toBe(7);
     } finally {
       for (const spy of spies) spy.mockRestore();
     }
