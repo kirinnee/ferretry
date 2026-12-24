@@ -46,6 +46,8 @@ export interface ItemPartsProps {
   readonly wordsStay?: boolean | undefined;
   /** Puts a quote of a part into the composer; absent: no Ask. */
   readonly onAsk?: ((label: string, text: string) => void) | undefined;
+  /** A limited device (it reads and chats): the tabs and what is needed are read whole, and no step, field or answer button is drawn. */
+  readonly limited?: boolean | undefined;
   /** One page of the topic, drawn whole (`TopicTabBody`). */
   readonly renderTopicTab: (topicTab: string) => ReactNode;
   /** The title of a topic page, for the tab; absent: the page's id. */
@@ -111,6 +113,7 @@ export function ItemParts(props: ItemPartsProps) {
     onWorking,
     wordsStay,
     onAsk,
+    limited,
     renderTopicTab,
     topicTabTitle,
   } = props;
@@ -118,7 +121,7 @@ export function ItemParts(props: ItemPartsProps) {
   const base = useId();
   const [shown, setShown] = useState(NOW);
   const open = read.state === 'open' && read.answering !== true;
-  const canTick = open && !disabled;
+  const canTick = open && !disabled && limited !== true;
   // Called whether or not there is a page (a hook is never skipped); a page-less read has no steps to tick.
   const ticks = useItemTicks({
     page: page ?? {
@@ -202,7 +205,7 @@ export function ItemParts(props: ItemPartsProps) {
                 text={page.need}
               />
             ) : null}
-            {page.type === 'todo' ? (
+            {limited === true ? null : page.type === 'todo' ? (
               <ItemTodo
                 canTick={canTick}
                 disabled={sendDisabled ?? disabled}
@@ -216,7 +219,7 @@ export function ItemParts(props: ItemPartsProps) {
                 wordsStay={wordsStay === true}
               />
             ) : null}
-            {page.type === 'long-form' ? (
+            {limited !== true && page.type === 'long-form' ? (
               <ItemSections
                 daemon={daemon}
                 disabled={disabled}
