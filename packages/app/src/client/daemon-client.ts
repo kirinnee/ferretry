@@ -1517,6 +1517,7 @@ export class DaemonClient {
     const queryString = new URLSearchParams(query ?? {}).toString();
     const opened = fillPath(path, params);
     const socket = this.#transport.socket(queryString === '' ? opened : `${opened}?${queryString}`, {
+      ...(listeners.extra === undefined ? {} : { extra: listeners.extra }),
       ...(listeners.onOpen === undefined ? {} : { onOpen: listeners.onOpen }),
       onFrame: listeners.onFrame,
       onClose: (reason, code, refusal) => {

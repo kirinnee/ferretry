@@ -1,6 +1,7 @@
 import {
   type CarrierFate,
   type DaemonTransport,
+  isCarrierDrop,
   isCarrierGone,
   markCarrierFate,
   type RawEvent,
@@ -20,7 +21,8 @@ import {
   type RelayTunnelAnswer,
   type SessionDeviceClaim,
 } from './session-client.ts';
-import { isFenceRefusal } from './session-error.ts';
+import { isFenceRefusal, RELAY_PLACES_TAKEN } from './session-error.ts';
+import { type ExtraPlace, Places } from './places.ts';
 import { sharingIdenticalReads } from './shared-reads.ts';
 import {
   fromBase64Url,
@@ -28,6 +30,7 @@ import {
   type PrivateKeyHandle,
   RELAY_ACCESS_LEASE_ENDED_CLOSE_CODE,
   RELAY_CLOSE_CODES,
+  RELAY_PLACES_TAKEN,
   TUNNEL_BASE64URL_TRANSFER,
   TUNNEL_TRANSFER_ENCODING_HEADER,
   type RelayCrypto,
@@ -52,6 +55,8 @@ export interface CarrierSocketEvents {
   readonly stream?: boolean;
   /** This session is opened for a request that changes something: a person pressed, and waits for the answer. */
   readonly act?: boolean;
+  /** A stream the page can do without for a while: a full link is not dialled again for it (this page keeps its turn). */
+  readonly extra?: boolean;
 }
 
 /**
@@ -132,10 +137,23 @@ const NORMAL_CLOSE = 1000;
  * the caller's admission lets it discover. `/v1/events` is Ferrets' session journal stream and carries no plugin event.
  */
 export const BUS_PATH = '/v1/bus';
+/** Device Sync (`sync/resume.ts`): the ferret list and every chat's rows. */
+const SYNC_PATH = '/v1/sync';
 
 /** `4403` is the one code that means this device is not accepted (today's `deviceRefusal`). */
 const deviceRefusal = (reason: unknown): boolean =>
   reason instanceof RelaySessionError && reason.code === RELAY_CLOSE_CODES.authRejected;
+
+/**
+ * The relay has no place left for a session of this machine. Its other `4429`s (too many dials in a minute, too many
+ * sessions not proved yet) pass by themselves: no page has to close for them.
+ */
+const placesTaken = (code: number | undefined, reason: string): boolean =>
+  code === RELAY_CLOSE_CODES.rendezvousBusy && reason.includes(RELAY_PLACES_TAKEN);
+const noPlace = (reason: unknown): boolean =>
+  reason instanceof RelaySessionError && placesTaken(reason.code, reason.message);
+
+const NO_PLACE = 'the relay has no place left for this page';
 
 export interface SessionTransportOptions {
   readonly crypto: RelayCrypto;
@@ -217,6 +235,7 @@ function openSession(
   mode: RelayClientSessionDependencies['mode'],
   onData?: (frame: RelayStreamFrame) => void,
   act = false,
+  extra = false,
 ): OpenedSession {
   let session: RelayClientSession | undefined;
   const socket = dial({
@@ -225,6 +244,7 @@ function openSession(
     onClose: (code, reason, replaced, localFence) => session?.carrierClosed(code, reason, replaced, localFence),
     ...(mode.kind === 'stream' ? { stream: true } : {}),
     ...(act ? { act: true } : {}),
+    ...(extra ? { extra: true } : {}),
   });
   session = new RelayClientSession({
     crypto: options.crypto,
@@ -308,6 +328,8 @@ export class SessionTransport implements DaemonTransport {
   readonly #doubted = new Set<string>();
   /** Identical reads in flight are sent once (R519). */
   readonly #sharing = sharingIdenticalReads(request => this.#send(request));
+  /** Which of this page's sessions goes first when the relay has too few places. */
+  readonly #places = new Places([BUS_PATH, SYNC_PATH]);
 
   constructor(options: SessionTransportOptions) {
     this.#options = options;
@@ -367,14 +389,33 @@ export class SessionTransport implements DaemonTransport {
     }
   }
 
+  /** {@link #openKeyed}, and once more for every extra stream of this page that gave its place up for it. */
+  async #openPlaced(lane: RequestLane, act: boolean): Promise<OpenedSession> {
+    for (;;) {
+      try {
+        return await this.#openKeyed(act);
+      } catch (reason) {
+        if (!noPlace(reason)) throw reason;
+        if (!(lane === 'request' ? this.#places.refused(lane) : this.#places.give())) throw reason;
+      }
+    }
+  }
+
   #fresh(lane: RequestLane, act: boolean): Promise<OpenedSession> {
-    const ready = this.#openKeyed(act);
+    const needed = lane === 'request';
+    if (needed && !act && this.#places.justRefused(lane))
+      return Promise.reject(new RelaySessionError(NO_PLACE, RELAY_CLOSE_CODES.rendezvousBusy));
+    if (needed) this.#places.want(lane);
+    const ready = this.#openPlaced(lane, act);
     this.#sessions.set(lane, ready);
     ready.then(
       opened => {
-        if (lane === 'request') this.#accepted = opened;
+        if (needed) this.#places.settled(lane);
+        if (needed) this.#accepted = opened;
       },
-      () => {
+      reason => {
+        if (needed && !isCarrierGone(reason)) this.#places.settled(lane);
+        else if (needed && !noPlace(reason)) this.#places.dropped(lane);
         if (this.#sessions.get(lane) === ready) this.#sessions.delete(lane);
       },
     );
@@ -559,6 +600,12 @@ export class SessionTransport implements DaemonTransport {
   socket(path: string, listeners: SocketListeners): TransportSocket {
     const url = new URL(path, 'http://session.invalid');
     const query = [...url.searchParams.entries()];
+    const places = this.#places;
+    const extra = listeners.extra !== undefined;
+    /** The news and the rows: with the requests, what every page needs before any extra. */
+    const needed = url.pathname === BUS_PATH || url.pathname === SYNC_PATH;
+    /** An extra's turn among this page's sessions. */
+    let turn: ExtraPlace | undefined;
     let closed = false;
     const end = (
       reason: string,
@@ -568,6 +615,13 @@ export class SessionTransport implements DaemonTransport {
       if (closed) return;
       closed = true;
       this.#streams.delete(shutdown);
+      if (code === RELAY_CLOSE_CODES.rendezvousBusy) turn?.refused();
+      else turn?.done();
+      if (needed) {
+        if (placesTaken(code, reason)) places.want(url.pathname);
+        else if (code !== undefined && isCarrierDrop(code)) places.dropped(url.pathname);
+        else places.settled(url.pathname);
+      }
       listeners.onClose(reason, code, refusal);
     };
     // The transport closing ends this stream too (R568), and says so: the page did not ask for it.
@@ -575,6 +629,7 @@ export class SessionTransport implements DaemonTransport {
       if (closed) return;
       closed = true;
       this.#streams.delete(shutdown);
+      turn?.done();
       leave(NORMAL_CLOSE, reason);
       listeners.onClose(reason, NORMAL_CLOSE);
     };
@@ -611,7 +666,7 @@ export class SessionTransport implements DaemonTransport {
     // walks on to a fresh session over the carrier's next leg exactly as a request session does. A stream the device
     // key is REFUSED on is tried once with the pending key, exactly as a request session is (R252, {@link #openKeyed}).
     const open = (dial: CarrierDial, device: SessionDeviceClaim, retry?: { readonly refused: unknown }): void => {
-      const opened = openSession(this.#options, dial, mode(device), onData);
+      const opened = openSession(this.#options, dial, mode(device), onData, false, extra);
       session = opened.session;
       streaming = false;
       opened.session.onStreamClosed(closedWith => end(closedWith.reason, closedWith.code));
@@ -622,6 +677,8 @@ export class SessionTransport implements DaemonTransport {
             return;
           }
           streaming = true;
+          if (needed) places.settled(url.pathname);
+          turn?.opened();
           opened.socket.accepted?.();
           if (retry !== undefined) void rotation?.promote(daemonId).catch(() => undefined);
           listeners.onOpen?.();
@@ -653,13 +710,43 @@ export class SessionTransport implements DaemonTransport {
             open(onward, device);
             return;
           }
+          // No place on the relay: an extra stream of this page gives its own up, and this one is dialled again at once.
+          if (!extra && noPlace(error) && (needed ? places.refused(url.pathname) : places.give())) {
+            open(this.#options.dial, device);
+            return;
+          }
           failed(error);
         },
       );
     };
-    this.#claim().then(device => {
-      if (!closed) open(this.#options.dial, device);
-    }, failed);
+    const begin = (): void => {
+      this.#claim().then(device => {
+        if (!closed) open(this.#options.dial, device);
+      }, failed);
+    };
+    const give = (): void => {
+      if (closed) return;
+      end(NO_PLACE, RELAY_CLOSE_CODES.rendezvousBusy);
+      // Closed outright: a stream left politely keeps its place until the daemon has answered.
+      session?.close(NO_PLACE);
+    };
+    // Told after this call has handed its socket back, as every other end of a stream is. Nothing was dialled, so it is no
+    // refusal by the relay.
+    const deny = (): void =>
+      void setTimeout(() => {
+        turn = undefined;
+        give();
+      }, 0);
+    if (extra)
+      turn = places.extra({
+        run: begin,
+        give,
+        ...(listeners.extra === 'ask' ? { deny } : {}),
+      });
+    else {
+      if (needed) places.want(url.pathname);
+      begin();
+    }
     return {
       send: frame =>
         session?.sendStream(
@@ -670,6 +757,8 @@ export class SessionTransport implements DaemonTransport {
         if (closed) return;
         closed = true;
         this.#streams.delete(shutdown);
+        turn?.done();
+        if (needed) places.settled(url.pathname);
         leave(code, reason);
       },
     };
@@ -680,11 +769,20 @@ export class SessionTransport implements DaemonTransport {
     return () => this.#reconnect.delete(listener);
   }
 
+  crowded(): boolean {
+    return this.#places.crowded;
+  }
+
+  onCrowded(listener: () => void): () => void {
+    return this.#places.onCrowded(listener);
+  }
+
   /** Ends every session this transport owns: each request lane's, and every stream it opened and none has ended (R568). */
   close(): void {
     for (const ready of this.#sessions.values()) void ready.then(opened => opened.session.close()).catch(() => {});
     this.#sessions.clear();
     for (const shutdown of [...this.#streams]) shutdown('the transport was closed');
+    this.#places.stop();
   }
 }
 
