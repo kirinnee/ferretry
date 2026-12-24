@@ -124,8 +124,9 @@ export function pairPage(ports: DaemonlessPorts, environment: PairPageEnvironmen
     const fragment = useFragment(PAIR_SCREEN_ID);
     const { take } = fragment;
     const [link, setLink] = useState<{ readonly arrival: PairingArrival; readonly nonce: number } | null>(null);
-    // While an exchange RUNS a newer link waits (the shell holds it for two minutes) and opens when the exchange has ended:
-    // a link tapped mid-exchange must not tear down the screen that is spending the first one. Before Connect it replaces.
+    // From Connect until the exchange FAILS the screen belongs to that link: a newer one waits (the shell holds it for two
+    // minutes) instead of tearing down a screen that is spending the first, or its first-passkey offer after a success.
+    // Before Connect, and after a refusal, a newer link replaces the open one.
     const [exchanging, setExchanging] = useState(false);
     useEffect(() => {
       if (fragment.arrival === 0 || exchanging) return;
@@ -206,8 +207,9 @@ export function pairPage(ports: DaemonlessPorts, environment: PairPageEnvironmen
                   daemonName: paired.machine,
                 }),
               };
-            } finally {
-              setExchanging(false);
+            } catch (failure) {
+              setExchanging(false); // a refusal ends the attempt: a newer link may open now (a success keeps the screen)
+              throw failure;
             }
           }}
           onSelect={id => {

@@ -33,14 +33,24 @@ export interface LaunchOpen {
 /** The addresses that name no place of their own: where an icon tap lands (the landing page and the app's front door). */
 const FRONT_DOORS: ReadonlySet<string> = new Set(['/', '/app', '/app/']);
 
+/** `new URL` (not `URL.parse`, which Chrome before 126 lacks) so the consumer never throws. */
+const absoluteUrl = (text: string): URL | null => {
+  try {
+    return new URL(text);
+  } catch {
+    return null;
+  }
+};
+
 /**
  * The open a launch asks for, or `null` for anything else: no address, one that is no address, another origin, or the
  * front door with nothing after it. TOTAL: never throws.
  */
 export function launchOpenOf(targetURL: unknown, origin: string): LaunchOpen | null {
   if (typeof targetURL !== 'string' || targetURL === '') return null;
-  const url = URL.parse(targetURL); // the browser hands an absolute address; a relative string is not one
-  if (url === null || url.origin !== origin) return null;
+  const url = absoluteUrl(targetURL); // the browser hands an absolute address; a relative string is not one
+  // `//host/…` would be read as another host by the router's history write: never an address of ours.
+  if (url === null || url.origin !== origin || url.pathname.startsWith('//')) return null;
   const hash = url.hash === '#' ? '' : url.hash;
   if (FRONT_DOORS.has(url.pathname) && url.search === '' && hash === '') return null;
   return { pathname: url.pathname, search: url.search, hash };

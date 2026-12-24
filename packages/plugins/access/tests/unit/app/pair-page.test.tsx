@@ -340,12 +340,14 @@ describe('the /pair page', () => {
     expect(leaks).toEqual([]);
   });
 
-  it('a link tapped while an exchange RUNS waits until it has ended, then replaces the screen', async () => {
-    let release: (() => void) | undefined;
+  /** The page with a first link whose Connect is held open; `finish` ends that exchange as a success or a refusal. */
+  async function exchangeHeldOpen() {
+    let release: ((outcome: 'paired' | 'refused') => void) | undefined;
     const { Page } = setup(async input => {
-      await new Promise<void>(resolve => {
+      const outcome = await new Promise<'paired' | 'refused'>(resolve => {
         release = resolve;
       });
+      if (outcome === 'refused') throw new RelayPairingRefusedError();
       await input.key.save(answer as never);
       return {
         kind: 'paired',
@@ -353,26 +355,42 @@ describe('the /pair page', () => {
         via: { kind: 'direct', address: 'https://daemon.example.test' },
       } as PairedOver;
     });
-    const moves: Navigation[] = [];
     const shell = shellAt(`/pair${FRAGMENT}`);
     view = await mount(
       <shell.Harness place="daemonless" screen="pair">
-        <Page {...props(PAGE, moves)} />
+        <Page {...props(PAGE, [])} />
       </shell.Harness>,
     );
     await interact(() => button('Connect').click());
     await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
     expect(release).toBeDefined(); // the exchange is running now
-    await interact(() =>
-      shell.arrive(`/pair#v1;url=${encodeURIComponent('https://other.example.test')};code=${FAKE_CODE};fp=${DAEMON}`),
-    );
-    // Still the first link's exchange: the newer link did not tear it down.
-    expect(must(view, 'the page').container.textContent).toContain('daemon.example.test');
-    expect(must(view, 'the page').container.textContent).not.toContain('other.example.test');
-    await interact(async () => release?.());
-    await interact(() => new Promise(resolve => setTimeout(resolve, 20)));
-    // The exchange has ended: the waiting link is taken now.
-    expect(must(view, 'the page').container.textContent).toContain('other.example.test');
+    const other = `/pair#v1;url=${encodeURIComponent('https://other.example.test')};code=${FAKE_CODE};fp=${DAEMON}`;
+    await interact(() => shell.arrive(other));
+    const text = (): string => must(view, 'the page').container.textContent ?? '';
+    const finish = async (outcome: 'paired' | 'refused'): Promise<void> => {
+      await interact(async () => release?.(outcome));
+      await interact(() => new Promise(resolve => setTimeout(resolve, 20)));
+    };
+    return { text, finish };
+  }
+
+  it('a link tapped while an exchange RUNS waits: the running screen is not torn down', async () => {
+    const { text } = await exchangeHeldOpen();
+    expect(text()).toContain('daemon.example.test');
+    expect(text()).not.toContain('other.example.test');
+  });
+
+  it('a waiting link opens once the exchange was REFUSED', async () => {
+    const { text, finish } = await exchangeHeldOpen();
+    await finish('refused');
+    expect(text()).toContain('other.example.test');
+    expect(must(view, 'the page').container.innerHTML).not.toContain(FAKE_CODE);
+  });
+
+  it('after a SUCCESS a waiting link does not replace the success screen (its passkey offer is not cut off)', async () => {
+    const { text, finish } = await exchangeHeldOpen();
+    await finish('paired');
+    expect(text()).not.toContain('other.example.test');
     expect(must(view, 'the page').container.innerHTML).not.toContain(FAKE_CODE);
   });
 

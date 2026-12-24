@@ -130,6 +130,8 @@ export class AddressTaker {
   readonly #held = new Map<string, Held>();
   readonly #arrivals = new Map<string, number>();
   readonly #listeners = new Set<() => void>();
+  /** The last fragment held per slot, kept until its hold would have expired (so a repeat of it can be told from a new link). */
+  readonly #recent = new Map<string, { readonly value: string; readonly until: number }>();
 
   /**
    * Reads the address at once (so a declared part leaves the bar before the first render) and on every `hashchange`.
@@ -185,6 +187,7 @@ export class AddressTaker {
    * (`''` for everything this taker took or dropped; the fragment itself when it is not the shell's to take).
    */
   arrive(pathname: string, hash: string): string {
+    if (hash === '' || hash === '#') return '';
     const fate = this.#fateOf(pathname, hash);
     if (fate.kind === 'hold') this.#hold(fate.slot, hash);
     return fate.kind === 'leave' ? hash : '';
@@ -206,6 +209,16 @@ export class AddressTaker {
     // A pairing-shaped fragment on a path no one declared has no taker: it leaves the address and is dropped.
     if (claim === undefined) return CREDENTIAL_FRAGMENT.test(hash) ? { kind: 'drop' } : { kind: 'leave' };
     return claim.strip ? { kind: 'hold', slot: `keyed:${key}` } : { kind: 'leave' };
+  }
+
+  /**
+   * Whether this very fragment was held for its taker in the last two minutes: the link a person taps twice, or the one the
+   * app was just opened with and the browser then hands over again. Memory only, gone at the same deadline as the hold.
+   */
+  recentlyTaken(pathname: string, hash: string): boolean {
+    const fate = this.#fateOf(pathname, hash);
+    const seen = fate.kind === 'hold' ? this.#recent.get(fate.slot) : undefined;
+    return seen !== undefined && seen.value === hash && this.#clock.now() < seen.until;
   }
 
   /** The slot a reader may take from, or `undefined`: keyed in its plugin's device view, path on its own screen. */
@@ -248,9 +261,12 @@ export class AddressTaker {
   #hold(slot: string, value: string, remainingMs: number = HELD_FOR_MS): void {
     const held: Held = { value, at: this.#clock.now() - (HELD_FOR_MS - remainingMs) };
     this.#held.set(slot, held);
+    const until = held.at + HELD_FOR_MS;
+    this.#recent.set(slot, { value, until });
     this.#arrivals.set(slot, this.arrival(slot) + 1);
     this.#clock.after(remainingMs, () => {
       if (this.#held.get(slot) === held) this.#held.delete(slot);
+      if (this.#recent.get(slot)?.until === until) this.#recent.delete(slot);
     });
     for (const listener of [...this.#listeners]) listener();
   }

@@ -3,7 +3,6 @@ import { type ShellProviderProps, ShellProvider, useShell } from './context.tsx'
 import { ChosenNameSaver } from './chosen-name-saver.tsx';
 import { Frame } from './frame.tsx';
 import { LoadingBarHost } from '../ui/loading.tsx';
-import { LaunchLinks } from './launch-link-taps.tsx';
 import { NotificationTaps } from './notification-taps.tsx';
 import { TryBannerGate } from './try-banner.tsx';
 
@@ -20,8 +19,6 @@ function Routed() {
       <LoadingBarHost />
       {/* A tap on a notification is routed in the app, never by reloading it (S6). */}
       {runtime.notificationOpens === undefined ? null : <NotificationTaps inbox={runtime.notificationOpens} />}
-      {/* A link tapped with the installed app open is handed to this page, not loaded: it is opened here (S3). */}
-      {runtime.launchLinks === undefined ? null : <LaunchLinks inbox={runtime.launchLinks} />}
     </RouterProvider>
   );
 }

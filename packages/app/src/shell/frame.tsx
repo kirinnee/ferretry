@@ -18,6 +18,7 @@ import { isChatRoute, routeDaemon } from './nav-targets.ts';
 import type { Route } from '../router/routes.ts';
 import { useRouter } from '../router/router.tsx';
 import { UnsavedChangesGuard, useAskBeforeLeaving } from '../compose/unsaved-guard.tsx';
+import { LaunchLinks } from './launch-link-taps.tsx';
 import { InAppLinks } from './in-app-links.tsx';
 import { useRuntimeVersion, useShell } from './context.tsx';
 import { DaemonHomePage, DaemonListPage, DaemonSettingsPage, DeviceSettingsPage, NotFoundPage } from './pages.tsx';
@@ -238,6 +239,8 @@ export function Frame() {
           <PasskeyMount onScreen={runtime.passkeyOnScreen.chosen() ?? daemon ?? runtime.daemons.snapshot().selected} />
           {/* A plain click on a link of the app is a router step, never a reload: a call goes on across it. */}
           <InAppLinks />
+          {/* A link tapped with the installed app open is opened here, inside the unsaved-changes guard (S3). */}
+          {runtime.launchLinks === undefined ? null : <LaunchLinks inbox={runtime.launchLinks} />}
         </div>
       </UnsavedChangesGuard>
     </FrameRootContext.Provider>

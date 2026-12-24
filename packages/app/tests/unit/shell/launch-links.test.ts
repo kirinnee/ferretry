@@ -42,6 +42,11 @@ describe('launchOpenOf: only this origin’s own addresses open', () => {
       expect(launchOpenOf(target, ORIGIN)).toBeNull();
   });
 
+  test('an address whose path starts with // never opens (it would read as another host), even on our origin', () => {
+    for (const path of ['//evil.example.test/x', '//', '/\\\\evil.example.test/x'])
+      expect(launchOpenOf(`${ORIGIN}${path}${CODE}`, ORIGIN)).toBeNull();
+  });
+
   test('the front door an icon tap launches names no place, so it moves nothing; with a fragment or query it does', () => {
     for (const door of ['/', '/app', '/app/', '/app/#']) expect(launchOpenOf(`${ORIGIN}${door}`, ORIGIN)).toBeNull();
     expect(launchOpenOf(`${ORIGIN}/app/?x=1`, ORIGIN)).not.toBeNull();
