@@ -43,13 +43,18 @@ async function dialsUnder(script: ScriptedHost, deadlines: readonly number[] = [
   return dialled;
 }
 
-/** What a request is told when the relay refuses it with `reason` and the other one holds no machine. */
-async function toldUnder(reason: string): Promise<{ readonly code?: number; readonly message: string }> {
+const NO_MACHINE = { code: 4404, reason: 'no daemon holds this rendezvous' };
+
+/** What a request is told when the relay refuses it with `reason` and the leg after it ends with `then`. */
+async function toldUnder(
+  reason: string,
+  then = NO_MACHINE,
+): Promise<{ readonly code?: number; readonly message: string }> {
   const [full, empty] = ['wss://full.example.test', 'wss://empty.example.test'] as const;
   const r = await rig(
     {
       [new URL(full).host]: { kind: 'absent', code: 4429, reason },
-      [new URL(empty).host]: { kind: 'absent', code: 4404, reason: 'no daemon holds this rendezvous' },
+      [new URL(empty).host]: { kind: 'absent', ...then },
     },
     [
       { kind: 'relay', url: full },
@@ -78,6 +83,11 @@ describe('a request that found every place taken', () => {
     const told = await toldUnder('session limit reached');
     expect(told.message).toContain('session limit reached (4429)');
     expect(told.code).toBe(4429);
+  });
+
+  test('a later leg that answered keeps its own word: this app is too old', async () => {
+    const told = await toldUnder('session limit reached', { code: 4426, reason: 'update this app' });
+    expect(told.code).toBe(4426);
   });
 
   test('a relay that only counted too many dials is one failure among the others', async () => {
