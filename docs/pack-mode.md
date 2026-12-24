@@ -240,7 +240,7 @@ itself, 7 characters of headroom. The next rule must be paid for in words. The s
 to test; the old "Your final report says how the owner tests it" went, since the holder now writes it); it is not in
 the lead's total, and the sub-ferret prompt (2,631) stays smaller than the lead's (2,910).
 
-The owner's rule "agents should always rebase before pushing" (C58 O17, 2026-11-16) added one sentence to Tools, 1,261 → 1,516: before every push, rebase your own branch onto the latest base and push with `--force-with-lease`; never rewrite main, a release or integration branch, or a branch another PR stacks on (merge the base into those). The rest of the wording is pinned by tests, so the **whole-prompt cap went `8_000` → `8_250`** and the Tools cap 1,300 → 1,530: 8,232 measured. The `pre-push` gate that backs it is in [Linting](standards/linting/index.md#pushing-a-branch-that-is-behind-its-base).
+The owner's rule "agents should always rebase before pushing" (C58 O17, 2026-11-16) added one sentence to Tools. Since 2026-12-23 it reads: "Before every push, bring your branch up to the latest base: rebase if it was never pushed, otherwise merge the base in. Never force-push a branch somebody has read." (the first version also ordered `--force-with-lease`, which breaks a branch a reader has read: the sha only moves forward). The rest of the wording is pinned by tests, so the **whole-prompt cap went `8_000` → `8_250`** and the Tools cap 1,300 → 1,530: 8,232 measured. The `pre-push` gate that backs it is in [Linting](standards/linting/index.md#pushing-a-branch-that-is-behind-its-base).
 
 ## The routing prompt
 
