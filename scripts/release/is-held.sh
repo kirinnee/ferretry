@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Is this release tag HELD BACK from everybody?  usage: is-held.sh <tag>      (e.g. v5.0.0, v4.297.5, v5.0.0-rc.1)
 #
-# The one rule: a release is held when its major version is higher than the major that everybody gets, which is the single
+# The one rule: a release is held when its major version is NOT the major that everybody gets, which is the single
 # number in scripts/release/everyone-major. Nothing else spells that rule. A held release is still published, but it is
 # never "latest", has no plain Homebrew cask and no Gemfury push (publish.sh hands this answer to GoReleaser, cd.yaml reads it).
+# "Not the same" also holds a late repair of an older major after the switch: a 4.x made once everybody has 5 must not become
+# "latest" or take the plain cask back (ferretry@4 still gets it).
 # To let everybody have the next major, change that one number in a pull request.
 #
 # Prints `true` (held) or `false` (goes everywhere) and exits 0. It FAILS CLOSED: a missing or odd fact, or a tag it cannot read,
@@ -26,4 +28,4 @@ everyone="$(cat "${here}/everyone-major")"
 [[ ${everyone} =~ ^[1-9][0-9]*$ ]] || fail "${here}/everyone-major must hold one whole number such as 4, not '${everyone}'"
 
 # 10# keeps a leading zero from reading as octal.
-if ((10#${major} > 10#${everyone})); then echo true; else echo false; fi
+if ((10#${major} != 10#${everyone})); then echo true; else echo false; fi

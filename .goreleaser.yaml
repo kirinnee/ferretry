@@ -94,10 +94,11 @@ release:
   # A tag with a pre-release part (v5.0.0-rc.N) is published as a GitHub pre-release: GitHub's `releases/latest`, which
   # every v4 updater and the one-line installer read, never names it.
   prerelease: auto
-  # A HELD release (its major is higher than scripts/release/everyone-major) is never GitHub's "latest": every updater and the
+  # A HELD release (its major is not the one in scripts/release/everyone-major) is never GitHub's "latest": every updater and the
   # one-line installer read `releases/latest`, so the 4.x release stays latest until the one-line switch. publish.sh sets
   # FY_RELEASE_HELD from scripts/release/is-held.sh; an unset or odd value (not exactly "false") fails closed to "false" (not latest).
-  make_latest: '{{ if eq .Env.FY_RELEASE_HELD "false" }}true{{ else }}false{{ end }}'
+  # A pre-release is never latest either (GitHub refuses it), whatever the fact says.
+  make_latest: '{{ if and (eq .Env.FY_RELEASE_HELD "false") (eq .Prerelease "") }}true{{ else }}false{{ end }}'
   github:
     owner: kirinnee
     name: ferretry

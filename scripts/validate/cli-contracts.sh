@@ -263,7 +263,7 @@ homebrew-cask)
     ($v5[0] | del(.name, .skip_upload, .conflicts)) == (.homebrew_casks[0] | del(.name, .conflicts, .skip_upload))' >/dev/null
   # A held release is never GitHub's "latest": the 4.x release stays latest until the one-line switch.
   yq -o=json '.' .goreleaser.yaml | jq -e '
-    .release.make_latest == "{{ if eq .Env.FY_RELEASE_HELD \"false\" }}true{{ else }}false{{ end }}"' >/dev/null
+    .release.make_latest == "{{ if and (eq .Env.FY_RELEASE_HELD \"false\") (eq .Prerelease \"\") }}true{{ else }}false{{ end }}"' >/dev/null
   # The Gemfury (apt/yum) push is not for a held release: it needs the goreleaser job's `held` output to say exactly 'false',
   # so a missing output pushes nothing, and that output must be publish.sh's own answer.
   yq -o=json '.' .github/workflows/cd.yaml | jq -e '

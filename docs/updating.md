@@ -111,7 +111,7 @@ curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v5-preview/ins
 
 **A new major is held back from everybody until one line is changed.** `scripts/release/everyone-major` holds one number, the
 major that everybody gets (today `4`), and `scripts/release/is-held.sh` is the only place that says what "held" means: a release
-whose major is higher. A held release is published, but:
+whose major is not that number (a 5.x now; a late 4.x repair once everybody has 5). A held release is published, but:
 
 - it is not GitHub's "latest" (so `releases/latest`, the installer and every v4 updater still see the 4.x release),
 - the plain Homebrew cask `ferretry` is not updated (it stays on 4.x),
@@ -216,6 +216,7 @@ The two casks install the same executable names, so remove the unversioned cask 
 already happened, restore the v4 home backup as the migration prompt explains before restarting v4.
 An unmigrated v4 home needs no conversion to run v4 again. The `@4` cask follows v4 patch and minor releases;
 `brew upgrade` of the plain `ferretry` cask follows the major that everybody gets (`scripts/release/everyone-major`), not a held one.
+The committed plain cask has no `ferretry@5` line in its conflicts: a person who installs `ferretry@5` is checked by that cask's own list.
 
 A `ferretry@4` package cannot deliver v5. Both `fy daemon update --major --to 5.0.0` and a latest-v5
 update with `--major` refuse before refreshing or changing anything. After preparing the home as

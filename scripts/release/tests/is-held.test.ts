@@ -27,16 +27,17 @@ describe('is-held.sh', () => {
     return expect(fact.text()).resolves.toMatch(/^[1-9][0-9]*\n$/u);
   });
 
-  test("a major above the fact is held, the fact's own major and lower are not", () => {
+  test("a major that is not the fact's is held, the fact's own major is not", () => {
     expect(run('v5.0.0', '4\n')).toEqual({ status: 0, out: 'true' });
     expect(run('v6.1.2', '4\n')).toEqual({ status: 0, out: 'true' });
     expect(run('v5.0.0-rc.1', '4\n')).toEqual({ status: 0, out: 'true' });
     expect(run('v4.297.5', '4\n')).toEqual({ status: 0, out: 'false' });
-    expect(run('v3.9.9', '4\n')).toEqual({ status: 0, out: 'false' });
+    expect(run('v3.9.9', '4\n')).toEqual({ status: 0, out: 'true' });
   });
 
-  test('with the fact at 5 a 5.x goes everywhere and a 6.x is held', () => {
+  test('with the fact at 5 a 5.x goes everywhere; a 6.x and a late 4.x repair are held', () => {
     expect(run('v5.0.0', '5\n')).toEqual({ status: 0, out: 'false' });
+    expect(run('v4.297.5', '5\n')).toEqual({ status: 0, out: 'true' });
     expect(run('v6.0.0', '5\n')).toEqual({ status: 0, out: 'true' });
   });
 

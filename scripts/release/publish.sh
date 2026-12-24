@@ -21,7 +21,7 @@ if [ "${PRERELEASE}" -eq 1 ]; then
   ./scripts/release/bump.sh "${GITHUB_REF_NAME}"
 fi
 
-# Is this release HELD (its major is higher than scripts/release/everyone-major)? scripts/release/is-held.sh is the one place the
+# Is this release HELD (its major is not the one in scripts/release/everyone-major)? scripts/release/is-held.sh is the one place the
 # rule lives and it fails closed (an unreadable fact or tag stops the release here, under set -e). GoReleaser reads the answer from
 # FY_RELEASE_HELD (.goreleaser.yaml: make_latest and the plain cask's skip_upload); cd.yaml's `fury` job reads it from this job's
 # `held` output. A snapshot publishes nothing, so it is always treated as held.

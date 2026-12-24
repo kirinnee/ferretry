@@ -116,6 +116,9 @@ describe('publish.sh', () => {
     writeFileSync(join(directory, 'scripts/release/everyone-major'), '5\n');
     expect(publish(directory, 'v5.0.0').status).toBe(0);
     expect(read(directory, 'goreleaser.held').trim()).toBe('false');
+    // after the switch a late 4.x repair is held: not latest, not the plain cask
+    expect(publish(directory, 'v4.297.5').status).toBe(0);
+    expect(read(directory, 'goreleaser.held').trim()).toBe('true');
   });
 
   test('a missing fact stops the release before GoReleaser runs', () => {
