@@ -236,6 +236,20 @@ describe('the held page', () => {
     expect(after.readAt).toBeGreaterThanOrEqual(before.readAt ?? Number.POSITIVE_INFINITY);
   });
 
+  it('a 304 after an answer was given here and confirmed gives the item back: the machine says nothing changed, so it still holds it', async () => {
+    const world = askWorld({ '': page([row(1), row(2)]) });
+    const store = new AskStore();
+    await store.read(D, world.client(), AGENDA_QUERY);
+    expect(ids(store)).toEqual(['A1', 'A2']);
+    // Put off here and confirmed (the optimistic hide), then brought back: no read in between, so the machine's list is the held one again.
+    store.settle(D, 'A1');
+    store.confirm(D, 'A1');
+    expect(ids(store)).toEqual(['A2']);
+    await store.read(D, world.client(), AGENDA_QUERY);
+    expect(world.daemon.asked.filter(each => each.route.startsWith('GET ')).length).toBeGreaterThan(1);
+    expect(ids(store)).toEqual(['A1', 'A2']);
+  });
+
   it('reads again from page one when the machine says reset', async () => {
     const world = askWorld({ '': page([row(1)], null, { reset: true } as never) });
     const store = new AskStore();
