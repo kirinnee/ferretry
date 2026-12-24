@@ -29,6 +29,7 @@ const DIR = process.env.RIG_DIR ?? '/tmp/money-rig';
     if (answer.status < 200 || answer.status >= 300) throw new Error(`${method} ${path}: ${answer.status} ${answer.text}`);
     return answer.json();
   };
+  await w.withPath(async () => {
   await w.confirmLogin();
 
   // The limits: $1 a run (the spec), $2 a task a day, $3 a machine a day (and a project a day).
@@ -43,7 +44,7 @@ const DIR = process.env.RIG_DIR ?? '/tmp/money-rig';
 
   // One approved task with a run.
   const spec = (usd: number): string =>
-    `# Make spec\n\n## Goal\n\nKeep the invented file.\n\n## Approach\n\nRun the offline fake model.\n\n## Decisions\n\nKeep all uncommitted work.\n\n## Not doing\n\nNothing else.\n\n## Limits\n\n- money: $${usd}\n`;
+    `# Make spec\n\n## Goal\n\nKeep the invented file.\n\n## Approach\n\nRun the offline fake model.\n\n## Decisions\n\nKeep all uncommitted work.\n\n## Not doing\n\nNo provider calls.\n\n## Risk\n\nOnly a temporary home is used.\n\n## Done when\n\n- G1: the file is still there\n\n## Built check\n\n- run: true (proves G1)\n\n## Limits\n\n- money: $${usd}\n`;
   const made = await ok('POST', '/v1/board/tasks', {
     kind: 'feature',
     title: 'Money Walk',
@@ -196,4 +197,5 @@ const DIR = process.env.RIG_DIR ?? '/tmp/money-rig';
   writeFileSync(join(DIR, 'rig.json'), JSON.stringify(await status(), null, 2));
   log('RIG READY: control http://127.0.0.1:' + String(CTL), 'chrome cdp', CDP, 'details', join(DIR, 'rig.json'));
   await new Promise(() => undefined);
+  });
 }, 4 * 3_600_000);
