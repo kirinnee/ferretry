@@ -226,7 +226,11 @@ export function ferretStatusView(owner: Status, scope: WardenReadScope): Status 
     actions: lineageRows(owner.actions, 'ferret', ACTION_FIELDS, scope).map(row => ({
       ...row,
       // The detail the Warden or Jev wrote is prose over a report or a model's reasoning: the fixed sentence for the act.
-      detail: actionSentence(row.action as ActionKind, row.outcome as ActionOutcome),
+      detail: actionSentence(
+        row.action as ActionKind,
+        row.outcome as ActionOutcome,
+        typeof row.detail === 'string' ? row.detail : undefined,
+      ),
     })),
     blessings: lineageRows(owner.blessings, 'ferret', BLESSING_FIELDS, scope),
     // The lineage's own steps, and nothing of another ferret.

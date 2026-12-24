@@ -546,7 +546,7 @@ describe('chrome is accepted by position, never by what a line starts with', () 
     ' tab to amend · esc to cancel',
   ].join('\n');
 
-  it('never presses a Yes on the 2.1.353 layout, which is no layout it knows: its fences and description are lines of the body', async () => {
+  it('reads the 2.1.353 layout with the card’s reader (declines on it) and the older reader never reads it as a body: its fences and description are lines of the body', async () => {
     const read: CommandPromptRead = {
       id: ID,
       provenance: 'transcript',
@@ -555,8 +555,8 @@ describe('chrome is accepted by position, never by what a line starts with', () 
       question: QUESTION,
     };
     const frame: ClearFrame = { visible: pane353, blocking: 'permission' };
-    should(showsPrompt(frame, read, true)).equal(false);
-    should(showsPrompt(frame, read)).equal(false);
+    // The older reader is not asked any more: the fenced layout is the card's reader's (claude-dialog.ts).
+    should(showsPrompt(frame, read)).equal(true);
     const lines353 = pane353
       .split('\n')
       .map(line => line.trim())
