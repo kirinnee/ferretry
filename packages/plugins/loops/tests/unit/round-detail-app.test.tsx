@@ -44,7 +44,7 @@ describe('the loops-owned rounds panel', () => {
         ledger: held,
         queue: { toStart: held.rounds.at(-1)?.verify ?? [], pending: [] },
         round: { ...ROUND, missed: true },
-        decision: TRIP,
+        decision: STALLED_TRIP,
         watch: WATCH,
         askId: '^A12',
       }),
@@ -62,13 +62,14 @@ describe('the loops-owned rounds panel', () => {
       'Recorded judge outcome',
       'stop',
       'More rounds',
-      'Split it',
-      'Change the spec',
+      'New spec',
       'Drop it',
       '^A12',
       'waiting for the spec to be approved: no probe has run',
     ])
       expect(root.textContent).toContain(text);
+    expect(root.textContent).not.toContain('Split it');
+    expect(root.textContent).not.toContain('Change the spec');
     expect(root.querySelectorAll('.kt-badge').length).toBeGreaterThan(4);
     // Under a machine the link carries its place (`/d/<daemon>`): another suite may have noted one for the process.
     expect(root.querySelector('a')?.getAttribute('href')).toMatch(/\/agenda\?ask=A12$/u);
@@ -93,12 +94,12 @@ describe('the loops-owned rounds panel', () => {
     expect(mounted.container.querySelectorAll('[data-step-back]')).toHaveLength(1);
   });
 
-  test('the breaker link opens the Inbox decision on THIS machine through the router, and is a real tap target', async () => {
+  test('the breaker link opens the agenda item on THIS machine through the router, and is a real tap target', async () => {
     const detail = projectRoundDetail(
       detailFacts({
         run: { ...RUN, state: 'tripped', reason: 'deadline' },
         round: { ...ROUND, missed: true },
-        decision: TRIP,
+        decision: STALLED_TRIP,
         askId: '^A12',
       }),
     );
@@ -120,15 +121,16 @@ describe('the loops-owned rounds panel', () => {
     }
   });
 
-  test('a stalled trip shows the sentence that frees the held task, with the real task id', async () => {
+  test('a stalled trip no longer draws the lift-the-hold sentence', async () => {
     const detail = projectRoundDetail(
       detailFacts({ run: { ...RUN, state: 'tripped', reason: 'same needs' }, decision: STALLED_TRIP, askId: '^A12' }),
     );
     mounted = await mount(<RoundDetailSections detail={detail} now={10} />);
-    expect(mounted.container.querySelector('[data-hold]')?.textContent).toContain('fy task stage F12 work');
+    expect(mounted.container.querySelector('[data-hold]')).toBeNull();
+    expect(mounted.container.textContent).not.toContain('fy task stage F12 work');
   });
 
-  test('watch-only and current judge gaps, waiting reads and missing Inbox decisions stay visible', async () => {
+  test('watch-only and current judge gaps, waiting reads and a missing agenda item stay visible', async () => {
     const watch = {
       ...WATCH,
       approval: 'approved' as const,
@@ -147,10 +149,22 @@ describe('the loops-owned rounds panel', () => {
     expect(mounted.container.querySelector('[data-section="rounds"]')).toBeNull();
     expect(mounted.container.textContent).toContain('unchanged');
     await mounted.unmount();
-    const tripped = projectRoundDetail(detailFacts({ run: { ...RUN, state: 'tripped', reason: '' }, decision: TRIP }));
+    const tripped = projectRoundDetail(
+      detailFacts({ run: { ...RUN, state: 'tripped', reason: '' }, decision: STALLED_TRIP }),
+    );
     mounted = await mount(<RoundDetailSections detail={tripped} now={10} />);
-    expect(mounted.container.textContent).toContain('The Inbox decision is being prepared.');
+    expect(mounted.container.textContent).toContain('The item for your choice is being raised.');
+    expect(mounted.container.textContent).not.toContain('Inbox');
+    expect(mounted.container.textContent).toContain('The same needs stayed open.');
+    await mounted.unmount();
+    // a deadline trip failed the task and raises no item: the panel shows the reason and promises no choice
+    const deadline = projectRoundDetail(detailFacts({ run: { ...RUN, state: 'tripped', reason: '' }, decision: TRIP }));
+    expect(deadline.breaker).toBeNull();
+    mounted = await mount(<RoundDetailSections detail={deadline} now={10} />);
     expect(mounted.container.textContent).toContain('The deadline has passed.');
+    expect(mounted.container.querySelector('[aria-label="Breaker choices"]')).toBeNull();
+    expect(mounted.container.textContent).not.toContain('Choose on the item on your agenda');
+    expect(mounted.container.textContent).not.toContain('is being raised');
     await mounted.unmount();
     mounted = await mount(
       <RoundDetailSections

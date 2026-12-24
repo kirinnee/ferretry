@@ -25,7 +25,7 @@ describe('board manifest', () => {
     );
     // The Work routes (triage, stage) are new in 5.0: no old client ever called them, so they have no former path.
     const taskKeys = [...byKey.keys()].filter(
-      key => key.includes('/v1/board/tasks') && !/\/(triage|stage|spec|spec\/approve|supersede)$/u.test(key),
+      key => key.includes('/v1/board/tasks') && !/\/(triage|stage|spec|spec\/approve|supersede|hold)$/u.test(key),
     );
     expect(taskKeys).toHaveLength(6);
     for (const key of taskKeys) {
@@ -50,6 +50,8 @@ describe('board manifest', () => {
       // Work (E2): the triage record and a stage move, audited as any other act on a task, with no former path.
       ['POST /v1/board/tasks/:taskId/triage', 'task.acted'],
       ['POST /v1/board/tasks/:taskId/stage', 'task.acted'],
+      // The owner's answer to a stop the rounds made: a person's act, audited as any other on a task.
+      ['POST /v1/board/tasks/:taskId/hold', 'task.acted'],
       // Work (E3'): the yes to a spec and a change of mind (the spec's own write is a PUT).
       ['POST /v1/board/tasks/:taskId/spec/approve', 'task.acted'],
       ['POST /v1/board/tasks/:taskId/supersede', 'task.acted'],
@@ -73,7 +75,11 @@ describe('board manifest', () => {
     const person = new Set<string>(
       manifest.actions.routes.filter(route => route.caller === 'person').map(route => route.key),
     );
-    for (const key of ['PUT /v1/board/projects/:projectId/switch', 'POST /v1/board/tasks/:taskId/start'])
+    for (const key of [
+      'PUT /v1/board/projects/:projectId/switch',
+      'POST /v1/board/tasks/:taskId/start',
+      'POST /v1/board/tasks/:taskId/hold',
+    ])
       expect(person.has(key)).toBe(true);
     expect([...person].filter(key => key.includes('/plans'))).toEqual([]);
   });

@@ -568,7 +568,7 @@ describe('agenda turns', () => {
 
     // Assert
     should(discussed).containEql("ferret's turn: the owner wrote about this");
-    should(discussed).containEql('agenda answer');
+    should(discussed).containEql('agenda put');
     should(discussed).not.containEql('agenda surface');
     should(asked).containEql("ferret's turn: more information asked");
     should(asked).not.containEql('the owner wrote about this');
@@ -595,7 +595,7 @@ describe('agenda turns', () => {
     should(snoozed).not.containEql('agenda surface');
     should(snoozed).not.containEql("owner's turn");
     should(replied).containEql('resting (since 2026-07-31T09:10:00.000Z), waiting on you: the owner replied');
-    should(replied).containEql('agenda answer A3');
+    should(replied).containEql('agenda put A3');
     should(replied).not.containEql('agenda rest');
     should(replied).not.containEql('agenda surface');
     should(replied).containEql('agenda done');
@@ -787,7 +787,7 @@ describe('a resting item in the list', () => {
 
     // Assert
     should(working).containEql('resting 0m (since 2026-07-31T09:00:00.000Z), working: checking the prices');
-    should(working).containEql('`agenda answer A3 "<text>"` when you need the owner');
+    should(working).containEql('`agenda put A3` when you need the owner');
     should(working).containEql('`agenda done A3` when nothing more is expected');
   });
 
@@ -805,6 +805,6 @@ describe('a resting item in the list', () => {
     // Assert
     should(text).containEql(`resting 3h (since ${asked}), ferret's turn: more information asked`);
     should(text).containEql(`resting 3h (since ${asked}), ferret's turn: the owner wrote about this`);
-    should(text).containEql('`agenda answer`');
+    should(text).containEql('`agenda put`');
   });
 });
