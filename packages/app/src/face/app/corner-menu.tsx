@@ -70,10 +70,13 @@ export function CornerMenu(props: CornerMenuProps) {
         aria-label={props.needsYou > 0 ? `Look menu, ${needsWords(props.needsYou)}` : 'Look menu'}
         onClick={() => setOpen(current => !current)}
       >
-        <span aria-hidden="true">{props.needsYou > 0 ? Math.min(props.needsYou, 99) : '⋯'}</span>
+        <span aria-hidden="true">{props.needsYou > 99 ? '99+' : props.needsYou > 0 ? props.needsYou : '⋯'}</span>
       </button>
       {open ? (
         <div ref={menu} id={id} className="fy-face__menu" role="menu" aria-label="Look">
+          <p role="none" className="fy-face__menu-line">
+            {`Look: ${quotedTitle(props.title)}`}
+          </p>
           {props.away ? (
             <button type="button" role="menuitem" onClick={choose(props.onBack)}>
               {`Back to ${quotedTitle(props.title)}`}

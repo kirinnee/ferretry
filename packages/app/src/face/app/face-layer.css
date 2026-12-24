@@ -204,3 +204,17 @@
   pointer-events: auto;
   touch-action: none;
 }
+
+/* Our line with the ferret's name, at the top of the real chat, always in view: a face can write another name above this chat, never in it. */
+.fy-face__name {
+  flex: none;
+  margin: 0;
+  padding: 8px var(--pad-panel, 16px);
+  overflow: hidden;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg);
+}

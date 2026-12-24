@@ -5,9 +5,9 @@ import { type FaceFrameProps, setFaceFrame, resetFaceFrame } from '../../../src/
 import { provideToShell } from '../../../src/connect/provides.ts';
 import { isFaceFeed, type FaceFeedFerret } from '../../../src/face/app/feed.ts';
 import { ARM_MS } from '../../../src/face/app/hole.ts';
-import { lookStore, resetStartOfPage, setNotice } from '../../../src/face/app/look.ts';
-import { quotedTitle } from '../../../src/face/app/look-notice.tsx';
-import { LIFE_MS, LOOK_KEY, STARTING_KEY } from '../../../src/face/app/look-store.ts';
+import { chooseFace, lookStore, resetStartOfPage, setNotice } from '../../../src/face/app/look.ts';
+import { oneLine, quotedTitle } from '../../../src/face/app/look-notice.tsx';
+import { COMPUTER_KEY, LOOK_KEY, STARTING_KEY } from '../../../src/face/app/look-store.ts';
 import type { FaceWorld } from '../../../src/fy-render/bounds.ts';
 import { interact, type Mounted, must } from '../../support/dom.ts';
 import { bootApp, entryOf, manifestOf, pass } from '../shell/frame-fixtures.tsx';
@@ -168,12 +168,41 @@ describe('a face the person chose', () => {
     expect(seen.worlds.at(-1)?.needsYou).toBe(2);
   });
 
-  test('the mark is set BEFORE the frame mounts, and taken away 10 s after its first drawing', async () => {
+  test('the mark is set BEFORE the frame mounts and STAYS while the face is on, however long', async () => {
     lookStore.choose(FACE);
     await open();
     expect(seen.markAtMount[0]).toBe(true);
+    await pass(60_000);
     expect(window.localStorage.getItem(STARTING_KEY)).not.toBeNull();
-    await pass(LIFE_MS + 500);
+  });
+
+  const visibility = (state: 'hidden' | 'visible') => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+
+  test('the mark goes at an orderly goodbye (pagehide, the app in the background) and comes back with the app', async () => {
+    lookStore.choose(FACE);
+    await open();
+    await interact(() => window.dispatchEvent(new Event('pagehide')));
+    expect(window.localStorage.getItem(STARTING_KEY)).toBeNull();
+    await interact(() => visibility('visible'));
+    expect(window.localStorage.getItem(STARTING_KEY)).not.toBeNull();
+    await interact(() => visibility('hidden'));
+    expect(window.localStorage.getItem(STARTING_KEY)).toBeNull();
+    await interact(() => visibility('visible'));
+    expect(window.localStorage.getItem(STARTING_KEY)).not.toBeNull();
+  });
+
+  test('the Normal look takes the mark away', async () => {
+    lookStore.choose(FACE);
+    const page = await open();
+    await interact(() => must(page.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the corner').click());
+    const normal = [...page.querySelectorAll<HTMLButtonElement>('.fy-face__menu [role="menuitem"]')].find(
+      item => item.textContent === 'Normal look',
+    );
+    await interact(() => must(normal, 'Normal look').click());
+    await pass(100);
     expect(window.localStorage.getItem(STARTING_KEY)).toBeNull();
   });
 });
@@ -191,6 +220,9 @@ describe('our real chat in the hole', () => {
     expect(box.style.width).toBe('500px');
     expect(box.style.height).toBe('400px');
     expect(box.querySelector('[data-testid="real-chat"]')?.getAttribute('data-ferret')).toBe('real-bbb-2');
+    // OUR line with the ferret's name stands at the top of the chat, before anything the chat draws.
+    expect(box.firstElementChild?.className).toBe('fy-face__name');
+    expect(box.firstElementChild?.textContent).toBe('Ferret 2');
     expect(page.querySelector('[data-testid="frame"]')?.contains(box)).toBe(false);
   });
 
@@ -406,6 +438,43 @@ describe('something real asks', () => {
     expect(long.length).toBeLessThanOrEqual(26);
   });
 
+  test("a face's words are one clean quotation: no line break, no direction mark, our own names are not taken over", () => {
+    expect(quotedTitle('Sign in\nagain\u202e to continue please do it now')).toBe('“Sign in again to contin…”');
+    expect(quotedTitle('Settings')).toBe('“Your look”');
+    expect(quotedTitle(' normal LOOK ')).toBe('“Your look”');
+    expect(quotedTitle('\u202e\u200f')).toBe('“Your look”');
+    expect(oneLine('a\r\nb\tc', 40)).toBe('a b c');
+  });
+
+  test('the corner menu names the look in quotation marks, and the number is the true one', async () => {
+    lookStore.choose(FACE);
+    const page = await open();
+    await pass(300);
+    const corner = must(page.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the corner');
+    expect(corner.textContent).toBe('2');
+    await interact(() => corner.click());
+    expect(page.querySelector('.fy-face__menu')?.textContent).toContain('Look: “Garden”');
+  });
+
+  test('focus is taken out of the frame when the face is hidden', async () => {
+    lookStore.choose(FACE);
+    const page = await open();
+    await pass(300);
+    const stage = must(page.querySelector<HTMLElement>('.fy-face__stage'), 'the stage');
+    const inside = document.createElement('button');
+    stage.appendChild(inside);
+    inside.focus();
+    expect(document.activeElement).toBe(inside);
+    const sheet = document.createElement('div');
+    sheet.setAttribute('role', 'dialog');
+    sheet.setAttribute('aria-modal', 'true');
+    await interact(() => document.body.appendChild(sheet));
+    await pass(200);
+    expect(frame().shown).toBe(false);
+    expect(stage.contains(document.activeElement)).toBe(false);
+    await interact(() => sheet.remove());
+  });
+
   test('a plugin that says something real waits hides it too (the feed)', async () => {
     lookStore.choose(FACE);
     feedSays.realAsk = true;
@@ -481,7 +550,7 @@ describe('the way back', () => {
       document.querySelector<HTMLElement>('.fy-face__notice') ?? page.querySelector<HTMLElement>('.fy-face__notice'),
       'the notice',
     );
-    expect(line.textContent).toContain('Garden stopped answering');
+    expect(line.textContent).toContain('“Garden” stopped answering');
     const again = [...line.querySelectorAll('button')].find(b => b.textContent === 'Try again');
     await interact(() => must(again, 'Try again').click());
     await pass(100);
@@ -536,5 +605,37 @@ describe('the way back', () => {
     );
     await interact(() => must(dismiss, 'Dismiss').click());
     expect(document.querySelector('.fy-face__notice')).toBeNull();
+  });
+});
+
+describe('the look goes with the computer it came from', () => {
+  test("a look chosen on a computer that is not in this device's list is taken away at the start, and the line says so", async () => {
+    lookStore.choose(FACE);
+    lookStore.keepComputer('unpaired-computer');
+    const page = await open();
+    await pass(300);
+    expect(layer(page)).toBeNull();
+    expect(seen.mounts).toBe(0);
+    expect(window.localStorage.getItem(LOOK_KEY)).toBeNull();
+    expect(window.localStorage.getItem(COMPUTER_KEY)).toBeNull();
+    const line = must(page.querySelector<HTMLElement>('.fy-face__notice'), 'the notice');
+    expect(line.textContent).toContain('is not paired with this device any more');
+  });
+
+  test('a look chosen on a computer that is in the list stays', async () => {
+    lookStore.choose(FACE);
+    lookStore.keepComputer('d1');
+    const page = await open();
+    await pass(300);
+    expect(layer(page)).not.toBeNull();
+    expect(window.localStorage.getItem(COMPUTER_KEY)).toBe('d1');
+  });
+
+  test('pressing Use this look keeps the computer in front beside the look', async () => {
+    const page = await open();
+    await pass(300);
+    expect(layer(page)).toBeNull();
+    await interact(() => chooseFace(FACE));
+    expect(window.localStorage.getItem(COMPUTER_KEY)).toBe('d1');
   });
 });

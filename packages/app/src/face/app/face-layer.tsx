@@ -43,8 +43,15 @@ import { CornerMenu } from './corner-menu.tsx';
 import { FaceFeedHub } from './feed.ts';
 import { FaceFrame, type FacePaint, facePaint } from './frame-link.tsx';
 import { ARM_MS, type ChatShown, chooseChat, movesChat, settle } from './hole.ts';
-import { LIFE_MS } from './look-store.ts';
-import { lookStore, setNotice, startOfPage, useActiveFace, useLookNotice } from './look.ts';
+import {
+  dropIfComputerGone,
+  lookStore,
+  setComputerReader,
+  setNotice,
+  startOfPage,
+  useActiveFace,
+  useLookNotice,
+} from './look.ts';
 import { LookNoticeBar } from './look-notice.tsx';
 import { watchRealAsk } from './real-ask.ts';
 import { isTyping } from './typing.ts';
@@ -136,8 +143,28 @@ function useCoalesced<T>(value: T, gap: number): T {
   return out;
 }
 
+/** The ids of the computers this device is paired with. */
+const pairedIds = (runtime: ReturnType<typeof useShell>['runtime']): readonly string[] =>
+  runtime.daemons.snapshot().daemons.map(paired => paired.daemon);
+
 export function FaceLayer({ onFind }: { readonly onFind?: () => void }) {
-  const { navigate } = useRouter();
+  const router = useRouter();
+  const { navigate } = router;
+  const { runtime } = useShell();
+  // The look goes with the computer it came from: asked at every start, before anything reads the look, and when the list of computers changes.
+  useMemo(() => dropIfComputerGone(pairedIds(runtime)), [runtime]);
+  const here = useRef(router);
+  here.current = router;
+  useEffect(() => {
+    const stop = setComputerReader(
+      () => routeDaemon(here.current.route) ?? runtime.daemons.snapshot().selected ?? undefined,
+    );
+    const watch = runtime.daemons.subscribe(() => dropIfComputerGone(pairedIds(runtime)));
+    return () => {
+      stop();
+      watch();
+    };
+  }, [runtime]);
   const leave = useAskBeforeLeaving();
   // Decided once per page, BEFORE anything reads the look: a freeze, three quick opens or `/look` open the Normal look. (Read the
   // look first and a face that froze the app would be mounted once more for a frame before it was turned off.)
@@ -169,20 +196,26 @@ function FaceStage({
   const view = useWindowView(layer);
   const paint = usePaint(layer);
 
-  // The mark "this face is starting", set before the frame mounts (a child mounts after this render), taken away 10 s after the
-  // first drawing stood and at once for a deliberate end.
+  // The mark "this face is on", set BEFORE the frame mounts (a child mounts after this render). It STAYS while the face is on the screen,
+  // so a face that gets heavy at second 11 still opens the Normal look at the next start. It is taken away only at an orderly goodbye: the
+  // Normal look or another look (this stage unmounts), `pagehide`, and the app going to the background; it is set again when the app is
+  // visible again. A phone that ends the app in the background therefore asks nothing, and a freeze at any second is found.
   useState(() => lookStore.markStarting());
-  const life = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(
-    () => () => {
-      if (life.current !== undefined) clearTimeout(life.current);
+  useEffect(() => {
+    const goodbye = (): void => lookStore.markEnded();
+    const changed = (): void => {
+      if (document.visibilityState === 'hidden') lookStore.markEnded();
+      else lookStore.markStarting();
+    };
+    window.addEventListener('pagehide', goodbye);
+    window.addEventListener('pageshow', changed);
+    document.addEventListener('visibilitychange', changed);
+    return () => {
+      window.removeEventListener('pagehide', goodbye);
+      window.removeEventListener('pageshow', changed);
+      document.removeEventListener('visibilitychange', changed);
       lookStore.markEnded();
-    },
-    [],
-  );
-  const onReady = useCallback(() => {
-    if (life.current !== undefined) return;
-    life.current = setTimeout(() => lookStore.markEnded(), LIFE_MS);
+    };
   }, []);
 
   // The feed, and the world made from it.
@@ -227,9 +260,9 @@ function FaceStage({
   const [dismissed, setDismissed] = useState<string | undefined>(undefined);
   const partsSig = useMemo(() => JSON.stringify(parts), [parts]);
   const wantedChat = useMemo((): ChatShown => {
-    const chat = chooseChat(parts, openKey, id => maker.keyOf(id));
+    const chat = chooseChat(parts, openKey, id => maker.keyOf(id), view);
     return chat !== undefined && dismissed === `${chat.key}|${partsSig}` ? undefined : chat;
-  }, [parts, openKey, maker, dismissed, partsSig]);
+  }, [parts, openKey, maker, dismissed, partsSig, view]);
   const settleNow = useCallback(() => {
     typing.current = isTyping(chat.current);
     setShown(current => {
@@ -274,6 +307,14 @@ function FaceStage({
     if (wasVisible.current !== visible) quiet();
     wasVisible.current = visible;
   }, [visible, quiet]);
+
+  // Focus is taken OUT of the frame the moment the face is hidden: a hidden face holds no keys either.
+  useLayoutEffect(() => {
+    if (visible) return;
+    const stage = layer.current?.querySelector('.fy-face__stage');
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && stage?.contains(focused)) focused.blur();
+  }, [visible]);
 
   // Something real asks.
   useEffect(() => watchRealAsk(document.body, layer.current, setModal), []);
@@ -386,7 +427,6 @@ function FaceStage({
             paint={paint}
             title={file.title}
             shown={visible}
-            onReady={onReady}
             onParts={onParts}
             onOpen={onOpen}
             onClose={onClose}
@@ -398,6 +438,7 @@ function FaceStage({
         <ChatHole
           boxRef={chat}
           place={shown}
+          name={shown === undefined ? '' : `Ferret ${maker.numberOf(shown.key) ?? ''}`.trim()}
           daemon={daemon}
           armed={armed}
           visible={visible}
@@ -467,6 +508,7 @@ function ChatHole({
   place,
   daemon,
   armed,
+  name,
   visible,
   onBack,
 }: {
@@ -474,6 +516,7 @@ function ChatHole({
   readonly place: ChatShown;
   readonly daemon: string | undefined;
   readonly armed: boolean;
+  readonly name: string;
   readonly visible: boolean;
   readonly onBack: () => void;
 }) {
@@ -505,6 +548,7 @@ function ChatHole({
     >
       {place === undefined ? null : (
         <>
+          <p className="fy-face__name">{name}</p>
           {place.kind === 'whole' ? (
             <button type="button" className="fy-face__back" onClick={onBack}>
               Back
