@@ -27,7 +27,8 @@ function checkout(mutate: (path: (file: string) => string) => void = () => {}): 
     mkdirSync(dirname(join(directory, file)), { recursive: true });
     cpSync(join(repository, file), join(directory, file), { recursive: true });
   };
-  for (const file of ['package.json', '.goreleaser.yaml', 'Casks']) copy(file);
+  for (const file of ['package.json', '.goreleaser.yaml', 'Casks', 'scripts/release', '.github/workflows/cd.yaml'])
+    copy(file);
   for (const manifest of manifests(join(repository, 'packages'))) copy(relative(repository, manifest));
   const git = Bun.spawnSync(['git', 'init', '-q', '.'], { cwd: directory });
   if (git.exitCode !== 0) throw new Error(`git setup failed: ${git.stderr.toString()}`);
@@ -93,5 +94,66 @@ describe('the homebrew-cask contract keeps ferretry@4 safe from every other majo
     expect(
       gate(checkout(p => edit(p('Casks/ferretry@4.rb'), /\n  version "4\.[0-9.]+"/u, '\n  version "5.0.0"'))).status,
     ).not.toBe(0);
+  });
+});
+
+describe('the held channels: a major above scripts/release/everyone-major reaches nobody by default', () => {
+  const refused = (mutate: (path: (file: string) => string) => void) =>
+    expect(gate(checkout(mutate)).status).not.toBe(0);
+
+  test('a held release that would upload the plain cask is refused', () => {
+    refused(p =>
+      edit(
+        p('.goreleaser.yaml'),
+        /    skip_upload: '\{\{ if eq \.Env\.FY_RELEASE_HELD[^\n]*\n/u,
+        '    skip_upload: auto\n',
+      ),
+    );
+  });
+
+  test('a plain cask that would commit a pre-release (a 4.x-rc) is refused', () => {
+    refused(p => edit(p('.goreleaser.yaml'), '}}auto{{ else }}true{{ end }}', '}}false{{ else }}true{{ end }}'));
+  });
+
+  test("a held release that would be GitHub's latest is refused", () => {
+    refused(p => edit(p('.goreleaser.yaml'), /  make_latest:[^\n]*\n/u, ''));
+  });
+
+  test('a held release that would push to Gemfury is refused', () => {
+    refused(p => edit(p('.github/workflows/cd.yaml'), " && needs.goreleaser.outputs.held == 'false'", ''));
+  });
+
+  test('the goreleaser job that stops exporting its answer is refused', () => {
+    refused(p => edit(p('.github/workflows/cd.yaml'), /    outputs:\n      held:[^\n]*\n/u, ''));
+  });
+
+  test('ferretry@5 written by a 4.x or a 6.x release, or by a pre-release, is refused', () => {
+    refused(p =>
+      edit(p('.goreleaser.yaml'), '{{ if and (eq .Major 5) (eq .Prerelease "") }}', '{{ if (eq .Major 5) }}'),
+    );
+    refused(p =>
+      edit(p('.goreleaser.yaml'), '{{ if and (eq .Major 5) (eq .Prerelease "") }}', '{{ if (ge .Major 5) }}'),
+    );
+  });
+
+  test('the three casks must conflict with each other', () => {
+    refused(p => edit(p('.goreleaser.yaml'), '      - cask: ferretry@4\n    ids: [archive]', '    ids: [archive]'));
+  });
+
+  test('a plain cask at 5.x while the fact says 4 is refused', () => {
+    refused(p => edit(p('Casks/ferretry.rb'), /\n  version "4\.[0-9.]+"/u, '\n  version "5.0.0"'));
+  });
+
+  test('with the fact at 5 the same 5.x plain cask passes: the later switch is one line', () => {
+    const directory = checkout(p => {
+      edit(p('Casks/ferretry.rb'), /\n  version "4\.[0-9.]+"/u, '\n  version "5.0.0"');
+      writeFileSync(p('scripts/release/everyone-major'), '5\n');
+    });
+    expect(gate(directory).status).toBe(0);
+  });
+
+  test('a missing or odd fact is refused', () => {
+    refused(p => rmSync(p('scripts/release/everyone-major')));
+    refused(p => writeFileSync(p('scripts/release/everyone-major'), 'four\n'));
   });
 });

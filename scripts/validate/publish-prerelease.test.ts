@@ -25,7 +25,13 @@ const git = (directory: string, ...args: string[]) => {
 function checkout(): string {
   const directory = mkdtempSync(join(tmpdir(), 'publish-prerelease-'));
   scratch.push(directory);
-  for (const file of ['scripts/release/publish.sh', 'scripts/release/bump.sh', 'docs/release-notes/prerelease.md']) {
+  for (const file of [
+    'scripts/release/publish.sh',
+    'scripts/release/bump.sh',
+    'scripts/release/is-held.sh',
+    'scripts/release/everyone-major',
+    'docs/release-notes/prerelease.md',
+  ]) {
     mkdirSync(dirname(join(directory, file)), { recursive: true });
     cpSync(join(repository, file), join(directory, file));
   }
@@ -44,7 +50,7 @@ function checkout(): string {
   mkdirSync(join(directory, 'bin'));
   writeFileSync(
     join(directory, 'bin/goreleaser'),
-    '#!/usr/bin/env bash\necho "$*" > goreleaser.args\ncp IncrementalChangelog.md goreleaser.notes\n',
+    '#!/usr/bin/env bash\necho "$*" > goreleaser.args\necho "${FY_RELEASE_HELD-unset}" > goreleaser.held\ncp IncrementalChangelog.md goreleaser.notes\n',
   );
   chmodSync(join(directory, 'scripts/release/compile.sh'), 0o755);
   chmodSync(join(directory, 'bin/goreleaser'), 0o755);
@@ -54,13 +60,14 @@ function checkout(): string {
   return directory;
 }
 
-function publish(directory: string, tag: string) {
+function publish(directory: string, tag: string, extra: Record<string, string> = {}) {
   const result = Bun.spawnSync(['bash', join(directory, 'scripts/release/publish.sh')], {
     cwd: directory,
     env: {
       ...process.env,
       GITHUB_TOKEN: 'not-a-token',
       GITHUB_REF_NAME: tag,
+      ...extra,
       PATH: `${join(directory, 'bin')}:${process.env.PATH ?? ''}`,
     },
   });
@@ -89,6 +96,47 @@ describe('publish.sh', () => {
     expect(read(directory, 'compiled-saw-version').trim()).toBe('5.0.0');
     expect(read(directory, 'goreleaser.args')).not.toContain('--skip=validate');
     expect(read(directory, 'goreleaser.notes')).toContain('stable notes');
+  });
+
+  test('a 5.x release is held while the fact says 4: GoReleaser is told, and the job output says so', () => {
+    const directory = checkout();
+    const output = join(directory, 'github-output');
+    const result = publish(directory, 'v5.0.0', { GITHUB_OUTPUT: output });
+    expect(result.status).toBe(0);
+    expect(read(directory, 'goreleaser.held').trim()).toBe('true');
+    expect(read(directory, 'github-output')).toBe('held=true\n');
+  });
+
+  test('a 4.x release is not held, and with the fact at 5 a 5.x goes everywhere', () => {
+    const directory = checkout();
+    const output = join(directory, 'github-output');
+    expect(publish(directory, 'v4.1.0', { GITHUB_OUTPUT: output }).status).toBe(0);
+    expect(read(directory, 'goreleaser.held').trim()).toBe('false');
+    expect(read(directory, 'github-output')).toBe('held=false\n');
+    writeFileSync(join(directory, 'scripts/release/everyone-major'), '5\n');
+    expect(publish(directory, 'v5.0.0').status).toBe(0);
+    expect(read(directory, 'goreleaser.held').trim()).toBe('false');
+  });
+
+  test('a missing fact stops the release before GoReleaser runs', () => {
+    const directory = checkout();
+    rmSync(join(directory, 'scripts/release/everyone-major'));
+    const result = publish(directory, 'v5.0.0');
+    expect(result.status).not.toBe(0);
+    expect(() => read(directory, 'goreleaser.args')).toThrow();
+  });
+
+  test('a page for the exact version stands before the changelog section; a release without one is unchanged', () => {
+    const directory = checkout();
+    mkdirSync(join(directory, 'docs/release-notes'), { recursive: true });
+    writeFileSync(join(directory, 'docs/release-notes/4.1.0.md'), 'READ THIS FIRST\n');
+    expect(publish(directory, 'v4.1.0').status).toBe(0);
+    const notes = read(directory, 'goreleaser.notes');
+    expect(notes.startsWith('READ THIS FIRST\n')).toBe(true);
+    expect(notes.indexOf('READ THIS FIRST')).toBeLessThan(notes.indexOf('stable notes'));
+    const plain = checkout();
+    expect(publish(plain, 'v4.1.0').status).toBe(0);
+    expect(read(plain, 'goreleaser.notes')).not.toContain('READ THIS FIRST');
   });
 
   test('the pre-release notes page says how to install', () => {

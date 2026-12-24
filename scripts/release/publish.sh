@@ -21,6 +21,19 @@ if [ "${PRERELEASE}" -eq 1 ]; then
   ./scripts/release/bump.sh "${GITHUB_REF_NAME}"
 fi
 
+# Is this release HELD (its major is higher than scripts/release/everyone-major)? scripts/release/is-held.sh is the one place the
+# rule lives and it fails closed (an unreadable fact or tag stops the release here, under set -e). GoReleaser reads the answer from
+# FY_RELEASE_HELD (.goreleaser.yaml: make_latest and the plain cask's skip_upload); cd.yaml's `fury` job reads it from this job's
+# `held` output. A snapshot publishes nothing, so it is always treated as held.
+if [ "${SNAPSHOT}" -eq 1 ]; then
+  FY_RELEASE_HELD=true
+else
+  FY_RELEASE_HELD="$(./scripts/release/is-held.sh "${GITHUB_REF_NAME:-}")"
+fi
+export FY_RELEASE_HELD
+echo "🔒 held back from everybody: ${FY_RELEASE_HELD}"
+[ -n "${GITHUB_OUTPUT:-}" ] && echo "held=${FY_RELEASE_HELD}" >>"${GITHUB_OUTPUT}"
+
 # Prebuilt binaries go into prebuilt/ (survives GoReleaser's --clean, unlike dist/).
 echo "🔨 Compiling prebuilt Bun binaries into prebuilt/ ..."
 COMPILE_OUTDIR="prebuilt" ./scripts/release/compile.sh
@@ -53,6 +66,17 @@ else
   ec="$?"
   set -e
   [ "${ec}" -gt 1 ] && echo "❌ changelog diff failed" >&2 && exit 1
+fi
+
+# A hand-written page for this exact version (docs/release-notes/<version>.md) stands before the changelog section.
+version_page="docs/release-notes/${GITHUB_REF_NAME#v}.md"
+if [ "${PRERELEASE}" -eq 0 ] && [ -f "${version_page}" ]; then
+  {
+    cat "${version_page}"
+    printf '\n'
+    cat IncrementalChangelog.md
+  } >IncrementalChangelog.md.new
+  mv IncrementalChangelog.md.new IncrementalChangelog.md
 fi
 
 echo "📦 GoReleaser release (creates the GitHub release, commits the in-repo cask) ..."

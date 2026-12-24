@@ -109,6 +109,19 @@ curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v5-preview/ins
 
 ## Major versions
 
+**A new major is held back from everybody until one line is changed.** `scripts/release/everyone-major` holds one number, the
+major that everybody gets (today `4`), and `scripts/release/is-held.sh` is the only place that says what "held" means: a release
+whose major is higher. A held release is published, but:
+
+- it is not GitHub's "latest" (so `releases/latest`, the installer and every v4 updater still see the 4.x release),
+- the plain Homebrew cask `ferretry` is not updated (it stays on 4.x),
+- nothing is pushed to the apt/yum channel.
+
+A person who wants a held major installs it by name: `brew install --cask kirinnee/ferretry/ferretry@5` (every stable 5.x release
+updates that cask, held or not). If the fact file or the tag cannot be read, the release stops and nothing is published as open.
+To give everybody the next major, change the number in `scripts/release/everyone-major` (4 to 5) in a pull request titled
+`feat(release): ...`; the release it makes goes everywhere. Until a 5.x release has run, `Casks/ferretry@5.rb` does not exist.
+
 **The updater refuses a jump to a new major version.** From 5.x that means 6.0 and later. This
 applies to the latest release and to an explicit `fy update --to 6.0.0`, including `--yes`:
 `--yes` only answers the confirmation and never allows the jump. The refusal happens before a
@@ -182,6 +195,9 @@ and `brew upgrade`. In that remaining race, brew can still install the next majo
 
 ### Homebrew: the way back to v4
 
+There are three casks, and they conflict with each other (each links the same four programs): `ferretry` (what everybody gets),
+`ferretry@4` and `ferretry@5` (stable 5.x releases only, never a pre-release). The text below is about `ferretry@4`.
+
 Starting with the guarded v4 release, every **4.x release** generates and commits
 `Casks/ferretry@4.rb`, with that release's archive URLs and SHA-256 checksums. GoReleaser publishes
 this second cask only for major version 4; all v5 releases leave it untouched. Both casks declare
@@ -199,7 +215,7 @@ fy daemon restart
 The two casks install the same executable names, so remove the unversioned cask first. If migration
 already happened, restore the v4 home backup as the migration prompt explains before restarting v4.
 An unmigrated v4 home needs no conversion to run v4 again. The `@4` cask follows v4 patch and minor releases;
-`brew upgrade` of the plain `ferretry` cask continues to follow the latest major.
+`brew upgrade` of the plain `ferretry` cask follows the major that everybody gets (`scripts/release/everyone-major`), not a held one.
 
 A `ferretry@4` package cannot deliver v5. Both `fy daemon update --major --to 5.0.0` and a latest-v5
 update with `--major` refuse before refreshing or changing anything. After preparing the home as
