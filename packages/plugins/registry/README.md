@@ -4,7 +4,7 @@ This browser saves a publisher's verified signed list after a successful read an
 the current versions of items the person opens. It does not download every item.
 When the publisher cannot be reached, Subscriptions and Add skills show the saved
 list, its publication and saved dates, size, and the last successful answer's age.
-An item without a saved body says **Needs kirin-box** (using that publisher's name).
+An item without a saved body says **Needs studio-box** (using that publisher's name).
 
 The browser checks the publisher fingerprint and signed list on every stored
 read, and checks each item's digest before showing or installing it. Installation
@@ -39,6 +39,6 @@ encrypted by this feature.
 ## Declared gaps
 
 - Older versions opened through the update sheet are not saved. Offline, their
-  controls say **Needs kirin-box**; the current saved version remains usable.
+  controls say **Needs studio-box**; the current saved version remains usable.
 - No fetch runs while the app is closed. There is no background synchronization.
 - Find and new withdrawn-item banners are separate pieces.
