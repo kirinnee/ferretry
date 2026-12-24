@@ -200,7 +200,7 @@ export function AskForm({
   onSend,
   typed,
 }: AskFormProps) {
-  const [raw, write] = useKept<string>(owner, keptKey);
+  const [raw, write] = useKept<string>(owner, keptKey, { persist: true });
   useEffect(() => {
     if (taken) write(() => '');
   }, [taken, write]);
