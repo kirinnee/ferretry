@@ -22,6 +22,7 @@ import {
   TickInputSchema,
   type TickResult,
   MAX_CONTEXT,
+  MAX_PART,
   NOT_NEEDED,
   mergeTicks,
   pageOf,
@@ -98,7 +99,7 @@ import { type NearCandidate, nearItem, nearSentence } from '../near.ts';
 import { askedAgain, changedAnything, stillTrueProblem, unchangedFields } from '../unchanged.ts';
 import { comparedOfItem, comparedOfStored, inItemWords, itemTopicRequestId, optionsOf, toCompared } from './item.ts';
 import { type AskDb, idNumber, idText, waitingOf } from '../store/rows.ts';
-import { clipText } from '../../../contract/v2/text.ts';
+import { clipText, storableText, UNSTORABLE_TEXT_MESSAGE } from '../../../contract/v2/text.ts';
 import { insertMessage, MAX_OPEN_PER_FERRET } from '../store/statements.ts';
 
 const MAX_MESSAGE = 2_048;
@@ -920,6 +921,68 @@ export class TopicsService {
       ...(queued ? { queued: true } : {}),
     });
     return { ...made, topic };
+  }
+
+  /**
+   * `done --result` on an agenda the caller raised: the item becomes a Got it holding the result, written through the one door
+   * ({@link replaceItem}) under the etag just read. An open round he has not answered is replaced in place; an answered one stays, with his
+   * answer, and the Got it is the next round. A Request (expiry, default, match) is never finished this way. The same words again are a no-op.
+   */
+  async finishAgenda(
+    ref: AskRef,
+    result: string,
+    meta: RequestMeta & { readonly by: string },
+  ): Promise<{ readonly finished: boolean }> {
+    const text = result.trim();
+    if (text === '') throw new AskRefusedError('say what came out: --result "<a line or two>"', 'invalid');
+    if (!storableText(text)) throw new AskRefusedError(UNSTORABLE_TEXT_MESSAGE, 'invalid');
+    const read = await this.readAgenda(ref, { existing: false });
+    if (read === undefined) throw new AskNotFoundError(ref);
+    if (read.state !== 'open' && read.state !== 'answered')
+      throw new AskRefusedError(`${ref} is ${read.state}: it takes no further rounds`, 'closed');
+    if (read.request !== undefined)
+      throw new AskRefusedError(
+        `${ref} is a Request (it has an expiry): it ends with its own verbs, not with --result`,
+        'invalid',
+      );
+    if ('answering' in read && read.answering === true)
+      throw new AskRefusedError('an answer is being applied; read it again shortly', 'busy');
+    const last = read.agenda.rounds.at(-1);
+    const answered = last?.reply !== undefined;
+    // A to-do he answered while steps are still open is not finished by a ferret's word: it names them and changes nothing.
+    const page = (
+      read as {
+        page?: { type: string; steps?: { id: string; text: string }[]; ticks: { done: Record<string, string> } };
+      }
+    ).page;
+    if (answered && page?.type === 'todo') {
+      const open = (page.steps ?? []).filter(step => page.ticks.done[step.id] === undefined);
+      if (open.length > 0)
+        throw new AskRefusedError(
+          `${ref} still has open steps: ${open.map(step => `“${step.text}”`).join(', ')}. Finish them (or rewrite the item without them) first`,
+          'invalid',
+        );
+    }
+    const lead = answered ? 'Finished: ' : `You did not answer this: ${read.agenda.title}. `;
+    const words = `${lead}${text}`;
+    const whole = Array.from(words);
+    const where = whole.length > MAX_PART ? `${whole.slice(0, MAX_PART - 1).join('')}…` : words;
+    // A result that does not fit in a line keeps every word in a page of the item.
+    const item = {
+      topic: read.topic,
+      title: read.agenda.title,
+      type: 'got-it' as const,
+      about: Array.from(read.agenda.premise).length <= MAX_PART ? read.agenda.premise : NOT_NEEDED,
+      where,
+      need: NOT_NEEDED,
+      tabs: whole.length > MAX_PART ? [{ id: 'result', title: 'What came out', body: words }] : NOT_NEEDED,
+      after: 'Nothing is asked of you: it is finished.',
+      links: read.agenda.links,
+    };
+    // The same words again: already a Got it saying this.
+    if (last?.action.type === 'got-it' && read.agenda.whereWeAre === where) return { finished: false };
+    await this.replaceItem('asks', ref, { etag: read.etag, item } as never, meta, { ferret: false });
+    return { finished: true };
   }
 
   /**
