@@ -55,20 +55,26 @@ export function chooseModel(
   bin: string,
 ): StartChoice {
   const offers = offersFor(available, input);
-  const first = automaticOrder(offers)[0];
+  // Each named model once, in the prompt's order: the same model on a second runtime is not a second try.
+  const seen = new Set<string>();
+  const order = automaticOrder(offers).filter(option => !seen.has(option.model) && seen.add(option.model));
+  const candidates = order.map(option => {
+    const login = loginOf(option.runtime);
+    const effort = input.effort ?? option.effort;
+    return {
+      runtime: option.runtime,
+      model: option.model,
+      ...(effort === undefined ? {} : { effort }),
+      why: `Chosen: ${option.modelLabel} on ${option.runtime}${login === undefined ? '' : ` (login ${login})`}: the ${
+        option === order[0] ? 'first' : 'next'
+      } ready model the routing prompt names.`,
+    };
+  });
+  const [first, ...alternatives] = candidates;
   if (first === undefined)
     return {
       ok: false,
       sentence: nothingReady(offers, bin, input.model !== undefined || input.harness !== undefined),
     };
-  const login = loginOf(first.runtime);
-  const reason = 'the first ready model the routing prompt names';
-  const effort = input.effort ?? first.effort;
-  return {
-    ok: true,
-    runtime: first.runtime,
-    model: first.model,
-    ...(effort === undefined ? {} : { effort }),
-    why: `Chosen: ${first.modelLabel} on ${first.runtime}${login === undefined ? '' : ` (login ${login})`}: ${reason}.`,
-  };
+  return { ok: true, ...first, ...(alternatives.length === 0 ? {} : { alternatives }) };
 }

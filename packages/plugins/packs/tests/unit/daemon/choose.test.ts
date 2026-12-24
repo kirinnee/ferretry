@@ -27,7 +27,23 @@ describe('which model --auto starts on', () => {
       model: 'a',
       effort: 'high',
       why: 'Chosen: A on a-rt (login work): the first ready model the routing prompt names.',
+      alternatives: [
+        { runtime: 'b-rt', model: 'b', why: 'Chosen: B on b-rt: the next ready model the routing prompt names.' },
+      ],
     });
+  });
+
+  test('the others the prompt names follow in its order, each model once, and never an unnamed or forbidden one', () => {
+    const answer = choose([
+      option('c', { named: 3 }),
+      option('a', { named: 1 }),
+      option('a', { named: 1, runtime: 'a-other-rt' }),
+      option('b', { named: 2 }),
+      option('z'),
+      option('astra', { forbidden: true }),
+    ]);
+    expect(answer).toMatchObject({ ok: true, model: 'a' });
+    if (answer.ok) expect(answer.alternatives?.map(next => next.model)).toEqual(['b', 'c']);
   });
 
   test('a model the prompt does not name is never taken, however much quota it has: nothing ready names the way on', () => {

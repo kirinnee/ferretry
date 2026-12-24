@@ -236,4 +236,43 @@ describe('a start that asked Ferretry to choose', () => {
     const viaAuto = await f.service.start(request(), PERSON_ORIGIN);
     if (!viaAuto.ok && !named.ok) expect(viaAuto.error.reason).toBe(named.error.reason);
   });
+
+  const alt = (runtime: string, model: string) => ({ runtime, model, why: `Chosen: ${model} on ${runtime}.` });
+
+  test('a refusal about the runtime tries the NEXT named model, each once, and starts exactly one ferret', async () => {
+    const f = fixture(chooses('rt-down', { alternatives: [alt('rt-down', 'model-y'), alt('rt-a', 'model-z')] }));
+    const started = await f.service.start(request(), PERSON_ORIGIN);
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+    expect(f.registry.list()).toHaveLength(1);
+    expect(f.registry.get(started.value)?.runtime).toBe('rt-a');
+    expect(f.registry.detailsOf(started.value)?.options).toMatchObject({ model: 'model-z' });
+    const notice = f.registry.detailsOf(started.value)?.notice ?? '';
+    expect(notice).toContain('Skipped:');
+    expect(notice).toContain('model-x on rt-down');
+    expect(notice).toContain('model-y on rt-down');
+  });
+
+  test('when every named model is refused for its runtime it is ONE refusal naming each, and nothing is written', async () => {
+    const f = fixture(chooses('rt-down', { alternatives: [alt('rt-down', 'model-y')] }));
+    const started = await f.service.start(request(), PERSON_ORIGIN);
+    expect(started.ok).toBe(false);
+    if (!started.ok) {
+      expect(started.error.reason).toContain('model-x on rt-down');
+      expect(started.error.reason).toContain('model-y on rt-down');
+      expect(started.error.reason).toContain('nothing was started');
+    }
+    expect(f.registry.list()).toEqual([]);
+    expect(f.harness.launched).toEqual([]);
+  });
+
+  test('a refusal about the caller or the run (a login paused by its budget) ends the start at once; no other model is tried', async () => {
+    const f = fixture(chooses('rt-b', { alternatives: [alt('rt-a', 'model-y')] }));
+    const started = await f.service.start(request(), PERSON_ORIGIN);
+    expect(started.ok).toBe(false);
+    if (!started.ok) expect(started.error.reason).toContain('over its daily budget');
+    expect(f.registry.list()).toEqual([]);
+    // The other candidate was never even asked about.
+    expect(f.decided.map(row => row.runtime)).toEqual(['rt-b']);
+  });
 });

@@ -24,15 +24,24 @@ export interface StartChooseInput {
  * named them, so every later check judges them as a named start), and why in plain words; or a plain sentence saying why
  * nothing could be chosen.
  */
+export interface StartCandidate {
+  readonly runtime: string;
+  readonly model: string;
+  readonly effort?: string;
+  /** One line for the person who started it: what was chosen, on which runtime, and why. */
+  readonly why: string;
+}
+
 export type StartChoice =
-  | {
+  | (StartCandidate & {
       readonly ok: true;
-      readonly runtime: string;
-      readonly model: string;
-      readonly effort?: string;
-      /** One line for the person who started it: what was chosen, on which runtime, and why. */
-      readonly why: string;
-    }
+      /**
+       * The NEXT named models, in the prompt's order, each model once. The start tries one only when the one before it was refused
+       * for a reason about the RUNTIME (no quota, a login that needs signing in, a model not offered) and nothing was written or
+       * launched: never a second ferret from one press.
+       */
+      readonly alternatives?: readonly StartCandidate[];
+    })
   | { readonly ok: false; readonly sentence: string };
 
 /** The plugin's side of `start.choose`. */

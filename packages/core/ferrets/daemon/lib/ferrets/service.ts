@@ -1307,27 +1307,50 @@ export class FerretsService
     // A start naming a runtime launches with THAT runtime's harness and login (Runtimes answers), resolved before any write:
     // a runtime that cannot serve refuses here, never launched signed out. A start naming no runtime, login or harness is on
     // the machine's DEFAULT runtime (v4 parity) and its login gate; with none, `defaultHarnessKey` picks the harness.
-    const chosen = await this.chooseFor(request);
-    if (!chosen.ok) return chosen;
-    request = chosen.value.request;
-    const chosenWhy = chosen.value.why;
-    const fallback = await this.defaultRuntimeFor(request);
-    if (!fallback.ok) return fallback;
-    const asked = request.runtime ?? fallback.value;
-    const resolved = await this.resolveRuntime(
-      asked,
-      {
-        harness: request.harness,
-        login: request.login,
-        ...(admission.released === undefined ? {} : { relaunch: true as const }),
-      },
-      undefined,
-      launchMode(request.options?.mode),
-    );
-    if (!resolved.ok) return resolved;
+    const picks = await this.chooseFor(request);
+    if (!picks.ok) return picks;
+    // Nothing is written or launched in this loop, so trying the NEXT named model after a refusal about the runtime (no
+    // quota, a login that needs signing in, a model not offered) can never start two ferrets. A refusal that is about the
+    // caller, the project or the run is decided later and ends the start at once with its own sentence.
+    const skipped: string[] = [];
+    let chosenWhy: string | undefined;
+    let resolved: Result<RuntimeAccount | undefined, StartFailure> | undefined;
+    let asked: string | undefined;
+    for (const [index, pick] of picks.value.entries()) {
+      request = pick.request;
+      const fallback = await this.defaultRuntimeFor(request);
+      if (!fallback.ok) return fallback;
+      asked = request.runtime ?? fallback.value;
+      const tried = await this.resolveRuntime(
+        asked,
+        {
+          harness: request.harness,
+          login: request.login,
+          ...(admission.released === undefined ? {} : { relaunch: true as const }),
+        },
+        undefined,
+        launchMode(request.options?.mode),
+      );
+      let refusal: StartFailure | undefined = tried.ok ? undefined : tried.error;
+      if (tried.ok) {
+        const unserved = await this.ports.modelRefusal?.(tried.value?.runtime ?? asked, request.options?.model);
+        if (unserved !== undefined) refusal = { code: 'unservable_model', reason: unserved };
+      }
+      if (refusal === undefined) {
+        resolved = tried;
+        chosenWhy = skipped.length === 0 ? pick.why : `${pick.why ?? ''} Skipped: ${skipped.join('; ')}.`.trim();
+        break;
+      }
+      if (picks.value.length === 1) return err(refusal);
+      skipped.push(`${request.options?.model ?? asked} on ${asked}: ${refusal.reason}`);
+      if (index === picks.value.length - 1)
+        return failed(
+          'refused',
+          `fy new --auto tried every model the routing prompt names and none could start, so nothing was started: ${skipped.join('; ')}. Run \`fy recommend\` to see every model with its start command, or name a runtime with --runtime <name>.`,
+        );
+    }
+    if (resolved === undefined || !resolved.ok) return failed('refused', AUTO_NO_CHOOSER);
     const runtimeName = resolved.value?.runtime ?? asked;
-    const unserved = await this.ports.modelRefusal?.(runtimeName, request.options?.model);
-    if (unserved !== undefined) return failed('unservable_model', unserved);
     request = withRuntimeModel(request, resolved.value?.model);
     const login = resolved.value?.login ?? request.login;
     const harnessKey = resolved.value?.harness ?? request.harness ?? defaultHarnessKey(this.ports.harnessKeys());
@@ -3383,8 +3406,8 @@ export class FerretsService
    */
   private async chooseFor(
     request: StartRequest,
-  ): Promise<Result<{ request: StartRequest; why?: string }, StartFailure>> {
-    if (request.options?.auto !== true) return ok({ request });
+  ): Promise<Result<readonly { request: StartRequest; why?: string }[], StartFailure>> {
+    if (request.options?.auto !== true) return ok([{ request }]);
     if (request.runtime !== undefined || request.login !== undefined) return failed('refused', AUTO_NAMES_NOTHING);
     const ask = this.ports.chooseStart;
     if (ask === undefined) return failed('refused', AUTO_NO_CHOOSER);
@@ -3401,20 +3424,22 @@ export class FerretsService
     );
     if (!answer.ok) return failed('refused', answer.sentence);
     const { auto: _auto, ...rest } = options;
-    return ok({
-      request: {
-        ...request,
-        runtime: answer.runtime,
-        options: {
-          ...rest,
-          model: options.model ?? answer.model,
-          ...(options.effort === undefined && answer.effort === undefined
-            ? {}
-            : { effort: options.effort ?? answer.effort }),
+    return ok(
+      [answer, ...(answer.alternatives ?? [])].map(pick => ({
+        request: {
+          ...request,
+          runtime: pick.runtime,
+          options: {
+            ...rest,
+            model: options.model ?? pick.model,
+            ...(options.effort === undefined && pick.effort === undefined
+              ? {}
+              : { effort: options.effort ?? pick.effort }),
+          },
         },
-      },
-      why: answer.why,
-    });
+        why: pick.why,
+      })),
+    );
   }
 
   /** The default runtime when this start chose nothing (no runtime, login or harness), else none; a failed lookup refuses. */
