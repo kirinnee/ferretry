@@ -5,6 +5,7 @@ import type { SendCancel, SendRetry, SendSubmit } from './ledger-message.tsx';
 import type { SendDismiss, SendExpand } from './settled-send-note.tsx';
 import { ConversationGap, RecordRest } from './conversation-rest.tsx';
 import { RowSlot } from './row-slots.tsx';
+import { RowSettingCard } from '../setting-cards/setting-card.tsx';
 import { CONVERSATION_ROW_SLOT } from '../../contract/index.ts';
 
 interface PieceProps {
@@ -45,6 +46,7 @@ export const TranscriptPiece = memo(
           onRetry={props.onRetry}
           onSubmit={props.onSubmit}
         />
+        <RowSettingCard entry={item.entry} />
         <RowSlot entry={item.entry} slot={CONVERSATION_ROW_SLOT} />
         {item.entry.rest === undefined || item.entry.event !== undefined ? null : <RecordRest id={item.entry.rest} />}
         {item.entry.kind === 'notice' ? <ConversationGap id={item.entry.id} /> : null}

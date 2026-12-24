@@ -1,0 +1,74 @@
+# Settings asked for in the chat (`fy setting`)
+
+A person says "my voice is too fast"; the ferret puts a box into the chat; the person presses it. This page is the
+contract: what a setting must declare, what a ferret may run, and what the app draws.
+
+**A ferret can ask, never set.** No command, route or message carries a value to a device. The box is drawn from the words
+of the ferret's command, checked again by the app, and the write is the person's own press on their own device.
+
+## The path
+
+1. The person says what bothers them.
+2. The ferret runs `fy setting find <words>`, then `fy setting set voice.speed slower`. `fy` checks the words and answers
+   "Nothing is changed yet"; it sends nothing anywhere.
+3. The app reads the command off the transcript row (`ConversationRowEntry.fyCommands`), checks its words with the same
+   reader `fy` used, and draws the box under that row.
+4. The person presses "Use 1.0x". The value is written into this device's own store, the one Settings writes.
+5. Undo puts back exactly the old value.
+
+## Declaring a setting
+
+A plugin lists it in its manifest (`ui.settables`, `packages/core/kernel/manifest/settables.ts`) and binds it in its app half
+(`shell.settings`, `packages/app/src/shell/setting-bindings.ts`). A test fails a declared setting with no binding, and a binding
+that does not take a value it is said to take.
+
+| Field   | What it is                                                                                |
+| ------- | ----------------------------------------------------------------------------------------- |
+| `name`  | `<area>.<setting>`, such as `voice.speed`. It is the word in `fy` and never changes       |
+| `where` | `device`: kept in this browser, and only there                                            |
+| `title` | What Settings calls it. The box shows this, never the ferret's words                      |
+| `says`  | Words a person uses for it, for `fy setting find`                                         |
+| `value` | A number with a range and a step, a switch, a choice, or a name only the device can check |
+| `note`  | What the setting does not reach. `fy` tells the ferret and the box tells the person       |
+| `page`  | The Settings tab that holds it                                                            |
+
+The first settings: `voice.speed`, `voice.voice`, `voice.read-aloud`, `voice.read-button`, `voice.pause`, `look.mode`,
+`look.text-size` and `look.motion`.
+
+## The words
+
+| Command                                              | Meaning                                                      |
+| ---------------------------------------------------- | ------------------------------------------------------------ |
+| `fy setting find voice too fast`                     | which settings fit, and what each takes                      |
+| `fy setting show voice.speed`                        | one setting; its value now is on the device, unknown to `fy` |
+| `fy setting set voice.speed 1.2`                     | one value                                                    |
+| `fy setting set voice.speed slower`                  | one step from what the device holds                          |
+| `fy setting set voice.speed --by -0.3`               | an amount from what the device holds                         |
+| `fy setting set look.mode=dark look.text-size=large` | several, in one box                                          |
+
+A step exists because a ferret does not know the value on the person's device, and must not guess it.
+
+## What the box does
+
+- **It starts nothing by itself**: not when it is drawn, not after a reload, not on a second device.
+- **Now and then**: "1.1x → 1.0x", with − and + for a setting that has an order, and "Hear it" where it can be heard.
+- **Several settings, one press.** A line can be switched off first. All are written or none.
+- **A second step is never offered.** The device remembers a press (`fy:conversation:setting-changes`: setting names, old and
+  new values and times; the newest 50), so a box drawn again after a reload shows what was kept, and Undo still works.
+- **A double press is one press.** "Undo" stands where "Use" stood, so the box takes no second press for half a second.
+- **A name the device is still looking for** (a browser lists its voices late) is "still looking", never "none".
+- **Changed since?** Then there is no Undo, and the box says why.
+- **Old requests fold.** A newer box for the same setting, or 12 hours without a press, leaves one line with "Open again".
+- **A command that failed, or that the app cannot read whole, draws nothing.**
+
+## Which commands become a box
+
+The reader (`packages/plugins/conversation/app/chat/fy-commands.ts`) finds `fy` commands inside a shell call and hands out only
+words it could read exactly. It refuses a word the shell would expand (`$X`, `$(…)`), so a box never shows a value
+nobody can see in the command. It reads `fy setting set` and `fy show`; another plugin's box uses the same field.
+
+## Declared gaps
+
+- The computer's own voice has no speed setting yet, so `voice.speed` says that it counts for replies the device reads itself.
+- Only settings of this device can be asked for, and each waits for the press; a setting that a ferret may change by itself
+  needs its own words here and in the ferret's instruction. Settings of the computer are files ([config-files.md](config-files.md)).

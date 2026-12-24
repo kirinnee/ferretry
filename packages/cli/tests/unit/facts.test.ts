@@ -22,6 +22,14 @@ describe('the generated registry’s facts', () => {
     }
   });
 
+  it('carry the settings a person can ask for, and no two plugins name one alike', () => {
+    const names = [registry.kernel, ...registry.plugins].flatMap(entry =>
+      (entry.facts.settables ?? []).map(decl => decl.name),
+    );
+    should(names).containEql('voice.speed').and.containEql('look.mode');
+    should(names.filter((name, at) => names.indexOf(name) !== at)).eql([]);
+  });
+
   it('survive JSON: what the generator prints is what the shell reads', () => {
     for (const entry of [registry.kernel, ...registry.plugins])
       should(JSON.parse(JSON.stringify(entry.facts))).eql(entry.facts);

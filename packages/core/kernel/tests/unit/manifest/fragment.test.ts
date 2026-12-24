@@ -22,7 +22,7 @@ describe('manifestFragment', () => {
       agentTools: [],
       cli: [],
       app: [],
-      ui: { screens: [], panels: [], settings: [], renderers: [], layouts: [], themes: [] },
+      ui: { screens: [], panels: [], settings: [], settables: [], renderers: [], layouts: [], themes: [] },
       hooks: { takes: [], offers: [] },
       data: { publishes: [], subscribes: [] },
     });

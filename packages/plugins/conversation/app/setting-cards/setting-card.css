@@ -1,0 +1,124 @@
+/* THE SETTING CARD (setting-card.tsx): one request, what is now, what would be, one press. Card roles only (`themes.css`), so every
+   style and palette draws it its own way. Every control is 44 px at least, at every width. */
+.fy-setting-card {
+  background: var(--card-bg);
+  border: var(--card-stroke) solid var(--card-border);
+  border-radius: var(--card-radius);
+  box-shadow: var(--card-shadow);
+  color: var(--fy-fg);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-right: auto;
+  max-width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  width: 440px;
+}
+.fy-setting-card[data-setting-card='folded'] {
+  box-shadow: none;
+  padding-block: 2px;
+}
+.fy-setting-card[data-setting-card='folded'] .fy-setting-foot {
+  flex-wrap: nowrap;
+}
+.fy-setting-head,
+.fy-setting-row,
+.fy-setting-foot {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  justify-content: space-between;
+  min-width: 0;
+}
+.fy-setting-head {
+  align-items: baseline;
+  font-size: var(--text-base);
+}
+.fy-setting-head b,
+.fy-setting-value {
+  font-weight: var(--weight-strong);
+  overflow-wrap: anywhere;
+}
+.fy-setting-value {
+  font-variant-numeric: tabular-nums;
+}
+.fy-setting-quiet,
+.fy-setting-note {
+  color: var(--fy-muted);
+  font-size: var(--text-sm, 13px);
+  line-height: 1.4;
+}
+.fy-setting-quiet {
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+.fy-setting-lines {
+  display: grid;
+  gap: 4px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.fy-setting-line + .fy-setting-line {
+  border-top: var(--divider-width) solid var(--fy-border);
+  padding-top: 4px;
+}
+.fy-setting-row {
+  flex-wrap: nowrap;
+}
+.fy-setting-words {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 2px;
+  min-width: 0;
+}
+.fy-setting-change {
+  align-items: center;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  min-width: 0;
+}
+.fy-setting-change svg {
+  flex: none;
+}
+.fy-setting-steppers {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+}
+:root .fy-setting-press {
+  flex: none;
+  min-height: max(var(--target-floor, 0px), 44px);
+  min-width: 44px;
+}
+.fy-setting-preview {
+  justify-self: start;
+  /* A quiet button has no edge to see: its word stands under the value, not its padding. */
+  margin-inline-start: -11px;
+}
+.fy-setting-note,
+.fy-setting-failure {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.fy-setting-note[data-tone='warn'] {
+  color: var(--warn);
+}
+.fy-setting-failure {
+  color: var(--err);
+  font-size: var(--text-sm, 13px);
+}
+.fy-setting-foot {
+  /* A card held at its old height keeps its one button at the foot, where the finger is. */
+  margin-top: auto;
+}
+.fy-setting-link {
+  align-items: center;
+  color: var(--fy-accent);
+  display: inline-flex;
+  font-size: var(--text-sm, 13px);
+  min-height: 44px;
+}
