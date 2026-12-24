@@ -140,6 +140,17 @@ describe('runtimeStartAnswer', () => {
     });
   });
 
+  test('a derived runtime whose first file waits for the owner says that too; one with a file of its own never does', async () => {
+    const waiting = (name: string) => name === 'rt';
+    const derived = resolving({ ...READY, derived: true } as ResolveResult).resolve;
+    expect(await runtimeStartAnswer({ resolve: derived, waiting, logins: listing(OK) }).resolve('rt')).toMatchObject({
+      derived: true,
+      waiting: true,
+    });
+    const own = await runtimeStartAnswer({ ...resolving(READY), waiting, logins: listing(OK) }).resolve('rt');
+    expect(own).not.toHaveProperty('waiting');
+  });
+
   test('every refusal Runtimes gives becomes a sentence naming the runtime, its reason and the way forward', async () => {
     const refusals: ResolveResult[] = [
       { ok: false, refusal: 'unknown', sentence: 'no runtime ghost exists on this machine' },

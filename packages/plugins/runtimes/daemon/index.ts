@@ -839,6 +839,7 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
               runtimeStartAnswer({
                 resolve: async (id, harness) => await api.resolve(id, harness),
                 default: async () => await api.default(),
+                waiting: name => config.fileState(runtimeItems, name).state === 'held',
                 logins: ctx.needs.logins,
                 // The hold's own words, the end in the zone the owner's device last reported (Usage's; absent with Usage off).
                 heldPhrase: login =>

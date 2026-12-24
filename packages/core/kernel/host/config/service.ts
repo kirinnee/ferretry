@@ -91,6 +91,7 @@ import {
   NOT_UTF8_ISSUE,
   UNREADABLE_ISSUE,
 } from './write-all.ts';
+import { configFirstLook, configFirstLookFile, takenUnasked } from './first-look.ts';
 import { configWriteSetFile, type WriteSetJournal } from './write-set-journal.ts';
 import { type ConfigFileMove, configFileMoves, type StampedConfigFile } from './state-change.ts';
 import { announceEffectiveChanges, ConfigPreparations, type PreparationRun } from './prepare.ts';
@@ -397,6 +398,10 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
   const digest = configEtagger(options.etagKey ?? ephemeralConfigEtagKey());
   /** The write-set intent record's own port (the kernel's state folder): only this service reads or writes it. */
   const journalState: StatePort = createStatePort({ home, pluginId: 'kernel', files: [configWriteSetFile], fs });
+  const firstLook = configFirstLook(
+    createStatePort({ home, pluginId: 'kernel', files: [configFirstLookFile], fs }),
+    log,
+  );
   /** Said once per damaged record, not on every load. */
   let journalDamageSaid = false;
 
@@ -707,12 +712,19 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     const paths = slots.map(slot => slot.path);
     const now = options.clock.nowMs();
     const next = new Map<string, Settled>();
+    const looking = await firstLook.begins();
+    /** An earlier build's silent yes to a first file (`./first-look.ts`). */
+    const unasked = (slot: Slot, text: string): boolean => {
+      const { def } = slot.declaration;
+      const was = checkInLoad(def, slot.path, text);
+      return was.ok && takenUnasked(def, was.value, placeOf(slot, paths));
+    };
     for (const slot of slots) {
       const disk = await readDisk(slot.path);
       const plugin = slot.declaration.plugin;
       const stored = await readStored(slot.path);
       const mine = acceptedFor(plugin, stored);
-      let accepted = mine;
+      let accepted = looking && mine !== undefined && unasked(slot, mine.text) ? undefined : mine;
       const ack = acknowledged.get(slot.path);
       if (ack !== undefined) {
         if (disk.kind === 'text' && digest(disk.text) === ack.etag) {
@@ -748,6 +760,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
         diskEtag: diskText === undefined ? ABSENT_CONFIG_ETAG : digest(diskText),
       });
     }
+    if (looking) await firstLook.ends();
     const previous = settled;
     const wasLoaded = loaded;
     const prepared = preparation?.change(previous, next);

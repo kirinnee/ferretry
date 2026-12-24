@@ -297,6 +297,10 @@ that is not there). Three rules, in order:
    the settings and components that landed, not those). Any other request that writes two loosening documents still holds
    the second (declared GAP).
 
+A home from a build that took such a first `runtimes/<name>.yaml` without a word is looked through once, at its first start: the
+file stays as it is on disk and waits like a new one. `state/kernel/config-first-look.json` says that this was done; if it cannot be
+read or written, the next start asks again.
+
 What is in effect is recorded in the state home (`state/config-accepted.json`), file by file with its text,
 so a last good version survives a restart and a confirmed loosening is not asked about again. A missing or
 unreadable record reads as empty — every file judged against the defaults — which holds back any loosening

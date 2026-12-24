@@ -467,6 +467,46 @@ describe('a start by runtime launches with the runtime’s login', () => {
     expect(f.registry.get(id)?.state).toBe('stopped');
   });
 
+  test('while the owner is asked which login the name is on, a ferret of the other login waits with that sentence and one of this login resumes', async () => {
+    let login = 'birch';
+    let waiting = false;
+    const f = fixture(async () => ({
+      ok: true,
+      harness: 'claude-code',
+      login,
+      ...(waiting ? { derived: true as const, waiting: true as const } : {}),
+    }));
+    const start = async () => {
+      const id = startedId(await f.service.start({ folder: '/work', runtime: 'amber', by: 'owner' }, PERSON_ORIGIN));
+      await f.service.stop(id, 'now');
+      return id;
+    };
+    const onBirch = await start();
+    login = 'amber';
+    const onAmber = await start();
+    waiting = true;
+    const launches = f.harness.launched.length;
+
+    for (const by of ['resume', 'startable'] as const) {
+      const refused =
+        by === 'resume'
+          ? await f.service.resume(onBirch, undefined, { origin: PERSON_ORIGIN })
+          : await f.service.startable(onBirch);
+      expect(refused.ok ? '' : refused.error.reason).toBe(
+        'this ferret ran on login birch. A change that says which login its runtime uses waits for your yes under Needs you, and until then that is login amber. Answer it, or pick a runtime to continue',
+      );
+    }
+    expect(f.harness.launched).toHaveLength(launches);
+    expect(f.registry.get(onBirch)?.login).toBe('birch');
+    expect((await f.service.resume(onAmber, undefined, { origin: PERSON_ORIGIN })).ok).toBe(true);
+
+    // The yes: the file is in effect, so the ferret goes on where it was.
+    login = 'birch';
+    waiting = false;
+    expect((await f.service.resume(onBirch, undefined, { origin: PERSON_ORIGIN })).ok).toBe(true);
+    expect(f.registry.get(onBirch)?.login).toBe('birch');
+  });
+
   test('a resume of a ferret on a derived runtime that still answers on its login is unchanged', async () => {
     const f = fixture(async () => ({ ok: true, harness: 'claude-code', login: 'work', derived: true }));
     const id = startedId(await f.service.start({ folder: '/work', runtime: 'work', by: 'owner' }, PERSON_ORIGIN));

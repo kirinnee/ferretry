@@ -34,7 +34,12 @@ const on = (id: string): string => JSON.stringify({ login: id, profile: 'ferretr
 
 /** A machine with the logins `amber` and `birch` and, unless `files` says so, no runtime file. */
 async function machine(
-  options: { readonly owner?: boolean; readonly fs?: ReturnType<typeof state.createMemoryHostFs> } = {},
+  options: {
+    readonly owner?: boolean;
+    readonly fs?: ReturnType<typeof state.createMemoryHostFs>;
+    /** Takes what the config service warns about. */
+    readonly said?: string[];
+  } = {},
 ) {
   const fs = options.fs ?? state.createMemoryHostFs();
   if (options.fs === undefined) for (const id of ['amber', 'birch']) fs.seed(`${HOME}/config/logins/${id}.yaml`, login);
@@ -43,7 +48,7 @@ async function machine(
     home: HOME,
     fs,
     clock: fixedClock('2026-12-24T09:00:00.000Z'),
-    log: silent,
+    log: { ...silent, warn: line => void options.said?.push(line) },
     binary: 'fy',
     defs: [
       { plugin: 'logins', def: LOGINS_CONFIG },
@@ -62,6 +67,8 @@ async function machine(
     port,
     asked,
     held: () => files.held().map(edit => edit.path),
+    /** The owner confirms what waits. */
+    yes: async () => await files.confirm(files.held()[0]?.id ?? ''),
     loginOf: (name: string) => port.collection(runtimes).get(name)?.login as string | undefined,
     without: () => port.file(settings)?.withoutRuntime,
   };
@@ -220,16 +227,66 @@ describe('withoutRuntime', () => {
   });
 });
 
-it('a home that already has such files starts and holds nothing', async () => {
-  // As an earlier build left it: the files are in effect, with their accepted records, and nobody was ever asked.
-  const before = await machine({ owner: true });
-  await before.port.write(RUNTIME_ITEMS, 'amber', on('birch'));
-  await before.port.write(RUNTIME_ITEMS, 'evening', on('amber'));
-  await before.port.write(RUNTIMES_CONFIG, undefined, { patch: { withoutRuntime: ['birch'] } });
-  const m = await machine({ fs: before.fs });
-  expect(m.held()).toEqual([]);
-  expect(m.asked).toEqual([]);
-  expect(m.loginOf('amber')).toBe('birch');
-  expect(m.loginOf('evening')).toBe('amber');
-  expect(m.without()).toEqual(['birch']);
+describe('a home from before', () => {
+  const NOTE = `${HOME}/state/kernel/config-first-look.json`;
+  /** As an earlier build left it: every file in effect with its accepted record, nobody asked, and no note of a look back. */
+  async function earlierHome(files: Readonly<Record<string, string>>) {
+    const before = await machine({ owner: true });
+    for (const [name, text] of Object.entries(files)) await before.port.write(RUNTIME_ITEMS, name, text);
+    await before.port.write(RUNTIMES_CONFIG, undefined, { patch: { withoutRuntime: ['birch'] } });
+    await before.fs.remove(NOTE);
+    return before.fs;
+  }
+
+  it('with ordinary files and a login without a runtime starts and asks nothing', async () => {
+    const m = await machine({ fs: await earlierHome({ amber: on('amber'), evening: on('birch') }) });
+    expect(m.held()).toEqual([]);
+    expect(m.asked).toEqual([]);
+    expect([m.loginOf('amber'), m.loginOf('evening')]).toEqual(['amber', 'birch']);
+    expect(m.without()).toEqual(['birch']);
+  });
+
+  it('with a first file on another login, taken without a word, asks once and leaves the file as it is', async () => {
+    const fs = await earlierHome({ amber: on('birch'), evening: on('birch') });
+    const text = fs.snapshot().get(path('amber'));
+    const m = await machine({ fs });
+    expect(m.files.held()).toMatchObject([{ path: 'runtimes/amber.yaml', sentences: WORDS }]);
+    expect(m.loginOf('amber')).toBeUndefined();
+    expect(m.loginOf('evening')).toBe('birch');
+    expect(fs.snapshot().get(path('amber'))).toBe(text);
+
+    // Still open after a restart; answered, it is never asked about again.
+    const again = await machine({ fs });
+    expect(again.held()).toEqual(['runtimes/amber.yaml']);
+    expect(await again.yes()).toBe(true);
+    expect(again.loginOf('amber')).toBe('birch');
+    const after = await machine({ fs });
+    expect(after.held()).toEqual([]);
+    expect(after.loginOf('amber')).toBe('birch');
+  });
+
+  it('asks again at the next start when the note cannot be read or written, says so, and still takes a yes until then', async () => {
+    const fs = await earlierHome({ amber: on('birch') });
+    const broken = new Proxy(fs, {
+      get: (real, key) => {
+        const value = Reflect.get(real, key) as unknown;
+        if (typeof value !== 'function') return value;
+        return (...given: unknown[]) => {
+          if (String(key).startsWith('write') && String(given[0]).startsWith(NOTE)) throw new Error('the disk is full');
+          return (value as (...all: unknown[]) => unknown).apply(real, given);
+        };
+      },
+    });
+    for (const start of [1, 2]) {
+      const said: string[] = [];
+      const m = await machine({ fs: broken, said });
+      expect([start, m.held()]).toEqual([start, ['runtimes/amber.yaml']]);
+      expect(said.filter(line => line.includes('asked about again at the next start'))).toHaveLength(1);
+      expect(await m.yes()).toBe(true);
+      await m.files.reload();
+      expect(m.loginOf('amber')).toBe('birch');
+    }
+    fs.seed(NOTE, 'no json');
+    expect((await machine({ fs })).held()).toEqual(['runtimes/amber.yaml']);
+  });
 });

@@ -25,6 +25,8 @@ import { runtimeModelCatalog } from '../runtime-model-catalog.ts';
 
 export interface RuntimeStartAnswerDeps {
   readonly resolve: RuntimesApi['resolve'];
+  /** Whether a file under this runtime's name waits for the owner's yes. Absent: none does. */
+  readonly waiting?: (runtime: string) => boolean;
   /** The machine's default runtime; absent: the answer names none. */
   readonly default?: RuntimesApi['default'];
   readonly logins: Pick<LoginsApi, 'list'> & Partial<Pick<LoginsApi, 'launchRefusal'>>;
@@ -112,6 +114,7 @@ export function runtimeStartAnswer(deps: RuntimeStartAnswerDeps): RuntimeStartSo
       harness: resolved.runtime.harness,
       login: resolved.runtime.login,
       ...(resolved.derived === true ? { derived: true as const } : {}),
+      ...(resolved.derived === true && deps.waiting?.(id.data) === true ? { waiting: true as const } : {}),
     };
   };
   // A failed lookup REJECTS: Ferrets turns that into its plain refusal. Answering `undefined` here would read as "the
