@@ -194,10 +194,11 @@ export interface SharedDraft {
   /** The marked send did not go: forget the mark. */
   readonly abandonSend: (mark: SharedDraftSendMark) => void;
   /**
-   * Whether every edit made so far (a chip added included) has been CONFIRMED by the daemon, waiting at most `waitMs` for it. False = something
-   * is still only here (nothing in flight is lost silently): an answer that carries files must not go on a draft that could vanish with the page.
+   * Whether the daemon's own copy of this draft slot names exactly these files, with nothing waiting to be sent (waiting at most `waitMs`).
+   * No stream, no snapshot, no re-sync in progress and no unanswered edit all read as "not confirmed". With no ids it says only that the draft is
+   * settled (an acknowledged clear).
    */
-  readonly confirmed: (waitMs?: number) => Promise<boolean>;
+  readonly holds: (ids: readonly string[], waitMs?: number) => Promise<boolean>;
   /** Whether a stream is open right now. */
   readonly live: boolean;
   /** The files and places every device agrees on, this device's unanswered changes included. */
@@ -655,12 +656,25 @@ export function useSharedDraft({
     [enabled, timers],
   );
 
-  const confirmed = useCallback(
-    async (waitMs: number = SHARED_DRAFT_SEND_CLEAR_WAIT_MS): Promise<boolean> => {
-      if (!enabled) return true;
-      const unsettled = (): boolean =>
-        state.current.inflight !== undefined || state.current.buffer !== undefined || queued.current.length > 0;
-      if (!unsettled()) return true;
+  const holds = useCallback(
+    async (ids: readonly string[], waitMs: number = SHARED_DRAFT_SEND_CLEAR_WAIT_MS): Promise<boolean> => {
+      // POSITIVE, from the live snapshot of this very slot: a stream is open, the position is known, no re-sync is running, no edit is
+      // waiting or in flight, and the draft the daemon holds names exactly these files. Anything less is "not confirmed".
+      const known = (): boolean => {
+        const current = state.current;
+        return (
+          enabled &&
+          link.current !== null &&
+          current.position !== undefined &&
+          !current.resyncing &&
+          current.inflight === undefined &&
+          current.buffer === undefined &&
+          queued.current.length === 0 &&
+          ids.every(id => current.items.some(item => item.id === id))
+        );
+      };
+      if (known()) return true;
+      if (!enabled) return false;
       return await new Promise<boolean>(resolve => {
         let cancel: (() => void) | undefined;
         const done = (value: boolean): void => {
@@ -669,7 +683,7 @@ export function useSharedDraft({
           resolve(value);
         };
         const listener = (): void => {
-          if (!unsettled()) done(true);
+          if (known()) done(true);
         };
         settled.current.add(listener);
         cancel = timers.after(waitMs, () => done(false));
@@ -793,7 +807,7 @@ export function useSharedDraft({
     sendClear,
     sent,
     abandonSend,
-    confirmed,
+    holds,
     live,
     items,
     changeItems,

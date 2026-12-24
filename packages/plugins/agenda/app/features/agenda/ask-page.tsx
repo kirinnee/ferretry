@@ -41,6 +41,7 @@ import { mayHaveArrived } from '../../lib/agenda-call.ts';
 import { useAgendaLinks } from '../../lib/agenda-links.ts';
 import type { AnswerOutcome } from '../../lib/ask-answers.ts';
 import { laterAct } from '../../lib/later-act.ts';
+import { filesLine } from '../../lib/answer-files.ts';
 import { noteAnswered } from '../../lib/answered-notice.ts';
 import { NOT_SURE } from '../../lib/answer-words.ts';
 import { type AskAnswer, askAnswers, boardOf, descriptionTextTarget, notNeededBody } from '../../lib/ask-answer.ts';
@@ -63,6 +64,8 @@ import {
   Button,
   composeQuotedDraft,
   composerQuoteTarget,
+  type ComposerQuoteTarget,
+  setComposerMarks,
   daemonFerretScope,
   PanelSlot,
   ReferenceSurfaceProvider,
@@ -151,11 +154,20 @@ const COMPOSER_WAIT_MS = 4_000;
 const HOLDS_MORE =
   'An answer is words only. Take the file or place out of the message box, or send it as a message first.';
 
-/** What the press takes from the box: the ids of its files, or the sentence that says why no answer goes. */
-type Taken = { readonly ids: readonly string[] } | { readonly stop: string };
+/** What the press took from the box: the box it holds (its one guard) and the files of that moment, or the sentence that says why no answer goes. */
+type Taken =
+  | { readonly ok: true; readonly ids: readonly string[]; readonly box: ComposerQuoteTarget | null }
+  | { readonly ok: false; readonly stop: string };
+type Held = Extract<Taken, { readonly ok: true }>;
+const NO_FILES: Held = { ok: true, ids: [], box: null };
 
 /** The wire's refusal of a field it does not know (a machine older than this app) reads as this, only when files were sent. */
 const NOT_SAVED = 'Your files are not saved yet, so nothing was sent. Try again in a moment.';
+const BOX_CHANGED =
+  'The files in the box changed while your answer was being prepared, so nothing was sent. Press again.';
+const STILL_UPLOADING = 'One file is still uploading. Press again when it is done.';
+const sendingLine = (files: number): string =>
+  files === 0 ? 'Sending your answer…' : `Sending your answer with ${files} file${files === 1 ? '' : 's'}…`;
 const isNotSent = (failure: unknown): boolean => (failure as { notSent?: boolean } | null)?.notSent === true;
 const OLDER_MACHINE = ' If this machine is older than this app, update the machine to answer with files.';
 
@@ -302,43 +314,57 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     };
   }, []);
   /**
-   * WHAT THIS PRESS TAKES FROM THE BOX, read at the press: a place never goes with an answer; a file still going up (or one that failed)
-   * holds the answer back with a sentence; otherwise the ready files go WITH the answer, in the one request. A composer that cannot say
-   * (older) keeps today's rule: anything in the box beyond words stops the answer.
+   * WHAT THIS PRESS TAKES FROM THE BOX, read ONCE at the press, under the box's ONE guard (taken at once, before anything can wait): from here
+   * to a definite outcome the whole box stands still, so what is sent is what was read. A place never goes with an answer; a file still
+   * uploading, waiting or failed stops the press with a sentence. A composer that cannot hold a guard (older) keeps today's rule: anything in
+   * the box beyond words stops the answer.
    */
-  const takeFiles = (): Taken => {
+  const takeBox = (): Taken => {
     const box = composer();
-    const files = box?.files?.();
-    if (files === undefined) return box?.holdsMore?.() === true ? { stop: HOLDS_MORE } : { ids: [] };
-    if (files.place) return { stop: HOLDS_MORE };
-    if (files.failed) return { stop: 'A file did not go up. Take it out of the box or try it again, then answer.' };
-    if (files.pending) return { stop: 'The files are still going up. Answer once they have.' };
-    return { ids: files.ids };
+    if (box === null) return NO_FILES;
+    if (box.grab === undefined)
+      return box.holdsMore?.() === true ? { ok: false, stop: HOLDS_MORE } : { ok: true, ids: [], box };
+    const grabbed = box.grab(sendingLine);
+    if (!grabbed.ok) return { ok: false, stop: grabbed.why };
+    const files = grabbed.files;
+    const stop = files.place
+      ? HOLDS_MORE
+      : files.failed
+        ? 'A file did not go up. Take it out of the box or try it again, then answer.'
+        : files.pending
+          ? STILL_UPLOADING
+          : undefined;
+    if (stop !== undefined) {
+      box.free?.();
+      return { ok: false, stop };
+    }
+    return { ok: true, ids: files.ids, box };
   };
-  /** A chip still only on this page could vanish with it: the answer waits until the daemon confirmed the draft, then looks at the box AGAIN. */
-  const afterConfirm = async (ids: readonly string[]): Promise<Taken> => {
-    if (ids.length === 0) return { ids };
-    if (!((await composer()?.confirmed?.()) ?? true)) return { stop: NOT_SAVED };
-    return takeFiles();
+  /** The machine's own copy of this box must name exactly these files, and the same mounted box must still show them right before the request. */
+  const confirmBox = async (taken: Held): Promise<void> => {
+    if (taken.ids.length === 0) return;
+    if ((await taken.box?.confirmIds?.(taken.ids)) !== true)
+      throw Object.assign(new Error(NOT_SAVED), { notSent: true });
+    if (taken.box?.same?.(taken.ids) !== true) throw Object.assign(new Error(BOX_CHANGED), { notSent: true });
   };
   const give = async (
     key: string,
     body: ReturnType<AskAnswer['body']>,
     said = '',
     label?: string,
-    taken: readonly string[] = [],
+    held: Held = NO_FILES,
   ): Promise<void> => {
-    let files = taken;
-    if (subject === undefined || giving.current) return;
-    if (deck?.onSending(id) === false) return;
+    const files = held.ids;
+    if (subject === undefined || giving.current || deck?.onSending(id) === false) {
+      held.box?.free?.();
+      return;
+    }
     giving.current = true;
     setHint(null);
     setPressed(key);
     setPhase({ kind: 'sending' });
     try {
-      const checked = await afterConfirm(files);
-      if ('stop' in checked) throw Object.assign(new Error(checked.stop), { notSent: true });
-      files = checked.ids;
+      await confirmBox(held);
       const withFiles = files.length > 0 && body.action === 'resolve' ? { ...body, attachmentIds: [...files] } : body;
       const outcome = await runtime.answers.give(daemon, subject, withFiles);
       // The words went with the answer: they leave the composer, unless something else was typed meanwhile or nobody knows they arrived.
@@ -348,8 +374,9 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
         flushSync(() => box.replaceDraft('', { focus: false }));
       }
       if (outcome === 'sent') setText(typed => (typed.trim() === said ? '' : typed));
-      // Only a plain yes lets the files go, exactly those; on a doubt everything stays and the same press can be repeated.
-      if (outcome === 'sent' && files.length > 0) box?.release?.(files);
+      // Only a plain yes lets the files go, exactly the PRESSED ones, cleared through the shared draft and acknowledged before the page leaves;
+      // on a doubt everything stays and the same press can be repeated.
+      if (outcome === 'sent' && files.length > 0) await held.box?.release?.(files);
       setPhase({ kind: 'sent', maybe: outcome === 'maybe' });
       reload();
       // The machine has it. In a deck the deck moves on (its own bar says what was sent); on its own the page leaves by itself, and the
@@ -370,52 +397,57 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       // A changed ask is a usual reason for a refusal: what is on screen is read afresh.
       reload();
     } finally {
+      // Free on every outcome: yes, a refusal, a doubt, a failure. A box that has gone away is not touched.
+      held.box?.free?.();
       giving.current = false;
     }
   };
   /** Presses one answer with the words that are typed; an answer that needs words asks for them first, in the composer. */
   const press = (answer: AskAnswer): void => {
-    const taken = takeFiles();
-    if ('stop' in taken) {
+    const taken = takeBox();
+    if (!taken.ok) {
       setHint(taken.stop);
       return;
     }
     const said = words();
     if (answer.needsText && said === '') {
+      taken.box?.free?.();
       const box = composer();
       box?.replaceDraft(box.draft());
       setHint(`Write it in the message box below, then press ${answer.label}.`);
       return;
     }
-    void give(answer.key, answer.body(said), said, answer.label, taken.ids);
+    void give(answer.key, answer.body(said), said, answer.label, taken);
   };
   const choose = async (held: AgendaRound, reply: AgendaRoundReply, without = false): Promise<void> => {
     if (giving.current) return;
-    // A Later is no answer: it never takes files, and the files stay where they are.
-    const taken: Taken = reply.type === 'later' ? { ids: [] } : takeFiles();
-    if ('stop' in taken) {
-      setHint(taken.stop);
-      return;
-    }
     if (words() !== '' && !without) {
       setHint(null);
       setHeldPick({ etag: held.etag, reply });
       return;
     }
+    // A Later is no answer: it never takes files, and the files stay where they are.
+    const taken: Taken = reply.type === 'later' ? NO_FILES : takeBox();
+    if (!taken.ok) {
+      setHint(taken.stop);
+      return;
+    }
     setHeldPick(null);
-    if (deck?.onSending(id) === false) return;
+    if (deck?.onSending(id) === false) {
+      taken.box?.free?.();
+      return;
+    }
     giving.current = true;
     let sentIds: readonly string[] = [];
     setHint(null);
     setPressed(reply.type === 'choice' ? reply.choice : reply.type);
     setPhase({ kind: 'sending' });
     try {
-      const checked = await afterConfirm(taken.ids);
-      if ('stop' in checked) throw Object.assign(new Error(checked.stop), { notSent: true });
-      sentIds = checked.ids;
+      await confirmBox(taken);
+      sentIds = taken.ids;
       await answerAgendaRound(runtime.client, held, reply, sentIds);
-      // The machine has it: exactly those files leave the box (any file added meanwhile stays).
-      if (sentIds.length > 0) composer()?.release?.(sentIds);
+      // The machine has it: exactly the PRESSED files leave the box, acknowledged by the shared draft before the page leaves.
+      if (sentIds.length > 0) await taken.box?.release?.(sentIds);
       setPhase({ kind: 'sent', maybe: false });
       reload();
       setRoundTurn(turn => turn + 1);
@@ -437,6 +469,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       });
       setRoundTurn(turn => turn + 1);
     } finally {
+      taken.box?.free?.();
       giving.current = false;
     }
   };
@@ -457,9 +490,13 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       .flatMap(each => each.reply?.answer.attachmentIds ?? [])
       .join(',') ?? '';
   useEffect(() => {
-    if (sentBefore === '') return;
-    composer()?.mark?.(sentBefore.split(','), 'went with your last answer');
-  }, [sentBefore, composer]);
+    if (sentBefore === '' || ferret === undefined) return;
+    setComposerMarks(
+      daemonFerretScope({ daemonId: daemon }, ferret, id),
+      sentBefore.split(','),
+      'went with your last answer',
+    );
+  }, [sentBefore, daemon, ferret, id]);
 
   if (subject === undefined) {
     return (
@@ -748,11 +785,14 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                   if (tabs.state === 'reading')
                     throw new Error('Still reading the ferret’s notes. Try again in a moment.');
                   if (giving.current || !sendable) throw new Error('Your answer is on its way.');
-                  const taken = takeFiles();
-                  if ('stop' in taken) throw new Error(taken.stop);
+                  const taken = takeBox();
+                  if (!taken.ok) throw new Error(taken.stop);
                   const said = words();
-                  if (said === '') throw new Error('Write your answer first.');
-                  void give(inWords.key, inWords.body(said), said, undefined, taken.ids);
+                  if (said === '') {
+                    taken.box?.free?.();
+                    throw new Error('Write your answer first.');
+                  }
+                  void give(inWords.key, inWords.body(said), said, undefined, taken);
                 },
               }
             : {}),
@@ -772,6 +812,9 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
           {!open ? (
             <p className="fy-ask-page__meta" data-ask-closed="">
               {subject.state}
+              {shown === undefined || filesLine(shown.answer) === undefined ? null : (
+                <span data-ask-files=""> · {filesLine(shown.answer)}</span>
+              )}
             </p>
           ) : later === null && subject.waiting === 'snoozed' && subject.snoozedUntil !== undefined ? (
             <p className="fy-ask-page__meta">snoozed until {pacificMoment(subject.snoozedUntil)}</p>

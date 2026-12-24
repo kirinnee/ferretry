@@ -5,7 +5,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
-import { registerComposerQuoteTarget } from '@ferretry/app';
+import { composerMarksOf, daemonFerretScope, registerComposerQuoteTarget } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, ShellContext } from '@ferretry/app/testing';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import { type ReactNode, useEffect } from 'react';
@@ -37,7 +37,16 @@ interface Box {
   released: (readonly string[])[];
   /** False = the shared draft has not confirmed its chips yet. */
   confirmed: boolean;
-  marks: [readonly string[], string][];
+  /** The ONE guard: held from a press to a definite outcome; and how often it was taken and given back. */
+  held: boolean;
+  grabs: number;
+  frees: number;
+  /** The box is itself sending an ordinary message. */
+  sendingOrdinary: boolean;
+  /** Whether the same mounted box still shows exactly the pressed files right before the request. */
+  same: boolean;
+  /** The line the box says while held. */
+  line: string;
 }
 
 let mounted: Mounted | null = null;
@@ -88,7 +97,12 @@ const open = async (
     place: false,
     released: [],
     confirmed: true,
-    marks: [],
+    held: false,
+    grabs: 0,
+    frees: 0,
+    sendingOrdinary: false,
+    same: true,
+    line: '',
   };
   release = registerComposerQuoteTarget({
     daemonId,
@@ -96,11 +110,25 @@ const open = async (
     item: 'A1',
     draft: () => box.draft,
     holdsMore: () => box.more,
-    files: () =>
-      box.more ? undefined : { ids: box.ready, pending: box.pending, failed: box.failed, place: box.place },
-    release: ids => void box.released.push(ids),
-    confirmed: async () => box.confirmed,
-    mark: (ids, line) => void box.marks.push([ids, line]),
+    grab: line => {
+      if (box.held) return { ok: false, why: 'Your answer is already on its way.' };
+      if (box.sendingOrdinary)
+        return { ok: false, why: 'This box is sending a message. Press again when it has gone.' };
+      box.held = true;
+      box.grabs += 1;
+      box.line = line(box.ready.length);
+      return {
+        ok: true,
+        files: { ids: box.ready, pending: box.pending, failed: box.failed, place: box.place || box.more },
+      };
+    },
+    free: () => {
+      box.held = false;
+      box.frees += 1;
+    },
+    confirmIds: async () => box.confirmed,
+    same: () => box.same,
+    release: async ids => void box.released.push(ids),
     replaceDraft: (next, options) => {
       box.draft = next;
       if (options?.focus !== false) box.focused += 1;
@@ -569,7 +597,7 @@ describe('the composer under an open ask', () => {
     it('a place in the box, a file still going up and a file that failed each stop the answer with a sentence; nothing is sent', async () => {
       for (const [flag, words] of [
         ['place', 'words only'],
-        ['pending', 'still going up'],
+        ['pending', 'One file is still uploading'],
         ['failed', 'did not go up'],
       ] as const) {
         const choice = await open(CHOICE);
@@ -610,11 +638,47 @@ describe('the composer under an open ask', () => {
       expect(choice.posts()).toEqual([]);
       expect(choice.root.textContent).toContain('not saved yet');
       expect(choice.box.released).toEqual([]);
+      // the guard is given back on EVERY outcome, so the box is free again
+      expect(choice.box.held).toBe(false);
+    });
+
+    it('the box is held from the press and says so; given back after a yes, a refusal and a doubt', async () => {
+      const choice = await open(CHOICE);
+      choice.box.ready = ['att_a', 'att_b'];
+      await click(choice.root, '[data-recommended]');
+      expect([choice.box.grabs, choice.box.frees, choice.box.held]).toEqual([1, 1, false]);
+      expect(choice.box.line).toBe('Sending your answer with 2 files…');
+      const refused = await open(CHOICE);
+      refused.box.ready = ['att_a'];
+      refused.table.world.daemon.answer = { status: 400, code: 'invalid', message: 'nope' };
+      await click(refused.root, '[data-recommended]');
+      expect([refused.box.held, refused.box.frees]).toEqual([false, 1]);
+    });
+
+    it('a box that is itself sending a message, or already held, refuses the press with a sentence and sends nothing', async () => {
+      const choice = await open(CHOICE);
+      choice.box.ready = ['att_a'];
+      choice.box.sendingOrdinary = true;
+      await click(choice.root, '[data-recommended]');
+      expect(choice.root.querySelector('[data-ask-hint]')?.textContent).toContain('sending a message');
+      expect(choice.posts()).toEqual([]);
+      expect(choice.box.released).toEqual([]);
+    });
+
+    it('the files changed between the confirmation and the request: NOTHING is sent and the files stay', async () => {
+      const choice = await open(CHOICE);
+      choice.box.ready = ['att_a'];
+      choice.box.same = false;
+      await click(choice.root, '[data-recommended]');
+      expect(choice.posts()).toEqual([]);
+      expect(choice.root.textContent).toContain('changed while your answer was being prepared');
+      expect(choice.box.released).toEqual([]);
+      expect(choice.box.held).toBe(false);
     });
 
     it('a file named in an EARLIER round’s recorded answer wears the quiet line; nothing is removed', async () => {
       const action = { type: 'got-it' };
-      const { box } = await open({ type: 'agenda' }, undefined, {
+      const { box, table } = await open({ type: 'agenda' }, undefined, {
         before: table => {
           table.world.daemon.agendas.A1 = {
             id: 'A1',
@@ -641,7 +705,9 @@ describe('the composer under an open ask', () => {
           };
         },
       });
-      expect(box.marks).toEqual([[['att_a'], 'went with your last answer']]);
+      expect(
+        composerMarksOf(daemonFerretScope({ daemonId: table.runtime.connection.daemonId }, FERRET, 'A1')).get('att_a'),
+      ).toBe('went with your last answer');
       expect(box.released).toEqual([]);
     });
 

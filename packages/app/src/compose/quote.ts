@@ -80,6 +80,9 @@ export interface BoxFiles {
   readonly place: boolean;
 }
 
+/** What taking the guard answers: the box as it stood at that moment, or why it could not be taken. */
+export type BoxGrab = { readonly ok: true; readonly files: BoxFiles } | { readonly ok: false; readonly why: string };
+
 /** A mounted composer, addressable by the daemon and ferret it belongs to. */
 export interface ComposerQuoteTarget extends DaemonFerretScope {
   /** The draft the composer currently holds. */
@@ -88,12 +91,19 @@ export interface ComposerQuoteTarget extends DaemonFerretScope {
   readonly holdsMore?: () => boolean;
   /** What the box holds of files and places RIGHT NOW (read at the press, and again after any wait). */
   readonly files?: () => BoxFiles | undefined;
-  /** Whether the box's draft (its files included) is confirmed by the daemon, waiting a little for it; false = nothing may be sent on it yet. */
-  readonly confirmed?: () => Promise<boolean>;
-  /** Puts a quiet line under these files' chips (nothing is removed: the owner decides). */
-  readonly mark?: (ids: readonly string[], line: string) => void;
-  /** Takes exactly these files (by id) out of the box once the machine has accepted them with an answer; any other file stays. */
-  readonly release?: (ids: readonly string[]) => void;
+  /**
+   * Takes the box's ONE guard for an answer, at once: from here until {@link free} the whole box stands still (no adding, removing, typing or
+   * ordinary Send) and says `line`. Refused with a sentence when the box is itself sending a message, is in the middle of a word, or is held.
+   */
+  readonly grab?: (line: (files: number) => string) => BoxGrab;
+  /** Gives the guard back (every outcome: yes, a refusal, a doubt, a failure). A box that has gone away has nothing to give back. */
+  readonly free?: () => void;
+  /** Whether the daemon's own copy of this box names exactly these files and nothing waits to be sent (see the shared draft's `holds`). */
+  readonly confirmIds?: (ids: readonly string[]) => Promise<boolean>;
+  /** Whether this very mounted box, still held, shows exactly these ready files, with nothing uploading or failed and no place. */
+  readonly same?: (ids: readonly string[]) => boolean;
+  /** After a yes: clears exactly these files (by id) through the shared draft and waits, bounded, for the daemon to acknowledge it. */
+  readonly release?: (ids: readonly string[]) => Promise<void>;
   /**
    * Replace the draft, then focus and put the caret at the end of it. With `{ focus: false }` the draft changes and NOTHING else
    * does: focus and the caret stay where they were, so a keystroke the person meant for something else never lands here.
@@ -144,4 +154,28 @@ export const quoteSelectionIntoComposer = (
   if (next === target.draft()) return 'empty';
   target.replaceDraft(next);
   return 'quoted';
+};
+
+/**
+ * Quiet lines a page asks a box to wear under files it names (e.g. "went with your last answer"), kept BY SCOPE and by the file's stable id, so a
+ * box that mounts after the page asked (a lazy composer) still wears them. Nothing is removed by it: the owner decides.
+ */
+const markLines = new Map<string, ReadonlyMap<string, string>>();
+const markListeners = new Set<() => void>();
+const NO_MARKS: ReadonlyMap<string, string> = new Map();
+
+export const setComposerMarks = (scope: DaemonFerretScope, ids: readonly string[], line: string): void => {
+  const key = daemonFerretKey(scope);
+  const before = markLines.get(key) ?? NO_MARKS;
+  if (ids.every(id => before.get(id) === line)) return;
+  markLines.set(key, new Map([...before, ...ids.map(id => [id, line] as const)]));
+  for (const listener of [...markListeners]) listener();
+};
+
+export const composerMarksOf = (scope: DaemonFerretScope): ReadonlyMap<string, string> =>
+  markLines.get(daemonFerretKey(scope)) ?? NO_MARKS;
+
+export const subscribeComposerMarks = (listener: () => void): (() => void) => {
+  markListeners.add(listener);
+  return () => void markListeners.delete(listener);
 };

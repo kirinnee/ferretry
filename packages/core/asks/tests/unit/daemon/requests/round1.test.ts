@@ -275,10 +275,16 @@ describe('an expired Request (class: its default ran once; nothing raises it aga
     expect(refused.status).toBeGreaterThanOrEqual(400);
     // nothing was applied: only the default's own act is in the feed, and the same etag still answers
     expect((await feed(made.id)).map(act => act.answer.effect)).toEqual(['reject']);
-    expect((await answer(made.id, expired.etag, { type: 'choice', choice: 'allow' })).status).toBe(200);
+    // ONE explicit request id for the recorded allow and for its replay, so the receipt replay is what is tested (the harness mints a fresh id otherwise)
+    const same = { ...human, 'x-fy-request-id': 'late-allow-1' };
+    const recorded = await r.send('POST', `/v1/agendas/${made.id}/answer`, same, {
+      etag: expired.etag,
+      reply: { type: 'choice', choice: 'allow' },
+    });
+    expect(recorded.status).toBe(200);
     expect((await feed(made.id)).map(act => act.answer.effect)).toEqual(['reject', 'ask-again']);
-    // the SAME etag again with files (a replay of the recorded late allow) is refused before the replay, never answered yes without them
-    const replay = await r.send('POST', `/v1/agendas/${made.id}/answer`, human, {
+    // the SAME request id again with files (a replay of the recorded late allow) is refused before the replay, never answered yes without them
+    const replay = await r.send('POST', `/v1/agendas/${made.id}/answer`, same, {
       etag: expired.etag,
       reply: { type: 'choice', choice: 'allow' },
       attachmentIds: [att],
@@ -321,6 +327,35 @@ describe('the expiry waits for an answer being applied (class: no default after 
     await r.requests.expireDue();
     expect(JSON.stringify(await feed(made.id))).not.toContain('expired:');
     r.at -= minutes(11);
+  });
+});
+
+describe('files on an answer that causes no delivery (class: refused before anything is applied)', () => {
+  test('a Request has no ferret behind it to send files to: the answer with files is refused, the raiser’s apply never runs, the item stays open', async () => {
+    let applied = 0;
+    r.rig
+      .service()
+      .view('warden')
+      .registerSource({
+        apply: async () => {
+          applied += 1;
+          return 'applied' as const;
+        },
+      } as never);
+    const made = await raise({ key: 'k-files-apply' });
+    const att = `att_${'c'.repeat(64)}`;
+    const refused = await r.send('POST', `/v1/agendas/${made.id}/answer`, human, {
+      etag: made.etag,
+      reply: { type: 'choice', choice: 'allow' },
+      attachmentIds: [att],
+    });
+    expect(refused.status).toBeGreaterThanOrEqual(400);
+    expect(JSON.stringify(refused.body)).toContain('no ferret behind it');
+    expect(applied).toBe(0);
+    expect((await read(made.id)).state).toBe('open');
+    // the same answer without files still goes through its apply as before
+    expect((await answer(made.id, made.etag, { type: 'choice', choice: 'allow' })).status).toBe(200);
+    expect(applied).toBe(1);
   });
 });
 

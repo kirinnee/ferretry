@@ -17,6 +17,8 @@ export {
   ChoiceList,
   composeQuotedDraft,
   composerQuoteTarget,
+  type ComposerQuoteTarget,
+  setComposerMarks,
   databaseName,
   daemonFerretScope,
   daemonOfClient,

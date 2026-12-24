@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { AnswerInputSchema, type RaiseInput } from '../../../../contract/v2/index.ts';
 import { failure } from '../../../../contract/testing/v2.ts';
+import { OutboxDrainer } from '../../../../daemon/lib/drainer.ts';
 import { sameReply } from '../../../../daemon/lib/agenda-answers.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 
@@ -144,6 +145,40 @@ describe('an answer that carries files', () => {
     expect(sameReply({ ...base, attachmentIds: [A] }, { ...base, attachmentIds: [B] })).toBe(false);
     expect(sameReply({ ...base, attachmentIds: [A, B] }, { ...base, attachmentIds: [B, A] })).toBe(true);
     expect(sameReply(base, { ...base })).toBe(true);
+  });
+
+  test('answer, restart, then delivery: the durable effect is delivered ONCE with the words and the files in the same send, however often it is drained', async () => {
+    const { rig } = await fresh();
+    const own = rig.service().view('s1');
+    const owner = rig.service().view('agenda');
+    const ref = await own.raise(ask(1), { requestId: 'r1' });
+    await owner.answer(
+      ref,
+      { effect: 'choose', choice: 'Blue', text: 'words', attachmentIds: [A, B] },
+      { requestId: 'a1', ...OWNER },
+    );
+    await rig.restart();
+    const sends: { ferret: string; text: string; sendId: string; files: unknown }[] = [];
+    const drainer = new OutboxDrainer({
+      store: rig.store(),
+      nowMs: () => Date.now(),
+      warn: () => undefined,
+      delivery: () => ({
+        send: async (ferret, text, sendId, files) => void sends.push({ ferret, text, sendId, files }),
+      }),
+    });
+    await drainer.drain();
+    await drainer.drain();
+    expect(sends).toHaveLength(1);
+    expect(sends[0]).toMatchObject({
+      ferret: 's1',
+      files: [
+        { id: A, name: 'a.png' },
+        { id: B, name: 'b.pdf' },
+      ],
+    });
+    expect(sends[0]?.text).toContain('words');
+    expect(sends[0]?.sendId.startsWith('deliver:an_')).toBe(true);
   });
 
   test('an answer stored by today’s version (no files at all) still opens and carries none', () => {

@@ -33,6 +33,10 @@ export const SHARED_LOCATION_ID = 'location';
 const REMOTE_PREFIX = 'shared:';
 const UPLOADING_PREFIX = 'uploading:';
 
+/** The stable id of the file a chip shows, whether this device uploaded it or the shared draft carries it from another one. */
+export const fileIdOfEntry = (entry: PendingAttachment): string | undefined =>
+  entry.view?.id ?? (entry.localId.startsWith(REMOTE_PREFIX) ? entry.localId.slice(REMOTE_PREFIX.length) : undefined);
+
 const isAttachment = (item: SharedDraftItem): item is SharedDraftAttachment => item.kind === 'attachment';
 
 /** Presence names a file another device is uploading, not its type; its name is the best guess there is. */

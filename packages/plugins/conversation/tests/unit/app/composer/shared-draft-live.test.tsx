@@ -349,6 +349,66 @@ describe('useSharedDraft', () => {
     devices.unmount();
   });
 
+  describe('holds: the daemon’s own copy names exactly these files (an answer that carries files waits on it)', () => {
+    const shot = { kind: 'attachment' as const, id: 'att_1', name: 'shot.png', mime: 'image/png', bytes: 4 };
+
+    test('true once the daemon has acknowledged the added file; false while the add is still only here', async () => {
+      const daemonSide = new FakeDaemon();
+      const devices = mountDevices(daemonSide, { laptop: '' });
+      await settle();
+      run(() => devices.hooks.laptop?.changeItems({ add: [shot] }));
+      await settle();
+      expect(await devices.hooks.laptop?.holds(['att_1'])).toBe(true);
+      const missing = devices.hooks.laptop?.holds(['att_1', 'att_9'], 100);
+      devices.timers.advance(100);
+      expect(await missing).toBe(false);
+      devices.unmount();
+    });
+
+    test('a lost add (the stream is gone before the daemon answers) is NOT confirmed: nothing may be sent on it', async () => {
+      const daemonSide = new FakeDaemon();
+      const devices = mountDevices(daemonSide, { laptop: '' });
+      await settle();
+      const stream = daemonSide.streams[0];
+      if (stream !== undefined) stream.alive = false;
+      run(() => devices.hooks.laptop?.changeItems({ add: [shot] }));
+      await settle();
+      const pending = devices.hooks.laptop?.holds(['att_1'], 1_000);
+      devices.timers.advance(1_000);
+      expect(await pending).toBe(false);
+      devices.unmount();
+    });
+
+    test('with no stream at all it is never confirmed', async () => {
+      const devices = mountDevices(new FakeDaemon(), { laptop: '' }, { open: null });
+      await settle();
+      run(() => devices.hooks.laptop?.changeItems({ add: [shot] }));
+      const pending = devices.hooks.laptop?.holds(['att_1'], 1_000);
+      devices.timers.advance(1_000);
+      expect(await pending).toBe(false);
+      devices.unmount();
+    });
+
+    test('a file added on ANOTHER device is held once the daemon names it; clearing exactly the pressed ones leaves the other', async () => {
+      const daemonSide = new FakeDaemon();
+      const devices = mountDevices(daemonSide, { laptop: '', phone: '' });
+      await settle();
+      const extra = { ...shot, id: 'att_2', name: 'late.png' };
+      run(() => devices.hooks.laptop?.changeItems({ add: [shot] }));
+      await settle();
+      expect(await devices.hooks.phone?.holds(['att_1'])).toBe(true);
+      run(() => devices.hooks.phone?.changeItems({ add: [extra] }));
+      await settle();
+      run(() => devices.hooks.laptop?.changeItems({ remove: ['att_1'] }));
+      await settle();
+      expect(await devices.hooks.phone?.holds(['att_2'])).toBe(true);
+      const gone = devices.hooks.phone?.holds(['att_1'], 100);
+      devices.timers.advance(100);
+      expect(await gone).toBe(false);
+      devices.unmount();
+    });
+  });
+
   test('a phone that drops off catches up on what it missed, and its own edit is not sent twice', async () => {
     // Arrange
     const daemonSide = new FakeDaemon();

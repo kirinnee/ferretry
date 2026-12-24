@@ -21,6 +21,9 @@ import {
   type ReferenceSurface,
   registerComposerQuoteTarget,
   type BoxFiles,
+  type BoxGrab,
+  composerMarksOf,
+  subscribeComposerMarks,
   shiftedComposerEnterAction,
   useLocationShareHost,
   useMdComposePref,
@@ -38,7 +41,17 @@ import {
 } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { ArrowUp, Plus, Zap } from 'lucide-react';
-import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { type ComposerAccount, type ComposerToolsProps, transformTextIndex } from '../../contract/index.ts';
 import { useOptionalConversationClient } from '../client.ts';
 import { useAppDraftNote } from './app-draft-note.tsx';
@@ -63,7 +76,7 @@ import { useComposerDockLayout } from './composer-dock-layout.ts';
 import { ComposerFormatToolbar } from './composer-format-toolbar.tsx';
 import { useComposerHostWarmup } from './composer-host-warmup.ts';
 import { type ComposerReferenceCatalogs, HOSTED_REFERENCE_PREFIXES } from './composer-reference-catalogs.ts';
-import { useSharedComposerItems } from './composer-shared-items.ts';
+import { fileIdOfEntry, useSharedComposerItems } from './composer-shared-items.ts';
 import { initialVimState, normalVimState, type VimState, vimReduce } from './composer-vim.ts';
 import { type DaemonDraftStore, documentDraftStore } from './drafts.ts';
 import { OccupiedComposerNotice } from './occupied-composer-notice.tsx';
@@ -497,7 +510,7 @@ export function Composer({
   const attachments = useComposerAttachments(uploader, daemonFerretKey(scope), undefined, outbox !== null);
   // A detached composer that takes no files ignores a paste, a drop and a picked file alike.
   const addFiles = (files: readonly File[]): void => {
-    if (!canAttach) return;
+    if (!canAttach || heldRef.current) return;
     const room = Math.max(0, (detached?.maxAttachments ?? Number.POSITIVE_INFINITY) - attachments.entries.length);
     attachments.add(files.slice(0, room));
   };
@@ -506,8 +519,22 @@ export function Composer({
   const [dropping, setDropping] = useState(false);
   const locationHost = useLocationShareHost();
   const [location, setLocation] = useState<LocationDraft | null>(null);
-  /** Chips a page has marked (by file id) with a quiet line: nothing is removed, the owner decides. */
-  const [marks, setMarks] = useState<ReadonlyMap<string, string>>(new Map());
+  /** Quiet lines a page asked this box to wear under files (by their stable id): nothing is removed, the owner decides. */
+  const marks = useSyncExternalStore(
+    subscribeComposerMarks,
+    () => composerMarksOf(scope),
+    () => composerMarksOf(scope),
+  );
+  /** The ONE guard of this box: taken by an answer that carries its files, from the press to a definite outcome. */
+  const [held, setHeld] = useState<string | null>(null);
+  const heldRef = useRef(false);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
   const [plusOpen, setPlusOpen] = useState(false);
   const plusButton = useRef<HTMLButtonElement | null>(null);
   const cameraInput = useRef<HTMLInputElement | null>(null);
@@ -738,15 +765,53 @@ export function Composer({
     failed: sharedItems.entries.some(entry => entry.status === 'failed'),
     place: location !== null,
   };
-  const confirmedNow = useRef<() => Promise<boolean>>(async () => true);
-  confirmedNow.current = () => shared.confirmed();
-  /** Takes exactly these files out once an answer has carried them: a file added meanwhile is not theirs, and stays. */
-  const releaseNow = useRef<(ids: readonly string[]) => void>(() => undefined);
-  releaseNow.current = ids => {
-    const gone = sharedItems.entries.filter(entry => entry.view !== undefined && ids.includes(entry.view.id));
+  const holdsNow = useRef<(ids: readonly string[], waitMs?: number) => Promise<boolean>>(async () => false);
+  holdsNow.current = (ids, waitMs) => shared.holds(ids, waitMs);
+  /** The guard, taken at once and bound to THIS mounted box: the ordinary Send's preparation, an unfinished word and a second answer all find it taken. */
+  const grabNow = useRef<(line: (files: number) => string) => BoxGrab>(() => ({
+    ok: false,
+    why: 'The box is not ready.',
+  }));
+  grabNow.current = line => {
+    if (heldRef.current) return { ok: false, why: 'Your answer is already on its way.' };
+    if (submitLock.current || sending)
+      return { ok: false, why: 'This box is sending a message. Press again when it has gone.' };
+    if (inputRef.current?.endComposition?.() === true)
+      return { ok: false, why: 'Finish the word you are typing, then press again.' };
+    heldRef.current = true;
+    setHeld(line(boxNow.current.ids.length));
+    return { ok: true, files: boxNow.current };
+  };
+  const freeNow = useRef<() => void>(() => undefined);
+  freeNow.current = () => {
+    heldRef.current = false;
+    if (alive.current) setHeld(null);
+  };
+  const sameNow = useRef<(ids: readonly string[]) => boolean>(() => false);
+  sameNow.current = ids => {
+    const box = boxNow.current;
+    return (
+      alive.current &&
+      heldRef.current &&
+      !box.pending &&
+      !box.failed &&
+      !box.place &&
+      box.ids.length === ids.length &&
+      ids.every(id => box.ids.includes(id))
+    );
+  };
+  /** After a yes: clears exactly the PRESSED files through the shared draft, then waits (bounded) for the daemon to acknowledge. */
+  const releaseNow = useRef<(ids: readonly string[]) => Promise<void>>(async () => undefined);
+  releaseNow.current = async ids => {
+    if (!alive.current) return;
+    const gone = sharedItems.entries.filter(entry => {
+      const id = fileIdOfEntry(entry);
+      return id !== undefined && ids.includes(id);
+    });
     for (const entry of gone) sharedItems.remove(entry);
-    const rest = ids.filter(id => !gone.some(entry => entry.view?.id === id));
+    const rest = ids.filter(id => !gone.some(entry => fileIdOfEntry(entry) === id));
     if (rest.length > 0) shared.changeItems({ remove: rest });
+    await holdsNow.current([], 3_000);
   };
 
   const appNote = useAppDraftNote(draft, setDraft);
@@ -763,8 +828,10 @@ export function Composer({
             draft: () => draftRef.current,
             holdsMore: () => holdsMore.current,
             files: () => boxNow.current,
-            confirmed: () => confirmedNow.current(),
-            mark: (ids, line) => setMarks(then => new Map([...then, ...ids.map(id => [id, line] as const)])),
+            grab: line => grabNow.current(line),
+            free: () => freeNow.current(),
+            confirmIds: ids => holdsNow.current(ids),
+            same: ids => sameNow.current(ids),
             release: ids => releaseNow.current(ids),
             replaceDraft: appNote.around(next => {
               // A quote or an "Add to chat" delivery is a reader who is about to
@@ -906,6 +973,7 @@ export function Composer({
   const canSubmit =
     !attachments.uploading &&
     attachments.failed.length === 0 &&
+    held === null &&
     (canSubmitComposer(draft, disabled, sending) ||
       (allowEmptySend && !disabled && !sending) ||
       (!isDetached &&
@@ -937,6 +1005,7 @@ export function Composer({
   };
 
   const submit = async (interrupt = false) => {
+    if (heldRef.current) return;
     if (!canSubmit || submitLock.current || sentFrom.current === draft) return;
     // The word a phone keyboard is still composing is part of the message: the composition ends here,
     // and when that changed the text this press goes once the composer holds it (the effect below).
@@ -1368,7 +1437,7 @@ export function Composer({
     ? `Send — queued for the agent's next turn (${sendKeyLabel} or ${modifierLabel}↵)`
     : `Send (${sendKeyLabel} or ${modifierLabel}↵)`;
   const interruptTitle = `Interrupt & send — stops the agent's turn and sends now (${modifierLabel}⇧↵)`;
-  const fieldDisabled = disabled || sending;
+  const fieldDisabled = disabled || sending || held !== null;
   const newLineChip = inputModality.touchAffected && bareEnterAction === 'send';
   // A detached composer has no session readouts: its status row is drawn only when it holds a control, so the box
   // ends at the field instead of keeping an empty band under it.
@@ -1507,16 +1576,24 @@ export function Composer({
           onRetry={shareLocation}
         />
       )}
+      {held === null ? null : (
+        <p className="m-0 px-1 pb-1 text-meta text-muted" data-answer-hold="" role="status">
+          {held}
+        </p>
+      )}
       {sharedItems.entries.length === 0 ? null : (
         <PendingAttachmentStrip
-          entries={sharedItems.entries.map(entry =>
-            entry.view !== undefined && marks.has(entry.view.id) ? { ...entry, mark: marks.get(entry.view.id) } : entry,
-          )}
+          entries={sharedItems.entries.map(entry => {
+            const id = fileIdOfEntry(entry);
+            return id !== undefined && marks.has(id) ? { ...entry, mark: marks.get(id) } : entry;
+          })}
           onOpen={entry => {
             if (entry.objectUrl) setViewing(entry.localId);
             else sharedItems.open(entry, openLocalFile);
           }}
-          onRemove={sharedItems.remove}
+          onRemove={entry => {
+            if (!heldRef.current) sharedItems.remove(entry);
+          }}
           onRetry={attachments.retry}
         />
       )}
