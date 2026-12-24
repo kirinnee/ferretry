@@ -10,6 +10,7 @@ import { type ReactNode, useState } from 'react';
 import {
   type LoopsAskCard,
   LoopsEndpoints,
+  costSentence,
   MAX_WAKES_PER_DAY_LIMIT,
   WATCH_APPROVAL_ON_AGENDA,
   type WatchRow,
@@ -51,12 +52,10 @@ const settledOf = (row: WatchRow): keyof typeof SETTLED | undefined =>
           : 'approved'
         : undefined;
 
-/** The limit he typed when it is a whole number in range and not the one shown; `undefined` leaves the shown watch as it is. */
-const limitOf = (typed: string, row: WatchRow): number | undefined => {
+/** The limit he typed when it is a whole number from 1 up to the most there is; `undefined` otherwise (there is no silent fallback). */
+const parseLimit = (typed: string): number | undefined => {
   const value = Number(typed);
-  return Number.isInteger(value) && value >= 1 && value <= MAX_WAKES_PER_DAY_LIMIT && value !== row.wakeLimit
-    ? value
-    : undefined;
+  return /^[0-9]+$/u.test(typed.trim()) && value >= 1 && value <= MAX_WAKES_PER_DAY_LIMIT ? value : undefined;
 };
 
 function Fact({ label, children }: { readonly label: string; readonly children: ReactNode }): ReactNode {
@@ -147,6 +146,7 @@ function WatchBody({
   const [refusal, setRefusal] = useState<string | null>(null);
   const [limit, setLimit] = useState(String(row.wakeLimit));
   const settled = settledOf(row);
+  const proposed = parseLimit(limit);
   const { target, kind } = row.spec.probe;
   // No known folder means no known place for the command to run: the daemon refuses an approval then, so none is offered.
   const unreadableFolder = folderOf(row) === undefined;
@@ -159,13 +159,11 @@ function WatchBody({
     try {
       // The digest of the row that is SHOWN: a row read again with another digest is shown first, and only then pressed.
       // The routes' own answers are not parsed: an act that went through must never read as a refusal because a row looked new.
-      const changedLimit = limitOf(limit, row);
       if (which === 'approve')
         await client.call('POST /v1/watches/:task/approve', {
           params: { task: card.task },
-          // A limit he changed is sent with the digest he read: it is part of what he approves.
-          body:
-            changedLimit === undefined ? { digest: row.digest } : { digest: row.digest, maxWakesPerDay: changedLimit },
+          // The limit is always the one on screen, exactly: the cost line he read is the one he approves.
+          body: { digest: row.digest, maxWakesPerDay: proposed ?? row.wakeLimit },
         });
       else
         await client.call('POST /v1/watches/:task/stop', {
@@ -204,9 +202,15 @@ function WatchBody({
           Some characters in it cannot be seen. They are written out like <code>\u202e</code>.
         </p>
       ) : null}
-      <p className="fy-ask-card__line" data-watch-cost="">
-        {row.sentence}
-      </p>
+      {proposed === undefined ? (
+        <p className="fy-ask-card__refused" data-watch-limit-invalid="" role="alert">
+          Enter a whole number of wakes a day, from 1 to {MAX_WAKES_PER_DAY_LIMIT}. Approve waits for it.
+        </p>
+      ) : (
+        <p className="fy-ask-card__line" data-watch-cost="">
+          {settled === undefined ? costSentence(row.spec, row.spec.wake, proposed, row.costPerWakeUsd) : row.sentence}
+        </p>
+      )}
       {row.notes.map(note => (
         <p className="fy-ask-card__line" data-watch-note="" key={note}>
           {note}
@@ -246,7 +250,7 @@ function WatchBody({
               busyLabel="Approving…"
               className="fy-ask-card__button"
               data-ask-approve=""
-              disabled={sending !== null}
+              disabled={sending !== null || proposed === undefined}
               onClick={() => void act('approve')}
               type="button"
               variant="primary"

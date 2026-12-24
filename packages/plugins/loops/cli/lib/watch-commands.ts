@@ -92,7 +92,7 @@ function renderWatch(row: WatchRow): string {
     `folder: ${row.folder === undefined ? 'cannot be read' : printable(row.folder)}`,
     `wakes: ${printable(row.spec.wake)} (${printable(row.lead)})   window: ${row.spec.window === 'forever' ? 'until stopped' : `until ${row.spec.window.until}`}   now: ${row.window.state}${row.window.canProve ? ' (can prove)' : ''}`,
     `rules: ${row.spec.rules.length === 0 ? 'none' : row.spec.rules.map(rule => printable(JSON.stringify(rule))).join(' ')}${row.spec.decisionApi ? '  +decision API' : ''}${row.spec.modelFilter ? '  +model' : ''}`,
-    `checks: ${String(s.checks)}  wakes: ${String(s.wakes)}  quiet in a row: ${String(s.quietRun)}  probe failures in a row: ${String(s.failuresInARow)}${row.brokenReported ? '  (broken, reported)' : ''}`,
+    `checks: ${String(s.checks)}  hits: ${String(s.wakes)}  quiet in a row: ${String(s.quietRun)}  probe failures in a row: ${String(s.failuresInARow)}${row.brokenReported ? '  (broken, reported)' : ''}`,
     `limit: ${String(row.wakeLimit)} wakes a day, ${String(row.wakesInDay)} in the last 24 hours`,
     row.sentence,
     ...row.notes.map(note => `note: ${note}`),

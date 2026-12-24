@@ -118,9 +118,10 @@ describe('at most a limit of wakes in any 24 hours, then the watch stops', () =>
     const afterRestart = new WakeFile(state.port);
     const read = await afterRestart.read('F1', 1, r.time.clock.nowMs());
     expect(read.ok && read.facts.inDay).toBe(24);
-    expect(await afterRestart.limitStopped()).toEqual([
-      { task: 'F1', generation: 1, at: expect.any(Number), limit: DEFAULT_MAX_WAKES_PER_DAY },
-    ]);
+    expect(await afterRestart.limitStopped()).toEqual({
+      ok: true,
+      marks: [{ task: 'F1', generation: 1, at: expect.any(Number), limit: DEFAULT_MAX_WAKES_PER_DAY }],
+    });
   });
 
   test('a fire that died between the mark and the stop is finished by the next fire', async () => {
@@ -174,7 +175,7 @@ describe('at most a limit of wakes in any 24 hours, then the watch stops', () =>
     r.wakeState.unreadable();
     await r.step('ERROR boom');
     expect(r.woke).toHaveLength(0);
-    expect((await r.store.recent('F1', 1))[0]?.reason).toContain('wake file cannot be read');
+    expect((await r.store.recent('F1', 1))[0]?.reason).toContain('wake count cannot be read');
     expect((await r.store.get('F1'))?.state).toBe('active');
     r.wakeState.readable();
     await r.step('all good');

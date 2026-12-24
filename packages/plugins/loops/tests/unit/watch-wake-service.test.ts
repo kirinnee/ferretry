@@ -120,7 +120,6 @@ describe('a watch the limit stopped starts again only by a person', () => {
     expect(refused.message).toContain('only the owner starts it again');
     const again = await r.service.start(OWNER, 'req-3', 'F1', { spec: spec() });
     expect(again.state).toBe('active');
-    expect(again.wakesInDay).toBe(0);
     expect(again.limitStopped).toBeUndefined();
   });
 });

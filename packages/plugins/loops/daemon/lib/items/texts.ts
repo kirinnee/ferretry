@@ -161,17 +161,20 @@ export interface LimitItemFacts {
   readonly lead: string;
 }
 
-/** "F12: a watch was stopped": who and what, no command and nothing a ferret wrote. */
-export const limitItemTitle = (task: string): string => `${task}: a watch was stopped, it woke its ferret too often`;
+/** "F12: watch stopped, too many wakes": at most 50 signs, no command and nothing a ferret wrote. */
+export const limitItemTitle = (task: string): string => `${task}: watch stopped, too many wakes`;
 
-/** The first line: what happened and that nothing more is sent. */
+/** The first line: what happened and that nobody is woken more. */
 export const limitItemWhy = (facts: LimitItemFacts): string =>
-  `It used its ${String(facts.limit)} wakes in 24 hours. It is stopped and sends nothing more.`;
+  `It used its ${String(facts.limit)} wakes in 24 hours. It is stopped and wakes nobody more.`;
 
-/** The details: what to type to read it and to start it again (only a person's word starts it; a ferret's does not). */
+/**
+ * The details: what to type to read it and to start it again. Only what is true for every kind of watch: read it, then start it again
+ * with its own values; only a person starts it, and it is refused while its wakes of the last 24 hours still use the limit up.
+ */
 export const limitItemContext = (facts: LimitItemFacts): string =>
   [
     `Task: ${facts.task}. It woke \`${facts.lead}\`.`,
-    `Read it with \`${SHOWN_COMMANDS.watchShow(facts.task)}\`.`,
-    `To start it again, type \`${SHOWN_COMMANDS.watchStart(facts.task)}\` with the same words as before. Add --max-wakes <number> to change the limit. Only you can start it again.`,
+    `Read it with \`${SHOWN_COMMANDS.watchShow(facts.task)}\`: it prints the probe, the interval, the rules and the ferret.`,
+    `To start it again, type \`${SHOWN_COMMANDS.watchStart(facts.task)}\` with its own values. Add --max-wakes <number> to change the limit. Only you can start it again, and not before its wakes of the last 24 hours fall below the limit.`,
   ].join('\n');

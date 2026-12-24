@@ -40,7 +40,11 @@ const RECENT = 20;
 /** The most active watches one pass of the owner's items reads. */
 const RECENT_WATCHES = 200;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const FILE_UNREADABLE = 'The wake file cannot be read now, so no wake is sent until it can.';
+const FILE_UNREADABLE = 'The wake count cannot be read: no ferret is woken.';
+
+/** `Dec 24, 9:02 AM`, in the owner's zone: Pacific time (the owner's standing rule). */
+const pacificDayTime = (ms: number): string =>
+  `${new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(ms)} Pacific`;
 
 export interface WatchServiceDeps {
   readonly store: WatchStore;
@@ -94,10 +98,17 @@ export class WatchService {
     const before = await this.deps.store.get(task);
     if (before?.state === 'active')
       throw new ApiError(409, `${task} is already watched: stop that watch first`, 'exists');
-    // A watch the wake limit stopped starts again only by a person's word: a ferret could otherwise wake itself without end.
+    // A watch the wake limit stopped starts again only by a person's word: a ferret could otherwise wake itself without end. A file that
+    // cannot be read keeps that restriction (unknown is not "not stopped").
     if (before !== undefined && caller.kind !== 'owner') {
       const stopped = await this.deps.wakes.read(task, before.generation, startedAt);
-      if (stopped.ok && stopped.facts.entry.limitStopped !== undefined)
+      if (!stopped.ok)
+        throw new ApiError(
+          503,
+          'the wake count cannot be read now, so a ferret cannot start this watch again',
+          'unavailable',
+        );
+      if (stopped.facts.entry.limitStopped !== undefined)
         throw new ApiError(
           403,
           `${task}'s watch was stopped by its limit of wakes a day: only the owner starts it again`,
@@ -113,13 +124,17 @@ export class WatchService {
     // start slips in between, the stored approval simply does not match the stored generation and the watch waits for the owner.
     const generation = (before?.generation ?? 0) + 1;
     const limit = storedLimit(request.maxWakesPerDay);
-    const filed = await this.deps.wakes.change(task, generation, startedAt, () => ({
-      generation,
-      wakes: [],
-      ...(limit === undefined ? {} : { limit }),
-      ...(endFilled ? { endFilled: true as const } : {}),
-    }));
-    if (!filed.ok) throw new ApiError(503, 'the wake file cannot be written now: nothing was started', 'unavailable');
+    // The 24 hours belong to the TASK: a new start keeps the times of the wakes. With the budget used up it is refused, in one sentence.
+    const begun = await this.deps.wakes.begin({ task, generation, nowMs: startedAt, limit, endFilled });
+    if (!begun.ok) {
+      if (begun.freeAt === undefined)
+        throw new ApiError(503, 'the wake count cannot be written now: nothing was started', 'unavailable');
+      throw new ApiError(
+        409,
+        `It used its ${String(begun.limit)} wakes in the last 24 hours. Start it after ${pacificDayTime(begun.freeAt)}, or with --max-wakes <more>.`,
+        'budget-used',
+      );
+    }
     const folder = this.deps.folderOf(lead.id);
     const approving = folder !== undefined && mayApprove(asker, spec).allowed;
     const placed = await this.deps.store.start(callerKey(caller), requestId, {
@@ -156,17 +171,16 @@ export class WatchService {
       throw new ApiError(409, 'the watch changed since you read it: read it again and approve that', 'stale');
     let digest = request.digest;
     if (request.maxWakesPerDay !== undefined) {
-      // A limit he changed is part of what he approves: it is written first, and the approval is of the digest that holds it, so a
-      // crash between the two leaves the watch waiting for a yes, never running on a limit nobody approved.
+      // A limit he chose is part of what he approves, exactly the number he sent: it is written first (guarded by this start's generation),
+      // and the approval is of the digest that holds THAT number, so a crash between the two leaves the watch waiting for a yes.
       const limit = storedLimit(request.maxWakesPerDay);
-      const nowMs = this.deps.clock.nowMs();
-      const written = await this.deps.wakes.change(task, row.generation, nowMs, entry => {
+      const written = await this.deps.wakes.change(task, row.generation, this.deps.clock.nowMs(), entry => {
         const { limit: _old, ...rest } = entry;
         return limit === undefined ? rest : { ...rest, limit };
       });
       if (!written.ok)
-        throw new ApiError(503, 'the wake file cannot be written now: nothing was approved', 'unavailable');
-      digest = await this.digestOf(row);
+        throw new ApiError(503, 'the wake count cannot be written now: nothing was approved', 'unavailable');
+      digest = bindingDigest({ ...this.bindingOf(row, undefined), wakeLimit: limit });
     }
     if ((await this.deps.store.approve('owner', requestId, task, digest, row.generation)) === 'stale')
       throw new ApiError(409, `${task}'s watch is not running`, 'stale');
@@ -197,6 +211,7 @@ export class WatchService {
       const facts = endFacts(row.spec, now, stopped);
       const end = facts === undefined ? undefined : { facts, lead: row.lead, notify: who !== row.lead, at: now };
       const done = await this.deps.store.finish(task, row, 'stopped', stopped, end);
+      if (done === 'done') await this.deps.wakes.settleAll(task, row.generation, this.deps.clock.nowMs());
       this.deps.abort(task);
       if (done === 'done') break;
     }
@@ -256,11 +271,12 @@ export class WatchService {
     return row === undefined ? undefined : await this.factsOf(row);
   }
 
-  /** Every watch the wake limit stopped (the mark in the wake file, on the start the row still is): what the owner's items name. */
+  /** Every watch the wake limit stopped (the mark in the wake file, on the start the row still is); `undefined` when the file cannot be read: unknown is not empty. */
   async limitStopped() {
-    const marks = await this.deps.wakes.limitStopped();
+    const listed = await this.deps.wakes.limitStopped();
+    if (!listed.ok) return undefined;
     const found = await Promise.all(
-      marks.map(async mark => {
+      listed.marks.map(async mark => {
         const row = await this.deps.store.get(mark.task);
         return row !== undefined && row.generation === mark.generation && row.state !== 'active'
           ? { row, mark }
@@ -270,16 +286,7 @@ export class WatchService {
     return found.flatMap(each =>
       each === undefined
         ? []
-        : [
-            {
-              task: each.row.task,
-              generation: each.mark.generation,
-              limit: each.mark.limit,
-              lead: each.row.lead,
-              creator: each.row.creator,
-              every: each.row.spec.everySec,
-            },
-          ],
+        : [{ task: each.row.task, generation: each.mark.generation, limit: each.mark.limit, lead: each.row.lead }],
     );
   }
 
@@ -322,7 +329,7 @@ export class WatchService {
     if (!filed.ok) notes.push(FILE_UNREADABLE);
     if (entry?.limitStopped !== undefined)
       notes.push(
-        `Stopped: it sent its ${String(entry.limitStopped.limit)} wakes in 24 hours. Only the owner starts it again.`,
+        `Stopped: it used its ${String(entry.limitStopped.limit)} wakes in 24 hours. Only the owner starts it again.`,
       );
     return {
       task: row.task,

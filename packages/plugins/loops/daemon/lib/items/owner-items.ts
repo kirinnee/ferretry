@@ -96,8 +96,8 @@ export interface ItemsDeps {
     waiting(): Promise<readonly WatchFacts[]>;
     /** One watch, or `undefined` when the task has none. */
     read(task: string): Promise<WatchFacts | undefined>;
-    /** Every watch the wake limit stopped, on the start the task still holds. */
-    limitStopped(): Promise<readonly LimitStop[]>;
+    /** Every watch the wake limit stopped, on the start the task still holds; `undefined` when that cannot be read (unknown is NOT none). */
+    limitStopped(): Promise<readonly LimitStop[] | undefined>;
   };
   readonly runs: {
     /** The tripped runs, newest first (bounded). */
@@ -302,6 +302,8 @@ export class OwnerItems {
    */
   private async limitItems(asks: ItemsAsks): Promise<void> {
     const stopped = await this.deps.watches.limitStopped();
+    // The wake count cannot be read: an open item stays open and nothing is raised on a guess.
+    if (stopped === undefined) return;
     for (const stop of stopped) {
       await this.each('a limit item could not be raised', stop.task, async () => {
         const key = limitAskKey(stop.task, stop.generation);

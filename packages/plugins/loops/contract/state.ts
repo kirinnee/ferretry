@@ -8,7 +8,14 @@ import { z } from 'zod';
 export const LOOPS_STORE = defineState({ name: 'loops', path: 'loops.sqlite', store: 'sqlite', format: 1 });
 
 /** One wake that was sent (or is about to be): when, and the tick it answers (so a retried tick is counted once). */
-const WakeStampSchema = z.strictObject({ at: z.number().int().min(0), tick: z.number().int().min(0) });
+const WakeStampSchema = z.strictObject({
+  at: z.number().int().min(0),
+  tick: z.number().int().min(0),
+  /** The reason said before this wake: a retry of the same tick decides again from it, so the reservation and the reason are one fact. */
+  prev: z.string().max(300).optional(),
+  /** The delivery is not settled (it has neither arrived nor been given up): it counts in full, however old, and every try sets `at` to now. */
+  pending: z.literal(true).optional(),
+});
 
 /**
  * What the wake limit knows about ONE start of a watch (its stored generation). `limit` is absent while the default stands;
@@ -21,6 +28,8 @@ export const WatchWakeEntrySchema = z.strictObject({
   endFilled: z.literal(true).optional(),
   reported: z.string().max(300).optional(),
   wakes: z.array(WakeStampSchema).max(1000),
+  /** The latest time this file has seen: a clock that goes back never gives wakes back (a jump forward is accepted, see `reserveWake`). */
+  seenAt: z.number().int().min(0).optional(),
   limitStopped: z.strictObject({ at: z.number().int().min(0), limit: z.number().int().min(1) }).optional(),
 });
 export type WatchWakeEntry = z.infer<typeof WatchWakeEntrySchema>;

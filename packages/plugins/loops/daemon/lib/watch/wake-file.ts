@@ -3,16 +3,20 @@
  * wakes of the last 24 hours and the mark of a stop by the limit. One small file BESIDE `loops.sqlite` on purpose (the sqlite file and
  * its two JSON documents are strict, so anything added there would make the build before this one call the store damaged).
  *
- * Rules kept here:
- *  - an entry belongs to ONE start of a watch (its generation): another start reads as empty, with the default limit;
- *  - a file that is MISSING is empty with the default limit; a file that CANNOT BE READ is `unreadable`, never "no limit": the caller
- *    sends no wake then;
- *  - every write goes through the port's serialized read-modify-write, and prunes wakes older than 24 hours.
+ * ONE DOOR FOR EVERY WAKE: {@link WakeFile.reserveWake}. The first send, every retry and every delivery the outbox still owes goes
+ * through it, and it checks and writes in ONE serialized step: the generation, the limit and the stop mark are compared and the
+ * reservation (with the reason said, as one fact) is written. The same tick is the same reservation (counted once). A stop mark, a file
+ * that cannot be read or a write that fails is NO wake. Only the one message "the watch ended" is free: at most one per start.
+ *
+ * The 24 hours belong to the TASK, not to a start: a new start keeps the times of the wakes. A clock that goes back never gives wakes
+ * back (`seenAt` is the latest time seen and counts as now at least); a clock that jumps FORWARD frees its stamps at once, accepted.
+ * A file that is MISSING is empty with the default limit; one that is UNREADABLE is `unavailable`, never "no limit".
  */
 import type { StatePort } from '@ferretry/kernel/contract';
 import {
   DEFAULT_MAX_WAKES_PER_DAY,
   EMPTY_WATCH_WAKES,
+  freeAgainAt,
   WAKE_DAY_MS,
   WATCH_WAKES_STATE,
   type WatchWakeEntry,
@@ -23,29 +27,54 @@ import {
 /** The entry of one start of a watch, as read now. */
 interface WakeFacts {
   readonly entry: WatchWakeEntry;
-  /** The wakes a day this start may send: its own number, or the default. */
+  /** The wakes a day this start may reserve: its own number, or the default. */
   readonly limit: number;
-  /** Wakes written in the last 24 hours. */
+  /** Wakes still counted (the last 24 hours, and any stamp from a clock that went back). */
   readonly inDay: number;
 }
 
 export type WakeRead = { readonly ok: true; readonly facts: WakeFacts } | { readonly ok: false };
+
+/** What asking for one wake answered. */
+export type Reservation =
+  /** Reserved (or already reserved for this tick): send it. `prev` is the reason said before it, so a retry decides the same. */
+  | { readonly kind: 'ok'; readonly prev: string | undefined }
+  /** The limit is used up: this wake is not reserved, and the stop mark is written. */
+  | { readonly kind: 'limit'; readonly limit: number }
+  /** The watch is already stopped by the limit: nothing is sent. */
+  | { readonly kind: 'stopped' }
+  /** The file cannot be read or written, or holds another start: nothing is sent. */
+  | { readonly kind: 'unavailable' };
+
+/** Another start of the task already holds the entry (a newer generation): this one writes nothing. */
+const NEWER = Symbol('newer');
 
 const empty = (generation: number): WatchWakeEntry => ({ generation, wakes: [] });
 
 const factsOf = (entry: WatchWakeEntry, nowMs: number): WakeFacts => ({
   entry,
   limit: entry.limit ?? DEFAULT_MAX_WAKES_PER_DAY,
-  inDay: wakesInDay(
-    entry.wakes.map(wake => wake.at),
-    nowMs,
-  ),
+  inDay: wakesInDay(entry.wakes, Math.max(nowMs, entry.seenAt ?? 0)),
 });
 
 /** The entry as it stands for this generation: another generation's entry is not this start's. */
 const entryOf = (file: WatchWakesFile, task: string, generation: number): WatchWakeEntry => {
   const found = file.watches[task];
   return found !== undefined && found.generation === generation ? found : empty(generation);
+};
+
+/** Entries that hold nothing anymore (no wake in the last 24 hours, no mark, no limit, no reason): they go, and the file stays small. */
+const tidy = (file: WatchWakesFile, keep: string, nowMs: number): WatchWakesFile => {
+  const kept = Object.entries(file.watches).filter(
+    ([task, entry]) =>
+      task === keep ||
+      entry.limitStopped !== undefined ||
+      entry.limit !== undefined ||
+      entry.endFilled === true ||
+      entry.reported !== undefined ||
+      entry.wakes.some(wake => wake.pending === true || wake.at > Math.max(nowMs, entry.seenAt ?? 0) - WAKE_DAY_MS),
+  );
+  return { watches: Object.fromEntries(kept) };
 };
 
 export class WakeFile {
@@ -58,9 +87,96 @@ export class WakeFile {
     return { ok: true, facts: factsOf(entryOf(read.value ?? EMPTY_WATCH_WAKES, task, generation), nowMs) };
   }
 
+  /** The whole file's entry of a task, whatever start wrote it (the restart check reads the times and the mark through it). */
+  async readTask(task: string, nowMs: number): Promise<WakeRead> {
+    const read = await this.state.read(WATCH_WAKES_STATE);
+    if (!read.ok) return { ok: false };
+    const found = (read.value ?? EMPTY_WATCH_WAKES).watches[task] ?? empty(1);
+    return { ok: true, facts: factsOf(found, nowMs) };
+  }
+
   /**
-   * Changes one start's entry in one serialized write; answers the new facts, or `ok: false` when the file could not be read or
-   * written (nothing changed). `change` returns the entry it wants; wakes older than 24 hours are dropped on the way.
+   * THE DOOR: asks for one wake of `tick` (epoch ms) of this start. Checked and written in one serialized step: a newer start's
+   * entry is never overwritten, a stop mark or a used-up limit reserves nothing, and the reservation carries the reason said (`reported`)
+   * with it, so a crash between the file and the send is retried to the same decision. `setReported: false` leaves the reason as it is
+   * (a retry that owns no new decision).
+   */
+  async reserveWake(input: {
+    readonly task: string;
+    readonly generation: number;
+    readonly nowMs: number;
+    readonly tick: number;
+    readonly reported: string | undefined;
+    readonly setReported: boolean;
+  }): Promise<Reservation> {
+    const { task, generation, nowMs, tick } = input;
+    let answer: Reservation = { kind: 'unavailable' };
+    try {
+      const result = await this.state.update(WATCH_WAKES_STATE, current => {
+        const file = current ?? EMPTY_WATCH_WAKES;
+        const stored = file.watches[task];
+        if (stored !== undefined && stored.generation > generation) return file; // another start holds it: write nothing
+        const entry = stored !== undefined && stored.generation === generation ? stored : empty(generation);
+        const effective = Math.max(nowMs, entry.seenAt ?? 0);
+        const live = entry.wakes.filter(wake => wake.pending === true || wake.at > effective - WAKE_DAY_MS);
+        if (entry.limitStopped !== undefined) {
+          answer = { kind: 'stopped' };
+          return file;
+        }
+        const reserved = live.find(wake => wake.tick === tick);
+        if (reserved !== undefined) {
+          answer = { kind: 'ok', prev: reserved.prev };
+          // Every try of an unsettled delivery sets its time to now: it counts in the day it is really sent. A settled one is left as it is.
+          if (reserved.pending !== true) return file;
+          const retried = {
+            ...entry,
+            wakes: live.map(wake => (wake.tick === tick ? { ...wake, at: effective } : wake)),
+            seenAt: effective,
+          };
+          return tidy({ watches: { ...file.watches, [task]: retried } }, task, effective);
+        }
+        const limit = entry.limit ?? DEFAULT_MAX_WAKES_PER_DAY;
+        if (live.length >= limit) {
+          answer = { kind: 'limit', limit };
+          return tidy(
+            {
+              watches: {
+                ...file.watches,
+                [task]: { ...entry, wakes: live, seenAt: effective, limitStopped: { at: effective, limit } },
+              },
+            },
+            task,
+            effective,
+          );
+        }
+        const stamp = {
+          at: effective,
+          tick,
+          pending: true as const,
+          ...(entry.reported === undefined ? {} : { prev: entry.reported }),
+        };
+        const { reported: before, ...rest } = entry;
+        const said = input.setReported ? input.reported : before;
+        const next: WatchWakeEntry = {
+          ...rest,
+          wakes: [...live, stamp],
+          seenAt: effective,
+          ...(said === undefined ? {} : { reported: said }),
+        };
+        answer = { kind: 'ok', prev: entry.reported };
+        return tidy({ watches: { ...file.watches, [task]: next } }, task, effective);
+      });
+      if (!result.ok) return { kind: 'unavailable' };
+    } catch {
+      return { kind: 'unavailable' };
+    }
+    return answer;
+  }
+
+  /**
+   * Changes one start's entry in one serialized write (the limit, the reason after a quiet check, a stop mark): guarded by the
+   * generation, so another start's entry is never overwritten. `ok: false`: the file could not be read or written, or another start
+   * holds the entry.
    */
   async change(
     task: string,
@@ -68,31 +184,125 @@ export class WakeFile {
     nowMs: number,
     change: (entry: WatchWakeEntry) => WatchWakeEntry,
   ): Promise<WakeRead> {
-    let made: WatchWakeEntry = empty(generation);
+    const out: { made: WatchWakeEntry | typeof NEWER } = { made: empty(generation) };
     try {
       const result = await this.state.update(WATCH_WAKES_STATE, current => {
         const file = current ?? EMPTY_WATCH_WAKES;
-        const changed = change(entryOf(file, task, generation));
-        made = { ...changed, wakes: changed.wakes.filter(wake => wake.at > nowMs - WAKE_DAY_MS) };
-        return { watches: { ...file.watches, [task]: made } };
+        const stored = file.watches[task];
+        if (stored !== undefined && stored.generation > generation) {
+          out.made = NEWER;
+          return file;
+        }
+        const entry = stored !== undefined && stored.generation === generation ? stored : empty(generation);
+        const effective = Math.max(nowMs, entry.seenAt ?? 0);
+        const changed = change(entry);
+        out.made = {
+          ...changed,
+          seenAt: effective,
+          wakes: changed.wakes.filter(wake => wake.pending === true || wake.at > effective - WAKE_DAY_MS),
+        };
+        return tidy({ watches: { ...file.watches, [task]: out.made } }, task, effective);
       });
       if (!result.ok) return { ok: false };
     } catch {
       return { ok: false };
     }
-    return { ok: true, facts: factsOf(made, nowMs) };
+    return out.made === NEWER ? { ok: false } : { ok: true, facts: factsOf(out.made, nowMs) };
   }
 
-  /** Every start whose entry carries the mark of a stop by the limit (the owner's items read these). */
+  /**
+   * A NEW start of the task: the entry of this generation holds the limit and the end fact, and KEEPS the times of the wakes of the
+   * last 24 hours (they belong to the task). `refused` names when the budget is used up so a start can say so in one sentence.
+   */
+  async begin(input: {
+    readonly task: string;
+    readonly generation: number;
+    readonly nowMs: number;
+    readonly limit: number | undefined;
+    readonly endFilled: boolean;
+  }): Promise<
+    { readonly ok: true } | { readonly ok: false; readonly freeAt: number | undefined; readonly limit: number }
+  > {
+    const { task, generation, nowMs } = input;
+    const limit = input.limit ?? DEFAULT_MAX_WAKES_PER_DAY;
+    let used: number | undefined;
+    let usedUp = false;
+    try {
+      const result = await this.state.update(WATCH_WAKES_STATE, current => {
+        const file = current ?? EMPTY_WATCH_WAKES;
+        const stored = file.watches[task];
+        if (stored !== undefined && stored.generation > generation) {
+          usedUp = true;
+          return file;
+        }
+        const effective = Math.max(nowMs, stored?.seenAt ?? 0);
+        const live = (stored?.wakes ?? []).filter(wake => wake.pending === true || wake.at > effective - WAKE_DAY_MS);
+        if (live.length >= limit) {
+          usedUp = true;
+          used = freeAgainAt(live, limit, effective);
+          return file;
+        }
+        const entry: WatchWakeEntry = {
+          generation,
+          wakes: live,
+          seenAt: effective,
+          ...(input.limit === undefined ? {} : { limit: input.limit }),
+          ...(input.endFilled ? { endFilled: true as const } : {}),
+        };
+        return tidy({ watches: { ...file.watches, [task]: entry } }, task, effective);
+      });
+      if (!result.ok) return { ok: false, freeAt: undefined, limit };
+    } catch {
+      return { ok: false, freeAt: undefined, limit };
+    }
+    return usedUp ? { ok: false, freeAt: used, limit } : { ok: true };
+  }
+
+  /** The delivery of this tick is settled (it arrived, or was given up): from now on its reservation runs its 24 hours. */
+  async settleWake(task: string, generation: number, tick: number, nowMs: number): Promise<void> {
+    await this.change(task, generation, nowMs, entry => ({
+      ...entry,
+      wakes: entry.wakes.map(wake => {
+        if (wake.tick !== tick || wake.pending !== true) return wake;
+        const { pending: _open, ...settled } = wake;
+        return settled;
+      }),
+    }));
+  }
+
+  /** A stopped watch delivers nothing more (its unsent wakes are dropped): every open delivery of this start is given up, so its 24 hours run. */
+  async settleAll(task: string, generation: number, nowMs: number): Promise<void> {
+    await this.change(task, generation, nowMs, entry => ({
+      ...entry,
+      wakes: entry.wakes.map(wake => {
+        const { pending: _open, ...settled } = wake;
+        return settled;
+      }),
+    }));
+  }
+
+  /** Every start whose entry carries the mark of a stop by the limit; `ok: false` when the file cannot be read (unknown is NOT empty). */
   async limitStopped(): Promise<
-    readonly { readonly task: string; readonly generation: number; readonly at: number; readonly limit: number }[]
+    | {
+        readonly ok: true;
+        readonly marks: readonly {
+          readonly task: string;
+          readonly generation: number;
+          readonly at: number;
+          readonly limit: number;
+        }[];
+      }
+    | { readonly ok: false }
   > {
     const read = await this.state.read(WATCH_WAKES_STATE);
-    if (!read.ok) return [];
-    return Object.entries((read.value ?? EMPTY_WATCH_WAKES).watches).flatMap(([task, entry]) =>
-      entry.limitStopped === undefined
-        ? []
-        : [{ task, generation: entry.generation, at: entry.limitStopped.at, limit: entry.limitStopped.limit }],
-    );
+    if (!read.ok) return { ok: false };
+    return {
+      ok: true,
+      marks: Object.entries((read.value ?? EMPTY_WATCH_WAKES).watches).flatMap(([task, entry]) =>
+        entry.limitStopped === undefined
+          ? []
+          : [{ task, generation: entry.generation, at: entry.limitStopped.at, limit: entry.limitStopped.limit }],
+      ),
+    };
   }
 }

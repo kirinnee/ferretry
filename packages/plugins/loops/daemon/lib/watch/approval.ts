@@ -74,7 +74,9 @@ export const approvalHolds = (facts: ApprovalFacts): boolean =>
   facts.approvedDigest !== null &&
   // A binding names a folder that can be read: an unreadable one is nothing a person could have approved.
   ((facts.folder !== undefined && facts.approvedDigest === bindingDigest(facts)) ||
-    facts.approvedDigest === specDigest(facts.spec));
+    // An approval stored before the limit existed (the spec alone) is the default's only: a limit off the default needs its own binding.
+    (facts.approvedDigest === specDigest(facts.spec) &&
+      (facts.wakeLimit === undefined || facts.wakeLimit === DEFAULT_MAX_WAKES_PER_DAY)));
 
 /**
  * The watch as approved, or `undefined` when it is not active, was never approved, or was approved as something else: another spec,
