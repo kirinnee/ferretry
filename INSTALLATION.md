@@ -202,11 +202,13 @@ fy daemon update           # update the way it was installed, restart, and roll 
 Homebrew and nix profile installs, and standalone binaries, update themselves: `fy daemon update`
 runs `brew update` then `brew upgrade --cask kirinnee/ferretry/ferretry@5` (the cask it was installed from), or `nix profile upgrade`, restarts the daemon, and checks that the
 new version serves within 30 seconds — rolling back the nix profile or the previous binary when it does
-not (that puts back the programs only; before an update, stop the daemon and copy your Ferretry folder, because an older build cannot read files a newer one has changed: see
-[Going back to an older build](docs/updating.md#going-back-to-an-older-build)). A daemon running from a temporary `nix shell` is offered a switch to a nix profile install, which
+not. A daemon running from a temporary `nix shell` is offered a switch to a nix profile install, which
 fixes updates for good (`fy daemon update --switch-to-profile`; `fy daemon install` offers the same).
 home-manager, nix-darwin, NixOS and apt/dnf installs are shown the exact steps instead: their version
 is pinned by your own configuration, or needs `sudo`.
+
+A rollback puts back the programs only. Homebrew keeps no previous version, so nothing is put back there.
+**Before an update, keep a copy:** stop the daemon (`fy daemon stop`), copy your Ferretry folder (run no other `fy` command while you copy: it starts the daemon again), then update. With the daemon stopped the update does not try the new version on your folder, so start it yourself afterwards with `fy daemon restart`: it starts a stopped daemon too, under its service. Why a copy: an older build can refuse a database that a newer one has changed, see [Going back to an older build](docs/updating.md#going-back-to-an-older-build).
 
 If a Homebrew update does not land the latest version, refresh the tap and upgrade by hand:
 
@@ -228,9 +230,9 @@ the standalone signing setup, is [docs/updating.md](docs/updating.md).
 
 Ferretry runs the `fyd` this host has installed. `fy daemon install`, `start` and `restart` resolve it
 — `FY_DAEMON_BIN` first, then `PATH` — and record that absolute path in the systemd unit or launchd
-agent. Upgrading is your package manager's job; `fy daemon restart` picks the new one up. Rolling back
-is the same operation in reverse: install the version you want and restart. `fy daemon update` does
-both for you where the install method allows it (see [Updating](#updating)).
+agent. Upgrading is your package manager's job; `fy daemon restart` picks the new one up. Going back
+needs more than the older programs: see [Going back to an older build](docs/updating.md#going-back-to-an-older-build). `fy daemon update` upgrades
+and restarts for you where the install method allows it (see [Updating](#updating)).
 
 ```bash
 fy daemon which           # installed and running identities, and whether they agree

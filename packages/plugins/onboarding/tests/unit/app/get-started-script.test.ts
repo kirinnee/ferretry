@@ -214,6 +214,8 @@ describe('the stamped page', () => {
     const note = /<p class="note">(Before you take a newer build[\s\S]*?)<\/p>/u.exec(preview)?.[1] ?? '';
     expect(note).not.toBe('');
     expect(note).toContain('copy your Ferretry folder');
+    expect(note).toContain('an older build can refuse a database that a newer one has changed');
+    expect(note).not.toContain('cannot read files');
     // The entry name is the attribute of the install line.
     const entry = /nix profile install \S+#(\w+)/u.exec(commands(preview).join('\n'))?.[1] ?? '';
     expect(entry).not.toBe('');
@@ -221,7 +223,8 @@ describe('the stamped page', () => {
     expect(line).toBe(nixUpdateWithCopy(entry));
     expect(line.indexOf('fy daemon stop')).toBeLessThan(line.indexOf('cp -a')); // no stop = no copy
     expect(line.indexOf('cp -a')).toBeLessThan(line.indexOf('nix profile upgrade')); // no copy = no upgrade
-    expect(line.endsWith('; fy daemon start')).toBe(true); // the daemon starts again in every case
+    expect(line.endsWith('; fy daemon restart')).toBe(true); // started again in every case, under its service
+    expect(line.endsWith('fy daemon start')).toBe(false); // that would run it outside the service
     const prose = note.replace(/<code>[\s\S]*?<\/code>/u, '');
     expect(prose).not.toMatch(/rollback/iu);
     expect(prose).not.toMatch(/go back, run/iu);
@@ -241,7 +244,22 @@ describe('the stamped page', () => {
 
   it('accepts only a safe profile entry name in the update line', () => {
     for (const ok of ['v5', 'ferretry-1', 'a.b_c']) expect(nixUpdateWithCopy(ok)).toContain(`--refresh ${ok}; `);
-    for (const bad of ['', 'v5; rm -rf ~', 'a b', '$(x)', 'v5\n', "v5'", 'a&b', 'a|b', '`x`']) {
+    for (const bad of [
+      '',
+      'v5; rm -rf ~',
+      'a b',
+      '$(x)',
+      'v5\n',
+      "v5'",
+      'a&b',
+      'a|b',
+      '`x`',
+      '-v5',
+      '--impure',
+      '.v5',
+      '.',
+      '-',
+    ]) {
       expect(() => nixUpdateWithCopy(bad)).toThrow();
     }
   });

@@ -64,18 +64,21 @@ const optionsLead = (tag: string | undefined): string =>
 const GOING_BACK_ANCHOR = 'going-back-to-an-older-build';
 
 /**
- * THE ONE LINE that updates a Nix profile entry with a copy of the Ferretry folder first. These are magaly's words from
- * her draft (nix-real/draft-line.md, Dec 24): a STAND-IN until she has walked the line (about 9 PM Pacific, Dec 24). It is
- * not proved, so this branch must not land before that walk. The page note and docs/updating.md both show exactly this
- * string, and a test holds the two equal, so her last change is this string and the doc line.
+ * THE ONE LINE that updates a Nix profile entry with a copy of the Ferretry folder first. A stand-in until this line has
+ * been run on a real machine; it must not land before. The page note and docs/updating.md both show exactly this string,
+ * and a test holds the two equal, so a later change is this string and the doc line. It ends in `fy daemon restart`, which
+ * starts a stopped daemon under its service; `fy daemon start` would run it outside the service.
  *
  * `entry` is the name of the profile entry on the machine (`v5`, or whatever it has). It lands in a line people paste
- * into a shell, so only letters, digits, dot, underscore and hyphen are accepted; anything else throws.
+ * into a shell, so it must begin with a letter or digit (a leading dash would be an option of `nix`) and hold only
+ * letters, digits, dot, underscore and hyphen; anything else throws.
  */
 export const nixUpdateWithCopy = (entry: string): string => {
-  if (!/^[A-Za-z0-9._-]+$/u.test(entry))
-    throw new Error('a profile entry name holds only letters, digits, dot, underscore and hyphen');
-  return `fy daemon stop && cp -a --reflink=auto ~/.ferretry ~/.ferretry-before-$(date +%Y%m%d-%H%M%S) && nix profile upgrade --refresh ${entry}; fy daemon start`;
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(entry))
+    throw new Error(
+      'a profile entry name begins with a letter or digit and holds only letters, digits, dot, underscore and hyphen',
+    );
+  return `fy daemon stop && cp -a --reflink=auto ~/.ferretry ~/.ferretry-before-$(date +%Y%m%d-%H%M%S) && nix profile upgrade --refresh ${entry}; fy daemon restart`;
 };
 
 const htmlText = (text: string): string =>
@@ -83,12 +86,12 @@ const htmlText = (text: string): string =>
 
 /**
  * What the Nix tab says about updating: true for the line that is shown (docs/updating.md, "the rolling preview").
- * A newer build may change the files in the Ferretry folder and an older build cannot read them, so the note promises
- * no way back by rolling the programs back: it asks for a copy of the folder first, gives the one line and links the section.
+ * A newer build may change the files in the Ferretry folder, and an older build can refuse a database that a newer one has changed,
+ * so the note promises no way back by rolling the programs back: it asks for a copy of the folder first, gives the one line and links the section.
  */
 const nixNote = (tag: string | undefined): string =>
   releaseVersionOfTag(tag) === undefined
-    ? `Before you take a newer build, copy your Ferretry folder: an older build cannot read files a newer one has changed. This line stops the daemon, makes the copy, updates and starts the daemon again: <code>${htmlText(nixUpdateWithCopy(nixPackage(tag)))}</code> <a href="https://github.com/kirinnee/ferretry/blob/rebuild/preview/docs/updating.md#${GOING_BACK_ANCHOR}">Going back to an older build</a>.`
+    ? `Before you take a newer build, copy your Ferretry folder: an older build can refuse a database that a newer one has changed. This line stops the daemon, makes the copy, updates and restarts the daemon: <code>${htmlText(nixUpdateWithCopy(nixPackage(tag)))}</code> <a href="https://github.com/kirinnee/ferretry/blob/rebuild/preview/docs/updating.md#${GOING_BACK_ANCHOR}">Going back to an older build</a>.`
     : 'Updates with fy update, no config to edit.';
 
 /** The lines the static get-started page stamps in. */
