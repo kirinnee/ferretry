@@ -73,6 +73,7 @@ import {
   defaultsOf,
   evaluateConfig,
   configNameOf,
+  looseningNameOf,
 } from './evaluate.ts';
 import { assertDistinctSchemaNames, schemaModeline, schemaPublications } from './schemas.ts';
 import { type ConfigTreeEvents, watchConfigFiles } from './watcher.ts';
@@ -1185,7 +1186,9 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     const program = unchanged
       ? []
       : heldForAgentsOf(def, slot.path, before, checked.value, writeOptions, wholeOverWaiting);
-    const other = unchanged ? [] : [...judgeLoosening(def, before, checked.value), ...program];
+    const other = unchanged
+      ? []
+      : [...judgeLoosening(def, before, checked.value, looseningNameOf(def, slot.path)), ...program];
     const loosens = [...other, ...added];
     // The caller's own write only (`judgeSecretAdds`): a secret reference goes into effect when the ambient call is the
     // owner, and the owner's yes covers ONLY a reference the caller's edit introduces. A reference that is in neither the
@@ -1424,7 +1427,9 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     const added =
       unchanged || !untrustedWrite(writeOptions) ? [] : addedSecretReferenceSentences(before, effective.value);
     const program = unchanged ? [] : heldForAgentsOf(def, slot.path, before, effective.value, writeOptions, false);
-    const other = unchanged ? [] : [...judgeLoosening(def, before, effective.value), ...program];
+    const other = unchanged
+      ? []
+      : [...judgeLoosening(def, before, effective.value, looseningNameOf(def, slot.path)), ...program];
     const loosens = [...other, ...added];
     // The owner's yes to a secret reference covers ONLY a reference the patch itself introduces: one the held version
     // already names (a ferret's) is not the caller's to confirm, and keeps the whole patch waiting with the held edit.
@@ -1510,7 +1515,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
       const sentences =
         current?.evaluated.inEffect === undefined
           ? []
-          : [...judgeLoosening(def, current.evaluated.value, defaults), ...program];
+          : [...judgeLoosening(def, current.evaluated.value, defaults, looseningNameOf(def, slot.path)), ...program];
       const confirmed =
         program.length === 0 &&
         (writeOptions.confirmedLoosening === true || (sentences.length > 0 && askJudge(writeOptions, sentences, true)));
@@ -1598,7 +1603,9 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
           ? []
           : heldForAgentsOf(def, slot.path, before, undefined, writeOptions, false);
       const loosens =
-        entry?.evaluated.inEffect === undefined ? [] : [...judgeLoosening(def, before, defaultsOf(def)), ...program];
+        entry?.evaluated.inEffect === undefined
+          ? []
+          : [...judgeLoosening(def, before, defaultsOf(def), looseningNameOf(def, slot.path)), ...program];
       return {
         verdict: { kind: 'ready', document: ref, removal: true, loosens, added: [], program: program.length > 0 },
         planned: { slot, text: undefined, checked: undefined, prior, stored },
@@ -1616,7 +1623,9 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     const added = untrusted ? references : [];
     // What the def holds for an agent, asked of this set's caller as a single write's is (a caller not proved a person is held).
     const program = unchanged ? [] : heldForAgentsOf(def, slot.path, before, checked.value, writeOptions, false);
-    const widened = unchanged ? [] : [...judgeLoosening(def, before, checked.value), ...program];
+    const widened = unchanged
+      ? []
+      : [...judgeLoosening(def, before, checked.value, looseningNameOf(def, slot.path)), ...program];
     // Made over a text that does not check: what still loosens may be a line of that text nobody was shown. A held set is
     // written nowhere, so there would be nothing to confirm: it is refused until the file is settled, as over a held edit.
     if (prior !== undefined && entry?.evaluated.state === 'invalid' && widened.length + references.length > 0)

@@ -1083,7 +1083,7 @@ async function start(world: World): Promise<TestHost> {
         const prior = before === undefined ? undefined : def.schema.safeParse(before);
         const priorValue = prior?.success === true ? prior.data : undefined;
         const added = addedSecretReferenceSentences(priorValue, effective.data);
-        const other = judgeLoosening(def, priorValue, effective.data);
+        const other = judgeLoosening(def, priorValue, effective.data, name);
         // As the real writer: the owner's yes covers only a reference the patch itself introduces, never one the held
         // version names.
         const byCaller =
@@ -1111,7 +1111,7 @@ async function start(world: World): Promise<TestHost> {
             etag: heldEtag,
             id: `${path}@held`,
             sentences: [
-              ...judgeLoosening(def, priorValue, waitingData),
+              ...judgeLoosening(def, priorValue, waitingData, name),
               ...addedSecretReferenceSentences(priorValue, waitingData),
             ],
           };
@@ -1121,9 +1121,9 @@ async function start(world: World): Promise<TestHost> {
         const defaults = def.schema.safeParse({});
         const still =
           heldChecked === undefined
-            ? judgeLoosening(def, effective.data, defaults.success ? defaults.data : undefined)
+            ? judgeLoosening(def, effective.data, defaults.success ? defaults.data : undefined, name)
             : [
-                ...judgeLoosening(def, effective.data, heldChecked.data),
+                ...judgeLoosening(def, effective.data, heldChecked.data, name),
                 ...addedSecretReferenceSentences(effective.data, heldChecked.data),
               ];
         // A held REMOVAL the patch made harmless goes into effect, as the real load accepts the file's absence: the
@@ -1183,7 +1183,7 @@ async function start(world: World): Promise<TestHost> {
       const priorValue = prior?.success === true ? prior.data : undefined;
       // as the real port: a plugin's own write that adds a secret reference is held for the owner, judge or not
       const added = addedSecretReferenceSentences(priorValue, checked.data);
-      const other = judgeLoosening(def, priorValue, checked.data);
+      const other = judgeLoosening(def, priorValue, checked.data, name);
       const sentences = [...other, ...added];
       const subject = { path, ...(name === undefined ? {} : { name }) };
       // `writeAsCaller` only: the added secret references go into effect when the ambient call is the owner, as the
@@ -1273,7 +1273,9 @@ async function start(world: World): Promise<TestHost> {
               state: 'held',
               inEffect: parsed?.success === true,
               sentences:
-                prior === undefined ? [] : judgeLoosening(def, prior, defaults.success ? defaults.data : undefined),
+                prior === undefined
+                  ? []
+                  : judgeLoosening(def, prior, defaults.success ? defaults.data : undefined, name),
             };
           }
           const heldChecked = def.schema.safeParse(held.value);
@@ -1282,7 +1284,7 @@ async function start(world: World): Promise<TestHost> {
             inEffect: parsed?.success === true,
             sentences: heldChecked.success
               ? [
-                  ...judgeLoosening(def, prior, heldChecked.data),
+                  ...judgeLoosening(def, prior, heldChecked.data, name),
                   ...addedSecretReferenceSentences(prior, heldChecked.data),
                 ]
               : [],
@@ -1351,7 +1353,9 @@ async function start(world: World): Promise<TestHost> {
         const defaults = def.schema.safeParse({});
         // as the real port: judged even with no defaults (`after` undefined), a throwing judgement held
         const sentences =
-          prior?.success === true ? judgeLoosening(def, prior.data, defaults.success ? defaults.data : undefined) : [];
+          prior?.success === true
+            ? judgeLoosening(def, prior.data, defaults.success ? defaults.data : undefined, name)
+            : [];
         const path = def.shape === 'file' ? key : `${key}/${name as string}.yaml`;
         const subject = { path, ...(name === undefined ? {} : { name }) };
         if (sentences.length > 0 && !judged(manifest.id, path, true, sentences)) {
@@ -1408,7 +1412,7 @@ async function start(world: World): Promise<TestHost> {
             nexts[index] = undefined;
             const loosens =
               prior?.success === true
-                ? judgeLoosening(def, prior.data, defaults.success ? defaults.data : undefined)
+                ? judgeLoosening(def, prior.data, defaults.success ? defaults.data : undefined, name)
                 : [];
             return { kind: 'ready', document: ref, removal: true, loosens, added: [] };
           }
@@ -1431,7 +1435,7 @@ async function start(world: World): Promise<TestHost> {
             kind: 'ready',
             document: ref,
             removal: false,
-            loosens: [...judgeLoosening(def, priorValue, checked.data), ...added],
+            loosens: [...judgeLoosening(def, priorValue, checked.data, name), ...added],
             added,
           };
         });

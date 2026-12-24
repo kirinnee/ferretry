@@ -9,7 +9,6 @@ import {
   defineHook,
   definePort,
   defineState,
-  type Loosens,
   neverLoosens,
   type Word,
 } from '@ferretry/kernel/contract';
@@ -414,8 +413,9 @@ export function loginLoosening(
   return marked;
 }
 
-/** The `loosens` of the collection: the leaf's rule gets no file name, so the sentence says "this login". */
-export const loginFileLoosens: Loosens<LoginFile> = (before, after) => loginLoosening('this login', before, after);
+/** The `loosens` of the collection: the kernel gives it the login's own name, so the sentence says which login. */
+export const loginFileLoosens = (before: LoginFile | undefined, after: LoginFile, name?: string): readonly string[] =>
+  loginLoosening(name ?? 'this login', before, after);
 
 /** `config/logins/<id>.yaml`. `configure`-axis: a remote editor needs `fleet.configure`. */
 export const LOGINS_CONFIG = configDef(

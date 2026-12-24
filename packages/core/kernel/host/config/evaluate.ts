@@ -126,6 +126,10 @@ const kept = (
 /** A file's own name: `logins/walk.yaml` is `walk` (a collection item's id). */
 export const configNameOf = (path: string): string => (path.split('/').at(-1) ?? path).replace(/\.ya?ml$/u, '');
 
+/** The name a collection's `loosens` is given, so its sentence can say which item it is about; a single file has none. */
+export const looseningNameOf = (def: ConfigDef, path: string): string | undefined =>
+  def.shape === 'collection' ? configNameOf(path) : undefined;
+
 /** The "not active yet" sentences a def says about a file that checks, as warnings: the file stays in effect as written. */
 function notesOf(def: ConfigDef, path: string, written: unknown): readonly ConfigIssue[] {
   try {
@@ -164,7 +168,7 @@ export function evaluateConfig(input: EvaluateInput): EvaluatedConfig {
     // judged even with no defaults: `after` is `undefined`, so a deletion can be a loosening (K5)
     // What a def holds for an agent is asked of a deletion nobody acknowledged too: a removed guard (a hook, a rule) is a loosening.
     const sentences = [
-      ...judgeLoosening(def, previous.value, defaults),
+      ...judgeLoosening(def, previous.value, defaults, looseningNameOf(def, path)),
       ...heldForAgentsSentences(def, path, previous.value, undefined),
     ];
     if (sentences.length > 0)
@@ -185,7 +189,7 @@ export function evaluateConfig(input: EvaluateInput): EvaluatedConfig {
     // that a def holds for an agent (`heldForAgents`: a program that would start in every new ferret): the owner's own writes
     // and a plugin's own are acknowledged, so a text that reaches here unacknowledged is a hand edit, a copy, or an agent's.
     const sentences = [
-      ...judgeLoosening(def, previous?.value, checked.value),
+      ...judgeLoosening(def, previous?.value, checked.value, looseningNameOf(def, path)),
       ...heldForAgentsSentences(def, path, previous?.value, checked.value),
       ...addedSecretReferenceSentences(previous?.value, checked.value),
     ];
