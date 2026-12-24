@@ -84,7 +84,7 @@ points etc"_). Change it there and here together.
 
 The last line below says where a block draws, and it agrees with the surface table in
 [fy-render.md](fy-render.md#where-a-block-renders-and-where-it-cannot): a chat message and that ferret's Queue panel
-(closed, top-level fences). The agenda lends no `fy-render` door, a task's own text has no fence reading, and the
+(closed, top-level fences). The agenda and a task's own text draw the other parts but lend no `fy-render` door (the block stays code there), and the
 Board, PR text and the standalone All-queues page show a block as code.
 
 ````text

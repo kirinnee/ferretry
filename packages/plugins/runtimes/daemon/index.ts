@@ -700,6 +700,7 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
         }),
         organizationType,
         lastModel: async ferret => (await ctx.needs.ferrets.launchFacts(ferret))?.model,
+        warn: message => ctx.kernel.log.warn(message),
         unpublished: {
           needsItsModels: async (login, kind) => {
             const view = await ctx.needs.logins.get(login as LoginId);

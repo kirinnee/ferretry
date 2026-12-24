@@ -66,6 +66,7 @@ neither run nor listed there is an error.
 | `a-hosted-app-origin`       | the hosted app's origin has one owner and every build route asks one script for it                                                                                                                                                                                                                |
 | `a-try-instance`            | the try-build switch is set by the try build and by no release, preview, nix or CI route                                                                                                                                                                                                          |
 | `a-bun-deps-hash`           | `nix/bun-deps.hashes.d/` has a file for the current Bun install inputs, so a missing hash fails in seconds, not in the Nix build                                                                                                                                                                  |
+| `a-devshell-inputs`         | the files the devshell is built from (one list, `scripts/local/devshell-source.sh`) are everything it depends on                                                                                                                                                                                  |
 | `a-release-guards`          | only main can tag, publish a release, touch Casks/ or run semantic-release; the preview deploys from rebuild/preview alone                                                                                                                                                                        |
 | `a-pages-config`            | the PWA build and the Pages deployment publish the same directory                                                                                                                                                                                                                                 |
 | `a-relay-config`            | relay code, bindings, discovery and deployment configuration agree                                                                                                                                                                                                                                |
@@ -166,7 +167,7 @@ Agents rebase their own branch before every push (owner, 2026-11-16). `a-pre-pus
 the push unless `git merge-base --is-ancestor origin/<base> <pushed sha>` holds, and says:
 
 ```text
-<branch> is behind <base>: rebase onto origin/<base> first (or merge it on a shared branch). Set FY_ALLOW_BEHIND_PUSH=1 to push anyway.
+<branch> is behind <base>: bring it up to date first: rebase if this branch was never pushed, otherwise merge origin/<base> in. Set FY_ALLOW_BEHIND_PUSH=1 to push anyway.
 ```
 
 - **Branch and commit** are the push's DESTINATION (`refs/heads/<branch>`) and the pushed sha, so `git push origin <sha>:refs/heads/<branch>` is gated like a branch push.
@@ -311,6 +312,22 @@ public by accident. It runs in four places, because a commit made by plumbing (`
   a line over 20000 characters, and a home file that is too large, binary or unreadable. A refusal about a message or a ref name says
   `commit-message:<line>`, `tag-message:<line>` or `ref-name <n>`, never the text or the name.
 - **A home folder that cannot be read** (for example `~/.claude/hooks`) is named: `not compared: <folder> (cannot be read)`.
+- **Names of logins and runtimes (a warning, never red):** the names of the logins and runtimes of both homes (`~/.ferretry/config` and
+  `~/.ferretry5/config`, `logins/` and `runtimes/`: the file name and its `label:` field (the name a person typed; `LoginFileSchema` and
+  `RuntimeFileSchema` hold it) or `name:`, nothing else; a label may hold spaces, `@`, `+` and `·`; a file named like a credential is not read) are read at run time. An added line, a file name or a message line that holds one as a whole word (4 letters or more) prints
+  `<path>:<line> holds the name of one of your logins or runtimes: is it a made-up one?` — never the name — and goes on. A name that stands
+  in the newest base tree is an ordinary word of the product: it does not warn and a path under it is shown as it is. A name that does not stand there is
+  never printed: a path that holds it reads `a file whose name holds one of your logins or runtimes #<n>` (the printed escape names it `#<n>` too). **A picture cannot be read**: it is said as
+  `not compared`, and for a picture the text that was drawn counts, so the scene's data is what is looked at. Test data uses made-up names.
+- **Key-shaped text (a warning, never red):** an added line of a scene, fixture, test or doc (paths under `tests/`, `fixtures/`, `scenes/`,
+  `docs/`, `realworld/`, `*.test.*`, `*.md`) that holds a usual key beginning (`sk-`, `ghp_`, `xoxb-`, `AKIA`, a JWT) or a run of 32 or more
+  mixed letters, digits, `-` and `_` (not hex, not an ordinary word) whose own text does not say `example`, `fake` or `not-a-key` (the mark must be in the key: `api.example.com` elsewhere on
+  the line says nothing about it) prints
+  `<path>:<line> holds text shaped like a key or token…` — place only, never the text. A pretend key reads `sk-example-not-a-key`; **a real one: stop, do not push, replace the key.** It does not look at `src/`, config files or
+  commit messages (declared gap). What it
+  adds to gitleaks: `server-commit.sh` already REFUSES real shapes (gitleaks' default rules, before anything leaves); this warns at commit and
+  push time, and also for a made-up key that is not marked pretend, so a stand-in is never mistaken for a real one by the next reader. A line
+  gitleaks refused never gets here (it stops first), a line that copies a home file is red already, and lines the base already has do not count.
 - **No files at all** (another person's computer, CI, a server): passes silently. Some files unreadable: `not compared: <file>`
   and it goes on. None of the files that exist readable: it refuses (exit 2), because it compared nothing.
 - **A false alarm:** change the line. If it really is the repo's own text, the lead decides, and
@@ -318,7 +335,8 @@ public by accident. It runs in four places, because a commit made by plumbing (`
   change and a message file the id is the staged tree) lets exactly that line through for that commit (the output says so). An entry
   names its commit, so it ends by itself: exported in a shell, it lets nothing of a later commit through. There is no switch for
   everything and nothing is stored. A ref name cannot be let through: change the name.
-- **Declared gaps:** a changed or shortened sentence passes (it catches copies, not paraphrases). `git push` with several refs at
+- **Declared gaps:** a changed or shortened sentence passes (it catches copies, not paraphrases). A name written as one word
+  (`zebrafishMain` for the label `Zebrafish Main`) is not seen: words are told apart by a space, `-`, `_` or `.`, never by a capital. `git push` with several refs at
   once (two branches, `--follow-tags`): pre-commit hands a `pre-push` hook only the **first** ref, so the generated pre-push launcher
   (`nix/git-hooks.nix`) reads git's ref lines itself and, only when there is more than one, runs `no-home-content.sh --push <remote>` over
   all of them (120 s limit; a guard that refuses or does not finish refuses the push) before pre-commit gets the same lines. A usual push
