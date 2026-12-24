@@ -3,10 +3,13 @@
  * with its answer controls. Another ferret's asks are never read here — only this ferret's board is.
  *
  * With the Agenda plugin on, Agenda draws the ferret's asks (its line above the composer and its tab), so this view draws
- * nothing: the owner never sees two copies. It draws nothing too while there is nothing to answer.
+ * nothing of asks: the owner never sees two copies. It draws nothing too while there is nothing to answer.
  *
  * It leaves out the ask a ferret's wait on a permission prompt or a harness dialog raised: the chat has that card already
  * (the harness's own), and a second one saying the same is noise. The Inbox keeps it.
+ *
+ * "Rules you gave" (`RulesPanel`) is the ferret's standing rules from the owner: drawn here with Agenda on AND off, because a rule
+ * is not an ask and Agenda does not draw it; it draws nothing while there are none.
  */
 import { useAppHook, useHarnessPromptCards } from '@ferretry/app';
 import { AGENDA_PLUGIN, AGENDA_PROVIDES } from './agenda-on.ts';
@@ -19,6 +22,7 @@ import {
   type ShownHarnessCards,
 } from '../../../contract/v2/index.ts';
 import type { WaitingAsk } from './asks-model.ts';
+import { RulesPanel } from './rules-panel.tsx';
 import { useAsks } from './use-asks.ts';
 
 export interface FerretAsksPanelProps {
@@ -31,8 +35,12 @@ export function FerretAsksPanel({ client, daemon, ferret }: FerretAsksPanelProps
   const agendaOn = useAppHook(daemon, AGENDA_PROVIDES, AGENDA_PLUGIN) !== undefined;
   // The harness's own cards actually shown in this chat right now (its plugin reports them).
   const cards = useHarnessPromptCards(ferret);
-  if (agendaOn) return null;
-  return <Waiting cards={cards} client={client} ferret={ferret} />;
+  return (
+    <>
+      <RulesPanel client={client} ferret={ferret} />
+      {agendaOn ? null : <Waiting cards={cards} client={client} ferret={ferret} />}
+    </>
+  );
 }
 
 function Waiting({

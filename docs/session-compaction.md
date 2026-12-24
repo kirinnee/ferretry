@@ -51,3 +51,6 @@ text (glyphs included) of a live Claude Code 2.1.28x pane while it compacted; th
 frame are filler. The bar-less Claude frame and the Codex frame are reconstructions of the documented
 shapes. If a harness version changes its wording, the tests will not notice; capture a real frame and add
 it before trusting a new version.
+
+The page `fy agenda all` hands over after a compaction also holds the owner's rules first (`docs/agenda.md`, "The owner's rules a
+ferret keeps"): they are never the part the 8 KB limit cuts, and a daemon without the route gives the page as it was.

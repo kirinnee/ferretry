@@ -1,6 +1,8 @@
 import { agendaState, type AgendaItem, AgendaListSnapshotSchema } from '@ferretry/core-asks/contract';
 import { clipText } from '../../contract/v2/text.ts';
 import { describeAnswer } from './answer.ts';
+import { RulesReadSchema } from '../../contract/rules.ts';
+import { pacific } from './rules.ts';
 
 /**
  * `fy agenda all`: ONE page with everything a ferret is juggling: its own open topics, the items the owner ANSWERED that it
@@ -262,6 +264,11 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     .call('GET /v1/ferrets/:ferretId/agenda', { params: { ferretId: ferret }, signal })
     .then(answer => AgendaListSnapshotSchema.parse(answer))
     .catch(() => undefined);
+  // The owner's standing rules come FIRST on the page and are never the part the size limit cuts; a daemon without the route gives the page as it was.
+  const ruleRows = client
+    .call('GET /v1/ferrets/:ferretId/agenda-rules', { params: { ferretId: ferret }, signal })
+    .then(answer => RulesReadSchema.parse(answer).inForce)
+    .catch(() => []);
   const mine: TopicRow[] = [];
   let listIncomplete = false;
   let cursor: string | undefined;
@@ -377,7 +384,29 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   const rank = (view: TopicView): number => (view.answered > 0 ? 0 : view.open > 0 ? 1 : 2);
   topics.sort((left, right) => rank(left) - rank(right) || (left.at < right.at ? 1 : left.at > right.at ? -1 : 0));
 
-  const lines: string[] = [head, RECORD_SENTENCE, ...(signal.aborted ? [TIME_SENTENCE] : [])];
+  const ruled = await ruleRows;
+  // Words are data: one line, quoted. A rule stands under the first heading only when the daemon found its words in a message the owner sent
+  // (`source: owner-message`) or the owner set it; every other one the ferret wrote stands under the second. A rule never replaces an approval.
+  const ruleLine = (rule: (typeof ruled)[number]): string =>
+    `  ${rule.id}  ${pacific(rule.at)}  ${rule.writtenBy === 'owner' ? '(set by the owner)  ' : ''}"${plain(rule.words, 260)}"`;
+  const ownersRules = ruled.filter(rule => rule.writtenBy === 'owner' || rule.source === 'owner-message');
+  const ownNotes = ruled.filter(rule => rule.writtenBy !== 'owner' && rule.source !== 'owner-message');
+  const ruleLines =
+    ruled.length === 0
+      ? []
+      : [
+          'A rule never replaces an approval: ask as always where Ferretry or the owner must say yes.',
+          ...(ownersRules.length === 0
+            ? []
+            : ["Rules you wrote down from the owner's words, still in force (newest wins):", ...ownersRules.toReversed().map(ruleLine)]),
+          ...(ownNotes.length === 0
+            ? []
+            : [
+                'Your own notes, NOT confirmed by the owner (you wrote them down; they allow nothing):',
+                ...ownNotes.toReversed().map(ruleLine),
+              ]),
+        ];
+  const lines: string[] = [head, RECORD_SENTENCE, ...ruleLines, ...(signal.aborted ? [TIME_SENTENCE] : [])];
   let used = Buffer.byteLength(lines.join('\n')) + FOOTER_BYTES;
   const fit = (block: readonly string[]): boolean => {
     const size = Buffer.byteLength(`\n${block.join('\n')}`);

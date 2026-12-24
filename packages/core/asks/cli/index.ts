@@ -10,6 +10,7 @@ import { itemVerbs } from './lib/item-verbs.ts';
 import { readVerb } from './lib/verb-flags.ts';
 import { composeNoticeRequest } from './lib/notify.ts';
 import { RequestsController } from './lib/requests.ts';
+import { RulesController } from './lib/rules.ts';
 import { TopicsController } from './lib/topics.ts';
 
 const text = (value: string | boolean | readonly string[] | undefined): string | undefined =>
@@ -94,6 +95,11 @@ export default implementCli(manifest, {
       } catch {
         return false;
       }
+    };
+    /** `fy agenda rule …`: a ferret keeps its own rules, so these run inside one (`FY_SESSION_ID`). */
+    const ruleVerb = (run: (c: RulesController, invocation: VerbInvocation) => Promise<void>) => async (invocation: VerbInvocation) => {
+      if (ferret === undefined) return failed('rules belong to a ferret: run this inside the ferret that was given them');
+      return await sentence(() => new RulesController(client as never, io, ferret))(run)(invocation);
     };
     const word = (invocation: VerbInvocation, name: string): string | undefined => text(invocation.options[name]);
     return {
@@ -199,6 +205,10 @@ export default implementCli(manifest, {
             )(invocation);
           return await putOld(invocation);
         },
+        'agenda rule add <words...>': ruleVerb((c, v) => c.add(v.args.join(' '))),
+        'agenda rule replace <id> <words...>': ruleVerb((c, v) => c.replace(v.args[0] as string, v.args.slice(1).join(' '))),
+        'agenda rule drop <id>': ruleVerb((c, v) => c.drop(v.args[0] as string)),
+        'agenda rules': ruleVerb((c, v) => c.list(v.options.all === true)),
         'agenda all': async () => {
           const own = text(ctx.env?.FY_SESSION_ID);
           if (own === undefined)
