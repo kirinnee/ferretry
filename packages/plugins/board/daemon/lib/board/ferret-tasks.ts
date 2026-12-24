@@ -20,7 +20,7 @@
  * already has its focus task, and a start refused earlier leaves no task behind. **A board failure never
  * fails a start**: the session starts, and what could not be done is said (`notes`) instead.
  */
-import { taskTitleFor, deriveTaskTitle } from './task-title.ts';
+import { deriveTaskTitle, NEW_WORK_TITLE, taskTitleFor } from './task-title.ts';
 import {
   type BoardProjectId,
   type Task,
@@ -154,6 +154,8 @@ const normalisedTitle = (title: string): string =>
 export interface StartedFerret {
   readonly ferret: string;
   readonly name?: string | undefined;
+  /** The title the ferret itself was started with (`--name`): the owner's or the lead's own words for the work. */
+  readonly title?: string | undefined;
   /** The brief as given; a `fy new`'s is its delegation's. */
   readonly brief: string;
   /** The starting ferret (`config.parent`); absent when the owner started it. */
@@ -179,11 +181,12 @@ export const taskTitle = (name: string | undefined, brief: string): string =>
   (name === undefined ? null : deriveTaskTitle(name)) ?? taskTitleFor(brief, 'Task');
 
 /**
- * The title a task is BORN with when a session starts with no task of its own named: what the brief says, else "New work". A ferret's
- * name (what the start event carries as `name`) is its callsign, never a title: the owner reads a title as the work, and a callsign told him
- * nothing about it ("Approve the plan: Maelee"). The lead names the task properly later.
+ * The title a task is BORN with when a session starts with no task of its own named: the title the ferret was started with (`--name`),
+ * else what the brief says, else "New work". A ferret's name (what the start event carries as `name`) is its callsign, never a title: the
+ * owner reads a title as the work, and a callsign told him nothing about it ("Approve the plan: Maelee"). The lead names the task properly later.
  */
-export const bornTitle = (brief: string): string => deriveTaskTitle(brief) ?? 'New work';
+export const bornTitle = (brief: string, title?: string): string =>
+  (title === undefined ? null : deriveTaskTitle(title)) ?? deriveTaskTitle(brief) ?? NEW_WORK_TITLE;
 
 /** A brief as a task's ask: verbatim, cut only at the field's limit. */
 export const askOf = (text: string, source: string): TaskMessage => ({ text: clip(text, MAX_ASK_LENGTH), source });
@@ -469,7 +472,7 @@ export class FerretTasks {
       const task = await this.ports.board.spawn(
         id,
         startRequest({
-          title: bornTitle(brief),
+          title: bornTitle(brief, start.title),
           brief,
           ask: askOf(
             brief,

@@ -112,6 +112,20 @@ describe('AsksSpecAsks', () => {
     should(agenda.context).containEql('The spec of &F2');
   });
 
+  it('should name the yes by the first words of the plan’s goal while the task is still called "New work"', async () => {
+    const { raised, adapter } = view();
+
+    await adapter.approval({
+      task: { id: 'F2', title: 'New work' } as never,
+      topic: TOPIC,
+      version: 1,
+      intent: 'Give slugify a maximum length that never cuts a word in half.',
+      reasons: [],
+    });
+
+    should((raised[0] as Raised).input.agenda.title).equal('Approve the plan: Give Slugify Maximum Length');
+  });
+
   it('should say the yes of a spec in words the owner reads, with the longest title and many reasons', async () => {
     const { raised, adapter } = view();
     const reasons = ['his idea', 'it crosses a bound', 'a new decision', 'it is hard to undo'];

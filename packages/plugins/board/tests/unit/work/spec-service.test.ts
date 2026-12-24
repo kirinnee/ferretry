@@ -523,6 +523,67 @@ describe('SpecService.approve', () => {
       should(world.raised.autonomy.map(each => each.topic.id)).deepEqual(['A7']);
     });
 
+    it('should count the first plan whatever became of its task: finished long ago, its yes still makes the next one the second', async () => {
+      const record = triage();
+      const yes = { via: 'owner' as const, by: 'owner', at: '2026-12-01T00:00:00.000Z' };
+      const world = workWorld(
+        [
+          { ...atSpec(record, {}, { topic: TOPIC, stage: 'done', spec: stored1(spec(record), 1, yes as never) }), id: F1 },
+          { ...waiting(record, {}, { topic: TOPIC }), id: F2 },
+        ],
+        topicOf(),
+      );
+
+      await world.spec.approve(F2, { version: 1 }, OWNER);
+
+      should(world.raised.autonomy.map(each => each.topic.id)).deepEqual(['A7']);
+    });
+
+    it('should never be asked on the project’s standing approvals topic: a word there would hold for every plan of the project', async () => {
+      const record = triage();
+      const standing = { ferret: 'board', id: 'A900' } as const;
+      const world = workWorld(
+        [waiting(record, {}, { topic: standing }), { ...waiting(record, {}, { topic: standing }), id: F2 }],
+        { topics: { A900: { autonomy: undefined, pinned: [] } } },
+      );
+
+      await world.spec.approve(F1, { version: 1 }, OWNER);
+      await world.spec.approve(F2, { version: 1 }, OWNER);
+
+      should(world.raised.autonomy).have.length(0);
+    });
+
+    it('should read a word given on the standing topic before this rule as "ask", and close the question still open there', async () => {
+      const record = triage();
+      const standing = { ferret: 'board', id: 'A900' } as const;
+      const world = workWorld(
+        [
+          { ...atSpec(record, { askedBy: 'agent' }, { topic: standing, spec: stored1(spec(record)) }), id: F1 },
+          { ...atSpec(record, { askedBy: 'agent' }, { topic: standing, spec: stored1(spec(record)) }), id: F2 },
+        ],
+        { topics: { A900: { autonomy: 'own', pinned: [] } } },
+      );
+
+      // A ferret's plan on the standing topic still comes to the owner, though 'own' is stored there.
+      await world.spec.write(F1, { markdown: spec(record) }, LEAD);
+      should(world.raised.approvals).have.length(1);
+      await world.spec.approve(F1, { version: 1 }, OWNER);
+      should(world.raised.withdrawn).containEql('autonomy:A900');
+    });
+
+    it('should not be asked again when its agenda was raised already, in any state', async () => {
+      const world = twoPlans();
+      await world.spec.approve(F1, { version: 1 }, OWNER);
+      await world.spec.approve(F2, { version: 1 }, OWNER);
+      should(world.raised.autonomy).have.length(1);
+      // The owner closed it without a pick: a later yes finds the old agenda and raises nothing.
+      world.raised.autonomy.length = 0;
+      const record = triage();
+      const third = { ...waiting(record, {}, { topic: TOPIC }), id: 'F3' as never };
+      await world.spec.approve(third.id, { version: 1 }, OWNER).catch(() => undefined);
+      should(world.raised.autonomy).have.length(0);
+    });
+
     it('should never be asked again once the topic has a word', async () => {
       const world = twoPlans('own');
 
