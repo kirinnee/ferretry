@@ -819,6 +819,61 @@ describe('a rewrite that changes words and adds a question (read 2, block 2)', (
     // A pick that cannot be kept says so and asks again; it never claims his words are gone while they stand below.
     expect(text(root, '[data-item-questions-changed]')).toContain('Please answer it again.');
     expect(text(root, '[data-item-questions-changed]')).not.toContain('is gone');
+    // He answers it again: the request goes, and no empty line is left behind.
+    const again = [...root.querySelectorAll<HTMLElement>('[data-section="photos"] button')].find(each =>
+      each.textContent?.includes('No'),
+    );
+    await interact(() => again?.click());
+    await spin();
+    expect(text(root, '[data-item-count]')).toBe('1 of 3 answered');
+    expect(root.querySelector('[data-item-questions-changed]')).toBeNull();
+  });
+
+  it('a pick whose question was taken out is not asked for again: it says it is not asked any more', async () => {
+    const owner = {};
+    const three = (withPhotos: boolean) =>
+      roundOf(
+        {
+          type: 'long-form',
+          need: 'Answer if you wish.',
+          leftOut: [],
+          tabs: [],
+          sections: [
+            ...(withPhotos ? [{ id: 'photos', title: 'Old photos', body: '' }] : []),
+            { id: 'story', title: 'Your story', body: 'Tell it.' },
+          ],
+          ticks: { round: 1, done: {} },
+        },
+        {
+          type: 'form',
+          fields: [
+            ...(withPhotos ? [{ id: 'photos', type: 'yesno', label: 'Delete them all?' }] : []),
+            { id: 'story', type: 'text', label: 'Your story' },
+          ],
+        },
+      );
+    const { root } = await draw(three(true), { owner });
+    const yes = [...root.querySelectorAll<HTMLElement>('[data-section="photos"] button')].find(each =>
+      each.textContent?.includes('Yes'),
+    );
+    await interact(() => yes?.click());
+    await spin();
+    await rerender(
+      <ItemParts
+        daemon="fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        disabled={false}
+        onAnswer={() => {}}
+        onTick={async () => {}}
+        owner={owner}
+        pressed={null}
+        read={three(false)}
+        renderTopicTab={() => null}
+      />,
+    );
+    const said = text(root, '[data-item-questions-changed]');
+    expect(said).toContain('Old photos');
+    expect(said).toContain('not asked any more');
+    expect(said).not.toContain('answer it again');
   });
 });
 
