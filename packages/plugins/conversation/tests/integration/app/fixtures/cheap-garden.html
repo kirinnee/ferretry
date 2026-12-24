@@ -1,0 +1,307 @@
+<!-- fy face 1 -->
+<title>Ferret garden</title>
+<style>
+  .garden {
+    height: 100%;
+    background: var(--bg);
+    color: var(--fg);
+  }
+  .garden svg {
+    display: block;
+    width: 100%;
+  }
+  .sky0 { stop-color: #8fd3ff; }
+  .sky1 { stop-color: #e4f5ff; }
+  .grass0 { stop-color: #8fd36a; }
+  .grass1 { stop-color: #62ad4b; }
+  .dark .sky0 { stop-color: #0d1530; }
+  .dark .sky1 { stop-color: #33437a; }
+  .dark .grass0 { stop-color: #2a5a3c; }
+  .dark .grass1 { stop-color: #1d3d2a; }
+  .tuft { fill: none; stroke: #4c9a3c; stroke-width: 2px; stroke-linecap: round; opacity: 0.6; }
+  .dark .tuft { stroke: #3f8a55; opacity: 0.55; }
+  .hill { fill: #7fc97a; }
+  .hill2 { fill: #96d68a; }
+  .dark .hill { fill: #234a38; }
+  .dark .hill2 { fill: #2b5a44; }
+  .fence { fill: #f6f1e6; }
+  .dark .fence { fill: #56667a; }
+  .trunk { fill: #7a5636; }
+  .leaf { fill: #4f9d4e; }
+  .leaf2 { fill: #66b45f; }
+  .dark .trunk { fill: #4a3626; }
+  .dark .leaf { fill: #24523a; }
+  .dark .leaf2 { fill: #2d6347; }
+  .mound { fill: #9b6b43; }
+  .hole { fill: #2a1d16; }
+  .dark .mound { fill: #5a3f2b; }
+  .sun { fill: #ffd84d; }
+  .glow { fill: #fff2a8; opacity: 0.45; }
+  .dark .sun { fill: #f3f1d6; }
+  .dark .glow { fill: #cfd6ff; opacity: 0.2; }
+  .cloud { fill: #ffffff; opacity: 0.85; }
+  .dark .cloud { opacity: 0.1; }
+  .shadow { fill: #000000; opacity: 0.22; }
+  .pill { fill: var(--surface); stroke: var(--border); }
+  .pill-text { fill: var(--fg); font-size: 13px; font-weight: 700; }
+  .legend { fill: var(--fg-soft); font-size: 11px; }
+  .quiet { fill: var(--fg); font-size: 16px; font-weight: 600; text-anchor: middle; }
+  .ferret { cursor: pointer; }
+  .hit { stroke: transparent; stroke-width: 3px; }
+  .ferret:focus-visible .hit { stroke: var(--accent); }
+  .label-box { fill: var(--surface); stroke: var(--border); }
+  .ferret:hover .label-box { fill: var(--surface-2); }
+  .label { fill: var(--fg); font-size: 11px; font-weight: 700; text-anchor: middle; }
+  .dot { fill: var(--muted); }
+  .working .dot { fill: var(--ok); }
+  .needs-you .dot { fill: var(--warn); }
+  .stopped .dot { fill: var(--faint); }
+  .stopped { opacity: 0.6; }
+  .bubble { fill: var(--surface); stroke: var(--warn); stroke-width: 2px; }
+  .bubble-text { fill: var(--fg); font-size: 12px; font-weight: 700; text-anchor: middle; }
+  .badge { fill: var(--warn); }
+  .badge-text { fill: var(--bg); font-size: 14px; font-weight: 800; text-anchor: middle; }
+  .bob, .breathe, .arm, .zzz, .pulse, .hop, .spray {
+    transform-box: fill-box;
+  }
+  .bob { animation: bob 0.35s ease-in-out infinite alternate; }
+  .breathe { transform-origin: 50% 100%; animation: breathe 2.8s ease-in-out infinite alternate; }
+  .arm { transform-origin: 0% 100%; animation: wave 0.45s ease-in-out infinite alternate; }
+  .zzz { animation: float 2.6s ease-in-out infinite; }
+  .pulse { transform-origin: 50% 50%; animation: pulse 0.7s ease-in-out infinite alternate; }
+  .hop { animation: hop 0.8s ease-in-out infinite alternate; }
+  .spray { animation: spray 0.7s ease-out infinite; }
+  .still * { animation: none; }
+  @keyframes bob {
+    from { transform: translateY(0); }
+    to { transform: translateY(-3px); }
+  }
+  @keyframes breathe {
+    from { transform: scaleY(1); }
+    to { transform: scaleY(1.07); }
+  }
+  @keyframes wave {
+    from { transform: rotate(-16deg); }
+    to { transform: rotate(16deg); }
+  }
+  @keyframes float {
+    from { transform: translateY(0); opacity: 0; }
+    50% { opacity: 1; }
+    to { transform: translateY(-10px); opacity: 0; }
+  }
+  @keyframes pulse {
+    from { transform: scale(1); }
+    to { transform: scale(1.2); }
+  }
+  @keyframes hop {
+    from { transform: translateY(0); }
+    to { transform: translateY(-5px); }
+  }
+  @keyframes spray {
+    from { transform: translate(0, 0); opacity: 1; }
+    to { transform: translate(-12px, -14px); opacity: 0; }
+  }
+</style>
+<script type="fy/face">
+  // A garden seen from the side. Each ferret is a small SVG drawing with a posture for its state: a working one runs and digs,
+  // a sleeping one lies curled, a waiting one sits, and one that needs the person comes to the front, waves and asks.
+  const FUR = [['#c9a27a', '#f1e2c8'], ['#8a6a50', '#d8c3a5'], ['#d8cfc0', '#fff7ea'], ['#6f6a73', '#cfc9d3'], ['#b98b5e', '#ecd2ac'], ['#a8785a', '#e8c9a8']];
+  const MASK = '#3a2d2b';
+  const LEGEND = 'digging: working · asleep: idle · waving: needs you';
+  const [, setStep] = state('step', 0);
+  every(4, () => setStep(n => n + 1));
+
+  const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
+  // A number from 0 to 1 that is the same for the same seed, and spreads evenly.
+  const scatter = seed => Math.abs((Math.sin(seed * 127.1 + 311.7) * 43758.5453) % 1);
+  // A name is text, never markup.
+  const esc = text => String(text).replace(/[&<>"]/gu, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+  // The head, seen from the side or the front: mask over the eyes, snout, ear.
+  const head = (x, y, fur, cream, closed) => `
+    <circle cx="${x}" cy="${y}" r="10" fill="${fur}"/>
+    <circle cx="${x - 5}" cy="${y - 9}" r="3.4" fill="${fur}"/>
+    <ellipse cx="${x + 4}" cy="${y + 4}" rx="6" ry="4.5" fill="${cream}"/>
+    <ellipse cx="${x + 2}" cy="${y - 1}" rx="7.5" ry="3.8" fill="${MASK}"/>
+    ${closed ? `<path d="M${x + 1} ${y - 1} q2.5 2.5 5 0" fill="none" stroke="#f4ead8" stroke-width="1.6" stroke-linecap="round"/>` : `<circle cx="${x + 4}" cy="${y - 1.5}" r="1.5" fill="#fff8e8"/>`}
+    <circle cx="${x + 9}" cy="${y + 3}" r="1.7" fill="${MASK}"/>`;
+
+  const runner = (fur, cream) => `
+    <ellipse class="shadow" cx="0" cy="2" rx="28" ry="5"/>
+    <g class="bob">
+      <path d="M-24 -15 C-42 -18 -48 -30 -41 -39" fill="none" stroke="${fur}" stroke-width="6" stroke-linecap="round"/>
+      <path d="M-16 -10 v10 M-6 -10 v10 M12 -10 v10 M21 -10 v10" stroke="${MASK}" stroke-width="5" stroke-linecap="round"/>
+      <ellipse cx="-2" cy="-16" rx="27" ry="10" fill="${fur}"/>
+      <ellipse cx="0" cy="-12" rx="20" ry="4.5" fill="${cream}"/>
+      ${head(26, -20, fur, cream, false)}
+    </g>
+    <circle class="spray" cx="-24" cy="-2" r="2.4" fill="#9b6b43"/>
+    <circle class="spray" cx="-30" cy="-4" r="1.8" fill="#b88458" style="animation-delay: -0.3s"/>
+    <circle class="spray" cx="-20" cy="-4" r="1.6" fill="#7a5636" style="animation-delay: -0.5s"/>`;
+
+  const sleeper = (fur, cream) => `
+    <ellipse class="shadow" cx="0" cy="2" rx="26" ry="5"/>
+    <path d="M-20 -8 C-36 -6 -36 -22 -22 -22" fill="none" stroke="${fur}" stroke-width="6" stroke-linecap="round"/>
+    <g class="breathe">
+      <ellipse cx="-2" cy="-11" rx="23" ry="11" fill="${fur}"/>
+      <ellipse cx="2" cy="-6" rx="15" ry="4" fill="${cream}"/>
+    </g>
+    ${head(16, -10, fur, cream, true)}
+    <text class="zzz label" x="24" y="-26" style="fill: var(--fg-soft)">z</text>`;
+
+  const sitter = (fur, cream, hopping) => `
+    <ellipse class="shadow" cx="0" cy="2" rx="18" ry="4.5"/>
+    <g class="${hopping ? 'hop' : ''}">
+      <path d="M-8 -6 C-26 -4 -30 -22 -20 -30" fill="none" stroke="${fur}" stroke-width="6" stroke-linecap="round"/>
+      <ellipse cx="0" cy="-21" rx="11" ry="19" fill="${fur}"/>
+      <ellipse cx="3" cy="-18" rx="6.5" ry="12" fill="${cream}"/>
+      <path d="M-4 -26 l-2 12 M7 -26 l2 12" stroke="${fur}" stroke-width="5" stroke-linecap="round"/>
+      ${head(3, -46, fur, cream, false)}
+    </g>`;
+
+  const waver = (fur, cream) => `
+    <ellipse class="shadow" cx="0" cy="2" rx="18" ry="4.5"/>
+    <path d="M-8 -6 C-26 -4 -30 -22 -20 -30" fill="none" stroke="${fur}" stroke-width="6" stroke-linecap="round"/>
+    <ellipse cx="0" cy="-21" rx="11" ry="19" fill="${fur}"/>
+    <ellipse cx="3" cy="-18" rx="6.5" ry="12" fill="${cream}"/>
+    <path d="M-4 -26 l-2 12" stroke="${fur}" stroke-width="5" stroke-linecap="round"/>
+    <path class="arm" d="M8 -30 Q22 -42 20 -62" fill="none" stroke="${fur}" stroke-width="6" stroke-linecap="round"/>
+    ${head(3, -46, fur, cream, false)}`;
+
+  const POSE = {
+    working: runner,
+    idle: sleeper,
+    stopped: sleeper,
+    waits: (fur, cream) => sitter(fur, cream, false),
+    starting: (fur, cream) => sitter(fur, cream, true),
+    'needs-you': waver,
+  };
+
+  face(({ ferrets, needsYou, width, height, dark, still }) => {
+    const [step] = state('step', 0);
+    const w = Math.max(width, 300);
+    const h = Math.max(height, 300);
+    const waving = ferrets.filter(f => f.state === 'needs-you');
+    const rest = ferrets.filter(f => f.state !== 'needs-you');
+    const SKY = Math.round(clamp(h * 0.27, 120, 170));
+    const frontCols = Math.max(1, Math.floor(w / 130));
+    const frontRows = Math.ceil(waving.length / frontCols);
+    const frontSize = w >= 900 ? 1.6 : 1.25;
+    const pitch = Math.round(frontSize * 160);
+    const frontZone = frontRows * pitch;
+    const maxCols = Math.max(2, Math.floor(w / 90));
+    const room = Math.max(150, h - SKY - 56 - frontZone);
+    const cols = clamp(Math.round(Math.sqrt((rest.length * w) / room)), 1, maxCols);
+    const rows = Math.ceil(rest.length / cols);
+    const cellW = w / cols;
+    const cellH = rows === 0 ? 120 : clamp(room / rows, 104, 190);
+    const H = Math.round(Math.max(h, SKY + 56 + rows * cellH + frontZone + 12));
+    const gridTop = SKY + 56 + Math.max(0, (H - SKY - 56 - frontZone - rows * cellH) / 2);
+    const sc = clamp(Math.min(cellW / 92, cellH / 104), 0.7, 1.7);
+
+    const label = f => {
+      const name = esc(f.name.length > 11 ? `${f.name.slice(0, 10)}…` : f.name);
+      const box = Math.round((f.name.length > 11 ? 11 : f.name.length) * 6.6 + 26);
+      return `<rect class="label-box" x="${-box / 2}" y="8" width="${box}" height="20" rx="10"/>
+        <circle class="dot" cx="${-box / 2 + 11}" cy="18" r="4"/>
+        <text class="label" x="6" y="22">${name}</text>`;
+    };
+
+    const draw = (f, home, ground, size, towards) => {
+      const [fur, cream] = FUR[f.id % FUR.length];
+      const moves = f.state === 'working' || f.state === 'starting' || f.state === 'waits';
+      const slack = Math.min(110, Math.max(0, cellW / 2 - 52));
+      const aim = home + (moves ? (steady(`${f.name}${step}x`) - 0.5) * 2 * slack : 0);
+      const x = glide(`x${f.id}`, aim, 3.6);
+      const y = glide(`y${f.id}`, ground, 2.4);
+      const way = aim > x + 1 ? 1 : aim < x - 1 ? -1 : towards;
+      const delay = (steady(`${f.name}d`) * 1.4).toFixed(2);
+      const sign =
+        f.state === 'needs-you'
+          ? `<g transform="translate(0 ${Math.round(-82 * size)})">
+               <rect class="bubble" x="-44" y="-30" width="88" height="26" rx="13"/>
+               <path class="bubble" d="M-6 -4 l6 9 l6 -9"/>
+               <text class="bubble-text" x="0" y="-12">I need you!</text>
+             </g>
+             <g class="pulse" transform="translate(30 ${Math.round(-94 * size)})">
+               <circle class="badge" r="11"/><text class="badge-text" y="5">!</text>
+             </g>`
+          : '';
+      return `<g class="ferret ${f.state}" data-open="${f.id}" role="button" tabindex="0"
+          aria-label="${esc(f.name)}, ${f.state}, ${f.minutes} minutes" transform="translate(${Math.round(x)} ${Math.round(y)})">
+        <rect class="hit" x="-46" y="${Math.round(-90 * size)}" width="92" height="${Math.round(90 * size + 32)}" rx="12" fill="#000000" fill-opacity="0"/>
+        <g transform="scale(${(way * size).toFixed(2)} ${size.toFixed(2)})" style="animation-delay: -${delay}s">${POSE[f.state](fur, cream)}</g>
+        ${sign}
+        ${label(f)}
+      </g>`;
+    };
+
+    const garden = rest
+      .map((f, at) => {
+        const col = at % cols;
+        const home = cellW * (col + 0.5);
+        const ground = gridTop + Math.floor(at / cols) * cellH + cellH * 0.6;
+        return draw(f, home, ground, sc, home < w / 2 ? 1 : -1);
+      })
+      .join('');
+    const front = waving
+      .map((f, at) => {
+        const inRow = Math.min(frontCols, waving.length - Math.floor(at / frontCols) * frontCols);
+        const home = (w / inRow) * ((at % frontCols) + 0.5);
+        const ground = H - frontZone + Math.floor(at / frontCols) * pitch + pitch - 50;
+        return draw(f, home, ground, frontSize, 1);
+      })
+      .join('');
+
+    // Tufts of grass, one path: a few dozen small arcs that stay where they are.
+    let tufts = '';
+    for (let at = 0; at < Math.min(60, Math.round((w * (H - SKY)) / 9000)); at += 1) {
+      const tx = Math.round(scatter(at * 2 + 1) * (w - 20)) + 10;
+      const ty = SKY + 40 + Math.round(scatter(at * 2 + 2) * (H - SKY - 60));
+      tufts += `M${tx} ${ty} q-3 -8 -6 -10 M${tx} ${ty} q0 -9 1 -13 M${tx} ${ty} q3 -8 6 -10 `;
+    }
+    const posts = [];
+    for (let px = 6; px < w; px += 22) posts.push(`M${px} ${SKY - 6} v34 h9 v-34 z`);
+    const count = needsYou === 0 ? 'All quiet' : `${needsYou} ${needsYou === 1 ? 'needs' : 'need'} you`;
+    const countBox = Math.round(count.length * 7.4 + 36);
+
+    return `<main class="garden ${dark ? 'dark' : ''} ${still ? 'still' : ''}">
+      <svg viewBox="0 0 ${w} ${H}" style="height: ${H}px" role="group" aria-label="A garden of ferrets">
+        <defs>
+          <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop class="sky0" offset="0"/><stop class="sky1" offset="1"/></linearGradient>
+          <linearGradient id="grass" x1="0" y1="0" x2="0" y2="1"><stop class="grass0" offset="0"/><stop class="grass1" offset="1"/></linearGradient>
+        </defs>
+        <rect x="0" y="0" width="${w}" height="${SKY + 10}" fill="url(#sky)"/>
+        <circle class="glow" cx="${Math.round(w * 0.78)}" cy="48" r="38"/>
+        <circle class="sun" cx="${Math.round(w * 0.78)}" cy="48" r="20"/>
+        <g class="cloud"><ellipse cx="${Math.round(w * 0.2)}" cy="66" rx="34" ry="11"/><ellipse cx="${Math.round(w * 0.2) + 20}" cy="58" rx="24" ry="12"/></g>
+        <g class="cloud"><ellipse cx="${Math.round(w * 0.5)}" cy="40" rx="28" ry="9"/><ellipse cx="${Math.round(w * 0.5) - 16}" cy="35" rx="18" ry="9"/></g>
+        <path class="hill2" d="M0 ${SKY - 6} Q${w * 0.25} ${SKY - 50} ${w * 0.5} ${SKY - 14} T${w} ${SKY - 20} V${SKY + 14} H0 z"/>
+        <path class="hill" d="M0 ${SKY} Q${w * 0.3} ${SKY - 28} ${w * 0.62} ${SKY - 4} T${w} ${SKY - 2} V${SKY + 14} H0 z"/>
+        <path class="fence" d="${posts.join(' ')}"/>
+        <rect class="fence" x="0" y="${SKY + 4}" width="${w}" height="5"/>
+        <rect class="fence" x="0" y="${SKY + 17}" width="${w}" height="5"/>
+        <rect x="0" y="${SKY + 28}" width="${w}" height="${H - SKY - 28}" fill="url(#grass)"/>
+        <path class="tuft" d="${tufts}"/>
+        <rect class="trunk" x="${Math.round(w * 0.88) - 6}" y="${SKY - 40}" width="12" height="62"/>
+        <circle class="leaf" cx="${Math.round(w * 0.88)}" cy="${SKY - 56}" r="30"/>
+        <circle class="leaf2" cx="${Math.round(w * 0.88) - 22}" cy="${SKY - 40}" r="22"/>
+        <circle class="leaf2" cx="${Math.round(w * 0.88) + 22}" cy="${SKY - 38}" r="22"/>
+        <ellipse class="mound" cx="${Math.round(w * 0.1)}" cy="${SKY + 32}" rx="46" ry="14"/>
+        <ellipse class="hole" cx="${Math.round(w * 0.1)}" cy="${SKY + 30}" rx="17" ry="8"/>
+        <circle cx="${Math.round(w * 0.3)}" cy="${SKY + 70}" r="3" fill="#ff8fb1"/>
+        <circle cx="${Math.round(w * 0.62)}" cy="${SKY + 62}" r="3" fill="#ffe066"/>
+        <circle cx="${Math.round(w * 0.74)}" cy="${SKY + 84}" r="3" fill="#ffffff"/>
+        <circle cx="${Math.round(w * 0.45)}" cy="${SKY + 96}" r="3" fill="#ff8fb1"/>
+        <rect class="pill" x="10" y="10" width="${countBox}" height="28" rx="14"/>
+        <circle class="badge" cx="26" cy="24" r="6"/>
+        <text class="pill-text" x="38" y="29">${count}</text>
+        <rect class="pill" x="10" y="46" width="${LEGEND.length * 5.6 + 20}" height="22" rx="11"/>
+        <text class="legend" x="20" y="61">${LEGEND}</text>
+        ${ferrets.length === 0 ? `<text class="quiet" x="${w / 2}" y="${SKY + 90}">No ferrets yet. Start one and it moves in here.</text>` : ''}
+        ${garden}
+        ${front}
+      </svg>
+    </main>`;
+  });
+</script>
