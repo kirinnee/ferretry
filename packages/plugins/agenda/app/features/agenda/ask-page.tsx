@@ -33,9 +33,16 @@ import { AGENDA_CONVERSATION_SLOT, type AgendaConversationSlotProps } from '../.
 import { useAgendaReferenceFacts } from '../../hooks/use-agenda-reference-facts.ts';
 import { useAsk } from '../../hooks/use-ask.ts';
 import { useAskTabs } from '../../hooks/use-ask-tabs.ts';
-import { useKept } from '../../hooks/use-kept.ts';
+import { forgetKept, useKept } from '../../hooks/use-kept.ts';
 import { agendaReferenceSurface } from '../../lib/agenda-references.ts';
-import { type AgendaRound, type AgendaRoundReply, answerAgendaRound, roundMatch } from '../../lib/agenda-round.ts';
+import {
+  type AgendaRound,
+  type AgendaRoundReply,
+  answerAgendaRound,
+  readAgendaRound,
+  roundMatch,
+} from '../../lib/agenda-round.ts';
+import { asksForWords, CHANGE_HELD, changeOpenKey, changeWordsKey, closedSentence } from '../../lib/change-words.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { mayHaveArrived } from '../../lib/agenda-call.ts';
 import { useAgendaLinks } from '../../lib/agenda-links.ts';
@@ -87,9 +94,9 @@ import { DeckReporter } from '../deck/deck-reporter.tsx';
 import type { AskDeckSeam, LaterAct } from '../deck/deck-seam.ts';
 import { AgendaRoundForm, AgendaRoundWords, roundChoices, roundIsOpen, useAgendaRound } from './agenda-round.tsx';
 import { AskHead } from './ask-head.tsx';
+import { ChangeWords } from './change-words.tsx';
 import { type AskChoice, AskNeed } from './ask-need.tsx';
 import { askFormFor, askFromOf } from './ask-renderers.tsx';
-import { forgetKept } from '../../hooks/use-kept.ts';
 import { currentRound, itemDraftKey, itemPageOf } from '../../lib/item-page.ts';
 import { ItemRound } from './item/item-round.tsx';
 import { AskSection } from './ask-section.tsx';
@@ -201,6 +208,22 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     persist: true,
   });
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
+  /** The words typed in the box under Change (the Board's plan and spec question): kept on this device, so a reload brings the box back as it was. */
+  const changeKey = changeWordsKey(runtime.connection.daemonId, id);
+  const [changeWords, setChangeWords] = useKept<string>(runtime.store, changeKey, { persist: true });
+  /** Whether the box was left open or closed, kept beside the words: a cancelled box stays closed after a reload, an open one comes back open. */
+  const openKey = changeOpenKey(runtime.connection.daemonId, id);
+  const [openFlag, setOpenFlag] = useKept<string>(runtime.store, openKey, { persist: true });
+  const changeOpen = openFlag === 'open' || (openFlag === '' && changeWords !== '');
+  const setChangeOpen = (now: boolean): void => setOpenFlag(() => (now ? 'open' : 'closed'));
+  /** The caret goes into the box only when Change was pressed on this page, never after a reload. */
+  const [changeFocus, setChangeFocus] = useState(false);
+  /** A pick pressed while the box under Change holds words: it waits for the owner's word (Send anyway, or back to the words). */
+  const [changeHeld, setChangeHeld] = useState<{ readonly etag: string; readonly reply: AgendaRoundReply } | null>(
+    null,
+  );
+  /** The round of a send whose arrival is not known (a broken line): a later refusal as answered may be this device's own answer. */
+  const maybeSent = useRef<string | null>(null);
   /** This page saw the item open: a block that shows later was brought about by the item closing under the owner. */
   const sawItOpen = useRef(false);
   /** A line about the composer: what to type first, or that a reply went. */
@@ -453,11 +476,23 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       setHint(HOLDS_MORE);
       return;
     }
+    // Words typed under Change are never lost unsaid: a pick that cannot carry them waits and asks.
+    if (
+      !without &&
+      changeOpen &&
+      changeWords.trim() !== '' &&
+      !(reply.type === 'choice' && asksForWords({ raiser: subject?.raiser }, reply.choice))
+    ) {
+      setHint(null);
+      setChangeHeld({ etag: held.etag, reply });
+      return;
+    }
     if (words() !== '' && !without) {
       setHint(null);
       setHeldPick({ etag: held.etag, reply });
       return;
     }
+    setChangeHeld(null);
     setHeldPick(null);
     // A to-do's "Mark all as done" took the deck's lock when it was pressed (it waits for its ticks first): that lock is this send's.
     if (!deckHeld.current && deck?.onSending(id) === false) return;
@@ -471,6 +506,14 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       // The machine has TAKEN it: what was kept on this device for this round goes now, before the page leaves (an effect of a closing page may never run).
       forgetKept(runtime.store, itemDraftKey(daemon, id, currentRound(held)));
       forgetKept(runtime.store, `${daemon}/${held.id}/form/${held.agenda.rounds.length}`);
+      // Only a Change takes the words with it; any other pick leaves them, and the closed page shows them as not sent.
+      if (reply.type === 'choice' && asksForWords({ raiser: subject?.raiser }, reply.choice)) {
+        forgetKept(runtime.store, changeKey);
+        forgetKept(runtime.store, openKey);
+        setChangeWords(() => '');
+        setOpenFlag(() => '');
+      }
+      maybeSent.current = null;
       setPhase({ kind: 'sent', maybe: false });
       reload();
       setRoundTurn(turn => turn + 1);
@@ -482,15 +525,42 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       }
     } catch (failure) {
       // A refusal says its status; a line that broke without one leaves nobody knowing whether the machine took it.
+      if (mayHaveArrived(failure)) maybeSent.current = held.id;
       if (mayHaveArrived(failure)) deck?.onUnknown(id);
       else deck?.onRefused(id);
       // Nothing is in flight any more: the same button can be pressed again, and the round is read afresh (a stale etag is why a reply is refused).
       setPressed(null);
-      setPhase({ kind: 'refused', message: wordsOf(failure) });
+      // Another device answered first: its answer is said in the option's own words (never an id), read again from the round.
+      let message = wordsOf(failure);
+      if ((failure as { readonly code?: unknown } | null)?.code === 'closed') {
+        const again = await readAgendaRound(runtime.client, held.id).catch(() => undefined);
+        message = closedSentence(again, maybeSent.current === held.id);
+      }
+      setPhase({ kind: 'refused', message });
       setRoundTurn(turn => turn + 1);
     } finally {
       giving.current = false;
     }
+  };
+  /** Change on the Board's question: the box opens in place; the words already in the message box move into it, and no question comes. */
+  const openChange = (): void => {
+    if (composer()?.holdsMore?.() === true) {
+      setHint(HOLDS_MORE);
+      return;
+    }
+    // Words wait in the page's own box and in the ferret's message box: both move in (own first), then both are empty.
+    const typed = [text.trim(), composer()?.draft().trim() ?? ''].filter(part => part !== '').join('\n\n');
+    if (typed !== '') {
+      setChangeWords(held => [held.trim(), typed].filter(part => part !== '').join('\n\n'));
+      composer()?.replaceDraft('', { focus: false });
+      setText(() => '');
+      setTypedWords(false);
+      setDraftIs(() => '');
+    }
+    setHint(null);
+    setHeldPick(null);
+    setChangeFocus(true);
+    setChangeOpen(true);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
     // A menu drawn over the page still bubbles its keys here (a portal): they are the menu's.
@@ -572,7 +642,8 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
         ? []
         : roundChoices(readyRound, reply => {
             // In a deck a round's own Later carries a time too (the deck's default), never the daemon's 14 days.
-            if (reply.type === 'choice' && reply.choice === match?.yes) {
+            if (reply.type === 'choice' && asksForWords(subject, reply.choice)) openChange();
+            else if (reply.type === 'choice' && reply.choice === match?.yes) {
               // The button is off until the word is right; the word goes with this one pick and nowhere else.
               if (confirmTyped.trim() === match.text) void choose(readyRound, { ...reply, match: match.text });
             } else if (reply.type !== 'later') void choose(readyRound, reply);
@@ -680,8 +751,41 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     ) : undefined;
   // Nothing is replied to a held change, so no "After you reply" line.
   const after = heldChange ? undefined : readyRound?.agenda.rounds.at(-1)?.after;
+  const changeShown =
+    changeOpen &&
+    open &&
+    readyRound !== undefined &&
+    roundIsOpen(readyRound) &&
+    readyRound.action.type === 'choice' &&
+    readyRound.action.options.some(option => asksForWords(subject, option.id));
   const note = (
     <>
+      {changeShown ? (
+        <ChangeWords
+          disabled={!sendable}
+          focusOnOpen={changeFocus}
+          id={`${daemon}/${id}`}
+          messageWords={typedWords || text.trim() !== ''}
+          // Cancel closes the box and keeps the words: Change again shows them, and nothing the owner typed is thrown away in one press.
+          onCancel={() => {
+            setChangeHeld(null);
+            setChangeOpen(false);
+          }}
+          onSend={typed =>
+            void choose(
+              readyRound,
+              typed === '' ? { type: 'choice', choice: 'change' } : { type: 'choice', choice: 'change', text: typed },
+              true,
+            )
+          }
+          onWords={typed => {
+            setChangeHeld(null);
+            setChangeWords(() => typed);
+          }}
+          sending={sending}
+          words={changeWords}
+        />
+      ) : null}
       {inWords !== undefined && !ownBox && sendable ? (
         asking ? (
           <p className="fy-ask-page__line" data-ask-asking="" role="status">
@@ -708,6 +812,29 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
           value={text}
         />
       ) : null}
+      {changeHeld === null ||
+      !open ||
+      readyRound === undefined ||
+      readyRound.etag !== changeHeld.etag ||
+      !changeOpen ||
+      changeWords.trim() === '' ? null : (
+        <p className="fy-ask-page__line" data-ask-change-held="" role="status">
+          {CHANGE_HELD}{' '}
+          <Button
+            busy={sending}
+            disabled={!sendable || !roundIsOpen(readyRound)}
+            onClick={() => void choose(readyRound, changeHeld.reply, true)}
+            size="sm"
+            type="button"
+            variant="quiet"
+          >
+            Send anyway
+          </Button>{' '}
+          <Button onClick={() => setChangeHeld(null)} size="sm" type="button" variant="quiet">
+            Back to the words
+          </Button>
+        </p>
+      )}
       {heldPick === null || !open || readyRound?.etag !== heldPick.etag ? null : (
         <p className="fy-ask-page__line" data-ask-held="" role="status">
           This pick cannot carry the words in the message box. Send them first, or{' '}

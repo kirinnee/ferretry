@@ -15,6 +15,7 @@ import type { AskRow } from '../../contract/index.ts';
 import { type AgendaCall, agendaCall, requestIdHeaders } from './agenda-call.ts';
 import { AGENDA_ANSWER, AGENDA_ONE } from './agenda-wire.ts';
 import { actsOnAnswer } from './answer-acts.ts';
+import { asksForWords } from './change-words.ts';
 import { isHeldChange } from './held-change.ts';
 
 /** What a row's answer button stood for when it was drawn. */
@@ -52,7 +53,9 @@ export const agendaInPlace = (row: AskRow, shown: ShownRound | undefined): { rea
   row.waiting === 'owner' &&
   shown !== undefined &&
   actsOnAnswer(row) &&
-  !isHeldChange(row)
+  !isHeldChange(row) &&
+  // Change on the Board's plan question needs words: one press on a row never sends it, the row opens the item.
+  !(shown.type === 'choice' && asksForWords(row, shown.recommended))
     ? { label: shown.type === 'got-it' ? 'Got it' : 'Use default' }
     : undefined;
 
