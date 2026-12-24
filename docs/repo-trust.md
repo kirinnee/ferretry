@@ -87,7 +87,7 @@ tightens: `allow` is untouched (a one-slash allow stays without effect in a ferr
 a folder name with a backslash or a control sign, where such a rule is really there, refuses the start with a sentence naming the rule. Only `Read` and
 `Edit` rules take a path (measured: `Write`, `NotebookEdit`, `MultiEdit`, `Glob` and `Grep` rules block nothing); `sandbox.filesystem` was not measured.
 
-**Joining the files.** Live, Claude reads each settings file on its own; the pin joins them into one file, and (measured, real Claude 2.1.327) that
+**Joining the files.** Live, Claude reads each settings file on its own; the pin joins them into one file, and (measured, real Claude 2.1.327 and 2.1.353) that
 changes three things, so the pin settles them first: (1) an exception rule (`Read(!private/open.txt)`, `Edit(!...)`, in any spelling of the path)
 opens only what its OWN file denies live, but joined it opens what another file denies, so when two or more documents hold deny or ask rules (of
 any tool), the exception rules of every document are left out — with one such document the pin is exactly what live is. The one case that
@@ -96,9 +96,13 @@ becomes stricter than live is a file with its own deny plus exception beside a s
 no more than its length). (3) A value of the wrong shape in one file replaces the other file's value (a `sandbox` or `env` that is no object,
 a `deny` that is no list: the other file's own is lost) or stops Claude making any call (a `model` that is no text, a `permissions`, `deny`,
 `ask` or `allow` of the wrong shape, a hook group or handler of the wrong shape: a `matcher` or `if` that is no text, a `timeout` that is no
-number, a command handler without a text `command`), so it is left out of the pin: at every depth, a value that is no object never replaces an
-object and one that is no list never replaces a list, and the fields Claude checks are checked as it checks them. Where live skips a hook of the
-wrong shape the pin leaves exactly it out (measured); a prompt, agent or http handler and an unknown handler type stay as they are, and so does
+number, a handler of a type that is none of command, http, mcp_tool, prompt and agent, or one without the text its type needs: `command`, `url`, `server` and
+`tool`, `prompt`; a `timeout` of 0 or below, which live skips too), so it is left out of the pin: at every depth, a value that is no object never replaces an
+object and one that is no list never replaces a list (only a file's own keys count: a key named `__proto__` is an ordinary key), and the fields
+whose shape is known are checked on their own, also when no other file holds them: `env`, `sandbox`, `sandbox.filesystem` and `sandbox.network` are
+objects, `sandbox.filesystem.denyRead` and `denyWrite` and `permissions.additionalDirectories` are lists of text, so a broken one — alone, or in a lower
+file — neither stops the launch nor pushes out the real one of a higher file. The fields Claude checks are checked as it checks them. Where live skips a hook of the
+wrong shape the pin leaves exactly it out (measured); a good handler of each of the five types stays as it is, and so does
 a rule text Claude skips by itself (measured on 2.1.327 and 2.1.353: a malformed or lower-case rule, `Bash(:*)`, `(x)`, an escaped or plain bracket
 changes nothing). A document that lost anything for its shape does not carry its `allow` either. What a person is shown and approves is of the
 files as they are. Whatever is left out is said to the ferret (the start instruction) and in one log line, by file name, a number and a fixed
@@ -240,7 +244,7 @@ surfaces above. The in-tree engines' instruction/skill text remains outside the 
 - **Codex hooks the owner would want.** There is no way yet to give a ferret a repository's Codex hook: Ferretry would have to write
   the hook's trust hash. Until then it never runs.
 - **Rules in a folder above the ferret's** are not read (they are untrusted for Codex), so they are not gated either.
-- **Claude 2.1.327 is the measured version.** The sources and the pin were measured on it; another version is another measurement.
+- **Claude 2.1.327 is the measured version, and the pin rows were repeated on 2.1.353.** The sources were measured on 2.1.327; another version is another measurement.
 
 ## Kiro's repository surface
 

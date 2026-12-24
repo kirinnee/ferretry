@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { leftOutSentences, settled } from '../../../daemon/lib/repo-files/pin-settle.ts';
+import { leftOutSentences, type PinLeftOut, settled } from '../../../daemon/lib/repo-files/pin-settle.ts';
 
 /**
  * The pin joins the repository's settings files into ONE file (docs/repo-trust.md â€º The pin). MEASURED with the real Claude (2.1.327): joined,
@@ -197,9 +197,69 @@ describe('an odd value is left out of the pin (it would replace the other fileâ€
     expect(JSON.stringify(result.leftOut)).not.toContain('list');
   });
 
-  test('an object or list replaces nothing when no earlier file holds one: a scalar there is the fileâ€™s own business', () => {
-    const lone = { env: 5, sandbox: null, zz: 'x' };
+  test('a nested wipe under a key of the repository says "a setting": the key appears nowhere in what is said', () => {
+    const first = { MY_SECRET_KEY: { a: {}, list: [1] } };
+    const second = { MY_SECRET_KEY: { a: null, list: 'x' } };
+    const result = settled(items(first, second));
+    expect(result.documents[1]).toEqual({ MY_SECRET_KEY: {} });
+    expect(result.leftOut?.invalid).toEqual([{ file: 'b.local.json', field: 'a setting' }]);
+    const said = leftOutSentences(result.leftOut as PinLeftOut).join(' ');
+    expect(said).not.toContain('MY_SECRET_KEY');
+    expect(said).not.toContain('list');
+  });
+
+  test('a scalar where no earlier file holds an object is that fileâ€™s own business, but a known shape is checked on its own', () => {
+    const lone = { zz: 'x', other: null };
     expect(settled(items(lone)).documents[0]).toBe(lone);
+    const broken = settled(items({ permissions: { deny: [D] }, env: 5, sandbox: null }));
+    expect(broken.documents[0]).toEqual({ permissions: { deny: [D] } });
+    expect(broken.leftOut?.invalid).toEqual([
+      { file: 'a.json', field: 'a setting' },
+      { file: 'a.json', field: 'a setting' },
+    ]);
+  });
+
+  test.each([
+    ['a sandbox that is a list', { sandbox: [] }, {}],
+    ['a sandbox.filesystem that is a list', { sandbox: { filesystem: [] } }, { sandbox: {} }],
+    ['a sandbox.network that is a list', { sandbox: { network: [] } }, { sandbox: {} }],
+    ['a denyRead that is an object', { sandbox: { filesystem: { denyRead: {} } } }, { sandbox: { filesystem: {} } }],
+    [
+      'a denyWrite with a non-text entry',
+      { sandbox: { filesystem: { denyWrite: ['/a', 3] } } },
+      { sandbox: { filesystem: {} } },
+    ],
+    ['an env that is a list', { env: [] }, {}],
+  ])('a broken known shape is left out, alone: %s', (_name, value, expected) => {
+    const result = settled(items(value));
+    expect(result.documents[0]).toEqual(expected);
+    expect(result.leftOut?.invalid).toEqual([{ file: 'a.json', field: 'a setting' }]);
+  });
+
+  test('a broken value in the LOWER file never pushes out the real one of the higher file', () => {
+    const real = {
+      sandbox: { enabled: true, filesystem: { denyRead: ['/a'] }, network: { allowedDomains: ['x'] } },
+      env: { A: '1' },
+    };
+    const lower = { sandbox: [], env: [] };
+    const higher = settled(items(lower, real));
+    expect(higher.documents[1]).toBe(real);
+    const lowerFs = settled(items({ sandbox: { filesystem: [], network: [] } }, real));
+    expect(lowerFs.documents[1]).toBe(real);
+    const lowerDeny = settled(items({ sandbox: { filesystem: { denyRead: {} } } }, real));
+    expect(lowerDeny.documents[1]).toBe(real);
+  });
+
+  test('a key named __proto__ or constructor is an ordinary key: it never counts as an earlier value and never changes a prototype', () => {
+    const first = JSON.parse('{"__proto__": {"sandbox": []}, "constructor": {"a": []}}') as Record<string, unknown>;
+    const second = JSON.parse('{"sandbox": {"enabled": true}, "constructor": {"a": ["x"]}}') as Record<string, unknown>;
+    const result = settled(items(first, second));
+    expect(result.documents[1]).toEqual(second);
+    expect(result.leftOut).toBeUndefined();
+    const own = JSON.parse('{"__proto__": {"x": 1}}') as Record<string, unknown>;
+    const after = settled(items(own, own)).documents[1] as Record<string, unknown>;
+    expect(Object.hasOwn(after, '__proto__')).toBe(true);
+    expect(Object.getPrototypeOf(after)).toBe(Object.prototype);
   });
 
   test('a value that replaces an earlier SCALAR with an object or a list is left alone', () => {
@@ -217,6 +277,20 @@ describe('an odd value is left out of the pin (it would replace the other fileâ€
     ['a command that is no text', { PreToolUse: [{ hooks: [{ type: 'command', command: 7 }] }] }],
     ['an if that is no text', { PreToolUse: [{ hooks: [{ type: 'command', command: 'x', if: 3 }] }] }],
     ['a timeout that is no number', { PreToolUse: [{ hooks: [{ type: 'command', command: 'x', timeout: 'a' }] }] }],
+    ['a handler of an unknown type', { PreToolUse: [{ hooks: [{ type: 'weird', command: 'x' }] }] }],
+    ['a prompt handler without a prompt', { PreToolUse: [{ hooks: [{ type: 'prompt' }] }] }],
+    ['an agent handler without a prompt', { PreToolUse: [{ hooks: [{ type: 'agent' }] }] }],
+    ['an http handler without a url', { PreToolUse: [{ hooks: [{ type: 'http' }] }] }],
+    ['an mcp_tool handler without a server', { PreToolUse: [{ hooks: [{ type: 'mcp_tool', tool: 't' }] }] }],
+    ['an mcp_tool handler without a tool', { PreToolUse: [{ hooks: [{ type: 'mcp_tool', server: 's' }] }] }],
+    [
+      'a timeout of 0 (live Claude skips the handler)',
+      { PreToolUse: [{ hooks: [{ type: 'command', command: 'x', timeout: 0 }] }] },
+    ],
+    [
+      'a timeout of -1 (live Claude skips the handler)',
+      { PreToolUse: [{ hooks: [{ type: 'command', command: 'x', timeout: -1 }] }] },
+    ],
   ])('a hook of the wrong shape is left out, as one thing: %s', (_name, hooks) => {
     const good = { type: 'command', command: 'echo ok' };
     const result = settled(items({ hooks: { ...hooks, Stop: [{ hooks: [good] }] } }));
@@ -224,6 +298,27 @@ describe('an odd value is left out of the pin (it would replace the other fileâ€
     expect(kept.Stop).toEqual([{ hooks: [good] }]);
     expect(JSON.stringify(kept.PreToolUse ?? [])).not.toMatch(/"x"|\b7\b|"type":5/u);
     expect(result.leftOut?.invalid).toEqual([{ file: 'a.json', field: 'hooks' }]);
+  });
+
+  test.each([
+    ['command', { type: 'command', command: 'echo ok' }],
+    ['command with args', { type: 'command', command: 'echo', args: ['a', 'b'], timeout: 5, if: 'Read(*)' }],
+    ['http', { type: 'http', url: 'https://example.invalid/hook', headers: { A: 'b' } }],
+    ['mcp_tool', { type: 'mcp_tool', server: 's', tool: 't', input: { a: 1 } }],
+    ['prompt', { type: 'prompt', prompt: 'is this fine?' }],
+    ['agent', { type: 'agent', prompt: 'check it', timeout: 30 }],
+  ])('a good %s handler is carried byte for byte', (_type, handler) => {
+    const document = { hooks: { PreToolUse: [{ matcher: 'Read', hooks: [handler] }] } };
+    const result = settled(items(document));
+    expect(result.documents[0]).toBe(document);
+    expect(JSON.stringify(result.documents[0])).toBe(JSON.stringify(document));
+    expect(result.leftOut).toBeUndefined();
+  });
+
+  test('permissions.additionalDirectories that is no list of text is left out, the rest of permissions stays', () => {
+    const result = settled(items({ permissions: { deny: [D], additionalDirectories: 'x' } }));
+    expect(result.documents[0]).toEqual({ permissions: { deny: [D] } });
+    expect(result.leftOut?.invalid).toEqual([{ file: 'a.json', field: 'permissions.additionalDirectories' }]);
   });
 
   test('a good hook, with matcher, if and timeout, is kept as it is', () => {
