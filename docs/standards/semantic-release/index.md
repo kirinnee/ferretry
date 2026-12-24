@@ -183,6 +183,63 @@ files landed (CD's cask commit, a release stamp), no CI run, and so no Release, 
 releases again from the new head, at most three times. When code landed, that commit's own CI run
 releases it, so this run stops green with a notice rather than ship code no CI run has passed.
 
+## The day 5.0 is merged to `main`
+
+Goal: a Ferretry 4 user notices nothing, and a person who asks for 5.0 gets 5.0. The pieces that hold version 4
+(held channels, the cask `ferretry@5`, no deploy on the merge) are separate pull requests and must be in the 5.0 tree first.
+
+### Steps
+
+| #   | Who          | Step                                                                                                                                                                                                                     |
+| --- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | Owner        | Say "go". From now **nobody else merges to `main`** until step 7 is done.                                                                                                                                                |
+| 2   | Release lead | Cut the branch for `main` from the **head of `rebuild/preview`**. The live app's commit must be an ancestor of it (the app's deploy refuses anything that is not a descendant). Its tree must equal `rebuild/5.0-after`. |
+| 3   | Release lead | `git merge -s ours --no-commit origin/main`, then `git checkout origin/main -- Casks/`, then commit. One **merge** commit: its tree is 5.0's, except `Casks/`, which is exactly `main`'s.                                |
+| 4   | Release lead | Run `scripts/release/merge-check.sh <that commit>`. Every line must say OK. It fetches `origin/main` and `origin/rebuild/5.0-after` itself at that minute and prints the shas it used. Any failure: stop, do not merge.  |
+| 5   | Owner        | Merge it with **"Create a merge commit"**, never a squash (a squash drops the history that makes the live app's commit an ancestor).                                                                                     |
+| 6   | Nobody       | Do not hand-deploy anything. The merge deploys nothing: no Pages workflow, no relay deploy.                                                                                                                              |
+| 7   | Release lead | Wait for the release commit (`release: x.y.z`) to land on `main`. Only then may other merges resume.                                                                                                                     |
+| 8   | Release lead | Look at the five things below.                                                                                                                                                                                           |
+
+Why `Casks/` from `main`: the cask files on the 5.0 tree say 4.291.18 and `main`'s say 4.297.4. Homebrew calls a cask
+outdated when the version is _different_, so old files on `main` would send version 4 users **back** on the next `brew upgrade`.
+
+### What to look at afterwards
+
+1. GitHub's latest release is **not** 5.x (still 4.297.4 until the later switch).
+2. The plain cask `Casks/ferretry.rb` on `main` still says a 4.x version.
+3. `Casks/ferretry@5.rb` is there.
+4. Nothing 5.x was pushed to Gemfury (apt and dnf).
+5. `https://ferretry.pages.dev` still serves 4.297.4.
+
+### The later switch for everybody
+
+One line, in the file builder A's fact lives in (`scripts/release/everyone-major`): `4` to `5`, as a `feat(release):` pull request
+the owner merges. The next release then goes everywhere.
+
+### The hosted relay after the merge
+
+The relay is deployed **by hand only** (a manual run of `relay-hosted.yaml`). A deploy drops every connection once, for version 4 and 5
+alike, and each comes back by itself. By reading, the wire is the same for both versions. One stored name did change: `tunnel:retired:`
+became `tunnel:deleting:`, so a tunnel that was waiting for deletion is forgotten by the new Worker. The second pull request of the
+"nothing deploys" builder makes the Worker read the old name too: **deploy only a commit that has it.** Read, not run.
+
+### The app's signing key
+
+(Facts read with `gh api`, secret names and branch rules only, never values, on 2026-12-24.)
+
+- `pwa-release` (production, `main`): one secret `PWA_RELEASE_SIGNING_KEY`; one allowed branch, `main`.
+- `pwa-release-v5` (the 5.0 app): one secret `PWA_RELEASE_SIGNING_KEY`; one allowed branch, `rebuild/preview`. Its Cloudflare values sit in `pwa-deploy-v5`, also limited to `rebuild/preview`.
+- Both have only a branch rule: no required reviewer, no wait timer, and repository admins can bypass.
+- Neither `main` nor `rebuild/preview` is a protected branch, and the repository has no rulesets. Whoever can push to the one allowed branch can run a job that reads that key.
+- The production deploy job on `main` reads repository-level Cloudflare secrets, not an environment.
+- Production custody would add: a protected branch or ruleset on the allowed branch, a required reviewer on the environment, admins not bypassing, and a key held outside GitHub. Not done today.
+
+### The app's address (owner decision pending)
+
+Today the 5.0 app is at `https://ferretry-v5.pages.dev`. This one paragraph carries the address: if the owner chooses another, change only this paragraph.
+If 5.0 keeps it, the address may only follow releases after 5.0.0, because the app refuses a machine whose core contract differs.
+
 ## Acceptance gate
 
 ```bash
