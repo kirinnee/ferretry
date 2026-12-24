@@ -46,4 +46,41 @@ describe('a callback that outlives its request', () => {
     await later(() => bound?.());
     expect(actor).toBe('ferret');
   });
+
+  test('two flows interleaved: a ferret’s call started in the same moment never borrows the person’s standing, nor the other way', async () => {
+    const order: string[] = [];
+    const seen: Record<string, string | undefined> = {};
+    const standings: Record<string, unknown> = {};
+    const bindings: Record<string, () => void> = {};
+    const start = (name: string, actor: 'owner-viewer' | 'ferret', standing?: unknown): Promise<void> =>
+      runInCall({ actor, ...(standing === undefined ? {} : { standing: standing as never }) }, async () => {
+        // Both requests are in flight together: each yields before and after binding.
+        await Promise.resolve();
+        order.push(`${name}:bind`);
+        bindings[name] = AsyncResource.bind(() => {
+          seen[name] = currentActor();
+          standings[name] = currentStanding();
+        });
+        await new Promise(done => setTimeout(done, 1));
+        order.push(`${name}:done`);
+      });
+    await Promise.all([start('person', 'owner-viewer', { kind: 'device' }), start('ferret', 'ferret')]);
+    // Run the two callbacks in the opposite order, from outside any call, and nested inside each other's call.
+    await later(() => bindings.ferret?.());
+    await runInCall({ actor: 'owner-viewer', standing: { kind: 'device' } as never }, async () => {
+      bindings.ferret?.();
+      expect(currentActor()).toBe('owner-viewer');
+    });
+    await later(() => bindings.person?.());
+    await runInCall({ actor: 'ferret' }, async () => {
+      bindings.person?.();
+      expect(currentActor()).toBe('ferret');
+    });
+    expect(seen.ferret).toBe('ferret');
+    expect(standings.ferret).toBeUndefined();
+    expect(seen.person).toBe('owner-viewer');
+    expect(standings.person).toEqual({ kind: 'device' });
+    expect(order).toContain('person:bind');
+    expect(order).toContain('ferret:bind');
+  });
 });
