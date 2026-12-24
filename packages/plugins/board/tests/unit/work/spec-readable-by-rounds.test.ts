@@ -44,7 +44,7 @@ const TODAY = {
     '- G2: a name in use gets the first free number. Check: a test.',
     'Before it reaches main, a reviewer other than the builder must pass it.',
   ].join('\n'),
-  'Built check': '`bun test`',
+  'Built check': '`bun test` passes, with tests for G1 and G2.',
 };
 
 /** The sections written the way the rounds read them. */
@@ -96,6 +96,27 @@ describe('a make spec the rounds cannot read is refused when it is written', () 
     should(stored(world).work?.spec).equal(undefined);
     should(stored(world).history.some(event => event.type === 'spec-written')).equal(false);
     should(world.raised.approvals).have.length(0);
+  });
+
+  it('should write the form itself: store the plan with the goals numbered and the command a run line, and say so in the history', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record)], { roundsInUse: true });
+
+    await world.spec.write(
+      F1,
+      { markdown: spec(record, { 'Done when': '- a name in use\n- a free name', 'Built check': '`bun test`' }) },
+      LEAD,
+    );
+
+    const stored1 = stored(world).work?.spec?.markdown ?? '';
+    should(stored1).containEql('- G1: a name in use\n- G2: a free name');
+    should(stored1).containEql('- run: `bun test` (proves G1, G2)');
+    // What the owner is asked about is what the rounds read.
+    should(readMakeSpec(stored1).ok).equal(true);
+    const note = stored(world).history.find(event => event.type === 'note');
+    should(note).containEql({ type: 'note' });
+    should(JSON.stringify(note)).containEql('the board put the spec in the form the rounds read');
+    should(world.raised.approvals).have.length(1);
   });
 
   it('should store a spec the rounds read, and ask the owner as before', async () => {

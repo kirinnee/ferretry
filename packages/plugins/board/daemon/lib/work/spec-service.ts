@@ -43,7 +43,7 @@ import {
   specPhaseFacts,
   supersede as planSupersede,
   triageDepth,
-  roundSpecRefusal,
+  readyForRounds,
   validateSpec,
   whoApproves,
   workLaneOfTask,
@@ -196,6 +196,10 @@ const nodeOf = (root: Task, task: Task): TreeNode => ({
   running: task.assignee !== null && task.work?.stage === 'work',
 });
 
+/** The task's note when the Board put the plan in the form: what it did, so the lead knows what the owner is asked to approve. */
+const roundsNote = (changes: readonly string[]): string =>
+  `the board put the spec in the form the rounds read: ${changes.join('; ')}`;
+
 /** The work block without what a change of mind voids: the approval, a live proof, and where it would resume. */
 const voided = ({ proof: _p, resumeTo: _r, ...rest }: WorkBlock): WorkBlock => rest;
 
@@ -223,20 +227,26 @@ export class SpecService {
           `${formatTaskRef(held)} is at ${work.stage}: a spec is written while a task stands at spec; after a yes, a change of mind is \`fy task supersede\``,
         );
       this.requireComplete(work, request.markdown);
-      this.requireReadableByRounds(work, request.markdown);
+      // The plan is put in the form the rounds read BEFORE it is stored: the text the owner approves is the text the rounds read.
+      const rounds = this.shapedForRounds(work, request.markdown);
+      const markdown = rounds.markdown;
       const version = (work.spec?.version ?? 0) + 1;
       // A bound the discovery or an earlier rewrite crossed stays crossed until a yes settles it.
       const next: WorkBlock = {
         ...work,
-        spec: workSpecOf({ version, markdown: request.markdown, boundCrossed: work.spec?.boundCrossed }),
+        spec: workSpecOf({ version, markdown, boundCrossed: work.spec?.boundCrossed }),
       };
-      const decided = await this.decide({ ...held, work: next }, request.markdown);
+      const decided = await this.decide({ ...held, work: next }, markdown);
       const free = decided.approver === 'none';
-      const written = withEvent(
+      const wrote = withEvent(
         { ...held, work: next },
         { type: 'spec-written', version, bytes: next.spec?.bytes ?? 0, approver: decided.approver },
         context,
       );
+      const written =
+        rounds.changes.length === 0
+          ? wrote
+          : withEvent(wrote, { type: 'note', text: roundsNote(rounds.changes).slice(0, 2000) }, context);
       return free ? await this.approved(written, decided, 'none', context) : this.waiting(written, decided, context);
     });
     // A newer version replaces the question about the older one: the owner is asked about the spec that stands.
@@ -365,10 +375,13 @@ export class SpecService {
       );
       if (!planned.ok) throw new BoardError('invalid', planned.error.reason);
       const plan = planned.value;
-      const text = request.markdown ?? old.markdown ?? '';
-      this.requireComplete(work, text);
-      // Only text written now: a plan kept as it was (a change of mind with words only) is not read again.
-      if (request.markdown !== undefined) this.requireReadableByRounds(work, text);
+      this.requireComplete(work, request.markdown ?? old.markdown ?? '');
+      // Only text written now is put in the form: a plan kept as it was (a change of mind with words only) is not read again.
+      const rounds =
+        request.markdown === undefined
+          ? { markdown: old.markdown ?? '', changes: [] as readonly string[] }
+          : this.shapedForRounds(work, request.markdown);
+      const text = rounds.markdown;
       await this.requireNoLoop(held);
       // The old version's build and proof are history now: the new spec stands on none of it.
       const { milestones: earlierMilestones, ...stripped } = voided(work);
@@ -407,6 +420,7 @@ export class SpecService {
         listed.length === 0
           ? 'no unfinished child'
           : `re-triage (keep, move or drop): ${listed.map(each => formatTaskRef({ id: each })).join(', ')}`,
+        rounds.changes.length === 0 ? '' : roundsNote(rounds.changes),
       ]
         .filter(part => part !== '')
         .join('; ');
@@ -621,16 +635,22 @@ export class SpecService {
   }
 
   /**
-   * A make task that rounds will build is refused its spec when the rounds could not read it, ALL faults at once, before anything is
-   * stored or asked of the owner (the rounds refuse the same text with the same words). Left alone: a quick task, another kind, a spec
+   * A make task that rounds will build has its plan put in the form the rounds read (`readyForRounds`) before it is stored or asked of the
+   * owner, and is refused when the rounds still could not read it, ALL faults at once, with the lines to copy (the rounds refuse the same
+   * text with the same words). Left alone: a quick task, another kind, a spec
    * whose one built check is "merged green" (the merge of its pull requests finishes that task, no rounds), and any case where rounds are
    * not in use.
    */
-  private requireReadableByRounds(work: WorkBlock, markdown: string): void {
-    if (this.effects.roundsInUse?.() !== true || work.kind !== 'make' || work.triage?.quick === true) return;
-    if (asksMergedGreen(markdown)) return;
-    const refusal = roundSpecRefusal(markdown);
-    if (refusal !== undefined) throw new BoardError('invalid', refusal);
+  private shapedForRounds(
+    work: WorkBlock,
+    markdown: string,
+  ): { readonly markdown: string; readonly changes: readonly string[] } {
+    if (this.effects.roundsInUse?.() !== true || work.kind !== 'make' || work.triage?.quick === true)
+      return { markdown, changes: [] };
+    if (asksMergedGreen(markdown)) return { markdown, changes: [] };
+    const ready = readyForRounds(markdown);
+    if (ready.refusal !== undefined) throw new BoardError('invalid', ready.refusal);
+    return { markdown: ready.markdown, changes: ready.changes };
   }
 
   /** WHO may say yes: the model's approver, decided from the stored spec. A helper never does. */
