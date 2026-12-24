@@ -1071,29 +1071,31 @@ test where changing the value changes nothing. One proof is "not sure" and gets 
 
 The one place the keys are listed, one key a row, so that work which makes a setting real takes exactly its own row out. The note is made where the last column says; a hold or a confirm page (and `fy config confirm`) shows it too. A value that EQUALS the default says nothing, though it is just as unread: a note names only a value that differs, because only that one promises something.
 
-| File                           | Setting nothing reads                              | Note made in                                                           |
-| ------------------------------ | -------------------------------------------------- | ---------------------------------------------------------------------- |
-| `lessons.yaml`                 | `maxMinersPerRun`                                  | `packages/plugins/lessons/contract/config.ts` (NOT_IN_EFFECT_WORDS)    |
-| `lessons.yaml`                 | `minSpawnGapMinutes`                               | `packages/plugins/lessons/contract/config.ts` (NOT_IN_EFFECT_WORDS)    |
-| `lessons.yaml`                 | enabled (only the status view reads it)            | `packages/plugins/lessons/contract/config.ts` (NOT_IN_EFFECT_WORDS)    |
-| `lessons.yaml`                 | intervalMinutes (only the status view reads it)    | `packages/plugins/lessons/contract/config.ts` (NOT_IN_EFFECT_WORDS)    |
-| `loops.yaml`                   | `usdPerDay`                                        | `packages/plugins/loops/contract/not-in-effect.ts` (MACHINE_DEAD_KEYS) |
-| `loops.yaml`                   | `runsPerDay`                                       | `packages/plugins/loops/contract/not-in-effect.ts` (MACHINE_DEAD_KEYS) |
-| `loops.yaml`                   | `startsPerMinute`                                  | `packages/plugins/loops/contract/not-in-effect.ts` (MACHINE_DEAD_KEYS) |
-| `loops.yaml`                   | `queueMax`                                         | `packages/plugins/loops/contract/not-in-effect.ts` (MACHINE_DEAD_KEYS) |
-| `loop-projects/<project>.yaml` | `run.usd`                                          | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
-| `loop-projects/<project>.yaml` | `perLoop.usdPerDay`                                | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
-| `loop-projects/<project>.yaml` | `perLoop.runsPerDay`                               | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
-| `loop-projects/<project>.yaml` | `perLoop.maxRuns`                                  | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
-| `loop-projects/<project>.yaml` | `perLoop.concurrent`                               | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
-| `loop-projects/<project>.yaml` | `haltAfter`                                        | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
-| `loop-projects/<project>.yaml` | `selfHalt`                                         | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
-| `loop-projects/<project>.yaml` | `usdPerDay`                                        | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
-| `loop-projects/<project>.yaml` | `runsPerDay`                                       | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
-| `packs.yaml`                   | the helper model                                   | `packages/plugins/packs/contract/config.ts:29-42`                      |
-| `packs.yaml`                   | the daily cap                                      | `packages/plugins/packs/contract/config.ts:29-42`                      |
-| `warden.yaml`                  | stopping a ferret's own background jobs to move it | `packages/plugins/warden/contract/wire.ts:291-302`                     |
-| `gate.yaml`                    | `memberUnlockDays`                                 | `packages/core/gate/contract/gate-config.ts:257-266`                   |
+| File                           | Setting nothing reads                                                         | Note made in                                                           |
+| ------------------------------ | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `lessons.yaml`                 | `maxMinersPerRun`                                                             | `packages/plugins/lessons/contract/config.ts` (NOT_IN_EFFECT_WORDS)    |
+| `lessons.yaml`                 | `minSpawnGapMinutes`                                                          | `packages/plugins/lessons/contract/config.ts` (NOT_IN_EFFECT_WORDS)    |
+| `lessons.yaml`                 | enabled (only the status view reads it)                                       | `packages/plugins/lessons/contract/config.ts` (NOT_IN_EFFECT_WORDS)    |
+| `lessons.yaml`                 | intervalMinutes (only the status view reads it)                               | `packages/plugins/lessons/contract/config.ts` (NOT_IN_EFFECT_WORDS)    |
+| `loops.yaml`                   | `usdPerDay`                                                                   | `packages/plugins/loops/contract/not-in-effect.ts` (MACHINE_DEAD_KEYS) |
+| `loops.yaml`                   | `runsPerDay`                                                                  | `packages/plugins/loops/contract/not-in-effect.ts` (MACHINE_DEAD_KEYS) |
+| `loops.yaml`                   | `startsPerMinute`                                                             | `packages/plugins/loops/contract/not-in-effect.ts` (MACHINE_DEAD_KEYS) |
+| `loops.yaml`                   | `queueMax`                                                                    | `packages/plugins/loops/contract/not-in-effect.ts` (MACHINE_DEAD_KEYS) |
+| `loop-projects/<project>.yaml` | `run.usd`                                                                     | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
+| `loop-projects/<project>.yaml` | `perLoop.usdPerDay`                                                           | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
+| `loop-projects/<project>.yaml` | `perLoop.runsPerDay`                                                          | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
+| `loop-projects/<project>.yaml` | `perLoop.maxRuns`                                                             | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
+| `loop-projects/<project>.yaml` | `perLoop.concurrent`                                                          | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
+| `loop-projects/<project>.yaml` | `haltAfter`                                                                   | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
+| `loop-projects/<project>.yaml` | `selfHalt`                                                                    | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
+| `loop-projects/<project>.yaml` | `usdPerDay`                                                                   | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
+| `loop-projects/<project>.yaml` | `runsPerDay`                                                                  | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
+| `packs.yaml`                   | `decision`                                                                    | `packages/plugins/packs/contract/config.ts:29-42`                      |
+| `packs.yaml`                   | `jev.usdPerDay`                                                               | `packages/plugins/packs/contract/config.ts:29-42`                      |
+| `warden.yaml`                  | `autoMove.waitMinutes`                                                        | `packages/plugins/warden/contract/wire.ts:291-302`                     |
+| `warden.yaml`                  | `autoMove.forceStopBackground: true` (the Warden stops no background job)     | `packages/plugins/warden/contract/wire.ts:291-302`                     |
+| `gate.yaml`                    | `security.memberUnlockDays` (the registry reads its own in `registries.yaml`) | `packages/core/gate/contract/gate-config.ts:257-266`                   |
+| `loops/<name>.yaml`            | a loop that is `on` (nothing starts a run from a loop file)                   | the loops plugin notes (PR 4805)                                       |
 
 A launch flag the launch decides itself (a permission flag) is saved and dropped at every start: the sentence of `launchFlagsLoosen` in `packages/plugins/claude-code/contract/launch-flags.ts` and its Codex twin say so.
 

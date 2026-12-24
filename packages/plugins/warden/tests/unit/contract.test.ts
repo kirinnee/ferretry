@@ -61,7 +61,7 @@ describe('warden wire schemas', () => {
     expect(wardenNotes({ autoMove: { forceStopBackground: false } })).toEqual([]);
     expect(wardenNotes({ autoMove: { forceStopBackground: true, waitMinutes: 30 } })).toEqual([
       expect.stringContaining(
-        'waits for background jobs (autoMove.waitMinutes); stopping background jobs (autoMove.forceStopBackground). The Warden',
+        'waits for background jobs (autoMove.waitMinutes); stopping background jobs (autoMove.forceStopBackground). This version does not use them; a later update may, with the values that stand here. The Warden',
       ),
     ]);
     expect(wardenNotes({})).toEqual([]);
