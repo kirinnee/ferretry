@@ -108,7 +108,7 @@ const htmlText = (text: string): string =>
  */
 const nixNote = (tag: string | undefined): string =>
   releaseVersionOfTag(tag) === undefined
-    ? `Before you take a newer build, copy your Ferretry folder: an older build can refuse a database that a newer one has changed. This line stops the daemon, makes the copy, updates and restarts the daemon: <code>${htmlText(nixUpdateWithCopy(nixPackage(tag)))}</code> <a href="https://github.com/kirinnee/ferretry/blob/rebuild/preview/docs/updating.md#${GOING_BACK_ANCHOR}">Going back to an older build</a>.`
+    ? `Before you take a newer build, copy your Ferretry folder: an older build can refuse a database that a newer one has changed. This line stops the daemon, makes the copy, updates and restarts the daemon: <code class="line">${htmlText(nixUpdateWithCopy(nixPackage(tag)))}</code> <a href="https://github.com/kirinnee/ferretry/blob/rebuild/preview/docs/updating.md#${GOING_BACK_ANCHOR}">Going back to an older build</a>.`
     : 'Updates with <code>fy update</code>, no config to edit.';
 
 /**

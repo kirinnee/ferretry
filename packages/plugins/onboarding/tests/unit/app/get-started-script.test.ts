@@ -272,10 +272,13 @@ describe('the stamped page', () => {
     // The entry name is the attribute of the install line.
     const entry = /nix profile install \S+#(\w+)/u.exec(commands(preview).join('\n'))?.[1] ?? '';
     expect(entry).not.toBe('');
-    const line = decode(/<code>([\s\S]*?)<\/code>/u.exec(note)?.[1] ?? '');
+    const line = decode(/<code[^>]*>([\s\S]*?)<\/code>/u.exec(note)?.[1] ?? '');
     expect(line).toBe(nixUpdateWithCopy(entry));
     expect(line.endsWith(` update ${entry}`)).toBe(true);
-    const prose = note.replace(/<code>[\s\S]*?<\/code>/u, '');
+    // The long line wraps: it carries the class the page styles to wrap (a nowrap code of this length is cut off at the page edge).
+    expect(note).toContain('<code class="line">');
+    expect(source).toMatch(/\.note code\.line\s*\{[^}]*white-space:\s*normal[^}]*overflow-wrap:\s*anywhere/u);
+    const prose = note.replace(/<code[^>]*>[\s\S]*?<\/code>/u, '');
     expect(prose).not.toMatch(/rollback/iu);
     expect(prose).not.toMatch(/go back, run/iu);
     expect(prose).not.toContain('install line again');
