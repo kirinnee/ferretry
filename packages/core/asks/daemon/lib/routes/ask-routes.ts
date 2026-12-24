@@ -65,6 +65,8 @@ export interface AskRouteContext {
   readonly reach: FerretReach;
   /** The near check on a ferret's add. On unless a rig that raises one item many times says `false`. */
   readonly near?: boolean;
+  /** `done --result` on an agenda (an object, not an old-kind item): the Topics part writes the Got it through its one door. */
+  readonly finishAgenda?: (ref: never, result: string, meta: { requestId: string; by: string }) => Promise<unknown>;
 }
 
 /** The kinds that ask the owner something: a bare done on one nobody answered is refused. */
@@ -586,7 +588,9 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
         // The ferret that raised it finishes it: the result and a Got it, never a quiet close.
         if (!own)
           throw new NoEffectError(403, 'only the ferret that raised an item finishes it with --result', 'forbidden');
-        await service.finish(ref, request.result, meta);
+        if (target.kind === 'agenda' && ctx.finishAgenda !== undefined)
+          await ctx.finishAgenda(ref, request.result, meta);
+        else await service.finish(ref, request.result, meta);
       } else if (own) {
         // A bare done on a question nobody answered is not a finish: it says what came out, or why it is withdrawn. A finished item
         // waits for the owner's Got it, so a retry of done never removes it.
