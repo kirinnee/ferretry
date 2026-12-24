@@ -97,7 +97,7 @@ const DIR = process.env.RIG_DIR ?? '/tmp/money-rig';
 
   // The app and a paired Chrome with a virtual passkey.
   const site = serveSite(built.files);
-  const siteOrigin = `http://127.0.0.1:${site.server.port}`;
+  const siteOrigin = `http://127.0.0.1:${site.port}`;
   const minted = await w.call('POST', '/v1/pair/code', {});
   const body = minted.json() as { code: string; pairUrl?: string };
   const fields = new Map(
