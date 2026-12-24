@@ -386,7 +386,7 @@ export function AnalyticsOverviewPage({
     // Compared HERE, not inside the updater (React may run that later, and a new number would be taken for "nothing new"). `computedAt`
     // differs on every read and is not a change.
     const changed = lastCosts.current === undefined || !sameAnswer(lastCosts.current, read);
-    if (changed) setCosts(read);
+    if (changed) setCostsState(read);
     return changed;
   }, [readCosts, requestCost, setCosts]);
   useEffect(() => {
