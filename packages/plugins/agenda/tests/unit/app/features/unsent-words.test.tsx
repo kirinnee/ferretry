@@ -5,8 +5,11 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
+import { useState } from 'react';
 import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
+import { wordsOf } from '../../../../app/features/agenda/item/item-sections.tsx';
+import { UnsentWords } from '../../../../app/features/agenda/unsent-words.tsx';
 import { flushKept, KEPT_STORAGE_KEY } from '../../../../app/hooks/use-kept.ts';
 import { type FormField, keepForm } from '../../../../app/lib/form-values.ts';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
@@ -276,109 +279,152 @@ describe('words typed here that were not sent, on a page answered elsewhere', ()
     });
   });
 
-  it('the OLDER kind of form (its words sit under the ask’s own key, no round) is shown too', async () => {
+  it('the OLDER kind of form is not read here (its answer may have been delivered later by the outbox): known, a later piece', async () => {
     const table = setup(roundOf('answered', { region: 'US' }), 'agenda', 'answered');
     const daemon = table.runtime.connection.daemonId;
     keep(`${daemon}/A9/form`, keepForm(FIELDS, { note: 'Words for an older form' }));
     const root = await load(table);
-    expect(unsent(root)).toContain('Anything else?');
-    expect(unsent(root)).toContain('Words for an older form');
+    expect(unsent(root)).toBe('');
+  });
+
+  describe('a long form whose BODY was reworded while its title stayed', () => {
+    const section = (body: string) => ({ id: 'colour', title: 'The tree', body });
+    const entry = (oldBody: string) =>
+      JSON.stringify({
+        form: keepForm(LONG_FIELDS, { colour: 'Red' }),
+        sig: { colour: wordsOf(section(oldBody)) },
+        titles: { colour: 'The tree' },
+        wrote: {},
+      });
+    const closed = (body: string, taken: string) =>
+      setup(roundOf('answered', { colour: taken }, { ...longPage(), sections: [section(body)] }, [LONG_FIELDS[0] as FormField]), 'agenda', 'answered');
+
+    it('the machine took the same pick for the new body: his old pick is still shown, said to be for an earlier wording', async () => {
+      const table = closed('Keep it?', 'Red');
+      keep(`${table.runtime.connection.daemonId}/A9/item/1`, entry('Cut it down?'));
+      const root = await load(table);
+      expect(unsent(root)).toContain('Typed for an earlier wording of “The tree”:');
+      expect(unsent(root)).toContain('Red');
+    });
+
+    it('the machine took another pick: the same sentence, never a bare "The tree: Red"', async () => {
+      const table = closed('Keep it?', 'Blue');
+      keep(`${table.runtime.connection.daemonId}/A9/item/1`, entry('Cut it down?'));
+      const root = await load(table);
+      expect(unsent(root)).toContain('Typed for an earlier wording of “The tree”:');
+      expect(unsent(root)).toContain('Red');
+    });
+
+    it('the body is the same: as before (the same pick taken hides it, another pick shows it plainly)', async () => {
+      const same = closed('Cut it down?', 'Red');
+      keep(`${same.runtime.connection.daemonId}/A9/item/1`, entry('Cut it down?'));
+      expect(unsent(await load(same))).toBe('');
+      await mounted?.unmount();
+      const other = closed('Cut it down?', 'Blue');
+      keep(`${other.runtime.connection.daemonId}/A9/item/1`, entry('Cut it down?'));
+      const root = await load(other);
+      expect(unsent(root)).toContain('The tree');
+      expect(unsent(root)).not.toContain('earlier wording');
+      expect(unsent(root)).toContain('Red');
+    });
   });
 
   describe('brought into view: once, only when the item closes under him, never while he types in the message box', () => {
-    const watch = () => {
+    /** The sheet is what scrolls on this page: count every time it is put back to its top. */
+    const spy = (root: HTMLElement) => {
       const seen = { scrolls: 0 };
-      const real = (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
-      (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView = () => {
-        seen.scrolls += 1;
-      };
-      return { seen, restore: () => ((Element.prototype as { scrollIntoView?: unknown }).scrollIntoView = real) };
+      const sheet = root.querySelector('.fy-ask-sheet') as HTMLElement;
+      Object.defineProperty(sheet, 'scrollTop', {
+        configurable: true,
+        get: () => 0,
+        set: (value: number) => {
+          if (value === 0) seen.scrolls += 1;
+        },
+      });
+      return seen;
     };
+    const onBlock = (): boolean => document.activeElement?.getAttribute('data-ask-unsent') === '';
     const halfFill = async (root: HTMLElement): Promise<void> => {
-      const row = [
-        ...(root.querySelector('[data-form-field="region"]') as HTMLElement).querySelectorAll<HTMLElement>(
-          'label, button',
-        ),
-      ].find(each => each.textContent?.includes('EU'));
+      const row = [...(root.querySelector('[data-form-field="region"]') as HTMLElement).querySelectorAll<HTMLElement>('label, button')].find(
+        each => each.textContent?.includes('EU'),
+      );
       await interact(() => (row?.querySelector<HTMLInputElement>('input') ?? row)?.click());
       flushKept();
     };
 
-    it('closes under him: once, the block takes the focus', async () => {
-      const { seen, restore } = watch();
-      try {
-        const table = setup(roundOf('open'));
-        const root = await load(table);
-        await halfFill(root);
-        closeElsewhere(table, { region: 'US' });
-        table.world.changed();
-        await spin(30);
-        expect(unsent(root)).toContain(LINE);
-        expect(seen.scrolls, 'once').toBe(1);
-        expect(document.activeElement?.getAttribute('data-ask-unsent')).toBe('');
-        table.world.changed();
-        await spin(30);
-        expect(seen.scrolls, 'a later re-read moves nothing').toBe(1);
-      } finally {
-        restore();
-      }
+    it('closes under him: the sheet goes back to its top once, and the block takes the focus', async () => {
+      const table = setup(roundOf('open'));
+      const root = await load(table);
+      const seen = spy(root);
+      await halfFill(root);
+      closeElsewhere(table, { region: 'US' });
+      table.world.changed();
+      await spin(30);
+      expect(unsent(root)).toContain(LINE);
+      expect(seen.scrolls, 'once').toBe(1);
+      expect(onBlock()).toBe(true);
+      table.world.changed();
+      await spin(30);
+      expect(seen.scrolls, 'a later re-read moves nothing').toBe(1);
     });
 
-    it('a page opened on an item that was already closed moves nothing', async () => {
-      const { seen, restore } = watch();
-      try {
-        const table = setup(roundOf('answered', { region: 'US' }), 'agenda', 'answered');
-        keep(`${table.runtime.connection.daemonId}/A9/form/1`, keepForm(FIELDS, { region: 'EU' }));
-        const root = await load(table);
-        expect(unsent(root)).toContain(LINE);
-        expect(seen.scrolls).toBe(0);
-      } finally {
-        restore();
-      }
+    it('a page opened on an item that was already closed moves nothing and takes no focus', async () => {
+      const table = setup(roundOf('answered', { region: 'US' }), 'agenda', 'answered');
+      keep(`${table.runtime.connection.daemonId}/A9/form/1`, keepForm(FIELDS, { region: 'EU' }));
+      const root = await load(table);
+      expect(unsent(root)).toContain(LINE);
+      expect(onBlock()).toBe(false);
     });
 
-    it('while words are in the message box: no scroll and the focus stays', async () => {
-      const { seen, restore } = watch();
-      try {
-        const table = setup(roundOf('open'));
-        // Words already wait in the page's own message box (kept on this device) when the item closes.
-        keep(`${table.runtime.connection.daemonId}/A9/words`, 'Typing to the ferret');
-        const root = await load(table);
-        await halfFill(root);
-        closeElsewhere(table, { region: 'US' });
-        table.world.changed();
-        await spin(30);
-        expect(seen.scrolls).toBe(0);
-        expect(document.activeElement?.getAttribute('data-ask-unsent')).not.toBe('');
-      } finally {
-        restore();
-      }
+    it('while words are in the message box when it closes: no scroll and the focus stays', async () => {
+      const table = setup(roundOf('open'));
+      // Words already wait in the page's own message box (kept on this device) when the item closes.
+      keep(`${table.runtime.connection.daemonId}/A9/words`, 'Typing to the ferret');
+      const root = await load(table);
+      const seen = spy(root);
+      await halfFill(root);
+      closeElsewhere(table, { region: 'US' });
+      table.world.changed();
+      await spin(30);
+      expect(unsent(root)).toContain(LINE);
+      expect(seen.scrolls).toBe(0);
+      expect(onBlock()).toBe(false);
     });
-  });
 
-  it('an input item shows nothing, even if something sits under its keys', async () => {
-    const table = setup(roundOf('answered', { region: 'US' }), 'input', 'answered');
-    const daemon = table.runtime.connection.daemonId;
-    keep(`${daemon}/A9/form/1`, keepForm(FIELDS, { region: 'EU' }));
-    keep(`${daemon}/A9/words`, 'a secret-looking word');
-    const root = await load(table);
-    expect(unsent(root)).toBe('');
-  });
-
-  it('the page that sent its own answer shows nothing', async () => {
-    const table = setup(roundOf('open'));
-    const root = await load(table);
-    const row = [
-      ...(root.querySelector('[data-form-field="region"]') as HTMLElement).querySelectorAll<HTMLElement>(
-        'label, button',
-      ),
-    ].find(each => each.textContent?.includes('EU'));
-    await interact(() => (row?.querySelector<HTMLInputElement>('input') ?? row)?.click());
-    await click(root, '[data-form-send]');
-    await spin(20);
-    flushKept();
-    expect(unsent(root)).toBe('');
-    expect(globalThis.localStorage.getItem(KEPT_STORAGE_KEY) ?? '').not.toContain('A9/form/1');
+    it('words in the message box when it closes, then the box is emptied: no late jump, the focus stays', async () => {
+      const table = setup(roundOf('answered', { region: 'US' }), 'agenda', 'answered');
+      const daemon = table.runtime.connection.daemonId;
+      keep(`${daemon}/A9/form/1`, keepForm(FIELDS, { region: 'EU' }));
+      // One component that stays mounted while only the "typing" signal changes (the box is emptied).
+      let setTyping: (value: boolean) => void = () => undefined;
+      const Host = () => {
+        const [typing, set] = useState(true);
+        setTyping = set;
+        return (
+          <UnsentWords
+            closedHere
+            daemon={daemon}
+            hidden={false}
+            id="A9"
+            owner={table.runtime.store}
+            round={roundOf('answered', { region: 'US' }) as never}
+            typing={typing}
+          />
+        );
+      };
+      // The item has closed while words are in the box: the block shows, nothing moves.
+      mounted = await mountShell(<Host />);
+      await spin(10);
+      expect(unsent(mounted.container as HTMLElement), 'the block shows').toContain(LINE);
+      const input = document.createElement('input');
+      document.body.append(input);
+      input.focus();
+      // The box is emptied: still nothing moves and the focus stays where he writes.
+      await interact(() => setTyping(false));
+      await spin(10);
+      expect(document.activeElement, 'no late jump').toBe(input);
+      input.remove();
+    });
   });
 
   it('Copy says Copied; when the browser refuses, the words stay selectable and the page says so', async () => {

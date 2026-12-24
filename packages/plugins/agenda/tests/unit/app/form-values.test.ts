@@ -5,8 +5,10 @@ import {
   formReply,
   isAnswered,
   keepForm,
+  keptQuestions,
   readKept,
   restoreDraft,
+  unchangedFieldIds,
   withAnswer,
 } from '../../../app/lib/form-values.ts';
 
@@ -102,5 +104,26 @@ describe('what is kept', () => {
   it('says nothing changed when nothing had been answered', () => {
     const kept = readKept(keepForm(FIELDS, {}));
     expect(restoreDraft(FIELDS.slice(0, 2), kept).changed).toBe(false);
+  });
+});
+
+describe('the words of a kept draft, question by question (the question as it was when he answered)', () => {
+  it('reads the old question from the kept shape, joins a pick-many, and skips blanks, damaged shapes and fields with no draft', () => {
+    const kept = readKept(keepForm(FIELDS, { region: 'EU', alerts: ['Page', 'Mail, daily'], note: '   ' }));
+    expect(keptQuestions(kept as NonNullable<typeof kept>)).toEqual([
+      { id: 'region', question: 'Which region?', answer: 'EU' },
+      { id: 'alerts', question: 'Which alerts?', answer: 'Page, Mail, daily' },
+    ]);
+    const damaged = { shapes: ['not json', '"text"', '[1,2,3]', ...(kept?.shapes ?? [])], draft: { region: 'EU' } };
+    expect(keptQuestions(damaged)).toEqual([{ id: 'region', question: 'Which region?', answer: 'EU' }]);
+  });
+
+  it('says which fields are still the very question the draft was made for', () => {
+    const kept = readKept(keepForm(FIELDS, { region: 'EU' })) as NonNullable<ReturnType<typeof readKept>>;
+    const reworded = FIELDS.map(field =>
+      field.id === 'region' ? { ...field, label: 'Where to?' } : field,
+    ) as unknown as readonly FormField[];
+    expect([...unchangedFieldIds(FIELDS, kept)].sort()).toEqual(['alerts', 'note', 'region', 'restart']);
+    expect([...unchangedFieldIds(reworded, kept)].sort()).toEqual(['alerts', 'note', 'restart']);
   });
 });
