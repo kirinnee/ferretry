@@ -356,6 +356,7 @@ function MoneyBody({
         const unreadable =
           run.state === 'unreadable' ||
           run.recovery === 'unknown' ||
+          run.recovery === 'stopping' ||
           value.scope === 'unknown' ||
           held.outcome?.kind === 'unknown' ||
           (held.outcome?.kind === 'half' && !held.retryCertain);
@@ -420,6 +421,8 @@ function MoneyBody({
             ) : (
               <>
                 {run.recovery !== 'unknown' &&
+                run.recovery !== 'count' &&
+                run.recovery !== 'stopping' &&
                 run.state !== 'unreadable' &&
                 run.usedUsd !== undefined &&
                 run.limitUsd !== undefined ? (

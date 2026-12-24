@@ -203,6 +203,16 @@ test('the repair step restores a missing known stamp and a real ended stamp clea
   expect((await w.service.get(w.id))?.loopRun).toBeUndefined();
 });
 
+test('the fresh read after repairing a damaged mark clears the ordinary cached summary too', async () => {
+  const w = world();
+  w.disk.plant(FerretLoopRunFiles, '{', w.id);
+  await w.service.get(w.id, { forLaunch: true });
+  expect((await w.service.get(w.id))?.loopRunUnreadable).toBe(true);
+  await w.stamp.write(w.id, undefined);
+  await w.service.get(w.id, { forLaunch: true });
+  expect((await w.service.get(w.id))?.loopRunUnreadable).toBeUndefined();
+});
+
 test('R7: an ended-run answer clears the live resume stamp durably before the send shortcut', async () => {
   const w = world();
   await w.service.setLoopRun(w.id, run);

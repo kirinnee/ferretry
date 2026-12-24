@@ -335,8 +335,6 @@ export class RoundRunner {
   // ── one step of one run ───────────────────────────────────────────────────────────────────────────────────────────────
 
   async step(run: RoundRunRow): Promise<void> {
-    const money = await this.deps.money.check(run, false);
-    if (money.kind !== 'allow') return;
     const { board, ferrets, rounds } = this.deps;
     const facts = await board.facts(run.task);
     if (facts === undefined) return await this.end(run, 'stopped', `${run.task} is gone from the board`);
@@ -364,7 +362,9 @@ export class RoundRunner {
     const round = await rounds.latestRound(run.task);
     // Another generation's rows are never read: a restart opens the NEXT round number and starts from the folder as it is.
     if (round === undefined || round.generation !== run.generation)
-      return await this.open(run, (round?.n ?? 0) + 1, digest);
+      return (await this.deps.money.check(run, false)).kind === 'allow'
+        ? await this.open(run, (round?.n ?? 0) + 1, digest)
+        : undefined;
     // The round was opened under another version of the spec: its checkpoint and verdicts are void.
     if (round.specDigest !== digest)
       return await this.end(
@@ -372,6 +372,7 @@ export class RoundRunner {
         'stopped',
         'the approved spec changed after this round opened, so its checkpoint and verdicts are void: start the rounds again on the new spec',
       );
+    if ((await this.deps.money.check(run, false)).kind !== 'allow') return;
     const step: Step = { run, round, facts, spec, digest };
     switch (round.state) {
       case 'building':
@@ -584,8 +585,8 @@ export class RoundRunner {
   }
 
   /** May one more role start now? A halt, a broken settings file or the machine's and the project's ceiling say no, with a reason. */
-  private async mayStart(run: RoundRunRow): Promise<string | undefined> {
-    const money = await this.deps.money.check(run, true);
+  private async mayStart(run: RoundRunRow, intent: string): Promise<string | undefined> {
+    const money = await this.deps.money.check(run, true, intent);
     if (money.kind !== 'allow') return money.sentence;
     const gate = await this.deps.limits.gate(run.project);
     if (!gate.open) return gate.reason;
@@ -603,7 +604,7 @@ export class RoundRunner {
    */
   private async launch(step: Step, intent: StartSeat, written?: string): Promise<void> {
     const { run } = step;
-    const refusal = await this.mayStart(run);
+    const refusal = await this.mayStart(run, intent.requestId);
     if (refusal !== undefined)
       return await this.tell(
         step,

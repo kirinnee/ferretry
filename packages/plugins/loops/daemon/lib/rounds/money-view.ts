@@ -26,7 +26,10 @@ const sourceWords = (limit: Limit): string =>
 export function moneyViews(input: {
   readonly project: (project: string) => ProjectLoopSettings | undefined;
   readonly machine: () => MachineLoopCeiling | undefined;
-}): { readonly view: RoundMoneySource; readonly effective: (facts: TaskFacts) => EffectiveLimits } {
+}): {
+  readonly view: RoundMoneySource;
+  readonly effective: (facts: Pick<TaskFacts, 'project' | 'specMarkdown' | 'ownerMoneyApproved'>) => EffectiveLimits;
+} {
   const limits = (project: string, markdown: string, ownerMoneyApproved: boolean): EffectiveLimits => {
     const amount = readSpecMoney(markdown);
     return effectiveLimits(

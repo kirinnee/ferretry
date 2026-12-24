@@ -13,13 +13,17 @@ function world(known = false) {
   disk.plant(FerretLoopRunFiles, '{', id);
   const stamp = loopStampStore(state, 'here');
   let tail: Promise<unknown> = Promise.resolve();
+  const reads: unknown[] = [];
   const f = {
     kernel: { state, clock: { after: () => () => {} } },
     hooks: { providers: () => new Map([['loops', { membership: async () => (known ? 'known' : 'none') }]]) },
     pathFerret: async () => id,
     service: {
       core: { ports: { loopStamp: stamp } },
-      get: async () => undefined,
+      get: async (_id: string, options?: unknown) => {
+        reads.push(options);
+        return undefined;
+      },
       exclusive: async (_id: string, work: () => Promise<unknown>) => {
         const result = tail.then(work);
         tail = result.catch(() => undefined);
@@ -31,7 +35,7 @@ function world(known = false) {
   const get = routes?.['GET /v1/ferrets/:ferretId/loop-run/repair'];
   const post = routes?.['POST /v1/ferrets/:ferretId/loop-run/repair'];
   if (get === undefined || post === undefined) throw new Error('no repair routes');
-  return { disk, state, stamp, get, post };
+  return { disk, state, stamp, get, post, reads };
 }
 const call = (body: unknown, token = 'device', claim?: CallContext['claimFreshStepUp']): CallContext =>
   ({
@@ -64,6 +68,7 @@ test('a stray damaged stamp ends only on a paired-person proof for this id and e
     ),
   );
   expect(response.status).toBe(200);
+  expect(w.reads).toContainEqual({ forLaunch: true });
   expect(await w.state.read(FerretLoopRunFiles, id)).toEqual({ ok: true, value: { state: 'ended', home: 'here' } });
 });
 

@@ -24,7 +24,12 @@ export function moneyRecovery(input: {
       ['done', 'dropped', 'superseded', 'built', 'proven', 'failed'].includes(board.stage ?? '')
     )
       return true;
-    return board.hold === undefined && board.stage === 'work' && board.lastReason?.startsWith('more rounds') === true;
+    return (
+      (await input.store.run(run.task, run.generation))?.stopKey == null &&
+      board.hold === undefined &&
+      board.stage === 'work' &&
+      board.lastReason?.startsWith('more rounds') === true
+    );
   };
   return {
     pending: async (key: string): Promise<boolean> => {
@@ -113,16 +118,17 @@ export function moneyRecovery(input: {
                 : `The task is ${board.stage ?? 'not available'}. Leave it stopped.`;
             } else if (!money.allowAvailable) {
               sentence = money.sentence;
-              if (money.refusal?.kind === 'unknown') {
+              if (money.sentence === 'Stopping. This takes a few seconds.') recovery = 'stopping';
+              else if (money.refusal?.kind === 'unknown') {
                 recovery = 'unknown';
                 sentence =
                   'We could not read what this task spent, so it stopped. Open Usage to see why, then press Read again.';
               } else if (money.refusal?.kind === 'later') {
-                recovery = 'day';
-                const used = money.refusal.usedUsd ?? stop.usedUsd;
-                const limit = money.refusal.limitUsd ?? stop.limitUsd;
-                if (used !== undefined && limit !== undefined)
-                  sentence = moneyLimitSentence(money.refusal.scope ?? 'task-day', used, limit, money.refusal.setBy);
+                recovery = money.refusal.scope === undefined ? 'count' : 'day';
+                const used = money.refusal.usedUsd;
+                const limit = money.refusal.limitUsd;
+                if (used !== undefined && limit !== undefined && money.refusal.scope !== undefined)
+                  sentence = moneyLimitSentence(money.refusal.scope, used, limit, money.refusal.setBy);
                 sentence += ` ${moneyDayRecovery(money.refusal.laterAtMs ?? stop.resetsAtMs, stop.timeZone)}`;
               } else if (money.refusal?.setBy === 'spec') {
                 recovery = 'spec';
@@ -138,6 +144,7 @@ export function moneyRecovery(input: {
             }
             return {
               ...named,
+              ...(recovery === 'count' ? { usedUsd: undefined, limitUsd: undefined } : {}),
               state,
               sentence,
               money,

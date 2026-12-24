@@ -82,6 +82,7 @@ export class RunStore {
       readonly at: number;
       readonly specVersion?: number;
       readonly specDigest?: string;
+      readonly allowedLimits?: import('../../../contract/effective.ts').EffectiveLimits;
     },
   ): Promise<boolean> {
     const stamped = await this.store.write(
@@ -104,10 +105,15 @@ export class RunStore {
         },
         // The version belongs to the start's transaction: a crash cannot leave a new generation with an unknown version.
         {
-          sql: `INSERT INTO round_money_runs (task, generation, project, started_at, spec_digest, spec_version)
-            SELECT task, generation, project, started_at, ?, ? FROM round_runs WHERE task = ?
+          sql: `INSERT INTO round_money_runs (task, generation, project, started_at, spec_digest, spec_version, allowed_limits)
+            SELECT task, generation, project, started_at, ?, ?, ? FROM round_runs WHERE task = ?
             ON CONFLICT (task, generation) DO NOTHING`,
-          params: [input.specDigest ?? null, input.specVersion ?? null, input.task],
+          params: [
+            input.specDigest ?? null,
+            input.specVersion ?? null,
+            input.allowedLimits === undefined ? null : JSON.stringify(input.allowedLimits),
+            input.task,
+          ],
         },
       ],
       { entity: 'round', id: input.task },

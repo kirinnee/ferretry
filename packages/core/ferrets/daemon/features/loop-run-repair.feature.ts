@@ -44,14 +44,14 @@ async function notMember(f: FerretsContext, id: FerretId): Promise<void> {
     if (answer !== 'none')
       throw new ApiError(
         503,
-        'Loops could not confirm that this stray stamp has no member row. Try again when Loops is available, or restore loop-run.json from a backup.',
+        'Loops could not confirm that this stray stamp has no member row. Try again when Loops is available.',
         'unavailable',
       );
   } catch (error) {
     if (error instanceof ApiError) throw error;
     throw new ApiError(
       503,
-      'Loops could not check this stray stamp. Try again when Loops is available, or restore loop-run.json from a backup.',
+      'Loops could not check this stray stamp. Try again when Loops is available.',
       'unavailable',
     );
   } finally {
@@ -112,7 +112,7 @@ function register(f: FerretsContext): FeatureContribution {
             throw new ApiError(409, 'The run stamp changed. Nothing was written.', 'version-conflict');
           await f.service.core.ports.loopStamp?.write(id, undefined);
         });
-        await f.service.get(id); // Refresh only the runtime decoration, never ferret.json.
+        await f.service.get(id, { forLaunch: true }); // Refresh only the runtime decoration, never ferret.json.
         return jsonResponse({ ended: true });
       },
     },

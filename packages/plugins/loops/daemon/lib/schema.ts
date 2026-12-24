@@ -322,7 +322,7 @@ export const LOOPS_SCHEMA: readonly string[] = [
   `CREATE TABLE round_money_runs (
      task TEXT NOT NULL, generation INTEGER NOT NULL, project TEXT NOT NULL,
      started_at INTEGER NOT NULL, ended_at INTEGER, spec_digest TEXT, spec_version INTEGER,
-     unknown_ms INTEGER NOT NULL DEFAULT 0, stop_key TEXT,
+     unknown_ms INTEGER NOT NULL DEFAULT 0, stop_key TEXT, allowed_limits TEXT,
      PRIMARY KEY (task, generation)) WITHOUT ROWID`,
   'CREATE INDEX round_money_runs_day ON round_money_runs (started_at, project)',
   `CREATE TABLE round_money_members (

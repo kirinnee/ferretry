@@ -3,12 +3,15 @@ import type { SessionSpend, UsageApi } from '@ferretry/plugin-usage/contract';
 import type { MoneySession } from './money.ts';
 
 export interface MoneyMember extends Omit<MoneySession, 'usdMicros' | 'unknown'> {
+  readonly intent?: string | null;
   readonly readProblem?: string;
   readonly startUsdMicros?: number;
   readonly closed?: boolean;
   readonly finalPartial?: boolean;
   /** Only the final whole read of a stopped ferret is retained across archival. Never a running sum. */
   readonly finalUsdMicros?: number;
+  /** A complete roster proved the saved intent never launched. It holds capacity, not an unread transcript. */
+  readonly unlaunched?: boolean;
 }
 
 export interface MoneySource {
@@ -37,7 +40,9 @@ export function moneySource(input: {
   return {
     latestRaw: ferret => lastKnown.get(ferret),
     read: async members => {
-      const wanted = members.filter(member => !member.closed && (member.live || member.finalUsdMicros === undefined));
+      const wanted = members.filter(
+        member => !member.closed && !member.unlaunched && (member.live || member.finalUsdMicros === undefined),
+      );
       let reads: ReadonlyMap<string, SessionSpend> | undefined;
       try {
         reads = wanted.length === 0 ? new Map() : await input.usage()?.sessionSpend(wanted.map(member => member.id));
@@ -46,6 +51,7 @@ export function moneySource(input: {
       }
       return await Promise.all(
         members.map(async member => {
+          if (member.unlaunched) return { ...member, usdMicros: 0 };
           const baseline = member.startUsdMicros ?? 0;
           if (member.closed || (!member.live && member.finalUsdMicros !== undefined))
             return {
@@ -76,6 +82,17 @@ export function moneySource(input: {
             ...member,
             ...cost,
             usdMicros: raw === undefined ? undefined : Math.max(0, raw - baseline),
+            ...(!member.live &&
+            member.endedAt !== null &&
+            raw !== undefined &&
+            !(
+              read?.status === 'read' &&
+              read.readAtMs !== undefined &&
+              read.readAtMs >= member.endedAt &&
+              cost.unknown === undefined
+            )
+              ? { finalPending: true, unknown: undefined }
+              : {}),
             ...(member.readProblem === undefined ? {} : { unknown: member.readProblem }),
             ...(raw !== undefined && raw < baseline
               ? { unknown: 'The spend reading precedes this membership’s starting figure.' }

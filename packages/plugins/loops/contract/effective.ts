@@ -67,6 +67,13 @@ const tightest = (first: readonly [LimitLevel, number], ...rest: readonly Candid
   return best;
 };
 
+/** Configuration accepts fractional micros. A representable monetary limit can only tighten that amount. */
+const moneyLimit = (first: readonly [LimitLevel, number], ...rest: readonly Candidate[]): Limit => {
+  const limit = tightest(first, ...rest);
+  const micros = Math.round(limit.value * 1_000_000);
+  return { ...limit, value: (micros / 1_000_000 <= limit.value ? micros : micros - 1) / 1_000_000 };
+};
+
 export const effectiveLimits = (
   loop: Pick<LoopFile, 'budget' | 'stop'>,
   project: ProjectLoopSettings,
@@ -77,9 +84,9 @@ export const effectiveLimits = (
   runMinutes: tightest(['project', project.run.minutes], ['loop', loop.budget.minutes]),
   runUsd:
     spec?.ownerMoneyApproved === true
-      ? tightest(['spec', spec.maxUsd], ['loop', loop.budget.usdPerRun])
-      : tightest(['project', project.run.usd], ['spec', spec?.maxUsd], ['loop', loop.budget.usdPerRun]),
-  loopUsdPerDay: tightest(
+      ? moneyLimit(['spec', spec.maxUsd], ['loop', loop.budget.usdPerRun])
+      : moneyLimit(['project', project.run.usd], ['spec', spec?.maxUsd], ['loop', loop.budget.usdPerRun]),
+  loopUsdPerDay: moneyLimit(
     ['machine', machine.usdPerDay],
     ['project', project.usdPerDay],
     ['project', spec?.ownerMoneyApproved === true ? undefined : project.perLoop.usdPerDay],
@@ -96,10 +103,10 @@ export const effectiveLimits = (
   loopConcurrent: tightest(['project', project.perLoop.concurrent], ['loop', loop.budget.concurrent]),
   haltAfter: tightest(['project', project.haltAfter], ['loop', loop.stop.haltAfter]),
   projectConcurrentRuns: tightest(['machine', machine.concurrentRuns], ['project', project.concurrentRuns]),
-  projectUsdPerDay: tightest(['machine', machine.usdPerDay], ['project', project.usdPerDay]),
+  projectUsdPerDay: moneyLimit(['machine', machine.usdPerDay], ['project', project.usdPerDay]),
   projectRunsPerDay: tightest(['machine', machine.runsPerDay], ['project', project.runsPerDay]),
   machineConcurrentRuns: { value: machine.concurrentRuns, setBy: 'machine' },
-  machineUsdPerDay: { value: machine.usdPerDay, setBy: 'machine' },
+  machineUsdPerDay: moneyLimit(['machine', machine.usdPerDay]),
   machineRunsPerDay: { value: machine.runsPerDay, setBy: 'machine' },
   // (project-wide values are optional: absent, only the machine ceiling holds)
   startsPerMinute: tightest(['machine', machine.startsPerMinute]),

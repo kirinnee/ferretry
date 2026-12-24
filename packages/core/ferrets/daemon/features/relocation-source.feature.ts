@@ -23,6 +23,7 @@ import { parseSessionId } from '../lib/session-id.ts';
 import { FerretLaunchSecretFiles } from '../../contract/state/launch-secrets.state.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 import { loopTransferBytes } from '../lib/ferrets/loop-transfer.ts';
+import { damagedLoopMarkSentence } from '../lib/ferrets/loop-admission.ts';
 import { stricterLoopStamp, type TransferredLoopStamp } from '../../contract/loop-transfer.ts';
 
 /** The journal's name in a move: it is a `history` area file, never a path below the session folder. */
@@ -257,9 +258,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         if (file.area === 'session' && file.path === LOOP_RUN_TRANSFER_FILE) {
           const stamp = await stampBytes(ferret);
           if (stamp === undefined || stamp.byteLength > limitBytes)
-            throw new Error(
-              'The run stamp changed or is missing from this move. Take this ferret out of the run from the app on a paired device.',
-            );
+            throw new Error(damagedLoopMarkSentence(registry.get(ferret)?.folder));
           return stamp;
         }
         if (file.area === 'history') {
@@ -363,16 +362,11 @@ function register(f: FerretsContext): FeatureContribution | undefined {
               if (version !== undefined) {
                 const read = await f.kernel.state.read(FerretLoopRunFiles, ferret);
                 if (!read.ok || read.value === undefined)
-                  throw new Error(
-                    'The restored run stamp cannot be read. Take this ferret out of the run from the app on a paired device.',
-                  );
+                  throw new Error(damagedLoopMarkSentence(registry.get(ferret)?.folder));
                 storedStamp = read.value;
               }
               const current = registry.get(ferret);
-              if (current?.loopRunUnreadable)
-                throw new Error(
-                  'The run stamp cannot be read. Take this ferret out of the run from the app on a paired device.',
-                );
+              if (current?.loopRunUnreadable) throw new Error(damagedLoopMarkSentence(current.folder));
               const cached: TransferredLoopStamp | undefined =
                 current?.loopRun === undefined
                   ? undefined

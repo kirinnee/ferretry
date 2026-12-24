@@ -1419,7 +1419,7 @@ export class FerretsService
     if (ownStamp.unreadable)
       return err({
         code: 'refused',
-        reason: 'The run stamp cannot be read. Take this ferret out of the run from the app on a paired device.',
+        reason: damagedLoopMarkSentence(this.core.registry.get(id)?.folder),
         money: { kind: 'unknown' },
       });
     const membership = inheritedLoop({

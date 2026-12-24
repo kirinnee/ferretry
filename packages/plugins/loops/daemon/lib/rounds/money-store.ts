@@ -4,7 +4,7 @@ import type { RoundRunRow } from '../../../contract/round-run.ts';
 import { type LoopsStore, unwrap } from '../store.ts';
 import type { MoneyRun, MoneyScope } from './money.ts';
 import type { MoneyMember } from './money-source.ts';
-import type { LimitLevel } from '../../../contract/effective.ts';
+import type { EffectiveLimits, LimitLevel } from '../../../contract/effective.ts';
 
 export interface MoneyRunRow extends MoneyRun {
   readonly endedAt: number | null;
@@ -12,6 +12,7 @@ export interface MoneyRunRow extends MoneyRun {
   readonly specVersion: number | null;
   readonly unknownMs: number;
   readonly stopKey: string | null;
+  readonly allowedLimits: string | null;
 }
 export interface MoneyMemberRow extends MoneyMember {
   readonly intent: string | null;
@@ -44,7 +45,7 @@ export interface MoneyStop {
 type StopDetails = Pick<MoneyStop, 'runs' | 'resetsAtMs' | 'timeZone' | 'setBy' | 'usedUsd' | 'limitUsd'>;
 
 const RUN_COLUMNS = `task, generation, project, started_at AS startedAt, ended_at AS endedAt,
-  spec_digest AS specDigest, spec_version AS specVersion, unknown_ms AS unknownMs, stop_key AS stopKey`;
+  spec_digest AS specDigest, spec_version AS specVersion, unknown_ms AS unknownMs, stop_key AS stopKey, allowed_limits AS allowedLimits`;
 const MEMBER_COLUMNS = `ferret AS id, task, generation, project, started_at AS startedAt, ended_at AS endedAt,
   start_usd_micros AS startUsdMicros, final_usd_micros AS finalUsdMicros, final_partial AS finalPartialFlag,
   closed AS closedFlag, close_wait_ms AS closeWaitMs, intent, detached, pending`;
@@ -97,15 +98,15 @@ export class MoneyStore {
     );
   }
 
-  async intentExists(intent: string): Promise<boolean> {
+  async intentExists(intent: string, unlaunched = false): Promise<boolean> {
     return (
       unwrap(
         await this.db.read<{ one: number }>(
           `SELECT 1 AS one FROM round_starts s
       JOIN rounds r ON r.task = s.task AND r.n = s.round AND r.generation = s.generation
       JOIN round_runs p ON p.task = s.task AND p.generation = s.generation
-      WHERE s.request_id = ? AND r.state != 'closed' AND p.state = 'active' LIMIT 1`,
-          [intent],
+      WHERE s.request_id = ? AND r.state != 'closed' AND p.state = 'active' AND (? = 0 OR s.ferret IS NULL) LIMIT 1`,
+          [intent, unlaunched ? 1 : 0],
         ),
       ).length > 0
     );
@@ -154,12 +155,21 @@ export class MoneyStore {
     }
   }
 
-  async rememberRun(run: MoneyRun, digest?: string, version?: number): Promise<void> {
+  async rememberRun(run: MoneyRun, digest?: string, version?: number, limits?: EffectiveLimits): Promise<void> {
     await this.write(
-      `INSERT INTO round_money_runs (task, generation, project, started_at, spec_digest, spec_version)
-      VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (task, generation) DO UPDATE
-      SET spec_digest = coalesce(round_money_runs.spec_digest, excluded.spec_digest)`,
-      [run.task, run.generation, run.project, run.startedAt, digest ?? null, version ?? null],
+      `INSERT INTO round_money_runs (task, generation, project, started_at, spec_digest, spec_version, allowed_limits)
+      VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (task, generation) DO UPDATE
+      SET spec_digest = coalesce(round_money_runs.spec_digest, excluded.spec_digest),
+      allowed_limits = coalesce(round_money_runs.allowed_limits, excluded.allowed_limits)`,
+      [
+        run.task,
+        run.generation,
+        run.project,
+        run.startedAt,
+        digest ?? null,
+        version ?? null,
+        limits === undefined ? null : JSON.stringify(limits),
+      ],
     );
   }
 

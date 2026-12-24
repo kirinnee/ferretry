@@ -94,6 +94,60 @@ test('R19 day: a reached day limit offers the reset time and no go-on button', a
   expect(root.querySelector('[data-money-go]')).toBeNull();
 });
 
+test('a generation still stopping offers a fresh read and never a go-on button', async () => {
+  const { client } = fakeClient({
+    [READ]: () =>
+      snapshot([
+        row({
+          recovery: 'stopping',
+          sentence: 'Stopping. This takes a few seconds.',
+          money: { ...row().money, allowAvailable: false },
+        }),
+      ]),
+  });
+  const root = await draw(client);
+  expect(root.textContent).toContain('Stopping. This takes a few seconds.');
+  expect(root.querySelector('[data-money-go]')).toBeNull();
+  expect(root.querySelector('[data-money-reload]')).not.toBeNull();
+});
+
+test('a run-count wait keeps its own words without the old money amount', async () => {
+  const { client } = fakeClient({
+    [READ]: () =>
+      snapshot([
+        row({
+          recovery: 'count',
+          sentence: 'This project has used its 20 runs for today. No new run may start until the day starts again.',
+          usedUsd: 3.12,
+          limitUsd: 3,
+          money: { ...row().money, allowAvailable: false },
+        }),
+      ]),
+  });
+  const root = await draw(client);
+  expect(root.textContent).toContain('20 runs for today');
+  expect(root.textContent).not.toContain('$3.12');
+  expect(root.querySelector('[data-money-go]')).toBeNull();
+});
+
+test('a direct start returning the old generation never reports that rounds went on', async () => {
+  const request = {
+    lead: 'invented-lead',
+    folder: '/work/pine-ridge',
+    runtimes: { builder: 'one', reviewers: ['two'] },
+  };
+  const { client, sent } = fakeClient({
+    [READ]: () => snapshot([row({ hold: undefined, continuation: { kind: 'start', request } })]),
+    [ALLOW]: () => ({}),
+    [START]: () => ({ state: 'active', generation: 1 }),
+  });
+  const root = await draw(client);
+  await press(root, '[data-money-go="F12"]');
+  expect(sent(ALLOW)).toHaveLength(1);
+  expect(root.textContent).not.toContain('Sent. The rounds go on.');
+  expect(root.textContent).toContain('did not confirm');
+});
+
 test('R19 spec: a spec limit gives the new-spec steps and no false allow button', async () => {
   const sentence = 'Used $1.12. The spec allows $1.00.';
   const { client } = fakeClient({
@@ -278,7 +332,7 @@ test('R19 no answer: a retry keeps the same start identity and never allows twic
     [ALLOW]: () => ({}),
     [START]: (_init, n) => {
       if (n === 1) throw new Error('The connection ended before the answer.');
-      return { state: 'active' };
+      return { state: 'active', generation: 2 };
     },
   });
   const root = await draw(client);

@@ -103,6 +103,17 @@ function world(
 }
 
 describe('the fork service', () => {
+  test('a damaged source names the kept folder and manual new-ferret action before cutting anything', async () => {
+    const w = world({ source: source({ loopRunUnreadable: true }) });
+    const result = await w.service.fork(SOURCE, AT, { worktree: 'same' }, PERSON);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.reason).toContain('/work/repo/pkg');
+      expect(result.error.reason).toContain('start a new ferret there yourself');
+      expect(result.error.reason).not.toContain('paired device');
+    }
+    expect(w.calls.cuts).toHaveLength(0);
+  });
   test("should hand the new ferret what the source's cut conversation points at, only once it exists", async () => {
     // Arrange
     const ok1 = world();

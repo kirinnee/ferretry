@@ -49,12 +49,12 @@ export async function continueMoneyRun(
     });
     return 'lead';
   }
-  const result = await client.call<{ state?: string }>('POST /v1/rounds/:task/start', {
+  const result = await client.call<{ state?: string; generation?: number }>('POST /v1/rounds/:task/start', {
     params: { task: press.task },
     body: press.continuation.request,
     headers,
   });
-  if (result.state !== 'active')
+  if (result.state !== 'active' || result.generation === undefined || result.generation <= press.consent.generation)
     throw new Error('The start did not confirm that rounds are active. Read the task again.');
   return 'started';
 }

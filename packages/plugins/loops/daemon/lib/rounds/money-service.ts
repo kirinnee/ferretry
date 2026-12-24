@@ -21,9 +21,9 @@ import type { MoneyConsent, MoneySnapshot } from '../../../contract/money.ts';
 import { moneyHoldSentence, SPEC_MONEY_RECOVERY } from './money-words.ts';
 
 export interface RoundMoney {
-  check(run: RoundRunRow, start: boolean): Promise<MoneyDecision>;
+  check(run: RoundRunRow, start: boolean, intent?: string): Promise<MoneyDecision>;
   tick(): Promise<void>;
-  start<T>(facts: TaskFacts, work: () => Promise<T>): Promise<T>;
+  start<T>(facts: TaskFacts, work: (limits?: EffectiveLimits) => Promise<T>): Promise<T>;
 }
 
 export interface MoneyServiceDeps {
@@ -33,7 +33,7 @@ export interface MoneyServiceDeps {
   readonly ferrets: FerretsApi;
   readonly usage: () => UsageApi | undefined;
   readonly facts: (task: string) => Promise<TaskFacts | undefined>;
-  readonly limits: (facts: TaskFacts) => EffectiveLimits;
+  readonly limits: (facts: Pick<TaskFacts, 'project' | 'specMarkdown' | 'ownerMoneyApproved'>) => EffectiveLimits;
   readonly nowMs: () => number;
   readonly after: (ms: number, fire: () => void) => () => void;
   readonly hostTimeZone: () => string;
@@ -83,7 +83,7 @@ export class MoneyService implements RoundMoney {
   }
 
   /** The run record is written under this same money queue, so two runs cannot both take the final day slot. */
-  async start<T>(facts: TaskFacts, work: () => Promise<T>): Promise<T> {
+  async start<T>(facts: TaskFacts, work: (limits?: EffectiveLimits) => Promise<T>): Promise<T> {
     return await this.one(async () => {
       await this.seed();
       const old = await this.deps.runs.get(facts.task);
@@ -118,17 +118,24 @@ export class MoneyService implements RoundMoney {
       const decision = await this.checkLocked(run, true, facts, undefined, false);
       if (decision.kind !== 'allow')
         throw new ApiError(409, decision.sentence, 'money_refused', undefined, { money: decision.refusal });
-      const result = await work();
+      const result = await work(this.deps.limits(facts));
       const stored = await this.deps.runs.get(facts.task);
-      if (stored !== undefined) await this.deps.store.rememberRun(stored, facts.specDigest, facts.specVersion);
+      if (stored !== undefined)
+        await this.deps.store.rememberRun(stored, facts.specDigest, facts.specVersion, this.deps.limits(facts));
       return result;
     });
   }
 
-  async check(run: RoundRunRow, start: boolean): Promise<MoneyDecision> {
+  async check(run: RoundRunRow, start: boolean, intent?: string): Promise<MoneyDecision> {
     return await this.one(async () => {
       await this.seed();
-      return await this.checkLocked(run, start);
+      const pending =
+        intent === undefined
+          ? undefined
+          : (await this.members(null, [run])).find(
+              member => member.unlaunched && member.intent === intent && same(member, run),
+            );
+      return await this.checkLocked(run, start, undefined, pending?.id);
     });
   }
 
@@ -151,6 +158,8 @@ export class MoneyService implements RoundMoney {
 
   private async members(dayStart: number | null, runs: readonly MoneyRun[]): Promise<readonly MoneyMember[]> {
     const members = await this.deps.store.members(dayStart, runs);
+    const complete = (await this.deps.ferrets.rosterComplete?.().catch(() => false)) === true;
+    const roster = complete ? await this.deps.ferrets.list().catch(() => undefined) : undefined;
     const out: MoneyMember[] = [];
     for (const member of members) {
       if (member.closed) {
@@ -169,15 +178,27 @@ export class MoneyService implements RoundMoney {
         return undefined;
       });
       if (found === undefined) {
+        const absent = readProblem === undefined && roster !== undefined && !roster.some(each => each.id === member.id);
+        const intended =
+          member.pending === 1 && member.intent !== null && (await this.deps.store.intentExists(member.intent, true));
+        if (absent && intended && member.endedAt === null) {
+          out.push({ ...member, unlaunched: true });
+          continue;
+        }
         // A lost helper admission has no intent and no process after a restart. A root's intent remains its owner.
         if (
-          readProblem === undefined &&
+          absent &&
           member.pending === 1 &&
           member.endedAt === null &&
           !this.#inFlight.has(member.id) &&
           (member.intent === null || !(await this.deps.store.intentExists(member.intent)))
         ) {
           await this.deps.store.release(member.id, member);
+          continue;
+        }
+        if (absent && !intended && !this.#inFlight.has(member.id) && member.endedAt === null) {
+          await this.deps.store.ended(member, this.deps.nowMs());
+          out.push({ ...member, endedAt: this.deps.nowMs(), live: false });
           continue;
         }
         out.push({ ...member, ...(readProblem === undefined ? {} : { readProblem }) });
@@ -233,10 +254,23 @@ export class MoneyService implements RoundMoney {
       const stop = (await this.deps.store.stops()).find(each => each.key === saved.stopKey);
       return refused(moneyHoldSentence(stop));
     }
-    const facts = givenFacts ?? (await this.deps.facts(run.task));
-    if (facts === undefined) return refused('This task could not be read, so no new ferret may start.');
-    if (saved?.specDigest !== null && saved?.specDigest !== undefined && saved.specDigest !== facts.specDigest)
+    const facts = givenFacts ?? (await this.deps.facts(run.task).catch(() => undefined));
+    if (start && facts === undefined) return refused('This task could not be read, so no new ferret may start.');
+    const changed = saved?.specDigest != null && saved.specDigest !== facts?.specDigest;
+    if (start && changed)
       return refused('The approved spec changed. Approve the new version before starting more work.');
+    let limits = this.deps.limits(facts ?? { project: run.project, specMarkdown: undefined });
+    if (saved?.allowedLimits != null) {
+      const allowed = JSON.parse(saved.allowedLimits) as EffectiveLimits;
+      limits = Object.fromEntries(
+        Object.entries(limits).map(([key, limit]) => {
+          const old = allowed[key as keyof EffectiveLimits];
+          return [key, old.value < limit.value ? old : limit];
+        }),
+      ) as unknown as EffectiveLimits;
+    }
+    if (saved !== undefined && !changed && facts !== undefined && saved.allowedLimits === null)
+      await this.deps.store.rememberRun(run, facts.specDigest, facts.specVersion, limits);
     const now = this.deps.nowMs();
     const reading =
       provided ?? (await this.readMoney([run], excluding === undefined ? undefined : { id: excluding, run }));
@@ -245,7 +279,7 @@ export class MoneyService implements RoundMoney {
     const last = this.#lastUnknownObservation.get(key);
     const elapsed = (saved?.unknownMs ?? 0) + (last === undefined ? 0 : Math.max(0, now - last));
     const unknown =
-      zone === undefined
+      zone === undefined || facts === undefined
         ? [
             ...sessions,
             {
@@ -256,7 +290,10 @@ export class MoneyService implements RoundMoney {
               startedAt: now,
               endedAt: null,
               live: false,
-              unknown: 'Usage’s day and spend could not be read.',
+              unknown:
+                facts === undefined
+                  ? 'The task’s approved limits could not be read.'
+                  : 'Usage’s day and spend could not be read.',
             },
           ]
         : sessions;
@@ -264,7 +301,7 @@ export class MoneyService implements RoundMoney {
       run,
       runs: reading.runs,
       sessions: unknown,
-      limits: this.deps.limits(facts),
+      limits,
       now,
       day,
       start,
@@ -316,7 +353,7 @@ export class MoneyService implements RoundMoney {
             task: each.task,
             generation: each.generation,
             folder: each.config.folder,
-            ...(each.task === run.task ? { title: facts.title } : {}),
+            ...(each.task === run.task && facts?.title !== undefined ? { title: facts.title } : {}),
           })),
           resetsAtMs: day?.endMs ?? now,
           timeZone: zone ?? this.deps.hostTimeZone(),
@@ -468,6 +505,23 @@ export class MoneyService implements RoundMoney {
     });
   }
 
+  private async stopped(run: RoundRunRow): Promise<boolean> {
+    if (run.state === 'active') return false;
+    for (const member of await this.deps.store.members(null, [run])) {
+      if (!same(member, run) || member.detached) continue;
+      const found = await this.deps.ferrets.get(member.id as FerretId);
+      if (found?.state === 'stopped') continue;
+      if (
+        found === undefined &&
+        (await this.deps.ferrets.rosterComplete?.()) === true &&
+        !(await this.deps.ferrets.list()).some(each => each.id === member.id)
+      )
+        continue;
+      return false;
+    }
+    return true;
+  }
+
   async snapshot(task: string): Promise<MoneySnapshot> {
     const run = await this.deps.runs.get(task);
     if (run === undefined) throw new ApiError(404, 'This task has no run.', 'not-found');
@@ -491,7 +545,8 @@ export class MoneyService implements RoundMoney {
     let sentence = stop?.sentence ?? `May use up to $${amountUsd.toFixed(2)}. Today’s spend still counts.`;
     let refusal: MoneySnapshot['refusal'];
     let leftUsd: number | undefined;
-    if (!facts.specApproved) sentence = 'Approve the current spec before allowing more money.';
+    if (stop !== undefined && !(await this.stopped(run))) sentence = 'Stopping. This takes a few seconds.';
+    else if (!facts.specApproved) sentence = 'Approve the current spec before allowing more money.';
     else if (stop !== undefined || (run.state !== 'active' && run.reason?.startsWith('budget-used'))) {
       const reading = await this.readMoney(await this.deps.runs.active());
       const preview = decideMoney({
@@ -553,6 +608,7 @@ export class MoneyService implements RoundMoney {
     await this.one(async () => {
       await this.seed();
       const run = await this.matching(task, consent);
+      if (!(await this.stopped(run))) throw new ApiError(409, 'Stopping. This takes a few seconds.', 'conflict');
       const saved = await this.deps.store.run(task, run.generation);
       if (saved?.stopKey === null || saved?.stopKey === undefined)
         throw new ApiError(409, 'This run has no money hold to allow.', 'conflict');
@@ -612,7 +668,7 @@ export class MoneyService implements RoundMoney {
     const reading = await this.one(async () => await this.readMoney(active));
     for (const run of active) {
       try {
-        const facts = await this.deps.facts(run.task);
+        const facts = await this.deps.facts(run.task).catch(() => undefined);
         await this.deps.store.rememberRun(run, facts?.specDigest, facts?.specVersion);
         await this.one(async () => await this.checkLocked(run, false, facts, undefined, true, reading));
       } catch {
@@ -691,7 +747,10 @@ export class MoneyService implements RoundMoney {
     const latest = found?.loopRunUnreadable ? await this.deps.store.member(member.id) : undefined;
     if (
       (found?.loopRun?.task === member.task && found.loopRun.generation === member.generation) ||
-      (found?.loopRunUnreadable && latest?.closed && same(latest, member))
+      (found?.loopRunUnreadable &&
+        latest !== undefined &&
+        same(latest, member) &&
+        (latest.closed || (await this.deps.store.run(member.task, member.generation))?.endedAt != null))
     )
       await this.deps.ferrets.setLoopRun?.(found.id, undefined);
   }
@@ -703,9 +762,8 @@ export class MoneyService implements RoundMoney {
     member = fresh;
     const history = await this.deps.store.run(member.task, member.generation);
     if (history?.stopKey !== null && history?.stopKey !== undefined && member.detached === 0) {
-      const missing = await this.deps.ferrets.refreshLoopRun?.(member.id as FerretId);
       const found = await this.deps.ferrets.get(member.id as FerretId);
-      if (found !== undefined && (missing || found.loopRun === undefined) && !found.loopRunUnreadable) {
+      if (found !== undefined && found.loopRun === undefined && !found.loopRunUnreadable) {
         await this.deps.ferrets.setLoopRun?.(found.id, { task: member.task, generation: member.generation });
         this.deps.warn('a missing run stamp was restored for a money-stopped member', { ferret: member.id });
       }
@@ -721,6 +779,15 @@ export class MoneyService implements RoundMoney {
       return;
     }
     if (member.closed) return await this.clearMemberStamp(member);
+    if (
+      member.endedAt !== null &&
+      (await this.deps.ferrets.rosterComplete?.()) === true &&
+      (await this.deps.ferrets.get(member.id as FerretId)) === undefined &&
+      !(await this.deps.ferrets.list()).some(each => each.id === member.id)
+    ) {
+      await this.freezeMember(member, member.endedAt, true);
+      return;
+    }
     const run = await this.deps.runs.get(member.task);
     if (
       (run !== undefined && (run.generation !== member.generation || run.state !== 'active')) ||
@@ -728,18 +795,19 @@ export class MoneyService implements RoundMoney {
     ) {
       if (run?.generation === member.generation) await this.deps.store.finish(run);
       const endedAt = history?.endedAt ?? run?.endedAt ?? this.deps.nowMs();
-      if (await this.freezeMember(member, endedAt)) await this.clearMemberStamp(member);
+      await this.freezeMember(member, endedAt, true);
     }
   }
 
   /** Each ended member gets five observed minutes of its own; no night switched off and no earlier unknown wait. */
-  private async freezeMember(member: MoneyMemberRow, endedAt: number): Promise<boolean> {
+  private async freezeMember(member: MoneyMemberRow, endedAt: number, clearStamp = false): Promise<boolean> {
     if (member.endedAt === null) await this.deps.store.ended(member, endedAt);
     const [reading] = await this.#source.read([{ ...member, live: false, endedAt }]);
     const after = await this.deps.store.member(member.id, member);
     if (after === undefined || after.closed) return true;
     const key = `${member.id}:${member.task}:${String(member.generation)}`;
     if (after.finalUsdMicros !== undefined) {
+      if (clearStamp) await this.clearMemberStamp(member);
       await this.deps.store.closeMembership(member, after.finalUsdMicros, false);
       this.#lastClosingObservation.delete(key);
       return true;
@@ -750,6 +818,7 @@ export class MoneyService implements RoundMoney {
     this.#lastClosingObservation.set(key, now);
     if (elapsed !== after.closeWaitMs) await this.deps.store.closingWait(member, elapsed);
     if (elapsed < MONEY_UNKNOWN_GRACE_MS) return false;
+    if (clearStamp) await this.clearMemberStamp(member);
     await this.deps.store.closeMembership(
       member,
       reading?.usdMicros === undefined ? undefined : reading.usdMicros + (member.startUsdMicros ?? 0),
@@ -788,18 +857,13 @@ export class MoneyService implements RoundMoney {
     }
     for (const [id, membership] of memberships) {
       try {
-        const missing = await this.deps.ferrets.refreshLoopRun?.(id as FerretId);
-        const found = await this.deps.ferrets.get(id as FerretId);
+        const found = roster.find(each => each.id === id);
         if (found === undefined) {
           this.deps.warn('a loop ferret could not be read during the update', { ferret: id });
           continue;
         }
         const activeRun = active.find(run => same(run, membership));
         if (activeRun === undefined) continue;
-        if (missing || found.loopRun === undefined) {
-          await this.deps.ferrets.setLoopRun?.(found.id, membership);
-          this.deps.warn('a missing run stamp was restored from the run’s member rows', { ferret: id });
-        }
         if (!(await this.deps.store.member(id, membership)))
           await this.deps.store.admit({
             id,
@@ -809,6 +873,25 @@ export class MoneyService implements RoundMoney {
             endedAt: found.state === 'stopped' ? Date.parse(found.stateAt) : null,
             live: found.state !== 'stopped',
           });
+        // Repair may be queued behind a lifecycle operation. Money reads the durable members immediately.
+        void this.boundedSettlement(`repair:${id}`, { ferret: id }, async () => {
+          const missing = await this.deps.ferrets.refreshLoopRun?.(id as FerretId);
+          const current = await this.deps.ferrets.get(id as FerretId);
+          const member = await this.deps.store.member(id, membership);
+          const latest = await this.deps.runs.get(membership.task);
+          if (
+            current === undefined ||
+            member?.closed ||
+            member?.detached ||
+            latest?.state !== 'active' ||
+            !same(latest, membership)
+          )
+            return;
+          if (missing || current.loopRun === undefined) {
+            await this.deps.ferrets.setLoopRun?.(current.id, membership);
+            this.deps.warn('a missing run stamp was restored from the run’s member rows', { ferret: id });
+          }
+        });
       } catch {
         this.deps.warn('a loop ferret could not be stamped during the update', { ferret: id });
       }

@@ -151,7 +151,7 @@ test('D9: after a certain refusal the reread replaces an obsolete hold with the 
       moved = true;
       throw refused(409, 'The hold ended. Read again.');
     },
-    [START]: () => ({ state: 'active' }),
+    [START]: () => ({ state: 'active', generation: 2 }),
   });
   const root = await draw(client);
   await press(root, '[data-money-go="F12"]');

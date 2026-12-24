@@ -43,7 +43,10 @@ test('a damaged source or unsupported moved format refuses rather than stripping
   const disk = new MemoryStateFolder();
   disk.plant(FerretLoopRunFiles, '{', id);
   const state = disk.port([FerretLoopRunFiles]);
-  await expect(loopTransferBytes(state, record, () => 'home-a')).rejects.toThrow('could not be read');
+  await expect(loopTransferBytes(state, record, () => 'home-a')).rejects.toThrow('start a new ferret there yourself');
+  await expect(loopTransferBytes(state, { ...record, loopRunUnreadable: true }, () => 'home-a')).rejects.toThrow(
+    record.folder,
+  );
   for (const value of [
     '{',
     JSON.stringify({ format: 2, ...run, state: 'active' }),

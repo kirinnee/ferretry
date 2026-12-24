@@ -31,6 +31,7 @@ export interface MoneySession {
   /** Closed memberships can no longer spend for this run; an uncertain final figure holds one reserve. */
   readonly closed?: boolean;
   readonly finalPartial?: boolean;
+  readonly finalPending?: boolean;
 }
 
 export type MoneyScope = 'run' | 'task-day' | 'project-day' | 'machine-day';
@@ -77,13 +78,6 @@ const moneyOnDay = (session: MoneySession, day: NonNullable<MoneyInput['day']>):
 
 export function decideMoney(input: MoneyInput): MoneyDecision {
   const { run, limits, day } = input;
-  const reserve = Math.min(
-    input.reserveUsd ?? MONEY_RESERVE_USD,
-    limits.runUsd.value / 10,
-    limits.loopUsdPerDay.value / 10,
-    limits.projectUsdPerDay.value / 10,
-    limits.machineUsdPerDay.value / 10,
-  );
   // A root may appear both in round_roles and the immutable member table. Count it exactly once.
   const sessions = [
     ...new Map(
@@ -122,10 +116,11 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
       limit,
       usedUsd: members.reduce((sum, session) => sum + (session.usdMicros ?? 0), 0) / MICROS,
       reservedUsd:
-        reserve *
+        Math.min(input.reserveUsd ?? MONEY_RESERVE_USD, limit.value / 10) *
         (members.filter(
           session =>
             session.live ||
+            session.finalPending ||
             (!session.closed && session.unknown !== undefined) ||
             (session.closed && session.finalPartial && session.usdMicros !== undefined),
         ).length +
@@ -174,7 +169,7 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
           kind: 'refuse',
           unknownForMs: 0,
           refusal: { kind: 'later', laterAtMs: day.endMs },
-          sentence: `No new run may start: ${who} has used its ${String(limit.value)} runs a day (${limit.setBy} setting).`,
+          sentence: `${who[0]?.toUpperCase()}${who.slice(1)} has used its ${String(limit.value)} runs for today. No new run may start until the day starts again.`,
         };
   const near = bounds.find(bound => bound.usedUsd + bound.reservedUsd >= bound.limit.value);
   return near === undefined

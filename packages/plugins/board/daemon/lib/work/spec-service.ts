@@ -673,6 +673,7 @@ export class SpecService {
     if (spec === undefined) throw new BoardError('invalid', `${formatTaskRef(task)} has no spec to approve`);
     const by = via === 'owner' ? 'owner' : context.caller.kind === 'ferret' ? context.caller.ferret : undefined;
     const money = this.effects.money?.(task);
+    if (money?.refusal !== undefined) throw new BoardError('invalid', money.refusal);
     const moneyUsd =
       via === 'owner' && moneyProof?.version === spec.version && moneyProof.usd === money?.requestedUsd
         ? moneyProof.usd

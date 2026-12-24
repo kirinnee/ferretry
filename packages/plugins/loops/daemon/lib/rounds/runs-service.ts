@@ -98,7 +98,7 @@ export class RunsService {
     if (!gate.open) throw new ApiError(409, `no round may start now: ${gate.reason}`, 'conflict');
     let started: boolean;
     try {
-      const write = async () =>
+      const write = async (allowedLimits?: import('../../../contract/effective.ts').EffectiveLimits) =>
         await this.deps.runs.start(callerKey(caller), requestId, {
           task,
           project: facts.project,
@@ -107,6 +107,7 @@ export class RunsService {
           at: this.deps.nowMs(),
           specVersion: facts.specVersion,
           specDigest: facts.specDigest,
+          allowedLimits,
         });
       started = await this.deps.money.start(facts, write);
     } catch (error) {

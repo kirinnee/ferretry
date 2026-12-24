@@ -150,7 +150,7 @@ function build(options: {
 }
 
 describe('relocationSource lists a closed set', () => {
-  test('a promised stamp disappearing before the move read refuses with the paired-device way out', async () => {
+  test('a promised stamp disappearing before the move read names the kept work and manual way out', async () => {
     const state = new MemoryStateFolder().port([FerretLoopRunFiles]);
     await state.write(FerretLoopRunFiles, { state: 'active', task: 'F12', generation: 1, home: 'home-a' }, ID);
     const source = await build({ stampState: state })(ID);
@@ -159,7 +159,7 @@ describe('relocationSource lists a closed set', () => {
     );
     await state.remove(FerretLoopRunFiles, ID);
     await expect(source?.read({ area: 'session', path: LOOP_RUN_TRANSFER_FILE }, 1024)).rejects.toThrow(
-      'paired device',
+      'start a new ferret there yourself',
     );
   });
   test('the only additional session-root file is the declared run stamp, retaining its home', async () => {

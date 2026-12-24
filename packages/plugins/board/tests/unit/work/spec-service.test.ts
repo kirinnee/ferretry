@@ -142,6 +142,40 @@ describe('SpecService.write', () => {
     should(world.raised.approvals).have.length(1);
   });
 
+  for (const replacement of [false, true])
+    it(`refuses malformed money in an automatic ${replacement ? 'replacement' : 'first'} approval`, async () => {
+      const record = triage();
+      const markdown = spec(record);
+      const task = atSpec(
+        record,
+        { askedBy: 'agent' },
+        {
+          topic: TOPIC,
+          ...(replacement ? { spec: stored1(markdown, 1, { via: 'none', at: NOW }), stage: 'work' } : {}),
+        },
+      );
+      const world = workWorld([task], {
+        topics: { A7: { autonomy: 'own', pinned: [] } },
+        money: () => ({
+          refusal: 'The money amount is not valid.',
+          settingUsd: 3,
+          maximumUsd: 3,
+          settingMaximumUsd: 3,
+          source: 'project',
+          settingSource: 'project',
+        }),
+      });
+      const malformed = `${markdown}\n- money: $0\n`;
+      const result = await refusal(
+        replacement
+          ? world.spec.supersede(F1, { words: 'Replace the approach', markdown: malformed }, LEAD)
+          : world.spec.write(F1, { markdown: malformed }, LEAD),
+      );
+      should(result.code).equal('invalid');
+      should(result.message).containEql('money amount');
+      should(stored(world, F1)).deepEqual(task);
+    });
+
   it('should read a spec that names a pinned suggestion as a mix, and a child task as the agent’s idea', async () => {
     const record = triage();
     const pinned = { A7: { autonomy: 'own' as const, pinned: [{ id: 'dark', text: 'dark mode first' }] } };

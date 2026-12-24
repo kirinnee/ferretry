@@ -13,6 +13,7 @@ import type {
   TurnRef,
 } from '../../../contract/index.ts';
 import type { StartAdmission } from '../ferrets/start-admission.ts';
+import { damagedLoopMarkSentence } from '../ferrets/loop-admission.ts';
 
 /** What a fork reads of the ferret it forks: where it works and on what, never its conversation. */
 export interface ForkSource {
@@ -115,13 +116,9 @@ export class ForkService {
   ): Promise<Result<ForkedFerret, ForkFailure>> {
     const source = this.ports.source(from);
     if (source === undefined) return refuse('no_ferret', `there is no ferret ${from} to fork`);
-    if (source.loopRunUnreadable)
-      return refuse(
-        'forbidden',
-        'The source’s run stamp cannot be read. Take it out of the run from the app on a paired device before forking.',
-      );
     if (caller.kind !== 'person' && !(caller.kind === 'agent' && this.mayAct(caller.ferret, from)))
       return refuse('forbidden', 'a ferret forks only itself and its helpers');
+    if (source.loopRunUnreadable) return refuse('forbidden', damagedLoopMarkSentence(source.folder));
     if (source.running)
       return refuse(
         'running',
