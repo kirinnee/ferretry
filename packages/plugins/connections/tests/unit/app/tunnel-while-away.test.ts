@@ -8,12 +8,14 @@ import { TUNNEL_TRIES_MS, TUNNEL_TRY_EVERY_MS } from '../../../app/carriers/outa
 import type { CarrierPreference } from '../../../app/lib/carrier-preference.ts';
 import { DaemonConnectionHealth } from '../../../app/lib/connection-health.ts';
 import type { ScriptedHost } from '../../support/browser-network.ts';
+import { cryptoSteps } from '../../support/crypto-steps.ts';
 import { rig } from '../../support/router-rig.ts';
 
 const RELAY = { kind: 'relay', url: 'wss://relay.example' };
 const RELAY_HOST = 'relay.example';
 const TUNNEL = { kind: 'tunnel', url: 'https://k3x9.tunnels.example.com' };
 const TUNNEL_HOST = 'k3x9.tunnels.example.com';
+const cryptoQuiet = cryptoSteps();
 
 /** A page with three streams whose machine is away; every wait of the loop is the longest there is. */
 async function away(options: { chosen?: CarrierPreference; carriers?: readonly unknown[] } = {}) {
@@ -32,8 +34,7 @@ async function away(options: { chosen?: CarrierPreference; carriers?: readonly u
   };
   const settle = async (): Promise<void> => {
     const turn = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
-    // A machine that answers does so with real cryptography, which nothing here can see the end of.
-    if (Object.values(hosts).some(host => host.kind === 'carries')) for (let i = 0; i < 25; i += 1) await turn();
+    if (Object.values(hosts).some(host => host.kind === 'carries')) await cryptoQuiet(25);
     for (let quiet = 0, seen = stirred; quiet < 6; quiet += 1) {
       await turn();
       if (stirred !== seen) quiet = 0;

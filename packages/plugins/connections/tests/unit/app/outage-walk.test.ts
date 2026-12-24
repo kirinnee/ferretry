@@ -15,6 +15,7 @@ import { PLACE_HELD_MS, REFUSED_REDIAL_MS, REFUSED_REDIALS_MAX } from '../../../
 import type { BrowserSocket } from '../../../app/adapters/browser-relay-dial.ts';
 import type { ScriptedHost } from '../../support/browser-network.ts';
 import { DIRECT_ACCEPT_CAP_MS } from '../../../app/lib/keepalive-timing.ts';
+import { cryptoSteps } from '../../support/crypto-steps.ts';
 import { carriedOver, promptBusyRetries, rig } from '../../support/router-rig.ts';
 
 const RELAY = { kind: 'relay', url: 'wss://relay.example' };
@@ -24,9 +25,8 @@ const TUNNEL_HOST = 'k3x9.tunnels.example.com';
 const DIRECT_HOST = 'laptop.example.test';
 const FIRST_RETRY_MS = reconnectDelayMs(0, 0);
 
-const settle = async (): Promise<void> => {
-  for (let i = 0; i < 40; i += 1) await new Promise<void>(resolve => setTimeout(resolve, 0));
-};
+const cryptoQuiet = cryptoSteps();
+const settle = (): Promise<void> => cryptoQuiet(40);
 
 /** A page whose machine is away: the outage is known, and the loop's own read asks through the page's transport. */
 async function away(
