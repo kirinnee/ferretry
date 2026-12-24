@@ -127,6 +127,7 @@ export interface BoardPort {
     daemon: DaemonConnection,
     id: TaskId,
     version?: number,
+    maxUsd?: number,
   ): Promise<BoardResult<WorkSpecResponse, BoardWriteError>>;
   /** Opens a task the owner writes, on the machine that will hold it. */
   create(
@@ -307,7 +308,7 @@ export const clientBoardPort = (client: BoardClient): BoardPort => ({
       return null;
     }
   },
-  approveSpec: async (_daemon, id, version) => await approveSpec(client, id, version),
+  approveSpec: async (_daemon, id, version, maxUsd) => await approveSpec(client, id, version, undefined, maxUsd),
   create: async (_daemon, request) => {
     const checked = CardCreateRequestSchema.safeParse(request);
     if (!checked.success) return boardErr(writeError(0, checked.error.message, 'invalid'));
@@ -335,13 +336,14 @@ export const approveSpec = async (
   id: TaskId,
   version?: number,
   key: string = crypto.randomUUID(),
+  maxUsd?: number,
 ): Promise<BoardResult<WorkSpecResponse, BoardWriteError>> =>
   await write(
     client,
     'POST /v1/board/tasks/:taskId/spec/approve',
     {
       params: { taskId: id },
-      body: version === undefined ? {} : { version },
+      body: { ...(version === undefined ? {} : { version }), ...(maxUsd === undefined ? {} : { maxUsd }) },
       headers: { [REQUEST_ID_HEADER]: key },
     },
     answer => {

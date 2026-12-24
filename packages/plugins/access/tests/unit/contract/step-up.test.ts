@@ -284,7 +284,13 @@ describe('the passkey step-up wire', () => {
 
     // Act / Assert — the act every caller is asked, the machine included, and the stage its proof is bound to
     should(stepUp.STEP_UP_ACTS.addTwoFactorKey).equal('add-2fa-key');
+    // The first three are Loops' money acts. Each lets a person put real spend into a running loop, so the machine itself is asked too
+    // (a command on the host is not proof of a person): approve-loop-money bound to one task's spec version and amount, extend-loop-money
+    // to one run's generation, version and amount, detach-loop-ferret to one named ferret of one run (or one damaged-record digest).
     should(stepUp.STEP_UP_ACTS_EVERY_CALLER).deepEqual([
+      'approve-loop-money',
+      'extend-loop-money',
+      'detach-loop-ferret',
       'reveal-value',
       'export-accounts',
       'add-2fa-key',
@@ -312,6 +318,9 @@ describe('the passkey step-up wire', () => {
       'export-accounts',
       'import-accounts',
       'copy-accounts',
+      'approve-loop-money',
+      'extend-loop-money',
+      'detach-loop-ferret',
     ]);
     should(
       stepUp.StepUpOptionsRequestSchema.safeParse({ origin: ORIGIN, act: 'add-2fa-key', subject: stage }).success,

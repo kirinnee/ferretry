@@ -21,6 +21,7 @@ import {
 } from '../../../contract/index.ts';
 import type { Reconciler } from '../reconcile.ts';
 import { leadStandingOf } from '../lead-standing.ts';
+import { readSpecMoney } from '../../../contract/round-spec.ts';
 import type {
   CommandResult,
   CommandSnapshot,
@@ -50,6 +51,7 @@ export const factsOf = (view: TaskView): TaskFacts => {
   const work = view.work;
   const triage = work?.triage;
   const deadline = work?.deadline === undefined ? undefined : Date.parse(work.deadline);
+  const amount = readSpecMoney(work?.spec?.markdown ?? '');
   return {
     task: view.id,
     title: view.title,
@@ -70,7 +72,13 @@ export const factsOf = (view: TaskView): TaskFacts => {
       work?.spec?.markdown === undefined
         ? undefined
         : `${String(work.spec.version)}:${createHash('sha256').update(work.spec.markdown).digest('hex')}`,
+    specVersion: work?.spec?.version,
     specApproved: work?.spec?.approved !== undefined,
+    ownerMoneyApproved:
+      amount.ok &&
+      amount.value !== undefined &&
+      work?.spec?.approved?.via === 'owner' &&
+      view.approvedMoneyUsd === amount.value,
     deadlineMs: deadline === undefined || Number.isNaN(deadline) ? undefined : deadline,
     prs: livePrs(view).map(pr => ({
       url: pr.url,
@@ -116,11 +124,24 @@ export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
       const held = view.work?.ownerHold;
       // What the owner's answer wrote lives in the reason of the newest move or drop (`more rounds: <his words>`).
       const moved = [...view.history].reverse().find(event => event.type === 'staged' || event.type === 'dropped');
+      const spec = view.work?.spec;
+      const changed = [...view.history].reverse().find(event => event.type === 'superseded');
       return {
         stage: view.work?.stage,
         hold: held === undefined ? undefined : { ask: held.ask, words: held.words },
         lastReason: moved !== undefined && 'reason' in moved ? (moved.reason ?? undefined) : undefined,
         lastBy: moved?.actor,
+        spec:
+          spec === undefined
+            ? undefined
+            : {
+                version: spec.version,
+                approved: spec.approved !== undefined,
+                ownerSupersede:
+                  changed?.type === 'superseded' &&
+                  changed.toVersion === spec.version &&
+                  changed.actor.kind === 'owner',
+              },
         title: view.title,
         owner: view.owner === 'owner' ? undefined : (view.owner as string | undefined),
       };
@@ -133,7 +154,19 @@ export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
 
 // ── ferrets ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export function ferretsAdapter(ferrets: FerretsApi): RoundFerrets {
+/**
+ * How long a member that ended because its terminal vanished (a COMPUTER restart) still counts as live: Ferretry brings it back through the
+ * money door, two at a time and, when the door cannot answer, again every 15 s for five minutes, so the look must not call it ended and
+ * start a second builder in the same folder. The same ten minutes as the start line's LEAD_DOWN_GRACE_MS.
+ */
+export const RESTART_GRACE_MS = 10 * 60_000;
+/** A settle a moment before this plugin was built still belongs to the same start. */
+const BOOT_SLACK_MS = 60_000;
+
+export function ferretsAdapter(ferrets: FerretsApi, nowMs: () => number): RoundFerrets {
+  // When this daemon came up: only a restart's own settle (at or after this) can be waited for, never one terminal that died on a
+  // running machine (nothing of ours brings that one back, so the look must not wait ten minutes for it).
+  const bootedAtMs = nowMs();
   return {
     start: async request => {
       const started = await ferrets.start(
@@ -147,14 +180,46 @@ export function ferretsAdapter(ferrets: FerretsApi): RoundFerrets {
           options: { mode: 'auto', title: request.title },
         },
         { kind: 'agent', ferret: request.lead as FerretId },
-        { requestId: request.requestId },
+        { requestId: request.requestId, ...(request.run === undefined ? {} : { loopRun: request.run }) },
       );
-      return started.ok ? ok({ ferret: started.value }) : err(started.error.reason);
+      return started.ok
+        ? ok({ ferret: started.value })
+        : err(
+            'money' in started.error && started.error.money !== undefined
+              ? { ...started.error.money, sentence: started.error.reason }
+              : started.error.reason,
+          );
     },
     standing: async (ferret): Promise<RoleStanding> => {
       const summary = await ferrets.get(ferret as FerretId);
       if (summary === undefined) return 'gone';
-      return summary.state === 'stopped' ? 'ended' : 'live';
+      if (summary.state !== 'stopped') return 'live';
+      const endedAtMs = Date.parse(summary.stateAt);
+      const afterThisStart = endedAtMs >= bootedAtMs - BOOT_SLACK_MS && nowMs() - bootedAtMs < RESTART_GRACE_MS;
+      if (summary.cause?.kind !== 'terminal_gone') return 'ended';
+      // standing() is also asked about FORMER roles. A ferret with no loop mark at all (and none that could not be read) is no longer in the run
+      // (somebody took it out): it is over for the run and nothing is written down about it, or it would be recorded as stopped by us.
+      if (summary.loopRun === undefined && summary.loopRunUnreadable !== true) return 'ended';
+      if (afterThisStart && nowMs() - endedAtMs < RESTART_GRACE_MS) {
+        // The resume of the restart may still be on its way. Its pass writes its report at its END, so a final no for this ferret ends the
+        // grace only then (the ten minutes are the bound), and only a report of THIS ferret's end counts, never an older pass's.
+        const report = await ferrets.lastAutoResume?.().catch(() => undefined);
+        const skipped =
+          report !== undefined &&
+          report !== null &&
+          Date.parse(report.at) >= endedAtMs &&
+          report.skipped.some(each => each.sessionId === ferret);
+        if (!skipped) return 'live';
+      }
+      // 'ended' must also be written down: the record stays stopped as terminal_gone, which the resume pass, a second boot and the Warden
+      // read as "still owed", so the old ferret would come back beside the new one in the same folder. A polite stop over a stopped
+      // ferret kills nothing and only restates its end as a stop. A stop that fails answers 'live': the next look asks again.
+      try {
+        await ferrets.stop(ferret as FerretId, 'polite', 'it did not come back after its terminal ended');
+      } catch {
+        return 'live';
+      }
+      return 'ended';
     },
     stop: async (ferret, reason) => {
       await ferrets.stop(ferret as FerretId, 'polite', reason);

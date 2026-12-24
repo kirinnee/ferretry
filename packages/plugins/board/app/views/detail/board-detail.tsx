@@ -353,7 +353,7 @@ function DetailBody({
           </DetailSection>
         )}
         <WorkSections
-          onApprove={version => store.approveSpec(machine.connection, task.id, version)}
+          onApprove={(version, maxUsd) => store.approveSpec(machine.connection, task.id, version, maxUsd)}
           spec={work.spec}
           task={task}
           triage={work.triage}

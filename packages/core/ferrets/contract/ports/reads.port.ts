@@ -153,6 +153,14 @@ export interface ReadsApi {
    */
   rosterComplete?(): Promise<boolean>;
   /**
+   * Additive (Loops' money door): whether NO launch ever opened a pane for this ferret, proved POSITIVELY. `true` only when ALL
+   * hold: the record is on this machine, has no launch counted or kept and names no conversation (a fork may name the one its `spendFrom` copied), AND its first-turn claim in
+   * the effect ledger was never made (no turn document at all, or only the start's own turn 1 with its claim `unclaimed`). `false`: a record
+   * that says it launched, or one that lives on another machine. `'unknown'`: any read error, an unknown ferret or anything else.
+   * A failed start, a cancelled one and a missing handle prove nothing: an abandoned launch writes the record back from BEFORE it.
+   */
+  neverLaunched?(ferret: FerretId): Promise<boolean | 'unknown'>;
+  /**
    * The past conversations each provided harness holds, as read-only trees (additive, the conversation index): one entry per
    * harness that answered (its `sources` empty when it holds none now), in no particular order. A harness that fails is left
    * out. Reads nothing itself.

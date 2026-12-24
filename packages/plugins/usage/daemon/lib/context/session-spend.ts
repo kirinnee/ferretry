@@ -254,6 +254,7 @@ export class SessionSpendReader {
       },
       spend: {
         status: whole ? 'read' : 'partial',
+        readAtMs: checkedAt,
         ...(whole
           ? {}
           : {

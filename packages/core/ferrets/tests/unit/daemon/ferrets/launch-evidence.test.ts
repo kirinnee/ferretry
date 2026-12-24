@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { Instant } from '@ferretry/std';
 import type { FerretRecord } from '../../../../contract/ids.ts';
 import { LAUNCHES_KEPT, loginTimeline, withLaunch } from '../../../../daemon/lib/ferrets/launch-evidence.ts';
+import { withFollowedConversation } from '../../../../daemon/lib/ferrets/followed-record.ts';
 
 const base = { id: 'f1', login: 'login-a' } as unknown as FerretRecord;
 const at = (n: number) => new Date(Date.UTC(2026, 11, 20, 10, 0, 0) + n * 1_000).toISOString() as Instant;
@@ -92,5 +93,61 @@ describe('the launch evidence a record carries', () => {
 
     expect(record.launches).toHaveLength(LAUNCHES_KEPT);
     expect(loginTimeline(record).transcripts).toBe(1);
+  });
+});
+
+describe("a fork's boundary and the conversation it continues", () => {
+  const fork = (over: Partial<FerretRecord> = {}) =>
+    ({
+      ...base,
+      spendFrom: { conversation: 'conv-1', offset: 100 },
+      harnessConversation: 'conv-1',
+      ...over,
+    }) as FerretRecord;
+
+  test('a fork whose first launch continues the copied conversation has one transcript to read', () => {
+    const record = withLaunch(fork(), launch(0, false));
+    expect(record.earlierConversation).toBe(true);
+    expect(loginTimeline(record).transcripts).toBe(1);
+  });
+
+  test('a fork given a fresh conversation has two again, and going back to the first conversation keeps it so', () => {
+    const away = withLaunch(withLaunch(fork(), launch(0, false)), launch(1, true));
+    expect(loginTimeline({ ...away, harnessConversation: 'conv-2' }).transcripts).toBe(2);
+    expect(loginTimeline({ ...away, harnessConversation: 'conv-1' }).transcripts).toBe(2);
+  });
+
+  test('a fork that is no longer in the copied conversation, or has lost kept launches, has two', () => {
+    const record = withLaunch(fork(), launch(0, false));
+    expect(loginTimeline({ ...record, harnessConversation: 'conv-9' }).transcripts).toBe(2);
+    const full = { ...record, launches: Array.from({ length: LAUNCHES_KEPT }, (_, n) => launch(n, false)) };
+    expect(loginTimeline(full).transcripts).toBe(2);
+  });
+});
+
+describe('Copy and continue inside a running fork', () => {
+  test('moving the boundary keeps the reading partial, and a /clear does not add a launch', () => {
+    const forked = withLaunch(
+      {
+        ...base,
+        spendFrom: { conversation: 'conv-1', offset: 100 },
+        harnessConversation: 'conv-1',
+        createdAt: at(0),
+      } as FerretRecord,
+      launch(0, false),
+    );
+    expect(loginTimeline(forked).transcripts).toBe(1);
+    const copied = withFollowedConversation(forked, 'conv-1', 'conv-2', { cleared: false, size: 5_000 });
+    expect(copied.spendFrom).toEqual({ conversation: 'conv-2', offset: 5_000 });
+    expect(copied.launches?.at(-1)).toEqual({ at: at(0), login: 'login-a', fresh: true });
+    expect(loginTimeline(copied).transcripts).toBe(2);
+    expect(copied.launchCount).toBe(forked.launchCount);
+    const cleared = withFollowedConversation(forked, 'conv-1', 'conv-2', { cleared: true, size: 0 });
+    expect(cleared.launches).toEqual(forked.launches);
+  });
+
+  test('a ferret that is no fork gets no extra launch entry', () => {
+    const plain = withLaunch(base, launch(0, true));
+    expect(withFollowedConversation(plain, 'a', 'b', { cleared: false, size: 1 }).launches).toEqual(plain.launches);
   });
 });

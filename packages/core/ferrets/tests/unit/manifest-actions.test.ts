@@ -21,6 +21,15 @@ interface Dump {
 }
 
 const parse = (text: string): Dump => JSON.parse(text) as Dump;
+const MONEY_REPAIR_ROUTES = new Set([
+  'GET /v1/ferrets/:ferretId/loop-run/repair',
+  'POST /v1/ferrets/:ferretId/loop-run/repair',
+]);
+/** Keep the pre-split golden fixture intact; the money repair feature adds exactly these two routes below. */
+const legacyActions = (): Dump => {
+  const current = parse(actionsDump());
+  return { ...current, routes: current.routes.filter(route => !MONEY_REPAIR_ROUTES.has(route.key)) };
+};
 const base = (): Dump => parse(readFileSync(join(import.meta.dir, '../fixtures/manifest-actions.base.json'), 'utf8'));
 const byVerb = (verbs: Dump['cli']): Dump['cli'] => [...verbs].sort((a, b) => (a.verb < b.verb ? -1 : 1));
 
@@ -34,7 +43,7 @@ function difference(expected: Dump, actual: Dump): string | undefined {
 }
 
 test('the built actions are the actions the single literal declared, descriptor for descriptor', () => {
-  expect(difference(base(), parse(actionsDump()))).toBeUndefined();
+  expect(difference(base(), legacyActions())).toBeUndefined();
 });
 
 test('the fixture is not empty, so the comparison has something to say', () => {
@@ -46,7 +55,7 @@ test('the fixture is not empty, so the comparison has something to say', () => {
 });
 
 test('the comparison fails when a route, a verb or a field goes missing', () => {
-  const actual = parse(actionsDump());
+  const actual = legacyActions();
   expect(difference(base(), { ...actual, routes: actual.routes.slice(1) })).toBe('routes');
   expect(difference(base(), { ...actual, routes: [...actual.routes].reverse() })).toBe('routes');
   expect(difference(base(), { ...actual, cli: actual.cli.slice(1) })).toBe('cli');
@@ -54,6 +63,36 @@ test('the comparison fails when a route, a verb or a field goes missing', () => 
   expect(difference(base(), { ...actual, routes: [{ ...first, audit: 'changed' }, ...rest] as Dump['routes'] })).toBe(
     'routes',
   );
+});
+
+test('the new damaged-stamp repair routes require the configure grant and private responses', () => {
+  const added = parse(actionsDump()).routes.filter(route => MONEY_REPAIR_ROUTES.has(route.key));
+  const expected = [
+    {
+      key: 'GET /v1/ferrets/:ferretId/loop-run/repair',
+      method: 'GET',
+      path: '/v1/ferrets/:ferretId/loop-run/repair',
+      minimum: 'operator',
+      caller: 'any',
+      noStore: true,
+      capability: { capability: 'fleet', axis: 'configure' },
+      audit: { skip: 'reads the revision of one stray damaged run stamp' },
+      guard: { none: 'ferret id and an opaque file revision' },
+    },
+    {
+      key: 'POST /v1/ferrets/:ferretId/loop-run/repair',
+      method: 'POST',
+      path: '/v1/ferrets/:ferretId/loop-run/repair',
+      minimum: 'operator',
+      caller: 'any',
+      noStore: true,
+      capability: { capability: 'fleet', axis: 'configure' },
+      audit: { record: 'fleet.configured' },
+      guard: { none: 'ferret id and its exact damaged-stamp revision' },
+      naturallyIdempotent: 'an ended stamp is no longer damaged; a fresh proof claims one exact damaged revision',
+    },
+  ];
+  expect(added).toEqual(expected);
 });
 
 test('the generated list names every fragment file in the folder, and nothing else', () => {

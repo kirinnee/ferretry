@@ -102,6 +102,8 @@ export const heldClosedMessages = (input: {
   readonly holder: string;
   /** The task's owner ferret, when it is a ferret. */
   readonly ownerFerret?: string | undefined;
+  /** A money stop, not a held item: what is true is that the money is allowed, whatever the owner chose before. */
+  readonly money?: true;
 }): readonly HeldClosedMessage[] => {
   const { task, stage, holder, ownerFerret } = input;
   const person = input.by?.kind === 'owner';
@@ -117,6 +119,13 @@ export const heldClosedMessages = (input: {
     : text === undefined
       ? 'No reason was given.'
       : `${who}'s reason: “${text}”.`;
+  if (stage === 'work' && input.money === true)
+    return [
+      {
+        to: holder,
+        text: `${task}: the money is allowed; the task is at work. Start the rounds again with \`${SHOWN_COMMANDS.roundStart(task)}\`.`,
+      },
+    ];
   if (stage === 'work')
     return [
       {
@@ -124,8 +133,8 @@ export const heldClosedMessages = (input: {
         text: `${task}: ${person ? 'the owner chose More rounds' : `${who} moved the task back to work`}; the task is back at work. ${tail} Start the rounds again with \`${SHOWN_COMMANDS.roundStart(task)}\`.`,
       },
     ];
-  if (stage === 'parked') {
-    const parked = `${task}: ${person ? 'the owner chose New spec' : `${who} parked the task`}; the task is parked.`;
+  if (stage === 'parked' || (stage === 'spec' && input.money === true)) {
+    const parked = `${task}: ${person ? 'the owner chose New spec' : `${who} parked the task`}; the task is ${stage === 'spec' ? 'waiting for its new spec' : 'parked'}.`;
     // Three owners: the holder itself writes it; the person (or nobody left) is asked by the holder; another ferret is named.
     if (ownerFerret === holder)
       return [

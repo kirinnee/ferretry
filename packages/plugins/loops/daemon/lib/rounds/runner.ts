@@ -96,8 +96,10 @@ import {
 } from './prompts.ts';
 import { type DesignDecision, isAnswered, MAX_LAUNCH_FAILURES } from './design-store.ts';
 import type { RunStore } from './run-store.ts';
+import type { RoundMoney } from './money-service.ts';
 
 export interface RunnerDeps {
+  readonly money: RoundMoney;
   readonly rounds: RoundStore;
   readonly runs: RunStore;
   readonly ledger: Ledger;
@@ -315,6 +317,11 @@ export class RoundRunner {
 
   /** One pass over every active run, then the outbox. A run that fails is warned about and left for the next tick; the others still move. */
   async tick(): Promise<void> {
+    try {
+      await this.deps.money.tick();
+    } catch (error) {
+      this.deps.warn('money stops could not finish; each run still checks before work', { error: String(error) });
+    }
     for (const run of await this.deps.runs.active()) {
       try {
         await this.step(run);
@@ -355,7 +362,9 @@ export class RoundRunner {
     const round = await rounds.latestRound(run.task);
     // Another generation's rows are never read: a restart opens the NEXT round number and starts from the folder as it is.
     if (round === undefined || round.generation !== run.generation)
-      return await this.open(run, (round?.n ?? 0) + 1, digest);
+      return (await this.deps.money.check(run, false)).kind === 'allow'
+        ? await this.open(run, (round?.n ?? 0) + 1, digest)
+        : undefined;
     // The round was opened under another version of the spec: its checkpoint and verdicts are void.
     if (round.specDigest !== digest)
       return await this.end(
@@ -363,6 +372,7 @@ export class RoundRunner {
         'stopped',
         'the approved spec changed after this round opened, so its checkpoint and verdicts are void: start the rounds again on the new spec',
       );
+    if ((await this.deps.money.check(run, false)).kind !== 'allow') return;
     const step: Step = { run, round, facts, spec, digest };
     switch (round.state) {
       case 'building':
@@ -575,14 +585,20 @@ export class RoundRunner {
   }
 
   /** May one more role start now? A halt, a broken settings file or the machine's and the project's ceiling say no, with a reason. */
-  private async mayStart(run: RoundRunRow): Promise<string | undefined> {
+  private async mayStart(
+    run: RoundRunRow,
+    intent: string,
+  ): Promise<{ readonly why: 'money' | 'gate' | 'machine' | 'project'; readonly sentence: string } | undefined> {
+    const money = await this.deps.money.check(run, true, intent);
+    if (money.kind !== 'allow') return { why: 'money', sentence: money.sentence };
     const gate = await this.deps.limits.gate(run.project);
-    if (!gate.open) return gate.reason;
+    if (!gate.open) return { why: 'gate', sentence: gate.reason };
     const ceiling = this.deps.limits.ceiling(run.project);
     const live = await this.liveRoles();
-    if (live.length >= ceiling.machine) return 'the machine is at its limit of live loop ferrets';
+    if (live.length >= ceiling.machine)
+      return { why: 'machine', sentence: 'the machine is at its limit of live loop ferrets' };
     if (live.filter(role => role.project === run.project).length >= ceiling.project)
-      return `project ${run.project} is at its limit of live loop ferrets`;
+      return { why: 'project', sentence: `project ${run.project} is at its limit of live loop ferrets` };
     return undefined;
   }
 
@@ -592,13 +608,14 @@ export class RoundRunner {
    */
   private async launch(step: Step, intent: StartSeat, written?: string): Promise<void> {
     const { run } = step;
-    const refusal = await this.mayStart(run);
+    const refusal = await this.mayStart(run, intent.requestId);
     if (refusal !== undefined)
       return await this.tell(
         step,
         step.round.visit,
-        `capacity:${intent.slot}:v${String(intent.visit)}`,
-        `Round ${String(step.round.n)}: the ${intent.role} waits to start: ${refusal}.`,
+        // The REASON is part of the key: told once per reason (spend unknown, then halted = two lines), never once per amount.
+        `capacity:${intent.slot}:v${String(intent.visit)}:${refusal.why}`,
+        `Round ${String(step.round.n)}: the ${intent.role} waits to start: ${refusal.sentence}.`,
       );
     // After the gate answered, never before: a stop that landed while it was pending launches nothing.
     if (!(await this.holds(epochOf(step)))) return;
@@ -614,22 +631,25 @@ export class RoundRunner {
       runtime: intent.runtime,
       title: intent.title,
       prompt,
+      run: { task: run.task, generation: run.generation },
     });
     if (!started.ok) {
+      const refusal = typeof started.error === 'string' ? started.error : started.error.sentence;
       this.deps.warn('a round role could not start', {
         task: run.task,
         n: step.round.n,
         role: intent.role,
-        reason: started.error,
+        reason: refusal,
       });
       // A REFUSAL is counted apart from a wait for capacity (which said so above and counts nothing): a seat that cannot start
       // reaches the missed-round path after `MAX_LAUNCH_FAILURES` of them, instead of waiting for ever.
-      if (intent.role === 'design-reviewer') await this.deps.rounds.designs.launchFailed(run);
+      if (intent.role === 'design-reviewer' && typeof started.error === 'string')
+        await this.deps.rounds.designs.launchFailed(run);
       return await this.tell(
         step,
         step.round.visit,
-        `refused:${intent.slot}:v${String(intent.visit)}`,
-        `Round ${String(step.round.n)}: the ${intent.role} could not start: ${started.error}`,
+        `refused:${intent.slot}:v${String(intent.visit)}:${refusedKind(started.error)}`,
+        `Round ${String(step.round.n)}: the ${intent.role} could not start: ${refusal}`,
       );
     }
     // The design reviewer's ONE time limit is stored with its seat: its answer, its expiry and its miss all read this.
@@ -1322,6 +1342,32 @@ export class RoundRunner {
     await this.end(run, 'stopped', reason);
   }
 
+  /** Money's durable marker fences admissions first. Its service then stops ALL members after this decision. */
+  async stopForMoney(run: RoundRunRow, sentence: string): Promise<void> {
+    const before = await this.deps.rounds.latestRoundMeta(run.task);
+    await this.deps.ledger.decide(
+      run,
+      undefined,
+      { state: 'tripped', reason: `budget-used: ${sentence}`, at: this.deps.nowMs() },
+      [
+        {
+          round: before?.n ?? 0,
+          visit: before?.visit ?? 0,
+          recipient: run.lead,
+          kind: 'trip',
+          terminal: true,
+          message: {
+            type: 'trip',
+            stage: 'stalled',
+            text: sentence,
+            reasons: ['budget-used'],
+            choices: [...OWNER_CHOICES],
+          },
+        },
+      ],
+    );
+  }
+
   /** What `start` may say about whether a config can run (the round-start rules that need no I/O). */
   static configProblems(facts: TaskFacts, config: RoundRunConfig): readonly string[] {
     const problems: string[] = [];
@@ -1339,4 +1385,11 @@ export class RoundRunner {
       problems.push('the spec has no approval yet: its check commands are run only for an approved spec');
     return problems;
   }
+}
+
+/** The kind of a refused start, so that two different reasons are two lines and the same reason with other figures is one. */
+function refusedKind(error: string | { readonly kind: string; readonly scope?: string | undefined }): string {
+  // The money door's refusal says its own kind and scope; the words never decide (two different reasons can share most of a sentence).
+  if (typeof error === 'string') return 'other';
+  return error.scope === undefined ? error.kind : `${error.kind}:${error.scope}`;
 }

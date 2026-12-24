@@ -26,6 +26,7 @@ import type {
   LaneCategory,
 } from '../../../contract/index.ts';
 import type { BoardIndex } from './graph.ts';
+import type { SpecMoneyApproval } from '../work/money-approval.ts';
 
 // ---------------------------------------------------------------------------------------------------
 // Storage
@@ -49,6 +50,8 @@ export interface WorkAtOptions {
 
 /** What one task write decided: the task to store (`null` stores nothing),and what to hand back. */
 export interface BoardWrite<T> {
+  /** Only the proved spec approval path supplies this; committed atomically with the yes. */
+  readonly moneyApproval?: SpecMoneyApproval;
   readonly task: Task | null;
   readonly result: T;
   /**
@@ -176,6 +179,7 @@ export interface ClosedCountScope {
  *   change mark and the request row. A stale version is `version-conflict` and nothing is written.
  */
 export interface BoardStore {
+  approvedMoneyUsd(task: Task): Promise<number | undefined>;
   read(scope?: BoardScope): Promise<BoardSnapshot>;
   /** One card; `tail` is how many of its newest events to read besides its structural ones (default 5). */
   get(id: TaskId, options?: { readonly tail?: number }): Promise<Task | undefined>;

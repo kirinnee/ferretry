@@ -1,0 +1,121 @@
+import type { FerretId, FerretsApi, FerretSummary } from '@ferretry/core-ferrets/contract';
+import type { SessionSpend, UsageApi } from '@ferretry/plugin-usage/contract';
+import { DEFAULT_MACHINE_LOOP_CEILING, DEFAULT_PROJECT_LOOP_SETTINGS, effectiveLimits } from '../../contract/index.ts';
+import type { TaskFacts } from '../../daemon/lib/rounds/ports.ts';
+import { MoneyService } from '../../daemon/lib/rounds/money-service.ts';
+import { MoneyStore, type MoneyStop } from '../../daemon/lib/rounds/money-store.ts';
+import { LoopsStore } from '../../daemon/lib/store.ts';
+import { rig } from './rounds-rig.ts';
+
+const priced = (usd: number, at: number): SessionSpend => ({
+  status: 'read',
+  readAtMs: at,
+  turns: 1,
+  calls: 1,
+  inputTokens: 1,
+  cachedInputTokens: 0,
+  outputTokens: 1,
+  cost: { usdMicros: Math.round(usd * 1_000_000), unpricedCalls: 0 },
+});
+
+/**
+ * Let `ms` pass the way a running daemon sees it: a look every 30 s at most (time between two looks counts at most that long, so a
+ * sleeping computer adds none). The LAST look is the caller's own, after this returns.
+ */
+export async function elapse(
+  w: { readonly r: { readonly fakes: { advance(ms: number): void } } },
+  ms: number,
+  look: () => Promise<unknown>,
+): Promise<void> {
+  let left = ms;
+  while (left > 30_000) {
+    w.r.fakes.advance(30_000);
+    await look();
+    left -= 30_000;
+  }
+  w.r.fakes.advance(left);
+}
+
+export async function moneyWorld() {
+  const r = await rig();
+  const run = await r.run();
+  if (run === undefined) throw new Error('no test run');
+  const records = new Map<string, FerretSummary>();
+  const spends = new Map<string, SessionSpend>();
+  const stopped: string[] = [];
+  /** Ferrets' proof that no launch ever opened a pane: only a ferret named here as `true` was never launched. */
+  const proof = new Map<string, boolean | 'unknown'>();
+  const cleared: string[] = [];
+  const told: MoneyStop[][] = [];
+  const store = new MoneyStore(new LoopsStore(r.w.db), r.w.db);
+  const ferrets = {
+    get: async (id: string) => records.get(id),
+    list: async () => [...records.values()],
+    rosterComplete: async () => true,
+    neverLaunched: async (id: string) => proof.get(id) ?? 'unknown',
+    setLoopRun: async (id: string, membership: { task: string; generation: number } | undefined) => {
+      const before = records.get(id);
+      if (before === undefined) throw new Error('missing record');
+      if (membership === undefined) {
+        const { loopRun: _old, ...rest } = before;
+        records.set(id, rest);
+        cleared.push(id);
+      } else records.set(id, { ...before, loopRun: membership });
+    },
+    stop: async (id: string) => {
+      const before = records.get(id);
+      if (before !== undefined)
+        records.set(id, { ...before, state: 'stopped', stateAt: new Date(r.fakes.now).toISOString() as never });
+      stopped.push(id);
+    },
+  } as unknown as FerretsApi;
+  const usage = {
+    budgets: async () => ({ budgets: [], limits: {}, timeZone: 'America/Los_Angeles', etag: 'invented' }),
+    sessionSpend: async (ids: readonly string[]) =>
+      new Map(ids.map(id => [id, spends.get(id) ?? ({ status: 'pending', note: 'Not read yet.' } as SessionSpend)])),
+  } as unknown as UsageApi;
+  const deps = {
+    store,
+    runs: r.runs,
+    ferrets,
+    usage: () => usage,
+    facts: r.fakes.board.facts,
+    limits: (_facts?: Pick<TaskFacts, 'project' | 'specMarkdown'>) =>
+      effectiveLimits({ budget: {}, stop: {} }, DEFAULT_PROJECT_LOOP_SETTINGS, DEFAULT_MACHINE_LOOP_CEILING),
+    nowMs: () => r.fakes.now,
+    hostTimeZone: () => 'America/Los_Angeles',
+    after: (_ms: number, _fire: () => void) => () => {},
+    stopRun: async (row: typeof run, sentence: string) => await r.runner.stopForMoney(row, sentence),
+    tell: async (stops: readonly MoneyStop[]) => {
+      told.push([...stops]);
+    },
+    warn: (_what: string, _detail: Readonly<Record<string, string>>) => {},
+  };
+  const money = new MoneyService(deps);
+  const add = async (id: string, usd: number, parent?: string) => {
+    records.set(id, {
+      id: id as FerretId,
+      name: 'Invented',
+      role: 'helper',
+      harness: 'fake',
+      runner: 'tmux',
+      folder: '/work/example',
+      state: 'working',
+      createdAt: new Date(r.fakes.now).toISOString(),
+      stateAt: new Date(r.fakes.now).toISOString(),
+      loopRun: { task: run.task, generation: run.generation },
+      ...(parent === undefined ? {} : { parent }),
+    } as FerretSummary);
+    spends.set(id, priced(usd, r.fakes.now));
+    await store.admit({
+      id,
+      task: run.task,
+      generation: run.generation,
+      project: run.project,
+      startedAt: r.fakes.now,
+      endedAt: null,
+      live: true,
+    });
+  };
+  return { r, run, records, spends, proof, stopped, cleared, told, store, ferrets, usage, deps, money, add };
+}

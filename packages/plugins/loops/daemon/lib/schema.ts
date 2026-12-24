@@ -318,6 +318,28 @@ export const LOOPS_SCHEMA: readonly string[] = [
      reasons TEXT NOT NULL,
      judged_at INTEGER NOT NULL,
      PRIMARY KEY (task, generation, round)) WITHOUT ROWID`,
+  // Money: immutable membership and ended-session finals, never a mutable running sum. Earlier schema is a strict prefix.
+  `CREATE TABLE round_money_runs (
+     task TEXT NOT NULL, generation INTEGER NOT NULL, project TEXT NOT NULL,
+     started_at INTEGER NOT NULL, ended_at INTEGER, spec_digest TEXT, spec_version INTEGER,
+     unknown_ms INTEGER NOT NULL DEFAULT 0, stop_key TEXT, allowed_limits TEXT,
+     PRIMARY KEY (task, generation)) WITHOUT ROWID`,
+  'CREATE INDEX round_money_runs_day ON round_money_runs (started_at, project)',
+  `CREATE TABLE round_money_members (
+     ferret TEXT NOT NULL, task TEXT NOT NULL, generation INTEGER NOT NULL, project TEXT NOT NULL,
+     started_at INTEGER NOT NULL, ended_at INTEGER, start_usd_micros INTEGER NOT NULL DEFAULT 0,
+     final_usd_micros INTEGER, final_partial INTEGER NOT NULL DEFAULT 0 CHECK (final_partial IN (0,1)),
+     intent TEXT, pending INTEGER NOT NULL DEFAULT 0 CHECK (pending IN (0,1)),
+     closed INTEGER NOT NULL DEFAULT 0 CHECK (closed IN (0,1)), close_wait_ms INTEGER NOT NULL DEFAULT 0,
+     detached INTEGER NOT NULL DEFAULT 0 CHECK (detached IN (0,1)), PRIMARY KEY (ferret, task, generation)) WITHOUT ROWID`,
+  'CREATE INDEX round_money_members_run ON round_money_members (task, generation, ferret)',
+  'CREATE INDEX round_money_members_day ON round_money_members (started_at, ended_at)',
+  `CREATE TABLE round_money_stops (
+     key TEXT PRIMARY KEY, scope TEXT NOT NULL, subject TEXT NOT NULL, day_start INTEGER NOT NULL,
+     sentence TEXT NOT NULL, at INTEGER NOT NULL, details TEXT NOT NULL, cleared_at INTEGER) WITHOUT ROWID`,
+  'CREATE INDEX round_money_members_closed ON round_money_members (closed, ferret, task, generation)',
+  'CREATE INDEX round_money_members_ended ON round_money_members (ended_at, ferret, task, generation)',
+  'CREATE INDEX round_money_runs_hold ON round_money_runs (stop_key, task, generation)',
 ];
 
 /**

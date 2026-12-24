@@ -103,6 +103,17 @@ function world(
 }
 
 describe('the fork service', () => {
+  test('a damaged source names the kept folder and manual new-ferret action before cutting anything', async () => {
+    const w = world({ source: source({ loopRunUnreadable: true }) });
+    const result = await w.service.fork(SOURCE, AT, { worktree: 'same' }, PERSON);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.reason).toContain('/work/repo/pkg');
+      expect(result.error.reason).toContain('start a new ferret there yourself');
+      expect(result.error.reason).not.toContain('paired device');
+    }
+    expect(w.calls.cuts).toHaveLength(0);
+  });
   test("should hand the new ferret what the source's cut conversation points at, only once it exists", async () => {
     // Arrange
     const ok1 = world();
@@ -472,4 +483,20 @@ describe('the fork service', () => {
         'the launch failed. The forked conversation conv-new was kept because the launch could not prove it has no live writer. The new worktree /managed/repo-1/fork-quick-otter was left in place; remove it with fy worktree remove if you do not want it',
       );
   });
+});
+
+test('forking to another conversation carries the source run through trusted admission', async () => {
+  const run = { task: 'F12', generation: 1, home: 'home-a' };
+  const w = world({ source: source({ loopRun: run }) });
+  const made = await w.service.fork(SOURCE, AT, { worktree: 'same' }, PERSON);
+  expect(made.ok).toBe(true);
+  expect(w.calls.starts[0]?.admission).toMatchObject({ loopRun: run });
+});
+
+test('an unreadable fork source stamp refuses before cutting the conversation', async () => {
+  const w = world({ source: source({ loopRunUnreadable: true }) });
+  const made = await w.service.fork(SOURCE, AT, { worktree: 'same' }, PERSON);
+  expect(made.ok).toBe(false);
+  expect(w.calls.cuts).toEqual([]);
+  expect(w.calls.starts).toEqual([]);
 });

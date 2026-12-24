@@ -19,6 +19,7 @@
 import type { AskFindQuery, AskRow, AsksApiV2, CloseInput, RaiseInput } from '@ferretry/core-asks/contract/v2';
 import { createHash } from 'node:crypto';
 import type { LeadStanding } from '../lead-standing.ts';
+import { tellAll } from './tell-all.ts';
 import type { MovedBy } from './texts.ts';
 import {
   heldAskKey,
@@ -162,7 +163,7 @@ export class OwnerItems {
         const typed = applying.answer.text;
         let sentTo: string | undefined;
         const card = loopsAskCardOf(applying.raiseKey);
-        if (typed !== undefined && card !== undefined) {
+        if (typed !== undefined && card !== undefined && card.kind !== 'money') {
           const lead =
             card.kind === 'watch'
               ? (await this.deps.watches.read(card.task))?.lead
@@ -399,22 +400,7 @@ export class OwnerItems {
     await asks.close(row.id, input, { requestId: requestIdOf(what, `${row.id}:${input.reason}`) });
   }
 
-  /**
-   * Tells each ferret once under `sendId:<ferret>`. A ferret that is GONE (not found, with every record loaded) is skipped (nobody to
-   * tell); one that exists and could not be told, or whose records are not loaded yet, holds the item open for the next pass. `true`
-   * once everybody who can be told was.
-   */
   private async tellAll(ferrets: readonly (string | undefined)[], sendId: string, message: string): Promise<boolean> {
-    let all = true;
-    for (const ferret of new Set(ferrets.filter((each): each is string => each !== undefined))) {
-      const standing = await this.deps.leadStanding(ferret);
-      if (standing === 'gone') continue;
-      if (standing === 'unknown') {
-        all = false;
-        continue;
-      }
-      if (!(await this.deps.tell(ferret, `${sendId}:${ferret}`, message))) all = false;
-    }
-    return all;
+    return await tellAll(this.deps, ferrets, sendId, message);
   }
 }

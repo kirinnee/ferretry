@@ -20,8 +20,10 @@ import { LoopsStoreError } from '../store.ts';
 import type { RoundBoard, RoundCommands, RoundFerrets, RoundLimits, RoundMakers } from './ports.ts';
 import { RoundRunner } from './runner.ts';
 import type { RunStore } from './run-store.ts';
+import type { RoundMoney } from './money-service.ts';
 
 export interface RunsServiceDeps {
+  readonly money: RoundMoney;
   readonly runs: RunStore;
   /** The round store: a ruling is written here. */
   readonly rounds: Pick<RoundStore, 'addRuling' | 'latestFindingOf' | 'latestRoundMeta'>;
@@ -56,6 +58,8 @@ export class RunsService {
   ): Promise<RoundRunRow> {
     const task = this.task(rawTask);
     const parsed = RoundStartRequestSchema.parse(request);
+    // Future callers must be admitted explicitly; being something other than a ferret never proves the owner.
+    if (caller.kind !== 'owner' && caller.kind !== 'ferret') throw forbidden('This caller may not start rounds.');
     const facts = await this.deps.board.facts(task).catch((error: unknown) => {
       throw new ApiError(503, `the Board could not be read: ${String(error)}`, 'unavailable');
     });
@@ -94,13 +98,18 @@ export class RunsService {
     if (!gate.open) throw new ApiError(409, `no round may start now: ${gate.reason}`, 'conflict');
     let started: boolean;
     try {
-      started = await this.deps.runs.start(callerKey(caller), requestId, {
-        task,
-        project: facts.project,
-        lead,
-        config,
-        at: this.deps.nowMs(),
-      });
+      const write = async (allowedLimits?: import('../../../contract/effective.ts').EffectiveLimits) =>
+        await this.deps.runs.start(callerKey(caller), requestId, {
+          task,
+          project: facts.project,
+          lead,
+          config,
+          at: this.deps.nowMs(),
+          specVersion: facts.specVersion,
+          specDigest: facts.specDigest,
+          allowedLimits,
+        });
+      started = await this.deps.money.start(facts, write);
     } catch (error) {
       if (error instanceof LoopsStoreError && error.failure.kind === 'conflict')
         throw new ApiError(409, 'that request id was already used for a different request', 'conflict');

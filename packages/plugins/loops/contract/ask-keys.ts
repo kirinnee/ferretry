@@ -19,6 +19,7 @@ export const WATCH_ASK_PREFIX = 'loops.watch:';
 export const HELD_ASK_PREFIX = 'loops.held:';
 /** The key the stopped-loop item had before the owner's buttons moved onto it; closed (superseded) and never raised again. */
 export const OLD_TRIP_ASK_PREFIX = 'loops.trip:';
+export const MONEY_ASK_PREFIX = 'loops.money:';
 
 export const watchAskKey = (task: string, digest: string, time = 1): string =>
   `${WATCH_ASK_PREFIX}${task}:${digest}${time > 1 ? `:${String(time)}` : ''}`;
@@ -32,6 +33,7 @@ export const tripKeyOfHeld = (held: {
 }): string => `${OLD_TRIP_ASK_PREFIX}${held.task}:g${String(held.generation)}:${String(held.round)}`;
 
 export type LoopsAskCard =
+  | { readonly kind: 'money'; readonly key: string }
   | { readonly kind: 'watch'; readonly task: string; readonly digest: string; readonly time: number }
   | {
       readonly kind: 'held';
@@ -45,6 +47,10 @@ export type LoopsAskCard =
 /** Which card a raise key stands for, or `undefined` for any other key (an old `loops.trip:` item keeps its plain buttons). */
 export const loopsAskCardOf = (raiseKey: string | undefined): LoopsAskCard | undefined => {
   if (raiseKey === undefined) return undefined;
+  if (raiseKey.startsWith(MONEY_ASK_PREFIX)) {
+    const key = raiseKey.slice(MONEY_ASK_PREFIX.length);
+    return /^[A-Za-z0-9_.:-]{1,1024}$/u.test(key) ? { kind: 'money', key } : undefined;
+  }
   const watch = WATCH_KEY.exec(raiseKey);
   if (watch !== null)
     return { kind: 'watch', task: watch[1] as string, digest: watch[2] as string, time: Number(watch[3] ?? 1) };

@@ -607,6 +607,32 @@ describe('the outbox: what is told, and when it is no longer worth telling', () 
   });
 });
 
+describe('a refused start is told by its kind and scope, never by its words (g4)', () => {
+  test('the same kind with other words is one line; another kind with nearly the same words is a second line', async () => {
+    const r = await rig();
+    r.fakes.startRefusal = {
+      kind: 'needs-yes',
+      scope: 'run',
+      sentence: 'Used $2.80. The limit for one run is $3.00. Could not check this run’s money.',
+    };
+    await r.ticks(3);
+    r.fakes.startRefusal = {
+      kind: 'needs-yes',
+      scope: 'run',
+      sentence: 'Used $2.90. The limit for one run is $3.00. Could not check this run’s money.',
+    };
+    await r.ticks(3);
+    expect(toLead(r).filter(message => message.includes('could not start'))).toHaveLength(1);
+    r.fakes.startRefusal = {
+      kind: 'later',
+      scope: 'project-day',
+      sentence: 'Today this project used $9.00 of $10.00. Could not check this run’s money.',
+    };
+    await r.ticks(3);
+    expect(toLead(r).filter(message => message.includes('could not start'))).toHaveLength(2);
+  });
+});
+
 describe('the ledger’s guard, in the transaction', () => {
   const epochOf = async (r: Rig) => {
     const round = await r.round();

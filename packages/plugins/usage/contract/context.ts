@@ -395,6 +395,8 @@ export type ContextAnalysis = z.infer<typeof ContextAnalysisSchema>;
 export type SessionSpend =
   | {
       readonly status: 'read' | 'partial';
+      /** When this cached read began. Consumers settling a stopped session must read after its last state change. */
+      readonly readAtMs?: number;
       readonly note?: string;
       readonly turns: number;
       readonly calls: number;

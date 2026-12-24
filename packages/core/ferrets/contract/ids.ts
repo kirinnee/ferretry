@@ -1,6 +1,7 @@
 import type { FerretId } from '@ferretry/kernel/contract';
 import { type Brand, InstantSchema, KEBAB_NAME } from '@ferretry/std';
 import { z } from 'zod';
+import { LoopRunMembershipSchema } from './hooks/loop-start.hook.ts';
 import { HarnessKeySchema } from './harness-key.ts';
 export { HarnessKeySchema, HarnessPluginKeySchema, AcpHarnessKeySchema } from './harness-key.ts';
 import {
@@ -216,7 +217,11 @@ export const FerretRecordSchema = z.strictObject({
    */
   launchCount: z.number().int().nonnegative().optional(),
 });
-export type FerretRecord = z.infer<typeof FerretRecordSchema>;
+/** Runtime decoration from loop-run.json. Neither field is stored in ferret.json. */
+export type FerretRecord = z.infer<typeof FerretRecordSchema> & {
+  readonly loopRun?: z.infer<typeof LoopRunMembershipSchema>;
+  readonly loopRunUnreadable?: true;
+};
 
 /**
  * A board task's id (`F21`, `B3`), copied from today's `protocol/src/lib/board-refs.ts` (`BOARD_TASK_ID_PATTERN`).
@@ -316,6 +321,8 @@ export const hasLocalFolder = <T extends { readonly folder?: string | undefined 
  * without its launch-time `baseline`.
  */
 export const FerretSummarySchema = FerretRecordSchema.omit({ format: true, handle: true }).extend({
+  loopRun: LoopRunMembershipSchema.optional(),
+  loopRunUnreadable: z.literal(true).optional(),
   /**
    * Present (`true`) only when no callsign and no title could be made into a name, so `name` is the ferret's own id (cut to
    * the 64 characters a name may hold). A reader that speaks of the ferret to a person says it has no name, never that id or

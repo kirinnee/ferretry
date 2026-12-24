@@ -5,6 +5,7 @@ import {
   FerretCauseFiles,
   FerretDetailsFile,
   FerretFiles,
+  FerretLoopRunFiles,
   FerretLaunchEnvironmentFiles,
   FerretLaunchSecretFiles,
   FerretLaunchBasisFiles,
@@ -43,6 +44,7 @@ const fid = (id: string) => id as FerretId;
 const ALL_FILES = [
   ...SESSION_STORE_FILES,
   FerretFiles,
+  FerretLoopRunFiles,
   FerretCauseFiles,
   FerretOwnerStopFiles,
   FerretPinsFile,
@@ -336,6 +338,16 @@ describe('an archived ferret’s record is read by id for a read of its transcri
 });
 
 describe('M3: it removes a ferret’s own documents and its own session folder, and nothing else', () => {
+  test('purging a ferret removes its run stamp', async () => {
+    const w = await world(['aa-1']);
+    w.folder.plant(
+      FerretLoopRunFiles,
+      JSON.stringify({ format: 1, state: 'active', task: 'F12', generation: 1, home: 'home-a' }),
+      'aa-1',
+    );
+    await w.remover()('aa-1');
+    expect(await w.folder.port(ALL_FILES).version(FerretLoopRunFiles, 'aa-1')).toBeUndefined();
+  });
   test('every state document it removes is one of the ferret’s own, by id; no config, secret or transcript file is named', async () => {
     const w = await world(['aa-1', 'bb-1']);
     // Things that must survive: another ferret, a config file, a vault secret and a harness transcript.

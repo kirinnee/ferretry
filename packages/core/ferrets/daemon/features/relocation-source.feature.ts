@@ -10,6 +10,9 @@ import {
   hasLocalFolder,
   FERRET_READABLE_FOLDERS,
   JobKeeper,
+  FerretLoopRunFiles,
+  LOOP_RUN_TRANSFER_FILE,
+  readTransferredLoopStamp,
   type FerretsApi,
   type FerretSummary,
   type FerretState,
@@ -19,6 +22,9 @@ import {
 import { parseSessionId } from '../lib/session-id.ts';
 import { FerretLaunchSecretFiles } from '../../contract/state/launch-secrets.state.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
+import { loopTransferBytes } from '../lib/ferrets/loop-transfer.ts';
+import { damagedLoopMarkSentence } from '../lib/ferrets/loop-admission.ts';
+import { stricterLoopStamp, type TransferredLoopStamp } from '../../contract/loop-transfer.ts';
 
 /** The journal's name in a move: it is a `history` area file, never a path below the session folder. */
 const HISTORY_FILE = 'history.jsonl';
@@ -166,6 +172,12 @@ export class RelocationFence {
 function register(f: FerretsContext): FeatureContribution | undefined {
   const { hooks, registry, sessionFiles, sessionStore, ready } = f;
   const keeper = () => hooks.contributions(JobKeeper)[0]?.item;
+  const stampBytes = async (ferret: FerretId) => {
+    const record = registry.get(ferret);
+    return record === undefined
+      ? undefined
+      : await loopTransferBytes(f.kernel.state, record, () => f.kernel.identity.daemonId);
+  };
 
   const walk = async (
     root: RootHandle,
@@ -238,9 +250,17 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         const budget = { names: 0 };
         for (const folder of FERRET_READABLE_FOLDERS) await walk(root(), folder, 1, found, budget);
         found.push({ area: 'history', path: HISTORY_FILE, size: (await journal(ferret)).byteLength });
+        const stamp = await stampBytes(ferret);
+        if (stamp !== undefined) found.push({ area: 'session', path: LOOP_RUN_TRANSFER_FILE, size: stamp.byteLength });
         return found;
       },
       read: async (file, limitBytes) => {
+        if (file.area === 'session' && file.path === LOOP_RUN_TRANSFER_FILE) {
+          const stamp = await stampBytes(ferret);
+          if (stamp === undefined || stamp.byteLength > limitBytes)
+            throw new Error(damagedLoopMarkSentence(registry.get(ferret)?.folder));
+          return stamp;
+        }
         if (file.area === 'history') {
           if (file.path !== HISTORY_FILE) throw new Error('the journal is the one history file of a move');
           const bytes = await journal(ferret, limitBytes);
@@ -312,28 +332,72 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       },
       relocationRestore: async (ferret, files) => {
         await ready();
-        if (registry.get(ferret) === undefined)
-          throw new Error('this machine does not know the ferret to restore into');
-        const handle = sessionFiles.root(parseSessionId(ferret));
-        // Every path is judged before the first byte is written, so a refusal leaves the folder as it was.
-        const planned = files.map(file => {
-          const parts = file.path.split('/');
-          const top = parts[0] ?? '';
-          if (
-            !(FERRET_READABLE_FOLDERS as readonly string[]).includes(top) ||
-            parts.length < 2 ||
-            parts.some(part => part === '' || part === '.' || part === '..')
-          )
-            throw new Error('a move restores only turns, queued messages and attachments, each below its own folder');
-          const fenced = handle.resolve(file.path);
-          if (!fenced.ok) throw new Error('that file is outside the ferret\u2019s session folder');
-          return { fenced: fenced.value as FencedPath, bytes: file.bytes };
+        return await f.service.exclusive(ferret, async () => {
+          if (registry.get(ferret) === undefined)
+            throw new Error('this machine does not know the ferret to restore into');
+          const handle = sessionFiles.root(parseSessionId(ferret));
+          // Every path is judged before the first byte is written, so a refusal leaves the folder as it was.
+          const planned = files.map(file => {
+            if (file.path === LOOP_RUN_TRANSFER_FILE)
+              return { kind: 'stamp' as const, stamp: readTransferredLoopStamp(file.bytes) };
+            const parts = file.path.split('/');
+            const top = parts[0] ?? '';
+            if (
+              !(FERRET_READABLE_FOLDERS as readonly string[]).includes(top) ||
+              parts.length < 2 ||
+              parts.some(part => part === '' || part === '.' || part === '..')
+            )
+              throw new Error('a move restores only turns, queued messages and attachments, each below its own folder');
+            const fenced = handle.resolve(file.path);
+            if (!fenced.ok) throw new Error('that file is outside the ferret\u2019s session folder');
+            return { kind: 'file' as const, fenced: fenced.value as FencedPath, bytes: file.bytes };
+          });
+          if (new Set(files.map(file => file.path)).size !== files.length)
+            throw new Error('A move cannot restore the same file twice.');
+          let restoreStamp: TransferredLoopStamp | undefined;
+          let storedStamp: TransferredLoopStamp | undefined;
+          for (const file of planned) {
+            if (file.kind === 'stamp') {
+              const version = await f.kernel.state.version(FerretLoopRunFiles, ferret);
+              if (version !== undefined) {
+                const read = await f.kernel.state.read(FerretLoopRunFiles, ferret);
+                if (!read.ok || read.value === undefined)
+                  throw new Error(damagedLoopMarkSentence(registry.get(ferret)?.folder));
+                storedStamp = read.value;
+              }
+              const current = registry.get(ferret);
+              if (current?.loopRunUnreadable) throw new Error(damagedLoopMarkSentence(current.folder));
+              const cached: TransferredLoopStamp | undefined =
+                current?.loopRun === undefined
+                  ? undefined
+                  : { ...current.loopRun, home: current.loopRun.home ?? f.kernel.identity.daemonId, state: 'active' };
+              restoreStamp = stricterLoopStamp(stricterLoopStamp(storedStamp, cached), file.stamp);
+            } else if ((await handle.lstat(file.fenced)) !== undefined)
+              throw new Error('a file of the move already exists in the new ferret, so nothing more was written');
+          }
+          if (restoreStamp !== undefined) {
+            if (restoreStamp !== storedStamp) await f.kernel.state.write(FerretLoopRunFiles, restoreStamp, ferret);
+            const current = registry.get(ferret);
+            if (current !== undefined) {
+              const { loopRun: _old, loopRunUnreadable: _bad, ...rest } = current;
+              registry.put({
+                ...rest,
+                ...(restoreStamp.state === 'active'
+                  ? {
+                      loopRun: {
+                        task: restoreStamp.task,
+                        generation: restoreStamp.generation,
+                        home: restoreStamp.home,
+                      },
+                    }
+                  : {}),
+              });
+            }
+          }
+          for (const file of planned) {
+            if (file.kind !== 'stamp') await handle.publish(file.fenced, file.bytes, { exclusive: true, mode: 0o600 });
+          }
         });
-        for (const file of planned) {
-          if ((await handle.lstat(file.fenced)) !== undefined)
-            throw new Error('a file of the move already exists in the new ferret, so nothing more was written');
-        }
-        for (const file of planned) await handle.publish(file.fenced, file.bytes, { exclusive: true, mode: 0o600 });
       },
     },
   };

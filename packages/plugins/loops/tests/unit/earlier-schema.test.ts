@@ -39,8 +39,12 @@ const counts = (db: SqliteHandle): Record<string, number> =>
   Object.fromEntries(
     tables(db).map(name => [name, db.query<{ n: number }>(`SELECT count(*) AS n FROM "${name}"`)[0]?.n ?? -1]),
   );
-const open = (db: SqliteHandle, earlier = LOOPS_EARLIER) =>
-  openSchema(db, LOOPS_SCHEMA, FILE, undefined, 'creates', earlier);
+const open = (db: SqliteHandle, earlier = LOOPS_EARLIER) => {
+  const opened = openSchema(db, LOOPS_SCHEMA, FILE, undefined, 'creates', earlier);
+  // Open rebuilds the old CHECK; the ordinary tail builds every appended table afterwards.
+  installSchema(db, LOOPS_SCHEMA, FILE);
+  return opened;
+};
 
 /** Rows in the tables a real machine fills, including one run in each of the four old states. */
 function fill(db: SqliteHandle): void {
@@ -129,9 +133,11 @@ describe("a file built before 'completed' was a run state", () => {
     const kept = db.query('SELECT * FROM round_runs ORDER BY task');
     const opened = open(db);
     expect(opened.run).toBeUndefined();
-    expect(opened.tail.steps).toHaveLength(0);
+    expect(opened.tail.steps).toHaveLength(LOOPS_SCHEMA.length - EARLIER.list.length);
     expect(hashOf(db)).toBe(schemaHash(LOOPS_SCHEMA));
-    expect(counts(db)).toEqual(before);
+    expect(counts(db)).toMatchObject(before);
+    expect(counts(db).round_money_runs).toBe(0);
+    expect(counts(db).round_money_members).toBe(0);
     expect(db.query('SELECT * FROM round_runs ORDER BY task')).toEqual(kept);
     completed(db);
     expect(db.query<{ state: string }>("SELECT state FROM round_runs WHERE task = 'F99'")[0]?.state).toBe('completed');
@@ -165,8 +171,14 @@ describe("a file built before 'completed' was a run state", () => {
     const later = 'CREATE TABLE later_table (id INTEGER PRIMARY KEY)';
     const grown = [...LOOPS_SCHEMA, later];
     const opened = openSchema(db, grown, FILE, undefined, 'creates', LOOPS_EARLIER);
-    expect(opened.tail.steps).toEqual([{ sql: later, hash: schemaHash(grown) }]);
-    expect(hashOf(db)).toBe(schemaHash(LOOPS_SCHEMA));
+    expect(opened.tail.steps).toEqual([
+      ...LOOPS_SCHEMA.slice(EARLIER.list.length).map((sql, offset) => ({
+        sql,
+        hash: schemaHash(LOOPS_SCHEMA.slice(0, EARLIER.list.length + offset + 1)),
+      })),
+      { sql: later, hash: schemaHash(grown) },
+    ]);
+    expect(hashOf(db)).toBe(schemaHash(LOOPS_SCHEMA.slice(0, EARLIER.list.length)));
     expect(hashOf(db)).not.toBe(schemaHash(grown));
   });
 

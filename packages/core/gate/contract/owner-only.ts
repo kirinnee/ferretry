@@ -1,5 +1,6 @@
 import { ApiError, jsonResponse, type PlainApiResponse } from '@ferretry/kernel/contract';
 import { markProofClaimed } from './claimed-standings.ts';
+import { CAPABILITIES } from './policy.ts';
 import {
   type EveryCallerStepUpAct,
   type MachineSkippableStepUpAct,
@@ -15,7 +16,20 @@ import {
   type CapabilityPresentation,
   type ClaimFreshStepUp,
   isFerretCall,
+  callerIsAgent,
 } from './standing.ts';
+
+/** A money approval, extension and detach use the same proved person and grant check. */
+export function requirePairedConfigPerson(call: OwnerOnlyCall): void {
+  if (
+    call.credential?.tokenClass !== 'device' ||
+    call.governance?.governed !== true ||
+    callerIsAgent(call.credential, call.actor)
+  )
+    throw new ApiError(403, 'Confirm this choice from the app on a paired device.', 'forbidden');
+  if (!call.governance.decide({ capability: CAPABILITIES.fleet, axis: 'configure' }).allowed)
+    throw new ApiError(403, 'This device may not change the money amount.', 'forbidden');
+}
 
 /** The standing {@link ownerOnly} reads: who called, and whether a governed caller holds a fresh passkey proof. */
 export interface OwnerOnlyCall {

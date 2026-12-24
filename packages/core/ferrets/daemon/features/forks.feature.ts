@@ -203,6 +203,8 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         ? undefined
         : {
             name: record.name,
+            ...(record.loopRun === undefined ? {} : { loopRun: record.loopRun }),
+            ...(record.loopRunUnreadable ? { loopRunUnreadable: true as const } : {}),
             harness: record.harness,
             ...(record.runtime === undefined ? {} : { runtime: record.runtime }),
             ...(record.login === undefined ? {} : { login: record.login }),
@@ -230,7 +232,14 @@ function register(f: FerretsContext): FeatureContribution | undefined {
   };
   const forks = new ForkService(ports);
   return {
-    port: { forks: { fork: async (from, at, options, caller) => await forks.fork(from, at, options, caller) } },
+    port: {
+      forks: {
+        fork: async (from, at, options, caller) => {
+          await service.get(from, { forLaunch: true }); // A fork is a start door; ordinary reads stay in memory.
+          return await forks.fork(from, at, options, caller);
+        },
+      },
+    },
   };
 }
 

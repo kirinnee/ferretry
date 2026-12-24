@@ -63,6 +63,8 @@ import {
   Runners,
   RUNTIME_START_KEY,
   RuntimeStart,
+  LoopStart,
+  LOOP_START_KEY,
   SitrepLines,
   StartDecide,
   AgentPinsFile,
@@ -121,6 +123,7 @@ import type { StateHomeLaunchReach } from './lib/route-security/state-home.ts';
 import { AgentPinService } from './lib/agent-pins/index.ts';
 import { DaemonStorage } from './adapters/storage/session-storage.ts';
 import { SessionFiles, type SessionFilesDeps } from './modules/session-files.ts';
+import { loopStampStore } from './lib/ferrets/loop-stamp.ts';
 import { HistoryEventSource } from './modules/fleet-events.ts';
 import { folderLister } from './lib/ferrets/folder-listing.ts';
 import { callerIsAgent } from './lib/ferrets/launch-origin.ts';
@@ -725,7 +728,13 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     newId: () => mintId(kernel.clock.nowMs()),
     newName: taken =>
       DEFAULT_CALLSIGN_POOL.find(candidate => !taken(candidate)) ?? `ferret-${randomBytes(3).toString('hex')}`,
-    save: async (record: FerretRecord) => await kernel.state.write(FerretFiles, record, record.id),
+    save: async (record: FerretRecord) => {
+      const { loopRun: _run, loopRunUnreadable: _unreadable, ...stored } = record;
+      await kernel.state.write(FerretFiles, stored, stored.id);
+    },
+    loopStamp: loopStampStore(kernel.state, kernel.identity.daemonId),
+    loopStampMissing: ferret =>
+      kernel.log.warn('A missing run stamp is still held in memory until Loops repairs it.', { ferret }),
     saveTokens,
     // ONE queue and ONE cut-off fact with the lifecycle (`SessionFiles`): a start, a stop and a resume here and a
     // lifecycle's launch of the same ferret never interleave, and a cut-off is read from and written to both halves.
@@ -757,6 +766,10 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     after: (delayMs, fire) => kernel.clock.after(milliseconds(delayMs), fire),
     // Which harness and login a runtime starts with: Runtimes alone answers. With no Runtimes a start that names a
     // runtime is refused here, never launched signed out.
+    loopStart: () => {
+      const source = hooks.provider(LoopStart, LOOP_START_KEY);
+      return source === 'unavailable' ? undefined : source;
+    },
     runtimeStart: async (runtime, harness, mode) => {
       const found = hooks.provider(RuntimeStart, RUNTIME_START_KEY);
       return found === 'unavailable'

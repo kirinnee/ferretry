@@ -12,7 +12,7 @@ import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { WorkerDb } from '@ferretry/kernel/worker-db';
-import { seconds } from '@ferretry/std';
+import { milliseconds, seconds } from '@ferretry/std';
 import { LOOP_CEILING_CONFIG, LOOP_PROJECTS_CONFIG } from '../../../contract/index.ts';
 import type { Reconciler } from '../reconcile.ts';
 import type { RoundStore } from '../round-store.ts';
@@ -34,12 +34,28 @@ import { RoundDetailService } from './detail-service.ts';
 import { RunStore } from './run-store.ts';
 import { RoundRunner } from './runner.ts';
 import { RunsService } from './runs-service.ts';
+import type { UsageApi } from '@ferretry/plugin-usage/contract';
+import type { RoundMoneySource } from '@ferretry/plugin-board/contract';
+import { MoneyStore } from './money-store.ts';
+import { MoneyService } from './money-service.ts';
+import { moneyViews } from './money-view.ts';
+import { moneyContinuation } from '../items/money-continuation.ts';
+import { moneyItems } from '../items/money-items.ts';
+import { moneyRecovery } from './money-recovery.ts';
+import { moneyJob } from './money-job.ts';
+import { bounded, oneAtATime } from '../bounded.ts';
 
 /** How often the runner looks at its runs. A step is one row; a kick (a start, a verdict) makes it look now. */
 const ROUNDS_TICK_SECONDS = 15;
 const ROUNDS_JOB = 'loops-rounds';
+/** The most the rounds job waits for the owner's items at its end. */
+const ITEMS_BOUND_MS = 15_000;
 
 export interface RoundsWiring {
+  readonly hasRunFor: (task: string, version: number) => Promise<'yes' | 'no' | 'unknown'>;
+  readonly money: MoneyService;
+  readonly recovery: ReturnType<typeof moneyRecovery>;
+  readonly moneyView: RoundMoneySource;
   readonly service: RunsService;
   readonly runner: RoundRunner;
   readonly detail: RoundDetailService;
@@ -50,6 +66,7 @@ export interface RoundsWiring {
 }
 
 export function buildRounds(input: {
+  readonly usage?: () => UsageApi | undefined;
   readonly kernel: KernelPorts;
   readonly watch: Pick<WatchService, 'show'>;
   readonly db: WorkerDb;
@@ -69,7 +86,7 @@ export function buildRounds(input: {
     kernel.log.warn(`loops: ${what}`, detail);
   const runs = new RunStore(input.store, input.db);
   const board = boardAdapter(input.board);
-  const ferrets = ferretsAdapter(input.ferrets);
+  const ferrets = ferretsAdapter(input.ferrets, () => kernel.clock.nowMs());
   const limits = limitsAdapter({
     reconciler: input.reconciler,
     machine: () => kernel.config.file(LOOP_CEILING_CONFIG),
@@ -85,7 +102,47 @@ export function buildRounds(input: {
   const ledger = new Ledger(input.store, input.db);
   const git = gitAdapter(host);
   const ci = ciAdapter(input.pulls);
-  const runner = new RoundRunner({
+  const views = moneyViews({
+    machine: () => kernel.config.file(LOOP_CEILING_CONFIG),
+    project: project => kernel.config.collection(LOOP_PROJECTS_CONFIG).get(project),
+  });
+  const wake = wakeAdapter(input.conversation, warn);
+  let recovery: ReturnType<typeof moneyRecovery>;
+  let continuation: ReturnType<typeof moneyContinuation>;
+  const items = moneyItems({
+    asks: input.asks,
+    displayZone: () => input.usage?.()?.reportedTimeZone(),
+    recoveryPending: key => recovery.pending(key),
+    continuation: key => continuation(key),
+  });
+  let runner: RoundRunner;
+  const moneyStore = new MoneyStore(input.store, input.db);
+  const money = new MoneyService({
+    store: moneyStore,
+    runs,
+    home: kernel.identity.daemonId,
+    ferrets: input.ferrets,
+    usage: input.usage ?? (() => undefined),
+    facts: board.facts,
+    limits: views.effective,
+    nowMs: () => kernel.clock.nowMs(),
+    hostTimeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+    after: (ms, fire) => kernel.clock.after(milliseconds(ms), fire),
+    stopRun: async (run, sentence) => await runner.stopForMoney(run, sentence),
+    tell: stops => items.reconcile(stops),
+    warn,
+  });
+  recovery = moneyRecovery({ money, store: moneyStore, runs, board, ferrets: input.ferrets });
+  continuation = moneyContinuation({
+    store: moneyStore,
+    runs,
+    board,
+    tell: wake.send,
+    leadStanding: ferret => ferrets.leadStanding(ferret),
+    nowMs: () => kernel.clock.nowMs(),
+  });
+  runner = new RoundRunner({
+    money,
     rounds: input.rounds,
     runs,
     ledger,
@@ -94,12 +151,13 @@ export function buildRounds(input: {
     git,
     ci,
     commands,
-    wake: wakeAdapter(input.conversation, warn),
+    wake,
     limits,
     nowMs: () => kernel.clock.nowMs(),
     warn,
   });
   const service = new RunsService({
+    money,
     runs,
     rounds: input.rounds,
     board,
@@ -111,13 +169,26 @@ export function buildRounds(input: {
     nowMs: () => kernel.clock.nowMs(),
     kick: () => kernel.jobs.kick(ROUNDS_JOB),
   });
+  // The bound lets go of a hung step after 15 s but cannot stop it: a new one starts only when the last one has ended, so a send that never
+  // answers adds nothing every tick.
+  const itemsOnce = oneAtATime({ nowMs: () => kernel.clock.nowMs(), warn: what => warn(what, {}) });
   kernel.jobs.add({
     id: ROUNDS_JOB,
     schedule: { every: seconds(ROUNDS_TICK_SECONDS) },
     run: async () => {
       await runner.tick();
+      // The last allowance may leave no live/held money run to tick. Its item still waits for the task's second step.
+      // Bounded like every other step of a look: a send that never answers stops the owner's items, never the rounds.
+      await bounded(
+        (ms, fire) => kernel.clock.after(milliseconds(ms), fire),
+        ITEMS_BOUND_MS,
+        'the money items',
+        async () => await itemsOnce(async () => await items.reconcile(await moneyStore.stops())),
+      ).catch((error: unknown) => warn('the money items could not be updated', { error: String(error) }));
     },
   });
+  // The money look has its own job: the rounds job above awaits a task's commands (up to ten minutes each).
+  kernel.jobs.add(moneyJob({ money, warn: (what, detail) => warn(what, detail) }));
   const detail = new RoundDetailService({
     rounds: input.rounds,
     runs,
@@ -133,5 +204,18 @@ export function buildRounds(input: {
       (await input.asks()?.find({ key, state: ['open', 'answered', 'dismissed', 'archived'], limit: 1 }))?.rows[0]
         ?.ref ?? null,
   });
-  return { service, runner, detail, runs, judged: judgePassedOn({ runs, rounds: input.rounds, board, ledger }) };
+  return {
+    service,
+    runner,
+    detail,
+    runs,
+    money,
+    moneyView: views.view,
+    recovery,
+    hasRunFor: async (task, version) => {
+      await moneyStore.backfill();
+      return await moneyStore.hasRunFor(task, version);
+    },
+    judged: judgePassedOn({ runs, rounds: input.rounds, board, ledger }),
+  };
 }

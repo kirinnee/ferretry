@@ -23,9 +23,15 @@ import { RunsService } from '../../daemon/lib/rounds/runs-service.ts';
 import { LoopsStore } from '../../daemon/lib/store.ts';
 import { facts, HEAD_0 } from './rounds-facts.ts';
 import { world } from './world.ts';
+import type { RoundMoney } from '../../daemon/lib/rounds/money-service.ts';
 
 /** Everything the runner reaches, as plain fakes a test steers: the clock, the head, CI, the ferrets and the lead's inbox. The owner's item is NOT here: the owner-items reconcile raises it. */
 export class Fakes {
+  money: RoundMoney = {
+    check: async () => ({ kind: 'allow', unknownForMs: 0 }),
+    tick: async () => {},
+    start: async (_facts, write) => await write(),
+  };
   now = 1_000_000;
   task: TaskFacts | undefined = facts();
   head: Result<string, string> = ok(HEAD_0);
@@ -37,7 +43,14 @@ export class Fakes {
   private byRequest = new Map<string, string>();
   standings = new Map<string, RoleStanding>();
   stopped: string[] = [];
-  startRefusal: string | undefined;
+  startRefusal:
+    | string
+    | {
+        readonly kind: 'unknown' | 'later' | 'needs-yes';
+        readonly scope?: 'run' | 'task-day' | 'project-day' | 'machine-day';
+        readonly sentence: string;
+      }
+    | undefined;
   leads = new Set(['fy-lead']);
   /** `false`: the Ferrets records are still loading, so a lead that is not found is not known to be gone. */
   rosterComplete = true;
@@ -178,6 +191,7 @@ export async function rig(config: RoundRunConfig = CONFIG, setup?: (fakes: Fakes
   const runs = new RunStore(loops, w.db);
   const build = () =>
     new RoundRunner({
+      money: fakes.money,
       rounds,
       runs,
       ledger,
@@ -196,6 +210,7 @@ export async function rig(config: RoundRunConfig = CONFIG, setup?: (fakes: Fakes
   await runs.start('fy-lead', 'start-1', { task: 'F12', project: 'unfiled', lead: 'fy-lead', config, at: fakes.now });
   const service = (kicks: string[] = []) =>
     new RunsService({
+      money: fakes.money,
       runs,
       rounds,
       board: fakes.board,

@@ -319,7 +319,7 @@ describe('the adapters over the plugins', () => {
       get: async (id: string) => (states.has(id) ? { state: states.get(id) } : undefined),
       stop: async (...args: unknown[]) => void stops.push(args),
     };
-    const adapter = ferretsAdapter(api as never);
+    const adapter = ferretsAdapter(api as never, () => 0);
     const request = { requestId: 'r', lead: 'fy-lead', folder: '/w', runtime: 'rt', title: 't', prompt: 'p' };
     expect(await adapter.start(request)).toEqual(ok({ ferret: 'fy-new' }));
     expect(starts[0]?.[0]).toMatchObject({ by: 'loop', parent: 'fy-lead', role: 'helper', options: { mode: 'auto' } });
@@ -333,28 +333,36 @@ describe('the adapters over the plugins', () => {
     expect(await adapter.leadStanding('a')).toBe('live');
     // a roster that cannot say it is complete (no `rosterComplete`) is not known yet
     expect(await adapter.leadStanding('z')).toBe('unknown');
-    expect(await ferretsAdapter({ ...api, rosterComplete: async () => true } as never).leadStanding('z')).toBe('gone');
-    expect(await ferretsAdapter({ ...api, rosterComplete: async () => false } as never).leadStanding('z')).toBe(
-      'unknown',
+    expect(await ferretsAdapter({ ...api, rosterComplete: async () => true } as never, () => 0).leadStanding('z')).toBe(
+      'gone',
     );
     expect(
-      await ferretsAdapter({
-        ...api,
-        rosterComplete: async () => {
-          throw new Error('unreadable');
-        },
-      } as never).leadStanding('z'),
+      await ferretsAdapter({ ...api, rosterComplete: async () => false } as never, () => 0).leadStanding('z'),
+    ).toBe('unknown');
+    expect(
+      await ferretsAdapter(
+        {
+          ...api,
+          rosterComplete: async () => {
+            throw new Error('unreadable');
+          },
+        } as never,
+        () => 0,
+      ).leadStanding('z'),
     ).toBe('unknown');
     // the roster is asked FIRST: one that completes DURING the lookup may have missed the lead, so it is not known yet
     let complete = false;
-    const completing = ferretsAdapter({
-      ...api,
-      get: async (id: string) => {
-        complete = true;
-        return await (api as { get: (id: string) => Promise<unknown> }).get(id);
-      },
-      rosterComplete: async () => complete,
-    } as never);
+    const completing = ferretsAdapter(
+      {
+        ...api,
+        get: async (id: string) => {
+          complete = true;
+          return await (api as { get: (id: string) => Promise<unknown> }).get(id);
+        },
+        rosterComplete: async () => complete,
+      } as never,
+      () => 0,
+    );
     expect(await completing.leadStanding('z')).toBe('unknown');
     expect(await completing.leadStanding('z')).toBe('gone');
     await adapter.stop('a', 'why');

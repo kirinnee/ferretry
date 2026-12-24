@@ -102,6 +102,7 @@ describe('board manifest', () => {
       'task.moving',
       'board.round-roles',
       'board.work-dispatch',
+      'board.round-money',
     ]);
     expect(Object.keys(manifest.uses ?? {})).toEqual(['projects', 'conversation', 'usage']);
   });

@@ -23,6 +23,7 @@ import { wardenBootRecoveryExemption } from './warden-boot-recovery-exemption.ts
 import { wardenWorktreeTrashExemption } from './warden-worktree-trash-exemption.ts';
 import { wardenMoveApprovalExemption } from './warden-move-approval-exemption.ts';
 import { packStartPrinterExemption } from './pack-start-printer-exemption.ts';
+import { placesMoneyExemption } from './places-money-exemption.ts';
 import { queuedLaunchExemption } from './queued-launch-exemption.ts';
 import { usageArchivedExemption } from './usage-archived-exemption.ts';
 
@@ -460,6 +461,7 @@ const ROWS: readonly Row[] = [
   ({ edge }) => queuedLaunchExemption(edge), // A restored queued start over the real required LaunchGate and Packs admission
   ({ edge }) => heldWholeSaveExemption(edge), // A waiting config change is not released by a whole-text save: real route, admission, step-up and savers
   ({ edge }) => wardenWorktreeTrashExemption(edge), // The hourly worktree cleanup's data-safety proof: Warden's feature over Tidy's verdict and Core's trash
+  ({ edge }) => placesMoneyExemption(edge), // The real money card on the real item page, in Agenda's Places scene (one fixture, one renderer)
 ];
 
 /** Whether a narrow exemption lets this edge through. `to` and `toPkg` are the edge's target, known by the caller. */

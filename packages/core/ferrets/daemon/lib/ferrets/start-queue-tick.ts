@@ -43,13 +43,19 @@ export interface StartQueueTickPorts {
   /** The machine's own opinion (the load guard), read each look; `undefined`: no opinion, nothing is released. */
   readonly hold: () => MachineHold | undefined;
   readonly leadState: (lead: FerretId) => LeadState;
-  readonly release: (ferret: FerretId) => Promise<Released | undefined>;
+  /** `stays`: a member of a run the money door could not answer yet; it keeps its place and the look goes on to the next. */
+  readonly release: (ferret: FerretId) => Promise<Released | 'stays' | undefined>;
   readonly stop: (ferret: FerretId, reason: string) => Promise<void>;
   /** One message to the asker (never throws: a refusal is a message not delivered, and the start stands). */
   readonly tell: (lead: FerretId, ferret: FerretId, text: string) => Promise<void>;
   readonly nameOf: (ferret: string) => string | undefined;
   readonly nowMs: () => number;
   readonly log: Pick<Log, 'warn'>;
+}
+
+/** What the member waited for, in the lead's words: the money check when the money door held it last, else what the stored entry says. */
+function waitedFor(left: LeftLine): string {
+  return left.money === true ? 'the money check of its task' : waitingForWords(left.waitingFor);
 }
 
 /** `6 min`, or `under a minute`. Pure. */
@@ -60,17 +66,17 @@ function waitedWords(left: LeftLine, nowMs: number): string {
 
 /** `nova started after waiting 6 min for memory.` Pure. */
 export function startedNotice(name: string, left: LeftLine, nowMs: number): string {
-  return `${name} started after waiting ${waitedWords(left, nowMs)} for ${waitingForWords(left.waitingFor)}.`;
+  return `${name} started after waiting ${waitedWords(left, nowMs)} for ${waitedFor(left)}.`;
 }
 
 /** `nova could not start after waiting 6 min for memory: <why>. Do it yourself, or ask again.` Pure. */
 export function failedNotice(name: string, left: LeftLine, nowMs: number, reason: string): string {
-  return `${name} could not start after waiting ${waitedWords(left, nowMs)} for ${waitingForWords(left.waitingFor)}: ${reason}. Do it yourself, or ask again.`;
+  return `${name} could not start after waiting ${waitedWords(left, nowMs)} for ${waitedFor(left)}: ${reason}. Do it yourself, or ask again.`;
 }
 
 /** `nova never started: it was cancelled after waiting 6 min for memory.` Pure. */
 export function cancelledNotice(name: string, left: LeftLine, nowMs: number): string {
-  return `${name} never started: it was cancelled after waiting ${waitedWords(left, nowMs)} for ${waitingForWords(left.waitingFor)}. Do it yourself, or ask again.`;
+  return `${name} never started: it was cancelled after waiting ${waitedWords(left, nowMs)} for ${waitedFor(left)}. Do it yourself, or ask again.`;
 }
 
 /**
@@ -111,28 +117,62 @@ export class StartQueueTick {
     if (this.lastObservedAt !== undefined && now < this.lastObservedAt) this.spaceCpuOnly();
     this.lastObservedAt = now;
     this.cpuOnlyLooks = Math.min(12, this.cpuOnlyLooks + 1);
-    const hold = this.ports.hold();
-    if (hold === undefined) return;
-    const next = this.ports.line
-      .entries()
-      .find(each => each.parent === undefined || this.ports.leadState(each.parent) === 'alive');
-    if (next === undefined) return;
-    if (hold.holdStarts) {
-      if (!this.cpuOnlyMayStart(hold, next.since)) return;
-      this.spaceCpuOnly();
+    let hold = this.ports.hold();
+    if (hold === undefined) {
+      this.ports.line.computerHolds();
+      return;
     }
-    const done = await this.ports.release(next.id).catch((): undefined => {
-      this.ports.log.warn('a waiting start could not be released', { ferret: next.id });
-      return undefined;
-    });
-    if (hold.holdStarts) this.spaceCpuOnly();
-    const lead = done?.left.parent;
-    if (done === undefined || lead === undefined || this.ports.leadState(lead) !== 'alive') return;
-    const name = this.ports.nameOf(next.id) ?? next.id;
-    const text = done.result.ok
-      ? startedNotice(name, done.left, this.ports.nowMs())
-      : failedNotice(name, done.left, this.ports.nowMs(), done.result.error.reason);
-    await this.ports.tell(lead, next.id, text).catch(() => undefined);
+    const waiting = this.ports.line
+      .entries()
+      .filter(each => each.parent === undefined || this.ports.leadState(each.parent) === 'alive');
+    // The oldest goes first; one the money door could not answer yet keeps its place and the next in line is looked at, so that one run
+    // never holds the others back. A member that stays costs NO CPU slot (the spacing it took is given back) and the door is asked once
+    // per lead (one run) in a look: the other helpers of a lead that passed are skipped, so ten helpers of a slow Loops cost one answer.
+    const passed = new Set<FerretId>();
+    // A member the door held in THIS look keeps its words: only a look that never reached the door says the computer is why it waits.
+    let stayed = false;
+    for (const next of waiting) {
+      if (signal.aborted) return;
+      if (next.parent !== undefined && passed.has(next.parent)) continue;
+      if (hold === undefined) {
+        if (!stayed) this.ports.line.computerHolds();
+        return;
+      }
+      const spacing: { at: number | undefined; seen: number | undefined; looks: number } = {
+        at: this.lastCpuOnlyAt,
+        seen: this.lastObservedAt,
+        looks: this.cpuOnlyLooks,
+      };
+      if (hold.holdStarts) {
+        if (!this.cpuOnlyMayStart(hold, next.since)) {
+          if (!stayed) this.ports.line.computerHolds();
+          return;
+        }
+        this.spaceCpuOnly();
+      }
+      const done = await this.ports.release(next.id).catch((): undefined => {
+        this.ports.log.warn('a waiting start could not be released', { ferret: next.id });
+        return undefined;
+      });
+      if (done === 'stays') {
+        stayed = true;
+        this.lastCpuOnlyAt = spacing.at;
+        this.lastObservedAt = spacing.seen;
+        this.cpuOnlyLooks = spacing.looks;
+        if (next.parent !== undefined) passed.add(next.parent);
+        hold = this.ports.hold();
+        continue;
+      }
+      if (hold.holdStarts) this.spaceCpuOnly();
+      const lead = done?.left.parent;
+      if (done === undefined || lead === undefined || this.ports.leadState(lead) !== 'alive') return;
+      const name = this.ports.nameOf(next.id) ?? next.id;
+      const text = done.result.ok
+        ? startedNotice(name, done.left, this.ports.nowMs())
+        : failedNotice(name, done.left, this.ports.nowMs(), done.result.error.reason);
+      await this.ports.tell(lead, next.id, text).catch(() => undefined);
+      return;
+    }
   }
 
   private spaceCpuOnly(): void {

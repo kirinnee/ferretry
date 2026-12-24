@@ -1,0 +1,193 @@
+/** Live recovery of one saved stop. Item words never supply a task, amount, member, or launch request. */
+import { ApiError } from '@ferretry/kernel/contract';
+import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
+import type { MoneyRecovery, MoneyRecoveryRun } from '../../../contract/money-recovery.ts';
+import { moneyDayRecovery, moneyStopSentence } from '../../../contract/money-words.ts';
+import type { MoneyService } from './money-service.ts';
+import type { MoneyStore, MoneyStop } from './money-store.ts';
+import type { RunStore } from './run-store.ts';
+import type { RoundBoard } from './ports.ts';
+
+export function moneyRecovery(input: {
+  readonly money: Pick<MoneyService, 'snapshot'>;
+  readonly store: MoneyStore;
+  readonly runs: RunStore;
+  readonly board: Pick<RoundBoard, 'facts' | 'hold'>;
+  readonly ferrets: Pick<FerretsApi, 'get'>;
+}) {
+  const settled = async (run: MoneyStop['runs'][number]): Promise<boolean> => {
+    const latest = await input.runs.get(run.task);
+    if (latest === undefined || latest.generation !== run.generation) return true;
+    const board = await input.board.hold(run.task);
+    if (
+      board === undefined ||
+      ['done', 'dropped', 'superseded', 'built', 'proven', 'failed'].includes(board.stage ?? '')
+    )
+      return true;
+    return (
+      (await input.store.run(run.task, run.generation))?.stopKey == null &&
+      board.hold === undefined &&
+      board.stage === 'work' &&
+      board.lastReason?.startsWith('more rounds') === true
+    );
+  };
+  return {
+    pending: async (key: string): Promise<boolean> => {
+      try {
+        const stop = await input.store.stopSnapshot(key);
+        if (stop === undefined) return false;
+        for (const run of stop.runs) if (!(await settled(run))) return true;
+        return false;
+      } catch {
+        return true;
+      } // A failed read never throws away the owner's unfinished second step.
+    },
+    read: async (key: string): Promise<MoneyRecovery> => {
+      const stop = await input.store.stopSnapshot(key);
+      if (stop === undefined)
+        throw new ApiError(
+          404,
+          'This money stop is no longer available. Its stored words are still readable.',
+          'not-found',
+        );
+      const members = await input.store.members(null, stop.runs);
+      const runs = await Promise.all(
+        stop.runs.map(async (run): Promise<MoneyRecoveryRun> => {
+          const base = {
+            ...run,
+            title: run.title ?? 'A task',
+            sentence: stop.sentence,
+            stoppedAt: stop.at,
+            ...(stop.usedUsd === undefined ? {} : { usedUsd: stop.usedUsd }),
+            ...(stop.limitUsd === undefined ? {} : { limitUsd: stop.limitUsd }),
+            members: [],
+          };
+          try {
+            const [latest, board, facts, saved] = await Promise.all([
+              input.runs.get(run.task),
+              input.board.hold(run.task),
+              input.board.facts(run.task),
+              input.store.run(run.task, run.generation),
+            ]);
+            const names = await Promise.all(
+              members
+                .filter(member => member.task === run.task && member.generation === run.generation && !member.detached)
+                .map(async member => ({
+                  id: member.id,
+                  name: (await input.ferrets.get(member.id as FerretId).catch(() => undefined))?.name ?? 'A ferret',
+                })),
+            );
+            const named = { ...base, title: board?.title ?? facts?.title ?? base.title, members: names };
+            if (await settled(run))
+              return {
+                ...named,
+                state: 'answered',
+                sentence: 'This stop is answered. Nothing is waiting on you here.',
+              };
+            if (latest === undefined || board === undefined || facts === undefined)
+              return {
+                ...named,
+                state: 'unreadable',
+                sentence: 'This run could not be read. Its work is kept. Try again.',
+              };
+            const money = await input.money.snapshot(run.task);
+            const state =
+              saved?.stopKey === stop.key
+                ? ('held' as const)
+                : saved?.stopKey == null
+                  ? ('allowed' as const)
+                  : ('answered' as const);
+            const currentHold =
+              board.hold?.ask.startsWith(`loops.trip:${run.task}:g${run.generation}:`) === true
+                ? { ask: board.hold.ask }
+                : undefined;
+            const hold =
+              currentHold !== undefined && ['stalled', 'parked'].includes(board.stage ?? '') ? currentHold : undefined;
+            const continuation =
+              board.stage === 'stalled' && currentHold !== undefined
+                ? { kind: 'hold' as const, ask: currentHold.ask }
+                : board.stage === 'work' && board.hold === undefined && facts.specApproved
+                  ? { kind: 'start' as const, request: { lead: latest.lead, ...latest.config } }
+                  : undefined;
+            let sentence = stop.sentence;
+            let recovery: MoneyRecoveryRun['recovery'];
+            if (continuation === undefined) {
+              recovery = facts.specApproved ? 'task' : 'waiting-spec';
+              sentence = !facts.specApproved
+                ? 'Waiting for a new spec. When it is approved, press Go on here.'
+                : `The task is ${board.stage ?? 'not available'}. Leave it stopped.`;
+            } else if (!money.allowAvailable) {
+              sentence = money.sentence;
+              if (money.sentence === 'Stopping. This takes a few seconds.') recovery = 'stopping';
+              else if (money.refusal?.kind === 'unknown') {
+                recovery = 'unknown';
+                sentence =
+                  'We could not read what this task spent, so it stopped. Open Usage to see why, then press Read again.';
+              } else if (money.refusal?.kind === 'later') {
+                recovery = money.refusal.scope === undefined ? 'count' : 'day';
+                const used = money.refusal.usedUsd;
+                const limit = money.refusal.limitUsd;
+                if (used !== undefined && limit !== undefined && money.refusal.scope !== undefined)
+                  sentence = moneyStopSentence(
+                    money.refusal.scope,
+                    used,
+                    limit,
+                    money.refusal.setBy,
+                    money.refusal.passes,
+                  );
+                sentence += ` ${moneyDayRecovery(money.refusal.laterAtMs ?? stop.resetsAtMs, stop.timeZone)}`;
+              } else if (money.refusal?.setBy === 'spec') {
+                recovery = 'spec';
+                const used = money.refusal.usedUsd ?? stop.usedUsd;
+                if (used !== undefined)
+                  sentence = moneyStopSentence(
+                    money.refusal.scope ?? 'run',
+                    used,
+                    money.refusal.limitUsd ?? money.amountUsd,
+                    'spec',
+                    money.refusal.passes,
+                  );
+              }
+            }
+            // The lead that holds the task: when it has ENDED, Loops' own message to it is never delivered (a message from Loops never
+            // starts a stopped ferret), so the card must say who to write to instead of promising that "the lead starts the rounds again".
+            const leadRecord = await input.ferrets.get(latest.lead as FerretId).catch(() => undefined);
+            const lead =
+              leadRecord === undefined
+                ? undefined
+                : { id: leadRecord.id as string, name: leadRecord.name, ended: leadRecord.state === 'stopped' };
+            return {
+              ...named,
+              ...(lead === undefined ? {} : { lead }),
+              ...(recovery === 'count' ? { usedUsd: undefined, limitUsd: undefined } : {}),
+              state,
+              sentence,
+              money,
+              ...(recovery === undefined ? {} : { recovery }),
+              ...(money.refusal?.usedUsd === undefined ? {} : { usedUsd: money.refusal.usedUsd }),
+              ...(money.refusal?.limitUsd === undefined ? {} : { limitUsd: money.refusal.limitUsd }),
+              ...(continuation === undefined ? {} : { continuation }),
+              ...(hold === undefined ? {} : { hold }),
+              canChangeTask: board.stage === 'work' || hold !== undefined,
+            };
+          } catch {
+            return {
+              ...base,
+              state: 'unreadable',
+              sentence: 'This run could not be read. Its work is kept. Try again.',
+            };
+          }
+        }),
+      );
+      return {
+        key: stop.key,
+        scope: stop.scope,
+        sentence: stop.sentence,
+        resetsAtMs: stop.resetsAtMs,
+        timeZone: stop.timeZone,
+        ...(stop.setBy === undefined ? {} : { setBy: stop.setBy }),
+        runs,
+      };
+    },
+  };
+}

@@ -57,7 +57,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         .map(summary => summary.id),
     hold: () => kernel.loop?.machineHold?.(),
     leadState,
-    release: async ferret => await service.releaseQueued(ferret),
+    release: async ferret => await service.releaseOrStay(ferret),
     stop: async (ferret, reason) => await service.stop(ferret, 'now', reason),
     tell: tellLead,
     nameOf: ferret => registry.get(ferret as FerretId)?.name,

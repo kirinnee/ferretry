@@ -278,6 +278,17 @@ export class SessionFiles {
         const standing = await this.effectLedger(id).inspect(key, fingerprint);
         return { standing, prompt, instruction: turnFileInstruction(this.taskStore(id).file(id)) };
       },
+      firstTurnClaim: async ferret => {
+        const id = parseSessionId(ferret);
+        const turns = await this.turnStore(id).list(id, { strict: true });
+        if (turns.length === 0) return 'none';
+        const first = turns[0];
+        if (turns.length !== 1 || first === undefined || first.turn !== 1 || first.by !== undefined) return 'doubt';
+        const prompt = promptOfAssignedTask(first.text);
+        if (prompt === undefined) return 'doubt';
+        const { key, fingerprint } = firstTurnEffect(id, prompt);
+        return (await this.effectLedger(id).inspect(key, fingerprint)) === 'unclaimed' ? 'unclaimed' : 'doubt';
+      },
       admitFirstTurn: async (ferret, prompt) => {
         const id = parseSessionId(ferret);
         const { key, fingerprint } = firstTurnEffect(id, prompt);

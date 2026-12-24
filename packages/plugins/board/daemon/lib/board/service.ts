@@ -1195,7 +1195,14 @@ export class BoardService {
     if (task === undefined) throw new BoardError('not-found', `there is no task &${id} on this machine`);
     const index = new BoardIndex(around, this.ports.machineId() ?? '');
     const derivation = await gatherDerivation(neighbourhoodOf(task, index), index, this.ports);
-    return { card: { ...deriveView(task, derivation), ...historyCursor(task, VIEW_EVENTS) } };
+    const approvedMoneyUsd = await this.ports.store.approvedMoneyUsd(task);
+    return {
+      card: {
+        ...deriveView(task, derivation),
+        ...historyCursor(task, VIEW_EVENTS),
+        ...(approvedMoneyUsd === undefined ? {} : { approvedMoneyUsd }),
+      },
+    };
   }
 
   /**

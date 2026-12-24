@@ -48,6 +48,11 @@ async function session(options: { readonly fault?: string; readonly directory?: 
     () => undefined,
   ).root('sessions', { subfolder: FERRET });
   const context = {
+    // A ferret that never was in a loop has no stamp: its state folder answers nothing for it.
+    kernel: {
+      state: { version: async () => undefined, read: async () => ({ ok: true, value: undefined }) },
+      identity: { daemonId: 'daemon-1' },
+    },
     registry: { get: () => ({ state: 'idle' }) },
     sessionFiles: { root: () => root },
     sessionStore: { replay: async () => ({ events: [], hasMore: false }) },
