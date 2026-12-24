@@ -918,6 +918,26 @@ describe('a ferret parked whose announcement was lost', () => {
 describe('a question is held for its first minute', () => {
   const asked = (afterMs: number, id = permission.id) => parked(id, new Date(CLOCK_START + afterMs).toISOString());
 
+  test('a clock set back past the instant a wait began starts its minute again from now, never an hour from then', async () => {
+    const made = harness();
+    made.state.read = () => asked(0);
+    made.prompts.changed('f1');
+    made.clock.ms = CLOCK_START + 30_000;
+    await made.prompts.sweep(idle('f1'));
+    expect(made.asks.raises).toEqual([]);
+
+    // An hour back: the wait is held again from this instant.
+    const back = CLOCK_START - 3_600_000;
+    made.clock.ms = back;
+    await made.prompts.sweep(idle('f1'));
+    made.clock.ms = back + 59_000;
+    await made.prompts.sweep(idle('f1'));
+    expect(made.asks.raises).toEqual([]);
+    made.clock.ms = back + HOLD_MS;
+    await made.prompts.sweep(idle('f1'));
+    expect(made.asks.raises).toHaveLength(1);
+  });
+
   test('raises nothing before the minute is over, then one task, however often it is looked at', async () => {
     const made = harness();
     made.clock.ms = CLOCK_START + 1_000;
@@ -1193,6 +1213,18 @@ describe('several helpers of one lead that wait for the owner', () => {
     await sweepAll(made, [leadOf(), helper('maple')]);
     expect(made.asks.open()).toHaveLength(1);
     expect(made.asks.open()[0]?.draft.subject).toBe('Maple is waiting for permission');
+  });
+
+  test('a helper already told alone gives its own task up when a second one joins: one open task for the lead, the first closed', async () => {
+    const { made, standing } = setup(['maple']);
+    const crew = [leadOf(), helper('maple'), helper('birch')];
+    await sweepAll(made, crew);
+    expect(made.asks.open().map(task => task.draft.subject)).toEqual(['Maple is waiting for permission']);
+
+    standing.add('birch');
+    await sweepAll(made, crew);
+    expect(made.asks.open().map(task => task.draft.subject)).toEqual(['Atlas has 2 helpers waiting for you']);
+    expect(made.asks.closes).toHaveLength(1);
   });
 
   test('two are ONE task for the lead: the lead and the number in the title, every helper with its question in the context, one buzz', async () => {
