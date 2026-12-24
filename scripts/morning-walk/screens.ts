@@ -10346,6 +10346,29 @@ async function s98(rig: Rig, w: World): Promise<void> {
         const ag = await rig.api(m, 'GET', '/v1/agenda/open');
         const agText = flat(ag.text);
         const notices = (agText.match(/permission|approval|asks? to run|wants to run/giu) ?? []).length;
+        {
+          const listAns = await rig.api(m, 'GET', '/v1/ferrets');
+          const pick = (txt: string): string =>
+            (
+              txt.match(
+                /"(?:state|status|turnState|turnStateAt|waiting|needsInput|permissionRequest|turn|activity)":(?:"[^"]{0,40}"|null|true|false|\{[^}]{0,120}\})/gu,
+              ) ?? []
+            )
+              .slice(0, 14)
+              .join(' ');
+          const mine = flat(listAns.text);
+          const at0 = mine.indexOf(id);
+          row(
+            `${tag}-list-answer`,
+            `GET /v1/ferrets (the list's answer) near this ferret: ${pick(mine.slice(Math.max(0, at0 - 50), at0 + 1800)) || mine.slice(Math.max(0, at0 - 50), at0 + 500)}`,
+          );
+          row(
+            `${tag}-record-answer`,
+            `GET /v1/ferrets/<id> (one ferret's answer) fields: ${pick(flat(rec.text)) || flat(rec.text).slice(0, 500)}`,
+          );
+          const ps = await rig.fy(m, ['ps']);
+          row(`${tag}-fy-ps`, flat(ps.out + ps.err).slice(0, 300));
+        }
         row(
           `${tag}-record`,
           `t+${String(seenAt())}s state=${String(j.state)} stateAt=${String(j.stateAt)} turnState=${String(j.turnState ?? '-')} permissionRequest=${String(/permissionRequest/u.test(flat(rec.text)))}`,
@@ -10377,12 +10400,19 @@ async function s98(rig: Rig, w: World): Promise<void> {
           api.picture(await rig.shot(p, `S98-list-${tag}-w1280`));
         }
       };
-      for (const [at, tag, shots] of [
-        [8, 't8', true],
-        [30, 't30', false],
-        [90, 't90', false],
-        [300, 't300', true],
-      ] as const) {
+      const plan: readonly (readonly [number, string, boolean])[] =
+        process.env.MW_S98_SHORT === undefined
+          ? [
+              [8, 't8', true],
+              [30, 't30', false],
+              [90, 't90', false],
+              [300, 't300', true],
+            ]
+          : [
+              [6, 't6', false],
+              [25, 't25', false],
+            ];
+      for (const [at, tag, shots] of plan) {
         while (Date.now() - t0 < at * 1000) await sleep(500);
         await look(tag, shots);
       }
