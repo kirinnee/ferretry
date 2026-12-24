@@ -23,6 +23,7 @@ import {
   passkeyNudgeDismissed,
   registrationMinutesLeft,
 } from '../../lib/passkey-panel.ts';
+import { otherAppAddress } from '../../lib/machine-address.ts';
 import { usePasskeysSkipped } from '../../lib/passkey-skipped.ts';
 import { isRefusedRead } from '../../lib/read-refusal.ts';
 import { fetchPasskeys } from '../../lib/step-up-client.ts';
@@ -39,6 +40,8 @@ export interface PasskeyNudgeProps {
   readonly storage?: () => NudgeStorage | undefined;
   /** Test seam: the clock the minutes left are counted against. */
   readonly now?: () => number;
+  /** Test seam; production reads the page's own origin. */
+  readonly origin?: () => string;
 }
 
 export function PasskeyNudge(props: PasskeyNudgeProps) {
@@ -59,6 +62,7 @@ function PasskeyNudgeLine({
   createClient: injectedClient,
   storage = browserNudgeStorage,
   now = Date.now,
+  origin = () => window.location.origin,
 }: PasskeyNudgeProps) {
   const routedClient = useDaemonClient();
   const createClient = injectedClient ?? routedClient;
@@ -75,6 +79,7 @@ function PasskeyNudgeLine({
     if (staleAfterGap(lastOkAt.current, before)) readAgain.current();
   });
 
+  const page = origin();
   useEffect(() => {
     let current = true;
     setWanted(false);
@@ -91,7 +96,10 @@ function PasskeyNudgeLine({
         .then(view => {
           if (!current) return;
           lastOkAt.current = Date.now();
-          setWanted(view.passkeys.length === 0 && view.registration !== 'closed');
+          // At another address than the machine's the press could not work, so there is nothing to nudge toward here.
+          setWanted(
+            view.passkeys.length === 0 && view.registration !== 'closed' && otherAppAddress(view, page) === undefined,
+          );
           setClosesAt(view.registration === 'closed' ? undefined : view.registrationClosesAt);
           setChecked('answered');
         })
@@ -107,7 +115,7 @@ function PasskeyNudgeLine({
     return () => {
       current = false;
     };
-  }, [connection, createClient, storage]);
+  }, [connection, createClient, page, storage]);
 
   // Never a number before the one read has answered; a dismissal or a refused read is none; a failed read is "could not check".
   useNeeds(

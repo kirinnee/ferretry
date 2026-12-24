@@ -150,7 +150,9 @@ describe('passkey panel sentences', () => {
     // Act / Assert
     should(passkeyFailureSentence(new PasskeyCeremonyError('cancelled'), ORIGIN)).containEql('did not finish');
     should(passkeyFailureSentence(refusal('step_up_not_a_device'), ORIGIN)).containEql('paired device');
-    should(passkeyFailureSentence(refusal('step_up_origin_not_allowed'), ORIGIN)).containEql(ORIGIN);
+    should(passkeyFailureSentence(refusal('step_up_origin_not_allowed'), ORIGIN)).equal(
+      'This machine takes passkeys only on its own app address.',
+    );
     should(passkeyFailureSentence(refusal('step_up_registration_closed'), ORIGIN)).containEql('10 minutes');
     should(passkeyFailureSentence(refusal('step_up_too_many_passkeys'), ORIGIN)).containEql('as many passkeys');
     should(passkeyFailureSentence(refusal('step_up_no_passkey'), ORIGIN)).containEql('no passkey for this machine');

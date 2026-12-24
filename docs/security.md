@@ -153,6 +153,9 @@ full path-by-path check is [cross-daemon.md](cross-daemon.md).
 - See whatever **you send to it**: chats, files, and any setup you clone **into** it. The Clone
   screen warns you about this.
 - **Lie to you** about its own content: fake transcripts, fake names, fake messages.
+- **Name another app address for its passkeys.** The app links only to its own addresses (the hosted app and the 5.0 preview).
+  Any other address is shown as plain text with "Only open it if you know this address.": it could be a copy of Ferretry that
+  asks for the pairing codes of your other machines.
 - **Offer commands to B if you clone from A to B.** Clone copies hooks, MCP servers and settings,
   which run on B. The Clone preview lists every command, setting and script in full, and you can leave
   any component out. B still asks for its own passkey before it copies. **Read that list, and don't

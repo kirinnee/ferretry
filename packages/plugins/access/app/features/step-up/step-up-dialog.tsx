@@ -17,12 +17,26 @@
 import { Button } from '@ferretry/app';
 import { ActionRow, browserClipboardWriter, CopyButton } from '@ferretry/app/ui';
 import { Fingerprint, ShieldCheck } from 'lucide-react';
-import { useId, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useId, useRef, useSyncExternalStore } from 'react';
 import { useDialogFocus } from '../../shell-grants.ts';
+import { isKnownAppAddress, otherAddressSentence } from '../../lib/machine-address.ts';
 import { AFTER_WINDOW_SENTENCE, NO_WINDOW_SENTENCE } from '../../lib/passkey-panel.ts';
 import type { StepUpGate } from '../../lib/step-up-gate.ts';
 
 const copyWriter = browserClipboardWriter();
+
+/**
+ * The way on from the wrong address. In THIS tab: another tab or the in-app browser would leave the old page behind as a trap.
+ * Nothing for an address that is not the app's own: the machine named it, so the page says it and never leads there.
+ */
+export function OtherAddressLink({ address }: { readonly address: string }) {
+  if (!isKnownAppAddress(address)) return null;
+  return (
+    <a className="kt-btn min-h-[44px]" data-variant="primary" data-passkey-other-address="" href={address}>
+      Open Ferretry there
+    </a>
+  );
+}
 
 /** The one line the owner runs at the machine, with the one control that copies it. */
 export function OwnerCommand({ command }: { readonly command: string }) {
@@ -85,6 +99,9 @@ const STEP_UP_COPY: PasskeyPromptCopy = {
 export const FIRST_PASSKEY_TITLE = 'Add a passkey to this device';
 const FIRST_PASSKEY_CONFIRM = 'Add a passkey';
 
+/** What every passkey prompt leads with on a page the machine takes no passkey from. */
+export const OTHER_ADDRESS_TITLE = 'Open Ferretry at its own address';
+
 /** The unlock that opens the app: one sentence, one line on how long it stays, one button. */
 export const UNLOCK_COPY: PasskeyPromptCopy = {
   kind: 'unlock',
@@ -114,31 +131,41 @@ export function StepUpDialog({ gate, machineName, describeLine, copy = STEP_UP_C
   const open = prompt !== null;
   const dismiss = (): void => gate.dismiss();
   const { onKeyDown } = useDialogFocus(open, dialogRef, dismiss);
+  // The button a person stood on goes when the address arrives: the keyboard stays in the dialog, not on the page behind it.
+  const moved = prompt?.otherAddress !== undefined;
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (moved && dialog !== null && !dialog.contains(document.activeElement)) dialog.focus();
+  }, [moved]);
   if (prompt === null) return null;
   const machine = machineName(prompt.daemon.daemonId);
   const acts = ACT_LIST.format(prompt.acts);
   const stepUp = copy.kind === 'step-up';
+  // The wrong address comes before everything else: no passkey, window or command helps on this page.
+  const elsewhere = prompt.otherAddress;
   const scope =
-    prompt.bound === true && stepUp
-      ? STEP_UP_BOUND_SCOPE_NOTE
-      : prompt.shared === true && stepUp
-        ? sharedBoundNote(prompt.scope ?? STEP_UP_SCOPE_NOTE)
-        : prompt.once === true && stepUp
-          ? STEP_UP_ONCE_SCOPE_NOTE
-          : (prompt.scope ?? copy.scope);
+    elsewhere !== undefined
+      ? null
+      : prompt.bound === true && stepUp
+        ? STEP_UP_BOUND_SCOPE_NOTE
+        : prompt.shared === true && stepUp
+          ? sharedBoundNote(prompt.scope ?? STEP_UP_SCOPE_NOTE)
+          : prompt.once === true && stepUp
+            ? STEP_UP_ONCE_SCOPE_NOTE
+            : (prompt.scope ?? copy.scope);
   // A confirmation bound to a staged thing lists what it approves, one line each (a standing rule brings the daemon's own
   // words).
   // A standing sign-in rule brings its words as STRUCTURE (`prompt.words`): its rows and its red block are separate
   // lists, so a row can never be drawn as a warning. Other acts bring text, split here.
   const structured = prompt.words;
   const lines = prompt.acts.flatMap(act => act.split('\n')).map(line => describeLine?.(line) ?? line);
-  const listed = prompt.bound === true && stepUp;
+  const listed = prompt.bound === true && stepUp && elsewhere === undefined;
   // A device with no passkey yet, inside its window: the way in is to set one up, so the prompt says so
   // first — the other remedies are for after the window has closed, and its failure sentence names them.
-  const setup = prompt.firstPasskey === true;
+  const setup = prompt.firstPasskey === true && elsewhere === undefined;
   // No passkey and no window: the person cannot fix it here, so the prompt says the owner's exact command instead.
   // Both prompts (the unlock and the step-up) say it the same way: a device with no passkey is never left at a dead end.
-  const ownerCommand = setup ? undefined : prompt.ownerCommand;
+  const ownerCommand = setup || elsewhere !== undefined ? undefined : prompt.ownerCommand;
 
   return (
     <div
@@ -165,10 +192,21 @@ export function StepUpDialog({ gate, machineName, describeLine, copy = STEP_UP_C
       >
         <h2 id={`${uid}-title`} className="m-0 flex min-w-0 items-center gap-2 text-title font-semibold text-fg">
           <ShieldCheck size={16} className="shrink-0 text-accent" aria-hidden="true" />
-          {setup || ownerCommand !== undefined ? FIRST_PASSKEY_TITLE : copy.title}
+          {elsewhere !== undefined
+            ? OTHER_ADDRESS_TITLE
+            : setup || ownerCommand !== undefined
+              ? FIRST_PASSKEY_TITLE
+              : copy.title}
         </h2>
         <p id={`${uid}-purpose`} className="m-0 mt-2 text-ui leading-base text-muted">
-          {setup ? (
+          {elsewhere !== undefined ? (
+            <>
+              <span className="font-semibold text-fg" data-step-up-machine="">
+                {machine}
+              </span>
+              : {otherAddressSentence(elsewhere)}
+            </>
+          ) : setup ? (
             <>
               This device has no passkey for{' '}
               <span className="font-semibold text-fg" data-step-up-machine="">
@@ -278,7 +316,7 @@ export function StepUpDialog({ gate, machineName, describeLine, copy = STEP_UP_C
             {scope}
           </p>
         )}
-        {prompt.failure === undefined ? null : (
+        {prompt.failure === undefined || elsewhere !== undefined ? null : (
           <p
             role="alert"
             className="m-0 mt-3 rounded-control border border-err-border bg-err-bg px-2 py-1 text-meta leading-base text-err"
@@ -291,18 +329,22 @@ export function StepUpDialog({ gate, machineName, describeLine, copy = STEP_UP_C
         <ActionRow
           className="mt-3"
           primary={
-            <Button
-              type="button"
-              variant="primary"
-              data-step-up-confirm=""
-              {...(setup ? { 'data-step-up-first-passkey': '' } : {})}
-              busy={prompt.busy}
-              busyLabel="Waiting for your passkey…"
-              icon={<Fingerprint size={15} aria-hidden="true" />}
-              onClick={() => void gate.confirm()}
-            >
-              {setup || ownerCommand !== undefined ? FIRST_PASSKEY_CONFIRM : copy.confirm}
-            </Button>
+            elsewhere !== undefined ? (
+              <OtherAddressLink address={elsewhere} />
+            ) : (
+              <Button
+                type="button"
+                variant="primary"
+                data-step-up-confirm=""
+                {...(setup ? { 'data-step-up-first-passkey': '' } : {})}
+                busy={prompt.busy}
+                busyLabel="Waiting for your passkey…"
+                icon={<Fingerprint size={15} aria-hidden="true" />}
+                onClick={() => void gate.confirm()}
+              >
+                {setup || ownerCommand !== undefined ? FIRST_PASSKEY_CONFIRM : copy.confirm}
+              </Button>
+            )
           }
           secondary={
             <Button type="button" disabled={prompt.busy} onClick={dismiss}>

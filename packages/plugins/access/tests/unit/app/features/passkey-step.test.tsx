@@ -166,6 +166,16 @@ describe('the access.passkey client step', () => {
     }
   });
 
+  it('skips as not-needed on a page at another address than the machine takes passkeys at', async () => {
+    const { harness, screen } = await draw({ ...OPEN, appOrigin: 'https://app.example.test' });
+    try {
+      expect(harness.skippedWhy).toBe('not-needed');
+      expect(screen.container.querySelector('[data-passkey-step]')).toBeNull();
+    } finally {
+      await screen.unmount();
+    }
+  });
+
   it('skips as not-needed with no browser support, without even asking the machine', async () => {
     const { harness, paths, screen } = await draw(OPEN, { supported: () => false });
     try {
