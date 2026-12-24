@@ -206,6 +206,70 @@ describe('the Requests modal', () => {
     }
   });
 
+  it('closes a done card that asked for it by itself, after it said what happened', async () => {
+    setSystemTime(new Date(NOW));
+    const world = rig([card('a', { leaveAfterMs: 3_000 })]);
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      await interact(() => clock.advance(10_000));
+      expect(shown()).toBe('a'); // nothing was decided: it never leaves
+      await click(document.body.querySelector('[data-fake-done]'));
+      world.drop('a');
+      await settle();
+      await interact(() => clock.advance(2_900));
+      expect(shown()).toBe('a');
+      await interact(() => clock.advance(200));
+      await settle();
+      expect(document.body.querySelector('[data-requests-modal]')).toBeNull();
+      expect(document.documentElement.hasAttribute(REQUESTS_MODAL_ATTRIBUTE)).toBe(false);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('does not leave when another card arrives just before the moment, and Next shows that card undecided', async () => {
+    setSystemTime(new Date(NOW));
+    const world = rig([card('a', { leaveAfterMs: 3_000 })]);
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      await click(document.body.querySelector('[data-fake-done]'));
+      world.drop('a');
+      await settle();
+      await interact(() => clock.advance(2_999));
+      world.raise(card('b'));
+      await settle();
+      await interact(() => clock.advance(30_000));
+      expect(shown()).toBe('a');
+      await click(document.body.querySelector('[data-requests-next]'));
+      await settle();
+      expect(shown()).toBe('b');
+      await interact(() => clock.advance(30_000));
+      expect(shown()).toBe('b');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('leaves a done card where it is while another waits, and one that did not ask to leave', async () => {
+    setSystemTime(new Date(NOW));
+    for (const cards of [[card('a', { leaveAfterMs: 3_000 }), card('b', { raisedAt: ago(9_000) })], [card('a')]]) {
+      const world = rig(cards);
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        expect(shown()).toBe('a');
+        await click(document.body.querySelector('[data-fake-done]'));
+        await settle();
+        await interact(() => clock.advance(30_000));
+        expect(shown()).toBe('a');
+      } finally {
+        await mounted.unmount();
+      }
+    }
+  });
+
   it('keeps a card past pending on screen while it is the one shown, and never offers it next', async () => {
     setSystemTime(new Date(NOW));
     const sending = card('a', { pending: true });

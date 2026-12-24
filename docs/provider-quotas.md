@@ -27,7 +27,7 @@ when nothing else measured them, and lays itself over the usage feed's row for e
 
 ## When it is read
 
-Only when somebody is watching, and never inference:
+When somebody is watching, when a login is new, and on one steady round. Never inference:
 
 - **Watchers**: `GET /v1/fleet/credentials` (the logins list on screen), `GET /v1/usage` (the PWA polls it
   while a quota chip or Info › Usage is showing), the Warden's sweep and auto-migrate. Each asks the
@@ -36,7 +36,13 @@ Only when somebody is watching, and never inference:
 - **Not watchers**: the daemon's unattended usage refresh timer, `GET /usage` and `GET /metrics` (both opt-in, `publicUsageFeed`;
   scraped on someone else's timer). They read the cached readings and ask no provider anything
   (`WatchedUsageFeed.unattended`).
-- There is **no idle timer**. A daemon nobody looks at reads no quota.
+- **A login that was just added or signed in** (`logins.changed` with `added`, and the end of a sign-in): that one login is
+  read once, at once, so what is left is known before anybody looks or works. A Claude or Codex sign-in gets its one free
+  usage read then. A secret that changes asks the logins whose last reading failed for want of a good key. A login that is
+  switched off is not asked, and an edit asks nobody. A sign-in shared with the person's terminal (`store: host`) is never used for one, and its row says so.
+- **The steady round** (`usage-steady-reads`): with the Warden running, every login with a key is read every 15 s while a
+  ferret works on it and hourly while none does. It asks nothing for a Claude or Codex sign-in, whose numbers come from the
+  work of its ferrets: on an idle one they grow old, and a number an hour old says its age (`Read 3 days ago`).
 - A quota, balance or key-info endpoint answers about the account. Nothing here sends a prompt.
 
 ## In which order

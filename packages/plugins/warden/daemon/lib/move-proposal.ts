@@ -94,7 +94,7 @@ export function proposalWords(
   return {
     because,
     title: `Move ${who} to ${to}?`,
-    why: `${LEAD[proposal.trigger]} Yes moves it to ${clipAtWord(proposal.to, 40)} now.`,
+    why: `${LEAD[proposal.trigger]} It moves to ${clipAtWord(proposal.to, 40)} once you approve.`,
     details: [
       readyWords(proposal.to, reading),
       proposal.trigger === 'verdict'

@@ -40,7 +40,8 @@ export const closedEntry = (row: AskRow): LogEntry => ({
   kind: 'closed',
   at: row.at,
   title: row.title,
-  detail: row.state === 'answered' ? 'Answered' : row.state === 'dismissed' ? 'Dismissed' : 'Closed',
+  // A row has no close reason (only the whole item does): without an answer it reads plain "Closed", true in every case.
+  detail: row.state === 'answered' ? 'Answered' : 'Closed',
   open: { ask: row.id, ferret: boardOf(row) },
 });
 

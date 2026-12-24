@@ -103,6 +103,12 @@ export default manifestFragment({
       ],
     }),
     verb('agenda ls', { summary: 'list open items, oldest first', args: [], options: SESSION }),
+    verb('agenda all', {
+      summary:
+        'one page: your own open topics and the items on them (asked, and answered while you were busy), then your old-kind items',
+      args: [],
+      options: [],
+    }),
     verb('agenda history', { summary: 'show the resolution audit, newest first', args: [], options: SESSION }),
     verb('agenda snooze <id>', {
       summary: 'put an item away until later (owner): it leaves the list and comes back as new',

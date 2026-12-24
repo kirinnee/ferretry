@@ -273,7 +273,7 @@ describe('producer-driven one-off reconciliation with real Vault and Asks SQLite
           expect(full?.why.isWellFormed()).toBe(true);
           expect(full?.context?.isWellFormed()).toBe(true);
           // The first line of the reason is short and well formed; the whole ask is the first line of the details, cut only past 2,048.
-          expect(full?.why.length).toBeLessThanOrEqual(160);
+          expect(full?.why.split('\n')[0]?.length).toBeLessThanOrEqual(160);
           expect(full?.context?.split('\n')[0]).toBe(length <= 2_048 ? text : `${'a'.repeat(2_047)}…`);
           await adapter.close('f1', id, 'Done');
           expect(await records.currentCard(String(n).repeat(32))).toBeUndefined();
