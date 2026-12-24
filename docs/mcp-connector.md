@@ -47,7 +47,7 @@ it is served by the machine's built-in tunnel and nothing else needs setting up.
 ## Why the approval happens in the app, not on the sign-in page
 
 A passkey is bound to the origin it was registered on (WebAuthn `rpId`). The owner's passkeys belong to the
-Ferretry app (`https://ferretry.pages.dev`, or `FY_APP_URL`), not to whatever hostname serves `/mcp`. Registering
+Ferretry app (`https://ferretry-v5.pages.dev`, or `FY_APP_URL`), not to whatever hostname serves `/mcp`. Registering
 passkeys on the tunnel hostname would be a second, weaker login nobody asked for. So:
 
 1. Claude opens `<publicUrl>/oauth/authorize?...` (in a browser, a popup, or an in-app browser on a phone).

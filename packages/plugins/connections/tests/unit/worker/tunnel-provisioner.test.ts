@@ -668,3 +668,22 @@ describe('damaged tunnel state', () => {
     should(error.message).equal('tunnel service state is damaged: the active row for one daemon');
   });
 });
+
+describe('the rows the 4.x Worker left', () => {
+  it('should say how many the clean-up could not adopt, and come back soon while more are waiting', async () => {
+    const test = world(poolAccount(1));
+    test.store.adoptions.push({ adopted: 500, left: 3, more: true });
+    const report = await test.provisioner.reclaim(test.state.pool);
+    should(report.more).be.true();
+    should(report.problems).have.length(1);
+    should(report.problems[0]).containEql('3 tunnel row(s)');
+  });
+
+  it('should adopt in the status until nothing more is waiting, and show the rows left as damaged', async () => {
+    const test = world(poolAccount(1));
+    test.store.adoptions.push({ adopted: 500, left: 0, more: true }, { adopted: 2, left: 4, more: false });
+    const status = await test.provisioner.status(test.state.pool);
+    should(status.damagedRows).equal(4);
+    should(test.store.adoptions).be.empty();
+  });
+});

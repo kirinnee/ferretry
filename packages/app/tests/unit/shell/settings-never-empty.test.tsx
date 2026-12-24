@@ -28,6 +28,11 @@ const TABS = generated.surfaces.flatMap(entry =>
 
 const MACHINE = 'ws';
 
+/** The longest a tab's lazily loaded view may take to appear on a busy machine; a tab that says something leaves the wait at once. */
+const VIEW_WAIT_MS = 15_000;
+/** The REAL clock in ms: `Date.now` and `performance.now` are the page clock here (it moves with every `settle`), so a real wait is measured with this. */
+const realNow = (): number => Number(process.hrtime.bigint() / 1_000_000n); // not-a-budget: the end of a wait for a lazy view, not a speed limit
+
 /** The page clock moved past the 3 s a machine must be gone before the page calls it away (a healthy start through the relay never shows the line). */
 const settleFor = (_container?: HTMLElement): Promise<void> => pass(MACHINE_AWAY_MS + 200);
 const pathOf = (tab: { readonly plugin: string; readonly id: string }): string =>
@@ -69,8 +74,9 @@ describe('every settings tab says something while its machine fails to answer', 
           // A page that mounts late (a lazy view) counts its own 3 s from its opening: give it the turns.
           for (let turn = 0; turn < 3 && !says(app.view.container, tab.scope); turn += 1) await settleFor();
           for (let turn = 0; turn < 8 && !says(app.view.container, tab.scope); turn += 1) await settle();
-          // A lazy view's chunk can take real milliseconds on a busy machine: a few short real waits, only for a tab that has not said anything yet.
-          for (let turn = 0; turn < 20 && !says(app.view.container, tab.scope); turn += 1) {
+          // A lazy view's chunk can take real milliseconds, or a second on a busy machine: wait until the view is THERE (a condition, not a count of looks),
+          // with a generous end that only a tab that really stays empty ever reaches.
+          for (const end = realNow() + VIEW_WAIT_MS; realNow() < end && !says(app.view.container, tab.scope); ) {
             await Bun.sleep(20);
             await settle();
           }
@@ -93,7 +99,7 @@ describe('every settings tab says something while its machine fails to answer', 
     });
     try {
       await settleFor(app.view.container);
-      const line = app.view.container.querySelector('[data-settings-offline]');
+      const line = app.view.container.querySelector('.fy-settings-page [data-settings-offline]');
       expect(line?.textContent).toContain(settingsOfflineWords('ws-host'));
       expect(line?.querySelector('[data-settings-look-again]')?.textContent).toBe('Look again now');
     } finally {
@@ -109,7 +115,7 @@ describe('every settings tab says something while its machine fails to answer', 
     });
     try {
       await settleFor(other.view.container);
-      expect(other.view.container.querySelector('[data-settings-offline]')).toBeNull();
+      expect(other.view.container.querySelector('.fy-settings-page [data-settings-offline]')).toBeNull();
     } finally {
       await other.view.unmount();
     }
@@ -123,7 +129,7 @@ describe('the offline line waits out the moment a machine is still being connect
     return bootApp({ surfaces: generated.surfaces, machines: [MACHINE], path: pathOf(tab), reads: 'never' });
   };
   const line = (app: Awaited<ReturnType<typeof boot>>): Element | null =>
-    app.view.container.querySelector('[data-settings-offline]');
+    app.view.container.querySelector('.fy-settings-page [data-settings-offline]');
 
   test('a machine that is live after 2 s never shows the line', async () => {
     const app = await boot();
@@ -228,10 +234,10 @@ describe('what a page has read stays through a short drop of the machine', () =>
     try {
       const machine = app.machine(MACHINE);
       const badge = (): Element | null => app.view.container.querySelector('[data-limits-badge]');
-      const line = (): Element | null => app.view.container.querySelector('[data-settings-offline]');
+      const line = (): Element | null => app.view.container.querySelector('.fy-settings-page [data-settings-offline]');
       const reads = (): number => machine.transport.requests.filter(r => r.path === '/v1/cgroups/config').length;
       await interact(async () => machine.transport.openFeed());
-      await pass(500);
+      await pass(MACHINE_AWAY_MS + 500);
       const card = badge();
       expect(card).not.toBeNull();
       const before = reads();

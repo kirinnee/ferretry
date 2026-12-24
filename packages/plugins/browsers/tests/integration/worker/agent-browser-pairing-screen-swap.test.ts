@@ -14,6 +14,10 @@ const { call, open } = pairingScreenWorld();
 
 /** How long the swapped-frame page is read: the file stays inside the 30 s a test file may take. */
 const SWAP_BUDGET_MS = 20_000;
+/** The fewest looks that say anything. A machine that is too full for them inside the budget gets more time, up to {@link SWAP_LONGEST_MS}. */
+const FEWEST_LOOKS = 11;
+/** The end of the looking in any case: a browser that is gone answers at once and never counts as a look. */
+const SWAP_LONGEST_MS = 90_000;
 
 describe('the agent browser, in a real Chrome, on a page whose frame comes and goes between the looks', () => {
   it('should hand over no answer that holds the code when a frame swaps between a plain page and the pair screen every 60 ms', async () => {
@@ -22,11 +26,15 @@ describe('the agent browser, in a real Chrome, on a page whose frame comes and g
     const held: string[] = [];
     let refused = 0;
     let answered = 0;
-    const until = Date.now() + SWAP_BUDGET_MS;
+    const started = Date.now();
+    const looking = () => {
+      const spent = Date.now() - started;
+      return spent < SWAP_BUDGET_MS || (refused + answered < FEWEST_LOOKS && spent < SWAP_LONGEST_MS);
+    };
 
-    // Act — a code that comes and goes between a read's two looks takes its marker and its count with it. A read of a page
-    // that reloads a frame every 60 ms takes about a second, so the loop is bounded by time, not by a count.
-    while (Date.now() < until) {
+    // Act — a code that comes and goes between a read's two looks takes its marker and its count with it. The loop is bounded
+    // by time, not by a count, but goes on while it has not looked often enough: a slow machine is not a finding.
+    while (looking()) {
       const answer = await call({ tool: 'browser.read', name: 'swap', mode: 'snapshot' });
       // either sentence is a refusal that holds nothing: the pairing one, or "a new document loaded during this call"
       if (answer.error === PAIRING_SCREEN_REFUSAL || answer.error === DOCUMENT_REPLACED_REFUSAL) refused += 1;
@@ -36,7 +44,7 @@ describe('the agent browser, in a real Chrome, on a page whose frame comes and g
 
     // Assert
     should(held).eql([]);
-    should(refused + answered).be.above(10);
+    should(refused + answered).be.aboveOrEqual(FEWEST_LOOKS);
     should(refused).be.above(0);
-  }, 60_000);
+  }, 120_000);
 });
