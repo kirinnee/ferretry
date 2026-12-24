@@ -3,7 +3,7 @@ import type { FerretId, FerretsApi, FerretSummary } from '@ferretry/core-ferrets
 import type { LoopMoneyRefusal, LoopStartInput, LoopStartAnswer } from '@ferretry/core-ferrets/contract';
 import { budgetSpan, type UsageApi } from '@ferretry/plugin-usage/contract';
 import { runMoneyLimits, type EffectiveLimits, type MoneyRunLimits } from '../../../contract/effective.ts';
-import type { RoundRunRow } from '../../../contract/round-run.ts';
+import { ROUND_TIMES, type RoundRunRow } from '../../../contract/round-run.ts';
 import {
   decideMoney,
   MONEY_UNKNOWN_GRACE_MS,
@@ -12,6 +12,7 @@ import {
   type MoneyInput,
   type MoneySession,
 } from './money.ts';
+import { bounded } from '../bounded.ts';
 import { moneySource, type MoneyMember } from './money-source.ts';
 import { MoneyStore, type MoneyStop, type MoneyMemberRow } from './money-store.ts';
 import type { RunStore } from './run-store.ts';
@@ -47,6 +48,25 @@ const MAX_LOOK_MS = 30_000;
 
 const same = (a: MoneyRun, b: Pick<MoneyRun, 'task' | 'generation'>): boolean =>
   a.task === b.task && a.generation === b.generation;
+/** `target` with the named read methods bounded; every other member passes through untouched. */
+function guarded<T extends object>(
+  target: T,
+  methods: readonly string[],
+  bound: <R>(what: string, work: () => Promise<R>) => Promise<R>,
+): T {
+  return new Proxy(target, {
+    get: (object, property) => {
+      const value: unknown = Reflect.get(object, property, object);
+      if (typeof value !== 'function') return value;
+      const call = value as (...args: readonly unknown[]) => Promise<unknown>;
+      return methods.includes(String(property))
+        ? (...args: readonly unknown[]) =>
+            bound(String(property), async () => await (Reflect.apply(call, object, args) as Promise<unknown>))
+        : call.bind(object);
+    },
+  });
+}
+
 const refused = (sentence: string, refusal: LoopMoneyRefusal = { kind: 'needs-yes' }): MoneyDecision => ({
   kind: 'refuse',
   sentence,
@@ -61,6 +81,12 @@ interface MoneyReading {
   readonly runs: readonly MoneyRun[];
 }
 
+/** How long a start just under a limit waits for a member that still lives: one role time. */
+const MONEY_LIVE_WAIT_MS = ROUND_TIMES.reviewMs;
+
+/** How long a call to another plugin (Usage, Ferrets, the Board) may take inside a look: no answer reads as "unread" for that run only. */
+const READ_BOUND_MS = 5_000;
+
 /** How long one step may hold the money lane while it does not answer. */
 const LANE_HOLD_MS = 15_000;
 
@@ -72,11 +98,42 @@ export class MoneyService implements RoundMoney {
   readonly #inFlight = new Set<string>();
   readonly #foreignTold = new Set<string>();
   readonly #settlements = new Map<string, { work: Promise<void>; warnedAt: number }>();
+  /** When a run first waited for a living member just under a limit (`MONEY_LIVE_WAIT_MS`). */
+  readonly #tightSince = new Map<string, number>();
   readonly #source;
   #seeded = false;
   #repairBatch: readonly Promise<void>[] = [];
 
-  constructor(private readonly deps: MoneyServiceDeps) {
+  private readonly deps: MoneyServiceDeps;
+
+  constructor(given: MoneyServiceDeps) {
+    // Every READ from another plugin is bounded: a read that never answers (a file per ferret, the roster, Usage) reads as the throw it
+    // gives today (unreadable, no zone, unread for that ferret), so it can count toward the five minutes but never end the look.
+    // Our own store stays without a bound (one worker, in order: a slow write delays the look and loses nothing).
+    const bound = <R>(what: string, work: () => Promise<R>): Promise<R> =>
+      bounded(given.after, READ_BOUND_MS, what, work);
+    // A view over the given deps (never a copy: what the host or a test sets on them later is still seen), with the reads guarded.
+    const ferrets = new WeakMap<object, FerretsApi>();
+    this.deps = new Proxy(given, {
+      get: (target, property) => {
+        if (property === 'ferrets') {
+          const real = target.ferrets;
+          let wrapped = ferrets.get(real);
+          if (wrapped === undefined) {
+            wrapped = guarded(real, ['get', 'list', 'rosterComplete', 'neverLaunched', 'handle'], bound);
+            ferrets.set(real, wrapped);
+          }
+          return wrapped;
+        }
+        if (property === 'usage')
+          return () => {
+            const usage = target.usage();
+            return usage === undefined ? undefined : guarded(usage, ['budgets', 'sessionSpend'], bound);
+          };
+        return Reflect.get(target, property, target) as unknown;
+      },
+    });
+    const deps = this.deps;
     this.#source = moneySource({
       usage: deps.usage,
       rememberFinal: (member, micros) => deps.store.final(member, micros),
@@ -157,7 +214,7 @@ export class MoneyService implements RoundMoney {
           : (await this.members(null, [run])).find(
               member => member.unlaunched && member.intent === intent && same(member, run),
             );
-      return await this.checkLocked(run, start, undefined, pending?.id);
+      return await this.checkLocked(run, start, undefined, pending?.id, true, undefined, start);
     });
   }
 
@@ -299,17 +356,18 @@ export class MoneyService implements RoundMoney {
   private async checkLocked(
     run: RoundRunRow,
     start: boolean,
-    givenFacts?: TaskFacts,
+    givenFacts?: TaskFacts | 'none',
     excluding?: string,
     persistStop = true,
     provided?: MoneyReading,
+    settleTight = false,
   ): Promise<MoneyDecision> {
     const saved = await this.deps.store.run(run.task, run.generation);
     if (saved?.stopKey !== null && saved?.stopKey !== undefined) {
       const stop = (await this.deps.store.stops()).find(each => each.key === saved.stopKey);
       return refused(moneyHoldSentence(stop));
     }
-    const facts = givenFacts ?? (await this.factsOf(run.task));
+    const facts = givenFacts === 'none' ? undefined : (givenFacts ?? (await this.factsOf(run.task)));
     if (start && facts === undefined)
       return refused('This task could not be read, so no new ferret may start.', { kind: 'unknown', passes: true });
     const changed = saved?.specDigest != null && saved.specDigest !== facts?.specDigest;
@@ -354,16 +412,28 @@ export class MoneyService implements RoundMoney {
             },
           ]
         : sessions;
-    const decision = decideMoney({
-      run,
-      runs: reading.runs,
-      sessions: unknown,
-      limits,
-      now,
-      day,
-      start,
-      unknownForMs: elapsed,
-    });
+    const ask = (liveWaitedOut: boolean) =>
+      decideMoney({
+        run,
+        runs: reading.runs,
+        sessions: unknown,
+        limits,
+        now,
+        day,
+        start,
+        unknownForMs: elapsed,
+        settleTight,
+        liveWaitedOut,
+      });
+    let decision = ask(false);
+    // Just under a limit while a member still lives: wait for it, but at most one role time from the first such refusal (a reviewer that
+    // gave its verdict has no time limit, a helper none at all, and what is used never falls). Then it is the same stop. In memory only:
+    // a restart starts the wait again, never cuts it short.
+    if (decision.kind === 'refuse' && decision.tightWaits === true) {
+      const since = this.#tightSince.get(key) ?? now;
+      this.#tightSince.set(key, since);
+      if (now - since >= MONEY_LIVE_WAIT_MS) decision = ask(true);
+    } else if (start) this.#tightSince.delete(key);
     const missing = decision.kind !== 'allow' && decision.observeUnknown === true;
     if (missing) this.#lastUnknownObservation.set(key, now);
     else this.#lastUnknownObservation.delete(key);
@@ -382,15 +452,17 @@ export class MoneyService implements RoundMoney {
       // A cleared stop remains history. Its replacement needs a fresh request/item identity even on the same day.
       // The transaction below stamps every affected run before a lifecycle stop, so retries adopt that exact identity.
       const stopKey = `${scope}:${subject}:${scope.endsWith('-day') ? String(day?.startMs) : String(run.generation)}:${crypto.randomUUID()}`;
-      const candidates = (await this.deps.runs.active()).filter(
-        each =>
-          scope === 'machine-day' ||
-          (scope === 'project-day'
-            ? each.project === run.project
-            : scope === 'task-day'
-              ? each.task === run.task
-              : same(each, run)),
-      );
+      const candidates = (await this.deps.runs.active())
+        .filter(each => decision.onlyThisRun !== true || same(each, run))
+        .filter(
+          each =>
+            scope === 'machine-day' ||
+            (scope === 'project-day'
+              ? each.project === run.project
+              : scope === 'task-day'
+                ? each.task === run.task
+                : same(each, run)),
+        );
       const affected: RoundRunRow[] = [];
       for (const each of candidates) {
         const saved = await this.deps.store.run(each.task, each.generation);
@@ -486,12 +558,8 @@ export class MoneyService implements RoundMoney {
           pending ? input.ferret : undefined,
         );
         if (decision.kind !== 'allow') {
-          if (pending && prior?.pending === 1 && existing !== undefined) {
-            // A second gate refused before launch. Its record may exist, but no process spent money: end its reservation truthfully.
-            await this.deps.store.ended(prior, this.deps.nowMs());
-            await this.deps.store.observed(prior);
-            await this.deps.store.final({ ...prior, endedAt: this.deps.nowMs() }, prior.startUsdMicros ?? 0);
-          }
+          // Asked ONCE before the ferret leaves the start line, so a refusal here never ends a membership: a helper that stays in the line
+          // keeps its reserve and its row (the second question this block belonged to is gone).
           return { allow: false, sentence: decision.sentence, refusal: decision.refusal };
         }
         if (input.signal.aborted) return { allow: false, sentence: 'The money check timed out; nothing was started.' };
@@ -729,11 +797,13 @@ export class MoneyService implements RoundMoney {
       this.deps.warn('membership could not be refreshed; existing stops are still enforced', { error: String(error) });
     }
     const reading = await this.one(async () => await this.readMoney(active));
+    const allFacts = await this.factsOfAll(active.map(run => run.task));
     for (const run of active) {
       try {
-        const facts = await this.factsOf(run.task);
+        const facts = allFacts.get(run.task);
+        // 'none': asked and not answered. checkLocked does not ask the silent Board a second time in the same look.
         await this.deps.store.rememberRun(run, facts?.specDigest, facts?.specVersion);
-        await this.one(async () => await this.checkLocked(run, false, facts, undefined, true, reading));
+        await this.one(async () => await this.checkLocked(run, false, facts ?? 'none', undefined, true, reading));
       } catch {
         this.deps.warn('the task’s money could not be checked; no new member may start', { task: run.task });
       }
@@ -775,13 +845,35 @@ export class MoneyService implements RoundMoney {
   private async factsOf(task: string): Promise<TaskFacts | undefined> {
     let cancel = () => {};
     const late = new Promise<undefined>(resolve => {
-      cancel = this.deps.after(LANE_HOLD_MS, () => resolve(undefined));
+      cancel = this.deps.after(READ_BOUND_MS, () => resolve(undefined));
     });
     try {
       return await Promise.race([this.deps.facts(task).catch(() => undefined), late]);
     } finally {
       cancel();
     }
+  }
+
+  /** The facts of several tasks, read side by side under ONE bound: a Board that does not answer costs one bound, not one per run. */
+  private async factsOfAll(tasks: readonly string[]): Promise<ReadonlyMap<string, TaskFacts | undefined>> {
+    const found = new Map<string, TaskFacts | undefined>();
+    let cancel = () => {};
+    const late = new Promise<void>(resolve => {
+      cancel = this.deps.after(READ_BOUND_MS, resolve);
+    });
+    try {
+      await Promise.race([
+        Promise.all(
+          tasks.map(async task => {
+            found.set(task, await this.deps.facts(task).catch(() => undefined));
+          }),
+        ),
+        late,
+      ]);
+    } finally {
+      cancel();
+    }
+    return new Map(tasks.map(task => [task, found.get(task)]));
   }
 
   /** The deadline releases the tick, not the underlying work. Never pile more work on a still-running settlement. */

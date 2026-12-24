@@ -948,7 +948,10 @@ export class FerretsService
     // A member of a run is asked ONCE, before it leaves the line, and starts on that answer. A passing refusal (Loops late, Usage not read,
     // not priced yet) leaves it in the line, untouched, for the next look: a start that left the line and was refused would be ended for good.
     const money = queued === undefined ? undefined : await this.askBeforeLeaving(id);
-    if (money === 'stays') return 'stays';
+    if (money === 'stays') {
+      line.waitsForMoney(id, true);
+      return 'stays';
+    }
     const left = line.release(id);
     if (left === undefined) return undefined;
     try {

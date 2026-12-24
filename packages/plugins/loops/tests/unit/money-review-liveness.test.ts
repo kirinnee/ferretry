@@ -236,7 +236,8 @@ test('a tiny asking spec cannot shrink the reserve of the shared machine day', a
   // Keep the record, but only its other-task membership participates in this read.
   await w.store.release('other', w.run);
   const result = await w.money.check({ ...w.run, task: 'F14' }, true);
-  expect(result.kind).toBe('refuse');
+  // Just under the day limit with nobody working for F14: the runner's check makes the (own-run) stop; the reserve is still the day's tenth, not the tiny spec's.
+  expect(result.kind).not.toBe('allow');
   if (result.kind !== 'allow') expect(result.bound?.scope).toBe('machine-day');
 });
 

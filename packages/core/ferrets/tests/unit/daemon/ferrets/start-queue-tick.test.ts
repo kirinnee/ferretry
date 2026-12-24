@@ -38,6 +38,10 @@ function fixture(files: Map<string, QueuedStart>) {
     now: Date.parse('2026-12-22T10:06:00.000Z'),
     release: undefined as (() => Promise<void>) | undefined,
     failure: undefined as StartFailure | undefined,
+    /** Members the money door could not answer yet: they stay in the line. */
+    stays: new Set<string>(),
+    /** Runs while a member is being released (the machine or the signal may change meanwhile). */
+    during: undefined as (() => void) | undefined,
   };
   const released: string[] = [];
   const stopped: { ferret: string; reason: string }[] = [];
@@ -61,6 +65,8 @@ function fixture(files: Map<string, QueuedStart>) {
     release: async ferret => {
       released.push(ferret);
       await state.release?.();
+      state.during?.();
+      if (state.stays.has(ferret)) return 'stays';
       const left = line.leave(ferret);
       return left === undefined
         ? undefined
@@ -521,5 +527,71 @@ describe('a start that waited while only the CPU is busy', () => {
     f.state.leads.set('lead', 'down');
     await looks(f, 24);
     expect(f.released).toEqual([]);
+  });
+});
+
+describe('a member the money door could not answer yet', () => {
+  const OLD = () =>
+    new Map<string, QueuedStart>([
+      ['a', doc('2026-12-22T09:00:00.000Z', 'lead')],
+      ['b', doc('2026-12-22T09:01:00.000Z', 'other')],
+    ]);
+
+  test('costs no CPU slot: with only the CPU busy, the next in line starts in the same look', async () => {
+    const f = fixture(OLD());
+    f.state.leads.set('other', 'alive');
+    f.state.hold = CPU_ONLY;
+    f.state.now = Date.parse('2026-12-22T10:00:00.000Z');
+    await f.tick.run(signal);
+    f.state.stays.add('a');
+    await looks(f, 24);
+    expect(f.released).toEqual(['a', 'b']);
+    expect(f.line.has(ferretId('a'))).toBe(true);
+    expect(f.line.has(ferretId('b'))).toBe(false);
+  });
+
+  test('the same unread member does not take the slot again every minute: the others still start', async () => {
+    const f = fixture(OLD());
+    f.state.leads.set('other', 'alive');
+    f.state.hold = CPU_ONLY;
+    f.state.now = Date.parse('2026-12-22T10:00:00.000Z');
+    f.state.stays.add('a');
+    await f.tick.run(signal);
+    await looks(f, 24);
+    expect(f.released).toEqual(['a', 'b']);
+  });
+
+  test('the door is asked once per lead in a look: its other helpers are skipped after one passes', async () => {
+    const files = FILES();
+    files.set('c', doc('2026-12-22T10:02:00.000Z', 'other'));
+    const f = fixture(files);
+    f.state.leads.set('other', 'alive');
+    f.state.hold = OPEN;
+    await f.tick.run(signal);
+    f.state.stays.add('a');
+    await f.tick.run(signal);
+    expect(f.released).toEqual(['a', 'c']);
+  });
+
+  test('the machine is read again after a stay, and an aborted look stops at once', async () => {
+    const files = new Map<string, QueuedStart>([
+      ['a', doc('2026-12-22T10:00:00.000Z', 'lead')],
+      ['b', doc('2026-12-22T10:01:00.000Z', 'other')],
+    ]);
+    const f = fixture(files);
+    f.state.leads.set('other', 'alive');
+    f.state.hold = OPEN;
+    await f.tick.run(signal);
+    f.state.stays.add('a');
+    f.state.during = () => {
+      f.state.hold = HELD;
+    };
+    await f.tick.run(signal);
+    expect(f.released).toEqual(['a']);
+    const aborting = new AbortController();
+    f.state.hold = OPEN;
+    f.state.during = () => aborting.abort();
+    await f.tick.run(aborting.signal);
+    expect(f.released).toEqual(['a', 'a']);
   });
 });

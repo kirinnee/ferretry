@@ -112,14 +112,24 @@ export class StartQueueTick {
     if (this.lastObservedAt !== undefined && now < this.lastObservedAt) this.spaceCpuOnly();
     this.lastObservedAt = now;
     this.cpuOnlyLooks = Math.min(12, this.cpuOnlyLooks + 1);
-    const hold = this.ports.hold();
+    let hold = this.ports.hold();
     if (hold === undefined) return;
     const waiting = this.ports.line
       .entries()
       .filter(each => each.parent === undefined || this.ports.leadState(each.parent) === 'alive');
     // The oldest goes first; one the money door could not answer yet keeps its place and the next in line is looked at, so that one run
-    // never holds the others back.
+    // never holds the others back. A member that stays costs NO CPU slot (the spacing it took is given back) and the door is asked once
+    // per lead (one run) in a look: the other helpers of a lead that passed are skipped, so ten helpers of a slow Loops cost one answer.
+    const passed = new Set<FerretId>();
     for (const next of waiting) {
+      if (signal.aborted) return;
+      if (next.parent !== undefined && passed.has(next.parent)) continue;
+      if (hold === undefined) return;
+      const spacing: { at: number | undefined; seen: number | undefined; looks: number } = {
+        at: this.lastCpuOnlyAt,
+        seen: this.lastObservedAt,
+        looks: this.cpuOnlyLooks,
+      };
       if (hold.holdStarts) {
         if (!this.cpuOnlyMayStart(hold, next.since)) return;
         this.spaceCpuOnly();
@@ -128,8 +138,15 @@ export class StartQueueTick {
         this.ports.log.warn('a waiting start could not be released', { ferret: next.id });
         return undefined;
       });
+      if (done === 'stays') {
+        this.lastCpuOnlyAt = spacing.at;
+        this.lastObservedAt = spacing.seen;
+        this.cpuOnlyLooks = spacing.looks;
+        if (next.parent !== undefined) passed.add(next.parent);
+        hold = this.ports.hold();
+        continue;
+      }
       if (hold.holdStarts) this.spaceCpuOnly();
-      if (done === 'stays') continue;
       const lead = done?.left.parent;
       if (done === undefined || lead === undefined || this.ports.leadState(lead) !== 'alive') return;
       const name = this.ports.nameOf(next.id) ?? next.id;

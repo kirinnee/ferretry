@@ -233,7 +233,7 @@ describe('durable money decisions and all run members', () => {
     ).rejects.toMatchObject({ code: 'money_refused' });
     expect(written).toBe(false);
   });
-  test('a queued start refused before launch settles its reservation at a proved zero without clearing its stamp', async () => {
+  test('a queued start refused at the door keeps its reservation, its row and its stamp: it is asked once before it leaves the line, never ended by a second ask', async () => {
     const w = await world();
     expect(
       (
@@ -258,8 +258,9 @@ describe('durable money decisions and all run members', () => {
       signal: new AbortController().signal,
     });
     expect(answer.allow).toBe(false);
-    expect((await w.store.member('waiting'))?.pending).toBe(0);
-    expect((await w.store.member('waiting'))?.finalUsdMicros).toBe(0);
+    const member = await w.store.member('waiting');
+    expect(member?.endedAt).toBeNull();
+    expect(member?.finalUsdMicros).toBeUndefined();
     expect(w.records.get('waiting')?.loopRun).toBeDefined();
   });
   test('unknown time survives a restart, but the night switched off is not added', async () => {

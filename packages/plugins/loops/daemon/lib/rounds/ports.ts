@@ -90,6 +90,10 @@ export interface RoundBoard {
         /** The task's own title. */
         readonly title?: string | undefined;
         readonly hold: { readonly ask: string; readonly words: string } | undefined;
+        /** The spec that stands: its version, whether it has a yes, and whether the owner himself wrote it as a change of mind (`supersede`). */
+        readonly spec?:
+          | { readonly version: number; readonly approved: boolean; readonly ownerSupersede: boolean }
+          | undefined;
       }
     | undefined
   >;

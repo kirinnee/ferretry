@@ -371,7 +371,11 @@ export class MoneyStore {
       { key: stop.key },
       [
         {
-          sql: `INSERT INTO round_money_stops (key, scope, subject, day_start, sentence, at, details) VALUES (?, ?, ?, ?, ?, ?, ?)
+          // Written only while at least one of its runs still carries no stop: a second decision about the same run (the lane may be
+          // open beside a slow one) makes no second row and no second item.
+          sql: `INSERT INTO round_money_stops (key, scope, subject, day_start, sentence, at, details)
+          SELECT ?, ?, ?, ?, ?, ?, ?
+          WHERE EXISTS (SELECT 1 FROM round_money_runs WHERE stop_key IS NULL AND (${affected.map(() => '(task = ? AND generation = ?)').join(' OR ')}))
           ON CONFLICT (key) DO NOTHING`,
           params: [
             stop.key,
@@ -388,10 +392,11 @@ export class MoneyStore {
               usedUsd: stop.usedUsd,
               limitUsd: stop.limitUsd,
             }),
+            ...affected.flatMap(run => [run.task, run.generation]),
           ],
         },
         ...affected.map(run => ({
-          sql: 'UPDATE round_money_runs SET stop_key = ? WHERE task = ? AND generation = ?',
+          sql: 'UPDATE round_money_runs SET stop_key = ? WHERE task = ? AND generation = ? AND stop_key IS NULL',
           params: [stop.key, run.task, run.generation],
         })),
       ],

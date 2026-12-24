@@ -43,10 +43,13 @@ import { moneyContinuation } from '../items/money-continuation.ts';
 import { moneyItems } from '../items/money-items.ts';
 import { moneyRecovery } from './money-recovery.ts';
 import { moneyJob } from './money-job.ts';
+import { bounded } from '../bounded.ts';
 
 /** How often the runner looks at its runs. A step is one row; a kick (a start, a verdict) makes it look now. */
 const ROUNDS_TICK_SECONDS = 15;
 const ROUNDS_JOB = 'loops-rounds';
+/** The most the rounds job waits for the owner's items at its end. */
+const ITEMS_BOUND_MS = 15_000;
 
 export interface RoundsWiring {
   readonly hasRunFor: (task: string, version: number) => Promise<'yes' | 'no' | 'unknown'>;
@@ -136,6 +139,7 @@ export function buildRounds(input: {
     board,
     tell: wake.send,
     leadStanding: ferret => ferrets.leadStanding(ferret),
+    nowMs: () => kernel.clock.nowMs(),
   });
   runner = new RoundRunner({
     money,
@@ -171,7 +175,13 @@ export function buildRounds(input: {
     run: async () => {
       await runner.tick();
       // The last allowance may leave no live/held money run to tick. Its item still waits for the task's second step.
-      await items.reconcile(await moneyStore.stops());
+      // Bounded like every other step of a look: a send that never answers stops the owner's items, never the rounds.
+      await bounded(
+        (ms, fire) => kernel.clock.after(milliseconds(ms), fire),
+        ITEMS_BOUND_MS,
+        'the money items',
+        async () => await items.reconcile(await moneyStore.stops()),
+      ).catch((error: unknown) => warn('the money items could not be updated', { error: String(error) }));
     },
   });
   // The money look has its own job: the rounds job above awaits a task's commands (up to ten minutes each).

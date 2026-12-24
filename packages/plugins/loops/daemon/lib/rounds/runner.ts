@@ -585,16 +585,20 @@ export class RoundRunner {
   }
 
   /** May one more role start now? A halt, a broken settings file or the machine's and the project's ceiling say no, with a reason. */
-  private async mayStart(run: RoundRunRow, intent: string): Promise<string | undefined> {
+  private async mayStart(
+    run: RoundRunRow,
+    intent: string,
+  ): Promise<{ readonly why: 'money' | 'gate' | 'machine' | 'project'; readonly sentence: string } | undefined> {
     const money = await this.deps.money.check(run, true, intent);
-    if (money.kind !== 'allow') return money.sentence;
+    if (money.kind !== 'allow') return { why: 'money', sentence: money.sentence };
     const gate = await this.deps.limits.gate(run.project);
-    if (!gate.open) return gate.reason;
+    if (!gate.open) return { why: 'gate', sentence: gate.reason };
     const ceiling = this.deps.limits.ceiling(run.project);
     const live = await this.liveRoles();
-    if (live.length >= ceiling.machine) return 'the machine is at its limit of live loop ferrets';
+    if (live.length >= ceiling.machine)
+      return { why: 'machine', sentence: 'the machine is at its limit of live loop ferrets' };
     if (live.filter(role => role.project === run.project).length >= ceiling.project)
-      return `project ${run.project} is at its limit of live loop ferrets`;
+      return { why: 'project', sentence: `project ${run.project} is at its limit of live loop ferrets` };
     return undefined;
   }
 
@@ -609,8 +613,9 @@ export class RoundRunner {
       return await this.tell(
         step,
         step.round.visit,
-        `capacity:${intent.slot}:v${String(intent.visit)}`,
-        `Round ${String(step.round.n)}: the ${intent.role} waits to start: ${refusal}.`,
+        // The REASON is part of the key: told once per reason (spend unknown, then halted = two lines), never once per amount.
+        `capacity:${intent.slot}:v${String(intent.visit)}:${refusal.why}`,
+        `Round ${String(step.round.n)}: the ${intent.role} waits to start: ${refusal.sentence}.`,
       );
     // After the gate answered, never before: a stop that landed while it was pending launches nothing.
     if (!(await this.holds(epochOf(step)))) return;
@@ -643,7 +648,7 @@ export class RoundRunner {
       return await this.tell(
         step,
         step.round.visit,
-        `refused:${intent.slot}:v${String(intent.visit)}`,
+        `refused:${intent.slot}:v${String(intent.visit)}:${refusedKind(refusal)}`,
         `Round ${String(step.round.n)}: the ${intent.role} could not start: ${refusal}`,
       );
     }
@@ -1380,4 +1385,11 @@ export class RoundRunner {
       problems.push('the spec has no approval yet: its check commands are run only for an approved spec');
     return problems;
   }
+}
+
+/** The kind of a refused start, so that two different reasons are two lines and the same reason with other figures is one. */
+function refusedKind(sentence: string): 'unknown' | 'limit' | 'other' {
+  if (sentence.startsWith('No new ferret may start until spend is known')) return 'unknown';
+  if (/limit|too little|money/iu.test(sentence)) return 'limit';
+  return 'other';
 }

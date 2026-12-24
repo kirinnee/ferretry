@@ -24,6 +24,12 @@ export function lineWords(waitingFor: QueueWaitingFor, ahead: number): string {
   return `waiting for ${WAITING_FOR_WORDS[waitingFor]}: ${place}`;
 }
 
+/** The words of a member of a loop run that the money door could not answer yet (the machine has room; memory only, never stored). */
+function moneyLineWords(ahead: number): string {
+  const place = ahead <= 0 ? 'you are next' : `${String(ahead)} ahead of you`;
+  return `waiting for the money check of its task: ${place}`;
+}
+
 /** What the machine's own hold says a start waits for (the hold's reason, no new measuring); `undefined`: it is not holding. */
 export function waitingForOf(hold: MachineHold | undefined): QueueWaitingFor | undefined {
   if (hold?.holdStarts !== true) return undefined;
@@ -80,6 +86,8 @@ export class StartLine {
   private readonly order: Waiting[] = [];
   /** Released starts still owned by this line until finish; true means a stop cancelled their decision words. */
   private readonly releasing = new Map<FerretId, boolean>();
+  /** Waiting members the money door holds (memory only: it changes their shown words, never the stored line). */
+  private readonly moneyWait = new Set<FerretId>();
   private readonly max: number;
 
   constructor(private readonly ports: StartLinePorts) {
@@ -97,6 +105,14 @@ export class StartLine {
   /** Whether one more may wait. */
   admits(): boolean {
     return this.order.length < this.max;
+  }
+
+  /** Marks a waiting member as held by the money door (not by the machine), or clears the mark: only its shown words change, in memory. */
+  waitsForMoney(ferret: FerretId, on: boolean): void {
+    if (on === this.moneyWait.has(ferret) || !this.has(ferret)) return;
+    if (on) this.moneyWait.add(ferret);
+    else this.moneyWait.delete(ferret);
+    this.reshow(ferret);
   }
 
   /** How many are ahead of `ferret` (0: next); `undefined` when it is not waiting. */
@@ -203,6 +219,7 @@ export class StartLine {
     const at = this.order.findIndex(each => each.id === ferret);
     if (at < 0) return undefined;
     const left = this.order.splice(at, 1)[0] as Waiting;
+    this.moneyWait.delete(ferret);
     this.ports.show(ferret, undefined);
     this.reshowFrom(at);
     return {
@@ -266,7 +283,7 @@ export class StartLine {
     if (waiting === undefined) return;
     this.ports.show(ferret, {
       since: waiting.since as FerretWaiting['since'],
-      condition: lineWords(waiting.waitingFor, at),
+      condition: this.moneyWait.has(ferret) ? moneyLineWords(at) : lineWords(waiting.waitingFor, at),
     });
   }
 }

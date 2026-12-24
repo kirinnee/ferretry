@@ -124,11 +124,24 @@ export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
       const held = view.work?.ownerHold;
       // What the owner's answer wrote lives in the reason of the newest move or drop (`more rounds: <his words>`).
       const moved = [...view.history].reverse().find(event => event.type === 'staged' || event.type === 'dropped');
+      const spec = view.work?.spec;
+      const changed = [...view.history].reverse().find(event => event.type === 'superseded');
       return {
         stage: view.work?.stage,
         hold: held === undefined ? undefined : { ask: held.ask, words: held.words },
         lastReason: moved !== undefined && 'reason' in moved ? (moved.reason ?? undefined) : undefined,
         lastBy: moved?.actor,
+        spec:
+          spec === undefined
+            ? undefined
+            : {
+                version: spec.version,
+                approved: spec.approved !== undefined,
+                ownerSupersede:
+                  changed?.type === 'superseded' &&
+                  changed.toVersion === spec.version &&
+                  changed.actor.kind === 'owner',
+              },
         title: view.title,
         owner: view.owner === 'owner' ? undefined : (view.owner as string | undefined),
       };

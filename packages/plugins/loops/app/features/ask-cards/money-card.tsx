@@ -8,7 +8,7 @@ import {
   specMoneySteps,
   moneyScopeLabel,
   moneyDayRecovery,
-  moneyLimitSentence,
+  moneyStopSentence,
   MONEY_CHANGE_USUAL,
 } from '../../../contract/money-words.ts';
 import { useLiveRead } from '../../hooks/use-live-read.ts';
@@ -440,7 +440,7 @@ function MoneyBody({
                     </p>
                     <p className="fy-ask-card__line">
                       {run.recovery === 'day' && scope !== 'unknown'
-                        ? moneyLimitSentence(scope, run.usedUsd, run.limitUsd, run.money?.refusal?.setBy)
+                        ? moneyStopSentence(scope, run.usedUsd, run.limitUsd, run.money?.refusal?.setBy)
                         : moneyScopeLabel(scope, spec ? 'spec' : value.setBy)}
                     </p>
                   </>

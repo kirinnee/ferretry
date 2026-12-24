@@ -10,6 +10,7 @@ type Board = {
   lastBy?: { kind: 'owner' } | { kind: 'ferret'; name: string };
   owner?: string;
   title?: string;
+  spec?: { version: number; approved: boolean; ownerSupersede: boolean };
 };
 
 const KEY = 'stop-1';
@@ -33,6 +34,7 @@ function world(tasks: readonly string[] = ['F12']) {
   const sent: { ferret: string; sendId: string; message: string }[] = [];
   const stored = new Set<string>();
   let delivers = true;
+  let now = 1_000_000;
   const make = () =>
     moneyContinuation({
       store: {
@@ -45,6 +47,7 @@ function world(tasks: readonly string[] = ['F12']) {
       },
       board: { hold: async task => boards.get(task) as never },
       leadStanding: async ferret => standing.get(ferret) ?? 'live',
+      nowMs: () => now,
       tell: async (ferret, sendId, message) => {
         if (!delivers) return false;
         // As Mailbox keeps it: one send id is delivered once.
@@ -63,6 +66,9 @@ function world(tasks: readonly string[] = ['F12']) {
     held,
     standing,
     make,
+    advance: (ms: number) => {
+      now += ms;
+    },
     delivers: (on: boolean) => {
       delivers = on;
     },
@@ -79,12 +85,17 @@ test('T1: after Go on, the holder is told to start the rounds again, once, from 
   const settle = w.make();
   expect(await settle(KEY)).toBe(true); // still stalled: nothing to say
   w.goOn('F12');
-  expect(await settle(KEY)).toBe(false); // seen once: the app's own start may follow within moments
+  expect(await settle(KEY)).toBe(false); // first look: the app's own start may follow within moments
   expect(w.sent).toEqual([]);
+  w.advance(9_999);
+  expect(await settle(KEY)).toBe(false); // not yet ten seconds
+  expect(w.sent).toEqual([]);
+  w.advance(1);
   expect(await settle(KEY)).toBe(true);
   expect(w.sent).toHaveLength(1);
   expect(w.sent[0]).toMatchObject({ ferret: 'lead-F12', sendId: 'loops.money-ended:F12:g1:work:lead-F12' });
-  expect(w.sent[0]?.message).toContain('the owner chose More rounds');
+  expect(w.sent[0]?.message).toContain('the money is allowed; the task is at work');
+  expect(w.sent[0]?.message).not.toContain('the owner chose More rounds');
   expect(w.sent[0]?.message).toContain('fy round start F12');
   for (let pass = 0; pass < 5; pass += 1) expect(await settle(KEY)).toBe(true);
   expect(w.sent).toHaveLength(1);
@@ -121,6 +132,7 @@ test('T1: More rounds first and the money after: nothing is said while the money
   expect(w.sent).toEqual([]);
   w.held.delete('F12');
   expect(await settle(KEY)).toBe(false);
+  w.advance(10_000);
   expect(await settle(KEY)).toBe(true);
   expect(w.sent).toHaveLength(1);
 });
@@ -157,6 +169,7 @@ test('T1: Conversation off and back: the item stays open, then the same send id 
   const settle = w.make();
   await settle(KEY);
   w.delivers(false);
+  w.advance(10_000);
   expect(await settle(KEY)).toBe(false);
   expect(await settle(KEY)).toBe(false);
   w.delivers(true);
@@ -171,6 +184,7 @@ test('T1: a lead that is gone is skipped, one not known yet holds the item open'
   w.standing.set('lead-F12', 'unknown');
   const settle = w.make();
   await settle(KEY);
+  w.advance(10_000);
   expect(await settle(KEY)).toBe(false);
   w.standing.set('lead-F12', 'gone');
   expect(await settle(KEY)).toBe(true);
@@ -184,10 +198,12 @@ test('T1: a daemon restart between the yes and the tell tells once (the new proc
   await first(KEY);
   const second = w.make();
   expect(await second(KEY)).toBe(false);
+  w.advance(10_000);
   expect(await second(KEY)).toBe(true);
   expect(w.sent).toHaveLength(1);
   const again = w.make();
   await again(KEY);
+  w.advance(10_000);
   await again(KEY);
   expect(w.sent).toHaveLength(1);
 });
@@ -198,6 +214,7 @@ test('T1: two tasks in one item are each told under their own send id, and one t
   w.boards.set('F13', { stage: 'dropped', lastBy: { kind: 'owner' } });
   const settle = w.make();
   await settle(KEY);
+  w.advance(10_000);
   expect(await settle(KEY)).toBe(true);
   expect(w.sent.map(each => each.sendId).sort()).toEqual([
     'loops.money-ended:F12:g1:work:lead-F12',
@@ -209,6 +226,7 @@ test('T1: two tasks in one item are each told under their own send id, and one t
   one.standing.set('lead-F13', 'unknown');
   const partial = one.make();
   await partial(KEY);
+  one.advance(10_000);
   expect(await partial(KEY)).toBe(false);
   expect(one.sent.map(each => each.ferret)).toEqual(['lead-F12']);
 });
@@ -256,4 +274,87 @@ test('T1: the money item never closes before the continuation has told everybody
   told = true;
   await items.reconcile([]);
   expect(row?.state).toBe('closed');
+});
+
+test('F2: New spec pressed while the task is at work (stage spec, the owner’s own change of mind, no yes yet) tells the one who writes it; each version is its own message', async () => {
+  const w = world();
+  w.boards.set('F12', { stage: 'spec', spec: { version: 2, approved: false, ownerSupersede: true } });
+  const settle = w.make();
+  expect(await settle(KEY)).toBe(true);
+  expect(w.sent).toHaveLength(1);
+  expect(w.sent[0]).toMatchObject({ ferret: 'lead-F12', sendId: 'loops.money-ended:F12:g1:parked:v2:lead-F12' });
+  expect(w.sent[0]?.message).toContain('the owner chose New spec');
+  expect(w.sent[0]?.message).toContain('waiting for its new spec');
+  await settle(KEY);
+  expect(w.sent).toHaveLength(1);
+  // A second New spec in the same generation is the next version: a second message.
+  w.boards.set('F12', { stage: 'spec', spec: { version: 3, approved: false, ownerSupersede: true } });
+  await settle(KEY);
+  expect(w.sent.map(each => each.sendId)).toEqual([
+    'loops.money-ended:F12:g1:parked:v2:lead-F12',
+    'loops.money-ended:F12:g1:parked:v3:lead-F12',
+  ]);
+});
+
+test('F2: a spec version a ferret wrote, or one that already has its yes, tells nobody', async () => {
+  const written = world();
+  written.boards.set('F12', { stage: 'spec', spec: { version: 2, approved: false, ownerSupersede: false } });
+  const yes = world();
+  yes.boards.set('F12', { stage: 'spec', spec: { version: 2, approved: true, ownerSupersede: true } });
+  const none = world();
+  none.boards.set('F12', { stage: 'spec' });
+  for (const each of [written, yes, none]) expect(await each.make()(KEY)).toBe(true);
+  expect([...written.sent, ...yes.sent, ...none.sent]).toEqual([]);
+});
+
+test('S2: one item whose continuation throws is said and the later items still go on (raise loop and settle loop)', async () => {
+  const { rows, asks } = asksOf();
+  const warned: string[] = [];
+  const second = { ...stopOf('F13'), key: 'stop-2' } as unknown as MoneyStop;
+  const told: string[] = [];
+  const items = moneyItems({
+    asks: () => asks,
+    displayZone: () => undefined,
+    recoveryPending: async () => false,
+    continuation: async key => {
+      if (key === KEY) throw new Error('the Board could not be read');
+      told.push(key);
+      return true;
+    },
+    warn: what => {
+      warned.push(what);
+    },
+  });
+  await items.reconcile([stopOf('F12'), second]);
+  expect([...rows.keys()].sort()).toEqual([`loops.money:${KEY}`, 'loops.money:stop-2']);
+  // The first item throws on every pass; the second was still told and closed in the same pass.
+  expect(told).toEqual(['stop-2']);
+  expect(warned).toEqual(['a money item could not be settled']);
+  expect(rows.get('loops.money:stop-2')?.state).toBe('closed');
+  expect(rows.get(`loops.money:${KEY}`)?.state).toBe('open');
+  await items.reconcile([]);
+  expect(warned).toHaveLength(2);
+});
+
+test('S2: an item that cannot be raised is said and the next one is raised', async () => {
+  const { rows, asks } = asksOf();
+  const warned: string[] = [];
+  const second = { ...stopOf('F13'), key: 'stop-2' } as unknown as MoneyStop;
+  const failing = asks as unknown as { raise: (input: unknown, options: { raiseKey: string }) => Promise<unknown> };
+  const raise = failing.raise;
+  failing.raise = async (input, options) => {
+    if (options.raiseKey === `loops.money:${KEY}`) throw new Error('damaged');
+    return await raise(input, options);
+  };
+  const items = moneyItems({
+    asks: () => asks,
+    displayZone: () => undefined,
+    recoveryPending: async () => false,
+    warn: what => {
+      warned.push(what);
+    },
+  });
+  await items.reconcile([stopOf('F12'), second]);
+  expect([...rows.keys()]).toEqual(['loops.money:stop-2']);
+  expect(warned).toEqual(['a money item could not be raised']);
 });

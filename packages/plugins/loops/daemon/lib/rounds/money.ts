@@ -1,7 +1,7 @@
 /** Money admission is a pure read of membership and Usage's figures. It never maintains a running total. */
 import type { EffectiveLimits, Limit } from '../../../contract/effective.ts';
 import type { LoopMoneyRefusal } from '@ferretry/core-ferrets/contract';
-import { moneyLimitSentence } from '../../../contract/money-words.ts';
+import { moneyLimitSentence, moneyNearSentence } from '../../../contract/money-words.ts';
 
 export const MONEY_UNKNOWN_GRACE_MS = 5 * 60_000;
 /** Opus 5.6: measured p95 $1.109472 per rolling minute, rounded up. Capped below for small limits. */
@@ -54,6 +54,10 @@ export type MoneyDecision =
       readonly unknown?: true;
       readonly observeUnknown?: true;
       readonly refusal: LoopMoneyRefusal;
+      /** A stop made just under the limit: it stops THIS run only, whatever the scope of the limit. */
+      readonly onlyThisRun?: true;
+      /** Just under a limit, but a member of this run still lives: the caller waits for it (at most one role time) and then asks again with `liveWaitedOut`. */
+      readonly tightWaits?: true;
     };
 
 export interface MoneyInput {
@@ -68,6 +72,10 @@ export interface MoneyInput {
   /** Only time observed while this daemon runs; a restart must not book its time switched off. */
   readonly unknownForMs: number;
   readonly reserveUsd?: number;
+  /** The runner's own check (`mayStart`): just under a limit, with nobody working, it makes the ordinary stop. Never the door's answer to a start. */
+  readonly settleTight?: boolean;
+  /** A member that still lives has been waited for long enough: it no longer keeps the just-under-the-limit stop from being made. */
+  readonly liveWaitedOut?: boolean;
 }
 
 const dollars = (usd: number): string => `$${usd.toFixed(2)}`;
@@ -177,7 +185,45 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
           refusal: { kind: 'later', laterAtMs: day.endMs },
           sentence: `${who[0]?.toUpperCase()}${who.slice(1)} has used its ${String(limit.value)} runs for today. No new run may start until the day starts again.`,
         };
-  const near = bounds.find(bound => bound.usedUsd + bound.reservedUsd >= bound.limit.value);
+  // Just under a limit with nobody working for this run: the figure cannot change, a missing seat has no time limit, and the next ferret's
+  // ONE reserve no longer fits. Waiting would stand the loop still for good with nobody asked, so it is the ordinary stored stop, for this run
+  // only (other runs under the same day limit go on; their own stop comes when it is their turn). While a member lives, or only the reserves
+  // of other runs fill the limit, the start waits as before.
+  const working = sessions.some(
+    session =>
+      sameRun(session, run) &&
+      (session.live ||
+        session.finalPending ||
+        (!session.closed && session.unknown !== undefined) ||
+        (session.closed && session.finalPartial && session.usdMicros !== undefined)),
+  );
+  const tightBound =
+    input.settleTight === true
+      ? bounds.find(
+          bound =>
+            bound.usedUsd < bound.limit.value &&
+            bound.usedUsd + Math.min(input.reserveUsd ?? MONEY_RESERVE_USD, bound.limit.value / 10) >=
+              bound.limit.value,
+        )
+      : undefined;
+  const tight = working && input.liveWaitedOut !== true ? undefined : tightBound;
+  if (tight !== undefined)
+    return {
+      kind: 'stop',
+      bound: tight,
+      unknownForMs: 0,
+      onlyThisRun: true,
+      refusal: tight.scope.endsWith('-day')
+        ? { kind: 'later', scope: tight.scope, laterAtMs: day.endMs }
+        : { kind: 'needs-yes', scope: tight.scope },
+      sentence: moneyNearSentence(tight.scope, tight.usedUsd, tight.limit.value),
+    };
+  // A limit that is FINAL (not even one reserve fits) is named before one that only other ferrets' reserves fill and that passes by
+  // itself: otherwise the answer says "passes" for hours while the run's own limit is the real one.
+  const oneReserve = (bound: MoneyBound): number =>
+    Math.min(input.reserveUsd ?? MONEY_RESERVE_USD, bound.limit.value / 10);
+  const nears = bounds.filter(bound => bound.usedUsd + bound.reservedUsd >= bound.limit.value);
+  const near = nears.find(bound => bound.usedUsd + oneReserve(bound) >= bound.limit.value) ?? nears[0];
   return near === undefined
     ? {
         kind: 'allow',
@@ -191,6 +237,7 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
     : {
         kind: 'refuse',
         bound: near,
+        ...(tightBound !== undefined && tight === undefined ? { tightWaits: true as const } : {}),
         unknownForMs: 0,
         refusal: {
           ...(near.scope.endsWith('-day')

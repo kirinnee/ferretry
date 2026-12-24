@@ -47,6 +47,7 @@ function world(scripts: Readonly<Record<string, readonly Answer[]>>) {
     },
   });
   const files = new Map<string, QueuedStart>();
+  const shown = new Map<string, string>();
   const lineOf = () =>
     new StartLine({
       save: async (ferret, queued) => {
@@ -56,7 +57,11 @@ function world(scripts: Readonly<Record<string, readonly Answer[]>>) {
       remove: async ferret => {
         files.delete(ferret);
       },
-      show: (ferret, waiting) => f.registry.putQueued(ferret, waiting),
+      show: (ferret, waiting) => {
+        if (waiting === undefined) shown.delete(ferret);
+        else shown.set(ferret, waiting.condition ?? '');
+        f.registry.putQueued(ferret, waiting);
+      },
       now: () => T0,
     });
   const line = lineOf();
@@ -80,7 +85,19 @@ function world(scripts: Readonly<Record<string, readonly Answer[]>>) {
       log: { warn: () => {} },
     });
   const signal = new AbortController().signal;
-  return { f, state, machine, files, line, lineOf, told, tickOf, signal, asked: (id: string) => asked.get(id) ?? 0 };
+  return {
+    f,
+    state,
+    machine,
+    files,
+    shown,
+    line,
+    lineOf,
+    told,
+    tickOf,
+    signal,
+    asked: (id: string) => asked.get(id) ?? 0,
+  };
 }
 const kid = (n: number): FerretId => ferretId(`kid${String(n)}`);
 
@@ -100,8 +117,8 @@ test('a waiting member whose money cannot be answered yet keeps its place; asked
   expect(w.line.has(kid(1))).toBe(false);
 });
 
-test('the next in line starts in the same look while a member waits for its money answer', async () => {
-  const w = world({ kid1: [{ allow: true }, UNKNOWN] });
+test('a member the door could not answer yet: its lead\u2019s other helpers are not put to the door in that look, and all start once it is answered', async () => {
+  const w = world({ kid1: [{ allow: true }, UNKNOWN, { allow: true }] });
   await w.f.service.start(ASK, AGENT_ORIGIN, { loopRun: run });
   await w.f.service.start(ASK, AGENT_ORIGIN);
   expect(w.line.size()).toBe(2);
@@ -110,10 +127,13 @@ test('the next in line starts in the same look while a member waits for its mone
   await tick.run(w.signal); // the first look only rebuilds the line
   await tick.run(w.signal);
   expect(w.line.has(kid(1))).toBe(true);
-  expect(w.line.has(kid(2))).toBe(false);
-  expect(w.f.runner.starts).toBe(1);
+  expect(w.line.has(kid(2))).toBe(true);
+  expect(w.f.runner.starts).toBe(0);
+  expect(w.asked('kid1')).toBe(2);
   expect(w.asked('kid2')).toBe(0);
-  expect(w.told.length).toBe(1);
+  await tick.run(w.signal); // kid1 answered: it starts (one a look), and so does the other later
+  expect(w.line.has(kid(1))).toBe(false);
+  expect(w.f.runner.starts).toBe(1);
 });
 
 test('a restart between the refusals loses nothing: the line is on disk and the member starts when it is answered', async () => {
@@ -221,4 +241,15 @@ test('a refusal of kind unknown WITHOUT the door’s word that it passes is fina
   expect(w.line.has(kid(1))).toBe(false);
   expect(w.f.runner.starts).toBe(0);
   expect(w.told).toHaveLength(1);
+});
+
+test('a member the money door holds says so in its waiting words (memory only), and the words go when it leaves', async () => {
+  const w = world({ kid1: [{ allow: true }, UNKNOWN, { allow: true }] });
+  await w.f.service.start(ASK, AGENT_ORIGIN, { loopRun: run });
+  expect(w.shown.get('kid1')).toContain('waiting for memory');
+  expect(await w.f.service.releaseOrStay(kid(1))).toBe('stays');
+  expect(w.shown.get('kid1')).toBe('waiting for the money check of its task: you are next');
+  expect(JSON.stringify([...w.files.values()])).not.toContain('money check');
+  await w.f.service.releaseOrStay(kid(1));
+  expect(w.shown.has('kid1')).toBe(false);
 });

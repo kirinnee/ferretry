@@ -38,6 +38,8 @@ export const MoneySnapshotSchema = z.strictObject({
       setBy: z.enum(['loop', 'project', 'machine', 'spec']).optional(),
       usedUsd: z.number().nonnegative().optional(),
       limitUsd: z.number().positive().optional(),
+      /** The door's own word that this refusal passes by itself (a start may wait in the line): absent = final. */
+      passes: z.literal(true).optional(),
     })
     .optional(),
 });

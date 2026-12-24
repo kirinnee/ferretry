@@ -2,7 +2,7 @@
 import { ApiError } from '@ferretry/kernel/contract';
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { MoneyRecovery, MoneyRecoveryRun } from '../../../contract/money-recovery.ts';
-import { moneyDayRecovery, moneyLimitSentence } from '../../../contract/money-words.ts';
+import { moneyDayRecovery, moneyStopSentence } from '../../../contract/money-words.ts';
 import type { MoneyService } from './money-service.ts';
 import type { MoneyStore, MoneyStop } from './money-store.ts';
 import type { RunStore } from './run-store.ts';
@@ -128,13 +128,13 @@ export function moneyRecovery(input: {
                 const used = money.refusal.usedUsd;
                 const limit = money.refusal.limitUsd;
                 if (used !== undefined && limit !== undefined && money.refusal.scope !== undefined)
-                  sentence = moneyLimitSentence(money.refusal.scope, used, limit, money.refusal.setBy);
+                  sentence = moneyStopSentence(money.refusal.scope, used, limit, money.refusal.setBy);
                 sentence += ` ${moneyDayRecovery(money.refusal.laterAtMs ?? stop.resetsAtMs, stop.timeZone)}`;
               } else if (money.refusal?.setBy === 'spec') {
                 recovery = 'spec';
                 const used = money.refusal.usedUsd ?? stop.usedUsd;
                 if (used !== undefined)
-                  sentence = moneyLimitSentence(
+                  sentence = moneyStopSentence(
                     money.refusal.scope ?? 'run',
                     used,
                     money.refusal.limitUsd ?? money.amountUsd,
