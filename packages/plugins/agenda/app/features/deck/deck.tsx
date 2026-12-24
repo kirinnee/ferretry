@@ -31,6 +31,7 @@ import { deckActions, stamp as stampOf } from './deck-actions.ts';
 import { arrivals, isTyped, keepOpen, openDeck } from './deck-order.ts';
 import type { AskDeckSeam, DeckFact, LaterAct } from './deck-seam.ts';
 import { NOT_SURE, WITH_YOUR_FERRET } from '../../lib/answer-words.ts';
+import { plainTitle } from '../../lib/ask-view.ts';
 import { CHANGED, type DeckSide, ONLY_SKIP, swipeHint } from './deck-words.ts';
 import { backAt, LATER_CHOICES, ownTime } from '../../lib/later-times.ts';
 import { SwipeCard } from './swipe-card.tsx';
@@ -288,7 +289,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
         setBar({
           kind: 'later',
           id: now.id,
-          title: rows.find(each => each.id === now.id)?.title.trim() ?? '',
+          title: plainTitle(rows.find(each => each.id === now.id)?.title ?? '').trim(),
           at,
           later: act,
           changing: false,
