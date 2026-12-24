@@ -8,7 +8,7 @@
  */
 
 import { linkModePort, type LinkMode } from '@ferretry/plugin-connections/contract';
-import { type ComponentType, type ReactNode, useState, useSyncExternalStore } from 'react';
+import { type ComponentType, type ReactNode, useEffect, useState, useSyncExternalStore } from 'react';
 
 /** The mode now, and a re-render when it changes. */
 const useLinkMode = (): LinkMode => {
@@ -23,28 +23,56 @@ export const sizeHint = (bytes: number | undefined): string => {
   return ` (≈ ${(bytes / 1_000_000).toFixed(1)} MB)`;
 };
 
+/**
+ * What was tapped or drawn, by the caller's own key, kept in memory (never stored): a chat draws a row anew when its message settles
+ * (live row to settled row), and a drawn preview must not turn back into a button when the link mode changes. Bounded: the oldest go first.
+ */
+const REMEMBERED_MAX = 300;
+const remembered = new Set<string>();
+const remember = (key: string): void => {
+  if (remembered.has(key)) return;
+  remembered.add(key);
+  if (remembered.size > REMEMBERED_MAX) {
+    const oldest = remembered.values().next().value;
+    if (oldest !== undefined) remembered.delete(oldest);
+  }
+};
+/** Forget everything remembered (a test starts clean). */
+export const forgetTapped = (): void => remembered.clear();
+
 export interface TapToLoadProps {
+  /** Stands for this content across a fresh mount: a tap, or having been drawn, is remembered under it. Absent: the row's own state only. */
+  readonly memory?: string | undefined;
   /** What the placeholder is for, for the person who cannot see it: "image", "attachment", "terminal output". */
   readonly what: string;
   /** The size in bytes when the message carries it (it is only an estimate); absent says just "Tap to load". */
   readonly bytes?: number | undefined;
+  /** The whole sentence of the placeholder, when "Tap to load" alone would not tell what waits there (a look for the app). */
+  readonly says?: string | undefined;
   readonly children: ReactNode;
 }
 
 /** The children as they are in the normal mode; one "Tap to load" button until tapped in the saver mode. */
-export function TapToLoad({ what, bytes, children }: TapToLoadProps) {
+export function TapToLoad({ what, bytes, says, memory, children }: TapToLoadProps) {
   const mode = useLinkMode();
   const [tapped, setTapped] = useState(false);
-  if (mode === 'normal' || tapped) return <>{children}</>;
+  const loaded = mode === 'normal' || tapped || (memory !== undefined && remembered.has(memory));
+  useEffect(() => {
+    if (loaded && memory !== undefined) remember(memory);
+  }, [loaded, memory]);
+  if (loaded) return <>{children}</>;
   return (
     <button
-      aria-label={`Tap to load ${what}${sizeHint(bytes)}`}
+      aria-label={says ?? `Tap to load ${what}${sizeHint(bytes)}`}
       className="inline-flex min-h-[44px] items-center rounded-control border border-line px-3 text-meta text-muted hover:bg-surface-2 hover:text-fg"
       data-tap-to-load={what}
-      onClick={() => setTapped(true)}
+      onClick={() => {
+        if (memory !== undefined) remember(memory);
+        setTapped(true);
+      }}
       type="button"
     >
-      {`Tap to load${sizeHint(bytes)}`}
+      {says ?? `Tap to load${sizeHint(bytes)}`}
     </button>
   );
 }
