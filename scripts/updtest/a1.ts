@@ -381,9 +381,15 @@ await answer(idOf(items, 'Review the jar page'), ferrets.c3 as string, ['--good'
 await answer(idOf(items, 'Jar order form'), ferrets.c1 as string, ['--answer', 'MK-form size=small'], 'MK-form', 'form (new build, forward)');
 await answer(idOf(items, 'Prices changed'), ferrets.c2 as string, ['--note', 'MK-info seen'], 'MK-info', 'info (new build, forward)');
 items = agendaState('P3a after form+info');
-const cf = await call('POST', '/v1/config/confirm', {}); out('  ALLOW the held change (POST /v1/config/confirm) -> HTTP ' + cf.status + ' ' + j(cf.text, 200));
+const cf = fy(TREE, ['config', 'confirm', 'lessons.yaml', '--yes']); out('  ALLOW the held change (fy config confirm lessons.yaml --yes) -> exit ' + cf.code + ' ' + j(cf.out + cf.err, 300));
+if (cf.code !== 0) { const cf1 = fy(TREE, ['config', 'confirm', 'lessons.yaml'], 'y\n'); out('  ALLOW again with y on stdin -> exit ' + cf1.code + ' ' + j(cf1.out + cf1.err, 300)); }
 await sleep(10_000);
-hold('P3 after allow'); const cf2 = await call('POST', '/v1/config/confirm', {}); out('  second allow (nothing should be left) -> HTTP ' + cf2.status + ' ' + j(cf2.text, 160));
+hold('P3 after allow'); const cf2 = fy(TREE, ['config', 'confirm', 'lessons.yaml', '--yes']); out('  second allow (nothing should be left) -> exit ' + cf2.code + ' ' + j(cf2.out + cf2.err, 200));
+// DISCARD, once: a second loosening, then drop it
+writeFileSync(lf, 'maxMinersPerRun: 8\n'); await sleep(12_000);
+hold('P3 second change waiting');
+const dc = fy(TREE, ['config', 'discard', 'lessons.yaml']); out('  DISCARD the waiting change -> exit ' + dc.code + ' ' + j(dc.out + dc.err, 300));
+await sleep(5000); hold('P3 after discard'); const dc2 = fy(TREE, ['config', 'discard', 'lessons.yaml']); out('  second discard -> exit ' + dc2.code + ' ' + j(dc2.out + dc2.err, 200));
 // what an OLD-rules ferret reads on the new build (no restart): the old commands
 const someId = items[0]?.id ?? '';
 for (const args of [['agenda', 'patch', someId], ['agenda', 'answer', someId, 'MK-oldrule text']]) { const r = fy(TREE, [...args, '--session', ferrets.c1 as string]); out('  OLD COMMAND ' + args.slice(0, 2).join(' ') + ' -> exit ' + r.code + ' ' + j(r.out + r.err, 400)); }
