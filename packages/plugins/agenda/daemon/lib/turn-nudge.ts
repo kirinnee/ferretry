@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { ASK_REFERENCE_SIGIL, ownerAsks, parseAgendaMessage } from '@ferretry/core-asks/contract/v2';
+import { ANSWER_ON_ITEM, ASK_REFERENCE_SIGIL, ownerAsks, parseAgendaMessage } from '@ferretry/core-asks/contract/v2';
 import type { TranscriptEvent } from '@ferretry/plugin-conversation/contract';
 
 /**
@@ -170,7 +170,7 @@ export function discussionNudgeMessage(ids: readonly string[], binary: string): 
   const named = ids.map(id => `${ASK_REFERENCE_SIGIL}${id}`).join(', ');
   const first = ids[0] as string;
   const off = ids.length === 1 ? 'it rests, waiting on you' : 'they rest, waiting on you';
-  return `${AGENDA_NUDGE_MARK} Owner replied about ${named}; ${off}. Rewrite it and answer in it: \`${binary} agenda show ${first} --yaml\`, then \`${binary} agenda put ${first} --file f\` with an \`answer:\` line (back on their list), or \`${binary} agenda done ${first}\` when nothing more is expected.`;
+  return `${AGENDA_NUDGE_MARK} Owner replied about ${named}; ${off}. Rewrite it and answer in it: \`${binary} agenda show ${first} --yaml\`, then \`${binary} agenda put ${first} --file f\` ${ANSWER_ON_ITEM} (back on their list), or \`${binary} agenda done ${first}\` when nothing more is expected.`;
 }
 
 /** How long after a turn ends the transcript is read: the pane shows the end before the last words reach the file (as v4). */

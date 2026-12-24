@@ -134,15 +134,20 @@ async function page(options: {
   start?: TunnelStatusView;
   /** The machine has not answered which carriers it publishes. */
   silent?: boolean;
+  /** How many questions about the tunnel find no way to the machine first. */
+  lost?: number;
 }) {
   clock = installManualClock();
   let last = options.start ?? OFF;
   const asked: string[] = [];
   let held = options.held === true;
+  let lost = options.lost ?? 0;
   let approved = false;
   const tunnelSwitch = new TunnelSwitchStore({
     control: async (_daemon, _url, init) => {
       asked.push(init.method ?? 'GET');
+      lost -= 1;
+      if (lost >= 0) throw new Error('no free place');
       if (init.method === 'PUT' && held) return Response.json({ held: ['x'], view: OFF }, { status: 202 });
       if (init.method === 'PUT' || last.enabled || approved) last = options.answers.shift() ?? last;
       return Response.json(last);
@@ -194,7 +199,10 @@ async function page(options: {
     held = false;
     approved = true;
   };
-  return { mounted, later, asked, walked, router, approve };
+  const answer = (next: TunnelStatusView): void => {
+    last = next;
+  };
+  return { mounted, later, asked, walked, router, approve, answer };
 }
 
 test('after "Turn on" the card says it is coming, asks until it is up, and the page on the relay moves over once', async () => {
@@ -206,10 +214,11 @@ test('after "Turn on" the card says it is coming, asks until it is up, and the p
   expect(text(p.mounted)).toContain('This page changes over to it by itself.');
   await p.later(2_000);
   expect(p.walked).toEqual([DAEMON]);
-  // Up: nothing asks any more, and a page that is still on the relay can be moved by hand.
+  // Up, but the page is still on the relay: it is asked slowly, and the page can be moved by hand.
   const asks = p.asked.length;
-  await p.later(20_000);
-  expect(p.asked.length).toBe(asks);
+  await p.later(10_000);
+  await p.later(10_000);
+  expect(p.asked.length).toBe(asks + 2);
   expect(p.walked).toEqual([DAEMON]);
   expect(text(p.mounted)).toContain('The tunnel is on, but this page still uses the relay');
   await press(p.mounted, 'Use the tunnel');
@@ -220,6 +229,10 @@ test('after "Turn on" the card says it is coming, asks until it is up, and the p
   // The end is said where the button was pressed: on a phone the connection card is above the fold by then.
   await interact(() => p.router.carry('tunnel'));
   expect(text(p.mounted)).toContain('The tunnel is on, and this page uses it now');
+  // On the tunnel nothing asks any more.
+  const settled = p.asked.length;
+  await p.later(20_000);
+  expect(p.asked.length).toBe(settled);
   await p.mounted.unmount();
 });
 
@@ -269,6 +282,32 @@ test('a tunnel that was up before the screen opened gets no card, and nothing is
   await interact(() => p.router.carry('tunnel'));
   expect(p.mounted.container.querySelector('[data-tunnel-state]')).toBeNull();
   expect(text(p.mounted)).not.toContain('This machine has no tunnel yet.');
+  await p.mounted.unmount();
+});
+
+test('a tunnel switched off at the machine while the page is on it: back on the relay, the page asks and offers it again', async () => {
+  const p = await page({ answers: [], start: view('up') });
+  await interact(() => p.router.carry('tunnel'));
+  const asks = p.asked.length;
+  p.answer(OFF);
+  await interact(() => p.router.carry('relay'));
+  await p.later(0);
+  expect(p.asked.length).toBe(asks + 1);
+  expect(text(p.mounted)).not.toContain('The tunnel is on');
+  expect(buttonIn(p.mounted, 'Turn on')).toBeDefined();
+  await p.mounted.unmount();
+});
+
+test('a first question that found no way to the machine is asked again, and the offer comes', async () => {
+  const p = await page({ answers: [], lost: 2 });
+  expect(buttonIn(p.mounted, 'Turn on')).toBeUndefined();
+  await p.later(10_000);
+  expect(buttonIn(p.mounted, 'Turn on')).toBeUndefined();
+  await p.later(10_000);
+  expect(buttonIn(p.mounted, 'Turn on')).toBeDefined();
+  expect(p.asked.length).toBe(3);
+  await p.later(20_000);
+  expect(p.asked.length).toBe(3);
   await p.mounted.unmount();
 });
 

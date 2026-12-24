@@ -1048,6 +1048,8 @@ export default definePlugin({
       panel(TOPIC_HEALTH_SLOT, { id: 'topic-health', order: 10 }),
       // The spec gate on a Decisions row of that page: the version a spec waits on and the owner's Approve (`app/views/spec-gate.tsx`).
       panel(DECISION_ACTION_SLOT, { id: 'decision-action', order: 10 }),
+      // The spec and the cards of an item's `from-work` tab (`app/views/item-work.tsx`); the slot is written as the Agenda names it.
+      panel('agenda.item-work', { id: 'item-work', order: 10 }),
     ],
     settings: [settingsTab('board', { icon: 'columns', group: 'agent-settings', label: 'Board', order: 40 })],
     renderers: [

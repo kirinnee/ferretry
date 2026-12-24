@@ -263,4 +263,12 @@ describe('fy watch show says only what is true for whoever reads it, a lead incl
     expect(text).toContain('approved, but the folder cannot be read now: nothing runs until it can');
     expect(text).not.toContain('WAITING');
   });
+
+  test('approved with a readable folder: it says plain approved, no waiting and no command to type', async () => {
+    const text = await show({ approval: 'approved', folder: '/srv/example/pine' });
+    expect(text).toContain('approved');
+    expect(text).not.toContain('WAITING');
+    expect(text).not.toContain('cannot be read');
+    expect(text).not.toContain('fy watch approve');
+  });
 });

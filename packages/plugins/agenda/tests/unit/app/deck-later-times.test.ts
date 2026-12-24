@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { backAt, LATER_CHOICES, ownTime, tomorrowNine } from '../../../app/lib/later-times.ts';
+import { laterStamp, swipeHint } from '../../../app/features/deck/deck-words.ts';
 
 describe('tomorrow at 9', () => {
   it('is the next calendar day at 9:00 on the device clock, however late it is', () => {
@@ -57,5 +58,24 @@ describe('how the bar says when', () => {
     expect(backAt(new Date(2026, 5, 11, 0, 30), now)).toBe('12:30 AM tomorrow');
     expect(backAt(new Date(2026, 5, 10, 23, 45), now)).toBe('11:45 PM today');
     expect(backAt(new Date(2026, 5, 13, 9, 0), now)).toContain('Sat');
+  });
+});
+
+describe('what a Later swipe says while the finger is down', () => {
+  const now = new Date(2026, 11, 23, 15, 0, 0);
+  it('names the day and the hour of the usual Later', () => {
+    expect(laterStamp(new Date(2026, 11, 24, 9, 0, 0), now)).toBe('Later: tomorrow 9 AM');
+    expect(laterStamp(new Date(2026, 11, 23, 19, 0, 0), now)).toBe('Later: today 7 PM');
+    expect(laterStamp(new Date(2026, 11, 24, 9, 30, 0), now)).toBe('Later: tomorrow 9:30 AM');
+  });
+});
+
+describe('the line that says a card can be swiped', () => {
+  it('is made from the settings: a side set to Nothing is not named, both Nothing says nothing', () => {
+    expect(swipeHint('skip', 'later')).toBe('Swipe left: skip. Right: later.');
+    expect(swipeHint('later', 'skip')).toBe('Swipe left: later. Right: skip.');
+    expect(swipeHint('skip', 'nothing')).toBe('Swipe left: skip.');
+    expect(swipeHint('nothing', 'later')).toBe('Swipe right: later.');
+    expect(swipeHint('nothing', 'nothing')).toBeNull();
   });
 });

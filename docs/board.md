@@ -319,8 +319,49 @@ is the one that skips the spec step).
 
 ### A task nobody triaged
 
-A helper's task, or one a person asked a ferret for, is born in New and nobody writes its triage. So that it never sits in New for
-good, the Board gives it a **quick path**:
+A helper's task is born in New and nobody writes its triage. So that it never sits in New for good, the Board gives it a **quick
+path** (below). **The owner's own ask is the exception: it is triaged first.** Whose ask it is is read on **the task and every task
+above it** (the stored `askedBy: person`): a child made under his ask is the agent's by its own record, and his ask can be put under
+an agent's task, so reading one task alone would let either go round the rule. While such a task stands in New with no triage, no
+ferret starts on it by the quick path:
+
+- a ferret that **hands it on** (`fy new --task`), **claims** it, or runs a plain `fy new` while its own focus task is itself still
+  in New under such an ask, is refused before anything is written or launched, with one sentence that names the command
+  (`fy task triage <id> --kind … --size … --risk …`; a `--no <question>` answer needs `--discovery`; a helper asks its lead to run
+  it). A plain `fy new` goes on when the focus task is at work. The plain `fy new` refusal also names the way for other work
+  (`fy new --task <other task>`, or `fy task focus <other task>` first). The dependency is judged first, then this hold, so a start
+  of his ask that waits on another task is still refused `blocked-by`;
+- the owner's own **Start** (or a New session on it) goes on, and the task **stays in New**: the ferret is TOLD to triage it first
+  (a message to the ferret on a New session and on `fy start --task`; the first turn of the app's Start).
+
+**It is never silent afterwards.** ONE function (`heldInNew`) answers "is this task itself still in New (stage `triage`), why, and
+who does what"; the first turn of a start, a start, a claim, a merge notice and a done notice all read it, and a task in discovery,
+spec or plans, at work or past it is never told. Never triaged: "triage it" with the command. Triaged but not at work: "it needs its
+spec and a yes". A merge on such a task tells the ferret that holds it, an interactive session too (typed, not only logged). A
+`fy signal done` on it tells the ferret that said it, or its lead, in words for who reads them: the ferret itself reads "triage it with the
+command, then say done again (`fy signal done`)"; a lead reading about its helper reads "triage it, then `fy task stage <id> built` and
+`done`" (with its PR still open: wait for the merge, a green merge moves it to built, then `done`: a stage move does not look at PRs)
+and is told NOT to run `signal done` (it would end the lead and finish the task it has in focus). The done is not kept, so the
+second act is the one that finishes it. When his ask is triaged, tiny or not, the tasks a helper holds under it start (they stayed in
+New while it was untriaged); one that cannot start (it waits on another task, a file clash is enough) stays in New, its holder is told why
+and that it is started with `fy new --task <id> …` once what it waits for is finished (nothing retries by itself; the owner's Start route starts it too, as a ferret's start does, though no page draws it yet), and
+`heldInNew` answers for it, so its merge and its done are not silent.
+
+After the triage the Board decides by what the record says. **Tiny, low risk, all clear, no risk tag, no emergency, no discovery, no
+blocking assumption** on his own top task: the Board itself marks it `quick` and moves it to work in the same write, held by the ferret
+that triaged it (reason "his ask, triaged tiny, low risk and clear: no spec step"); this keeps "direct and no-code work goes fast". A
+quick task of any kind finishes by its done (a `make` task through built). A tiny ask that waits on another task is not moved: it
+takes the spec. Anything else takes the normal spec and his yes. Its intent stands on the topic as the task's own
+**title**, stage and lane (the topic's to-do list), as for every task; the why and the done-when are not stored there.
+`TINY_ASK_PATH` (`daemon/lib/work/triage-first.ts`) is the one constant that turns the tiny path off: with `false` every ask of his
+gets a spec and his yes first. A task already at work before this rule keeps its mark and goes on to built and done as before.
+
+**Not covered:** a tiny ask that grows is **not stopped yet** (a second task under it, or a new triage that no longer says tiny; a
+done said before the triage is not kept either: the ferret says it again; both are a separate change); a ferret that changes the work without a new triage; a plain
+`fy new` under a quick ask; the children of a bigger ask before his yes (a triaged `medium` ask holds nothing under it, which needs a
+rule for find-out children first: Work 5).
+
+Every other task takes the quick path:
 
 1. When a ferret **starts** work on it (`fy new`, `fy start --card`) or **claims** it, the Board writes the smallest true triage
    record (`size: tiny`, clear, low risk, no discovery, marked `quick`, reason "started without triage") and moves it to **work**
@@ -1165,6 +1206,15 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
 | where the yes stands (read) | none (a screen's read)                           | `GET /v1/board/tasks/:taskId/spec`          |
 
 - **Where the yes stands is read, never guessed.** `GET /v1/board/tasks/:taskId/spec` answers `{version, stage, state, approver, canApprove, reasons}` from the stored task and the same rules `approve` reads (`state` is `none` when no yes is awaited: no spec, or the task is past `spec` or parked), so a label and a button cannot disagree with the click; the detail draws both from it and uses the history only for the version list.
+- **The owner's word on a plan is told to the task's lead, once.** When Approve, Change or Not now is RECORDED (the answers feed, after
+  Asks recorded it; never the hook before it) or `fy task approve` is typed at the machine, the task's owner ferret gets one line through
+  Asks' own `tell` (the Board is one of the plugins whose Asks view has it): "The owner approved the spec of &F12 (version 2): go on with
+  it." / "…wants changes to …: <the owner's words, whole>. Write a new version." / "The owner parked &F12 for now: do not go on with it until the
+  owner asks for it." (with `work.dispatch` on, an approval says "the board starts it"). The send id is made from the answer's id (a typed approval: task,
+  version and verb), so a replay, a retry or a restart is the same line; it is sent BEFORE the feed moves past the answer, a line that could not
+  be written for now keeps the answer owed, and Asks' outbox carries it until the ferret takes it (a sleeping or ended one included; after ten
+  failed tries, about half an hour, it is given up, as for every answer). A lead that cannot be named, or an Asks that cannot tell, is never
+  silent: the line is written as a note on the task. An answer refused as stale tells nobody.
 - **A spec is written while the task stands at `spec`**, whole, and every write is the next version. It is refused naming each
   section the triage depth asks for that is missing (`validateSpec`). The text that stands lives in `work_specs`, and EVERY version is
   also kept, once and never replaced, in `work_spec_versions` (written with the task, so a change of mind loses nothing; a spec stored
@@ -1203,6 +1253,10 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
 - **The owner's yes is an AGENDA on the task's topic** (Asks' E7a objects): one agenda per spec version, linked to the task
   (`links.tasks`), raised under `board.spec:<task>:v<n>` (Approve, Change, Not now; the intent and the reasons in it), and the task holds an
   open `decision` block (`worldBlocks`, freed by the yes, a "not now" or a newer version) written with the spec from the same versioned record.
+  For a **make** task the item (and the Approve button on the task page) also says that rounds have no money limit yet and names the real
+  stops: the loops contract's round cap and missed-round limit. No deadline is named: nothing can give a task one yet. The topic's word
+  ("How should this topic run?") recommends asking every time and says the same, because "on its own" lets an agent's make task run rounds
+  without his yes.
   **A task not started from a topic of its own is put on its project's ONE standing approvals topic** (Asks `standingTopic`, key
   `board.approvals:<project id>`, made on first need and reused, never one per task; the top task holds it in `work.topic`), so a task made
   the normal way reaches the owner's inbox. **A task made for an agenda of a topic** (`fy task new --thread <agenda>`) carries that agenda's topic: Asks' own

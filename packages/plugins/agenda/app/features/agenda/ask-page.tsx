@@ -35,14 +35,15 @@ import { useAsk } from '../../hooks/use-ask.ts';
 import { useAskTabs } from '../../hooks/use-ask-tabs.ts';
 import { useKept } from '../../hooks/use-kept.ts';
 import { agendaReferenceSurface } from '../../lib/agenda-references.ts';
-import { type AgendaRound, type AgendaRoundReply, answerAgendaRound } from '../../lib/agenda-round.ts';
+import { type AgendaRound, type AgendaRoundReply, answerAgendaRound, roundMatch } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { mayHaveArrived } from '../../lib/agenda-call.ts';
 import { useAgendaLinks } from '../../lib/agenda-links.ts';
 import type { AnswerOutcome } from '../../lib/ask-answers.ts';
 import { laterAct } from '../../lib/later-act.ts';
-import { noteAnswered } from '../../lib/answered-notice.ts';
-import { NOT_SURE } from '../../lib/answer-words.ts';
+import { noteAnswered, noteApproved } from '../../lib/answered-notice.ts';
+import { closedWord } from '../../lib/closed-words.ts';
+import { choiceSent, NOT_SURE, type Sent } from '../../lib/answer-words.ts';
 import {
   type AskAnswer,
   askAnswers,
@@ -88,6 +89,10 @@ import { AgendaRoundForm, AgendaRoundWords, roundChoices, roundIsOpen, useAgenda
 import { AskHead } from './ask-head.tsx';
 import { type AskChoice, AskNeed } from './ask-need.tsx';
 import { askFormFor, askFromOf } from './ask-renderers.tsx';
+import { forgetKept } from '../../hooks/use-kept.ts';
+import { currentRound, itemPageOf } from '../../lib/item-page.ts';
+import { itemDraftKey } from './item/item-sections.tsx';
+import { ItemRound } from './item/item-round.tsx';
 import { AskSection } from './ask-section.tsx';
 import { AskLaterBar, AskTools, OwnTime } from './ask-top.tsx';
 import { AskForm } from './ask-form.tsx';
@@ -165,13 +170,15 @@ const HOLDS_MORE =
 const ownsKeys = (target: EventTarget): boolean =>
   target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable]') !== null;
 
-/** The words of a round's reply, for "With your ferret: …". */
-const roundLabel = (round: AgendaRound, reply: AgendaRoundReply): string | undefined =>
+/** What a round's reply sent, for "With your ferret: …" (or "Sent to your ferret." for a form). */
+const roundSent = (round: AgendaRound, reply: AgendaRoundReply): Sent | undefined =>
   reply.type === 'choice' && round.action.type === 'choice'
-    ? round.action.options.find(option => option.id === reply.choice)?.label
+    ? choiceSent(round.action.options.find(option => option.id === reply.choice)?.label)
     : reply.type === 'got-it'
-      ? 'Got it'
-      : undefined;
+      ? choiceSent('Got it')
+      : reply.type === 'form'
+        ? { sent: 'form' }
+        : undefined;
 
 /** What a Later left: when the item comes back (the machine has it), and whether another act on it is on its way. */
 interface LaterState {
@@ -188,7 +195,10 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     void runtime.names.read(runtime.client);
   }, [runtime]);
   /** The words typed where no composer can take them (see the header). */
-  const [text, setText] = useKept<string>(runtime.store, `${runtime.connection.daemonId}/${id}/words`);
+  // On the device too (a reload keeps what he typed): it is emptied below when the machine has taken the answer.
+  const [text, setText] = useKept<string>(runtime.store, `${runtime.connection.daemonId}/${id}/words`, {
+    persist: true,
+  });
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   /** A line about the composer: what to type first, or that a reply went. */
   const [hint, setHint] = useState<string | null>(null);
@@ -273,11 +283,19 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   const asking = draftIs === 'question';
   /** The pick that waits because words are typed: a round's reply is a pick and nothing else, and nothing typed is left behind unsaid. */
   const [heldPick, setHeldPick] = useState<{ readonly etag: string; readonly reply: AgendaRoundReply } | null>(null);
-  /** Words stand in the message box: an older form can then be sent with nothing picked. */
-  const [noted, setNoted] = useState(false);
+  // Words in the composer, held as state so the line "your words are not sent with this" shows BEFORE the press, as he types.
+  const [typedWords, setTypedWords] = useState(false);
+  useEffect(() => {
+    setTypedWords((composer()?.draft().trim() ?? '') !== '');
+  }, [composer]);
+  /** The word typed to confirm a risky yes: for the round it was typed on, and never kept past the page. */
+  const [confirming, setConfirming] = useState<{ readonly etag: string; readonly typed: string }>({
+    etag: '',
+    typed: '',
+  });
   const onDraft = useCallback(
     (typed: string): void => {
-      setNoted(typed.trim() !== '');
+      setTypedWords(typed.trim() !== '');
       // Once asked, still a question with the quote taken out of it: until it is sent (the box empties) or the owner says otherwise.
       setDraftIs(held => (typed.trim() === '' ? '' : held === '' && quotesPart(typed) ? 'question' : held));
       // Other words, other question: a pick held back for the last ones is pressed again.
@@ -313,7 +331,33 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       here.current = false;
     };
   }, []);
-  const give = async (key: string, body: ReturnType<AskAnswer['body']>, said = '', label?: string): Promise<void> => {
+  // An ask this page saw OPEN that its writer then closes with the owner's yes (a repository's commands approved on the page): at THAT
+  // moment, and only if nothing is unsent, the page leaves by itself and the place it goes back to says "Approved: <title>". With words
+  // or a file unsent, or a send on its way, it stays, says so on itself, keeps every word usable, and never leaves later by itself.
+  // A closed ask opened from the Log never leaves.
+  const sawOpen = useRef(false);
+  const wordsNow = useRef(words);
+  wordsNow.current = words;
+  const [approvedStays, setApprovedStays] = useState<string | null>(null);
+  useEffect(() => {
+    if (shown === undefined) return;
+    if (shown.state === 'open') {
+      sawOpen.current = true;
+      return;
+    }
+    if (!sawOpen.current || shown.closeReason !== 'approved' || deck !== undefined || !here.current) return;
+    sawOpen.current = false;
+    // The page cannot know the draft when the message box belongs on it but is not mounted, or has not said yet whether it is usable.
+    const cannotKnow = drawsComposer && usable !== false && (composer() === null || usable === undefined);
+    const unsent = cannotKnow || wordsNow.current() !== '' || composer()?.holdsMore?.() === true || giving.current;
+    if (unsent) {
+      setApprovedStays(shown.title);
+      return;
+    }
+    noteApproved(shown.title);
+    onBack();
+  }, [shown, deck, onBack, composer, drawsComposer, usable]);
+  const give = async (key: string, body: ReturnType<AskAnswer['body']>, said = '', sent?: Sent): Promise<void> => {
     if (subject === undefined || giving.current) return;
     if (deck?.onSending(id) === false) return;
     giving.current = true;
@@ -329,14 +373,21 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
         flushSync(() => box.replaceDraft('', { focus: false }));
       }
       if (outcome === 'sent') setText(typed => (typed.trim() === said ? '' : typed));
+      // An older form's kept picks (its key is the form's own) go the same way, once the machine has said yes.
+      if (outcome === 'sent') forgetKept(runtime.store, `${daemon}/${id}/form`);
+      // Not needed, Skip and every other act the machine took also ends the round for good: what was kept for it leaves this device.
+      if (outcome === 'sent' && readyRound !== undefined) {
+        forgetKept(runtime.store, itemDraftKey(daemon, id, currentRound(readyRound)));
+        forgetKept(runtime.store, `${daemon}/${readyRound.id}/form/${readyRound.agenda.rounds.length}`);
+      }
       setPhase({ kind: 'sent', maybe: outcome === 'maybe' });
       reload();
       // The machine has it. In a deck the deck moves on (its own bar says what was sent); on its own the page leaves by itself, and the
       // place it goes back to says what was sent. A doubt stays, with its sentence.
       if (outcome === 'sent') {
-        if (deck !== undefined) deck.onSent(id, label);
+        if (deck !== undefined) deck.onSent(id, sent);
         else {
-          noteAnswered(label);
+          noteAnswered(sent);
           if (here.current) onBack();
         }
       } else deck?.onUnknown(id);
@@ -362,11 +413,33 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       setHint(`Write it in the message box below, then press ${answer.label}.`);
       return;
     }
-    void give(answer.key, answer.body(said), said, answer.label);
+    void give(answer.key, answer.body(said), said, choiceSent(answer.label));
+  };
+  /** The deck's lock was taken when "Mark all as done" was pressed, before the answer itself. */
+  const deckHeld = useRef(false);
+  /** The press of "Mark all as done": the deck locks now, not after the ticks (a swipe in between could otherwise lose the answer). */
+  const working = (on: boolean): boolean => {
+    if (deck === undefined) return true;
+    if (on) {
+      if (deckHeld.current) return true;
+      if (deck.onSending(id) === false) return false;
+      deckHeld.current = true;
+      return true;
+    }
+    // The ticks did not all come back: nothing is sent, and the deck opens again.
+    if (deckHeld.current) {
+      deckHeld.current = false;
+      deck.onRefused(id);
+    }
+    return true;
   };
   const choose = async (held: AgendaRound, reply: AgendaRoundReply, without = false): Promise<void> => {
-    if (giving.current) return;
+    if (giving.current) {
+      working(false);
+      return;
+    }
     if (composer()?.holdsMore?.() === true) {
+      working(false);
       setHint(HOLDS_MORE);
       return;
     }
@@ -376,20 +449,25 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       return;
     }
     setHeldPick(null);
-    if (deck?.onSending(id) === false) return;
+    // A to-do's "Mark all as done" took the deck's lock when it was pressed (it waits for its ticks first): that lock is this send's.
+    if (!deckHeld.current && deck?.onSending(id) === false) return;
+    deckHeld.current = false;
     giving.current = true;
     setHint(null);
     setPressed(reply.type === 'choice' ? reply.choice : reply.type);
     setPhase({ kind: 'sending' });
     try {
       await answerAgendaRound(runtime.client, held, reply);
+      // The machine has TAKEN it: what was kept on this device for this round goes now, before the page leaves (an effect of a closing page may never run).
+      forgetKept(runtime.store, itemDraftKey(daemon, id, currentRound(held)));
+      forgetKept(runtime.store, `${daemon}/${held.id}/form/${held.agenda.rounds.length}`);
       setPhase({ kind: 'sent', maybe: false });
       reload();
       setRoundTurn(turn => turn + 1);
       // In a deck the deck moves on; on its own the page leaves by itself, only while it is still open on this item.
-      if (deck !== undefined) deck.onSent(id, roundLabel(held, reply));
+      if (deck !== undefined) deck.onSent(id, roundSent(held, reply));
       else {
-        noteAnswered(roundLabel(held, reply));
+        noteAnswered(roundSent(held, reply));
         if (here.current) onBack();
       }
     } catch (failure) {
@@ -467,17 +545,28 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   );
   const details = new Map((shown?.options ?? []).map(option => [option.label, option.description]));
   const readyRound = agenda && round.kind === 'ready' ? round.round : undefined;
+  // An item page decides who draws the answers by its TYPE, never by the round's action: a to-do and a long form are answered by their own
+  // parts (ticks and Mark all as done, sections and Send), so this page draws no choice and no round form for them.
+  const itemPage = readyRound === undefined ? undefined : itemPageOf(readyRound);
+  const itemAnswers = itemPage?.type === 'todo' || itemPage?.type === 'long-form';
+  const match = readyRound === undefined ? undefined : roundMatch(readyRound);
+  const confirmTyped = confirming.etag === readyRound?.etag ? confirming.typed : '';
   /** A held configuration change is opened, never answered here: one button, to its card in Settings › Files. */
   const heldChange =
     open && subject !== undefined && isHeldChange({ raiser: subject.raiser, raiseKey: shown?.raiseKey });
   const choices: readonly AskChoice[] = heldChange
     ? [{ key: 'open-held', label: OPEN_HELD_LABEL, onPress: () => navigate(heldChangeHref(daemon)) }]
     : readyRound !== undefined && open
-      ? roundChoices(readyRound, reply => {
-          // In a deck a round's own Later carries a time too (the deck's default), never the daemon's 14 days.
-          if (reply.type !== 'later') void choose(readyRound, reply);
-          else void choose(readyRound, { type: 'later', until: usualLater(new Date()).toISOString() });
-        })
+      ? itemAnswers
+        ? []
+        : roundChoices(readyRound, reply => {
+            // In a deck a round's own Later carries a time too (the deck's default), never the daemon's 14 days.
+            if (reply.type === 'choice' && reply.choice === match?.yes) {
+              // The button is off until the word is right; the word goes with this one pick and nowhere else.
+              if (confirmTyped.trim() === match.text) void choose(readyRound, { ...reply, match: match.text });
+            } else if (reply.type !== 'later') void choose(readyRound, reply);
+            else void choose(readyRound, { type: 'later', until: usualLater(new Date()).toISOString() });
+          })
       : inWords !== undefined && !ownBox
         ? []
         : answers.map(answer => ({
@@ -544,7 +633,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       return;
     }
     const said = shown.type === 'input' ? '' : words();
-    void give('not-needed', notNeededBody(shown, said), said, 'Not needed');
+    void give('not-needed', notNeededBody(shown, said), said, choiceSent('Not needed'));
   };
   const copyLink = (): void => {
     // The item's own address: in a deck the page's is the list's.
@@ -574,7 +663,8 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
           putOff && (!agenda || readyRound !== undefined) && sendable ? () => setSureOf(shown.version) : undefined
         }
         onOwnTime={() => setOwn(true)}
-        onSkip={onSkip ?? onBack}
+        // A notice on its own page has no Skip (the X does the same); in a deck Skip stays, or the menu mode would have no way on.
+        onSkip={shown.type === 'notice' && deck === undefined ? undefined : (onSkip ?? onBack)}
       />
     ) : undefined;
   // Nothing is replied to a held change, so no "After you reply" line.
@@ -595,7 +685,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
           </p>
         )
       ) : null}
-      {ownBox && (olderForm.state !== 'none' || answers.some(answer => answer.needsText)) ? (
+      {ownBox && (olderForm.state !== 'none' || answers.some(answer => answer.needsText) || text !== '') ? (
         <textarea
           aria-label="Your answer"
           className="fy-ask-page__note"
@@ -723,7 +813,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
         <AskHead closeLabel={closeLabel} onClose={onBack} title={plainTitle(subject.title)} tools={tools}>
           {!open ? (
             <p className="fy-ask-page__meta" data-ask-closed="">
-              {subject.state === 'answered' && subject.type === 'notice' ? 'acknowledged' : subject.state}
+              {approvedStays === null ? closedWord(subject) : `Approved: ${approvedStays}`}
             </p>
           ) : later === null && subject.waiting === 'snoozed' && subject.snoozedUntil !== undefined ? (
             <p className="fy-ask-page__meta">snoozed until {pacificMoment(subject.snoozedUntil)}</p>
@@ -766,9 +856,38 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
             {readyRound === undefined ? null : (
               <AgendaRoundWords daemon={daemon} id={id} onAsk={onAsk} round={readyRound} />
             )}
+            {agenda && round.kind === 'ready' && round.lost === true ? (
+              <p className="fy-ask-page__error" data-round-lost="" role="alert">
+                Couldn’t read this agenda again, so this may be out of date.{' '}
+                <Button onClick={round.retry} size="sm" type="button" variant="quiet">
+                  Try again
+                </Button>
+              </p>
+            ) : null}
+            {readyRound === undefined ? null : (
+              <ItemRound
+                disabled={phase.kind === 'sending' || phase.kind === 'sent' || !roundIsOpen(readyRound)}
+                sendDisabled={!sendable || !roundIsOpen(readyRound)}
+                onAnswer={(held, reply) => void choose(held, reply, true)}
+                onAsk={onAsk}
+                onRefresh={() => setRoundTurn(turn => turn + 1)}
+                onWorking={working}
+                wordsStay={text.trim() !== '' || typedWords}
+                pressed={phase.kind === 'sending' ? pressed : null}
+                read={readyRound}
+                runtime={runtime}
+              />
+            )}
             {agenda && round.kind === 'reading' ? <p role="status">Reading…</p> : null}
             {agenda && round.kind === 'failed' ? (
-              <p className="fy-ask-page__error">Couldn’t read this agenda’s round.</p>
+              <p className="fy-ask-page__error" data-round-failed="">
+                Couldn’t read this agenda’s round.{' '}
+                {round.retry === undefined ? null : (
+                  <Button onClick={round.retry} size="sm" type="button" variant="quiet">
+                    Try again
+                  </Button>
+                )}
+              </p>
             ) : null}
             {where.map(tab => (
               <AskSection
@@ -804,9 +923,11 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
               </>
             ) : (
               <AskNeed
+                asksNothing={shown.type === 'notice'}
                 // ONE Later per item, with a time, Change and Undo: the clock's on the page, the deck's own in a deck. A round's own Later button is not drawn beside it.
                 choices={readyRound?.action.type === 'later' && (deck !== undefined || canLater) ? [] : choices}
                 disabled={!sendable || (readyRound !== undefined && !roundIsOpen(readyRound))}
+                titled={itemPage === undefined}
                 closing={
                   sure
                     ? {
@@ -818,6 +939,20 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                       }
                     : undefined
                 }
+                confirm={
+                  match === undefined || heldChange || readyRound === undefined
+                    ? undefined
+                    : {
+                        key: match.yes,
+                        text: match.text,
+                        typed: confirmTyped,
+                        onTyped: typed => {
+                          setConfirming({ etag: readyRound.etag, typed });
+                          // Another word: a pick that waits for the message box is pressed again.
+                          setHeldPick(null);
+                        },
+                      }
+                }
                 note={note}
                 onAsk={onAsk === undefined ? undefined : () => onAsk('What I need from you', need ?? subject.title)}
                 owned={card}
@@ -825,7 +960,9 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                 whyLabel={readyRound === undefined && recommended.label === undefined ? 'My pick:' : 'Why:'}
                 why={readyRound?.action.type === 'choice' ? readyRound.action.why : recommended.why}
               >
-                {need === undefined || owned ? null : <WorkProse docKey={`agenda:${id}:need`} text={need} />}
+                {need === undefined || owned || itemPage !== undefined ? null : (
+                  <WorkProse docKey={`agenda:${id}:need`} text={need} />
+                )}
                 {shown.type === 'input' ? <p data-ask-input-note="">Answer it in its input form.</p> : null}
                 {olderForm.state === 'reading' ? (
                   <p className="fy-ask-page__line" data-ask-form-reading="" role="status">
@@ -867,17 +1004,17 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                         setHint(`Too long by ${made.over} characters: shorten your words, nothing was sent.`);
                         return;
                       }
-                      void give('form', made.body, said, 'Answers');
+                      void give('form', made.body, said, { sent: 'form' });
                     }}
                     owner={runtime.store}
                     sending={phase.kind === 'sending'}
                     // Only a yes lets the kept picks go: an answer nobody knows arrived keeps them.
                     taken={phase.kind === 'sent' && !phase.maybe}
-                    typed={(noted || text.trim() !== '') && words() !== ''}
+                    typed={(typedWords || text.trim() !== '') && words() !== ''}
                     wordsStay={false}
                   />
                 ) : null}
-                {readyRound === undefined ? null : (
+                {readyRound === undefined || itemAnswers ? null : (
                   <AgendaRoundForm
                     daemon={daemon}
                     disabled={!sendable || !roundIsOpen(readyRound)}
@@ -885,8 +1022,8 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                     owner={runtime.store}
                     round={readyRound}
                     sending={phase.kind === 'sending'}
-                    taken={phase.kind === 'sent'}
-                    wordsStay={words() !== ''}
+                    taken={phase.kind === 'sent' && !phase.maybe}
+                    wordsStay={text.trim() !== '' || typedWords}
                   />
                 )}
               </AskNeed>

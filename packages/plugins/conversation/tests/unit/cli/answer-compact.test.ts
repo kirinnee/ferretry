@@ -103,11 +103,20 @@ describe('CompactAtController', () => {
     return { writes, gateway };
   };
 
-  it('should read the current value, marking a default', async () => {
-    const output = out();
-    await new CompactAtController(make().gateway, output).run('hadi', undefined);
-    should(output.lines[0]).match(/^compact at .*\(default\)$/);
-    should(output.lines[1]).equal('Takes effect now.');
+  it('should read the ferret’s own size, and without one say only what the daemon says', async () => {
+    const read = async (answer: FerretCompactAt) => {
+      const output = out();
+      await new CompactAtController({ ...make().gateway, read: async () => answer }, output).run('hadi', undefined);
+      return output.lines;
+    };
+    should(await read({ ...reading, own: 250_000 })).deepEqual(['compact at 250k', 'Takes effect now.']);
+    should(await read({ ...reading, own: 'auto', effective: 'auto' })).deepEqual([
+      'compact at Auto',
+      'Takes effect now.',
+    ]);
+    should(await read({ effective: 'auto', restartRequired: false, note: 'Its runtime decides.' })).deepEqual([
+      'Its runtime decides.',
+    ]);
   });
 
   it('should set a size, auto or inherit, and say what the daemon said', async () => {

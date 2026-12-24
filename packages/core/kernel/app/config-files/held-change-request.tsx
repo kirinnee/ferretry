@@ -35,12 +35,14 @@ import { Button, RouteLink } from '@ferretry/app/ui';
 import { useMemo, useState } from 'react';
 import { ConfigChanged } from '../../contract/index.ts';
 import type { KernelClient } from '../lib/client.ts';
-import { type ConfigPending, confirmHeld, discardHeld, readConfigStatus } from './api.ts';
+import { type ConfigIssue, type ConfigPending, confirmHeld, discardHeld, readConfigStatus } from './api.ts';
+import { ConfigIssueList } from './config-issue-list.tsx';
 
 /** What the card did last. */
 type Doing =
   | { readonly status: 'idle' }
   | { readonly status: 'busy'; readonly act: 'allow' | 'refuse' }
+  | { readonly status: 'done'; readonly act: 'allow' | 'refuse' }
   | { readonly status: 'failed'; readonly sentence: string };
 
 /** Who made the edit when the daemon did not say (a daemon that names no author, a card read before one was known). */
@@ -61,6 +63,9 @@ export const REFUSE_ALSO_DROPS =
  */
 export const NOT_CONFIRMED = 'No passkey was confirmed, so this change still waits.';
 
+/** How long the card says what was decided before the window closes by itself. */
+const DECIDED_STAYS_MS = 3_000;
+
 /** The shell's passkey prompt for putting one held edit into effect: `true` once the person confirmed. */
 export type AskPasskey = (path: string) => Promise<boolean>;
 
@@ -69,6 +74,7 @@ export function HeldChangeCard({
   client,
   pending,
   edited = false,
+  warnings = [],
   reviewTo,
   askPasskey,
   onLooked,
@@ -79,6 +85,8 @@ export function HeldChangeCard({
   readonly pending: ConfigPending;
   /** The edit under this path moved since it was first shown: Allow waits for an explicit look. */
   readonly edited?: boolean;
+  /** What the file's check warns about (a setting that is not in effect): seen beside the yes, never after it. */
+  readonly warnings?: readonly ConfigIssue[];
   /** Settings › Files for this machine: where the owner reads the file itself. */
   readonly reviewTo?: string;
   /** Asks for the passkey Allow needs; absent where nothing can ask, and the daemon then decides by itself. */
@@ -100,7 +108,7 @@ export function HeldChangeCard({
       askPasskey === undefined || (await askPasskey(pending.path)) ? await confirmHeld(client, pending) : NOT_CONFIRMED;
     void (act === 'allow' ? allow() : discardHeld(client, pending)).then(sentence => {
       if (sentence === null) {
-        setDoing({ status: 'idle' });
+        setDoing({ status: 'done', act });
         onDone();
         return;
       }
@@ -110,6 +118,19 @@ export function HeldChangeCard({
     });
   };
   const busy = doing.status === 'busy';
+  // Decided: nothing waits any more, so nothing is left to press.
+  if (doing.status === 'done')
+    return (
+      <p
+        className="m-0 break-words text-ui font-semibold leading-base text-ok"
+        role="status"
+        data-held-change-decided={doing.act}
+      >
+        {doing.act === 'refuse'
+          ? 'Refused. The earlier version stays in effect.'
+          : `${pending.removal === true ? 'The removal of' : 'The change to'} ${pending.path} is in effect now.`}
+      </p>
+    );
   return (
     <section className="flex min-w-0 flex-col gap-3" data-held-change={pending.path}>
       <p className="m-0 break-words text-ui leading-base text-fg">
@@ -124,6 +145,7 @@ export function HeldChangeCard({
           </li>
         ))}
       </ul>
+      {warnings.length === 0 ? null : <ConfigIssueList issues={warnings} />}
       <p className="m-0 break-words text-cell leading-base text-fg-muted" data-held-change-author="">
         {pending.madeByLine ?? UNKNOWN_AUTHOR}
       </p>
@@ -255,6 +277,7 @@ export function heldChangeCard(
   reviewTo?: string,
   daemon: string = '',
   askPasskey?: AskPasskey,
+  warnings: readonly ConfigIssue[] = [],
 ): RequestCard {
   const key = `config-held:${pending.path}@${pending.etag}`;
   const memory = `${daemon}\u0000${key}`;
@@ -274,11 +297,13 @@ export function heldChangeCard(
     rank: 1,
     raisedAt,
     title: `Held change to ${pending.path}`,
+    leaveAfterMs: DECIDED_STAYS_MS,
     render: ({ onDone, onRefresh }) => (
       <HeldChangeCard
         client={client}
         pending={pending}
         edited={edited}
+        warnings={warnings}
         {...(reviewTo === undefined ? {} : { reviewTo })}
         {...(askPasskey === undefined ? {} : { askPasskey })}
         onLooked={() => seen.looked(daemon, pending.path, now)}
@@ -298,10 +323,19 @@ export function heldChangeCard(
 export function heldChangeKind(client: KernelClient, daemon?: string, askPasskey?: AskPasskey): RequestKind {
   const reviewTo = daemon === undefined ? undefined : daemonSettingsHref(daemon, 'kernel', 'files');
   return {
-    list: async () =>
-      (await readConfigStatus(client)).pending.map(pending =>
-        heldChangeCard(client, pending, reviewTo, daemon, askPasskey),
-      ),
+    list: async () => {
+      const status = await readConfigStatus(client);
+      return status.pending.map(pending =>
+        heldChangeCard(
+          client,
+          pending,
+          reviewTo,
+          daemon,
+          askPasskey,
+          status.issues.filter(issue => issue.severity === 'warning' && issue.path === pending.path),
+        ),
+      );
+    },
     subscribe: changed => client.subscribe?.(ConfigChanged, changed) ?? (() => undefined),
   };
 }

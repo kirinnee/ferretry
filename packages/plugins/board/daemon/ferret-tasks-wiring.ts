@@ -18,6 +18,7 @@ export const ferretLife = (
   ferretTasks: Pick<FerretTasks, 'startOn' | 'takeOver' | 'open' | 'signalled'>,
   ferrets: Pick<FerretsApi, 'stop'>,
   log: { readonly info: (message: string) => void; readonly warn: (message: string) => void },
+  tell?: (ferret: string, message: string, key: string) => Promise<void>,
 ): FerretLife => {
   const serial = new KeyedSerial();
   return {
@@ -31,6 +32,7 @@ export const ferretLife = (
               ferrets,
               diagnostics: { warn: message => log.warn(message) },
               info: message => log.info(message),
+              ...(tell === undefined ? {} : { tell }),
             },
             started,
           ),

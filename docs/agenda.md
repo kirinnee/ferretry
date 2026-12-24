@@ -15,7 +15,7 @@ task's agenda, and the owner's answer there moves the task ([board.md](board.md#
 
 **A question the owner asks is answered on the agenda too.** The owner reads the agenda, not every reply, so an answer
 given only in chat can be missed. When the owner asks a question ABOUT an open item ("[re ^A163 …] what is X?"), the
-ferret answers ON that item, in the same `put` that rewrites it (`answer:` in the file, `fy agenda put A163 --file f`), which brings it back to the owner's list, in its old place, with an "Answer to your
+ferret answers ON that item, in the same `put` that rewrites it (the answer in `where`, or in `why` for a `-k info` item, or in `context`, plus an `answer:` line, for an item without `type:`; `fy agenda put A163 --file f`), which brings it back to the owner's list, in its old place, with an "Answer to your
 question" block above its own options, which stay visible and answerable. **A question item keeps its own answer shape
 until the ferret closes it with `done`**: the owner's answer rests it, waiting on the ferret ([States](#states)), and
 never closes it. The owner's reply never turns
@@ -168,6 +168,9 @@ The rules are pure and live in `packages/core/asks/contract/v2/requests.ts`; the
 - **No storms.** `requestPush(ref)` is the one question a pusher asks: at most one urgent push per cause (`problemKey`) per 10 minutes. Codes and
   the four loudest causes skip the cap; an ended Request is never pushed; a push the cap holds back is written on the agenda (the Log), never dropped.
 - **A risky yes needs a match.** The answer path refuses the guarded option without the typed text, before the raiser's `apply`.
+  On the item's page (and in Sort quickly, which shows the same page) the word stands above that option with a field to type it: the button is off
+  until it is typed in full, the other options stay free, the word goes with that one pick and is kept nowhere. The topic's Decisions tab and
+  the Inbox row do not offer the option; the page does.
 
 Declared gaps: the push itself and the two notification groups are the Surfaces lane's; the modal is Secrets' (`app/features/requests`); `place: log` is stored but nothing writes a Log row from it yet. **Never expires.** The kinds the spec gives an expiry of "none" are named exactly: the causes `daemon-down`, `disk-full` and `unknown-device`, and the `kind`s `loosened-limit`, `spec-approval`, `stopped-task`, `chain-merge` and `warden-retry` (cause `other`). Only those are raised with no `expiresAt` (the daemon stores the word `never`; saying `never` is accepted too) and the default `wait-for-reset` ("stay until the cause ends"; any other default is refused). Only a fixed daemon part may: it needs `place: request`, so a ferret's raise (it must name an instant, kept at 24 hours) and a lead's promotion can never be one, and every other Request (a `code`, any `other` with no `kind`) names an instant even from a fixed part. A raise that would be refused as a new Request is refused before it joins one. The word is stored as it is and sorts after every instant, so no sweep ever applies a default to it, a second raise of its problem still joins it, and the stack lists it after every dated Request. It ends with its cause (`fy request end`) or the owner's answer. If the owner's answer is still being applied past its deadline, the sweep settles that round like any other (it never applies a default). An end that races an answer ends the answer's cover too: it never says `ended` while a yes still covers the next raise. No "remind me" reminder is built: the push cap and the Requests modal are what keep it in front of the owner.
 
@@ -545,7 +548,7 @@ fields. **A chat reply is not a turn at all: it rests the item** (stored as `par
 ## Handing it back
 
 On the ferret's turn there are two ways out. An item RESTING on the owner's reply or answer (see [States](#states))
-is off their list: a `fy agenda put` with an `answer:` brings it back to its old place. **Neither way pings the owner.**
+is off their list: a `fy agenda put` with the answer in `where` (a `-k info` item: `why`; an item without `type:`: in `context`, plus an `answer:` line) brings it back to its old place. **Neither way pings the owner.**
 
 - `fy agenda put <id> --file f` with `answer: <text>` in the file — answer the owner on it, and rewrite what changed in the same write: it is theirs again, in its old place.
 - `fy agenda done <id> --result "<what came out>"` — finish it: it becomes a Got it. `done <id>` on an item the owner answered and `dismiss <id>` close it, once nothing more is expected.
@@ -1096,7 +1099,9 @@ result; an update (a notice) says `Finished:`. The old words stay in the Log (ea
 the newest version row's JSON (`finished: { answered }`) by the daemon only, never into the item's words; a later `put` writes a newer row without it and clears it. It is on no list row and no ask: Tidy reads it through the Asks port
 `finishedAmong` and keeps such an item (`fy tidy`: "it is finished and waits for the owner's Got it"). An item the owner already closed or acknowledged is never reopened, a finish twice is a no-op, and a bare `done` (a retry) or a stale Tidy withdraw
 never removes a finished item. A bare `done` on a question nobody answered is refused: say `--result` or `--reason`. A ferret's `dismiss` with `askVersion` is refused `ask_changed` when the item moved since (an already-closed item is a replay and succeeds).
-Finishing a topic or an agenda object follows with the one door that writes a Got it round ([Put](#put-the-item-as-one-document)); until then it is refused with the command to use.
+**An agenda (an item with a page) is finished through the one door.** `done --result` by the ferret that raised it writes a Got it round holding the result, the way `put` does, under the etag just read. A round he has not answered is replaced in place and says `You did not answer this: <title>`; an answered round keeps his answer in the history and the Got it is the next round (`Finished: <result>`). A result longer than a line keeps every word in a page of the item (`What came out`). Refused with a sentence, nothing changed: a Request (an expiry, a default, a match), an answer being applied, and a to-do he answered while steps are still open (the sentence names them). The same words again are one write. A topic is not finished this way.
+
+History keeps what he answered: the finishing row of an old-kind item stores the answer and the row it finished, so the Log shows the answer (and when he gave it) on the version he answered, before and after he taps Got it; a `needs info` reply is not an answer.
 
 **Sub-ferrets raise nothing.** A session another ferret started (`config.parent`) is refused `add`,
 `done` and `dismiss` (and `fy notify`, the same owner-facing channel) with `forbidden`: `You are a sub-ferret, so you can't
