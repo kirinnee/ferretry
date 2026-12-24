@@ -16,6 +16,7 @@ import {
   wayBackNote,
 } from '../../src/adapters/daemon/foreign-home.ts';
 import { type LaunchPorts, launchDaemon } from '../../src/adapters/daemon/launcher.ts';
+import { classifyOwnInstall } from '../../src/adapters/update/install-facts.ts';
 import { createWorld } from '../../src/adapters/world.ts';
 import { runFy } from '../../src/lib/run.ts';
 import { boardEntry, capturedIo, registryOf } from '../unit/fakes.ts';
@@ -353,5 +354,52 @@ describe('the page the sentence points at', () => {
   });
   it.skipIf(!existsSync(here))('should exist in this tree once part E is in it', () => {
     should(existsSync(here)).equal(true);
+  });
+});
+
+describe('from a real path, through the classifier, to the printed lines', () => {
+  const noCommands = async (_argv?: readonly string[]) => ({ code: 127, stdout: '', stderr: '' });
+  const answerFrom = async (
+    selfPath: string,
+    platform: string,
+    run = noCommands,
+    which = (_: string) => undefined as string | undefined,
+  ) => {
+    const method = await classifyOwnInstall(
+      { product: 'ferretry', homeDirectory: '/home/a', platform, run, which, realPath: async path => path },
+      selfPath,
+    );
+    return { method, said: foreignHomeAnswer('S', method, 'fy', true, '/home/a/.local/bin') };
+  };
+
+  it('should uninstall the ferretry@5 cask and install ferretry@4 for /opt/homebrew/Caskroom/ferretry@5/5.0.0/fy', async () => {
+    const { method, said } = await answerFrom('/opt/homebrew/Caskroom/ferretry@5/5.0.0/fy', 'darwin');
+    should(method.kind).equal('homebrew');
+    should(said).containEql('  brew uninstall --cask kirinnee/ferretry/ferretry@5');
+    should(said).containEql('  brew install --cask kirinnee/ferretry/ferretry@4');
+  });
+  it('should uninstall the plain ferretry cask for /opt/homebrew/Caskroom/ferretry/5.0.0/fy', async () => {
+    const { method, said } = await answerFrom('/opt/homebrew/Caskroom/ferretry/5.0.0/fy', 'darwin');
+    should(method.kind).equal('homebrew');
+    should(said).containEql('  brew uninstall --cask kirinnee/ferretry/ferretry\n');
+  });
+  it('should give the apt downgrade when dpkg owns /usr/bin/fy', async () => {
+    const { method, said } = await answerFrom(
+      '/usr/bin/fy',
+      'linux',
+      async (argv?: readonly string[]) =>
+        argv?.[0] === 'dpkg'
+          ? { code: 0, stdout: 'fy: /usr/bin/fy', stderr: '' }
+          : { code: 127, stdout: '', stderr: '' },
+      command => (command === 'dpkg' ? '/usr/bin/dpkg' : undefined),
+    );
+    should(method).deepEqual({ kind: 'system-package', manager: 'apt' });
+    should(said).containEql('sudo apt install --allow-downgrades ./fy_4.297.4_linux_$(dpkg --print-architecture).deb');
+  });
+  it('should carry BIN_DIR for a plain binary that lives in another folder, and not for ~/.local/bin', async () => {
+    const other = await answerFrom('/opt/tools/fy', 'linux');
+    should(other.said).containEql("BIN_DIR='/opt/tools' bash");
+    const plain = await answerFrom('/home/a/.local/bin/fy', 'linux');
+    should(plain.said).not.containEql('BIN_DIR');
   });
 });
