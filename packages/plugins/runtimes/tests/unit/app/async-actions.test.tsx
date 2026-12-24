@@ -11,7 +11,7 @@ import { ImportStep } from '../../../app/features/import-wizard/import-step.tsx'
 import type { LiveRuntimesClient } from '../../../app/lib/client.ts';
 import { createMissingToolPanel } from '../../../app/views/missing-tool.tsx';
 import { CLONE_REVIEW_STALE } from '../../../contract/index.ts';
-import { installManualClock, type ManualClock } from '@ferretry/app/testing';
+import { forgetPageLines, installManualClock, type ManualClock, pageSays } from '@ferretry/app/testing';
 import { interact, type Mounted, mount, must } from '../support/dom.ts';
 import { type Call, machine, scripted, stagedFrom } from './features/fleet/account-support.ts';
 import { scanOf, UPDATE_OK } from './features/import-wizard/scans.ts';
@@ -20,6 +20,7 @@ const mounted: Mounted[] = [];
 /** The busy spinner is held back by a timer; this clock is what the test moves, so nothing waits for real. */
 let clock: ManualClock | null = null;
 afterEach(async () => {
+  forgetPageLines();
   clock?.restore();
   clock = null;
   for (const view of mounted.splice(0)) await view.unmount();
@@ -98,7 +99,10 @@ describe('runtime actions wait on the pressed control (B5-24)', () => {
         await interact(() => (fails ? held.reject(new Error(REFUSED)) : held.resolve()));
         expect(target.disabled).toBe(false);
         expect(target.querySelector('[data-spinner]') === null).toBe(true);
-        expect(view.container.textContent).toContain(fails ? REFUSED : 'Codex opened its native picker');
+        // The answer is a line of the page, so it outlives the menu; the menu itself says nothing.
+        const says = fails ? REFUSED : 'Codex opened its native picker';
+        expect(pageSays(fails ? 'refused' : 'answer').join()).toContain(says);
+        expect(view.container.textContent).not.toContain(says);
       });
     }
 
