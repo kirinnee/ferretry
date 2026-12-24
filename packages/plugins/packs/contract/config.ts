@@ -36,7 +36,7 @@ export const PACKS_CONFIG = defineConfig({
           ? []
           : ['jev.usdPerDay']),
       ],
-      "The helper's agent still chooses the model, with the routing prompt.",
+      "The ferret that asks still picks the model; with --auto, the first ready model the routing prompt names (in its order), else the ready model with the most headroom, decides.",
     );
   },
 });

@@ -885,7 +885,7 @@ turning it back on from off is held for the owner); with it off the lead is only
 > (a hard spend-limit stop is not one: Usage stops that ferret and the Warden does not move it), and a ferret that only waits for its own limit to reset is still resumed by rule. Read "is moved" below
 > as "is moved once you approve". The approval is also when its background jobs are looked at: with
 > `forceStopBackground` on they are stopped as described below, otherwise the move is refused with the jobs named and the
-> approval stays open. The Warden no longer asks a ferret to stop its jobs and waits, so `waitMinutes` has no effect.
+> approval stays open. The Warden does not stop a ferret's jobs and does not wait for it to: it does not move the ferret while background jobs that block the move are running, so `waitMinutes` has no effect and `forceStopBackground: true` stops nothing.
 
 **On by default** (owner ruling 2026-11-15; v4 shipped it off). Unless `warden.yaml` says `enabled: false` under
 this section — an explicit `false` is kept exactly as written, including in a home converted from v4 — a ferret
@@ -1059,7 +1059,7 @@ a, b." It names only keys that are not at their default, so a file that never to
 key goes on this list only with two proofs: no code reads it (the search and where the value ends), and a test where changing the
 value changes nothing. One proof is "not sure" and gets no warning. The list today: `lessons.yaml` `maxMinersPerRun` and
 `minSpawnGapMinutes`; `packs.yaml` `decision` and `jev.usdPerDay`; `gate.yaml` `security.memberUnlockDays` (the
-registry reads its own in `registries.yaml`); `warden.yaml` `autoMove.waitMinutes`. A page that draws one of them says "not in
+registry reads its own in `registries.yaml`); `warden.yaml` `autoMove.waitMinutes` and `autoMove.forceStopBackground: true` (the Warden stops no background job and does not move a ferret while background jobs that block the move are running). A page that draws one of them says "not in
 effect yet" beside it. No stored value is dropped.
 
 ## Copy and Export

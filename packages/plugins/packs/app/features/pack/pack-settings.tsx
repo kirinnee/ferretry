@@ -100,7 +100,7 @@ const JEV_CAP: NumberSetting = {
   section: 'jev',
   key: 'usdPerDay',
   label: 'Jev’s daily cap (USD)',
-  hint: 'Per UTC day, separate from the Warden’s own cap. When it is reached, the routing prompt’s order is used.',
+  hint: 'Once Jev is connected: per UTC day, separate from the Warden’s own cap; when it is reached, the routing prompt’s order is used.',
   min: 0,
   max: 100,
   step: 0.05,

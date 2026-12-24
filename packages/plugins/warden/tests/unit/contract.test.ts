@@ -48,6 +48,14 @@ describe('warden wire schemas', () => {
     ]);
     expect(wardenNotes({ autoMove: { waitMinutes: 30, when: ['budget_exceeded'] } })).toHaveLength(1);
     expect(wardenNotes({ autoMove: { waitMinutes: 10 } })).toEqual([]);
+    // forceStopBackground: true stops nothing (proved in auto-move-service.test.ts); both keys together are still ONE warning.
+    expect(wardenNotes({ autoMove: { forceStopBackground: true } })).toEqual([
+      expect.stringContaining('autoMove.forceStopBackground is not in effect yet'),
+    ]);
+    expect(wardenNotes({ autoMove: { forceStopBackground: false } })).toEqual([]);
+    expect(wardenNotes({ autoMove: { forceStopBackground: true, waitMinutes: 30 } })).toEqual([
+      expect.stringContaining('autoMove.waitMinutes and autoMove.forceStopBackground are not in effect yet'),
+    ]);
     expect(wardenNotes({})).toEqual([]);
     expect(wardenNotes(undefined)).toEqual([]);
   });

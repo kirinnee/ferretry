@@ -134,7 +134,7 @@ describe('packs.yaml decision and jev.usdPerDay change no recommendation', () =>
     const [note] = PACKS_CONFIG.notes?.({ decision: 'jev', jev: { usdPerDay: 3 }, enabled: true }) ?? [];
     expect(note).toMatchObject({
       message:
-        "These settings are not in effect yet: decision, jev.usdPerDay. The helper's agent still chooses the model, with the routing prompt.",
+        "These settings are not in effect yet: decision, jev.usdPerDay. The ferret that asks still picks the model; with --auto, the first ready model the routing prompt names (in its order), else the ready model with the most headroom, decides.",
     });
     expect(JSON.stringify(PACKS_CONFIG.notes?.({ decision: 'agent', jev: { usdPerDay: 3 } }))).toContain(
       'jev.usdPerDay.',
