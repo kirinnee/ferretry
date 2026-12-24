@@ -59,6 +59,43 @@ describe('a lock that is behind its file, judged without the network', () => {
     expect(lockBehind(item({ flake: `github:me/shells?rev=${REV_B}#web` }), flakeLock(ref))).toBe(true);
   });
 
+  test('an address nix spells another way once it is locked (as real nix 2.35.6 did) is never behind by itself', () => {
+    const hub = 'https://api.flakehub.com/f/pinned/x/nixpkgs-weekly/0.1/source.tar.gz?narHash=sha256-x#hello';
+    const spellings: readonly (readonly [string, string])[] = [
+      ['nixpkgs#hello', hub],
+      ['flake:nixpkgs#hello', hub],
+      ['https://nixos.org/channels/nixos-unstable/nixexprs.tar.xz#hello', hub],
+      ['github:me/shells/main#web', `github:me/shells/${REV_A}?narHash=sha256-x#web`],
+      ['github:me/shells?ref=main#web', `github:me/shells/${REV_A}#web`],
+      ['github:me/shells?dir=docs#web', `github:me/shells/${REV_A}?dir=docs&narHash=sha256-x#web`],
+      [
+        'git+https://git.example/me/shells#web',
+        `git+https://git.example/me/shells?ref=refs/heads/main&rev=${REV_A}#web`,
+      ],
+      [
+        'git+https://git.example/me/shells?ref=main',
+        `git+https://git.example/me/shells?ref=refs/heads/main&rev=${REV_A}`,
+      ],
+    ];
+    for (const [written, locked] of spellings)
+      expect([written, lockBehind(item({ flake: written, floating: true }), flakeLock(locked, REV_A, true))]).toEqual([
+        written,
+        false,
+      ]);
+  });
+
+  test('another folder or another branch, where the lock can tell it, is behind', () => {
+    const git = `git+https://git.example/me/shells?dir=a&ref=refs/heads/main&rev=${REV_A}#web`;
+    const behind = (flake: string, lock: string): boolean =>
+      lockBehind(item({ flake, floating: true }), flakeLock(lock, REV_A, true));
+    expect(behind('git+https://git.example/me/shells?dir=a&ref=main#web', git)).toBe(false);
+    expect(behind('git+https://git.example/me/shells?dir=b&ref=main#web', git)).toBe(true);
+    expect(behind('git+https://git.example/me/shells?dir=a&ref=dev#web', git)).toBe(true);
+    expect(behind('git+https://git.example/me/other?dir=a#web', git)).toBe(true);
+    expect(behind('github:me/shells?dir=docs#web', `github:me/shells/${REV_A}#web`)).toBe(true);
+    expect(behind('github:me/shells#web', git)).toBe(true);
+  });
+
   test('a relock the owner allowed leaves approvedHash newer than the lock: behind; the same hash is not', () => {
     const ref = `github:me/shells/${REV_A}?narHash=sha256-x#web`;
     expect(
