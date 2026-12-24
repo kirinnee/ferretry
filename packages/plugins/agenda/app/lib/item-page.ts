@@ -170,4 +170,4 @@ export const tickRefusal = (failure: unknown): string =>
     ? 'This step has changed. The list is read again.'
     : failure instanceof DaemonResponseError && failure.status >= 400 && failure.message !== ''
       ? `That tick was not kept: ${failure.message}`
-      : 'No answer from the machine, so the tick may not be kept. Press Try again if the list looks wrong.';
+      : 'No answer from the machine, so the tick may not be kept. The list is read again.';
