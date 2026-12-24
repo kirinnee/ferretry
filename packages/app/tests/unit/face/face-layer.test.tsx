@@ -638,6 +638,35 @@ describe('something real asks', () => {
     expect(frame().shown).toBe(false);
   });
 
+  test('a RELOAD of a tab whose look was on the screen shows the look again, also on a page that is not a home page; a link or a typed address does not', async () => {
+    const real = globalThis.performance.getEntriesByType;
+    const as = (type: string): void => {
+      globalThis.performance.getEntriesByType = ((name: string) =>
+        name === 'navigation' ? [{ name: 'https://app.example/d/d1/no-such-page', type }] : []) as typeof real;
+    };
+    try {
+      lookStore.choose(FACE);
+      window.sessionStorage.setItem('fy.face.shown.v1', '1');
+      as('reload');
+      const page = await open({ path: '/d/d1/no-such-page' });
+      expect(layer(page)?.getAttribute('data-away')).toBeNull();
+      expect(frame().shown).toBe(true);
+      await view?.unmount();
+      view = undefined;
+      document.body.innerHTML = '';
+      resetStartOfPage();
+      seen.props = undefined;
+      window.sessionStorage.setItem('fy.face.shown.v1', '1');
+      as('navigate');
+      const other = await open({ path: '/d/d1/no-such-page' });
+      expect(layer(other)?.getAttribute('data-away')).not.toBeNull();
+      expect(frame().shown).toBe(false);
+    } finally {
+      globalThis.performance.getEntriesByType = real;
+      window.sessionStorage.removeItem('fy.face.shown.v1');
+    }
+  });
+
   test('a look set by a press on a page that is not a home page shows at once (only the look that was on when the page opened may sit under it)', async () => {
     const page = await open({ path: '/d/d1/no-such-page' });
     expect(layer(page)).toBeNull();

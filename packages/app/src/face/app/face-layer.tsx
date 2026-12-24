@@ -50,6 +50,8 @@ import {
   lookStore,
   setComputerReader,
   noteProblem,
+  noteShownInTab,
+  reloadShowsLook,
   setNotice,
   startOfPage,
   useActiveFace,
@@ -206,7 +208,9 @@ export function FaceLayer({ onFind }: { readonly onFind?: () => void }) {
   // The face that was on when the page OPENED may sit under the page the app opened at (a notification, a link); a look a person sets by a
   // press now is chosen on the page they stand on and shows at once.
   const firstStage = useRef(start.mode === 'face');
-  const awayAtStart = firstStage.current;
+  // A reload of a tab in which the look was on the screen shows it again, also on a page that is not a home page.
+  const reloaded = useRef(reloadShowsLook());
+  const awayAtStart = firstStage.current && !reloaded.current;
   useEffect(() => {
     if (parsed?.ok === true) firstStage.current = false;
   }, [parsed]);
@@ -287,6 +291,11 @@ function FaceStage({
   const [openKey, setOpenKey] = useState<string | undefined>(undefined);
   // An app opened at an address that is not a home page (a notification, a share link) shows that page: the face does not lie over it.
   const [away, setAway] = useState(() => awayAtStart && !OPENS_IN_FACE.has(router.route.kind));
+  // This tab says whether the look is on its screen, so that a RELOAD (and nothing else) shows it again where it stood.
+  useEffect(() => {
+    noteShownInTab(!away);
+  }, [away]);
+  useEffect(() => () => noteShownInTab(false), []);
   const [modal, setModal] = useState(false);
   const [shown, setShown] = useState<ChatShown>(undefined);
   // The look goes ONLY (1) while a window of the app asks on this device (approval, sign-in, passkey, a held change), or (2) while the chat

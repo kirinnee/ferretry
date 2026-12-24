@@ -134,6 +134,32 @@ export function undoFace(): void {
   setNotice(undefined);
 }
 
+/** In the session storage of THIS tab: the look was on the screen when the tab last said. A reload keeps it; another tab or window never has it. */
+const SHOWN_KEY = 'fy.face.shown.v1';
+
+/** The tab says whether the look is on its screen now (not away at another page of the app). */
+export function noteShownInTab(on: boolean): void {
+  try {
+    if (on) globalThis.sessionStorage?.setItem(SHOWN_KEY, '1');
+    else globalThis.sessionStorage?.removeItem(SHOWN_KEY);
+  } catch {
+    // a browser that refuses storage: a reload then opens the page it stands on, as for a link
+  }
+}
+
+/**
+ * Whether THIS page is a reload of a tab in which the look was on the screen: then the look is shown again, whatever page of the app the
+ * reload stands on. A link, a notification and a hand-typed address are new navigations and never are (the page they open comes first).
+ */
+export function reloadShowsLook(): boolean {
+  try {
+    const entry = globalThis.performance?.getEntriesByType?.('navigation')?.[0] as PerformanceNavigationTiming | undefined;
+    return entry?.type === 'reload' && globalThis.sessionStorage?.getItem(SHOWN_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 let started: ReturnType<LookStore['decideStart']> | undefined;
 /**
  * The address the DOCUMENT was loaded with: the navigation entry of the browser does not change with pushState, and this module may be

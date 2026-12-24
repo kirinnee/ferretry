@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { resetStartOfPage, startOfPage } from '../../../src/face/app/look.ts';
+import { noteShownInTab, reloadShowsLook, resetStartOfPage, startOfPage } from '../../../src/face/app/look.ts';
 
 /** `/look` is the way out of a broken look: it counts by the address the DOCUMENT was loaded with, not by where the router is by now. */
 
@@ -50,5 +50,38 @@ describe('the page loaded at /look', () => {
   test('a page loaded elsewhere is not the Normal look by the address', () => {
     navigationEntry('https://app.example/d/some-computer');
     expect(startOfPage('/d/some-computer')).not.toEqual({ mode: 'normal', note: 'address' });
+  });
+});
+
+describe('a reload of a tab in which the look was on the screen', () => {
+  const kind = (type: string): void => {
+    globalThis.performance.getEntriesByType = ((name: string) =>
+      name === 'navigation' ? [{ name: 'https://app.example/d/x/ferrets/y', type }] : []) as typeof real;
+  };
+
+  test('shows the look again; the same tab opened by a link or by a typed address does not', () => {
+    noteShownInTab(true);
+    kind('reload');
+    expect(reloadShowsLook()).toBe(true);
+    kind('navigate');
+    expect(reloadShowsLook()).toBe(false);
+    kind('back_forward');
+    expect(reloadShowsLook()).toBe(false);
+    noteShownInTab(false);
+  });
+
+  test('a reload of a tab whose look was away (or off) does not', () => {
+    kind('reload');
+    noteShownInTab(false);
+    expect(reloadShowsLook()).toBe(false);
+  });
+
+  test('a page that cannot read its navigation entry never shows the look by a reload', () => {
+    noteShownInTab(true);
+    globalThis.performance.getEntriesByType = (() => {
+      throw new Error('no');
+    }) as typeof real;
+    expect(reloadShowsLook()).toBe(false);
+    noteShownInTab(false);
   });
 });
