@@ -1573,11 +1573,13 @@
   overflow-wrap: anywhere;
 }
 .fy-item-work__newer {
+  /* At the foot of what scrolls, after the text: the item's own head sticks at the top (z-index 1) and must stay whole. */
   position: sticky;
-  top: 0;
-  z-index: 1;
+  bottom: 0;
+  z-index: 0;
   padding: var(--gap-xs) 0;
-  background: var(--bg, Canvas);
+  border-top: var(--divider-width, 1px) solid var(--divider-color, currentColor);
+  background: var(--surface, Canvas);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
