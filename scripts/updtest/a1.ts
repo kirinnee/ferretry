@@ -326,15 +326,18 @@ const lim = join(HOME, 'config', 'limits.yaml');
 out('  limits.yaml before: ' + (existsSync(lim) ? j(readFileSync(lim, 'utf8'), 200) : '(absent)'));
 writeFileSync(lim, 'enabled: false\n');
 await sleep(15_000);
-const hold = (label: string): void => {
+const hold = async (label: string): Promise<void> => {
   const st = fy(TREE, ['config', 'status']); const ck = fy(TREE, ['config', 'check']);
-  out('  [held ' + label + '] config status: ' + j(st.out + st.err, 420));
+  out('  [held ' + label + '] config status FULL: ' + j(st.out + st.err, 2200));
+  const gs = await call('GET', '/v1/config/status');
+  out('  [held ' + label + '] GET /v1/config/status: HTTP ' + gs.status + ' ' + j(gs.text, 1800));
+  for (const f of ['lessons.yaml', 'limits.yaml']) { const sw = fy(TREE, ['config', 'show', f]); out('  [held ' + label + '] fy config show ' + f + ': ' + j(sw.out + sw.err, 700)); }
   out('  [held ' + label + '] config check: exit ' + ck.code + ' ' + j(ck.out + ck.err, 300));
   out('  [held ' + label + '] limits.yaml on disk: ' + (existsSync(lim) ? j(readFileSync(lim, 'utf8'), 100) : '(absent)') + '; fy config show limits.yaml: ' + j((fy(TREE, ['config', 'show', 'limits.yaml']).out), 260));
   out('  [held ' + label + '] lessons.yaml now: ' + (existsSync(lf) ? j(readFileSync(lf, 'utf8'), 200) : '(absent)'));
   const op = fy(TREE, ['agenda', 'open']).out; out('  [held ' + label + '] agenda open mentions lessons/config/held: ' + j((op.match(/[^\n]*(lesson|held|config|loosen)[^\n]*/gi) ?? ['(no line)']).join(' | '), 300));
 };
-hold('old, before the swap');
+await hold('old, before the swap');
 const ch = fy(TREE, ['config', '--help']); out('  fy config --help: ' + j(ch.out + ch.err, 500));
 items = agendaState('P0b OLD, with the held change raised');
 // the owner answers m1's own question just before the swap (m1 may still be mid-turn)
@@ -375,7 +378,7 @@ process.env.UT_CBIN = NEW; relink(NEW);
 up = await startDaemon('a1-new', TREE);
 out('\n=== P1 SWAP old -> new (e82d5f1b5a): ready=' + up.ready);
 await sleep(20_000);
-hold('P1 new, after the swap');
+await hold('P1 new, after the swap');
 out('\n=== AFTER the swap, ferrets of the OLD build (no restart) raise from their own pane');
 const r1 = await raiseInShell('c1', 'r1', 'Claude Code, made BEFORE the swap, no restart');
 const r2 = await raiseInShell('x1', 'r2', 'Codex, made BEFORE the swap, no restart');
@@ -397,7 +400,7 @@ process.env.UT_CBIN = OLD; relink(OLD);
 up = await startDaemon('a1-back', TREE);
 out('\n=== P2 WAY BACK new -> old: ready=' + up.ready);
 await sleep(15_000);
-hold('P2 back on old');
+await hold('P2 back on old');
 items = agendaState('P2 BACK on the OLD build (reads what the new build wrote)');
 await dumpState('P2 BACK');
 await answer(idOf(items, 'Which jam first'), ferrets.c3 as string, ['--answer', 'MK-reply raspberry'], 'MK-reply', 'reply (old build, after the way back)');
@@ -410,7 +413,7 @@ process.env.UT_CBIN = NEW; relink(NEW);
 up = await startDaemon('a1-fwd', TREE);
 out('\n=== P3 FORWARD old -> new again: ready=' + up.ready);
 await sleep(20_000);
-hold('P3 forward on new');
+await hold('P3 forward on new');
 items = agendaState('P3 FORWARD on the NEW build');
 await dumpState('P3 FORWARD');
 // what an OLD-rules ferret reads on the new build (no restart): the old commands
@@ -429,13 +432,13 @@ const peek = fy(TREE, ['config', 'confirm', 'limits.yaml']); const et = etagOf(p
 out('  fy config confirm limits.yaml (no terminal) -> exit ' + peek.code + ' ' + j(peek.out + peek.err, 400));
 const cf = fy(TREE, ['config', 'confirm', 'limits.yaml', '--etag', et]); out('  ALLOW the held change (fy config confirm limits.yaml --etag) -> exit ' + cf.code + ' ' + j(cf.out + cf.err, 300));
 await sleep(8000);
-hold('P3 after allow');
+await hold('P3 after allow');
 const cf2 = fy(TREE, ['config', 'confirm', 'limits.yaml', '--etag', et]); out('  second allow with the same etag (nothing should be left) -> exit ' + cf2.code + ' ' + j(cf2.out + cf2.err, 200));
 writeFileSync(lim, 'enabled: false\nionice: false\n'); await sleep(12_000);
 const pk2 = fy(TREE, ['config', 'discard', 'limits.yaml']); const et2 = etagOf(pk2.out + pk2.err);
-hold('P3 second change waiting');
+await hold('P3 second change waiting');
 const dc = fy(TREE, ['config', 'discard', 'limits.yaml', '--etag', et2]); out('  DISCARD the waiting change (etag ' + et2.slice(0, 8) + ') -> exit ' + dc.code + ' ' + j(dc.out + dc.err, 300));
-await sleep(5000); hold('P3 after discard'); const dc2 = fy(TREE, ['config', 'discard', 'limits.yaml', '--etag', et2]); out('  second discard -> exit ' + dc2.code + ' ' + j(dc2.out + dc2.err, 200));
+await sleep(5000); await hold('P3 after discard'); const dc2 = fy(TREE, ['config', 'discard', 'limits.yaml', '--etag', et2]); out('  second discard -> exit ' + dc2.code + ' ' + j(dc2.out + dc2.err, 200));
 
 for (const who of ['c1', 'x1', 'm1']) { const rr = fy(TREE, ['restart', ferrets[who] as string]); out('  Restart CLI ' + who + ' -> ' + rr.code + ' ' + j(rr.out + rr.err, 100)); }
 await sleep(40_000);
