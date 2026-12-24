@@ -661,6 +661,16 @@ export class AsksService {
             const last = await this.#deps.store.rows<{ content_json: string }>(planLastVersion(row.id));
             if (finishedOf(last[0]?.content_json) !== undefined) return { statements: [], result: { consumed: false } };
           }
+          // An agenda finished through the one door waits the same way: a Got it round that begins with the daemon's own lead.
+          if (closing.reason === 'withdrawn' && row.kind === 'agenda') {
+            const found = await this.#deps.store.rows<{ w: string | null; t: string | null }>({
+              sql: "SELECT json_extract(body_json, '$.whereWeAre') AS w, json_extract(body_json, '$.rounds[#-1].action.type') AS t FROM ask_objects WHERE ask_id = ? LIMIT 1",
+              params: [row.id],
+            });
+            const w = found[0]?.w ?? '';
+            if (found[0]?.t === 'got-it' && (w.startsWith('Finished: ') || w.startsWith('You did not answer this: ')))
+              return { statements: [], result: { consumed: false } };
+          }
           if (only !== undefined && row.version !== only.revision)
             return { statements: [], result: { consumed: false } };
           if (only !== undefined) only.state.consumed = true;
