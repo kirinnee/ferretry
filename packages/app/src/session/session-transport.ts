@@ -143,14 +143,15 @@ const SYNC_PATH = '/v1/sync';
 const deviceRefusal = (reason: unknown): boolean =>
   reason instanceof RelaySessionError && reason.code === RELAY_CLOSE_CODES.authRejected;
 
+/** The relay refused a session: whatever its reason, the machine is there. */
+const busy = (reason: unknown): boolean =>
+  reason instanceof RelaySessionError && reason.code === RELAY_CLOSE_CODES.rendezvousBusy;
+
 /**
  * The relay has no place left for a session of this machine. Its other `4429`s (too many dials in a minute, too many
  * sessions not proved yet) pass by themselves: no page has to close for them.
  */
-const placesTaken = (code: number | undefined, reason: string): boolean =>
-  code === RELAY_CLOSE_CODES.rendezvousBusy && reason.includes(RELAY_PLACES_TAKEN);
-const noPlace = (reason: unknown): boolean =>
-  reason instanceof RelaySessionError && placesTaken(reason.code, reason.message);
+const noPlace = (reason: unknown): boolean => busy(reason) && (reason as Error).message.includes(RELAY_PLACES_TAKEN);
 
 const NO_PLACE = 'the relay has no place left for this page';
 
@@ -414,7 +415,7 @@ export class SessionTransport implements DaemonTransport {
       },
       reason => {
         if (needed && !isCarrierGone(reason)) this.#places.settled(lane);
-        else if (needed && !noPlace(reason)) this.#places.dropped(lane);
+        else if (needed && !busy(reason)) this.#places.dropped(lane);
         if (this.#sessions.get(lane) === ready) this.#sessions.delete(lane);
       },
     );
@@ -617,7 +618,8 @@ export class SessionTransport implements DaemonTransport {
       if (code === RELAY_CLOSE_CODES.rendezvousBusy) turn?.refused();
       else turn?.done();
       if (needed) {
-        if (placesTaken(code, reason)) places.want(url.pathname);
+        // Any refusal by the relay says that the machine is there: it takes "no place" neither back nor says it anew.
+        if (code === RELAY_CLOSE_CODES.rendezvousBusy) places.want(url.pathname);
         else if (code !== undefined && isCarrierDrop(code)) places.dropped(url.pathname);
         else places.settled(url.pathname);
       }
