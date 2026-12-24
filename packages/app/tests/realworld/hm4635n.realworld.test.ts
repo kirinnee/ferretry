@@ -1,0 +1,203 @@
+/**
+ * H 4635 NEW SHA 2a716c39 passkey (scratch, made-up values): remove a login that runtimes still use, in a REAL Chrome over the real in-process daemon.
+ * Untouched pickers -> the check button is off; pressing it (forced) stages nothing; Keep it / Cancel changes nothing by hash;
+ * choices -> staged sentences; the red button; the files before/after.
+ */
+import { afterAll, beforeAll, setDefaultTimeout, test } from 'bun:test';
+import { createHash } from 'node:crypto';
+import { mkdir, readdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Page } from 'playwright-core';
+import { pageSettled } from '../support/browser/index.ts';
+import { startWorld, type World } from './bad-network/world.ts';
+
+setDefaultTimeout(900_000);
+let world: World;
+let page: Page;
+const WIDTH = Number(process.env.H_WIDTH ?? '390');
+const say = (line: string): void => console.log(line);
+const money = (s: string): string => s.replace(/\s+/g, ' ').trim();
+
+/** sha256 of every file under a folder, by relative path (names only in the report). */
+const hashDir = async (root: string, skip: RegExp): Promise<Map<string, string>> => {
+  const into = new Map<string, string>();
+  const rec = async (dir: string): Promise<void> => {
+    let names: string[] = [];
+    try { names = await readdir(dir); } catch { return; }
+    for (const n of names) {
+      const p = join(dir, n);
+      if (skip.test(p.slice(root.length))) continue;
+      const s = await stat(p).catch(() => undefined);
+      if (s === undefined) continue;
+      if (s.isDirectory()) await rec(p);
+      else into.set(p.slice(root.length), createHash('sha256').update(await readFile(p).catch(() => Buffer.from(''))).digest('hex').slice(0, 10));
+    }
+  };
+  await rec(root);
+  return into;
+};
+const SKIP = /(^|\/)(logs|run|tmp|cache|terminals|\.git|node_modules|usage|tails|gate|kernel|ferrets)(\/|$)|\.(sock|pid|log|lock|sqlite|sqlite-wal|sqlite-shm)$|state\.json$/;
+const diff = (a: Map<string, string>, b: Map<string, string>): string => {
+  const ch = [...b].filter(([k, v]) => a.has(k) && a.get(k) !== v).map(([k]) => k);
+  const ad = [...b.keys()].filter(k => !a.has(k));
+  const rm = [...a.keys()].filter(k => !b.has(k));
+  return `changed ${ch.length} [${ch.slice(0, 8).join(', ')}], added ${ad.length} [${ad.slice(0, 8).join(', ')}], removed ${rm.length} [${rm.slice(0, 8).join(', ')}]`;
+};
+const snap = async (): Promise<Map<string, string>> => {
+  const m = new Map<string, string>();
+  for (const sub of ['config', 'fleet']) for (const [k, v] of await hashDir(join(world.daemon.home, sub), SKIP)) m.set(sub + k, v);
+  return m;
+};
+
+const CBIN = process.env.H_CBIN as string;
+const fyRun = (args: string[], input?: string): { code: number; out: string } => {
+  const r = Bun.spawnSync([join(CBIN, 'fy'), ...args], { env: { PATH: '/usr/bin:/bin', HOME: world.daemon.home + '-userhome', FY_HOME: world.daemon.home, FY_URL: world.daemon.url, TERM: 'xterm-256color' }, stdin: input === undefined ? 'ignore' : Buffer.from(input), stdout: 'pipe', stderr: 'pipe' });
+  return { code: r.exitCode ?? -1, out: money(r.stdout.toString() + ' ' + r.stderr.toString()) };
+};
+beforeAll(async () => {
+  const cdir = join(tmpdir(), 'h4635-claude-' + process.pid); await mkdir(cdir, { recursive: true }); await symlink('/home/kirin/updtest/cc/node_modules/.bin/claude', join(cdir, 'claude')); process.env.PATH = cdir + ':' + (process.env.PATH ?? '/usr/bin:/bin');
+  world = await startWorld({ seed: 4635, board: false, daemonBinary: join(CBIN, 'fyd') });
+  say(`daemon home config: ${(await readdir(join(world.daemon.home, 'config')).catch(() => [])).join(', ')}`);
+  say(`secret set -> ${fyRun(['secret', 'set', 'H_MADE_UP_KEY'], 'made-up-key-value-0000').out.slice(0, 120)}`);
+  for (const id of ['cc-a', 'cc-b', 'cc-c', 'cc-x']) {
+    const r = fyRun(['login', 'add', 'claude-code', '--id', id, '--preset', id === 'cc-x' ? 'litellm' : 'custom-gateway', '--no-sign-in', '--yes', '--env', 'ANTHROPIC_AUTH_TOKEN=${secret:H_MADE_UP_KEY}', '--env', `ANTHROPIC_BASE_URL=http://127.0.0.1:1/x-${id}`, '--env', `ANTHROPIC_MODEL=model-of-${id}`]);
+    say(`login ${id} -> ${r.code} ${r.code === 0 ? '' : r.out.slice(0, 200)}`);
+  }
+  for (const [name, login] of [['ra1', 'cc-a'], ['ra2', 'cc-a'], ['rb1', 'cc-b']] as const) {
+    const r = fyRun(['runtime', 'add', name, '--login', login, '--profile', 'ferretry-claude', '--yes', '--add-another']);
+    say(`runtime ${name} -> ${r.code} ${r.code === 0 ? '' : r.out.slice(0, 200)}`);
+  }
+  say(`runtimes: ${fyRun(['runtime', 'ls']).out.slice(0, 700)}`);
+  const target = await world.pairTarget();
+  const made = await world.phone();
+  page = made.page;
+  cdp = await made.context.newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  const added = await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } }) as { authenticatorId: string };
+  authId = added.authenticatorId;
+  await page.setViewportSize({ width: WIDTH, height: WIDTH >= 1000 ? 900 : 844 });
+  await page.goto(target.url);
+  await page.evaluate(fragment => { window.location.hash = fragment; }, target.fragment);
+  await pageSettled(page);
+  await page.getByRole('button', { name: 'Connect' }).click();
+  const offer = page.locator('[data-first-passkey-offer]');
+  await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 }).catch(async e => { say('PAIRING PAGE TEXT: ' + money(await page.locator('body').innerText()).slice(0, 600)); throw e; });
+  if (await offer.isVisible()) { say('FIRST PASSKEY OFFER: ' + money(await offer.innerText()).slice(0, 300)); const btn = offer.getByRole('button').filter({ hasNotText: /Not now/ }).first(); say('pressing: ' + money(await btn.innerText())); await btn.click(); await page.waitForTimeout(6000); say('after the offer: ' + money(await page.locator('body').innerText()).slice(0, 200)); }
+  say('PASSKEYS: ' + money((await world.adminCall('GET', '/v1/passkeys')).text).slice(0, 300));
+  await page.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.active != null, null, { timeout: 240_000, polling: 500 });
+});
+afterAll(async () => { await world?.stop(); });
+
+
+let cdp: { send: (m: string, p?: object) => Promise<unknown> };
+let authId = '';
+const setVerified = async (ok: boolean): Promise<void> => { await cdp.send('WebAuthn.setUserVerified', { authenticatorId: authId, isUserVerified: ok }); };
+const alertsOf = async (pg: Page): Promise<string> => (await pg.locator('[role="alert"], [data-change-refusal], [data-disable-note], [data-runtime-actions-refused], [data-passkey-bar]').allInnerTexts()).map(money).filter(x => x !== '').join(' || ').slice(0, 900);
+const auditCount = async (): Promise<string> => { const r = await world.adminCall('GET', '/v1/audit?limit=400'); const m = r.text.match(/"event":"[a-z.\-]*(?:config|fleet|runtime|credential)[a-z.\-]*"/g) ?? []; const by = new Map<string, number>(); for (const x of m) by.set(x, (by.get(x) ?? 0) + 1); return `HTTP ${r.status}: ${[...by].map(([k, v]) => k.slice(9, -1) + '×' + v).join(', ')}`; };
+
+test('4635 passkey walk', async () => {
+  const url = `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/settings/logins`;
+  const body = async (): Promise<string> => money(await page.locator('body').innerText());
+  const rt = (): string => fyRun(['runtime', 'ls']).out;
+  await page.goto(url); await page.waitForTimeout(4000);
+  await page.getByText('cc-a', { exact: false }).first().click().catch(() => undefined); await page.waitForTimeout(1500);
+  const s0 = await snap(); const rt0 = rt();
+  await page.locator('[data-login-remove-ask]').first().click(); await page.waitForTimeout(2500);
+  say(`A. UNTOUCHED: pickers ${await page.locator('[data-login-remove-runtime]').count()}; Check disabled: ${await page.locator('[data-login-remove-check]').first().isDisabled()}; red button present: ${await page.locator('button:has-text("Remove login")').count()}`);
+  const pick = async (name: string, label: RegExp): Promise<void> => { await page.locator(`[data-login-remove-runtime="${name}"] [data-select-box]`).first().click(); await page.waitForTimeout(500); await page.locator('[role="option"]').filter({ hasText: label }).first().click(); await page.waitForTimeout(500); };
+  const choose = async (): Promise<void> => { await pick('ra1', /Move to/); await pick('ra2', /Remove it/); await pick('cc-a', /Remove it/); const trig = page.locator('[data-login-remove-default] [data-select-box]').first(); if (await trig.count() > 0) { await trig.click(); await page.waitForTimeout(500); await page.locator('[role="option"]').filter({ hasNotText: /^Choose/ }).first().click(); await page.waitForTimeout(800); } };
+  await choose();
+  await page.locator('[data-login-remove-check]').first().click(); await page.waitForTimeout(4000);
+  const staged = money(await page.locator('[data-login-remove-in-use]').first().innerText());
+  say(`B. STAGED PAGE: ${staged.slice(0, 1500)}`);
+  say(`B. mentions passkey before the press: ${/passkey/i.test(await body())}; red button text: ${money(await page.locator('button:has-text("Remove login")').first().innerText())}; its box: ${JSON.stringify(await page.locator('button:has-text("Remove login")').first().boundingBox())}`);
+  say(`B. FILES after staging: ${diff(s0, await snap())}; runtimes same: ${rt() === rt0}`);
+  const red = (): ReturnType<Page['locator']> => page.locator('button:has-text("Remove login")').first();
+  // C. Cancel in the passkey dialog = the authenticator refuses (user verification fails)
+  await setVerified(false);
+  await red().click(); await page.waitForTimeout(7000);
+  say(`C. CANCEL IN PASSKEY WINDOW: alerts/bar: ${await alertsOf(page)}; still staged (red button present): ${await page.locator('button:has-text("Remove login")').count() > 0}; staged text still there: ${(await page.locator('[data-login-remove-in-use]').count()) > 0}; FILES: ${diff(s0, await snap())}; runtimes same: ${rt() === rt0}`);
+  say(`C. audit: ${await auditCount()}`);
+  await setVerified(true);
+  // E. a file changed at the machine between staging and confirm
+  const ra2 = join(world.daemon.home, 'config', 'runtimes', 'ra2.yaml');
+  await writeFile(ra2, (await readFile(ra2, 'utf8')) + '# touched at the machine between staging and confirm\n');
+  const s1 = await snap();
+  await red().click(); await page.waitForTimeout(9000);
+  say(`E. FILE CHANGED AT THE MACHINE, then confirm: alerts: ${await alertsOf(page)}; page text: ${(await body()).replace(/^.*Online /, '').slice(0, 700)}; FILES since the touch: ${diff(s1, await snap())}; runtimes same: ${rt() === rt0}`);
+  // re-stage from scratch for the real confirm
+  await page.goto(url); await page.waitForTimeout(3500);
+  await page.getByText('cc-a', { exact: false }).first().click().catch(() => undefined); await page.waitForTimeout(1500);
+  await page.locator('[data-login-remove-ask]').first().click(); await page.waitForTimeout(2500);
+  await choose(); await page.locator('[data-login-remove-check]').first().click(); await page.waitForTimeout(4000);
+  say(`E2. re-staged: ${money(await page.locator('[data-login-remove-in-use]').first().innerText()).slice(0, 400)}`);
+  const s2 = await snap(); const aud0 = await auditCount();
+  // D. confirm, pressed twice at once
+  const box = await red().boundingBox();
+  await Promise.all([page.mouse.click((box?.x ?? 0) + (box?.width ?? 0) / 2, (box?.y ?? 0) + (box?.height ?? 0) / 2), page.mouse.click((box?.x ?? 0) + (box?.width ?? 0) / 2, (box?.y ?? 0) + (box?.height ?? 0) / 2)]);
+  for (let i = 0; i < 20 && rt() === rt0; i++) await page.waitForTimeout(1500);
+  await page.waitForTimeout(4000);
+  say(`D. CONFIRM (double press): alerts: ${await alertsOf(page)}; FILES: ${diff(s2, await snap())}; runtimes after: ${rt().slice(0, 500)}`);
+  say(`D. audit before/after: ${aud0}  ->  ${await auditCount()}`);
+  say(`D. last page: ${(await body()).replace(/^.*Online /, '').slice(0, 600)}`);
+  // do the runtimes start? run the moved runtime's wrapper (real claude --version)
+  const env = { PATH: '/home/kirin/updtest/cc/node_modules/.bin:/usr/bin:/bin', HOME: world.daemon.home + '-userhome', FY_HOME: world.daemon.home, TERM: 'xterm' };
+  for (const name of ['ra1', 'rb1']) { const w = join(world.daemon.home, 'fleet', 'bin', name); const r = Bun.spawnSync([w, '--version'], { env, stdin: 'ignore' }); say(`D. wrapper ${name} --version -> exit ${r.exitCode}: ${money(r.stdout.toString() + ' ' + r.stderr.toString()).slice(0, 160)}`); }
+});
+
+const signs = async (): Promise<number> => { const r = (await cdp.send('WebAuthn.getCredentials', { authenticatorId: authId })) as { credentials: { signCount: number }[] }; return r.credentials.reduce((n, c) => n + c.signCount, 0); };
+test('4635 runtimes tab presses', async () => {
+  const base = `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/settings`;
+  const bodyText = async (): Promise<string> => money(await page.locator('body').innerText());
+  const rt = (): string => fyRun(['runtime', 'ls']).out;
+  const menuItem = async (name: string, label: RegExp): Promise<void> => {
+    const direct = page.locator(`[data-runtime-${label.source.toLowerCase().replace(/[^a-z]/g, '')}="${name}"]`).first();
+    if (await direct.count() > 0 && await direct.isVisible().catch(() => false)) { await direct.click(); return; }
+    await page.locator(`[data-runtime-actions="${name}"]`).first().click(); await page.waitForTimeout(700);
+    await page.getByRole('menuitem', { name: label }).first().click();
+  };
+  const one = async (label: string, act: () => Promise<void>): Promise<void> => {
+    const s0 = await snap(); const r0 = rt(); const k0 = await signs();
+    try { await act(); } catch (e) { say(`${label}: could not press: ${String(e).slice(0, 140)}`); }
+    await page.waitForTimeout(6000);
+    say(`${label}: passkey uses (sign count) ${k0} -> ${await signs()}; alerts: ${await alertsOf(page)}; files ${diff(s0, await snap())}; runtimes changed: ${rt() !== r0}`);
+  };
+  await page.goto(`${base}/runtimes`); await page.waitForTimeout(4000);
+  say(`RT0 runtimes now: ${rt().slice(0, 400)}`);
+  await one('F1 RENAME ra1 -> ra1b', async () => { await menuItem('ra1', /Rename/); await page.waitForTimeout(800); await page.locator('[data-runtime-rename-input]').first().fill('ra1b'); await page.locator('[data-runtime-rename-save]').first().click(); });
+  await page.goto(`${base}/runtimes`); await page.waitForTimeout(3000);
+  await one('F2 SWITCH OFF rb1', async () => { await page.locator('[data-disable-switch="rb1"] [data-disable-toggle]').first().click(); await page.waitForTimeout(800); const det = page.locator('[data-disable-details="rb1"]').first(); const inp = det.locator('input, textarea').first(); if (await inp.count() > 0) await inp.fill('walk: off for a test'); await det.locator('button:has-text("Switch off")').first().click(); });
+  await page.goto(`${base}/runtimes`); await page.waitForTimeout(3000);
+  await one('F3 SWITCH ON rb1', async () => { await page.locator('[data-disable-switch="rb1"] [data-disable-toggle]').first().click(); });
+  await page.goto(`${base}/runtimes`); await page.waitForTimeout(3000);
+  // single Remove with the passkey window cancelled, then pressed again
+  const openRemove = async (name: string): Promise<void> => { await menuItem(name, /Remove/); await page.waitForTimeout(3500); };
+  const dlgRemove = (name: string) => page.locator('[data-runtime-dialog]').first().locator(`button:has-text("Remove ${name}")`).first();
+  await openRemove('rb1');
+  say(`G0 REMOVE DIALOG rb1: ${money(await page.locator('[data-runtime-dialog]').first().innerText().catch(() => '')).slice(0, 500)}; button box ${JSON.stringify(await dlgRemove('rb1').boundingBox())}`);
+  await setVerified(false);
+  await one('G1 REMOVE rb1 with the passkey window cancelled', async () => { await dlgRemove('rb1').click(); });
+  say(`G1 dialog still open with its button: ${await dlgRemove('rb1').count() > 0}`);
+  await setVerified(true);
+  await one('G2 second press of the same Remove (passkey ok)', async () => { await dlgRemove('rb1').click(); });
+  say(`G2 runtimes after: ${rt().slice(0, 300)}`);
+  // --limited device
+  const minted = await world.adminCall('POST', '/v1/pair/code', { grants: 'limited' });
+  const mb = JSON.parse(minted.text) as { code: string; pairUrl?: string };
+  const fp = new Map(new URL(mb.pairUrl ?? 'http://x/#').hash.slice(1).split(';').slice(1).map(p => [p.slice(0, p.indexOf('=')), p.slice(p.indexOf('=') + 1)])).get('fp') ?? '';
+  const ctx2 = await world.phone(); const p2 = ctx2.page; await p2.setViewportSize({ width: 390, height: 844 });
+  await p2.goto(`${world.siteOrigin}/pair`); await p2.evaluate(f => { window.location.hash = f; }, `v1;url=${encodeURIComponent(world.daemonOrigin)};code=${mb.code};fp=${fp}`); await pageSettled(p2);
+  await p2.getByRole('button', { name: 'Connect' }).click();
+  await p2.getByRole('button', { name: 'Skip for now' }).or(p2.locator('[data-first-passkey-offer]')).or(p2.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 });
+  if (await p2.getByRole('button', { name: 'Skip for now' }).isVisible()) await p2.getByRole('button', { name: 'Skip for now' }).click();
+  if (await p2.locator('[data-first-passkey-offer]').isVisible()) await p2.getByRole('button', { name: 'Not now' }).click();
+  await p2.goto(`${base}/runtimes`); await p2.waitForTimeout(4500);
+  const s3 = await snap();
+  say(`H LIMITED DEVICE notice: ${await alertsOf(p2)}`);
+  for (const sel of ['[data-runtime-actions]', '[data-runtime-rename]', '[data-runtime-remove]', '[data-disable-toggle]']) {
+    const els = p2.locator(sel); const n = await els.count(); let dis = 0; for (let i = 0; i < n; i++) if (await els.nth(i).isDisabled().catch(() => false)) dis++;
+    say(`H limited: ${sel}: ${n} found, ${dis} disabled`);
+  }
+  say(`H limited files: ${diff(s3, await snap())}`);
+});
