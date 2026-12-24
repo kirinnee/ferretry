@@ -64,6 +64,10 @@ export const loginOfFerret = (ferret: FerretFacts, list: LoginList): LoginView |
     ? list.logins.find(login => ferret.runtime !== undefined && login.usedBy.includes(ferret.runtime))
     : list.logins.find(login => login.id === ferret.login);
 
+/** Whether a ferret still goes on with this login: it is not over, and the login is there and not switched off. */
+export const goesOnWith = (ferret: FerretFacts, login: LoginView | undefined): login is LoginView =>
+  !ferret.over && login !== undefined && login.disabled === undefined;
+
 /**
  * How a ferret goes on. `message`: it runs, so it is told. `resume`: it stopped, so it is started with the message.
  * `restart`: it runs, but with what it was started with, so it is started again with its conversation and then told.

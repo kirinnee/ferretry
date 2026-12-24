@@ -542,6 +542,96 @@ describe('the sign-in card above a chat’s message box', () => {
     expect(requestIds(w)).toHaveLength(1);
   });
 
+  const OFF = { disabled: { source: 'login' } };
+  it('a login switched off while a restart waits calls the message off, also when it is switched on again', async () => {
+    const w = world({ harness: 'codex', launchCount: 1 });
+    w.at.routes = {
+      [RESTART]: { restarted: [], queued: [{ id: 'f1', reason: 'blocked' }], skipped: [], failed: [] },
+      [SEND]: { ferret: 'f1', disposition: 'sent' },
+    };
+    const view = await show(w);
+    await w.signedIn(good({ signInCounter: 4 }));
+    await press(view, 'Restart and go on');
+    expect(kind(view)).toBe('restarting');
+    await w.signedIn(good({ signInCounter: 4, ...OFF }));
+    expect(card(view)).toBeNull();
+    await w.ferretMoved({ harness: 'codex', launchCount: 2 });
+    await w.signedIn(good({ signInCounter: 4 }));
+    await settle();
+    expect(sendIds(w)).toEqual([]);
+  });
+
+  it('a login switched off while a restart is done at once is told nothing', async () => {
+    const w = world({ harness: 'codex' });
+    w.at.routes = {
+      [RESTART]: async () => {
+        w.at.list = loginList(good({ signInCounter: 4, ...OFF }));
+        return { restarted: [{ id: 'f1' }], queued: [], skipped: [], failed: [] };
+      },
+      [SEND]: { ferret: 'f1', disposition: 'sent' },
+    };
+    const view = await show(w, { answerMs: 60_000 });
+    await w.signedIn(good({ signInCounter: 4 }));
+    await press(view, 'Restart and go on');
+    expect(requestIds(w)).toHaveLength(1);
+    expect(sendIds(w)).toEqual([]);
+    await w.signedIn(w.at.list.logins[0] as never);
+    expect(card(view)).toBeNull();
+  });
+
+  it('a ferret that is over by the time its restart is done at once is told nothing', async () => {
+    const w = world({ harness: 'codex' });
+    w.at.routes = {
+      [RESTART]: () => {
+        w.put('f1', { harness: 'codex', finishedAt: LATER });
+        return { restarted: [{ id: 'f1' }], queued: [], skipped: [], failed: [] };
+      },
+      [SEND]: { ferret: 'f1', disposition: 'sent' },
+    };
+    const view = await show(w, { answerMs: 60_000 });
+    await w.signedIn(good({ signInCounter: 4 }));
+    await press(view, 'Restart and go on');
+    expect(requestIds(w)).toHaveLength(1);
+    expect(sendIds(w)).toEqual([]);
+  });
+
+  it('a computer that can not be read right before the message is said, and the button sends it', async () => {
+    const w = world({ harness: 'codex' });
+    w.at.routes = {
+      [RESTART]: () => {
+        w.at.routes[LIST] = refusal('The computer did not answer.', 503, 'unavailable');
+        return { restarted: [{ id: 'f1' }], queued: [], skipped: [], failed: [] };
+      },
+      [SEND]: { ferret: 'f1', disposition: 'sent' },
+    };
+    const view = await show(w, { answerMs: 60_000 });
+    await w.signedIn(good({ signInCounter: 4 }));
+    await press(view, 'Restart and go on');
+    expect(sendIds(w)).toEqual([]);
+    expect(card(view)?.textContent).toContain('The computer did not answer.');
+    delete w.at.routes[LIST];
+    await press(view, 'Go on');
+    expect(sendIds(w)).toHaveLength(1);
+    expect(requestIds(w)).toHaveLength(1);
+  });
+
+  it('a ferret that is over by the time its restart is done is told nothing, also when it is taken up again', async () => {
+    const w = world({ harness: 'codex', launchCount: 1 });
+    w.at.routes = {
+      [RESTART]: { restarted: [], queued: [{ id: 'f1', reason: 'blocked' }], skipped: [], failed: [] },
+      [SEND]: { ferret: 'f1', disposition: 'sent' },
+    };
+    const view = await show(w);
+    await w.signedIn(good({ signInCounter: 4 }));
+    await press(view, 'Restart and go on');
+    await w.ferretMoved({ harness: 'codex', launchCount: 2, finishedAt: LATER });
+    await settle();
+    expect(card(view)).toBeNull();
+    await w.ferretMoved({ harness: 'codex', launchCount: 2 });
+    await settle();
+    expect(sendIds(w)).toEqual([]);
+  });
+
   it('a press after a reload speaks of the recovery that holds now, not of the one before it', async () => {
     const w = world({ harness: 'codex', launchCount: 1 });
     noteClientDaemon(w.client, 'one-computer');
