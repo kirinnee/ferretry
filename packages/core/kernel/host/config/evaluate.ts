@@ -37,6 +37,9 @@ export const ABSENT_CONFIG_ETAG = 'absent';
  * compared with, stays {@link ABSENT_CONFIG_ETAG}), and one fixed word for every removal let a "yes" given to one shown
  * sentence confirm a later removal of a file that said something else by then. So it is made of what the removal would
  * end: the text in effect, and the very sentences a person is shown.
+ *
+ * THE SENTENCES ARE PART OF THE DIGEST: changing the words a plugin says for a held removal gives it a new etag, so a removal
+ * held across that update is raised again (its old Request closes, an Allow with the old etag is refused as changed).
  */
 const heldRemovalEtag = (digest: (text: string) => string, text: string, sentences: readonly string[]): string =>
   `${ABSENT_CONFIG_ETAG}:${digest(JSON.stringify([text, sentences]))}`;

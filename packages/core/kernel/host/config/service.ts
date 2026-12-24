@@ -467,9 +467,9 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
           fix: typeof note === 'string' ? 'save it without this key' : note.fix,
         })),
       };
-    } catch (error) {
+    } catch {
       // A rule that stops working must not do so silently: the save goes on unjudged by it, and this says so.
-      log.warn(`config ${path}: the def's \`refuses\` failed (${error instanceof Error ? error.name : 'error'}); this save was not judged by it`);
+      log.warn(`config ${path}: the def's \`refuses\` failed; this save was not judged by it`);
       return undefined;
     }
   };

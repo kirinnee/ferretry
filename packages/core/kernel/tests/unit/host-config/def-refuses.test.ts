@@ -85,7 +85,7 @@ describe('config files: a def that refuses a save', () => {
   test('a judgement that throws refuses nothing, and says so in the log', async () => {
     const h = make();
     expect((await h.files.write('things', def, 'explodes', 'cap: 5\n')).kind).toBe('applied');
-    expect(h.log.lines.join('\n')).toContain('the def\'s `refuses` failed (Error); this save was not judged by it');
+    expect(h.log.lines.join('\n')).toContain('the def\'s `refuses` failed; this save was not judged by it');
     expect(h.log.lines.join('\n')).not.toContain('boom');
   });
 
