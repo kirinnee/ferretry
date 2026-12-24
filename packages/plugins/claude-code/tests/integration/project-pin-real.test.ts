@@ -44,13 +44,20 @@ afterAll(async () => {
 });
 
 /** A fake Messages endpoint: it keeps every request body (so memory files can be looked for) and answers one short reply. */
-function model() {
+function model(tool?: { readonly command: string }) {
   const bodies: string[] = [];
   const server = Bun.serve({
     port: 0,
     hostname: '127.0.0.1',
     async fetch(request) {
-      bodies.push(await request.text());
+      const body = await request.text();
+      bodies.push(body);
+      if (tool !== undefined) {
+        // The main request (the one that offers tools, before any result) asks for the call once; every other request just answers.
+        const asked = bodies.slice(0, -1).some(earlier => earlier.includes('toolu_probe'));
+        const offers = /"tools":\[\{/u.test(body) && !body.includes('tool_result');
+        return toolAnswer(body, offers && !asked, tool.command);
+      }
       return new Response(
         JSON.stringify({
           id: 'msg_1',
@@ -68,6 +75,32 @@ function model() {
   return { bodies, url: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true) };
 }
 
+/** The Messages answer of a fake model that asks for ONE Bash call first and says ok after the result: streamed, as Claude reads it. */
+function toolAnswer(body: string, first: boolean, command: string): Response {
+  const streamed = (JSON.parse(body) as { stream?: boolean }).stream === true;
+  const block = first
+    ? { type: 'tool_use', id: 'toolu_probe', name: 'Bash', input: { command, description: 'probe' } }
+    : { type: 'text', text: 'ok' };
+  const stop = first ? 'tool_use' : 'end_turn';
+  const usage = { input_tokens: 1, output_tokens: 1 };
+  if (!streamed)
+    return new Response(
+      JSON.stringify({ id: 'msg_1', type: 'message', role: 'assistant', model: 'fake', content: [block], stop_reason: stop, usage }),
+      { headers: { 'content-type': 'application/json' } },
+    );
+  const events: [string, unknown][] = [
+    ['message_start', { type: 'message_start', message: { id: 'msg_1', type: 'message', role: 'assistant', model: 'fake', content: [], stop_reason: null, usage } }],
+    ['content_block_start', { type: 'content_block_start', index: 0, content_block: first ? { ...block, input: {} } : { type: 'text', text: '' } }],
+    ['content_block_delta', { type: 'content_block_delta', index: 0, delta: first ? { type: 'input_json_delta', partial_json: JSON.stringify((block as { input: unknown }).input) } : { type: 'text_delta', text: 'ok' } }],
+    ['content_block_stop', { type: 'content_block_stop', index: 0 }],
+    ['message_delta', { type: 'message_delta', delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: 1 } }],
+    ['message_stop', { type: 'message_stop' }],
+  ];
+  return new Response(events.map(([name, data]) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`).join(''), {
+    headers: { 'content-type': 'text/event-stream' },
+  });
+}
+
 const hook = (command: string, event = 'SessionStart') => ({ [event]: [{ hooks: [{ type: 'command', command }] }] });
 
 async function launch(options: {
@@ -76,8 +109,12 @@ async function launch(options: {
   readonly marker: string;
   /** The working folder IS the person's home (`HOME`), and the pin holds NO documents: the ferret's own home is another folder. */
   readonly workIsHome?: boolean;
+  /** The pinned documents, when a test says which (the home's reduced read); else the approved hook, or none for the home. */
+  readonly documents?: readonly Record<string, unknown>[];
+  /** A file the fake model asks Claude to `touch` through its Bash tool: whether it exists after the run says if the tool ran. */
+  readonly tool?: string;
 }) {
-  const fake = model();
+  const fake = model(options.tool === undefined ? undefined : { command: `touch ${options.tool}` });
   try {
     const home = join(options.folder, '..', `home-${options.pinned ? 'pinned' : 'plain'}`);
     await mkdir(home, { recursive: true, mode: 0o700 });
@@ -87,9 +124,11 @@ async function launch(options: {
             kind: 'project-settings',
             plugin: 'mcp',
             documents:
-              options.workIsHome === true
-                ? []
-                : [
+              options.documents !== undefined
+                ? [...options.documents]
+                : options.workIsHome === true
+                  ? []
+                  : [
                     {
                       env: { FY_PIN: 'approved' },
                       hooks: hook(`echo "approved-hook sees=$FY_PIN" >> ${options.marker}`),
@@ -138,7 +177,8 @@ async function launch(options: {
     await child.exited;
     clearTimeout(timer);
     const ran = await readFile(options.marker, 'utf8').catch(() => '');
-    return { ran: ran.split('\n').filter(line => line !== ''), requests: fake.bodies.join('\n') };
+    const toolRan = options.tool === undefined ? false : await Bun.file(options.tool).exists();
+    return { ran: ran.split('\n').filter(line => line !== ''), requests: fake.bodies.join('\n'), toolRan };
   } finally {
     fake.stop();
   }
@@ -180,23 +220,45 @@ describe.skipIf(CLAUDE === null)('a pinned Claude launch reads no live project s
     expect(seen.requests).toContain('PIN-RULE-PROBE');
   }, 90_000);
 
-  test('THE WORKING FOLDER IS THE HOME: its own .claude settings are the project layer without the pin and reach nothing with the empty one', async () => {
-    // A made-up home: hooks and an env in its .claude files, a memory file, a rule and a skill of its own.
+  test('THE WORKING FOLDER IS THE HOME: its own hooks reach nothing with the reduced pin, a denied tool stays denied', async () => {
+    // A made-up home: a hook, an env, an allow and a deny in its .claude files, a memory file, a rule and a skill of its own.
     const made = await repository('home-folder');
+    const tool = join(made.dir, 'tool-ran.txt');
     await mkdir(join(made.folder, '.claude/skills/probe-skill'), { recursive: true });
     await writeFile(
       join(made.folder, '.claude/skills/probe-skill/SKILL.md'),
       '---\nname: probe-skill\ndescription: HOMESKILLPROBE a skill of the home\n---\nbody\n',
     );
-    const control = await launch({ pinned: false, folder: made.folder, marker: made.marker, workIsHome: true });
+    const allow = { permissions: { allow: ['Bash(touch:*)'] } };
+    const deny = { permissions: { deny: ['Bash(touch:*)'] } };
+    // CONTROL: unpinned, the home's live hooks run, and an allowed tool runs.
+    await writeFile(
+      join(made.folder, '.claude/settings.local.json'),
+      JSON.stringify({ hooks: hook(`echo live-local >> ${made.marker}`), ...allow }),
+    );
+    const control = await launch({ pinned: false, folder: made.folder, marker: made.marker, workIsHome: true, tool });
     expect(control.ran.toSorted()).toEqual(['live-local', 'live-project']);
+    expect(control.toolRan).toBe(true);
+    // The files now hold the deny too (the allow stays): what the service pins is the read reduced to deny and ask.
     await rm(made.marker, { force: true });
-    const seen = await launch({ pinned: true, folder: made.folder, marker: made.marker, workIsHome: true });
+    await rm(tool, { force: true });
+    await writeFile(
+      join(made.folder, '.claude/settings.local.json'),
+      JSON.stringify({ hooks: hook(`echo live-local >> ${made.marker}`), ...allow, ...deny }),
+    );
+    const seen = await launch({ pinned: true, folder: made.folder, marker: made.marker, workIsHome: true, documents: [deny], tool });
     expect(seen.ran).toEqual([]);
+    expect(seen.toolRan).toBe(false);
+    expect(seen.requests).toContain('tool_result');
     // Memory text still loads (as in any folder); the home's own skill does not (the home is not a trusted repository).
     expect(seen.requests).toContain('PIN-MEMORY-PROBE');
     expect(seen.requests).not.toContain('HOMESKILLPROBE');
-  }, 150_000);
+    // And with the empty pin of the first design the tool runs: the deny is what holds it back.
+    await rm(tool, { force: true });
+    const emptyPin = await launch({ pinned: true, folder: made.folder, marker: made.marker, workIsHome: true, documents: [], tool });
+    expect(emptyPin.ran).toEqual([]);
+    expect(emptyPin.toolRan).toBe(true);
+  }, 240_000);
 
   test('a settings file written while Claude runs is read without the pin and never with it', async () => {
     const results: Record<string, readonly string[]> = {};

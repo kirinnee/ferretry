@@ -3,12 +3,13 @@ import type { KernelPorts, RootHandle, RootIdentity } from '@ferretry/kernel/con
 import { userInfo } from 'node:os';
 
 /**
- * Whether a folder IS the home folder of the user the daemon runs as, and holds no git checkout at all (docs/repo-trust.md ›
+ * Whether a folder IS the home folder the daemon has (`userInfo().homedir`), and holds no git checkout at all (docs/repo-trust.md ›
  * Your own home folder). Only a certain yes is a `true`: every doubt, error and odd shape is `false`, so the ordinary approval
  * decides.
  *
- * - The home is the account database's (`userInfo().homedir`, the passwd entry of the running user), never `$HOME` or a spelling a
- *   caller offers.
+ * - The home is `userInfo().homedir`, which on Bun takes `$HOME` BEFORE the account database (measured on 1.4.4), so it is the
+ *   daemon's own idea of home, not strictly the passwd entry. A wrong yes is harmless: an own-home start gets LESS than an approval
+ *   would give (the deny and ask rules alone, nothing that runs or allows). No spelling a caller offers counts: only the identity.
  * - The folder is the home by IDENTITY: the same device and inode as the home, and itself no link anywhere in its path (its parent's
  *   real path is the parent as given and the folder's own leaf is a directory, not a link), so a link to the home is not the
  *   home. Each is looked at as a name inside its PARENT, through a read-only root scoped to that parent (`roots`): a root names

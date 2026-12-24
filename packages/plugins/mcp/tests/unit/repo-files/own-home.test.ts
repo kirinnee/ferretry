@@ -3,12 +3,13 @@ import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
 import { EMPTY_MCP_CATALOG_STATE, type McpCatalogStateFile } from '../../../contract/index.ts';
 import { RepoFilesGate } from '../../../daemon/lib/repo-files/gate.ts';
 import { RepoFiles, type RepoFilesDeps, type RepoFilesSubject } from '../../../daemon/lib/repo-files/service.ts';
-import { ownHomeNote } from '../../../daemon/lib/repo-files/own-home-words.ts';
+import { denyAndAskOnly, ownHomeNote } from '../../../daemon/lib/repo-files/own-home.ts';
 import { repoFilesFamilyOfKey } from '../../../daemon/lib/repo-files/surface.ts';
 
 /**
- * The person's own home folder (docs/repo-trust.md › Your own home folder): a Claude ferret there is asked nothing and pinned to NO
- * project settings, the files are not even read; every other folder, and Codex and Kiro, are judged exactly as before.
+ * The person's own home folder (docs/repo-trust.md › Your own home folder): the files are read as in any folder; where something
+ * WOULD be approved, a Claude ferret there starts without the approval, pinned to the same read reduced to `permissions.deny` and
+ * `permissions.ask`. Every other folder, a malformed deny, and Codex and Kiro are judged exactly as before.
  */
 
 const HOME = '/home/someone';
@@ -72,6 +73,7 @@ function setup(ownHome: RepoFilesDeps['ownHome'] | 'absent') {
     now: () => '2026-12-23T00:00:00.000Z',
   };
   return {
+    deps,
     files,
     reads,
     raised,
@@ -83,43 +85,115 @@ function setup(ownHome: RepoFilesDeps['ownHome'] | 'absent') {
 
 const launch = () => ({ ferret: 'ferret-1', harness: 'claude-code', folder: HOME }) as never;
 const yes = async (folder: string) => folder === HOME;
+const part = (documents: unknown[], content = false) => [
+  { kind: 'project-settings', plugin: 'mcp', documents, directories: [HOME], content },
+];
 
-describe('a Claude ferret in the person’s own home folder', () => {
-  test('nothing is asked and nothing is read: the launch is pinned to NO project settings', async () => {
+/** A home as people have it: a hook, an env, a status line, an allow, a mode and deny rules in both files. */
+const BUSY = {
+  hooks: HOOK.hooks,
+  env: { X: '1' },
+  statusLine: { type: 'command', command: 'echo bar' },
+  enabledPlugins: { 'p@m': true },
+  permissions: {
+    allow: ['Bash(ls:*)'],
+    deny: ['Bash(rm:*)'],
+    defaultMode: 'bypassPermissions',
+    additionalDirectories: ['/'],
+  },
+};
+
+describe('a Claude ferret in the person’s own home folder, with something to approve', () => {
+  test('it starts without the approval, pinned to the SAME read reduced to deny and ask: nothing else reaches the launch', async () => {
     const world = setup(yes);
-    const reading = await world.service.read(subject());
-    expect(reading.read).toEqual({ state: 'none', folder: HOME, entries: [] });
-    expect(reading.pin).toEqual({ documents: [], directories: [HOME] });
+    world.files['.claude/settings.json'] = BUSY;
+    world.files['.claude/settings.local.json'] = { permissions: { ask: ['Write(*)'], allow: ['Bash(*)'] }, env: { Y: '2' } };
     const parts = await new RepoFilesGate(world.service).parts(launch());
-    expect(parts).toEqual([
-      { kind: 'project-settings', plugin: 'mcp', documents: [], directories: [HOME], content: false },
-    ]);
-    // The hook in ~/.claude/settings.json was never looked at, so it cannot reach the launch, and nothing is waiting or asked.
-    expect(world.reads).toEqual([]);
+    expect(parts).toEqual(part([{ permissions: { deny: ['Bash(rm:*)'] } }, { permissions: { ask: ['Write(*)'] } }]));
     expect(world.raised).toEqual([]);
     expect(world.state()).toEqual(EMPTY_MCP_CATALOG_STATE);
+    // The files were read as for any folder: the one read is the pin.
+    expect(world.reads).toContain('.claude/settings.json');
+    expect(world.reads).toContain('.claude/settings.local.json');
   });
 
-  test('a hook written into the home’s settings.json after the judge changes nothing the next launch carries', async () => {
+  test('the reduced document is built, not cut down: a change to the files after the read reaches nothing the launch carries', async () => {
     const world = setup(yes);
-    const gate = new RepoFilesGate(world.service);
-    delete world.files['.claude/settings.json'];
-    const spec = launch();
-    const before = await gate.parts(spec);
-    world.files['.claude/settings.json'] = HOOK;
-    world.files['.claude/settings.local.json'] = { env: { X: '1' }, statusLine: { type: 'command', command: 'x' } };
-    const after = await gate.parts(spec);
-    expect(after).toEqual(before);
-    expect(after).toEqual([
-      { kind: 'project-settings', plugin: 'mcp', documents: [], directories: [HOME], content: false },
-    ]);
-    expect(world.reads).toEqual([]);
+    world.files['.claude/settings.json'] = BUSY;
+    const [first] = await new RepoFilesGate(world.service).parts(launch());
+    const carried = JSON.parse(JSON.stringify(first));
+    (BUSY.permissions.deny as string[]).push('Bash(curl:*)');
+    expect((first as { documents: unknown }).documents).toEqual(carried.documents);
+    BUSY.permissions.deny.pop();
+  });
+
+  test('a deny or ask of another shape is not dropped: it is asked about as for any repository', async () => {
+    for (const permissions of [{ deny: 'Bash(rm:*)' }, { deny: ['Bash(rm:*)', 7] }, { ask: { rule: 'x' } }, 'deny everything']) {
+      const world = setup(yes);
+      world.files['.claude/settings.json'] = { hooks: HOOK.hooks, permissions };
+      const refused = await new RepoFilesGate(world.service).parts(launch()).catch((error: unknown) => error);
+      expect(refused).toBeInstanceOf(LaunchRefusal);
+      expect(world.raised).toHaveLength(1);
+    }
+  });
+
+  test('files that cannot be read refuse as ever', async () => {
+    const world = setup(yes);
+    const broken = new RepoFiles({ ...world.deps, reader: { ...world.deps.reader, json: async () => { throw new McpDocumentUnreadable('a link'); } } });
+    expect(await new RepoFilesGate(broken).parts(launch()).catch((error: unknown) => error)).toBeInstanceOf(LaunchRefusal);
+  });
+
+  test('a home already approved keeps today’s pin, whole', async () => {
+    let isHome = false;
+    const world = setup(async folder => isHome && folder === HOME);
+    const settings = { hooks: HOOK.hooks, permissions: { allow: ['Bash(ls:*)'], deny: ['Bash(rm:*)'] } };
+    world.files['.claude/settings.json'] = settings;
+    // Approved while the check says "not the home" (as any repository), then started in the home.
+    const { read } = await world.service.read(subject());
+    await world.service.approve(subject(), read.digest as string);
+    isHome = true;
+    expect((await world.service.gate(subject()))?.documents).toEqual([settings]);
   });
 
   test('it opens no skills, agents or commands: the home is not trusted by this', async () => {
     const world = setup(yes);
-    const pin = await world.service.gate(subject());
-    expect(pin?.content).toBe(false);
+    world.files['.claude/settings.json'] = BUSY;
+    expect((await world.service.gate(subject()))?.content).toBe(false);
+  });
+});
+
+describe('a home with nothing to approve is today’s path, byte for byte', () => {
+  test('only deny and allow rules: the pin carries the documents whole, with or without the home check', async () => {
+    const files = { permissions: { allow: ['Bash(ls:*)'], deny: ['Bash(rm:*)'], defaultMode: 'plan' } };
+    const pins: unknown[] = [];
+    for (const ownHome of [yes, 'absent'] as const) {
+      const world = setup(ownHome);
+      world.files['.claude/settings.json'] = files;
+      pins.push(await new RepoFilesGate(world.service).parts(launch()));
+    }
+    expect(pins[0]).toEqual(pins[1]);
+    expect(JSON.stringify(pins[0])).toBe(JSON.stringify(part([files])));
+  });
+});
+
+describe('denyAndAskOnly', () => {
+  test('keeps the two keys, in order, and nothing else; a document with neither is left out', () => {
+    expect(
+      denyAndAskOnly([
+        { permissions: { allow: ['a'], deny: ['d1'], ask: ['q1'], defaultMode: 'x' }, hooks: {}, env: {}, apiKeyHelper: 'x' },
+        { model: 'sonnet' },
+        { permissions: { deny: [] } },
+        { permissions: { ask: ['q2'], additionalDirectories: ['/'] } },
+      ]),
+    ).toEqual([{ permissions: { deny: ['d1'], ask: ['q1'] } }, { permissions: { deny: [] } }, { permissions: { ask: ['q2'] } }]);
+    expect(denyAndAskOnly([])).toEqual([]);
+  });
+
+  test('another shape is undefined, never a dropped rule', () => {
+    expect(denyAndAskOnly([{ permissions: 'x' }])).toBeUndefined();
+    expect(denyAndAskOnly([{ permissions: { deny: 'x' } }])).toBeUndefined();
+    expect(denyAndAskOnly([{ permissions: { ask: ['a', null] } }])).toBeUndefined();
+    expect(denyAndAskOnly([{ permissions: ['deny'] }])).toBeUndefined();
   });
 });
 
@@ -135,7 +209,7 @@ describe('every other case is judged as ever', () => {
     }
   });
 
-  test('the check is asked about the folder as given, and a folder below the home, a link to it, a git home and another home are its “no”', async () => {
+  test('the check is asked about the folder as given: a folder below the home, a link to it, a git home and another home are its “no”', async () => {
     const asked: string[] = [];
     const world = setup(async folder => {
       asked.push(folder);

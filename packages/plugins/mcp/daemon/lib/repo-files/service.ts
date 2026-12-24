@@ -14,8 +14,9 @@
  * read being the last act before the launch goes on; what stays open is the window after it (docs/repo-trust.md).
  *
  * THE PERSON'S OWN HOME is the one folder whose `.claude` files are not a repository's: a Claude ferret working in the home folder of
- * the user the daemon runs as (by identity, with no git checkout in or above it) is pinned to NO project settings and asked
- * nothing; Codex and Kiro read those files themselves and are judged as ever (docs/repo-trust.md › Your own home folder).
+ * the user the daemon runs as (by identity, with no git checkout in or above it) that has something to approve starts without the
+ * approval, pinned to what it read reduced to `permissions.deny` and `permissions.ask`; Codex and Kiro read those files themselves
+ * and are judged as ever (docs/repo-trust.md › Your own home folder).
  *
  * A start that is refused is never dropped silently: the refusal names every file, the owner gets an agenda ask about the ferret
  * that shows each command in full, and the ferret is remembered (`waiting`) so the approval starts it again by itself.
@@ -38,7 +39,7 @@ import {
 import { type RepoFacts, repoIdentity } from '../catalog/repo-identity.ts';
 import { coversOf } from '../catalog/trust.ts';
 import { McpDocumentUnreadable, McpInventoryRefusal } from '../inventory/service.ts';
-import { ownHomeNote } from './own-home-words.ts';
+import { denyAndAskOnly, ownHomeNote } from './own-home.ts';
 import {
   baselineOf,
   CLAUDE_SETTINGS_SOURCES,
@@ -108,9 +109,9 @@ export interface RepoFilesDeps {
   /** What git says about a folder (`gitRepoFacts`). */
   facts(root: string): Promise<RepoFacts>;
   /**
-   * Whether a folder is, with certainty, the home folder of the user the daemon runs as, with no git checkout in or above it
-   * (`../../adapters/own-home.ts`). Absent, a throw and any doubt: no. A Claude ferret in such a folder is not asked about its
-   * own user settings (docs/repo-trust.md › Your own home folder).
+   * Whether a folder is, with certainty, the daemon's own home folder (`../../adapters/own-home.ts`: by identity, no link, no git
+   * checkout in or above it). Absent, a throw and any doubt: no. A Claude ferret in such a folder is not asked, and starts pinned to
+   * the deny and ask rules alone (docs/repo-trust.md › Your own home folder).
    */
   ownHome?(folder: string): Promise<boolean>;
   /** The GitHub organizations the owner trusts (the MCP allowlist): an approval of an organization counts only while it is listed. */
@@ -195,10 +196,6 @@ export class RepoFiles {
     const family = this.deps.family(subject.harness);
     const folder = subject.folder;
     if (family === undefined) return { read: { state: NOTHING, folder, entries: [] }, raw: [] };
-    // The person's own home: for Claude those files are their user settings, not a repository's. Nothing of them is read, and the
-    // launch is pinned to NO project settings (docs/repo-trust.md › Your own home folder). Codex and Kiro read them themselves.
-    if (family === 'claude' && (await this.#isOwnHome(folder)))
-      return { read: { state: NOTHING, folder, entries: [] }, raw: [], pin: { documents: [], directories: [folder] } };
     const facts = await this.deps.facts(folder.replace(/\/+$/u, ''));
     let found: { entries: readonly RepoFileEntry[]; pin?: RepoFilesPin };
     try {
@@ -235,6 +232,13 @@ export class RepoFiles {
     const shown = await this.#masked(raw);
     if (approvals.some(approval => approval.digest === digest))
       return { read: { state: 'approved', folder, entries: shown, digest }, key, raw, ...pinned };
+    // The person's own home, Claude Code: something there WOULD be approved, but those files are their own user settings. It starts
+    // without the approval, pinned to the SAME read reduced to `permissions.deny` and `permissions.ask` (docs/repo-trust.md ›
+    // Your own home folder): nothing of it can run or allow, and nothing that took a permission away is lost. A deny or ask of another
+    // shape is not dropped: it is asked about as for any repository. An approved or empty home never gets here (today's path).
+    const reduced =
+      family === 'claude' && found.pin !== undefined ? await this.#ownHomeReduced(folder, found.pin) : undefined;
+    if (reduced !== undefined) return { read: { state: NOTHING, folder, entries: [] }, raw: [], pin: reduced };
     const latest = approvals.at(-1);
     // Codex and Kiro in the person's own home are asked as ever, and told why (their own settings; these programs read them by themselves).
     const note = await this.#homeNote(family, folder);
@@ -271,6 +275,12 @@ export class RepoFiles {
       raw,
       ...pinned,
     };
+  }
+
+  /** The pin of an own-home launch: the one read, reduced to deny and ask; `undefined` when it is not the own home or cannot be reduced. */
+  async #ownHomeReduced(folder: string, pin: RepoFilesPin): Promise<RepoFilesPin | undefined> {
+    const documents = denyAndAskOnly(pin.documents);
+    return documents !== undefined && (await this.#isOwnHome(folder)) ? { ...pin, documents } : undefined;
   }
 
   /** The sentence that says why Codex or Kiro ask in the person's own home folder (leading space), or nothing. */

@@ -90,17 +90,22 @@ started_). What stays open is stated as a gap below.
 ## Your own home folder
 
 A Claude Code ferret whose folder is **your own home folder** is not asked about `~/.claude/settings.json`: those are your user
-settings, not a repository's. Its launch is pinned to **no project settings at all** (nothing of those files is read, so a hook
-or a variable added later reaches nothing), and `CLAUDE.md` and rules still load as in any folder. **Your own settings are not
-applied there**, so a ferret in your home folder runs without your hooks and status line; import what you want in Ferretry. It
-counts only when the folder is, by device and inode, the home the account database gives the user the daemon runs as, with no
-link in its path and no git checkout in or above it (git must say so; a git that cannot be asked is a no). A folder below home,
+settings, not a repository's. The files are read as in any folder. With nothing to approve (or an approval already given) the start
+is as ever. Where something WOULD be approved (a hook, a variable, a status line), the ferret starts without the approval, pinned to
+the very same read reduced to `permissions.deny` and `permissions.ask` and nothing else: no `allow`, mode, directories, env, hooks,
+status line, helpers or plugins, so nothing of the home's own files runs or allows more, and what took a permission away is kept. The
+reduced document is built from those two keys, and a `deny` or `ask` that is not an array of strings is not dropped: it is asked
+about as for any repository. `CLAUDE.md` and rules still load as in any folder. **Your own settings are not applied there**, so a
+ferret in your home folder runs without your hooks and status line; import what you want in Ferretry. It counts only when the folder
+is, by device and inode, the home the daemon has (Bun's `userInfo().homedir` takes `$HOME` before the account database, so this
+is the daemon's idea of home; a wrong yes starts with less than an approval would give), with no link in its path and no git
+checkout in or above it (git must say so; a git that cannot be asked is a no). A folder below home,
 a link to it, a home that is a checkout (a dotfiles repository), another user's home and a home that cannot be identified are
 judged as any repository. **Codex and Kiro are not covered**: Codex reads `~/.codex/rules` itself with no way to turn it off,
 and Kiro reads `~/.kiro` as its workspace, so they ask as before, and the ask says why: _This is your home folder, so these are your own Codex settings. Codex reads them by
 itself and Ferretry cannot leave them out_ (Kiro the same, with its name). The sentence ends the read's one line, so the refusal, the
-panel and the ask can all carry it, and it is never said for a repository, a dotfiles checkout or a home that is not sure. Trust is unchanged: the home opens no skills, agents or commands,
-and `~/.mcp.json` stays under its own server approval.
+panel and the ask can all carry it, and it is never said for a repository, a dotfiles checkout or a home that is not sure. Trust is unchanged: the home opens no skills, agents or commands
+until a server of `~/.mcp.json` is approved there, as in any folder; `~/.mcp.json` stays under its own server approval.
 
 ## What a repository loads, and when
 
