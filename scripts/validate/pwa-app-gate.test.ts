@@ -64,6 +64,16 @@ function repositoryWithMain() {
   return { directory, onMain, offMain };
 }
 
+/** A repository with the given lightweight tags, to stand for the remote of git ls-remote --tags. */
+function tagsRepo(tags: string[]): string {
+  const directory = mkdtempSync(join(tmpdir(), 'pwa-app-gate-remote-'));
+  scratch.push(directory);
+  git(directory, 'init', '-q');
+  git(directory, 'commit', '-q', '--allow-empty', '-m', 'one');
+  for (const name of tags) git(directory, 'tag', name);
+  return directory;
+}
+
 function run(script: string, args: string[], env: Record<string, string>, ghDirectory: string, cwd: string) {
   const output = join(ghDirectory, 'out');
   writeFileSync(output, '');
@@ -89,10 +99,11 @@ function run(script: string, args: string[], env: Record<string, string>, ghDire
 
 describe('the way in: a push to the preview ref', () => {
   const preview = { GITHUB_REF: 'refs/heads/rebuild/preview', GITHUB_REF_NAME: 'rebuild/preview' };
+  const withTags = (...tags: string[]) => ({ ...preview, FY_REMOTE_URL: tagsRepo(tags) });
 
-  test('deploys while no stable release of major 5 exists (a 4.x release does not count)', () => {
+  test('deploys while no stable release of major 5 exists (a 4.x release and tag do not count)', () => {
     const gh = fakeGh({ 'releases.txt': 'v4.297.4\nv4.297.3\n' });
-    const result = run(GATE, [], preview, gh, gh);
+    const result = run(GATE, [], withTags('v4.297.4', 'v4.298.0'), gh, gh);
     expect(result.status).toBe(0);
     expect(result.written).toEqual({ mode: 'preview', go: 'true' });
   });
@@ -100,16 +111,40 @@ describe('the way in: a push to the preview ref', () => {
   test('deploys nothing, and stays green, once a stable release of major 5 or higher exists', () => {
     for (const newest of ['v5.0.0', 'v5.2.1', 'v6.0.0']) {
       const gh = fakeGh({ 'releases.txt': `${newest}\nv4.297.4\n` });
-      const result = run(GATE, [], preview, gh, gh);
+      const result = run(GATE, [], withTags(), gh, gh);
       expect(result.status).toBe(0);
       expect(result.written).toEqual({ mode: 'preview', go: 'false' });
       expect(result.text).toContain(`release ${newest}`);
     }
   });
 
+  test('THE PREVIEW ENDS WITH THE TAG: a stable tag of major 5 or higher and NO public release yet deploys nothing, green, with the reason', () => {
+    for (const tag of ['v5.0.0', 'v5.3.2', 'v6.0.0']) {
+      const gh = fakeGh({ 'releases.txt': 'v4.297.4\n' });
+      const result = run(GATE, [], withTags(tag, 'v4.297.4'), gh, gh);
+      expect(result.status).toBe(0);
+      expect(result.written).toEqual({ mode: 'preview', go: 'false' });
+      expect(result.text).toContain(`the tag ${tag}`);
+    }
+  });
+
+  test('a release candidate tag or a 4.x tag does not end the preview', () => {
+    const gh = fakeGh({ 'releases.txt': '' });
+    const result = run(GATE, [], withTags('v5.0.0-rc.1', 'v4.298.0', 'v5-preview'), gh, gh);
+    expect(result.written).toEqual({ mode: 'preview', go: 'true' });
+  });
+
+  test('is RED when the tags cannot be read: no deploy on a guess', () => {
+    const gh = fakeGh({ 'releases.txt': '' });
+    const result = run(GATE, [], { ...preview, FY_REMOTE_URL: join(gh, 'no-such-repository') }, gh, gh);
+    expect(result.status).toBe(1);
+    expect(result.written.go).toBeUndefined();
+    expect(result.text).toContain('could not read the tags');
+  });
+
   test('is RED when GitHub cannot be read: no deploy on a guess', () => {
     const gh = fakeGh({ 'releases.fail': '' });
-    const result = run(GATE, [], preview, gh, gh);
+    const result = run(GATE, [], withTags(), gh, gh);
     expect(result.status).toBe(1);
     expect(result.written.go).toBeUndefined();
     expect(result.text).toContain('could not read the releases');
@@ -165,12 +200,31 @@ describe('the way in: a release tag', () => {
 });
 
 describe('waiting for a release to be public with all its files', () => {
-  const release = (extra: Record<string, unknown> = {}, names = ['checksums.txt', 'install.sh', 'fy_linux_amd64']) =>
-    JSON.stringify({ draft: false, prerelease: false, assets: names.map(name => ({ name })), ...extra });
-  const checksums = 'aaaa  fy_linux_amd64\nbbbb  install.sh\n';
+  const ARCHIVES = [
+    'fy_darwin_arm64.tar.gz',
+    'fy_linux_amd64.tar.gz',
+    'fy_linux_arm64.tar.gz',
+    'fy_5.0.0_linux_amd64.deb',
+    'fy_5.0.0_linux_amd64.rpm',
+  ];
+  const hex = 'a'.repeat(64);
+  const sums = (names: string[]) => names.map(name => `${hex}  ${name}\n`).join('');
+  const asset = (name: string, extra: Record<string, unknown> = {}) => ({
+    name,
+    state: 'uploaded',
+    size: 100,
+    ...extra,
+  });
+  const release = (
+    extra: Record<string, unknown> = {},
+    assets = [...ARCHIVES, 'checksums.txt', 'install.sh'].map(name => asset(name)),
+  ) => JSON.stringify({ draft: false, prerelease: false, assets, ...extra });
+  const checksums = sums(ARCHIVES);
   const now = { FY_RELEASE_WAIT_SECONDS: '0', FY_RELEASE_POLL_SECONDS: '0' };
+  const names = (...skip: string[]) =>
+    [...ARCHIVES, 'checksums.txt', 'install.sh'].filter(name => !skip.includes(name));
 
-  test('a public release with every file passes', () => {
+  test('a public release with every file passes, with no .sig (the signature is not waited for)', () => {
     const gh = fakeGh({ 'release.json': release(), 'checksums.txt': checksums });
     expect(run(PUBLIC, ['v5.0.0'], now, gh, gh).status).toBe(0);
   });
@@ -184,13 +238,68 @@ describe('waiting for a release to be public with all its files', () => {
     ],
     [
       'a missing install.sh',
-      { 'release.json': release({}, ['checksums.txt', 'fy_linux_amd64']), 'checksums.txt': checksums },
-      'install.sh is not an asset yet',
+      {
+        'release.json': release(
+          {},
+          names('install.sh').map(name => asset(name)),
+        ),
+        'checksums.txt': checksums,
+      },
+      'install.sh is not an uploaded, non-empty asset yet',
+    ],
+    [
+      'an asset still being uploaded (state "starter")',
+      {
+        'release.json': release(
+          {},
+          names().map(name => asset(name, name === 'install.sh' ? { state: 'starter' } : {})),
+        ),
+        'checksums.txt': checksums,
+      },
+      'install.sh is not an uploaded, non-empty asset yet',
+    ],
+    [
+      'an asset of size 0',
+      {
+        'release.json': release(
+          {},
+          names().map(name => asset(name, name === 'fy_linux_amd64.tar.gz' ? { size: 0 } : {})),
+        ),
+        'checksums.txt': checksums,
+      },
+      'fy_linux_amd64.tar.gz (named in checksums.txt) is not an uploaded, non-empty asset yet',
     ],
     [
       'a file checksums.txt names that is not there',
-      { 'release.json': release({}, ['checksums.txt', 'install.sh']), 'checksums.txt': checksums },
-      'fy_linux_amd64 (named in checksums.txt) is not an asset yet',
+      {
+        'release.json': release(
+          {},
+          names('fy_linux_arm64.tar.gz').map(name => asset(name)),
+        ),
+        'checksums.txt': checksums,
+      },
+      'fy_linux_arm64.tar.gz (named in checksums.txt) is not an uploaded, non-empty asset yet',
+    ],
+    ['an EMPTY checksums.txt', { 'release.json': release(), 'checksums.txt': '' }, 'checksums.txt is empty'],
+    [
+      'a CUT-OFF checksums.txt (the last line ends in the middle of the hash)',
+      { 'release.json': release(), 'checksums.txt': `${checksums}${'b'.repeat(20)}` },
+      'checksums.txt has a line that is not a checksum and a name',
+    ],
+    [
+      'a checksums.txt that is not hex',
+      { 'release.json': release(), 'checksums.txt': checksums.replace(hex, 'z'.repeat(64)) },
+      'checksums.txt has a line that is not a checksum and a name',
+    ],
+    [
+      'a checksums.txt that names no archive of one platform',
+      { 'release.json': release(), 'checksums.txt': sums(ARCHIVES.filter(name => name !== 'fy_darwin_arm64.tar.gz')) },
+      'checksums.txt does not name fy_darwin_arm64.tar.gz',
+    ],
+    [
+      'a checksums.txt with no .rpm',
+      { 'release.json': release(), 'checksums.txt': sums(ARCHIVES.filter(name => !name.endsWith('.rpm'))) },
+      'checksums.txt names no .rpm package',
     ],
     ['a release that does not exist yet', { 'release.err': 'gh: Not Found (HTTP 404)' }, 'does not exist yet'],
   ])('%s ends red once the wait is over', (_name, files, reason) => {
@@ -200,21 +309,52 @@ describe('waiting for a release to be public with all its files', () => {
     expect(result.text).toContain(reason);
   });
 
-  test('a release without a .sig is public: the signature is not waited for', () => {
-    const gh = fakeGh({ 'release.json': release(), 'checksums.txt': checksums });
-    expect(run(PUBLIC, ['v5.0.0'], now, gh, gh).status).toBe(0);
-  });
-
-  test('one bad answer from GitHub does not end the run: it asks again and then passes', () => {
-    const gh = fakeGh({ 'release.json': release(), 'checksums.txt': checksums, flaky: '' });
-    // The first call fails once (HTTP 502), the second answers.
+  test('a release whose files arrive later is waited for and then passes', () => {
+    const gh = fakeGh({ 'release.json': release(), 'checksums.txt': '', slow: '' });
     writeFileSync(
       join(gh, 'gh'),
-      `#!/usr/bin/env bash\nd="$(dirname "$0")"\ncase "$*" in\n  *"/releases/tags/"*) if [[ -f $d/flaky ]]; then rm "$d/flaky"; echo "gh: Server Error (HTTP 502)" >&2; exit 1; fi; cat "$d/release.json" ;;\n  "release download"*) cat "$d/checksums.txt" ;;\n  *) exit 2 ;;\nesac\n`,
+      `#!/usr/bin/env bash\nd="$(dirname "$0")"\ncase "$*" in\n  *"/releases/tags/"*) cat "$d/release.json" ;;\n  "release download"*) if [[ -f $d/slow ]]; then rm "$d/slow"; : ; else cat "$d/full"; fi ;;\n  *) exit 2 ;;\nesac\n`,
     );
+    writeFileSync(join(gh, 'full'), checksums);
+    const result = run(PUBLIC, ['v5.0.0'], { FY_RELEASE_WAIT_SECONDS: '60', FY_RELEASE_POLL_SECONDS: '0' }, gh, gh);
+    expect(result.status).toBe(0);
+    expect(result.text).toContain('checksums.txt is empty');
+  });
+
+  const flaky = (first: string) => {
+    const gh = fakeGh({ 'release.json': release(), 'checksums.txt': checksums, flaky: '' });
+    writeFileSync(
+      join(gh, 'gh'),
+      `#!/usr/bin/env bash\nd="$(dirname "$0")"\ncase "$*" in\n  *"/releases/tags/"*) if [[ -f $d/flaky ]]; then rm "$d/flaky"; ${first}; fi; cat "$d/release.json" ;;\n  "release download"*) cat "$d/checksums.txt" ;;\n  *) exit 2 ;;\nesac\n`,
+    );
+    return gh;
+  };
+
+  test('one bad answer from GitHub (a 502) does not end the run: it asks again and then passes', () => {
+    const gh = flaky('echo "gh: Server Error (HTTP 502)" >&2; exit 1');
     const result = run(PUBLIC, ['v5.0.0'], { FY_RELEASE_WAIT_SECONDS: '60', FY_RELEASE_POLL_SECONDS: '0' }, gh, gh);
     expect(result.status).toBe(0);
     expect(result.text).toContain('asking again');
+  });
+
+  test('a 200 with BROKEN JSON once is asked again, never straight out', () => {
+    const gh = flaky('echo "<html>oops</html>"; exit 0');
+    const result = run(PUBLIC, ['v5.0.0'], { FY_RELEASE_WAIT_SECONDS: '60', FY_RELEASE_POLL_SECONDS: '0' }, gh, gh);
+    expect(result.status).toBe(0);
+    expect(result.text).toContain('asking again');
+  });
+
+  test('a 200 with BROKEN JSON for the whole bad window ends red', () => {
+    const gh = fakeGh({ 'release.json': '<html>oops</html>' });
+    const result = run(
+      PUBLIC,
+      ['v5.0.0'],
+      { FY_RELEASE_WAIT_SECONDS: '600', FY_RELEASE_POLL_SECONDS: '0', FY_RELEASE_BAD_SECONDS: '0' },
+      gh,
+      gh,
+    );
+    expect(result.status).toBe(1);
+    expect(result.text).toContain('not a release');
   });
 
   test('GitHub answering wrongly for the whole bad window ends red', () => {
@@ -229,10 +369,79 @@ describe('waiting for a release to be public with all its files', () => {
     expect(result.status).toBe(1);
     expect(result.text).toContain('GitHub did not answer');
   });
+
+  test('the platforms the script requires are the ones .goreleaser.yaml builds', () => {
+    const goreleaser = readFileSync(join(repository, '.goreleaser.yaml'), 'utf8');
+    expect(goreleaser).toContain("name_template: 'fy_{{ .Os }}_{{ .Arch }}'");
+    expect(goreleaser).toContain('formats: [tar.gz]');
+    expect(goreleaser).toContain('formats: [deb, rpm]');
+    expect(goreleaser).toMatch(/ignore:\n\s+- goos: darwin\n\s+goarch: amd64/u);
+    const script = readFileSync(PUBLIC, 'utf8');
+    expect(script).toContain('platform_archives=(fy_darwin_arm64.tar.gz fy_linux_amd64.tar.gz fy_linux_arm64.tar.gz)');
+  });
+});
+
+describe('is the live app already a newer release', () => {
+  const NEWER = join(repository, 'scripts/ci/pwa-live-is-newer-release.sh');
+  const live = (...tags: string[]) => {
+    const { directory } = repositoryWithMain();
+    const sha = git(directory, 'rev-parse', 'HEAD');
+    for (const name of tags) git(directory, 'tag', name);
+    return { directory, sha };
+  };
+  const check = (tags: string[], tag: string) => {
+    const { directory, sha } = live(...tags);
+    return Bun.spawnSync(['bash', NEWER, sha, tag], {
+      cwd: directory,
+      env: { PATH: process.env.PATH ?? '', HOME: directory, FY_APP_MAJOR: '5' },
+    });
+  };
+
+  test.each([
+    ['a higher version of the same major on the live commit', ['v5.1.0'], 'v5.0.0', 0],
+    ['a higher patch', ['v5.0.3'], 'v5.0.2', 0],
+    ['a LOWER version live: an older release is live, this one is newer', ['v5.0.0'], 'v5.1.0', 1],
+    ['the same version', ['v5.0.0'], 'v5.0.0', 1],
+    ['a higher release candidate', ['v5.2.0-rc.1'], 'v5.0.0', 1],
+    ['another major', ['v6.0.0'], 'v5.0.0', 1],
+    ['no tag at all on the live commit', [], 'v5.0.0', 1],
+    ['a tag run of another major', ['v5.1.0'], 'v4.9.9', 1],
+  ])('%s', (_name, tags, tag, status) => {
+    expect(check(tags, tag).exitCode).toBe(status);
+  });
 });
 
 describe('the scripts hold their promises', () => {
   test('both are committed executable', () => {
-    for (const path of [GATE, PUBLIC]) expect(Bun.spawnSync(['test', '-x', path]).exitCode).toBe(0);
+    for (const path of [GATE, PUBLIC, join(repository, 'scripts/ci/pwa-live-is-newer-release.sh')])
+      expect(Bun.spawnSync(['test', '-x', path]).exitCode).toBe(0);
+  });
+});
+
+// B's install lines read the tag the build was cut from: the variable the workflow sets on a release build is the one packages/app/vite.config.ts reads.
+describe('the app reads the release tag the workflow sets', () => {
+  const setByWorkflow = (workflow: string): string[] => {
+    const parsed = Bun.YAML.parse(workflow) as { jobs: { build: { steps: { env?: Record<string, string> }[] } } };
+    return parsed.jobs.build.steps
+      .flatMap(step => Object.keys(step.env ?? {}))
+      .filter(name => name.includes('RELEASE_TAG'));
+  };
+  const readByVite = (vite: string): string[] =>
+    [...vite.matchAll(/process\.env\.([A-Z_]*RELEASE_TAG)/gu)].map(match => match[1] ?? '');
+  const workflow = readFileSync(join(repository, '.github/workflows/pwa-pages-v5.yaml'), 'utf8');
+  const vite = readFileSync(join(repository, 'packages/app/vite.config.ts'), 'utf8');
+
+  test('both name FY_RELEASE_TAG', () => {
+    expect(setByWorkflow(workflow)).toEqual(['FY_RELEASE_TAG']);
+    expect(readByVite(vite)).toContain('FY_RELEASE_TAG');
+  });
+
+  test('RED: a workflow that sets another name is not read by the app', () => {
+    const renamed = workflow.replace('FY_RELEASE_TAG: ${{', 'FY_RELEASE_TAG_X: ${{');
+    expect(setByWorkflow(renamed)).not.toEqual(readByVite(vite).filter(name => name === 'FY_RELEASE_TAG'));
+  });
+
+  test('the value is the tag on a release run and nothing on a preview push', () => {
+    expect(workflow).toContain("FY_RELEASE_TAG: ${{ needs.gate.outputs.mode == 'release' && github.ref_name || '' }}");
   });
 });

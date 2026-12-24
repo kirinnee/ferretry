@@ -4,7 +4,7 @@ set -euo pipefail
 # THE WAY IN, for the hosted app at its one address (pwa-pages-v5.yaml's `gate` job runs this before anything else).
 #
 # The app has exactly TWO ways in, and this script decides which one a run is and whether it may go on:
-#   preview  a push to `rebuild/preview`. It deploys the owner's preview UNTIL a stable release of the app's major (or higher) exists on
+#   preview  a push to `rebuild/preview`. It deploys the owner's preview UNTIL a stable TAG of the app's major (or higher) exists (git ls-remote) or a stable release of it is public on
 #            GitHub; from then on it deploys nothing, says why, and the run stays GREEN. GitHub that cannot be read = the run is RED
 #            (never a guess, never a deploy).
 #   release  a push of a stable tag `vX.Y.Z` of the app's major: the commit must be on origin/main (what cd.yaml's `main-only` proves
@@ -38,6 +38,21 @@ fi
 case "${ref}" in
 refs/heads/rebuild/preview)
   emit mode preview
+  # THE PREVIEW ENDS WITH THE TAG, NOT WITH THE PUBLIC RELEASE: a stable tag vX.Y.Z of the app's major (or higher) already names the release the
+  # app will follow, and its release run needs 30 to 50 minutes before it is public. A preview push that passed in that time could put an older
+  # app over the one that run is about to deploy. Read from the remote with git ls-remote (read only); a read that fails is red.
+  remote="${FY_REMOTE_URL:-https://github.com/${REPOSITORY:?REPOSITORY is required}}"
+  if ! listing="$(git ls-remote --tags "${remote}")"; then
+    echo "❌ could not read the tags of ${remote}; refusing to deploy the preview on a guess" >&2
+    exit 1
+  fi
+  while read -r _ name; do
+    if [[ ${name} =~ ^refs/tags/(v([0-9]+)\.[0-9]+\.[0-9]+)$ ]] && ((10#${BASH_REMATCH[2]} >= major)); then
+      echo "the tag ${BASH_REMATCH[1]} (major ${BASH_REMATCH[2]}, the app's major is ${major}) exists: the app at this address follows its release, so a push to rebuild/preview deploys nothing"
+      emit go false
+      exit 0
+    fi
+  done <<<"${listing}"
   # Every published stable release, newest first. A read that fails is the end of the run (red): no deploy on a guess.
   if ! tags="$(gh api "repos/${REPOSITORY:?REPOSITORY is required}/releases" --paginate \
     --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name')"; then
