@@ -42,7 +42,7 @@ import {
 import { CornerMenu } from './corner-menu.tsx';
 import { type FaceFeedFerret, FaceFeedHub } from './feed.ts';
 import { FaceFrame, type FacePaint, facePaint } from './frame-link.tsx';
-import { ARM_MS, type ChatShown, chooseChat, clampRect, movesChat, settle } from './hole.ts';
+import { ARM_MS, CORNER_ROOM_PX, type ChatShown, chooseChat, clampRect, movesChat, settle } from './hole.ts';
 import {
   dropIfComputerGone,
   lookStore,
@@ -267,7 +267,8 @@ function FaceStage({
   // Back on a chat the face still has a hole for: that FERRET stays away until the face has no hole for it any more or opens it again.
   const [dismissed, setDismissed] = useState<string | undefined>(undefined);
   const rawChat = useMemo(
-    (): ChatShown => chooseChat(parts, openKey, id => maker.keyOf(id), view),
+    (): ChatShown =>
+      chooseChat(parts, openKey, id => maker.keyOf(id), { width: view.width, height: view.height, minTop: CORNER_ROOM_PX }),
     [parts, openKey, maker, view],
   );
   useEffect(() => {
@@ -572,7 +573,7 @@ function ChatHole({
     place === undefined || place.kind === 'whole'
       ? undefined
       : (() => {
-          const inside = clampRect(place.rect, bounds.width, bounds.height) ?? place.rect;
+          const inside = clampRect(place.rect, bounds.width, bounds.height, CORNER_ROOM_PX) ?? place.rect;
           return { left: inside.x, top: inside.y, width: inside.w, height: inside.h };
         })();
   return (

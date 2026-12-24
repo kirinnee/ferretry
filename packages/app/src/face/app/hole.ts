@@ -36,11 +36,14 @@ export function roundedRect(part: Pick<FacePart, 'x' | 'y' | 'w' | 'h'>): Rect |
   return { x: Math.round(part.x), y: Math.round(part.y), w: Math.round(part.w), h: Math.round(part.h) };
 }
 
+/** The room kept free at the top of the window for our corner button (44 px + 8 + 8): no chat starts under it. */
+export const CORNER_ROOM_PX = 60;
+
 /** A hole kept wholly inside the window (left, top, width and height clamped): a hole at y = -200 would cut the ferret's name off the real chat. */
-export function clampRect(rect: Rect, width: number, height: number): Rect | undefined {
+export function clampRect(rect: Rect, width: number, height: number, minTop = 0): Rect | undefined {
   if (!finite(width) || !finite(height) || width <= 0 || height <= 0) return rect;
   const x = Math.min(Math.max(rect.x, 0), Math.max(width - 1, 0));
-  const y = Math.min(Math.max(rect.y, 0), Math.max(height - 1, 0));
+  const y = Math.min(Math.max(rect.y, minTop), Math.max(height - 1, 0));
   const w = Math.min(rect.w - (x - rect.x), width - x);
   const h = Math.min(rect.h - (y - rect.y), height - y);
   return w <= 0 || h <= 0 ? undefined : { x, y, w, h };
@@ -56,13 +59,13 @@ export function chooseChat(
   parts: readonly FacePart[],
   open: string | undefined,
   keyOf: (id: number) => string | undefined,
-  bounds?: { readonly width: number; readonly height: number },
+  bounds?: { readonly width: number; readonly height: number; readonly minTop?: number },
 ): ChatShown {
   for (const part of parts) {
     if (part.name !== 'chat') continue;
     const key = keyOf(part.ferret);
     const whole = roundedRect(part);
-    const rect = whole === undefined || bounds === undefined ? whole : clampRect(whole, bounds.width, bounds.height);
+    const rect = whole === undefined || bounds === undefined ? whole : clampRect(whole, bounds.width, bounds.height, bounds.minTop);
     if (key === undefined || whole === undefined) continue;
     if (rect === undefined) return { kind: 'whole', key };
     return tooSmall(rect) ? { kind: 'whole', key } : { kind: 'hole', key, rect };
