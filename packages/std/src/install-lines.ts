@@ -70,7 +70,7 @@ const GOING_BACK_ANCHOR = 'going-back-to-an-older-build';
  */
 const nixNote = (tag: string | undefined): string =>
   releaseVersionOfTag(tag) === undefined
-    ? `Before you take a newer build, copy your Ferretry folder: an older build cannot read files a newer one has changed. Then run nix profile upgrade --refresh ${nixPackage(tag)}, then fy daemon restart. <a href="https://github.com/kirinnee/ferretry/blob/rebuild/preview/docs/updating.md#${GOING_BACK_ANCHOR}">Going back to an older build</a>.`
+    ? `Before you take a newer build, stop the daemon (fy daemon stop) and copy your Ferretry folder: an older build cannot read files a newer one has changed. Then run nix profile upgrade --refresh ${nixPackage(tag)}, then fy daemon restart. <a href="https://github.com/kirinnee/ferretry/blob/rebuild/preview/docs/updating.md#${GOING_BACK_ANCHOR}">Going back to an older build</a>.`
     : 'Updates with fy update, no config to edit.';
 
 /** The lines the static get-started page stamps in. */

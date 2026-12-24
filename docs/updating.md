@@ -145,7 +145,7 @@ Without a copy, do not go back: install the newer build again. Your data is stil
 
 <!-- going-back-lines: magaly -->
 
-The exact commands follow here; until then do not go back without a copy.
+Tested commands for this do not stand here yet. Until they do, do not go back without a copy.
 
 ## Major versions
 
@@ -616,7 +616,7 @@ explicit yes, and never on a timer.**
   `classifyHarnessInstall` (`packages/protocol/src/lib/harness-update.ts`) adds only what a harness has
   and the daemon does not.
 
-| method             | recognised by (on the resolved path unless said)                                      | update                                                                               | rollback (the programs only)     |
+| method             | recognised by (on the resolved path unless said)                                      | update                                                                               | rollback                         |
 | ------------------ | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | -------------------------------- |
 | Homebrew cask      | `…/Caskroom/<cask>/`                                                                  | **self**: `brew update`, `brew upgrade --cask <cask>`                                | none (declared GAP)              |
 | nix profile        | a store path reached through the user's profile, held by a profile element            | **self**: resolve/guard the locked revision, install it, then remove the old element | `nix profile rollback`           |
