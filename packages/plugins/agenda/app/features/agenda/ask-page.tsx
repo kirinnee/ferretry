@@ -995,7 +995,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
         </AskHead>
         <AskReferences ferret={subject.from} runtime={runtime}>
           <div className="fy-ask-parts">
-            {readyRound !== undefined && !owned && subject.type !== 'input' ? (
+            {readyRound !== undefined && subject.type !== 'input' ? (
               <EarlierWords daemon={daemon} id={id} owner={runtime.store} rounds={currentRound(readyRound)} />
             ) : null}
             {open ? null : (
