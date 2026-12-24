@@ -49,26 +49,20 @@ describe('a ferret row that waits on a question with no line yet', () => {
     return mounted.container.querySelector('[data-sbar-asking]');
   };
 
-  it('says it waits for you, or for its lead, with a mark and its words', async () => {
-    const you = await drawAsking('you');
+  it('says it waits for you, with a mark and its words', async () => {
+    const you = await drawAsking(true);
     expect(you?.getAttribute('aria-label')).toBe('Waits for you');
     expect(you?.getAttribute('title')).toBe('Waits for you');
-    await mounted?.unmount();
-    const lead = await drawAsking('lead');
-    expect(lead?.getAttribute('aria-label')).toBe('Waits for its lead');
-    expect(lead?.getAttribute('data-sbar-asking')).toBe('lead');
   });
 
   it('draws no mark when nothing is asked, nor a second one when the Agenda already names the question', async () => {
     expect(await drawAsking(undefined)).toBeNull();
     await mounted?.unmount();
-    expect(
-      await drawAsking('you', { count: 1, latestAt: '2026-11-01T11:00:00.000Z', ask: 'Which branch?' }),
-    ).toBeNull();
+    expect(await drawAsking(true, { count: 1, latestAt: '2026-11-01T11:00:00.000Z', ask: 'Which branch?' })).toBeNull();
     expect(mounted?.container.querySelector('[data-sbar-ask]')).not.toBeNull();
     await mounted?.unmount();
     // The Agenda knows the ferret but has no words yet: the mark is the only one.
-    expect(await drawAsking('lead', { count: 1, latestAt: '2026-11-01T11:00:00.000Z', ask: '' })).not.toBeNull();
+    expect(await drawAsking(true, { count: 1, latestAt: '2026-11-01T11:00:00.000Z', ask: '' })).not.toBeNull();
   });
 });
 

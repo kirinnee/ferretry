@@ -40,8 +40,8 @@ export interface FerretRowProps {
   readonly helperOf?: string;
   /** Open items waiting on the owner (`ferrets.needs-you`): a bold name, a count and the ask. Absent: none. */
   readonly needsYou?: FerretNeedsYou;
-  /** The ferret just asked a question that has no line yet: for the owner (`you`) or for its lead, which can answer it (`lead`). */
-  readonly asking?: 'you' | 'lead';
+  /** The ferret just asked a question that has no line yet: it waits for the owner. */
+  readonly asking?: true;
   readonly onNavigate?: (to: string) => void;
   /** The daemon's client, which keys what "Restart outdated" last answered (`restart-outdated/restart-overlay.ts`). */
   readonly overlayKey?: object;
@@ -129,11 +129,11 @@ function FerretRowView({
                     tooltip), the open item itself is in the Inbox. */}
                 {asking === undefined || (needsYou !== undefined && needsYou.ask !== '') ? null : (
                   <span
-                    aria-label={asking === 'lead' ? 'Waits for its lead' : 'Waits for you'}
+                    aria-label="Waits for you"
                     className="fy-sbar__ask-mark"
-                    data-sbar-asking={asking}
+                    data-sbar-asking=""
                     role="img"
-                    title={asking === 'lead' ? 'Waits for its lead' : 'Waits for you'}
+                    title="Waits for you"
                   >
                     <CircleHelp aria-hidden="true" size={14} />
                   </span>

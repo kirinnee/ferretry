@@ -304,22 +304,14 @@ describe('the Inbox', () => {
       }
     });
 
-    it('leaves a helper’s question to its lead, and counts it once that lead has stopped', async () => {
+    it('counts a helper like any ferret: no lead can answer its question, so it is yours from the start', async () => {
       const { root, world, table } = await beside(needsInput, 3_600_000);
-      const helper = { id: 'ferret-2', state: 'idle', stateAt: new Date(Date.now()).toISOString(), parent: 'ferret-1' };
-      const long = new Date(Date.now() - 3_600_000).toISOString();
-      const listed = async (lead: string) => {
-        table.ferrets = [{ id: 'ferret-1', state: lead, stateAt: long }, helper];
-        await interact(() => {
-          world.changed();
-          clock.advance(5_100);
-        });
-        await spin();
-      };
-      await listed('working');
-      expect(line(root)).toBe('All done. Nothing needs an answer.');
-      await listed('stopped');
-      expect(line(root)).toBe('A ferret just asked something. If it still needs you in a minute, it shows here.');
+      table.ferrets = [
+        { id: 'ferret-1', state: 'working', stateAt: new Date(Date.now() - 3_600_000).toISOString() },
+        { id: 'ferret-2', state: 'idle', stateAt: new Date(Date.now()).toISOString(), parent: 'ferret-1' },
+      ];
+      await changed(world, 5_100);
+      expect(line(root)).toBe(ASKED);
     });
 
     it('claims nothing while it is not known: a prompt read or the ferret list that failed', async () => {

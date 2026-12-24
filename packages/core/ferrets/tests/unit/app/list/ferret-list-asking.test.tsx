@@ -66,15 +66,15 @@ const draw = async (parked: readonly string[]): Promise<Element> => {
   return mounted.container;
 };
 
-const markOf = (root: Element, id: string): string | null =>
-  root.querySelector(`[data-sbar-session="${id}"] [data-sbar-asking]`)?.getAttribute('data-sbar-asking') ?? null;
+const marked = (root: Element, id: string): boolean =>
+  root.querySelector(`[data-sbar-session="${id}"] [data-sbar-asking]`) !== null;
 
 describe('the ferret list over a question just asked', () => {
-  it('marks a parked ferret as waiting for you, and a parked helper as waiting for its lead', async () => {
+  it('marks a parked ferret as waiting for you, a helper like any other, and no ferret that is not parked', async () => {
     const root = await draw(['solo', 'aide']);
-    expect(markOf(root, 'solo')).toBe('you');
-    expect(markOf(root, 'aide')).toBe('lead');
-    expect(markOf(root, 'boss')).toBeNull();
+    expect(marked(root, 'solo')).toBe(true);
+    expect(marked(root, 'aide')).toBe(true);
+    expect(marked(root, 'boss')).toBe(false);
   });
 
   it('marks nothing when no ferret is parked', async () => {

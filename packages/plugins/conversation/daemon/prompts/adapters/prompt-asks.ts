@@ -57,7 +57,8 @@ export const LOOK_AGAIN_MS = 60_000;
 export const HOLD_MS = 60_000;
 
 /**
- * The hold of a HELPER whose lead is live and not itself waiting: its lead can answer, so the owner is asked only after five
+ * The hold of a HELPER whose lead is live and not itself waiting AND whose kind of question a lead can answer
+ * ({@link PromptAsks}'s `leadCanAnswer`, false for every kind today): its lead can answer, so the owner is asked only after five
  * minutes. It is judged again at every look: a lead that ends (or cannot be read, or starts waiting itself) meanwhile makes it
  * {@link HOLD_MS} from then on, so a question that has stood for a minute is told at once. The cap for a screen that flips counts
  * from the END of this hold (5 + 3 minutes).
@@ -160,6 +161,12 @@ export class PromptAsks {
     private readonly now: () => number = Date.now,
     /** Whether the ferret has a structured question open (it has its own card, which this one must not double). */
     private readonly hasQuestion: (ferret: string) => Promise<boolean> = async () => false,
+    /**
+     * THE ONE FACT: a lead can answer a question of this kind for its helper. False for every kind: no route, tool or message lets a
+     * lead press Allow on a permission or answer a dialog (each is a person's), so every helper's question is held {@link HOLD_MS}
+     * like any ferret's. The five-minute hold below is dormant behind it, kept for the day a lead can.
+     */
+    private readonly leadCanAnswer: (kind: PromptAskRef['kind']) => boolean = () => false,
   ) {}
 
   /** Ferrets said this ferret changed (its state, its stop, its removal): the next sweep reads its pane. */
@@ -254,7 +261,7 @@ export class PromptAsks {
     const { ref, words } = reading.wait;
     const key = promptKey(ref);
     let record = this.#records?.get(id);
-    const since = this.#sinceOf(id, key, record, read?.turnStateAt);
+    const since = this.#sinceOf(id, key, record, read?.turnStateAt, ref.kind);
     const stand = read?.turnStateAt;
     if (record?.ask !== undefined && record.key === key && stand !== undefined && !this.#raisedFor.has(id))
       this.#raisedFor.set(id, stand);
@@ -276,7 +283,7 @@ export class PromptAsks {
     const lead = this.#roster.get(id)?.parent;
     if (record.ask !== undefined && lead === undefined) return true;
     // Held: the wait is recorded (so every tick looks again) but nothing is raised until it has stood for its hold.
-    const hold = this.#holdOf(id);
+    const hold = this.#holdOf(id, ref.kind);
     if (record.ask === undefined && this.now() - since < hold && !this.#stoodTooLong(stand, hold)) {
       this.#due.delete(id);
       return true;
@@ -431,10 +438,11 @@ export class PromptAsks {
    * for {@link HELPER_HOLD_MS} (the lead can answer); a lead that is stopped, gone from the roster (it cannot be read) or itself
    * parked on the owner cannot, so the helper is held only {@link HOLD_MS}, like any other ferret.
    */
-  #holdOf(id: string): number {
+  #holdOf(id: string, kind: PromptAskRef['kind']): number {
     const parent = this.#roster.get(id)?.parent;
     if (parent === undefined) return HOLD_MS;
     const lead = this.#roster.get(parent);
+    if (!this.leadCanAnswer(kind)) return HOLD_MS;
     if (lead === undefined || lead.state === 'stopped') return HOLD_MS;
     return this.#records?.get(parent)?.waiting === true ? HOLD_MS : HELPER_HOLD_MS;
   }
@@ -452,7 +460,13 @@ export class PromptAsks {
    * stored instant belongs to the turn, which did not change), unless the first had already been told: the owner is
    * already being asked, so the new question replaces it at once and keeps the time of the wait it replaces.
    */
-  #sinceOf(id: string, key: string, record: PromptWaitRecord | undefined, stored: string | undefined): number {
+  #sinceOf(
+    id: string,
+    key: string,
+    record: PromptWaitRecord | undefined,
+    stored: string | undefined,
+    kind: PromptAskRef['kind'],
+  ): number {
     const held = this.#since.get(id);
     const now = this.now();
     if (held?.key === key) {
@@ -463,7 +477,7 @@ export class PromptAsks {
     }
     const parsed = stored === undefined ? Number.NaN : Date.parse(stored);
     const another = record?.waiting === true && record.key !== key;
-    const told = record?.ask !== undefined || (held !== undefined && now - held.ms >= this.#holdOf(id));
+    const told = record?.ask !== undefined || (held !== undefined && now - held.ms >= this.#holdOf(id, kind));
     const carried = another && told ? held?.ms : undefined;
     const ms = carried ?? (another || Number.isNaN(parsed) ? now : Math.min(parsed, now));
     this.#since.set(id, { key, ms });

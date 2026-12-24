@@ -2,42 +2,26 @@ import { describe, expect, test } from 'bun:test';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { ClientSessionApi } from '../../../../cli/lib/client.ts';
 import { renderFerret } from '../../../../cli/lib/session/display.ts';
-import { LEAD_HOLD_MS, SessionStatusController, waitsForOf } from '../../../../cli/lib/session/status-controller.ts';
+import { isParkedOnQuestion, SessionStatusController } from '../../../../cli/lib/session/status-controller.ts';
 import { capturedPresenter } from './controller-doubles.ts';
 import { sessionView } from './session-fixtures.ts';
 
-const NOW = Date.parse('2026-01-01T12:00:00.000Z');
-const ago = (ms: number): string => new Date(NOW - ms).toISOString();
-const parked = (turnStateAt?: string) => ({
-  turnState: 'needs-input',
-  ...(turnStateAt === undefined ? {} : { turnStateAt }),
-});
-
-describe('whom an idle ferret parked on a question waits for', () => {
-  const view = { state: 'idle', stateAt: ago(10_000) };
-  test('the owner, for an ordinary ferret or a helper whose lead is gone or stopped, or after five minutes', () => {
-    expect(waitsForOf(view, parked(ago(5_000)), undefined, NOW)).toBe('you');
-    expect(waitsForOf(view, parked(ago(5_000)), { state: 'stopped' }, NOW)).toBe('you');
-    expect(waitsForOf(view, parked(ago(LEAD_HOLD_MS)), { state: 'working' }, NOW)).toBe('you');
+describe('whether an idle ferret is parked on a question', () => {
+  test('is yes for an idle ferret whose turn waits on input, a helper like any other', () => {
+    expect(isParkedOnQuestion({ state: 'idle' }, { turnState: 'needs-input' })).toBe(true);
   });
 
-  test('its lead, for a helper whose lead is live, for its first five minutes; the stamp of the state when the prompt has none', () => {
-    expect(waitsForOf(view, parked(ago(5_000)), { state: 'working' }, NOW)).toBe('its lead');
-    expect(waitsForOf(view, parked(), { state: 'idle' }, NOW)).toBe('its lead');
-  });
-
-  test('nobody when the ferret is not idle or its turn does not wait on input, or nothing could be read', () => {
-    expect(waitsForOf({ state: 'working', stateAt: ago(1) }, parked(), undefined, NOW)).toBeUndefined();
-    expect(waitsForOf(view, { turnState: 'your-turn' }, undefined, NOW)).toBeUndefined();
-    expect(waitsForOf(view, undefined, undefined, NOW)).toBeUndefined();
-    expect(waitsForOf(view, parked(ago(5_000)), { state: 'working' }, undefined)).toBe('you');
+  test('is no when the ferret is not idle, its turn does not wait on input, or nothing could be read', () => {
+    expect(isParkedOnQuestion({ state: 'working' }, { turnState: 'needs-input' })).toBe(false);
+    expect(isParkedOnQuestion({ state: 'idle' }, { turnState: 'your-turn' })).toBe(false);
+    expect(isParkedOnQuestion({ state: 'idle' }, undefined)).toBe(false);
   });
 });
 
 describe('fy status over a parked ferret', () => {
-  const run = async (api: object, id = 'fern', clock: { nowMs(): number } | undefined = { nowMs: () => NOW }) => {
+  const run = async (api: object, id = 'fern') => {
     const { io, presenter } = capturedPresenter();
-    await new SessionStatusController(api as never, presenter, clock).execute(id);
+    await new SessionStatusController(api as never, presenter).execute(id);
     return io.out.join('\n');
   };
 
@@ -45,7 +29,7 @@ describe('fy status over a parked ferret', () => {
     const reads: string[] = [];
     const prompt = async (id: string) => {
       reads.push(id);
-      return parked();
+      return { turnState: 'needs-input' };
     };
     const idle = sessionView({ id: 'fern', state: 'idle' });
     expect(await run({ get: async () => idle, prompt })).toContain('waiting for you: a question stands');
@@ -55,50 +39,18 @@ describe('fy status over a parked ferret', () => {
       'a question stands',
     );
     expect(reads).toEqual([]);
+    // A helper says the same: no lead can answer a permission or a dialog.
+    expect(
+      await run({ get: async () => sessionView({ id: 'fern', state: 'idle', parent: 'lead' }), prompt }),
+    ).toContain('waiting for you: a question stands');
     // A daemon that cannot say, or no reader at all, adds nothing.
     expect(await run({ get: async () => idle, prompt: async () => undefined })).not.toContain('a question stands');
     expect(await run({ get: async () => idle })).not.toContain('a question stands');
   });
 
-  test('says it waits for its lead when the helper has a live lead, and for you when the lead cannot be read', async () => {
-    const helper = sessionView({ id: 'fern', state: 'idle', parent: 'lead' });
-    const gets: string[] = [];
-    const api = (lead: () => Promise<unknown>) => ({
-      get: async (id: string) => {
-        gets.push(id);
-        return id === 'fern' ? helper : await lead();
-      },
-      prompt: async () => parked(ago(5_000)),
-    });
-    expect(await run(api(async () => sessionView({ id: 'lead', state: 'working' })))).toContain(
-      'waiting for its lead: a question stands',
-    );
-    expect(gets).toEqual(['fern', 'lead']);
-    expect(
-      await run(
-        api(async () => {
-          throw new Error('gone');
-        }),
-      ),
-    ).toContain('waiting for you: a question stands');
-  });
-
-  test('with no clock to count the five minutes by, a helper waits for you and its lead is not even read', async () => {
-    const gets: string[] = [];
-    const api = {
-      get: async (id: string) => {
-        gets.push(id);
-        return sessionView({ id, state: 'idle', parent: id === 'fern' ? 'lead' : undefined });
-      },
-      prompt: async () => parked(),
-    };
-    expect(await run(api, 'fern', undefined)).toContain('waiting for you: a question stands');
-    expect(gets).toEqual(['fern']);
-  });
-
   test('the block names the question under the state line', () => {
-    const lines = renderFerret(sessionView({ state: 'idle' }), undefined, undefined, undefined, 'its lead');
-    expect(lines.findIndex(line => line.includes('waiting for its lead'))).toBe(
+    const lines = renderFerret(sessionView({ state: 'idle' }), undefined, undefined, undefined, true);
+    expect(lines.findIndex(line => line.includes('waiting for you'))).toBe(
       lines.findIndex(line => line.includes('idle since')) + 1,
     );
     expect(renderFerret(sessionView({ state: 'idle' })).join('\n')).not.toContain('a question stands');
@@ -117,7 +69,7 @@ describe('the client reading a ferret prompt', () => {
   test('asks the stored prompt route quietly for the one ferret', async () => {
     const calls: unknown[] = [];
     const api = new ClientSessionApi(
-      answering(() => ({ turnState: 'needs-input', turnStateAt: ago(1), more: 1 }), calls),
+      answering(() => ({ turnState: 'needs-input', turnStateAt: '2026-01-01T00:00:00.000Z', more: 1 }), calls),
     );
     expect(await api.prompt('fern')).toMatchObject({ turnState: 'needs-input' });
     expect(calls).toEqual([
