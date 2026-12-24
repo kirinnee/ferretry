@@ -139,9 +139,12 @@ const run = async (spec: Case = {}): Promise<Outcome> => {
   const archiveName = `fy_${os.toLowerCase()}_${arch === 'x86_64' ? 'amd64' : 'arm64'}.tar.gz`;
   const contents = join(root, 'contents');
   mkdirSync(contents);
+  // The installer asks the archive's own fy for its version before it copies anything ("latest" is 5 or newer only once it says
+  // so): that question is not one of the calls a case counts, so a stub that does not answer it itself answers it first.
+  const fyBody = spec.fy ?? 'echo "$* | FY_DAEMON_BIN=${FY_DAEMON_BIN:-} | PATH=${PATH%%:*}" >>"$LOG"; exit 0';
   writeExecutable(
     join(contents, 'fy'),
-    spec.fy ?? 'echo "$* | FY_DAEMON_BIN=${FY_DAEMON_BIN:-} | PATH=${PATH%%:*}" >>"$LOG"; exit 0',
+    fyBody.includes('--version') ? fyBody : `[ "\${1:-}" = --version ] && { echo "fy 5.0.0"; exit 0; }\n${fyBody}`,
   );
   writeExecutable(join(contents, 'fyd'), 'exit 0');
   const downloads = join(root, 'releases');
