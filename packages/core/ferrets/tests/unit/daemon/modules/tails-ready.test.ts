@@ -1,49 +1,53 @@
 import { describe, expect, test } from 'bun:test';
 import { fixedClock, settle } from '@ferretry/kernel/testing';
-import { FIRST_TAILS_LIMIT_MS, type TailsDeps, wireTails } from '../../../../daemon/modules/tails.ts';
+import { FIRST_ROWS_LIMIT_MS, type TailsDeps, wireTails } from '../../../../daemon/modules/tails.ts';
 
 type HostState = Parameters<Parameters<TailsDeps['kernel']['hosted']['onState']>[1]>[0];
 
 const WRITTEN = 3;
 const ok = (value: unknown) => ({ ok: true, value });
+const closed = { ok: false, error: { code: 'closed', sentence: 'closed' } };
 const turns = async (): Promise<void> => {
   for (let i = 0; i < 20; i += 1) await settle();
 };
 
 /**
- * A daemon that has just started: its ferrets are found on disk when `list()` is called, its Tail host says `stopped` until a
- * test moves it, and answers an attach and a read of the one running ferret only once `rows()` is called.
+ * A daemon that has just started: its ferrets are found on disk when `list()` is called, and its Tail host says `stopped` until
+ * a test moves it. `quick` and `slow` run and have written rows, which the host gives out once `rows(ferret)` is called;
+ * `fresh` runs and has no file yet; `ended` is stopped.
  */
-function startedDaemon(options: { host?: boolean; hangs?: boolean } = {}) {
+function startedDaemon(options: { host?: boolean } = {}) {
   const clock = fixedClock();
   let ferrets: { id: string; state: string; harness: string }[] = [];
   let listed: () => void = () => undefined;
   const loaded = new Promise<void>(resolve => {
     listed = resolve;
   });
-  let written: () => void = () => undefined;
-  const read = new Promise<void>(resolve => {
-    written = resolve;
-  });
-  const state: { listener?: (state: HostState) => void } = {};
+  const written = new Set<string>();
+  const state: { now: HostState; listener?: (state: HostState) => void } = { now: 'stopped' };
+  const reads: { readonly ferret: string; readonly give: () => void; readonly end: () => void }[] = [];
   const stops: (() => void | Promise<void>)[] = [];
-  const head = { epoch: 1, seq: WRITTEN };
   const peer = {
     call: async (_id: unknown, method: string, body: unknown) => {
-      if (options.hangs === true && method === 'tails.attach') return await new Promise(() => undefined);
+      if (state.now !== 'up') return closed;
       if (method === 'tails.resume') return ok({ boot: 'b', ferrets: [] });
-      if (method === 'tails.attach') return ok(head);
+      if (method === 'tails.attach') return ok({ epoch: 1, seq: WRITTEN });
       if (method !== 'tails.read') return ok(null);
-      await read;
-      const { after } = body as { after: number };
-      const records = Array.from({ length: WRITTEN - after }, (_, i) => ({
-        recordId: `r${after + 1 + i}`,
-        epoch: 1,
-        seq: after + 1 + i,
-        kind: 'assistant-text',
-        text: 'words',
-      }));
-      return ok({ records, gapBefore: false });
+      const { ferretId, after } = body as { ferretId: string; after: number };
+      const page = ok({
+        records: Array.from({ length: WRITTEN - after }, (_, i) => ({
+          recordId: `r${after + 1 + i}`,
+          epoch: 1,
+          seq: after + 1 + i,
+          kind: 'assistant-text',
+          text: 'words',
+        })),
+        gapBefore: false,
+      });
+      if (written.has(ferretId)) return page;
+      return await new Promise(resolve => {
+        reads.push({ ferret: ferretId, give: () => resolve(page), end: () => resolve(closed) });
+      });
     },
     cancel: () => undefined,
     onEvent: () => () => undefined,
@@ -65,54 +69,91 @@ function startedDaemon(options: { host?: boolean; hangs?: boolean } = {}) {
     },
     loaded: async () => await loaded,
     registry: { list: () => ferrets as never, get: id => ferrets.find(ferret => ferret.id === id) as never },
-    harnessOf: () => ({ transcriptStamp: async (ferret: string) => ({ file: `/h/${ferret}.jsonl` }) }),
+    harnessOf: () => ({
+      transcriptStamp: async (ferret: string) => (ferret === 'fresh' ? undefined : { file: `/h/${ferret}.jsonl` }),
+    }),
   });
-  const answer = { given: false };
-  void tails.port.tailHost.ready().then(() => {
-    answer.given = true;
-  });
+  const { tailHost } = tails.port;
+  const answered = new Set<string>();
+  const ask = (ferret: string): void => {
+    void tailHost.ready(ferret as never).then(() => answered.add(ferret));
+  };
+  for (const ferret of ['quick', 'slow', 'fresh', 'ended', 'unknown']) ask(ferret);
   return {
     clock,
-    tails,
     stops,
-    answered: async (): Promise<boolean> => {
+    answered: async (): Promise<string[]> => {
       await turns();
-      return answer.given;
+      return [...answered].sort();
     },
-    held: () => tails.port.tailView('f1' as never)?.all().length,
-    host: (next: HostState) => state.listener?.(next),
+    held: (ferret: string) => tails.port.tailView(ferret as never)?.all().length,
+    late: (ferret: string) => tailHost.late(ferret as never),
+    host: (next: HostState) => {
+      state.now = next;
+      if (next !== 'up') for (const read of reads.splice(0)) read.end();
+      state.listener?.(next);
+    },
     list: () => {
-      ferrets = [{ id: 'f1', state: 'running', harness: 'fake' }];
+      ferrets = [
+        { id: 'quick', state: 'running', harness: 'fake' },
+        { id: 'slow', state: 'running', harness: 'fake' },
+        { id: 'fresh', state: 'running', harness: 'fake' },
+        { id: 'ended', state: 'stopped', harness: 'fake' },
+      ];
       listed();
     },
-    rows: () => written(),
+    rows: (ferret: string) => {
+      written.add(ferret);
+      for (const read of reads) if (read.ferret === ferret) read.give();
+    },
   };
 }
 
+const ALL = ['ended', 'fresh', 'quick', 'slow', 'unknown'];
+
 describe('when a daemon that has just started can say what a conversation holds', () => {
-  test('not while its host starts, nor with an empty tail; only once the first rows are in', async () => {
+  test('each ferret waits for its own first rows and for nobody else’s; one with no tail waits only for the first look', async () => {
     const daemon = startedDaemon();
     daemon.list();
     daemon.host('starting');
     const starting = await daemon.answered();
     daemon.host('up');
     const up = await daemon.answered();
-    const heldThen = daemon.held();
-    daemon.rows();
+    const empty = daemon.held('quick');
+    daemon.rows('quick');
+    const quick = await daemon.answered();
 
-    expect([starting, up, await daemon.answered()]).toEqual([false, false, true]);
-    expect([heldThen, daemon.held()]).toEqual([0, WRITTEN]);
+    expect([starting, up, quick]).toEqual([[], ['ended', 'fresh', 'unknown'], ['ended', 'fresh', 'quick', 'unknown']]);
+    expect([empty, daemon.held('quick'), daemon.held('slow')]).toEqual([0, WRITTEN, 0]);
+    daemon.rows('slow');
+    expect(await daemon.answered()).toEqual(ALL);
   });
 
   test('a host that is up before the ferrets are read from disk: their tails are asked for at once, not at the next sweep', async () => {
     const daemon = startedDaemon();
-    daemon.rows();
+    daemon.rows('quick');
+    daemon.rows('slow');
     daemon.host('up');
     const before = await daemon.answered();
     daemon.list();
 
-    expect([before, await daemon.answered()]).toEqual([false, true]);
-    expect(daemon.held()).toBe(WRITTEN);
+    expect([before, await daemon.answered()]).toEqual([[], ALL]);
+    expect(daemon.held('quick')).toBe(WRITTEN);
+  });
+
+  test('a host that ends before the first rows and comes back: the wait goes on until they are in', async () => {
+    const daemon = startedDaemon();
+    daemon.list();
+    daemon.host('up');
+    await turns();
+    daemon.host('restarting');
+    const away = await daemon.answered();
+    daemon.rows('quick');
+    daemon.host('up');
+
+    expect(away).not.toContain('quick');
+    expect(await daemon.answered()).toContain('quick');
+    expect(daemon.held('quick')).toBe(WRITTEN);
   });
 
   test('a host that is parked is an answer: nobody waits for it', async () => {
@@ -122,50 +163,41 @@ describe('when a daemon that has just started can say what a conversation holds'
     const restarting = await daemon.answered();
     daemon.host('parked');
 
-    expect([restarting, await daemon.answered()]).toEqual([false, true]);
+    expect([restarting, await daemon.answered()]).toEqual([[], ALL]);
   });
 
-  test('a tail that never answers holds nobody longer than the limit', async () => {
-    const daemon = startedDaemon({ hangs: true });
+  test('a tail that never answers is waited for until the limit, and is late until its rows are in', async () => {
+    const daemon = startedDaemon();
     daemon.list();
+    daemon.rows('quick');
     daemon.host('up');
     await turns();
-    await daemon.clock.advance(FIRST_TAILS_LIMIT_MS - 1);
-    const before = await daemon.answered();
+    await daemon.clock.advance(FIRST_ROWS_LIMIT_MS - 1);
+    const before = [await daemon.answered(), daemon.late('slow')];
     await daemon.clock.advance(1);
 
-    expect([before, await daemon.answered()]).toEqual([false, true]);
+    expect(before).toEqual([['ended', 'fresh', 'quick', 'unknown'], false]);
+    expect(await daemon.answered()).toEqual(ALL);
+    expect([daemon.late('slow'), daemon.late('quick'), daemon.late('ended')]).toEqual([true, false, false]);
+    daemon.rows('slow');
+    await turns();
+    expect([daemon.late('slow'), daemon.held('slow')]).toEqual([false, WRITTEN]);
   });
 
   test('a daemon with no Tail host answers at once', async () => {
-    expect(await startedDaemon({ host: false }).answered()).toBe(true);
+    expect(await startedDaemon({ host: false }).answered()).toEqual(ALL);
   });
 
-  test('once answered it stays so, also while the host is away and comes back', async () => {
+  test('a daemon that stops while somebody waits leaves nothing running', async () => {
     const daemon = startedDaemon();
-    daemon.list();
-    daemon.rows();
-    daemon.host('up');
-    await daemon.answered();
-    daemon.host('restarting');
-    let again = false;
-    void daemon.tails.port.tailHost.ready().then(() => {
-      again = true;
-    });
-    await turns();
-
-    expect(again).toBe(true);
-  });
-
-  test('a daemon that stops leaves no limit running', async () => {
-    const daemon = startedDaemon({ hangs: true });
     daemon.list();
     daemon.host('up');
     await turns();
     for (const stop of daemon.stops) await stop();
-    const left = daemon.clock.pending();
-    await daemon.clock.advance(FIRST_TAILS_LIMIT_MS);
+    const limit = daemon.late('slow');
+    await turns();
 
-    expect([left, daemon.clock.pending()]).toEqual([0, 0]);
+    expect(await daemon.answered()).toEqual(ALL);
+    expect([limit, daemon.clock.pending()]).toEqual([true, 0]);
   });
 });

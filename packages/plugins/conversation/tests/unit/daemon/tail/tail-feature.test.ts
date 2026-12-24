@@ -59,14 +59,19 @@ describe('the tail feature', () => {
     expect(source.ready).toBeUndefined();
   });
 
-  test('is ready when Ferrets says its first tails are in', async () => {
-    let asked = 0;
-    const ready = async (): Promise<void> => {
-      asked += 1;
+  test('is ready for a conversation when Ferrets says so of that ferret', async () => {
+    const asked: string[] = [];
+    const ready = async (ferret: string): Promise<void> => {
+      asked.push(ferret);
     };
-    const [only] = contributions(() => undefined, { down: () => false, onDown: () => () => undefined, ready });
-    await only?.item.ready?.();
+    const [only] = contributions(() => undefined, {
+      down: () => false,
+      onDown: () => () => undefined,
+      ready,
+      late: () => false,
+    });
+    await only?.item.ready?.('conversation:f1');
 
-    expect(asked).toBe(1);
+    expect(asked).toEqual(['f1']);
   });
 });

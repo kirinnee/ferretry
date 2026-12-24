@@ -53,10 +53,10 @@ class SyncHandler implements SocketHandler {
   readonly #feeds = new Map<string, ObjectFeed>();
   /** Objects asked for whose catch-up has not started: it starts when the queue has room. In ask order. */
   readonly #pending = new Map<string, SyncVersion | 'none'>();
-  /** Objects asked for whose source is not ready (its first load is not in): nothing is said of them until it is. */
+  /** Objects asked for whose source is not ready for them (its first load is not in): nothing is said of them until it is. */
   readonly #waiting = new Map<string, { readonly source: SyncSource; readonly from: SyncVersion | 'none' }>();
-  /** One reaction to each source's first load per socket, however often its objects are asked for and dropped. */
-  readonly #readyOf = new Set<SyncSource>();
+  /** Objects a source was asked to be ready for and has not answered: each once, and at most {@link SYNC_MAX_OBJECTS}, however often objects are asked for and dropped. */
+  readonly #asked = new Set<string>();
   readonly #queue: Outgoing[] = [];
   #queued = 0;
   readonly #drained: ((listener: () => void) => () => void) | undefined;
@@ -102,33 +102,37 @@ class SyncHandler implements SocketHandler {
       }
       const source = registry.sourceOf(id);
       if (source === undefined) this.#gone(id);
-      else if (source.ready !== undefined) this.#await(source, id, from);
+      else if (source.ready !== undefined) this.#waiting.set(id, { source, from });
       else if (!this.#allowed(source, id)) this.#gone(id);
       else this.#pending.set(id, from);
     }
+    this.#awaitReady();
     this.#advance();
   }
 
   /**
-   * A source that is not ready says nothing yet (no frame, not even `sync-gone`): the device keeps the object loading. Once it
-   * is, the guard is asked with the grants of that moment. A drop, a close or a new ask for the object ends the wait.
+   * A source that is not ready for an object says nothing yet (no frame, not even `sync-gone`): the device keeps it loading. Once
+   * it is, the guard is asked with the grants of that moment. A drop, a close or a new ask for the object ends the wait.
    */
-  #await(source: SyncSource, id: string, from: SyncVersion | 'none'): void {
-    this.#waiting.set(id, { source, from });
-    if (this.#readyOf.has(source)) return;
-    this.#readyOf.add(source);
-    const ready = new Promise<void>(resolve => resolve(source.ready?.())).catch(() => undefined);
-    void ready.then(() => {
-      this.#readyOf.delete(source);
-      if (this.#closed) return;
-      for (const [id, wait] of [...this.#waiting]) {
-        if (wait.source !== source) continue;
-        this.#waiting.delete(id);
-        if (this.#allowed(source, id)) this.#pending.set(id, wait.from);
-        else this.#gone(id);
-      }
-      this.#advance();
-    });
+  #awaitReady(): void {
+    for (const [id, { source }] of this.#waiting) {
+      if (this.#asked.has(id)) continue;
+      if (this.#asked.size >= SYNC_MAX_OBJECTS) return;
+      this.#asked.add(id);
+      const ready = new Promise<void>(resolve => resolve(source.ready?.(id))).catch(() => undefined);
+      void ready.then(() => {
+        this.#asked.delete(id);
+        if (this.#closed) return;
+        const wait = this.#waiting.get(id);
+        if (wait?.source === source) {
+          this.#waiting.delete(id);
+          if (this.#allowed(source, id)) this.#pending.set(id, wait.from);
+          else this.#gone(id);
+        }
+        this.#awaitReady();
+        this.#advance();
+      });
+    }
   }
 
   close(): void {
@@ -141,7 +145,7 @@ class SyncHandler implements SocketHandler {
     this.#feeds.clear();
     this.#pending.clear();
     this.#waiting.clear();
-    this.#readyOf.clear();
+    this.#asked.clear();
     this.#queue.length = 0;
     this.#queued = 0;
   }

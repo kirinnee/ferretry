@@ -19,8 +19,8 @@ import { createTailSendBridge } from '../lib/tail-send-bridge.ts';
 /** How often the roster looks again while the host is up (ferrets with no file yet, ones a change touched, a slice of the rest). */
 const TAIL_ROSTER_SWEEP_MS = 5_000;
 
-/** How long a daemon that has just started may keep a reader waiting for its first tails, from when its ferrets are loaded. */
-export const FIRST_TAILS_LIMIT_MS = 5_000;
+/** How long a daemon that has just started may keep a reader waiting for a ferret's first rows, from when its ferrets are loaded. */
+export const FIRST_ROWS_LIMIT_MS = 5_000;
 
 export interface TailsDeps {
   readonly kernel: Pick<DaemonContext<typeof manifest>['kernel'], 'clock' | 'hosted' | 'lifecycle'>;
@@ -90,11 +90,23 @@ export function wireTails({ kernel, registry, loaded, harnessOf, processIdentity
     newId,
     stopped: ferret => registry.get(ferret as FerretId)?.state === 'stopped',
   });
+  /** Ferrets whose log this daemon has read to its head, and who waits for that, while the daemon is starting. */
+  const read = new Set<string>();
+  const readers = new Map<string, Set<() => void>>();
+  /** Ferrets whose first rows were not in when the start was over. */
+  const late = new Set<string>();
   // Old rows stay on the host that owns the ferret's log, including a linked machine's log.
   const mirror = createTailMirror({
     newId,
     clock: kernel.clock,
     onDrained: (ferret, file) => sends.drained(ferret, file),
+    onCaughtUp: ferret => {
+      late.delete(ferret);
+      if (startIsOver) return;
+      read.add(ferret);
+      for (const reader of readers.get(ferret) ?? []) reader();
+      readers.delete(ferret);
+    },
     onThisMachine: ferret => registry.get(ferret as FerretId)?.machine === undefined,
   });
   // Which process wrote a row: brackets of the same process identity around two fences of the host. A ferret placed on a linked machine
@@ -112,49 +124,65 @@ export function wireTails({ kernel, registry, loaded, harnessOf, processIdentity
     roster,
     peer: () => kernel.hosted.peer<TailsApi>('tails') as BusPeer<TailsApi>,
   });
+  let listed = false;
+  /** The first look at the roster that saw the loaded ferrets. */
+  let looked: Promise<void> | undefined;
   // The roster is looked at again every 5 s only while the host is up.
-  const sweep = sweepWhileUp({ clock: kernel.clock, everyMs: TAIL_ROSTER_SWEEP_MS, job: () => void roster.tick() });
+  const sweep = sweepWhileUp({
+    clock: kernel.clock,
+    everyMs: TAIL_ROSTER_SWEEP_MS,
+    job: () => {
+      const look = roster.tick();
+      if (listed) looked ??= look;
+    },
+  });
   /** Parked, and not up again since: the slow retries in between pass through other states and change nothing for a reader. */
   let down = false;
   const downListeners = new Set<() => void>();
   let cancelLimit: Cancel | undefined;
-  let waitOver = false;
-  const endWait = (): void => {
-    waitOver = true;
-    cancelLimit?.();
-  };
-  let first: Promise<void> | undefined;
-  /** The first tails of this daemon: until they are in, "no tail" and "an empty tail" say nothing about a conversation. */
-  const firstTails = (): Promise<void> => {
-    first ??= (async () => {
-      const limit = async (): Promise<void> => {
-        await loaded();
-        if (waitOver) return;
-        await new Promise<void>(resolve => {
-          cancelLimit = kernel.clock.after(milliseconds(FIRST_TAILS_LIMIT_MS), resolve);
-        });
-      };
-      const caughtUp = async (): Promise<void> => {
-        if (!(await hostUp)) return;
-        // The sweep of the host's start may have looked before the ferrets were loaded, and the next one is 5 s away.
-        await loaded();
-        await roster.tick();
-        await supervisor.settled();
-      };
-      await Promise.race([limit(), caughtUp()]).catch(() => undefined);
-      endWait();
-    })();
-    return first;
-  };
-  let hostSaid: (up: boolean) => void = () => undefined;
-  /** What the host first came to: `true` up, `false` parked (or there is no host). */
-  const hostUp = new Promise<boolean>(resolve => {
-    hostSaid = resolve;
+  let hostIsUp: () => void = () => undefined;
+  const hostUp = new Promise<void>(resolve => {
+    hostIsUp = resolve;
   });
+  let startIsOver = false;
+  let started: () => void = () => undefined;
+  const startOver = new Promise<void>(resolve => {
+    started = resolve;
+  });
+  /** From here on nobody waits: the limit ran out, the host is parked or there is none, or the daemon stops. */
+  const endStart = (): void => {
+    if (startIsOver) return;
+    startIsOver = true;
+    cancelLimit?.();
+    for (const { ferretId } of roster.list()) if (!read.has(ferretId)) late.add(ferretId);
+    read.clear();
+    readers.clear();
+    started();
+  };
+  /** The sweep of the host's start may have looked before the ferrets were loaded, and the next one is 5 s away. */
+  const firstLook = async (): Promise<void> => {
+    await loaded();
+    looked ??= roster.tick();
+    await looked;
+  };
+  const firstRows = async (ferret: string): Promise<void> => {
+    await hostUp;
+    await firstLook();
+    if (read.has(ferret) || !roster.list().some(item => item.ferretId === ferret)) return;
+    await new Promise<void>(resolve => {
+      const waiting = readers.get(ferret) ?? new Set();
+      readers.set(ferret, waiting.add(resolve));
+    });
+  };
+  /** While the daemon starts, "no tail" and "an empty tail" say nothing about a conversation: a ferret waits for its own rows. */
+  const ready = async (ferret: string): Promise<void> => {
+    if (!startIsOver) await Promise.race([startOver, firstRows(ferret)]).catch(() => undefined);
+  };
   let hosted = false;
   const stopState = kernel.hosted.onState('tails', state => {
     hosted = true;
-    if (state === 'up' || state === 'parked') hostSaid(state === 'up');
+    if (state === 'up') hostIsUp();
+    if (state === 'parked') endStart();
     const was = down;
     down = state === 'parked' || (down && state !== 'up');
     if (down && !was) for (const listener of [...downListeners]) listener();
@@ -165,11 +193,20 @@ export function wireTails({ kernel, registry, loaded, harnessOf, processIdentity
     looks.onState(state, () => kernel.hosted.peer<TailsApi>('tails') as BusPeer<TailsApi>);
   });
   // The port says the state at once when there is such a host, and nothing when there is none.
-  if (!hosted) hostSaid(false);
-  // From the start of the host, not from the first question: a tail does not wait for somebody to look at it.
-  void hostUp.then(async up => (up ? await firstTails() : undefined));
+  if (!hosted) endStart();
+  // Not before the composition that builds this has run to its end: `loaded` is one of its later parts.
+  void Promise.resolve()
+    .then(loaded)
+    .then(
+      () => {
+        listed = true;
+        if (!startIsOver) cancelLimit = kernel.clock.after(milliseconds(FIRST_ROWS_LIMIT_MS), endStart);
+      },
+      () => endStart(),
+    );
+  void hostUp.then(firstLook).catch(() => undefined);
   kernel.lifecycle.onStop(async () => {
-    endWait();
+    endStart();
     sweep.stop();
     stopState();
     stopRoster();
@@ -203,7 +240,8 @@ export function wireTails({ kernel, registry, loaded, harnessOf, processIdentity
           downListeners.add(listener);
           return () => void downListeners.delete(listener);
         },
-        ready: firstTails,
+        ready,
+        late: ferret => late.has(ferret),
       },
     },
   };
