@@ -3,7 +3,7 @@ name: Deploy 5.0 preview PWA to Pages
 # THE 5.0 PREVIEW. Builds, signs and deploys the app from ONE dedicated ref, `rebuild/preview` (and no other), to its own
 # Cloudflare Pages project (`ferretry-v5`, https://ferretry-v5.pages.dev), beside production. Nothing here touches
 # production: another workflow file (so its own run counter), another signing key and environment, another Pages
-# project. It is a copy of pwa-pages.yaml's job split; read that file's comments for why the jobs are separate. A
+# project. Its jobs are split so the token never meets checkout code; the comments below say why. A
 # push to any other branch does not trigger it, and there is no manual trigger (no `workflow_dispatch`): the kit's push
 # is the only way in, and every job still repeats the ref.
 #
@@ -60,7 +60,7 @@ concurrency:
 env:
   FY_HOSTED_APP_ORIGIN: https://ferretry-v5.pages.dev
   # The ONE wrangler version both token-holding jobs install (exact, never a range or a tag).
-  # scripts/validate/release-guards.sh holds that it is exact and equals pwa-pages.yaml's.
+  # scripts/validate/release-guards.sh holds that it is exact and equals the other token-holding workflows'.
   WRANGLER_VERSION: 4.93.0
 
 # EIGHT JOBS, BECAUSE THE SIGNING KEY MUST NEVER SHARE A RUNNER WITH THE BUILD, AND THE CLOUDFLARE TOKEN MUST NEVER SHARE

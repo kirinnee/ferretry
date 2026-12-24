@@ -211,37 +211,42 @@ for workflow in "${workflows[@]}"; do
     | "\(.key)\t\(if ((.value.if // "") | tostring | contains($ref)) then "yes" else "no" end)"')
 done
 
-# 3b. A MERGE INTO MAIN DEPLOYS NOTHING. the version 4 hosted app (the production Pages project) stays as it is for good, and the hosted Worker is one live service
-#     both versions use, so no workflow that a push to main starts (a `push` that is not tags-only and does not leave main out, or a
-#     `workflow_run` that may follow main) may read a Cloudflare secret, use an environment or run wrangler: a deploy is a person's
-#     `workflow_dispatch`. And no workflow names the Pages project `ferretry` itself (`ferretry-v5`, `ferretry-try` and the relay names are others).
-# The branch filter is read as GitHub reads it: a pattern with `*` stands for any run of characters; `!pattern` and `branches-ignore` take branches out.
-starts_on_main_re='^(main|refs/heads/main|\*\*?|\*\*/\*|main\*|m\*|ma\*|mai\*|\*n|\*in|\*ain|\*\*/main)$'
+# 3b. A MERGE INTO MAIN DEPLOYS NOTHING. The version 4 hosted app and the hosted Worker are shared with 5.0, so what a push to main
+#     starts must hold no Cloudflare secret, no environment and no wrangler. GitHub's branch-pattern language is not parsed here: a
+#     workflow may be started by a push only if it is ci.yaml, or the push is tags only, or `branches` is a list of exact names (never
+#     `main`); a workflow_run workflow is release.yaml or refused. ci.yaml, release.yaml and the local workflows they call hold nothing above.
+ls .github/workflows/*.yml >/dev/null 2>&1 && fail ".github/workflows holds a *.yml file; every rule here reads *.yaml only (rename it)"
 for workflow in "${workflows[@]}"; do
-  starts="$(triggers "${workflow}" | jq -r --arg re "${starts_on_main_re}" '
-    def list: if type == "array" then . elif type == "string" then [.] else [] end;
-    def reaches($f): ($f // {}) as $f
-      | (if ($f | has("branches")) then ($f.branches | list) else null end) as $b
-      | (($f["branches-ignore"] // []) | list) as $ignored
-      | if ($f | has("tags")) and ($b == null) and (($f | has("branches-ignore")) | not) then false
-        elif ([$ignored[] | select(test($re))] | length) > 0 then false
-        elif $b == null then true
-        else ([$b[] | select(startswith("!") | not) | select(test($re))] | length) > 0
-             and ([$b[] | select(startswith("!")) | .[1:] | select(test($re))] | length) == 0 end;
-    (if type == "object" then . else {} end) as $t
-    | if ($t | has("push")) and reaches($t.push) then "push"
-      elif ($t | has("workflow_run")) and reaches($t.workflow_run) then "workflow_run"
-      else "" end')"
-  [[ -n ${starts} ]] || continue
-  if json "${workflow}" | jq -e '[.jobs // {} | to_entries[] | select(.value | tostring | test("secrets\\.cloudflare|secrets\\[|tojson\\(\\s*secrets|\"secrets\":\"inherit\"|\"environment\"|wrangler"; "i"))] | length > 0' >/dev/null; then
-    fail "${workflow}: a ${starts} to main starts this workflow, and a job of it reads a Cloudflare secret, uses an environment or runs wrangler; a merge into main must deploy nothing (a deploy is a person's workflow_dispatch)"
-  fi
+  triggers "${workflow}" | jq -e --arg ci ".github/workflows/ci.yaml" --arg release "${release}" --arg me "${workflow}" '
+    (if type == "string" then {(.): null} elif type == "array" then (map({(.): null}) | add // {}) else . end) as $t
+    | (($t | has("push") | not) or $me == $ci
+       or ($t.push | type == "object" and (has("branches") | not) and (has("branches-ignore") | not) and has("tags"))
+       or ($t.push | type == "object" and (has("branches-ignore") | not) and (.branches | type == "array") and (.branches | all(type == "string" and test("^[A-Za-z0-9._/-]+$") and . != "main"))))
+      and (($t | has("workflow_run") | not) or $me == $release)' >/dev/null ||
+    fail "${workflow}: a push or workflow_run may start only ci.yaml, release.yaml, a tags-only push, or a push on a list of exact branch names other than main (no pattern, no branches-ignore, no filter at all)"
 done
+declare -A reached=()
+reach() { # a workflow and every local workflow it calls
+  [[ -z ${reached[$1]:-} && -f $1 ]] || return 0
+  reached[$1]=1
+  local next
+  while IFS= read -r next; do reach "${next#./}"; done < <(json "$1" | jq -r '.jobs[]? | .uses // empty | select(startswith("./.github/workflows/"))')
+}
+reach .github/workflows/ci.yaml
+reach "${release}"
+for workflow in "${!reached[@]}"; do
+  json "${workflow}" | jq -e '[.. | strings | select(test("secrets\\.cloudflare|secrets\\[|tojson\\(\\s*secrets|^inherit$|wrangler"; "i"))] == [] and ([.. | objects | has("environment")] | any | not)' >/dev/null ||
+    fail "${workflow}: what a push to main starts (this file, or one it calls) reads a Cloudflare secret, uses an environment or runs wrangler"
+done
+# Every Pages deploy names its project, as a literal from this list (never a variable), and so does every --project-name.
+pages_projects='ferretry-v5|ferretry-try|ferretry-feed'
 for workflow in "${workflows[@]}"; do
-  # shellcheck disable=SC2016 # a regular expression
-  if rg -v '^[[:space:]]*#' "${workflow}" | rg -qP -- '--project-name[= ]["'"'"']?ferretry(?![\w.-])|pages project (create|delete) ["'"'"']?ferretry(?![\w.-])|pages/projects/ferretry(?![\w.-])|projectName:\s*["'"'"']?ferretry(?![\w.-])|project_name\s*==\s*"ferretry"'; then
-    fail "${workflow}: names the Cloudflare Pages project \`ferretry\`, which is the version 4 app for good (the 5.0 app is \`ferretry-v5\`)"
-  fi
+  json "${workflow}" | jq -e --arg names "${pages_projects}" '
+    [.jobs[]?.steps[]? | (.run // "") | gsub("\\\n"; " ") | split("\n")[]] as $lines
+    | ("--project-name(=|\\s+)[\"\u0027]?(" + $names + ")[\"\u0027]?(\\s|$)") as $named
+    | ([$lines[] | select(test("^\\s*([^\\s\"\u0027;&|()]*/)?wrangler\\s+pages\\s+deploy"))] | all(test($named)))
+      and ([$lines[] | scan("--project-name(?:=|\\s+)(\\S+)") | .[0] | gsub("[\"\u0027]"; "") | select(test("^(" + $names + ")$") | not)] == [])' >/dev/null ||
+    fail "${workflow}: every wrangler pages deploy and every --project-name must name a literal Pages project from (${pages_projects//|/, }); never a variable, never \`ferretry\` itself (the version 4 app)"
 done
 
 # 4e. The rolling preview

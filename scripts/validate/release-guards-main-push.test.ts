@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gate, refusal, repository } from './release-guards-kit.ts';
 
-// release-guards.sh rule 3b: a merge into main deploys nothing. Version 4 keeps ferretry.pages.dev and shares the hosted Worker, so no
-// workflow a push to main starts may read a Cloudflare secret, use an environment or run wrangler, and none names the Pages project `ferretry`.
+// release-guards.sh rule 3b: a merge into main deploys nothing. The version 4 hosted app and the hosted Worker are shared with 5.0, so
+// what a push to main starts holds no Cloudflare secret, no environment and no wrangler, and every Pages deploy names a listed project.
 
 setDefaultTimeout(120_000);
 
@@ -32,98 +32,115 @@ function edit(file: string, from: string | RegExp, to: string): void {
   writeFileSync(file, after);
 }
 
-const pushWorkflow = (extra: string, push = 'push:\n    branches: [main]') =>
-  `name: Extra\non:\n  ${push}\njobs:\n  go:\n    runs-on: ubuntu-latest\n${extra}`;
+const workflow = (on: string, body = '    steps:\n      - run: echo hi\n') =>
+  `name: Extra\non:\n${on}\njobs:\n  go:\n    runs-on: ubuntu-latest\n${body}`;
+const PUSH_REFUSED = 'may start only ci.yaml, release.yaml';
+const NOTHING_STARTED = 'what a push to main starts';
+const PROJECT_REFUSED = 'every wrangler pages deploy and every --project-name';
+const deploy = (flag: string) =>
+  `    steps:\n      - run: |\n          wrangler pages deploy dist ${flag} --branch=x\n`;
 
 describe.concurrent('a merge into main deploys nothing', () => {
-  test('this checkout passes, has no version 4 Pages workflow and no push trigger on the relay deploy', async () => {
+  test('this checkout passes, with no version 4 Pages workflow and no push trigger on the relay deploy', async () => {
     expect(existsSync(join(repository, '.github/workflows/pwa-pages.yaml'))).toBe(false);
     expect(readFileSync(join(repository, '.github/workflows/relay-hosted.yaml'), 'utf8')).not.toMatch(/^ {2}push:/mu);
     expect(await gate(checkout())).toMatchObject({ status: 0 });
   });
 
-  test('the version 4 Pages workflow put back is refused (a push to main deploys with a Cloudflare secret and an environment)', async () => {
+  test.each([
+    [
+      'the version 4 Pages workflow put back',
+      'pwa-pages.yaml',
+      workflow('  push:\n    branches: [main]', `    environment: pwa-release\n${deploy('--project-name=ferretry')}`),
+    ],
+    [
+      'a new workflow with a push to main and an environment',
+      'extra.yaml',
+      workflow('  push:\n    branches: [main]', '    environment: x\n    steps:\n      - run: echo hi\n'),
+    ],
+    [
+      '`on: push`',
+      'extra.yaml',
+      'name: Extra\non: push\njobs:\n  go:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n',
+    ],
+    [
+      '`on: [push]`',
+      'extra.yaml',
+      'name: Extra\non: [push]\njobs:\n  go:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n',
+    ],
+    ['a push with no filter', 'extra.yaml', workflow('  push:\n    paths: [x]')],
+    ['a branch pattern that reaches main', 'extra.yaml', workflow("  push:\n    branches: ['m*in']")],
+    ['a negated pattern', 'extra.yaml', workflow("  push:\n    branches: ['!main', '**']")],
+    ['branches-ignore', 'extra.yaml', workflow('  push:\n    branches-ignore: [other]')],
+    ['a workflow_run after CI', 'extra.yaml', workflow('  workflow_run:\n    workflows: [CI]\n    branches: [main]')],
+  ])('%s is refused', async (_name, file, text) => {
     const result = await refusal(
-      checkout(p =>
-        writeFileSync(
-          p('.github/workflows/pwa-pages.yaml'),
-          pushWorkflow(
-            '    environment: pwa-release\n    steps:\n      - run: wrangler pages deploy x --project-name=ferretry\n        env:\n          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n',
-          ),
-        ),
-      ),
-      ['pwa-pages.yaml: a push to main starts this workflow'],
-    );
-    expect(result.status).toBe(1);
-  });
-
-  test('the push trigger put back in the relay deploy is refused', async () => {
-    const result = await refusal(
-      checkout(p =>
-        edit(
-          p('.github/workflows/relay-hosted.yaml'),
-          'on:\n  workflow_dispatch:',
-          'on:\n  push:\n    branches: [main]\n    paths:\n      - packages/plugins/connections/**\n  workflow_dispatch:',
-        ),
-      ),
-      ['relay-hosted.yaml: a push to main starts this workflow'],
-    );
-    expect(result.status).toBe(1);
-  });
-
-  test('a new workflow with a push to main and an environment is refused', async () => {
-    const result = await refusal(
-      checkout(p =>
-        writeFileSync(
-          p('.github/workflows/extra.yaml'),
-          pushWorkflow(
-            "    if: github.ref == 'refs/heads/main'\n    environment: anything\n    steps:\n      - run: echo hi\n",
-          ),
-        ),
-      ),
-      ['extra.yaml: a push to main starts this workflow'],
+      checkout(p => writeFileSync(p(`.github/workflows/${file}`), text)),
+      [PUSH_REFUSED],
     );
     expect(result.status).toBe(1);
   });
 
   test.each([
-    ['a branch glob that matches main', "push:\n    branches: ['**']"],
-    ['no branch filter at all', 'push:\n    paths: [x]'],
-  ])('%s still counts as a push to main', async (_name, push) => {
+    ['tags only', "  push:\n    tags: ['v*']"],
+    ['a list of exact branch names', '  push:\n    branches: [rebuild/preview, release-2]'],
+  ])('a push on %s passes the rule', async (_name, on) => {
+    const result = await gate(checkout(p => writeFileSync(p('.github/workflows/extra.yaml'), workflow(on))));
+    expect(result.err).not.toContain(PUSH_REFUSED);
+  });
+
+  test('a *.yml workflow is refused', async () => {
+    await refusal(
+      checkout(p => writeFileSync(p('.github/workflows/extra.yml'), workflow('  workflow_dispatch:'))),
+      ['holds a *.yml file'],
+    );
+  });
+
+  test('a Cloudflare secret in the workflow-level env of ci.yaml is refused', async () => {
     await refusal(
       checkout(p =>
-        writeFileSync(
-          p('.github/workflows/extra.yaml'),
-          pushWorkflow('    steps:\n      - run: npx wrangler deploy\n', push),
-        ),
+        edit(p('.github/workflows/ci.yaml'), /\nenv:\n/u, '\nenv:\n  X: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n'),
       ),
-      ['extra.yaml: a push to main starts this workflow'],
+      [NOTHING_STARTED],
     );
+  });
+
+  test('a reusable workflow with an environment, called from ci.yaml, is refused', async () => {
+    const result = await refusal(
+      checkout(p => {
+        edit(
+          p('.github/workflows/ci.yaml'),
+          /\njobs:\n/u,
+          '\njobs:\n  callx:\n    uses: ./.github/workflows/extra-call.yaml\n',
+        );
+        writeFileSync(
+          p('.github/workflows/extra-call.yaml'),
+          workflow('  workflow_call:', '    environment: x\n    steps:\n      - run: echo hi\n'),
+        );
+      }),
+      [`extra-call.yaml: ${NOTHING_STARTED}`],
+    );
+    expect(result.status).toBe(1);
   });
 
   test.each([
-    ['tags only', "push:\n    tags: ['v*']"],
-    ['another branch', 'push:\n    branches: [rebuild/preview]'],
-    ['main ignored', 'push:\n    branches-ignore: [main]'],
-  ])('a wrangler workflow on a push that cannot be main passes the rule (%s)', async (_name, push) => {
-    const result = await gate(
-      checkout(p =>
-        writeFileSync(
-          p('.github/workflows/extra.yaml'),
-          pushWorkflow('    steps:\n      - run: npx wrangler deploy\n', push),
-        ),
-      ),
+    ['`ferretry` itself, in the 5.0 workflow', '--project-name=ferretry'],
+    ['a variable', '--project-name="${NAME}"'],
+    ['`ferretry` after two spaces', '--project-name  ferretry'],
+    ['no project at all', '--branch=y'],
+  ])('a Pages deploy to %s is refused', async (_name, flag) => {
+    await refusal(
+      checkout(p => writeFileSync(p('.github/workflows/extra.yaml'), workflow('  workflow_dispatch:', deploy(flag)))),
+      [PROJECT_REFUSED],
     );
-    expect(result.err).not.toContain('a push to main starts this workflow');
   });
 
-  test('a deploy to the Pages project `ferretry` in the 5.0 workflow is refused, `ferretry-v5` is not', async () => {
-    const result = await refusal(
+  test('the 5.0 workflow with its project changed to `ferretry` is refused', async () => {
+    await refusal(
       checkout(p =>
         edit(p('.github/workflows/pwa-pages-v5.yaml'), '--project-name=ferretry-v5', '--project-name=ferretry'),
       ),
-      ['pwa-pages-v5.yaml: names the Cloudflare Pages project `ferretry`'],
+      [PROJECT_REFUSED],
     );
-    expect(result.status).toBe(1);
   });
 });

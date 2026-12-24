@@ -8,8 +8,9 @@ name: Deploy Hosted Relay
 # touched the Worker. Version 4 and 5.0 share this ONE live Worker, and main's present deployment serves both, so a
 # merge into main must deploy nothing: a person deploys by hand, when they mean to. scripts/validate/release-guards.sh
 # holds that no workflow a push to main starts may read a Cloudflare secret, use an environment or run wrangler.
-# One stored name differs between the 4.x and the 5.0 Worker (`tunnel:retired:` became `tunnel:deleting:`): the 5.0 Worker
-# reads both, so a hand deploy forgets no tunnel (docs/cloudflare-tunnel-pool.md).
+# One stored name differs between the 4.x and the 5.0 Worker (`tunnel:retired:` became `tunnel:deleting:`). Deploy ONLY a commit
+# whose Worker reads both names (a Worker that reads only the new one forgets the tunnels waiting for deletion under the old one).
+# See docs/relay-protocol.md, "Deploying it".
 #
 # A DEPLOY IS AN OUTAGE FOR EVERY CONNECTED USER. Publishing restarts the Worker and its Durable
 # Objects, which drops every live WebSocket on both ends — every daemon's rendezvous claim and every
