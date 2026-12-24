@@ -383,7 +383,7 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
   const createForProject = async (request: z.output<typeof RunWorktreeRequestSchema>): Promise<CreatedWorktree> =>
     await service.createLocated(async () => {
       if (io === undefined) throw new WorktreeError('no_managed_root', 'this daemon hosts no managed worktrees');
-      const { recorded } = await projectHost(request.project, request.commonDirectory);
+      const { recorded } = await projectHost(request.project);
       if (recorded.worktreeGroup === undefined)
         throw new WorktreeError('invalid_group', 'the project has no folder for its worktrees');
       // The project's record lets this daemon READ those folders. Making a checkout writes into the repository, which only the

@@ -347,10 +347,8 @@ export type CreateWorktreeRequest = z.infer<typeof CreateWorktreeRequestSchema>;
  * works in it).
  */
 export const RunWorktreeRequestSchema = CreateWorktreeRequestSchema.pick({ branch: true, base: true }).extend({
-  /** The registered project's id. */
+  /** The registered project's id. The checkout is of the project's OWN repository: one it only lists may belong to a project inside it. */
   project: Text,
-  /** Which of the project's repositories, by its Git common directory; absent: the project's own. One the project does not hold is refused. */
-  commonDirectory: AbsoluteWorktreeSourcePath.optional(),
 });
 export type RunWorktreeRequest = z.input<typeof RunWorktreeRequestSchema>;
 

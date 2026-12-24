@@ -70,13 +70,10 @@ describe('a worktree made for a project’s rounds', () => {
     const common = path.join(other.root, '.git');
     world.projects.set('project-b', { folder: other.root, commonDirectory: common, worktreeGroup: 'group-b' });
 
-    // Asked for by the request.
-    for (const [project, commonDirectory] of [
-      ['project-a', common],
-      ['project-b', world.record.commonDirectory],
-    ])
-      expect((await world.refusal({ project, commonDirectory }))?.code).toBe('invalid_common_directory');
-    // And written into the record itself: the folder on the disk belongs to another repository.
+    // The request cannot name a repository at all: one a project lists may be the own repository of a project inside it.
+    const asked = { project: 'project-a', branch: 'fy/f2-v1', commonDirectory: common };
+    expect(RunWorktreeRequestSchema.safeParse(asked).success).toBe(false);
+    // Written into the record itself: the folder on the disk belongs to another repository.
     world.projects.set('project-b', { ...world.record, commonDirectory: common, worktreeGroup: 'group-b' });
     expect((await world.refusal({ project: 'project-b' }))?.code).toBe('invalid_common_directory');
     await world.untouched();
