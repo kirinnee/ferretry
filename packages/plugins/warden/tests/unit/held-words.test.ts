@@ -110,8 +110,8 @@ describe('the words of a held Warden change', () => {
     },
     { caps: { jevUsdPerDay: 50, investigationUsdPerDay: 10, maxInvestigationsPerHour: 1 } },
     {
-      jevActs: { nudge: 0.1, resume: 0.2, restart: 0.3, stop: 0.4 },
-      guard: { threshold: 0.2, usdPerMillionInputTokens: 0.01 },
+      jevActs: { nudge: 0.3, resume: 0.35, restart: 0.4, stop: 0.5 },
+      guard: { threshold: 0.3, usdPerMillionInputTokens: 0.01 },
     },
     {
       autoMove: {
@@ -207,8 +207,8 @@ describe('the words of a held Warden change', () => {
       decisionApi: {
         enabled: true,
         endpoint: `https://${'h'.repeat(60)}.example.test/${'p'.repeat(80)}`,
-        model: long('m1'),
-        cheapModel: long('m2'),
+        model: `m1-${'x'.repeat(30)}`,
+        cheapModel: `m2-${'x'.repeat(30)}`,
         handoffConfidence: 0.8,
         callsPerHour: 600,
       },
