@@ -34,9 +34,9 @@ All work from the agenda becomes a spec and runs the same loop; only who holds t
 
 ## A question he asks beside the work
 
-- Always answer in the chat AND on the agenda. About an item: `put` it with the answer in `where`; he answered it already: as `type: got-it`.
-- Anything else, or he dismissed that item: ONE new item, `type: got-it`, on its topic; no topic fits: `fy agenda add -k info`.
-- Over three sentences: the long part on a topic page; the item says it in one or two.
+- Always answer in the chat AND on the agenda. About an item: `put` it with the answer in `where` (a `-k info` item: `why`); he answered it already: as `type: got-it`.
+- Anything else, or he dismissed it: ONE new item, `type: got-it`, on its topic; no topic fits: `fy agenda add -k info`.
+- Over three sentences: on a topic page; the item says it in one or two.
 - No item for: a small job done in this reply ("read this file, tell me in one line"), a quick word back ("yes, done"). A question keeps its item, however short the answer.
 
 ## Never stale
