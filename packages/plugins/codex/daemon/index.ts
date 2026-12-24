@@ -28,6 +28,9 @@ import {
   HarnessConfigSchema,
 } from '../contract/index.ts';
 import { codexHarness } from './adapters/codex-harness.ts';
+import { SNAPSHOT_FOLDER } from './lib/provider-flags.ts';
+import { removeSnapshotFolder } from './lib/snapshot-folder.ts';
+import { sweepStoppedSnapshots } from './lib/snapshot-sweep.ts';
 import { CodexAppServerLink } from './adapters/app-server-link.ts';
 import { CodexProtocolConnections } from './adapters/protocol-threads.ts';
 import { appServerSocketPath } from './lib/app-server/launch.ts';
@@ -68,6 +71,8 @@ import { selectedSettings, settingsMcpNames, settingsOmittedNames } from './lib/
 const CATALOG_JOB = 'codex-fast-catalog';
 /** The job that installs a newer pin over the earlier one a daemon update left in use, and when it starts after serve. */
 const PIN_REFRESH_JOB = 'codex-pin-refresh';
+const SNAPSHOT_SWEEP_JOB = 'codex-snapshot-sweep';
+const SNAPSHOT_SWEEP_DELAY = seconds(45);
 const PIN_REFRESH_DELAY = seconds(30);
 /**
  * When the boot read starts: a few seconds after serve, on the MAIN lane (O8-4). It used to wait for the worker lane, which
@@ -223,6 +228,42 @@ export default implementDaemon(manifest, {
       schedule: { onceAfterStart: true, delay: PIN_REFRESH_DELAY },
       run: async () => {
         if (await pinIsStale(kernel)) await installKit.installer.run();
+      },
+    });
+    // Once after boot: the old shell-snapshot files of every STOPPED ferret go (they may hold a login's key; never a running ferret's).
+    kernel.jobs.add({
+      id: SNAPSHOT_SWEEP_JOB,
+      schedule: { onceAfterStart: true, delay: SNAPSHOT_SWEEP_DELAY },
+      run: async () => {
+        const homes = kernel.roots.root('agent-homes');
+        const base = homes.resolve('');
+        if (!base.ok) return;
+        const result = await sweepStoppedSnapshots({
+          homes: async () => await homes.list(base.value),
+          has: async ferret => {
+            try {
+              const own = kernel.roots.root('agent-homes', { ferret: ferret as FerretId, subfolder: ferret });
+              const at = own.resolve(SNAPSHOT_FOLDER);
+              return at.ok && (await own.lstat(at.value)) !== undefined;
+            } catch {
+              return false;
+            }
+          },
+          stopped: async ferret => (await ctx.uses.ferrets.current()?.get(ferret as FerretId))?.state === 'stopped',
+          clear: async ferret => {
+            try {
+              const own = kernel.roots.root('agent-homes', { ferret: ferret as FerretId, subfolder: ferret });
+              return await removeSnapshotFolder(own);
+            } catch {
+              return false;
+            }
+          },
+        });
+        if (result.cleared > 0)
+          kernel.log.info('Codex ferrets: old shell snapshots of stopped ferrets removed', {
+            looked: result.looked,
+            cleared: result.cleared,
+          });
       },
     });
     kernel.jobs.add({

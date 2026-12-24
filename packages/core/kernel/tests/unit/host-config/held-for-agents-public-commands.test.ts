@@ -1,0 +1,96 @@
+/**
+ * The usual commands keep their Allow (lizzette): ordinary public MCP server and hook commands from the READMEs of well-known
+ * tools, with the long words ordinary commands carry (commit shas, image digests, uuids, nix store paths, versions, urls with
+ * an id). Made-up paths and ids; the point is the SHAPE. A command here that lost its Allow would make the one rule
+ * "what hides a value has no Allow" cost more than a raw key's owner pays.
+ */
+import { describe, expect, test } from 'bun:test';
+import { cannotBeAllowed, heldForAgentsSentences } from '../../../host/config/held-for-agents.ts';
+
+const SHA40 = ['3f2a9c1d8e', '7b6a5f4e3d', '2c1b0a9f8e', '7d6c5b4a39'].join('');
+const DIGEST = ['9a8b7c6d5e4f3a2b', '1c0d9e8f7a6b5c4d', '3e2f1a0b9c8d7e6f', '5a4b3c2d1e0f9a8b'].join('');
+const UUID = ['123e4567', 'e89b', '12d3', 'a456', '426614174000'].join('-');
+const STORE = ['6w3m9l2n7s8d4f1h', '0q5r2v9x1b3c7k4j'].join('');
+
+const USUAL: readonly string[] = [
+  'npx -y @modelcontextprotocol/server-filesystem /Users/name/Desktop /Users/name/Downloads',
+  'npx -y @modelcontextprotocol/server-memory',
+  'npx -y @modelcontextprotocol/server-sequential-thinking',
+  'npx -y @modelcontextprotocol/server-github',
+  'npx -y @modelcontextprotocol/server-puppeteer',
+  'npx -y @modelcontextprotocol/server-brave-search',
+  'npx -y @modelcontextprotocol/server-everything',
+  'npx -y @playwright/mcp@latest',
+  'npx @playwright/mcp@0.0.34 --headless --browser chromium',
+  'npx -y @upstash/context7-mcp@latest',
+  'npx -y chrome-devtools-mcp@latest',
+  'npx -y @notionhq/notion-mcp-server',
+  'npx -y firecrawl-mcp',
+  'npx -y mcp-remote https://mcp.example.com/sse',
+  'npx -y supergateway --sse https://example.com/sse',
+  'npx -y @modelcontextprotocol/server-postgres postgresql://localhost/mydb',
+  'npx -y pkg@1.2.3',
+  'bunx --bun @modelcontextprotocol/server-everything',
+  'uvx mcp-server-git --repository /path/to/git/repo',
+  'uvx mcp-server-fetch',
+  'uvx mcp-server-time --local-timezone=America/Los_Angeles',
+  'pipx run mcp-server-fetch',
+  `uvx --from git+https://github.com/example/repo@${SHA40} mcp-server`,
+  'uv run --with mcp[cli]==1.2.0 mcp run server.py',
+  'python -m mcp_server_sqlite --db-path ~/test.db',
+  'node /home/user/mcp/build/index.js',
+  `/nix/store/${STORE}-nodejs-22.11.0/bin/node server.js`,
+  'deno run --allow-net jsr:@scope/pkg',
+  'cargo run --release -- --config /etc/mcp.toml',
+  'docker run -i --rm -e GITHUB_PERSONAL_ACCESS_TOKEN ghcr.io/github/github-mcp-server',
+  `docker run -i --rm ghcr.io/github/github-mcp-server@sha256:${DIGEST}`,
+  'docker run --rm -i mcp/postgres postgresql://host.docker.internal:5432/mydb',
+  `docker pull alpine@sha256:${DIGEST}`,
+  `git checkout ${SHA40}`,
+  'git show a1b2c3d',
+  `curl https://example.com/api/${UUID}/status`,
+  'prettier --write "$CLAUDE_FILE_PATHS"',
+  "jq -r '.tool_input.file_path' | xargs npx prettier --write",
+  `echo "$(date) done" >> ~/.claude/log.txt`,
+  'notify-send "Claude Code" "needs your attention"',
+  "bash -c 'cd \"$CLAUDE_PROJECT_DIR\" && npm test'",
+  'afplay /System/Library/Sounds/Glass.aiff',
+  '~/.claude/hooks/validate-bash.py',
+  './scripts/lint.sh --fix',
+  'GITHUB_PERSONAL_ACCESS_TOKEN=${secret:GITHUB} npx -y @modelcontextprotocol/server-github',
+  'npx -y notes-helper --token ${secret:NOTES}',
+  'tool --token-file /run/secrets/notes',
+  'tool --token $NOTES_TOKEN',
+];
+
+/**
+ * KNOWN LOST (counted, not hidden): a command that the shared masking rule (`credential-words`, std) reads as a key by its look
+ * and not by a credential word. One of 47 public commands today: a 40-letter commit sha glued into a flake reference. The cure
+ * is a look-of-a-key change in the shared rule, not in this one (lizzette: more than 2 would mean the rule costs too much).
+ */
+const KNOWN_LOST: readonly string[] = [`nix run github:NixOS/nixpkgs/${SHA40}#hello`];
+
+const sentenceOf = (command: string): string => {
+  const [sentence] = heldForAgentsSentences(
+    { heldForAgents: () => [{ words: `a new MCP server will start “${command}” in ferrets that use it`, plain: 'a new MCP server' }] },
+    'mcp/x.yaml',
+    undefined,
+    {},
+  );
+  return sentence ?? '';
+};
+
+describe('the usual public commands keep their Allow', () => {
+  for (const command of USUAL) {
+    test(`allowed and shown whole: ${command.slice(0, 80)}`, () => {
+      const sentence = sentenceOf(command);
+      expect(cannotBeAllowed(sentence)).toBe(false);
+      expect(sentence).toContain(command);
+    });
+  }
+  test('the count: only the known one lost its Allow, 1 of 47', () => {
+    const lost = [...USUAL, ...KNOWN_LOST].filter(command => cannotBeAllowed(sentenceOf(command)));
+    expect(lost).toEqual(KNOWN_LOST);
+    expect(USUAL.length + KNOWN_LOST.length).toBeGreaterThanOrEqual(40);
+  });
+});

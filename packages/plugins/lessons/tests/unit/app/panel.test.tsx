@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { installManualClock, interact } from '@ferretry/app/testing';
+import { forgetPageLines, installManualClock, interact, pageSays } from '@ferretry/app/testing';
 import { FerretLessonsPanel, type FerretLessonsPanelProps } from '../../../app/src/ferret-lessons-panel.tsx';
 import { byText, click, textOf, waitFor, waitForText } from '../../support/app/dom-helpers.ts';
 import { type Mounted, mount, must } from '../../support/app/dom.ts';
@@ -9,6 +9,7 @@ let mounted: Mounted | undefined;
 afterEach(async () => {
   await mounted?.unmount();
   mounted = undefined;
+  forgetPageLines();
 });
 
 const panel = (daemon: FakeLessonsDaemon, props: Partial<FerretLessonsPanelProps> = {}) => (
@@ -56,24 +57,22 @@ describe('Lessons in a ferret’s toolbar', () => {
     expect(passiveSwitch(root).checked).toBe(false);
     expect(textOf(root)).toContain('Off');
     await click(passiveSwitch(root));
-    await waitForText(root, 'Re-instructed; it costs one turn.');
+    await waitFor(() => pageSays('answer').length === 1, 'the note');
+    expect(pageSays('answer')).toEqual(['A ferret: Re-instructed; it costs one turn.']);
     expect(daemon.calls.at(-1)).toMatchObject({
       route: 'PATCH /v1/ferrets/:ferretId/lessons',
       params: { ferretId: 'ferret-hadi' },
       body: { passive: true },
     });
-    const note = must(root.querySelector('[data-lessons-action-note]'), 'note');
-    expect(note.getAttribute('role')).toBe('status');
     await waitFor(() => passiveSwitch(root).checked, 'the switch to flip on');
     expect(textOf(root)).toContain('On');
-    await click(must(note.querySelector('button[aria-label="Dismiss"]'), 'Dismiss'));
-    expect(root.querySelector('[data-lessons-action-note]')).toBeNull();
 
     daemon.once('PATCH /v1/ferrets/:ferretId/lessons', {
       refuse: { status: 403, code: 'grant_refused', message: 'fleet.use is closed' },
     });
     await click(passiveSwitch(root));
-    await waitForText(root, 'fleet.use is closed');
+    await waitFor(() => pageSays('refused').length === 1, 'the refusal');
+    expect(pageSays()).toEqual(['A ferret’s lessons were not switched: fleet.use is closed']);
   });
 
   it('opens the scan dialog scoped to this ferret, and View in Lessons goes to the screen', async () => {
