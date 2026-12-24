@@ -100,3 +100,17 @@
 .fy-face-preview__note {
   user-select: text;
 }
+
+/* The words (a note, a problem) have a place of their own that keeps its height, so "Use this look" never moves under a finger. */
+.fy-face-preview__says {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 2.8em;
+}
+
+/* Only when the device asks for less motion: one line of ours above "Use this look". */
+.fy-face-preview__motion {
+  margin: 0;
+  user-select: text;
+}
