@@ -840,7 +840,6 @@ export class SpecService {
       if (fields?.autonomy !== undefined) return;
       // Asked once: the agenda of the topic's word, in whatever state it stands (open, answered, closed without a pick), is never raised again,
       // and the whole board is not read for it.
-      if (await this.asks.raised(autonomyEntry(topic))) return;
       const cards = (await this.ports.store.read('all')).cards;
       const byId = new Map(cards.map(card => [card.id as string, card]));
       const topOf = (card: Task): Task => {
