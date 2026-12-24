@@ -44,6 +44,9 @@ export function clock() {
  * Picture decodes in flight. The only work of the worker that takes REAL time is a picture decode (`Bun.Image`, off the main thread): every
  * other step is a promise chain that finishes inside one macrotask turn. `clock()` therefore counts the decodes (it wraps `Bun.Image`, which
  * `toJpeg` reads at every call) and `settle()` waits for that count, not for a fixed number of turns.
+ *
+ * NOT covered: real async work that is NOT a picture decode. The worker has none today; if it ever gets some (a timer, file, child or fetch of its
+ * own), it is not waited for here and a test would go on before it has finished: count it in this file too.
  */
 let decoding = 0;
 let counting = false;
