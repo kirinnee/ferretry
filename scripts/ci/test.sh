@@ -79,8 +79,8 @@ if [[ ${mode} == "perf" ]]; then
     fi
     perf_files=("${kept[@]}")
   fi
-  # THE PERF PART (nightly): FY_PERF_PART=<i>/<n> keeps only part i of n of the files, by measured seconds (scripts/ci/perf-split.ts part,
-  # config/perf-seconds.tsv), so the nightly runs the tier as n jobs that each end well under 10 minutes (int-after.yaml `perf`). The parts
+  # THE PERF PART (daily): FY_PERF_PART=<i>/<n> keeps only part i of n of the files, by measured seconds (scripts/ci/perf-split.ts part,
+  # config/perf-seconds.tsv), so the daily speed check runs the tier as n jobs that each end well under 10 minutes (perf-daily.yaml `speed`). The parts
   # are every file exactly once (perf-split.test.ts); a part that cannot be computed FAILS here and never falls back to the whole tier
   # or to nothing. Unset: the whole tier, as ci.yaml's `perf` job runs it.
   if [[ -n ${FY_PERF_PART:-} ]]; then
