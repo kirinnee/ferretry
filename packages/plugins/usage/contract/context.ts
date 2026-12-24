@@ -392,12 +392,23 @@ export type ContextAnalysis = z.infer<typeof ContextAnalysisSchema>;
  * will not be read (`note` says why). Counts and cost are present only for `read` and `partial`, and are never a made-up 0.
  * `inputTokens` is the gross billed input (cache reads + cache writes + uncached), the same meaning for Claude and Codex.
  */
+/**
+ * The one named reason a session's figures are a floor or old, for readers that decide on money (an absent field says nothing; a reader
+ * that does not know a word treats it like any other unknown):
+ *  - `earlier-conversation`: the ferret went on in a new conversation; read to its END, what is missing never comes back (settled).
+ *  - `price-list`: the last good read, kept with its OWN old `readAtMs` because the price list could not be read just now; it heals
+ *    by itself and is asked again.
+ *  - `inner-agents`: the ferret's own agents inside it spent where its transcript cannot see (filled by the reader of inner agents).
+ */
+export type IncompleteBecause = 'earlier-conversation' | 'price-list' | 'inner-agents';
 export type SessionSpend =
   | {
       readonly status: 'read' | 'partial';
       /** When this cached read began. Consumers settling a stopped session must read after its last state change. */
       readonly readAtMs?: number;
       readonly note?: string;
+      /** Why the figures are not the whole, current truth, as a NAMED reason (never a sentence): see {@link IncompleteBecause}. */
+      readonly incompleteBecause?: IncompleteBecause;
       readonly turns: number;
       readonly calls: number;
       readonly inputTokens: number;

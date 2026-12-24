@@ -1,7 +1,15 @@
 /** Money admission is a pure read of membership and Usage's figures. It never maintains a running total. */
 import type { EffectiveLimits, Limit } from '../../../contract/effective.ts';
 import type { LoopMoneyRefusal } from '@ferretry/core-ferrets/contract';
-import { moneyLimitSentence, moneyNearSentence, moneyOwnKeptSentence } from '../../../contract/money-words.ts';
+import type { IncompleteBecause } from '@ferretry/plugin-usage/contract';
+import {
+  moneyLimitSentence,
+  moneyNearSentence,
+  moneyOldSpendSentence,
+  moneyOldSpendStopSentence,
+  moneyOwnKeptSentence,
+  moneyPriceListStopSentence,
+} from '../../../contract/money-words.ts';
 
 export const MONEY_UNKNOWN_GRACE_MS = 5 * 60_000;
 /** Opus 5.6: measured p95 $1.109472 per rolling minute, rounded up. Capped below for small limits. */
@@ -28,6 +36,15 @@ export interface MoneySession {
   /** Missing is unknown; even a partial read's known floor can already enforce a stop. */
   readonly usdMicros?: number;
   readonly unknown?: string;
+  /**
+   * The figure of a RUNNING ferret is old (its read is older than 75 seconds, or has no time): `usdMicros` stays as a floor that still
+   * counts and may stop the run, but what it spends now is unknown. `incompleteBecause`: Usage says the price list is the reason.
+   */
+  readonly stale?: true;
+  /** Usage's NAMED reason the figure is a floor or old (never its sentence); the words are made from it, an unknown word gets the general one. */
+  readonly incompleteBecause?: IncompleteBecause;
+  /** The ferret's own name, for words only. */
+  readonly name?: string;
   /** Closed memberships can no longer spend for this run; an uncertain final figure holds one reserve. */
   readonly closed?: boolean;
   readonly finalPartial?: boolean;
@@ -78,6 +95,8 @@ export interface MoneyInput {
   readonly settleTight?: boolean;
   /** A member that still lives has been waited for long enough: it no longer keeps the just-under-the-limit stop from being made. */
   readonly liveWaitedOut?: boolean;
+  /** How many looks in a row found a figure of this run old. The stop for old figures needs two, with a read asked for between them. */
+  readonly staleLooks?: number;
 }
 
 /** Whether a member holds a reserve: it lives, its final read is pending, it is unread, or it was closed with a partial figure. */
@@ -115,6 +134,12 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
   if (day !== undefined)
     scopes.push(['task-day', limits.loopUsdPerDay, session => session.task === run.task && moneyOnDay(session, day)]);
   let unknown = day === undefined ? 'Usage’s day and spend could not be read.' : undefined;
+  /** Every member that kept the spend from being known, in the order met. */
+  const blamed: MoneySession[] = [];
+  const blame = (session: MoneySession): void => {
+    if (!blamed.some(each => each.id === session.id)) blamed.push(session);
+    unknown ??= `${session.id}: ${session.unknown ?? 'Spend has not been read yet.'}`;
+  };
   let observed = day === undefined;
   const bounds: MoneyBound[] = scopes.map(([scope, limit, concerns]) => {
     const members = sessions.filter(concerns);
@@ -127,8 +152,8 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
       }
       if (session.task === run.task) {
         observed = true;
-        unknown ??= `${session.id}: ${session.unknown ?? 'Spend has not been read yet.'}`;
-      } else if (input.start) unknown ??= `${session.id}: ${session.unknown ?? 'Spend has not been read yet.'}`;
+        blame(session);
+      } else if (input.start) blame(session);
     }
     return {
       scope: limit.setBy === 'spec' ? 'run' : scope,
@@ -152,22 +177,32 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
         : { kind: 'needs-yes', scope: spent.scope },
       sentence: moneyLimitSentence(spent.scope, spent.usedUsd, spent.limit.value, spent.limit.setBy),
     };
-  if (unknown !== undefined)
+  if (unknown !== undefined) {
+    // Old figures are told in their own true words; the stop for them needs two looks in a row (one slow look on a busy computer is no
+    // reason to stop work). A figure over its limit never gets here: it stopped above, old or not.
+    const oldOnes = blamed[0]?.stale === true ? blamed.filter(each => each.stale === true) : [];
+    const names = oldOnes.map(each => each.name ?? each.id);
+    const graceOver = observed && input.unknownForMs >= MONEY_UNKNOWN_GRACE_MS;
+    const stopNow = graceOver && (oldOnes.length === 0 || (input.staleLooks ?? 0) >= 2);
     return {
-      kind: observed && input.unknownForMs >= MONEY_UNKNOWN_GRACE_MS ? 'stop' : 'refuse',
+      kind: stopNow ? 'stop' : 'refuse',
       unknown: true,
       ...(observed ? { observeUnknown: true as const } : {}),
       // Unread spend passes by itself while it is only waited for; after five minutes it is a stop and final.
-      refusal:
-        observed && input.unknownForMs >= MONEY_UNKNOWN_GRACE_MS
-          ? { kind: 'unknown' }
-          : { kind: 'unknown', passes: true },
+      refusal: stopNow ? { kind: 'unknown' } : { kind: 'unknown', passes: true },
       unknownForMs: input.unknownForMs,
       sentence:
-        observed && input.unknownForMs >= MONEY_UNKNOWN_GRACE_MS
-          ? `Stopped because spend could not be read for five minutes. ${unknown}`
-          : `No new ferret may start until spend is known. ${unknown}`,
+        oldOnes.length > 0
+          ? stopNow
+            ? oldOnes.some(each => each.incompleteBecause === 'price-list')
+              ? moneyPriceListStopSentence(names)
+              : moneyOldSpendStopSentence(names)
+            : moneyOldSpendSentence(names)
+          : stopNow
+            ? `Stopped because spend could not be read for five minutes. ${unknown}`
+            : `No new ferret may start until spend is known. ${unknown}`,
     };
+  }
   if (!input.start) return { kind: 'allow', unknownForMs: 0 };
   if (day === undefined) throw new Error('An unknown day must have refused before counting runs.');
   const dayRuns = [
