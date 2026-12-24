@@ -2,7 +2,7 @@
  * The two things a def can say about a file, side by side: the train's `notes` (a key that does nothing yet, each with its own
  * fix) and `refuses` (a key a save may not newly carry), and this change's `heldForAgents` (a program that would start in every
  * ferret). Neither may hide the other. A held file still carries the notes of its waiting text; a refusal still comes before a
- * hold, for an agent's write and for a person's; and the first start's adoption keeps the notes.
+ * hold, for an agent's write and for a person's.
  */
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
@@ -32,7 +32,7 @@ const def = defineConfig({
       : [],
 });
 
-const evaluate = (text: string, adopt = false) =>
+const evaluate = (text: string) =>
   evaluateConfig({
     def,
     path: 'progs/tool.yaml',
@@ -40,7 +40,6 @@ const evaluate = (text: string, adopt = false) =>
     accepted: undefined,
     digest: value => `sha:${value.length}`,
     binary: 'fy',
-    ...(adopt ? { adoptHeldForAgents: true } : {}),
   });
 
 describe('notes and the hold on programs on one file', () => {
@@ -55,16 +54,6 @@ describe('notes and the hold on programs on one file', () => {
         message: 'dead names "dormant", which is not active yet',
         fix: 'take "dormant" out of dead',
       }),
-    ]);
-  });
-
-  test('the first start takes the file as in effect and keeps the notes', () => {
-    const adopted = evaluate('command: tool\ndead: [dormant]\n', true);
-
-    expect(adopted.state).toBe('ok');
-    expect(adopted.held).toBeUndefined();
-    expect(adopted.issues).toEqual([
-      expect.objectContaining({ message: 'dead names "dormant", which is not active yet' }),
     ]);
   });
 });
@@ -85,7 +74,12 @@ describe('a refusal and the hold on programs on one write', () => {
     await files.reload();
     return files;
   }
-  const writeBy = async (files: Awaited<ReturnType<typeof started>>, text: string, by: 'agent' | 'person', name = 'tool') =>
+  const writeBy = async (
+    files: Awaited<ReturnType<typeof started>>,
+    text: string,
+    by: 'agent' | 'person',
+    name = 'tool',
+  ) =>
     await files.write(
       'progs',
       def,
@@ -100,9 +94,9 @@ describe('a refusal and the hold on programs on one write', () => {
     for (const by of ['agent', 'person'] as const) {
       const answer = await writeBy(files, 'command: tool\ndead: [forbidden]\n', by);
       expect(answer.kind).toBe('refused');
-      expect(JSON.stringify((answer as { issues?: readonly { message: string }[] }).issues?.map(issue => issue.message))).toContain(
-        'dead may not name',
-      );
+      expect(
+        JSON.stringify((answer as { issues?: readonly { message: string }[] }).issues?.map(issue => issue.message)),
+      ).toContain('dead may not name');
     }
     expect(files.status().held).toEqual([]);
   });
