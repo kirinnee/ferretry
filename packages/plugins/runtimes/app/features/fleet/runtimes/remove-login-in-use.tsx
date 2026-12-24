@@ -246,8 +246,7 @@ export function RemoveLoginInUse({ client, loginId, name, onRemoved, onKeep }: R
                 className={each.launch.available ? 'text-muted' : 'text-err'}
                 data-login-remove-launch-row={each.name}
               >
-                {words.get(each.name)?.name ?? each.name}:{' '}
-                {each.launch.available ? 'can start after the move.' : each.launch.reason}
+                {each.name}: {each.launch.available ? 'can start after the move.' : each.launch.reason}
               </li>
             ))}
           </ul>
@@ -325,6 +324,14 @@ export function RemoveLoginInUse({ client, loginId, name, onRemoved, onKeep }: R
                   <label htmlFor={`${selectId}-${row.name}`} className="text-cell font-semibold text-fg">
                     {label}
                   </label>
+                  {label === row.name ? null : (
+                    <span
+                      className="min-w-0 break-all font-mono text-meta leading-base text-muted"
+                      data-login-remove-runtime-name=""
+                    >
+                      {row.name}
+                    </span>
+                  )}
                   <SelectBox
                     id={`${selectId}-${row.name}`}
                     label={`What happens to ${label}`}

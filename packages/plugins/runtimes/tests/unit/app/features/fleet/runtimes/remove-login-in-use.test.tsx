@@ -451,9 +451,13 @@ describe('removing a login a runtime still uses', () => {
         [PROPOSE]: proposeWith([{ name: 'claude-work', harness: 'claude-code', launch: { available: true } }]),
       },
     });
+    expect(
+      view.view.container.querySelector('[data-login-remove-runtime="claude-work"] [data-login-remove-runtime-name]')
+        ?.textContent,
+    ).toBe('claude-work');
     await chooseStarting(box(view.view, 'claude-work'), 'Move to');
     await click(view.view.container, '[data-login-remove-check]');
-    expect(said(view.view)).toContain('can start after the move.');
+    expect(said(view.view)).toContain('claude-work: can start after the move.');
     expect(
       must(view.view.container.querySelector<HTMLButtonElement>('[data-change-submit]'), 'the red button').disabled,
     ).toBe(false);
