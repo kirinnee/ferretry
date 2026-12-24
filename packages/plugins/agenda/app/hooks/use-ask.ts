@@ -79,5 +79,7 @@ export function useAsk(runtime: AgendaRuntime, id: string): ShownAsk {
       globalThis.removeEventListener?.('focus', reload);
     };
   }, [client, reload]);
+  // The connection is back after it was away: the "asks changed" said meanwhile was never heard, so what this page shows is read once more.
+  useEffect(() => runtime.onBack?.(reload), [runtime, reload]);
   return { row, read, reload };
 }

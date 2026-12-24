@@ -221,6 +221,13 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   const [roundTurn, setRoundTurn] = useState(0);
   // Read again after a reply, and when the ask itself was rewritten.
   const round = useAgendaRound(runtime, id, agenda, `${roundTurn}:${shown?.version ?? 0}`);
+  // The connection is back: the round is read once more, beside the ask (use-ask.ts), without touching a form being filled or an answer on its way.
+  useEffect(() => runtime.onBack?.(() => setRoundTurn(turn => turn + 1)), [runtime]);
+  /** "Try again": the ask AND its round are read once more. */
+  const readAgain = (): void => {
+    reload();
+    setRoundTurn(turn => turn + 1);
+  };
   /** An older form (a form ask that is no agenda object): its fields stand on the page, read from the ferret's own item. */
   const olderForm = useOlderForm(
     runtime,
@@ -824,7 +831,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
             {read.kind === 'failed' ? (
               <div className="fy-ask-page__error" role="alert">
                 Couldn’t read the whole ask: showing its summary.{' '}
-                <Button data-ask-read-again="" onClick={reload} size="sm" type="button" variant="quiet">
+                <Button data-ask-read-again="" onClick={readAgain} size="sm" type="button" variant="quiet">
                   Try again
                 </Button>
               </div>
@@ -859,7 +866,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
             {agenda && round.kind === 'ready' && round.lost === true ? (
               <p className="fy-ask-page__error" data-round-lost="" role="alert">
                 Couldn’t read this agenda again, so this may be out of date.{' '}
-                <Button onClick={round.retry} size="sm" type="button" variant="quiet">
+                <Button onClick={readAgain} size="sm" type="button" variant="quiet">
                   Try again
                 </Button>
               </p>
@@ -883,7 +890,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
               <p className="fy-ask-page__error" data-round-failed="">
                 Couldn’t read this agenda’s round.{' '}
                 {round.retry === undefined ? null : (
-                  <Button onClick={round.retry} size="sm" type="button" variant="quiet">
+                  <Button onClick={readAgain} size="sm" type="button" variant="quiet">
                     Try again
                   </Button>
                 )}
