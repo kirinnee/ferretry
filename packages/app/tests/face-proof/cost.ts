@@ -144,7 +144,7 @@ const KINDS: Readonly<Record<string, (n: number) => [string, string]>> = {
   ],
   'small, then scaled up': n => [
     layers(n),
-    '.a{position:absolute;width:9px;height:9px;background:red;transform:scale(150);filter:blur(1px)}',
+    '.a{position:absolute;width:9px;height:9px;background:red;filter:blur(1px)}.u{transform:scale(4)}',
   ],
   'grows by an overshoot': n => [
     layers(n),
@@ -160,15 +160,15 @@ const KINDS: Readonly<Record<string, (n: number) => [string, string]>> = {
   ],
   'a shadow scaled up': n => [
     layers(n),
-    '.a{position:absolute;width:9px;height:9px;transform:scale(99);box-shadow:0 0 9px red}',
+    '.a{position:absolute;width:9px;height:9px;box-shadow:0 0 9px red}.u{transform:scale(4)}',
   ],
   'letters with a shadow, scaled up': n => [
     layers(n, 'WM'),
-    '.a{position:absolute;width:9px;height:9px;transform:scale(99);text-shadow:0 0 9px red}',
+    '.a{position:absolute;width:9px;height:9px;text-shadow:0 0 9px red}.u{transform:scale(4)}',
   ],
   'a gradient scaled up': n => [
     layers(n),
-    '.a{position:absolute;width:9px;height:9px;transform:scale(999);background:conic-gradient(#f002,#00f2)}',
+    '.a{position:absolute;width:9px;height:9px;background:conic-gradient(#f002,#00f2)}.u{transform:scale(4)}',
   ],
   'a blur in a scaled drawing': n => [
     `<svg style="${FULL}" viewBox="0 0 9 6">${'<g class="a"><circle cx="4" cy="3" r="2" fill="#8882"/></g>'.repeat(n)}</svg>`,
@@ -176,7 +176,7 @@ const KINDS: Readonly<Record<string, (n: number) => [string, string]>> = {
   ],
   'a blur scaled in a box without a size': n => [
     layers(n, '<p></p>'),
-    '.a{position:absolute;width:0;height:0;transform:scale(150);filter:blur(1px)}p{width:9px;height:9px;background:red}',
+    '.a{position:absolute;width:0;height:0;filter:blur(1px)}p{width:9px;height:9px;background:red}.u{transform:scale(4)}',
   ],
   'dotted borders': css('border:1px dotted red;border-radius:40px'),
   'tiles of one pixel': css('background:conic-gradient(#f002,#00f2) 0 0/1px 1px'),
@@ -327,7 +327,7 @@ const WAYS_ROUND: typeof KINDS = {
   ],
   'one that grows in one that grows': n => [
     layers(n, '<p></p>'),
-    '.a{position:absolute;width:9px;height:9px;animation:s 1s infinite step-end}p{width:9px;height:9px;background:red;filter:blur(1px);animation:s 1s .5s infinite step-end}@keyframes s{0%{transform:scale(0)}50%{transform:scale(30)}}',
+    '.a{position:absolute;width:9px;height:9px;animation:s 1s infinite step-end}p{width:9px;height:9px;background:red;filter:blur(1px);animation:s 1s .5s infinite step-end}@keyframes s{0%{transform:scale(0)}50%{transform:scale(4)}}.u{transform:scale(4)}',
   ],
   'a look inside a mask': n => [
     `<svg style="${FULL}" viewBox="0 0 1280 800"><mask id="m"><circle class="b" cx="400" cy="400" r="400" fill="white" style="filter:blur(20px)"/></mask>${'<rect width="1280" height="800" fill="#f002" mask="url(#m)"/>'.repeat(n)}</svg>`,
@@ -412,7 +412,7 @@ const WAYS_ROUND: typeof KINDS = {
   ],
   'an animation that runs backwards': n => [
     layers(n),
-    '.a{position:absolute;width:1px;height:1px;background:conic-gradient(#f002,#00f2);animation:k 1.5s infinite reverse}@keyframes k{0%,24.9%{transform:scale(1)}25%,35%{transform:scale(1280)}35.1%,100%{transform:scale(1)}}',
+    '.a{position:absolute;width:1px;height:1px;background:conic-gradient(#f002,#00f2);animation:k 1.5s infinite reverse}@keyframes k{0%,24.9%{transform:scale(.004)}25%,35%{transform:scale(4)}35.1%,100%{transform:scale(.004)}}.u{transform:scale(4)}',
   ],
   'a long path inside a mask': n => [
     `<svg style="${FULL}" viewBox="0 0 1280 800"><mask id="m"><path stroke="white" stroke-width="9" fill="none" d="M0 0${'l99 9l-98 9'.repeat(16_000)}"/></mask>${'<rect width="1280" height="800" fill="#f002" mask="url(#m)"/>'.repeat(n)}</svg>`,
@@ -434,11 +434,11 @@ const WAYS_ROUND: typeof KINDS = {
   'a tag of very many attributes': n => [`<p ${Array.from({ length: n * 8 }, (_, i) => `a${i}`).join(' ')}>x</p>`, ''],
   'a part scaled up': n => [
     layers(n),
-    '.a::before{content:"";position:absolute;width:9px;height:9px;background:red;filter:blur(1px);transform:scale(150)}',
+    '.a::before{content:"";position:absolute;width:9px;height:9px;background:red;filter:blur(1px)}.u{transform:scale(4)}',
   ],
   'an outline of nothing, scaled up': n => [
     layers(n, ''),
-    '.a{position:absolute;left:640px;top:400px;width:0;height:0;outline:8px solid #f001;transform:scale(150)}',
+    '.a{position:absolute;left:640px;top:400px;width:0;height:0;outline:8px solid #f001}.u{transform:scale(4)}',
   ],
   'layers around a wide shadow': n => [
     ('<div>'.repeat(8) + '<p></p>' + '</div>'.repeat(8)).repeat(Math.ceil(n / 10)),
@@ -450,11 +450,36 @@ const WAYS_ROUND: typeof KINDS = {
   ],
   'very many rules for the pointer': n => [
     '<b class="a"></b><b class="b"></b>'.repeat(1_000),
-    Array.from({ length: Math.ceil(n / 320) }, () => `${Array(26).fill('.a:hover + .b').join(',')}{color:red;translate:1px}`).join(''),
+    Array.from({ length: Math.ceil(n / 320) }, () => `${Array(26).fill('.a:hover + .b').join(',')}{color:red;transform:translate(1px)}`).join(''),
   ],
   'very many rules for what is in it': n => [
     '<b class="a"></b><b class="b"></b>'.repeat(1_000),
-    Array.from({ length: Math.ceil(n / 320) }, () => `${Array(30).fill('.a:hover .b').join(',')}{color:red;translate:1px}`).join(''),
+    Array.from({ length: Math.ceil(n / 320) }, () => `${Array(30).fill('.a:hover .b').join(',')}{color:red;transform:translate(1px)}`).join(''),
+  ],
+  'parts that grow with the pointer': n => [
+    `<main>${'<p class="s"></p>'.repeat(n)}</main>`,
+    '.s::before{content:"";position:absolute;width:9px;height:9px;background:linear-gradient(red,blue);filter:blur(1px)}.s{transform:scale(.004)}main:hover .s{transform:scale(1.5)}.u{transform:scale(4)}',
+  ],
+  'parts far away from their element': n => [
+    layers(n),
+    '.a{position:absolute;left:0;top:0;display:flex;gap:1279px;width:1px;height:1px;opacity:.9}.a::before,.a::after{content:"";flex:none;width:1px;height:800px;background:red}',
+  ],
+  'a shadow for all words inside': n => [
+    `<main>${'<p class="w">WWWWWWWWWWWWWWWWWWWWWWWW</p>'.repeat(n)}</main>`,
+    'p.w{position:absolute;left:0;top:0;width:1280px;font-size:79px}main{text-shadow:0 0 1px red,0 0 1px red,0 0 1px red,0 0 1px red}',
+  ],
+  'a line that comes with the pointer': n => [
+    `<main><svg viewBox="0 0 10 10">${'<path d="M0 5h10" stroke-width="100"/>'.repeat(n)}</svg></main>`,
+    'main:hover path{stroke:red}',
+  ],
+  'counted among brothers': n => ['<p class="a"></p><p class="b"></p>'.repeat(950), 'p:nth-last-child(1 of .a ~ .b){color:red}'.repeat(Math.ceil(n / 320))],
+  'a gradient handed down by a group': n => [
+    `<svg viewBox="0 0 1280 800"><linearGradient id="g"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient><g fill="url(#g)">${'<rect width="1280" height="800"/>'.repeat(n)}</g></svg>`,
+    '',
+  ],
+  'a mask worn by groups': n => [
+    `<svg viewBox="0 0 1280 800"><mask id="m"><path fill="white" d="M0 0${'l9 9l-9 9'.repeat(9_000)}"/></mask>${'<g mask="url(#m)"><rect width="1280" height="800"/></g>'.repeat(n)}</svg>`,
+    '',
   ],
   'numbers before list items': n => [
     `<ul>${'<li></li>'.repeat(n)}</ul>`,
@@ -472,6 +497,11 @@ const WAYS_ROUND: typeof KINDS = {
 /** Drawings a face may well want: the budget must let every one through. */
 const card = (n: number): string =>
   `<section class="card"><h2>Ferret ${n}</h2><p>Writes the tests for the parser and waits for an answer.</p><progress max="9" value="${n % 9}"></progress><button data-open="1">Open</button></section>`;
+/** `.u` stands around a drawing four times, and each makes it four times larger: more than that one may not. */
+const larger = ([html, css]: [string, string]): [string, string] => [
+  css.includes(".u{") ? `${`<div class="u">`.repeat(4)}${html}${`</div>`.repeat(4)}` : html,
+  css,
+];
 const many = (n: number, make: (n: number) => string): string => Array.from({ length: n }, (_, i) => make(i)).join('');
 const GOOD: Readonly<Record<string, readonly [string, string]>> = {
   'sixty cards with shadows': [
@@ -601,7 +631,7 @@ try {
     let refused = 0;
     const step = async (n: number): Promise<void> => {
       now = `${name}, ${n}, after ${line.join(' | ')}`;
-      const tried = await attempt(...make(n)).catch(async error => {
+      const tried = await attempt(...larger(make(n))).catch(async error => {
         // A drawing that takes the browser away is the worst there is: said, and the rest goes on in a new one.
         await browser.close().catch(() => undefined);
         browser = await start();

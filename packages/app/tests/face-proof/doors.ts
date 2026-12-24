@@ -70,7 +70,6 @@ later('bitmap-svg', () => createImageBitmap(new Blob(['<svg xmlns="http://www.w3
 later('notification', async () => { const N = need('Notification'); const n = new N('x', { icon: U('notification'), image: U('notification') }); return N.permission; });
 later('filesystem', () => new Promise((ok, no) => need('webkitRequestFileSystem')(0, 9, () => ok('opened'), no)));
 later('fontset', () => need('fonts').load('9px x').then(f => f.length));
-now('report', () => { reportError(new Error('x')); return 'reported'; });
 `;
 
 /** A Worker inside: does it start, and does it have the same rules? */

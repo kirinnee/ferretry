@@ -487,34 +487,23 @@ export const FACE_CSS_TRANSITIONS = [
   'stroke-dashoffset',
 ] as const;
 
-/** What a rule with `:hover`, `:active` or `:focus` may change. A blur or a drop shadow in `filter` is not among it. */
+/**
+ * What a rule with `:hover`, `:active` or `:focus` may change: colours, how much shows through, and a little move of the thing itself
+ * (`FACE_LIMITS.moment`). Nothing a word or a shape inside inherits at a cost, and nothing of `::before` or `::after`: such a rule goes.
+ */
 export const FACE_CSS_MOMENT_PROPERTIES = [
-  'background-*',
+  'background-color',
   'border-bottom-color',
   'border-left-color',
   'border-right-color',
   'border-top-color',
-  'box-shadow',
   'color',
   'cursor',
   'fill',
-  'filter',
   'opacity',
-  'outline-*',
-  'rotate',
-  'scale',
+  'outline-color',
   'stroke',
-  'stroke-opacity',
-  'stroke-dashoffset',
-  'text-decoration',
-  'text-decoration-color',
-  'text-decoration-line',
-  'text-decoration-style',
-  'text-shadow',
   'transform',
-  'translate',
-  'visibility',
-  'z-index',
 ] as const;
 
 /** Only these may say `inherit`; everywhere else it hides what is asked for. */

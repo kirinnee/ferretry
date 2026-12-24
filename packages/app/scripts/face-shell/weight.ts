@@ -11,7 +11,7 @@
  * animation changes. So the layout that stands is the only one there is.
  *
  * WHERE THINGS STAND DOES NOT COUNT, only how large they are: no way of scrolling or moving brings more onto the screen than was
- * counted. What is not on the screen yet (`:hover`, `::before`) is counted as if it were as large as the window.
+ * counted. What only a pointer brings (`:hover`) is counted as if it were as large as the window.
  */
 import { FACE_LIMITS } from '../../src/fy-render/bounds.ts';
 import { bare, momentary, NUMBER, split } from './css.ts';
@@ -74,6 +74,13 @@ const scaleOf = ({ transform, scale }: CSSStyleDeclaration): number => {
   return turned * (set(scale ?? '') ? Math.max(...numbersIn(scale)) : 1);
 };
 
+/** Is it turned, or does it lean? */
+const leans = ({ transform, rotate }: CSSStyleDeclaration): boolean => {
+  if (set(rotate ?? '') || transform.startsWith('matrix3d')) return true;
+  const [, b = 0, c = 0] = /^matrix\(([^)]*)\)/u.exec(transform)?.[1]?.split(',').map(Number) ?? [];
+  return b !== 0 || c !== 0;
+};
+
 const priceOf = (look: Look): Price => {
   const price: Price = { beyond: 0, edge: 0, fixed: 0, group: 0, own: 0, pixels: 0 };
   if (seen(look('background-color')) || SIDES.some(side => set(look(side)))) price.own += 3;
@@ -105,17 +112,30 @@ const priceOf = (look: Look): Price => {
 const SHAPES = 'path, circle, ellipse, rect, line, polyline, polygon, text, tspan';
 const PICTURES = 'img, progress, button';
 
-/** What a drawing of an SVG costs beyond its look: its dashes, and what its clip or mask is made of, painted again for each user. */
-const shapePrice = (inside: ReadonlyMap<string, number>, element: Element): number => {
-  // A path of a hundred thousand letters is a hundred thousand strokes.
-  const written = ['d', 'points'].reduce((sum, name) => sum + (element.getAttribute(name)?.length ?? 0), 0);
-  const letters = element.matches('text, tspan') ? (element.textContent?.length ?? 0) : 0;
-  let points = element.matches(SHAPES) ? 3 + (written + letters) / 500 : 0;
-  for (const name of ['fill', 'stroke']) if (element.getAttribute(name)?.startsWith('url(')) points += 10;
+/** What its clip or mask is made of, painted again for each thing that wears it, over the box around everything in that. */
+const wornPrice = (inside: ReadonlyMap<string, number>, element: Element): number => {
+  let points = 0;
   for (const name of ['clip-path', 'mask']) {
     const id = element.getAttribute(name)?.slice('url(#'.length, -1);
     if (id !== undefined) points += (name === 'mask' ? 15 : 0) + (inside.get(id) ?? 0);
   }
+  return points;
+};
+
+/** The gradients a shape is painted with: its own, or what the groups around it hand down. */
+const paints = (shape: Element): readonly string[] =>
+  ['fill', 'stroke']
+    .map(name => shape.closest(`[${name}^="url("]`)?.getAttribute(name) ?? '')
+    .filter(paint => paint !== '')
+    .map(paint => paint.slice('url(#'.length, -1));
+
+/** What a shape costs beyond its look: how long its line is, its gradients and its dashes. */
+const shapePrice = (element: Element): number => {
+  // A path of a hundred thousand letters is a hundred thousand strokes.
+  const written = ['d', 'points'].reduce((sum, name) => sum + (element.getAttribute(name)?.length ?? 0), 0);
+  const letters = element.matches('text, tspan') ? (element.textContent?.length ?? 0) : 0;
+  let points = element.matches(SHAPES) ? 3 + (written + letters) / 500 : 0;
+  if (points > 0) points += 10 * paints(element).length;
   const dashes = getComputedStyle(element).getPropertyValue('stroke-dasharray');
   if (set(dashes) && 'getTotalLength' in element) {
     const pattern = numbersIn(dashes).reduce((sum, one) => sum + one, 0);
@@ -147,7 +167,6 @@ export const widest = (selector: string): string => {
     .join(',');
 };
 
-const LAST_PART = /::(?:before|after)$/u;
 const POINTED = /:(?:hover|active|focus|focus-visible)(?![\w-])/u;
 
 /** Everything a selector can dress: the root of the face too, which every rule is held by. */
@@ -174,7 +193,7 @@ const groupsOf = function* (
     return;
   }
   const pointed = new Set(dressedBy(root, before));
-  const below = after.replace(LAST_PART, '').trim();
+  const below = after.trim();
   for (const one of pointed) {
     if (below !== '') {
       if (!spend(inside.get(one) ?? 1)) return;
@@ -327,11 +346,8 @@ export const beforeLayout = (drawing: Element, sheet: Rules): string | null => {
       one => [one.id, one.children.length] as const,
     ),
   );
-  const stops = Array.from(drawing.querySelectorAll('[fill^="url("], [stroke^="url("]'), shape =>
-    ['fill', 'stroke'].reduce(
-      (sum, name) => sum + (gradients.get(shape.getAttribute(name)?.slice('url(#'.length, -1) ?? '') ?? 0),
-      0,
-    ),
+  const stops = Array.from(drawing.querySelectorAll(SHAPES), shape =>
+    paints(shape).reduce((sum, name) => sum + (gradients.get(name) ?? 0), 0),
   );
   const colours = [...asked.map(one => one.colours), ...stops];
   if (Math.max(0, ...colours) > most.colours)
@@ -413,12 +429,22 @@ interface Worst {
   pixels: number;
   fixed: number;
   parts: number;
+  /** The same parts as large as the window: flat, and what grows with what they are scaled up by. */
+  partsFlat: number;
+  partsDeep: number;
   /** Parts of the window: of its own box, and of the box around everything in it. */
   share: number;
   around: number;
   scale: number;
 }
 
+/** What a `::before` costs as it stands, as large as the window, and where it is: null is anywhere. */
+interface Part {
+  readonly points: number;
+  readonly flat: number;
+  readonly deep: number;
+  readonly box: Box | null;
+}
 type Sides = readonly [left: number, top: number, right: number, bottom: number];
 interface Box {
   readonly left: number;
@@ -479,7 +505,7 @@ export const tooHeavy = (root: HTMLElement, sheet: Rules): string | null => {
   /** Of every clip and mask, what the shapes in it cost. */
   const contents = new Map(
     Array.from(root.querySelectorAll('clipPath, mask'), one => {
-      const shapes = Array.from(one.querySelectorAll('*'), shape => shapePrice(new Map(), shape));
+      const shapes = Array.from(one.querySelectorAll('*'), shape => shapePrice(shape));
       return [one.id, shapes.reduce((sum, points) => sum + points, 0)] as const;
     }),
   );
@@ -488,10 +514,11 @@ export const tooHeavy = (root: HTMLElement, sheet: Rules): string | null => {
     const price = priceOf(look);
     named ??= tooLarge(look);
     if (element.namespaceURI !== root.namespaceURI) {
-      price.own += shapePrice(contents, element);
+      price.own += shapePrice(element);
+      price.group += wornPrice(contents, element);
       // Not every browser counts the line around a shape to its box.
-      if (set(computed.stroke))
-        price.beyond += largest(computed.strokeWidth) * Math.max(1, (Number.parseFloat(computed.strokeMiterlimit) || 4) / 2);
+      // And the line may still come, with the pointer.
+      price.beyond += largest(computed.strokeWidth) * Math.max(1, (Number.parseFloat(computed.strokeMiterlimit) || 4) / 2);
     } else if (element.matches(PICTURES)) price.own += 3;
     return price;
   };
@@ -500,15 +527,17 @@ export const tooHeavy = (root: HTMLElement, sheet: Rules): string | null => {
   const whole = new Set<Element>();
   const loose = new Set<Element>();
   const factors = new Map<Element, number>();
+  /** Turned or leaning, by itself or with something around it: a pixel to the right is not one on the screen. */
+  const leaning = new Set<Element>();
   /** Something in this element may be painted anywhere, so everything around it is as large as the window. */
   const everywhere = (element: Element): void => {
     for (let at: Element | null = element; at !== null && !loose.has(at); at = at.parentElement) loose.add(at);
   };
   /**
    * `::before` and `::after` have no box to ask for: their width and height as computed, or the box they stand in. Where they stand is known
-   * when they stay in their element or hang on it at a place in pixels; otherwise `box` is null, which is anywhere.
+   * only when they hang on their element at a place in pixels and nothing around is turned; otherwise `box` is null, which is anywhere.
    */
-  const partOf = (element: Element, around: CSSStyleDeclaration, part: string, scale: number): { points: number; box: Box | null } | null => {
+  const partOf = (element: Element, around: CSSStyleDeclaration, part: string, scale: number): Part | null => {
     const computed = getComputedStyle(element, part);
     if (/^(?:none|normal|)$/u.test(computed.content)) return null;
     const look = looks(name => computed.getPropertyValue(name));
@@ -540,27 +569,24 @@ export const tooHeavy = (root: HTMLElement, sheet: Rules): string | null => {
     const { position } = computed;
     const hangs = position === 'absolute' && around.position !== 'static';
     const { rotate = 'none', translate = 'none' } = computed;
-    if (turned || rotate !== 'none' || translate !== 'none' || !(hangs || position === 'static' || position === 'relative'))
-      return { box: null, points };
+    if (turned || rotate !== 'none' || translate !== 'none' || !hangs || leaning.has(element))
+      return { box: null, deep: edge + pixels, flat: fixed + own + group, points };
     const most = Math.max(wide, letters) + 2 * beyond;
     const tall = Math.max(high, letters > 0 ? 1.5 * size : 0) + 2 * beyond;
     // Letters that run out may do so on either side.
     const run = Math.max(0, letters - wide);
-    const shift = ['margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'text-indent', 'vertical-align', ...(hangs ? [] : ['top', 'right', 'bottom', 'left'])]
-      .map(name => (position === 'static' && !/^(?:margin|text|vertical)/u.test(name) ? 0 : Math.abs(px(name))))
+    const shift = ['margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'text-indent']
+      .map(name => Math.abs(px(name)))
       .reduce((sum, one) => sum + one, run);
-    const [x, y] = hangs ? [px('left'), px('top')] : [0, 0];
-    const left = box.left + scale * (x - shift - beyond);
-    const top = box.top + scale * (y - shift - beyond);
-    const right = Math.max(hangs ? left : box.right, left + scale * (most + 2 * shift));
-    const bottom = Math.max(hangs ? top : box.bottom, top + scale * (tall + 2 * shift));
-    return { box: { bottom, height: bottom - top, left, right, top, width: right - left }, points };
+    const left = box.left + scale * (px('left') - shift - beyond);
+    const top = box.top + scale * (px('top') - shift - beyond);
+    const right = left + scale * (most + 2 * shift);
+    const bottom = top + scale * (tall + 2 * shift);
+    return { box: { bottom, height: bottom - top, left, right, top, width: right - left }, deep: edge + pixels, flat: fixed + own + group, points };
   };
-  const written = (style: CSSStyleDeclaration): readonly [points: number, beyond: number] => {
-    const look = looks(name => style.getPropertyValue(name));
-    named ??= tooLarge(look);
-    const { own, edge, group, pixels, fixed, beyond } = priceOf(look);
-    return [own + edge + group + pixels + fixed, beyond];
+  const written = (style: CSSStyleDeclaration): number => {
+    const { own, edge, group, pixels, fixed } = priceOf(looks(name => style.getPropertyValue(name)));
+    return own + edge + group + pixels + fixed;
   };
 
   const moving = document.getAnimations?.() ?? [];
@@ -622,14 +648,29 @@ export const tooHeavy = (root: HTMLElement, sheet: Rules): string | null => {
   const scales = used.has('transform') || used.has('scale');
   const measure = (): void => {
     const looked = elements.map(element => getComputedStyle(element));
-    /** Of every element, with all that is around it: one without a size of its own does not show it in its box. In a drawing its own box says it. */
+    /** Of every element, with all that is around it: one without a size of its own does not show it in its box. What is drawn
+     * smaller counts in its own size: a pointer may bring it there. */
     const sizes = new Map<Element, number>();
     if (scales)
       elements.forEach((element, index) => {
         const { parentElement } = element;
-        const own = parentElement?.namespaceURI === root.namespaceURI ? scaleOf(looked[index] as CSSStyleDeclaration) : 1;
+        const own = parentElement?.namespaceURI === root.namespaceURI ? Math.max(1, scaleOf(looked[index] as CSSStyleDeclaration)) : 1;
         sizes.set(element, own * (sizes.get(parentElement as Element) ?? 1));
       });
+    if (used.has('transform') || used.has('rotate'))
+      elements.forEach((element, index) => {
+        if (leaning.has(element.parentElement as Element) || leans(looked[index] as CSSStyleDeclaration)) leaning.add(element);
+      });
+    /** The same for the shapes of a drawing, which know it themselves. */
+    const drawn = new Map<Element, { readonly size: number; readonly full: number }>();
+    for (const element of elements) {
+      const matrix = (element as SVGGraphicsElement).getScreenCTM?.();
+      if (!matrix) continue;
+      const size = Math.max(Math.hypot(matrix.a, matrix.b), Math.hypot(matrix.c, matrix.d));
+      const around = drawn.get(element.parentElement as Element);
+      const own = around === undefined ? size : around.size > 0 ? Math.max(1, size / around.size) : 1_000;
+      drawn.set(element, { full: (around?.full ?? 1) * own, size });
+    }
     // From the last to the first, so everything inside an element is known before the element.
     for (let index = elements.length - 1; index >= 0; index -= 1) {
       const element = elements[index] as Element;
@@ -643,6 +684,8 @@ export const tooHeavy = (root: HTMLElement, sheet: Rules): string | null => {
         layer: false,
         own: 0,
         parts: 0,
+        partsDeep: 0,
+        partsFlat: 0,
         pixels: 0,
         scale: 1,
         share: 0,
@@ -663,26 +706,31 @@ export const tooHeavy = (root: HTMLElement, sheet: Rules): string | null => {
       if (empty && inside === undefined && price.beyond === 0 && !parts.has(element)) continue;
       const parent = element.parentElement as Element;
       const { offsetWidth, offsetHeight } = element as HTMLElement;
-      const turned = (element as SVGGraphicsElement).getScreenCTM?.();
       const around = sizes.get(element) ?? 1;
       const scale = Math.max(
         1,
         around,
         // Not every browser counts what is around the drawing.
-        turned ? Math.hypot(turned.a, turned.b) * Math.max(1, around) : 1,
+        (drawn.get(element)?.full ?? 1) * Math.max(1, around),
         offsetWidth === undefined ? 1 : Math.max(box.width, box.height) / Math.max(offsetWidth, offsetHeight, 0.5),
       );
       kept.scale = Math.max(kept.scale, scale);
       let made = 0;
+      let flat = 0;
+      let deep = 0;
       const painted = empty && inside !== undefined && price.beyond === 0 ? [] : [widened(box, price.beyond * scale)];
       for (const part of parts.get(element) ?? []) {
         const found = partOf(element, looked[index] as CSSStyleDeclaration, part, scale);
         if (found === null) continue;
         made += found.points;
+        flat += found.flat;
+        deep += found.deep;
         if (found.box === null) everywhere(element);
         else painted.push(found.box);
       }
       kept.parts = Math.max(kept.parts, made);
+      kept.partsFlat = Math.max(kept.partsFlat, flat);
+      kept.partsDeep = Math.max(kept.partsDeep, deep);
       const all = painted.reduce<Sides>(
         ([left, top, right, bottom], one) => [
           Math.min(left, one.left),
@@ -759,31 +807,48 @@ export const tooHeavy = (root: HTMLElement, sheet: Rules): string | null => {
     return left >= 0;
   };
   // A thing may grow by every rule for a moment at once, and shoot over.
-  const grows = moments.reduce((all, { style }) => all * growthOf(style), 1) * 2;
+  const grows = moments.some(({ style }) => /scale/iu.test(style.transform))
+    ? moments.reduce((all, { style }) => all * growthOf(style), 1) * 2
+    : 1;
+  /** How many of these stand in one another, down to this one. */
+  const within = (element: Element, among: ReadonlySet<Element>): number => {
+    let [many, steps] = [0, 0];
+    for (let at: Element | null = element; at !== null; at = at.parentElement) {
+      steps += 1;
+      if (among.has(at)) many += 1;
+    }
+    spend(steps);
+    return many;
+  };
+  /** An element and its parts, as large as the window; `times` that grow stand in one another. */
+  const atMost = (element: Element, times: number): number => {
+    const found = worst.get(element) as Worst;
+    const larger = enlarged(grows ** times * found.scale * (factors.get(element) ?? 1));
+    const flat = found.own + found.group + found.fixed + found.partsFlat;
+    return (flat + (found.edge + found.pixels + found.partsDeep) * larger) * (moved.has(element) ? 4 : 1);
+  };
   for (const { style, selector } of moments) {
-    const [each, beyond] = written(style);
+    const each = written(style);
     const still = Array.from(style).every(name => CALM.test(name.replace('-webkit-', '')));
-    const ofPart = selector.includes('::');
     // All parts of a list can stand at one moment, when the boxes the pointer is over stand in one another.
     for (const part of split(selector, ',') ?? [selector]) {
       let most = 0;
       for (const group of groupsOf(root, part.trim(), inside, spend)) {
         if (named !== null || total + most > full) return named ?? heavy;
-        let points = each * group.length * (ofPart ? enlarged(grows) : 1);
+        let points = each * group.length;
         // It may make them, and what is in them, as large as the window.
         const larger = new Set<Element>();
-        if (!still && !ofPart)
+        if (!still)
           for (const match of group) {
             if (larger.has(match)) continue;
             if (!spend(inside.get(match) ?? 1)) return named;
             for (const element of [match, ...Array.from(match.querySelectorAll('*'))]) larger.add(element);
           }
-        for (const element of larger) {
-          const { own, edge, group: all, pixels, fixed, scale, parts: made } = worst.get(element) as Worst;
-          points += own + all + fixed + made + (edge + pixels) * enlarged(grows * scale * (factors.get(element) ?? 1));
-        }
+        const among = new Set(group);
+        const times = still ? 0 : Math.max(0, ...group.map(match => within(match, among)));
+        for (const element of larger) points += atMost(element, times);
         // And everything around them is painted as large as they become.
-        if (!still || beyond > 0) {
+        if (!still) {
           const around = new Set<Element>();
           for (const match of group)
             for (let at: Element | null = match; at !== null && !around.has(at); at = at.parentElement) around.add(at);

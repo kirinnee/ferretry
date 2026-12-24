@@ -14,6 +14,7 @@ import {
   FACE_CSS_CONTENT_CHARACTERS,
   FACE_CSS_INHERITS,
   FACE_CSS_MOMENT_PROPERTIES,
+  FACE_LIMITS,
   FACE_CSS_MOMENT_SELECTORS,
   FACE_CSS_MOVING_PROPERTIES,
   FACE_CSS_NAME_CHARACTERS,
@@ -123,6 +124,32 @@ const transitions = (value: string): string => {
     : asked.map(one => (MOVES.has(one) ? one : 'fy-none')).join(', ');
 };
 
+/** By how much a `transform` or a `scale` makes a thing larger; what cannot be read here is too much. */
+const scaledBy = (name: string, value: string): number => {
+  const all = name === 'scale' ? [value] : Array.from(value.matchAll(/scale\w*\(([^)]*)\)/giu), ([, numbers = '']) => numbers);
+  if (all.length > 0 && /(?:calc|min|max|clamp)\(/iu.test(value)) return Number.POSITIVE_INFINITY;
+  return all.reduce(
+    (sum, numbers) =>
+      sum *
+      Math.max(
+        1,
+        ...numbers.split(/[\s,]+/u).map(one => Math.abs(Number.parseFloat(one)) / (one.endsWith('%') ? 100 : 1) || 0),
+      ),
+    1,
+  );
+};
+/** `scale()` and `translate()` in pixels, and little of both. */
+const littleMove = (value: string): boolean => {
+  if (value === 'none') return true;
+  const { pixels, scale } = FACE_LIMITS.moment;
+  if (!/^(?:(?:scale[XY]?|translate[XY]?)\([^()]*\)\s*)+$/iu.test(value) || scaledBy('transform', value) > scale) return false;
+  const ways = Array.from(value.matchAll(/translate[XY]?\(([^)]*)\)/giu), ([, by = '']) => by.split(',')).flat();
+  return (
+    ways.every(by => /^\s*(?:0|[-+]?[\d.]+px)\s*$/iu.test(by)) &&
+    ways.reduce((sum, by) => sum + Math.abs(Number.parseFloat(by)), 0) <= pixels
+  );
+};
+
 /** One declaration as the browser wrote it back: the value it may have, or null. Names were put in before. */
 export const admitted = (name: string, value: string, stand: Stand): string | null => {
   const plain = name.replace(MAKERS, '');
@@ -132,7 +159,8 @@ export const admitted = (name: string, value: string, stand: Stand): string | nu
   if (/["']/u.test(value) && !QUOTES.test(plain)) return null;
   if (plain === 'content' && !CONTENT.test(value)) return null;
   if (plain.startsWith('grid') && reckonedLine(value)) return null;
-  if (plain === 'filter' && stand !== 'steady' && /blur|drop-shadow/iu.test(value)) return null;
+  if (/^(?:transform|scale)$/u.test(plain) && scaledBy(plain, value) > FACE_LIMITS.scale) return null;
+  if (plain === 'transform' && stand === 'moment' && !littleMove(value)) return null;
   if (steepCurve(value)) return null;
   return plain === 'transition-property' ? transitions(value) : value;
 };
@@ -205,6 +233,9 @@ const HELD = /^#face(?![\w-])/u;
  */
 export const fence = (selector: string): string | null => {
   if (selector.length > FACE_CSS_SELECTOR_CHARACTERS || /[\\|&]/u.test(selector) || beside(selector)) return null;
+  // `:nth-child(1 of .a)` asks for every element all that stand before it.
+  for (const [, asked = ''] of selector.matchAll(/:nth-[\w-]+\(([^)]*)/giu))
+    if (!/^(?:[\s\dn+-]*|\s*(?:odd|even)\s*)$/iu.test(asked)) return null;
   const said = unquoted(selector);
   for (const [asked] of said.matchAll(/::?[\w-]+/gu)) if (!KNOWN.has(asked.toLowerCase())) return null;
   const parts = split(selector, ',');
@@ -266,7 +297,8 @@ const keepRule = (rule: CSSRule, names: Names): boolean => {
   if (isRule(rule, 'CSSStyleRule')) {
     const styled = rule as CSSStyleRule;
     const held = fence(styled.selectorText);
-    if (held === null) return false;
+    // A part has no size to ask for, so it stays what it is while a pointer comes and goes.
+    if (held === null || (momentary(held) && held.includes('::'))) return false;
     styled.selectorText = held;
     // A browser that cannot read it says nothing and keeps the old one: so it is read back.
     const read = split(styled.selectorText, ',') ?? [''];

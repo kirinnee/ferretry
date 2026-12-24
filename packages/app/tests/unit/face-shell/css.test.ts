@@ -35,6 +35,9 @@ describe('the fence around every rule', () => {
   test('should drop a rule that asks for what is not in the language', () => {
     for (const said of [
       '.a + .b',
+      ':nth-child(1 of .a)',
+      ':nth-last-child(2n of .a ~ .b)',
+      ':not(:nth-child(1 of .a))',
       'p ~ p',
       '.a, .b:not(.c ~ .d)',
       'body:not(.a + .b) p',
@@ -148,7 +151,33 @@ describe('a declaration', () => {
     ] as const;
     should(kept('moment', rows)).eql(['color: red', 'transform: scale(1.1)']);
     should(kept('moving', rows)).eql(['color: red', 'transform: scale(1.1)']);
-    should(admitted('filter', 'brightness(1.1)', 'moment')).equal('brightness(1.1)');
+    for (const name of ['filter', 'box-shadow', 'text-shadow', 'visibility', 'outline-width', 'translate', 'rotate', 'scale'])
+      should(admitted(name, 'none', 'moment')).equal(null, name);
+    for (const [value, may] of [
+      ['scale(1.5)', true],
+      ['scale(1.2) translateY(-4px)', true],
+      ['translate(20px, -20px)', true],
+      ['none', true],
+      ['scale(1.51)', false],
+      ['scale(1.3) scale(1.3)', false],
+      ['scaleX(-2)', false],
+      ['translate(30px, 30px)', false],
+      ['translateX(10%)', false],
+      ['rotate(1deg)', false],
+      ['scale(calc(1))', false],
+    ] as const)
+      should(admitted('transform', value, 'moment')).equal(may ? value : null, value);
+    for (const [value, may] of [
+      ['scale(4)', true],
+      ['scale(2) rotate(3deg) scaleY(2)', true],
+      ['scale(4.1)', false],
+      ['scale(2, 5)', false],
+      ['scale(2) scale(3)', false],
+    ] as const)
+      for (const stand of ['steady', 'moving'] as const)
+        should(admitted('transform', value, stand)).equal(may ? value : null, `${stand} ${value}`);
+    should(admitted('scale', '1 401%', 'steady')).equal(null);
+    should(admitted('scale', '4', 'steady')).equal('4');
   });
 
   test('should move only what is on the short list', () => {

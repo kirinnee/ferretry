@@ -53,7 +53,8 @@ const audit = (): string[] => {
     }
   }
   // The first sheet is our own look.
-  if (document.body.children.length !== 2 || document.head.children.length > 5) wrong.add('something beside the root');
+  // Our own page has five `<meta>` (one is the policy) and its title.
+  if (document.body.children.length !== 2 || document.head.children.length > 6) wrong.add('something beside the root');
   for (const sheet of [...document.adoptedStyleSheets.slice(1), ...document.styleSheets])
     auditRules(sheet.cssRules, wrong);
   for (const entry of performance.getEntriesByType('resource')) wrong.add(`loaded ${entry.name.slice(0, 80)}`);

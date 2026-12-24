@@ -12,6 +12,10 @@ export const FACE_LIMITS = {
   drawingElements: 2_000,
   /** Of one tag. An SVG shape with everything it can have has about thirty. */
   attributes: 64,
+  /** `scale()` in the CSS, all in one value together: a size is written as `width` and `height`. */
+  scale: 4,
+  /** And what `transform` may do when a pointer or a finger comes: `scale()`, and `translate()` in pixels. */
+  moment: { pixels: 40, scale: 1.5 },
   /** At most this many drawings a second reach the screen; the rest are dropped. */
   drawingsPerSecond: 60,
   /** At most this many `world` messages a second go to the face. */
