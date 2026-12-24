@@ -11098,6 +11098,150 @@ async function s101(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S102 WHO CUTS A LONG COMMAND: THE REAL CLAUDE CODE'S OWN BOX AT TWO PANE WIDTHS (dominik/brent/keli) ──────────────────────────────
+async function s102(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S102',
+    'LOOKED AT: the real Claude Code permission box with commands of 380, 440, 570, 1500 characters and 40 short lines at pane 45 and 100 columns (raw captures)',
+    async api => {
+      api.seen(`${STAND_IN}; build ${rig.build}; sha ${rig.sha}`);
+      const { m } = w;
+      const real = (process.env.MW_REAL_CLAUDE ?? '') !== '';
+      api.seen(
+        `the program in the pane: ${real ? 'the REAL Claude Code (made-up model)' : 'the STAND-IN (not a proof)'}`,
+      );
+      const row = (n: string, text: string): void => api.seen(`ROW ${n}: ${text}`);
+      if (real) {
+        const cur = await rig.api(m, 'GET', '/v1/config/file?path=harness-claude-code.yaml');
+        const etag = (() => {
+          try {
+            return (JSON.parse(cur.text) as { etag?: string }).etag ?? '';
+          } catch {
+            return '';
+          }
+        })();
+        await rig.api(m, 'PUT', '/v1/config/file', {
+          path: 'harness-claude-code.yaml',
+          text: 'permissionMode: auto\n',
+          etag,
+        });
+        await rig.api(m, 'POST', '/v1/config/confirm', {});
+        mkdirSync(join(PROJECT, '.claude'), { recursive: true });
+        writeFileSync(
+          join(PROJECT, '.claude', 'settings.json'),
+          JSON.stringify({ permissions: { ask: ['Bash(echo *)'] } }),
+        );
+      }
+      await go(w.desk, m, 'settings/warden/warden', 4500);
+      const sw = w.desk.page.getByRole('checkbox', { name: /^Warden on$/i }).first();
+      if (await sw.isChecked().catch(() => false)) {
+        await sw.click({ timeout: 5000 }).catch(() => undefined);
+        await sleep(600);
+        await w.desk.page
+          .getByRole('button', { name: /save warden settings/i })
+          .first()
+          .click({ timeout: 5000 })
+          .catch(() => undefined);
+        await sleep(3500);
+      }
+      const paneOfFerret = (id: string): { sock: string; target: string } | undefined => {
+        const socks = spawnSync('find', [m.home, '-maxdepth', '5', '-name', '*.sock', '-not', '-name', 'fyd*.sock'], {
+          encoding: 'utf8',
+        })
+          .stdout.split('\n')
+          .filter(l => l !== '');
+        for (const sock of socks) {
+          const listed = spawnSync(
+            'tmux',
+            ['-S', sock, 'list-panes', '-a', '-F', '#{session_name}:#{window_index}.#{pane_index} #{pane_pid}'],
+            { encoding: 'utf8' },
+          ).stdout.split('\n');
+          for (const line of listed) {
+            const [target, pid] = line.split(' ');
+            if (target === undefined || pid === undefined) continue;
+            try {
+              if (readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`FY_SESSION_ID=${id}`))
+                return { sock, target };
+            } catch {
+              // gone
+            }
+          }
+        }
+        return undefined;
+      };
+      const modelLog = (): string[] => {
+        try {
+          return readFileSync('/tmp/mw-real-model.log', 'utf8')
+            .split('\n')
+            .filter(l => l !== '');
+        } catch {
+          return [];
+        }
+      };
+      const withLength = (n: number): string => {
+        const head = 'echo ';
+        const tail = ' >> permit-k.txt';
+        return `${head}${'abcdefghij'.repeat(Math.ceil(n / 10)).slice(0, Math.max(1, n - head.length - tail.length))}${tail}`;
+      };
+      const FORTY = Array.from({ length: 40 }, (_, i) => `echo line${String(i + 1)} >> permit-k.txt`).join('\\n');
+      const CASES: readonly { key: string; command: string }[] = [
+        { key: '380', command: withLength(380) },
+        { key: '440', command: withLength(440) },
+        { key: '570', command: withLength(570) },
+        { key: '1500', command: withLength(1500) },
+        { key: '40lines', command: FORTY },
+      ];
+      mkdirSync('/tmp/mw-frames', { recursive: true });
+      for (const cols of [45, 100]) {
+        const id = await newFerret(rig, m, `Cut ${String(cols)}`, 'Wait for my next message.');
+        await sleep(8000);
+        const pane = paneOfFerret(id);
+        if (pane === undefined) {
+          row(`W${String(cols)}`, 'NOT SEEN: pane not found');
+          continue;
+        }
+        spawnSync('tmux', ['-S', pane.sock, 'resize-window', '-t', pane.target, '-x', String(cols), '-y', '50']);
+        await sleep(1500);
+        row(
+          `W${String(cols)}`,
+          `pane size now ${spawnSync('tmux', ['-S', pane.sock, 'display-message', '-p', '-t', pane.target, '#{pane_width}x#{pane_height}'], { encoding: 'utf8' }).stdout.trim()}`,
+        );
+        for (const c of CASES) {
+          const askedBefore = modelLog().filter(l => / k=0 command=(?!-)/u.test(l)).length;
+          await rig.sayAs(m, id, `PERMIT: ${c.command} ## Write to the demo file`, 'owner');
+          const end = Date.now() + 70_000;
+          while (Date.now() < end && modelLog().filter(l => / k=0 command=(?!-)/u.test(l)).length === askedBefore)
+            await sleep(700);
+          await sleep(6000);
+          const shown = spawnSync('tmux', ['-S', pane.sock, 'capture-pane', '-p', '-S', '-300', '-t', pane.target], {
+            encoding: 'utf8',
+          }).stdout;
+          writeFileSync(`/tmp/mw-frames/claude-2.1.353-long-${c.key}-${String(cols)}.txt`, shown);
+          const lines = shown.split('\n');
+          const box = lines.findIndex(l => /Bash command/u.test(l));
+          const afterBox = box >= 0 ? lines.slice(box).join(' ¶ ') : '(no box found)';
+          const letters = (afterBox.match(/abcdefghij/gu) ?? []).length * 10;
+          const lineNos = (afterBox.match(/line\d+/gu) ?? []).length;
+          const marks = [
+            /…/u.test(afterBox) ? '"…"' : '',
+            /\.\.\./u.test(afterBox) ? '"..."' : '',
+            /ctrl\+[a-z]/iu.exec(afterBox)?.[0] ?? '',
+            /more (lines?|chars)|truncated|\+\d+ (more )?lines?/iu.exec(afterBox)?.[0] ?? '',
+          ]
+            .filter(x => x !== '')
+            .join(', ');
+          row(
+            `${String(cols)}-${c.key}`,
+            `box found: ${String(box >= 0)}; the command is ${String(c.command.length)} chars (${c.key === '40lines' ? '40 lines' : ''}); in the box: about ${String(letters)} filler chars / ${String(lineNos)} line numbers shown; cut marks or key names in the box: ${marks || 'none'}; screen tail: ${flat(afterBox).slice(-420)}`,
+          );
+          spawnSync('tmux', ['-S', pane.sock, 'send-keys', '-t', pane.target, 'Escape']);
+          await sleep(4000);
+        }
+      }
+    },
+  );
+}
+
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
   APP = rig.app;
@@ -11166,6 +11310,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S99')) await s99(rig, w);
     if (only?.includes('S100')) await s100(rig, w);
     if (only?.includes('S101')) await s101(rig, w);
+    if (only?.includes('S102')) await s102(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
@@ -11235,6 +11380,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S99')) await s99(rig, w);
     if (only?.includes('S100')) await s100(rig, w);
     if (only?.includes('S101')) await s101(rig, w);
+    if (only?.includes('S102')) await s102(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
