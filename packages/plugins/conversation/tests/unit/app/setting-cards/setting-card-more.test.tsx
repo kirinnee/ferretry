@@ -122,6 +122,30 @@ describe('On all my devices', () => {
     expect(card().dataset['settingCard']).toBe('offer');
   });
 
+  test('a window turned to another width after the press still shows kept, and Undo puts the pressed key back', async () => {
+    // At the width it was pressed at the menu reads "bottom"; at the width it is drawn at now it reads "side".
+    const putBack: string[] = [];
+    let seen = 'side';
+    const setting: HeldSetting = held(MENU, 'side', {
+      mark: () => 'wide',
+      readAt: () => 'bottom',
+      read: () => seen,
+      restore: mark => {
+        putBack.push(mark);
+        seen = 'side';
+      },
+    });
+    const { press, card, labels } = await draw('layout.menu bottom', [setting]);
+    seen = 'bottom';
+    await press('Use A bar at the bottom');
+    seen = 'side';
+    setting.change('side');
+    expect(card().dataset['settingCard']).toBe('kept');
+    expect(labels()).toContain('Undo');
+    await press('Undo');
+    expect(putBack).toEqual(['wide']);
+  });
+
   test('a refusal by the machine is a sentence on the card; nothing is kept and nothing changed', async () => {
     const { setting, machine } = menu('side', { refuse: 'This machine’s layout cannot be reached.' });
     const { press, view, card } = await draw('layout.menu bottom', [setting]);

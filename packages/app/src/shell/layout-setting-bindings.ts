@@ -191,6 +191,8 @@ export function layoutBindings(ports: LayoutPorts): Readonly<Record<string, Sett
         const mark = markOf(text);
         layouts.restore(mark.path, mark.device ?? undefined);
       },
+      // The setting at the width it was pressed at, not at this one: Undo stays after a window is turned between.
+      readAt: text => spec.valueOf(inForce(), viewportOf(markOf(text).path)),
       subscribe,
       kept: () => layouts.persisted,
       everywhere: {

@@ -99,8 +99,8 @@ nobody can see in the command. It reads `fy setting set` and `fy show`; another 
 
 - The small pictures of the layout page (`MiniShell`) and of the look are not in the box: they belong to the Layouts plugin and
   the box may not import another plugin's views. The box says the change in words.
-- A box for the layout pressed at one width and undone at another still undoes the key it pressed, but shows "changed again
-  since" meanwhile, because it reads what this width draws.
+- A box for the layout pressed at one width and drawn at another reads the setting at the width it was pressed at
+  (`readAt`), so it still says "kept" and Undo puts back the key it wrote, whatever the width is now.
 - The computer's own voice has no speed setting yet, so `voice.speed` says that it counts for replies the device reads itself.
 - Only settings of this device can be asked for, and each waits for the press; a setting that a ferret may change by itself
   needs its own words here and in the ferret's instruction. Settings of the computer are files ([config-files.md](config-files.md)).

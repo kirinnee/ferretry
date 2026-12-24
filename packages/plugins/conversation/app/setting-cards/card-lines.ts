@@ -96,8 +96,11 @@ export function lineOf(asked: AskedSetting, record: KeptChange | undefined, pick
   const say = (state: LineState): CardLine => ({ asked, state });
   if (binding === undefined) return say({ kind: 'off' });
   const now = binding.read();
-  if (record !== undefined && record.undone !== true)
-    return say(record.value === now ? { kind: 'kept', now, record } : { kind: 'changed', now });
+  if (record !== undefined && record.undone !== true) {
+    // What the press changed, seen as it saw it: a window turned to another width since does not make it another's.
+    const own = record.mark === undefined ? now : (binding.readAt?.(record.mark) ?? now);
+    return say(record.value === own ? { kind: 'kept', now: own, record } : { kind: 'changed', now });
+  }
   // Once pressed, the value is the pressed one for good: "one step slower" is a step from the value it was asked at.
   const target = picked ?? record?.value ?? targetOf(asked, now);
   if (target === undefined) return say({ kind: binding.ready?.() === false ? 'looking' : 'unknown' });

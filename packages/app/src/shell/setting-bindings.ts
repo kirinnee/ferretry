@@ -35,6 +35,11 @@ export interface SettingBinding {
    */
   readonly mark?: () => string;
   readonly restore?: (mark: string) => void;
+  /**
+   * The value as the press that left `mark` saw it, when what `read` answers depends on something that can change after
+   * the press (the screen's width): the box then still knows its own change, and Undo stays.
+   */
+  readonly readAt?: (mark: string) => string;
   /** Tells of every change of it, another tab's included. */
   readonly subscribe: (changed: () => void) => () => void;
   /** `false`: the browser refused to store it, so it holds only until a reload. */

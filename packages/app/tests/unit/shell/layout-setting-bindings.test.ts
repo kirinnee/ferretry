@@ -179,6 +179,19 @@ describe('Undo', () => {
     expect(layouts.snapshot()).toEqual({ nav: { side: 'left' }, density: 'compact' });
   });
 
+  test('reads the setting at the width it was pressed at, so a window turned since is still its own change', () => {
+    const { menu, at } = rig({ viewport: 'wide' });
+    menu?.write('bottom');
+    const mark = menu?.mark?.() ?? '';
+    at('phone');
+    expect(menu?.read()).toBe('bottom');
+    menu?.write('side');
+    expect(menu?.read()).toBe('side');
+    expect(menu?.readAt?.(mark)).toBe('bottom');
+    at('wide');
+    expect(menu?.readAt?.(mark)).toBe('bottom');
+  });
+
   test('puts back the key that was pressed, also when the width changed since', () => {
     const { menu, layouts, at } = rig({ viewport: 'phone' });
     const mark = menu?.mark?.() as string;
