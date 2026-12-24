@@ -167,7 +167,11 @@ describe.skipIf(process.platform !== 'linux')('what a ferret is handed to reach 
   it('hands it to a ferret that a ferret starts, and to one that is resumed after the daemon restarted', async () => {
     const asked = await fetch(`${daemon.url}/v1/ferrets`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${String(pane['FY_SESSION_TOKEN'])}`, 'content-type': 'application/json' },
+      headers: {
+        authorization: `Bearer ${String(pane['FY_SESSION_TOKEN'])}`,
+        'content-type': 'application/json',
+        'x-fy-request-id': crypto.randomUUID(),
+      },
       body: JSON.stringify({ folder: daemon.project, harness: 'claude-code', mode: 'interactive' }),
     });
     const said = await asked.text();
