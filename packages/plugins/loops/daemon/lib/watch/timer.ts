@@ -95,11 +95,7 @@ export class WatchTimer {
       // A done task and no standing approval (never approved, or no longer the approved one): there will never be a check to wait for, so the
       // watch ends now. A folder that cannot be read means "cannot tell" (the approval needs a folder to hold), and a lead not known yet
       // too: those go on to `eligible` and wait.
-      if (
-        taskNow === 'done' &&
-        (row.approvedDigest === null ||
-          (this.deps.folderOf(row.lead as FerretId) !== undefined && this.approvedNow(row) === undefined))
-      ) {
+      if (taskNow === 'done' && this.notApproved(row)) {
         await this.stopForTask(row, 'done');
         continue;
       }
@@ -177,6 +173,11 @@ export class WatchTimer {
       if (row?.state === 'active') {
         const now = await this.endedWithTask(row);
         if (now === 'stopped' || now === 'rest') continue;
+        // A done task whose watch is not (or no longer) the approved one: what it owed carries a command nobody approved any more, and goes with it.
+        if (now === 'done' && this.notApproved(row)) {
+          await this.stopForTask(row, 'done');
+          continue;
+        }
       }
       // A watch whose window ended still sends what it owed when the task is DONE (that is how a window ends); one whose task was dropped or
       // superseded after that sends nothing.
@@ -216,6 +217,17 @@ export class WatchTimer {
     if (end === 'rests') return 'rest';
     await this.stopForTask(row, end);
     return 'stopped';
+  }
+
+  /**
+   * Never approved, or no longer the approved one while the lead's folder CAN be read. A folder that cannot be read means "cannot tell" (the
+   * approval needs a folder to hold): that is not this.
+   */
+  private notApproved(row: WatchRecord): boolean {
+    return (
+      row.approvedDigest === null ||
+      (this.deps.folderOf(row.lead as FerretId) !== undefined && this.approvedNow(row) === undefined)
+    );
   }
 
   /** The one place a watch ends with its task, and the one line that says why (`fy watch show` has no place for a reason without a contract change). */
