@@ -114,6 +114,8 @@ export class ControlLaneTransport implements DaemonTransport {
   events: DaemonTransport['events'] = (listener, onClose, onOpen) => this.main.events(listener, onClose, onOpen);
   socket: DaemonTransport['socket'] = (path, listeners) => this.main.socket(path, listeners);
   onReconnect: DaemonTransport['onReconnect'] = listener => this.main.onReconnect(listener);
+  crowded = (): boolean => this.main.crowded();
+  onCrowded = (listener: () => void): (() => void) => this.main.onCrowded(listener);
 
   close(): void {
     this.main.close();
