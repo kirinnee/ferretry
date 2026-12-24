@@ -22,6 +22,25 @@ const withHeld = (stage = 'stalled', hold: typeof HOLD | undefined = HOLD) => {
   return r;
 };
 
+describe('the owner items: the agenda approval of a watch is switched off', () => {
+  test('a waiting watch raises no item, and an item an earlier build raised is closed without a word', async () => {
+    const off = itemsRig({ watchApprovalOnAgenda: false });
+    off.world.watches.set('F12', watchFacts());
+    await off.items.reconcile();
+    expect(off.raised).toHaveLength(0);
+    // an item raised while it was on, then switched off: closed, nobody told, the watch itself untouched
+    const r = itemsRig();
+    r.world.watches.set('F12', watchFacts());
+    await r.items.reconcile();
+    expect(r.itemsList()[0]?.state).toBe('open');
+    r.world.watchApprovalOnAgenda = false;
+    await r.items.reconcile();
+    expect(r.itemsList()[0]?.closed).toEqual({ reason: 'withdrawn' });
+    expect(r.told).toHaveLength(0);
+    expect(r.world.watches.get('F12')?.approval).toBe('pending');
+  });
+});
+
 describe('the owner items: a watch waiting for approval', () => {
   test('one item, kind reply about the task, raised by the daemon, with no command in its title; again is the same item', async () => {
     const r = withWatch();
@@ -358,6 +377,8 @@ describe('the owner items: a stopped loop that ends in other ways', () => {
     const context = String(r.raised[0]?.input.context);
     expect(context).toContain('fy task drop F12 --reason "<why>"');
     expect(context).toContain('fy task stage F12 work');
+    // the person is told who writes the new spec, and with what
+    expect(context).toContain('its owner writes the new spec: type `fy task supersede F12 --words "<what changed>"` yourself');
   });
 });
 

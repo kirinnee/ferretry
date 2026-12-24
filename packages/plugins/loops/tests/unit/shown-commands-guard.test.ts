@@ -58,7 +58,7 @@ describe('the text Loops produces shows only the table’s commands', () => {
 
   test('the owner item of a stopped loop', () => {
     const found = expectShown(heldItemContext({ task: TASK, round: 3, words: 'three rounds ended on one finding.' }));
-    expect(found.length).toBe(3);
+    expect(found.length).toBe(4);
   });
 
   test('what a lead is told when the item of a stopped loop closes, for every stage and mover', () => {
@@ -87,7 +87,7 @@ describe('the text Loops produces shows only the table’s commands', () => {
       choices: [],
       board: { moved: true },
     });
-    expect(expectShown(ask.context).length).toBe(3);
+    expect(expectShown(ask.context).length).toBe(4);
   });
 
   test('`fy watch show` of a pending watch names the approve command', async () => {

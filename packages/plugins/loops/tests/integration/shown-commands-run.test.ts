@@ -302,6 +302,8 @@ async function advance(): Promise<void> {
 
 beforeAll(async () => {
   temp = await mkdtemp(path.join(tmpdir(), 'loops-shown-commands-'));
+  // The owner's commands run inside a git repository: outside one the work belongs to the Unfiled board, which is off and refuses a new task.
+  await Bun.spawn(['git', 'init', '-q', temp], { stdout: 'ignore', stderr: 'ignore' }).exited;
   home = path.join(temp, 'fy-home');
   leadFolder = path.join(temp, 'pine-ridge');
   await mkdir(leadFolder, { recursive: true });

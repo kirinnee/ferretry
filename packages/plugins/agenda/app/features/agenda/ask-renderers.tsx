@@ -152,7 +152,21 @@ export const askFormFor = (
 ): { readonly inputForm?: ReactNode; readonly planForm?: ReactNode; readonly details?: ReactNode } => {
   const owned = askRendererFor(ask, from);
   if (owned === undefined) return {};
-  const drawn = <RendererView daemon={daemon} rendererKey={owned.key} value={{ ...owned.value, daemon }} />;
+  // Loops' item says what to type in its own words: when its renderer is hidden or not there, those stored words are shown (the generic
+  // controls still cannot approve the watch or lift the hold: the page treats the card as the answer).
+  const fallback =
+    ask.raiser === 'loops' ? (
+      <div data-ask-fallback="loops">
+        {[ask.why, ...(ask.context ?? '').split('\n')]
+          .filter((line): line is string => line !== undefined && line.trim() !== '')
+          .map(line => (
+            <p key={line}>{line}</p>
+          ))}
+      </div>
+    ) : undefined;
+  const drawn = (
+    <RendererView daemon={daemon} rendererKey={owned.key} value={{ ...owned.value, daemon }} fallback={fallback} />
+  );
   return owned.slot === 'input'
     ? { inputForm: drawn }
     : owned.slot === 'details'
