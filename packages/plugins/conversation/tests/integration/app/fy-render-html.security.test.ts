@@ -842,7 +842,14 @@ describe('a face — the walls', () => {
         const states = ['working', 'needs-you', 'idle'] as const;
         const ferrets = Array.from({ length: count }, (_, n) => {
           const state = states[n % 3] ?? 'idle';
-          return { asks: state === 'needs-you' ? 1 : 0, harness: 'claude', id: n + 1, minutes: n, name: `Ferret ${n + 1}`, state };
+          return {
+            asks: state === 'needs-you' ? 1 : 0,
+            harness: 'claude',
+            id: n + 1,
+            minutes: n,
+            name: `Ferret ${n + 1}`,
+            state,
+          };
         });
         await mount(file.code, file.css);
         await set({ ferrets });
@@ -933,10 +940,26 @@ describe('a face — the walls', () => {
       ['<div class="i"><div class="h">'.repeat(5), '.i{display:inline-block}.h{height:50%}', 'more than 8 boxes'],
       ['<div>'.repeat(34), '', 'more than 32 levels'],
       // All at the bottom of a few boxes: it is laid out again for each of them.
-      [`${'<div class="f">'.repeat(8)}${'<p>x</p>'.repeat(1_900)}`, '.f{display:flex;flex-direction:column;height:100%}', 'too many elements in boxes'],
-      [`${'<div class="f">'.repeat(8)}<p>${'word '.repeat(40_000)}</p>`, '.f{display:flex;flex-direction:column;height:100%}', 'too many elements in boxes'],
-      [`${'<div class="f">'.repeat(2)}${'<p>x</p>'.repeat(1_900)}`, '.f{display:flex;flex-direction:column;height:100%}p{height:100%}', 'too many elements in boxes'],
-      [`${'<div class="f">'.repeat(6)}${'<p></p>'.repeat(450)}`, '.f{display:flex;flex-direction:column;height:100%}p::before{content:"x"}p::after{content:"x"}', 'too many elements in boxes'],
+      [
+        `${'<div class="f">'.repeat(8)}${'<p>x</p>'.repeat(1_900)}`,
+        '.f{display:flex;flex-direction:column;height:100%}',
+        'too many elements in boxes',
+      ],
+      [
+        `${'<div class="f">'.repeat(8)}<p>${'word '.repeat(40_000)}</p>`,
+        '.f{display:flex;flex-direction:column;height:100%}',
+        'too many elements in boxes',
+      ],
+      [
+        `${'<div class="f">'.repeat(2)}${'<p>x</p>'.repeat(1_900)}`,
+        '.f{display:flex;flex-direction:column;height:100%}p{height:100%}',
+        'too many elements in boxes',
+      ],
+      [
+        `${'<div class="f">'.repeat(6)}${'<p></p>'.repeat(450)}`,
+        '.f{display:flex;flex-direction:column;height:100%}p::before{content:"x"}p::after{content:"x"}',
+        'too many elements in boxes',
+      ],
       ['<p>x</p>', 'p{grid-row:9999}', '200 rows and columns'],
       ['<div class="a">'.repeat(5), '.a{overflow:auto}', '4 boxes that scroll'],
       // The other direction scrolls then, says CSS.
@@ -1075,7 +1098,8 @@ describe('a face — the walls', () => {
         ),
       ]);
       const words = (problem as { words: string } | undefined)?.words ?? '';
-      if (why !== 'failed' || !words.includes(says)) missed.push(`${css || html.slice(0, 80)}: ${String(why)} ${words}`);
+      if (why !== 'failed' || !words.includes(says))
+        missed.push(`${css || html.slice(0, 80)}: ${String(why)} ${words}`);
     }
     should(missed).eql([]);
   });
@@ -1087,29 +1111,64 @@ describe('a face — the walls', () => {
     );
     await said('ready');
     const colours = await inside().evaluate(() =>
-      [getComputedStyle(document.querySelector('.a') as Element), getComputedStyle(document.querySelector('.a') as Element, '::before'), getComputedStyle(document.querySelector('.b') as Element)].map(style => style.backgroundColor),
+      [
+        getComputedStyle(document.querySelector('.a') as Element),
+        getComputedStyle(document.querySelector('.a') as Element, '::before'),
+        getComputedStyle(document.querySelector('.b') as Element),
+      ].map(style => style.backgroundColor),
     );
     should(colours).eql(['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)', 'rgb(0, 0, 255)']);
   });
 
   test('should count what a thing wears for all that is painted, whoever wears it and however it comes', async () => {
     // The wearer and what is painted are often two things: a group and its shapes, an element and its `::before`, a box and what stands around it.
-    const svg = (inner: string): string => `<svg viewBox="0 0 1280 800" style="position:absolute;left:0;top:0;width:1280px;height:800px">${inner}</svg>`;
+    const svg = (inner: string): string =>
+      `<svg viewBox="0 0 1280 800" style="position:absolute;left:0;top:0;width:1280px;height:800px">${inner}</svg>`;
     const defs = `<linearGradient id="g"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient><clipPath id="c"><rect width="1280" height="800"/></clipPath><mask id="m"><rect width="1280" height="800" fill="white"/></mask>`;
     const rect = (more = ''): string => `<rect ${more} width="1280" height="800" fill="red"/>`;
     const box = 'position:absolute;left:0;top:0;width:1280px;height:800px;background:red;';
     const wearers = {
       'a box': { css: `.w{${box}}`, one: () => '<p class="w"></p>' },
-      'a dot around a box': { css: `.w{position:absolute;width:1px;height:1px}.f{${box}}`, one: () => '<div class="w"><p class="f"></p></div>' },
-      'a dot around a ::before that hangs': { css: `.w{position:absolute;width:1px;height:1px}.w::before{content:"";${box}}`, one: () => '<p class="w"></p>' },
-      'a dot around a ::before that flows': { css: '.w{position:absolute;display:flex;gap:1279px;width:1px;height:1px}.w::before,.w::after{content:"";flex:none;width:1px;height:800px;background:red}', one: () => '<p class="w"></p>' },
-      'a dot around its shadow': { css: '.w{position:absolute;width:1px;height:1px}.f{width:1px;height:1px;box-shadow:0 0 0 1280px red}', one: () => '<div class="w"><p class="f"></p></div>' },
-      'a dot around large words': { css: '.w{position:absolute;width:1px;height:1px}.f{width:1px;white-space:nowrap;font-size:300px;line-height:800px}', one: () => '<div class="w"><p class="f">WWWWWW</p></div>' },
+      'a dot around a box': {
+        css: `.w{position:absolute;width:1px;height:1px}.f{${box}}`,
+        one: () => '<div class="w"><p class="f"></p></div>',
+      },
+      'a dot around a ::before that hangs': {
+        css: `.w{position:absolute;width:1px;height:1px}.w::before{content:"";${box}}`,
+        one: () => '<p class="w"></p>',
+      },
+      'a dot around a ::before that flows': {
+        css: '.w{position:absolute;display:flex;gap:1279px;width:1px;height:1px}.w::before,.w::after{content:"";flex:none;width:1px;height:800px;background:red}',
+        one: () => '<p class="w"></p>',
+      },
+      'a dot around its shadow': {
+        css: '.w{position:absolute;width:1px;height:1px}.f{width:1px;height:1px;box-shadow:0 0 0 1280px red}',
+        one: () => '<div class="w"><p class="f"></p></div>',
+      },
+      'a dot around large words': {
+        css: '.w{position:absolute;width:1px;height:1px}.f{width:1px;white-space:nowrap;font-size:300px;line-height:800px}',
+        one: () => '<div class="w"><p class="f">WWWWWW</p></div>',
+      },
       'a shape': { css: '', one: (more = '') => rect(`class="w" ${more}`), svg: true },
-      'a group': { css: '', one: (more = '') => `<g class="w" ${more}>${rect().replace(' fill="red"', '')}</g>`, svg: true },
-      'a group in a group': { css: '', one: (more = '') => `<g class="w" ${more}><g>${rect().replace(' fill="red"', '')}</g></g>`, svg: true },
-      'a group around a wide line': { css: '', one: (more = '') => `<g class="w" ${more}><path d="M0 400h1280" stroke="red" stroke-width="100"/></g>`, svg: true },
-      'a dot of a drawing that lets out': { css: 'svg.w{position:absolute;left:0;top:0;width:1px;height:1px;overflow:visible}', one: (more = '') => `<svg class="w" ${more}>${rect()}</svg>` },
+      'a group': {
+        css: '',
+        one: (more = '') => `<g class="w" ${more}>${rect().replace(' fill="red"', '')}</g>`,
+        svg: true,
+      },
+      'a group in a group': {
+        css: '',
+        one: (more = '') => `<g class="w" ${more}><g>${rect().replace(' fill="red"', '')}</g></g>`,
+        svg: true,
+      },
+      'a group around a wide line': {
+        css: '',
+        one: (more = '') => `<g class="w" ${more}><path d="M0 400h1280" stroke="red" stroke-width="100"/></g>`,
+        svg: true,
+      },
+      'a dot of a drawing that lets out': {
+        css: 'svg.w{position:absolute;left:0;top:0;width:1px;height:1px;overflow:visible}',
+        one: (more = '') => `<svg class="w" ${more}>${rect()}</svg>`,
+      },
     } as const;
     const looks = {
       'a mask': { more: 'mask="url(#m)"' },
@@ -1123,8 +1182,10 @@ describe('a face — the walls', () => {
       'it stands': (css: string) => `.w{${css}}`,
       'it comes with the pointer': (css: string) => `main:hover .w{${css}}`,
       'it grows with the pointer': (css: string) => `.w{${css}transform:scale(.001)}main:hover .w{transform:scale(1)}`,
-      'all grows with the pointer': (css: string) => `.w{${css}}main{transform:scale(.001)}main:hover{transform:scale(1)}`,
-      'it grows by itself': (css: string) => `.w{${css}animation:k 9s infinite}@keyframes k{from{transform:scale(.001)}to{transform:scale(1)}}`,
+      'all grows with the pointer': (css: string) =>
+        `.w{${css}}main{transform:scale(.001)}main:hover{transform:scale(1)}`,
+      'it grows by itself': (css: string) =>
+        `.w{${css}animation:k 9s infinite}@keyframes k{from{transform:scale(.001)}to{transform:scale(1)}}`,
     } as const;
     const passed: string[] = [];
     let asked = 0;
@@ -1133,7 +1194,11 @@ describe('a face — the walls', () => {
         const [more, css] = ['more' in said_ ? said_.more : '', 'css' in said_ ? said_.css : ''];
         const drawing = 'svg' in given;
         // Attributes stand on shapes only, a filter for what is behind on boxes only, and a wide line has no gradient inside.
-        if ((more !== '' && !drawing && wearer !== 'a dot of a drawing that lets out') || (drawing && look === 'a filter for what is behind')) continue;
+        if (
+          (more !== '' && !drawing && wearer !== 'a dot of a drawing that lets out') ||
+          (drawing && look === 'a filter for what is behind')
+        )
+          continue;
         if (look === 'a gradient' && /line|lets out/u.test(wearer)) continue;
         for (const [way, rule] of Object.entries(ways)) {
           // A blur can not come with the pointer at all, and an attribute is there or not.
@@ -1154,7 +1219,8 @@ describe('a face — the walls', () => {
               ),
             ]);
             // One alone is a drawing like any other; a hundred are too heavy, and nothing else is wrong with them.
-            if (many === 1 ? why !== 'drawn' : !why.includes('too heavy')) passed.push(`${many} of ${wearer}, ${look}, ${way}: ${why}`);
+            if (many === 1 ? why !== 'drawn' : !why.includes('too heavy'))
+              passed.push(`${many} of ${wearer}, ${look}, ${way}: ${why}`);
           }
         }
       }

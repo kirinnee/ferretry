@@ -89,7 +89,15 @@ export const elementAllowed = (svg: boolean, name: string): boolean => (svg ? SV
 
 /** The value to set, or null: the attribute is dropped. */
 export const attributeValue = (svg: boolean, element: string, name: string, value: string): string | null => {
-  if (name === 'aria-live' || (name === 'role' && value.toLowerCase().split(/\s+/u).some(role => ROLES.has(role)))) return null;
+  if (
+    name === 'aria-live' ||
+    (name === 'role' &&
+      value
+        .toLowerCase()
+        .split(/\s+/u)
+        .some(role => ROLES.has(role)))
+  )
+    return null;
   if (NAMES_IDS.test(name)) return value.trim().split(/\s+/u).map(faceId).join(' ');
   if (COMMON.has(name) || FACE_ATTRIBUTE_PREFIXES.some(prefix => name.startsWith(prefix))) return value;
   if (name === 'id') return faceId(value);

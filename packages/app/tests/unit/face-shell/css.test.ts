@@ -156,7 +156,16 @@ describe('a declaration', () => {
     ] as const;
     should(kept('moment', rows)).eql(['color: red', 'transform: scale(1.1)']);
     should(kept('moving', rows)).eql(['color: red', 'transform: scale(1.1)']);
-    for (const name of ['filter', 'box-shadow', 'text-shadow', 'visibility', 'outline-width', 'translate', 'rotate', 'scale'])
+    for (const name of [
+      'filter',
+      'box-shadow',
+      'text-shadow',
+      'visibility',
+      'outline-width',
+      'translate',
+      'rotate',
+      'scale',
+    ])
       should(admitted(name, 'none', 'moment')).equal(null, name);
     for (const [value, may] of [
       ['scale(1.5)', true],

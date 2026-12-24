@@ -174,7 +174,9 @@ export const createDrawer = (root: HTMLElement): Drawer => {
       if (html.length + css.length > FACE_LIMITS.drawingBytes) throw new DrawingRefused('the drawing is too large');
       if (tooManyTags(html)) throw new DrawingRefused(MANY);
       if (crowded(html, FACE_LIMITS.attributes))
-        throw new DrawingRefused(`a tag of more than ${FACE_LIMITS.attributes} attributes, or a quote that is not closed`);
+        throw new DrawingRefused(
+          `a tag of more than ${FACE_LIMITS.attributes} attributes, or a quote that is not closed`,
+        );
       show(html, css);
       const why = tooHeavy(root, dressed.sheet);
       if (why !== null) {

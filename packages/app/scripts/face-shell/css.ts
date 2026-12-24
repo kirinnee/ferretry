@@ -129,7 +129,8 @@ export const FILLS = /auto-fi(?:ll|t)(?![\w-])/iu;
 
 /** By how much a `transform` or a `scale` makes a thing larger; what cannot be read here is too much. */
 const scaledBy = (name: string, value: string): number => {
-  const all = name === 'scale' ? [value] : Array.from(value.matchAll(/scale\w*\(([^)]*)\)/giu), ([, numbers = '']) => numbers);
+  const all =
+    name === 'scale' ? [value] : Array.from(value.matchAll(/scale\w*\(([^)]*)\)/giu), ([, numbers = '']) => numbers);
   if (all.length > 0 && /(?:calc|min|max|clamp)\(/iu.test(value)) return Number.POSITIVE_INFINITY;
   return all.reduce(
     (sum, numbers) =>
@@ -145,7 +146,8 @@ const scaledBy = (name: string, value: string): number => {
 const littleMove = (value: string): boolean => {
   if (value === 'none') return true;
   const { pixels, scale } = FACE_LIMITS.moment;
-  if (!/^(?:(?:scale[XY]?|translate[XY]?)\([^()]*\)\s*)+$/iu.test(value) || scaledBy('transform', value) > scale) return false;
+  if (!/^(?:(?:scale[XY]?|translate[XY]?)\([^()]*\)\s*)+$/iu.test(value) || scaledBy('transform', value) > scale)
+    return false;
   const ways = Array.from(value.matchAll(/translate[XY]?\(([^)]*)\)/giu), ([, by = '']) => by.split(',')).flat();
   return (
     ways.every(by => /^\s*(?:0|[-+]?[\d.]+px)\s*$/iu.test(by)) &&

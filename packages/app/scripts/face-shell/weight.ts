@@ -52,14 +52,16 @@ const listed = (value: string): number => split(value, ',')?.length ?? Number.PO
 const NAMED = FACE_LIMITS.cost;
 /** Asked this way round because endless times nothing is not a number, and that is never "more than". */
 const over = (value: number, limit: number): boolean => !(value <= limit);
-const largest = (value: string): number => (value.includes('%') ? Number.POSITIVE_INFINITY : Math.max(0, ...numbersIn(value)));
+const largest = (value: string): number =>
+  value.includes('%') ? Number.POSITIVE_INFINITY : Math.max(0, ...numbersIn(value));
 /** What is refused by its name, however little of it there is: the sentence, or null. */
 const tooLarge = (look: Look): string | null => {
   if (over(reach(look('outline-width')), NAMED.outlineWidth)) return `an outline wider than ${NAMED.outlineWidth}px`;
   if (over(largest(look('stroke-width')), NAMED.strokeWidth)) return `a stroke-width over ${NAMED.strokeWidth}`;
   if (over(Number.parseFloat(look('font-size')) || 0, NAMED.fontSize)) return `letters larger than ${NAMED.fontSize}px`;
   for (const name of ['box-shadow', 'text-shadow'])
-    if (set(look(name)) && over(listed(look(name)), NAMED.shadows)) return `a ${name} of more than ${NAMED.shadows} parts`;
+    if (set(look(name)) && over(listed(look(name)), NAMED.shadows))
+      return `a ${name} of more than ${NAMED.shadows} parts`;
   const dashes = look('stroke-dasharray');
   const round = numbersIn(dashes).reduce((sum, one) => sum + one, 0);
   // Nothing but zeros is a whole line.
@@ -322,7 +324,16 @@ const ownLayout = (style: CSSStyleDeclaration): boolean => {
     is(/absolute|fixed/u, 'position') ||
     is(/\d/u, 'aspect-ratio') ||
     is(/%/u, 'height', 'min-height', 'max-height', 'flex-basis') ||
-    is(/(?:min|max|fit)-content/u, 'width', 'min-width', 'max-width', 'height', 'min-height', 'max-height', 'flex-basis')
+    is(
+      /(?:min|max|fit)-content/u,
+      'width',
+      'min-width',
+      'max-width',
+      'height',
+      'min-height',
+      'max-height',
+      'flex-basis',
+    )
   );
 };
 
@@ -392,15 +403,30 @@ export const beforeLayout = (drawing: Element, sheet: Rules): string | null => {
     return `more than ${most.coloursTogether} gradient colours in the whole drawing`;
   if (asked.some(one => one.narrow))
     return `repeat(auto-fill, ...) needs columns of at least ${most.fillingColumn}px, as in repeat(auto-fill, minmax(160px, 1fr))`;
-  if (over(together(one => Number(one.fills)), most.fillingGrids))
+  if (
+    over(
+      together(one => Number(one.fills)),
+      most.fillingGrids,
+    )
+  )
     return `more than ${most.fillingGrids} grids with auto-fill or auto-fit`;
   if (asked.some(one => over(one.tracks, most.tracks))) return `a grid of more than ${most.tracks} rows and columns`;
-  if (over(together(one => one.tracks), most.tracksTogether))
+  if (
+    over(
+      together(one => one.tracks),
+      most.tracksTogether,
+    )
+  )
     return `more than ${most.tracksTogether} grid rows and columns in the whole drawing`;
   const spans = Array.from(drawing.querySelectorAll('[colspan], [rowspan]'), cell =>
     ['colspan', 'rowspan'].reduce((area, name) => area * (Number(cell.getAttribute(name)) || 1), 1),
   );
-  if (over(spans.reduce((sum, area) => sum + area, 0), most.spans))
+  if (
+    over(
+      spans.reduce((sum, area) => sum + area, 0),
+      most.spans,
+    )
+  )
     return 'table cells that reach over too many rows and columns';
 
   /** How many of a kind stand in one another down to each element, itself too. */
@@ -431,7 +457,8 @@ export const beforeLayout = (drawing: Element, sheet: Rules): string | null => {
       0,
     );
     // What is in it stands one box deeper than it does itself.
-    layouts += (own ? OWN_LAYOUT * 2 ** (level - 1) : 2 ** level) + (letters / 20 + (partsOf.get(element) ?? 0)) * 2 ** level;
+    layouts +=
+      (own ? OWN_LAYOUT * 2 ** (level - 1) : 2 ** level) + (letters / 20 + (partsOf.get(element) ?? 0)) * 2 ** level;
   }
   if (over(layouts, most.layouts))
     return 'too many elements in boxes with their own layout in one another (grid, flex, table, a height in %): put fewer in one another, or fewer elements in the innermost';
@@ -506,7 +533,9 @@ interface Box {
 /** The box of an element, and of the words that stand in it: they may be far larger than it. */
 const boxOf = (element: Element): Box => {
   const box = element.getBoundingClientRect();
-  if (!Array.from(element.childNodes).some(child => child.nodeType === Node.TEXT_NODE && child.nodeValue?.trim() !== ''))
+  if (
+    !Array.from(element.childNodes).some(child => child.nodeType === Node.TEXT_NODE && child.nodeValue?.trim() !== '')
+  )
     return box;
   const range = document.createRange();
   range.selectNodeContents(element);
@@ -567,7 +596,8 @@ export const tooHeavy = (root: HTMLElement, sheet: Rules): string | null => {
       price.group += wornPrice(contents, element);
       // Not every browser counts the line around a shape to its box.
       // And the line may still come, with the pointer.
-      price.beyond += largest(computed.strokeWidth) * Math.max(1, (Number.parseFloat(computed.strokeMiterlimit) || 4) / 2);
+      price.beyond +=
+        largest(computed.strokeWidth) * Math.max(1, (Number.parseFloat(computed.strokeMiterlimit) || 4) / 2);
     } else if (element.matches(PICTURES)) price.own += 3;
     return price;
   };
@@ -633,7 +663,12 @@ export const tooHeavy = (root: HTMLElement, sheet: Rules): string | null => {
     const top = box.top + scale * (px('top') - shift - beyond);
     const right = left + scale * (most + 2 * shift);
     const bottom = top + scale * (tall + 2 * shift);
-    return { box: { bottom, height: bottom - top, left, right, top, width: right - left }, deep: edge + pixels, flat: fixed + own + group, points };
+    return {
+      box: { bottom, height: bottom - top, left, right, top, width: right - left },
+      deep: edge + pixels,
+      flat: fixed + own + group,
+      points,
+    };
   };
   const written = (style: CSSStyleDeclaration): number => {
     const { own, edge, group, pixels, fixed } = priceOf(looks(name => style.getPropertyValue(name)));
@@ -705,12 +740,16 @@ export const tooHeavy = (root: HTMLElement, sheet: Rules): string | null => {
     if (scales)
       elements.forEach((element, index) => {
         const { parentElement } = element;
-        const own = parentElement?.namespaceURI === root.namespaceURI ? Math.max(1, scaleOf(looked[index] as CSSStyleDeclaration)) : 1;
+        const own =
+          parentElement?.namespaceURI === root.namespaceURI
+            ? Math.max(1, scaleOf(looked[index] as CSSStyleDeclaration))
+            : 1;
         sizes.set(element, own * (sizes.get(parentElement as Element) ?? 1));
       });
     if (used.has('transform') || used.has('rotate'))
       elements.forEach((element, index) => {
-        if (leaning.has(element.parentElement as Element) || leans(looked[index] as CSSStyleDeclaration)) leaning.add(element);
+        if (leaning.has(element.parentElement as Element) || leans(looked[index] as CSSStyleDeclaration))
+          leaning.add(element);
       });
     /** The same for the shapes of a drawing, which know it themselves. */
     const drawn = new Map<Element, { readonly size: number; readonly full: number }>();
@@ -746,7 +785,8 @@ export const tooHeavy = (root: HTMLElement, sheet: Rules): string | null => {
       kept.own = Math.max(kept.own, price.own);
       kept.edge = Math.max(kept.edge, price.edge);
       kept.group = Math.max(kept.group, price.group);
-      kept.layer ||= price.group + price.pixels > 0 || element.hasAttribute('clip-path') || element.hasAttribute('mask');
+      kept.layer ||=
+        price.group + price.pixels > 0 || element.hasAttribute('clip-path') || element.hasAttribute('mask');
       kept.pixels = Math.max(kept.pixels, price.pixels);
       kept.fixed = Math.max(kept.fixed, price.fixed);
       // The boxes of all moments together: two things that pass each other are far apart at some other time.
@@ -832,7 +872,8 @@ export const tooHeavy = (root: HTMLElement, sheet: Rules): string | null => {
     const wide = whole.has(element) || loose.has(element) ? 1 : Math.max(0.01, around);
     const larger = enlarged(whole.has(element) ? scale * (factors.get(element) ?? 1) : scale);
     // What moves is painted for every picture.
-    total += made + (fixed + (own + edge * larger) * box + (group + pixels * larger) * wide) * (moved.has(element) ? 4 : 1);
+    total +=
+      made + (fixed + (own + edge * larger) * box + (group + pixels * larger) * wide) * (moved.has(element) ? 4 : 1);
   }
 
   const layers = new Map<Element, number>();

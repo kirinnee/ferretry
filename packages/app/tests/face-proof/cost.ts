@@ -369,7 +369,10 @@ const WAYS_ROUND: typeof KINDS = {
     `<div>${('<div class="a">'.repeat(60) + 'x' + '</div>'.repeat(60)).repeat(Math.ceil(n / 60))}</div>`,
     '.a{padding:1px}.a:nth-child(odd){writing-mode:vertical-rl}.a .a{writing-mode:horizontal-tb}.a .a .a{writing-mode:vertical-rl}',
   ],
-  'outlines far outside': n => [layers(n), '.a{position:absolute;left:640px;top:400px;width:1px;height:1px;outline:1280px solid #f001}'],
+  'outlines far outside': n => [
+    layers(n),
+    '.a{position:absolute;left:640px;top:400px;width:1px;height:1px;outline:1280px solid #f001}',
+  ],
   'letters out of a small box': n => [
     layers(n, 'WM'),
     '.a{position:absolute;left:0;top:0;width:1px;height:1px;font-size:900px;white-space:nowrap;color:#f001}',
@@ -382,7 +385,10 @@ const WAYS_ROUND: typeof KINDS = {
     layers(n),
     '.a{position:absolute;width:0;height:0}.a::before{content:"";position:fixed;inset:0;background:conic-gradient(#f002,#00f2)}',
   ],
-  'a thick line under words': n => [layers(n, 'x'), '.a{position:absolute;left:0;top:0;width:1280px;text-decoration:underline 900px #f001}'],
+  'a thick line under words': n => [
+    layers(n, 'x'),
+    '.a{position:absolute;left:0;top:0;width:1280px;text-decoration:underline 900px #f001}',
+  ],
   'a border on the left': n => [layers(n), '.a{position:absolute;inset:0;width:0;border-left:1280px solid #f001}'],
   'a thick dot': n => [
     `<svg style="${FULL}" viewBox="0 0 1280 800">${'<path stroke="#f001" stroke-width="5000" stroke-linecap="round" fill="none" d="M600 400h0"/>'.repeat(n)}</svg>`,
@@ -434,10 +440,7 @@ const WAYS_ROUND: typeof KINDS = {
     ).repeat(Math.ceil(n / 29)),
     '.s{overflow:auto;height:95%}.g{display:grid;grid-template-columns:repeat(2,minmax(min-content,1fr));padding:1px}.f{display:flex;flex-direction:column;height:100%}',
   ],
-  'eight flex columns in one another': n => [
-    chains(n, 'ffffffff'),
-    LAYOUTS,
-  ],
+  'eight flex columns in one another': n => [chains(n, 'ffffffff'), LAYOUTS],
   'five grids and three flex columns in one another': n => [chains(n, 'gggggfff'), LAYOUTS],
   'four grids and four flex columns by turns': n => [chains(n, 'gfgfgfgf'), LAYOUTS],
   'four that scroll and four tables by turns': n => [chains(n, 'sTsTsTsT'), LAYOUTS],
@@ -449,9 +452,15 @@ const WAYS_ROUND: typeof KINDS = {
   'words at the bottom of eight boxes': n => [chains(8, 'gggggfff', 'word '.repeat(n * 10)), LAYOUTS],
   'full height in one flex column': n => [chains(1, 'f', '<p class="p">x</p>'.repeat(n)), LAYOUTS],
   'full height in three flex columns': n => [chains(3, 'fff', '<p class="p">x</p>'.repeat(n)), LAYOUTS],
-  'full height in five grids and three flex columns': n => [chains(8, 'gggggfff', '<p class="p">x</p>'.repeat(n)), LAYOUTS],
+  'full height in five grids and three flex columns': n => [
+    chains(8, 'gggggfff', '<p class="p">x</p>'.repeat(n)),
+    LAYOUTS,
+  ],
   'flex rows at the bottom of four flex columns': n => [chains(4, 'ffff', ROW.repeat(Math.ceil(n / 8))), LAYOUTS],
-  'flex rows at the bottom of four grids and four flex columns': n => [chains(8, 'ggggffff', ROW.repeat(Math.ceil(n / 8))), LAYOUTS],
+  'flex rows at the bottom of four grids and four flex columns': n => [
+    chains(8, 'ggggffff', ROW.repeat(Math.ceil(n / 8))),
+    LAYOUTS,
+  ],
   'twenty flex columns in one another': n => [chains(n, 'f'.repeat(20)), LAYOUTS],
   'grids in a very wide box': n => [
     `<main>${'<p class="a"></p>'.repeat(n)}</main>`,
@@ -479,11 +488,17 @@ const WAYS_ROUND: typeof KINDS = {
   ],
   'very many rules for the pointer': n => [
     '<b class="a"></b><b class="b"></b>'.repeat(900),
-    Array.from({ length: Math.ceil(n / 320) }, () => `${Array(26).fill('.a:hover + .b').join(',')}{color:red;transform:translate(1px)}`).join(''),
+    Array.from(
+      { length: Math.ceil(n / 320) },
+      () => `${Array(26).fill('.a:hover + .b').join(',')}{color:red;transform:translate(1px)}`,
+    ).join(''),
   ],
   'very many rules for what is in it': n => [
     '<b class="a"></b><b class="b"></b>'.repeat(900),
-    Array.from({ length: Math.ceil(n / 320) }, () => `${Array(30).fill('.a:hover .b').join(',')}{color:red;transform:translate(1px)}`).join(''),
+    Array.from(
+      { length: Math.ceil(n / 320) },
+      () => `${Array(30).fill('.a:hover .b').join(',')}{color:red;transform:translate(1px)}`,
+    ).join(''),
   ],
   'parts that grow with the pointer': n => [
     `<main>${'<p class="s"></p>'.repeat(n)}</main>`,
@@ -501,7 +516,10 @@ const WAYS_ROUND: typeof KINDS = {
     `<main><svg viewBox="0 0 10 10">${'<path d="M0 5h10" stroke-width="100"/>'.repeat(n)}</svg></main>`,
     'main:hover path{stroke:red}',
   ],
-  'counted among brothers': n => ['<p class="a"></p><p class="b"></p>'.repeat(950), 'p:nth-last-child(1 of .a ~ .b){color:red}'.repeat(Math.ceil(n / 320))],
+  'counted among brothers': n => [
+    '<p class="a"></p><p class="b"></p>'.repeat(950),
+    'p:nth-last-child(1 of .a ~ .b){color:red}'.repeat(Math.ceil(n / 320)),
+  ],
   'boxes in the colour of the words': n => [
     `<main>${'<p class="a"></p>'.repeat(n)}</main>`,
     'main{color:transparent}main:hover{color:rgb(255 0 0/.01)}.a{position:absolute;inset:0;background-color:currentColor}',
@@ -548,7 +566,7 @@ const card = (n: number): string =>
   `<section class="card"><h2>Ferret ${n}</h2><p>Writes the tests for the parser and waits for an answer.</p><progress max="9" value="${n % 9}"></progress><button data-open="1">Open</button></section>`;
 /** `.u` stands around a drawing four times, and each makes it four times larger: more than that one may not. */
 const larger = ([html, css]: [string, string]): [string, string] => [
-  css.includes(".u{") ? `${`<div class="u">`.repeat(4)}${html}${`</div>`.repeat(4)}` : html,
+  css.includes('.u{') ? `${`<div class="u">`.repeat(4)}${html}${`</div>`.repeat(4)}` : html,
   css,
 ];
 const many = (n: number, make: (n: number) => string): string => Array.from({ length: n }, (_, i) => make(i)).join('');
