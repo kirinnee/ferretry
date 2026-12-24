@@ -78,7 +78,7 @@ const leadLine = (told: SpecTold, boardStarts: boolean): string => {
   if (told.verb === 'approve') {
     // The yes passes a task that waits on another one, and it then stays at its spec: "go on" would be untrue until it is free.
     const blocked = told.task.work?.stage === 'spec';
-    const waitsFor = told.task.dependsOn.map(each => formatTaskRef(each.task)).join(', ');
+    const waitsFor = (told.waitsFor ?? []).map(each => formatTaskRef(each)).join(', ');
     const waiting = waitsFor === '' ? 'something else' : waitsFor;
     if (boardStarts)
       return blocked
