@@ -67,6 +67,10 @@ main() {
   [ -z "${FY_DAEMON_BIN:-}" ] || fail "FY_DAEMON_BIN names another program: run unset FY_DAEMON_BIN, then this line again"
   [ "$(uname -s)" = Linux ] || fail "this line is for Linux"
   ! mountpoint -q "${home}" || fail "${home} is a disk of its own, so it cannot be moved aside"
+  # A shell of su, sudo or cron has no way to the person's services: every start would fail there, after the stop.
+  if [ -e "${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user/fyd.service" ] && ! systemctl --user show-environment >/dev/null 2>&1; then
+    fail "this shell cannot reach the service Ferretry runs in (a shell of su, sudo or cron cannot): log in as yourself, for example over SSH, then run this line again"
+  fi
 
   # Two runs at once would copy each other's halves. The lock goes when this shell ends; the daemon it starts never keeps it.
   exec 9<"${home}/home.json"
@@ -92,9 +96,16 @@ is_running() {
   fy daemon status >/dev/null 2>&1
 }
 
+# It answers, and its service owns it: a bare one that somebody's fy command started ends with nobody to start it again.
+runs_well() {
+  answer="$(fy daemon status 2>/dev/null)" && ! grep -q OUTSIDE <<<"${answer}"
+}
+
 # The one way out. Ferretry runs again if it ran before, and only then is said how it ended.
 finish() {
   status=$?
+  verdict="✅"
+  [ "${status}" = 0 ] || verdict="❌ NOT done."
   # Nothing may end this part: a second Ctrl-C here would leave Ferretry stopped.
   trap '' INT HUP TERM
   trap - EXIT
@@ -102,17 +113,18 @@ finish() {
   if [ "${stopped}" = yes ] && [ -d "${home}" ]; then
     # Asked again: a fy command in another terminal may be starting Ferretry at this moment, outside its service, and a
     # restart that meets one half started fails. The next one finds it running and puts it under the service.
-    for pause in 5 10 0; do
+    # A restart also gives up on a service that is only slow to settle, so it is looked at once more before the next try.
+    for pause in 5 15 40; do
       fy daemon restart 9<&- && break
-      if [ "${pause}" = 0 ]; then
-        status=1
-        # Either it is off, or somebody's fy command keeps one running outside its service: the way out is the same.
-        said="${said%.}. But Ferretry does not run as it should: close every other terminal that uses fy, then run fy daemon restart. If that fails too, fy daemon logs says why"
-      else
-        echo "📝 Ferretry does not run as it should yet, trying again in ${pause} seconds"
-        sleep "${pause}"
-      fi
+      echo "📝 Ferretry does not run as it should yet, looking again in ${pause} seconds"
+      sleep "${pause}"
+      runs_well && break
     done
+    if ! runs_well; then
+      status=1
+      verdict="${verdict/✅/❌}"
+      said="${said%.}. But Ferretry does not run as it should yet. Wait a minute and run fy daemon status. If it is off or outside its service, close every other terminal that uses fy and run fy daemon restart; fy daemon logs says why"
+    fi
   fi
   # Asked now and not at the stop: anybody's fy command may have started it since, on whatever version was there then.
   if [ "${off}" = yes ] && is_running; then
@@ -121,8 +133,9 @@ finish() {
     said="${said%.}. Ferretry was off before and still is: fy daemon restart starts it"
   fi
   rm -rf "${scratch}"
-  [ "${status}" = 0 ] && echo "✅ ${said}"
-  [ "${status}" != 0 ] && echo "❌ NOT done. ${said}" >&2
+  # Nix can leave its progress on an open row: the last line gets one of its own.
+  echo
+  if [ "${status}" = 0 ]; then echo "${verdict} ${said}"; else echo "${verdict} ${said}" >&2; fi
   exit "${status}"
 }
 
@@ -180,6 +193,8 @@ update() {
   built="$(nix build --no-link --print-out-paths --refresh "${flake}")"
   if [ "${built}" = "${held}" ]; then
     said="You already have the newest version of ${flake}. Nothing was changed."
+    # So it is after a run that was cut off (power, a closed window) between the upgrade and the start.
+    is_running || off=yes
     return 0
   fi
   need_space "${home}"

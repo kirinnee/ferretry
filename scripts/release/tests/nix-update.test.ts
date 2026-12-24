@@ -121,6 +121,7 @@ const machine = (made: Machine = {}) => {
   );
   stub('tar', `exec '${Bun.which('tar') ?? '/usr/bin/tar'}' "$@"`);
   stub('sleep', ':');
+  stub('systemctl', ':');
   // The real one waits until the whole disk is written, whoever filled it: seconds on a busy server.
   stub('sync', ':');
   stub(
@@ -202,6 +203,21 @@ describe('refuses a machine that is not a Nix install of Ferretry 5, before anyt
     expect(touched(it.calls())).toEqual([]);
   });
 
+  for (const [name, code] of [
+    ['a shell that cannot reach the service (su, sudo, cron): refused before anything is stopped', 1],
+    ['a shell that reaches the service: goes on', 0],
+  ] as const)
+    test(name, () => {
+      const it = machine({ before: { 'systemctl --user': `exit ${String(code)}` } });
+      const units = join(it.home, '../.config/systemd/user');
+      mkdirSync(units, { recursive: true });
+      writeFileSync(join(units, 'fyd.service'), '');
+      const ran = it.run(['update']);
+      expect(ran.code).toBe(code);
+      expect(ran.err.includes('cannot reach the service Ferretry runs in')).toBe(code === 1);
+      expect(it.calls().includes('fy daemon stop')).toBe(code === 0);
+    });
+
   test('FY_HOME in a folder that does not exist: the reason is said', () => {
     const ran = machine().run(['update'], '', { FY_HOME: '/nowhere/at/all' });
     expect(ran.code).toBe(1);
@@ -247,6 +263,16 @@ describe('update', () => {
     expect(ran.out).toMatch(/✅ You already have the newest version of .*#packages\.x\.v5\. Nothing was changed\./u);
     expect(it.calls()).not.toContain('fy daemon stop');
     expect(it.beside()).toEqual(['.ferretry']);
+  });
+
+  test('nothing new and Ferretry is off, as after a run that was cut off: the last line says how to start it', () => {
+    const it = machine({ newest: 'old' });
+    it.stopDaemon();
+    const ran = it.run(['update']);
+    expect(ran.code).toBe(0);
+    expect(ran.out.trimEnd().split('\n').at(-1)).toMatch(
+      /Nothing was changed\. .*still is: fy daemon restart starts it$/u,
+    );
   });
 
   const untouched: readonly (readonly [string, Machine])[] = [
@@ -395,9 +421,30 @@ describe('update', () => {
   test('Ferretry does not start again: that is the last thing said', () => {
     const ran = machine({ before: { 'fy daemon restart': 'exit 1' } }).run(['update']);
     expect(ran.code).toBe(1);
-    expect(ran.err.trimEnd().split('\n').at(-1)).toContain(
-      'close every other terminal that uses fy, then run fy daemon restart',
-    );
+    const last = ran.err.trimEnd().split('\n').at(-1);
+    expect(last).toStartWith('❌ Ferretry is updated.');
+    expect(last).toContain('But Ferretry does not run as it should yet. Wait a minute and run fy daemon status');
+  });
+
+  test('the restart gives up but the service comes up by itself a little later: no second restart, a green tick', () => {
+    const it = machine({ before: { 'fy daemon restart': `: >"${'$'}{0%/bin/fy}/running"; exit 1` } });
+    const ran = it.run(['update']);
+    expect(ran.code).toBe(0);
+    expect(it.calls().filter(call => call === 'fy daemon restart')).toHaveLength(1);
+    expect(ran.out.trimEnd().split('\n').at(-1)).toStartWith('✅ Ferretry is updated.');
+  });
+
+  test('Ferretry answers, but outside its service: no green tick', () => {
+    const ran = machine({
+      before: { 'fy daemon status': 'echo "fyd is serving, but OUTSIDE systemd — nothing supervises it"' },
+    }).run(['update']);
+    expect(ran.code).toBe(1);
+    expect(ran.err).toContain('If it is off or outside its service');
+  });
+
+  test('an update that failed and a start that failed: both are said', () => {
+    const ran = machine({ before: { 'nix profile upgrade': 'exit 1', 'fy daemon restart': 'exit 1' } }).run(['update']);
+    expect(ran.err).toMatch(/❌ NOT done\. .*But Ferretry does not run as it should yet/u);
   });
 });
 
