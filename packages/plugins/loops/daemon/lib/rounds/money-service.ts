@@ -854,6 +854,13 @@ export class MoneyService implements RoundMoney {
   /** Each ended member gets five observed minutes of its own; no night switched off and no earlier unknown wait. */
   private async freezeMember(member: MoneyMemberRow, endedAt: number, clearStamp = false): Promise<boolean> {
     if (member.endedAt === null) await this.deps.store.ended(member, endedAt);
+    // A run that ends while a helper still waits in the start line: it never launched, so its whole figure is the $0 it started with
+    // (never a closed row with no figure, which would hold the task's next rounds until the day turns).
+    if (member.finalUsdMicros === undefined && (member.startUsdMicros ?? 0) === 0) {
+      const record = await this.deps.ferrets.get(member.id as FerretId).catch(() => undefined);
+      if (record !== undefined && (await this.neverLaunched(record)))
+        await this.deps.store.final({ ...member, endedAt }, 0);
+    }
     const [reading] = await this.#source.read([{ ...member, live: false, endedAt }]);
     const after = await this.deps.store.member(member.id, member);
     if (after === undefined || after.closed) return true;

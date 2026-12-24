@@ -91,3 +91,32 @@ describe('a ferret that never launched, and the ones that only look like it', ()
     expect(await w.service.neverLaunched('mw7bp88g-00000009' as FerretId)).toBe('unknown');
   });
 });
+
+describe('the first-turn claim, read from the real session files', () => {
+  const session = (w: World) => {
+    const port = w.ports.session;
+    if (port?.firstTurnClaim === undefined) throw new Error('the fixture has the real claim read');
+    return port as typeof port & { firstTurnClaim: NonNullable<typeof port.firstTurnClaim> };
+  };
+
+  test('no turn document is none; the start’s own task never begun is unclaimed; begun, settled or with a later turn is doubt', async () => {
+    const w = await world();
+    const bare = (await started(w)) as FerretId;
+    // `started` with no prompt writes no assigned task: nothing was ever said to it.
+    expect(await session(w).firstTurnClaim(bare)).toBe('none');
+    const task = 'Build the thing.';
+    const asked = (await started(w)) as FerretId;
+    await session(w).assign?.(asked, task);
+    expect(await session(w).firstTurnClaim(asked)).toBe('unclaimed');
+    // The first key is about to be typed: the claim is on the ledger, whether it lands or not.
+    expect(await session(w).admitFirstTurn?.(asked, task)).toBe('perform');
+    expect(await session(w).firstTurnClaim(asked)).toBe('doubt');
+    await session(w).settleFirstTurn?.(asked, task);
+    expect(await session(w).firstTurnClaim(asked)).toBe('doubt');
+    // A later turn (a send or a revive) is never the start's own.
+    const talked = (await started(w)) as FerretId;
+    await session(w).assign?.(talked, task);
+    await session(w).writeTurn?.(talked, 'A later message.');
+    expect(await session(w).firstTurnClaim(talked)).toBe('doubt');
+  });
+});

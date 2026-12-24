@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { moneyWorld } from '../support/money-world.ts';
+import { elapse, moneyWorld } from '../support/money-world.ts';
 import { SPEC, facts } from '../support/rounds-facts.ts';
 import { moneySource } from '../../daemon/lib/rounds/money-source.ts';
 import { DEFAULT_MACHINE_LOOP_CEILING, DEFAULT_PROJECT_LOOP_SETTINGS, effectiveLimits } from '../../contract/index.ts';
@@ -241,4 +241,27 @@ test('eight hours of a sleeping computer between two looks do not stop a run by 
   w.r.fakes.advance(8 * 3_600_000);
   await w.money.tick();
   expect((await w.r.run())?.state).toBe('active');
+});
+
+test('a run that ends normally with a helper still in the start line does not hold the task’s next rounds', async () => {
+  const w = await moneyWorld();
+  await w.add('builder', 0);
+  await inLine(w, 'helper');
+  await w.r.runner.stopRun(w.run, 'The person stopped this run.');
+  await elapse(w, 6 * 60_000, () => w.money.tick());
+  await w.money.tick();
+  expect(await w.store.member('helper', w.run)).toMatchObject({ closed: true, finalUsdMicros: 0, finalPartialFlag: 0 });
+  const next = { ...w.run, generation: w.run.generation + 1, startedAt: w.r.fakes.now };
+  expect((await w.money.check(next, true)).kind).toBe('allow');
+});
+
+test('a helper that really launched but left no readable transcript still holds the next rounds after a normal end', async () => {
+  const w = await moneyWorld();
+  await w.add('builder', 0);
+  await inLine(w, 'helper', { launchCount: 1 }, false);
+  await w.r.runner.stopRun(w.run, 'The person stopped this run.');
+  await elapse(w, 6 * 60_000, () => w.money.tick());
+  await w.money.tick();
+  const next = { ...w.run, generation: w.run.generation + 1, startedAt: w.r.fakes.now };
+  expect((await w.money.check(next, true)).kind).toBe('refuse');
 });

@@ -855,7 +855,10 @@ export class AsksService {
     await this.#act(by, requestId, `owner-${parsed.action}`, parsed.ask, parsed, {
       authorize: row => {
         requireOwner(by, 'an owner action');
-        if (row.about_kind !== 'machine') throw new AskForbiddenError('these actions belong to the machine agenda');
+        // Putting an item away (snooze, unsnooze) changes nothing a raiser waits on, so the owner may do it to any ask. Dismissing or
+        // resolving closes the ask for good: only the machine agenda's own asks (no raiser world to move) take those here.
+        if (parsed.action !== 'snooze' && parsed.action !== 'unsnooze' && row.about_kind !== 'machine')
+          throw new AskForbiddenError('these actions belong to the machine agenda');
       },
       decide: async row => {
         if (parsed.action === 'snooze') return this.#decideSnooze(row, parsed.until);
