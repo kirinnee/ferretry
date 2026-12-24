@@ -355,7 +355,8 @@ function claudeFenced(frame: ClearFrame, read: CommandPromptRead) {
 function showsFencedPrompt(reading: BashDialogReading, read: CommandPromptRead, approve: boolean): boolean {
   if (!reading.sure) return false;
   if (read.command === undefined) return true;
-  if (approve) return false;
+  // ONE line (a command broken over two rows by a narrow pane is two lines here), byte for byte the record's.
+  if (approve) return !reading.command.includes('\n') && reading.command === read.command;
   return collapse(reading.command) === collapse(read.command);
 }
 
@@ -642,8 +643,6 @@ export class WardenCommandPrompts {
       return this.theOwners(sessionId, episode, next);
     // Offered only for a refusal the replay can actually press: the very frame shown now is one of the recorded layouts.
     const offerable = ownerShape(frame, read);
-    // A 2.1.353 frame is read and declined only for now: a command the rules would allow is left to the notice path.
-    if (judged.safe && owner === undefined && claudeFenced(frame, read) !== undefined) return { ...mine, tell: true };
     const hidden = marked(frame, read);
     const answered = await this.answer(
       watched,
