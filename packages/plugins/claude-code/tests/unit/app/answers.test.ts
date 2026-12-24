@@ -215,6 +215,24 @@ describe('the plain words for a permission prompt', () => {
     expect(permissionOptionWords({ number: 1, label: 'No, and switch to auto mode', kind: 'deny' }).label).toBe('Deny');
   });
 
+  test('what a request carries besides its input is drawn even when the input was not found, and the runner’s "also sent" line of a run is a note', () => {
+    expect(permissionWords('Hadi', request({ action: 'use', what: undefined, detail: 'Tool: Save the note' }))).toEqual(
+      {
+        lead: expect.any(String),
+        note: 'Tool: Save the note',
+      },
+    );
+    expect(
+      permissionWords('Hadi', request({ action: 'run', what: 'ls', detail: 'also sent: a terminal, not shown' })),
+    ).toEqual({ lead: 'Hadi wants to run', what: 'ls', note: 'also sent: a terminal, not shown' });
+    // The pane's own detail of a run is still what the agent said, and nothing else.
+    expect(permissionWords('Hadi', request({ action: 'run', what: 'ls', detail: 'rig work' }))).toEqual({
+      lead: 'Hadi wants to run',
+      what: 'ls',
+      says: 'rig work',
+    });
+  });
+
   test('a command not known whole offers only Deny', () => {
     const unread = request({ action: 'run', what: undefined, detail: 'rm -rf x' });
     expect(offeredOptions(unread).map(option => option.kind)).toEqual(['deny']);

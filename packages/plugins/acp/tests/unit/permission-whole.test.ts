@@ -174,3 +174,113 @@ describe('a path with a line break is not one path', () => {
     expect(allowRows(request)).toEqual([]);
   });
 });
+
+const UNSAID = 'The program did not say what it wants to do, so it can only be denied.';
+
+describe('R1: a path request with no path found is not whole', () => {
+  test('an edit whose input has no path field: only Deny, the third sentence', () => {
+    const request = held({ kind: 'edit', rawInput: { mode: 'replace', line: 12 } });
+    expect(request.denyOnly).toBe(true);
+    expect(allowRows(request)).toEqual([]);
+    expect(view(request).question).toBe(UNSAID);
+    expect(String(view(request).question)).not.toMatch(NO_TERMINAL);
+    // What WAS sent stays on the card: the shown fields are not dropped with the missing path.
+    expect(view(request).detail).toBe('mode: replace, line: 12');
+  });
+
+  test('the paths of `locations` and of a diff in `content` are found, shown whole, and Allow stays', () => {
+    const request = held({
+      kind: 'edit',
+      rawInput: { mode: 'replace' },
+      locations: [{ path: '/work/a.txt', line: 3 }],
+      content: [{ type: 'diff', path: '/work/b.txt', oldText: 'x'.repeat(40), newText: 'y'.repeat(210) }],
+    });
+    expect(request.denyOnly).toBe(false);
+    expect(view(request).what).toBe('/work/a.txt\n/work/b.txt');
+    expect(allowRows(request)).toHaveLength(1);
+    // R5: the diff is named with its size, never silent.
+    expect(view(request).detail).toBe(
+      'mode: replace; also sent: a diff of /work/b.txt (old 40, new 210 characters), not shown',
+    );
+  });
+
+  test('a path a mask took a part of says so', () => {
+    const request = held({ kind: 'read', rawInput: { path: '/work/sk-live-1234567890/notes.txt' } }, text =>
+      text.replace(/sk-live-\d+/gu, '••••'),
+    );
+    expect(view(request).what).toBe('/work/••••/notes.txt');
+    expect(String(view(request).detail)).toContain('a part is hidden because it looks like a secret');
+  });
+});
+
+describe('R2: no input at all is not said', () => {
+  for (const kind of ['execute', 'other', 'fetch', 'edit'] as const)
+    test(`${kind} with a title only: only Deny, the third sentence, no terminal`, () => {
+      const request = held({ kind });
+      expect(request.denyOnly).toBe(true);
+      expect(allowRows(request)).toEqual([]);
+      expect(view(request).question).toBe(UNSAID);
+      expect(String(view(request).question)).not.toMatch(NO_TERMINAL);
+    });
+
+  test('the paths of `locations` alone say what a read is about: Allow stays', () => {
+    const request = held({ kind: 'read', locations: [{ path: '/work/a.txt' }] });
+    expect(request.denyOnly).toBe(false);
+    expect(view(request).what).toBe('/work/a.txt');
+  });
+});
+
+describe('R3: a long field nobody knows is not whole', () => {
+  test('{path, command: 200 characters} with kind edit: only Deny (it could hold anything)', () => {
+    const request = held({ kind: 'edit', rawInput: { path: '/work/a.txt', command: 'c'.repeat(200) } });
+    expect(request.denyOnly).toBe(true);
+    expect(allowRows(request)).toEqual([]);
+    expect(String(view(request).question)).toContain('does not fit');
+  });
+
+  test('a long TEXT field (new_string) is only named by its length and Allow stays', () => {
+    const request = held({ kind: 'edit', rawInput: { path: '/work/a.txt', new_string: 'n'.repeat(200) } });
+    expect(request.denyOnly).toBe(false);
+    expect(view(request).detail).toBe('new_string 200 characters, not shown');
+  });
+});
+
+describe('R4: the tool the input goes to is on the card', () => {
+  test('a tool use names its tool beside the input', () => {
+    const request = held({ kind: 'other', title: 'Save the note', rawInput: { text: 'hello' } });
+    expect(view(request).action).toBe('use');
+    expect(view(request).detail).toBe('Tool: Save the note');
+    expect(allowRows(request)).toHaveLength(1);
+  });
+
+  test('a kind nobody has a word for is a use too', () => {
+    const request = held({ kind: 'think', title: 'Think', rawInput: { q: 1 } });
+    expect(view(request).detail).toBe('Tool: Think');
+  });
+
+  test('a run has no tool note (its title is not the command)', () => {
+    expect(view(held({ rawInput: 'ls' })).detail).toBeUndefined();
+  });
+});
+
+describe('R5: content sent beside the input is named', () => {
+  test('a run sent with a text and a terminal: "also sent", Allow stays', () => {
+    const request = held({
+      rawInput: 'ls',
+      content: [
+        { type: 'content', content: { type: 'text', text: 't'.repeat(300) } },
+        { type: 'terminal', terminalId: 'x' },
+      ],
+    });
+    expect(request.denyOnly).toBe(false);
+    expect(view(request).detail).toBe('also sent: a text of 300 characters; a terminal, not shown');
+  });
+});
+
+describe('the deny-only card keeps its detail', () => {
+  test('a too-long command keeps the tool note, escaped', () => {
+    const request = held({ kind: 'other', title: 'Save', rawInput: `x${'a'.repeat(600)}` });
+    expect(request.denyOnly).toBe(true);
+    expect(view(request).detail).toBe('Tool: Save');
+  });
+});

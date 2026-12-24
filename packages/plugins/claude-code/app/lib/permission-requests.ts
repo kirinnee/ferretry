@@ -164,11 +164,14 @@ export interface PermissionWords {
  * (`bashDetail` in the pane reader writes it so). Nothing else is drawn from it, and never as the command.
  */
 const notesOf = (request: PermissionRequest): { readonly says?: string; readonly reason?: string } => {
-  if (request.action !== 'run' || request.detail === undefined) return {};
+  if (request.action !== 'run' || request.detail === undefined || isAlsoSent(request.detail)) return {};
   const [says = '', ...rest] = request.detail.split('\n\n');
   const reason = rest.join('\n\n');
   return { ...(says === '' ? {} : { says }), ...(reason === '' ? {} : { reason }) };
 };
+
+/** What an ACP runner says it was sent besides the input (a text, a diff, a terminal), named and not shown: its own line, never what the agent wrote. */
+const isAlsoSent = (detail: string): boolean => detail.startsWith('also sent: ');
 
 /** The request as a sentence about `agent`, split where the command or path begins. */
 export const permissionWords = (agent: string, request: PermissionRequest): PermissionWords => {
@@ -181,9 +184,15 @@ export const permissionWords = (agent: string, request: PermissionRequest): Perm
       lead: `${agent} wants to ${permissionPhrase(request)}`,
       ...(request.detail === undefined ? {} : { raw: request.detail }),
     };
+  // What a request carries besides its input is drawn whether or not the input was found: a card never drops it.
+  const note =
+    request.detail !== undefined &&
+    request.action !== 'exit-plan' &&
+    (request.action !== 'run' || isAlsoSent(request.detail))
+      ? { note: request.detail }
+      : {};
   if (request.action === 'exit-plan' || request.what === undefined)
-    return { lead: `${agent} wants to ${permissionPhrase(request)}` };
-  const note = request.action !== 'run' && request.detail !== undefined ? { note: request.detail } : {};
+    return { lead: `${agent} wants to ${permissionPhrase(request)}`, ...note };
   return { lead: `${agent} wants to ${request.action}`, what: request.what, ...notesOf(request), ...note };
 };
 
