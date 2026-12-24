@@ -68,6 +68,12 @@ interface Options {
   readonly portTaken?: boolean | string;
   /** A daemon this verb starts that dies at once, after writing this to its log. */
   readonly diesAtStart?: string;
+  /** ANOTHER home's daemon (this pid) answers whenever this home's own daemon does not: the address fell back to it. */
+  readonly foreignAnswers?: number;
+  /** The process the start launches is a launcher (this pid) that started `fyd` as its child: the daemon has another pid. */
+  readonly launcherPid?: number;
+  /** The start identity the launched process had when its handle was made. */
+  readonly launchedIdentity?: string;
 }
 
 type ManagerSays = 'other' | 'inactive' | 'running' | 'failed';
@@ -142,7 +148,10 @@ async function harness(options: Options = {}) {
       launches.push(launch);
       if (options.diesAtStart !== undefined) logText += options.diesAtStart;
       else if (options.startsNothing !== true) current = { protocol: 1, version: '5.0.1', pid: 4322 };
-      return { pid: 4322 };
+      return {
+        pid: options.launcherPid ?? 4322,
+        ...(options.launchedIdentity === undefined ? {} : { identity: options.launchedIdentity }),
+      };
     },
     signal: (pid, signal) => {
       trail.push(`signal:${String(pid)}:${signal}`);
@@ -153,7 +162,8 @@ async function harness(options: Options = {}) {
     },
     // A daemon that dies at once is seen running for two looks, then gone.
     alive: pid =>
-      pid === 4322 && options.diesAtStart !== undefined ? looksAtNewDaemon++ < 2 : identityOf(pid) !== undefined,
+      pid === options.launcherPid ||
+      (pid === 4322 && options.diesAtStart !== undefined ? looksAtNewDaemon++ < 2 : identityOf(pid) !== undefined),
     identify: async pid => identityOf(pid),
     holdsOpen: async pid => {
       if (options.releasesLockBetweenReads === true && signalled) {
@@ -206,13 +216,19 @@ async function harness(options: Options = {}) {
     // protocol a test sets goes through the same schema production uses.
     health: new RunRecordDaemonHealth(
       async () => 'http://127.0.0.1:7457',
-      async () =>
-        current === undefined
+      async () => {
+        const answering =
+          current ??
+          (options.foreignAnswers === undefined
+            ? undefined
+            : { protocol: 1, version: '5.0.0', pid: options.foreignAnswers });
+        return answering === undefined
           ? Promise.reject(new Error('ECONNREFUSED'))
-          : new Response(JSON.stringify({ status: 'ok', uptimeSeconds: 5, ...current }), {
+          : new Response(JSON.stringify({ status: 'ok', uptimeSeconds: 5, ...answering }), {
               status: 200,
               headers: { 'content-type': 'application/json' },
-            }),
+            });
+      },
     ),
     logs: {
       exists: async () => disk.has(layout.logFile),
@@ -1030,18 +1046,43 @@ describe('fy daemon restart keeps where the daemon binds', () => {
     expect('FY_PORT' in (h.launches[0]?.environment ?? {})).toBe(false);
   });
 
-  test('an answer counts only from the process just started: another daemon on the port is not this start', async () => {
-    // The run record keeps naming the OLD pid, as it does when a different home's daemon answers on that port.
-    const h = await harness({ facts: { ...none, recorded: { ...on(7873), pid: 4321 } } });
+  test('the new daemon is the PROCESS this start launched: a foreign answer with no record of this home is not it', async () => {
+    // The launched process dies at once while another home's daemon (pid 9999) answers at the fallback address.
+    const h = await harness({
+      foreignAnswers: 9999,
+      facts: { ...none, recorded: on(7873) },
+      diesAtStart: 'something else\n',
+    });
     const failure = await h.controller.restart().then(
       () => undefined,
       (error: unknown) => (error instanceof Error ? error.message : String(error)),
     );
-    expect(failure).toContain('fyd did not become ready within');
-    expect(failure).toContain('on port 7873');
-    expect(failure).toContain('pid 4322 is answering for /fake/user/fy (looked just now)');
-    expect(failure).toContain('then run fy daemon restart');
+    expect(failure).toContain('fyd started but its process exited during startup on port 7873');
+    expect(failure).toContain('fyd pid 9999 is answering for /fake/user/fy (looked just now)');
     expect(h.out.text).not.toContain('restarted');
+  });
+
+  test('a launcher that starts fyd as its child is no failure: the daemon the home’s record names, with the launcher alive', async () => {
+    const h = await harness({ launcherPid: 4000, facts: { ...none, recorded: on(7873) } });
+    await h.controller.restart();
+    expect(h.out.text).toContain('ok: fyd restarted (pid 4322)');
+  });
+
+  test('a pid used again is not the daemon this start launched (its start identity differs)', async () => {
+    const h = await harness({ launchedIdentity: 'start-of-another-process', facts: { ...none, recorded: on(7873) } });
+    await expect(h.controller.restart()).rejects.toThrow('fyd');
+    expect(h.out.text).not.toContain('restarted');
+  });
+
+  test('the old daemon is gone when THAT PROCESS has ended, whoever answers at its address meanwhile', async () => {
+    // Two homes, the home not named: the old daemon is gone and its record with it, and the address falls back to ANOTHER
+    // daemon that answers there. The wait follows the old process, so the restart goes on and the new daemon starts.
+    const h = await harness({ foreignAnswers: 9999, facts: { ...none, recorded: on(7873) } });
+    await h.controller.restart();
+    expect(h.trail).toContain('spawn');
+    expect(h.launches[0]?.argv).toEqual(['/fake/bin/fyd', '--port', '7873']);
+    expect(h.out.text).toContain('ok: fyd restarted (pid 4322)');
+    expect(h.out.text).not.toContain('did not stop');
   });
 
   test('"the port moved" is said only after it really moved, never when the new daemon died', async () => {

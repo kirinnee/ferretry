@@ -643,6 +643,25 @@ describe('DaemonUpdater — nix profile', () => {
     should(h.report().outcome).equal('rolled-back');
   });
 
+  it('the way back follows the address read inside the claim even when the start after it failed, and judges its own launch', async () => {
+    const h = harness('nix-profile');
+    const was = { host: '0.0.0.0', port: 7873, pid: 4321 };
+    h.lifecycle.incumbentBind = was;
+    h.lifecycle.failFirstRestart = new Error('fyd did not start');
+    await h.run();
+    should(h.lifecycle.returns).deepEqual([undefined, was]);
+    should(h.report().outcome).equal('rolled-back');
+    // The old build may write no run record: it is asked at the SAVED address, and only the process the way back launched counts.
+    should(h.lifecycle.probes.at(-1)).deepEqual({ launched: { pid: 5002 }, at: was });
+  });
+
+  it('judges the first restart by the process it launched, anywhere it answers', async () => {
+    const h = harness('nix-profile');
+    await h.run();
+    should(h.report().outcome).equal('succeeded');
+    should(h.lifecycle.probes.at(-1)).deepEqual({ launched: { pid: 5001 }, at: undefined });
+  });
+
   it('says that the port moved only for an update that went through, once the new daemon runs', async () => {
     const ok = harness('nix-profile');
     ok.lifecycle.movedLine = 'fyd port 7873 -> 9000 (named by FY_PORT in this shell)';

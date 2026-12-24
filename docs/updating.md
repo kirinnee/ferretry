@@ -296,14 +296,26 @@ that is no address of this computer are each refused in one sentence naming the 
 the old daemon keeps running, the same process. A restart that moves the port says so in one line (old port, new port,
 what named it) only AFTER the new daemon runs there.
 
-**An update that fails restarts a second time** (its way back). By then nothing answers, so the old daemon's address is
-read ONCE before the first stop and carried back: the old build returns on ITS port and host, whatever the shell and the
-configuration say now. If the old build still serves (the first restart was refused before it stopped anything), it is not
-restarted again.
+**The restart follows the PROCESS, never an address.** The old daemon is read once, inside the claim that stops it: its pid,
+its start identity and the address it has. The stop is over when THAT process (pid and start identity) has ended — not
+when nothing answers at some address: with `FY_HOME` unset and the old record gone the address falls back to 7457, where
+another home's daemon may answer, and the wait does not mistake that answer for the old daemon. The time limit and the
+harder second stop stay. A daemon under a service manager keeps the old rule (the manager owns its process).
 
-**Success counts only for the process just started.** The new daemon counts as serving when the answer comes from the pid
-this home's run record names and not from the daemon it replaced, so another home's daemon that takes the port meanwhile
-is not mistaken for it. A new daemon that does not come up is said plainly: its port, the reason when its log names one,
+**An update that fails restarts a second time** (its way back). By then nothing answers, so the address read inside the
+first claim is carried back — handed out even when the start after it fails: the old build returns on ITS port and host,
+whatever the shell and the configuration say now. The way back looks at what is live first: when the replacement serves
+on another port B and the old address A cannot be bound (taken or denied), A is tried BEFORE B is stopped and B keeps
+running, said in one sentence. If the old build still serves (the first restart was refused before it stopped anything),
+it is not restarted again. The old build is asked at the SAVED host and port (never through the general lookup, which
+falls back to 7457), so an old build that writes no run record (v4) still counts.
+
+**Success counts only for the process this start launched.** The new daemon counts as serving when the answer comes from
+the process the start launched: the same pid and, where the handle has one, the same start identity (a pid used again
+is not it). Where the launched process is a launcher that started `fyd` as a child, the answer counts when this home's run
+record names the answering pid, it is not the daemon replaced, and the launcher still lives. **Changed rule: with a
+start awaited, "no run record" is no longer a pass** — an answer from a process this start did not launch (another child
+of the same home, another home's daemon) is never ours. A new daemon that does not come up is said plainly: its port, the reason when its log names one,
 what is true now (looked at, not assumed: no daemon, or which pid answers) and the next step; the command exits non-zero
 and never says "restarted". A daemon under systemd or launchd is restarted by the manager, as before, and none of this
 applies to it.

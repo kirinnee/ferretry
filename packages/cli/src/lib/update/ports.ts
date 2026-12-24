@@ -2,6 +2,7 @@ import type { DaemonUpdateView, InstallFacts, LatestRelease } from '@ferretry/pl
 import type { InstalledDaemonBinary } from './machine.ts';
 import type { CommandOutcome } from './machine.ts';
 import type { UpdateObserver } from './activity.ts';
+import type { DaemonStartHandle } from '../daemon/ports.ts';
 import type { RecordedBind } from '../daemon/restart-bind.ts';
 
 /**
@@ -132,9 +133,12 @@ export interface IUpdateLifecyclePort {
    * `fy daemon restart`. `returnTo` is the way BACK of a failed update: the address the old daemon had, read before the
    * first stop, because nothing answers by the time the second restart needs it.
    */
-  restart(options?: { readonly ferretsKeepRunning?: number; readonly returnTo?: RecordedBind }): Promise<void>;
-  /** The address of the daemon that serves now (proved to be its own), read before anything is stopped. */
-  incumbent?(): Promise<RecordedBind | undefined>;
+  restart(options?: {
+    readonly ferretsKeepRunning?: number;
+    readonly returnTo?: RecordedBind;
+    /** Called with the address of the daemon about to be stopped, read inside the claim, before it is stopped. */
+    readonly onIncumbent?: (bind: RecordedBind | undefined) => void;
+  }): Promise<DaemonStartHandle | undefined>;
   /** The line to say once the daemon runs on another port than `was`, or `undefined` when it did not move. */
   movedFrom?(was: RecordedBind | undefined): Promise<string | undefined>;
   /** `fy daemon install`, for this exact executable. */
@@ -145,7 +149,7 @@ export interface IUpdateLifecyclePort {
    */
   staleDefinition(): Promise<string | undefined>;
   /** Which build serves; the update never judges the protocol (the guard does). */
-  probe(): Promise<{ readonly version: string } | undefined>;
+  probe(launched?: DaemonStartHandle, at?: RecordedBind): Promise<{ readonly version: string } | undefined>;
   /** Prove a stopped standalone install serves in a disposable home; never start the owner's daemon. */
   verifyIsolated(path: string, version: string, timeoutMs: number): Promise<void>;
 }

@@ -42,7 +42,11 @@ export interface RestartFacts {
 }
 
 /** What named the port the new daemon binds, in words a person can act on. */
-type PortSource = 'FY_PORT in this shell' | typeof HOME_PORT_KEY | 'the running daemon';
+type PortSource =
+  | 'FY_PORT in this shell'
+  | typeof HOME_PORT_KEY
+  | 'the running daemon'
+  | 'the daemon this update replaced';
 
 export interface RestartBind {
   /** The port the new daemon will bind, when it can be known (not for `0`, a blank or an unreadable `FY_PORT`). */
@@ -116,7 +120,10 @@ export function incumbentBindOf(facts: RestartFacts, answeringPid: number | unde
  * failed restarts a second time, and by then nothing answers, so the address it had is the one read before the first stop.
  */
 export function wayBackBind(incumbent: RecordedBind): RestartBind {
-  return decideRestartBind({ shellPort: undefined, homePort: undefined, recorded: incumbent });
+  const bind = decideRestartBind({ shellPort: undefined, homePort: undefined, recorded: incumbent });
+  return bind.port === undefined
+    ? bind
+    : { ...bind, port: { ...bind.port, source: 'the daemon this update replaced' } };
 }
 
 /** The one line a restart that moved the port says, once the new daemon really runs there. */

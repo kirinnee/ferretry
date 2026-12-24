@@ -789,9 +789,9 @@ export class DaemonController {
     let state = beginReadinessWait(this.deps.clock.now());
     while (true) {
       const probed = await this.deps.health.probe();
-      // An answer that is not THIS start (another home's daemon on the port meanwhile) is not this daemon coming up.
+      // An answer that is not THIS start (another home's daemon on the address meanwhile) is not this daemon coming up.
       const health =
-        probed !== undefined && owner === this.deps.direct && !(await this.#isThisStart(probed, started))
+        probed !== undefined && owner === this.deps.direct && !(await this.#isThisStart(owner, probed, handle, started))
           ? undefined
           : probed;
       if (health !== undefined && owner === this.deps.direct) return health;
@@ -825,13 +825,23 @@ export class DaemonController {
   }
 
   /**
-   * Whether the daemon that answers is the one this restart just started: not the one it replaced, and the one this home's
-   * own run record names. A daemon of another home that came up on the same port meanwhile answers too, and is not it.
+   * Whether the daemon that answers is the PROCESS this start launched (its pid, and its start identity where the handle
+   * has one: a pid used again is not it), whatever address it answers at. A launcher that starts `fyd` as a child gives
+   * another pid; the daemon is then the one THIS home's run record names while the launched process still lives, and not
+   * the one this start replaced. A foreign answer with no record is never it.
    */
-  async #isThisStart(health: LocalUpdateHealth, started: StartedDaemon | undefined): Promise<boolean> {
-    if (started === undefined || this.deps.restartFacts === undefined) return true;
-    if (health.pid === started.previousPid) return false;
-    return (await this.deps.restartFacts()).recorded?.pid === health.pid;
+  async #isThisStart(
+    owner: IDaemonSupervisor,
+    health: LocalUpdateHealth,
+    handle: DaemonStartHandle,
+    started: StartedDaemon | undefined,
+  ): Promise<boolean> {
+    if (started === undefined || handle.pid === undefined) return true;
+    if (health.pid === handle.pid)
+      return handle.identity === undefined || (await owner.identify(health.pid)) === handle.identity;
+    if (health.pid === started.previousPid || this.deps.restartFacts === undefined) return false;
+    const named = (await this.deps.restartFacts()).recorded?.pid === health.pid;
+    return named && (await owner.inspect(handle)).state === 'running';
   }
 
   /** Ask the daemon to stop and confirm it actually did, escalating once a polite stop has had time. */
@@ -871,8 +881,12 @@ export class DaemonController {
   }
 
   async #down(owner: IDaemonSupervisor, pidHint: number | undefined, identity: string | undefined): Promise<boolean> {
-    if ((await this.deps.health.probe()) !== undefined) return false;
     const report = await owner.inspect(pidHint === undefined ? undefined : { pid: pidHint, identity });
+    // A direct daemon is down when THAT PROCESS (pid and start identity) has ended, not when its address falls silent: it can
+    // stop answering before it lets go of the port or the home's lock, and with no home named another daemon can answer at
+    // the fallback address the moment its run record is gone.
+    if (owner === this.deps.direct && pidHint !== undefined) return report.state !== 'running';
+    if ((await this.deps.health.probe()) !== undefined) return false;
     return report.state !== 'running';
   }
 }
