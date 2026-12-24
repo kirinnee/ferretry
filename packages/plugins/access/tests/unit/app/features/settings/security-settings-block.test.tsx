@@ -160,7 +160,7 @@ describe('SecuritySettingsBlock reading', () => {
     expect(text(block)).toContain('An unlock lasts');
     expect(text(block)).toContain('Ask again for each change');
     expect(text(block)).toContain(
-      'Ask for a passkey again before changes, terminals and other sensitive acts, even while unlocked. Answers and approvals on the agenda do not ask again yet. Sign-in approvals always do.',
+      'Ask for a passkey again before changes, terminals and other sensitive acts, even while unlocked. Answers and approvals on the agenda do not ask again yet. Sign-in approvals do.',
     );
     should(marked(block, 'data-security-value', 'stepUpOnActions')[0]?.children).eql(['Off']);
     should(marked(block, 'data-security-setting', 'stepUpWindowMinutes')).be.empty();

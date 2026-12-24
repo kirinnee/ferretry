@@ -1120,7 +1120,7 @@ a passkey whatever either switch says, so what the unlock no longer guards is st
 terminals, the browser, pairing reads, secrets and sharing with its device key alone — no passkey, ever, for a `use`.
 It is the owner's explicit opt-out of both prompts, so it is not a default (both stay as they were: unlock on, per-act
 off). The acts that add access (minting a code, widening a device, agent control) and the lasting acts still ask.
-**What "ask again for each act" does not reach yet:** an answer or approval on the agenda (a spec, a plan, a watch, a loop, an input) is gated by who acts and never by a capability, so it asks for no passkey again, whatever `stepUpOnActions` says; a sign-in approval always asks, because it is an act of the `secrets` permission. The Security row says so in one line.
+**What "ask again for each act" does not reach yet:** an answer or approval on the agenda (a spec, a plan, a watch, a loop, an input) is gated by who acts and never by a capability, so it asks for no passkey again, whatever `stepUpOnActions` says; a sign-in approval does ask, because it is an act of the `secrets` permission (a grant approval always, a recipe or rule approval whenever the switch is on). The Security row says so in one line.
 The doors that START a ferret (`POST /v1/ferrets`, a board task's Start, `lessons/run` and `lessons/scan`, pack
 clean-up) ask the `fleet.configure` grant but a passkey only as a `use` would (`promptsAsUse` on the demand), so a
 `--limited` device is still refused there and a fully granted one starts a ferret with no prompt when both switches are off. **Narrowing never asks again** (below). **Adding access always asks:** minting a pairing code,
