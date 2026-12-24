@@ -63,6 +63,7 @@ async function world() {
       effectiveLimits({ budget: {}, stop: {} }, DEFAULT_PROJECT_LOOP_SETTINGS, DEFAULT_MACHINE_LOOP_CEILING),
     nowMs: () => r.fakes.now,
     hostTimeZone: () => 'America/Los_Angeles',
+    after: (_ms: number, _fire: () => void) => () => {},
     stopRun: async (row: typeof run, sentence: string) => await r.runner.stopForMoney(row, sentence),
     tell: async (stops: readonly MoneyStop[]) => {
       told.push([...stops]);

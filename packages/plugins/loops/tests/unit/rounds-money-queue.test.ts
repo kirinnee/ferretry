@@ -66,6 +66,7 @@ test('a helper holding its lifecycle queue and a money stop cannot wait for each
       effectiveLimits({ budget: {}, stop: {} }, DEFAULT_PROJECT_LOOP_SETTINGS, DEFAULT_MACHINE_LOOP_CEILING),
     nowMs: () => r.fakes.now,
     hostTimeZone: () => 'America/Los_Angeles',
+    after: (_ms: number, _fire: () => void) => () => {},
     stopRun: async (row, sentence) => await r.runner.stopForMoney(row, sentence),
     tell: async () => {},
     warn: () => {},

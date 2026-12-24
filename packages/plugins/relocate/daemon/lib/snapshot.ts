@@ -1,4 +1,5 @@
 import {
+  LOOP_RUN_TRANSFER_FILE,
   FERRET_READABLE_FOLDERS,
   type FerretSummary,
   type RelocationFile,
@@ -96,7 +97,8 @@ export async function plan(inputs: SnapshotInputs): Promise<Plan> {
     !namesASecret(file.path) &&
     (file.area === 'history'
       ? file.path === 'history.jsonl'
-      : (FERRET_READABLE_FOLDERS as readonly string[]).includes(file.path.split('/')[0] ?? ''));
+      : file.path === LOOP_RUN_TRANSFER_FILE ||
+        (FERRET_READABLE_FOLDERS as readonly string[]).includes(file.path.split('/')[0] ?? ''));
   const files = listed.filter(travels);
   const untravelled = listed.filter(file => !travels(file)).map(file => file.path);
   bytes += files.reduce((sum, file) => sum + file.size, 0);

@@ -156,6 +156,13 @@ async function refused(
 }
 
 describe('a bundle that cannot be trusted is refused, and nothing is written', () => {
+  test('a manifest promising a missing run stamp refuses with the paired-device way out', async () => {
+    const error = await refused({
+      extra: [{ kind: 'session', path: 'loop-run.json', bytes: new Uint8Array(), size: 100 }],
+    });
+    expect(error.message).toContain('run stamp');
+    expect(error.message).toContain('paired device');
+  });
   test('a header sealed for another offer', async () => {
     const error = await refused({}, {}, undefined, header => ({ ...header, offerId: 'fy_relocate_offer_other' }));
     expect(error).toMatchObject({ status: 400, code: 'bundle_refused' });

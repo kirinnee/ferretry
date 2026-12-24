@@ -110,8 +110,9 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
     scopes.unshift(
       ['machine-day', limits.machineUsdPerDay, session => moneyOnDay(session, day)],
       ['project-day', limits.projectUsdPerDay, session => session.project === run.project && moneyOnDay(session, day)],
-      ['task-day', limits.loopUsdPerDay, session => session.task === run.task && moneyOnDay(session, day)],
     );
+  if (day !== undefined)
+    scopes.push(['task-day', limits.loopUsdPerDay, session => session.task === run.task && moneyOnDay(session, day)]);
   let unknown = day === undefined ? 'Usage’s day and spend could not be read.' : undefined;
   let observed = day === undefined;
   const bounds: MoneyBound[] = scopes.map(([scope, limit, concerns]) => {
@@ -129,7 +130,7 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
       } else if (input.start) unknown ??= `${session.id}: ${session.unknown ?? 'Spend has not been read yet.'}`;
     }
     return {
-      scope,
+      scope: limit.setBy === 'spec' ? 'run' : scope,
       limit,
       usedUsd: members.reduce((sum, session) => sum + (session.usdMicros ?? 0), 0) / MICROS,
       reservedUsd:

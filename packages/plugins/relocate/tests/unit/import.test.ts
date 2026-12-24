@@ -10,6 +10,7 @@ import { NEW_FERRET, targetWorld } from '../support/target.ts';
 import { world } from '../support/world.ts';
 import { openBundle } from '../support/open-bundle.ts';
 import { memoryTreeAt, SECOND_COMMIT, snapshotOfFolder, runOnMemoryGit } from '../support/memory-git.ts';
+import { LOOP_RUN_TRANSFER_FILE } from '@ferretry/core-ferrets/contract';
 
 runOnMemoryGit();
 
@@ -32,6 +33,35 @@ const carried = (source: Map<string, string>): Map<string, string> =>
   );
 
 describe('importing a bundle on the target', () => {
+  test('an active stamp travels through trusted start admission before launch; ended restores as a file', async () => {
+    for (const state of ['active', 'ended'] as const) {
+      const stamp =
+        state === 'active'
+          ? { format: 1, state, task: 'F12', generation: 1, home: 'home-a' }
+          : { format: 1, state, home: 'home-a' };
+      const w = await world({ extra: { [LOOP_RUN_TRANSFER_FILE]: JSON.stringify(stamp) } });
+      const t = await targetWorld({}, w.fixture.remote);
+      const sent = await t.carry(w);
+      await t.importer.import(sent.offerId, { header: sent.header, sourceDaemonId: sent.header.sourceDaemonId });
+      if (state === 'active') {
+        expect(t.startCalls[0]).toMatchObject({ loopRun: { task: 'F12', generation: 1, home: 'home-a' } });
+        expect(t.restored.some(file => file.path === LOOP_RUN_TRANSFER_FILE)).toBe(true);
+      } else {
+        expect(t.startCalls[0]).toBeUndefined();
+        expect(t.restored.some(file => file.path === LOOP_RUN_TRANSFER_FILE)).toBe(true);
+      }
+    }
+  });
+
+  test('a malformed stamp refuses the import before starting a ferret', async () => {
+    const w = await world({ extra: { [LOOP_RUN_TRANSFER_FILE]: '{' } });
+    const t = await targetWorld({}, w.fixture.remote);
+    const sent = await t.carry(w);
+    await expect(
+      t.importer.import(sent.offerId, { header: sent.header, sourceDaemonId: sent.header.sourceDaemonId }),
+    ).rejects.toThrow();
+    expect(t.started).toEqual([]);
+  });
   test('the fixture imports to identical files, the same HEAD and the same diff', async () => {
     const w = await world();
     const t = await targetWorld({}, w.fixture.remote);

@@ -214,7 +214,10 @@ export function ferretsPort(service: FerretsService, consumer: string, gate?: St
       // Every start admitted here for a consumer other than the Warden is told to the service as outside the Warden's
       // tree, so the spawn stamp refuses if lineage resolves true after all (the checks above and the stamp read the
       // ancestry separately, and a resume of the parent can strengthen its stamp in between).
-      const loopRun = consumer === 'loops' && request.by === 'loop' ? askedCall?.loopRun : undefined;
+      const loopRun =
+        (consumer === 'loops' && request.by === 'loop') || (consumer === 'relocate' && request.by === 'owner')
+          ? askedCall?.loopRun
+          : undefined;
       const admission =
         warden && loopRun === undefined
           ? undefined

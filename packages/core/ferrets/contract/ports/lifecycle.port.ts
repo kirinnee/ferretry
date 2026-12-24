@@ -294,7 +294,7 @@ export interface MoveOptions {
 export interface StartCall {
   readonly requestId: string;
   readonly digest?: string;
-  /** Trusted plugin-call metadata: accepted only from Loops for its own role starts. Never an HTTP start field. */
+  /** Trusted plugin-call metadata: Loops' own role starts or Relocate's validated carried stamp. Never an HTTP field. */
   readonly loopRun?: LoopRunMembership;
 }
 

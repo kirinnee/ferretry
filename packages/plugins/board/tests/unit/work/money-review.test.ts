@@ -85,3 +85,12 @@ test('D5: moving the task body to another home brings no money authority', async
   expect(CardCreateRequestSchema.safeParse({ ...request, approvedMoneyUsd: 25 }).success).toBe(false);
   expect(CardSchema.parse({ ...task, approvedMoneyUsd: 25 })).not.toHaveProperty('approvedMoneyUsd');
 });
+
+test('R15: the same spec cannot receive a second yes at the setting over its existing proved lift', async () => {
+  const w = world();
+  await w.spec.approve(id, { version: 3, maxUsd: 25 }, { kind: 'owner' }, undefined, { version: 3, usd: 25 });
+  const writes = w.store.writes.length;
+  await expect(w.spec.approve(id, { version: 3 }, { kind: 'owner' })).rejects.toMatchObject({ code: 'invalid' });
+  expect(w.store.writes).toHaveLength(writes);
+  expect((await w.board.view(id)).card.approvedMoneyUsd).toBe(25);
+});

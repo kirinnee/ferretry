@@ -12,6 +12,7 @@ import {
   FerretConfigFile,
   FerretDetailsFile,
   FerretFiles,
+  FerretLoopRunFiles,
   FerretHistoryFiles,
   FerretLaunchEnvironmentFiles,
   FerretLaunchSecretFiles,
@@ -44,6 +45,7 @@ const PER_FERRET_DOCUMENTS = [
   FerretOwnerStopFiles,
   FerretWaitFiles,
   MoveInflightFiles,
+  FerretLoopRunFiles,
   // LAST: `ferret.json` is how a boot finds a ferret, so a crash part way always leaves a ferret the next pass finishes.
   FerretFiles,
 ] as const;

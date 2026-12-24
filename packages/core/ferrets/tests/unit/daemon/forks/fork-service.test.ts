@@ -473,3 +473,19 @@ describe('the fork service', () => {
       );
   });
 });
+
+test('forking to another conversation carries the source run through trusted admission', async () => {
+  const run = { task: 'F12', generation: 1, home: 'home-a' };
+  const w = world({ source: source({ loopRun: run }) });
+  const made = await w.service.fork(SOURCE, AT, { worktree: 'same' }, PERSON);
+  expect(made.ok).toBe(true);
+  expect(w.calls.starts[0]?.admission).toMatchObject({ loopRun: run });
+});
+
+test('an unreadable fork source stamp refuses before cutting the conversation', async () => {
+  const w = world({ source: source({ loopRunUnreadable: true }) });
+  const made = await w.service.fork(SOURCE, AT, { worktree: 'same' }, PERSON);
+  expect(made.ok).toBe(false);
+  expect(w.calls.cuts).toEqual([]);
+  expect(w.calls.starts).toEqual([]);
+});

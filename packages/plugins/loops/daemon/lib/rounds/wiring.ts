@@ -12,7 +12,7 @@ import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { WorkerDb } from '@ferretry/kernel/worker-db';
-import { seconds } from '@ferretry/std';
+import { milliseconds, seconds } from '@ferretry/std';
 import { LOOP_CEILING_CONFIG, LOOP_PROJECTS_CONFIG } from '../../../contract/index.ts';
 import type { Reconciler } from '../reconcile.ts';
 import type { RoundStore } from '../round-store.ts';
@@ -112,6 +112,7 @@ export function buildRounds(input: {
     limits: views.effective,
     nowMs: () => kernel.clock.nowMs(),
     hostTimeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+    after: (ms, fire) => kernel.clock.after(milliseconds(ms), fire),
     stopRun: async (run, sentence) => await runner.stopForMoney(run, sentence),
     tell: stops => items.reconcile(stops),
     warn,

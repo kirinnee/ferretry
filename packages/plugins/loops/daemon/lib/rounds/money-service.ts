@@ -34,6 +34,7 @@ export interface MoneyServiceDeps {
   readonly facts: (task: string) => Promise<TaskFacts | undefined>;
   readonly limits: (facts: TaskFacts) => EffectiveLimits;
   readonly nowMs: () => number;
+  readonly after: (ms: number, fire: () => void) => () => void;
   readonly hostTimeZone: () => string;
   readonly stopRun: (run: RoundRunRow, sentence: string) => Promise<void>;
   readonly tell: (stops: readonly MoneyStop[]) => Promise<void>;
@@ -350,6 +351,12 @@ export class MoneyService implements RoundMoney {
           const endedForMoney =
             run?.generation === input.run.generation && run.reason?.startsWith('budget-used') === true;
           if (finishedHere && held?.stopKey == null && !endedForMoney) return { allow: true, outside: true };
+          if (endedForMoney && held?.stopKey === null)
+            return {
+              allow: false,
+              refusal: { kind: 'needs-yes' },
+              sentence: 'More money is allowed. Choose More rounds on the task, or take this ferret out.',
+            };
           const stop = (await this.deps.store.stops()).find(each => each.key === held?.stopKey);
           return {
             allow: false,
@@ -561,32 +568,45 @@ export class MoneyService implements RoundMoney {
     }
     const stops = await this.deps.store.stops();
     // Never call stop while holding #tail: a helper's start may already be awaiting our admission on that same queue.
-    for (const run of active) {
-      try {
-        const money = await this.deps.store.run(run.task, run.generation);
-        const stop = stops.find(each => each.key === money?.stopKey);
-        if (stop !== undefined) await this.deps.stopRun(run, stop.sentence);
-      } catch (error) {
-        this.deps.warn('a run could not be ended for money; the other runs are still checked', {
-          task: run.task,
-          error: String(error),
-        });
-      }
-    }
-    for (const member of await this.deps.store.members(reading.day?.startMs ?? null, [...active, ...held])) {
-      try {
-        await this.settleMember(member, stops);
-      } catch (error) {
-        this.deps.warn('a member could not be stopped or settled; the other members are still checked', {
-          ferret: member.id,
-          error: String(error),
-        });
-      }
-    }
+    const members = await this.deps.store.members(reading.day?.startMs ?? null, [...active, ...held]);
+    await Promise.all([
+      ...active.map(
+        async run =>
+          await this.boundedSettlement({ task: run.task }, async () => {
+            const money = await this.deps.store.run(run.task, run.generation);
+            const stop = stops.find(each => each.key === money?.stopKey);
+            if (stop !== undefined) await this.deps.stopRun(run, stop.sentence);
+          }),
+      ),
+      ...members.map(
+        async member =>
+          await this.boundedSettlement({ ferret: member.id }, async () => {
+            await this.settleMember(member, stops);
+          }),
+      ),
+    ]);
     try {
       await this.deps.tell(stops);
     } catch (error) {
       this.deps.warn('the money item could not be updated; saved stops are still enforced', { error: String(error) });
+    }
+  }
+
+  /** A stuck lifecycle call never holds the machine's money clock. Durable rows make the next tick retry. */
+  private async boundedSettlement(detail: Readonly<Record<string, string>>, work: () => Promise<void>): Promise<void> {
+    let cancel = () => {};
+    const deadline = new Promise<void>((_resolve, reject) => {
+      cancel = this.deps.after(15_000, () => reject(new Error('The money stop did not finish within 15 seconds.')));
+    });
+    try {
+      await Promise.race([work(), deadline]);
+    } catch (error) {
+      this.deps.warn('a money stop or settlement did not finish; the next tick retries it', {
+        ...detail,
+        error: String(error),
+      });
+    } finally {
+      cancel();
     }
   }
 
@@ -667,7 +687,13 @@ export class MoneyService implements RoundMoney {
   private async upgrade(active: readonly RoundRunRow[]): Promise<void> {
     if (active.length === 0) return;
     const activeKeys = new Set(active.map(run => `${run.task}:${String(run.generation)}`));
-    const roots = (await this.deps.store.members(null, active)).filter(
+    const rows = await this.deps.store.members(null, active);
+    const excluded = new Set(
+      rows
+        .filter(member => member.closed || member.detached)
+        .map(member => `${member.id}:${member.task}:${String(member.generation)}`),
+    );
+    const roots = rows.filter(
       member => !member.closed && activeKeys.has(`${member.task}:${String(member.generation)}`),
     );
     const roster = await this.deps.ferrets.list();
@@ -677,7 +703,7 @@ export class MoneyService implements RoundMoney {
       for (const ferret of roster) {
         if (memberships.has(ferret.id) || ferret.parent === undefined) continue;
         const run = memberships.get(ferret.parent);
-        if (run !== undefined) {
+        if (run !== undefined && !excluded.has(`${ferret.id}:${run.task}:${String(run.generation)}`)) {
           memberships.set(ferret.id, run);
           grew = true;
         }
