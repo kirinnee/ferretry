@@ -4,6 +4,7 @@
  * count could not be read shows none rather than a wrong zero. A topic has no stored health yet, so none is drawn.
  */
 
+import { summaryOf } from '../../lib/ask-view.ts';
 import type { AskRow } from '../../../contract/index.ts';
 import type { ShownAskList } from '../../hooks/use-ask-list.ts';
 import { askAge } from '../../lib/ask-time.ts';
@@ -50,7 +51,7 @@ export function TopicsPlace({
                   ) : null}
                   {row.title}
                 </span>
-                {row.summary === undefined ? null : <span className="fy-ask-row__summary">{row.summary}</span>}
+                {summaryOf(row) === undefined ? null : <span className="fy-ask-row__summary">{summaryOf(row)}</span>}
                 <span className="fy-ask-row__meta">
                   {open === undefined ? null : (
                     <span data-topic-open="">
