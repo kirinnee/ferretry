@@ -50,14 +50,16 @@ const SIDES = ['top', 'right', 'bottom', 'left'].map(side => `border-${side}-sty
 const listed = (value: string): number => split(value, ',')?.length ?? Number.POSITIVE_INFINITY;
 
 const NAMED = FACE_LIMITS.cost;
+/** Asked this way round because endless times nothing is not a number, and that is never "more than". */
+const over = (value: number, limit: number): boolean => !(value <= limit);
 const largest = (value: string): number => (value.includes('%') ? Number.POSITIVE_INFINITY : Math.max(0, ...numbersIn(value)));
 /** What is refused by its name, however little of it there is: the sentence, or null. */
 const tooLarge = (look: Look): string | null => {
-  if (reach(look('outline-width')) > NAMED.outlineWidth) return `an outline wider than ${NAMED.outlineWidth}px`;
-  if (largest(look('stroke-width')) > NAMED.strokeWidth) return `a stroke-width over ${NAMED.strokeWidth}`;
-  if (Number.parseFloat(look('font-size')) > NAMED.fontSize) return `letters larger than ${NAMED.fontSize}px`;
+  if (over(reach(look('outline-width')), NAMED.outlineWidth)) return `an outline wider than ${NAMED.outlineWidth}px`;
+  if (over(largest(look('stroke-width')), NAMED.strokeWidth)) return `a stroke-width over ${NAMED.strokeWidth}`;
+  if (over(Number.parseFloat(look('font-size')) || 0, NAMED.fontSize)) return `letters larger than ${NAMED.fontSize}px`;
   for (const name of ['box-shadow', 'text-shadow'])
-    if (set(look(name)) && listed(look(name)) > NAMED.shadows) return `a ${name} of more than ${NAMED.shadows} parts`;
+    if (set(look(name)) && over(listed(look(name)), NAMED.shadows)) return `a ${name} of more than ${NAMED.shadows} parts`;
   const dashes = look('stroke-dasharray');
   const round = numbersIn(dashes).reduce((sum, one) => sum + one, 0);
   // Nothing but zeros is a whole line.
@@ -304,17 +306,17 @@ export const beforeLayout = (drawing: Element, sheet: Rules): string | null => {
   const most = FACE_LIMITS.cost;
   const elements = [drawing, ...Array.from(drawing.querySelectorAll('*'))];
   const rules = rulesOf(sheet);
-  if (rules.some(({ depth }) => depth > most.rulesInRules))
+  if (rules.some(({ depth }) => over(depth, most.rulesInRules)))
     return `@media more than ${most.rulesInRules} deep in one another`;
   const questions = rules.reduce((sum, { selector }) => sum + 1 + selector.length / 20, 0);
-  if (questions * elements.length > most.questions) return 'too many rules for so many elements';
+  if (over(questions * elements.length, most.questions)) return 'too many rules for so many elements';
 
   let made = elements.length;
   for (const { selector } of rules) {
     const parts = selector.match(/::(?:before|after)/gu)?.length ?? 0;
     if (parts > 0) made += parts * dressedBy(drawing, selector).length;
   }
-  if (made > FACE_LIMITS.drawingElements)
+  if (over(made, FACE_LIMITS.drawingElements))
     return `more than ${FACE_LIMITS.drawingElements} elements: what ::before and ::after make counts too`;
 
   const grids = new Set<Element>(drawing.querySelectorAll('table'));
@@ -350,23 +352,23 @@ export const beforeLayout = (drawing: Element, sheet: Rules): string | null => {
     paints(shape).reduce((sum, name) => sum + (gradients.get(name) ?? 0), 0),
   );
   const colours = [...asked.map(one => one.colours), ...stops];
-  if (Math.max(0, ...colours) > most.colours)
+  if (over(Math.max(0, ...colours), most.colours))
     return `more than ${most.colours} colours in the gradients of one element`;
   const together = (each: (one: Asked) => number): number =>
     asked.reduce((sum, one, index) => sum + each(one) * (wearers[index] ?? 1), 0);
-  if (together(one => one.colours) + stops.reduce((sum, many) => sum + many, 0) > most.coloursTogether)
+  if (over(together(one => one.colours) + stops.reduce((sum, many) => sum + many, 0), most.coloursTogether))
     return `more than ${most.coloursTogether} gradient colours in the whole drawing`;
   if (asked.some(one => one.narrow))
     return 'repeat(auto-fill, ...) needs columns of at least 20px, as in repeat(auto-fill, minmax(160px, 1fr))';
-  if (together(one => Number(one.fills)) > most.fillingGrids)
+  if (over(together(one => Number(one.fills)), most.fillingGrids))
     return `more than ${most.fillingGrids} grids with auto-fill or auto-fit`;
-  if (asked.some(one => one.tracks > most.tracks)) return `a grid of more than ${most.tracks} rows and columns`;
-  if (together(one => one.tracks) > most.tracksTogether)
+  if (asked.some(one => over(one.tracks, most.tracks))) return `a grid of more than ${most.tracks} rows and columns`;
+  if (over(together(one => one.tracks), most.tracksTogether))
     return `more than ${most.tracksTogether} grid rows and columns in the whole drawing`;
   const spans = Array.from(drawing.querySelectorAll('[colspan], [rowspan]'), cell =>
     ['colspan', 'rowspan'].reduce((area, name) => area * (Number(cell.getAttribute(name)) || 1), 1),
   );
-  if (spans.reduce((sum, area) => sum + area, 0) > most.spans)
+  if (over(spans.reduce((sum, area) => sum + area, 0), most.spans))
     return 'table cells that reach over too many rows and columns';
 
   const deepest = (kind: ReadonlySet<Element>): number => {
@@ -380,17 +382,17 @@ export const beforeLayout = (drawing: Element, sheet: Rules): string | null => {
     }
     return found;
   };
-  if (deepest(scrolls) > most.scrollsInScrolls)
+  if (over(deepest(scrolls), most.scrollsInScrolls))
     return `more than ${most.scrollsInScrolls} boxes that scroll in one another`;
-  if (deepest(new Set(drawing.querySelectorAll('[clip-path^="url("], [mask^="url("]'))) > most.clipsInClips)
+  if (over(deepest(new Set(drawing.querySelectorAll('[clip-path^="url("], [mask^="url("]'))), most.clipsInClips))
     return `more than ${most.clipsInClips} clips or masks in one another`;
-  if (deepest(grids) > most.gridsInGrids) return `more than ${most.gridsInGrids} grids or tables in one another`;
-  if (deepest(flexes) > most.flexInFlex) return `more than ${most.flexInFlex} flex boxes in one another`;
+  if (over(deepest(grids), most.gridsInGrids)) return `more than ${most.gridsInGrids} grids or tables in one another`;
+  if (over(deepest(flexes), most.flexInFlex)) return `more than ${most.flexInFlex} flex boxes in one another`;
   return null;
 };
 
 /** A thing scaled up by this much costs so many times more to blur; a card that grows a little under the pointer costs the same. */
-const enlarged = (scale: number): number => (scale > 1.5 ? scale * scale : 1);
+const enlarged = (scale: number): number => (over(scale, 1.5) ? (over(scale, 1_000) ? 1_000_000 : scale * scale) : 1);
 type Moves = (name: 'transform' | 'scale') => string;
 /** How much this may scale up what it dresses. What cannot be read here counts as a thousand times. */
 const growth = (said: Moves): number => {
@@ -569,7 +571,9 @@ export const tooHeavy = (root: HTMLElement, sheet: Rules): string | null => {
     const { position } = computed;
     const hangs = position === 'absolute' && around.position !== 'static';
     const { rotate = 'none', translate = 'none' } = computed;
-    if (turned || rotate !== 'none' || translate !== 'none' || !hangs || leaning.has(element))
+    // A browser that answers `auto` does not say where.
+    const placed = computed.left.endsWith('px') && computed.top.endsWith('px');
+    if (turned || rotate !== 'none' || translate !== 'none' || !hangs || !placed || leaning.has(element))
       return { box: null, deep: edge + pixels, flat: fixed + own + group, points };
     const most = Math.max(wide, letters) + 2 * beyond;
     const tall = Math.max(high, letters > 0 ? 1.5 * size : 0) + 2 * beyond;
@@ -590,7 +594,7 @@ export const tooHeavy = (root: HTMLElement, sheet: Rules): string | null => {
   };
 
   const moving = document.getAnimations?.() ?? [];
-  if (moving.length > NAMED.animations) return `more than ${NAMED.animations} animations at once`;
+  if (over(moving.length, NAMED.animations)) return `more than ${NAMED.animations} animations at once`;
   const parts = new Map<Element, Set<string>>();
   const moments: Found[] = [];
   for (const rule of rules) {
@@ -638,7 +642,7 @@ export const tooHeavy = (root: HTMLElement, sheet: Rules): string | null => {
   for (const [element, times] of scaled) if (times > 1) whole.add(element);
   // Two that move it, or one that turns it, bring it to places no step shows: what is around it is as large as the window.
   for (const [element, times] of turnedBy) if (times > 1) everywhere(element);
-  if (steps.size * elements.length > NAMED.readings) return 'too many steps of animations for so many elements';
+  if (over(steps.size * elements.length, NAMED.readings)) return 'too many steps of animations for so many elements';
 
   const width = Math.max(1, innerWidth);
   const height = Math.max(1, innerHeight);
@@ -667,8 +671,9 @@ export const tooHeavy = (root: HTMLElement, sheet: Rules): string | null => {
       const matrix = (element as SVGGraphicsElement).getScreenCTM?.();
       if (!matrix) continue;
       const size = Math.max(Math.hypot(matrix.a, matrix.b), Math.hypot(matrix.c, matrix.d));
+      if (over(size, NAMED.drawnScale)) named ??= `a drawing scaled up more than ${NAMED.drawnScale} times`;
       const around = drawn.get(element.parentElement as Element);
-      const own = around === undefined ? size : around.size > 0 ? Math.max(1, size / around.size) : 1_000;
+      const own = around === undefined ? Math.max(1, size) : around.size > 0 ? Math.max(1, size / around.size) : 1_000;
       drawn.set(element, { full: (around?.full ?? 1) * own, size });
     }
     // From the last to the first, so everything inside an element is known before the element.
@@ -787,7 +792,7 @@ export const tooHeavy = (root: HTMLElement, sheet: Rules): string | null => {
   for (const element of elements) {
     const level = (layers.get(element.parentElement as Element) ?? 0) + (worst.get(element)?.layer === true ? 1 : 0);
     layers.set(element, level);
-    if (level > NAMED.layersInLayers)
+    if (over(level, NAMED.layersInLayers))
       return `more than ${NAMED.layersInLayers} elements with an opacity, a filter, a clip or a mask in one another`;
   }
 
@@ -803,7 +808,7 @@ export const tooHeavy = (root: HTMLElement, sheet: Rules): string | null => {
   let left: number = NAMED.pointed;
   const spend = (looked: number): boolean => {
     left -= looked;
-    if (left < 0) named ??= 'rules with :hover, :active or :focus for too many elements';
+    if (!(left >= 0)) named ??= 'rules with :hover, :active or :focus for too many elements';
     return left >= 0;
   };
   // A thing may grow by every rule for a moment at once, and shoot over.
@@ -834,7 +839,7 @@ export const tooHeavy = (root: HTMLElement, sheet: Rules): string | null => {
     for (const part of split(selector, ',') ?? [selector]) {
       let most = 0;
       for (const group of groupsOf(root, part.trim(), inside, spend)) {
-        if (named !== null || total + most > full) return named ?? heavy;
+        if (named !== null || over(total + most, full)) return named ?? heavy;
         let points = each * group.length;
         // It may make them, and what is in them, as large as the window.
         const larger = new Set<Element>();
@@ -863,5 +868,5 @@ export const tooHeavy = (root: HTMLElement, sheet: Rules): string | null => {
       total += most;
     }
   }
-  return named ?? (total > full ? heavy : null);
+  return named ?? (over(total, full) ? heavy : null);
 };

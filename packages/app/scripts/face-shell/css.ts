@@ -161,6 +161,8 @@ export const admitted = (name: string, value: string, stand: Stand): string | nu
   if (plain.startsWith('grid') && reckonedLine(value)) return null;
   if (/^(?:transform|scale)$/u.test(plain) && scaledBy(plain, value) > FACE_LIMITS.scale) return null;
   if (plain === 'transform' && stand === 'moment' && !littleMove(value)) return null;
+  // The colour of the words may change with the pointer and goes down to everything inside: a box painted with it would come unseen.
+  if (plain === 'background-color' && /currentcolor/iu.test(value)) return null;
   if (steepCurve(value)) return null;
   return plain === 'transition-property' ? transitions(value) : value;
 };

@@ -473,6 +473,26 @@ const WAYS_ROUND: typeof KINDS = {
     'main:hover path{stroke:red}',
   ],
   'counted among brothers': n => ['<p class="a"></p><p class="b"></p>'.repeat(950), 'p:nth-last-child(1 of .a ~ .b){color:red}'.repeat(Math.ceil(n / 320))],
+  'boxes in the colour of the words': n => [
+    `<main>${'<p class="a"></p>'.repeat(n)}</main>`,
+    'main{color:transparent}main:hover{color:rgb(255 0 0/.01)}.a{position:absolute;inset:0;background-color:currentColor}',
+  ],
+  'parts in the colour of the words': n => [
+    `<main>${'<p class="a"></p>'.repeat(Math.min(n, 900))}</main>`,
+    'main{color:transparent}main:hover{color:rgb(255 0 0/.01)}.a::before{content:"";position:absolute;inset:0;background-color:currentColor}',
+  ],
+  'growing without end': n => [
+    `${'<div class="n">'.repeat(60)}${'<p></p>'.repeat(n)}${'</div>'.repeat(60)}`,
+    `p{position:absolute;inset:0;background:linear-gradient(red,blue)}.n{animation:${['a', 'b', 'c', 'd'].map(name => `${name} 9s cubic-bezier(.3,1.9,.6,1) infinite`).join(',')}}${['a', 'b', 'c', 'd'].map(name => `@keyframes ${name}{from{transform:scale(4);scale:4}}`).join('')}`,
+  ],
+  'a drawing without an end of size': n => [
+    `<svg style="${FULL}" viewBox="0 0 1280 800">${'<g transform="scale(1e30)">'.repeat(90)}${'<rect width="1280" height="800"/>'.repeat(n)}${'</g>'.repeat(90)}</svg>`,
+    '',
+  ],
+  'a dot of a drawing that comes to its size': n => [
+    `<svg viewBox="0 0 1280 800" width="1280" height="800"><g transform="scale(250)">${'<rect width="5" height="3"/>'.repeat(n)}</g></svg>`,
+    'rect{filter:blur(5px)}svg{transform:scale(.004)}svg:hover{transform:none}',
+  ],
   'a gradient handed down by a group': n => [
     `<svg viewBox="0 0 1280 800"><linearGradient id="g"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient><g fill="url(#g)">${'<rect width="1280" height="800"/>'.repeat(n)}</g></svg>`,
     '',

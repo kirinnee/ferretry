@@ -1002,6 +1002,23 @@ describe('a face — the walls', () => {
         '.a{position:absolute;left:0;top:0;display:flex;gap:1279px;width:1px;height:1px;opacity:.9}.a::before,.a::after{content:"";flex:none;width:1px;height:800px;background:red}',
         'too heavy',
       ],
+      // Growing without end times no shadow at all is not a number, and that is never "more than" anything.
+      [
+        `${'<div class="n">'.repeat(60)}${'<p></p>'.repeat(400)}${'</div>'.repeat(60)}`,
+        `p{position:absolute;inset:0;background:linear-gradient(red,blue)}.n{animation:${['a', 'b', 'c', 'd'].map(name => `${name} 9s cubic-bezier(.3,1.9,.6,1) infinite`).join(',')}}${['a', 'b', 'c', 'd'].map(name => `@keyframes ${name}{from{transform:scale(4);scale:4}}`).join('')}`,
+        'too heavy',
+      ],
+      [
+        `<svg viewBox="0 0 1280 800">${'<g transform="scale(1e30)">'.repeat(90)}<rect width="1280" height="800"/>${'</g>'.repeat(90)}</svg>`,
+        '',
+        'scaled up more than 100000 times',
+      ],
+      // The outermost drawing as a dot, and to its own size with the pointer.
+      [
+        `<svg viewBox="0 0 1280 800" width="1280" height="800"><g transform="scale(250)">${'<rect width="5" height="3"/>'.repeat(30)}</g></svg>`,
+        'rect{filter:blur(5px)}svg{transform:scale(.004)}svg:hover{transform:none}',
+        'too heavy',
+      ],
       // What a group wears is painted over everything in it.
       [
         `<svg viewBox="0 0 1280 800"><mask id="m"><path fill="white" d="M0 0${'l9 9l-9 9'.repeat(9_000)}"/></mask>${'<g mask="url(#m)"><rect width="1280" height="800"/></g>'.repeat(20)}</svg>`,
@@ -1034,6 +1051,18 @@ describe('a face — the walls', () => {
       if (why !== 'failed' || !words.includes(says)) missed.push(`${css || html.slice(0, 80)}: ${String(why)} ${words}`);
     }
     should(missed).eql([]);
+  });
+
+  test('should paint no box in the colour of the words, which the pointer can bring', async () => {
+    await mount(
+      `face(() => '<main><p class="a">x</p><p class="b">x</p></main>')`,
+      'main{color:transparent}main:hover{color:red}.a{background-color:currentColor}.a::before{content:"";background:currentColor}.b{background-color:rgb(0,0,255)}',
+    );
+    await said('ready');
+    const colours = await inside().evaluate(() =>
+      [getComputedStyle(document.querySelector('.a') as Element), getComputedStyle(document.querySelector('.a') as Element, '::before'), getComputedStyle(document.querySelector('.b') as Element)].map(style => style.backgroundColor),
+    );
+    should(colours).eql(['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)', 'rgb(0, 0, 255)']);
   });
 
   test('should count what a thing wears for all that is painted, whoever wears it and however it comes', async () => {

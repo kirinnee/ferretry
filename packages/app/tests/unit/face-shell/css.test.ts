@@ -132,9 +132,13 @@ describe('a declaration', () => {
       ['filter', 'var(--f)'],
       ['transition-timing-function', 'cubic-bezier(0.3, 900, 0.6, 1)'],
       ['color', 'red'.repeat(2_000)],
+      ['background-color', 'currentcolor'],
+      ['background-color', 'color-mix(in srgb, currentColor 50%, red)'],
+      ['background-color', 'light-dark(red, currentcolor)'],
     ] as const)
       should(admitted(name, value, 'steady')).be.null();
     should(admitted('color', 'inherit', 'steady')).equal('inherit');
+    should(admitted('border-top-color', 'currentcolor', 'steady')).equal('currentcolor');
     should(admitted('content', '"Hi!"', 'steady')).equal('"Hi!"');
     should(admitted('transition-timing-function', 'cubic-bezier(0.34, 1.56, 0.64, 1)', 'steady')).not.be.null();
   });

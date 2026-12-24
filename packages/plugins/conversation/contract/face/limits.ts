@@ -78,6 +78,8 @@ export const FACE_LIMITS = {
     fontSize: 400,
     shadows: 4,
     dash: 1,
+    /** All `scale()` around a shape together: beyond this the browsers count in endless numbers. */
+    drawnScale: 100_000,
     /** CSS rules times elements. */
     questions: 1_000_000,
   },
