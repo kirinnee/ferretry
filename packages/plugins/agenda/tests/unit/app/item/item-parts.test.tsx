@@ -816,6 +816,9 @@ describe('a rewrite that changes words and adds a question (read 2, block 2)', (
     expect(text(root, '[data-item-count]')).toBe('0 of 3 answered');
     expect(root.querySelector('[data-item-send]')?.hasAttribute('disabled')).toBe(true);
     expect(text(root, '[data-item-questions-changed]')).toContain('Old photos');
+    // A pick that cannot be kept says so and asks again; it never claims his words are gone while they stand below.
+    expect(text(root, '[data-item-questions-changed]')).toContain('Please answer it again.');
+    expect(text(root, '[data-item-questions-changed]')).not.toContain('is gone');
   });
 });
 
@@ -960,6 +963,9 @@ describe('his long text is never gone for good (read 3, block 2)', () => {
     expect(text(root, '[data-item-count]')).toBe('0 of 1 answered');
     expect(root.querySelector('[data-item-wrote] button')?.textContent).toBe('Copy');
     expect(text(root, '[data-item-questions-changed]')).toContain('How was the first week?');
+    // His words stand below, so the sentence says they are kept (and not that they are gone).
+    expect(text(root, '[data-item-questions-changed]')).toContain('What you wrote is kept below');
+    expect(text(root, '[data-item-questions-changed]')).not.toContain('gone');
   });
 
   it('a changed TITLE (a typo fixed): the text is kept, and the question is named', async () => {

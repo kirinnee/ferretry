@@ -186,7 +186,8 @@ function SectionsBody({
       ? ''
       : JSON.stringify({ form: keepForm(fields, nextDraft), sig, titles, wrote: nextWrote });
   const [told, setTold] = useState(restored.changed);
-  const [named, setNamed] = useState<readonly string[]>([]);
+  /** The questions whose answer had to go, and whether his words were kept (a long text) or only a pick was lost. */
+  const [named, setNamed] = useState<readonly { readonly title: string; readonly kept: boolean }[]>([]);
   // ONE effect, ONE write: only when the kept entry is not the form that is on the page.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the pure result above is what is written; `raw`, `open` and the words are the signals
   useEffect(() => {
@@ -194,7 +195,9 @@ function SectionsBody({
     if (restored.changed) setTold(true);
     setNamed(held => [
       ...held,
-      ...lostAll.map(([id]) => titles[id] ?? entry.titles[id] ?? id).filter(title => !held.includes(title)),
+      ...lostAll
+        .map(([id]) => ({ title: titles[id] ?? entry.titles[id] ?? id, kept: leaving.some(([leftId]) => leftId === id) }))
+        .filter(each => !held.some(had => had.title === each.title)),
     ]);
     write(() => text(draft, wrote));
   }, [raw, open, sigNow, fieldsNow]);
@@ -217,12 +220,19 @@ function SectionsBody({
         </p>
       ) : null}
       {named.length > 0 && open ? (
-        <p className="fy-item__line" data-item-questions-changed="" role="status">
-          {named.map(title => `“${title}”`).join(', ')}{' '}
-          {named.length === 1
-            ? 'changed, so the answer you gave to it is'
-            : 'changed, so the answers you gave to them are'}{' '}
-          gone.
+        <p className="fy-item__note" data-item-questions-changed="" role="status">
+          {named.some(each => each.kept)
+            ? `${named.filter(each => each.kept).length === 1 ? 'A question changed' : 'Questions changed'}: ${named
+                .filter(each => each.kept)
+                .map(each => `“${each.title}”`)
+                .join(', ')}. What you wrote is kept below: look at it again. `
+            : ''}
+          {named.some(each => !each.kept)
+            ? `${named
+                .filter(each => !each.kept)
+                .map(each => `“${each.title}”`)
+                .join(', ')} changed. Please answer ${named.filter(each => !each.kept).length === 1 ? 'it' : 'them'} again.`
+            : ''}
         </p>
       ) : null}
       {page.sections.map(section => {
