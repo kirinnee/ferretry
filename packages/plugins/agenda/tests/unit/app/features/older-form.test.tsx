@@ -180,3 +180,30 @@ describe('the words of an older form', () => {
     expect('over' in made && made.over).toBeGreaterThan(0);
   });
 });
+
+describe('an older form whose ask is approved on another device while his picks wait', () => {
+  const approve = async (picks: boolean): Promise<{ left: number; text: string }> => {
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, { type: 'form', from: 'ferret-1', state: 'open' });
+    world.daemon.routes = { [ITEM]: () => ({ id: 'A1', fields: FIELDS }) };
+    const held = tableOf(world);
+    let left = 0;
+    mounted = await mountShell(<AskPage ask="A1" onBack={() => (left += 1)} runtime={held.runtime} />);
+    await spin();
+    if (picks) await pick(mounted.container, '1', 'South');
+    world.daemon.asks.A1 = full(1, { type: 'form', from: 'ferret-1', state: 'dismissed', closeReason: 'approved' });
+    await interact(() => world.changed());
+    await spin();
+    return { left, text: mounted.container.textContent ?? '' };
+  };
+
+  it('the page STAYS (his picks were never sent) and says Approved; with nothing kept it leaves as before', async () => {
+    const kept = await approve(true);
+    expect(kept.left).toBe(0);
+    expect(kept.text).toContain('Approved: ');
+    await mounted?.unmount();
+    mounted = null;
+    const bare = await approve(false);
+    expect(bare.left).toBe(1);
+  });
+});

@@ -386,12 +386,13 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   const keptNow = useRef((): boolean => false);
   keptNow.current = (): boolean =>
     changeWords.trim() !== '' ||
-    (readyRound === undefined
-      ? false
-      : [
-          `${daemon}/${readyRound.id}/form/${readyRound.agenda.rounds.length}`,
-          itemDraftKey(daemon, id, currentRound(readyRound)),
-        ].some(key => peekKept(runtime.store, key).trim() !== ''));
+    // The OLDER kind of form keeps its picks under the item alone (no round), so it is looked at whether or not a round was read.
+    [
+      `${daemon}/${id}/form`,
+      ...(readyRound === undefined
+        ? []
+        : [`${daemon}/${readyRound.id}/form/${readyRound.agenda.rounds.length}`, itemDraftKey(daemon, id, currentRound(readyRound))]),
+    ].some(key => peekKept(runtime.store, key).trim() !== '');
   const [approvedStays, setApprovedStays] = useState<string | null>(null);
   useEffect(() => {
     if (shown === undefined) return;
