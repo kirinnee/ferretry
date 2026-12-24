@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto';
-import { type ApiActor, ferretOf, isHumanAdminActor, parseActor } from '@ferretry/core-gate/contract';
+import {
+  type ApiActor,
+  deviceMayStartFerrets,
+  ferretOf,
+  isHumanAdminActor,
+  parseActor,
+} from '@ferretry/core-gate/contract';
 import { clipText } from '../../../contract/v2/text.ts';
 import { describedOptions } from '../agenda/option-words.ts';
 import {
@@ -135,6 +141,17 @@ export function actorId(call: Call): string {
   if (isHumanAdminActor(actor)) return 'host';
   throw new NoEffectError(403, 'agenda mutations require established human or session provenance', 'forbidden');
 }
+
+/**
+ * The answer's mark for the request meta: whether the answering DEVICE holds `fleet.configure` right now (Gate's own rule), read from the call's
+ * grants and never from a body. Only a paired device is marked: the host and a lead ferret leave it absent (their readers decide those by `by`), and
+ * so does a device whose grants could not be read.
+ */
+export const answerMarkOf = (call: Call): { readonly mayStartFerrets?: boolean } => {
+  if (!actorId(call).startsWith('device:')) return {};
+  const may = deviceMayStartFerrets(call.governance);
+  return may === undefined ? {} : { mayStartFerrets: may };
+};
 
 /**
  * The id the kernel keeps a request once by; a client always sends one, so a missing one is a fresh one. One that is present but
@@ -550,7 +567,7 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     );
     const by = actorId(call);
     requireOwnBoard(call, ferret);
-    const meta = { requestId: requestIdOf(call), by };
+    const meta = { requestId: requestIdOf(call), by, ...answerMarkOf(call) };
     // `fy agenda answer` is gone: the answer travels with the rewrite (`answer:` in the item file, `fy agenda put`).
     if (raw.action === 'edit' && typeof (raw as { questionAnswer?: unknown }).questionAnswer === 'string')
       throw new NoEffectError(

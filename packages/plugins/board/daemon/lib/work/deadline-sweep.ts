@@ -13,10 +13,10 @@ export interface DeadlineSweepPorts {
   readonly write: Effects['write'];
   readonly now: () => string;
   /**
-   * The digest of the work config a stop is committed against, while a dispatcher is wired AND dispatch is on; `undefined` otherwise (then a
-   * fail commits no stop: nothing acts on it, as before dispatch existed).
+   * The digest of the work config a stop is committed against, while a dispatcher is wired AND acts on this task: dispatch is on, or it starts
+   * rounds and this is a make task. `undefined` otherwise (then a fail commits no stop: nothing acts on it, as before dispatch existed).
    */
-  readonly stopConfig?: () => string | undefined;
+  readonly stopConfig?: (task: WorkTask) => string | undefined;
   readonly changed: Effects['changed'];
   readonly diagnostics: BoardDiagnostics;
 }
@@ -72,7 +72,7 @@ export class DeadlineSweep {
       try {
         await effects.write(row.id, async current => {
           if (current === undefined || !isWorkTask(current)) return { task: null, result: false };
-          const config = this.ports.stopConfig?.();
+          const config = this.ports.stopConfig?.(current);
           const next = failWrite(
             current,
             InstantSchema.parse(this.ports.now()),

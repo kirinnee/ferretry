@@ -2,6 +2,7 @@ import { defineEvent, defineHook } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import { WorkLaneIdSchema } from './work-lanes.ts';
 import { CardIdSchema } from './refs.ts';
+import type { RoundsTaker } from './work-rounds.ts';
 import { WorkKindSchema } from './work/kinds.ts';
 import { BoardChangedSchema, CardActorSchema } from './wire.ts';
 
@@ -50,7 +51,7 @@ export const RoundRoles = defineHook('board.round-roles', { mode: 'contribute', 
 /**
  * WHAT THE SCHEDULER ASKS OF THE ONE WHO RUNS A TASK'S WORK, when no single ferret does (a make task runs rounds, a watch task a
  * timer): stop it when the task FAILED (its deadline passed). Loops takes the orders; Board never imports Loops, so Board DECLARES this
- * hook (`board.work-dispatch`) and Loops contributes the taker. Nothing the scheduler asks starts rounds: they are the lead's own.
+ * hook (`board.work-dispatch`) and Loops contributes the taker. What STARTS rounds is its `rounds` part, asked only by the board's own switch (`work-rounds.ts`).
  * (Emergency preemption, which pauses and resumes work, is the follow-up E6p and adds its orders then.)
  */
 export const WorkOrderSchema = z.strictObject({
@@ -79,6 +80,8 @@ export interface WorkDispatchTaker {
    * `undefined`: the helper alone.
    */
   startFerrets?(task: string): Promise<number | undefined>;
+  /** Starts the rounds of a make task the owner approved. Absent: nobody starts them but a person or a lead. */
+  readonly rounds?: RoundsTaker;
 }
 
 /** The takers of the scheduler's orders for work no single ferret holds: contributed by Loops, read afresh by each dispatch. */

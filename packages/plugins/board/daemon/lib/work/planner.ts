@@ -6,7 +6,7 @@
  * A PREVIEW IS A TICK: `preview()` is the same pass as `tick()` run through a {@link Recording} (it records each write instead of
  * making it and reads its own writes back), so it reports exactly what the tick would, on the same clock and roster.
  */
-import { InstantSchema } from '@ferretry/std';
+import { type Instant, InstantSchema } from '@ferretry/std';
 import {
   type BoardProjectId,
   type WorkIntent,
@@ -14,20 +14,22 @@ import {
   type Task,
   type TaskId,
   type WorkConfig,
+  type WorkDispatchMode,
   type WorkRefusalCode,
   CardSchema,
   projectUsdPerDay,
 } from '../../../contract/index.ts';
 import { BoardIndex } from '../board/graph.ts';
 import { BoardError, type BoardDiagnostics, type WriteGuard } from '../board/index.ts';
-import { type Effects, liveEffects } from './effects.ts';
-import { occupancyOf } from './occupancy.ts';
+import { type Effects, liveEffects, Recording } from './effects.ts';
+import { type Holding, occupancyOf } from './occupancy.ts';
 import { handBackWrite, type IntentSpec, type PlanWrite, intentWrite, resumeWrite, stallWrite } from './plan-writes.ts';
 import { type Assignment, plan, type Plan } from './scheduler.ts';
 import { type HolderEnd, type HolderState, holderAction, isOrderedKind } from './holder-action.ts';
 import { configDigestOf, personMovedSince } from './intent.ts';
 import { handBackWords } from './start-scheduled.ts';
 import { heldTasksOf, isReadyStep, parentsOf, unitStepsOf } from './unit-steps.ts';
+import { planRounds, type RoundsPlan, type RoundsPlanPorts } from './rounds-plan.ts';
 import {
   closedProjects,
   isWorkTask,
@@ -48,7 +50,7 @@ interface WorkSnapshot {
   readonly tasks: readonly Task[];
   readonly index: BoardIndex;
   readonly revision: number;
-  readonly dispatchMode?: 'off' | 'on';
+  readonly dispatchMode?: WorkDispatchMode;
   readonly eligible?: readonly Task[];
   readonly roles?: readonly RoundRole[];
   readonly live?: ReadonlySet<string>;
@@ -82,6 +84,8 @@ export interface PlannerPorts {
    * plain reading.
    */
   readonly dispatching?: boolean;
+  /** Starts the rounds of approved tasks. Absent (the code keeps it off, or nobody starts rounds): `rounds` plans as `off` does. */
+  readonly rounds?: RoundsPlanPorts;
   /** Whether `ferret` may take `step` as its unit's next step: a live helper that is not the topic's lead. Absent: no agent takes a step. */
   readonly mayContinue?: (step: Task, ferret: string) => Promise<boolean>;
   /** The lead of the topic a task belongs to, or `undefined` when it has none. Absent: no task has one. */
@@ -130,14 +134,17 @@ export interface WorkPlanReport {
   /** Projects this pass left alone (nothing started, stalled or resumed there) and why: one project never stops the others. */
   readonly closed: readonly { readonly project: string; readonly why: string }[];
   /** Whether a dispatcher acts on this plan: `work.dispatch` is on AND one is wired. */
-  readonly dispatchMode: 'off' | 'on';
+  readonly dispatchMode: WorkDispatchMode;
   /** A ready step whose unit's idle agent takes it (W1); only while dispatch is on. */
   readonly continues: readonly { readonly task: TaskId; readonly ferret: string }[];
+  /** Make tasks at work whose rounds do not start by themselves now, each with why. */
+  readonly waits: RoundsPlan['waits'];
   /** The intents this pass committed (a tick) or would commit (a preview): the dispatcher's one decision per task, each executed by the reconciler. */
   readonly intents: readonly { readonly task: TaskId; readonly kind: WorkIntent['kind'] | 'hand-back' }[];
 }
 
-const EMPTY: Pick<WorkPlanReport, 'stalled' | 'resumed' | 'refused' | 'kept' | 'continues' | 'intents'> = {
+const EMPTY: Pick<WorkPlanReport, 'stalled' | 'resumed' | 'refused' | 'kept' | 'continues' | 'intents' | 'waits'> = {
+  waits: [],
   continues: [],
   intents: [],
   kept: [],
@@ -145,6 +152,8 @@ const EMPTY: Pick<WorkPlanReport, 'stalled' | 'resumed' | 'refused' | 'kept' | '
   resumed: [],
   refused: [],
 };
+
+const NO_ROUNDS: RoundsPlan = { starts: [], waits: [], holdings: [], weights: new Map() };
 
 /** One dispatcher decision a pass writes in its reversible chain: an intent, or the hand-back of a task to its lead (a pure board write). */
 interface Pending {
@@ -157,8 +166,9 @@ interface Computed {
   /** The decisions the plan makes for the dispatcher, in the plan's order. */
   readonly pending: readonly Pending[];
   /** The dispatch mode of the config this plan was made from: the report says it, and a dispatcher applies the plan only while it is still the effective one. */
-  readonly mode: 'off' | 'on';
+  readonly mode: WorkDispatchMode;
   readonly continues: readonly { readonly task: TaskId; readonly ferret: string }[];
+  readonly waits: RoundsPlan['waits'];
   /** The facts besides the tasks that the plan was made from. */
   readonly facts: PlanFacts;
   /** The board's change counter the plan was read at. */
@@ -280,19 +290,41 @@ interface Pass {
 }
 
 export class WorkPlanner {
+  /** Why the runs could not be read the last time: said once, not at every tick. */
+  private runsUnread: string | undefined;
+
   constructor(private readonly ports: PlannerPorts) {}
 
   /**
    * Whether the plan is made FOR a dispatcher: one is wired AND `work.dispatch` is on. Off, the plan is a plain reading exactly as it was
    * before dispatch existed: nothing asks the takers, nothing is reserved for a run, nothing waits on a lead, an emergency names its victim.
    */
-  private dispatchMode(): 'off' | 'on' {
+  private dispatchMode(): WorkDispatchMode {
     return this.ports.dispatching === true ? this.modeOf(this.ports.work()) : 'off';
   }
 
   /** The mode of ONE reading of the config: the plan and the mode it reports are made from the same object, so they cannot disagree. */
-  private modeOf(work: WorkConfig): 'off' | 'on' {
-    return this.ports.dispatching === true && work.dispatch === 'on' ? 'on' : 'off';
+  private modeOf(work: WorkConfig): WorkDispatchMode {
+    if (this.ports.dispatching !== true) return 'off';
+    return work.dispatch === 'rounds' && this.ports.rounds === undefined ? 'off' : work.dispatch;
+  }
+
+  /**
+   * Whether an order to start rounds that is out still finds its places, its share of the day's money and its turn: the SAME plan once more, for this
+   * one task, as if its order were not out yet. `undefined`: it fits. It writes nothing.
+   */
+  async roundsRoom(id: TaskId): Promise<string | undefined> {
+    const without = (task: Task): Task => {
+      if (task.id !== id || !isWorkTask(task)) return task;
+      const { intent: _out, ...work } = task.work;
+      return { ...task, work };
+    };
+    const looking: Effects = { ...new Recording(), changed: () => undefined, seen: tasks => tasks.map(without) };
+    const made = await this.compute(this.ports.now(), looking, id);
+    if ('problem' in made) return made.problem;
+    return made.pending.some(each => each.task === id && each.kind === 'rounds')
+      ? undefined
+      : (made.waits.find(each => each.task === id)?.why ?? 'there is no room for it now');
   }
 
   /** The effects of a tick: this planner's own write and wake-up. */
@@ -335,6 +367,7 @@ export class WorkPlanner {
       closed: closedList(computed.closed),
       dispatchMode: computed.mode,
       continues: computed.continues,
+      waits: computed.waits,
       intents: [...wrote.intents].map(([task, kind]) => ({ task, kind })),
     };
   }
@@ -392,10 +425,10 @@ export class WorkPlanner {
    * The plan, or why there is none. TOTAL: whatever it reads and cannot (the roster, the asks, the holdings, the schedule's parse)
    * is a `problem` that closes the stalls, the resumes and what would start; it never throws.
    */
-  private async compute(at: string, effects: Effects): Promise<Computed | { readonly problem: string }> {
+  private async compute(at: string, effects: Effects, only?: TaskId): Promise<Computed | { readonly problem: string }> {
     const say = this.ports.diagnostics;
     try {
-      return await this.read(at, say, effects);
+      return await this.read(at, say, effects, only);
     } catch (error) {
       const why = wordsOf(error);
       say.warn(`the planner could not read the board: ${why}`);
@@ -407,6 +440,7 @@ export class WorkPlanner {
     at: string,
     say: BoardDiagnostics,
     effects: Effects,
+    only: TaskId | undefined,
   ): Promise<Computed | { readonly problem: string }> {
     let board: Awaited<ReturnType<PlannerPorts['board']>>;
     let live: ReadonlySet<string>;
@@ -436,23 +470,33 @@ export class WorkPlanner {
     if ('problem' in roles) return roles;
     const mode = this.modeOf(work);
     const dispatching = mode === 'on';
-    if (dispatching && board.dispatchMode === 'off')
+    if (board.dispatchMode !== undefined && mode !== 'off' && board.dispatchMode !== mode)
       return { problem: 'dispatch changed during the board read: it is planned again next tick' };
-    const weights = dispatching ? await this.readStartFerrets(workTasks, say) : new Map<TaskId, number>();
-    if ('problem' in weights) return weights;
+    // Whose rounds go on is asked also while dispatch is off: stalling a task between two of its ferrets ends its run.
+    const active = await this.readStartFerrets(workTasks, say);
+    if ('problem' in active) return active;
+    const weights = mode !== 'off' ? active : new Map<TaskId, number>();
     const spent = await this.spentIn(scopes, say);
     // The ONE occupancy list: who works what, from the roster, the rounds and the OPEN intents. The plan, the resume rule, a task's
     // state and the unit steps all read it.
-    const holdings = occupancyOf(tasks, roles, live);
-    const held = heldTasksOf(holdings);
+    const occupied = occupancyOf(tasks, roles, live);
     const digest = configDigestOf(work);
+    const now = InstantSchema.parse(at);
+    // The rounds of approved tasks are planned first: what they start holds its places in everything below.
+    const rounds = await this.readRounds(
+      { mode, tasks, occupied, weights, live, now, work, spent, digest, index, only },
+      say,
+    );
+    const holdings = [...occupied, ...rounds.holdings];
+    const held = heldTasksOf(holdings);
     const units = dispatching
       ? await this.readUnits(tasks, workTasks, holdings, live, effects, board.eligible)
       : undefined;
     const facts: PlanFacts = {
       index,
       holdings,
-      startFerrets: weights,
+      startFerrets: new Map([...weights, ...rounds.weights]),
+      going: new Set(active.keys()),
       ...(dispatching ? { dispatching: true } : {}),
       ...(units === undefined ? {} : { units }),
       ...(dispatching ? { cannotStart: await this.refusals(workTasks, digest, say) } : {}),
@@ -462,7 +506,6 @@ export class WorkPlanner {
     };
     const input = toScheduleInput(tasks, facts);
     if (!input.ok) return { problem: input.error };
-    const now = InstantSchema.parse(at);
     const closed = closedProjects(tasks, facts);
     // A project the scheduler could not be told about says so, once, naming it; every other project plans on.
     for (const [project, why] of closed) say.warn(`the planner left project ${project} alone: ${why}`);
@@ -477,10 +520,21 @@ export class WorkPlanner {
     // No intent is committed against a spend limit whose figure could not be read: the plan was made without it, and a ferret is never launched on the guess.
     const spendable = (id: TaskId): boolean =>
       open(id) && !limitUnread(work, byId.get(id)?.projectId ?? '', spent.unread);
-    const pending = dispatching ? await this.pendingOf(planned.assign, byId, live, digest, spendable, say) : [];
+    const pending = [
+      ...rounds.starts.map(
+        (each): Pending => ({
+          task: each.task,
+          kind: 'rounds',
+          make: (current, when) =>
+            intentWrite(current, { kind: 'rounds', version: each.version, config: digest }, when),
+        }),
+      ),
+      ...(dispatching ? await this.pendingOf(planned.assign, byId, live, digest, spendable, say) : []),
+    ];
     return {
       mode,
       pending,
+      waits: rounds.waits,
       continues: continues.filter(each => open(each.task)),
       facts,
       revision,
@@ -492,6 +546,44 @@ export class WorkPlanner {
       unread: spent.unread,
       closed,
     };
+  }
+
+  /** What starts its rounds by itself this pass, and why the others do not (`rounds-plan.ts`). Nothing while the switch, or the code, keeps it off. */
+  private async readRounds(
+    at: {
+      readonly mode: WorkDispatchMode;
+      readonly tasks: readonly Task[];
+      readonly occupied: readonly Holding[];
+      readonly weights: ReadonlyMap<TaskId, number>;
+      readonly live: ReadonlySet<string>;
+      readonly now: Instant;
+      readonly work: WorkConfig;
+      readonly spent: { readonly spent: SpentToday; readonly unread: Unread };
+      readonly digest: string;
+      readonly index: BoardIndex;
+      readonly only: TaskId | undefined;
+    },
+    say: BoardDiagnostics,
+  ): Promise<RoundsPlan> {
+    const ports = this.ports.rounds;
+    if (at.mode === 'off' || ports === undefined) return NO_ROUNDS;
+    const { tasks, live, now, work, index } = at;
+    const workTasks = tasks.filter(isWorkTask);
+    const facts: PlanFacts = {
+      index,
+      holdings: at.occupied,
+      startFerrets: at.weights,
+      cannotStart: await this.refusals(workTasks, at.digest, say),
+      work,
+      spent: at.spent.spent,
+    };
+    const closed = closedProjects(tasks, facts);
+    const projectOf = new Map(workTasks.map(task => [task.id, task.projectId]));
+    const spendable = (id: TaskId): boolean => {
+      const project = projectOf.get(id) ?? '';
+      return !closed.has(project) && !limitUnread(work, project, at.spent.unread);
+    };
+    return await planRounds({ tasks, facts, live, now, work, spendable, only: at.only }, ports);
   }
 
   /**
@@ -559,6 +651,7 @@ export class WorkPlanner {
       if (intent === undefined || outcome?.kind !== 'refused') continue;
       if (!(task.work.stage === 'work' || (task.work.stage === 'stalled' && task.work.resumeTo === 'work'))) continue;
       if (intent.config !== digest || personMovedSince(task, outcome.after)) continue;
+      if (outcome.until !== undefined && Date.parse(this.ports.now()) >= Date.parse(outcome.until)) continue;
       try {
         if (outcome.code !== 'start-refused' && (await this.ports.refusalCleared?.(task, outcome.code)) === true)
           continue;
@@ -669,10 +762,13 @@ export class WorkPlanner {
       .map(task => task.id);
     if (makes.length === 0) return new Map();
     try {
-      return await ask(makes);
+      const read = await ask(makes);
+      this.runsUnread = undefined;
+      return read;
     } catch (error) {
       const why = wordsOf(error);
-      say.warn(`the planner could not read how many ferrets a task's rounds run: ${why}`);
+      if (this.runsUnread !== why) say.warn(`the planner could not read how many ferrets a task's rounds run: ${why}`);
+      this.runsUnread = why;
       return { problem: `start weights unknown, so nothing was planned: ${why}` };
     }
   }

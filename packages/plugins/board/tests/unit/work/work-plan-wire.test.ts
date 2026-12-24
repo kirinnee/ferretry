@@ -16,6 +16,7 @@ const empty = {
   dispatchMode: 'off' as const,
   continues: [],
   intents: [],
+  waits: [],
 };
 
 describe('GET /v1/board/work/plan', () => {
@@ -41,6 +42,9 @@ describe('GET /v1/board/work/plan', () => {
     // an older daemon says nothing of `closed` either
     const { closed: _closed, ...before } = empty;
     expect(WorkPlanReportSchema.parse(before).closed).toEqual([]);
+    // nor of the tasks whose rounds wait
+    const { waits: _waits, ...prior } = empty;
+    expect(WorkPlanReportSchema.parse(prior).waits).toEqual([]);
   });
 
   test.each(['make', 'watch'] as const)(

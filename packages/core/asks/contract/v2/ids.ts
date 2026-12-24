@@ -43,6 +43,8 @@ export type RaiseKey = z.infer<typeof RaiseKeySchema>;
 export const RequestMetaSchema = z.strictObject({
   requestId: RequestIdSchema,
   by: z.string().min(1).max(256).optional(),
+  /** Set by a route from the call's own grants, never from a body: whether the answering device may start ferrets (see `AskAnswerV2`). */
+  mayStartFerrets: z.boolean().optional(),
 });
 export type RequestMeta = z.infer<typeof RequestMetaSchema>;
 

@@ -30,7 +30,12 @@ export type BoardCaller =
    * behind it — the owner at the machine, or a ferret that left its session out — so it is RECORDED as
    * that (`admin-token`), never as the owner, while it keeps the authority the token has always had.
    */
-  | { readonly kind: 'owner'; readonly via?: 'admin-token' | 'limited-device' }
+  | {
+      readonly kind: 'owner';
+      readonly via?: 'admin-token' | 'limited-device';
+      /** Taken as a limited device because nobody said what it may do, not because it may not. Never recorded. */
+      readonly rightsUnknown?: true;
+    }
   | { readonly kind: 'ferret'; readonly ferret: string }
   | { readonly kind: 'daemon'; readonly ferret?: string };
 

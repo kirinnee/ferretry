@@ -38,7 +38,7 @@ export const roster = (initial: string[] = ['lead'], onStop: (ferret: string) =>
   const minted = new Map<string, string>();
   const calls = { starts: [] as string[], stops: [] as string[], resumes: [] as string[] };
   /** How a ferret that is gone ended (Ferrets' end cause): none says a crash. */
-  const ends = new Map<string, 'completed' | 'stopped'>();
+  const ends = new Map<string, 'completed' | 'stopped' | 'clean_exit'>();
   /** What a resume of a ferret answers when it is refused (a ferret absent here resumes). */
   const refusals = new Map<string, string>();
   /** Who started whom: every ferret but the topic's lead was started by it (a helper); a test names a ferret that has no parent (an owner's lead). */

@@ -1212,9 +1212,25 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   it." / "…wants changes to …: <the owner's words, whole>. Write a new version." / "The owner parked &F12 for now: do not go on with it until the
   owner asks for it." (with `work.dispatch` on, an approval says "the board starts it"). The send id is made from the answer's id (a typed approval: task,
   version and verb), so a replay, a retry or a restart is the same line; it is sent BEFORE the feed moves past the answer, a line that could not
-  be written for now keeps the answer owed, and Asks' outbox carries it until the ferret takes it (a sleeping or ended one included; after ten
+  be written for now keeps the answer owed, and Asks' outbox carries it until the ferret takes it (after ten
   failed tries, about half an hour, it is given up, as for every answer). A lead that cannot be named, or an Asks that cannot tell, is never
   silent: the line is written as a note on the task. An answer refused as stale tells nobody.
+- **An answer does not start a ferret somebody stopped** (`lib/work/line-rule.ts`, in every mode). A line through `tell` speaks as the owner, and that starts a stopped ferret and lifts any
+  stop. So the board looks first whether it runs:
+
+  | The owner's answer                      | It runs | It ended by itself                     | Stopped by the owner or the Warden, or nobody can tell |
+  | --------------------------------------- | ------- | -------------------------------------- | ------------------------------------------------------ |
+  | yes, and the board starts the rounds    | told    | not told: the start of the rounds does | not told: the start of the rounds asks                 |
+  | yes, and the ferret goes on; or changes | told    | told, and that starts it               | the words wait, a note on the task, ONE question       |
+  | not now                                 | told    | a note on the task                     | a note on the task                                     |
+  | from a device that may not start any    | told    | the words wait, a note, ONE question   | the same                                               |
+
+  The words that wait (`state/board/held-lines.json`, `lib/work/lead-lines.ts`) go out once, as soon as the ferret runs again by whatever way; a newer plan, a newer answer or a task that is over
+  drops them. The question has one press, **Start**: the owner's own act, so it counts only from a device known to start ferrets, and there the line in the owner's voice is right. If the ferret is
+  not up ten minutes later, that is asked. While Asks does not say what a device may do (`mayStartFerrets` missing on the newest answer of a device), no press could count, so the item shows the way by the
+  ferret's own page instead, and an answer from such a device still tells a ferret that ended by itself. GAP: a ferret stopped between the look and the send (about a second), or while
+  Asks tries a send again, is started all the same; and the board's other messages (reminders, notices) still speak as the owner. Both need a kind of caller of the board's own in Mailbox.
+
 - **A spec is written while the task stands at `spec`**, whole, and every write is the next version. It is refused naming each
   section the triage depth asks for that is missing (`validateSpec`). The text that stands lives in `work_specs`, and EVERY version is
   also kept, once and never replaced, in `work_spec_versions` (written with the task, so a change of mind loses nothing; a spec stored
@@ -1588,7 +1604,7 @@ The planning tick PLANS, and a tick (never a preview) ACTS on its plan **only wh
 > Every dispatcher effect executes one durable per-task intent committed in the planner's revision-guarded write (revision + config digest); one pure
 > `nextStep(intent, fresh facts)` drives retry, undo and give-up; and no scheduler-launched ferret lives unless an intent or an assignee names it.
 
-- **THE SWITCH: `work.dispatch: off | on` in `config/board.yaml`, OFF by default.** It ships dark and is hardened behind the switch. **Off:** the plan job plans,
+- **THE SWITCH: `work.dispatch: off | rounds | on` in `config/board.yaml`, OFF by default.** It ships dark and is hardened behind the switch. **Off:** the plan job plans,
   reports and runs the deadline sweep exactly as before dispatch existed (a plain reading), and the reconciler launches, sends, resumes and orders NOTHING.
   The only two things that run while it is off are an intent's **undo** (a launch the board no longer wants) and the **orphan sweep**: both only ever stop
   a ferret the scheduler itself launched. **On:** everything below. Turning it on starts ferrets and spends money, so it is a **loosening: held for the
@@ -1726,6 +1742,66 @@ included), and **a unit has ONE agent**: the pure rule is `daemon/lib/work/unit-
 **Declared gap: the scheduler does not start a make task's rounds or a watch; a default round plan per project would be an owner setting, not designed yet.** Starting rounds needs the
 runtimes of a builder and two reviewers of different makers, the task's folder and a lead; a watch needs the owner's approved spec. None is on the task, so make and watch rounds stay the
 lead's own (`fy round start`) until E11, and such a task waits with the stalled code `lead` and takes no place.
+
+## Rounds that start by themselves
+
+**The board is the queue.** A make task whose plan the owner approved starts its rounds by itself as soon as nothing is in its way; the next
+one follows when one ends. There is no clock and no second planner: the scheduler of this page picks (`daemon/lib/work/rounds-plan.ts`), and the
+effect is one order to the round runner (Loops, through `board.work-dispatch`'s `rounds` part) instead of a helper.
+
+**It is off in the code** (`ROUNDS_START_BY_THEMSELVES`, `daemon/lib/work/rounds-orders.ts`): no setting, variable or button turns it on. It becomes
+`true` in a change of its own, once the money limit of a run stands and was seen to stop one. A start by hand is untouched.
+
+- **The switch: `work.dispatch: off | rounds | on`.** `rounds` starts the rounds of approved tasks and nothing else: no helper is started, stopped or
+  handed a task. `on` does both. Each step up is held for the owner. `work.roundsAtOnce` (2) is how many tasks have rounds at once on the machine;
+  a run started by hand counts and is never refused for it, and raising the number is held for the owner.
+- **What it needs** (`rounds-start.ts`, one pure rule read by the plan and again right before the start): the owner's OWN yes to this version, given
+  after the switch went on (`state/board/rounds-switch.json`), from a device that may start ferrets (the event in its history is the proof, and a yes given with the computer's own key proves nobody). A yes from any other
+  device counts once the owner moves the task into work from one that may; until then its ferret starts the rounds. Also: no open
+  question about the task, the agenda items that link it included; nothing it waits for, no block and no deadline that is over; no helper on it; a lead; and no earlier rounds of this version. A plan with `## Repeats` is a loop's lasting task and never starts. What cannot
+  be read holds a start back. `fy board plan` says for each task why it waits.
+- **Places and money.** A start takes the places of its builder and its reviewers together, and counts against the day's limit for each of them, or it
+  waits. How many reviewers there are is the task's own. A lead that has to be started again first takes a place too. Rounds that run keep the
+  places **and the money** of the reviewers that are not live yet. Places, money and the number at once are looked at again right before the start.
+- **Loops is asked first.** Before a stopped lead is started again, Loops says whether the rounds could start now (`ready`: money, makers, disk and
+  folder; it starts nothing). "Not now" leaves the lead alone, so nobody is started again for nothing.
+- **The last look is Loops'.** With the order it gets a check (`still`) it asks right before it makes a folder and right before it starts: the switch, the
+  order, the version and everything above, read afresh.
+- **Once for each version.** The order's key is the task and the version (`work-rounds:<task>:v<version>`), so an order twice is one run. What ended
+  never starts again: a new version with a yes does, or a person. A run that is there is written down as `work.selfStart.ran`.
+- **Not now.** An answer with a time closes the order until then, so a waiting task holds no place; what cannot be read closes it the same way. A wait
+  with no end of its own (a folder that is gone, a figure nobody can read) is told to the owner once after a day (`TELL_AFTER_MS`, `work.selfStart.stood`), and is looked at
+  all the same, so it still starts by itself. An order that is out is judged again from the start right before it acts,
+  and ends when the task wants it no more or the switch went off. An answer that needs the owner raises ONE question.
+- **What nobody can read** (`rounds-unread.ts`). While Loops is off, or an agenda item is damaged, the plan starts nothing and no order is ever made. That is no trouble of one task: after a
+  day without a break ONE item names the tasks that wait for it (five of them, then the number), and it is closed when all of it can be read again. Since when it
+  stands is kept beside the switch (`state/board/rounds-switch.json`, `unread`).
+- **The question is a choice** (`lib/work/rounds-choice.ts`, `rounds-answers.ts`). "Go on" (or "Try again") ends the wait and the planner looks at the
+  task as at any other; "Leave it" holds for this version of the plan: its ferret can still start the rounds by hand. "Go on" and "Start" start ferrets, so they count only from a device that may, and never with the
+  computer's own key. The questions of a version are numbered: an answer that arrives twice counts once. A "Try again" was asked about the start, so it answers no stop of the ferret. A
+  ferret the owner or the Warden stopped (or nobody can tell) is never offered "Go on": it is **Start**, the owner's own press, which starts the ferret, and the rounds follow; where a press cannot count it is "I start it myself". What is asked, and a fixed code for the trouble, is part of the
+  question's key: another trouble closes the old question and asks a new one, and the same one with another amount or time in its words does not. One the owner closed
+  without a pick ("Got it", a dismissal) stays closed, whatever a ferret writes on the task: only the owner's own act on the task brings it back, or a new trouble, and a new stop is one. A question of an older version, of a version that had its run (by hand too), of a task that is over, or one left when
+  the switch went off is closed by the next look. A ferret that is gone cannot go on: that item
+  only says so ("Got it"), and the task keeps saying why it waits. The board's own question does not hold the rounds back.
+- **A stopped lead** (`lead-resume.ts`) is resumed, the same ferret, once for each yes (and once more for each "Go on"), when it finished (`fy signal done`), crashed, or another ferret, the daemon or a restart ended it: the
+  ordinary case, and nobody is asked. Out of its
+  login's budget or signed out: it waits. Stopped by the owner, by the Warden or by nobody knows whom, left in its own terminal, or not resumable: ONE question, never a new ferret.
+
+- **A deadline that passes** stops the task's rounds in `rounds` as in `on`. In `rounds` no ferret that holds a task is stopped for it.
+- **Who tells the lead.** The words after a yes say the board starts the rounds only when it does so on this very yes (`whoGoesOn`); otherwise the lead
+  is told to go on, as before. After a yes from a device that may not start ferrets it is told that too, so it waits for no start that never comes.
+
+**Declared gaps.** In `on`, rounds take their places before helpers whatever the priority. The Warden's reason for a stop is not readable here, so a Warden stop is always asked about.
+A switch turned off and on again between two looks (or while the daemon is down) reads as never off. An older build cannot read a task that holds
+`work.selfStart` or a `rounds` order: it sets the task aside; nothing writes either while it is off in the code.
+
+**Who is told to go on.** After a yes the task's ferret hears "the board starts it" only when the start rule will agree: the yes is newer than the KEPT time of the switch, and no
+tasks stand under it. OPEN, and a must of the change that turns the
+switch on: when the owner turns it off while approved tasks wait, the answer to that press names them in one list. Until then only the tasks say why they wait.
+
+**Before it goes on.** Asks passes on whether the answering device may start ferrets (`mayStartFerrets`); while Gate does not tell Asks what a device
+may do, that is not known for any device, and then no yes from a device starts anything by itself.
 
 ## Work units (Work wiring W2)
 

@@ -30,6 +30,8 @@ export interface OpenTaskAsk {
 export interface TaskAskReader {
   /** Every open ask a ferret raised about a card, one entry per card it names (`AsksApi.snapshots`). */
   mentioned(): Promise<readonly OpenTaskAsk[]>;
+  /** Every open agenda item that asks something and links tasks, one entry for each task. Absent: such items cannot be read. */
+  linked?(): Promise<readonly OpenTaskAsk[]>;
 }
 
 /** What one read of Asks yielded. Only a read that fully succeeded is kept. */
@@ -58,6 +60,9 @@ const tasksByAskOf = (items: readonly OpenTaskAsk[]): ReadonlyMap<string, readon
 export class TaskAskLinks implements TaskAskLinkSource {
   /** Bumped by every Asks change, so a read that began before one is never kept as the answer after it. */
   private generation = 0;
+  private keptLinked:
+    | { readonly generation: number; readonly read: Promise<readonly OpenTaskAsk[] | undefined> }
+    | undefined;
   private kept: { readonly generation: number; readonly reads: Promise<AskReads> } | undefined;
 
   constructor(
@@ -69,6 +74,7 @@ export class TaskAskLinks implements TaskAskLinkSource {
   invalidate(): void {
     this.generation += 1;
     this.kept = undefined;
+    this.keptLinked = undefined;
   }
 
   async asksFor(tasks: readonly Task[], signal?: AbortSignal): Promise<ReadonlyMap<TaskId, TaskAsks>> {
@@ -101,6 +107,43 @@ export class TaskAskLinks implements TaskAskLinkSource {
       if (tasks !== undefined) wanted.set(key, tasks);
     }
     return wanted;
+  }
+
+  /**
+   * How many open asks a task carries, the agenda items that link it among them; `undefined` when they could not all be read, so nobody
+   * takes a partial read for none. A read that Asks changed under is made again. `own`: the asks that do not count, looked up only when
+   * there are any at all.
+   */
+  async openOn(task: TaskId, own: () => Promise<ReadonlySet<string>>): Promise<number | undefined> {
+    for (let look = 0; look < 3; look += 1) {
+      const { generation } = this;
+      const [{ mentions, complete }, linked] = [await this.reads(), await this.linkedItems()];
+      if (!complete || linked === undefined) return undefined;
+      const open = new Map(
+        [...mentions, ...linked]
+          .filter(item => item.notice !== true && item.cardId === task)
+          .map(item => [askKey(item), item.id] as const),
+      );
+      const except = open.size === 0 ? undefined : await own();
+      if (generation !== this.generation) continue;
+      return [...open.values()].filter(id => except?.has(id) !== true).length;
+    }
+    return undefined;
+  }
+
+  /** The open agenda items that link tasks, kept until Asks changes like the read below. */
+  private linkedItems(): Promise<readonly OpenTaskAsk[] | undefined> {
+    const { generation } = this;
+    if (this.keptLinked?.generation === generation) return this.keptLinked.read;
+    const read = this.read(async () => {
+      if (this.asks.linked === undefined) throw new Error('agenda items are not read here');
+      return await this.asks.linked();
+    });
+    this.keptLinked = { generation, read };
+    void read.then(items => {
+      if (items === undefined && this.keptLinked?.read === read) this.keptLinked = undefined;
+    });
+    return read;
   }
 
   /** The kept read of Asks, or a new one every derivation in flight shares. A read that failed is not kept. */

@@ -54,7 +54,24 @@ const askIdOf = (id: string): AskId | undefined => {
  * (GAP: an ask names one task; v1's `relatedTasks` extras after a merge are not read.)
  */
 export class AsksTaskAskReader implements TaskAskReader {
-  constructor(private readonly asks: Pick<AsksApiV2, 'find'>) {}
+  constructor(private readonly asks: Pick<AsksApiV2, 'find' | 'readAgenda'>) {}
+
+  /** An item that only informs (`got-it`, `later`) asks nothing. One that was closed since the list was read is no open question. */
+  async linked(): Promise<readonly OpenTaskAsk[]> {
+    const found: OpenTaskAsk[] = [];
+    for (const row of await allRows(this.asks, { in: 'machine', state: ['open'] })) {
+      if (row.type !== 'agenda') continue;
+      if (this.asks.readAgenda === undefined) throw new Error('this build cannot read an agenda item');
+      const item = await this.asks.readAgenda(row.id);
+      // An open item nobody can read may ask about any task: "none" would be a guess.
+      if (item === undefined) throw new Error(`agenda item ${row.ref} is open and could not be read`);
+      if (item.state !== 'open') continue;
+      if (item.action.type === 'got-it' || item.action.type === 'later') continue;
+      for (const task of item.agenda.links.tasks)
+        found.push({ ferret: row.from ?? '', id: row.id, cardId: task as TaskId });
+    }
+    return found;
+  }
 
   async mentioned(): Promise<readonly OpenTaskAsk[]> {
     const rows = await allRows(this.asks, { in: 'machine', state: ['open'] });

@@ -24,6 +24,8 @@ export interface PendingAnswer {
   readonly answer: AnswerInput;
   /** The WHOLE etag the reply was read at (the agenda's id and its version). */
   readonly etag: string;
+  /** Whether the answering device could start ferrets when it answered (absent = not known); carried to every `apply` and to the recorded act. */
+  readonly mayStartFerrets?: boolean;
 }
 
 export const pendingOf = (stored: string | null): PendingAnswer | undefined =>

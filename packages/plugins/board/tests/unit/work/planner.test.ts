@@ -223,7 +223,7 @@ describe('one capacity rule keyed by the active runs (the helper, the builder or
     expect(none.plan?.assign).toEqual([{ card: 'F1', to: 'helper' }]);
   });
 
-  test('with dispatch OFF the plan is a plain reading as before dispatch existed: no taker is asked, nothing is reserved, an unheld make is assigned, an emergency names its victim', async () => {
+  test('with dispatch OFF the plan is a plain reading as before dispatch existed: a taker is asked only whose rounds go on, nothing is reserved, an unheld make is assigned, an emergency names its victim', async () => {
     const seen: string[][] = [];
     const base = {
       startFerrets: async (tasks: readonly string[]) => (seen.push([...tasks]), new Map<string, number>([['F12', 3]])),
@@ -239,7 +239,7 @@ describe('one capacity rule keyed by the active runs (the helper, the builder or
     );
     off.set.live.add('h-1');
     const report = await off.planner.preview();
-    expect(seen).toEqual([]);
+    expect(seen).toEqual([['F12', 'F13']]);
     expect(report.dispatchMode).toBe('off');
     expect(report.plan?.assign.map(each => each.card)).toEqual(['F14', 'F13']);
     expect(report.plan?.stalled).toEqual([]);
@@ -266,6 +266,26 @@ describe('one capacity rule keyed by the active runs (the helper, the builder or
     expect(report.problem).toContain('start weights unknown');
     expect(report.problem).toContain('the runs store is down');
   });
+});
+
+test('with dispatch off, runs that cannot be read stall and resume nothing, and the log says it once', async () => {
+  const down = {
+    dispatching: true,
+    startFerrets: async () => {
+      throw new Error('the runs store is down');
+    },
+  };
+  const r = rig(
+    [named('F1', { kind: 'make' }), named('F2'), named('F3', { stage: 'stalled', resumeTo: 'work' })],
+    { dispatch: 'off', capacity: { defaultProject: { maxRunning: 1 } } },
+    down,
+  );
+  for (let tick = 0; tick < 3; tick += 1) {
+    const report = await r.planner.tick();
+    expect([report.stalled, report.resumed]).toEqual([[], []]);
+  }
+  expect([stageOf(r, 'F1'), stageOf(r, 'F2'), stageOf(r, 'F3')]).toEqual(['work', 'work', 'stalled']);
+  expect(r.warnings.filter(each => each.includes('the runs store is down'))).toHaveLength(1);
 });
 
 describe('over capacity: stalled, not failed', () => {

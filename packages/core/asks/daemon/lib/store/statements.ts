@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Statement } from '@ferretry/kernel/worker-db';
 import type { AnswerInput, RaiseParsed } from '../../../contract/v2/index.ts';
-import { summaryOf } from './rows.ts';
+import { MAY_START_PREFIX, summaryOf } from './rows.ts';
 
 /** At most this many OPEN asks per ferret (v4's `MAX_AGENDA_PER_SESSION`), enforced in the same statement as the insert. */
 export const MAX_OPEN_PER_FERRET = 20;
@@ -251,6 +251,8 @@ export interface NewAct {
   readonly by: string;
   readonly answer: AnswerInput;
   readonly at: string;
+  /** Whether the answering device could start ferrets (absent = not known): kept beside the act in `counters`, never inside its JSON. */
+  readonly mayStartFerrets?: boolean;
 }
 
 /** The act joins the feed in the machine-wide owner order, which is read and advanced inside the same transaction. */
@@ -271,6 +273,15 @@ export const insertAct = (act: NewAct): Statement[] => [
     expectChanges: 1,
   },
   { sql: "UPDATE counters SET value = value + 1 WHERE name = 'owner-seq'", params: [], expectChanges: 1 },
+  ...(act.mayStartFerrets === undefined
+    ? []
+    : [
+        {
+          sql: 'INSERT INTO counters (name, value) VALUES (?, ?)',
+          params: [`${MAY_START_PREFIX}${act.answerId}`, act.mayStartFerrets ? 1 : 0],
+          expectChanges: 1,
+        },
+      ]),
 ];
 
 export const insertMessage = (askId: number, who: string, text: string, at: string): Statement => ({

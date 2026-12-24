@@ -1,5 +1,5 @@
 import { ApiError, type ApiResponse, type CallContext, decodeParameter, jsonResponse } from '@ferretry/kernel/contract';
-import { CAPABILITIES, callerIsAgent, parseActor } from '@ferretry/core-gate/contract';
+import { callerIsAgent, deviceMayStartFerrets, parseActor } from '@ferretry/core-gate/contract';
 import type { ZodType } from 'zod';
 import { BoardError, BoardUnavailableError, type BoardCaller } from '../lib/board/index.ts';
 import { BoardSwitchUnavailableError } from '../lib/projects/index.ts';
@@ -41,11 +41,11 @@ export async function parseBody<T>(call: Pick<CallContext, 'request'>, schema: Z
 }
 
 /**
- * Whether a governed device holds `fleet.configure`, the capability that starts ferrets (as `POST /v1/rounds/:task/start` asks). A caller Gate does
- * not govern, or one whose governance is not known, is recorded as before: only a device PROVED to lack it is marked (Work E6h item 6).
+ * Whether a governed device holds `fleet.configure`, the capability that starts ferrets (as `POST /v1/rounds/:task/start` asks): the rule is Gate's
+ * ({@link deviceMayStartFerrets}), shared with Asks. A caller Gate does not govern, or one whose governance is not known, is recorded as before: only
+ * a device PROVED to lack it is marked (Work E6h item 6).
  */
-const mayStartFerrets = (governance: CallContext['governance']): boolean =>
-  governance?.governed !== true || governance.decide({ capability: CAPABILITIES.fleet, axis: 'configure' }).allowed;
+const mayStartFerrets = (governance: CallContext['governance']): boolean => deviceMayStartFerrets(governance) ?? true;
 
 /**
  * Who is writing, from the SERVER-DERIVED actor and credential, never from the body.

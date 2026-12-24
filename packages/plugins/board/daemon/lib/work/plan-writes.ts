@@ -12,6 +12,7 @@ import {
 import { withEvent } from '../board/task-actions.ts';
 import { pastDeadline } from './deadline.ts';
 import { isOpen, keyOf, nextIntentId } from './intent.ts';
+import { roundsKeyOf } from './rounds-start.ts';
 import type { WorkTask } from './to-scheduler.ts';
 
 /** What a stage write stores and why it says so. `null`: the task already stands there. */
@@ -63,12 +64,30 @@ export interface IntentSpec {
   readonly config: string;
 }
 
+/** The order to start the rounds of one version of a task's plan: the key is the version's own, so the same start is the same run. */
+export interface RoundsSpec {
+  readonly kind: 'rounds';
+  readonly version: number;
+  readonly config: string;
+}
+
+/** The tries an order that only waited for a time takes along: a wait between them gives no five new ones. */
+const triesOf = (last: WorkBlock['intent'], version: number): number =>
+  last?.kind === 'rounds' &&
+  last.version === version &&
+  last.outcome?.kind === 'refused' &&
+  last.outcome.code === 'rounds-later'
+    ? last.attempt
+    : 0;
+
 /**
  * The write of a new intent, from the row as it is read at write time: it needs the task at `work`, not dropped, not past its deadline and
  * holding no OPEN intent (at most one per task: the next id is never a reuse). It stores nothing else, so nothing a person reads changes.
  */
-export const intentWrite = (task: WorkTask, spec: IntentSpec, now: string): PlanWrite => {
+export const intentWrite = (task: WorkTask, spec: IntentSpec | RoundsSpec, now: string): PlanWrite => {
   const { work } = task;
+  if (spec.kind === 'rounds' && (work.spec?.version !== spec.version || work.spec.approved?.via !== 'owner'))
+    return { kind: 'refused', why: 'its plan changed since the start was decided' };
   if (task.dropped !== null) return { kind: 'refused', why: 'it was dropped' };
   if (work.stage !== 'work') return { kind: 'refused', why: `it is at ${work.stage} now, not at work` };
   if (isOpen(work.intent)) return { kind: 'refused', why: 'it already holds an open intent' };
@@ -84,10 +103,14 @@ export const intentWrite = (task: WorkTask, spec: IntentSpec, now: string): Plan
         intent: {
           id,
           kind: spec.kind,
-          key: keyOf(spec.kind, task.id, id),
-          ...(spec.ferret === undefined ? {} : { ferret: spec.ferret }),
+          ...(spec.kind === 'rounds'
+            ? { key: roundsKeyOf(task.id, spec.version), version: spec.version }
+            : {
+                key: keyOf(spec.kind, task.id, id),
+                ...(spec.ferret === undefined ? {} : { ferret: spec.ferret }),
+              }),
           config: spec.config,
-          attempt: 0,
+          attempt: spec.kind === 'rounds' ? triesOf(work.intent, spec.version) : 0,
         },
       },
     },

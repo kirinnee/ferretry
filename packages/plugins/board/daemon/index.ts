@@ -9,20 +9,13 @@ import {
   BoardProjectIdSchema,
   CardMoved,
   CardMoving,
-  RoundRoles,
-  WorkDispatch,
-  type TaskRef,
   TaskProgressToolInputSchema,
   type TaskView,
 } from '../contract/index.ts';
-import type { BoardConfig, TaskId } from '../contract/index.ts';
+import type { BoardConfig } from '../contract/index.ts';
 import manifest from '../manifest.ts';
-import { boardArchiveKeeps } from './adapters/archive-keeps.ts';
 import { BOARD_DB_WORKER_URL } from './adapters/store/lazy-db.ts';
-import { boardLaunchParts } from './launch-wiring.ts';
-import { BoardReferenceCatalog } from './adapters/reference-catalog.ts';
-import { boardAgendaContext } from './adapters/agenda-context.ts';
-import { assemble, type BoardDefs, machineIdOf } from './wiring.ts';
+import { assemble, type BoardDefs } from './wiring.ts';
 import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS, cardWaits } from './lib/board/index.ts';
 import { boardRoutes } from './routes/board.ts';
 import { topicRoutes } from './routes/topics.ts';
@@ -30,20 +23,13 @@ import { workRoutes, workSubsystem } from './routes/work.ts';
 import { findRoutes } from './routes/find.ts';
 import { workPlanRoutes } from './routes/work-plan.ts';
 import { workUnitsRoutes } from './routes/work-units.ts';
-import { WorkUnitsRead } from './lib/work/units-read.ts';
 import { workTrainsRoutes } from './routes/work-trains.ts';
-import { WorkTrainsRead } from './lib/work/trains-read.ts';
-import { workJoinRead } from './work-join-wiring.ts';
 import { workJoinRoutes } from './routes/work-join.ts';
-import { WORK_PLAN_INTERVAL_MS, WORK_PLAN_JOB } from './lib/work/plan-job.ts';
-import { HandOverSender } from './adapters/hand-over-send.ts';
-import { ConversationMessages } from './adapters/messages.ts';
-import { boardTell, workPlanner } from './work-wiring.ts';
-import { dispatchLine } from './lib/work/reconciler.ts';
-import { KickGate } from './lib/work/kick-gate.ts';
 import { projectHistoryRoutes } from './routes/project-history.ts';
 import { boardProjectRoutes } from './routes/projects.ts';
+import { boardHooks, boardSubscribers } from './hooks-wiring.ts';
 import { projectNeeds } from './project-needs-wiring.ts';
+import { buildWorkReadings } from './work-routes-wiring.ts';
 import { reraiseBoardError } from './routes/http.ts';
 
 const stateOf = (name: string): StateFileDef =>
@@ -84,6 +70,8 @@ export default implementDaemon(manifest, {
       boards: stateOf('boards') as BoardDefs['boards'],
       sweep: stateOf('sweep') as BoardDefs['sweep'],
       answers: stateOf('answers') as BoardDefs['answers'],
+      roundsSwitch: stateOf('rounds-switch') as BoardDefs['roundsSwitch'],
+      heldLines: stateOf('held-lines') as BoardDefs['heldLines'],
       config: manifest.data.config[0] as unknown as ConfigFileDef<BoardConfig>,
     };
     // The planner is built after the world (it reads its store); a write before then has nothing to wake.
@@ -152,68 +140,9 @@ export default implementDaemon(manifest, {
       work: world.outcomes.port(settle),
     };
 
-    // ── the planner: who would run, and who waits or failed (E5: it starts nothing) ─────────────────────────────
-    const planner = workPlanner(
-      {
-        kernel,
-        store: world.store,
-        ferrets: ctx.needs.ferrets,
-        machineId: () => machineIdOf(kernel),
-        config: () => kernel.config.file(defs.config),
-        usage: () => ctx.uses.usage.current(),
-        projects: () => ctx.uses.projects.current(),
-        // Loops (the round runner) contributes the live round ferrets through Board's own hook `board.round-roles`; Board never imports it.
-        roundRoles: () => ctx.hooks.contributions(RoundRoles).map(contribution => contribution.item),
-        zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      },
-      {
-        ferrets: ctx.needs.ferrets,
-        focus: async (ferret, task) => {
-          await world.focus.setFocus(ferret, { id: task.id } as TaskRef, task.title, { anchor: true });
-        },
-        tell: boardTell(
-          new ConversationMessages(() => ctx.uses.conversation.current(), ctx.needs.ferrets, world.helpers, {
-            warn: message => kernel.log.warn(message),
-          }),
-        ),
-        // A unit's next step goes straight to its agent as one durable send, read back from the Mailbox's own ledger (E6h item 7).
-        handOver: new HandOverSender(() => ctx.uses.conversation.current(), {
-          warn: message => kernel.log.warn(message),
-        }),
-        // Loops (the round runner, the watch timer) contributes the takers of the orders for work no single ferret holds.
-        takers: () => ctx.hooks.contributions(WorkDispatch).map(contribution => contribution.item),
-        bin: 'fy',
-      },
-    );
-    // A burst of board writes and ferret changes is ONE run of the job, a moment later: never one run each, back to back.
-    const gate = new KickGate({
-      kick: () => kernel.jobs.kick(WORK_PLAN_JOB),
-      sleep: async (ms, signal) => await kernel.clock.sleep(milliseconds(ms), signal),
-      onError: error => kernel.log.warn(`the planner kick failed: ${String(error)}`),
-    });
-    kernel.lifecycle.onStop(() => gate.stop());
-    kickPlanner = () => gate.request();
-    // ── the work units: which tasks one agent builds on one branch (W2: a reading) ─────────────────────────────
-    const units = new WorkUnitsRead({
-      store: world.store,
-      now: () => kernel.clock.now() as string,
-    });
-    // ── the merge trains: which ready units merge together (W3: a reading) ───────────────────────────────────
-    const trains = new WorkTrainsRead({
-      store: world.store,
-      projects: world.projectBoards,
-      machineId: () => machineIdOf(kernel),
-      now: () => kernel.clock.now() as string,
-    });
-    const join = workJoinRead({
-      roundRoles: () => ctx.hooks.contributions(RoundRoles).map(contribution => contribution.item),
-      standing: (caller, task) => world.service.standing(caller, task),
-      store: world.store,
-      projects: world.projectBoards,
-      machineId: () => machineIdOf(kernel),
-      running: async () => new Set((await ctx.needs.ferrets.list({ live: true })).map(ferret => ferret.id as string)),
-      now: () => kernel.clock.now() as string,
-    });
+    // ── the planner, the work units, the merge trains and the join read (E5: the planner starts nothing) ─────────
+    const work = buildWorkReadings({ ctx, world, config: defs.config, roundsSwitch: defs.roundsSwitch });
+    kickPlanner = work.kick;
 
     // ── jobs: the sweep, the answers' drain, the GitHub watch ─────────────────────────────────────────────────
     kernel.jobs.add({
@@ -232,14 +161,7 @@ export default implementDaemon(manifest, {
         world.kickSearchIndex();
       },
     });
-    kernel.jobs.add({
-      id: WORK_PLAN_JOB,
-      schedule: { every: milliseconds(WORK_PLAN_INTERVAL_MS) },
-      run: async () => {
-        const line = dispatchLine((await planner.tick()).dispatch);
-        if (line !== undefined) kernel.log.info(line);
-      },
-    });
+    kernel.jobs.add(work.planJob);
     kernel.jobs.add({
       id: 'board-answers',
       schedule: { onceAfterStart: true },
@@ -288,65 +210,26 @@ export default implementDaemon(manifest, {
         ...topicRoutes(world.topics),
         ...projectHistoryRoutes({ page: query => world.projectHistory.page(query) }),
         ...projects,
-        ...workPlanRoutes(planner),
-        ...workUnitsRoutes(units),
-        ...workTrainsRoutes(trains),
-        ...workJoinRoutes(join),
+        ...workPlanRoutes(work.planner),
+        ...workUnitsRoutes(work.units),
+        ...workTrainsRoutes(work.trains),
+        ...workJoinRoutes(work.join),
       },
       tools: {
         task_progress: writeProgress,
       },
       provides: { board: api },
-      hooks: {
-        'start.decide': async input => await world.startDecide(input),
-        'agenda.context:board': boardAgendaContext({ focusOf: async ferret => await world.focus.focusOf(ferret) }),
-        // What still runs on a topic, asked of Board when Asks decides whether to archive it (`topic.activity`).
-        'topic.activity:board': world.topicHooks.activity,
-        'sitrep.lines': () => [{ id: 'board', order: 50, item: { lines: async ferret => await world.lines(ferret) } }],
-        // Board's tasks are work Conversation's search finds (`fy search`, `search_work`).
-        // read-scoped: none — Board hands over its tasks raw; Conversation scrubs every text through the read-scoped redaction before it indexes or shows it
-        'search.sources': () => [{ id: 'board', item: world.workSource }],
-        // The `&` menu of a ferret's composer (reference.catalog): the ferret's tasks. Read-scoped: none — Conversation masks the answer.
-        'reference.catalog:&': new BoardReferenceCatalog(service),
-        // The session archive (Ferrets): every task's owner, assignee, drop and lane category, read afresh each pass.
-        // Off until the owner names an age; a read that fails keeps every ferret live.
-        'session.archive-keeps': () => [{ id: 'board', item: boardArchiveKeeps(service) }],
-        // What a launch's compaction texts say of the ferret's task (core's frame, Board's words), only while Board is on.
-        'launch.parts': () => boardLaunchParts(kernel, stateOf('planning-skill')),
-        // A turn ended (Conversation): the turn-end check.
-        'turn.ended': async payload => {
-          await world.turnEnded(payload.ferret);
-        },
-        // Ferrets: a ferret was archived (its steps go with it), started (its task) or said done (noted on that task).
-        'ferret.changed': async payload => {
-          await world.ferretArchived(payload);
-          kickPlanner();
-        },
-        'ferret.started': async payload => {
-          await world.ferretStarted(payload);
-          kickPlanner();
-        },
-        'ferret.done': async payload => await world.ferretDone(payload),
-      },
-      subscribers: {
-        // Anything about the machine's asks changed: the tasks' asks are read once more, then kept until the next change.
-        'asks.v2.changed': () => {
-          world.asksChanged();
-          needsRead.asksChanged();
-        },
-        // A watch started on a task (Loops): the topic the task hangs on is brought back if it was archived.
-        'loops.v1.watch-started': async started => {
-          // Loops names the task by its id as Board wrote it; an id Board does not hold wakes nothing.
-          await world.topicHooks.watchStarted(started.task as TaskId);
-        },
-        'asks.v2.answered': async wake => {
-          if (wake.raiser !== manifest.id) return;
-          // A wake-up is never the truth: the answers feed is read from the board's durable cursor, and every answer past
-          // it (this one, and any recorded while the board was off) goes through the SAME apply as the hook, once by its
-          // answer id; the tasks' asks then follow.
-          await world.drainAnswers();
-        },
-      },
+      hooks: boardHooks({
+        kernel,
+        world,
+        kickPlanner: () => kickPlanner(),
+        planningSkill: stateOf('planning-skill'),
+      }),
+      subscribers: boardSubscribers({
+        world,
+        manifestId: manifest.id,
+        asksChanged: () => needsRead.asksChanged(),
+      }),
     };
   },
 });

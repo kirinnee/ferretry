@@ -19,7 +19,7 @@ import {
 
 const NOW = Date.parse('2026-12-20T10:00:00.000Z');
 const CONFIG = 'cfg-a';
-const intent = (kind: WorkIntent['kind'], over: Partial<WorkIntent> = {}): WorkIntent => ({
+const intent = (kind: Exclude<WorkIntent['kind'], 'rounds'>, over: Partial<WorkIntent> = {}): WorkIntent => ({
   id: 1,
   kind,
   key: keyOf(kind, 'F2', 1),
@@ -53,6 +53,10 @@ describe('the keys: one spelling each, and only the start key carries the schedu
     const base: WorkConfig = { ...DEFAULT_WORK_CONFIG, dispatch: 'on' };
     expect(configDigestOf(base)).toBe(configDigestOf(JSON.parse(JSON.stringify(base)) as WorkConfig));
     expect(configDigestOf({ ...base, dispatch: 'off' })).not.toBe(configDigestOf(base));
+    // how many tasks have rounds at once voids nothing, and an open start of the build before it stays wanted
+    expect(configDigestOf({ ...base, roundsAtOnce: 5 })).toBe(configDigestOf(base));
+    const { roundsAtOnce: _new, ...older } = base;
+    expect(configDigestOf(older as WorkConfig)).toBe(configDigestOf(base));
     expect(
       configDigestOf({ ...base, capacity: { ...base.capacity, machine: { ...base.capacity.machine, maxRunning: 0 } } }),
     ).not.toBe(configDigestOf(base));

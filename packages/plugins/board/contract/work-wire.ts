@@ -14,7 +14,9 @@ import { DiscoveryOutcomeSchema, TrackedAssumptionsSchema } from './work/discove
 import { WorkCardIdSchema, WorkKindSchema } from './work/kinds.ts';
 import { CARD_PHASES, CardPhaseSchema, CardStageSchema } from './work/phases.ts';
 import { TriageRecordSchema } from './work/triage.ts';
+import { WorkIntentSchema } from './work-intent.ts';
 import { RoundTripKeySchema, TRIPS_KEPT, WorkOwnerHoldSchema } from './work-round.ts';
+import { WorkSelfStartSchema } from './work-rounds.ts';
 import { NonNegativeIntegerSchema, PositiveIntegerSchema } from '@ferretry/std';
 
 /** The most bytes of a stored spec (Markdown). Every older version is a history event, not kept here. */
@@ -128,48 +130,6 @@ export type WorkProof = z.infer<typeof WorkProofSchema>;
 export const WorkOriginSchema = z.strictObject({ kind: z.enum(['mitigation', 'scoping']), of: WorkCardIdSchema });
 export type WorkOrigin = z.infer<typeof WorkOriginSchema>;
 
-/** What a dispatcher intent does: launch a helper, hand a unit's next step to its idle agent, hand a parent to its lead, or stop what a failed task still holds. */
-export const WorkIntentKindSchema = z.enum(['start', 'continue', 'lead', 'stop']);
-export type WorkIntentKind = z.infer<typeof WorkIntentKindSchema>;
-
-/** The fact a refusal waits on: it is read as a wait that takes no place until THAT fact changes (or the config digest moves). */
-export const WorkRefusalCodeSchema = z.enum(['no-lead', 'no-folder', 'no-authority', 'start-refused']);
-export type WorkRefusalCode = z.infer<typeof WorkRefusalCodeSchema>;
-
-/** How an intent ended. A terminal outcome is never reopened: the next intent has the next id. */
-export const WorkIntentOutcomeSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('done') }),
-  z.strictObject({ kind: z.literal('cancelled'), why: z.string().min(1) }),
-  z.strictObject({ kind: z.literal('gave-up'), why: z.string().min(1) }),
-  /** `after` is the seq of the last history event when the refusal was written: a later move by a person clears it. */
-  z.strictObject({
-    kind: z.literal('refused'),
-    code: WorkRefusalCodeSchema,
-    why: z.string().min(1),
-    after: NonNegativeIntegerSchema,
-  }),
-]);
-export type WorkIntentOutcome = z.infer<typeof WorkIntentOutcomeSchema>;
-
-/**
- * ONE durable per-task intent: what the dispatcher has decided to do, committed in the planner's own revision-guarded write (or the
- * deadline sweep's fail), against the config it read. `key` is the one identity of every effect it makes (the start's request id, the
- * hand-over's send id); `ferret` is the carrier, lead or holder it concerns; `attempt` and `nextAt` only pace the reconciler (the
- * Mailbox owns a send's own attempts). No other row names an effect.
- */
-export const WorkIntentSchema = z.strictObject({
-  id: NonNegativeIntegerSchema,
-  kind: WorkIntentKindSchema,
-  key: z.string().min(1),
-  ferret: z.string().min(1).optional(),
-  /** The digest of the work config (the switch and the caps) the decision read: a moved digest cancels the intent. */
-  config: z.string().min(1),
-  attempt: NonNegativeIntegerSchema,
-  nextAt: BoardInstantSchema.optional(),
-  outcome: WorkIntentOutcomeSchema.optional(),
-});
-export type WorkIntent = z.infer<typeof WorkIntentSchema>;
-
 export const WorkBlockSchema = z
   .strictObject({
     kind: WorkKindSchema,
@@ -240,6 +200,7 @@ export const WorkBlockSchema = z
      * including evicted keys. Written only by the round outcome.
      */
     roundTrips: z.array(RoundTripKeySchema).max(TRIPS_KEPT).optional(),
+    selfStart: WorkSelfStartSchema.optional(),
     intent: WorkIntentSchema.optional(),
   })
   .superRefine((work, context) => {

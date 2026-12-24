@@ -125,6 +125,8 @@ export interface SpecEffects {
 /** What the owner decided about a plan, for the line the task's lead is told. */
 export interface SpecTold {
   readonly verb: 'approve' | 'change' | 'park';
+  /** Whether the device it came from may start ferrets, or nobody knows: one that may not starts none by its answer. */
+  readonly wakes: boolean;
   readonly task: Task;
   readonly version: number;
   /** His words of a change, whole (the note on the task is cut at 2,000 characters; the lead is not). */
@@ -191,6 +193,9 @@ const nodeOf = (root: Task, task: Task): TreeNode => ({
 
 /** The work block without what a change of mind voids: the approval, a live proof, and where it would resume. */
 const voided = ({ proof: _p, resumeTo: _r, ...rest }: WorkBlock): WorkBlock => rest;
+
+const mayWake = (caller: BoardCaller): boolean =>
+  caller.kind !== 'owner' || caller.via !== 'limited-device' || caller.rightsUnknown === true;
 
 export class SpecService {
   constructor(
@@ -276,6 +281,7 @@ export class SpecService {
           : undefined;
       await this.effects.told?.({
         verb: 'approve',
+        wakes: mayWake(caller),
         task: done.task,
         version: done.version,
         ...(waitsFor === undefined ? {} : { waitsFor }),
@@ -460,6 +466,7 @@ export class SpecService {
     await this.asks.withdraw(specEntry(done.task.id, request.version), 'changes-asked').catch(() => undefined);
     await this.effects.told?.({
       verb: 'change',
+      wakes: mayWake(caller),
       task: done.task,
       version: request.version,
       words: request.text ?? '',
@@ -491,7 +498,13 @@ export class SpecService {
     });
     // The owner said not now: the question was answered, and the Log says what came of it (not now), never "answered".
     await this.asks.withdraw(specEntry(done.task.id, request.version), 'not-now').catch(() => undefined);
-    await this.effects.told?.({ verb: 'park', task: done.task, version: request.version, requestId });
+    await this.effects.told?.({
+      verb: 'park',
+      wakes: mayWake(caller),
+      task: done.task,
+      version: request.version,
+      requestId,
+    });
     return done.response;
   }
 

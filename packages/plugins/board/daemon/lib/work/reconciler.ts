@@ -44,11 +44,13 @@ import {
   type Step,
   START_KEY_PREFIX,
   backoffMs,
+  MAX_ATTEMPTS,
   configDigestOf,
   isOpen,
   nextStep,
 } from './intent.ts';
 import { SCHEDULER_ACTOR } from './plan-writes.ts';
+import type { RoundsOrders } from './rounds-orders.ts';
 import { scheduledBrief, scheduledTitle, leadFailedNote, leadHandOver, unitNextStep } from './start-scheduled.ts';
 import { startAuthorityRefusal } from './start-authority.ts';
 import { isWorkTask, type WorkTask } from './to-scheduler.ts';
@@ -118,6 +120,8 @@ export interface ReconcilerPorts {
     /** READ-ONLY: every start key of the board that starts with `prefix`. */
     readonly reservationsWith: (prefix: string) => Promise<readonly KeyHeld[]>;
   };
+  /** Carries out the orders to start rounds (`rounds-orders.ts`). Absent: none is ever carried out. */
+  readonly rounds?: RoundsOrders;
   /** The hand-over of a unit's next step to its agent (the Mailbox's ledger). Absent: it cannot be delivered, so it waits. */
   readonly handOver?: HandOver;
   /** Says something to a ferret (best effort: never the truth, never a start). */
@@ -198,6 +202,17 @@ class Tally {
   }
 }
 
+/** The order that ends a failed task's rounds or timer. */
+const stopOrder = (task: WorkTask, intent: WorkIntent): WorkOrder => ({
+  action: 'stop',
+  task: task.id,
+  project: task.projectId,
+  as: 'helper',
+  kind: task.work.kind,
+  key: intent.key,
+  why: `${formatTaskRef({ id: task.id })} failed: its deadline passed`,
+});
+
 /** How one step ended: take another from fresh facts, or leave the intent until the next tick. */
 type Went = 'again' | 'stop';
 
@@ -215,6 +230,11 @@ export class Reconciler {
       tally.held = `the open intents could not be read: ${wordsOf(error)}`;
       return tally.report();
     }
+    await this.ports.rounds?.follow().catch((error: unknown) => {
+      this.ports.diagnostics.warn(
+        `the switch of the rounds, or the questions about them, could not be kept: ${wordsOf(error)}`,
+      );
+    });
     for (const row of [...rows].sort((left, right) => left.id.localeCompare(right.id))) {
       if (!isWorkTask(row) || !isOpen(row.work.intent)) continue;
       try {
@@ -238,15 +258,63 @@ export class Reconciler {
       if (task === undefined || !isWorkTask(task)) return;
       const intent = task.work.intent;
       if (!isOpen(intent)) return;
+      if (intent.kind === 'rounds') return await this.orderRounds(task, intent, tally);
+      if (intent.kind === 'stop' && !this.ports.enabled() && this.ports.rounds?.enabled() === true)
+        return await this.endRounds(task, intent, tally);
       const live = await this.ports.live();
-      const facts = await this.factsOf(task, intent, live);
+      const facts = await this.factsOf(task, { ...intent, kind: intent.kind }, live);
       const step = nextStep(intent, facts);
       if ((await this.execute(task, intent, step, facts, live, tally)) === 'stop') return;
     }
   }
 
+  /** An order to start rounds: one step, with this class's own guarded writes. */
+  private async orderRounds(task: WorkTask, intent: WorkIntent, tally: Tally): Promise<void> {
+    const orders = this.ports.rounds;
+    if (orders === undefined) {
+      await this.close(task, intent, { kind: 'cancelled', why: 'the board starts no rounds by itself' }, tally);
+      return;
+    }
+    const open = (current: WorkTask): boolean =>
+      current.work.intent?.id === intent.id && current.work.intent.outcome === undefined;
+    const done = await orders.drive(task, intent, {
+      admit: async () => await this.admit(task, intent, { step: 'launch' }, task.assignee),
+      write: async make => await this.write(task.id, current => (open(current) ? make(current) : undefined)),
+      close: async (outcome, also) => await this.close(task, intent, outcome, tally, also),
+      tried: async () =>
+        !(await this.paced(task, intent)) ? 'moved' : intent.attempt + 1 < MAX_ATTEMPTS ? 'again' : 'last',
+      spent: intent.attempt >= MAX_ATTEMPTS,
+    });
+    if (done === 'started') tally.ordered.push({ task: task.id });
+  }
+
+  /**
+   * The stop a failed make task is owed while the board starts rounds and nothing else: its rounds end, and no ferret that holds a task is
+   * touched. A taker that cannot be reached throws; the try is counted, and it is asked again until its rounds are over.
+   */
+  private async endRounds(task: WorkTask, intent: WorkIntent, tally: Tally): Promise<void> {
+    if (task.work.stage !== 'failed') {
+      await this.close(task, intent, { kind: 'cancelled', why: 'it is not failed any more' }, tally);
+      return;
+    }
+    if (intent.nextAt !== undefined && Date.parse(this.ports.now()) < Date.parse(intent.nextAt)) return;
+    if (!(await this.paced(task, intent))) return;
+    for (const taker of this.ports.takers()) {
+      if (this.ports.rounds?.enabled() !== true) return;
+      if (!WorkOrderAnswerSchema.parse(await taker.dispatch(stopOrder(task, intent))).taken) continue;
+      tally.ordered.push({ task: task.id });
+      tally.freed = true;
+      break;
+    }
+    await this.close(task, intent, { kind: 'done' }, tally);
+  }
+
   /** The fresh facts of one intent: everything `nextStep` reads, and nothing it decides. */
-  private async factsOf(task: WorkTask, intent: WorkIntent, live: ReadonlySet<string>): Promise<Facts> {
+  private async factsOf(
+    task: WorkTask,
+    intent: WorkIntent & { readonly kind: Exclude<WorkIntent['kind'], 'rounds'> },
+    live: ReadonlySet<string>,
+  ): Promise<Facts> {
     const common = {
       now: Date.parse(this.ports.now()),
       switchOn: this.ports.enabled(),
@@ -481,7 +549,8 @@ export class Reconciler {
     if (held === undefined || held.id !== intent.id || held.outcome !== undefined) return false;
     if (holder !== undefined && fresh.assignee !== holder) return false;
     if (intent.kind === 'stop' ? fresh.work.stage !== 'failed' : !this.readyRow(fresh)) return false;
-    return this.ports.enabled() && (intent.kind === 'stop' || configDigestOf(this.ports.work()) === intent.config);
+    const on = intent.kind === 'rounds' ? this.ports.rounds?.enabled() === true : this.ports.enabled();
+    return on && (intent.kind === 'stop' || configDigestOf(this.ports.work()) === intent.config);
   }
 
   /** Records the ferret a launch named in the task's own durable record of what the scheduler launched, while the start's intent is still the open one. */
@@ -667,15 +736,7 @@ export class Reconciler {
     tell: boolean,
   ): Promise<Went> {
     if (!(await this.admit(task, intent, step))) return 'stop';
-    const order: WorkOrder = {
-      action: 'stop',
-      task: task.id,
-      project: task.projectId,
-      as: 'helper',
-      kind: task.work.kind,
-      key: intent.key,
-      why: `${formatTaskRef({ id: task.id })} failed: its deadline passed`,
-    };
+    const order = stopOrder(task, intent);
     const end = async (): Promise<Went> => {
       if (!finish) return 'again';
       // the lead is told only while dispatch is on; a held tell keeps the stop open for the next tick
@@ -757,23 +818,36 @@ export class Reconciler {
 
   // ── writes ────────────────────────────────────────────────────────────────────────────────────────────────────────
   /** Closes the intent with its outcome, in one write, from the row as it is read THERE. A refusal says so on the task, once. */
-  private async close(task: WorkTask, intent: WorkIntent, outcome: WorkIntentOutcome, tally: Tally): Promise<boolean> {
+  private async close(
+    task: WorkTask,
+    intent: WorkIntent,
+    outcome: WorkIntentOutcome,
+    tally: Tally,
+    also: (current: WorkTask) => WorkTask = current => current,
+  ): Promise<boolean> {
     const now = this.ports.now();
-    const noted = outcome.kind !== 'done' && outcome.kind !== 'cancelled';
-    const wrote = await this.write(task.id, current => {
+    // A start that only waits for a time is said in the plan, not on the task: it would write there every few minutes.
+    const later = outcome.kind === 'refused' && outcome.code === 'rounds-later';
+    const noted = outcome.kind !== 'done' && outcome.kind !== 'cancelled' && !later;
+    const wrote = await this.write(task.id, row => {
+      const current = also(row);
       const held = current.work.intent;
       if (held === undefined || held.id !== intent.id || held.outcome !== undefined) return undefined;
-      const base = { ...current, work: { ...current.work, intent: { ...held, outcome } } } as WorkTask;
+      const kept = later ? { ...outcome, after: current.history.at(-1)?.seq ?? 0 } : outcome;
+      const base = { ...current, work: { ...current.work, intent: { ...held, outcome: kept } } } as WorkTask;
       if (!noted) return base;
       const text = outcome.kind === 'refused' ? outcome.why : `${intent.kind} intent given up: ${outcome.why}`;
       const written = withEvent(base, { type: 'note', text }, { now, actor: SCHEDULER_ACTOR }) as WorkTask;
-      // The refusal remembers where the task's history stood, so a later move by a person clears it.
+      // The refusal remembers where the task's history stood (or stood when it was decided, if it says so), so a later move by a person clears it.
       return outcome.kind === 'refused' && written.work.intent !== undefined
         ? ({
             ...written,
             work: {
               ...written.work,
-              intent: { ...written.work.intent, outcome: { ...outcome, after: written.history.at(-1)?.seq ?? 0 } },
+              intent: {
+                ...written.work.intent,
+                outcome: { ...outcome, after: outcome.after > 0 ? outcome.after : (written.history.at(-1)?.seq ?? 0) },
+              },
             },
           } as WorkTask)
         : written;
