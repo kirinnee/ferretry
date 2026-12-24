@@ -67,3 +67,5 @@
 17.5	packages/plugins/runtimes/tests/sit/shell-lock-goes-with-file.sit.test.ts
 # login-ended-go-on (4647): 44.4 s = the whole file alone on a test server, twice (44.5 and 44.2 s, Dec 24, load 11-20): its 5 cases are 19.2 s, the rest is one real daemon (startFreshDaemon) set up until it sees that a login ended. The first GitHub round replaces it.
 44.4	packages/plugins/runtimes/tests/sit/login-ended-go-on.sit.test.ts
+# terminal-question (4726): 7.2 s = its 19 cases alone on a test server (2f28f03001, Dec 24)
+7.2	packages/cli/tests/sit/terminal-question.sit.test.ts
