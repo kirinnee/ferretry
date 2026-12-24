@@ -165,7 +165,7 @@ describe('the stamped page', () => {
     );
     expect(hrefs).toContain('https://github.com/kirinnee/ferretry/tree/rebuild/preview');
     expect(preview).not.toContain('Updates with <code>fy update</code>');
-    expect(preview).toContain('nix profile rollback');
+    expect(preview).not.toContain('nix profile rollback');
     expect(preview).not.toContain('%FY_');
     // A release build keeps main and its own note.
     const release = [...page.matchAll(/href="([^"]*)"/gu)].map(match => match[1] ?? '');
@@ -207,17 +207,35 @@ describe('the stamped page', () => {
     expect(page).toContain('blob/main/INSTALLATION.md"');
   });
 
-  it('tells a preview Nix reader the measured way to update and to go back, and nothing about fy update', () => {
+  it('tells a preview Nix reader to copy the folder first, gives the update line, links the section, promises no rollback', () => {
     const preview = stampGetStarted(source, '5.0.0', undefined);
-    const note = /<p class="note">(To take a newer build[^<]*)<\/p>/u.exec(preview)?.[1] ?? '';
+    const note = /<p class="note">(Before you take a newer build[\s\S]*?)<\/p>/u.exec(preview)?.[1] ?? '';
+    expect(note).not.toBe('');
+    expect(note).toContain('copy your Ferretry folder');
     expect(note).toContain('nix profile upgrade --refresh v5, then fy daemon restart');
-    expect(note).toContain('nix profile rollback, then fy daemon restart');
+    expect(note).not.toMatch(/rollback/iu);
+    expect(note).not.toMatch(/go back, run/iu);
     expect(note).not.toContain('install line again');
     expect(note).not.toContain('fy update');
+    expect(note.split('. ').length).toBeLessThanOrEqual(3);
     // The entry name in the note is the attribute of the install line.
     const entry = /nix profile install \S+#(\w+)/u.exec(commands(preview).join('\n'))?.[1] ?? '';
     expect(entry).not.toBe('');
     expect(note).toContain(`--refresh ${entry},`);
+    // The link goes to the preview branch and its anchor stands as a heading in docs/updating.md.
+    const link = /<a href="([^"]+)">Going back to an older build<\/a>/u.exec(note)?.[1] ?? '';
+    expect(link).toStartWith('https://github.com/kirinnee/ferretry/blob/rebuild/preview/docs/updating.md#');
+    const anchor = link.split('#')[1] ?? '';
+    const headings = readFileSync(join(pluginDir, '../../../docs/updating.md'), 'utf8')
+      .split('\n')
+      .filter(line => /^#{2,4} /u.test(line))
+      .map(line => slug(line.replace(/^#+ /u, '')));
+    expect(headings).toContain(anchor); // a renamed heading turns this red
+  });
+
+  it('keeps the release note as it was', () => {
+    expect(page).toContain('Updates with fy update, no config to edit.');
+    expect(page).not.toContain('copy your Ferretry folder');
   });
 
   it('keeps the plain flake and the default package in a release build', () => {

@@ -196,13 +196,14 @@ names no tunnel, releases the tunnel it held on its first boot and says how to t
 
 ```bash
 fy daemon update --check   # how this host installed Ferretry, the latest release, what updating takes
-fy daemon update           # update the way it was installed, restart, and roll back if it does not come up
+fy daemon update           # update the way it was installed, restart, and roll the programs back if it does not come up
 ```
 
 Homebrew and nix profile installs, and standalone binaries, update themselves: `fy daemon update`
 runs `brew update` then `brew upgrade --cask kirinnee/ferretry/ferretry@5` (the cask it was installed from), or `nix profile upgrade`, restarts the daemon, and checks that the
 new version serves within 30 seconds — rolling back the nix profile or the previous binary when it does
-not. A daemon running from a temporary `nix shell` is offered a switch to a nix profile install, which
+not (that puts back the programs only; to go back later you need a copy of your Ferretry folder, see
+[Going back to an older build](docs/updating.md#going-back-to-an-older-build)). A daemon running from a temporary `nix shell` is offered a switch to a nix profile install, which
 fixes updates for good (`fy daemon update --switch-to-profile`; `fy daemon install` offers the same).
 home-manager, nix-darwin, NixOS and apt/dnf installs are shown the exact steps instead: their version
 is pinned by your own configuration, or needs `sudo`.
