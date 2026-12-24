@@ -449,6 +449,9 @@ jobs:
       skip: ${{ steps.live.outputs.skip }}
       # The id of the production deployment this job approved ("none" before the first deploy): `deploy` reads it again right before the upload.
       deployment: ${{ steps.live.outputs.deployment }}
+      # The commit that must be LIVE once this run is done: this run's own, or (a newer release has overtaken it) the live one, which is never rolled back.
+      # `served-app` checks the live site against this value and nothing else.
+      serves: ${{ steps.live.outputs.serves }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -494,6 +497,10 @@ jobs:
             echo "❌ $*" >&2
             exit 1
           }
+          serves() { # <commit>: the commit that must be live after this run, written on EVERY path that ends green
+            [[ $1 =~ ^[0-9a-f]{40}$ ]] || fail "the commit this run serves ('$1') is not a full commit id"
+            echo "serves=$1" >> "${GITHUB_OUTPUT}"
+          }
           project_file="${RUNNER_TEMP}/pages-project.json"
           work_dir="$(mktemp -d)"
           trap 'rm -rf "${work_dir}"' EXIT
@@ -503,6 +510,7 @@ jobs:
           if [[ "$(jq -c '.result.canonical_deployment' "${project_file}")" == null ]]; then
             echo "the Pages API shows no production deployment of ferretry-v5: this is the first deploy, so nothing is older"
             echo "deployment=none" >> "${GITHUB_OUTPUT}"
+            serves "${AFTER}"
             echo "skip=false" >> "${GITHUB_OUTPUT}"
             exit 0
           fi
@@ -560,13 +568,15 @@ jobs:
           git cat-file -e "${live}^{commit}" 2>/dev/null || fail "the live commit ${live} is not in this checkout's history; refusing to guess whether ${AFTER} goes backwards"
           if [[ ${live} == "${AFTER}" ]]; then
             echo "${AFTER} is already the live production deployment: nothing to upload (this job stays green)"
+            serves "${AFTER}"
             echo "skip=true" >> "${GITHUB_OUTPUT}"
             exit 0
           fi
           if ! git merge-base --is-ancestor "${live}" "${AFTER}"; then
             # The one green case of a release: the live commit itself carries a newer stable tag of this major (a newer release is live already).
             if [[ ${MODE} == release ]] && ./scripts/ci/pwa-live-is-newer-release.sh "${live}" "${TAG}"; then
-              echo "a newer release is live already: nothing to upload (this job stays green)"
+              echo "a newer release is live already: nothing to upload (this job stays green), and it stays live: ${live} is what is checked"
+              serves "${live}"
               echo "skip=true" >> "${GITHUB_OUTPUT}"
               exit 0
             fi
@@ -576,6 +586,7 @@ jobs:
             fail "this run's sequence ${SEQUENCE} does not exceed the live signed sequence ${live_sequence}; installed copies would refuse it"
           fi
           echo "${AFTER} descends from the live ${live} and its sequence ${SEQUENCE} exceeds ${live_sequence}: deploying it"
+          serves "${AFTER}"
           echo "skip=false" >> "${GITHUB_OUTPUT}"
       # The bytes `deploy` uploads are exactly the ones proved above: signed list included, nothing else downloaded.
       # Uploaded under a name only this step can create in this attempt: a build that pre-uploaded the same name makes
@@ -819,10 +830,10 @@ jobs:
   served-app:
     timeout-minutes: 15
     name: The served app is the signed release
-    needs: [gate, deploy]
+    needs: [gate, verify, deploy]
     # A status function again (see `verify`): `public-build` or `wait-release` is skipped on one of the two ways in, and without it this job would be
     # SKIPPED and nobody would check the served app. It runs only after a deploy that SUCCEEDED: a failed, refused or skipped one leaves it off.
-    if: (github.ref == 'refs/heads/rebuild/preview' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-'))) && needs.gate.outputs.deploy == 'true' && !failure() && !cancelled() && needs.gate.result == 'success' && needs.deploy.result == 'success'
+    if: (github.ref == 'refs/heads/rebuild/preview' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-'))) && needs.gate.outputs.deploy == 'true' && !failure() && !cancelled() && needs.gate.result == 'success' && needs.verify.result == 'success' && needs.deploy.result == 'success'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -830,15 +841,23 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
+      # The commit to expect is `verify`'s `serves`: this run's own, or the live one when a newer release overtook this run (then nothing was uploaded
+      # and the newer app stays). Never GITHUB_SHA here. Empty or odd = red.
       - name: Check every accepted address
+        env:
+          SERVES: ${{ needs.verify.outputs.serves }}
         run: |
           set -euo pipefail
+          [[ ${SERVES} =~ ^[0-9a-f]{40}$ ]] || {
+            echo "❌ verify handed on no commit to expect ('${SERVES}'): refusing to guess what must be live" >&2
+            exit 1
+          }
           origins="$(./scripts/ci/hosted-app-origin.sh --accepted)"
           while IFS= read -r origin; do
             # A fresh deploy takes a moment to reach every edge: three tries, a minute apart.
             ok=0
             for _ in 1 2 3; do
-              ./scripts/ci/check-served-app.sh "${origin}" --commit "${GITHUB_SHA}" && ok=1 && break
+              ./scripts/ci/check-served-app.sh "${origin}" --commit "${SERVES}" && ok=1 && break
               sleep 60
             done
             [ "${ok}" = 1 ] || exit 1

@@ -357,6 +357,22 @@ if [[ -f ${preview} ]]; then
                and ((.value.needs // []) | if type == "string" then [.] else . end | all(. as $n | $if | contains("needs.\($n).result == '"'"'success'"'"'")))) | not)
         | .key] == []' >/dev/null ||
     fail "${preview}: every job with a skippable job in its ancestry must have !failure() && !cancelled() and each direct need's result == 'success' in its if (GitHub skips it otherwise, green): $(json "${preview}" | jq -r '. as $w | def anc($j): (($w.jobs[$j].needs // []) | if type == "string" then [.] else . end) as $n | ($n + ($n | map(anc(.)) | add // [])) | unique; ([$w.jobs | to_entries[] | select((.value.if // "") | contains("needs.gate.outputs.mode ==")) | .key]) as $s | [$w.jobs | to_entries[] | select(.key != "gate" and .key != "outcome") | select(anc(.key) | any(. as $a | $s | index($a) != null)) | select(((.value.if // "") as $if | (($if | contains("!failure()")) and ($if | contains("!cancelled()")) and ((.value.needs // []) | if type == "string" then [.] else . end | all(. as $n | $if | contains("needs.\($n).result == '"'"'success'"'"'")))) | not)) | .key] | join(", ")')"
+  # served-app EXPECTS the commit `verify` hands on (`serves`: this run's own, or the live one when a newer release overtook it), never GITHUB_SHA: it
+  # needs verify, names its result, reads SERVES by env and refuses an empty or odd one; verify writes `serves` (through its checked helper) on every
+  # path that ends with exit 0 or skip=false, i.e. once for each `skip=` line it writes.
+  json "${preview}" | jq -e '
+    .jobs["served-app"] as $s
+    | .jobs.verify as $v
+    | ($s.needs | index("verify")) != null
+    and ($s.if | contains("needs.verify.result == '"'"'success'"'"'"))
+    and (($s.steps | map(.run // "") | join("\n")) as $r
+         | ($r | contains("--commit \"${SERVES}\"")) and (($r | contains("GITHUB_SHA")) | not) and ($r | contains("=~ ^[0-9a-f]{40}$")))
+    and ([$s.steps[] | .env // {} | .SERVES] | any(. == "${{ needs.verify.outputs.serves }}"))
+    and ($v.outputs.serves == "${{ steps.live.outputs.serves }}")
+    and (([$v.steps[] | .run // ""] | join("\n")) as $r
+         | ([$r | scan("serves \"\\$\\{(AFTER|live)\\}\"")] | length) == ([$r | scan("echo \"skip=")] | length)
+           and ($r | contains("serves() {")) and ($r | contains("=~ ^[0-9a-f]{40}$")))' >/dev/null ||
+    fail "${preview}: served-app must take the commit to expect from verify's 'serves' output (needs verify, result in its if, SERVES by env, empty or odd = red, never GITHUB_SHA), and verify must write serves in every path that ends with exit 0 or skip=false"
   # THE RUN CANNOT BE GREEN WITHOUT THE APP: the last job `outcome` runs whatever happened (after the ref guard, always()), holds no checkout, no
   # secret, no environment and no permission, and is red unless deploy AND served-app (a preview also publish-build) succeeded when the gate said so.
   json "${preview}" | jq -e '

@@ -424,7 +424,10 @@ hosted app** (a passkey and each browser's device key belong to the address, so 
   number.
 - **The public test build follows the app.** Before the deploy, `public-build` finds the finished `v5-preview` files of the same code (none:
   no deploy); after `Deploy PWA` succeeded, `publish-build` replaces the release ([CI/CD](standards/ci-cd/index.md#rolling-preview)). If only
-  that last job fails the RUN is red and the app IS live, so a consumer reads the `Deploy PWA` job, never the run.
+  that last job fails the RUN is red and the app IS live, so a consumer reads the `Deploy PWA` job, never the run. `served-app` and `outcome`
+  can also make the run red after a good upload: the `Deploy PWA` job says "uploaded", `served-app` says "and it is the right one" (it checks the
+  commit `verify` handed on: this run's own, or the newer release's when that overtook this run). Red `Deploy PWA`: nothing is live from this run, re-run
+  all jobs; red `served-app`: the upload happened but the live site is not what was checked, wait a minute and re-run that job, then look at the site.
 - **Never backwards, in two layers.** An installed copy refuses a release whose sequence is lower than the one it holds,
   so an older commit behind a newer run number would strand the preview. (1) The `gate` job is a **fast pre-filter**:
   it downloads the live site's `release-manifest.json` and `.sig`, proves the signature with

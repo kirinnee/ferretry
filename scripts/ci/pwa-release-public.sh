@@ -8,7 +8,7 @@ set -euo pipefail
 #   - an asset counts only when its state is "uploaded" and its size is above 0 (a file still being uploaded, or cut to nothing, is not there);
 #   - `checksums.txt` and `install.sh` are assets;
 #   - `checksums.txt` is WHOLE: every line is 64 hex digits and a file name (an empty or cut-off file is "not yet"), and it names at least the archive
-#     of every platform (fy_darwin_arm64, fy_linux_amd64, fy_linux_arm64 .tar.gz: .goreleaser.yaml's archives) and one .deb and one .rpm package;
+#     of every platform (fy_darwin_arm64, fy_linux_amd64, fy_linux_arm64 .tar.gz: .goreleaser.yaml's archives) and a .deb AND a .rpm package for amd64 AND for arm64 (fy_<version>_linux_<arch>.deb|rpm);
 #   - every file `checksums.txt` names is an asset, by the rule above.
 # `checksums.txt.sig` is NOT waited for: it exists only when a release key is set (cd.yaml's `sign` job signs nothing without one, and
 # v4.297.4 has no .sig), and the app does not read it.
@@ -61,8 +61,11 @@ while :; do
               for name in "${platform_archives[@]}"; do
                 grep -qxF "${name}" <<<"${names}" || reason="${reason}${reason:+, }checksums.txt does not name ${name}"
               done
-              grep -q '\.deb$' <<<"${names}" || reason="${reason}${reason:+, }checksums.txt names no .deb package"
-              grep -q '\.rpm$' <<<"${names}" || reason="${reason}${reason:+, }checksums.txt names no .rpm package"
+              for arch in amd64 arm64; do
+                for kind in deb rpm; do
+                  grep -Eq "^fy_.+_linux_${arch}\.${kind}$" <<<"${names}" || reason="${reason}${reason:+, }checksums.txt names no ${arch} .${kind} package"
+                done
+              done
               if [[ -z ${reason} ]]; then
                 while IFS= read -r name; do
                   [[ " ${assets[*]} " == *" ${name} "* ]] || reason="${reason}${reason:+, }${name} (named in checksums.txt) is not an uploaded, non-empty asset yet"
