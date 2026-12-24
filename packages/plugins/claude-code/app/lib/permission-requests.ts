@@ -101,6 +101,13 @@ export const DENY_ONLY_SENTENCE =
 export const DENY_ONLY_QUESTION =
   'This question could not be read whole, so it can only be denied here. To allow it, look at the terminal.';
 
+/**
+ * Whether the request has no row that allows anything. A request the RUNNER could not show whole is made so (an ACP ferret has no
+ * terminal): its `question` is then the runner's own sentence saying why, and the card sends nobody to a terminal.
+ */
+export const hasNoAllowRow = (request: PermissionRequest): boolean =>
+  request.options.every(option => option.kind === 'deny');
+
 /** Whether what the prompt asks is not known WHOLE: the daemon's one test, shared with the answer path. */
 export const commandUnreadable = (request: PermissionRequest): boolean => commandNotWhole(request);
 
@@ -146,6 +153,8 @@ export interface PermissionWords {
   readonly raw?: string;
   /** What the AGENT wrote about the command: shown apart and named, after the command, never as the command. */
   readonly says?: string;
+  /** What a path request carries besides its path, shown apart: the short fields of an edit, and the length of the text that is not shown. */
+  readonly note?: string;
   /** What the harness itself says about the question (a rule that overrides auto mode): shown apart, never as the command. */
   readonly reason?: string;
 }
@@ -172,9 +181,15 @@ export const permissionWords = (agent: string, request: PermissionRequest): Perm
       lead: `${agent} wants to ${permissionPhrase(request)}`,
       ...(request.detail === undefined ? {} : { raw: request.detail }),
     };
+  // What a request carries besides its input is drawn whether or not the input was found: a card never drops it.
+  // (A run's detail is the pane's: what the agent said, then what the harness said, apart from the command. Never read by its words.)
+  const note =
+    request.detail !== undefined && request.action !== 'exit-plan' && request.action !== 'run'
+      ? { note: request.detail }
+      : {};
   if (request.action === 'exit-plan' || request.what === undefined)
-    return { lead: `${agent} wants to ${permissionPhrase(request)}` };
-  return { lead: `${agent} wants to ${request.action}`, what: request.what, ...notesOf(request) };
+    return { lead: `${agent} wants to ${permissionPhrase(request)}`, ...note };
+  return { lead: `${agent} wants to ${request.action}`, what: request.what, ...notesOf(request), ...note };
 };
 
 /**
@@ -219,5 +234,9 @@ export const requestOptionWords = (request: PermissionRequest, option: Permissio
  * The rows a card offers. A command not known WHOLE can only be denied: no Allow once, no Always, no switch to auto mode (the
  * daemon refuses every one of them too, see the pane reader).
  */
-export const offeredOptions = (request: PermissionRequest): readonly PermissionOption[] =>
-  commandUnreadable(request) ? request.options.filter(option => option.kind === 'deny') : request.options;
+export const offeredOptions = (request: PermissionRequest): readonly PermissionOption[] => {
+  if (!commandUnreadable(request) && !hasNoAllowRow(request)) return request.options;
+  const refusals = request.options.filter(option => option.kind === 'deny');
+  // A request the runner made deny-only carries two refusals (the wire wants two rows: the agent's own reject and a cancel): one button says it.
+  return hasNoAllowRow(request) ? refusals.slice(0, 1) : refusals;
+};
