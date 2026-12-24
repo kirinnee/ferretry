@@ -47,6 +47,10 @@ describe('fy watch show prints what it was given as the eye would see it (the se
       spec,
       stats: { checks: 0, wakes: 0, quietRun: 0, failuresInARow: 0, startedAt: '2027-01-01T17:00:00.000Z' },
       brokenReported: false,
+      wakeLimit: 24,
+      wakesInDay: 0,
+      sentence: 'Checks every 5 minutes until 30 Dec. Wakes aniya at most 24 times a day; cost per wake: not known.',
+      notes: [],
       window: { state: 'running', canProve: false },
       recent: [],
     };
@@ -162,6 +166,10 @@ describe('fy watch show, stop: the rest of the verbs', () => {
     },
     stats: { checks: 2, wakes: 1, quietRun: 0, failuresInARow: 0, startedAt: '2027-01-01T17:00:00.000Z' },
     brokenReported: false,
+    wakeLimit: 24,
+    wakesInDay: 0,
+    sentence: 'Checks every 5 minutes until 30 Dec. Wakes aniya at most 24 times a day; cost per wake: not known.',
+    notes: [],
     window: { state: 'running', canProve: false },
     recent: [
       { tickAt: '2027-01-01T17:01:00.000Z', at: '2027-01-01T17:01:01.000Z', outcome: 'wake', reason: 'ERROR seen' },
@@ -221,6 +229,10 @@ describe('fy watch show says only what is true for whoever reads it, a lead incl
     },
     stats: { checks: 0, wakes: 0, quietRun: 0, failuresInARow: 0, startedAt: '2027-01-01T17:00:00.000Z' },
     brokenReported: false,
+    wakeLimit: 24,
+    wakesInDay: 0,
+    sentence: 'Checks every 5 minutes until 30 Dec. Wakes aniya at most 24 times a day; cost per wake: not known.',
+    notes: [],
     window: { state: 'running', canProve: false },
     recent: [],
   };

@@ -22,6 +22,7 @@ async function rig(options: { lead?: () => string } = {}) {
     resolveFerret: async () => ({ kind: 'ferret', id: (options.lead?.() ?? 'fy-lead') as never }),
     folderOf: r.folderOf,
     abort: () => undefined,
+    wakes: r.wakes,
     started: () => undefined,
   });
   return { ...r, service };

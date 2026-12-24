@@ -6,7 +6,7 @@
 import { requestDigest } from '@ferretry/kernel/worker-db';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { type CallerGovernance, cap, describeGrantRefusal } from '@ferretry/core-gate/contract';
-import type { WatchSpec } from '../../../contract/index.ts';
+import { DEFAULT_MAX_WAKES_PER_DAY, type WatchSpec } from '../../../contract/index.ts';
 import type { LoopCaller } from '../caller.ts';
 
 declare const approvedBrand: unique symbol;
@@ -37,6 +37,12 @@ export interface ApprovalBinding {
    * The stored generation of this start of the task: a counter every start raises and no row ever loses, so no two starts of one task
    * share it whatever the clock says. It is what makes the consent identity unique to the start the owner looked at.
    */
+  /**
+   * A wakes-a-day limit somebody RAISED (or lowered) off the default, kept in `watch-wakes.json`. It is part of what is approved, so
+   * a changed limit needs a new yes. `undefined` or the default adds NOTHING to the digest: every watch approved before the limit
+   * existed keeps its digest.
+   */
+  readonly wakeLimit?: number | undefined;
   readonly generation: number;
 }
 
@@ -52,6 +58,9 @@ export const bindingDigest = (binding: ApprovalBinding): string =>
     folder: binding.folder ?? null,
     startedAt: binding.startedAt,
     generation: binding.generation,
+    ...(binding.wakeLimit === undefined || binding.wakeLimit === DEFAULT_MAX_WAKES_PER_DAY
+      ? {}
+      : { maxWakesPerDay: binding.wakeLimit }),
   });
 
 export interface ApprovalFacts extends ApprovalBinding {

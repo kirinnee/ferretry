@@ -4,32 +4,43 @@
  *
  *  - START: anyone who may use the fleet. The watch is approved at once ONLY when {@link mayApprove} says the asker could approve
  *    it (a person holding fleet.configure, and terminal.use for a command or file probe); otherwise it is stored `pending` and
- *    never runs until `/approve`;
- *  - APPROVE: the same {@link mayApprove}, naming the digest of the spec they read;
+ *    never runs until `/approve`. A watch without an end gets {@link DEFAULT_WATCH_DAYS} days and says so; one that the wake limit
+ *    stopped is started again only by a person;
+ *  - APPROVE: the same {@link mayApprove}, naming the digest of the spec they read, and optionally a new wakes-a-day limit (part of
+ *    what is approved);
  *  - STOP: the owner, the ferret that started it, or the lead it wakes;
  *  - SHOW: anyone who may use the fleet.
  */
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { Clock } from '@ferretry/kernel/contract';
 import { ApiError } from '@ferretry/kernel/contract';
+import { instantFromEpochMs } from '@ferretry/std';
 import {
+  costSentence,
+  DEFAULT_MAX_WAKES_PER_DAY,
+  DEFAULT_WATCH_DAYS,
   emptyStats,
+  endDay,
   MAX_WATCHES,
   stopWatch,
   type WatchApproveRequest,
   type WatchRow,
   type WatchStartRequest,
+  type WatchWakeEntry,
   windowState,
 } from '../../../contract/index.ts';
 import { callerKey, type LoopCaller } from '../caller.ts';
 import { type Asker, approvalHolds, bindingDigest, mayApprove } from './approval.ts';
 import type { GithubReader } from './probes.ts';
+import type { WakeFile } from './wake-file.ts';
 import { endFacts } from './window-end.ts';
 import type { WatchRecord, WatchStore } from './store.ts';
 
 const RECENT = 20;
 /** The most active watches one pass of the owner's items reads. */
 const RECENT_WATCHES = 200;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const FILE_UNREADABLE = 'The wake file cannot be read now, so no wake is sent until it can.';
 
 export interface WatchServiceDeps {
   readonly store: WatchStore;
@@ -49,17 +60,25 @@ export interface WatchServiceDeps {
   readonly abort: (task: string) => void;
   /** Told once a watch was stored as started (never for a refused or replayed start). */
   readonly started: (task: string) => void;
+  /** The wake file: each watch's limit, whether its end was filled in, and the wakes of the last 24 hours. */
+  readonly wakes: WakeFile;
+  /** What a turn of this ferret's model cost lately, in dollars, or `undefined` when Usage has no real figure (then the approval says "not known"). */
+  readonly costPerWake?: (lead: FerretId) => Promise<number | undefined>;
   /** Told after a watch was approved or stopped by a request: the owner's item for it is looked at now, not at the next pass. */
   readonly changed?: (task: string) => void;
 }
+
+/** The limit to keep in the file: the default is kept as nothing, so it never touches a digest. */
+const storedLimit = (limit: number | undefined): number | undefined =>
+  limit === undefined || limit === DEFAULT_MAX_WAKES_PER_DAY ? undefined : limit;
 
 export class WatchService {
   constructor(private readonly deps: WatchServiceDeps) {}
 
   async start(asker: Asker, requestId: string, task: string, request: WatchStartRequest): Promise<WatchRow> {
     const { caller } = asker;
-    const { spec } = request;
-    if (spec.probe.kind === 'github' && this.deps.github === undefined)
+    const asked = request.spec;
+    if (asked.probe.kind === 'github' && this.deps.github === undefined)
       throw new ApiError(
         409,
         'a github probe waits for the pulls checks reader; use a command or http probe for now',
@@ -67,14 +86,40 @@ export class WatchService {
       );
     if ((await this.deps.store.countActive()) >= MAX_WATCHES)
       throw new ApiError(409, `this machine already holds ${String(MAX_WATCHES)} watches: stop one first`, 'full');
-    const lead = await this.deps.resolveFerret(spec.wake);
+    const lead = await this.deps.resolveFerret(asked.wake);
     if (lead.kind === 'ambiguous') throw new ApiError(409, lead.message, 'ambiguous');
-    if (lead.kind === 'unknown') throw new ApiError(404, `no ferret answers to "${spec.wake}"`, 'not-found');
+    if (lead.kind === 'unknown') throw new ApiError(404, `no ferret answers to "${asked.wake}"`, 'not-found');
     const now = this.deps.clock.now();
     const startedAt = this.deps.clock.nowMs();
+    const before = await this.deps.store.get(task);
+    if (before?.state === 'active')
+      throw new ApiError(409, `${task} is already watched: stop that watch first`, 'exists');
+    // A watch the wake limit stopped starts again only by a person's word: a ferret could otherwise wake itself without end.
+    if (before !== undefined && caller.kind !== 'owner') {
+      const stopped = await this.deps.wakes.read(task, before.generation, startedAt);
+      if (stopped.ok && stopped.facts.entry.limitStopped !== undefined)
+        throw new ApiError(
+          403,
+          `${task}'s watch was stopped by its limit of wakes a day: only the owner starts it again`,
+          'forbidden',
+        );
+    }
+    // No end is not allowed: a new watch without one runs DEFAULT_WATCH_DAYS days, and says so.
+    const endFilled = asked.window === 'forever';
+    const spec = endFilled
+      ? { ...asked, window: { until: instantFromEpochMs(startedAt + DEFAULT_WATCH_DAYS * DAY_MS) } }
+      : asked;
     // This start's generation is the one the store will give it (the row is never deleted, so the counter only goes up). If another
     // start slips in between, the stored approval simply does not match the stored generation and the watch waits for the owner.
-    const generation = ((await this.deps.store.get(task))?.generation ?? 0) + 1;
+    const generation = (before?.generation ?? 0) + 1;
+    const limit = storedLimit(request.maxWakesPerDay);
+    const filed = await this.deps.wakes.change(task, generation, startedAt, () => ({
+      generation,
+      wakes: [],
+      ...(limit === undefined ? {} : { limit }),
+      ...(endFilled ? { endFilled: true as const } : {}),
+    }));
+    if (!filed.ok) throw new ApiError(503, 'the wake file cannot be written now: nothing was started', 'unavailable');
     const folder = this.deps.folderOf(lead.id);
     const approving = folder !== undefined && mayApprove(asker, spec).allowed;
     const placed = await this.deps.store.start(callerKey(caller), requestId, {
@@ -83,7 +128,9 @@ export class WatchService {
       stats: emptyStats(now),
       lead: lead.id,
       creator: callerKey(caller),
-      approvedDigest: approving ? bindingDigest({ spec, lead: lead.id, folder, startedAt, generation }) : null,
+      approvedDigest: approving
+        ? bindingDigest({ spec, lead: lead.id, folder, startedAt, generation, wakeLimit: limit })
+        : null,
       approvedBy: approving ? 'owner' : null,
       startedAt,
     });
@@ -105,9 +152,23 @@ export class WatchService {
         "the lead's folder cannot be read now, so there is nothing to approve: nothing runs until it can be read",
         'unavailable',
       );
-    if (this.digestOf(row) !== request.digest)
+    if ((await this.digestOf(row)) !== request.digest)
       throw new ApiError(409, 'the watch changed since you read it: read it again and approve that', 'stale');
-    if ((await this.deps.store.approve('owner', requestId, task, request.digest, row.generation)) === 'stale')
+    let digest = request.digest;
+    if (request.maxWakesPerDay !== undefined) {
+      // A limit he changed is part of what he approves: it is written first, and the approval is of the digest that holds it, so a
+      // crash between the two leaves the watch waiting for a yes, never running on a limit nobody approved.
+      const limit = storedLimit(request.maxWakesPerDay);
+      const nowMs = this.deps.clock.nowMs();
+      const written = await this.deps.wakes.change(task, row.generation, nowMs, entry => {
+        const { limit: _old, ...rest } = entry;
+        return limit === undefined ? rest : { ...rest, limit };
+      });
+      if (!written.ok)
+        throw new ApiError(503, 'the wake file cannot be written now: nothing was approved', 'unavailable');
+      digest = await this.digestOf(row);
+    }
+    if ((await this.deps.store.approve('owner', requestId, task, digest, row.generation)) === 'stale')
       throw new ApiError(409, `${task}'s watch is not running`, 'stale');
     this.deps.changed?.(task);
     return await this.read(task);
@@ -120,7 +181,7 @@ export class WatchService {
   async stop(caller: LoopCaller, task: string, digest?: string): Promise<WatchRow> {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const row = await this.must(task);
-      if (digest !== undefined && row.state === 'active' && this.digestOf(row) !== digest)
+      if (digest !== undefined && row.state === 'active' && (await this.digestOf(row)) !== digest)
         throw new ApiError(409, 'the watch changed since you read it: read it again', 'stale');
       const who = callerKey(caller);
       if (caller.kind !== 'owner' && who !== row.creator && who !== row.lead)
@@ -166,8 +227,8 @@ export class WatchService {
   }
 
   /** What the owner's items need of a watch (no checks read): its state, whether its approval stands, the digest to approve. */
-  private factsOf(row: WatchRecord) {
-    const binding = this.bindingOf(row);
+  private async factsOf(row: WatchRecord) {
+    const binding = this.bindingOf(row, await this.entryOf(row));
     return {
       task: row.task,
       state: row.state,
@@ -185,36 +246,84 @@ export class WatchService {
    * that cannot be read is neither the approved one nor another one: nothing runs, nobody is asked, and an approval he gave stays.
    */
   async waiting() {
-    return (await this.deps.store.active(RECENT_WATCHES))
-      .map(row => this.factsOf(row))
-      .filter(facts => facts.approval === 'pending' && facts.folder !== undefined);
+    const facts = await Promise.all((await this.deps.store.active(RECENT_WATCHES)).map(row => this.factsOf(row)));
+    return facts.filter(each => each.approval === 'pending' && each.folder !== undefined);
   }
 
   /** One watch for the owner's items, or `undefined` when the task has none. */
   async facts(task: string) {
     const row = await this.deps.store.get(task);
-    return row === undefined ? undefined : this.factsOf(row);
+    return row === undefined ? undefined : await this.factsOf(row);
   }
 
-  /** The digest of what this watch is NOW: its command, lead, the lead's folder and its start. */
-  private digestOf(row: WatchRecord): string {
-    return bindingDigest(this.bindingOf(row));
+  /** Every watch the wake limit stopped (the mark in the wake file, on the start the row still is): what the owner's items name. */
+  async limitStopped() {
+    const marks = await this.deps.wakes.limitStopped();
+    const found = await Promise.all(
+      marks.map(async mark => {
+        const row = await this.deps.store.get(mark.task);
+        return row !== undefined && row.generation === mark.generation && row.state !== 'active'
+          ? { row, mark }
+          : undefined;
+      }),
+    );
+    return found.flatMap(each =>
+      each === undefined
+        ? []
+        : [
+            {
+              task: each.row.task,
+              generation: each.mark.generation,
+              limit: each.mark.limit,
+              lead: each.row.lead,
+              creator: each.row.creator,
+              every: each.row.spec.everySec,
+            },
+          ],
+    );
   }
 
-  private bindingOf(row: WatchRecord) {
+  /** The digest of what this watch is NOW: its command, lead, the lead's folder, its start and a limit that was changed. */
+  private async digestOf(row: WatchRecord): Promise<string> {
+    return bindingDigest(this.bindingOf(row, await this.entryOf(row)));
+  }
+
+  /** The wake file's entry of THIS start, or `undefined` when the file is missing, unreadable or holds none for it. */
+  private async entryOf(row: WatchRecord): Promise<WatchWakeEntry | undefined> {
+    const read = await this.deps.wakes.read(row.task, row.generation, this.deps.clock.nowMs());
+    return read.ok ? read.facts.entry : undefined;
+  }
+
+  private bindingOf(row: WatchRecord, entry: WatchWakeEntry | undefined) {
     return {
       spec: row.spec,
       lead: row.lead,
       folder: this.deps.folderOf(row.lead as FerretId),
       startedAt: row.startedAt,
       generation: row.generation,
+      wakeLimit: entry?.limit,
     };
   }
 
   private async read(task: string): Promise<WatchRow> {
     const row = await this.must(task);
-    const binding = this.bindingOf(row);
+    const nowMs = this.deps.clock.nowMs();
+    const filed = await this.deps.wakes.read(task, row.generation, nowMs);
+    const entry = filed.ok ? filed.facts.entry : undefined;
+    const binding = this.bindingOf(row, entry);
     const digest = bindingDigest(binding);
+    const limit = filed.ok ? filed.facts.limit : DEFAULT_MAX_WAKES_PER_DAY;
+    const cost = await this.deps.costPerWake?.(row.lead as FerretId);
+    const notes: string[] = [];
+    if (entry?.endFilled === true && row.spec.window !== 'forever')
+      notes.push(
+        `No end was given, so it ends on ${endDay(row.spec.window.until)} (${String(DEFAULT_WATCH_DAYS)} days).`,
+      );
+    if (!filed.ok) notes.push(FILE_UNREADABLE);
+    if (entry?.limitStopped !== undefined)
+      notes.push(
+        `Stopped: it sent its ${String(entry.limitStopped.limit)} wakes in 24 hours. Only the owner starts it again.`,
+      );
     return {
       task: row.task,
       state: row.state,
@@ -228,6 +337,14 @@ export class WatchService {
       brokenReported: row.brokenReported,
       window: windowState(row.spec, this.deps.clock.now(), row.stats),
       recent: [...(await this.deps.store.recent(task, RECENT))],
+      wakeLimit: limit,
+      wakesInDay: filed.ok ? filed.facts.inDay : 0,
+      sentence: costSentence(row.spec, row.spec.wake, limit, cost),
+      ...(cost === undefined ? {} : { costPerWakeUsd: cost }),
+      notes,
+      ...(entry?.limitStopped === undefined
+        ? {}
+        : { limitStopped: { at: instantFromEpochMs(entry.limitStopped.at), limit: entry.limitStopped.limit } }),
     };
   }
 }

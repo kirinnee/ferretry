@@ -6,5 +6,6 @@ export * from './rules.ts';
 export * from './schedule.ts';
 export * from './spec.ts';
 export * from './stats.ts';
+export * from './wake-budget.ts';
 export * from './wake-line.ts';
 export * from './window.ts';

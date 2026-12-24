@@ -23,6 +23,7 @@ async function serviceRig(wrap: (store: WatchStore) => WatchStore = store => sto
     resolveFerret: async () => ({ kind: 'ferret', id: 'fy-lead' as never }),
     folderOf: r.folderOf,
     abort: () => undefined,
+    wakes: r.wakes,
     started: task => void started.push(task),
   });
   return { ...r, service, started };

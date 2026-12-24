@@ -6,10 +6,36 @@ import { type Observation, StartableWatchSpecSchema, type WatchSpec } from '../.
 import { bindingDigest } from '../../daemon/lib/watch/approval.ts';
 import type { ProbeRun, ProbeRunner } from '../../daemon/lib/watch/probes.ts';
 import { WatchStore } from '../../daemon/lib/watch/store.ts';
+import { WakeFile } from '../../daemon/lib/watch/wake-file.ts';
 import { WatchTimer } from '../../daemon/lib/watch/timer.ts';
+import { WATCH_WAKES_STATE, WatchWakesFileSchema, type WatchWakesFile } from '../../contract/index.ts';
 import type { FilterInput, Verdicts } from '../../daemon/lib/watch/filters.ts';
 import type { WakeSender } from '../../daemon/lib/watch/wake.ts';
 import { memoryDb } from './memory-db.ts';
+
+/** The kernel's state port for `watch-wakes.json`, in memory: `read` and `update` as the real one answers them. `unreadable()` makes the file damaged. */
+export const memoryWakeState = () => {
+  let value: WatchWakesFile | undefined;
+  let damaged = false;
+  const port = {
+    read: async (file: unknown) => {
+      if (file !== WATCH_WAKES_STATE) throw new Error('only the wake file is declared here');
+      return damaged ? { ok: false as const, error: { kind: 'damaged' } } : { ok: true as const, value };
+    },
+    update: async (file: unknown, fn: (current: WatchWakesFile | undefined) => WatchWakesFile) => {
+      if (file !== WATCH_WAKES_STATE) throw new Error('only the wake file is declared here');
+      if (damaged) return { ok: false as const, error: { kind: 'damaged' } };
+      value = WatchWakesFileSchema.parse(fn(value));
+      return { ok: true as const, value };
+    },
+  };
+  return {
+    port: port as unknown as ConstructorParameters<typeof WakeFile>[0],
+    unreadable: () => (damaged = true),
+    readable: () => (damaged = false),
+    now: () => value,
+  };
+};
 
 export const T0 = Date.UTC(2027, 0, 1, 17, 0, 0);
 const LEAD = 'fy-lead' as FerretId;
@@ -59,6 +85,8 @@ export async function timerRig(
     filters?: (input: FilterInput) => Promise<Verdicts>;
     /** What the timer's delivery of ended windows does on each fire (E14); the real one is tested on its own. */
     deliver?: () => Promise<void>;
+    /** The wake file's state: shared by two rigs to model a restart (the same file, a new timer). */
+    wakeState?: ReturnType<typeof memoryWakeState>;
   } = {},
 ) {
   const time = virtualClock();
@@ -99,8 +127,13 @@ export async function timerRig(
   /** What the Ferrets port says of the lead now: `live`, `gone` (a complete roster) or `unknown` (still loading). */
   let standing: 'live' | 'gone' | 'unknown' =
     options.leadExists === 'unknown' ? 'unknown' : (options.leadExists ?? true) ? 'live' : 'gone';
+  const wakeState = options.wakeState ?? memoryWakeState();
+  const wakes = new WakeFile(wakeState.port);
+  const limited: string[] = [];
   const timer = new WatchTimer({
     store,
+    wakes,
+    changed: task => limited.push(task),
     runner,
     clock: time.clock,
     wake,
@@ -139,6 +172,9 @@ export async function timerRig(
     time,
     db,
     store,
+    wakes,
+    wakeState,
+    limited,
     timer,
     folder,
     folderOf,

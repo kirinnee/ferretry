@@ -28,6 +28,9 @@ const hit = (detail: string): RuleVerdict => ({ kind: 'hit', detail });
 const includes = (text: string, phrase: string, ignoreCase: boolean): boolean =>
   ignoreCase ? text.toUpperCase().includes(phrase.toUpperCase()) : text.includes(phrase);
 
+/** What a `changed` hit says: the wake limiter reads it, because a change is a NEW thing every time and is never merged into the last. */
+export const CHANGED_DETAIL = 'changed since the last check';
+
 export const evaluateRule = (rule: WatchRule, observation: Observation, previous: Previous): RuleVerdict => {
   switch (rule.kind) {
     case 'exit-nonzero': {
@@ -56,7 +59,7 @@ export const evaluateRule = (rule: WatchRule, observation: Observation, previous
       if (observation.fingerprint === undefined) return DOUBT;
       // The first good check has nothing to differ from: it sets the baseline rather than waking.
       if (previous.lastFingerprint === undefined) return PASS;
-      return observation.fingerprint === previous.lastFingerprint ? PASS : hit('changed since the last check');
+      return observation.fingerprint === previous.lastFingerprint ? PASS : hit(CHANGED_DETAIL);
     }
   }
 };

@@ -23,7 +23,7 @@ export interface OwnerItemsWiring {
 
 export function buildOwnerItems(input: {
   readonly kernel: KernelPorts;
-  readonly watches: Pick<WatchService, 'waiting' | 'facts'>;
+  readonly watches: Pick<WatchService, 'waiting' | 'facts' | 'limitStopped'>;
   readonly runs: Pick<RunStore, 'tripped' | 'get'>;
   readonly board: Pick<RoundBoard, 'hold'>;
   readonly ferrets: Pick<RoundFerrets, 'leadStanding'>;
@@ -41,6 +41,7 @@ export function buildOwnerItems(input: {
     watches: {
       waiting: async () => await input.watches.waiting(),
       read: async task => await input.watches.facts(task),
+      limitStopped: async () => await input.watches.limitStopped(),
     },
     runs: {
       tripped: async () =>

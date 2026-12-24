@@ -152,3 +152,25 @@ export const heldClosedMessages = (input: {
 /** Said to the owner when something answers an item through the generic path: the item stays, and what he typed is kept in the sentence. */
 export const refusedAnswerWords = (typed: string | undefined, sentTo: string | undefined): string =>
   `${typed === undefined ? '' : `Your words${sentTo === undefined ? '' : ` were sent to ${sentTo}`}: “${typed}”. `}This item is answered with its own buttons, or with the commands it names; nothing was approved or changed.`;
+
+export interface LimitItemFacts {
+  readonly task: string;
+  /** The wakes a day it used up. */
+  readonly limit: number;
+  readonly lead: string;
+}
+
+/** "F12: a watch was stopped": who and what, no command and nothing a ferret wrote. */
+export const limitItemTitle = (task: string): string => `${task}: a watch was stopped, it woke its ferret too often`;
+
+/** The first line: what happened and that nothing more is sent. */
+export const limitItemWhy = (facts: LimitItemFacts): string =>
+  `It used its ${String(facts.limit)} wakes in 24 hours. It is stopped and sends nothing more.`;
+
+/** The details: what to type to read it and to start it again (only a person's word starts it; a ferret's does not). */
+export const limitItemContext = (facts: LimitItemFacts): string =>
+  [
+    `Task: ${facts.task}. It woke \`${facts.lead}\`.`,
+    `Read it with \`${SHOWN_COMMANDS.watchShow(facts.task)}\`.`,
+    `To start it again, type \`${SHOWN_COMMANDS.watchStart(facts.task)}\` with the same words as before. Add --max-wakes <number> to change the limit. Only you can start it again.`,
+  ].join('\n');

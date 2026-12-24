@@ -23,6 +23,9 @@ import type { MovedBy } from './texts.ts';
 import {
   heldAskKey,
   HELD_ASK_PREFIX,
+  LIMIT_ASK_PREFIX,
+  limitAskKey,
+  limitKeyOf,
   loopsAskCardOf,
   OLD_TRIP_ASK_PREFIX,
   WATCH_ASK_PREFIX,
@@ -33,6 +36,9 @@ import {
   heldItemContext,
   heldItemTitle,
   heldItemWhy,
+  limitItemContext,
+  limitItemTitle,
+  limitItemWhy,
   refusedAnswerWords,
   watchClosedWords,
   watchItemContext,
@@ -53,6 +59,14 @@ export interface WatchFacts {
   readonly folder: string | undefined;
   readonly lead: string;
   readonly creator: string;
+}
+
+/** A watch the wakes-a-day limit stopped. */
+export interface LimitStop {
+  readonly task: string;
+  readonly generation: number;
+  readonly limit: number;
+  readonly lead: string;
 }
 
 export interface TrippedRun {
@@ -80,6 +94,8 @@ export interface ItemsDeps {
     waiting(): Promise<readonly WatchFacts[]>;
     /** One watch, or `undefined` when the task has none. */
     read(task: string): Promise<WatchFacts | undefined>;
+    /** Every watch the wake limit stopped, on the start the task still holds. */
+    limitStopped(): Promise<readonly LimitStop[]>;
   };
   readonly runs: {
     /** The tripped runs, newest first (bounded). */
@@ -141,6 +157,7 @@ export class OwnerItems {
     // Each part on its own: one that fails (a store that is down) never keeps the others from being looked at.
     await this.each('old items could not be closed', 'old', () => this.closeOld(asks));
     await this.each('the watch items could not be looked at', 'watches', () => this.watchItems(asks));
+    await this.each('the limit items could not be looked at', 'limits', () => this.limitItems(asks));
     await this.each('the stopped-loop items could not be looked at', 'held', () => this.heldItems(asks));
   }
 
@@ -262,6 +279,43 @@ export class OwnerItems {
           if (!told) return;
         }
         await this.close(asks, row, { reason: how }, 'closed-watch');
+      });
+    }
+  }
+
+  // ── watches the wake limit stopped ──────────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * ONE item per stopped start of a watch (its own raise key, so a repeat or a dismissed item is never asked again), closed when the
+   * task's watch is another start (the owner started it again). It asks nothing of the lead: the lead is not told (no more messages).
+   */
+  private async limitItems(asks: ItemsAsks): Promise<void> {
+    const stopped = await this.deps.watches.limitStopped();
+    for (const stop of stopped) {
+      await this.each('a limit item could not be raised', stop.task, async () => {
+        const key = limitAskKey(stop.task, stop.generation);
+        if ((await this.known(asks, key)) !== 'none') return;
+        await asks.raise(
+          {
+            kind: 'reply',
+            title: limitItemTitle(stop.task),
+            why: limitItemWhy(stop),
+            context: limitItemContext(stop),
+            urgency: 2,
+            about: { kind: 'task', ref: stop.task },
+            raisedBy: 'daemon',
+          } satisfies RaiseInput,
+          { requestId: requestIdOf('raise', key), raiseKey: key },
+        );
+      });
+    }
+    const standing = new Set(stopped.map(stop => limitAskKey(stop.task, stop.generation)));
+    for (const row of await this.openRows(asks, LIMIT_ASK_PREFIX)) {
+      await this.each('a limit item could not be settled', row.id, async () => {
+        const full = await asks.show(row.id);
+        if (full?.raiseKey === undefined || limitKeyOf(full.raiseKey) === undefined) return;
+        if (standing.has(full.raiseKey)) return;
+        await this.close(asks, row, { reason: 'superseded' }, 'closed-limit');
       });
     }
   }

@@ -20,6 +20,7 @@ import {
   TOPIC_CHECKS_SLOT,
   TOPIC_WATCHES_SLOT,
   WATCH_CONFIG,
+  WATCH_WAKES_STATE,
 } from './contract/index.ts';
 
 const use = cap('fleet', 'use');
@@ -531,7 +532,11 @@ export default definePlugin({
           { flag: '--timeout <seconds>', help: 'a probe is killed after this long (default 30, at most the interval)' },
           {
             flag: '--until <instant>',
-            help: 'stop after this time (an ISO instant); without it the watch runs until stopped',
+            help: 'stop after this time (an ISO instant); without it the watch runs 7 days',
+          },
+          {
+            flag: '--max-wakes <number>',
+            help: 'the most wakes a day (1 to 1000, default 24); the next one stops the watch',
           },
           { flag: '--wake <ferret>', help: 'the ferret that hears it: a name or an id', required: true },
           {
@@ -558,6 +563,10 @@ export default definePlugin({
         args: [{ name: 'task', help: 'the task, for example F12' }],
         options: [
           { flag: '--digest <hex>', help: 'the digest `fy watch show` printed', required: true },
+          {
+            flag: '--max-wakes <number>',
+            help: 'approve with this many wakes a day instead (the limit is part of what you approve)',
+          },
           { flag: '--json', help: 'print the protocol payload' },
         ],
       }),
@@ -579,7 +588,7 @@ export default definePlugin({
   instructions: [{ id: 'loops', text: 'instructions/loops.md', when: { role: 'lead' } }],
 
   data: {
-    state: [LOOPS_STORE],
+    state: [LOOPS_STORE, WATCH_WAKES_STATE],
     config: [LOOPS_CONFIG, LOOP_PROJECTS_CONFIG, LOOP_CEILING_CONFIG, WATCH_CONFIG],
     // A watch that starts wakes the topic its task hangs on (Board takes it).
     publishes: [LoopsWatchStartedV1],

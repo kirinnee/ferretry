@@ -18,6 +18,7 @@ import { WatchFilters } from './filters.ts';
 import { ProbeRunner } from './probes.ts';
 import { WatchService } from './service.ts';
 import { WatchStore } from './store.ts';
+import { WakeFile } from './wake-file.ts';
 import { WatchTimer } from './timer.ts';
 import type { WakeSender } from './wake.ts';
 import { WindowEndStore } from './window-end-store.ts';
@@ -50,6 +51,7 @@ export function buildWatches(input: {
 }): WatchWiring {
   const { kernel, ferrets } = input;
   const store = new WatchStore(input.db);
+  const wakes = new WakeFile(kernel.state);
   const settings = () => kernel.config.file(WATCH_CONFIG) ?? DEFAULT_WATCH_SETTINGS;
   const wake: WakeSender = {
     send: async (lead, sendId, message) => {
@@ -91,6 +93,8 @@ export function buildWatches(input: {
     folderOf,
     leadStanding: lead => leadStandingOf(ferrets, lead),
     settings,
+    wakes,
+    changed: input.changed,
     filters: new WatchFilters(input.decisions, (what, detail) => kernel.log.warn(`loops: ${what}`, detail)),
     warn: (what, detail) => kernel.log.warn(`loops: ${what}`, detail),
   });
@@ -103,6 +107,7 @@ export function buildWatches(input: {
     folderOf,
     abort: task => timer.abort(task),
     started: input.started,
+    wakes,
     changed: input.changed,
   });
   kernel.jobs.add({

@@ -14,8 +14,11 @@ import {
   type Decision,
   decideWatch,
   dueTick,
+  isRepeat,
   nextRunAt,
   type Observation,
+  REPEAT_MARK,
+  reasonKey,
   recordCheck,
   type TimeFormatter,
   type WatchSpec,
@@ -52,6 +55,8 @@ export interface Settled {
   readonly outcome: 'quiet' | 'wake';
   /** The sentence to send the lead, or `undefined` when this check wakes nobody. */
   readonly wake: string | undefined;
+  /** The reason the ferret was last told, after this check: unchanged by a repeat, cleared by a quiet check, set by a new wake. */
+  readonly reported: string | undefined;
   readonly brokenReported: boolean;
   /** What the Log says (a code and Part D's detail: never probe text). */
   readonly reason: string;
@@ -60,6 +65,8 @@ export interface Settled {
 export interface SettleInput {
   readonly spec: WatchSpec;
   readonly stats: WatchStats;
+  /** The reason last said to the ferret (`undefined` after a quiet check): the same thing again is not said twice. */
+  readonly reported?: string | undefined;
   readonly brokenReported: boolean;
   readonly observation: Observation;
   readonly tick: Instant;
@@ -76,7 +83,8 @@ export const settle = (input: SettleInput): Settled => {
   // A verdict the watch did not switch on, or a doubtful one, is ignored by Part D's chain: doubt wakes.
   const decision = decideWatch(spec, observation, stats, input.verdicts?.api, input.verdicts?.model, brokenAfter);
   const broken = decision.reason.code === 'probe-broken';
-  const repeat = broken && input.brokenReported;
+  // The same thing is said once: a broken probe already reported, or the very reason last said (a `changed` hit never repeats).
+  const repeat = (broken && input.brokenReported) || isRepeat(decision, input.reported);
   const stillBroken = observation.status === 'ok' ? false : input.brokenReported || broken;
   const outcome = decision.outcome;
   const line = outcome === 'wake' && !repeat ? wakeLine(stats, observation, decision, input.format) : undefined;
@@ -87,6 +95,7 @@ export const settle = (input: SettleInput): Settled => {
     outcome,
     wake: line,
     brokenReported: stillBroken,
-    reason: `${decision.reason.code}: ${decision.reason.detail}${repeat ? ' (already reported)' : ''}`.slice(0, 300),
+    reported: outcome === 'quiet' ? undefined : repeat ? input.reported : reasonKey(decision),
+    reason: `${reasonKey(decision)}${repeat ? REPEAT_MARK : ''}`,
   };
 };

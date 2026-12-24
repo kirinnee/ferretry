@@ -1,4 +1,4 @@
-import type { ItemsAsks, HoldFacts, TrippedRun, WatchFacts } from '../../daemon/lib/items/owner-items.ts';
+import type { ItemsAsks, HoldFacts, LimitStop, TrippedRun, WatchFacts } from '../../daemon/lib/items/owner-items.ts';
 import { OwnerItems } from '../../daemon/lib/items/owner-items.ts';
 
 interface FakeItem {
@@ -75,6 +75,7 @@ export const itemsRig = () => {
   const world = {
     watches: new Map<string, WatchFacts>(),
     tripped: [] as TrippedRun[],
+    limitStops: [] as LimitStop[],
     holds: new Map<string, HoldFacts>(),
     leads: new Map<string, string>(),
     alive: new Set<string>(['fy-lead', 'fy-maker']),
@@ -93,6 +94,7 @@ export const itemsRig = () => {
           w => w.state === 'active' && w.approval === 'pending' && w.folder !== undefined,
         ),
       read: async task => world.watches.get(task),
+      limitStopped: async () => world.limitStops,
     },
     runs: { tripped: async () => world.tripped, leadOf: async task => world.leads.get(task) },
     board: { hold: async task => world.holds.get(task) },
