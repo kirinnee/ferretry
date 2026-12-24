@@ -147,8 +147,13 @@ export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
  * start a second builder in the same folder. The same ten minutes as the start line's LEAD_DOWN_GRACE_MS.
  */
 export const RESTART_GRACE_MS = 10 * 60_000;
+/** A settle a moment before this plugin was built still belongs to the same start. */
+const BOOT_SLACK_MS = 60_000;
 
 export function ferretsAdapter(ferrets: FerretsApi, nowMs: () => number): RoundFerrets {
+  // When this daemon came up: only a restart's own settle (at or after this) can be waited for, never one terminal that died on a
+  // running machine (nothing of ours brings that one back, so the look must not wait ten minutes for it).
+  const bootedAtMs = nowMs();
   return {
     start: async request => {
       const started = await ferrets.start(
@@ -176,7 +181,9 @@ export function ferretsAdapter(ferrets: FerretsApi, nowMs: () => number): RoundF
       const summary = await ferrets.get(ferret as FerretId);
       if (summary === undefined) return 'gone';
       if (summary.state !== 'stopped') return 'live';
-      if (summary.cause?.kind !== 'terminal_gone' || nowMs() - Date.parse(summary.stateAt) >= RESTART_GRACE_MS)
+      const endedAtMs = Date.parse(summary.stateAt);
+      const afterThisStart = endedAtMs >= bootedAtMs - BOOT_SLACK_MS && nowMs() - bootedAtMs < RESTART_GRACE_MS;
+      if (summary.cause?.kind !== 'terminal_gone' || !afterThisStart || nowMs() - endedAtMs >= RESTART_GRACE_MS)
         return 'ended';
       // The resume of the restart may still be on its way; once it has said a final no for this ferret the grace ends at once.
       const report = await ferrets.lastAutoResume?.().catch(() => undefined);
