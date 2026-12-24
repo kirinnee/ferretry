@@ -36,6 +36,9 @@ export interface RoundsPlan {
   readonly weights: ReadonlyMap<TaskId, number>;
 }
 
+/** The most ferrets one start launches: a builder, two reviewers and the lead that is started again for them. */
+const MOST_FERRETS = 4;
+
 /** A task stalled on its way back to work stands where it goes: a free place is what it waits for. */
 const atWork = (task: WorkTask): WorkTask =>
   task.work.stage === 'stalled' && task.work.resumeTo === 'work'
@@ -45,6 +48,26 @@ const atWork = (task: WorkTask): WorkTask =>
 const isWaiting = (task: WorkTask): boolean => task.dropped === null && atWork(task).work.stage === 'work';
 
 const wordsOf = (error: unknown): string => String(error instanceof Error ? error.message : error);
+
+/**
+ * The ferrets of the runs that go on which are not live yet (a reviewer comes after the build). Their places are kept already; one row for each
+ * makes the day's money count them too, or two tasks together would pass a limit each of them stays under.
+ */
+const toCome = (
+  holdings: readonly Holding[],
+  running: ReadonlyMap<string, number>,
+  makes: readonly WorkTask[],
+): readonly Holding[] =>
+  makes.flatMap(task => {
+    const here = holdings.filter(row => row.task === task.id && row.closed !== true).length;
+    return Array.from({ length: Math.max(0, (running.get(task.id) ?? 0) - here) }, (_, each) => ({
+      ferret: `${task.id}#to-come-${String(each + 1)}`,
+      task: task.id,
+      project: task.projectId,
+      round: true,
+      intent: true as const,
+    }));
+  });
 
 export const planRounds = async (
   at: {
@@ -56,6 +79,8 @@ export const planRounds = async (
     readonly work: WorkConfig;
     /** Whether a start may be committed for the task: its project is not left alone, and a spend limit over it could be read. */
     readonly spendable: (id: TaskId) => boolean;
+    /** The one task that is asked about; absent, every task. */
+    readonly only?: TaskId | undefined;
   },
   ports: RoundsPlanPorts,
 ): Promise<RoundsPlan> => {
@@ -85,14 +110,16 @@ export const planRounds = async (
   const underWay: Holding[] = [];
   for (const task of ordered) {
     const weight = await weigh(task);
-    // An order that is out keeps its places also when nobody can say how many: a builder and two reviewers is the most it starts.
-    reserve(task, 'ferrets' in weight ? weight.ferrets : 3);
-    underWay.push(...others(task, task.work.intent?.key ?? task.id, 'ferrets' in weight ? weight.ferrets : 3));
+    // An order that is out keeps its places also when nobody can say how many.
+    const ferrets = 'ferrets' in weight ? weight.ferrets : MOST_FERRETS;
+    reserve(task, ferrets);
+    underWay.push(...others(task, task.work.intent?.key ?? task.id, ferrets));
     waits.push({ task: task.id, why: 'its rounds are being started' });
   }
 
   const wanted = new Map<TaskId, { readonly version: number; readonly ferrets: number }>();
   for (const task of makes) {
+    if (at.only !== undefined && task.id !== at.only) continue;
     if (!isWaiting(task) || running.has(task.id) || isOpen(task.work.intent)) continue;
     const no = (why: string): void => void waits.push({ task: task.id, why });
     const yes = ownersYes(task);
@@ -125,7 +152,7 @@ export const planRounds = async (
   if (wanted.size === 0) return none;
   const input = toScheduleInput(at.tasks, {
     ...at.facts,
-    holdings: [...at.facts.holdings, ...underWay],
+    holdings: [...at.facts.holdings, ...underWay, ...toCome(at.facts.holdings, running, makes)],
     dispatching: true,
     startFerrets: new Map([...running, ...weights]),
     // Every other task is somebody else's here: it holds the places it holds, and is not planned.

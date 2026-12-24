@@ -161,14 +161,17 @@ describe('what a task carries in Asks', () => {
       A4: agenda('later', ['F9']),
     };
     const about = { kind: 'machine' };
-    const rows = ['A1', 'A2', 'A3', 'A4', 'A5'].map(id => row({ id, type: 'agenda', about } as never));
-    const find = async () => ({ rows: [...rows, row({ id: 'A6', about } as never)], next: null });
+    const rows = ['A1', 'A2', 'A3', 'A4'].map(id => row({ id, type: 'agenda', about } as never));
+    const find = async () => ({ rows: [...rows, row({ id: 'A6', type: 'reply', about } as never)], next: null });
     const reader = new AsksTaskAskReader({ find, readAgenda: async (id: string) => items[id] } as never);
     expect(await reader.linked()).toEqual([
       { ferret: 'f1', id: 'A1', cardId: 'F9' },
       { ferret: 'f1', id: 'A1', cardId: 'F10' },
     ] as never);
     await expect(new AsksTaskAskReader({ find } as never).linked()).rejects.toThrow('cannot read an agenda item');
+    // an open item that cannot be read may ask about any task, so nobody takes it for none
+    const gone = new AsksTaskAskReader({ find, readAgenda: async () => undefined } as never);
+    await expect(gone.linked()).rejects.toThrow('could not be read');
   });
 });
 

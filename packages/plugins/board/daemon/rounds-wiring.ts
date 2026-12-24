@@ -3,14 +3,16 @@
  * (`rounds-plan.ts`) and the order (`rounds-orders.ts`) ask the SAME `look`, so a start is decided and carried out on one reading of one rule.
  */
 import { AGENT_ORIGIN, type FerretsApi, FerretIdSchema } from '@ferretry/core-ferrets/contract';
-import { InstantSchema } from '@ferretry/std';
+import { err, InstantSchema, ok, type Result } from '@ferretry/std';
 import {
   type AskRef,
   formatTaskRef,
   openNonCardBlocks,
+  type RoundsOrder,
   type RoundsTaker,
   type Task,
   type TaskId,
+  CardIdSchema,
   type WorkConfig,
   type WorkDispatchTaker,
 } from '../contract/index.ts';
@@ -19,10 +21,11 @@ import type { RoundsSwitch } from './adapters/store/rounds-switch.ts';
 import { blockedBy, BoardIndex } from './lib/board/graph.ts';
 import type { BoardStore } from './lib/board/index.ts';
 import { pastDeadline } from './lib/work/deadline.ts';
-import { configDigestOf } from './lib/work/intent.ts';
+import { configDigestOf, isOpen } from './lib/work/intent.ts';
 import { endedAs, leadResume } from './lib/work/lead-resume.ts';
 import { type RoundsLead, RoundsOrders } from './lib/work/rounds-orders.ts';
 import type { RoundsLook, RoundsPlanPorts } from './lib/work/rounds-plan.ts';
+import { roundsStart } from './lib/work/rounds-start.ts';
 import { isWorkTask, type WorkTask } from './lib/work/to-scheduler.ts';
 
 /** What starting rounds needs besides what the dispatcher has. */
@@ -43,6 +46,8 @@ export interface RoundsWiringNeeds extends RoundsNeeds {
   readonly work: () => WorkConfig;
   readonly now: () => string;
   readonly machineId: () => string | undefined;
+  /** Why a start that is out does not fit any more, or nothing: the planner's own answer. */
+  readonly room: (task: TaskId) => Promise<string | undefined>;
 }
 
 export interface RoundsParts {
@@ -114,9 +119,12 @@ export const roundsParts = (needs: RoundsWiringNeeds): RoundsParts => {
       ferret,
       state: leadResume({
         version,
-        resumedFor: task.work.selfStart?.leadResumed,
+        resumed: task.work.selfStart?.leadResumed,
         ended: record === undefined ? 'gone' : endedAs(record.cause?.kind),
-        causes: (id.success ? await needs.ferrets.causes?.(id.data) : undefined) ?? { kind: 'unavailable' },
+        // A read that fails tells nothing, as a record that cannot be read does: the owner is asked, once.
+        causes: (id.success ? await needs.ferrets.causes?.(id.data).catch(() => undefined) : undefined) ?? {
+          kind: 'unavailable',
+        },
         loginOut: record === undefined ? undefined : await loginOut(ferret),
       }),
     };
@@ -126,7 +134,28 @@ export const roundsParts = (needs: RoundsWiringNeeds): RoundsParts => {
     const ferret = await leadOf(task);
     return ferret !== undefined && (await liveNow()).has(ferret);
   };
+  /** A stopped lead is started again first, so it takes a place too, and keeps it until the rounds run. One that holds the task has a place already. */
+  const leadTakesPlace = async (task: WorkTask): Promise<boolean> => {
+    if (!(await leadRuns(task))) return true;
+    const { selfStart, spec } = task.work;
+    return (
+      selfStart?.leadResumed !== undefined &&
+      selfStart.leadResumed.version === spec?.version &&
+      task.assignee !== (await leadOf(task))
+    );
+  };
   const on = (): boolean => needs.work().dispatch !== 'off';
+  /** What the taker asks while it carries an order out: the same look and the same rule the order was decided on. */
+  const still = async (order: RoundsOrder): Promise<Result<true, string>> => {
+    if (!on()) return err('starting by itself was switched off');
+    const seen = await look(CardIdSchema.parse(order.task), await liveNow());
+    if (seen === undefined) return err('its task is gone');
+    const { intent } = seen.task.work;
+    if (!isOpen(intent) || intent.key !== order.key) return err('its order is not open any more');
+    const may = roundsStart(seen.task, seen.facts);
+    if (!may.start) return err(may.why);
+    return may.version === order.version ? ok(true) : err('its plan has a newer version');
+  };
   const orders = new RoundsOrders({
     now: () => Date.parse(needs.now()),
     enabled: on,
@@ -135,7 +164,14 @@ export const roundsParts = (needs: RoundsWiringNeeds): RoundsParts => {
     look: async id => await look(id, await liveNow()),
     ran: async (task, version) => (await taker()?.ran(task, version)) ?? 'unknown',
     lead,
-    begin: async order => (await taker()?.start(order)) ?? { said: 'unknown', why: NOBODY },
+    begin: async order =>
+      (await taker()?.start(order, async () => await still(order))) ?? { said: 'unknown', why: NOBODY },
+    ready: async order => {
+      const runner = taker();
+      if (runner === undefined) return { said: 'unknown', why: NOBODY };
+      return await runner.ready(order);
+    },
+    room: needs.room,
     resume: async (ferret, task) => {
       const words = `The plan of ${formatTaskRef(task)} is approved and its rounds start now. You lead them.`;
       const resumed = await needs.ferrets.resume(FerretIdSchema.parse(ferret), words, { origin: AGENT_ORIGIN });
@@ -144,9 +180,10 @@ export const roundsParts = (needs: RoundsWiringNeeds): RoundsParts => {
     loginOut,
     ask: async (task, version, why) => {
       const topic = await needs.topicOf(task);
-      if (topic !== null) await needs.asks.ask(task, version, topic, why);
+      if (topic === null) throw new Error('it has no topic');
+      await needs.asks.ask(task, version, topic, why);
     },
-    answered: async (task, version) => await needs.asks.answered(task, version),
+    answered: async (task, version) => await needs.asks.answered(task.id, version),
   });
   return {
     plan: {
@@ -154,8 +191,7 @@ export const roundsParts = (needs: RoundsWiringNeeds): RoundsParts => {
       weigh: async (id, project) => {
         const weight = (await taker()?.weigh(id, project)) ?? { why: NOBODY };
         const task = await needs.store.get(id);
-        // A stopped lead is started again first, so it takes a place too.
-        return 'ferrets' in weight && task !== undefined && !(await leadRuns(task))
+        return 'ferrets' in weight && task !== undefined && isWorkTask(task) && (await leadTakesPlace(task))
           ? { ferrets: weight.ferrets + 1 }
           : weight;
       },

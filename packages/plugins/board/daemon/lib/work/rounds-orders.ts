@@ -5,20 +5,23 @@
  * What it does is written down BEFORE it is done where doing it twice would cost: a lead's one resume is recorded first. A start needs no such
  * mark: its key is the task and the version, so the same order twice is one run, and a run that is there is found by the next look.
  */
+import { InstantSchema } from '@ferretry/std';
 import {
   RoundsAnswerSchema,
+  saysRepeats,
   type RoundsOrder,
   type RoundsAnswer,
-  saysRepeats,
+  type RoundsReady,
   type Task,
   type TaskId,
   type WorkIntent,
   type WorkIntentOutcome,
 } from '../../../contract/index.ts';
+import { isOpen } from './intent.ts';
 import { type LeadResume, resumeRefused } from './lead-resume.ts';
 import type { RoundsLook } from './rounds-plan.ts';
 import { limitedYes, ownersYes, roundsKeyOf, roundsStart } from './rounds-start.ts';
-import { afterBegin, lookLater, type RoundsStep, roundsStep } from './rounds-step.ts';
+import { afterBegin, lookLater, type RoundsStep, roundsStep, type SettledStep } from './rounds-step.ts';
 import { isWorkTask, type WorkTask } from './to-scheduler.ts';
 
 /**
@@ -65,6 +68,10 @@ export interface RoundsOrdersPorts {
   readonly ran: (task: TaskId, version: number) => Promise<'none' | 'had' | 'unknown'>;
   readonly lead: (task: WorkTask, version: number) => Promise<RoundsLead | undefined>;
   readonly begin: (order: RoundsOrder) => Promise<RoundsAnswer>;
+  /** What Loops would answer now, with no effect. */
+  readonly ready: (order: RoundsOrder) => Promise<RoundsReady>;
+  /** Why the start does not fit any more (places, tasks at once, the day's money), or nothing. */
+  readonly room: (task: TaskId) => Promise<string | undefined>;
   /** Resumes the lead: nothing when it runs again, else what its refusal means. */
   readonly resume: (
     lead: string,
@@ -74,7 +81,7 @@ export interface RoundsOrdersPorts {
   /** Asks the owner, once for each task and version however often it is asked. */
   readonly ask: (task: WorkTask, version: number, why: string) => Promise<void>;
   /** The rounds run: the question asked about them, if there was one, is over. */
-  readonly answered: (task: TaskId, version: number) => Promise<void>;
+  readonly answered: (task: WorkTask, version: number) => Promise<void>;
 }
 
 /** What the reconciler lends: its guarded writes and its last look before an effect. */
@@ -84,24 +91,41 @@ export interface OrderHands {
   readonly write: (make: (current: WorkTask) => Task | undefined) => Promise<boolean>;
   /** Closes the order; `also` changes the task in the same write, so what was done and its mark are never apart. */
   readonly close: (outcome: WorkIntentOutcome, also?: (current: WorkTask) => WorkTask) => Promise<boolean>;
-  /** Counts a try and waits before the next; `false` when the tries ran out. */
-  readonly paced: () => Promise<boolean>;
+  /** Counts a try before it is made, and when the next may come. `last`: there is none after it. `moved`: the order is not open any more. */
+  readonly tried: () => Promise<'again' | 'last' | 'moved'>;
   /** The tries ran out: nothing is tried again, only the question is still owed. */
   readonly spent: boolean;
 }
 
+const orderOf = (task: WorkTask, version: number, lead: string): RoundsOrder => ({
+  key: roundsKeyOf(task.id, version),
+  task: task.id,
+  project: task.projectId,
+  version,
+  lead,
+});
+
 interface View {
-  readonly step: RoundsStep;
+  /** `moved`: the order is not the open one any more, so nothing is done for it. */
+  readonly step: RoundsStep | { readonly step: 'moved' };
   readonly task?: WorkTask;
   readonly lead?: RoundsLead;
 }
 
-const NOT_STARTED: RoundsStep = { step: 'ask', why: 'its rounds could not be started' };
+const NOT_STARTED: SettledStep = { step: 'ask', why: 'its rounds could not be started' };
 
 const unmarked = (current: WorkTask): WorkTask => {
   const { leadResumed: _unused, ...kept } = current.work.selfStart ?? {};
   return { ...current, work: { ...current.work, selfStart: kept } };
 };
+
+/** Loops was reached and answered: what failed before is over. */
+const fresh = (current: WorkTask): WorkTask =>
+  current.work.intent === undefined
+    ? current
+    : { ...current, work: { ...current.work, intent: { ...current.work.intent, attempt: 0 } } };
+
+const wordsOf = (error: unknown): string => String(error instanceof Error ? error.message : error);
 
 /** What one look did, for the report of the tick. */
 export type OrderDone = 'waits' | 'started' | 'resumed' | 'closed';
@@ -120,67 +144,96 @@ export class RoundsOrders {
   async drive(task: WorkTask, intent: WorkIntent, hands: OrderHands): Promise<OrderDone> {
     const { version } = intent;
     if (version === undefined) return await this.cancel(hands, 'it names no version of a plan');
-    const read = async (): Promise<View> => await this.view(task.id, intent, version);
-    let view: View;
-    try {
-      view = await read();
-    } catch (error) {
-      const why = `what it needs could not be read: ${String(error instanceof Error ? error.message : error)}`;
-      return await this.settle(task, version, lookLater(why, this.ports.now()), hands);
-    }
-    if (view.step.step !== 'begin' && view.step.step !== 'resume')
-      return await this.settle(view.task ?? task, version, view.step, hands);
-    if (hands.spent) return await this.settle(task, version, NOT_STARTED, hands);
+    const { step, task: seen = task } = await this.view(task.id, intent, version);
+    if (step.step === 'moved') return 'waits';
+    if (step.step !== 'begin' && step.step !== 'resume') return await this.settle(seen, version, step, hands);
+    if (hands.spent) return await this.settle(seen, version, NOT_STARTED, hands);
     if (intent.nextAt !== undefined && this.ports.now() < Date.parse(intent.nextAt)) return 'waits';
     if (!(await hands.admit())) return 'waits';
+    // It was planned a while ago: a run by hand, a lower limit or today's spend may have taken its place since. The plan then says why it waits.
+    const full = await this.ports.room(task.id).catch(wordsOf);
+    if (full !== undefined) return await this.cancel(hands, full);
+    // The try is counted before it is made, so one the daemon did not survive counts too.
+    const tried = step.step === 'begin' ? await hands.tried() : 'again';
+    if (tried === 'moved') return 'waits';
     // Everything is read once more, as the LAST thing before the effect: a question, a newer plan or a stop that came meanwhile is seen.
-    const last = await read();
-    if (last.step.step !== view.step.step || last.task === undefined || last.lead === undefined) return 'waits';
+    const last = await this.view(task.id, intent, version);
+    if (last.step.step === 'moved') return 'waits';
+    if (last.step.step !== 'begin' && last.step.step !== 'resume')
+      return await this.settle(last.task ?? seen, version, last.step, hands);
+    if (last.step.step !== step.step || last.task === undefined || last.lead === undefined) return 'waits';
     return last.step.step === 'begin'
-      ? await this.begin(last.task, version, last.lead.ferret, hands)
+      ? await this.begin(last.task, version, last.lead.ferret, hands, tried === 'last')
       : await this.resume(last.task, version, last.lead.ferret, hands);
   }
 
-  /** The facts as they are now, and the one step they lead to. */
+  /** The facts as they are now, and the one step they lead to. What cannot be read is looked at again later, and holds no place meanwhile. */
   private async view(id: TaskId, intent: WorkIntent, version: number): Promise<View> {
-    const look = await this.ports.look(id);
-    if (look === undefined) return { step: { step: 'cancel', why: 'its task is gone' } };
-    const run = await this.ports.ran(id, version);
-    const lead = await this.ports.lead(look.task, version);
-    const step = roundsStep({
-      now: this.ports.now(),
-      switchOn: this.ports.enabled(),
-      sameConfig: this.ports.config() === intent.config,
-      version,
-      run,
-      may: roundsStart(look.task, look.facts),
-      lead: lead?.state ?? 'running',
-    });
-    // Without a lead the rule above never says it may start, so no effect is ever chosen here.
-    return { step, task: look.task, ...(lead === undefined ? {} : { lead }) };
+    try {
+      // First, and whatever else can be read: a run that is there is written down.
+      const run = await this.ports.ran(id, version);
+      if (run === 'had') return { step: { step: 'record' } };
+      const look = await this.ports.look(id);
+      if (look === undefined) return { step: { step: 'cancel', why: 'its task is gone' } };
+      if (!isOpen(look.task.work.intent) || look.task.work.intent.id !== intent.id) return { step: { step: 'moved' } };
+      const lead = await this.ports.lead(look.task, version);
+      const step = roundsStep({
+        now: this.ports.now(),
+        switchOn: this.ports.enabled(),
+        sameConfig: this.ports.config() === intent.config,
+        version,
+        // The look read it again, a moment later, when the plan is still that version: the later word counts.
+        run: look.task.work.spec?.version === version ? look.facts.run : run,
+        may: roundsStart(look.task, look.facts),
+        lead: lead?.state ?? 'running',
+      });
+      // Without a lead the rule above never says it may start, so no effect is ever chosen here.
+      return { step, task: look.task, ...(lead === undefined ? {} : { lead }) };
+    } catch (error) {
+      return { step: lookLater(`what it needs could not be read: ${wordsOf(error)}`, this.ports.now()) };
+    }
   }
 
-  private async begin(task: WorkTask, version: number, lead: string, hands: OrderHands): Promise<OrderDone> {
+  private async begin(
+    task: WorkTask,
+    version: number,
+    lead: string,
+    hands: OrderHands,
+    lastTry: boolean,
+  ): Promise<OrderDone> {
     let answer: RoundsAnswer;
     try {
-      const key = roundsKeyOf(task.id, version);
-      answer = RoundsAnswerSchema.parse(
-        await this.ports.begin({ key, task: task.id, project: task.projectId, version, lead }),
-      );
+      answer = RoundsAnswerSchema.parse(await this.ports.begin(orderOf(task, version, lead)));
     } catch {
       // It may have started all the same: the next look finds the run, or asks again under the same key.
-      return (await hands.paced()) ? 'waits' : await this.settle(task, version, NOT_STARTED, hands);
+      return lastTry ? await this.settle(task, version, NOT_STARTED, hands) : 'waits';
     }
-    return await this.settle(task, version, afterBegin(answer, this.ports.now()), hands);
+    return await this.settle(task, version, afterBegin(answer, this.ports.now()), hands, fresh);
   }
 
   private async resume(task: WorkTask, version: number, lead: string, hands: OrderHands): Promise<OrderDone> {
-    // The mark is taken by one look only: a second one that read the same stopped lead finds it taken.
-    const marked = await hands.write(current =>
-      current.work.selfStart?.leadResumed === version
+    // A lead woken for rounds that do not start now would end again, and its one resume would be gone for nothing: Loops is asked first.
+    let ready: RoundsReady;
+    try {
+      ready = await this.ports.ready(orderOf(task, version, lead));
+    } catch (error) {
+      const why = `whether its rounds can start could not be read: ${wordsOf(error)}`;
+      return await this.settle(task, version, lookLater(why, this.ports.now()), hands);
+    }
+    if (ready.said !== 'ready')
+      return await this.settle(task, version, afterBegin(ready, this.ports.now()), hands, fresh);
+    // The mark is taken by one look only: a second one finds that somebody else took it since this one read the task.
+    const before = task.work.selfStart?.leadResumed;
+    const at = InstantSchema.parse(new Date(this.ports.now()).toISOString());
+    const marked = await hands.write(current => {
+      const now = current.work.selfStart?.leadResumed;
+      return now?.version !== before?.version || now?.at !== before?.at
         ? undefined
-        : { ...current, work: { ...current.work, selfStart: { ...current.work.selfStart, leadResumed: version } } },
-    );
+        : {
+            ...current,
+            work: { ...current.work, selfStart: { ...current.work.selfStart, leadResumed: { version, at } } },
+          };
+    });
     if (!marked) return 'waits';
     // A stop that came while the mark was written may be the owner's: it is asked about, never undone.
     const still = (await this.ports.lead(task, version))?.state;
@@ -200,21 +253,18 @@ export class RoundsOrders {
   private async settle(
     task: WorkTask,
     version: number,
-    step: RoundsStep,
+    step: SettledStep,
     hands: OrderHands,
     also?: (current: WorkTask) => WorkTask,
   ): Promise<OrderDone> {
     switch (step.step) {
-      case 'begin':
-      case 'resume':
-        return 'waits';
       case 'record': {
         const ran = (current: WorkTask): WorkTask => ({
           ...current,
           work: { ...current.work, selfStart: { ...current.work.selfStart, ran: version } },
         });
         if (!(await hands.close({ kind: 'done' }, ran))) return 'waits';
-        await this.ports.answered(task.id, version);
+        await this.ports.answered(task, version);
         return 'started';
       }
       case 'cancel':
@@ -225,8 +275,13 @@ export class RoundsOrders {
         return 'closed';
       }
       case 'ask':
-        // The question first: an order that closed without one would wait for nobody.
-        await this.ports.ask(task, version, step.why);
+        // The question first: an order that closed without one would wait for nobody. One that cannot be asked now is asked at the next look.
+        try {
+          await this.ports.ask(task, version, step.why);
+        } catch (error) {
+          const why = `${step.why}, and it could not be put on the agenda: ${wordsOf(error)}`;
+          return await this.settle(task, version, lookLater(why, this.ports.now()), hands);
+        }
         await hands.close({
           kind: 'refused',
           code: step.lead === true ? 'rounds-lead' : 'rounds-ask',

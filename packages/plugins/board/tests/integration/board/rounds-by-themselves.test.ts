@@ -7,6 +7,7 @@ import {
   type BoardConfig,
   type RoundsAnswer,
   type RoundsOrder,
+  type RoundsReady,
   type RoundsTaker,
   type Task,
   type TaskId,
@@ -15,6 +16,7 @@ import {
 } from '../../../contract/index.ts';
 import { whoGoesOn, ROUNDS_START_BY_THEMSELVES } from '../../../daemon/lib/work/rounds-orders.ts';
 import { workPlanner } from '../../../daemon/work-wiring.ts';
+import { NOW } from '../../support/board.ts';
 import { child, clock, disposeRigs, roster, stored, top, world } from '../../support/work-dispatch-world.ts';
 
 afterEach(disposeRigs);
@@ -53,9 +55,28 @@ const play = async (
 ) => {
   const ferrets = roster();
   const causes = new Map<string, unknown>();
-  Object.assign(ferrets.ferrets, { causes: async (id: string) => causes.get(id) ?? { kind: 'absent' } });
+  const { resume } = ferrets.ferrets;
+  Object.assign(ferrets.ferrets, {
+    causes: async (id: string) => causes.get(id) ?? { kind: 'absent' },
+    // As Ferrets does it: nobody is started again before the line that says so is written.
+    resume: async (id: string) => {
+      const before = (causes.get(id) ?? { kind: 'absent' }) as { kind: string; causes?: readonly unknown[] };
+      if (before.kind === 'read' || before.kind === 'absent')
+        causes.set(id, {
+          kind: 'read',
+          causes: [...(before.causes ?? []), { at: clock.now, act: 'revive', actor: { kind: 'plugin', id: 'board' } }],
+        });
+      return await resume(id);
+    },
+  });
   const w = await world(tasks, { dispatch: options.mode ?? 'rounds', ...ROOM, ...options.config }, ferrets);
-  const seen = { orders: [] as RoundsOrder[], asked: [] as string[], answered: [] as string[] };
+  const seen = {
+    stops: [] as string[],
+    orders: [] as RoundsOrder[],
+    asked: [] as string[],
+    answered: [] as string[],
+    may: [] as string[],
+  };
   const set = {
     since: '2026-10-30T10:00:00.000Z' as string | undefined,
     questions: new Map<string, number | undefined>(),
@@ -70,16 +91,25 @@ const play = async (
     mode: undefined as 'off' | undefined,
     /** How many ferrets a task's rounds are; two when a test says nothing. */
     weights: new Map<string, number>(),
-    /** The tasks whose rounds go on now, each with its live ferrets. */
+    /** The tasks whose rounds go on now, each with the ferrets it launches in all. */
     running: new Map<string, number>(),
+    /** How many of those are live so far; all of them when a test says nothing. */
+    alive: new Map<string, number>(),
     answer: (_order: RoundsOrder): RoundsAnswer => ({ said: 'started' }),
+    ready: (): RoundsReady => ({ said: 'ready' }),
+    /** What happens while the one who starts rounds makes a checkout, before it asks whether it may still. */
+    meanwhile: (): void => undefined,
   };
   const rounds: RoundsTaker = {
     ran: async (task, version) =>
       set.unreadable ? 'unknown' : set.runs.has(`${task}:${String(version)}`) ? 'had' : 'none',
     weigh: async task => ({ ferrets: set.weights.get(task) ?? 2 }),
-    start: async order => {
+    ready: async () => set.ready(),
+    start: async (order, still) => {
       seen.orders.push(order);
+      set.meanwhile();
+      const may = await still();
+      seen.may.push(may.ok ? 'yes' : may.error);
       const answer = set.answer(order);
       if (answer.said === 'started') {
         set.runs.add(`${order.task}:${String(order.version)}`);
@@ -89,14 +119,17 @@ const play = async (
     },
   };
   w.takers.push({
-    order: async () => undefined,
+    dispatch: async (order: { action: string; task: string }) => {
+      seen.stops.push(`${order.action} ${order.task}`);
+      return { taken: set.running.delete(order.task) };
+    },
     startFerrets: async (task: string) => set.running.get(task),
     rounds,
   } as never);
   w.sources.push({
     liveRoles: async () =>
       [...set.running].flatMap(([task, count]) =>
-        Array.from({ length: count }, (_, each) => ({
+        Array.from({ length: set.alive.get(task) ?? count }, (_, each) => ({
           task,
           ferret: `${task}-${String(each)}`,
           project: tasks.find(row => row.id === task)?.projectId as string,
@@ -122,9 +155,9 @@ const play = async (
         },
         answered: async (task: TaskId, version: number) => void seen.answered.push(`${task}:${String(version)}`),
       },
-      questions: async (task: TaskId) => {
+      questions: async (id: TaskId) => {
         set.onQuestions();
-        return set.questions.has(task) ? set.questions.get(task) : 0;
+        return set.questions.has(id) ? set.questions.get(id) : 0;
       },
       paused: () => set.paused,
     },
@@ -150,6 +183,8 @@ const play = async (
   return { ...w, planner, make, seen, set, started, waits, later, causes };
 };
 
+const OLD = '2026-10-30T10:00:10.000Z';
+
 describe('the code keeps it off', () => {
   test('it is off, and as long as it is no setting, tick or time starts a round', async () => {
     expect(ROUNDS_START_BY_THEMSELVES).toBe(false);
@@ -169,6 +204,39 @@ describe('the code keeps it off', () => {
     await w.planner.tick();
     expect(w.seen.orders).toEqual([]);
     expect(w.set.since).toBeUndefined();
+  });
+});
+
+describe('asked again right before a checkout and a start', () => {
+  test('nothing changed: it may go on', async () => {
+    const w = await play([top(), approved('F2')]);
+    await w.planner.tick();
+    expect(w.seen.may).toEqual(['yes']);
+  });
+
+  test('a question, a yes from before the switch, the switch itself, a run that is there: it may not, and why', async () => {
+    const cases: readonly ((set: Awaited<ReturnType<typeof play>>['set']) => void)[] = [
+      set => void set.questions.set('F2', 1),
+      set => void set.questions.set('F2', undefined),
+      set => {
+        set.since = '2027-01-01T00:00:00.000Z';
+      },
+      set => {
+        set.mode = 'off';
+      },
+      set => void set.runs.add('F2:1'),
+      set => {
+        set.unreadable = true;
+      },
+    ];
+    for (const change of cases) {
+      const w = await play([top(), approved('F2')]);
+      w.set.meanwhile = () => change(w.set);
+      await w.planner.tick();
+      expect(w.seen.may).toHaveLength(1);
+      expect(w.seen.may[0]).not.toBe('yes');
+      expect(w.seen.may[0]?.length ?? 0).toBeGreaterThan(0);
+    }
   });
 });
 
@@ -352,7 +420,62 @@ describe('the money of the day', () => {
   });
 });
 
+describe('a run that goes on', () => {
+  test('its reviewers that are not live yet count as money at the next look too, until it ends', async () => {
+    // half a dollar for each ferret: three of F2 and two of F3 are more than the day has
+    const config = { capacity: { machine: { maxRunning: 9, usdPerDay: 1.9 }, defaultProject: { maxRunning: 9 } } };
+    const w = await play([top(), approved('F2'), approved('F3')], { config });
+    w.set.weights.set('F2', 3);
+    w.set.running.set('F2', 3);
+    w.set.alive.set('F2', 1);
+    w.set.runs.add('F2:1');
+    await w.planner.tick();
+    await w.planner.tick();
+    expect(w.started()).toEqual([]);
+    expect(await w.waits('F3')).toContain('spend limit');
+    w.set.running.delete('F2');
+    await w.planner.tick();
+    expect(w.started()).toEqual(['F3']);
+  });
+
+  test('is ordered to stop when its deadline passes, and no ferret that holds a task is touched', async () => {
+    const w = await play([
+      top(),
+      approved('F2', { deadline: NOW }, { assignee: 'lead' }),
+      child('F3', {}, { assignee: 'h-9' }),
+    ]);
+    w.ferrets.live.add('h-9');
+    w.set.running.set('F2', 2);
+    w.set.runs.add('F2:1');
+    const out = await w.planner.tick();
+    await w.planner.tick();
+    expect(out.failed).toEqual(['F2']);
+    expect(w.seen.stops).toEqual(['stop F2']);
+    expect((await stored(w.rig, 'F2'))?.work?.intent?.outcome).toMatchObject({ kind: 'done' });
+    expect(w.ferrets.calls.stops).toEqual([]);
+    expect([...w.ferrets.live].sort()).toEqual(['h-9', 'lead']);
+  });
+});
+
 describe('an order that is out', () => {
+  test('finds its turn taken by a run somebody started by hand meanwhile: it ends, and says why it waits', async () => {
+    const w = await play([top(), approved('F2'), approved('F3')], { config: { roundsAtOnce: 1 } });
+    w.set.answer = () => {
+      throw new Error('Loops is off');
+    };
+    await w.planner.tick();
+    const [first] = w.started();
+    const other = first === 'F2' ? 'F3' : 'F2';
+    w.set.running.set(other, 2);
+    w.set.runs.add(`${other}:1`);
+    w.set.answer = () => ({ said: 'started' });
+    w.later(3_600_000);
+    await w.planner.tick();
+    expect(w.started()).toEqual([first as string]);
+    expect((await stored(w.rig, first as string))?.work?.intent?.outcome).toMatchObject({ kind: 'cancelled' });
+    expect(await w.waits(first as string)).toContain('at once');
+  });
+
   test('ends when the owner switches it off, and holds no place', async () => {
     const w = await play([top(), approved('F2')]);
     w.set.answer = () => {
@@ -445,7 +568,7 @@ describe('a lead that is stopped', () => {
     const w = await play([top(), approved('F2')]);
     w.ferrets.live.delete('lead');
     w.ferrets.ends.set('lead', 'stopped');
-    w.causes.set('lead', { kind: 'read', causes: [{ act: 'stop', actor }] });
+    w.causes.set('lead', { kind: 'read', causes: [{ at: OLD, act: 'stop', actor }] });
     return w;
   };
 
@@ -461,7 +584,7 @@ describe('a lead that is stopped', () => {
     const w = await play([top(), approved('F2')]);
     w.ferrets.live.delete('lead');
     w.ferrets.ends.set('lead', 'completed');
-    w.causes.set('lead', { kind: 'read', causes: [{ act: 'stop', actor: { kind: 'ferret', id: 'lead' } }] });
+    w.causes.set('lead', { kind: 'read', causes: [{ at: OLD, act: 'stop', actor: { kind: 'ferret', id: 'lead' } }] });
     await w.planner.tick();
     await w.planner.tick();
     expect(w.ferrets.calls.resumes).toEqual(['lead']);
@@ -473,7 +596,7 @@ describe('a lead that is stopped', () => {
     const w = await play([top(), approved('F2')]);
     w.ferrets.live.delete('lead');
     w.ferrets.ends.set('lead', 'clean_exit');
-    w.causes.set('lead', { kind: 'read', causes: [{ act: 'start', actor: { kind: 'owner' } }] });
+    w.causes.set('lead', { kind: 'read', causes: [{ at: OLD, act: 'start', actor: { kind: 'owner' } }] });
     for (let tick = 0; tick < 3; tick += 1) await w.planner.tick();
     expect(w.ferrets.calls.resumes).toEqual([]);
     expect(w.seen.asked).toEqual([
@@ -492,7 +615,8 @@ describe('a lead that is stopped', () => {
     let looks = 0;
     w.set.onQuestions = () => {
       looks += 1;
-      if (looks === 3) w.causes.set('lead', { kind: 'read', causes: [{ act: 'stop', actor: { kind: 'owner' } }] });
+      if (looks === 3)
+        w.causes.set('lead', { kind: 'read', causes: [{ at: OLD, act: 'stop', actor: { kind: 'owner' } }] });
     };
     await w.planner.tick();
     await w.planner.tick();
@@ -535,6 +659,19 @@ describe('a lead that is stopped', () => {
     expect(w.seen.answered).toEqual(['F2:1']);
   });
 
+  test('stopped by its budget, and the day has too little left for it and its rounds: it stays stopped', async () => {
+    const config = { capacity: { machine: { maxRunning: 9, usdPerDay: 1 }, defaultProject: { maxRunning: 9 } } };
+    const w = await play([top(), approved('F2')], { config });
+    w.ferrets.live.delete('lead');
+    w.ferrets.ends.set('lead', 'stopped');
+    w.causes.set('lead', { kind: 'read', causes: [{ at: OLD, act: 'stop', actor: { kind: 'plugin', id: 'usage' } }] });
+    await w.planner.tick();
+    await w.planner.tick();
+    expect(w.ferrets.calls.resumes).toEqual([]);
+    expect(w.seen.asked).toEqual([]);
+    expect(await w.waits('F2')).toContain('spend limit');
+  });
+
   test('a login that may not run now: it waits, and its one resume is still there', async () => {
     const w = await stopped({ kind: 'plugin', id: 'usage' });
     w.set.paused = 'its budget of today is spent';
@@ -551,6 +688,35 @@ describe('a lead that is stopped', () => {
     await w.planner.tick();
     expect(w.ferrets.calls.resumes).toEqual(['lead']);
     expect(w.started()).toEqual(['F2']);
+  });
+});
+
+describe('Loops is asked before a stopped ferret is woken', () => {
+  test('not now: nobody is started again, and its one time is still there', async () => {
+    const w = await play([top(), approved('F2')]);
+    w.ferrets.live.delete('lead');
+    w.ferrets.ends.set('lead', 'completed');
+    w.causes.set('lead', {
+      kind: 'read',
+      causes: [{ at: OLD, act: 'stop', actor: { kind: 'ferret', id: 'lead' } }],
+    });
+    w.set.ready = () => ({
+      said: 'later',
+      until: Date.parse(clock.now) + 3_600_000,
+      why: 'the money of today is spent',
+    });
+    await w.planner.tick();
+    await w.planner.tick();
+    expect(w.ferrets.calls.resumes).toEqual([]);
+    expect((await stored(w.rig, 'F2'))?.work?.selfStart?.leadResumed).toBeUndefined();
+    expect(await w.waits('F2')).toBe('the money of today is spent');
+    w.set.ready = () => ({ said: 'ready' });
+    w.later(3_600_001);
+    await w.planner.tick();
+    await w.planner.tick();
+    expect(w.ferrets.calls.resumes).toEqual(['lead']);
+    expect(w.started()).toEqual(['F2']);
+    expect(w.seen.asked).toEqual([]);
   });
 });
 

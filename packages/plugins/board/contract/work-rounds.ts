@@ -3,15 +3,15 @@
  * way and gives ONE order; Loops, behind its one door, checks the money and starts the rounds. Board never imports Loops, so the shapes are
  * declared here and travel over the hook `board.work-dispatch`.
  */
-import { InstantSchema, PositiveIntegerSchema } from '@ferretry/std';
+import { InstantSchema, PositiveIntegerSchema, type Result } from '@ferretry/std';
 import { z } from 'zod';
 
 /** What a task keeps of its own starts: neither is ever taken back, so what ended never starts again for the same yes. */
 export const WorkSelfStartSchema = z.strictObject({
   /** The version of the plan whose rounds were started. */
   ran: PositiveIntegerSchema.optional(),
-  /** The version its stopped lead was resumed for. */
-  leadResumed: PositiveIntegerSchema.optional(),
+  /** The version its stopped lead is resumed for, and when that was written down: before the resume, so whether it came to it is read from Ferrets. */
+  leadResumed: z.strictObject({ version: PositiveIntegerSchema, at: InstantSchema }).optional(),
 });
 
 /** `state/board/rounds-switch.json`: since when the board starts rounds by itself, or `null` while it does not. */
@@ -43,13 +43,24 @@ export const RoundsAnswerSchema = z.discriminatedUnion('said', [
 ]);
 export type RoundsAnswer = z.infer<typeof RoundsAnswerSchema>;
 
+/** What a look ahead says: `ready`, or what the order would be answered now. */
+export type RoundsReady = { readonly said: 'ready' } | Exclude<RoundsAnswer, { readonly said: 'started' }>;
+
 /** How many ferrets the rounds of one task launch (its builder, and one or two reviewers by its risk), or why nobody can say. */
 export type RoundsWeight = { readonly ferrets: number } | { readonly why: string };
+
+/**
+ * May this order still be carried out? The Board's one rule, read afresh each time it is asked: the switch, the owner's own yes to this version, the
+ * task still at work, nothing in its way. The taker asks it directly before it makes a checkout and again before it starts the run.
+ */
+export type RoundsStill = () => Promise<Result<true, string>>;
 
 /** The part of a taker that starts rounds. A taker without it starts none, and then the Board starts none. */
 export interface RoundsTaker {
   /** Whether a run of this version was ever there, started by hand or by an order. `unknown` starts nothing. */
   ran(task: string, version: number): Promise<'none' | 'had' | 'unknown'>;
   weigh(task: string, project: string): Promise<RoundsWeight>;
-  start(order: RoundsOrder): Promise<RoundsAnswer>;
+  /** Would the order be carried out now? It has no effect: nothing is made, stored or started. Asked before a stopped lead is woken for it. */
+  ready(order: RoundsOrder): Promise<RoundsReady>;
+  start(order: RoundsOrder, still: RoundsStill): Promise<RoundsAnswer>;
 }

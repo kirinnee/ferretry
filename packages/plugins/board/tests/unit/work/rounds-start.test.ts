@@ -16,7 +16,7 @@ const READY: RoundsStartFacts = {
   lead: true,
   questions: 0,
   run: 'none',
-  switchedOn: NOW,
+  switchedOn: '2020-01-01T00:00:00.000Z',
 };
 
 const task = (
@@ -101,6 +101,8 @@ describe('may the rounds of a task start by themselves', () => {
     const at = (ms: number): string => new Date(Date.parse(NOW) + ms).toISOString();
     expect(why(task(), { switchedOn: at(-1) })).toBe('starts version 2');
     expect(why(task(), { switchedOn: at(1) })).toContain('older than the switch');
+    // the same instant proves nothing: it is an old yes
+    expect(why(task(), { switchedOn: NOW })).toContain('older than the switch');
     expect(why(task(), { switchedOn: 'unknown' })).toContain('older than the switch');
   });
 

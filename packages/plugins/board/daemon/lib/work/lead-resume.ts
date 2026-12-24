@@ -18,13 +18,13 @@ export type CausesRead = Awaited<ReturnType<NonNullable<FerretsApi['causes']>>>;
 export interface StoppedLead {
   /** The version of the plan the owner said yes to. */
   readonly version: number;
-  /** The version its lead was last resumed for, if ever. */
-  readonly resumedFor?: number | undefined;
+  /** The version its lead was last to be resumed for, and since when, if ever: written down before the resume, which may not have come. */
+  readonly resumed?: { readonly version: number; readonly at: string } | undefined;
   /**
    * How Ferrets says it ended: a chosen stop, its own `signal done`, or an end nobody chose. `closed`: its program was left in the ordinary
-   * way, which a person at its terminal does. `unknown`: Ferrets does not say. `gone`: there is no record of it.
+   * way, which a person at its terminal does. `signed-out`: its login ended. `unknown`: Ferrets does not say. `gone`: there is no record of it.
    */
-  readonly ended: 'stopped' | 'completed' | 'crashed' | 'closed' | 'unknown' | 'gone';
+  readonly ended: 'stopped' | 'completed' | 'crashed' | 'closed' | 'signed-out' | 'unknown' | 'gone';
   readonly causes: CausesRead;
   /** Why its login cannot run a ferret now (out of quota, signed out), or nothing when it can. */
   readonly loginOut?: string | undefined;
@@ -64,8 +64,9 @@ export const endedAs = (cause: FerretEndCause['kind'] | undefined): StoppedLead[
     case 'signal':
     case 'agent_crashed':
     case 'start_failed':
-    case 'login_ended':
       return 'crashed';
+    case 'login_ended':
+      return 'signed-out';
   }
 };
 
@@ -80,7 +81,7 @@ const braked = (lead: StoppedLead): string | undefined => {
   // The record holds no stop after its last start: an end nobody chose, or its own `signal done`, is told by Ferrets itself.
   if (last?.act !== 'stop') {
     if (lead.ended === 'closed') return CLOSED;
-    return lead.ended === 'completed' || lead.ended === 'crashed' ? undefined : UNKNOWN;
+    return lead.ended === 'stopped' || lead.ended === 'unknown' ? UNKNOWN : undefined;
   }
   const { actor } = last;
   switch (actor.kind) {
@@ -99,11 +100,25 @@ const braked = (lead: StoppedLead): string | undefined => {
   }
 };
 
+/**
+ * Whether the one resume of this version was made: its mark is written first, so the daemon may have ended between the two. Ferrets writes a line
+ * before it starts one again; without such a line since the mark it never came to it. A record that cannot say so counts as made.
+ */
+const cameBack = ({ version, resumed, causes }: StoppedLead): boolean =>
+  resumed?.version === version &&
+  (causes.kind !== 'read' ||
+    causes.causes.some(each => each.act !== 'stop' && !(Date.parse(each.at) < Date.parse(resumed.at))));
+
 export const leadResume = (lead: StoppedLead): LeadResume => {
   if (lead.ended === 'gone') return ask('its ferret is gone and cannot go on');
   const brake = braked(lead);
   if (brake !== undefined) return ask(brake);
-  if (lead.resumedFor === lead.version) return ask('its ferret was started again once for this plan and stopped again');
+  if (cameBack(lead))
+    return ask(
+      lead.ended === 'signed-out'
+        ? 'its ferret was started again and its login ended: sign in to it first'
+        : 'its ferret was started again once for this plan and stopped again',
+    );
   if (lead.loginOut !== undefined) return { do: 'wait', why: `its ferret cannot start now: ${lead.loginOut}` };
   return { do: 'resume' };
 };

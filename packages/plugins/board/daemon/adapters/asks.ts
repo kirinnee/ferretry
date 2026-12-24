@@ -63,7 +63,9 @@ export class AsksTaskAskReader implements TaskAskReader {
       if (row.type !== 'agenda') continue;
       if (this.asks.readAgenda === undefined) throw new Error('this build cannot read an agenda item');
       const item = await this.asks.readAgenda(row.id);
-      if (item === undefined || item.state !== 'open') continue;
+      // An open item nobody can read may ask about any task: "none" would be a guess.
+      if (item === undefined) throw new Error(`agenda item ${row.ref} is open and could not be read`);
+      if (item.state !== 'open') continue;
       if (item.action.type === 'got-it' || item.action.type === 'later') continue;
       for (const task of item.agenda.links.tasks)
         found.push({ ferret: row.from ?? '', id: row.id, cardId: task as TaskId });

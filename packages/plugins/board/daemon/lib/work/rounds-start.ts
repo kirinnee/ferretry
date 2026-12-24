@@ -82,8 +82,8 @@ export const roundsStart = (task: WorkTask, facts: RoundsStartFacts): RoundsStar
   if (facts.parent) return no('the tasks under it do the work');
   const yes = ownersYes(task);
   if (!yes.start) return yes;
-  // `>=` on two instants that may not parse is false, so a time nobody can read is an old yes, never a new one.
-  if (!(Date.parse(yes.at) >= Date.parse(facts.switchedOn)))
+  // Strictly after, and false on an instant that does not parse: a time nobody can read, or the same one, is an old yes, never a new one.
+  if (!(Date.parse(yes.at) > Date.parse(facts.switchedOn)))
     return no('its yes is older than the switch: its ferret starts it');
   const authority = startAuthorityRefusal(task);
   if (authority !== undefined) return no(authority);

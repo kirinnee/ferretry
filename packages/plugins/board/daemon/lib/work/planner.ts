@@ -21,7 +21,7 @@ import {
 } from '../../../contract/index.ts';
 import { BoardIndex } from '../board/graph.ts';
 import { BoardError, type BoardDiagnostics, type WriteGuard } from '../board/index.ts';
-import { type Effects, liveEffects } from './effects.ts';
+import { type Effects, liveEffects, Recording } from './effects.ts';
 import { type Holding, occupancyOf } from './occupancy.ts';
 import { handBackWrite, type IntentSpec, type PlanWrite, intentWrite, resumeWrite, stallWrite } from './plan-writes.ts';
 import { type Assignment, plan, type Plan } from './scheduler.ts';
@@ -306,6 +306,24 @@ export class WorkPlanner {
     return work.dispatch === 'rounds' && this.ports.rounds === undefined ? 'off' : work.dispatch;
   }
 
+  /**
+   * Whether an order to start rounds that is out still finds its places, its share of the day's money and its turn: the SAME plan once more, for this
+   * one task, as if its order were not out yet. `undefined`: it fits. It writes nothing.
+   */
+  async roundsRoom(id: TaskId): Promise<string | undefined> {
+    const without = (task: Task): Task => {
+      if (task.id !== id || !isWorkTask(task)) return task;
+      const { intent: _out, ...work } = task.work;
+      return { ...task, work };
+    };
+    const looking: Effects = { ...new Recording(), changed: () => undefined, seen: tasks => tasks.map(without) };
+    const made = await this.compute(this.ports.now(), looking, id);
+    if ('problem' in made) return made.problem;
+    return made.pending.some(each => each.task === id && each.kind === 'rounds')
+      ? undefined
+      : (made.waits.find(each => each.task === id)?.why ?? 'there is no room for it now');
+  }
+
   /** The effects of a tick: this planner's own write and wake-up. */
   get live(): Effects {
     return liveEffects(this.ports);
@@ -404,10 +422,10 @@ export class WorkPlanner {
    * The plan, or why there is none. TOTAL: whatever it reads and cannot (the roster, the asks, the holdings, the schedule's parse)
    * is a `problem` that closes the stalls, the resumes and what would start; it never throws.
    */
-  private async compute(at: string, effects: Effects): Promise<Computed | { readonly problem: string }> {
+  private async compute(at: string, effects: Effects, only?: TaskId): Promise<Computed | { readonly problem: string }> {
     const say = this.ports.diagnostics;
     try {
-      return await this.read(at, say, effects);
+      return await this.read(at, say, effects, only);
     } catch (error) {
       const why = wordsOf(error);
       say.warn(`the planner could not read the board: ${why}`);
@@ -419,6 +437,7 @@ export class WorkPlanner {
     at: string,
     say: BoardDiagnostics,
     effects: Effects,
+    only: TaskId | undefined,
   ): Promise<Computed | { readonly problem: string }> {
     let board: Awaited<ReturnType<PlannerPorts['board']>>;
     let live: ReadonlySet<string>;
@@ -460,7 +479,7 @@ export class WorkPlanner {
     const now = InstantSchema.parse(at);
     // The rounds of approved tasks are planned first: what they start holds its places in everything below.
     const rounds = await this.readRounds(
-      { mode, tasks, occupied, weights, live, now, work, spent, digest, index },
+      { mode, tasks, occupied, weights, live, now, work, spent, digest, index, only },
       say,
     );
     const holdings = [...occupied, ...rounds.holdings];
@@ -536,6 +555,7 @@ export class WorkPlanner {
       readonly spent: { readonly spent: SpentToday; readonly unread: Unread };
       readonly digest: string;
       readonly index: BoardIndex;
+      readonly only: TaskId | undefined;
     },
     say: BoardDiagnostics,
   ): Promise<RoundsPlan> {
@@ -557,7 +577,7 @@ export class WorkPlanner {
       const project = projectOf.get(id) ?? '';
       return !closed.has(project) && !limitUnread(work, project, at.spent.unread);
     };
-    return await planRounds({ tasks, facts, live, now, work, spendable }, ports);
+    return await planRounds({ tasks, facts, live, now, work, spendable, only: at.only }, ports);
   }
 
   /**

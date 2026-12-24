@@ -16,7 +16,11 @@ import type { RoundsStart } from './rounds-start.ts';
 export const LOOK_AGAIN_MS = 5 * 60_000;
 
 /** What cannot be done or read now is looked at again after the usual wait. */
-export const lookLater = (why: string, now: number): RoundsStep => ({ step: 'later', until: now + LOOK_AGAIN_MS, why });
+export const lookLater = (why: string, now: number): SettledStep => ({
+  step: 'later',
+  until: now + LOOK_AGAIN_MS,
+  why,
+});
 
 export interface RoundsFacts {
   readonly now: number;
@@ -47,6 +51,9 @@ export type RoundsStep =
   /** Close the order and ask the owner, in one item. `lead`: it is about the lead alone, so a lead that runs again answers it. */
   | { readonly step: 'ask'; readonly why: string; readonly lead?: true };
 
+/** A step that is only written down: it starts and resumes nobody. */
+export type SettledStep = Exclude<RoundsStep, { readonly step: 'begin' | 'resume' }>;
+
 export const roundsStep = (facts: RoundsFacts): RoundsStep => {
   if (facts.run === 'had') return { step: 'record' };
   if (facts.run === 'unknown' && facts.switchOn)
@@ -67,7 +74,7 @@ export const roundsStep = (facts: RoundsFacts): RoundsStep => {
 };
 
 /** What an answer makes of the order. A time that is over, or none, is looked at again after the usual wait, never at once. */
-export const afterBegin = (answer: RoundsAnswer, now: number): RoundsStep => {
+export const afterBegin = (answer: RoundsAnswer, now: number): SettledStep => {
   switch (answer.said) {
     case 'started':
       return { step: 'record' };

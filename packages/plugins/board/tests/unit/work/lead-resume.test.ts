@@ -65,8 +65,20 @@ describe('a stopped lead of a task whose rounds may start', () => {
   });
 
   test('one resume for each yes: the same version never again, a new version once more', () => {
-    expect(leadResume(lead({ resumedFor: 2 }))).toMatchObject({ do: 'ask', why: expect.stringContaining('once') });
-    expect(leadResume(lead({ resumedFor: 1 }))).toEqual({ do: 'resume' });
+    const back = read(STARTED, OWN_END, fact('revive', { kind: 'plugin', id: 'board' }), OWN_END);
+    const at = '2026-12-20T09:59:00.000Z';
+    expect(leadResume(lead({ causes: back, resumed: { version: 2, at } }))).toMatchObject({
+      do: 'ask',
+      why: expect.stringContaining('once'),
+    });
+    expect(leadResume(lead({ causes: back, resumed: { version: 1, at } }))).toEqual({ do: 'resume' });
+  });
+
+  test('a resume that was written down and never came to it is made after all', () => {
+    const resumed = { version: 2, at: '2026-12-20T10:00:00.001Z' };
+    expect(leadResume(lead({ resumed }))).toEqual({ do: 'resume' });
+    // a record that cannot say so counts as made
+    expect(leadResume(lead({ resumed, causes: { kind: 'absent' } }))).toMatchObject({ do: 'ask' });
   });
 
   test('a login that is out waits and says why, and is not asked about', () => {

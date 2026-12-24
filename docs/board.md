@@ -1744,7 +1744,12 @@ effect is one order to the round runner (Loops, through `board.work-dispatch`'s 
   question about the task, the agenda items that link it included; nothing it waits for, no block and no deadline that is over; no helper on it; a lead; and no earlier rounds of this version. A plan with `## Repeats` is a loop's lasting task and never starts. What cannot
   be read holds a start back. `fy board plan` says for each task why it waits.
 - **Places and money.** A start takes the places of its builder and its reviewers together, and counts against the day's limit for each of them, or it
-  waits. How many reviewers there are is the task's own. A lead that has to be started again first takes a place too.
+  waits. How many reviewers there are is the task's own. A lead that has to be started again first takes a place too. Rounds that run keep the
+  places **and the money** of the reviewers that are not live yet. Places, money and the number at once are looked at again right before the start.
+- **Loops is asked first.** Before a stopped lead is started again, Loops says whether the rounds could start now (`ready`: money, makers, disk and
+  folder; it starts nothing). "Not now" leaves the lead alone, so nobody is started again for nothing.
+- **The last look is Loops'.** With the order it gets a check (`still`) it asks right before it makes a folder and right before it starts: the switch, the
+  order, the version and everything above, read afresh.
 - **Once for each version.** The order's key is the task and the version (`work-rounds:<task>:v<version>`), so an order twice is one run. What ended
   never starts again: a new version with a yes does, or a person. A run that is there is written down as `work.selfStart.ran`.
 - **Not now.** An answer with a time closes the order until then, so a waiting task holds no place; what cannot be read closes it the same way. An order that is out is judged again from the start right before it acts,
@@ -1752,16 +1757,17 @@ effect is one order to the round runner (Loops, through `board.work-dispatch`'s 
 - **A stopped lead** (`lead-resume.ts`) is resumed, the same ferret, once for each yes, when it finished (`fy signal done`), crashed, or another ferret, the daemon or a restart ended it: the
   ordinary case, and nobody is asked. Out of its
   login's budget or signed out: it waits. Stopped by the owner, by the Warden or by nobody knows whom, left in its own terminal, or not resumable: ONE question, never a new ferret.
+
+- **A deadline that passes** stops the task's rounds in `rounds` as in `on`. In `rounds` no ferret that holds a task is stopped for it.
 - **Who tells the lead.** The words after a yes say the board starts the rounds only when it does so on this very yes (`whoGoesOn`); otherwise the lead
   is told to go on, as before. After a yes from a device that may not start ferrets it is told that too, so it waits for no start that never comes.
 
-**Declared gaps.** In `rounds` mode a task that fails at its deadline does not stop its rounds (in `on` it does). In `on`, rounds take their places before
-helpers whatever the priority. The Warden's reason for a stop is not readable here, so a Warden stop is always asked about.
+**Declared gaps.** In `on`, rounds take their places before helpers whatever the priority. The Warden's reason for a stop is not readable here, so a Warden stop is always asked about.
 A switch turned off and on again between two looks (or while the daemon is down) reads as never off. An older build cannot read a task that holds
 `work.selfStart` or a `rounds` order: it sets the task aside; nothing writes either while it is off in the code.
 
-**Before it goes on.** An answer on the agenda does not say what the answering device may do, so a yes from a limited device reads as the owner's full
-yes: Asks has to pass that on first. The question about a start that failed has to become a choice that goes on.
+**Before it goes on.** Asks passes on whether the answering device may start ferrets (`mayStartFerrets`); while Gate does not tell Asks what a device
+may do, that is not known for any device, and then no yes from a device starts anything by itself.
 
 ## Work units (Work wiring W2)
 

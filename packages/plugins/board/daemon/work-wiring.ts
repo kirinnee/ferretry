@@ -106,13 +106,16 @@ export const workPlanner = (
     },
     diagnostics,
   };
+  const roundsRun = dispatch?.rounds !== undefined && roundsAllowed;
   const deadlines = new DeadlineSweep({
     ...shared,
     // A fail commits the stop it is owed only while a dispatcher is wired AND dispatch is on; off, nothing acts on a fail, as before dispatch existed.
-    stopConfig: () => {
+    // While the board starts rounds and nothing else, only a make task is owed one: its rounds.
+    stopConfig: task => {
       if (dispatch === undefined) return undefined;
       const work = needs.config()?.work ?? DEFAULT_WORK_CONFIG;
-      return work.dispatch === 'on' ? configDigestOf(work) : undefined;
+      const acts = work.dispatch === 'on' || (work.dispatch === 'rounds' && roundsRun && task.work.kind === 'make');
+      return acts ? configDigestOf(work) : undefined;
     },
     candidates: async () => (await needs.store.read('open')).cards,
     write: async (id, decide) => await needs.store.write(id, decide),
@@ -142,6 +145,7 @@ export const workPlanner = (
           work,
           now: shared.now,
           machineId: needs.machineId,
+          room: async id => await planner.roundsRoom(id),
         });
   const folderOfTask = async (task: Task): Promise<string | undefined> => {
     const project = ProjectIdSchema.safeParse(task.projectId);
@@ -201,7 +205,7 @@ export const workPlanner = (
       'the board',
     );
 
-  const planner = new WorkPlanner({
+  const planner: WorkPlanner = new WorkPlanner({
     ...shared,
     board: snapshot,
     live: async () => new Set((await needs.ferrets.list({ live: true })).map(ferret => ferret.id as string)),

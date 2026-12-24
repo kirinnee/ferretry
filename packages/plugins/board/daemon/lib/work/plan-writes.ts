@@ -71,6 +71,15 @@ export interface RoundsSpec {
   readonly config: string;
 }
 
+/** The tries an order that only waited for a time takes along: a wait between them gives no five new ones. */
+const triesOf = (last: WorkBlock['intent'], version: number): number =>
+  last?.kind === 'rounds' &&
+  last.version === version &&
+  last.outcome?.kind === 'refused' &&
+  last.outcome.code === 'rounds-later'
+    ? last.attempt
+    : 0;
+
 /**
  * The write of a new intent, from the row as it is read at write time: it needs the task at `work`, not dropped, not past its deadline and
  * holding no OPEN intent (at most one per task: the next id is never a reuse). It stores nothing else, so nothing a person reads changes.
@@ -101,7 +110,7 @@ export const intentWrite = (task: WorkTask, spec: IntentSpec | RoundsSpec, now: 
                 ...(spec.ferret === undefined ? {} : { ferret: spec.ferret }),
               }),
           config: spec.config,
-          attempt: 0,
+          attempt: spec.kind === 'rounds' ? triesOf(work.intent, spec.version) : 0,
         },
       },
     },

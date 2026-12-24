@@ -202,6 +202,17 @@ class Tally {
   }
 }
 
+/** The order that ends a failed task's rounds or timer. */
+const stopOrder = (task: WorkTask, intent: WorkIntent): WorkOrder => ({
+  action: 'stop',
+  task: task.id,
+  project: task.projectId,
+  as: 'helper',
+  kind: task.work.kind,
+  key: intent.key,
+  why: `${formatTaskRef({ id: task.id })} failed: its deadline passed`,
+});
+
 /** How one step ended: take another from fresh facts, or leave the intent until the next tick. */
 type Went = 'again' | 'stop';
 
@@ -246,6 +257,8 @@ export class Reconciler {
       const intent = task.work.intent;
       if (!isOpen(intent)) return;
       if (intent.kind === 'rounds') return await this.orderRounds(task, intent, tally);
+      if (intent.kind === 'stop' && !this.ports.enabled() && this.ports.rounds?.enabled() === true)
+        return await this.endRounds(task, intent, tally);
       const live = await this.ports.live();
       const facts = await this.factsOf(task, { ...intent, kind: intent.kind }, live);
       const step = nextStep(intent, facts);
@@ -266,10 +279,32 @@ export class Reconciler {
       admit: async () => await this.admit(task, intent, { step: 'launch' }, task.assignee),
       write: async make => await this.write(task.id, current => (open(current) ? make(current) : undefined)),
       close: async (outcome, also) => await this.close(task, intent, outcome, tally, also),
-      paced: async () => (await this.paced(task, intent)) && intent.attempt + 1 < MAX_ATTEMPTS,
+      tried: async () =>
+        !(await this.paced(task, intent)) ? 'moved' : intent.attempt + 1 < MAX_ATTEMPTS ? 'again' : 'last',
       spent: intent.attempt >= MAX_ATTEMPTS,
     });
     if (done === 'started') tally.ordered.push({ task: task.id });
+  }
+
+  /**
+   * The stop a failed make task is owed while the board starts rounds and nothing else: its rounds end, and no ferret that holds a task is
+   * touched. A taker that cannot be reached throws; the try is counted, and it is asked again until its rounds are over.
+   */
+  private async endRounds(task: WorkTask, intent: WorkIntent, tally: Tally): Promise<void> {
+    if (task.work.stage !== 'failed') {
+      await this.close(task, intent, { kind: 'cancelled', why: 'it is not failed any more' }, tally);
+      return;
+    }
+    if (intent.nextAt !== undefined && Date.parse(this.ports.now()) < Date.parse(intent.nextAt)) return;
+    if (!(await this.paced(task, intent))) return;
+    for (const taker of this.ports.takers()) {
+      if (this.ports.rounds?.enabled() !== true) return;
+      if (!WorkOrderAnswerSchema.parse(await taker.dispatch(stopOrder(task, intent))).taken) continue;
+      tally.ordered.push({ task: task.id });
+      tally.freed = true;
+      break;
+    }
+    await this.close(task, intent, { kind: 'done' }, tally);
   }
 
   /** The fresh facts of one intent: everything `nextStep` reads, and nothing it decides. */
@@ -699,15 +734,7 @@ export class Reconciler {
     tell: boolean,
   ): Promise<Went> {
     if (!(await this.admit(task, intent, step))) return 'stop';
-    const order: WorkOrder = {
-      action: 'stop',
-      task: task.id,
-      project: task.projectId,
-      as: 'helper',
-      kind: task.work.kind,
-      key: intent.key,
-      why: `${formatTaskRef({ id: task.id })} failed: its deadline passed`,
-    };
+    const order = stopOrder(task, intent);
     const end = async (): Promise<Went> => {
       if (!finish) return 'again';
       // the lead is told only while dispatch is on; a held tell keeps the stop open for the next tick
@@ -809,13 +836,16 @@ export class Reconciler {
       if (!noted) return base;
       const text = outcome.kind === 'refused' ? outcome.why : `${intent.kind} intent given up: ${outcome.why}`;
       const written = withEvent(base, { type: 'note', text }, { now, actor: SCHEDULER_ACTOR }) as WorkTask;
-      // The refusal remembers where the task's history stood, so a later move by a person clears it.
+      // The refusal remembers where the task's history stood (or stood when it was decided, if it says so), so a later move by a person clears it.
       return outcome.kind === 'refused' && written.work.intent !== undefined
         ? ({
             ...written,
             work: {
               ...written.work,
-              intent: { ...written.work.intent, outcome: { ...outcome, after: written.history.at(-1)?.seq ?? 0 } },
+              intent: {
+                ...written.work.intent,
+                outcome: { ...outcome, after: outcome.after > 0 ? outcome.after : (written.history.at(-1)?.seq ?? 0) },
+              },
             },
           } as WorkTask)
         : written;
