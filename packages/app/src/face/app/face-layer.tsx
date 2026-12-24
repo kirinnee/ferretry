@@ -187,16 +187,26 @@ export function FaceLayer({ onFind }: { readonly onFind?: () => void }) {
     if (start.mode === 'normal' && start.note === 'address') leave(() => navigate(HOME_HREF));
   }, [start, leave, navigate]);
   const parsed = useMemo(() => (active === undefined ? undefined : readFaceFile(active)), [active]);
-  if (parsed?.ok === true) return <FaceStage key={active} file={parsed} onFind={onFind} />;
+  // The face that was on when the page OPENED may sit under the page the app opened at (a notification, a link); a look a person sets by a
+  // press now is chosen on the page they stand on and shows at once.
+  const firstStage = useRef(start.mode === 'face');
+  const awayAtStart = firstStage.current;
+  useEffect(() => {
+    if (parsed?.ok === true) firstStage.current = false;
+  }, [parsed]);
+  if (parsed?.ok === true)
+    return <FaceStage key={active} file={parsed} onFind={onFind} awayAtStart={awayAtStart} />;
   return notice === undefined ? null : <LookNoticeBar />;
 }
 
 function FaceStage({
   file,
   onFind,
+  awayAtStart,
 }: {
   readonly file: FaceFile & { readonly ok: true };
   readonly onFind: (() => void) | undefined;
+  readonly awayAtStart: boolean;
 }) {
   const { runtime } = useShell();
   const router = useRouter();
@@ -259,7 +269,7 @@ function FaceStage({
   const snapshot = hub.snapshot();
   const [openKey, setOpenKey] = useState<string | undefined>(undefined);
   // An app opened at an address that is not a home page (a notification, a share link) shows that page: the face does not lie over it.
-  const [away, setAway] = useState(() => !OPENS_IN_FACE.has(router.route.kind));
+  const [away, setAway] = useState(() => awayAtStart && !OPENS_IN_FACE.has(router.route.kind));
   const [modal, setModal] = useState(false);
   const asking = modal || snapshot.realAsk;
   // Settings are always in the Normal look; and a step the person took in the app below (a link, a notification, Find) is a step away from the face.

@@ -317,6 +317,7 @@ describe('our real chat in the hole', () => {
       box.value = '';
     });
     await interact(() => frame().onOpen(2));
+    await pass(FOLLOW);
     expect(chatBox(page).querySelector('[data-testid="real-chat"]')?.getAttribute('data-ferret')).toBe('real-bbb-2');
   });
 
@@ -334,6 +335,7 @@ describe('our real chat in the hole', () => {
       expect(chatBox(page).querySelector('[data-testid="real-chat"]')?.getAttribute('data-ferret')).toBe('real-aaa-1');
       await interact(() => part.remove());
       await interact(() => frame().onOpen(2));
+      await pass(FOLLOW);
       expect(chatBox(page).querySelector('[data-testid="real-chat"]')?.getAttribute('data-ferret')).toBe('real-bbb-2');
       await interact(() => frame().onClose());
       await pass(100);
@@ -590,6 +592,16 @@ describe('something real asks', () => {
     const page = await open({ path: '/d/d1/no-such-page' });
     expect(layer(page)?.getAttribute('data-away')).not.toBeNull();
     expect(frame().shown).toBe(false);
+  });
+
+  test('a look set by a press on a page that is not a home page shows at once (only the look that was on when the page opened may sit under it)', async () => {
+    const page = await open({ path: '/d/d1/no-such-page' });
+    expect(layer(page)).toBeNull();
+    await interact(() => void chooseFace(FACE));
+    await pass(300);
+    expect(layer(page)).not.toBeNull();
+    expect(layer(page)?.getAttribute('data-away')).toBeNull();
+    expect(frame().shown).toBe(true);
   });
 
   test('a hole that moves by a pixel or two does not start the wait again', async () => {
