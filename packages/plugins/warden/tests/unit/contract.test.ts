@@ -92,7 +92,7 @@ describe('warden wire schemas', () => {
 describe('warden loosening (§7.2)', () => {
   test('switching a layer on, letting it stop alone or raising a cap loosens', () => {
     expect(wardenLoosens(undefined, { layers: { jev: true } })).toEqual([
-      'Jev may look first at each ferret that looks stuck',
+      'Jev (TypeSafe AI) may look first at each ferret that looks stuck: it gets a short summary of it, may act where the Warden may act by itself, and may spend up to $0.50 a day',
     ]);
     expect(wardenLoosens(undefined, { mayActAlone: { stop: true } })).toEqual([
       'The Warden may stop a ferret by itself',
@@ -105,6 +105,19 @@ describe('warden loosening (§7.2)', () => {
     expect(wardenLoosens({}, { mayActAlone: { kill: false } })).toEqual([]);
     expect(wardenLoosens(undefined, { caps: { investigationUsdPerDay: 5 } })).toEqual([
       'Investigations may cost $5.00 a day (was $2.00)',
+    ]);
+  });
+  test('the layer sentences carry the NEW daily cap, also when the switch and the cap change together', () => {
+    expect(wardenLoosens(undefined, { layers: { jev: true }, caps: { jevUsdPerDay: 3 } })).toEqual([
+      'Jev (TypeSafe AI) may look first at each ferret that looks stuck: it gets a short summary of it, may act where the Warden may act by itself, and may spend up to $3.00 a day',
+      'Jev may spend $3.00 a day (was $0.50)',
+    ]);
+    expect(wardenLoosens(undefined, { layers: { llm: true } })).toEqual([
+      'An AI on your own login may investigate ferrets that look stuck, for up to $2.00 a day',
+    ]);
+    expect(wardenLoosens(undefined, { layers: { llm: true }, caps: { investigationUsdPerDay: 4.5 } })).toEqual([
+      'An AI on your own login may investigate ferrets that look stuck, for up to $4.50 a day',
+      'Investigations may cost $4.50 a day (was $2.00)',
     ]);
   });
   test('lowering a cap, switching off or an unchanged file does not loosen', () => {
@@ -122,7 +135,7 @@ describe('warden loosening (§7.2)', () => {
       'lowering the Jev price',
       {},
       { guard: { usdPerMillionInputTokens: 0.01 } },
-      ['The Jev cap counts $0.01 per million tokens read (was $0.042)'],
+      ['The Jev cap counts $0.01 per million tokens read (was $0.042), so it stops Jev later'],
     ],
     ['a shorter sweep', {}, { intervalMinutes: 1 }, ['The Warden checks every minute (was every 2 minutes)']],
     [
@@ -159,7 +172,7 @@ describe('warden loosening (§7.2)', () => {
       'going from a list to any ready login',
       moving({ enabled: true, targets: ['claude-b'] }),
       moving({ enabled: true, targets: [] }),
-      ['The Warden may move ferrets onto any ready login of the same harness and provider'],
+      ['The Warden may move ferrets onto any ready login of the same kind'],
     ],
     [
       'lowering the headroom floor',

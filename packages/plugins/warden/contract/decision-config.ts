@@ -72,11 +72,11 @@ export const effectiveDecisionApi = (file: DecisionApiFile | undefined, jevKeyNa
   callsPerHour: file?.callsPerHour ?? DEFAULT_DECISION_CALLS_PER_HOUR,
 });
 
-/** The model a decision asks, and the cheaper one it asks first when there is one. */
+/** The model a decision asks, and the cheaper one it falls back to when the first gives no clear answer (decision.ts). */
 const modelWords = (settings: DecisionApiSettings): string =>
   settings.cheapModel === undefined
     ? settings.model
-    : `${settings.model}, and ${settings.cheapModel} for the easy ones`;
+    : `${settings.model}, and ${settings.cheapModel} when ${settings.model} gives no clear answer`;
 
 /**
  * Which edits of `decisionApi` LOOSEN what the warden may spend or send (held for the owner, like every loosening of

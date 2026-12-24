@@ -334,8 +334,14 @@ export function wardenLoosens(before: WardenFile | undefined, after: WardenFile)
   if (!was.enabled && now.enabled) out.push('The Warden is switched on');
   for (const act of Object.keys(now.mayActAlone) as (keyof WardenConfig['mayActAlone'])[])
     if (!was.mayActAlone[act] && now.mayActAlone[act]) out.push(MAY_ACT_ALONE_WORDS[act]);
-  if (!was.layers.jev && now.layers.jev) out.push('Jev may look first at each ferret that looks stuck');
-  if (!was.layers.llm && now.layers.llm) out.push('An AI on your own login may investigate flags');
+  if (!was.layers.jev && now.layers.jev)
+    out.push(
+      `Jev (TypeSafe AI) may look first at each ferret that looks stuck: it gets a short summary of it, may act where the Warden may act by itself, and may spend up to ${dollars(now.caps.jevUsdPerDay)} a day`,
+    );
+  if (!was.layers.llm && now.layers.llm)
+    out.push(
+      `An AI on your own login may investigate ferrets that look stuck, for up to ${dollars(now.caps.investigationUsdPerDay)} a day`,
+    );
   if (now.caps.jevUsdPerDay > was.caps.jevUsdPerDay)
     out.push(`Jev may spend ${dollars(now.caps.jevUsdPerDay)} a day (was ${dollars(was.caps.jevUsdPerDay)})`);
   if (now.caps.investigationUsdPerDay > was.caps.investigationUsdPerDay)
@@ -391,7 +397,7 @@ function spendPaceLoosens(was: WardenConfig, now: WardenConfig): readonly string
   return [
     ...(now.guard.usdPerMillionInputTokens < was.guard.usdPerMillionInputTokens
       ? [
-          `The Jev cap counts ${dollars(now.guard.usdPerMillionInputTokens)} per million tokens read (was ${dollars(was.guard.usdPerMillionInputTokens)})`,
+          `The Jev cap counts ${dollars(now.guard.usdPerMillionInputTokens)} per million tokens read (was ${dollars(was.guard.usdPerMillionInputTokens)}), so it stops Jev later`,
         ]
       : []),
     ...(now.intervalMinutes < was.intervalMinutes
@@ -443,7 +449,7 @@ function autoMoveLoosens(was: WardenConfig, now: WardenConfig): readonly string[
       .filter(target => !before.targets.includes(target))
       .map(target => `The Warden may move ferrets onto ${target}`),
     ...(before.targets.length > 0 && after.targets.length === 0
-      ? ['The Warden may move ferrets onto any ready login of the same harness and provider']
+      ? ['The Warden may move ferrets onto any ready login of the same kind']
       : []),
     ...(after.minHeadroomPercent < before.minHeadroomPercent
       ? [

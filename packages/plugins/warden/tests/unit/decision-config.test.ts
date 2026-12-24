@@ -79,7 +79,7 @@ describe('what loosens', () => {
       'Decisions ask another model: other (was jev-latest)',
     ]);
     expect(decisionApiLoosens(named, { ...named, cheapModel: 'small' })).toEqual([
-      'Decisions ask another model: jev-latest, and small for the easy ones (was jev-latest)',
+      'Decisions ask another model: jev-latest, and small when jev-latest gives no clear answer (was jev-latest)',
     ]);
     expect(decisionApiLoosens({ ...named, handoffConfidence: 0.9 }, { ...named, handoffConfidence: 0.85 })).toEqual([
       'Decisions are answered at 85% confidence (was 90%)',
