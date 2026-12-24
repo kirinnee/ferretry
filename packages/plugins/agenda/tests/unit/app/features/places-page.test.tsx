@@ -195,6 +195,73 @@ describe('the Inbox', () => {
     expect(waiting.root.querySelector('[data-empty-ferret]')).toBeNull();
   });
 
+  describe('never says “All done” over a ferret that just asked something', () => {
+    const PROMPT = 'GET /v1/ferrets/:ferretId/prompt';
+    const line = (root: ParentNode) => root.querySelector('[data-asks-empty]')?.textContent;
+    const cheers = (root: ParentNode) => root.querySelector('[data-empty-ferret]') !== null;
+    /** An empty Inbox beside one ferret that went idle `ago` ms before now; `turnState` is what its prompt read answers. */
+    const beside = async (
+      turnState: () => unknown,
+      ago = 5_000,
+      open: readonly AskRow[] = [],
+      refuseFerrets?: number,
+    ) => {
+      const world = placesWorld({ open });
+      world.daemon.routes = { [PROMPT]: turnState };
+      const table = tableOf(world, DAEMON);
+      table.ferrets = [{ id: 'ferret-1', state: 'idle', stateAt: new Date(Date.now() - ago).toISOString() }];
+      if (refuseFerrets !== undefined) table.refuseFerrets = refuseFerrets;
+      const nothing = () => undefined;
+      mounted = await mountShell(
+        <PlacesPage onOpen={nothing} onOpenCard={nothing} onPlace={nothing} place="inbox" runtime={table.runtime} />,
+      );
+      await spin();
+      return { root: mounted.container, world, table };
+    };
+    const needsInput = () => ({ turnState: 'needs-input' });
+
+    it('says so instead, with no cheering ferret, and "All done" again once the question is answered', async () => {
+      let answered = false;
+      const { root } = await beside(() => ({ turnState: answered ? 'your-turn' : 'needs-input' }));
+      expect(line(root)).toBe('A ferret just asked something. If it still needs you in a minute, it shows here.');
+      expect(cheers(root)).toBe(false);
+      answered = true;
+      await interact(async () => void document.dispatchEvent(new Event('visibilitychange')));
+      await spin();
+      expect(line(root)).toBe('All done. Nothing needs an answer.');
+      expect(cheers(root)).toBe(true);
+    });
+
+    it('hears a ferret that stops on a question while the page is open', async () => {
+      const { root, world, table } = await beside(needsInput, 3_600_000);
+      expect(line(root)).toBe('All done. Nothing needs an answer.');
+      table.ferrets = [{ id: 'ferret-1', state: 'idle', stateAt: new Date(Date.now()).toISOString() }];
+      await interact(() => {
+        world.changed();
+        clock.advance(1_100);
+      });
+      await spin();
+      expect(line(root)).toBe('A ferret just asked something. If it still needs you in a minute, it shows here.');
+    });
+
+    it('claims nothing while it is not known: a prompt read or the ferret list that failed', async () => {
+      const failed = await beside(() => Object.assign(new Error('down'), { status: 500, code: 'down' }));
+      expect(line(failed.root)).toBe('Checking what needs you…');
+      expect(cheers(failed.root)).toBe(false);
+      await mounted?.unmount();
+      const unlisted = await beside(needsInput, 5_000, [], 500);
+      expect(line(unlisted.root)).toBe('Checking what needs you…');
+    });
+
+    it('asks nothing when a row stands or another filter is shown, and the other empty lines stay as they are', async () => {
+      const { root, world } = await beside(needsInput, 5_000, [row(1, { title: 'Pick a colour', type: 'choice' })]);
+      expect(titles(root, 'inbox')).toEqual(['Pick a colour']);
+      await click(root, '[data-inbox-filter="updates"]');
+      expect(line(root)).toBe('All done. No updates.');
+      expect(calledOn(world, PROMPT)).toHaveLength(0);
+    });
+  });
+
   it('offers Review, never Approve, on an approval with a card of its own: the tap opens the page and sends nothing', async () => {
     const { root, world, opened } = await draw(
       {

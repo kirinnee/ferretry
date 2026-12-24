@@ -63,7 +63,9 @@ Nothing is stored twice: every place reads what the daemon already holds.
   The etag sent is the one of the draw, never one read in the tap, so the daemon also refuses a round rewritten in between.
   An agenda on your turn holds its button's slot (a fixed size) before the read lands, so a phone's rows never move when it arrives.
   A row shows its topic as a chip that opens the topic. Rows that need your words open their own page. An empty list says
-  "All done". The counts on the tabs and filters come from the page's one open read; while more of it waits behind a cut they
+  "All done". While a ferret's own question is in its first minute (it becomes an item only after it) an empty **Needs an answer** says
+  "A ferret just asked something. If it still needs you in a minute, it shows here." instead, and "Checking what needs you…" while that
+  is not known; the first page uses the same reading (`useFerretJustAsked`). The counts on the tabs and filters come from the page's one open read; while more of it waits behind a cut they
   say `n+` (and `99+` past 99), never an exact-looking number.
 - **Topics.** The dot is per device: a topic you never opened, or that changed since you did, shows it. The device keeps that in its
   own browser storage and sends it nowhere. A topic has no stored health yet, so none is drawn.

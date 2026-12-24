@@ -24,8 +24,11 @@ const THIS_MACHINE_NAME = 'This machine';
 /** How soon a change is read again: quick enough to feel live, slow enough that a burst is one read. */
 const REFRESH_MIN_MS = 1_000;
 
+/** The machine's client, with its events where the shell hands them. */
+export type RuntimeClient = AgendaCall & Partial<Pick<PluginClient, 'subscribe' | 'feed'>>;
+
 export interface AgendaRuntime {
-  readonly client: AgendaCall;
+  readonly client: RuntimeClient;
   readonly connection: DaemonConnection;
   readonly name: string;
   readonly store: AskStore;
@@ -37,8 +40,6 @@ export interface AgendaRuntime {
   /** Lets go of the transport events this runtime listens to. A disposed runtime does not read again. */
   readonly dispose: () => void;
 }
-
-export type RuntimeClient = AgendaCall & Partial<Pick<PluginClient, 'subscribe' | 'feed'>>;
 
 /** One machine's runtime over its client, the device's store and its answers. */
 export const createAgendaRuntime = (
