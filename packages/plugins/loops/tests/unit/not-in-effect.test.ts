@@ -32,7 +32,7 @@ describe('loop limits that nothing acts on', () => {
     expect(machine).toHaveLength(1);
     expect(machine[0]).toContain('(usdPerDay)');
     expect(machine[0]).toContain('(queueMax)');
-    expect(machine[0]).not.toContain('concurrentRuns)');
+    expect(machine[0]?.split('What holds today')[0]).not.toContain('concurrentRuns');
     expect(machine[0]?.indexOf('usdPerDay')).toBeLessThan(machine[0]?.indexOf('queueMax') ?? 0);
     const project = messageOf(LOOP_PROJECTS_CONFIG.notes?.(withAll(PROJECT_DEAD_KEYS, 1)) ?? []);
     expect(project).toHaveLength(1);
