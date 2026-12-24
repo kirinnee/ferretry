@@ -207,6 +207,10 @@ A machine can serve the client half of a plugin you added to it; the app runs it
 
 What an added plugin may do, what its approvals ask, and which bridges, jobs and OS limits are built or still planned: [Code plugins: what it may do](code-plugins.md#what-an-added-plugin-may-do-and-what-nobody-checks).
 
+## Faces
+
+A **face** is a front of the app that a ferret wrote. It runs only after you press **Use this look**, in a sealed frame that reaches no network, and it can only open a chat or go to one of three pages. Declared in full on one page: [Faces](security/faces.md).
+
 ## MCP Apps, and the two token exceptions
 
 An MCP App is code written by whoever runs the MCP server, drawn inside your chat; and a running ferret can ask for a renewed token in exactly two places. Both are declared on one page: [MCP Apps and the two token exceptions](security/mcp-apps-and-tokens.md).

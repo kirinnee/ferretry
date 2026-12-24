@@ -4,6 +4,10 @@
     "src/worker/service-worker.ts",
     "src/theme/packs/*/*/*.ts",
     "scripts/**/*.{ts,tsx}",
+    "tests/face-proof/prove.ts",
+    "tests/face-proof/cost.ts",
+    "tests/face-proof/app-page.ts",
+    "tests/face-proof/frame-probe.ts",
     "tests/**/*.test.{ts,tsx}",
     "tests/**/fixtures/**/*.{ts,tsx}"
   ],
