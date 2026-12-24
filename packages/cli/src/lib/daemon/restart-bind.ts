@@ -115,15 +115,16 @@ export function incumbentBindOf(facts: RestartFacts, answeringPid: number | unde
   return answeringPid !== undefined && facts.recorded?.pid === answeringPid ? facts.recorded : undefined;
 }
 
+/** The label the way back gives its port: the address came from the daemon the update replaced. */
+const WAY_BACK_SOURCE = 'the daemon this update replaced' as const;
+
 /**
  * The bind of the way BACK: the old daemon's own address, whatever the shell or the configuration say now. An update that
  * failed restarts a second time, and by then nothing answers, so the address it had is the one read before the first stop.
  */
 export function wayBackBind(incumbent: RecordedBind): RestartBind {
   const bind = decideRestartBind({ shellPort: undefined, homePort: undefined, recorded: incumbent });
-  return bind.port === undefined
-    ? bind
-    : { ...bind, port: { ...bind.port, source: 'the daemon this update replaced' } };
+  return bind.port === undefined ? bind : { ...bind, port: { ...bind.port, source: WAY_BACK_SOURCE } };
 }
 
 /** The one line a restart that moved the port says, once the new daemon really runs there. */

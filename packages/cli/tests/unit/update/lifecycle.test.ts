@@ -22,6 +22,8 @@ interface HarnessOptions {
   readonly ignoreSignals?: number;
   /** What a restart knows about where a direct daemon binds. */
   readonly facts?: RestartFacts;
+  /** The daemon runs but answers nothing on `/healthz` (a job the manager still reports as running). */
+  readonly silent?: boolean;
   /** ANOTHER home's daemon (this pid) answers whenever this home's own daemon does not: the address fell back to it. */
   readonly foreignAnswers?: number;
   /** What answers at exactly the saved address (an old build with no run record); absent: nothing asked there. */
@@ -134,10 +136,12 @@ function harness(platform: 'linux' | 'darwin', options: HarnessOptions = {}) {
     versionOf: () => '5.0.1',
     executable: () => true,
     health: async () =>
-      current ??
-      (options.foreignAnswers === undefined
+      options.silent === true
         ? undefined
-        : { protocol: 1, version: '5.0.0', pid: options.foreignAnswers }),
+        : (current ??
+          (options.foreignAnswers === undefined
+            ? undefined
+            : { protocol: 1, version: '5.0.0', pid: options.foreignAnswers })),
     ...(options.answersAt === undefined
       ? {}
       : {
@@ -570,6 +574,15 @@ test('a restart that moves to a taken port stops nothing: the old daemon keeps s
   expect(h.signals).toEqual([]);
   expect(h.launches).toEqual([]);
   expect(h.health()?.pid).toBe(4321);
+});
+
+test('a service-managed daemon that runs but answers nothing is stopped by its manager, and the stop ends when the manager says so', async () => {
+  const h = harness('darwin', { silent: true });
+  await h.service.install('/fake/bin/old-fyd');
+  h.ran.length = 0;
+  await h.lifecycle.restart();
+  expect(h.ran.filter(argv => argv.includes('bootout')).length).toBeGreaterThan(0);
+  expect(h.ran.at(-1)).toEqual(['launchctl', 'bootstrap', 'gui/1234', h.layout.launchAgentFile]);
 });
 
 test('a service-managed restart is untouched by what a direct one keeps', async () => {
