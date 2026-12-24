@@ -812,7 +812,7 @@ describe('something real asks', () => {
     expect(frame().shown).toBe(false);
     const line = chatBox(page).querySelector('.fy-face__name')?.textContent ?? '';
     expect(line).not.toContain('asks you something');
-    expect(line).toContain('Answered');
+    expect(line).toContain('Nothing is asked any more');
     await interact(() => must(chatBox(page).querySelector<HTMLButtonElement>('.fy-face__back'), 'Back').click());
     await pass(100);
     expect(frame().shown).toBe(true);

@@ -70,7 +70,7 @@
 
 /* PanelSlot puts a slot box and a panel box between the body and the chat: both must hand their height on, or the list of messages gets none. */
 .fy-face__chat-body > .fy-slot,
-.fy-face__chat-body .fy-panel[data-panel] {
+.fy-face__chat-body > .fy-slot > .fy-panel[data-panel] {
   display: flex;
   flex: 1;
   flex-direction: column;

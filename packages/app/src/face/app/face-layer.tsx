@@ -683,7 +683,7 @@ function chatLine(name: string, asking: 'asks' | 'gone' | 'answered' | undefined
       : asking === 'gone'
         ? `“${name}” is not in the list any more`
         : asking === 'answered'
-          ? 'Answered. “Back” brings your look again'
+          ? 'Nothing is asked any more. “Back” brings your look again'
           : name;
   return held ? `${base} · Not sent yet: send or clear it first.` : base;
 }
