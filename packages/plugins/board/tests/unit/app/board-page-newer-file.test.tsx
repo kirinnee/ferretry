@@ -18,12 +18,16 @@ afterEach(async () => {
 
 const drawRefused = async (said: string): Promise<HTMLElement> => {
   let asked = 0;
+  // A machine that cannot say its projects, to a page that knows none of its lanes, has nothing to read: the page fails.
   const store = new DaemonBoardStore(
     fakePort({
       ...servedBoard(async () => {
+        throw new Error('the lanes are never read');
+      }),
+      projects: async () => {
         asked += 1;
         throw Object.assign(new Error(said), { status: 503, code: 'unavailable' });
-      }),
+      },
     }),
     fakeEnvironment(),
   );
