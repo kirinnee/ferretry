@@ -69,10 +69,13 @@ export const alreadyAnswered = (round: Pick<AgendaRound, 'agenda'>, thisDevice =
 export const closedSentence = (
   round: (Pick<AgendaRound, 'agenda'> & { readonly state?: string }) | undefined,
   thisDevice: boolean,
-): string =>
-  round?.state === 'answered'
+): string => {
+  // No round read (a bad line again): nothing is known about whose answer closed it, so nothing is said about the owner's.
+  if (round === undefined) return 'This question is already closed.';
+  return round.state === 'answered'
     ? alreadyAnswered(round, thisDevice)
     : 'This question was closed before your answer arrived.';
+};
 
 /** The question asked when a pick is pressed while the box under Change still holds words. */
 export const CHANGE_HELD = 'Your words under “What should change?” are not sent with this.';

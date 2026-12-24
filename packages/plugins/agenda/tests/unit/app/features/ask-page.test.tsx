@@ -945,7 +945,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     await click(root, '[data-answer="ask"]');
 
     expect(root.querySelector('[data-ask-refused]')?.textContent).toBe(
-      'This question was closed before your answer arrived.',
+      'This question is already closed.',
     );
     expect(root.querySelector('[data-ask-sent]')).toBeNull();
   });
