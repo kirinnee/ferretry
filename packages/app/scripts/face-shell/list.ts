@@ -41,6 +41,8 @@ const NAMES_IDS = /^aria-(?:activedescendant|controls|describedby|details|flowto
 const SMALL_NUMBER = /^\d{1,4}$/u;
 /** One to twenty: Safari takes seconds for a table of cells that reach over a hundred. */
 const SPAN = /^(?:1?[1-9]|10|20)$/u;
+/** How large a drawing is on the page: a number, with px or %. `inherit`, `calc()` and the like could be a % that `weight.ts` does not see. */
+const DRAWING_SIZE = /^\d{1,5}(?:\.\d{1,4})?(?:px|%)?$/u;
 /** What the value of an attribute of a single element must look like. */
 const ELEMENT_VALUES: Readonly<Record<string, RegExp>> = {
   colspan: SPAN,
@@ -111,6 +113,7 @@ export const attributeValue = (svg: boolean, element: string, name: string, valu
     return own.includes(name) && ELEMENT_VALUES[name]?.test(value) === true ? value : null;
   }
   if (!SVG_ATTRIBUTES.has(name)) return null;
+  if (element === 'svg' && (name === 'width' || name === 'height')) return DRAWING_SIZE.test(value) ? value : null;
   const reference = name in REFERENCES ? LOCAL_REFERENCE.exec(value)?.[1] : undefined;
   if (reference !== undefined)
     // A colour on a group goes down to everything in it, and would be counted once.

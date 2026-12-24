@@ -60,6 +60,30 @@ describe('the attributes of a face', () => {
     should(attributeValue(false, 'div', 'tabindex', '0')).equal('0');
   });
 
+  test('should size a drawing with a number, px or % alone', () => {
+    for (const name of ['width', 'height']) {
+      for (const good of ['40', '12.5', '700px', '100%', '33.3%'])
+        should(attributeValue(true, 'svg', name, good)).equal(good);
+      for (const bad of [
+        'inherit',
+        'INHERIT',
+        'var(--h)',
+        'calc(100% - 0px)',
+        '100vh',
+        '10em',
+        'max-content',
+        '1e9',
+        '-5',
+        ' 100%',
+        '100%;',
+        '',
+      ])
+        should(attributeValue(true, 'svg', name, bad)).be.null();
+      // A shape inside the drawing has no box on the page.
+      should(attributeValue(true, 'rect', name, '10em')).equal('10em');
+    }
+  });
+
   test('should take a picture only from inside the drawing, and never as SVG', () => {
     should(attributeValue(false, 'img', 'src', 'data:image/png;base64,AAAA')).equal('data:image/png;base64,AAAA');
     for (const value of [

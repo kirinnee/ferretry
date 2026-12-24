@@ -1,7 +1,7 @@
 /** What a rule is counted for before a drawing is painted. What the points hold back is `tests/face-proof/cost.ts`, in real browsers. */
 import { describe, test } from 'bun:test';
 import should from 'should';
-import { askedBy, scrolling, widest } from '../../../scripts/face-shell/weight.ts';
+import { askedBy, ownLayout, scrolling, widest } from '../../../scripts/face-shell/weight.ts';
 
 describe('the colours of a gradient', () => {
   const many = (count: number): string => Array(count).fill('rgb(1, 2, 3)').join(', ');
@@ -49,9 +49,23 @@ describe('the rows and columns of a grid', () => {
   });
 });
 
+const says = (...said: readonly [string, string][]): CSSStyleDeclaration =>
+  ({ getPropertyValue: (name: string) => new Map(said).get(name) ?? '' }) as unknown as CSSStyleDeclaration;
+
+describe('a box with its own layout', () => {
+  test('should be one with every height but a plain one', () => {
+    for (const name of ['height', 'min-height', 'max-height', 'flex-basis']) {
+      for (const plain of ['', 'auto', 'none', '0', '0px', '12.5px', '100vh', '10em', '1e2px'])
+        should(ownLayout(says([name, plain]))).be.false();
+      for (const asks of ['100%', '0%', 'stretch', '-webkit-fill-available', '-moz-available', 'fit-content', 'inherit', 'calc(100% - 1px)', 'min(9px, 100%)'])
+        should(ownLayout(says([name, asks]))).be.true();
+    }
+    should(ownLayout(says(['width', '100%']))).be.false();
+    should(ownLayout(says(['width', 'max-content']))).be.true();
+  });
+});
+
 describe('a box that scrolls', () => {
-  const says = (...said: readonly [string, string][]): CSSStyleDeclaration =>
-    ({ getPropertyValue: (name: string) => new Map(said).get(name) ?? '' }) as unknown as CSSStyleDeclaration;
 
   test('should be one unless both directions say the same, and that word has no bar', () => {
     for (const word of ['hidden', 'clip', 'visible'])

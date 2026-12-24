@@ -960,6 +960,12 @@ describe('a face — the walls', () => {
         '.f{display:flex;flex-direction:column;height:100%}p{height:100%}',
         'too many elements in boxes',
       ],
+      // The same height by another name.
+      [
+        `${'<div class="f">'.repeat(4)}${'<p>x</p>'.repeat(1_900)}`,
+        '.f{display:flex;flex-direction:column;height:100%}p{height:-webkit-fill-available}',
+        'too many elements in boxes',
+      ],
       [
         `${'<div class="f">'.repeat(4)}${'<svg height="100%"></svg>'.repeat(1_900)}`,
         '.f{display:flex;flex-direction:column;height:100%}',

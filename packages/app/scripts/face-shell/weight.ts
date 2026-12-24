@@ -314,8 +314,10 @@ export const scrolling = (style: CSSStyleDeclaration): boolean => {
 
 /** A box that lays out what is in it is laid out itself so many times as often as a plain one: read off `height: 100%` in flex columns. */
 const OWN_LAYOUT = 8;
+/** A height that asks nobody. All else (`100%`, `stretch`, `max-content`, a sum) is as high as what is around it or in it, and is laid out again with it. */
+const OWN_HEIGHT = /^(?:|auto|none|[\d.]+(?:e[-+]?\d+)?[a-z]*)$/iu;
 /** Does this make a box that asks what is in it how large it would like to be, or lays it out in a way of its own? */
-const ownLayout = (style: CSSStyleDeclaration): boolean => {
+export const ownLayout = (style: CSSStyleDeclaration): boolean => {
   const is = (what: RegExp, ...names: string[]): boolean => names.some(name => what.test(style.getPropertyValue(name)));
   return (
     is(/grid|flex|box|table|ruby|inline-/u, 'display') ||
@@ -323,17 +325,8 @@ const ownLayout = (style: CSSStyleDeclaration): boolean => {
     is(/left|right|inline/u, 'float') ||
     is(/absolute|fixed/u, 'position') ||
     is(/\d/u, 'aspect-ratio') ||
-    is(/%/u, 'height', 'min-height', 'max-height', 'flex-basis') ||
-    is(
-      /(?:min|max|fit)-content/u,
-      'width',
-      'min-width',
-      'max-width',
-      'height',
-      'min-height',
-      'max-height',
-      'flex-basis',
-    )
+    ['height', 'min-height', 'max-height', 'flex-basis'].some(name => !OWN_HEIGHT.test(style.getPropertyValue(name))) ||
+    is(/(?:min|max|fit)-content/u, 'width', 'min-width', 'max-width')
   );
 };
 
