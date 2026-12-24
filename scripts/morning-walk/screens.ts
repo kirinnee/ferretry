@@ -7460,6 +7460,36 @@ async function s67(rig: Rig, w: World): Promise<void> {
           api.seen(`[${p.tag}] 5 s after the press (still cut): ${flat(await bodyText(p)).slice(0, 260)}`);
           await shot('voice-look-again-5s');
         } else api.notSeen(`[${p.tag}] no Look again now button while the machine was away`);
+        // THE OWNER'S CASE: the machine is away FIRST, then the page is opened (back to Settings, then Voice mode again)
+        await p.page
+          .getByText(/^‹ Settings|^Settings$/u)
+          .first()
+          .click({ timeout: 3000 })
+          .catch(() => undefined);
+        await sleep(1500);
+        await p.page
+          .getByText(/^Voice mode/u)
+          .first()
+          .click({ timeout: 4000 })
+          .catch(() => undefined);
+        await sleep(6000);
+        const reopened = flat(await bodyText(p));
+        api.seen(
+          `[${p.tag}] opened WHILE the machine is away, 6 s later: the line ${/Look again now/u.test(reopened) ? 'IS' : 'is NOT'} there; page: ${reopened.slice(0, 320)}`,
+        );
+        await shot('voice-opened-while-away');
+        const btn2 = p.page.getByRole('button', { name: /Look again now/u }).first();
+        if (await btn2.isVisible().catch(() => false)) {
+          await btn2.click({ timeout: 4000 }).catch(() => undefined);
+          await sleep(1200);
+          api.seen(
+            `[${p.tag}] opened-while-away, right after Look again now: ${flat(await bodyText(p)).slice(0, 260)}`,
+          );
+          await shot('voice-opened-look-again-1s');
+          await sleep(4500);
+          api.seen(`[${p.tag}] opened-while-away, 5 s after the press: ${flat(await bodyText(p)).slice(0, 260)}`);
+          await shot('voice-opened-look-again-5s');
+        }
         await p.page.context().setOffline(false);
         await sleep(9000);
         const back = flat(await bodyText(p));
