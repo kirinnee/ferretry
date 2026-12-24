@@ -10,7 +10,7 @@
  * directory is a temporary one, and the harnesses on `PATH` are scripts that print what they were given.
  */
 import { afterEach, describe, it } from 'bun:test';
-import { chmod, lstat, mkdir, readdir, readFile, readlink, rm, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import should from 'should';
 
@@ -337,8 +337,40 @@ describe('materialising the account model onto disk', () => {
       // Assert
       should(await exists(path.join(host.codexHome, RULES_FILE))).be.false();
       should(await readFile(own, 'utf8')).equal('# written by hand\n');
+      should(await readdir(path.join(host.codexHome, 'rules'))).eql(['mine.rules']);
       const record = JSON.parse(await readFile(path.join(host.codexHome, '.fy', 'materialised.json'), 'utf8'));
       should(record.entries).not.containEql(RULES_FILE);
+    });
+
+    it('should do nothing, and not fail, when rules is a link', async () => {
+      // Arrange — a link to a folder of the person's own
+      const host = await machine();
+      await host.apply(['skills/mine']);
+      const elsewhere = path.join(host.root, 'person-rules');
+      await mkdir(elsewhere, { recursive: true });
+      await writeFile(path.join(elsewhere, 'ferretry.rules'), "# the person's own\n");
+      await symlink(elsewhere, path.join(host.codexHome, 'rules'));
+
+      // Act
+      await host.apply(['skills/mine']);
+
+      // Assert
+      should(await isLink(path.join(host.codexHome, 'rules'))).be.true();
+      should(await readFile(path.join(elsewhere, 'ferretry.rules'), 'utf8')).equal("# the person's own\n");
+    });
+
+    it("should leave a Claude home's own rules folder alone", async () => {
+      // Arrange
+      const host = await machine();
+      await host.apply(['skills/mine']);
+      await mkdir(path.join(host.claudeHome, 'rules'), { recursive: true });
+      await writeFile(path.join(host.claudeHome, RULES_FILE), "# the person's own\n");
+
+      // Act
+      await host.apply(['skills/mine']);
+
+      // Assert
+      should(await readFile(path.join(host.claudeHome, RULES_FILE), 'utf8')).equal("# the person's own\n");
     });
 
     it('should stay when the person has edited it since', async () => {

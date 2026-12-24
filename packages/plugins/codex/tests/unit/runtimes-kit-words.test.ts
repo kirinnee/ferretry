@@ -11,6 +11,10 @@ describe('Codex kit words', () => {
     expect(codexRuntimesKit.ownedSkillEntries).toEqual(['.system']);
   });
 
+  it('should name the rules file an earlier Ferretry wrote in its home, so the next apply takes it away', () => {
+    expect(codexRuntimesKit.droppedHomeFiles).toEqual(['rules/ferretry.rules']);
+  });
+
   it('should give no fast-mode rule: whether a model has fast mode is the live account to say', () => {
     expect(codexRuntimesKit.fastSupport).toBeUndefined();
   });

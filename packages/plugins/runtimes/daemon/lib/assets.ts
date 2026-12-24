@@ -25,6 +25,10 @@ export const ownedSkillEntriesOf = (
   kit: Pick<RuntimesHarnessKit, 'ownedSkillEntries'> | undefined,
 ): readonly string[] => kit?.ownedSkillEntries ?? [];
 
+/** The files an earlier Ferretry wrote into this harness's runtime homes and no longer does (`kit.droppedHomeFiles`), each `folder/name`. */
+export const droppedHomeFilesOf = (kit: Pick<RuntimesHarnessKit, 'droppedHomeFiles'> | undefined): readonly string[] =>
+  kit?.droppedHomeFiles ?? [];
+
 /** Whether a derived item name is a single path component that can safely be a destination. */
 export function isUsableSkillItemName(name: string): boolean {
   return name !== '' && name !== '.' && name !== '..' && !name.includes('/');

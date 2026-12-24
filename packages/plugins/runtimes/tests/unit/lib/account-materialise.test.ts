@@ -257,7 +257,6 @@ describe('materialiseFleet', () => {
       ['directory', '/.fy'],
       ['prune-directory', '/.fy'],
       ['prune-directory', ''],
-      ['prune-directory', '/rules'],
       ['symlink', '/CLAUDE.md'],
       ['directory', '/skills'],
       ['symlink', '/skills/review'],
@@ -283,13 +282,6 @@ describe('materialiseFleet', () => {
       recordedAs: RUNTIME_STATE_DIRECTORY,
     });
     should(inHome[4]).eql({
-      kind: 'prune-directory',
-      path: `${HOME_A}/rules`,
-      keep: [],
-      record: `${HOME_A}/${RUNTIME_STATE_DIRECTORY}/${MATERIALISED_RECORD_FILE}`,
-      recordedAs: 'rules',
-    });
-    should(inHome[5]).eql({
       kind: 'symlink',
       source: '/fy/fleet/assets/components/instructions/main.md',
       path: `${HOME_A}/CLAUDE.md`,
@@ -299,7 +291,7 @@ describe('materialiseFleet', () => {
         ownLinksUnder: '/fy/fleet/assets',
       },
     });
-    should(inHome[7]).eql({
+    should(inHome[6]).eql({
       kind: 'symlink',
       source: '/fy/fleet/assets/skills/review',
       path: `${HOME_A}/skills/review`,
@@ -309,7 +301,7 @@ describe('materialiseFleet', () => {
         ownLinksUnder: '/fy/fleet/assets',
       },
     });
-    should(inHome[8]).eql({
+    should(inHome[7]).eql({
       kind: 'prune-directory',
       path: `${HOME_A}/skills`,
       keep: ['review'],
@@ -317,7 +309,7 @@ describe('materialiseFleet', () => {
       recordedAs: 'skills',
       ownLinksUnder: '/fy/fleet/assets/skills',
     });
-    should(inHome[9]).eql({
+    should(inHome[8]).eql({
       kind: 'settings',
       path: `${HOME_A}/settings.json`,
       format: 'json',
@@ -325,7 +317,7 @@ describe('materialiseFleet', () => {
       mode: 0o600,
       preserveExisting: true,
     });
-    should(inHome[10]).eql({
+    should(inHome[9]).eql({
       kind: 'settings',
       path: `${HOME_A}/.claude.json`,
       format: 'json',
@@ -350,8 +342,8 @@ describe('materialiseFleet', () => {
       record: `${HOME_A}/${RUNTIME_STATE_DIRECTORY}/${MATERIALISED_RECORD_FILE}`,
       priorMembers: { mcpServers: {} },
     });
-    should(inHome[11]).match({ kind: 'file', path: `${HOME_A}/.fy/fixed.json` });
-    should(inHome[12]).eql({
+    should(inHome[10]).match({ kind: 'file', path: `${HOME_A}/.fy/fixed.json` });
+    should(inHome[11]).eql({
       kind: 'file',
       path: `${HOME_A}/.fy/materialised.json`,
       content: '{"version":1,"entries":[".fy/fixed.json","CLAUDE.md","skills/review"]}\n',
@@ -399,6 +391,23 @@ describe('materialiseFleet', () => {
       version: 1,
       entries: ['AGENTS.md', 'skills/review'],
     });
+  });
+
+  it('should sweep the rules file of the dropped ban in a Codex home only, never in a Claude one', () => {
+    // Act
+    const result = plan(modelOf());
+
+    // Assert
+    should(at(result, `${HOME_B}/rules`)).eql([
+      {
+        kind: 'prune-directory',
+        path: `${HOME_B}/rules`,
+        keep: [],
+        record: `${HOME_B}/${RUNTIME_STATE_DIRECTORY}/${MATERIALISED_RECORD_FILE}`,
+        recordedAs: 'rules',
+      },
+    ]);
+    should(at(result, `${HOME_A}/rules`)).be.empty();
   });
 
   it("should link a host Codex runtime to the person's own auth.json", () => {

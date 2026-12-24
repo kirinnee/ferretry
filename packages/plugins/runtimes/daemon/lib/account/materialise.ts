@@ -38,7 +38,7 @@ import type { LoginLaunchStore } from '@ferretry/plugin-logins/contract';
 import { looksSecret, namesCredential } from '@ferretry/std/credential-words';
 import type { z } from 'zod';
 import type { CompactAtSchema, RuntimesHarnessKit } from '../../../contract/index.ts';
-import { harnessAsset, ownedSkillEntriesOf } from '../assets.ts';
+import { droppedHomeFilesOf, harnessAsset, ownedSkillEntriesOf } from '../assets.ts';
 import {
   buildFleetManifest,
   type FleetManifestModel,
@@ -102,13 +102,6 @@ export const MATERIALISED_RECORD_FILE = 'materialised.json';
 
 /** The `--settings` overlay a Claude agent runtime launches with when the fixed layer needs one. */
 export const FIXED_SETTINGS_FILE = 'fixed.json';
-
-/**
- * The folder of a Codex home Codex reads its rules from, and the one file an earlier Ferretry wrote there (a ban on `pkill` and
- * `killall`, dropped by the owner). It is no longer written; each apply takes the old file away when the record proves it is
- * still the one Ferretry wrote, and leaves every other file in the folder alone.
- */
-const CODEX_RULES_DIRECTORY = 'rules';
 
 /** The folder the fixed layer is computed for while planning; the wrapper fills in the real one. */
 const LAUNCH_FOLDER_PLACEHOLDER = '/ferretry-launch-folder';
@@ -699,16 +692,13 @@ function configDirectoryOperations(input: ConfigDirectoryInput): readonly FleetW
       // A link an earlier Ferretry made, before the record held links, is still provably its own.
       ownLinksUnder: layout.assetsDirectory,
     },
-    // An earlier Ferretry wrote `rules/ferretry.rules` (a ban on `pkill` and `killall`). Only that recorded, unedited file goes; a rules
-    // file the person or Codex wrote stays, and a folder with no record of it is left alone.
-    {
-      kind: 'prune-directory',
-      path: joinPath(home, CODEX_RULES_DIRECTORY),
-      keep: [],
-      record,
-      recordedAs: CODEX_RULES_DIRECTORY,
-    },
   ];
+
+  // Files an earlier Ferretry wrote into this harness's homes (the kit names them as `folder/name`): only a recorded, unedited one goes. Another
+  // file in the folder stays, and so does the folder; a folder that is absent or is a link is left alone.
+  for (const folder of new Set(droppedHomeFilesOf(input.kit).map(file => file.slice(0, file.lastIndexOf('/'))))) {
+    operations.push({ kind: 'prune-directory', path: joinPath(home, folder), keep: [], record, recordedAs: folder });
+  }
 
   for (const entry of ownEntries) operations.push(entryOperation(entry, home, layout, record));
 

@@ -386,6 +386,12 @@ export interface RuntimesHarnessKit {
   /** Skill folders the harness keeps for itself, which a skills component may not use. */
   readonly ownedSkillEntries?: readonly string[];
   /**
+   * Files an earlier Ferretry wrote into this harness's runtime homes and no longer does, each as `folder/name`. Every apply takes one
+   * away when the home's record proves it is still the file Ferretry wrote; an edited file, another file in the folder, the folder and a
+   * link at the folder all stay. Absent: none.
+   */
+  readonly droppedHomeFiles?: readonly string[];
+  /**
    * The settings the harness's built-in profile (`ferretry-<harness>`) holds so it works well alone: a settings component body, with
    * no permission among them. Absent: the built-in profile holds none.
    */
