@@ -324,4 +324,27 @@ describe('what a device’s sessions to one daemon do', () => {
     expect(daemon.dials()).toBe(4);
     transport.close();
   });
+
+  test('the carrier is told what a session is opened for: a press, a read or a stream', async () => {
+    const told: { readonly act?: boolean; readonly stream?: boolean }[] = [];
+    const transport = new SessionTransport({
+      crypto: relayCrypto,
+      daemonId: 'fy_daemon_absent',
+      device: device.claim,
+      dial: events => {
+        told.push({
+          ...(events.act === undefined ? {} : { act: events.act }),
+          ...(events.stream === undefined ? {} : { stream: events.stream }),
+        });
+        queueMicrotask(() => events.onClose(4404, 'no daemon holds this rendezvous'));
+        return { send() {}, sendText() {}, close() {} };
+      },
+    });
+    for (const method of ['POST', 'GET', 'DELETE', 'HEAD'])
+      await transport.request({ method, path: '/v1/projects' }).catch(() => undefined);
+    transport.socket('/v1/events', { onFrame: () => undefined, onClose: () => undefined });
+    await settle();
+    expect(told).toEqual([{ act: true }, {}, { act: true }, {}, { stream: true }]);
+    transport.close();
+  });
 });

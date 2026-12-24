@@ -12,8 +12,8 @@ describe('a failed Codex start says what Codex was showing', () => {
   for (const [name, says] of [
     ['codex-0.145.0-hooks-review', 'review hooks'],
     ['codex-0.156.1-hooks-review-two', 'review hooks'],
-    ['codex-0.145.0-sign-in', 'not signed in'],
-    ['codex-0.156.1-sign-in', 'not signed in'],
+    ['codex-0.145.0-sign-in', 'asked to sign in'],
+    ['codex-0.156.1-sign-in', 'asked to sign in'],
     ['codex-0.145.0-update', 'offering an update'],
     ['codex-0.156.1-update', 'offering an update'],
     ['codex-0.163.0-directory-trust', 'trust the folder'],

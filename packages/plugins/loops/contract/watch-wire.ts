@@ -9,7 +9,7 @@ import { defineConfig } from '@ferretry/kernel/contract';
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { settingsLoosens } from './loosens.ts';
-import { type WatchSpec, WatchSpecSchema } from './watch/index.ts';
+import { type WatchSpec, WatchSpecSchema } from './watch/spec.ts';
 
 /** `owner/repo` or `owner/repo#12`: GitHub's own name rules (an owner of 1-39 letters, digits or `-`; a repo of 1-100). */
 const GITHUB_TARGET = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}(?:#[1-9][0-9]{0,8})?$/u;

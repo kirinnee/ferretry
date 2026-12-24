@@ -59,7 +59,9 @@ curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferre
 PATH="$HOME/.local/bin:$PATH" fy setup
 ```
 
-If `tmux` or `git` is missing it asks one question — `Install git and tmux now? [Y/n]` — and installs them with your
+An Ubuntu desktop has no `curl`: run `sudo apt install curl` first.
+
+If `curl`, `tmux` or `git` is missing it asks one question — `Install git and tmux now? [Y/n]` — and installs them with your
 package manager, showing the command first (`sudo` asks for your password itself; the installer never sees it). If
 `~/.local/bin` is not on your `PATH`, it asks `Add it to ~/.bashrc now? [Y/n]` the same way. Details under
 [GitHub release](#github-release-one-line-installer).
@@ -302,9 +304,12 @@ curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferre
 
 The address and `VERSION=` name the release to install; change `5.0.0` for another 5.x. Do not use `releases/latest`: while 5.x is held it is still version 4, and the installer's own default (`latest`) installs version 4 too.
 
+Every Mac, Fedora and Ubuntu Server have `curl`. An Ubuntu desktop has none (the line says `curl: command not found`): run
+`sudo apt install curl` first.
+
 What it may change on your machine, and only after a yes:
 
-- **tmux and git, when missing.** One question, `Install git and tmux now? [Y/n]` (only the names that are missing). The
+- **curl, tmux and git, when missing.** One question, `Install git and tmux now? [Y/n]` (only the names that are missing). The
   answer is read from your terminal, so it works through `curl | sh`. Enter or `y` is yes; anything else is no, and the
   installer prints the command to run yourself and stops. On yes it runs your package manager in plain view — `apt-get`
   (after `apt-get update`), `dnf`, `yum`, `pacman`, `zypper` or `apk`, with `sudo` unless you are root — and checks again
@@ -328,7 +333,13 @@ The current 5.0 test build is one pre-release, `v5-preview`, replaced each time 
 newest, with the same command:
 
 ```bash
-curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview sh
+curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview bash
+```
+
+On an Ubuntu desktop, which has `wget` and no `curl`, use this line; the installer then offers to install `curl` with the rest:
+
+```bash
+wget -nv -O- https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview sh
 ```
 
 It prints the commit it installed. It is **unsigned** (checksums only) and does not update itself: run the command again to take the next build.
@@ -468,7 +479,7 @@ Ubuntu 20.04 (3.0a) and Debian 11 (3.1c) are too old. To move to a newer tmux, i
    terminal. A runtime that is not an agent runtime cannot run sessions; asking for it says so. Make one
    with `fy runtime set <name> --agent`.
 
-The hosted app at `https://ferretry.pages.dev` is the only browser origin a daemon accepts by default.
+The hosted app at `https://ferretry-v5.pages.dev` is the only browser origin a daemon accepts by default.
 If you serve the PWA yourself, add that page's origin to `corsOrigins` in
 `${FY_HOME:-~/.ferretry}/config/daemon.json` and restart the daemon, or the browser's requests are
 refused.

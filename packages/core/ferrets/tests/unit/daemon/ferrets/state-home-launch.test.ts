@@ -261,7 +261,12 @@ describe('the kernel’s state-home fence names the home for an agent’s start 
   /** The kernel's fence stands in as a fake that names the home for a folder in it, or through a link to it. */
   const NAMED_HOME = '/state/ferretry';
   const namedHolding = async (path: string): Promise<string | undefined> =>
-    path === NAMED_HOME || path.startsWith(`${NAMED_HOME}/`) || path === '/link-to-state' ? NAMED_HOME : undefined;
+    path === NAMED_HOME ||
+    path.startsWith(`${NAMED_HOME}/`) ||
+    path.startsWith('/sessions/') ||
+    path === '/link-to-state'
+      ? NAMED_HOME
+      : undefined;
 
   type NamedHost = Awaited<ReturnType<typeof host>>;
   const startNamedAs = async (h: NamedHost, folder: string, ferret?: string) =>
@@ -294,11 +299,15 @@ describe('the kernel’s state-home fence names the home for an agent’s start 
   });
 
   test('S47 R-0332 an agent start fails closed (503) when the kernel cannot build the fence', async () => {
+    // The lead started while the home could still be named; no ferret starts without that.
+    let lost = false;
     const { h, runner, lead } = await namedWorld({
-      stateHomeHolding: async () => {
-        throw new Error('home.json cannot be identified');
+      stateHomeHolding: async path => {
+        if (lost) throw new Error('home.json cannot be identified');
+        return await namedHolding(path);
       },
     });
+    lost = true;
     const before = runner.starts;
     const answer = await startNamedAs(h, '/work/project', lead);
     expect(answer.status).toBe(503);

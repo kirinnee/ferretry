@@ -27,6 +27,7 @@ import {
   type Task,
   type TaskId,
   type TreeNode,
+  type TaskRef,
   type WorkApproveRequest,
   type WorkBlock,
   type WorkSpecRequest,
@@ -113,6 +114,25 @@ export interface SpecAsks {
 /** What stopping running work needs: E6's pause at the end of the round. Absent until E6 lands: the note names who to stop. */
 export interface SpecEffects {
   pause?(ids: readonly TaskId[]): Promise<void>;
+  /**
+   * The owner's word on a plan was recorded (an approval, a change, a park): tell the task's lead, once. Called after the write and after the
+   * question is closed, also for a replay of the same answer, so what it sends must be idempotent by `requestId` (the answer's id). It rejects
+   * when the lead could not be told FOR NOW: the answer is then not finished and its caller tries it again.
+   */
+  told?(event: SpecTold): Promise<void>;
+}
+
+/** What the owner decided about a plan, for the line the task's lead is told. */
+export interface SpecTold {
+  readonly verb: 'approve' | 'change' | 'park';
+  readonly task: Task;
+  readonly version: number;
+  /** His words of a change, whole (the note on the task is cut at 2,000 characters; the lead is not). */
+  readonly words?: string;
+  /** An approved task that stays at its spec: the tasks it still waits on (only the open ones; empty when something else holds it). */
+  readonly waitsFor?: readonly TaskRef[];
+  /** The request the write was stamped with; for an answer of the owner's it names the answer. */
+  readonly requestId?: string;
 }
 
 const SPEC_ENTRY = /^spec:([A-Za-z0-9]+):v([1-9][0-9]*)$/u;
@@ -244,6 +264,24 @@ export class SpecService {
     });
     // The yes came another way (or this is the owner's own answer, whose agenda is closed already): no question is left open.
     await this.asks.withdraw(specEntry(done.task.id, done.version), 'approved').catch(() => undefined);
+    // The lead hears what the owner decided; a lead's own yes is not the owner's word.
+    if (caller.kind === 'owner') {
+      // Still at its spec after the yes OF THIS VERSION (a newer one has no approval): it waits, and the lead is told on what (the
+      // open ones only; what is done holds nothing).
+      const waitsFor =
+        done.task.work?.stage === 'spec' &&
+        done.task.work.spec?.version === done.version &&
+        done.task.work.spec.approved !== undefined
+          ? (await waitingOn(done.task, this.ports).catch(() => [])).map(each => each.ref)
+          : undefined;
+      await this.effects.told?.({
+        verb: 'approve',
+        task: done.task,
+        version: done.version,
+        ...(waitsFor === undefined ? {} : { waitsFor }),
+        ...(requestId === undefined ? {} : { requestId }),
+      });
+    }
     return done.response;
   }
 
@@ -420,6 +458,13 @@ export class SpecService {
     });
     // The owner said no to this version: the question was answered, and the Log says what came of it (changes asked), never "answered".
     await this.asks.withdraw(specEntry(done.task.id, request.version), 'changes-asked').catch(() => undefined);
+    await this.effects.told?.({
+      verb: 'change',
+      task: done.task,
+      version: request.version,
+      words: request.text ?? '',
+      requestId,
+    });
     return done.response;
   }
 
@@ -446,6 +491,7 @@ export class SpecService {
     });
     // The owner said not now: the question was answered, and the Log says what came of it (not now), never "answered".
     await this.asks.withdraw(specEntry(done.task.id, request.version), 'not-now').catch(() => undefined);
+    await this.effects.told?.({ verb: 'park', task: done.task, version: request.version, requestId });
     return done.response;
   }
 
