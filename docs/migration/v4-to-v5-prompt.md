@@ -65,7 +65,7 @@ Older version 4 builds have no such guard: if you run one, update to 4.297.4 fir
 ## Replace 4 by 5 on this machine
 
 Only for **Homebrew** and a **Nix profile** (`nix profile install`), and only if your folder is the default `~/.ferretry`. Not for Home Manager, nix-darwin, NixOS, a unit file you wrote yourself, apt, dnf, the script, a mix of ways, or **anybody who set `FY_HOME`**: use another machine for now.
-To know: `echo "$FY_HOME"` prints nothing, and the service's file names no `FY_HOME` (Linux: `~/.config/systemd/user/fyd.service`; macOS: `~/Library/LaunchAgents/com.ferretry.fyd.plist`).
+To know: `echo "$FY_HOME"` prints nothing, and the `FY_HOME` line in the service's file is exactly your own `~/.ferretry`, written out in full (like `/home/you/.ferretry` or `/Users/you/.ferretry`). Another path, or no such file: use another machine. The file is `~/.config/systemd/user/fyd.service` on Linux (under `XDG_CONFIG_HOME` if you set it) and `~/Library/LaunchAgents/com.ferretry.fyd.plist` on macOS.
 Nothing on disk is lost: you move the version 4 folder aside. But 5.0 starts empty.
 
 Ferrets and terminals run on after a daemon stop, so **restarting the computer** is what ends everything.
@@ -98,7 +98,7 @@ So a wrong jump loses no data. Do not "point FY_HOME at another folder" for a da
 The same steps in the same order:
 
 1. Finish your work, and switch off any login task, script or terminal that runs `fy` by itself. Then **`fy daemon uninstall`** (5.0's); go on only if it says it removed the service.
-2. **Restart the computer.** Then `fy daemon status` must say that nothing serves; if not, or you are not sure, move nothing and use another machine. Run no other `fy` command until step 6.
+2. **Restart the computer.** Then `fy daemon status` must say that nothing serves; if not, or you are not sure, move nothing and use another machine. `fy daemon which` and `fy daemon status` only read and are fine; run no other `fy` command until step 6.
 3. **Move 5.0's folder away** to a name that does not exist yet (look with `ls -d`), for example `mv ~/.ferretry ~/.ferretry-v5-saved`.
 4. **Put the same saved folder back:** the name you wrote down in step 5 above, for example `mv ~/.ferretry-v4-saved ~/.ferretry`. The path `~/.ferretry` must not exist now (step 3 moved it), else `mv` nests the folder.
 5. **Change the program.**

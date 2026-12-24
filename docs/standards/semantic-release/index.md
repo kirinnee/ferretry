@@ -210,6 +210,8 @@ Decide the release key for standalone updates ([updating.md](../../updating.md),
 Why `Casks/` from `main`: the cask files on the 5.0 tree say 4.291.18 and `main`'s say 4.297.4. Homebrew calls a cask
 outdated when the version is _different_, so old files on `main` would send version 4 users **back** on the next `brew upgrade`.
 
+After 5.0.0, **never re-run the release workflow (CD) of a 4.x release made before this guard**: it runs the OLD workflow and would put the plain cask, `ferretry@4` and apt/dnf back. Make a new release instead.
+
 ### What to look at afterwards
 
 Only after step 9, so a good-looking version 4 channel cannot hide a release that never came:
