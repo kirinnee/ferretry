@@ -12,10 +12,12 @@ import type { Archivable, ConfigFileDef, HookDecision, KernelPorts, StateFileDef
 import {
   type BoardChangedEvent,
   type BoardConfig,
+  type BoardProjectId,
   type BoardFileSchema,
   BoardChanged,
   type TaskId,
   type TaskView,
+  type RoundRolesSource,
   type FocusTask,
   type OrphanedTasks,
   BoardQuerySchema,
@@ -83,6 +85,8 @@ import { StackKeeper } from './lib/work/index.ts';
 import { WorkService } from './lib/work/stage-service.ts';
 import { specWiring } from './spec-wiring.ts';
 import { startWiring } from './start-wiring.ts';
+import { reviewStandingOf } from './lib/work/review-marks.ts';
+import { changeOf, noRoundsOf, unreviewedWiring } from './unreviewed-wiring.ts';
 import { githubWatchJob, type GithubWatch } from './lib/github/index.ts';
 import {
   BoardSwitchService,
@@ -116,8 +120,8 @@ export interface BoardWiringNeeds {
   /** Publishes `board.card-moved` once a lane change landed. */
   readonly moved: NonNullable<import('./lib/board/index.ts').BoardServiceDependencies['moved']>;
   readonly product: string;
-  /** Whether a plugin that runs rounds (Loops) is on. */
-  readonly rounds: () => boolean;
+  /** Whoever runs the rounds (Loops); empty while it is off. */
+  readonly roundRoles: () => readonly RoundRolesSource[];
   readonly defs: BoardDefs;
   /** Told after every board write that published `board.changed`: the planner is kicked to look again. */
   readonly onChanged?: () => void;
@@ -332,12 +336,14 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   });
   // Work (E2): triage and stage moves, over the same ports and the board service's own task write.
   // Which tasks a round passed (`state/board/reviews.json`); with Loops off it holds nobody (there are no rounds).
+  const change = changeOf(kernel, ferrets);
   const reviews = new KernelReviewMarks(
     kernel.state,
     defs.reviews,
-    needs.rounds,
+    () => needs.roundRoles().length > 0,
     async id => await store.get(id),
     diagnostics,
+    noRoundsOf({ store, change, roundRoles: needs.roundRoles, nowMs: () => kernel.clock.nowMs() }),
   );
   const workPorts = {
     store,
@@ -351,17 +357,19 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     actorOf: (caller: BoardCaller) => actorOf(caller, names),
     reviews,
   };
+  const projectName = async (project: BoardProjectId) => (await projectBoards.project(project))?.name ?? project;
+  const note = async (task: TaskId, text: string, requestId: string): Promise<void> => {
+    await service.act(task, { action: 'note', text }, { kind: 'daemon' }, requestId);
+  };
   // The spec (E3'): its three writes, the asks they raise and what the owner's answer to them comes to.
   const specs = specWiring({
     ports: workPorts,
     host: service,
     asks,
-    projectName: async project => (await projectBoards.project(project))?.name ?? project,
+    projectName,
     // What the owner decided about a plan is told to the task's lead; with the board's own dispatch on, the lead is told the board starts it.
     dispatching: () => kernel.config.file(defs.config)?.work.dispatch === 'on',
-    note: async (task, text, requestId) => {
-      await service.act(task, { action: 'note', text }, { kind: 'daemon' }, requestId);
-    },
+    note,
   });
   // Work starting on a topic asks the topic's word once, whichever way the task got there (the spec path asks it itself).
   const work = new WorkService(
@@ -370,7 +378,25 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     (task, caller) => specs.service.topicWord(task, caller),
     // A task a helper holds under his ask could not start after the triage: its holder is told why.
     async (task, holder, sentence) => await messages.send(holder, sentence, `board-start-refused-${task.id}`),
+    async (id, request, caller) => await unreviewed.beforeMove(id, request, caller),
   );
+  // What the board says to a ferret about its own task (his untriaged ask stays in New): Conversation when it is on, held with a warning when off.
+  const tellFerret = async (ferret: string, message: string, key: string): Promise<void> => {
+    await messages.send(ferret, message, `board-${key}`);
+  };
+  // Work nobody else has looked at and no review can run for: the owner's one item about it.
+  const unreviewed = unreviewedWiring({
+    ports: workPorts,
+    change,
+    standing: async task => await reviewStandingOf(task, reviews),
+    asks,
+    projectName,
+    otherwiseRefused: async task => await work.otherwiseRefused(task),
+    move: async (id, request, caller, requestId) => await work.move(id, request, caller, requestId),
+    note,
+    send: tellFerret,
+    warn: diagnostics.warn,
+  });
   // E14: what a watch window's end does to a task (the loops plugin tells it through the board port).
   const outcomes = new WorkOutcomes(workPorts, service);
 
@@ -525,10 +551,6 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   };
 
   // ── a started ferret's task (Ferrets' `ferret.started`; today's SessionCards) ───────────────────────────────
-  // What the board says to a ferret about its own task (his untriaged ask stays in New): Conversation when it is on, held with a warning when off.
-  const tellFerret = async (ferret: string, message: string, key: string): Promise<void> => {
-    await messages.send(ferret, message, `board-${key}`);
-  };
   const ferretTasks = new FerretTasks({
     board: service,
     work,
@@ -548,6 +570,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     bin: 'fy',
     tell: tellFerret,
     reviews,
+    unreviewed: unreviewed.afterDone,
   });
   const { ferretStarted, ferretDone } = ferretLife(ferretTasks, ferrets, kernel.log, tellFerret);
 
@@ -563,9 +586,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     // The board applies only answers to asks in its own key namespace.
     if (!isBoardKey(answer.raiseKey ?? ''))
       return refusal('that question is not one the board raised, so nothing was moved', 'final');
-    // A spec's yes or a topic's word (E3'): its own entries, answered by its own service.
-    const specAnswer = await specs.apply(entry, answer, committed);
-    if (specAnswer !== undefined) return specAnswer;
+    // A spec's yes or a topic's word (E3'), or work no review can run for: its own entries, answered by its own service.
+    for (const part of [specs, unreviewed]) {
+      const applied = await part.apply(entry, answer, committed);
+      if (applied !== undefined) return applied;
+    }
     // Any other question under the board's key is not one it answers: nothing to apply.
     return refusal('that question is not one the board answers, so nothing was moved', 'final');
   };
@@ -693,6 +718,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     sweepTick: async signal => {
       await sweep.tick(signal);
       await drainWithoutHalting(signal);
+      await unreviewed.tidy();
     },
     lines: async ferret => sitrepLines(ferret, await heldBy(ferret)),
     heldBy,

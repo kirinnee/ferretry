@@ -180,6 +180,10 @@ export const makersAdapter = (runtimes: () => RuntimesApi | undefined): RoundMak
   },
 });
 
+/** The names of every runtime on this machine; it throws while Runtimes is off or cannot say. */
+export const runtimeNames = async (runtimes: () => RuntimesApi | undefined): Promise<readonly string[]> =>
+  (await present('Runtimes', runtimes()).list()).map(each => each.id);
+
 // ── waking a ferret ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 export const wakeAdapter = (

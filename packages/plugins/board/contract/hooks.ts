@@ -42,6 +42,11 @@ export type RoundRole = z.infer<typeof RoundRoleSchema>;
  */
 export interface RoundRolesSource {
   liveRoles(roster: ReadonlySet<string>): Promise<readonly RoundRole[]>;
+  /**
+   * Whether this machine has NO second runtime to review on, by the round runner's own rule (a reviewer never runs on the builder's).
+   * It throws when it cannot say, and the board then takes rounds as possible. Absent: it cannot say.
+   */
+  oneRuntime?(): Promise<boolean>;
 }
 
 /** Every live round ferret, by task: contributed by the round runner and read afresh by each planning tick. */

@@ -1,0 +1,296 @@
+import { describe, it } from 'bun:test';
+import should from 'should';
+import type { Task, WorkStageRequest } from '../../../contract/index.ts';
+import { BoardError, BoardUnavailableError } from '../../../daemon/lib/board/index.ts';
+import {
+  ACCEPT,
+  type ItemState,
+  LEAVE_OPEN,
+  noReviewEntry,
+  NoReviewService,
+  parseNoReviewEntry,
+} from '../../../daemon/lib/work/no-review-service.ts';
+import type { RealChange } from '../../../daemon/lib/work/real-change.ts';
+import type { NoRoundsWhy, ReviewStanding } from '../../../daemon/lib/work/review-gate.ts';
+import { APPROVED_SPEC, workTask } from '../../support/work.ts';
+
+const SHA = 'a'.repeat(40);
+const LATER = 'b'.repeat(40);
+const committed = (...commits: string[]): RealChange => ({
+  kind: 'read',
+  commits,
+  files: [{ path: 'src/badge.ts', lines: 4 }],
+  uncommitted: [],
+  others: [],
+});
+const FERRET = { kind: 'ferret', ferret: 'lead' } as const;
+const FIRST = 'no-review:F1:v1:one-runtime:aaaaaaaaaa';
+
+/** One make task at work under an approved plan, on a machine where no review can run, and everything the service says and does. */
+const rig = (task: Partial<Task> = {}) => {
+  const world = {
+    task: workTask({ spec: APPROVED_SPEC }, { id: 'F1' as never, owner: 'lead', assignee: 'child', ...task }) as
+      | Task
+      | undefined,
+    standing: { kind: 'none', noRounds: 'one-runtime' } as ReviewStanding,
+    change: committed(SHA),
+    waits: [] as string[],
+    otherwise: undefined as Error | undefined,
+    raiseFails: false,
+    moveFails: undefined as Error | undefined,
+    openFails: false,
+    items: new Map<string, ItemState>(),
+    raised: [] as { entry: string; why: NoRoundsWhy }[],
+    closed: [] as string[],
+    moves: [] as { request: WorkStageRequest; requestId: string }[],
+    notes: [] as string[],
+    told: [] as { text: string; key: string }[],
+    warned: [] as string[],
+  };
+  const service = new NoReviewService({
+    get: async () => world.task,
+    standing: async () => world.standing,
+    change: async () => world.change,
+    otherwiseRefused: async () => world.otherwise,
+    waitsFor: async () => world.waits,
+    items: {
+      raise: async (entry, _task, why) => {
+        if (world.raiseFails) throw new Error('asks is down');
+        world.raised.push({ entry, why });
+        world.items.set(entry, 'open');
+      },
+      state: async entry => world.items.get(entry) ?? 'none',
+      openUnder: async prefix => {
+        if (world.openFails) throw new Error('asks is down');
+        return [...world.items]
+          .filter(([entry, state]) => state === 'open' && entry.startsWith(prefix))
+          .map(([entry]) => ({
+            entry,
+            close: async () => {
+              world.items.set(entry, 'closed');
+              world.closed.push(entry);
+            },
+          }));
+      },
+    },
+    moveAsOwner: async (_id, request, requestId) => {
+      if (world.moveFails !== undefined) throw world.moveFails;
+      world.moves.push({ request, requestId });
+      if (world.task !== undefined)
+        world.task = { ...world.task, work: { ...world.task.work, stage: request.stage } } as Task;
+    },
+    note: async (_id, text) => void world.notes.push(text),
+    tell: async (_task, text, key) => {
+      if (!world.told.some(each => each.key === key)) world.told.push({ text, key });
+    },
+    warn: message => void world.warned.push(message),
+  });
+  return { world, service };
+};
+const refusalOf = async (work: Promise<unknown>): Promise<Error> => {
+  try {
+    await work;
+  } catch (error) {
+    return error as Error;
+  }
+  throw new Error('nothing was refused');
+};
+const id = 'F1' as never;
+
+describe('no review can run here: what the owner is asked', () => {
+  it('should raise one item for one case, however often the ferret says it, for each reason', async () => {
+    for (const why of ['one-runtime', 'no-git', 'empty-part'] as const) {
+      const { world, service } = rig();
+      world.standing = { kind: 'none', noRounds: why };
+      await service.beforeRefusal(id);
+      await service.beforeMove(id, { stage: 'built', reason: 'done' }, FERRET);
+      should(world.raised).deepEqual([{ entry: `no-review:F1:v1:${why}:aaaaaaaaaa`, why }]);
+    }
+  });
+
+  it('should ask nothing where the gate does not know that no review can run, or does not hold the task', async () => {
+    const standings: ReviewStanding[] = [
+      { kind: 'none' },
+      { kind: 'off' },
+      { kind: 'unreadable' },
+      { kind: 'merge-built', merged: false },
+      { kind: 'passed', specVersion: 1 },
+    ];
+    for (const standing of standings) {
+      const { world, service } = rig();
+      world.standing = standing;
+      await service.beforeRefusal(id);
+      should(world.raised).be.empty();
+    }
+    const find = rig({ work: { kind: 'find-out', stage: 'work' } });
+    await find.service.beforeRefusal(id);
+    const gone = rig();
+    gone.world.task = undefined;
+    await gone.service.beforeRefusal(id);
+    should([...find.world.raised, ...gone.world.raised]).be.empty();
+  });
+
+  it('should not ask while something else holds the task back, and say that instead', async () => {
+    const { world, service } = rig();
+    world.otherwise = new BoardError('blocked-by', 'it waits on &F7');
+    should((await refusalOf(service.beforeRefusal(id))).message).equal('it waits on &F7');
+    should(world.raised).be.empty();
+  });
+
+  it('should ask only for a ferret’s move to built', async () => {
+    const { world, service } = rig();
+    await service.beforeMove(id, { stage: 'built', reason: 'mine' }, { kind: 'owner' });
+    await service.beforeMove(id, { stage: 'spec', reason: 'back' }, FERRET);
+    should(world.raised).be.empty();
+  });
+
+  it('should refuse with "say it again" when the item cannot be raised or the change cannot be read now', async () => {
+    const down = rig();
+    down.world.raiseFails = true;
+    const slow = rig();
+    slow.world.change = { kind: 'later', why: 'git took too long' };
+    for (const { service, world } of [down, slow]) {
+      const error = await refusalOf(service.beforeRefusal(id));
+      should(error).be.instanceof(BoardUnavailableError);
+      should(error.message).containEql('say it again in a moment');
+      should(world.raised).be.empty();
+    }
+  });
+
+  it('should ask again after "Leave it open" only for a new commit or another reason, once each', async () => {
+    const { world, service } = rig();
+    await service.beforeRefusal(id);
+    world.items.set(FIRST, 'answered');
+
+    const same = await refusalOf(service.beforeRefusal(id));
+    should(same).be.instanceof(BoardError);
+    should(same.message).containEql('the owner has answered that already');
+
+    world.change = committed(SHA, LATER);
+    await service.beforeRefusal(id);
+    await service.beforeRefusal(id);
+    world.standing = { kind: 'none', noRounds: 'no-git' };
+    world.change = { kind: 'unread', lacks: 'git', why: 'the folder has no git' };
+    await service.beforeRefusal(id);
+    should(world.raised.map(each => each.entry)).deepEqual([
+      FIRST,
+      'no-review:F1:v1:one-runtime:bbbbbbbbbb',
+      'no-review:F1:v1:no-git:none',
+    ]);
+    // The question about the older commit is not left standing beside the newer one.
+    should(world.closed).deepEqual(['no-review:F1:v1:one-runtime:bbbbbbbbbb']);
+  });
+
+  it('should close the open item when a review has become possible, and ask the same case again when it no longer is', async () => {
+    const { world, service } = rig();
+    await service.beforeRefusal(id);
+    world.standing = { kind: 'none' };
+    await service.beforeRefusal(id);
+    should(world.closed).deepEqual([FIRST]);
+
+    world.standing = { kind: 'none', noRounds: 'one-runtime' };
+    await service.beforeRefusal(id);
+    should(world.raised.map(each => each.entry)).deepEqual([FIRST, `${FIRST}:2`]);
+    should(parseNoReviewEntry(`${FIRST}:2`)).deepEqual({ id: 'F1', version: 1 });
+  });
+});
+
+describe('no review can run here: the item on the board’s clock', () => {
+  it('should close it by itself and tell the lead to start the rounds when a review can run now', async () => {
+    const { world, service } = rig();
+    await service.beforeRefusal(id);
+    await service.tidy();
+    should(world.closed).be.empty();
+
+    world.standing = { kind: 'none' };
+    await service.tidy();
+    await service.tidy();
+    should(world.closed).deepEqual([FIRST]);
+    should(world.told).have.length(1);
+    should(world.told[0]?.text).containEql('fy round start F1');
+  });
+
+  it('should close it without a word when the task moved on, and leave it when nobody can say', async () => {
+    const moved = rig();
+    await moved.service.beforeRefusal(id);
+    moved.world.task = workTask({ spec: APPROVED_SPEC, stage: 'built' }, { id });
+    await moved.service.tidy();
+    should(moved.world.closed).deepEqual([FIRST]);
+    should(moved.world.told).be.empty();
+
+    const blind = rig();
+    await blind.service.beforeRefusal(id);
+    blind.world.standing = { kind: 'unreadable' };
+    blind.world.items.set('no-review:not one of ours', 'open');
+    await blind.service.tidy();
+    should(blind.world.closed).be.empty();
+    blind.world.openFails = true;
+    await blind.service.tidy();
+    should(blind.world.warned).have.length(1);
+  });
+});
+
+describe('no review can run here: what the owner’s press does', () => {
+  it('should build the task as the owner’s act, only from the recorded answer, and once when it is replayed', async () => {
+    const { world, service } = rig();
+    should(await service.answered(id, 1, ACCEPT, 'an1', false)).equal('applied');
+    should(world.moves).be.empty();
+
+    should(await service.answered(id, 1, ACCEPT, 'an1', true)).equal('applied');
+    should(await service.answered(id, 1, ACCEPT, 'an1', true)).equal('applied');
+    should(world.moves).deepEqual([
+      {
+        request: { stage: 'built', reason: 'the owner accepted it without a review' },
+        requestId: 'board.no-review.an1',
+      },
+    ]);
+    should(world.told.map(each => each.text)).deepEqual(['The owner accepted &F1 without a review: it is built.']);
+  });
+
+  it('should move nothing on "Leave it open", and say on the task and to its lead why it stands', async () => {
+    const { world, service } = rig();
+    await service.answered(id, 1, LEAVE_OPEN, 'an1', false);
+    should([...world.notes, ...world.told]).be.empty();
+    should(await service.answered(id, 1, LEAVE_OPEN, 'an1', true)).equal('applied');
+    should(world.moves).be.empty();
+    should(world.notes[0]).containEql('the owner leaves it open');
+    should(world.told[0]?.text).containEql('it stays at work');
+  });
+
+  it('should refuse a press on a task that is gone, moved on, or has a newer plan', async () => {
+    const gone = rig();
+    gone.world.task = undefined;
+    should(await gone.service.answered(id, 1, ACCEPT, 'an1', false)).have.property('kind', 'gone');
+    const other = rig();
+    should(await other.service.answered(id, 2, ACCEPT, 'an1', false)).have.property('kind', 'gone');
+    should(await other.service.answered(id, 2, LEAVE_OPEN, 'an1', true)).equal('applied');
+    should([...other.world.moves, ...other.world.told]).be.empty();
+  });
+
+  it('should keep the item when the task still waits for another one, and say which', async () => {
+    const { world, service } = rig();
+    world.waits = ['&F7'];
+    const refused = await service.answered(id, 1, ACCEPT, 'an1', false);
+    should(refused).have.property('refused', '&F1 still waits for &F7: accept it when that is finished');
+  });
+
+  it('should give the board’s own no as the reason, and let anything else be tried again', async () => {
+    const { world, service } = rig();
+    world.moveFails = new BoardError('blocked-by', 'it waits on &F7');
+    should(await service.answered(id, 1, ACCEPT, 'an1', true)).deepEqual({ refused: 'it waits on &F7', kind: 'final' });
+    world.moveFails = new Error('the disk is full');
+    should((await refusalOf(service.answered(id, 1, ACCEPT, 'an1', true))).message).equal('the disk is full');
+    should(world.told).be.empty();
+  });
+});
+
+describe('the name of the question', () => {
+  it('should carry the plan’s version, the reason and the newest commit, and read back only its own', () => {
+    const task = workTask({}, { id });
+    should(noReviewEntry(task, 'no-git', { kind: 'unread', lacks: 'git', why: 'x' })).equal(
+      'no-review:F1:v0:no-git:none',
+    );
+    should(parseNoReviewEntry(FIRST)).deepEqual({ id: 'F1', version: 1 });
+    should(parseNoReviewEntry('spec:F1:v1')).be.undefined();
+  });
+});

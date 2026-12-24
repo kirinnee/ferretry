@@ -1,0 +1,155 @@
+import { describe, expect, test } from 'bun:test';
+import { AskAnsweredV2 } from '@ferretry/core-asks/contract/v2';
+import { StubAsksV2Store, withAgendas } from '@ferretry/core-asks/contract/v2/testing';
+import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
+import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
+import { RoundRoles } from '../../../contract/index.ts';
+import { APPROVED_SPEC } from '../../support/work.ts';
+import { triage } from '../../unit/work/fixtures.ts';
+import { as, boot, makeTask } from './harness.ts';
+
+/**
+ * A task that can have no review does not stand before a locked door: the ferret's move is refused, the owner has ONE item, and his
+ * press moves it. Over the real Board half, with whoever runs the rounds saying how many runtimes there are.
+ */
+const TOPIC = { ferret: 'f1', id: 'A7' };
+
+const world = async () => {
+  const machine = { oneRuntime: true };
+  const rounds = implementDaemon(
+    definePlugin({
+      id: 'rounds',
+      title: 'Rounds (fake)',
+      version: '5.0.0',
+      api: 5,
+      core: false,
+      kinds: [],
+      hooks: { takes: [{ hook: RoundRoles }] },
+    }),
+    {
+      build: () => ({
+        hooks: {
+          'board.round-roles': () => [
+            { id: 'rounds', item: { liveRoles: async () => [], oneRuntime: async () => machine.oneRuntime } },
+          ],
+        },
+      }),
+    },
+  );
+  const ferrets = new FakeFerrets();
+  ferrets.add({ id: ferretId('f1'), folder: '/work/f1' });
+  const head = { sha: 'a'.repeat(40) };
+  const base = await boot({
+    store: new StubAsksV2Store(),
+    through: withAgendas,
+    realFerrets: { plugins: [rounds] as never, fakes: { ferrets } },
+    // A git with one commit since the task began.
+    spawn: (_program, args) => {
+      const said = (stdout: string, exitCode = 0) => ({ stdout, stderr: '', exitCode, signal: null });
+      if (args.includes('--is-inside-work-tree')) return said('true\n');
+      if (args.includes('--show-prefix')) return said('\n');
+      if (args.includes('-g')) {
+        const now = String(Math.floor(Date.now() / 1000) + 60);
+        return said(`${head.sha}\0HEAD@{${now}}\0commit: the change\0${now}\n`);
+      }
+      if (args.includes('for-each-ref')) return said('refs/heads/main\n');
+      if (args.includes('rev-list')) return said(`${head.sha}\n`);
+      if (args.includes('diff')) return said('3\t1\tsrc/badge.ts\0');
+      return said(args.includes('HEAD') ? `${head.sha}\n` : '');
+    },
+  });
+  const made = await makeTask(base.host);
+  await base.store.write(made.id as never, async current => ({
+    task: {
+      ...(current as object),
+      laneId: 'doing',
+      work: { kind: 'make', stage: 'work', topic: TOPIC, triage: triage(), spec: APPROVED_SPEC },
+    } as never,
+    result: undefined,
+  }));
+  const build = async () =>
+    await base.host.request('POST', `/v1/board/tasks/${made.id}/stage`, {
+      body: { stage: 'built', reason: 'it is done' },
+      headers: as('ferret:f1'),
+    });
+  const items = () => base.everyAsk().filter(ask => ask.raiseKey?.startsWith('board.no-review:'));
+  const press = async (choice: string, click: string) => {
+    const open = items().find(ask => ask.state === 'open');
+    if (open === undefined) throw new Error('there is no open item');
+    await base.ownerAnswer(open.id, choice, undefined, 'host', click);
+    const answer = base.asks.answers.filter(each => each.ask === open.id).at(-1);
+    for (let twice = 0; twice < 2; twice += 1) {
+      base.host.emit(AskAnsweredV2, { ask: open.id as never, answerId: answer?.answerId as never, raiser: 'board' });
+      await base.host.settle();
+    }
+  };
+  const task = async () => await base.store.get(made.id as never);
+  return { ...base, id: made.id, machine, head, build, items, press, task };
+};
+
+describe('a task no review can run for', () => {
+  test('a ferret’s move is refused, the owner has one item, and Accept builds the task as his act', async () => {
+    const w = await world();
+    const refused = await w.build();
+    expect(refused.status).toBe(409);
+    expect(refused.body).toContain('no review can run here: only one runtime is set up');
+    expect(refused.body).toContain('raise none');
+    await w.build();
+    expect(w.items()).toHaveLength(1);
+    const [item] = w.items();
+    expect(item?.title).toBe('Built, not reviewed: Badge colour');
+    expect(item?.why).toContain('nobody else has looked. No review can run here: only one runtime is set up');
+    expect(item?.context).toContain('4 lines in 1 file (`src/badge.ts`), commit `aaaaaaaaaa`');
+    expect(item?.context).toContain('add a second runtime in Settings');
+
+    await w.press('accept', 'click-1');
+    const built = await w.task();
+    expect(built?.work?.stage).toBe('built');
+    const moves = built?.history.filter(event => event.type === 'staged' && 'to' in event && event.to === 'built');
+    expect(moves).toHaveLength(1);
+    expect(moves?.[0]).toMatchObject({ actor: { kind: 'owner' }, reason: 'the owner accepted it without a review' });
+    await w.host.stop();
+  });
+
+  test('Leave it open keeps it at work and says why on the task; a new commit asks again, once', async () => {
+    const w = await world();
+    await w.build();
+    await w.press('leave-open', 'click-1');
+    const left = await w.task();
+    expect(left?.work?.stage).toBe('work');
+    expect(JSON.stringify(left?.history)).toContain('the owner leaves it open');
+
+    const same = await w.build();
+    expect(same.status).toBe(409);
+    expect(same.body).toContain('the owner has answered that already');
+    expect(w.items()).toHaveLength(1);
+
+    w.head.sha = 'b'.repeat(40);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await w.build();
+    await w.build();
+    expect(w.items()).toHaveLength(2);
+    await w.host.stop();
+  });
+
+  test('with a second runtime there is no item, only the ordinary next step', async () => {
+    const w = await world();
+    w.machine.oneRuntime = false;
+    const refused = await w.build();
+    expect(refused.status).toBe(409);
+    expect(refused.body).toContain(`fy round start ${w.id}`);
+    expect(w.items()).toHaveLength(0);
+    await w.host.stop();
+  });
+
+  test('a ferret that may not move the task raises nothing', async () => {
+    const w = await world();
+    const refused = await w.host.request('POST', `/v1/board/tasks/${w.id}/stage`, {
+      body: { stage: 'built', reason: 'not mine' },
+      headers: as('ferret:stranger'),
+    });
+    expect(refused.status).not.toBe(200);
+    expect(w.items()).toHaveLength(0);
+    await w.host.stop();
+  });
+});

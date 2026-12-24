@@ -138,6 +138,8 @@ export class WorkService {
     private readonly workStarted?: (task: Task, caller: BoardCaller) => Promise<void>,
     /** Told when a task a helper holds under his ask could not start after the triage (it waits on another task): to its holder, with why. */
     private readonly startRefused?: (task: Task, holder: string, sentence: string) => Promise<void>,
+    /** Asked before a move is written, once the caller may make it: what has to be true when the review gate refuses it. A throw refuses the move. */
+    private readonly beforeMove?: (id: TaskId, request: WorkStageRequest, caller: BoardCaller) => Promise<void>,
   ) {}
 
   /**
@@ -341,6 +343,7 @@ export class WorkService {
       await this.requireMayMove(caller, await this.requireTask(id));
     });
     if ('twin' in checked) return checked.twin;
+    await this.beforeMove?.(id, request, caller);
     let queued = false;
     // archived: refuse (default) — a person's or a ferret's stage move on an archived board is turned away, inside this write.
     const write = (inSection: boolean) =>
@@ -563,6 +566,13 @@ export class WorkService {
       if (twin === undefined) throw error;
       return { twin: this.repeated(twin.answer) };
     }
+  }
+
+  /** Why a move of `task` to built would be refused with a passed review too; `undefined` when only the review is missing. */
+  async otherwiseRefused(task: Task): Promise<BoardError | undefined> {
+    const waiting = await waitingOn(task, this.ports);
+    const decided = stagedWork(task, { stage: 'built' }, this.ports.clock.now(), waiting, await this.holdsOn(task));
+    return decided.ok ? undefined : refusal(decided.error);
   }
 
   /** The holds on a task, read from what was stored (`holds.ts`): the tasks its triage made (ids on its block) and the tasks its discovery fanned into. */
