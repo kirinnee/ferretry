@@ -334,6 +334,7 @@ export function RemoveLoginInUse({ client, loginId, name, onRemoved, onKeep }: R
                   )}
                   <SelectBox
                     id={`${selectId}-${row.name}`}
+                    className="max-sm:!min-h-[44px]"
                     label={`What happens to ${label}`}
                     value={keyOf(choices.get(row.id))}
                     disabled={changes.busy || unread}
@@ -378,6 +379,7 @@ export function RemoveLoginInUse({ client, loginId, name, onRemoved, onKeep }: R
           </p>
           <SelectBox
             id={`${selectId}-default`}
+            className="max-sm:!min-h-[44px]"
             label="New default runtime"
             value={defaultPick}
             disabled={changes.busy || unread}
@@ -406,6 +408,7 @@ export function RemoveLoginInUse({ client, loginId, name, onRemoved, onKeep }: R
         <Button
           type="button"
           variant="primary"
+          className="min-h-[44px] sm:min-h-0"
           disabled={!ready || changes.busy || unread}
           data-login-remove-check=""
           onClick={() => void stage()}
@@ -413,11 +416,16 @@ export function RemoveLoginInUse({ client, loginId, name, onRemoved, onKeep }: R
           {changes.busy ? 'Checking…' : 'Check what this does'}
         </Button>
         {unread ? (
-          <Button type="button" data-login-remove-reread="" onClick={() => void load().then(fresh => refit(fresh))}>
+          <Button
+            type="button"
+            className="min-h-[44px] sm:min-h-0"
+            data-login-remove-reread=""
+            onClick={() => void load().then(fresh => refit(fresh))}
+          >
             Read again
           </Button>
         ) : null}
-        <Button type="button" data-login-remove-keep="" onClick={keep}>
+        <Button type="button" className="min-h-[44px] sm:min-h-0" data-login-remove-keep="" onClick={keep}>
           Keep it
         </Button>
       </div>
