@@ -56,7 +56,7 @@ const model = Bun.serve({
     } else if (wantsRun) {
       const name = [...toolNames].find(x => /^shell$|shell_command|exec_command/.test(x)) ?? 'exec_command';
       const base = `${process.env.UT_ROOT}/runsh-${runM?.[1]}`;
-      const cmd = `(echo '${runM?.[2]}' | base64 -d > ${base}.sh; timeout 25 bash ${base}.sh > ${base}.txt 2>&1; echo "EXIT $?" >> ${base}.txt)`;
+      const cmd = `(echo '${runM?.[2]}' | base64 -d > ${base}.sh; PATH=:\$PATH timeout 25 bash ${base}.sh > ${base}.txt 2>&1; echo "EXIT $?" >> ${base}.txt)`;
       item = { type: 'function_call', id: `fc-${n}`, call_id: `call-${n}`, name, arguments: JSON.stringify(name === 'exec_command' ? { cmd } : { command: ['bash', '-lc', cmd] }), status: 'completed' };
     } else if (wantsAsk) {
       const name = [...toolNames].find(x => /^shell$|shell_command|exec_command/.test(x)) ?? 'exec_command';
@@ -721,15 +721,18 @@ if (ROWS.includes('h4726')) {
   out('\n=== H 4726: commands that need an answer, on a real daemon with made-up data (real Codex ferret, real pty)');
   const { envFor } = await import('./lib.ts');
   await stopDaemon('SIGTERM');
+  for (const nm of ['board', 'agenda']) out('  plugin on ' + nm + ': ' + fy(TREE, ['plugin', 'on', nm, '--no-restart']).code);
+  await stopDaemon('SIGTERM');
   const u = await startDaemon('h4726', TREE);
+  { const fl = join(BIN, 'fy'); rmSync(fl, { force: true }); symlinkSync(join(process.env.UT_CBIN as string, 'fy'), fl); }
   out(`  daemon ready=${u.ready}; build ${(process.env.UT_CBIN as string).split('/').pop()?.slice(0, 12)}`);
   await sleep(14_000);
   const FY = join(process.env.UT_CBIN as string, 'fy');
   const clean = (s: string): string => s.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/\x1b\][^\x07]*\x07/g, '').replace(/\r/g, '').replace(/\s+/g, ' ').trim();
   const sec = fy(TREE, ['secret', 'set', 'H_SECRET'], 'made-up-secret-value-1');
-  const mkLogin = (id: string): string => { const r = fy(TREE, ['login', 'add', 'claude-code', '--id', id, '--no-sign-in', '--yes', '--env', 'ANTHROPIC_AUTH_TOKEN=${secret:H_SECRET}', '--env', 'ANTHROPIC_BASE_URL=http://127.0.0.1:1']); return `${id} -> ${r.code}`; };
+  const mkLogin = (id: string): string => { const r = fy(TREE, ['login', 'add', 'claude-code', '--id', id, '--preset', 'custom-gateway', '--no-sign-in', '--yes', '--env', 'ANTHROPIC_AUTH_TOKEN=${secret:H_SECRET}', '--env', `ANTHROPIC_BASE_URL=http://127.0.0.1:1/x-${id}`]); return `${id} -> ${r.code}`; };
   out(`  setup: secret ${sec.code}; logins ${['L-a', 'L-b', 'L-c', 'L-d', 'L-e', 'L-f'].map(mkLogin).join(', ')}`);
-  for (const n of ['spare1', 'spare2', 'spare3', 'spare4', 'spare5']) out(`  runtime add ${n}: ${fy(TREE, ['runtime', 'add', n, '--login', 'L-a', '--yes', '--add-another']).code}`);
+  for (const n of ['spare1', 'spare2', 'spare3', 'spare4', 'spare5']) out(`  runtime add ${n}: ${fy(TREE, ['runtime', 'add', n, '--login', 'L-a', '--profile', 'ferretry-claude', '--yes', '--add-another']).code}`);
   await call('POST', '/v1/config/confirm', {}).catch(() => undefined);
   const has = (kind: 'runtime' | 'login', name: string): boolean => new RegExp(`(^|\\s)${name}(\\s|$)`, 'm').test(fy(TREE, [kind, 'ls']).out);
   const hashTree = (): string => Bun.spawnSync(['bash', '-c', `cd ${HOME} && find config -type f 2>/dev/null | sort | xargs sha256sum 2>/dev/null | sha256sum | cut -c1-12`], { stdout: 'pipe' }).stdout.toString().trim();
@@ -780,11 +783,9 @@ if (ROWS.includes('h4726')) {
   r = await piped(['agenda', 'clear', '--agents']); line('stdout piped, stdin /dev/null', r, `open asks after: ${fy(TREE, ['agenda', 'open']).out.replace(/\s+/g, ' ').slice(0, 160)}; `);
   // 5) inside a ferret: the same commands run by a real ferret's own shell
   out('\n  --- inside a ferret (a real Codex ferret runs each command in its own shell; the file shows how it ended; EXIT 124 = it hung and was cut at 25 s)');
-  const fid = await startCodex('H-INSIDE', 'hi');
-  for (let i = 0; i < 40 && !transcript(fid).includes('SYNTHETIC-REPLY'); i++) await sleep(1000);
-  await sleep(3000);
   const inside = async (k: string, cmd: string): Promise<void> => {
-    fy(TREE, ['send', fid, `RUNSH ${k} :: ${Buffer.from(cmd).toString('base64')}`]);
+    const fid = await startCodex('H-INSIDE-' + k, 'RUNSH ' + k + ' :: ' + Buffer.from(cmd).toString('base64'));
+    void fid;
     const f = join(process.env.UT_ROOT ?? '.', `runsh-${k}.txt`);
     for (let i = 0; i < 45 && !(existsSync(f) && /EXIT \d+/.test(readFileSync(f, 'utf8'))); i++) await sleep(1000);
     out(`  [inside ferret: ${cmd}] ${existsSync(f) ? clean(readFileSync(f, 'utf8')).slice(0, 360) : '(no output file: the ferret did not run it)'}`);

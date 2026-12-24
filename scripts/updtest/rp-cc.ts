@@ -728,7 +728,7 @@ if (ROWS.includes('h4635')) {
   for (const id of ['cc-a', 'cc-b', 'cc-c', 'cc-d']) out('  ' + mkL(id)); out('  ' + mkL('cc-x', 'litellm'));
   await call('POST', '/v1/config/confirm', {}).catch(() => undefined);
   out('  login cc-c disabled (an unusable target): ' + (fy(TREE, ['login', 'disable', 'cc-c', '--yes']).code));
-  for (const [n, l] of [['ra1', 'cc-a'], ['ra2', 'cc-a'], ['rb1', 'cc-b']] as const) { const r = fy(TREE, ['runtime', 'add', n, '--login', l, '--profile', 'ferretry-claude', '--yes']); out(`  runtime ${n} on ${l} -> ${r.code} ${(r.out + r.err).replace(/\s+/g, ' ').slice(0, 100)}`); }
+  for (const [n, l] of [['ra1', 'cc-a'], ['ra2', 'cc-a'], ['rb1', 'cc-b']] as const) { const r = fy(TREE, ['runtime', 'add', n, '--login', l, '--profile', 'ferretry-claude', '--yes', '--add-another']); out(`  runtime ${n} on ${l} -> ${r.code} ${(r.out + r.err).replace(/\s+/g, ' ').slice(0, 100)}`); }
   await call('POST', '/v1/config/confirm', {}).catch(() => undefined);
   out('  runtimes now: ' + fy(TREE, ['runtime', 'ls']).out.replace(/\s+/g, ' ').slice(0, 600));
   out('  logins now: ' + fy(TREE, ['login', 'ls']).out.replace(/\s+/g, ' ').slice(0, 600));
