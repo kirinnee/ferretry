@@ -9,6 +9,7 @@ const status = (
 ) => ({ files: [...files], issues: [...issues], pending: [...pending] });
 
 const NONE = 'No version of it is in effect, so no ferret can start on this login until then.';
+const NOT_USED = 'Until then this file is not used, so no ferret can start on this login.';
 
 describe('what a login file that is not in order says on Settings › Runtimes', () => {
   it('says nothing while every login file is in order, and ignores files that are not a login’s', () => {
@@ -34,13 +35,13 @@ describe('what a login file that is not in order says on Settings › Runtimes',
         new Set(['work']),
       ),
     ).toEqual([
-      'config/logins/work.yaml has a mistake in line 4. Correct the file. Until then the last good version is used.',
+      'config/logins/work.yaml has a mistake in line 4. Correct it in Settings › Files. Until then the last good version is used.',
     ]);
   });
 
   it('a broken file whose line is not known still says the file', () => {
     expect(loginFileNotices(status([{ path: 'logins/work.yaml', state: 'invalid' }]), new Set(['work']))).toEqual([
-      'config/logins/work.yaml has a mistake. Correct the file. Until then the last good version is used.',
+      'config/logins/work.yaml has a mistake. Correct it in Settings › Files. Until then the last good version is used.',
     ]);
   });
 
@@ -53,13 +54,13 @@ describe('what a login file that is not in order says on Settings › Runtimes',
       new Set(['work']),
     );
 
-    expect(said).toBe(`config/logins/new.yaml has a mistake in line 2. Correct the file. ${NONE}`);
+    expect(said).toBe(`config/logins/new.yaml has a mistake in line 2. Correct it in Settings › Files. ${NONE}`);
     expect(said).not.toContain('last good version');
   });
 
   it('a file that waits for the owner says so, with the two ways to allow it and the version before it used meanwhile', () => {
     expect(loginFileNotices(status([{ path: 'logins/work.yaml', state: 'pending' }]), new Set(['work']))).toEqual([
-      'config/logins/work.yaml waits for your yes. Allow it on this page, or run fy config confirm. Until then the version before it is used.',
+      'config/logins/work.yaml waits for your yes. Allow it from its request in Settings › Files, or run fy config confirm. Until then the version before it is used.',
     ]);
   });
 
@@ -67,7 +68,7 @@ describe('what a login file that is not in order says on Settings › Runtimes',
     const [said] = loginFileNotices(status([{ path: 'logins/new.yaml', state: 'pending' }]), new Set(['work']));
 
     expect(said).toBe(
-      `config/logins/new.yaml waits for your yes. Allow it on this page, or run fy config confirm. ${NONE}`,
+      `config/logins/new.yaml waits for your yes. Allow it from its request in Settings › Files, or run fy config confirm. ${NOT_USED}`,
     );
   });
 
@@ -81,7 +82,7 @@ describe('what a login file that is not in order says on Settings › Runtimes',
     );
 
     expect(said).toHaveLength(2);
-    for (const sentence of said) expect(sentence).toEndWith(NONE);
+    for (const sentence of said) expect(sentence).toEndWith(NOT_USED);
   });
 
   it('a held REMOVAL is worded as a removal, and the login stays as it is', () => {
@@ -91,7 +92,7 @@ describe('what a login file that is not in order says on Settings › Runtimes',
         new Set(['work']),
       ),
     ).toEqual([
-      'Taking away config/logins/work.yaml waits for your yes. Allow it on this page, or run fy config confirm. Until then the login stays as it is.',
+      'Taking away config/logins/work.yaml waits for your yes. Allow it from its request in Settings › Files, or run fy config confirm. Until then the login stays as it is.',
     ]);
   });
 

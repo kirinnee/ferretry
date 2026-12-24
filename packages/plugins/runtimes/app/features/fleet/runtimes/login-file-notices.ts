@@ -14,8 +14,10 @@ import type { ConfigStatusView } from '../../../lib/config-files.ts';
 
 const LOGIN_FILE = /^logins\/([^/]+)\.yaml$/u;
 
-const WAITS = 'Allow it on this page, or run fy config confirm.';
+/** Where the held change always is: its request in Settings › Files stays there whether or not a page has it open. */
+const WAITS = 'Allow it from its request in Settings › Files, or run fy config confirm.';
 const NONE_IN_EFFECT = 'No version of it is in effect, so no ferret can start on this login until then.';
+const NOT_USED = 'Until then this file is not used, so no ferret can start on this login.';
 
 /** One sentence per login file that waits for the owner or does not check, in file-name order. */
 export const loginFileNotices = (status: ConfigStatusView, knownLogins: ReadonlySet<string>): readonly string[] => {
@@ -31,13 +33,13 @@ export const loginFileNotices = (status: ConfigStatusView, knownLogins: Readonly
             `Taking away config/logins/${id}.yaml waits for your yes. ${WAITS} Until then the login stays as it is.`,
           ];
         return [
-          `config/logins/${id}.yaml waits for your yes. ${WAITS} ${known ? 'Until then the version before it is used.' : NONE_IN_EFFECT}`,
+          `config/logins/${id}.yaml waits for your yes. ${WAITS} ${known ? 'Until then the version before it is used.' : NOT_USED}`,
         ];
       }
       if (file.state !== 'invalid') return [];
       const line = (status.issues ?? []).find(issue => issue.path === file.path && issue.severity === 'error')?.line;
       return [
-        `config/logins/${id}.yaml has a mistake${line === undefined ? '' : ` in line ${String(line)}`}. Correct the file. ${known ? 'Until then the last good version is used.' : NONE_IN_EFFECT}`,
+        `config/logins/${id}.yaml has a mistake${line === undefined ? '' : ` in line ${String(line)}`}. Correct it in Settings › Files. ${known ? 'Until then the last good version is used.' : NONE_IN_EFFECT}`,
       ];
     })
     .toSorted((left, right) => left.localeCompare(right));
