@@ -375,6 +375,42 @@ jobs:
             run 'brew untrust kirinnee/ferretry 2>&1'
             run 'env HOMEBREW_NO_AUTO_UPDATE=1 brew info --cask --json=v2 kirinnee/ferretry/ferretry | head -c 300'
           }
+           bumpplain() {
+            # the generated 5.0.0 as the plain cask, in the tap's working copy only; the tap's origin stays the real address (trust is keyed by it)
+            local td
+            td="$(tapdir)"
+            localize "${WALK}/casks/ferretry.rb" "${td}/Casks/ferretry.rb" >/dev/null
+            git -C "${td}" -c user.name=walk -c user.email=walk@example.invalid commit -q -am "probe: plain ferretry is 5.0.0"
+            echo "tap copy now: $(grep -h '^  version' "${td}/Casks/ferretry.rb") origin: $(git -C "${td}" remote get-url origin)"
+          }
+          case_x() {
+            say "x: untrusted tap, 4.297.4 installed (a v4-shaped folder present): brew info; plain brew upgrade"
+            unset HOMEBREW_NO_AUTO_UPDATE
+            run 'brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry'
+            run 'brew install --cask kirinnee/ferretry/ferretry'
+            export HOMEBREW_NO_AUTO_UPDATE=1
+            note "no daemon is started in this case; a folder shaped like a version 4 home is made by hand (no home.json), which is what the cask's own check looks at"
+            mkdir -p "$HOME/.ferretry/state" "$HOME/.ferretry/config" && echo 1 >"$HOME/.ferretry/layout-version"
+            untrustall
+            say "x1: brew info on the UNTRUSTED tap"
+            run 'env HOMEBREW_NO_AUTO_UPDATE=1 brew info --cask --json=v2 kirinnee/ferretry/ferretry > "$HOME/info.json"; echo "brew exit $?"; jq -r ".casks[0].version // \"NO VERSION\"" "$HOME/info.json"; head -c 300 "$HOME/info.json"'
+            run 'brew tap-info kirinnee/ferretry 2>&1 | head -3'
+            bumpplain
+            untrustall
+            run 'env HOMEBREW_NO_AUTO_UPDATE=1 brew info --cask --json=v2 kirinnee/ferretry/ferretry > "$HOME/info2.json"; echo "brew exit $?"; jq -r ".casks[0].version // \"NO VERSION\"" "$HOME/info2.json"'
+            say "x2: plain brew upgrade, tap untrusted, a newer ferretry in the tap"
+            run 'brew upgrade --dry-run 2>&1 | grep -iE "ferretry|untrust|Refusing|trust" ; echo "(dry run end)"'
+            T=900 run 'brew upgrade 2>&1 | grep -iE "ferretry|untrust|Refusing|trust" ; echo "(plain brew upgrade end)"'
+            run 'brew list --cask'
+            run 'fy --version'
+            say "x3: the person runs the full-name upgrade (trusts that cask), the check stops it"
+            run 'brew upgrade --cask kirinnee/ferretry/ferretry 2>&1 | grep -vE "Calling|Report this|Taps/kirinnee" | tail -15'
+            run 'brew list --cask --versions | grep -i ferretry; fy --version'
+            say "x4: plain brew upgrade AFTER that"
+            run 'brew upgrade --dry-run 2>&1 | grep -iE "ferretry|untrust|Refusing|trust" ; echo "(dry run end)"'
+            T=900 run 'brew upgrade 2>&1 | grep -vE "Calling|Report this|Taps/kirinnee" | grep -iE "ferretry|untrust|Refusing|trust|Reverting|not empty" | cut -c1-300 ; echo "(plain brew upgrade end)"'
+            run 'brew list --cask --versions | grep -i ferretry; fy --version'
+          }
            case_a() {
             install4
             local p0
@@ -641,7 +677,7 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        case: [w, a, d, e]
+        case: [x]
     permissions:
       contents: read
     steps:
