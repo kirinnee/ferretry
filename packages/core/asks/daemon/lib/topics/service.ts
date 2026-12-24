@@ -24,6 +24,7 @@ import {
   MAX_CONTEXT,
   MAX_PART,
   NOT_NEEDED,
+  doneStepsOf,
   mergeTicks,
   withAnswerDone,
   pageOf,
@@ -975,7 +976,9 @@ export class TopicsService {
       }
     ).page;
     if (answered && page?.type === 'todo') {
-      const open = (page.steps ?? []).filter(step => page.ticks.done[step.id] === undefined);
+      // The one answer to "which steps are done": his ticks, the steps picked in his reply, and a one-step list answered with its Got it.
+      const finished = doneStepsOf(page.steps as never, page.ticks as never, last?.reply?.answer as never);
+      const open = (page.steps ?? []).filter(step => !finished.has(step.id));
       if (open.length > 0)
         throw new AskRefusedError(
           `${ref} still has open steps: ${open.map(step => `“${step.text}”`).join(', ')}. Finish them (or rewrite the item without them) first`,
