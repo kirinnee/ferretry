@@ -385,7 +385,9 @@ function DeletePanel(props: DetailProps & { onKeep: () => void }) {
     if (mine === newest.current && result.kind === 'staged') setTried({ asked: wanted, view: result.staged });
   }, []);
   const mayChange = changes.authority !== null && changes.authority.kind !== 'refused';
-  const checks = moving && !blocked && target !== undefined && online && mayChange;
+  // Taken out of other profiles, it can change the model of the runtimes behind them, so that is tried first too.
+  const tries = moving || detached;
+  const checks = tries && !blocked && (!moving || target !== undefined) && online && mayChange;
   useEffect(() => {
     if (checks) void check(asked);
   }, [checks, asked, check]);
@@ -424,7 +426,7 @@ function DeletePanel(props: DetailProps & { onKeep: () => void }) {
     );
 
   // The dry run was refused, or an apply did not go through and used it up: ask again before anything is pressed.
-  const again = moving && staged === null && changes.refusal !== null;
+  const again = tries && staged === null && changes.refusal !== null;
   const remove = async (): Promise<void> => {
     setDeleting(true);
     const result = await (staged === null ? changes.apply(change) : changes.applyStaged(staged));
@@ -466,23 +468,27 @@ function DeletePanel(props: DetailProps & { onKeep: () => void }) {
               />
             </span>
           )}
-          {staged === null ? (
-            changes.busy && !deleting ? (
-              <span role="status">Checking what this changes…</span>
-            ) : null
-          ) : (
-            <ul
-              className="m-0 flex list-none flex-col gap-1 p-0 text-cell leading-base text-fg"
-              data-profile-delete-consequences=""
-            >
-              {staged.consequences.map(sentence => (
-                <li key={sentence}>{sentence}</li>
-              ))}
-            </ul>
-          )}
         </>
       ) : (
-        <span>{removedFrom}Nothing uses it now. Its components stay saved. This can’t be undone.</span>
+        <span>
+          {removedFrom}
+          {detached ? 'No runtime uses it directly.' : 'Nothing uses it now. Its components stay saved.'} This can’t be
+          undone.
+        </span>
+      )}
+      {staged === null ? (
+        tries && changes.busy && !deleting ? (
+          <span role="status">Checking what this changes…</span>
+        ) : null
+      ) : (
+        <ul
+          className="m-0 flex list-none flex-col gap-1 p-0 text-cell leading-base text-fg"
+          data-profile-delete-consequences=""
+        >
+          {staged.consequences.map(sentence => (
+            <li key={sentence}>{sentence}</li>
+          ))}
+        </ul>
       )}
       <ChangeApplyPanel
         machineName={machineName}
@@ -496,9 +502,9 @@ function DeletePanel(props: DetailProps & { onKeep: () => void }) {
               ? `Switch ${counted(profile.usedBy.length, 'runtime')} and delete ${profile.name}`
               : `Delete ${profile.name}`
         }
-        busyLabel={deleting || !moving ? 'Deleting…' : 'Checking…'}
+        busyLabel={deleting || !tries ? 'Deleting…' : 'Checking…'}
         variant="danger"
-        disabled={!online || (moving && (target === undefined || (staged === null && !again)))}
+        disabled={!online || (moving && target === undefined) || (tries && staged === null && !again)}
         onSubmit={() => void (again ? check(asked) : remove())}
       >
         {keep}

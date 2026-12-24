@@ -655,6 +655,34 @@ describe('ProfilesTab — delete (E21)', () => {
     expect(blocked).not.toContain('these runtimes use it');
   });
 
+  it('taken out of other profiles, says what that changes for the runtimes behind them before the press', async () => {
+    const catalog = studioCatalog({
+      profiles: profileCatalog([
+        profile('Inner', ['mcp/github'], { baseFor: ['Outer'] }),
+        profile('Outer', ['profile/Inner', 'mcp/github'], { usedBy: ['a'] }),
+      ]),
+      runtimes: runtimeCatalog([runtime('a', 'Outer')]),
+    });
+    const said = 'New ferrets on a will start on Opus 5.6. Now they start on Sonnet 5.5.';
+    const machine = scriptedMachine({
+      catalog,
+      preview: defaultPreview(),
+      stage: (call: Call) => ({ ...stagedFrom(call), consequences: [said] }),
+    });
+    const root = await open(machine);
+    await click(root, '[data-profile-row="Inner"]');
+    await openOrder(root);
+    await click(root, '[data-profile-delete]');
+    expect(stagedChanges(machine)).toEqual([]);
+    await click(root, '[data-profile-detach]');
+    const panel = q(root, '[data-catalog-note="delete"]');
+    expect(text(panel, '[data-profile-delete-consequences]')).toBe(said);
+    expect(panel.textContent).not.toContain('Nothing uses it now');
+    await click(panel, '[data-change-submit]');
+    expect(stagedChanges(machine)).toEqual([{ kind: 'profile.remove', name: 'Inner', removeFromProfiles: true }]);
+    expect(text(root, '[data-profiles-saved]')).toBe('Deleted profile Inner.');
+  });
+
   it('moves the runtimes on it to the profile picked and deletes it', async () => {
     const catalog = studioCatalog({
       profiles: profileCatalog([

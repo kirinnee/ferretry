@@ -41,19 +41,28 @@ function startsOn(
 export interface ProfileMove {
   /** The profile the runtime's file names afterwards. */
   readonly endsOn: string;
+  /** Whether new ferrets start on another model than now. */
+  readonly changes: boolean;
   readonly sentences: readonly string[];
 }
 
-export function profileMove(model: AccountModel, name: string, profile: string, facts: ProfileMoveFacts): ProfileMove {
+/** `model` is the setup now, `next` the one the change leaves: the files are written from it, so where the runtime ends is judged on it. */
+export function profileMove(
+  model: AccountModel,
+  next: AccountModel,
+  name: string,
+  facts: ProfileMoveFacts,
+): ProfileMove {
   const before = model.runtimes[name] as Runtime;
-  const after: Runtime = { ...before, profile };
+  const after = next.runtimes[name] as Runtime;
+  const { profile } = after;
   // The schema refuses a runtime whose login is not here, so both are always known.
-  const harness = runtimeHarness(model, after) as HarnessKind;
+  const harness = runtimeHarness(next, after) as HarnessKind;
   // A login that drives two tools follows its profile, so the tool can change with it.
   const was = runtimeHarness(model, before) as HarnessKind;
   const credential = model.credentials[before.credential] as Credential;
   const sources = facts.modelCatalogs;
-  const copy = savedProfileOf(model, after, harness, {
+  const copy = savedProfileOf(next, after, harness, {
     profiles: facts.derivedProfiles ?? new Set(),
     pinnedModelOf: facts.pinnedModelOf ?? (() => undefined),
   });
@@ -62,23 +71,31 @@ export function profileMove(model: AccountModel, name: string, profile: string, 
     const catalog = sources === undefined ? {} : loginModelCatalog(credential, tool, sources);
     return modelWords(id, runtimeModels({ harness: tool, modelSet: undefined, ...catalog }).models);
   };
+  // A profile file of the copy's name that is there already is kept as it is, so it says the model, not the login.
+  const there =
+    copy !== undefined && next.profiles[copy.name] !== undefined && facts.derivedProfiles?.has(copy.name) !== true;
   const from = said(was, startsOn(model, before, was, sources));
   const to = said(
     harness,
-    copy === undefined
-      ? startsOn(model, after, harness, sources)
+    copy === undefined || there
+      ? startsOn(next, { ...after, profile: copy?.name ?? profile }, harness, sources)
       : launchModelsOf(credential, harness, sources, copy.model).model,
   );
   const called = before.label ?? name;
   return {
     endsOn: copy?.name ?? profile,
+    changes: from !== to,
     sentences: [
       from === to
         ? `New ferrets on ${called} start on ${to}, as before.`
-        : `The model changes: new ferrets on ${called} start on ${to}, not on ${from} as now.`,
+        : `New ferrets on ${called} will start on ${to}. Now they start on ${from}.`,
       ...(copy === undefined || copy.name === profile
         ? []
-        : [`${called} gets its own fixed copy of ${profile}, which stays on ${to}. The copy is called ${copy.name}.`]),
+        : [
+            there
+              ? `${called} goes to ${copy.name}, the copy of ${profile} that is already there.`
+              : `${called} keeps its own copy of ${profile}, fixed to ${to}. It is called ${copy.name}.`,
+          ]),
     ],
   };
 }
