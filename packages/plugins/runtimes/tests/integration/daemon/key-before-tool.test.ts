@@ -81,11 +81,14 @@ interface Kept {
   readonly logins: ReturnType<typeof fakeLogins>;
   readonly templates: EnvironmentLoginTemplate[];
   readonly executables: string[];
-  readonly own: { path?: string; started: boolean; broken?: Error; codexBroken?: Error };
+  /** `held`: a look for a tool on the `PATH` while the plugin has not started waits for it before it answers. */
+  readonly own: { path?: string; started: boolean; broken?: Error; codexBroken?: Error; held?: Promise<void> };
+  /** The configuration files a person made. */
+  readonly config: Record<string, unknown>;
 }
 
 /** An empty computer: no tool, no login, no file (or, after a restart, what `kept` holds), with the real daemon half over it. */
-async function emptyComputer(kept?: Kept) {
+async function emptyComputer(kept?: Kept, config: Kept['config'] = kept?.config ?? {}) {
   const logins = kept?.logins ?? fakeLogins([]);
   logins.setModelSources(
     ModelCatalogSourcesSchema.parse({
@@ -132,7 +135,19 @@ async function emptyComputer(kept?: Kept) {
     const assembly = hostAssembly({
       ...ctx,
       hooks: { ...ctx.hooks, provider },
-      kernel: { ...ctx.kernel, roots: world.roots },
+      kernel: {
+        ...ctx.kernel,
+        roots: world.roots,
+        paths: {
+          ...ctx.kernel.paths,
+          which: async (...asked: Parameters<typeof ctx.kernel.paths.which>) => {
+            const held = own.started ? undefined : own.held;
+            const found = await ctx.kernel.paths.which(...asked);
+            await held;
+            return found;
+          },
+        },
+      },
     } as never);
     const catalog = new Proxy(assembly.catalog, {
       get(target, property) {
@@ -171,7 +186,7 @@ async function emptyComputer(kept?: Kept) {
     },
     gate: new StandInAdmission(() => ownerStanding()),
     clock,
-    config: {},
+    config,
     ownerHome: world.person,
     executables,
     searchPath: '/fixture/bin',
@@ -203,7 +218,7 @@ async function emptyComputer(kept?: Kept) {
     restart: async () => {
       await host.stop();
       hosts.splice(hosts.indexOf(host), 1);
-      return await emptyComputer({ world, logins, templates, executables, own });
+      return await emptyComputer({ world, logins, templates, executables, own, config });
     },
     /** The login `id` is now a key of another company, under the same name. */
     moveTo: async (id: Company, company: Company) => {
@@ -236,6 +251,14 @@ async function emptyComputer(kept?: Kept) {
     homes: async () =>
       (JSON.parse(await readFile(join(world.fleet, 'manifest.json'), 'utf8')) as FleetManifest).accounts.map(
         row => row.home,
+      ),
+    /** The tool of each runtime in the list. */
+    tools: async () =>
+      Object.fromEntries(
+        (JSON.parse(await readFile(join(world.fleet, 'manifest.json'), 'utf8')) as FleetManifest).runtimes.map(row => [
+          row.name,
+          row.harness as string,
+        ]),
       ),
     /** What the runtime's own command in a terminal is. */
     wrapper: async (name: string) => await readFile(join(world.fleet, 'bin', name), 'utf8'),
@@ -493,6 +516,51 @@ for (const [what, fail] of [
   });
 }
 
+test('a look from before Claude Code’s plugin started answers only after the newer one: the list stays, with the path of the own copy', async () => {
+  const { computer } = await setUp();
+  const good = { list: await computer.manifest(), command: await computer.wrapper('deepseek') };
+  const early = Promise.withResolvers<void>();
+  computer.own.started = false;
+  computer.own.held = early.promise;
+  const next = await computer.restart();
+
+  const first = next.list();
+  await Bun.sleep(300);
+  next.own.started = true;
+  await next.list();
+  early.resolve();
+  await first;
+  await next.afterStart();
+
+  expect(good.command).toContain('/fixture/own/claude');
+  expect({ list: await next.manifest(), command: await next.wrapper('deepseek') }).toEqual(good);
+});
+
+for (const [what, fail] of [
+  ['its search fails', (own: Kept['own']) => (own.broken = new Error('not read'))],
+  ['its plugin is off', (own: Kept['own']) => (own.started = false)],
+] as const) {
+  test(`Claude Code has only a runtime made by hand, and ${what}: a login that runs in Codex stays there`, async () => {
+    const computer = await emptyComputer(undefined, {
+      runtimes: { 'by-hand': { login: 'deepseek', profile: 'ferretry-claude' } },
+    });
+    computer.executables.push(CODEX);
+    await computer.saveKey('deepseek');
+    await computer.saveKey('openrouter', ['claude-code', 'codex'], true);
+    await computer.soon(async () => Object.keys(await computer.tools()).length === 2);
+    await computer.settled();
+    expect(await computer.tools()).toEqual({ 'by-hand': 'claude', openrouter: 'codex' });
+
+    fail(computer.own);
+    const next = await computer.restart();
+    await next.afterStart();
+    await next.settled();
+
+    expect(await next.tools()).toEqual({ 'by-hand': 'claude', openrouter: 'codex' });
+    expect((await next.start('openrouter')).refused).toBeUndefined();
+  });
+}
+
 test('a publish before the plugin that owns Claude Code has started, or while its folder cannot be read, takes no row out', async () => {
   const { computer, kept } = await setUp();
   const good = await computer.manifest();
@@ -555,6 +623,23 @@ test('the plugin that owns Claude Code is off: the row stays and says why it can
 
   expect({ ids: await computer.ids(), homes: await computer.homes() }).toEqual(kept);
   expect((await computer.start('deepseek', 'auto')).env?.ANTHROPIC_MODEL).toMatch(/^deepseek-/u);
+});
+
+test('a runtime made by hand whose tool was looked for and is not there keeps the plain command, as before; with no answer it refuses', async () => {
+  const computer = await emptyComputer(undefined, {
+    runtimes: { 'by-hand': { login: 'deepseek', profile: 'ferretry-claude' } },
+  });
+  await computer.saveKey('deepseek');
+  await computer.settled();
+
+  // The owner's own terminal may find a tool that the daemon does not.
+  expect(await computer.wrapper('by-hand')).toMatch(/^\s*exec '?claude'?( |$)/mu);
+
+  computer.own.broken = new Error('the folder cannot be read');
+  await computer.clock.advance(17_000);
+  await computer.afterStart();
+  expect(await computer.wrapper('by-hand')).toContain('Ferretry could not look for Claude Code on this machine');
+  expect(await computer.wrapper('by-hand')).not.toMatch(/^\s*exec /mu);
 });
 
 test('a list that lost its runtimes before the update: the publish after the start puts them back', async () => {

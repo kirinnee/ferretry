@@ -27,6 +27,9 @@ export class CommandCache {
   readonly #found = new Map<string, { readonly path: string | undefined; readonly at: number }>();
   /** The names whose last lookup says nothing: it failed, or whoever knows the command could not be asked. */
   readonly #silent = new Map<string, 'failed' | 'unasked'>();
+  /** When the lookup behind each answer began, as a count: one that began earlier and answers later changes nothing. */
+  readonly #began = new Map<string, number>();
+  #count = 0;
 
   constructor(
     private readonly source: CommandSource,
@@ -67,6 +70,8 @@ export class CommandCache {
 
   async #lookUp(names: readonly string[]): Promise<void> {
     const now = this.now();
+    this.#count += 1;
+    const began = this.#count;
     await Promise.all(
       names.map(async name => {
         let silent: 'failed' | 'unasked' | undefined = this.source.settled?.(name) === false ? 'unasked' : undefined;
@@ -74,6 +79,8 @@ export class CommandCache {
           silent = 'failed';
           return undefined;
         });
+        if ((this.#began.get(name) ?? 0) > began) return;
+        this.#began.set(name, began);
         if (silent === undefined) this.#silent.delete(name);
         else this.#silent.set(name, silent);
         this.#remember(name, { path, at: silent === undefined ? now : Number.NEGATIVE_INFINITY });
@@ -89,6 +96,7 @@ export class CommandCache {
       if (this.#found.size <= COMMAND_LOOKUP_LIMIT) break;
       this.#found.delete(oldest);
       this.#silent.delete(oldest);
+      this.#began.delete(oldest);
     }
   }
 }

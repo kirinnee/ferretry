@@ -77,6 +77,30 @@ describe('the command cache', () => {
     expect(asks).toBe(2);
   });
 
+  it('lets no lookup that began earlier and answers later change a newer answer', async () => {
+    const early = Promise.withResolvers<void>();
+    let started = false;
+    const cache = new CommandCache(
+      {
+        settled: () => started,
+        which: async () => {
+          if (started) return '/own/claude';
+          await early.promise;
+          return undefined;
+        },
+      },
+      () => 0,
+    );
+    const first = cache.prime(['claude']);
+    started = true;
+    await cache.prime(['claude']);
+    early.resolve();
+    await first;
+
+    expect(cache.which('claude')).toBe('/own/claude');
+    expect(cache.silent('claude')).toBeUndefined();
+  });
+
   it('counts a lookup that throws as not found, says that it failed, and asks again at the next read', async () => {
     let broken = true;
     const cache = new CommandCache(

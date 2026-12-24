@@ -447,8 +447,10 @@ export function fileAssembly(
 ): Pick<ReturnType<typeof assembleServices>, 'catalog' | 'setup'> & {
   /** The etag of one profile file right now: the revision a change to it is pinned to. */
   readonly profileEtag: (profile: string) => Promise<string>;
-  /** The harnesses installed here, as of the last lookup (`CommandCache`), and those with runtimes of which nothing can be said. */
+  /** The harnesses installed here, as of the last lookup (`CommandCache`); the lookups are made ahead of every read. */
   readonly installed: () => readonly HarnessKind[];
+  /** The tool each login's runtime has while nothing can be said of that tool, as of the same lookup. */
+  readonly standing: () => ReadonlyMap<string, HarnessKind>;
   /** Looks the harness commands up ahead of a read of `installed`: the ONE lookup every read of it begins with. */
   readonly primeInstalled: () => Promise<void>;
 } {
@@ -470,14 +472,13 @@ export function fileAssembly(
     },
     () => ctx.kernel.clock.nowMs(),
   );
-  /** The harnesses with a published row of which nothing can be said, as of the last look: plugin off, or the search failed. */
-  let standing: ReadonlySet<HarnessKind> = new Set();
+  // Only a harness's plugin knows Ferretry's own copy of it, so without its answer "not found" is not "not there": a login's
+  // runtime stays on the tool it has. It is made from the files as always, so a login that has moved since is the one in the row.
+  /** The tool of each login's published runtime, where nothing could be said of that tool at the last look. */
+  let standing: ReadonlyMap<string, HarnessKind> = new Map();
   /** The harnesses of which nothing could be said at the last look. While the plugins start, none is. */
   let off: readonly HarnessKind[] = [];
-  // Only a harness's plugin knows Ferretry's own copy of it, so without its answer "not found" is not "not there": its runtimes
-  // stay in the list. They are made from the files as always, so a login that has moved since is the one in the row.
-  const installed = (): readonly HarnessKind[] =>
-    INSTALLABLE.filter(harness => commands.which(harness) !== undefined || standing.has(harness));
+  const installed = (): readonly HarnessKind[] => INSTALLABLE.filter(harness => commands.which(harness) !== undefined);
   const { host, directory } = fleetHost(ctx.kernel, commands, sentence => ctx.kernel.log.warn(sentence));
   const home = directory.slice(0, directory.lastIndexOf('/'));
   const configDirectory = configDirectoryOf(home);
@@ -495,7 +496,9 @@ export function fileAssembly(
       silent.length === 0
         ? undefined
         : await readFleetManifest(host.files, `${directory}/${MANIFEST_FILE}`).catch(() => undefined);
-    standing = new Set(manifest?.accounts.map(row => row.kind).filter(kind => silent.includes(kind)));
+    standing = new Map(
+      manifest?.runtimes.filter(row => silent.includes(row.harness)).map(row => [row.credential, row.harness]),
+    );
     if (back) publication.pluginBack();
   };
   const config = runtimesConfigFiles({
@@ -508,6 +511,7 @@ export function fileAssembly(
     components: hook => ctx.hooks.provider(hook, PROFILE_COMPONENTS_KEY),
     within: withinMs((delay, fn) => ctx.kernel.clock.after(milliseconds(delay), fn), PROVIDER_ANSWER_MS),
     installed,
+    standing: () => standing,
     prime: primeCommands,
   });
   const unguarded = fileFleetCatalogDeps({
@@ -529,8 +533,9 @@ export function fileAssembly(
     configWriter: writeAllConfigWriter(ctx.kernel.config, configDirectory),
     locate: harness => commands.which(harness),
     toolSilent: harness => {
+      // Every plugin has started, and the last answer is still one from before: no answer, never "not there".
       const silent = commands.silent(harness);
-      return silent === 'unasked' && publication.everyPluginStarted ? undefined : silent;
+      return silent === 'unasked' && publication.everyPluginStarted ? 'failed' : silent;
     },
     // The daemon's own display name (the host name, normalised by the kernel): what `fy machine` and a copy's source say.
     machineName: () => ctx.kernel.identity.daemonName,
@@ -634,6 +639,7 @@ export function fileAssembly(
     // not Runtimes' to read: `config/` is no folder `host.files` mounts.)
     profileEtag: async profile => await ctx.kernel.config.etag(PROFILE_ITEMS as never, profile),
     installed,
+    standing: () => standing,
     primeInstalled: async () => {
       await primeCommands(undefined);
     },

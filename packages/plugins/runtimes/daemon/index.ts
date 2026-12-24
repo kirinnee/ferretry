@@ -144,6 +144,8 @@ export interface RuntimesAssembly {
   readonly profileEtag?: (profile: string) => Promise<string>;
   /** The harnesses installed here, as of the last lookup: which CLI a login that drives both gets its derived runtime on. Absent or `undefined`: not known. */
   readonly installed?: () => readonly HarnessKind[] | undefined;
+  /** The tool each login's runtime has while nothing can be said of that tool. Absent or `undefined`: none. */
+  readonly standing?: () => ReadonlyMap<string, HarnessKind> | undefined;
   /** Looks the harness commands up ahead of a read of `installed`, as the catalogue's own read does. Absent: nothing to look up. */
   readonly primeInstalled?: () => Promise<void>;
   /**
@@ -333,6 +335,13 @@ export const hostAssembly: RuntimesAssembler = ctx => {
         return undefined;
       }
     },
+    standing: () => {
+      try {
+        return assembled().standing();
+      } catch {
+        return undefined;
+      }
+    },
     primeInstalled: async () => {
       try {
         await assembled().primeInstalled();
@@ -389,6 +398,7 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           now: () => clock.nowMs(),
           currentName: async former => await assembly.catalog.currentRuntimeName?.(former),
           installed: () => assembly.installed?.(),
+          standing: () => assembly.standing?.(),
           primeInstalled: async () => await assembly.primeInstalled?.(),
           // What the account model derives the runtimes from, so a start, `runtime show` and the layers agree on the profile.
           derivation: async () => {
