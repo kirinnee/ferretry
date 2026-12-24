@@ -18,9 +18,14 @@ import { createTailSendBridge } from '../lib/tail-send-bridge.ts';
 /** How often the roster looks again while the host is up (ferrets with no file yet, ones a change touched, a slice of the rest). */
 const TAIL_ROSTER_SWEEP_MS = 5_000;
 
+/** How long a daemon that has just started may keep a reader waiting for its first tails, from when its ferrets are loaded. */
+export const FIRST_TAILS_LIMIT_MS = 5_000;
+
 export interface TailsDeps {
   readonly kernel: Pick<DaemonContext<typeof manifest>['kernel'], 'clock' | 'hosted' | 'lifecycle'>;
   readonly registry: Pick<FerretRegistry, 'list' | 'get'>;
+  /** Resolves once the registry holds the ferrets found on disk. */
+  readonly loaded: () => Promise<void>;
   readonly harnessOf: (key: HarnessKey) =>
     | {
         readonly tailFile?: TailFileHarness['tailFile'];
@@ -47,7 +52,7 @@ export interface Tails {
  * Tails run in the Tail host (FT-7b): the mirror follows every ferret's tail over the kernel's read-only `hosted` port, and
  * the roster says which ferrets have one. Nothing here starts the host; the kernel does, and tells this when it is up.
  */
-export function wireTails({ kernel, registry, harnessOf, processIdentityOf }: TailsDeps): Tails {
+export function wireTails({ kernel, registry, loaded, harnessOf, processIdentityOf }: TailsDeps): Tails {
   const roster = createTailRoster({
     nowMs: () => kernel.clock.nowMs(),
     after: kernel.clock.after,
@@ -111,7 +116,44 @@ export function wireTails({ kernel, registry, harnessOf, processIdentityOf }: Ta
   /** Parked, and not up again since: the slow retries in between pass through other states and change nothing for a reader. */
   let down = false;
   const downListeners = new Set<() => void>();
+  let cancelLimit: Cancel | undefined;
+  let waitOver = false;
+  const endWait = (): void => {
+    waitOver = true;
+    cancelLimit?.();
+  };
+  let first: Promise<void> | undefined;
+  /** The first tails of this daemon: until they are in, "no tail" and "an empty tail" say nothing about a conversation. */
+  const firstTails = (): Promise<void> => {
+    first ??= (async () => {
+      const limit = async (): Promise<void> => {
+        await loaded();
+        if (waitOver) return;
+        await new Promise<void>(resolve => {
+          cancelLimit = kernel.clock.after(milliseconds(FIRST_TAILS_LIMIT_MS), resolve);
+        });
+      };
+      const caughtUp = async (): Promise<void> => {
+        if (!(await hostUp)) return;
+        // The sweep of the host's start may have looked before the ferrets were loaded, and the next one is 5 s away.
+        await loaded();
+        await roster.tick();
+        await supervisor.settled();
+      };
+      await Promise.race([limit(), caughtUp()]).catch(() => undefined);
+      endWait();
+    })();
+    return first;
+  };
+  let hostSaid: (up: boolean) => void = () => undefined;
+  /** What the host first came to: `true` up, `false` parked (or there is no host). */
+  const hostUp = new Promise<boolean>(resolve => {
+    hostSaid = resolve;
+  });
+  let hosted = false;
   const stopState = kernel.hosted.onState('tails', state => {
+    hosted = true;
+    if (state === 'up' || state === 'parked') hostSaid(state === 'up');
     const was = down;
     down = state === 'parked' || (down && state !== 'up');
     if (down && !was) for (const listener of [...downListeners]) listener();
@@ -121,7 +163,12 @@ export function wireTails({ kernel, registry, harnessOf, processIdentityOf }: Ta
     sends.onState(state, () => kernel.hosted.peer<TailsApi>('tails') as BusPeer<TailsApi>);
     looks.onState(state, () => kernel.hosted.peer<TailsApi>('tails') as BusPeer<TailsApi>);
   });
+  // The port says the state at once when there is such a host, and nothing when there is none.
+  if (!hosted) hostSaid(false);
+  // From the start of the host, not from the first question: a tail does not wait for somebody to look at it.
+  void hostUp.then(async up => (up ? await firstTails() : undefined));
   kernel.lifecycle.onStop(async () => {
+    endWait();
     sweep.stop();
     stopState();
     stopRoster();
@@ -155,6 +202,7 @@ export function wireTails({ kernel, registry, harnessOf, processIdentityOf }: Ta
           downListeners.add(listener);
           return () => void downListeners.delete(listener);
         },
+        ready: firstTails,
       },
     },
   };
