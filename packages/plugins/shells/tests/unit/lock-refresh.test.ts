@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { err, ok, type Instant } from '@ferretry/std';
+
 import { SHELLS_LOCKS, type ShellLock } from '../../contract/index.ts';
-import { flakeFacts, HASH_A, HASH_B, REV_A, REV_B, shellsHarness } from './support.ts';
+import { type FakeNix, flakeFacts, HASH_A, HASH_B, REV_A, REV_B, shellsHarness } from './support.ts';
 
 const nixpkgs = { rev: REV_A, narHash: HASH_A };
 const packagesItem = (packages: string[], approvedHash: string | null = HASH_A) => ({
@@ -137,9 +138,9 @@ describe('bringing a lock up to its file (refreshLock)', () => {
     const h = shellsHarness();
     await lockedWith(h, packagesItem(['hello', 'jq']), packagesLock(['hello']));
     const write = h.state.port.write.bind(h.state.port);
-    h.state.port.write = (async (def: never, value: never, name?: string) => {
-      await write(def, value, name as never);
-      h.tree.documents.delete('shells/web'); // the removal lands as the lock goes in
+    h.state.port.write = (async (def: { path: string }, value: never, name?: string) => {
+      await write(def as never, value, name as never);
+      if (def.path.includes('locks')) h.tree.documents.delete('shells/web'); // the removal lands as the lock goes in
     }) as never;
     expect(await h.service.refreshLock('web')).toEqual({ kind: 'gone' });
     expect(await lockNow(h)).toBeUndefined();
@@ -207,6 +208,81 @@ describe('a start while the lock is behind', () => {
       'shell-web-is-behind',
       'shell-web-has-its-own-fy',
     ]);
+  });
+});
+
+/** A nix whose build fails for any package list that holds a typo, and counts every build. */
+const typoNix = (nix: FakeNix) => {
+  const counted = { builds: 0 };
+  nix.devEnv = async args => {
+    counted.builds += 1;
+    return args.join(' ').includes('no-such-package') ? err('attribute missing') : ok({ PATH: '/nix/store/x/bin' });
+  };
+  return counted;
+};
+
+describe('the new lock is BUILT first, and only a build that worked replaces the old one', () => {
+  test('a typo in a package name: the old lock stays, the ferret starts in its shell and is told why, a right edit heals it', async () => {
+    const h = shellsHarness({ zone: 'UTC' });
+    typoNix(h.nix);
+    await lockedWith(h, packagesItem(['hello']), packagesLock(['hello']));
+    await h.service.launchParts('web'); // builds the old one once: it is cached
+    h.tree.documents.set('shells/web', packagesItem(['hello', 'no-such-package']));
+    expect(await h.service.refreshLock('web')).toEqual({ kind: 'behind', reason: 'cannot-build', heals: true });
+    expect((await lockNow(h))?.source).toMatchObject({ packages: ['hello'] });
+    const parts = await h.service.launchParts('web');
+    expect(parts[0]).toMatchObject({ kind: 'shell', name: 'web' });
+    expect(parts.find(part => 'id' in part && part.id === 'shell-web-is-behind')).toMatchObject({
+      text: expect.stringContaining('the newer one is not ready: it could not be built.'),
+    });
+    h.tree.documents.set('shells/web', packagesItem(['hello', 'jq'])); // a second edit that is right
+    expect(await h.service.refreshLock('web')).toEqual({ kind: 'made' });
+    expect((await lockNow(h))?.source).toMatchObject({ packages: ['hello', 'jq'] });
+  });
+
+  test('with no lock before, the lock is made as it always was and nothing is built', async () => {
+    const h = shellsHarness();
+    const counted = typoNix(h.nix);
+    await lockedWith(h, packagesItem(['hello', 'no-such-package']));
+    expect(await h.service.refreshLock('web')).toEqual({ kind: 'made' });
+    expect(counted.builds).toBe(0);
+  });
+
+  test('a build that worked is kept for the start: the ferret does not build it again', async () => {
+    const h = shellsHarness();
+    const counted = typoNix(h.nix);
+    await lockedWith(h, packagesItem(['hello', 'jq']), packagesLock(['hello']));
+    expect(await h.service.refreshLock('web')).toEqual({ kind: 'made' });
+    expect(counted.builds).toBe(1);
+    await h.service.launchParts('web');
+    expect(counted.builds).toBe(1);
+  });
+});
+
+describe('a relock the owner allowed (a floating shell) is made by itself', () => {
+  const floating = (approvedHash: string) => ({ flake: 'github:me/shells#web', floating: true, approvedHash });
+  const oldLock = {
+    format: 1,
+    name: 'web',
+    source: { kind: 'flake', ref: `github:me/shells/${REV_A}#web`, rev: REV_A, narHash: HASH_A },
+    resolvedAt: '2026-12-23T17:12:00.000Z',
+    floating: true,
+  } as ShellLock;
+
+  test('approvedHash newer than the lock and what is fetched has exactly it: made', async () => {
+    const h = shellsHarness();
+    h.nix.metadata.set('github:me/shells', flakeFacts(REV_B, HASH_B));
+    await lockedWith(h, floating(HASH_B), oldLock);
+    expect(await h.service.refreshLock('web')).toEqual({ kind: 'made' });
+    expect((await lockNow(h))?.source).toMatchObject({ kind: 'flake', rev: REV_B, narHash: HASH_B });
+  });
+
+  test('what is fetched is not what was approved: it waits for the owner and the old lock stays', async () => {
+    const h = shellsHarness();
+    h.nix.metadata.set('github:me/shells', flakeFacts(REV_A, HASH_A));
+    await lockedWith(h, floating(HASH_B), oldLock);
+    expect(await h.service.refreshLock('web')).toEqual({ kind: 'behind', reason: 'waits-for-you', heals: false });
+    expect(await lockNow(h)).toEqual(oldLock);
   });
 });
 

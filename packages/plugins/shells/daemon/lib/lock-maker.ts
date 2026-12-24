@@ -10,6 +10,7 @@
 import type { Cancel, Clock, ConfigCollectionDef, ConfigPort, Log } from '@ferretry/kernel/contract';
 import { minutes, seconds } from '@ferretry/std';
 import { SHELLS_CONFIG as SHELLS_CONFIG_DEF, type ShellItem } from '../../contract/index.ts';
+import type { LagReason } from './lock-lag.ts';
 import type { LockRefresh } from './service.ts';
 
 /** The contract widens its defs for the manifest; this reads them back with their shape. */
@@ -42,8 +43,10 @@ export function lockMaker({ config, clock, service, log }: LockMakerDeps): LockM
   const tries = new Map<string, number>();
   let stopped = false;
 
-  const later = (name: string): void => {
+  const later = (name: string, reason?: LagReason): void => {
     const done = tries.get(name) ?? 0;
+    // A build that failed costs machine power and a typo never heals: tried at 1, 5 and 15 minutes, then not until the file changes or the next boot.
+    if (reason === 'cannot-build' && done >= RETRY_MINUTES.length) return;
     tries.set(name, done + 1);
     timers.set(
       name,
@@ -63,7 +66,7 @@ export function lockMaker({ config, clock, service, log }: LockMakerDeps): LockM
       }
       if (result.kind === 'changed') continue; // the file or the lock moved while nix ran: look anew
       if (result.kind === 'behind' && result.heals) {
-        if (!stopped) later(name);
+        if (!stopped) later(name, result.reason);
         return;
       }
       tries.delete(name); // made, current, gone, or waiting for a person: nothing is tried by itself until the next change or boot
@@ -89,7 +92,9 @@ export function lockMaker({ config, clock, service, log }: LockMakerDeps): LockM
     sweep,
     start() {
       const unwatch = config.watchState(SHELLS_CONFIG, change => {
-        if (change.name !== undefined) void request(change.name);
+        if (change.name === undefined) return;
+        tries.delete(change.name); // a change of the file starts the tries again
+        void request(change.name);
       });
       const boot = clock.after(seconds(BOOT_DELAY_SECONDS), () => void sweep());
       return () => {

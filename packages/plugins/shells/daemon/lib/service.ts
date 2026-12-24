@@ -451,6 +451,10 @@ export function createShellsService(deps: ShellsDeps): ShellsService {
           resolved.refusal.code !== SHELL_CODES.unlocked,
         );
       if (narHashOf(resolved.value.lock) !== item.approvedHash) return behind('waits-for-you', false);
+      // A lock is there already: the new one is BUILT first (outside every start), and only a build that worked replaces it. A typo in a
+      // package name needs no network to lock, so without this the old lock would go and only the next start would fail, without its shell.
+      if (before !== undefined && !(await environment(name, resolved.value.lock)).ok)
+        return behind('cannot-build', true);
       // Right before the write: the same item still in effect, byte for byte, and the same lock there. Gone or edited meanwhile = this
       // result is thrown away (a removal wins); a lock somebody made meanwhile (an add or a relock) is theirs, never two fighting.
       const now = items().get(name);

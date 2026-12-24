@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { type FreshDaemon, startFreshDaemon } from '../support/fresh-daemon.ts';
@@ -7,18 +8,25 @@ setDefaultTimeout(300_000);
 
 /**
  * A SHELL EDITED AFTER IT WAS LOCKED (SIT). The same real `fyd` rig as `shell-lock-goes-with-file.sit.test.ts`: a shell is added and
- * locked on [lolcat]; its file is edited (by hand) to [lolcat, toilet]; the owner allows it; a ferret is started on it. Which content does the
- * ferret get: the lock still says [lolcat], and the launch never compares the lock with the file. Made-up names, packages and hashes.
+ * locked on [hello]; its file is edited (by hand) to [hello, jq]; the owner allows it; a ferret is started on it. Which content does the
+ * ferret get: the lock still says [hello], and the launch never compares the lock with the file. Real nixpkgs pin, small packages.
  */
-const REV = 'a'.repeat(40);
-const HASH = `sha256-${'A'.repeat(43)}=`;
+// The nixpkgs this repository itself is pinned to: a real revision, so that a build of a small package list CAN work (the lock is made
+// only after its build did). Package names are small ones every cache holds.
+const pin = (
+  JSON.parse(readFileSync(new URL('../../../../../flake.lock', import.meta.url), 'utf8')) as {
+    nodes: { nixpkgs: { locked: { rev: string; narHash: string } } };
+  }
+).nodes.nixpkgs.locked;
+const REV = pin.rev;
+const HASH = pin.narHash;
 let daemon: FreshDaemon;
 
 const fileOf = (name: string): string => path.join(daemon.home, 'config/shells', `${name}.yaml`);
 const itemText = (packages: readonly string[]): string =>
   `packages:\n${packages.map(each => `  - ${each}`).join('\n')}\nnixpkgs:\n  rev: ${REV}\n  narHash: ${HASH}\napprovedHash: ${HASH}\n`;
 
-async function waitFor<T>(what: string, read: () => Promise<T>, done: (value: T) => boolean, ms = 60_000): Promise<T> {
+async function waitFor<T>(what: string, read: () => Promise<T>, done: (value: T) => boolean, ms = 240_000): Promise<T> {
   const until = Date.now() + ms;
   let value = await read();
   while (!done(value) && Date.now() < until) {
@@ -122,6 +130,14 @@ beforeAll(async () => {
   });
   await apply({
     kind: 'runtime.put',
+    name: 'fifth-claude',
+    credential: 'claude-you',
+    profile: 'claude-starter',
+    create: true,
+    addAnother: true,
+  });
+  await apply({
+    kind: 'runtime.put',
     name: 'fourth-claude',
     credential: 'claude-you',
     profile: 'claude-starter',
@@ -137,29 +153,29 @@ afterAll(async () => {
 describe('a shell edited after it was locked (SIT)', () => {
   it('a plain edit, allowed, starts a ferret with the NEW packages, never the old lock', async () => {
     const name = 'third-claude';
-    await addAndLock(name, ['lolcat']);
-    await writeFile(fileOf(name), itemText(['lolcat', 'toilet']));
+    await addAndLock(name, ['hello']);
+    await writeFile(fileOf(name), itemText(['hello', 'jq']));
     await waitFor('the edit to wait for the owner', allowHeld, held => held > 0);
     await waitFor(
       'the edited shell in effect',
       async () => (await daemon.call('GET', `/v1/shells/${name}`)).json?.item?.packages,
-      packages => (packages ?? []).includes('toilet'),
+      packages => (packages ?? []).includes('jq'),
     );
     // The lock is made BY ITSELF after the Allow: nobody runs relock.
     await waitFor(
       'the lock to be made by itself',
       async () => (await shellOf(name)).lock?.source?.packages,
-      packages => (packages ?? []).includes('toilet'),
+      packages => (packages ?? []).includes('jq'),
     );
     await startFerret(name);
     const after = await shellOf(name);
-    expect(after.item.packages).toEqual(['lolcat', 'toilet']);
-    expect(after.lock?.source?.packages, 'a ferret was given the OLD content').toEqual(['lolcat', 'toilet']);
+    expect(after.item.packages).toEqual(['hello', 'jq']);
+    expect(after.lock?.source?.packages, 'a ferret was given the OLD content').toEqual(['hello', 'jq']);
   });
 
   it('a removal held and not yet allowed, the same name written over it, then the Allow: the new content, never the old lock', async () => {
     const name = 'fourth-claude';
-    await addAndLock(name, ['lolcat']);
+    await addAndLock(name, ['hello']);
     await rm(fileOf(name));
     // Listed for the owner, and NOT allowed yet.
     await waitFor(
@@ -170,7 +186,7 @@ describe('a shell edited after it was locked (SIT)', () => {
         ).length,
       held => held > 0,
     );
-    await writeFile(fileOf(name), itemText(['lolcat', 'figlet']));
+    await writeFile(fileOf(name), itemText(['hello', 'figlet']));
     await waitFor(
       'the edited shell in effect',
       async () => {
@@ -186,8 +202,38 @@ describe('a shell edited after it was locked (SIT)', () => {
     );
     await startFerret(name);
     expect((await shellOf(name)).lock?.source?.packages, 'a ferret was given the OLD content').toEqual([
-      'lolcat',
+      'hello',
       'figlet',
     ]);
+  });
+
+  it('a typo in a package name: the old lock STAYS, the ferret starts in its shell, and a right edit heals it', async () => {
+    const name = 'fifth-claude';
+    await addAndLock(name, ['hello']);
+    await writeFile(fileOf(name), itemText(['hello', 'no-such-package']));
+    await waitFor('the edit to wait for the owner', allowHeld, held => held > 0);
+    await waitFor(
+      'the edited shell in effect',
+      async () => (await daemon.call('GET', `/v1/shells/${name}`)).json?.item?.packages,
+      packages => (packages ?? []).includes('no-such-package'),
+    );
+    // The new lock is BUILT before it replaces the old one: a lock that holds the typo is never seen, whatever the daemon does meanwhile.
+    for (let look = 0; look < 40; look += 1) {
+      expect((await shellOf(name)).lock?.source?.packages, 'the lock with the typo replaced the old one').toEqual([
+        'hello',
+      ]);
+      await Bun.sleep(500);
+    }
+    await startFerret(name);
+    expect((await shellOf(name)).lock?.source?.packages).toEqual(['hello']);
+    // A second edit that is right heals it, by itself.
+    await writeFile(fileOf(name), itemText(['hello', 'jq']));
+    await waitFor('the edit to wait for the owner', allowHeld, held => held > 0);
+    await waitFor(
+      'the lock to be made by itself',
+      async () => (await shellOf(name)).lock?.source?.packages,
+      packages => (packages ?? []).includes('jq'),
+      240_000,
+    );
   });
 });

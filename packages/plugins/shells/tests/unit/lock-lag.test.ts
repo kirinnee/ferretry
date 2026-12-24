@@ -59,6 +59,25 @@ describe('a lock that is behind its file, judged without the network', () => {
     expect(lockBehind(item({ flake: `github:me/shells?rev=${REV_B}#web` }), flakeLock(ref))).toBe(true);
   });
 
+  test('a relock the owner allowed leaves approvedHash newer than the lock: behind; the same hash is not', () => {
+    const ref = `github:me/shells/${REV_A}?narHash=sha256-x#web`;
+    expect(
+      lockBehind(
+        item({ flake: 'github:me/shells#web', floating: true, approvedHash: HASH_B }),
+        flakeLock(ref, REV_A, true),
+      ),
+    ).toBe(true);
+    expect(
+      lockBehind(
+        item({ flake: 'github:me/shells#web', floating: true, approvedHash: HASH_A }),
+        flakeLock(ref, REV_A, true),
+      ),
+    ).toBe(false);
+    expect(lockBehind(item({ packages: ['hello'], nixpkgs, approvedHash: HASH_B }), packagesLock(['hello']))).toBe(
+      true,
+    );
+  });
+
   test('a floating flake whose address is the same is NEVER behind here: its moves stay with relock', () => {
     const ref = `github:me/shells/${REV_B}?narHash=sha256-y#web`;
     expect(lockBehind(item({ flake: 'github:me/shells#web', floating: true }), flakeLock(ref, REV_B, true))).toBe(
@@ -80,10 +99,17 @@ describe('what a start says while its lock is behind', () => {
     expect(behindSentence('web', lock, 'waits-for-you', 'fy', 'UTC')).toContain('run `fy shell relock web`');
     expect(behindSentence('web', lock, 'no-nix', 'fy', 'UTC')).toContain('nix is not installed');
     expect(behindSentence('web', lock, 'failed', 'fy', 'UTC')).toContain('tried again');
+    expect(behindSentence('web', lock, 'cannot-build', 'fy', 'UTC')).toBe(
+      'The shell "web" starts with its version of Dec 23, 2026, 5:12 PM UTC; the newer one is not ready: it could not be built.',
+    );
   });
 
   test('only a reason that can heal by itself is tried again', () => {
-    expect(['not-made', 'failed'].map(reason => healsByItself(reason as 'failed'))).toEqual([true, true]);
+    expect(['not-made', 'failed', 'cannot-build'].map(reason => healsByItself(reason as 'failed'))).toEqual([
+      true,
+      true,
+      true,
+    ]);
     expect(['waits-for-you', 'no-nix'].map(reason => healsByItself(reason as 'no-nix'))).toEqual([false, false]);
   });
 });

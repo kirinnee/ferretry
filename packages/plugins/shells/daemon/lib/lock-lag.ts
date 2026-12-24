@@ -5,13 +5,14 @@
  */
 import type { Instant } from '@ferretry/std';
 import type { ShellItem, ShellLock } from '../../contract/index.ts';
-import { splitFlakeRef } from './source.ts';
+import { narHashOf, splitFlakeRef } from './source.ts';
 
 /** Why the newer lock is not there yet: a CLOSED list of ours, never nix's own words (they can hold a path or a token). */
-export type LagReason = 'waits-for-you' | 'no-nix' | 'not-made' | 'failed';
+export type LagReason = 'waits-for-you' | 'no-nix' | 'not-made' | 'failed' | 'cannot-build';
 
 /** Whether a reason can heal by itself (network, a nix error): only those are tried again. */
-export const healsByItself = (reason: LagReason): boolean => reason === 'not-made' || reason === 'failed';
+export const healsByItself = (reason: LagReason): boolean =>
+  reason === 'not-made' || reason === 'failed' || reason === 'cannot-build';
 
 const sameSet = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && [...a].toSorted().every((entry, index) => entry === [...b].toSorted()[index]);
@@ -37,6 +38,8 @@ const revisionOf = (ref: string): string | undefined => {
  */
 export function lockBehind(item: ShellItem, lock: ShellLock): boolean {
   if (item.floating !== lock.floating) return true;
+  // A relock the owner allowed (a floating shell, most of all) leaves `approvedHash` newer than the lock: the lock is behind what was approved.
+  if (item.approvedHash !== undefined && item.approvedHash !== narHashOf(lock)) return true;
   if (item.flake !== undefined) {
     if (lock.source.kind !== 'flake') return true;
     if (addressOf(item.flake) !== addressOf(lock.source.ref)) return true;
@@ -60,6 +63,8 @@ const reasonWords = (reason: LagReason, name: string, client: string): string =>
       return 'nix is not installed';
     case 'failed':
       return 'it could not be made, and it is tried again';
+    case 'cannot-build':
+      return 'it could not be built';
     case 'not-made':
       return 'it has not been made yet';
   }
