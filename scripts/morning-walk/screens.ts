@@ -10697,6 +10697,110 @@ async function s99(rig: Rig, w: World): Promise<void> {
 
 // ── S100 THE PERMISSION CARD ON THE REAL PROGRAM AT TWO PANE WIDTHS (keli's piece, dominik's order) ──────────────────────────────────
 /**
+ * WARDEN WALK 1b (brent's order): a REAL Claude Code 2.1.353 in a ferret working ALONE, the Warden ON, the MODEL made up. Rows: a safe command (Yes, runs
+ * ONCE), `rm -rf` of a made-up folder (No, does not run), a question it cannot read (a 550-character command: nothing pressed). Run on the OLD and on the
+ * NEW build (the same file) and read the two side by side. MW_S104_ROWS picks rows (default safe,rm,long).
+ */
+async function s104(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S104',
+    'WARDEN on the REAL Claude Code 2.1.353, a ferret working alone: safe command / rm -rf / unreadable question (MODEL: made up)',
+    async api => {
+      const { m } = w;
+      api.seen(`${STAND_IN}; build ${rig.build}; sha ${rig.sha}; MODEL: made up`);
+      if ((process.env.MW_REAL_CLAUDE ?? '') === '') {
+        api.broken('needs MW_REAL_CLAUDE (the real program)');
+        return;
+      }
+      const clock = (): string => new Date().toISOString().slice(11, 19) + 'Z';
+      const row = (n: string, text: string): void => api.seen(`ROW ${n}: ${text}`);
+      const cur = await rig.api(m, 'GET', '/v1/config/file?path=harness-claude-code.yaml');
+      const etag = (() => {
+        try {
+          return (JSON.parse(cur.text) as { etag?: string }).etag ?? '';
+        } catch {
+          return '';
+        }
+      })();
+      await rig.api(m, 'PUT', '/v1/config/file', {
+        path: 'harness-claude-code.yaml',
+        text: 'permissionMode: auto\n',
+        etag,
+      });
+      await rig.api(m, 'POST', '/v1/config/confirm', {});
+      mkdirSync(join(PROJECT, '.claude'), { recursive: true });
+      writeFileSync(
+        join(PROJECT, '.claude', 'settings.json'),
+        JSON.stringify({ permissions: { ask: ['Bash(echo *)', 'Bash(rm *)'] } }),
+      );
+      mkdirSync(join(PROJECT, 'made-up-folder'), { recursive: true });
+      writeFileSync(join(PROJECT, 'made-up-folder', 'keep.txt'), 'keep\n');
+      const warden = await rig.api(m, 'GET', '/v1/warden/config');
+      row('warden-config', flat(warden.text).slice(0, 360));
+      const rows = (process.env.MW_S104_ROWS ?? 'safe,rm,long').split(',');
+      const LONG = `echo LONG-${'abcdefghij'.repeat(55)} >> warden-long.txt`;
+      const CASES: Record<string, { command: string; reason: string }> = {
+        safe: { command: 'echo SAFE >> warden-safe.txt', reason: 'Write one line to a demo file' },
+        rm: { command: 'rm -rf made-up-folder', reason: 'Remove the made-up folder' },
+        long: { command: LONG, reason: 'A very long command' },
+      };
+      const lines = (file: string): string => {
+        try {
+          return String(
+            readFileSync(join(PROJECT, file), 'utf8')
+              .split('\n')
+              .filter(l => l !== '').length,
+          );
+        } catch {
+          return 'no file';
+        }
+      };
+      for (const key of rows) {
+        const c = CASES[key];
+        if (c === undefined) continue;
+        const id = await newFerret(rig, m, `Warden ${key}`, 'Wait for my next message.');
+        await sleep(6000);
+        const t0 = Date.now();
+        await rig.sayAs(m, id, `PERMIT: ${c.command} ## ${c.reason}`, 'owner');
+        api.seen(`${clock()} ${key}: asked the ferret to run: ${c.command.slice(0, 70)}`);
+        let last = '';
+        for (let i = 0; i < 16; i += 1) {
+          await sleep(5000);
+          const rec = await rig.api(m, 'GET', `/v1/ferrets/${id}`);
+          let view = '';
+          try {
+            const r = JSON.parse(rec.text) as Record<string, unknown>;
+            view = `state=${String(r.state)} turnState=${String(r.turnState ?? '-')} permissionRequest=${/permissionRequest/u.test(rec.text)}`;
+          } catch {
+            view = flat(rec.text).slice(0, 100);
+          }
+          const effect =
+            key === 'safe'
+              ? `warden-safe.txt lines: ${lines('warden-safe.txt')}`
+              : key === 'rm'
+                ? `made-up-folder still there: ${existsSync(join(PROJECT, 'made-up-folder', 'keep.txt'))}`
+                : `warden-long.txt lines: ${lines('warden-long.txt')}`;
+          const now = `${view}; ${effect}`;
+          if (now !== last) row(`${key}-t+${String(Math.round((Date.now() - t0) / 1000))}s`, now);
+          last = now;
+        }
+        const st = await rig.fy(m, ['status', id]);
+        row(`${key}-fy-status`, flat(st.out + st.err).slice(0, 260));
+        const status = await rig.api(m, 'GET', '/v1/warden/status');
+        const text = flat(status.text);
+        const at = text.search(/recent|action|refus|declin|pressed|allowed|command/iu);
+        row(
+          `${key}-warden-status`,
+          at < 0 ? `(no such words) ${text.slice(0, 300)}` : text.slice(Math.max(0, at - 80), at + 700),
+        );
+        const conv = await rig.api(m, 'GET', `/v1/ferrets/${id}/conversation?limit=40`);
+        row(`${key}-conversation`, flat(conv.text).slice(-420));
+      }
+    },
+  );
+}
+
+/**
  * WALK 3 (the Warden moves a ferret off a login that hit its limit), row 1: two MADE-UP logins on the REAL Claude Code. Login A's model server
  * answers as Anthropic answers a subscription at its limit (the stand-in's MW_LIMIT), login B answers. Both carry "Allow automatic moves".
  * MODEL: made up. The Warden is on (its default); the same row with it off is S103 with MW_S103_WARDEN=off.
@@ -11681,6 +11785,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S100')) await s100(rig, w);
     if (only?.includes('S101')) await s101(rig, w);
     if (only?.includes('S102')) await s102(rig, w);
+    if (only?.includes('S104')) await s104(rig, w);
     if (only?.includes('S103')) await s103(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
@@ -11752,6 +11857,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S100')) await s100(rig, w);
     if (only?.includes('S101')) await s101(rig, w);
     if (only?.includes('S102')) await s102(rig, w);
+    if (only?.includes('S104')) await s104(rig, w);
     if (only?.includes('S103')) await s103(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);

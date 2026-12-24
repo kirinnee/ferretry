@@ -80,6 +80,8 @@ if (process.env.MW_REAL_CLAUDE !== undefined && process.env.MW_REAL_CLAUDE !== '
     new Response(events.map(([n, d]) => `event: ${n}\ndata: ${JSON.stringify(d)}\n\n`).join(''), {
       headers: { 'content-type': 'text/event-stream' },
     });
+  // the limit ends by itself at the reset: MW_LIMIT_RESET_S seconds after this model server started (one hour by default)
+  const limitUntil = Date.now() / 1000 + Number(process.env.MW_LIMIT_RESET_S ?? '3600');
   const modelServer = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -91,8 +93,8 @@ if (process.env.MW_REAL_CLAUDE !== undefined && process.env.MW_REAL_CLAUDE !== '
       if (url.pathname.endsWith('/count_tokens')) return Response.json({ input_tokens: 10 });
       // MW_LIMIT=1: this login is "at its limit": every message the program sends is refused the way Anthropic refuses a subscription at its limit
       // (429 + the unified rate-limit headers; the reset is MW_LIMIT_RESET_S seconds from now, one hour by default). Made-up words only.
-      if (process.env.MW_LIMIT === '1' && url.pathname.endsWith('/messages')) {
-        const reset = Math.floor(Date.now() / 1000) + Number(process.env.MW_LIMIT_RESET_S ?? '3600');
+      if (process.env.MW_LIMIT === '1' && url.pathname.endsWith('/messages') && Date.now() / 1000 < limitUntil) {
+        const reset = Math.floor(limitUntil);
         return new Response(
           JSON.stringify({
             type: 'error',
