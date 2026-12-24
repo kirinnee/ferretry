@@ -4,7 +4,7 @@ fy_nix_update_started=0
 trap '[ "${fy_nix_update_started}" = 1 ] || { echo "❌ the download was cut short, so nothing was done. Run the line again." >&2; exit 1; }' EXIT
 set -euo pipefail
 
-# Update a Nix install of Ferretry 5 with a copy of its data first, and go back to that copy.
+# Update a Nix install of Ferretry 5 on Linux with a copy of its data first, and go back to that copy.
 #
 #   bash <(curl -fsSL --connect-timeout 30 --max-time 60 <this file at ONE fixed commit>) update [entry]
 #   bash <(curl … the same …) back [entry]
@@ -13,16 +13,22 @@ set -euo pipefail
 # changed. `nix profile rollback` brings back only the program, so going back needs the data of that time too.
 #
 # WHAT HOLDS, whatever fails (scripts/release/tests/nix-update.test.ts):
-#   - It does nothing at all unless this is a Nix install of Ferretry 5: `home.json` in the folder, `fy` of version 5 and the
-#     entry in the nix profile. A Ferretry 4 machine is refused before anything is stopped.
-#   - No copy, no update. A copy gets its real name only when it is complete, and a daemon somebody started meanwhile
-#     (any `fy` command in another terminal does that) makes it invalid.
-#   - It starts Ferretry again only if it stopped it, and the last line says what is true after that.
-#   - It deletes nothing. Going back moves the newer folder aside.
-#   - The copy remembers the nix profile it belongs to, so going back finds that build even when the profile was changed since.
+#   - It does nothing at all unless this is a Nix install of Ferretry 5: `home.json` in the folder, `fy` of version 5, and
+#     that `fy` is the one of the entry in the nix profile. A Ferretry 4 machine is refused before anything is stopped.
+#   - No copy, no update. A copy gets its real name only when it is complete and on the disk. A daemon somebody started
+#     meanwhile (any `fy` command in another terminal does that) makes it invalid.
+#   - It starts Ferretry again only if it was running, and the last line says what is true after that.
+#   - It deletes nothing. Going back moves the newer folder aside, and only once no ferret writes into it any more.
+#   - What nix says it did is checked before "updated" is said and before any data moves. The copy remembers the nix
+#     generation it belongs to: a plain rollback goes to the number before, which any other change to the profile moves.
 #
-# Functions, against the shell rules' default: `main` keeps a cut download from running, and `finish` is the one way out
-# after Ferretry was stopped.
+# Functions, against the shell rules' default: `main` keeps a cut download from running, `finish` is the one way out after
+# Ferretry was stopped, and `update` and `back` share the steps between them.
+
+fail() {
+  echo "❌ $1" >&2
+  exit 1
+}
 
 main() {
   fy_nix_update_started=1
@@ -30,18 +36,30 @@ main() {
   entry="${2:-v5}"
   stopped=no
   said="Nothing was changed."
-  [ "${mode}" != update ] && [ "${mode}" != back ] && echo "❌ say what to do at the end of the line: update, or back" >&2 && exit 1
+  scratch="$(mktemp -d)"
   trap finish EXIT
+  # Ctrl-C or a closed terminal at any point: still through `finish`, and never called done.
+  trap 'exit 130' INT
+  trap 'exit 129' HUP
+  trap 'exit 143' TERM
+  case "${mode}" in update | back) ;; *) fail "say what to do at the end of the line: update, or back" ;; esac
 
   home="${FY_HOME:-${HOME}/.ferretry}"
-  refusal="❌ this is not a Nix install of Ferretry 5"
-  [ ! -f "${home}/home.json" ] && echo "${refusal}: ${home} is not a Ferretry 5 folder" >&2 && exit 1
+  refusal="this is not a Nix install of Ferretry 5"
+  [ -f "${home}/home.json" ] || fail "${refusal}: ${home} is not a Ferretry 5 folder"
   home="$(cd "${home}" && pwd -P)"
   version="$(fy --version 2>/dev/null || true)"
-  ! grep -Eq '(^|[^0-9.])5\.[0-9]' <<<"${version}" && echo "${refusal}: fy is ${version:-not there}" >&2 && exit 1
-  profile_json="$(mktemp)"
+  grep -Eq '(^|[^0-9.])5\.[0-9]' <<<"${version}" || fail "${refusal}: fy is ${version:-not there}"
   held="$(program_now)"
-  [ -z "${held}" ] && echo "${refusal}: nix profile list has no entry called ${entry}" >&2 && exit 1
+  [ -n "${held}" ] || fail "${refusal}: nix profile list has no entry called ${entry}"
+  [ "$(readlink -f "$(command -v fy)")" = "$(readlink -f "${held}/bin/fy")" ] || fail "${refusal}: fy is $(command -v fy), not the one of the nix entry ${entry}"
+  [ -z "${FY_DAEMON_BIN:-}" ] || fail "FY_DAEMON_BIN names another program: run unset FY_DAEMON_BIN, then this line again"
+  [ "$(uname -s)" = Linux ] || fail "this line is for Linux"
+  ! mountpoint -q "${home}" || fail "${home} is a disk of its own, so it cannot be moved aside"
+
+  # Two runs at once would copy each other's halves. The lock goes when this shell ends; the daemon it starts never keeps it.
+  exec 9<"${home}/home.json"
+  flock -n 9 || fail "this line runs already in another terminal"
 
   stamp="$(date +%Y%m%d-%H%M%S)"
   "${mode}"
@@ -49,36 +67,72 @@ main() {
 
 # One fact of the profile entry, read by nix itself: a fresh machine has no jq.
 entry_fact() {
-  FY_JSON="${profile_json}" FY_ENTRY="${entry}" nix eval --impure --raw --expr \
+  FY_JSON="${scratch}/profile.json" FY_ENTRY="${entry}" nix eval --impure --raw --expr \
     "let e = (builtins.fromJSON (builtins.readFile (builtins.getEnv \"FY_JSON\"))).elements.\${builtins.getEnv \"FY_ENTRY\"}; in $1" 2>/dev/null || true
 }
 
-# The program the profile holds at this moment: what nix says it did is not taken for it.
+# The program the profile holds at this moment.
 program_now() {
-  nix profile list --json >"${profile_json}" 2>/dev/null || true
+  nix profile list --json >"${scratch}/profile.json" 2>/dev/null || true
   entry_fact 'builtins.head e.storePaths'
 }
 
-# The one way out. Ferretry runs again if this script stopped it, and only then is said how it ended.
+is_running() {
+  fy daemon status >/dev/null 2>&1
+}
+
+# The one way out. Ferretry runs again if it ran before, and only then is said how it ended.
 finish() {
   status=$?
+  # Nothing may end this part: a second Ctrl-C here would leave Ferretry stopped.
   trap - EXIT
-  rm -f "${profile_json:-}"
-  if [ "${stopped}" = yes ] && [ -d "${home}" ] && ! fy daemon restart; then
+  trap '' INT HUP TERM
+  set +e
+  if [ "${stopped}" = yes ] && [ -d "${home}" ] && ! fy daemon restart 9<&-; then
     status=1
     said="${said} But Ferretry did not start: run fy daemon logs"
   fi
+  rm -rf "${scratch}"
   [ "${status}" = 0 ] && echo "✅ ${said}"
   [ "${status}" != 0 ] && echo "❌ NOT done. ${said}" >&2
   exit "${status}"
 }
 
+# A stop that is refused (a folder the service does not serve) leaves Ferretry running, and that is what is said.
+stop_ferretry() {
+  if is_running || [ -e "${home}/run/daemon.json" ]; then stopped=yes; fi
+  if ! fy daemon stop; then
+    if is_running; then stopped=no; fi
+    fail "Ferretry could not be stopped"
+  fi
+  touch "${scratch}/stopped"
+}
+
+# `run/` changes at every start and stop of the daemon: this sees one that came and went, and one that does not answer yet.
+still_stopped() {
+  if is_running || [ -n "$(find "${home}/run" -newer "${scratch}/stopped" 2>/dev/null)" ]; then
+    fail "Ferretry was started meanwhile (any fy command in another terminal does that). Close it, then run this line again"
+  fi
+}
+
 # Room for one more copy of $1 beside the folder, and as much again left over: a full disk would stop Ferretry itself.
+# A file a ferret removes while it is counted makes du complain, and changes nothing.
 need_space() {
-  needed="$(($(du -sk "$1" | cut -f1) * 2))"
-  free="$(df -Pk "${home}" | awk 'NR == 2 { print $4 }')"
-  [ "${free}" -le "${needed}" ] && echo "❌ not enough free disk space: $((needed / 1024)) MB needed, $((free / 1024)) MB free" >&2 && exit 1
-  return 0
+  needed="$({ du -sk "$1" 2>/dev/null || true; } | awk '{ print $1 * 2 }')"
+  free="$(df -Pk "$(dirname "${home}")" | awk 'NR == 2 { print $4 }')"
+  [ "${free}" -gt "${needed}" ] || fail "not enough free disk space: $((needed / 1024)) MB needed, $((free / 1024)) MB free"
+}
+
+# Copy folder $1 to $2, complete and on the disk. tar and not cp: ferrets go on writing, and a file that changes or
+# disappears under tar is its exit 1, while everything that makes a bad copy (a full disk above all) is 2.
+copy_folder() {
+  mkdir -m 700 "$2"
+  set +e
+  tar -C "$1" --warning=no-file-changed --warning=no-file-removed --warning=no-file-ignored -cf - . | tar -C "$2" -xpf -
+  parts=("${PIPESTATUS[@]}")
+  set -e
+  if [ "${parts[0]}" -gt 1 ] || [ "${parts[1]}" != 0 ]; then fail "the copy failed"; fi
+  sync -f "$2"
 }
 
 update() {
@@ -93,61 +147,91 @@ update() {
   flake="$(entry_fact e.originalUrl)#$(entry_fact e.attrPath)"
   built="$(nix build --no-link --print-out-paths --refresh "${flake}")"
   if [ "${built}" = "${held}" ]; then
-    said="You already have the newest version. Nothing was changed."
+    said="You already have the newest version of ${flake}. Nothing was changed."
     return 0
   fi
   need_space "${home}"
   # The number of the present generation of the profile: ~/.nix-profile -> …/profile -> profile-16-link.
-  generation="$(basename "$(readlink "$(readlink "${HOME}/.nix-profile")")" | sed -n "s/^.*-\([0-9][0-9]*\)-link\$/\1/p")"
-  [ -z "${generation}" ] && echo "❌ could not read which nix profile you have now, so there would be no way back" >&2 && exit 1
+  generation="$(basename "$(readlink "$(readlink "${HOME}/.nix-profile")")" | sed -n 's/^.*-\([0-9][0-9]*\)-link$/\1/p')"
+  [ -n "${generation}" ] || fail "could not read which nix profile you have now, so there would be no way back"
 
-  stopped=yes
-  fy daemon stop
+  stop_ferretry
   echo "📦 Copying your data"
-  cp -a "${home}" "${copy}.part"
-  fy daemon status >/dev/null 2>&1 && echo "❌ Ferretry was started while its data was copied (a fy command in another terminal does that); the copy at ${copy}.part is not good" >&2 && exit 1
+  said="Your data was not changed. An unfinished copy is at ${copy}.part: you may delete it"
+  copy_folder "${home}" "${copy}.part"
+  still_stopped
   printf '%s\n%s\n' "${generation}" "${held}" >"${copy}.nix-generation"
-  mv "${copy}.part" "${copy}"
-  said="Your data is complete, and a copy of it is at ${copy}"
+  mv -T "${copy}.part" "${copy}"
+  sync -f "${copy}.nix-generation"
+  said="Your data was not changed, and a copy of it is at ${copy}"
   nix profile upgrade --refresh "${entry}"
-  [ "$(program_now)" = "${held}" ] && echo "❌ nix still holds the old version" >&2 && exit 1
+  [ "$(program_now)" != "${held}" ] || fail "nix still holds the old version"
   said="Ferretry is updated. The copy from before is at ${copy}"
 }
 
+# End the ferrets of this folder and wait until they are gone: they outlive the daemon, and would go on writing by path into
+# whatever stands at that place.
+end_ferrets() {
+  [ -S "${socket}" ] || return 0
+  panes="$(tmux -S "${socket}" list-panes -a -F '#{pane_pid}' 2>/dev/null || true)"
+  tmux -S "${socket}" kill-server 2>/dev/null || true
+  for ((tick = 0; tick < 100; tick++)); do
+    alive=no
+    for pid in ${panes}; do
+      if kill -0 "${pid}" 2>/dev/null; then alive=yes; fi
+    done
+    if [ "${alive}" = no ] && ! tmux -S "${socket}" list-sessions >/dev/null 2>&1; then return 0; fi
+    sleep 0.2
+  done
+  fail "the ferrets did not end within 20 seconds"
+}
+
 back() {
-  # Only finished copies: a name that ends in a digit, never one that ends in .part or .nix-generation.
-  copy="$(find "$(dirname "${home}")" -maxdepth 1 -type d -name "$(basename "${home}")-before-*[0-9]" | sort | tail -n 1)"
-  [ -z "${copy}" ] && echo "❌ there is no copy beside ${home}" >&2 && exit 1
-  # Its generation is NAMED: a plain rollback goes to the number before, which any other change to the profile moves.
-  { read -r generation && read -r program; } <"${copy}.nix-generation"
-  [ ! -e "$(readlink "${HOME}/.nix-profile")-${generation}-link" ] && echo "❌ the version of that copy was cleaned from Nix (generation ${generation})" >&2 && exit 1
-  newer="${home}-newer-${stamp}"
+  # Only finished copies have this file beside them; the newest name is the last.
+  marker="$(find "$(dirname "${home}")" -maxdepth 1 -type f -name "$(basename "${home}")-before-*.nix-generation" | sort | tail -n 1)"
+  copy="${marker%.nix-generation}"
+  [ -d "${copy}" ] || fail "there is no copy beside ${home}"
+  { read -r generation && read -r program; } <"${marker}"
+  [ -e "$(readlink "${HOME}/.nix-profile")-${generation}-link" ] || fail "the version of that copy was cleaned from Nix (generation ${generation})"
+  aside="${home}-newer-${stamp}"
+  second="${home}-back-${stamp}"
   socket="${home}/state/terminals/tmux.sock"
-  # A ferret's terminal is called fy-<id>; anything else on this server is no ferret.
-  ferrets="$({ tmux -S "${socket}" list-sessions -F '#{session_name}' 2>/dev/null || true; } | { grep -c '^fy-' || true; })"
+  ferrets=0
+  if [ -S "${socket}" ]; then
+    command -v tmux >/dev/null || fail "tmux is not there, so the running ferrets could not be ended"
+    here="$(tty || true)"
+    if { tmux -S "${socket}" list-panes -a -F '#{pane_tty}' 2>/dev/null || true; } | grep -xF "${here}" >/dev/null; then
+      fail "this terminal is one of Ferretry's own and would be closed: run the line in a normal terminal or over SSH"
+    fi
+    # A ferret's terminal is called fy-<id>; fy-webterm-<id> is a terminal opened in the app.
+    ferrets="$({ tmux -S "${socket}" list-sessions -F '#{session_name}' 2>/dev/null || true; } | awk '/^fy-/ && !/^fy-webterm-/ { n++ } END { print n + 0 }')"
+  fi
 
   echo "📝 This goes back to the version and the data of ${copy}."
-  echo "📝 1. It ends the ferrets that run now (${ferrets}). They do not start again by themselves: fy resume <name> wakes one."
-  echo "📝 2. What you did since that copy is not in Ferretry any more. It is kept in ${newer}."
-  echo "📝 3. Programs you installed with nix since then leave your profile too."
+  echo "📝 1. It ends the ferrets that run now (${ferrets}) and closes the terminals open in the app. Not all ferrets start again by themselves."
+  echo "📝 2. What you did since that copy is not in Ferretry any more. It is kept in ${aside}."
+  echo "📝 3. A login you renewed since then may ask you to sign in again, and programs you installed with nix since then leave your profile."
   echo "📝 4. It deletes nothing."
   echo "📝 Press Enter to go back, or Ctrl-C to leave everything as it is."
-  ! read -r _ && echo "❌ nobody answered: run it in a terminal" >&2 && exit 1
+  read -r _ || fail "nobody answered: run it in a terminal"
   need_space "${copy}"
 
   # A whole second copy first, so the folder is missing only between two renames and the copy itself stays.
-  cp -a "${copy}" "${home}-back-${stamp}"
-  stopped=yes
-  fy daemon stop
-  # Ferrets outlive the daemon: without this they would go on writing into the folder that is moved aside.
-  tmux -S "${socket}" kill-server 2>/dev/null || true
+  said="Nothing was changed. An unused second copy is at ${second}: you may delete it"
+  copy_folder "${copy}" "${second}"
+  stop_ferretry
+  said="Your data was not changed, but your ferrets were ended. An unused second copy is at ${second}: you may delete it"
+  end_ferrets
   nix profile rollback --to "${generation}"
-  [ "$(program_now)" != "${program}" ] && echo "❌ nix did not go back to the version of that copy" >&2 && exit 1
-  said="The version is the older one, but the data was not changed: run this line again"
-  mv "${home}" "${newer}"
-  said="Your newer data is at ${newer}, the older data at ${home}-back-${stamp}: rename one of them to ${home}, then run fy daemon restart"
-  mv "${home}-back-${stamp}" "${home}"
-  said="You are back. What you did since the copy is kept in ${newer}. Your ferrets are stopped: fy resume <name> wakes one"
+  said="The version may be the older one, but your data was not changed: run this line again"
+  [ "$(program_now)" = "${program}" ] || fail "nix did not go back to the version of that copy"
+  still_stopped
+  # -T: a folder that appeared at the target is a failure, never a place to move into.
+  mv -T "${home}" "${aside}"
+  said="Your newer data is at ${aside}, the older data at ${second}: rename one of them to ${home}, then run fy daemon restart"
+  mv -T "${second}" "${home}"
+  sync -f "${home}"
+  said="You are back. What you did since the copy is kept in ${aside}. Some ferrets may be stopped: fy ps shows them, fy resume <name> wakes one"
 }
 
 main "$@"

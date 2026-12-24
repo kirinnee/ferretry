@@ -3,29 +3,39 @@
  * write every call into one log, so a case can say what ran, in which order, and above all what did NOT run. PATH holds the
  * stubs and the plain tools only: no case can reach a real Ferretry or a real nix profile of the machine it runs on.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe as describeAnywhere, expect, test as testAnywhere } from 'bun:test';
 import {
   chmodSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+// The script refuses every other system before it does anything.
+const describe = describeAnywhere.skipIf(process.platform !== 'linux');
+const test = testAnywhere.skipIf(process.platform !== 'linux');
+
 const SCRIPT = join(import.meta.dir, '..', 'nix-update.sh');
 const BASH = Bun.which('bash') ?? '/bin/bash';
-const REAL_TOOLS = 'awk basename cat cp cut date df dirname du find grep mktemp mv readlink rm sed sort tail'.split(
-  ' ',
-);
+const REAL_TOOLS =
+  'awk basename cat cut date df dirname du find flock grep ln mkdir mktemp mountpoint mv readlink rm sed sort sync tail touch tty uname'.split(
+    ' ',
+  );
 
 const dirs: string[] = [];
+const sockets: { stop: () => void }[] = [];
 afterEach(() => {
+  for (const socket of sockets.splice(0)) socket.stop();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -39,6 +49,11 @@ interface Machine {
   readonly freeKb?: number;
   /** The build the branch holds now; `old` is what the profile holds. */
   readonly newest?: string;
+  /** The process of a ferret's terminal; one that never ran when absent. */
+  readonly pane?: number;
+  /** The `fy` on PATH is another one than the profile's. */
+  readonly otherFy?: boolean;
+  readonly env?: Readonly<Record<string, string>>;
 }
 
 const machine = (made: Machine = {}) => {
@@ -49,7 +64,20 @@ const machine = (made: Machine = {}) => {
   const home = join(user, '.ferretry');
   const profiles = join(user, 'profiles');
   const log = join(root, 'calls.log');
-  for (const dir of [bin, profiles, join(home, 'state/terminals')]) mkdirSync(dir, { recursive: true });
+  const store = join(root, 'store');
+  for (const dir of [
+    bin,
+    profiles,
+    join(home, 'state/terminals'),
+    join(home, 'run'),
+    join(store, 'old/bin'),
+    join(store, 'new/bin'),
+  ])
+    mkdirSync(dir, { recursive: true });
+  for (const build of ['old', 'new'])
+    symlinkSync(made.otherFy === true ? '/nowhere/fy' : join(bin, 'fy'), join(store, build, 'bin/fy'));
+  sockets.push(Bun.listen({ unix: join(home, 'state/terminals/tmux.sock'), socket: { data: () => undefined } }));
+  writeFileSync(join(root, 'ferrets'), '');
   for (const tool of REAL_TOOLS) symlinkSync(Bun.which(tool) ?? `/usr/bin/${tool}`, join(bin, tool));
   if (made.homeJson !== false) writeFileSync(join(home, 'home.json'), '{}');
   writeFileSync(join(home, 'state/board'), 'old data');
@@ -81,21 +109,31 @@ const machine = (made: Machine = {}) => {
     `held="$(cat '${profiles}/profile')"
     case "$*" in
       'profile list --json') echo '{}' ;;
-      *storePaths*) ${made.entry === false ? 'exit 1' : 'printf %s "/nix/store/$held"'} ;;
+      *storePaths*) ${made.entry === false ? 'exit 1' : `printf %s "${store}/$held"`} ;;
       *originalUrl*) printf %s 'git+https://example.test/repo?ref=branch' ;;
       *attrPath*) printf %s 'packages.x.v5' ;;
-      build*) echo '/nix/store/${made.newest ?? 'new'}' ;;
+      build*) echo '${store}/${made.newest ?? 'new'}' ;;
       'profile upgrade'*) echo '${made.newest ?? 'new'}' >'${profiles}/profile-8-link'; ln -sfn profile-8-link '${profiles}/profile' ;;
       'profile rollback'*) ln -sfn "profile-\${*: -1}-link" '${profiles}/profile' ;;
     esac`,
   );
-  symlinkSync(Bun.which('ln') ?? '/bin/ln', join(bin, 'ln'));
-  stub('tmux', `case "$*" in *list-sessions*) echo fy-one; echo fy-two; echo other ;; esac`);
+  stub('tar', `exec '${Bun.which('tar') ?? '/usr/bin/tar'}' "$@"`);
+  stub('sleep', ':');
+  stub(
+    'tmux',
+    `[ -e '${root}/ferrets' ] || exit 1
+    case "$*" in
+      *list-sessions*) echo fy-one; echo fy-two; echo fy-webterm-one; echo other ;;
+      *pane_pid*) echo ${String(made.pane ?? 999_999_999)} ;;
+      *pane_tty*) echo '/dev/pts/none' ;;
+      *kill-server) rm -f '${root}/ferrets' ;;
+    esac`,
+  );
   if (made.freeKb !== undefined) stub('df', `printf 'h\\nd 1 1 ${String(made.freeKb)} 1%% /\\n'`);
 
   const run = (args: readonly string[], stdin = '') => {
     const ran = Bun.spawnSync([BASH, SCRIPT, ...args], {
-      env: { HOME: user, PATH: bin, TMPDIR: root },
+      env: { HOME: user, PATH: bin, TMPDIR: root, ...made.env },
       stdin: Buffer.from(stdin),
       stdout: 'pipe',
       stderr: 'pipe',
@@ -113,6 +151,11 @@ const machine = (made: Machine = {}) => {
         .sort(),
     data: (folder = '.ferretry'): string => readFileSync(join(user, folder, 'state/board'), 'utf8'),
     write: (text: string): void => writeFileSync(join(home, 'state/board'), text),
+    stopDaemon: (): void => rmSync(join(root, 'running')),
+    removeTool: (name: string): void => rmSync(join(bin, name)),
+    /** Run `act` right after the folder was moved aside. */
+    wrapMove: (act: string): void =>
+      stub('mv', `'${Bun.which('mv') ?? '/bin/mv'}' "$@" || exit 1; case "$*" in *-newer-*) ${act} ;; esac`),
     running: (): boolean => existsSync(join(root, 'running')),
     program: (): string => readFileSync(join(profiles, 'profile'), 'utf8').trim(),
     otherProfileChange: (): void => {
@@ -133,6 +176,7 @@ describe('refuses a machine that is not a Nix install of Ferretry 5, before anyt
     ['fy of version 4', { version: '4.297.4' }],
     ['a version whose second number is 5', { version: '4.5.0' }],
     ['no such entry in the nix profile', { entry: false }],
+    ['fy on PATH is not the one of the nix entry', { otherFy: true }],
   ];
   for (const [name, made] of refused)
     for (const mode of ['update', 'back'])
@@ -146,6 +190,13 @@ describe('refuses a machine that is not a Nix install of Ferretry 5, before anyt
         expect(it.running()).toBe(true);
         expect(it.beside()).toEqual(['.ferretry']);
       });
+
+  test('FY_DAEMON_BIN names another program: refused, because the restart would run that one', () => {
+    const it = machine({ env: { FY_DAEMON_BIN: '/elsewhere/fyd' } });
+    const ran = it.run(['update']);
+    expect(ran.err).toContain('unset FY_DAEMON_BIN');
+    expect(touched(it.calls())).toEqual([]);
+  });
 
   test('no word at the end of the line: nothing runs', () => {
     const it = machine();
@@ -183,7 +234,7 @@ describe('update', () => {
     const it = machine({ newest: 'old' });
     const ran = it.run(['update']);
     expect(ran.code).toBe(0);
-    expect(ran.out).toContain('You already have the newest version. Nothing was changed.');
+    expect(ran.out).toMatch(/✅ You already have the newest version of .*#packages\.x\.v5\. Nothing was changed\./u);
     expect(it.calls()).not.toContain('fy daemon stop');
     expect(it.beside()).toEqual(['.ferretry']);
   });
@@ -202,11 +253,71 @@ describe('update', () => {
       expect(it.beside()).toEqual(['.ferretry']);
     });
 
+  test('a daemon that came while the data was copied and does not answer: seen by its traces in run/', () => {
+    const it = machine({ before: { 'tar -C': 'echo x >"$HOME/.ferretry/run/daemon.json"' } });
+    const ran = it.run(['update']);
+    expect(ran.code).toBe(1);
+    expect(ran.err).toContain('Ferretry was started meanwhile');
+    expect(it.program()).toBe('old');
+  });
+
+  test('Ferretry was off before: it is not started', () => {
+    const it = machine();
+    it.stopDaemon();
+    expect(it.run(['update']).code).toBe(0);
+    expect(it.program()).toBe('new');
+    expect(it.running()).toBe(false);
+  });
+
+  test('a copy that fails: no update, Ferretry runs again, and the unfinished copy is named', () => {
+    const it = machine({ before: { 'tar -C': 'case "$*" in *-xpf*) exit 2 ;; esac' } });
+    const ran = it.run(['update']);
+    expect(ran.code).toBe(1);
+    expect(it.program()).toBe('old');
+    expect(it.running()).toBe(true);
+    expect(ran.err).toMatch(
+      /NOT done\. Your data was not changed\. An unfinished copy is at .*\.part: you may delete it/u,
+    );
+  });
+
+  test('a file that changes under the copy (exit 1 of tar) is no failure', () => {
+    const it = machine({
+      before: { 'tar -C': `case "$*" in *-cf*) '${Bun.which('tar') ?? '/usr/bin/tar'}' "$@"; exit 1 ;; esac` },
+    });
+    expect(it.run(['update']).code).toBe(0);
+    expect(it.data(it.beside()[1])).toBe('old data');
+  });
+
+  test('the copy keeps rights, links and hard links as they are', () => {
+    const it = machine();
+    writeFileSync(join(it.home, 'login'), 'made up', { mode: 0o600 });
+    linkSync(join(it.home, 'login'), join(it.home, 'login-too'));
+    symlinkSync('login', join(it.home, 'login-link'));
+    chmodSync(join(it.home, 'state'), 0o700);
+    expect(it.run(['update']).code).toBe(0);
+    const copy = join(it.home, '..', it.beside()[1] ?? '');
+    expect(statSync(copy).mode).toBe(statSync(it.home).mode);
+    expect(statSync(join(copy, 'login')).mode & 0o777).toBe(0o600);
+    expect(statSync(join(copy, 'state')).mode & 0o777).toBe(0o700);
+    expect(statSync(join(copy, 'login-too')).ino).toBe(statSync(join(copy, 'login')).ino);
+    expect(readlinkSync(join(copy, 'login-link'))).toBe('login');
+  });
+
+  test('two runs at once: the second does nothing', () => {
+    const it = machine();
+    const lock = Bun.spawn([Bun.which('flock') ?? 'flock', join(it.home, 'home.json'), 'sleep', '20']);
+    Bun.sleepSync(300);
+    const ran = it.run(['update']);
+    lock.kill();
+    expect(ran.err).toContain('runs already in another terminal');
+    expect(touched(it.calls())).toEqual([]);
+  });
+
   test('a daemon started while the data was copied: no update, and the copy is never taken for a good one', () => {
     const it = machine({ before: { 'fy daemon status': 'exit 0' } });
     const ran = it.run(['update']);
     expect(ran.code).toBe(1);
-    expect(ran.err).toContain('was started while its data was copied');
+    expect(ran.err).toContain('Ferretry was started meanwhile');
     expect(it.program()).toBe('old');
     expect(it.beside().filter(name => /-before-.*\d$/u.test(name))).toEqual([]);
     expect(it.running()).toBe(true);
@@ -220,7 +331,9 @@ describe('update', () => {
     expect(it.running()).toBe(true);
     expect(it.data()).toBe('old data');
     expect(ran.out).not.toContain('Ferretry is updated');
-    expect(ran.err.trimEnd().split('\n').at(-1)).toContain('NOT done. Your data is complete');
+    expect(ran.err.trimEnd().split('\n').at(-1)).toContain(
+      'NOT done. Your data was not changed, and a copy of it is at ',
+    );
   });
 
   test('nix says it upgraded but still holds the old version: that is not called updated', () => {
@@ -257,7 +370,7 @@ describe('back', () => {
       'nix profile rollback --to 7',
       'fy daemon restart',
     ]);
-    expect(ran.out).toContain('It ends the ferrets that run now (2).');
+    expect(ran.out).toContain('It ends the ferrets that run now (2) and closes the terminals open in the app.');
     expect(it.data()).toBe('old data');
     expect(it.program()).toBe('old');
     const newer = it.beside().find(name => name.includes('-newer-')) ?? '';
@@ -270,6 +383,71 @@ describe('back', () => {
     it.otherProfileChange();
     expect(it.run(['back'], '\n').code).toBe(0);
     expect(it.program()).toBe('old');
+  });
+
+  test('the stop is refused: the daemon is not started a second time, and nothing says it is down', () => {
+    const it = updated({ before: { 'fy daemon stop': `[ -e "$0.once" ] && exit 1; : >"$0.once"` } });
+    const ran = it.run(['back'], '\n');
+    expect(ran.code).toBe(1);
+    expect(ran.err).toContain('Ferretry could not be stopped');
+    expect(ran.err.trimEnd().split('\n').at(-1)).toContain('NOT done. Nothing was changed.');
+    expect(ran.err).not.toContain('did not start');
+    expect(it.calls()).not.toContain('fy daemon restart');
+    expect(it.data()).toBe('new data');
+  });
+
+  test('a signal while it copies: Ferretry runs again, and it is not called done', () => {
+    const it = machine({ before: { 'tar -C': 'kill -INT "$PPID"' } });
+    const ran = it.run(['update']);
+    expect(ran.code).toBe(130);
+    expect(ran.err).toContain('NOT done. Your data was not changed.');
+    expect(it.running()).toBe(true);
+    expect(it.program()).toBe('old');
+  });
+
+  test('a second Ctrl-C while Ferretry starts again does not leave it stopped', () => {
+    const it = machine({ before: { 'tar -C': 'kill -INT "$PPID"', 'fy daemon restart': 'kill -INT "$PPID"' } });
+    const ran = it.run(['update']);
+    expect(it.running()).toBe(true);
+    expect(ran.err).toContain('NOT done.');
+  });
+
+  const started = 'Ferretry was started meanwhile';
+  test('a daemon started before the folders are renamed: nothing is renamed', () => {
+    const it = updated({ before: { 'nix profile rollback': 'echo x >"$HOME/.ferretry/run/daemon.json"' } });
+    const ran = it.run(['back'], '\n');
+    expect(ran.code).toBe(1);
+    expect(ran.err).toContain(started);
+    expect(it.data()).toBe('new data');
+    expect(it.beside().some(name => name.includes('-newer-'))).toBe(false);
+  });
+
+  test('a new home that appears between the two renames is never moved into, and nobody is told they are back', () => {
+    const it = updated();
+    it.wrapMove('mkdir -p "$HOME/.ferretry/state"');
+    const ran = it.run(['back'], '\n');
+    expect(ran.code).not.toBe(0);
+    expect(ran.out).not.toContain('You are back');
+    expect(ran.err).toContain('rename one of them to');
+  });
+
+  test('ferrets that do not end: nothing is renamed and the version stays', () => {
+    const it = updated({ pane: process.pid });
+    const ran = it.run(['back'], '\n');
+    expect(ran.code).toBe(1);
+    expect(ran.err).toContain('the ferrets did not end');
+    expect(it.data()).toBe('new data');
+    expect(it.program()).toBe('new');
+    expect(it.running()).toBe(true);
+  });
+
+  test('without tmux the ferrets could not be ended: refused before the question', () => {
+    const it = updated();
+    it.removeTool('tmux');
+    const ran = it.run(['back'], '\n');
+    expect(ran.err).toContain('tmux is not there');
+    expect(ran.out).not.toContain('Press Enter');
+    expect(touched(it.calls())).toEqual([]);
   });
 
   test('nobody presses Enter: nothing is touched', () => {
