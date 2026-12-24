@@ -19,7 +19,13 @@ const COMMAND_SHOWN = 120;
 const LIST_SHOWN = 240;
 const DEPTH = 4;
 
-const cut = (text: string, limit: number): string => (text.length <= limit ? text : `${text.slice(0, limit - 1)}…`);
+/** A command line as a sentence shows it: cut at the limit AND saying so, because the dangerous part can stand at the end. */
+const commandShown = (text: string, limit: number): string =>
+  text.length <= limit ? `\`${text}\`` : `\`${text.slice(0, limit - 1)}…\` (cut, the whole command is in the file)`;
+
+/** The whole list as a sentence shows it: cut at the limit AND saying so. */
+const listShown = (text: string, limit: number): string =>
+  text.length <= limit ? text : `${text.slice(0, limit - 1)}… (cut, the rest is in the file)`;
 
 /** Every `command` string an entry holds, nested groups included, in order. */
 function commandsOf(entry: unknown, depth = 0): readonly string[] {
@@ -40,6 +46,12 @@ const programWord = (commandLine: string): string => {
   return /^[\w./+@-]{1,80}$/u.test(first) ? `\`${first}\`` : 'a command';
 };
 
+/** A hook entry that says nothing at all (no keys, no items): 'no command', not 'a kind this machine does not know'. */
+const isEmptyEntry = (entry: unknown): boolean =>
+  entry === null ||
+  entry === undefined ||
+  (Array.isArray(entry) ? entry.length === 0 : typeof entry === 'object' && Object.keys(entry as object).length === 0);
+
 /** Whether `after` is `before` with entries taken out and nothing else: the same order, nothing added, changed or moved. */
 function onlyTakenOut(before: readonly unknown[], after: readonly unknown[]): boolean {
   let at = 0;
@@ -55,7 +67,8 @@ function onlyTakenOut(before: readonly unknown[], after: readonly unknown[]): bo
 /** The words for one held hooks edit; empty when what is left is the old list with entries taken out (or a description). */
 export function hooksItemAgentHeld(before: HooksItem | undefined, after: HooksItem | undefined): readonly HeldWords[] {
   if (after === undefined) {
-    const words = 'the Claude Code hooks file is being deleted, which takes its hooks (a guard may be among them) away';
+    const words =
+      'the Claude Code hooks file is being deleted, which removes its hooks (one of them may be a safety check)';
     return before === undefined ? [] : [{ words, plain: words }];
   }
   if (before !== undefined && JSON.stringify(before.hooks) === JSON.stringify(after.hooks)) return [];
@@ -66,8 +79,8 @@ export function hooksItemAgentHeld(before: HooksItem | undefined, after: HooksIt
       events.every(([event, entries]) => onlyTakenOut(before.hooks[event] ?? [], entries)) &&
       (dropped.length > 0 || events.some(([event, entries]) => entries.length < (before.hooks[event] ?? []).length));
     if (takenOut) {
-      const words = `a changed Claude Code hook list takes hooks (a guard may be among them) away on ${[...dropped, ...events.filter(([event, entries]) => entries.length < (before.hooks[event] ?? []).length).map(([event]) => event)].join(', ')}`;
-      return [{ words, plain: 'a changed Claude Code hook list takes hooks away' }];
+      const words = `a changed Claude Code hook list removes hooks (one of them may be a safety check) on ${[...dropped, ...events.filter(([event, entries]) => entries.length < (before.hooks[event] ?? []).length).map(([event]) => event)].join(', ')}`;
+      return [{ words, plain: 'a changed Claude Code hook list removes hooks' }];
     }
   }
   const lead = before === undefined ? 'a new' : 'a changed';
@@ -75,18 +88,18 @@ export function hooksItemAgentHeld(before: HooksItem | undefined, after: HooksIt
   const approved = (event: string, entry: unknown): boolean =>
     (before?.hooks[event] ?? []).some(old => JSON.stringify(old) === JSON.stringify(entry));
   const lines = events.flatMap(([event, entries]) =>
-    entries.filter(entry => !approved(event, entry)).map(entry => ({ event, commands: commandsOf(entry) })),
+    entries.filter(entry => !approved(event, entry)).map(entry => ({ event, entry, commands: commandsOf(entry) })),
   );
   const words = lines.map(
-    ({ event, commands }) =>
-      `on ${event}: ${commands.length === 0 ? 'a hook this machine cannot describe' : commands.map(command => `\`${cut(command, COMMAND_SHOWN)}\``).join(' and ')}`,
+    ({ event, entry, commands }) =>
+      `on ${event}: ${commands.length === 0 ? (isEmptyEntry(entry) ? 'a hook with no command' : 'a hook of a kind this machine does not know') : commands.map(command => commandShown(command, COMMAND_SHOWN)).join(' and ')}`,
   );
   let shown = '';
   let count = 0;
   for (const line of words) {
     const next = shown === '' ? line : `${shown}; ${line}`;
     if (shown !== '' && next.length > LIST_SHOWN) break;
-    shown = cut(next, LIST_SHOWN);
+    shown = listShown(next, LIST_SHOWN);
     count += 1;
   }
   const more = words.length - count;
@@ -96,13 +109,14 @@ export function hooksItemAgentHeld(before: HooksItem | undefined, after: HooksIt
       entries.some(old => !(after.hooks[event] ?? []).some(now => JSON.stringify(now) === JSON.stringify(old))),
     )
     .map(([event]) => event);
-  const takes = goneOn.length === 0 ? '' : ` and takes hooks (a guard may be among them) away on ${goneOn.join(', ')}`;
+  const takes =
+    goneOn.length === 0 ? '' : ` and removes hooks (one of them may be a safety check) on ${goneOn.join(', ')}`;
   const programs = [
     ...new Set(lines.flatMap(({ commands }) => (commands.length === 0 ? ['a hook'] : commands.map(programWord)))),
   ].slice(0, 6);
   return [
     {
-      words: `${lead} Claude Code hook will run ${shown === '' ? 'nothing the machine can describe' : shown}${more > 0 ? ` and ${String(more)} more (see the file)` : ''}${takes}`,
+      words: `${lead} Claude Code hook ${shown === '' ? 'has no command' : `will run ${shown}`}${more > 0 ? ` and ${String(more)} more (see the file)` : ''}${takes}`,
       plain: `${lead} Claude Code hook that runs ${programs.length === 0 ? 'a command' : programs.join(', ')}${takes}`,
     },
   ];

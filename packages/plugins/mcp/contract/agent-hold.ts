@@ -18,7 +18,9 @@ const COMMAND_SHOWN = 160;
 /** How many environment variable names a sentence lists before it counts the rest. */
 const ENV_NAMES_SHOWN = 6;
 
-const cut = (text: string, limit: number): string => (text.length <= limit ? text : `${text.slice(0, limit - 1)}…`);
+/** A command line as a sentence shows it: cut at the limit AND saying so, because the dangerous part can stand at the end. */
+const commandShown = (text: string, limit: number): string =>
+  text.length <= limit ? `\`${text}\`` : `\`${text.slice(0, limit - 1)}…\` (cut, the whole command is in the file)`;
 
 /** The scheme and host of an address; nothing after them (a path or a query may carry a token). */
 function addressHost(address: string): string {
@@ -47,15 +49,15 @@ export function mcpItemAgentHeld(before: McpItem | undefined, after: McpItem | u
   const lead = before === undefined ? 'a new' : 'a changed';
   const what =
     after.command !== undefined
-      ? `will start \`${cut([after.command, ...(after.args ?? [])].join(' '), COMMAND_SHOWN)}\``
-      : `will connect to ${addressHost(after.url ?? '')} (its path and query are in the file)`;
+      ? `will start ${commandShown([after.command, ...(after.args ?? [])].join(' '), COMMAND_SHOWN)}`
+      : `will connect to ${addressHost(after.url ?? '')} (the full address is in the file)`;
   const set = Object.keys(after.env ?? {});
   const removed = Object.keys(before?.env ?? {}).filter(name => after.env?.[name] === undefined);
   const env = [
-    set.length === 0 ? '' : ` with ${listed(set)} set in its environment (the values are in the file)`,
+    set.length === 0 ? '' : ` with ${listed(set)} set in its environment (values in the file)`,
     removed.length === 0 ? '' : `, no longer setting ${listed(removed)}`,
   ].join('');
-  const where = after.everywhere === true ? ' in every ferret on this machine' : ' in each ferret that uses it';
+  const where = after.everywhere === true ? ' in every ferret on this machine' : ' in ferrets that use it';
   return [
     {
       words: `${lead} MCP server ${what}${env}${where}`,

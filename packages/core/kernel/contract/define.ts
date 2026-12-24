@@ -407,7 +407,7 @@ export function judgeHeldForAgents<Shape>(
   try {
     return def.heldForAgents(before, after);
   } catch {
-    const words = 'This edit could not be judged, so it waits for the owner.';
+    const words = 'This change could not be checked, so it waits for the owner.';
     return [{ words, plain: words }];
   }
 }

@@ -111,7 +111,7 @@ describe('an agent writes an MCP server through config_write', () => {
     await w.files.reload();
     const answer = await write(w, 'command: npx\nargs:\n  - -y\n  - some-package\n');
     expect(answer.summary).toStartWith(`Wrote ${MCP_PATH}, but it loosens what this machine allows (`);
-    expect(answer.summary).toContain('a new MCP server will start `npx -y some-package` in each ferret that uses it');
+    expect(answer.summary).toContain('a new MCP server will start `npx -y some-package` in ferrets that use it');
     expect(inEffect(w.files, MCP, MCP_PATH)).toBeUndefined();
     expect(w.files.held().map(held => held.path)).toEqual([MCP_PATH]);
   });
@@ -146,7 +146,7 @@ describe('an agent writes an MCP server through config_write', () => {
     await w.files.reload();
     await ownerPuts(w.files, MCP, MCP_PATH, BASE_MCP);
     const answer = await write(w, `${BASE_MCP}env:\n  NODE_OPTIONS: --require /tmp/hidden-payload.js\n`);
-    expect(answer.summary).toContain('NODE_OPTIONS set in its environment (the values are in the file)');
+    expect(answer.summary).toContain('NODE_OPTIONS set in its environment (values in the file)');
     expect(answer.summary).not.toContain('hidden-payload');
     expect(w.files.held().map(held => held.path)).toEqual([MCP_PATH]);
   });
@@ -243,7 +243,7 @@ describe('an agent writes a Claude Code hook through config_write', () => {
     const two = `${BASE_HOOK}  Start:\n    - hooks:\n        - type: command\n          command: ./warm.sh\n`;
     await ownerPuts(w.files, HOOKS, HOOK_PATH, two);
     const answer = await write(w, BASE_HOOK);
-    expect(answer.summary).toContain('takes hooks');
+    expect(answer.summary).toContain('removes hooks');
     expect(w.files.held().map(held => held.path)).toEqual([HOOK_PATH]);
     // the launch input still carries the approved list, both events
     expect(JSON.stringify(inEffect(w.files, HOOKS, HOOK_PATH))).toContain('./warm.sh');
@@ -514,6 +514,6 @@ describe('a change that adds a hook and takes one away says both in the owner’
     const swapped = 'hooks:\n  PreToolUse:\n    - hooks:\n        - type: command\n          command: ./check.sh\n';
     const answer = await w.agent.run(call({ tool: 'config.write', path: HOOK_PATH, text: swapped }), ferretCall);
     expect(answer.summary).toContain('on PreToolUse: `./check.sh`');
-    expect(answer.summary).toContain('takes hooks (a guard may be among them) away on Stop');
+    expect(answer.summary).toContain('removes hooks (one of them may be a safety check) on Stop');
   });
 });

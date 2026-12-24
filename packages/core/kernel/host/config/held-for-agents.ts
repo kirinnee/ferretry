@@ -12,8 +12,8 @@ import { type HeldWords, judgeHeldForAgents } from '../../contract/define.ts';
 /** Whether the kernel's rule lets a text be shown: no key-shaped line, nothing a hidden-value rule hides. */
 const clear = (text: string): boolean => !rawTextHoldsSecret(text) && !hiddenValue('', text, 'words');
 
-/** The fallback when not even the plain words are clear: still the file, never a value. */
-const FILE_ONLY = 'a program or address that could not be shown safely';
+/** The fallback when not even the plain words are clear: a whole sentence with the file, never a value. */
+const fileOnly = (path: string): string => `A program or address in ${path} could not be shown safely; see the file.`;
 
 /** One def's holds for one edit, as safe sentences; empty when the def holds nothing. */
 export function heldForAgentsSentences(
@@ -24,6 +24,6 @@ export function heldForAgentsSentences(
 ): readonly string[] {
   return judgeHeldForAgents(def, before, after).map(({ words, plain }) => {
     if (clear(words)) return words;
-    return `${clear(plain) ? plain : FILE_ONLY} (in ${path}; its details are in the file)`;
+    return clear(plain) ? `${plain} (file ${path})` : fileOnly(path);
   });
 }

@@ -29,6 +29,7 @@ describe('what an owner reads of a hold passes the kernel’s own masking first'
       {},
     );
     expect(sentence).toContain('a new MCP server that starts the program `tool`');
+    expect(sentence).toBe('a new MCP server that starts the program `tool` (file mcp/x.yaml)');
     expect(sentence).toContain('mcp/x.yaml');
     expect(sentence).not.toContain(FAKE_KEY);
     expect(sentence).not.toContain('--key');
@@ -37,6 +38,7 @@ describe('what an owner reads of a hold passes the kernel’s own masking first'
   test('plain words that are not clear either fall back to the file alone', () => {
     const [sentence] = heldForAgentsSentences(defSaying(FAKE_KEY, FAKE_KEY), 'mcp/x.yaml', undefined, {});
     expect(sentence).toContain('mcp/x.yaml');
+    expect(sentence).toBe('A program or address in mcp/x.yaml could not be shown safely; see the file.');
     expect(sentence).not.toContain(FAKE_KEY);
   });
 
@@ -51,7 +53,7 @@ describe('what an owner reads of a hold passes the kernel’s own masking first'
       undefined,
       {},
     );
-    expect(sentence).toBe('This edit could not be judged, so it waits for the owner.');
+    expect(sentence).toBe('This change could not be checked, so it waits for the owner.');
   });
 
   test('a def with no rule says nothing', () => {
