@@ -147,6 +147,11 @@ describe('the lines Asks draws', () => {
     expect(lines).toHaveLength(HOME_REQUEST_CAP + 1);
     expect(lines.at(-1)?.title).toBe('3 more requests wait for you');
   });
+
+  it('says "1 more request waits for you" for a single one over the cap', () => {
+    const lines = homeRequestLines(Array.from({ length: 5 }, (_, at) => card(String(at + 1))));
+    expect(lines.at(-1)?.title).toBe('1 more request waits for you');
+  });
 });
 
 describe('the panel (Agenda off)', () => {

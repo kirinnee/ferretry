@@ -9,7 +9,12 @@ import { useState } from 'react';
 import type { RepoFilesApproved } from '../../contract/index.ts';
 import { PlainFailureText } from './server-row.tsx';
 import { type McpClient, readRepoFiles } from '../lib/client.ts';
-import { repoFilesApprovedWords, repoFilesApproveLabel, repoFilesNeedsYou } from '../lib/repo-files-model.ts';
+import {
+  repoFilesApprovedWords,
+  repoFilesApproveLabel,
+  repoFilesCountWords,
+  repoFilesNeedsYou,
+} from '../lib/repo-files-model.ts';
 import { useRepoFilesApprove } from '../lib/use-repo-files-approve.ts';
 import { RepoFilesReview } from './repo-files-review.tsx';
 
@@ -70,9 +75,7 @@ export function RepoFilesBanner({
           onClick={() => setOpen(!open)}
           type="button"
         >
-          {open
-            ? 'Hide what they run'
-            : `Review ${read.entries.length} ${read.entries.length === 1 ? 'item' : 'items'}…`}
+          {open ? 'Hide what they run' : `Review ${repoFilesCountWords(read.entries)}…`}
         </button>
       )}
       {open ? (
@@ -91,7 +94,7 @@ export function RepoFilesBanner({
                 type="button"
                 variant="primary"
               >
-                {repoFilesApproveLabel(read.entries.length)}
+                {repoFilesApproveLabel(read.entries)}
               </Button>
             </div>
           ) : null}

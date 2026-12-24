@@ -230,8 +230,8 @@ A ferret may read only its own and its helpers' answer, as for every move route.
 offers no comparison, has no record for the ferret (launched before this, or its record could not be written),
 or cannot read it answers `{ current: true, reasons: [] }`: nothing to say, so no Restart is offered on it.
 
-**Info › Runtime › Instructions** says what the running process was told: which Ferretry sections of its
-appended system prompt it carries (the tools, the settings rules, the Notify rule, the Board rules, and each of Hypermedia, Pack mode, Agenda mode and
+**Info › Runtime › Instructions** says what the running process was told: which Ferretry sections its launch put into
+its instruction file (`CLAUDE.md`, `AGENTS.md`) it carries (the tools, the settings rules, the Notify rule, the Board rules, and each of Hypermedia, Pack mode, Agenda mode and
 Learning whose switch was on) with each one's size, its mode, and whether it may ask the owner a question.
 It reads `state.launchInstructions` (`SessionLaunchInstructionsSchema`), which the daemon records from the
 environment each pane is launched with — at every start, restart and revive — so a switch flipped since
@@ -365,7 +365,7 @@ profile (`selectedComponents`); instructions need no harness-specific form, so t
 
 ### Instructions that changed since the launch
 
-A harness reads its appended system prompt once, at launch, and neither Claude Code nor Codex can re-read
+A harness reads its instruction file (`CLAUDE.md`, `AGENTS.md`) once, at launch, and neither Claude Code nor Codex can re-read
 it mid-conversation. So a rule Ferretry tightens would otherwise reach a long-running ferret only when it
 restarted. The four sections every agent gets (the tools, the settings rules, the Notify rule and the Board rules
 ([board.md](board.md#the-board-rules)), `ALWAYS_ON_SECTIONS` in `@ferretry/fleet`) depend on nothing but the binary's name. Each launch now records
@@ -412,9 +412,9 @@ thing that can apply something, and the daemon says WHICH in words. There are ex
 
 **Never a reason: Ferretry's own instructions.** A Ferretry build rewording its prompt, adding or dropping a section, or a
 switch the live note already delivers does NOT mark a ferret, and neither does the harness's `fixed-layer` (Ferretry's
-tools and words): after an update of Ferretry no ferret shows the mark. The always-on sections still reach a running
-ferret live (the instructions-updated note above); the per-ferret ones (Hypermedia, Pack mode, Agenda mode, Learning)
-reach it at its next restart for any reason, and **Info › Runtime › Settings** still says "Running with older settings —
+tools and words): after an update of Ferretry no ferret shows the mark. No live note is made in 5.0 (`InstructionRefresh` is
+defined and nothing constructs it): every section, the always-on and the per-ferret ones (Hypermedia, Pack mode), reaches a
+running ferret at its next launch (Restart CLI) for any reason, and **Info › Runtime › Settings** still says "Running with older settings —
 Restart to apply" for every launch difference (it is a read on its own, not a mark).
 
 ### What "outdated" means
@@ -601,9 +601,14 @@ items and the messages it still owes a reply to. The **fixed layer** puts two mo
 
 Both are in the `fixed-layer` fingerprint, so a ferret launched before them reads as **Restart needed**. A Codex ferret
 gets the same two texts (written once, in `compaction-text.ts` of the Ferrets contract, with Board's lines added the same way) through Codex's own
-`-c compact_prompt=...`, which replaces Codex's summary prompt: it asks for the summary, asks it to keep the same things
-and ends it with the same re-read instructions. No hook is involved, so no `hooks.state` trust entry is needed. It is on
-the launch argv (`daemon/lib/compact-prompt.ts` in the Codex plugin), never in a settings entry.
+compaction prompt, which replaces Codex's summary prompt: it asks for the summary, asks it to keep the same things
+and ends it with the same re-read instructions. No hook is involved, so no `hooks.state` trust entry is needed. The
+text is a file in the ferret's own Codex home (`fy-compact-prompt.md`, written before every launch; `daemon/lib/compact-prompt.ts` in the
+Codex plugin). The command line only names it (`-c experimental_compact_prompt_file=...`) and carries no text of it, because everybody on
+the computer can read command lines and a search by name hits them. An empty `-c compact_prompt=""` stands beside it: Codex takes a text
+in any `config.toml`, the project's included, over a file, so without it a person's own prompt would now win where it never did.
+Codex does not start on a file that is missing, so a launch that does not find it leaves Codex's own prompt in charge and says so in the
+daemon's log. This text is in no fingerprint: a changed one reaches a running Codex ferret at its next launch and marks nothing.
 
 The model a relaunch asks for is the one the ferret is on: the CLI's own report when it is newer than the
 daemon's last decision (start, migration, or the previous relaunch) and names a model the login serves;
