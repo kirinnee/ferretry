@@ -108,6 +108,7 @@ export class ProvingPlaces {
           redials += 1;
           inner = undefined;
           leave('waiting');
+          socket.onWait?.();
           admit(held);
           const random = this.deps.random ?? Math.random;
           this.deps.after(Math.round(REFUSED_REDIAL_MS / 2 + (REFUSED_REDIAL_MS / 2) * random()), () => {
@@ -130,6 +131,11 @@ export class ProvingPlaces {
       held.waiting.push(() => {
         // Given up while it waited: its turn goes to the next one.
         if (state !== 'waiting') return;
+        if (socket.wanted?.() === false) {
+          leave('over');
+          socket.onClose?.(ABNORMAL_CLOSURE, 'no longer wanted');
+          return;
+        }
         try {
           begin();
         } catch (error) {
@@ -148,6 +154,8 @@ export class ProvingPlaces {
       onBinary: null,
       onClose: null,
       onDial: null,
+      onWait: null,
+      wanted: null,
       waiting: () => state === 'waiting',
       send: bytes => inner?.send(bytes),
       sendText: text => inner?.sendText(text),
