@@ -140,6 +140,7 @@ export {
   isCarrierOutage,
   type SocketListeners,
   type TransportSocket,
+  isCarrierDrop,
 } from './client/transport.ts';
 export type { View } from './surfaces/halves.ts';
 export type { GeneratedSurfaces, SurfaceEntry } from './surfaces/registry.ts';
