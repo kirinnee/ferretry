@@ -264,7 +264,14 @@ const makeStep9 = (v: Variant): StepDef => ({
     const fresh = await startFerret(ctx, { name: 'FreshAfterUpdate', prompt: `${newNonce()}\nRUN: true` });
     await sleep(8000);
     const panesWithFresh = allPanes(ctx.world.project, program);
-    const restarted = await ctx.world.api('POST', `/v1/ferrets/${id}/restart`, {});
+    // Restart CLI is a MOVE onto the ferret's own runtime (what the app's button sends): same route, same body, no forcing
+    const record = await ctx.world.api('GET', `/v1/ferrets/${id}`);
+    const ownRuntime = typeof record.json.runtime === 'string' ? record.json.runtime : '';
+    const restarted = await ctx.world.api('POST', `/v1/ferrets/${id}/move`, {
+      agent: ownRuntime,
+      allowContextDowngrade: false,
+      forceInflight: false,
+    });
     await sleep(12_000);
     const panesAfterRestart = allPanes(ctx.world.project, program);
     const after = ctx.model.of(id).filter(s => s.at > swapDone);
