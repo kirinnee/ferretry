@@ -2,7 +2,15 @@ import { describe, expect, it } from 'bun:test';
 import { interact, mount, must, settleUntil } from '@ferretry/app/testing';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { tidySettings } from '../../app/surfaces.tsx';
-import { confirmRows, confirmTitle, keptOnPurpose, LARGEST_SHOWN, leftAfter, planKey } from '../../app/tidy-model.ts';
+import {
+  confirmRows,
+  confirmTitle,
+  itemsWords,
+  keptOnPurpose,
+  LARGEST_SHOWN,
+  leftAfter,
+  planKey,
+} from '../../app/tidy-model.ts';
 import type { ScratchPlanView } from '../../contract/index.ts';
 
 const e = (name: string, bytes: number, kind: 'file' | 'directory' | 'symlink' = 'file') => ({ name, bytes, kind });
@@ -90,16 +98,30 @@ describe('the rows of the ask', () => {
 
 /** The page over a fake daemon: `GET /v1/gc` answers the CURRENT plan, `POST /v1/gc` empties the eligible ones. */
 const world = (first: ScratchPlanView[]) => {
-  const state = { plan: first, sweeps: 0, reads: 0, changeOnRead: undefined as undefined | (() => void) };
+  const state = {
+    plan: first,
+    sweeps: 0,
+    reads: 0,
+    changeOnRead: undefined as undefined | (() => void),
+    /** Holds the SECOND read of the list (the one at Delete) until released. */
+    holdRead: undefined as undefined | Promise<void>,
+    /** Holds the sweep once it is sent until released. */
+    holdSweep: undefined as undefined | Promise<void>,
+    /** The sweep goes through on the daemon, but its answer is lost. */
+    loseAnswer: false,
+  };
   const client = {
     call: async (key: string) => {
       if (key === 'GET /v1/gc') {
         state.reads += 1;
         if (state.reads === 2) state.changeOnRead?.();
-        return state.plan;
+        const answer = state.plan;
+        if (state.reads === 2) await state.holdRead;
+        return answer;
       }
       if (key === 'POST /v1/gc') {
         state.sweeps += 1;
+        await state.holdSweep;
         // As the daemon does: every direct child goes except a link and .git, which count as failures and stay.
         const going = state.plan.filter(p => p.eligible);
         let bytes = 0;
@@ -111,6 +133,7 @@ const world = (first: ScratchPlanView[]) => {
           bytes += p.entries.filter(x => !keptOnPurpose(x)).reduce((s, x) => s + x.bytes, 0);
           return stays.length === 0 ? [] : [ferret(p.ferret, p.name ?? p.ferret, stays)];
         });
+        if (state.loseAnswer) throw new Error('the connection dropped');
         return { ferrets: going.length, bytes, failures };
       }
       throw new Error(`unexpected ${key}`);
@@ -208,6 +231,93 @@ describe('"Clear now" asks first', () => {
     expect(left).toContain('a link, kept on purpose');
     expect(left).not.toContain('report.md');
     expect(body()).toContain('1 item(s) could not be removed.');
+    await m.unmount();
+  });
+
+  it('Keep or Escape while the list is being read AGAIN cancels: nothing is swept', async () => {
+    const w = world([ferret('f1', 'Kit', SEVEN)]);
+    let release: () => void = () => {};
+    w.state.holdRead = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const m = await mount(<w.Page />);
+    await settleUntil(() => body().includes('Can be cleared'), 'the page', interact);
+    await clearNow();
+    await settleUntil(() => document.querySelector('[data-tidy-ask]') !== null, 'the ask', interact);
+    await press('[data-tidy-delete]');
+    await settleUntil(() => w.state.reads === 2, 'the second read', interact);
+    await press('[data-tidy-keep]');
+    await settleUntil(() => document.querySelector('[data-tidy-ask]') === null, 'the ask closed', interact);
+    release();
+    await interact(async () => {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    });
+    expect(w.state.sweeps).toBe(0);
+    await m.unmount();
+  });
+
+  it('once the sweep is sent, Keep and Escape do nothing: the dialog stays and says it is deleting', async () => {
+    const w = world([ferret('f1', 'Kit', SEVEN)]);
+    let release: () => void = () => {};
+    w.state.holdSweep = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const m = await mount(<w.Page />);
+    await settleUntil(() => body().includes('Can be cleared'), 'the page', interact);
+    await clearNow();
+    await settleUntil(() => document.querySelector('[data-tidy-ask]') !== null, 'the ask', interact);
+    await press('[data-tidy-delete]');
+    await settleUntil(() => w.state.sweeps === 1, 'the sweep sent', interact);
+    await press('[data-tidy-keep]');
+    await interact(() => {
+      (document.activeElement ?? document.body).dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+      );
+    });
+    expect(document.querySelector('[data-tidy-ask]')).not.toBeNull();
+    expect(body()).toContain('Deleting…');
+    release();
+    await settleUntil(() => document.querySelector('[data-tidy-last]') !== null, 'the report', interact);
+    expect(document.querySelector('[data-tidy-ask]')).toBeNull();
+    expect(w.state.sweeps).toBe(1);
+    await m.unmount();
+  });
+
+  it('after a sweep whose answer was lost, the plan is read again and shown as it is now', async () => {
+    const w = world([ferret('f1', 'Kit', SEVEN)]);
+    w.state.loseAnswer = true;
+    const m = await mount(<w.Page />);
+    await settleUntil(() => body().includes('Can be cleared'), 'the page', interact);
+    await clearNow();
+    await settleUntil(() => document.querySelector('[data-tidy-ask]') !== null, 'the ask', interact);
+    await press('[data-tidy-delete]');
+    await settleUntil(() => body().includes('the connection dropped'), 'the error', interact);
+    // The sweep did go through on the daemon: the list now shown is the one read afterwards, not the one from before.
+    await settleUntil(() => body().includes('Nothing to clear right now.'), 'the list read again', interact);
+    expect(w.state.reads).toBe(3);
+    await m.unmount();
+  });
+});
+
+describe('what the ask counts', () => {
+  it('counts a folder as an item, not as a file', () => {
+    const [row] = confirmRows([ferret('f1', 'Kit', [e('node_modules', 5_000_000, 'directory')])]);
+    expect(row?.files).toBe(1);
+    expect(itemsWords(1)).toBe('1 item');
+    expect(itemsWords(2)).toBe('2 items');
+  });
+  it('leaves out a ferret with nothing to delete (only a link or .git), here and on the page', async () => {
+    const plan = [
+      ferret('f1', 'Kit', [e('shared', 0, 'symlink'), e('.git', 3)]),
+      ferret('f2', 'Ada', [e('report.md', 1_000)]),
+    ];
+    expect(confirmRows(plan).map(x => x.name)).toEqual(['Ada']);
+    const w = world([ferret('f1', 'Kit', [e('shared', 0, 'symlink')])]);
+    const m = await mount(<w.Page />);
+    await settleUntil(() => body().includes('Can be cleared'), 'the page', interact);
+    expect(body()).toContain('Nothing to clear right now.');
+    const button = [...document.querySelectorAll('button')].find(b => b.textContent === 'Clear now');
+    expect((button as HTMLButtonElement).disabled).toBe(true);
     await m.unmount();
   });
 });

@@ -7,7 +7,14 @@ import type { ScratchPlanView } from '../../contract/index.ts';
 import manifest from '../../manifest.ts';
 
 const plan: readonly ScratchPlanView[] = [
-  { ferret: 'a' as never, name: 'Ada', directory: '/x', bytes: 2_500_000, entries: [], eligible: true },
+  {
+    ferret: 'a' as never,
+    name: 'Ada',
+    directory: '/x',
+    bytes: 2_500_000,
+    entries: [{ name: 'out.log', bytes: 2_500_000, kind: 'file' }],
+    eligible: true,
+  },
   { ferret: 'b' as never, directory: '/y', bytes: 10, entries: [], eligible: false, reason: 'not stopped' },
 ];
 

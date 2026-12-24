@@ -25,6 +25,9 @@ export function tidySettings(client: PluginClient) {
       undefined,
     );
     const busy = useRef(false);
+    // Which ask is open (a number per ask) and whether its sweep has been SENT: Keep and Escape cancel until then, never after.
+    const open = useRef(0);
+    const sent = useRef(false);
 
     const read = useCallback(async (): Promise<readonly ScratchPlanView[] | undefined> => {
       try {
@@ -43,17 +46,27 @@ export function tidySettings(client: PluginClient) {
       if (plan === undefined) return;
       setNotice(undefined);
       setLast(undefined);
+      open.current += 1;
+      sent.current = false;
       setAsking({ rows: confirmRows(plan), key: planKey(plan) });
     }, [plan]);
 
-    const keep = useCallback(() => setAsking(undefined), []);
+    const keep = useCallback(() => {
+      // Once the sweep is sent nothing here can take it back: the dialog stays, saying it is deleting.
+      if (sent.current) return;
+      open.current += 1; // the ask is no longer the open one: a delete still reading the list stops before it sweeps
+      setAsking(undefined);
+    }, []);
 
     const del = useCallback(async () => {
       if (asking === undefined || busy.current) return;
       busy.current = true;
       setSweeping(true);
+      const mine = open.current;
       try {
         const again = await api.scratchPlan();
+        // Keep or Escape during that read cancelled this ask: sweep nothing.
+        if (open.current !== mine) return;
         if (planKey(again) !== asking.key) {
           // Not the list that was shown: delete nothing, show the new one.
           setPlan(again);
@@ -61,15 +74,19 @@ export function tidySettings(client: PluginClient) {
           setAsking(undefined);
           return;
         }
+        sent.current = true;
         const sweep = await api.sweep({ body: { force: true } });
         setAsking(undefined);
         const after = await read();
         setLast({ sweep, left: after === undefined ? [] : leftAfter(asking.rows, after) });
       } catch (cause) {
         setAsking(undefined);
+        // A sweep that was lost may still have gone through: show what is there now, never the list from before.
+        if (sent.current) await read();
         setError(messageOf(cause));
       } finally {
         busy.current = false;
+        sent.current = false;
         setSweeping(false);
       }
     }, [asking, read]);

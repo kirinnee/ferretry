@@ -21,14 +21,14 @@ const whyKept = (entry: ScratchEntry): string =>
     ? 'a link, kept on purpose (Ferretry never deletes a link)'
     : 'kept on purpose (Ferretry never deletes .git)';
 
-export const eligibleOf = (plan: readonly ScratchPlanView[]): readonly Eligible[] =>
+const eligibleOf = (plan: readonly ScratchPlanView[]): readonly Eligible[] =>
   plan.filter((each): each is Eligible => each.eligible);
 
 export interface ConfirmRow {
   readonly ferret: string;
   readonly name: string;
   readonly directory: string;
-  /** How many files the sweep will delete here (links and `.git` are not among them). */
+  /** How many items (files and folders) the sweep will delete here (links and `.git` are not among them). */
   readonly files: number;
   readonly bytes: number;
   /** The largest names, biggest first. */
@@ -43,20 +43,24 @@ export interface ConfirmRow {
 
 const bySize = (a: ScratchEntry, b: ScratchEntry): number => b.bytes - a.bytes || a.name.localeCompare(b.name);
 
+/** The ferrets the sweep takes something from: one with nothing to delete (only a link or .git) is left out. */
 export const confirmRows = (plan: readonly ScratchPlanView[]): readonly ConfirmRow[] =>
-  eligibleOf(plan).map(each => {
+  eligibleOf(plan).flatMap(each => {
     const going = each.entries.filter(entry => !keptOnPurpose(entry)).sort(bySize);
-    return {
-      ferret: each.ferret,
-      name: each.name ?? each.ferret,
-      directory: each.directory,
-      files: going.length,
-      bytes: going.reduce((sum, entry) => sum + entry.bytes, 0),
-      largest: going.slice(0, LARGEST_SHOWN),
-      names: going.map(entry => entry.name),
-      more: Math.max(0, going.length - LARGEST_SHOWN),
-      kept: each.entries.filter(keptOnPurpose).map(entry => ({ name: entry.name, why: whyKept(entry) })),
-    };
+    if (going.length === 0) return [];
+    return [
+      {
+        ferret: each.ferret,
+        name: each.name ?? each.ferret,
+        directory: each.directory,
+        files: going.length,
+        bytes: going.reduce((sum, entry) => sum + entry.bytes, 0),
+        largest: going.slice(0, LARGEST_SHOWN),
+        names: going.map(entry => entry.name),
+        more: Math.max(0, going.length - LARGEST_SHOWN),
+        kept: each.entries.filter(keptOnPurpose).map(entry => ({ name: entry.name, why: whyKept(entry) })),
+      },
+    ];
   });
 
 const plural = (count: number, one: string, many: string): string => (count === 1 ? one : many);
@@ -64,7 +68,8 @@ const plural = (count: number, one: string, many: string): string => (count === 
 export const confirmTitle = (rows: readonly ConfirmRow[]): string =>
   `Delete the files of ${rows.length} stopped ${plural(rows.length, 'ferret', 'ferrets')}?`;
 
-export const filesWords = (files: number): string => `${files} ${plural(files, 'file', 'files')}`;
+/** A folder is not a file: what goes is counted as items. */
+export const itemsWords = (items: number): string => `${items} ${plural(items, 'item', 'items')}`;
 
 /** What the eligible part of a plan IS, as one string: equal strings are the same list. */
 export const planKey = (plan: readonly ScratchPlanView[]): string =>

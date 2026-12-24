@@ -1,7 +1,7 @@
 import { Button, Dialog } from '@ferretry/app/ui';
 import { type ReactNode, useEffect, useRef } from 'react';
 import type { ScratchPlanView, ScratchSweepView } from '../contract/index.ts';
-import { type ConfirmRow, confirmTitle, EMPTY_NOTE, eligibleOf, filesWords, type Left } from './tidy-model.ts';
+import { type ConfirmRow, confirmRows, confirmTitle, EMPTY_NOTE, itemsWords, type Left } from './tidy-model.ts';
 
 /** Compact byte counts, as `fy gc` prints them. */
 export function humanBytes(bytes: number): string {
@@ -114,7 +114,7 @@ function ClearAsk({
               <span className="text-ui font-semibold text-fg">{row.name}</span>
               <span className="mono break-all text-meta text-muted">{row.directory}</span>
               <span className="text-meta text-fg">
-                {filesWords(row.files)}, {humanBytes(row.bytes)}
+                {itemsWords(row.files)}, {humanBytes(row.bytes)}
               </span>
               {row.largest.length === 0 ? null : (
                 <ul className="m-0 grid list-none gap-0.5 p-0 text-meta text-muted">
@@ -145,7 +145,8 @@ function ClearAsk({
 
 /** Settings › Tidy: what the daemon would clear of stopped ferrets' files, and a button that asks first. */
 export function TidyView({ plan, error, sweeping, last, notice, asking, onAsk, onKeep, onDelete }: TidyViewProps) {
-  const eligible = plan === undefined ? [] : eligibleOf(plan);
+  // What a press would take something from: a ferret holding only a link or .git has nothing to delete and is not counted.
+  const eligible = plan === undefined ? [] : confirmRows(plan);
   const total = eligible.reduce((sum, each) => sum + each.bytes, 0);
   return (
     <section aria-labelledby="tidy-heading" className="flex min-w-0 flex-col" data-tidy>
