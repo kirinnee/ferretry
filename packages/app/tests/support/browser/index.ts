@@ -4,6 +4,8 @@
  * Chromium per test process (see `chromium.ts`): a copy per plugin would bring back the first-launch race.
  */
 export { sharedChromium } from './chromium.ts';
+/** What a hostile face tries to draw, one row per door: the same rows the proof runs in three browsers. */
+export { type Payload, payloads as hostileFaceMarkup } from '../../face-proof/doors.ts';
 export { type ReleaseKey, releaseKey, run, type SignedReleaseOptions, signedRelease } from './signed-release.ts';
 export { type WaitForOptions, waitFor } from './wait-for.ts';
 
