@@ -788,7 +788,10 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
           }
         : await found.login(login, harness);
     },
-    launchParts: () => hooks.contributions(LaunchParts).map(contribution => contribution.item),
+    launchParts: () => [
+      ...hooks.contributions(LaunchParts).map(contribution => contribution.item),
+      ...(late.ownKill === undefined ? [] : [late.ownKill]),
+    ],
     daemonPath: () => kernel.hostFacts.launchGuard().searchPath,
     launchFailed: (step, errorClass) => log.warn('a launch failed', { step, error: errorClass }),
     // The kind that HOLDS the login answers (`LoginKind.holds`): no kind trial, no caught throw. Each failure is a

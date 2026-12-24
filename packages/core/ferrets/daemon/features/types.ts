@@ -29,7 +29,7 @@ import type { FerretsService } from '../lib/ferrets/service.ts';
 import type { ReservationStore } from '../lib/ferrets/reservations.ts';
 import type { StartGate } from '../lib/ferrets/start-gate.ts';
 import type { StartLine } from '../lib/ferrets/start-line.ts';
-import type { OutdatedReason } from '../../contract/index.ts';
+import type { LaunchPartSource, OutdatedReason } from '../../contract/index.ts';
 import type { FerretRegistry } from '../lib/registry/registry.ts';
 import type { StateHomeLaunchReach } from '../lib/route-security/state-home.ts';
 import type { RelocationFence } from './relocation-source.feature.ts';
@@ -92,6 +92,8 @@ export interface LateBindings {
   ferretChanged?: (payload: FerretChangedPayload) => void;
   /** The `ferret_settings` tool (the ferret-settings feature). */
   settingsTool?: ToolHandler;
+  /** Ferretry's own pkill and killall as a launch part every ferret gets (the own-kill feature). */
+  ownKill?: LaunchPartSource;
 }
 
 type Daemon = DaemonContext<typeof manifest>;

@@ -345,6 +345,51 @@ and the Warden's, the board's and loops' starts are **never** put in line either
 `depth_exceeded` are still refusals. The plan this was cut from, and what v1 left out, is
 [design/ferret-capacity.md](design/ferret-capacity.md).
 
+## pkill and killall
+
+A ferret that cleans up with `pkill -f nothing` used to end other ferrets' processes: the real `pkill` judges the whole
+computer. Every ferret now finds Ferretry's own `pkill` and `killall` first. They ask the real `pgrep` which processes match,
+look at **each match's own cgroup**, and send the signal only to those in **this ferret's own slice**
+(`ferretry_fleet-<escaped id>.slice`, compared as one whole path step, so ferret `a1` is not `a10`). Who the ferret is comes from
+the script's own cgroup, never from an environment variable. What it leaves, it says:
+
+> Sent TERM to 2 of yours. Left 19 that are not yours: 17 belong to other ferrets, 2 are not a ferret's. If one of them really
+> has to end, name its number to the person and ask.
+
+"Sent" is not "ended": a signal can be ignored, and the real `pkill` does not wait either. The exit code is 0 only when a signal
+went out, none failed and nothing was left; with no match it is silent and 1, like the real one (`killall` says
+`<name>: no process found`, silent with `-q`).
+
+**How they come first.** Two small `sh` files in one folder inside the state home (`state/agent-homes/own-kill`, never on the daemon's
+own `PATH`), written by Ferrets only when their text changed, and put first on every pane's `PATH` by a launch part. For
+Claude a `SessionStart` hook also appends two shell functions (`function pkill { …; }`, written that way because an alias of
+the person's breaks the other form) to the environment file Claude names (`CLAUDE_ENV_FILE`), changing no `PATH`: a person's own
+direnv helper compares `PATH` with its cache and would reload before every command. Only our own folder and that one per-session file are written; the
+person's `.zshrc`, `.bashrc`, `.profile`, `.envrc`, `~/.claude` and `~/.codex` are never touched.
+
+**Never sent a signal, although own:** the script, its helpers and the shells above it (neither counted nor said); the harness,
+found from its **group** (the oldest process of the ferret's harness scope, whatever started the script: a terminal, a
+background job) and what the harness runs for itself (every direct child of the harness that is not a shell, and all below it:
+MCP servers, `fy mcp serve`); every `tmux: server`; this home's daemon (by number and start time). These are said once as
+"Left 1 that keeps this ferret running."
+
+**Options.** An exact list, everything else (a shortened long option included) is refused by name and nothing is sent: for
+`pkill` `-f -x -i -u -U -g -G -P -t -s -r`, their long forms, `--`, one pattern and a signal (`-9`, `-TERM`, `-SIGTERM`,
+`--signal`); for `killall` `-q -r -e -I -u -s --` and a signal. `-v`, `--inverse`, `--cgroup`, `--ns`, `-c`, `-l`, `-a`, `-d`,
+`-n` and `-o` are refused: they turn the choice round, change what `pgrep` prints, or pick "the newest of all". A `pgrep` line
+that is not digits only refuses everything. Signals are the usual names and numbers up to 99.
+
+**With limits off, on a Mac, without Terminals:** there is no slice, so nothing is sent and it says so.
+
+**What it does not stop** (it stops accidents, not intent): `/usr/bin/pkill` by its path, `sudo`, plain `kill`,
+`kill $(pgrep …)`, `systemctl`, `tmux kill-server`, docker. A second command of the same ferret that only _mentions_ a word
+(`bash -c` holds the whole command text, so `pkill -f vite` matches another own `bash -c "…vite…"`) is own and is sent the
+signal. A program in the ferret's own `tmux new -d` may sit outside the slice and is left, called "not a ferret's". On a computer where
+`claude` comes through a Nix wrapper that puts another `procps` first, a new shell (`bash -c`, a script file, `xargs`, `timeout`,
+`command pkill`, `env pkill`) takes the real one, because a shell function is not inherited; the same after `direnv` or
+`nix develop`. Codex: the pane's `PATH` carries ours only where the launch pins it; elsewhere a person's own shell file that
+rebuilds `PATH` wins.
+
 ## Declared gaps
 
 - A kill is attributed to a ferret from the kernel's counters on the fleet slice and its scopes; when several
