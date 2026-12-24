@@ -86,18 +86,17 @@ describe('usage#0 the running line fits in two lines in every state', () => {
 
   it('says the same true thing in every state, the cost never 0 when unknown', () => {
     expect(line(counts(0, 1, 0, 0), 120_000)).toBe('1 ferret running, started before this period. ~$0.12 so far.');
-    expect(line(counts(2, 0, 0, 0), 120_000)).toBe('2 ferrets running, both in the numbers below. ~$0.12 so far.');
+    // never "in the numbers below" (the boxes lag the line by up to a minute); a ferret that is in them says only that they follow
+    expect(line(counts(2, 0, 0, 0), 120_000)).toBe(
+      '2 ferrets running, ~$0.12 so far. The numbers below follow within a minute.',
+    );
     expect(line(counts(0, 0, 0, 1), null)).toBe('1 ferret running, not counted yet. Cost not known yet.');
     // two or more with none counted: "none counted yet" (not "both" / "all not counted yet", which read crooked)
     expect(line(counts(0, 0, 0, 3), null)).toBe('3 ferrets running, none counted yet. Cost not known yet.');
     expect(line(counts(40, 30, 10, 19), 1_234_560_000, true)).toBe(
-      '99 ferrets running: 40 in the numbers, 59 not yet. At least ~$1,234.56 so far.',
+      '99 ferrets running, 59 not in the numbers. At least ~$1,234.56 so far.',
     );
-    expect(line(counts(1, 0, 0, 1), 9_990_000)).toBe(
-      '2 ferrets running: 1 in the numbers below, 1 not counted yet. ~$9.99 so far.',
-    );
-    expect(line(counts(1, 0, 0, 1), 10_000_000)).toBe(
-      '2 ferrets running: 1 in the numbers below, 1 not counted yet. ~$10.00 so far.',
-    );
+    expect(line(counts(1, 0, 0, 1), 9_990_000)).toBe('2 ferrets running, 1 not counted yet. ~$9.99 so far.');
+    expect(line(counts(1, 0, 0, 1), 10_000_000)).toBe('2 ferrets running, 1 not counted yet. ~$10.00 so far.');
   });
 });
