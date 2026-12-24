@@ -399,9 +399,9 @@ if (ROWS.includes('k3')) {
   out('  files in ' + dir);
 }
 
-// ================= k4: Claude's OWN default mode reached from the pane (Shift+Tab), where the tip line / plain dialog may appear
+// ================= k4: Claude's OWN default ("manual") mode reached from the pane (Shift+Tab), one fresh ferret per prompt
 if (ROWS.includes('k4')) {
-  out('\n=== K4: cycle the mode in the pane with Shift+Tab, then capture the Bash question by prompt, widths 45 and 100');
+  out('\n=== K4: Shift+Tab to the manual mode, then the Bash question by prompt, widths 45 and 100; a fresh ferret for each prompt');
   await settle();
   await setWarden(false);
   await setHarness('auto');
@@ -409,21 +409,12 @@ if (ROWS.includes('k4')) {
   writeFileSync(join(PROJ, '.claude', 'settings.json'), JSON.stringify({}));
   const dir = join(process.env.UT_ROOT ?? '.', 'perm-card'); mkdirSync(dir, { recursive: true });
   const scrub = (s: string): string => [PROJ, process.env.UT_ROOT ?? '@@', USER_HOME, HOME].filter(x => x.length > 3).reduce((acc, p) => acc.split(p).join('/work/project'), s).replace(/\/home\/[a-z0-9_-]+/g, '/home/user');
-  const id = await startCC('K4', 'MK-idle hello');
-  out('  ferret ' + id + '; reply: ' + await waitReply(id, 'MK-idle', 60));
-  const p0 = paneOf(id);
-  if (p0 !== undefined) Bun.spawnSync(['tmux', '-S', p0.sock, 'resize-window', '-t', p0.target, '-x', '100', '-y', '50']);
-  await sleep(2500);
-  const foot = (): string => shot(paneOf(id)).split('\n').map(l => l.trimEnd()).filter(l => l !== '').slice(-3).join(' / ').replace(/\s+/g, ' ');
-  out('  footer at start: ' + foot());
-  let defaultSeen = false;
-  for (let i = 1; i <= 8 && !defaultSeen; i++) {
-    keyPane(id, 'BTab'); await sleep(1800);
-    const fo = foot(); out('  after Shift+Tab x' + i + ': ' + fo.slice(0, 220));
-    defaultSeen = !/auto mode on|accept edits on|plan mode on|bypass permissions on|auto-accept/i.test(fo);
-  }
-  out('  default-looking footer reached: ' + defaultSeen);
-  for (const [pname, prompt] of [['short', 'PERMS MK-a'], ['two', 'PERMT MK-b'], ['long', 'PERML MK-c'], ['blank', 'PERME MK-d']] as const) {
+  for (const [pname, prompt] of [['short', 'PERMS MK-a'], ['two', 'PERMT MK-b'], ['long', 'PERML MK-c'], ['blank', 'PERME MK-d'], ['desc', 'PERMD MK-e']] as const) {
+    const id = await startCC('K4-' + pname, 'MK-idle hello');
+    const rp = await waitReply(id, 'MK-idle', 60);
+    keyPane(id, 'BTab'); await sleep(2500);
+    const foot = shot(paneOf(id)).split('\n').map(l => l.trimEnd()).filter(l => l !== '').slice(-1).join(' ').replace(/\s+/g, ' ');
+    out('  [' + pname + '] first reply ' + rp + '; footer after one Shift+Tab: ' + foot.slice(0, 120));
     out('  ' + send(id, prompt));
     let seen = false;
     for (let i = 0; i < 25 && !seen; i++) { await sleep(2000); seen = /Do you want to|proceed\?|1\. Yes|Yes, and/i.test(shot(paneOf(id))); }
@@ -433,9 +424,9 @@ if (ROWS.includes('k4')) {
       await sleep(3500);
       const raw = p === undefined ? '' : Bun.spawnSync(['tmux', '-S', p.sock, 'capture-pane', '-p', '-t', p.target], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString();
       writeFileSync(join(dir, 'default-' + pname + '-' + w + 'col.txt'), scrub(raw));
-      if (w === 100) out('  [default ' + pname + '] question seen=' + seen + '; tip line=' + /Tip: auto mode/i.test(raw) + '; auto row=' + /switch to auto mode/i.test(raw) + '; plain=' + /requires approval/i.test(raw) + '; rows: ' + raw.split('\n').filter(l => /^\s*[1-4]\. /.test(l)).map(l => l.trim()).join(' | '));
+      if (w === 100) out('  [default ' + pname + '] question seen=' + seen + '; Tip line=' + /Tip: auto mode/i.test(raw) + '; auto row=' + /switch to auto mode/i.test(raw) + '; rows: ' + raw.split('\n').filter(l => /^\s*[1-4]\. /.test(l)).map(l => l.trim()).join(' | ').slice(0, 300));
     }
-    keyPane(id, 'Escape'); await sleep(3000);
+    keyPane(id, '4'); await sleep(1500);
   }
   await setHarness('skip');
   await setWarden(true);
