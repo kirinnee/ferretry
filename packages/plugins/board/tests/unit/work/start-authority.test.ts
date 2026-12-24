@@ -115,7 +115,12 @@ describe('a plan approved by a limited device stays unstarted when the lead move
     const move = (actor: unknown) => ({ actor, type: 'staged', to: 'work' });
     // The newest events read are only moves and notes: the yes itself fell off.
     expect(yesIsFromLimitedDevice(stands(move(FERRET)))).toBe(true);
-    expect(startAuthorityRefusal(stands(move(FERRET)))).toStartWith(NOT_STARTED_BY_ITSELF);
+    // Its own words: the record of who approved is too old to be read, and the owner's way out is the same.
+    const refusal = startAuthorityRefusal(stands(move(FERRET)));
+    expect(refusal).toStartWith(
+      'the record of who approved its plan is too old to be read here: it does not start by itself. The owner starts it',
+    );
+    expect(refusal).not.toContain('approved or moved from a device');
     expect(startAuthorityRefusal(stands(move(FERRET), move(OWNER)))).toBeUndefined();
     // A plan the lead approved, or one that needed no yes, is not held.
     for (const via of ['lead', 'none']) {
@@ -135,6 +140,18 @@ describe('a plan approved by a limited device stays unstarted when the lead move
     expect(yesIsFromLimitedDevice(historyAt(1, move(OWNER), yes, move(OWNER)))).toBe(false);
     // "More rounds" on a stopped task is the owner's move into work again, so it counts like any other.
     expect(yesIsFromLimitedDevice(historyAt(1, yes, move(DAEMON), move(OWNER)))).toBe(false);
+  });
+
+  test('the owner starting a ferret on the task (an assignment by the owner) lifts the hold too; a lead assigning it, or a limited device, does not', () => {
+    const yes = { actor: LIMITED, type: 'spec-approved', version: 1 };
+    const assign = (actor: unknown, extra: object = {}) => ({ actor, type: 'assigned', to: 'lanie-1', ...extra });
+    expect(yesIsFromLimitedDevice(historyAt(1, yes, assign(OWNER)))).toBe(false);
+    expect(yesIsFromLimitedDevice(historyAt(1, yes, assign({ kind: 'owner', via: 'admin-token' })))).toBe(false);
+    expect(yesIsFromLimitedDevice(historyAt(1, yes, assign(FERRET)))).toBe(true);
+    expect(yesIsFromLimitedDevice(historyAt(1, yes, assign(LIMITED)))).toBe(true);
+    // An assignment before the yes does not count, and neither does one that only hands a task down.
+    expect(yesIsFromLimitedDevice(historyAt(1, assign(OWNER), yes))).toBe(true);
+    expect(yesIsFromLimitedDevice(historyAt(1, yes, assign(OWNER, { handedDown: true })))).toBe(true);
   });
 
   test('the check the lead’s words use says the same: true for the limited yes of the version that stands, false for the others', () => {
