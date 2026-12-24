@@ -5,11 +5,11 @@ import { join } from 'node:path';
 import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
 /**
- * THE SIDE-QUESTION RULE IS TRUE, end to end and offline: a question the owner asks beside the work ends as ONE item he can
+ * THE ONE-ITEM RULE IS TRUE, end to end and offline: a question the owner asks beside the work ends as ONE item they can
  * acknowledge (a Got it), a long answer sits on a page of the topic, and the item says it in a sentence or two. The commands below
- * are the ones `core/asks/instructions/asks.md` ("A question he asks beside the work") names, run by the real `fy` against a real
+ * are the ones `core/asks/instructions/asks.md` ("The owner reads only the agenda", "Items") names, run by the real `fy` against a real
  * `fyd` as a made-up ferret: `fy agenda add --file` (type: got-it, on its topic), `fy agenda show <id> --yaml` and
- * `fy agenda put <id> --file f --still-true …` with the answer in `where`, and `fy agenda add -k info` when no topic fits.
+ * `fy agenda put <id> --file f --still-true …` with the answer in `where`, and `fy agenda add -k info --title … --premise … --context … "<answer>"` when no topic fits.
  */
 
 setDefaultTimeout(180_000);
@@ -62,12 +62,23 @@ const idOf = (out: string): string => /\b(A[1-9][0-9]*)\b/u.exec(out)?.[1] ?? ''
 describe('a question beside the work, with the real CLI and a real daemon', () => {
   it('names the commands the section promises, and no command that is gone', async () => {
     const rule = await readFile(ASKS_RULE, 'utf8');
-    const section = rule.slice(rule.indexOf('## A question he asks beside the work'), rule.indexOf('## Never stale'));
+    const section = rule.slice(rule.indexOf('## The owner reads only the agenda'), rule.indexOf('## Items'));
     expect(section.length).toBeGreaterThan(0);
-    for (const word of ['put', 'type: got-it', 'where', 'fy agenda add -k info', 'page', 'A question keeps its item'])
+    for (const word of [
+      'Split it into its wishes',
+      '`fy agenda all`',
+      '`fy agenda show <id> --yaml`',
+      'Every such message gets an item they can press Got it on',
+      'ONE item',
+      'An answer about an open item goes into that item (`where`)',
+      '`fy agenda add -k info --title "<what>" --premise "<header>" --context "<header>" "<answer>"`',
+      'Only "thanks" or "ok" gets none',
+    ])
       expect(section).toContain(word);
     for (const gone of ['patch', 'topic agenda new', 'topic agenda put', 'whereWeAre'])
       expect(section).not.toContain(gone);
+    // The next step on an item they answered is the same `put` (Items), and a value they type into a form goes to its target.
+    expect(rule).toContain('The next step is the next round of the same item (`put`), also after they answered.');
   });
 
   it('ends as an item he can acknowledge, answered by put with the answer in where, the long part on a page of the topic', async () => {
@@ -165,7 +176,7 @@ describe('a question beside the work, with the real CLI and a real daemon', () =
       'Which port the relay uses',
       '--premise',
       'He asked beside the work which port.',
-      '-c',
+      '--context',
       'The relay listens on the port its config names.',
       'It is the port its config names.',
       '--json',
@@ -230,7 +241,7 @@ describe('a question beside the work, with the real CLI and a real daemon', () =
       'Where the relay port is set',
       '--premise',
       'He asked a third time which port the relay uses.',
-      '-c',
+      '--context',
       'The port is set in the config.',
       'It is set in the config.',
     ]);

@@ -6,11 +6,12 @@ import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
 /**
  * THE STEPS THE BOARD INSTRUCTION GIVES A LEAD ARE TRUE, end to end and offline: each command it names is run once by the real
- * `fy` against a real `fyd` on a made-up task, spelled as the paragraph spells it (`instructions/board.md`, "The steps, for a
- * lead"). A command may stop at its own first refusal (a round needs a builder that can start, a watch waits for the owner's
- * yes); what is proved is that the words parse and reach the right check, never a usage error. Then the same
- * daemon with Loops switched off: Board's own commands still work, and the Loops ones say Loops is off, which is why the
- * paragraph names no `round` or `watch` command.
+ * `fy` against a real `fyd` on a made-up task, spelled as the text spells it (`instructions/board.md`, "Board: the work behind
+ * the agenda" and "From a wish to work"): `fy board`, `task show --yaml`, `task patch`, `task stage`, `task depend`/`block`,
+ * `task triage`, `task spec`, the flags `--parent`, `--approval` and `--private`, and `fy signal done`. A command may stop at
+ * its own first refusal (a round needs a builder that can start, a watch waits for the owner's yes); what is proved is that
+ * the words parse and reach the right check, never a usage error. Then the same daemon with Loops switched off: Board's own
+ * commands still work, and the Loops ones say Loops is off, which is why the text names no `round` or `watch` command.
  */
 
 setDefaultTimeout(180_000);
@@ -53,7 +54,7 @@ async function steps(daemon: RealDaemon, loops: boolean): Promise<string[]> {
   expect(made.code, made.err).toBe(0);
   const id = (made.json as { task: { id: string } }).task.id;
 
-  // Triage, as the paragraph spells it: all clear; a no with its discovery; a no on noBlockingUnknowns with its blocking assumption.
+  // Triage, as the text spells it: all clear; a no with its discovery; a no on noBlockingUnknowns with its blocking assumption.
   const triaged = await fy('owner', [
     'task',
     'triage',
@@ -88,7 +89,7 @@ async function steps(daemon: RealDaemon, loops: boolean): Promise<string[]> {
     'the vendor API limit',
   ]);
   expect(unknown.code, unknown.err).toBe(0);
-  // The old spelling the paragraph does NOT use: a no alone is refused (a partly clear task needs discovery).
+  // The old spelling the text does NOT use: a no alone is refused (a partly clear task needs discovery).
   const alone = await fy('owner', [
     'task',
     'triage',
@@ -121,6 +122,51 @@ async function steps(daemon: RealDaemon, loops: boolean): Promise<string[]> {
   );
   const spec = await fy('owner', ['task', 'spec', id, '--file', file]);
   expect(spec.code, spec.err).toBe(0);
+
+  // The rest of the words the text gives a lead (`## Board: the work behind the agenda`): read the board, read the task whole, rewrite its
+  // stale parts and write the document back, wait on another task, block one, make a child under your own task, ask on the owner's yes, keep a
+  // task private, and record the result. Each is spelled as the text spells it; what is proved is that it parses and reaches its check.
+  const parses = (ran: { err: string; out: string }) => expect(ran.err + ran.out).not.toMatch(USAGE);
+  const board = await fy('fx-lead', ['board']);
+  parses(board);
+  const shown = await fy('owner', ['task', 'show', id, '--yaml']);
+  expect(shown.code, shown.err).toBe(0);
+  const patchFile = join(scratch, 'f.yaml');
+  await writeFile(patchFile, shown.out);
+  const patched = await fy('owner', ['task', 'patch', id, '--file', patchFile]);
+  parses(patched);
+  const second = await fy('owner', [
+    'task',
+    'new',
+    'Badge size',
+    '--kind',
+    'chore',
+    '--ask',
+    'Make the badge round.',
+    '--ask-source',
+    'https://example.test/chat/2',
+    '--assignee',
+    'fx-lead',
+    '--json',
+  ]);
+  expect(second.code, second.err).toBe(0);
+  const otherId = (second.json as { task: { id: string } }).task.id;
+  parses(await fy('owner', ['task', 'depend', id, otherId]));
+  parses(await fy('owner', ['task', 'block', id, 'waiting on the vendor']));
+  const child = [
+    'task',
+    'new',
+    'Badge border',
+    '--kind',
+    'chore',
+    '--ask',
+    'Add a border.',
+    '--ask-source',
+    'https://example.test/chat/3',
+  ];
+  parses(await fy('fx-lead', [...child, '--parent', id]));
+  parses(await fy('fx-lead', [...child, '--approval', 'A1']));
+  parses(await fy('fx-lead', [...child, '--private']));
 
   // Rounds and a watch: the words must parse and reach a check.
   const start = await fy('owner', [
@@ -156,16 +202,35 @@ async function steps(daemon: RealDaemon, loops: boolean): Promise<string[]> {
     expect(ran.err).not.toMatch(USAGE);
     if (!loops) expect(ran.err + ran.out).toMatch(/off|not (running|available)|turned off|does not have/iu);
   }
+  // The result is recorded last: a finished ferret is no longer asked to start a round or a watch.
+  parses(await fy('fx-lead', ['signal', 'done', 'badge colour done']));
   return transcript;
 }
 
 describe('the steps of the Board instruction, with the real CLI and a real daemon', () => {
-  it('names the commands the paragraph promises', async () => {
+  it('names the commands the text promises', async () => {
     const rule = await readFile(BOARD_RULE, 'utf8');
-    const paragraph = rule.trim().split('\n\n').at(-1) ?? '';
-    expect(paragraph).toStartWith('The steps, for a lead.');
-    for (const word of ['fy task triage F12', 'fy task spec --template make', 'fy task spec F12 --file s.md'])
-      expect(paragraph).toContain(word);
+    const section = rule.slice(rule.indexOf('## From a wish to work'));
+    expect(section).toStartWith('## From a wish to work');
+    for (const word of [
+      'fy task triage F12',
+      'fy task stage F12 spec',
+      'fy task spec --template make',
+      'fy task spec F12 --file s.md',
+    ])
+      expect(section).toContain(word);
+    for (const word of [
+      '`fy board`',
+      '`--parent`',
+      '`--approval <item>`',
+      '`--private`',
+      '`fy task show <id> --yaml`',
+      '`fy task patch <id> --file f`',
+      '`fy task stage <id> <stage> --reason "<why>"`',
+      '`fy task depend`/`block`',
+      '`fy signal done`',
+    ])
+      expect(rule).toContain(word);
   });
 
   it('runs with Loops on', async () => {
