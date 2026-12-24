@@ -26,18 +26,6 @@ export const PACKS_CONFIG = defineConfig({
   schema: PacksFileSchema,
   axis: 'configure',
   loosens: packsLoosens,
-  // Two keys a file may name and nothing acts on: the money cap and the choice of who decides.
-  notes: written => {
-    const file = (written ?? {}) as { decision?: unknown; jev?: { usdPerDay?: unknown } };
-    return [
-      ...(file.jev?.usdPerDay === undefined
-        ? []
-        : [{ message: "jev.usdPerDay is not in effect: nothing reads it, so it does not cap Jev's daily spend.", fix: "It protects nothing yet: do not rely on it. Take the key out if you do not want this reminder." }]),
-      ...(file.decision === undefined
-        ? []
-        : [{ message: 'decision is not in effect: nothing reads it, so Jev does not choose a helper\'s model.', fix: "It protects nothing yet: do not rely on it. Take the key out if you do not want this reminder." }]),
-    ];
-  },
 });
 
 /** `run.json` in a Clean up run's folder: the job and, once read, its checked suggestion. */
