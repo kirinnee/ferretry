@@ -76,7 +76,8 @@ export function registeredHarnessCases(): void {
         expect((await harness.start(sized, box.runner, ENV)).ok).toBe(true);
         expect((await harness.resume(sized, box.runner, ENV, 'conv-1')).ok).toBe(true);
         expect((await harness.start(box.spec(), box.runner, ENV)).ok).toBe(true);
-        const words = box.commands.map(run => run.command.join(' '));
+        const words = box.texts;
+        expect(words[2]).toContain(channel === 'protocol' ? 'app-server --listen' : '--ask-for-approval');
         expect(words.map(line => line.includes('model_auto_compact_token_limit=100000'))).toEqual([true, true, false]);
         expect(words[2]).not.toContain('model_auto_compact_token_limit');
       });
