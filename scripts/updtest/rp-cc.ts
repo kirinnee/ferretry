@@ -56,6 +56,7 @@ const server = Bun.serve({
     if (nested) { kind = 'nested'; reply = 'NESTED-HI'; }
     else if (compaction) { kind = 'compact'; reply = '<analysis>none</analysis><summary>SYNTHETIC-SUMMARY</summary>'; }
     else if (/NEST/.test(prompt)) { kind = 'NEST'; if (k === 0) command = 'echo "NEST-BEFORE $(date +%T) claude=$(command -v claude)"; claude -p "say hi" < /dev/null 2>&1 | head -5; echo "NEST-AFTER $(date +%T)"'; else if (k <= NSLEEP) command = 'sleep 4'; }
+    else if (/PERMD/.test(prompt)) { kind = 'PERMD'; if (k === 0) command = 'ls demo-folder'; }
     else if (/PERMS/.test(prompt)) { kind = 'PERMS'; if (k === 0) command = 'echo made-up-text >> notes.txt'; }
     else if (/PERMM/.test(prompt)) { kind = 'PERMM'; if (k === 0) command = 'echo first-made-up-line >> notes.txt\necho second-made-up-line that is long enough to run past the right edge of a narrow screen for sure >> notes.txt\necho third >> notes.txt'; }
     else if (/PERM (\w+)/.test(prompt)) { kind = 'PERM'; if (k === 0) command = `echo ran >> ${process.env.UT_ROOT}/marker-${/PERM (\w+)/.exec(prompt)?.[1]}`; }
@@ -64,7 +65,7 @@ const server = Bun.serve({
     if (stream && (body.tools?.length ?? 0) > 0 && !nested) { bodies.push({ at: Date.now(), prompt, text }); if (bodies.length > 120) bodies.shift(); }
     reqs.push({ model: String(body.model ?? ''), at: Date.now(), nested, k, kind, n: msgs.length, first: firstText.slice(0, 30), prompt: prompt.slice(-60), stream, rules: ['first words', 'SECOND words', 'CODEXONLY-RULE'].map(w => w + ' x' + (text.split(w).length - 1)).join(', '), tools: body.tools?.length ?? 0, tool: k >= 1 ? JSON.stringify(msgs[msgs.length - 1]?.content ?? '').slice(0, 400) : '' });
     const ev: [string, unknown][] = [['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }]];
-    if (command !== '') ev.push(['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: `toolu_${Date.now()}_${k}`, name: 'Bash', input: {} } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ command, description: 'rig work', timeout: 120000 }) } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 5 } }]);
+    if (command !== '') ev.push(['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: `toolu_${Date.now()}_${k}`, name: 'Bash', input: {} } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ ...(kind === 'PERMD' ? { description: 'List the demo folder' } : {}), command, description: 'rig work', timeout: 120000 }) } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 5 } }]);
     else ev.push(['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: reply } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 5 } }]);
     ev.push(['message_stop', { type: 'message_stop' }]);
     return sse(ev);
@@ -338,18 +339,18 @@ if (ROWS.includes('k2')) {
   writeFileSync(join(PROJ, '.claude', 'settings.json'), JSON.stringify({ permissions: { ask: ['Bash(echo *)'] } }));
   const dir = join(process.env.UT_ROOT ?? '.', 'perm-card'); mkdirSync(dir, { recursive: true });
   const scrub = (s: string): string => [PROJ, process.env.UT_ROOT ?? '@@', USER_HOME, HOME].filter(x => x.length > 3).reduce((acc, p) => acc.split(p).join('/work/project'), s).replace(/\/home\/[a-z0-9_-]+/g, '/home/user');
-  for (const [variant, prompt] of [['short', 'PERMS MK-ks'], ['multi', 'PERMM MK-km']] as const) {
+  for (const [variant, prompt] of [['short', 'PERMS MK-ks'], ['multi', 'PERMM MK-km'], ['desc', 'PERMD MK-kd']] as const) {
     const id = await startCC('K2-' + variant, prompt);
     let seen = false;
     for (let i = 0; i < 40 && !seen; i++) { await sleep(2000); seen = /Do you want to|proceed\?|1\. Yes|Yes, and/i.test(shot(paneOf(id))); }
     out('  [' + variant + '] question in pane: ' + seen);
     const p = paneOf(id);
-    for (const w of [40, 45, 80, 100, 120]) {
+    for (const w of (variant === 'desc' ? [45, 100] : [40, 45, 80, 100, 120])) {
       if (p !== undefined) Bun.spawnSync(['tmux', '-S', p.sock, 'resize-window', '-t', p.target, '-x', String(w), '-y', '50']);
       await sleep(3500);
       const raw = p === undefined ? '' : Bun.spawnSync(['tmux', '-S', p.sock, 'capture-pane', '-p', '-t', p.target], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString();
       const size = p === undefined ? '' : Bun.spawnSync(['tmux', '-S', p.sock, 'display-message', '-p', '-t', p.target, '#{pane_width}x#{pane_height}'], { stdout: 'pipe' }).stdout.toString().trim();
-      const text = scrub(raw).split('\n').map(l => l.replace(/\s+$/, '')).join('\n');
+      const text = scrub(raw);
       writeFileSync(join(dir, 'perm-' + variant + '-' + w + 'col.txt'), text);
       out('  [' + variant + ' ' + w + '] pane reported ' + size + '; ' + text.split('\n').length + ' lines; widest line ' + Math.max(...text.split('\n').map(l => l.length)));
     }
@@ -824,8 +825,9 @@ if (ROWS.includes('h4635')) {
     for (let i = 0; i < 40 && !(await waitReply(F1, 'MK-F1', 1)); i++) await sleep(3000);
     out('  ' + send(F1, 'MK-F1b after the move')); out(`  F1 answers the next message on the old login: ${await waitReply(F1, 'MK-F1b', 70)}`);
     const rs1 = fy(TREE, ['restart', F1]); out(`  Restart CLI F1 -> ${rs1.code}: ${(rs1.out + rs1.err).replace(/\s+/g, ' ').slice(0, 200)}`); await sleep(22000);
-    out(`  MODEL F1 asked for BEFORE the move (MK-F1 turn): ${[...new Set(reqs.filter(r => /MK-F1\b/.test(r.prompt) || /MK-F1b/.test(r.prompt)).map(r => r.model))].join(',') || '?'}; AFTER Restart CLI (MK-F1c): ${[...new Set(reqs.filter(r => /MK-F1c/.test(r.prompt)).map(r => r.model))].join(',') || '?'}; F3 (rb1 on cc-b, never touched) asked for ${[...new Set(reqs.filter(r => /MK-F3/.test(r.prompt)).map(r => r.model))].join(',') || '?'}`);
+    const restartT = Date.now() - 30000;
     out(`  F1 after Restart CLI: login ${whichL(F1)} (x-cc-b = comes back on the new login); ${send(F1, 'MK-F1c after restart')}; answers ${await waitReply(F1, 'MK-F1c', 70)}`);
+    out(`  MODEL F1 asked for BEFORE the move (MK-F1 turn): ${[...new Set(reqs.filter(r => /MK-F1\b/.test(r.prompt) || /MK-F1b/.test(r.prompt)).map(r => r.model))].join(',') || '?'}; AFTER Restart CLI (every streamed request of F1 since the restart, by marker or time): ${[...new Set(reqs.filter(r => r.at > restartT && r.stream && !r.nested && /MK-F1c/.test(r.prompt)).map(r => r.model))].join(',') || '?'} (all models seen since the restart: ${[...new Set(reqs.filter(r => r.at > restartT && r.stream && !r.nested).map(r => r.model))].join(',')}); F3 (rb1 on cc-b, never touched) asked for ${[...new Set(reqs.filter(r => /MK-F3/.test(r.prompt)).map(r => r.model))].join(',') || '?'}`);
     const rs2 = fy(TREE, ['restart', F2]); out(`  Restart CLI F2 (its runtime ra2 was removed) -> ${rs2.code}: ${(rs2.out + rs2.err).replace(/\s+/g, ' ').slice(0, 260)}`);
     out(`  F2 still running: ${(await record(F2)).state}; F3 untouched, answers: ${send(F3, 'MK-F3b')} ${await waitReply(F3, 'MK-F3b', 60)}`);
   }
