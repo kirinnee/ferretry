@@ -422,6 +422,25 @@
   white-space: pre-wrap;
   user-select: text;
 }
+/* The box under Change on the Board's plan question: the words, then Send and Cancel, each a 44px target. */
+.fy-ask-change {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+  margin-top: var(--gap-sm);
+}
+.fy-ask-change .fy-ask-page__note {
+  min-height: 6rem;
+}
+.fy-ask-change__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+}
+.fy-ask-change .kt-btn {
+  min-height: 2.75rem;
+  padding-inline: var(--gap-md);
+}
 .fy-ask-unsent__actions {
   display: flex;
   gap: var(--gap-sm);

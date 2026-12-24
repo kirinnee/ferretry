@@ -7,7 +7,7 @@
 
 import { Button } from '../../shell.ts';
 import { useEffect, useRef } from 'react';
-import { CHANGE_LABEL, overBy, tooLong, WITHOUT_WORDS } from '../../lib/change-words.ts';
+import { CHANGE_LABEL, MESSAGE_WORDS_STAY, overBy, tooLong, WITHOUT_WORDS } from '../../lib/change-words.ts';
 
 export function ChangeWords({
   words,
@@ -15,6 +15,8 @@ export function ChangeWords({
   id,
   disabled,
   sending,
+  focusOnOpen,
+  messageWords,
   onSend,
   onCancel,
 }: {
@@ -25,6 +27,10 @@ export function ChangeWords({
   readonly id: string;
   readonly disabled: boolean;
   readonly sending: boolean;
+  /** The caret goes into the box only when Change was PRESSED, never when a reload brings the box back (a phone's keyboard would move the page). */
+  readonly focusOnOpen: boolean;
+  /** Words wait in the page's message box: they stay there, and the box says so. */
+  readonly messageWords: boolean;
   /** The trimmed words; empty when the owner sends none. */
   readonly onSend: (words: string) => void;
   readonly onCancel: () => void;
@@ -32,9 +38,10 @@ export function ChangeWords({
   const box = useRef<HTMLTextAreaElement | null>(null);
   // The caret is in the box, and the box is on screen (never under the keyboard area of a phone).
   useEffect(() => {
+    if (!focusOnOpen) return;
     box.current?.focus({ preventScroll: true });
     box.current?.scrollIntoView?.({ block: 'nearest' });
-  }, []);
+  }, [focusOnOpen]);
   const trimmed = words.trim();
   const over = overBy(words) > 0;
   return (
@@ -55,12 +62,17 @@ export function ChangeWords({
           {WITHOUT_WORDS}
         </p>
       ) : null}
+      {messageWords ? (
+        <p className="fy-ask-page__line" data-ask-change-message="" role="status">
+          {MESSAGE_WORDS_STAY}
+        </p>
+      ) : null}
       {over ? (
         <p className="fy-ask-page__line" data-ask-change-long="" role="alert">
           {tooLong(words)}
         </p>
       ) : null}
-      <div className="fy-ask-unsent__actions">
+      <div className="fy-ask-change__actions">
         <Button
           busy={sending}
           data-ask-change-send=""
