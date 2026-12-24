@@ -357,6 +357,8 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
       disabled={effectiveDisabled}
       aria-expanded={open}
       aria-pressed={dictation.recording}
+      // A face that hides behind the chat must not change the ferret while a person speaks (read by the face's own typing check).
+      data-fy-busy={flowActive ? '' : undefined}
       aria-keyshortcuts={dictationShortcutAria(settings.shortcut)}
       aria-label={
         flowActive
