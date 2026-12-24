@@ -159,13 +159,16 @@ describe("Settings › Voice mode › Computer's voice", () => {
   });
 
   test('the words name the end of what is offered, on the slow engine too', async () => {
+    // The explanation is a pop-over, closed here, so the words are read from what they are built from: the slider's own ends.
     mounted = await mount(<ReplySpeedRow client={machine('').client} />);
     await idle();
-    expect(mounted.container.textContent).toContain('0.8');
+    expect(slider().min).toBe('0.8');
+    expect(slider().max).toBe('1.2');
     await mounted.unmount();
     mounted = await mount(<ReplySpeedRow client={machine('').client} slowEngine />);
     await idle();
     expect(mounted.container.querySelector('[data-voice-speed-slow-engine]')).not.toBeNull();
+    expect(slider().max).toBe('1');
   });
 
   test('while this device reads the replies itself the line is off and says so', async () => {

@@ -168,3 +168,19 @@
 .fy-deck .fy-ask-head__close {
   display: none;
 }
+
+/* The line after a Later names the card that went, on ONE line: the title gives way with "…", never the time. */
+.fy-deck__bar-text {
+  display: flex;
+  min-width: 0;
+  white-space: nowrap;
+}
+.fy-deck__bar-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fy-deck__bar-when {
+  flex: none;
+}

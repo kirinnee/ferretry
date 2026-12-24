@@ -3,7 +3,17 @@ import type { FC } from 'react';
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { Authority, ViewPlace } from '@ferretry/app';
 import type { ActionsRowOffer } from '@ferretry/core-ferrets/contract';
-import { type Mounted, must, WithViewPlace } from '@ferretry/app/testing';
+import {
+  dialogSeen,
+  focusBackOnMenuButton,
+  interact,
+  type Mounted,
+  must,
+  pressKey,
+  runMenuRow,
+  ShuttingMenu,
+  WithViewPlace,
+} from '@ferretry/app/testing';
 import { AddMcpDialog } from '../../../app/views/add-mcp-dialog.tsx';
 import { createAddMcpRowPanel } from '../../../app/views/add-mcp-row.tsx';
 import { McpServersPanel } from '../../../app/views/servers-panel.tsx';
@@ -55,6 +65,29 @@ describe('mcp#1 Actions › Add MCP server… row', () => {
     expect(document.body.querySelector('[data-add-mcp-dialog]')).not.toBeNull();
     await click(document.body, '[data-add-mcp-dialog] header button');
     expect(document.body.querySelector('[data-add-mcp-dialog]')).toBeNull();
+  });
+
+  it('is seen and has the focus once the menu it was run from is shut; X and Escape give the focus back', async () => {
+    const offers: (ActionsRowOffer | null)[] = [];
+    const Panel = createAddMcpRowPanel(scriptedClient({ [LISTING]: { project: null } }) as never) as unknown as FC<
+      Record<string, unknown>
+    >;
+    const offer = (_id: string, row: ActionsRowOffer | null) => offers.push(row);
+    mounted = await mountSettled(
+      <ShuttingMenu>
+        <Panel canControl ferret="f1" name="Marin" offer={offer} />
+      </ShuttingMenu>,
+    );
+    for (const leave of [
+      () => must(document.querySelector<HTMLElement>('[data-add-mcp-dialog] header button'), 'X').click(),
+      () => pressKey(document, 'Escape'),
+    ]) {
+      await runMenuRow(() => must(offers.at(-1), 'the row').run());
+      expect(dialogSeen('[data-add-mcp-dialog]')).toEqual({ seen: true, focused: true });
+      await interact(leave);
+      expect(document.querySelector('[data-add-mcp-dialog]')).toBeNull();
+      expect(focusBackOnMenuButton()).toBe(true);
+    }
   });
 
   it('withdraws the row for a caller who may not control the ferret', async () => {

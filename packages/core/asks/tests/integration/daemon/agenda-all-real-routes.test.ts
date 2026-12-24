@@ -38,6 +38,19 @@ beforeAll(async () => {
 });
 afterAll(async () => await rig.dispose());
 
+/** Nine made-up questions, each its own: the daemon refuses a question that looks like one already open. */
+const TOPICS = ['Release plan', 'Speed numbers', 'Docs sweep', 'Server tidy', 'Colour picks', 'Quiet notes'];
+const QUESTIONS = [
+  'Release day',
+  'Cache lifetime',
+  'Module naming',
+  'Guide trimming',
+  'Search rebuild',
+  'Log deletion',
+  'Disk relocation',
+  'Button colours',
+  'Night theme',
+];
 const LEAD = 'f-lead' as FerretId;
 const OTHER = 'f-other' as FerretId;
 const OWNER = ownerStanding('cli');
@@ -133,7 +146,9 @@ describe('fy agenda all over the real routes', () => {
     const ids: string[] = [];
     for (let at = 1; at <= 6; at++) {
       const made = json(
-        await call('POST', '/v1/topics', lead, { topic: topicBody(`Topic ${at}`, `Where topic ${at} stands.`) }),
+        await call('POST', '/v1/topics', lead, {
+          topic: topicBody(TOPICS[at - 1] as string, `Where ${TOPICS[at - 1]} stands.`),
+        }),
       ) as { id: string };
       ids.push(made.id);
     }
@@ -141,10 +156,13 @@ describe('fy agenda all over the real routes', () => {
     const spread = [0, 0, 1, 1, 2, 2, 3, 4, 5];
     const items: string[] = [];
     for (const [at, topicAt] of spread.entries()) {
-      const made = json(
-        await call('POST', '/v1/agendas', lead, { agenda: agendaBody(ids[topicAt] as string, `Question ${at + 1}`) }),
-      ) as { id: string };
-      items.push(made.id);
+      const response = await call('POST', '/v1/agendas', lead, {
+        agenda: agendaBody(ids[topicAt] as string, QUESTIONS[at] as string),
+        // the daemon refuses a question that looks like one already open; these nine are different
+        newItem: { reason: 'a different question from the others' },
+      });
+      expect([response.status, response.status === 200 ? '' : response.body]).toEqual([200, '']);
+      items.push((json(response) as { id: string }).id);
     }
     // somebody else's topic with an item: never on this page
     const foreign = json(
@@ -153,12 +171,13 @@ describe('fy agenda all over the real routes', () => {
     await call('POST', '/v1/agendas', ferretStanding(OTHER), { agenda: agendaBody(foreign.id, 'Foreign question') });
     // the owner answers one while the lead is busy
     const target = items[2] as string;
-    const read = json(await call('GET', `/v1/agendas/${target}`, OWNER)) as { etag: string };
+    // The etag is read as the ferret that raised it: the owner's read is the older shape, which carries none.
+    const read = json(await call('GET', `/v1/agendas/${target}`, lead)) as { etag: string };
     const answer = await call('POST', `/v1/agendas/${target}/answer`, OWNER, {
       etag: read.etag,
       reply: { type: 'choice', choice: 'yes' },
     });
-    expect(answer.status).toBe(200);
+    expect([answer.status, answer.status === 200 ? '' : answer.body]).toEqual([200, '']);
     answered.push(target);
     // The old board: a form he filled in, a choice with a note beside it, a task he marked Done, raised by the lead and answered by him.
     const asks = rig.service();
@@ -205,7 +224,7 @@ describe('fy agenda all over the real routes', () => {
       signal: new AbortController().signal,
     });
     expect(page).toContain('6 open topics');
-    for (const at of [1, 2, 3, 4, 5, 6]) expect(page).toContain(`Topic ${at}`);
+    for (const title of TOPICS) expect(page).toContain(title);
     expect(page).not.toContain('Not mine');
     expect(page).not.toContain('Foreign question');
     expect(page).toContain(`${answered[0]}  [choice]  ANSWERED by him, your turn`);
@@ -224,6 +243,149 @@ describe('fy agenda all over the real routes', () => {
     expect(page).toMatch(/Pick the region .*he form answered: 1\. Which region: EU/u);
     expect(page).toMatch(/Keep the cache .*he chose "Keep"/u);
     expect(page).toMatch(/Do the cleanup .*he marked it done, or answered in his own words/u);
-    expect(page.indexOf('Pick the region')).toBeLessThan(page.indexOf('Topic 1'));
+    expect(page.indexOf('Pick the region')).toBeLessThan(page.indexOf('Release plan'));
+  });
+
+  test('an item made through the one door (the body `fy agenda add --file` sends) is on the page, and an answered one names the new way to finish it', async () => {
+    const lead = ferretStanding(LEAD);
+    const made = json(
+      await call('POST', '/v1/topics', lead, { topic: topicBody('Garden shed', 'Where the shed stands.') }),
+    ) as { id: string };
+    const item = json(
+      await call('POST', '/v1/agendas', lead, {
+        item: {
+          topic: made.id,
+          title: 'Three jobs on the frame',
+          type: 'todo',
+          about: 'The frame needs three jobs.',
+          where: 'The base is level.',
+          need: 'Tick them as you finish.',
+          tabs: 'not-needed',
+          steps: [
+            { id: 'level', text: 'Check the base' },
+            { id: 'brace', text: 'Fit the braces' },
+          ],
+          after: 'Then the roof is ordered.',
+        },
+      }),
+    ) as { id: string };
+    const page = await agendaAll(clientFor(lead), {
+      ferret: LEAD,
+      helper: false,
+      nowMs: Date.now(),
+      signal: new AbortController().signal,
+    });
+    expect(page).toContain('Garden shed');
+    expect(page).toContain(item.id);
+    expect(page).toContain('Three jobs on the frame');
+    // An answered item (from the six topics above) tells the ferret how to finish it: done --result, not the old topic verb.
+    expect(page).toContain('`fy agenda done <id> --result "<what came out>"`');
+    expect(page).not.toContain('fy topic agenda put');
+  });
+
+  test('does what the start text says: a choice and a to-do from its shapes, listed by all, put whole, his answer, the next round, his ticks kept, done --result', async () => {
+    const lead = ferretStanding('f-text' as FerretId);
+    const topic = (
+      json(await call('POST', '/v1/topics', lead, { topic: topicBody('Fence build', 'Where the fence stands.') })) as {
+        id: string;
+      }
+    ).id;
+    const choice = {
+      type: 'choice',
+      topic,
+      title: 'Pick the post wood',
+      about: 'The posts decide how long the fence lasts.',
+      where: 'Two woods are in the shop.',
+      need: 'Pick one wood.',
+      tabs: 'not-needed',
+      options: [
+        { label: 'Cedar', detail: 'Lasts longest.' },
+        { label: 'Pine', detail: 'Cheaper.' },
+      ],
+      recommended: 'Cedar',
+      why: 'It outlasts pine.',
+      after: 'I order the posts.',
+    };
+    const todo = {
+      type: 'todo',
+      topic,
+      title: 'Three jobs on the fence',
+      about: 'The fence needs three jobs.',
+      where: 'The ground is dug.',
+      need: 'Tick them as you finish.',
+      tabs: 'not-needed',
+      steps: [
+        { id: 'posts', text: 'Set the posts' },
+        { id: 'rails', text: 'Fit the rails' },
+        { id: 'boards', text: 'Nail the boards' },
+      ],
+      after: 'Then I paint it.',
+    };
+    const ids: string[] = [];
+    for (const body of [choice, todo]) {
+      const made = await call('POST', '/v1/agendas', lead, { item: body });
+      expect([made.status, made.status === 200 ? '' : made.body]).toEqual([200, '']);
+      ids.push((json(made) as { id: string }).id);
+    }
+    const all = (): Promise<string> =>
+      agendaAll(clientFor(lead), {
+        ferret: 'f-text' as FerretId,
+        helper: false,
+        nowMs: Date.now(),
+        signal: new AbortController().signal,
+      });
+    const page = await all();
+    expect(page).toContain('Pick the post wood');
+    expect(page).toContain('Three jobs on the fence');
+    // His two ticks, then the answer to the choice.
+    for (const [step, words] of [
+      ['posts', 'Set the posts'],
+      ['rails', 'Fit the rails'],
+    ] as const)
+      expect(
+        (await call('PUT', `/v1/agendas/${ids[1]}/ticks`, OWNER, { round: 1, step, text: words, done: true })).status,
+      ).toBe(200);
+    const read = json(await call('GET', `/v1/agendas/${ids[0]}`, lead)) as { etag: string };
+    expect(
+      (
+        await call('POST', `/v1/agendas/${ids[0]}/answer`, OWNER, {
+          etag: read.etag,
+          reply: { type: 'choice', choice: 'cedar' },
+        })
+      ).status,
+    ).toBe(200);
+    expect(await all()).toContain('ANSWERED by him, your turn');
+    // The next round is the same put, whole: the answered choice becomes a Got it, nothing else asked.
+    const answered = json(await call('GET', `/v1/agendas/${ids[0]}`, lead)) as { etag: string };
+    const next = await call('PUT', `/v1/agendas/${ids[0]}`, lead, {
+      etag: answered.etag,
+      item: {
+        type: 'got-it',
+        topic,
+        title: 'Posts are cedar',
+        about: 'He chose cedar.',
+        where: 'The posts are ordered.',
+        need: 'not-needed',
+        tabs: 'not-needed',
+        after: 'Nothing is asked of you.',
+      },
+    });
+    expect([next.status, next.status === 200 ? '' : next.body]).toEqual([200, '']);
+    // The list keeps his ticks through a whole rewrite.
+    const list = json(await call('GET', `/v1/agendas/${ids[1]}`, lead)) as {
+      etag: string;
+      page?: { ticks?: { done: Record<string, unknown> } };
+    };
+    const rewrite = await call('PUT', `/v1/agendas/${ids[1]}`, lead, {
+      etag: list.etag,
+      stillTrue: ['about', 'need', 'steps'],
+      item: { ...todo, where: 'The posts and rails are in.' },
+    });
+    expect([rewrite.status, rewrite.status === 200 ? '' : rewrite.body]).toEqual([200, '']);
+    const after = json(await call('GET', `/v1/agendas/${ids[1]}`, lead)) as {
+      page?: { ticks?: { done: Record<string, unknown> } };
+    };
+    expect(Object.keys(after.page?.ticks?.done ?? {}).sort()).toEqual(['posts', 'rails']);
+    // done --result on an object is the Topics service's own door: finish-agenda.test.ts runs it over the same routes' store.
   });
 });
