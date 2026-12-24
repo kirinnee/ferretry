@@ -17,6 +17,8 @@ export interface FyRenderHostData {
   readonly reason: string | null;
   /** The description the author wrote, when it is a block: what another agent reads in its place. */
   readonly alt: string | null;
+  /** The block is a look for the app (an `html` block whose text is a face file): the placeholder on a slow line says so. */
+  readonly face?: boolean;
   /** The text Durian makes of this fence for an LLM when the author wrote none, or null: see {@link durianAsIs}. */
   readonly generated: string | null;
 }

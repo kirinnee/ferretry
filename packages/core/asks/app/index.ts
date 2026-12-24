@@ -12,6 +12,7 @@ type Surfaces = {
   readonly asks: AppComponent<ScreenProps>;
   readonly 'ferret-asks': AppComponent<PanelProps>;
   readonly 'home-needs': AppComponent<PanelProps>;
+  readonly 'face-feed': AppComponent<PanelProps>;
 };
 
 /**
@@ -48,6 +49,7 @@ export default provideToShell(
         panels: {
           'ferret-asks': lazyComponent<PanelProps>(async () => (await surfacesOf())['ferret-asks']),
           'home-needs': lazyComponent<PanelProps>(async () => (await surfacesOf())['home-needs']),
+          'face-feed': lazyComponent<PanelProps>(async () => (await surfacesOf())['face-feed']),
         },
       };
     },

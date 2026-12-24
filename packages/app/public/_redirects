@@ -7,5 +7,6 @@
 /shared /app/ 200
 /get /app/ 200
 /settings /app/ 200
+/look /app/ 200
 /oauth/mcp-callback/* /oauth/mcp-callback/ 200
 /* /index.html 200
