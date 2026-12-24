@@ -11,6 +11,8 @@ import { quotedTitle } from './look-notice.tsx';
 export interface CornerMenuProps {
   readonly title: string;
   readonly away: boolean;
+  /** Only the round "⋯" is drawn (the app's own page or one of its windows is the screen): its menu has Back and Normal look. */
+  readonly compact: boolean;
   /** How many things wait on the person on the computer in front; `undefined` = not known yet (never "nothing"). */
   readonly needsYou: number | undefined;
   readonly onBack: () => void;
@@ -71,11 +73,13 @@ export function CornerMenu(props: CornerMenuProps) {
   return createPortal(
     <div className="fy-face__corner" data-open={open ? '' : undefined}>
       {/* The way out is one press and says what it is. */}
-      <button type="button" className="fy-face__normal" onClick={props.onNormal}>
-        Normal look
-      </button>
+      {props.compact ? null : (
+        <button type="button" className="fy-face__normal" onClick={props.onNormal}>
+          Normal look
+        </button>
+      )}
       {/* The others who need the person: a second, small thing; it opens that list. Nothing is drawn only while the answer is "nothing waits". */}
-      {waiting && props.onNeeds !== undefined ? (
+      {props.compact ? null : waiting && props.onNeeds !== undefined ? (
         <button type="button" className="fy-face__needs" onClick={props.onNeeds}>
           {cornerWords(props.needsYou)}
         </button>

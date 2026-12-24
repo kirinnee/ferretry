@@ -643,6 +643,7 @@ function FaceStage({
       <CornerMenu
         title={file.title}
         away={away}
+        compact={away || modal}
         needsYou={needsYou}
         onBack={() => setAway(false)}
         onNormal={normal}

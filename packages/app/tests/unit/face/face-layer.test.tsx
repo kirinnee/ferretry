@@ -1035,6 +1035,23 @@ describe('the corner button', () => {
     expect(document.querySelector('.fy-face__needs')?.textContent).toBe('3 need you');
   });
 
+  test('while the look is away at a page of the app only the round menu stands, and its menu has Back and Normal look', async () => {
+    lookStore.choose(FACE);
+    await open();
+    await pass(300);
+    expect(document.querySelector('.fy-face__normal')).not.toBeNull();
+    const corner = must(document.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the menu button');
+    await interact(() => corner.click());
+    await interact(() => must([...document.querySelectorAll<HTMLButtonElement>('.fy-face__menu button')].find(b => b.textContent === 'Settings'), 'Settings').click());
+    await pass(300);
+    expect(document.querySelector('.fy-face__normal')).toBeNull();
+    expect(document.querySelector('.fy-face__needs')).toBeNull();
+    await interact(() => must(document.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the menu button').click());
+    const labels = [...document.querySelectorAll('.fy-face__menu button')].map(b => b.textContent);
+    expect(labels).toContain('Normal look');
+    expect(labels.some(label => label?.startsWith('Back'))).toBe(true);
+  });
+
   test('opens Normal look, Settings and Find, and says how many need you', async () => {
     lookStore.choose(FACE);
     await open();
