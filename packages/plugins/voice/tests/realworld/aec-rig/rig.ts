@@ -230,14 +230,49 @@ async function loadedPage(shared: Shared, cell: Cell, tag: string, withReply: bo
           return play.call(this);
         };
       });
+    // Counts only: how often the page made a new microphone reader and switched its track off, and the system's own mutes.
+    await context.addInitScript(() => {
+      const mic = { readers: 0, offs: 0, systemMutes: 0 };
+      (globalThis as unknown as { __mic: typeof mic }).__mic = mic;
+      const make = BaseAudioContext.prototype.createScriptProcessor;
+      BaseAudioContext.prototype.createScriptProcessor = function counted(...args) {
+        mic.readers += 1;
+        return make.apply(this, args);
+      };
+      const enabled = Object.getOwnPropertyDescriptor(MediaStreamTrack.prototype, 'enabled');
+      if (enabled?.set !== undefined)
+        Object.defineProperty(MediaStreamTrack.prototype, 'enabled', {
+          ...enabled,
+          set(this: MediaStreamTrack, on: boolean) {
+            if (!on) mic.offs += 1;
+            enabled.set?.call(this, on);
+          },
+        });
+      const ask = MediaDevices.prototype.getUserMedia;
+      MediaDevices.prototype.getUserMedia = async function asked(...args) {
+        const got = await ask.apply(this, args);
+        for (const track of got.getTracks()) track.addEventListener('mute', () => { mic.systemMutes += 1; });
+        return got;
+      };
+    });
     const tab = await context.newPage();
     tab.on('console', message => {
       if (message.text().startsWith('[voice-mode]')) writeLog(tag, { page: message.text() });
     });
+    tab.on('console', message => {
+      if (message.type() === 'error' || message.type() === 'warning') console.log(`AECCON|${message.type()}|${message.text().slice(0, 200)}`);
+    });
+    tab.on('pageerror', error => console.log(`AECCON|pageerror|${String(error).slice(0, 200)}`));
     await tab.goto(`http://127.0.0.1:${String(bridge.port)}/`);
     await tab.locator('[data-fake-composer]').waitFor({ state: 'visible' });
     await tab.locator('[data-voice-mode-start]').click();
-    await tab.locator('[data-voice-mode-controls]').waitFor({ state: 'visible', timeout: 180_000 });
+    await tab
+      .locator('[data-voice-mode-controls]')
+      .waitFor({ state: 'visible', timeout: 40_000 })
+      .catch(async (error: unknown) => {
+        console.log(`AECDIAG|${(await tab.evaluate(() => document.body.innerText).catch(() => '?')).replaceAll('\n', ' / ').slice(0, 500)}`);
+        throw error;
+      });
     // The stream is open and the microphone is carrying: let the listening settle before anything is said.
     await Bun.sleep(1_500);
     const opened = epoch();
@@ -265,8 +300,27 @@ async function loadedPage(shared: Shared, cell: Cell, tag: string, withReply: bo
     if (play !== undefined && clip !== undefined && cell.atS !== undefined) {
       // The person's first SOUND (not the clip's first sample) lands `atS` after the reply's first sound.
       const target = (replyAt ?? opened) + cell.atS * 1000;
+      const press = async (): Promise<number> => {
+        await tab.locator('[data-voice-mode-controls] button[aria-pressed]').first().click();
+        return (await tab.evaluate(() => (globalThis as unknown as { __pressed: number }).__pressed)) as number;
+      };
+      let unmute: Promise<number> | undefined;
+      if (cell.unmuteMs !== undefined) {
+        await tab.evaluate(() => {
+          document.addEventListener('click', event => { (globalThis as unknown as { __pressed: number }).__pressed = performance.timeOrigin + event.timeStamp; }, true);
+        });
+        await sleepUntil(target - 3_000 - cell.unmuteMs);
+        await press();
+        await sleepUntil(target - cell.unmuteMs - 25);
+        unmute = press();
+      }
       await sleepUntil(target - clip.onsetMs - 4);
       nominalAt = play().spawnedAt + clip.onsetMs;
+      if (unmute !== undefined) {
+        const pressedAt = await unmute;
+        const state = await tab.locator('[data-voice-mode-controls] button[aria-pressed]').first().getAttribute('aria-pressed');
+        console.log(`MUTECELL|${cell.id}|${tag}|the sound came ${Math.round(nominalAt - pressedAt)} ms after the press|muted now: ${state}`);
+      }
     }
     const endAt =
       nominalAt === undefined
@@ -282,6 +336,14 @@ async function loadedPage(shared: Shared, cell: Cell, tag: string, withReply: bo
       .locator('[data-voice-mode-start]')
       .click({ timeout: 5_000 })
       .catch(() => undefined);
+    if (cell.words !== undefined && nominalAt !== undefined) {
+      const heard = await tab.evaluate(() => (globalThis as unknown as { __heard?: string[] }).__heard ?? []);
+      const texts = [...new Set(heard.map(line => { const w = JSON.parse(line) as { text?: string; final?: boolean }; return `${w.text ?? '?'}${w.final === true ? ' (final)' : ''}`; }))];
+      console.log(`MIC|${cell.id}|${tag}|${JSON.stringify(await tab.evaluate(() => (globalThis as unknown as { __mic?: unknown }).__mic ?? null))}`);
+      console.log(`SENT|${cell.id}|${tag}|${JSON.stringify(stamps.sent.filter(x => x.at > (nominalAt as number)).map(x => x.message.slice(-300)))}`);
+      const cut = (page.cuts as { at: number }[]).find(c => c.at > (nominalAt as number));
+      console.log(`STOPTRY|${cell.id}|${tag}|cut: ${cut === undefined ? 'NO' : `${Math.round(cut.at - nominalAt)} ms`}|heard: ${texts.join(' > ').slice(0, 160) || '(nothing)'}|sent on: ${stamps.sent.filter(x => x.at > (nominalAt as number)).map(x => x.message).join(' / ').slice(0, 80)}|load ${(await Bun.file('/proc/loadavg').text()).split(' ')[0]}`);
+    }
     const recording = await recorder.stop();
     const monitor = {
       startAt: recording.startedAt,
@@ -326,12 +388,28 @@ export async function runRig(options: RigOptions): Promise<RigResult> {
     const scene = await buildScene(work, import.meta.dir);
     bridge = startBridge(engines, scene, undefined, streamLog, options.streamParts);
     loop = await startLoop(options.tools);
+    const asked = CELLS.filter(cell => options.cells === undefined || options.cells.includes(cell.id));
     // The reply's length (made piece by piece, as the stream will ask for it, and kept), and each person's clip, at their level.
-    const replyMs = await prewarm(engines, [...new Set([STANDARD_REPLY, ...CELLS.map(replyOf)])]);
+    const replyMs = await prewarm(engines, [...new Set(asked.map(replyOf))]);
     const clips = new Map<string, { samples: Float32Array; onsetMs: number }>();
-    for (const cell of [...CELLS, CONTROL]) {
+    // The first three of a fixed list whose "Stop." the speech engine reads right in the quiet, picked before any try.
+    const slots: Float32Array[] = [];
+    for (const id of [11, 16, 21, 26, 5, 14]) {
+      if (slots.length === 3) break;
+      const said = await engines.speakAs('Stop.', id);
+      const quiet = new Float32Array(said.length + 16_000);
+      quiet.set(Float32Array.from(said, sample => sample * PERSON_GAIN), 8_000);
+      const read = (await engines.speech.transcribe(quiet)).text.trim();
+      const right = /^stop[.!]?$/i.test(read);
+      const sum = new Bun.CryptoHasher('sha256').update(new Uint8Array(said.buffer)).digest('hex').slice(0, 10);
+      console.log(`VOICE|${String(id)}|${String(Math.round(said.length / 16))} ms|read in the quiet: ${read}|${right ? `taken as ${String(slots.length + 1)}` : 'left out'}|${sum}`);
+      if (right) slots.push(said);
+    }
+    for (const cell of [...asked, CONTROL]) {
       if (cell.words === undefined || clips.has(cell.words)) continue;
-      const heard = cell.words === '#music' ? musicClip() : (await engines.reply.speak(cell.words)).samples;
+      const slot = /#(\d)$/.exec(cell.words)?.[1];
+      if (slot !== undefined && slots[Number(slot) - 1] === undefined) continue;
+      const heard = slot !== undefined ? (slots[Number(slot) - 1] as Float32Array) : cell.words === '#music' ? musicClip() : (await engines.reply.speak(cell.words)).samples;
       const samples = Float32Array.from(heard, sample => sample * PERSON_GAIN);
       clips.set(cell.words, { samples, onsetMs: onsetMs(samples) });
     }

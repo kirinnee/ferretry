@@ -51,6 +51,8 @@ export interface Engines {
   /** The keyword spotter, when the rig is asked for one (`FY_VOICE_KWS=1`): a stream's, as the daemon's own feature opens it. */
   readonly spotter?: () => Promise<KeywordPort | undefined>;
   readonly reply: ReplyVoiceEngine;
+  /** One line in another made voice (a Kokoro speaker id). */
+  readonly speakAs: (text: string, id: number) => Promise<Float32Array>;
   stop(): Promise<void>;
 }
 
@@ -70,16 +72,49 @@ export async function startEngines(): Promise<Engines> {
     threads: () => replyNativeThreads(availableParallelism()),
     platform: `${process.platform}-${process.arch}`,
   };
+  const other: { id: number | undefined } = { id: undefined };
   const reply = new ReplyVoiceEngine({
     native,
     http: { request: async (url, init) => await fetch(url, init) },
     files: new DiskFiles(process.env.FY_REPLY_VOICE_DIR ?? '/tmp/claude-1000/vc-native-bench/real/reply'),
     clock: afterClock as never,
     machine: () => 'rig machine',
-    start: () => nativeHost('reply') as ReplyThread,
+    start: () => {
+      const thread = nativeHost('reply') as ReplyThread;
+      return new Proxy(thread, {
+        get: (target, key) => {
+          const value = Reflect.get(target, key, target) as unknown;
+          if (typeof value !== 'function') return value;
+          if (key !== 'call') return value.bind(target);
+          return (request: { kind: string }) => value.call(target, request.kind === 'speak' && other.id !== undefined ? { ...request, speaker: other.id } : request);
+        },
+      });
+    },
     log: { info: () => undefined, warn: () => undefined },
     catalog: REPLY_FILES,
   });
+  // The made voice comes out a little different each time: every line is made once, kept in a folder, and is then the same sound for every block and build.
+  const makeLine = reply.speak.bind(reply);
+  const keep = process.env.FY_KEPT_LINES;
+  const ownSpeak: typeof makeLine = async text => {
+    if (keep === undefined) return await makeLine(text);
+    const name = `${keep}/${String(other.id ?? 'own')}-${new Bun.CryptoHasher('sha256').update(text).digest('hex').slice(0, 16)}`;
+    if (await Bun.file(`${name}.json`).exists())
+      return { ...((await Bun.file(`${name}.json`).json()) as object), samples: new Float32Array(await Bun.file(`${name}.f32`).arrayBuffer()) } as Awaited<ReturnType<typeof makeLine>>;
+    const { samples, ...rest } = await makeLine(text);
+    await Bun.write(`${name}.f32`, new Uint8Array(Float32Array.from(samples).buffer));
+    await Bun.write(`${name}.json`, JSON.stringify(rest));
+    return { ...rest, samples } as Awaited<ReturnType<typeof makeLine>>;
+  };
+  (reply as { speak: typeof makeLine }).speak = ownSpeak;
+  const speakAs = async (text: string, id: number): Promise<Float32Array> => {
+    other.id = id;
+    try {
+      return Float32Array.from((await ownSpeak(text)).samples);
+    } finally {
+      other.id = undefined;
+    }
+  };
   await speech.install();
   await speech.settled();
   const view = await speech.view();
@@ -111,6 +146,7 @@ export async function startEngines(): Promise<Engines> {
     speech,
     ...(keywords === undefined ? {} : { spotter: async () => await keywords.open() }),
     reply,
+    speakAs,
     stop: async () => {
       await speech.unload();
       await reply.unload();
@@ -179,7 +215,7 @@ export const newNonce = (): string =>
  * The class the rig's browser opens its stream in: a page with no round trip yet is on a cold link, which is class A (the rig has no
  * Connections to measure one; `voice-6`'s phones are told theirs).
  */
-const RIG_CLASS: LinkClass = 'a';
+const RIG_CLASS: LinkClass = 'clean';
 
 /** Reads a downlink frame of the class: its snapshot and the Opus packets of its audio area. */
 export const snapshotOf = (frame: Uint8Array, linkClass: LinkClass = RIG_CLASS) => decodeDownlinkUnit(linkClass, frame);

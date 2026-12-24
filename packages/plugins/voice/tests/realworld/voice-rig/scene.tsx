@@ -48,7 +48,7 @@ export interface RigLog {
 
 const now = (): number => performance.timeOrigin + performance.now();
 /** The class the page opens its stream in (see `world.ts`: a cold link is class A). */
-const RIG_CLASS = 'a' as const;
+const RIG_CLASS = 'clean' as const;
 /** The page's own Opus decoder, to read how loud each unit it sent was. */
 const listener: Promise<PacketDecoder> = createPacketDecoder();
 const cfg = (globalThis as unknown as { __cfg: Cfg }).__cfg;

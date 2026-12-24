@@ -211,6 +211,17 @@ const ONE_LINE_NO_REPLY = [
 /** {@link STOP_WORDS_REPLY} as ONE line: its "stop" and "wait" are in its first 6 s. */
 const ONE_LINE_STOP_WORDS_REPLY = [STOP_WORDS_REPLY.slice(1).join(' ')] as const;
 
+/** The reply that says all four words (kws rule row 5), as ONE line. */
+const ONE_LINE_SAY4_REPLY = ['Mia told her dog to stop at the gate and wait, then hold on a second, and cancel the walk so she could sit down on the step with it.'] as const;
+
+/** The sentences with a stop-like word inside (kws rule row 6). */
+const SENTENCES = [
+  { id: 'stopped', text: 'I stopped by the shop on my way home.' },
+  { id: 'nonstop', text: 'We took the non-stop train to Boston.' },
+  { id: 'busstop', text: 'The bus stop is on the next corner.' },
+  { id: 'dontstop', text: "Please don't stop reading it yet." },
+] as const;
+
 /** A cell that has no person: the reply on its own (its pauses and cuts are all false). */
 const isEchoCell = (id: string): boolean => id === 'echo' || id.endsWith('-echo');
 
@@ -249,6 +260,18 @@ export const CELLS: readonly Cell[] = [
       { id: `${tag}-music@5.5s`, words: '#music', atS: 5.5, reply: ONE_LINE_REPLY, load },
     ];
   }),
+  { id: 'unmute-voice-1', words: 'Stop.#1', atS: 5.5, reply: ONE_LINE_REPLY, unmuteMs: 500 },
+  { id: 'unmute-voice-2', words: 'Stop.#2', atS: 5.5, reply: ONE_LINE_REPLY, unmuteMs: 500 },
+  { id: 'unmute-voice-3', words: 'Stop.#3', atS: 5.5, reply: ONE_LINE_REPLY, unmuteMs: 500 },
+  { id: 'line-voice-1', words: 'Stop.#1', atS: 5.5, reply: ONE_LINE_REPLY },
+  { id: 'line-voice-2', words: 'Stop.#2', atS: 5.5, reply: ONE_LINE_REPLY },
+  { id: 'line-voice-3', words: 'Stop.#3', atS: 5.5, reply: ONE_LINE_REPLY },
+  { id: 'line-say4-echo', reply: ONE_LINE_SAY4_REPLY },
+  // kws rule row 6: a sentence over a still-playing reply (`ks-`) and in the quiet, when the one-line reply has long ended (`kq-`).
+  ...SENTENCES.flatMap(sentence => [
+    { id: `ks-${sentence.id}@5.5s`, words: sentence.text, atS: 5.5, reply: ONE_LINE_REPLY },
+    { id: `kq-${sentence.id}@5.5s`, words: sentence.text, atS: 5.5 },
+  ]),
 ];
 
 /** The numbers of one cell over its runs. */
