@@ -12,10 +12,10 @@
 import {
   FACE_ATTRIBUTE_PREFIXES,
   FACE_ATTRIBUTES,
-  FACE_CSS_AT_RULES,
-  FACE_CSS_FUNCTIONS,
   FACE_ELEMENT_ATTRIBUTES,
+  FACE_FORBIDDEN_ATTRIBUTES,
   FACE_FORBIDDEN_ELEMENTS,
+  FACE_FORBIDDEN_ROLES,
   FACE_HTML_ELEMENTS,
   FACE_IMAGE_TYPES,
   FACE_LIMITS,
@@ -29,6 +29,7 @@ import {
   readFaceFile,
 } from '../../contract/index.ts';
 import type { Finding } from './check.ts';
+import { CSS_RULES, cssFindings, lineOf, WIDE_SAY } from './face-css.ts';
 
 /** The first line of a face file, as a `.html` path or this line says it is one. */
 const FACE_FIRST_LINE_START = /^\uFEFF?<!--\s*fy face\b/iu;
@@ -46,13 +47,9 @@ export const FACE_CHECK_RULES = [
   'attribute',
   'press-place',
   'url',
-  'css-at-rule',
-  'css-function',
-  'css-url',
+  ...CSS_RULES,
   'no-needs-you',
   'no-press',
-  'wide',
-  'cost',
 ] as const;
 export type FaceCheckRule = (typeof FACE_CHECK_RULES)[number];
 
@@ -335,6 +332,8 @@ const ALLOWED_ATTRIBUTES: ReadonlySet<string> = new Set(
   [...FACE_ATTRIBUTES, ...FACE_SVG_ATTRIBUTES].map(name => name.toLowerCase()),
 );
 const URL_ATTRIBUTES: ReadonlySet<string> = new Set(FACE_URL_ATTRIBUTES);
+const FORBIDDEN_ATTRIBUTES: ReadonlySet<string> = new Set(FACE_FORBIDDEN_ATTRIBUTES);
+const FORBIDDEN_ROLES: ReadonlySet<string> = new Set(FACE_FORBIDDEN_ROLES);
 
 /** What to use instead of an element the drawer does not have. */
 const ELEMENT_INSTEAD: Readonly<Record<string, string>> = {
@@ -343,6 +342,7 @@ const ELEMENT_INSTEAD: Readonly<Record<string, string>> = {
   textarea: 'a text field is not available: a face has no text fields. Use `<button>`s',
   select: 'a menu is not available: use `<button>`s',
   form: 'a form is not available: use `<button>`s with `data-tap`',
+  canvas: 'a canvas is not available: draw it with SVG shapes (`<svg viewBox="0 0 400 300">` with `<rect>`, `<circle>`, `<path>`)',
   iframe: 'a frame is not available: draw it with HTML, CSS or SVG shapes',
   script: 'a second script is not available: put all the code in the one `<script type="fy/face">`',
   style: 'put CSS in the `<style>` block of the file, or in a `style="..."` attribute',
@@ -364,6 +364,7 @@ const ATTRIBUTE_INSTEAD: Readonly<Record<string, string>> = {
   popover: 'there are no popovers: show it with HTML',
   srcset: 'there are no pictures from an address: draw it with HTML, CSS or SVG shapes',
   ping: 'there is no network in a face',
+  'aria-live': 'a face does not speak: our own chat and questions are announced by the app',
 };
 
 /** A press attribute is checked against its element: `data-open="3"` is for a button or a shape. */
@@ -377,12 +378,6 @@ const IMAGE_SRC = new RegExp(`^data:image/(?:${FACE_IMAGE_TYPES.join('|')});base
 
 const TAG = /<(\/?)([A-Za-z][A-Za-z0-9-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/gu;
 const ATTRIBUTE = /([^\s=/"'<>]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+))?/gu;
-
-const lineOf = (text: string, offset: number, first: number): number => {
-  let line = first;
-  for (let at = text.indexOf('\n'); at !== -1 && at < offset; at = text.indexOf('\n', at + 1)) line += 1;
-  return line;
-};
 
 const unquote = (value: string): string =>
   value.length >= 2 && (value[0] === '"' || value[0] === "'") ? value.slice(1, -1) : value;
@@ -410,10 +405,32 @@ function markupFindings(piece: Piece): FaceFinding[] {
       });
       continue;
     }
+    const attributeCount = [...(match[3] as string).matchAll(ATTRIBUTE)].filter(one => one[1] !== '/').length;
+    if (attributeCount > FACE_LIMITS.attributes) {
+      found.push({
+        line: at,
+        level: 'error',
+        rule: 'attribute',
+        message: `<${match[2]}> has ${attributeCount} attributes, more than ${FACE_LIMITS.attributes}: the drawing is refused. Use classes in the CSS`,
+      });
+    }
     for (const attribute of (match[3] as string).matchAll(ATTRIBUTE)) {
       const attributeName = (attribute[1] as string).toLowerCase();
       const value = unquote((attribute[2] ?? '').replace(PLACEHOLDER, 'x'));
       if (attributeName === '/' || attributeName.includes('\uE000')) continue;
+      if (
+        String(match[2]).toLowerCase() === 'svg' &&
+        (attributeName === 'width' || attributeName === 'height') &&
+        !(attribute[2] ?? '').includes('\uE000') &&
+        !/^\s*\d+(?:\.\d+)?(?:px|%)?\s*$/u.test(value)
+      ) {
+        found.push({
+          line: at,
+          level: 'error',
+          rule: 'attribute',
+          message: `<svg ${attributeName}="${value}"> is dropped: on an <svg> the attribute takes a number, a number with px, or a number with % (40, 700px, 100%). Not inherit, var(), calc(), em or vh. Write the size in style="${attributeName}: ..." instead`,
+        });
+      }
       if (attributeName.startsWith('on')) {
         found.push({
           line: at,
@@ -421,12 +438,19 @@ function markupFindings(piece: Piece): FaceFinding[] {
           rule: 'attribute',
           message: `${attribute[1]}: event attributes are dropped. Put \`data-tap="name"\` on the element and write \`tap('name', fn)\``,
         });
-      } else if (ATTRIBUTE_INSTEAD[attributeName] !== undefined) {
+      } else if (FORBIDDEN_ATTRIBUTES.has(attributeName)) {
         found.push({
           line: at,
           level: 'error',
           rule: 'attribute',
-          message: `${attribute[1]}: ${ATTRIBUTE_INSTEAD[attributeName]}`,
+          message: `${attribute[1]}: ${ATTRIBUTE_INSTEAD[attributeName] ?? 'is dropped'}`,
+        });
+      } else if (attributeName === 'role' && FORBIDDEN_ROLES.has(value.trim().toLowerCase())) {
+        found.push({
+          line: at,
+          level: 'error',
+          rule: 'attribute',
+          message: `role="${value}" is dropped: a face does not speak. Use role="button" or no role`,
         });
       } else if (PRESS.has(attributeName)) {
         if (!PRESS_ELEMENTS.has(name)) {
@@ -469,6 +493,14 @@ function markupFindings(piece: Piece): FaceFinding[] {
       } else if (ELEMENT_ATTRIBUTES.get(name)?.has(attributeName) === true) {
         // On the list for this element alone (canvas width, td colspan, progress value): nothing to say.
       } else if (URL_ATTRIBUTES.has(attributeName) && value.trim().toLowerCase().startsWith('url(')) {
+        if ((attributeName === 'fill' || attributeName === 'stroke') && name === 'g') {
+          found.push({
+            line: at,
+            level: 'error',
+            rule: 'url',
+            message: `${attribute[1]}="${value}" on <g> is dropped: a gradient is named on a shape itself. Put it on each <rect>, <circle> or <path>`,
+          });
+        }
         if (!FACE_URL_REFERENCE.test(value.trim())) {
           found.push({
             line: at,
@@ -493,129 +525,6 @@ function markupFindings(piece: Piece): FaceFinding[] {
         if (name === 'svg' && pixels !== undefined && Number.parseFloat(pixels) > 360) {
           found.push({ line: at, level: 'warn', rule: 'wide', message: WIDE_SAY });
         }
-      }
-    }
-  }
-  return found;
-}
-
-// CSS ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
-
-const CSS_FUNCTIONS: ReadonlySet<string> = new Set(FACE_CSS_FUNCTIONS.map(name => name.toLowerCase()));
-const CSS_AT_RULES: ReadonlySet<string> = new Set(FACE_CSS_AT_RULES);
-const WIDE_SAY =
-  'a fixed width over 360 px scrolls sideways on a phone. Use a percentage, `max-width`, or `min(100%, 360px)`';
-
-const FUNCTION_INSTEAD: Readonly<Record<string, string>> = {
-  attr: 'use a plain value',
-  counter: 'write the number into the HTML',
-  'image-set': 'there are no pictures from an address: use a gradient or SVG shapes',
-  src: 'there are no pictures from an address: use a gradient or SVG shapes',
-  element: 'use a gradient or SVG shapes',
-  paint: 'use a gradient or SVG shapes',
-};
-
-const BODY = /\{([^{}]*)\}/gu;
-const CSS_FUNCTION = /(?<![\w-])(?<name>-?[A-Za-z][\w-]*)\(/gu;
-/** Properties a browser paints slowly: the drawer counts a drawing's cost and refuses a heavy one. */
-const COSTLY_PROPERTY = /(?<![\w-])(?<name>box-shadow|mix-blend-mode|backdrop-filter|mask-image|mask|clip-path)\s*:/gu;
-const costSay = (what: string): string =>
-  `${what} is slow to paint. The drawer counts what a drawing costs (at most ${FACE_LIMITS.cost.weight} ms in Safari) and refuses a heavy one. Use a flat colour or a border`;
-const CSS_WIDTH = /(?:^|[;{\s])(?<property>min-width|width)\s*:\s*(?<number>\d+(?:\.\d+)?)px/giu;
-
-/**
- * Findings for one stretch of CSS (a `<style>` block, or the value of a `style` attribute: `attribute`). `first` is the line
- * of its first character. Reads the rules, not a search of the text for `url`: a function name must be spelled before its `(`.
- */
-function cssFindings(css: string, first: number, kind: 'block' | 'attribute'): FaceFinding[] {
-  const found: FaceFinding[] = [];
-  const text = css.replace(/\/\*[\s\S]*?\*\//gu, comment => comment.replace(/[^\n]/gu, ' '));
-  for (const match of text.matchAll(/@([A-Za-z-]+)/gu)) {
-    const name = (match[1] as string).toLowerCase();
-    if (!CSS_AT_RULES.has(name)) {
-      found.push({
-        line: lineOf(text, match.index ?? 0, first),
-        level: 'error',
-        rule: 'css-at-rule',
-        message:
-          name === 'import' || name === 'font-face' || name === 'namespace'
-            ? `@${match[1]} is not available: there is no network and no new fonts. Use \`font: inherit\` or a system font`
-            : `@${match[1]} is not on the list. Use @media, @container, @supports or @keyframes`,
-      });
-    }
-  }
-  let depth = 0;
-  for (let at = 0; at < text.length; at += 1) {
-    if (text[at] === '{') depth += 1;
-    else if (text[at] === '}') depth = Math.max(0, depth - 1);
-    if (depth > FACE_LIMITS.cost.rulesInRules && text[at] === '{') {
-      found.push({
-        line: lineOf(text, at, first),
-        level: 'error',
-        rule: 'cost',
-        message: `rules inside rules more than ${FACE_LIMITS.cost.rulesInRules} deep: the drawer refuses it. Write them side by side`,
-      });
-      break;
-    }
-  }
-  const bodies: { text: string; offset: number }[] =
-    kind === 'attribute'
-      ? [{ text, offset: 0 }]
-      : [...text.matchAll(BODY)].map(body => ({ text: body[1] as string, offset: (body.index ?? 0) + 1 }));
-  for (const body of bodies) {
-    for (const call of body.text.matchAll(CSS_FUNCTION)) {
-      const name = (call.groups as { name: string }).name.toLowerCase();
-      const line = lineOf(text, body.offset + (call.index ?? 0), first);
-      if (name === 'blur' || name === 'drop-shadow') {
-        found.push({ line, level: 'warn', rule: 'cost', message: costSay(`${name}()`) });
-      }
-      if (name === 'repeat') {
-        const tracks = Number.parseInt(body.text.slice((call.index ?? 0) + 7).trim(), 10);
-        if (tracks > FACE_LIMITS.cost.tracks) {
-          found.push({
-            line,
-            level: 'error',
-            rule: 'cost',
-            message: `repeat(${tracks}, ...) has more than ${FACE_LIMITS.cost.tracks} tracks, so the drawer refuses it. Use fewer, or a smaller grid`,
-          });
-        }
-      }
-      if (name === 'url') {
-        const sky = /^\(\s*["']?#/u.test(body.text.slice((call.index ?? 0) + 3));
-        found.push({
-          line,
-          level: 'error',
-          rule: 'css-url',
-          message: sky
-            ? 'write it as an attribute: `fill="url(#sky)"` (also stroke, clip-path, mask), never in style or CSS'
-            : 'url() is not available in CSS: there are no pictures from an address. Use a gradient, or SVG shapes',
-        });
-      } else if (!CSS_FUNCTIONS.has(name)) {
-        const instead = FUNCTION_INSTEAD[name];
-        found.push({
-          line,
-          level: 'error',
-          rule: 'css-function',
-          message: `${name}() is not on the list, so the value is dropped.${instead === undefined ? ' Use var(), calc(), min(), max(), clamp(), a colour, a gradient, translate, rotate or scale' : ` ${instead[0]?.toUpperCase()}${instead.slice(1)}`}`,
-        });
-      }
-    }
-    for (const property of body.text.matchAll(COSTLY_PROPERTY)) {
-      found.push({
-        line: lineOf(text, body.offset + (property.index ?? 0), first),
-        level: 'warn',
-        rule: 'cost',
-        message: costSay((property.groups as { name: string }).name),
-      });
-    }
-    for (const width of body.text.matchAll(CSS_WIDTH)) {
-      if (Number.parseFloat((width.groups as { number: string }).number) > 360) {
-        found.push({
-          line: lineOf(text, body.offset + (width.index ?? 0), first),
-          level: 'warn',
-          rule: 'wide',
-          message: WIDE_SAY,
-        });
       }
     }
   }
@@ -679,7 +588,7 @@ export function checkFace(text: string): readonly FaceFinding[] {
       line: read.codeLine,
       level: 'warn',
       rule: 'no-press',
-      message: 'nothing can be pressed. Draw each ferret as `<button data-open="${f.id}">` so the real chat opens',
+      message: 'nothing can be pressed. Draw each ferret as a `<button>` with `data-open` set to its id, so the real chat opens',
     });
   }
   return found

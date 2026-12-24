@@ -37,6 +37,19 @@ const CASES: Readonly<Record<FaceCheckRule, string>> = {
   'css-at-rule': face(GOOD, '@import "x.css";'),
   'css-function': face(GOOD, 'main { content: attr(data-x) }'),
   'css-url': face(GOOD, 'main { background: url(#sky) }'),
+  'css-property': face(GOOD, 'main { zoom: 2 }'),
+  'css-never': face(GOOD, 'main { background-blend-mode: multiply }'),
+  'css-name': face(GOOD, '.a { --x: 1 }'),
+  'css-selector': face(GOOD, '.a:has(.b) { color: red }'),
+  'css-nesting': face(GOOD, '.a { .b { color: red } }'),
+  'css-moment': face(GOOD, '.a:hover { width: 10px }'),
+  'css-keyframes': face(GOOD, '@keyframes k { to { width: 10px } }'),
+  'css-transition': face(GOOD, '.a { transition-property: width }'),
+  'css-inherit': face(GOOD, '.a { margin: inherit }'),
+  'css-content': face(GOOD, '.a::before { content: "a text that is far too long for a face" }'),
+  'css-value': face(GOOD, '.a { animation-timing-function: cubic-bezier(0.1, 3, 0.2, 1) }'),
+  'css-important': face(GOOD, '.a { color: red !important }'),
+  'css-grid': face(GOOD, '.a { grid-template-columns: repeat(auto-fill, minmax(10em, 1fr)) }'),
   'no-needs-you': face('face(() => \'<main><button data-open="1">x</button></main>\')'),
   'no-press': face("face(() => '<main>needs-you</main>')"),
   wide: face(GOOD, 'main { width: 500px }'),
@@ -164,8 +177,9 @@ describe('what is a face to `fy render check`', () => {
 describe('the starters', () => {
   const dir = new URL('../../../../../app/src/face/kit/starters/', import.meta.url);
   const files = readdirSync(dir).filter(name => name.endsWith('.html'));
-  test('are the three the guide names', () => {
-    expect(files.sort()).toEqual(['garden.html', 'single.html', 'today.html']);
+  test('are the ones on the one list (starters.txt), no more', () => {
+    const listed = readFileSync(new URL('starters.txt', dir), 'utf8').split(/\s+/u).filter(word => word !== '');
+    expect(files.sort()).toEqual(listed.map(name => `${name}.html`).sort());
   });
   for (const name of files) {
     test(`${name} passes the check with nothing to say`, () => {
@@ -204,25 +218,194 @@ describe('what a drawing costs', () => {
     );
   });
 
-  test('rules inside rules deeper than the limit are an error', () => {
-    expect(
-      costLines(
-        '@media (min-width: 1px) { @supports (display: grid) { @media (min-width: 2px) { a { color: red } } } }',
-      ),
-    ).toEqual([expect.stringMatching(/^error:/u)]);
+  test('an at-rule inside an at-rule is not a rule inside a rule', () => {
     expect(costLines('@media (min-width: 1px) { a { color: red } }')).toEqual([]);
   });
 });
 
+
+
 describe('the attributes of single elements', () => {
-  test('a canvas size, a cell span and a picture own bytes are on the list; an unlisted one is not', () => {
+  test('a cell span and a picture own bytes are on the list; an unlisted one is not', () => {
     const attribute = (markup: string): string[] =>
       checkFace(face(`face(() => '${markup}<button data-open="1" class="needs-you">x</button>')`, ''))
         .filter(finding => finding.rule === 'attribute')
         .map(finding => finding.message);
-    expect(attribute('<canvas width="100" height="50"></canvas>')).toEqual([]);
     expect(attribute('<table><tr><td colspan="2">a</td></tr></table>')).toEqual([]);
     expect(attribute('<progress value="3" max="5"></progress>')).toEqual([]);
     expect(attribute('<div colspan="2"></div>')).not.toEqual([]);
+  });
+});
+
+/** What the smaller language of the seam says to a writer: each case names the line, what, and what to write instead. */
+describe('the smaller language', () => {
+  const said = (css: string, rule: FaceCheckRule): string[] =>
+    checkFace(face(GOOD, css))
+      .filter(finding => finding.rule === rule)
+      .map(finding => `${finding.level}:${finding.line}: ${finding.message}`);
+
+  test('a name stands once in :root, as a plain value of 64 characters or fewer', () => {
+    expect(said(':root { --card: #fff }\n.a { color: var(--card) }', 'css-name')).toEqual([]);
+    expect(said('.a { --x: 1 }', 'css-name')[0]).toContain('Set it once in :root');
+    expect(said('@media (min-width: 1px) { :root { --x: 1 } }', 'css-name')).toHaveLength(1);
+    expect(said(`:root { --long: ${'a'.repeat(65)} }`, 'css-name')[0]).toContain('64 at most');
+    expect(
+      checkFace(face("face(() => '<div style=\"--y: 1\" data-open=\"1\" class=\"needs-you\">x</div>')")).map(
+        finding => finding.rule,
+      ),
+    ).toContain('css-name');
+  });
+
+  test('a property off the list says what to write; a never one is named', () => {
+    expect(said('.a { columns: 2 }', 'css-property')[0]).toContain('display: grid');
+    expect(said('.a { animation: k 1s infinite; transition: all .3s }', 'css-property')).toEqual([]);
+    expect(said('.a { font-size: 12px; border-radius: 4px }', 'css-property')).toEqual([]);
+    expect(said('ul { list-style: none }', 'css-property')).toEqual([]);
+    expect(said('ul { list-style: disc }', 'css-property')[0]).toContain('Write the dot yourself');
+    expect(said('li { display: list-item }', 'css-property')[0]).toMatch(/^warn:/u);
+    expect(said('.a { background-blend-mode: multiply }', 'css-never')[0]).toMatch(/^error:/u);
+  });
+
+  test(':hover and :focus change only the moment properties, and a filter has no blur', () => {
+    expect(said('.a:hover { color: red; opacity: 0.5; transform: scale(1.1) }', 'css-moment')).toEqual([]);
+    expect(said('.a:focus-visible { width: 10px }', 'css-moment')[0]).toContain('opacity');
+    expect(said('.a:hover { filter: blur(2px) }', 'css-moment')).toHaveLength(1);
+    expect(said('.a { width: 10px }', 'css-moment')).toEqual([]);
+  });
+
+  test('@keyframes and transitions move only what does not lay the page out again', () => {
+    expect(said('@keyframes k { from { opacity: 0 } to { transform: scaleX(1) } }', 'css-keyframes')).toEqual([]);
+    expect(said('@keyframes k { to { height: 9px } }', 'css-keyframes')[0]).toContain('scaleX');
+    expect(said('.a { transition-property: opacity, transform }', 'css-transition')).toEqual([]);
+    expect(said('.a { transition-property: opacity, width }', 'css-transition')).toHaveLength(1);
+  });
+
+  test('inherit is for text and colour, content is short and plain, !important is ignored', () => {
+    expect(said('.a { font: inherit; color: inherit }', 'css-inherit')).toEqual([]);
+    expect(said('.a { margin: inherit }', 'css-inherit')).toHaveLength(1);
+    expect(said('.a::before { content: "→" }', 'css-content')).toEqual([]);
+    expect(said('.a::before { content: attr(data-x) }', 'css-content')).toHaveLength(1);
+    expect(said('.a { color: red !important }', 'css-important')[0]).toMatch(/^warn:/u);
+  });
+
+  test('selectors: :has, ::first-letter and a scrollbar are dropped; html and body are the face itself', () => {
+    expect(said('.a:not(.b):nth-child(2) { color: red } .a::before { content: "" }', 'css-selector')).toEqual([]);
+    expect(said('.a:has(.b) { color: red }', 'css-selector')[0]).toContain('class');
+    expect(said('.a + .b { color: red }', 'css-selector')[0]).toContain('does nothing');
+    expect(said('.a ~ .b { color: red }', 'css-selector')).toHaveLength(1);
+    expect(said('.a:nth-child(2n+1) { color: red }', 'css-selector')).toEqual([]);
+    expect(said('p::first-letter { color: red }', 'css-selector')[0]).toContain('<span>');
+    expect(said('.a::-webkit-scrollbar { width: 4px }', 'css-selector')).toHaveLength(1);
+    expect(said('body { margin: 0 }', 'css-selector')[0]).toMatch(/^warn:/u);
+  });
+
+  test('a rule inside a rule, @container and @layer say what to do instead', () => {
+    expect(said('.a { .b { color: red } }', 'css-nesting')[0]).toContain('side by side');
+    expect(said('@container (min-width: 1px) { .a { color: red } }', 'css-at-rule')[0]).toContain('world.width');
+    expect(said('@layer x { .a { color: red } }', 'css-at-rule')[0]).toContain('order');
+  });
+
+  test('a grid that fills wants px or rem, at least 80px; a bezier stays within -1 and 2; 3D is gone', () => {
+    expect(said('.a { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)) }', 'css-grid')).toEqual([]);
+    expect(said('.a { grid-template-columns: repeat(auto-fill, minmax(10em, 1fr)) }', 'css-grid')[0]).toContain('px or rem');
+    expect(said('.a { grid-template-columns: repeat(auto-fill, minmax(10px, 1fr)) }', 'css-grid')[0]).toContain('80px');
+    expect(said('.a { animation-timing-function: cubic-bezier(0.1, 0.9, 0.2, 1) }', 'css-value')).toEqual([]);
+    expect(said('.a { animation-timing-function: cubic-bezier(0.1, 3, 0.2, 1) }', 'css-value')[0]).toContain('-1 and 2');
+    expect(said('.a { transform: translate3d(1px, 1px, 1px) }', 'css-function')[0]).toContain('translate()');
+  });
+
+  test('a canvas, a role that speaks, aria-live and a gradient on a g are told', () => {
+    const markup = (html: string): string =>
+      messages(face(`face(() => '${html}<button data-open="1" class="needs-you">x</button>')`));
+    expect(markup('<canvas></canvas>')).toContain('SVG');
+    expect(markup('<div role="alert">x</div>')).toContain('does not speak');
+    expect(markup('<div aria-live="polite">x</div>')).toContain('aria-live');
+    expect(markup('<svg><g fill="url(#a)"><rect/></g></svg>')).toContain('on a shape itself');
+    expect(markup('<svg><rect fill="url(#a)"/></svg>')).not.toContain('on a shape itself');
+  });
+});
+
+describe('the sizes a look may say, from FACE_LIMITS.cost', () => {
+  const costs = (css: string): string[] =>
+    checkFace(face(GOOD, css))
+      .filter(finding => finding.rule === 'cost' && finding.level === 'error')
+      .map(finding => finding.message);
+
+  test('an outline, a stroke, a font and a shadow list over the limit are refused, each with the number', () => {
+    expect(costs('.a { outline: 3px solid red; stroke-width: 4px; font-size: 40px; box-shadow: 0 0 2px red }')).toEqual([]);
+    expect(costs('.a { outline: 12px solid red }')[0]).toContain('8px');
+    expect(costs('.a { stroke-width: 200px }')[0]).toContain('100px');
+    expect(costs('.a { font-size: 900px }')[0]).toContain('400px');
+    expect(costs('.a { font: 900px/1.5 sans-serif }')[0]).toContain('400px');
+    expect(costs('.a { box-shadow: 0 0 1px red, 0 0 2px red, 0 0 3px red, 0 0 4px red, 0 0 5px red }')[0]).toContain('4 parts');
+    expect(costs('.a { box-shadow: 0 0 2px rgb(0, 0, 0), 1px 1px red }')).toEqual([]);
+    expect(costs('.a { stroke-dasharray: 0 }')[0]).toContain('round');
+    expect(costs('.a { stroke-dasharray: 4 2 }')).toEqual([]);
+  });
+
+  test('the title "Normal look" is the app\'s own word', () => {
+    const text = face(GOOD).replace('<title>Garden</title>', '<title>Normal look</title>');
+    expect(messages(text)).toContain('own word');
+  });
+});
+
+describe('what the frame refuses since the morning', () => {
+  test('a tag with more than 64 attributes is refused, with the number', () => {
+    const many = Array.from({ length: 65 }, (_unused, at) => `data-x${at}="1"`).join(' ');
+    const found = checkFace(face(`face(() => '<div ${many}></div><button data-open="1" class="needs-you">x</button>')`));
+    expect(found.some(finding => finding.rule === 'attribute' && finding.message.includes('64'))).toBe(true);
+  });
+});
+
+describe('the moment and the size of a scale', () => {
+  const said = (css: string, rule: FaceCheckRule): string[] =>
+    checkFace(face(GOOD, css))
+      .filter(finding => finding.rule === rule)
+      .map(finding => `${finding.level}:${finding.line}: ${finding.message}`);
+
+  test('a moment may scale to 1.5 and move 40 px, no more', () => {
+    expect(said('.a:hover { transform: scale(1.4) translateY(-30px) }', 'css-moment')).toEqual([]);
+    expect(said('.a:hover { transform: scale(1.6) }', 'css-moment')[0]).toContain('scale up to 1.5');
+    expect(said('.a:hover { transform: translateY(-60px) }', 'css-moment')).toHaveLength(1);
+    expect(said('.a:hover { transform: rotate(10deg) }', 'css-moment')[0]).toContain('rotate()');
+  });
+  test('currentColor in a background is refused, in a border, fill or stroke it is fine', () => {
+    expect(said('.a { background: currentColor }', 'css-value')[0]).toContain('Write the colour itself');
+    expect(said('.a { background-color: color-mix(in srgb, currentColor 20%, white) }', 'css-value')).toHaveLength(1);
+    expect(said('.a { border-color: currentColor; fill: currentColor; stroke: currentColor }', 'css-value')).toEqual([]);
+  });
+  test('auto-fill goes only in grid-template-columns, with columns of at least 80px', () => {
+    expect(said('.a { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)) }', 'css-grid')).toEqual([]);
+    expect(said('.a { grid-template-rows: repeat(auto-fill, 100px) }', 'css-grid')[0]).toContain('only in grid-template-columns');
+    expect(said('.a { grid-template-columns: repeat(auto-fill, minmax(60px, 1fr)) }', 'css-grid')[0]).toContain('80px is the smallest');
+  });
+  test('a scale of more than 4 is refused anywhere', () => {
+    expect(said('.a { transform: scale(3) }', 'css-value')).toEqual([]);
+    expect(said('.a { transform: scale(5) }', 'css-value')[0]).toContain('at most 4');
+  });
+  test('a moment rule with ::before is dropped', () => {
+    expect(said('.a:hover::before { opacity: 1 }', 'css-selector')[0]).toContain('::before');
+  });
+  test(':nth-child takes only numbers', () => {
+    expect(said('.a:nth-child(3) { color: red }', 'css-selector')).toEqual([]);
+    expect(said('.a:nth-child(2n+1) { color: red }', 'css-selector')).toEqual([]);
+    expect(said('.a:nth-child(2 of .b) { color: red }', 'css-selector')[0]).toContain('only numbers');
+  });
+});
+
+describe('the size of an <svg>', () => {
+  const sized = (tag: string): string[] =>
+    checkFace(face(`face(() => '${tag}<button data-open="1" class="needs-you">x</button>')`))
+      .filter(finding => finding.rule === 'attribute' && finding.message.includes('<svg'))
+      .map(finding => finding.message);
+  test('width and height take a number, px or %', () => {
+    expect(sized('<svg width="40" height="12.5"></svg>')).toEqual([]);
+    expect(sized('<svg width="700px" height="100%"></svg>')).toEqual([]);
+    expect(sized('<svg viewBox="0 0 10 10" style="height: 70vh"></svg>')).toEqual([]);
+  });
+  test('inherit, var(), calc(), em and vh are refused, with what to write instead', () => {
+    for (const value of ['inherit', 'var(--h)', 'calc(100% - 4px)', '2em', '50vh']) {
+      expect(sized(`<svg height="${value}"></svg>`)[0]).toContain('number');
+    }
   });
 });

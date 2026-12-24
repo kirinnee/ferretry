@@ -18,7 +18,7 @@
   }
   header {
     grid-area: top;
-    padding: 12px 16px;
+    padding: 60px 16px 12px;
     border-bottom: 1px solid var(--border);
   }
   h1 {
@@ -35,10 +35,11 @@
     border-right: 0;
     border-bottom: 1px solid var(--border);
   }
-  ul {
-    list-style: none;
+  .more {
     margin: 0;
-    padding: 0;
+    padding: 8px 12px;
+    color: var(--fg-soft);
+    font-size: 13px;
   }
   .row {
     display: flex;
@@ -103,6 +104,9 @@
 </style>
 <script type="fy/face">
   const SAYS = { starting: 'starting', working: 'working', 'needs-you': 'needs you', waits: 'waits', idle: 'idle', stopped: 'stopped' };
+  // Never more than this many rows: those that need the person first, the rest after them, and the true number of the others.
+  const ROWS = 30;
+  const ORDER = ['needs-you', 'working', 'starting', 'waits', 'idle', 'stopped'];
   const PLACES = [['home', 'Home'], ['agenda', 'Agenda'], ['board', 'Board']];
 
   // Pressing a row picks that ferret. `data-tap="pick:3"` arrives here with value "3".
@@ -112,15 +116,18 @@
   face(({ ferrets, needsYou, phone }) => {
     const [chosen] = state('chosen', 0);
     const pick = ferrets.find(f => f.id === chosen) ?? ferrets.find(f => f.state === 'needs-you') ?? ferrets[0];
-    const rows = ferrets
-      .map(f => `<li><button class="row ${f.state}${pick && f.id === pick.id ? ' on' : ''}" data-tap="pick:${f.id}">
-        <span class="dot"></span><span>${f.name}</span><small>${SAYS[f.state]} ${f.minutes} min</small></button></li>`)
-      .join('');
+    const sorted = [...ferrets].sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || a.id - b.id);
+    const more = Math.max(0, sorted.length - ROWS);
+    const rows = sorted
+      .slice(0, ROWS)
+      .map(f => `<button class="row ${f.state}${pick && f.id === pick.id ? ' on' : ''}" data-tap="pick:${f.id}">
+        <span class="dot"></span><span>${f.name}</span><small>${SAYS[f.state]} ${f.minutes} min</small></button>`)
+      .join('') + (more > 0 ? `<p class="more">${more} more, quiet</p>` : '');
     const places = PLACES.map(([place, words]) => `<button data-go="${place}">${words}</button>`).join('');
     const chat = pick ? `<fy-part name="chat" ferret="${pick.id}"></fy-part>` : '<p>No ferrets yet.</p>';
     return `<main class="${phone ? 'phone' : 'wide'}">
       <header><h1>${needsYou === 0 ? 'Nobody needs you' : `${needsYou} need you`}</h1></header>
-      <nav><ul>${rows}</ul></nav>
+      <nav>${rows}</nav>
       <section>${chat}</section>
       <footer>${places}</footer>
     </main>`;
