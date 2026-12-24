@@ -5,7 +5,7 @@
  * `SIT (b)`, each one half of the files, so the compile chain is one half long instead of the whole.
  *
  *   sit-halves.ts <a|b>     the files of that half, one `./path` per line (what `test.sh sit <half>` runs)
- *   sit-halves.ts <a|b>-tail   the files of that half that run in their own second process (ISOLATED); `<a|b>` then prints the others
+ *   sit-halves.ts <a|b>-tail   the files of that half that run EACH IN A PROCESS OF ITS OWN (ISOLATED), after the first process; `<a|b>` then prints the others
  *   sit-halves.ts list      every SIT file, one `./path` per line (what a whole-tier run, `test.sh sit`, runs)
  *   sit-halves.ts check     the halves together are exactly the list and share no file; exit 1 and say which, if not
  *
@@ -34,12 +34,15 @@ export const parseHeavy = (text: string): string[] =>
 /**
  * THE FILES THAT RUN IN A PROCESS OF THEIR OWN. These two boot TWO compiled daemons at once and move several 1 MB chunks between them
  * (run 51437007957, train 24j: SIT (b) was `Killed`, exit 137, at the start of `import.sit` on a 4 GB runner, after the children and the RAM-backed
- * test homes of the 22 files before it). Each half still deals them (the seconds stay counted), but `test.sh sit <half>` runs them in a SECOND
- * `bun test` after the first one has ended and been swept, so nothing of the earlier files is alive or on the tmpfs when they start. No runner is added.
+ * test homes of the 22 files before it). Each half still deals them (the seconds stay counted), but `test.sh sit <half>` runs each of them in a process of its own, after the first
+ * bun process has ended and been swept, so nothing of the earlier files is alive or on the tmpfs when they start. No runner is added.
  */
 export const ISOLATED: readonly string[] = [
   'packages/plugins/relocate/tests/sit/import.sit.test.ts',
   'packages/plugins/relocate/tests/sit/two-daemons.sit.test.ts',
+  // the two biggest in-process starters (train E2, two whole halves measured over time: the daemons they boot stay in the test process, 0.9 GB each)
+  'packages/core/ferrets/tests/sit/tools-hand-over.sit.test.ts',
+  'packages/core/ferrets/tests/sit/wait-restart.sit.test.ts',
 ];
 const isolated = (file: string): boolean => ISOLATED.includes(file);
 
@@ -114,6 +117,36 @@ export const missingRows = (whole: readonly string[], seconds: ReadonlyMap<strin
         `If the file starts real Codex/Claude/daemon children (a pile of processes alive until the run ends), also name it in ${HEAVY_TABLE}.`,
     );
 
+/**
+ * A SIT file that boots the daemon inside the test process (it names scripts/test/two-release) leaves that daemon alive until the process ends, so it
+ * is either in ${HEAVY_TABLE} (dealt 3 and 3) or ISOLATED (its own process). A new one in neither is red here, so the list is complete by a test and not by a person.
+ */
+export const unlistedStarters = (
+  whole: readonly string[],
+  heavy: readonly string[],
+  read: (file: string) => string,
+): string[] =>
+  whole
+    .filter(file => !heavy.includes(file) && !isolated(file) && read(file).includes('two-release'))
+    .map(
+      file =>
+        `${file} boots the daemon inside the test process (it uses scripts/test/two-release) and is in neither ${HEAVY_TABLE} nor ISOLATED. ` +
+        `WHAT TO DO: add one line "<file><TAB><why>" to ${HEAVY_TABLE}, or add the file to ISOLATED in scripts/ci/sit-halves.ts if it is one of the biggest ` +
+        '(measure: a whole half in its own cgroup, memory.current after each file).',
+    );
+
+/** The heavy table must exist and name files: an empty or missing one is a deal with the memory rule switched off, never a silent default. */
+export const heavyTableProblems = (present: boolean, heavy: readonly string[]): string[] =>
+  !present
+    ? [
+        `${HEAVY_TABLE} is missing. WHAT TO DO: restore it (git checkout ${HEAVY_TABLE}); without it no half is kept from holding the in-process daemon starters`,
+      ]
+    : heavy.length === 0
+      ? [
+          `${HEAVY_TABLE} names no file. WHAT TO DO: restore its lines (git checkout ${HEAVY_TABLE}); an empty table deals by seconds alone, the shape that killed SIT (b)`,
+        ]
+      : [];
+
 /** What is wrong with a deal against the whole list (empty = right): a file in no half, in two, or a half that is empty. */
 export const problems = (
   halves: Record<Half, readonly string[]>,
@@ -153,7 +186,12 @@ const main = (): number => {
   const seconds = existsSync(TABLE) ? parseSeconds(readFileSync(TABLE, 'utf8')) : new Map<string, number>();
   const heavy = existsSync(HEAVY_TABLE) ? parseHeavy(readFileSync(HEAVY_TABLE, 'utf8')) : [];
   const halves = deal(whole, seconds, heavy);
-  const wrongDeal = (): string[] => [...problems(halves, whole, heavy), ...missingRows(whole, seconds)];
+  const wrongDeal = (): string[] => [
+    ...problems(halves, whole, heavy),
+    ...missingRows(whole, seconds),
+    ...heavyTableProblems(existsSync(HEAVY_TABLE), heavy),
+    ...unlistedStarters(whole, heavy, file => readFileSync(file, 'utf8')),
+  ];
   if (command === 'list') {
     console.log(whole.map(file => `./${file}`).join('\n'));
     return 0;
