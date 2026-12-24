@@ -442,6 +442,34 @@ describe('a task whose plan was replaced: the watch rests', () => {
     expect(r.woke.length).toBeGreaterThanOrEqual(1);
   });
 
+  test('a resting watch says so once in the log, again for a new rest, and a restart says it again', async () => {
+    const said = (r: Awaited<ReturnType<typeof timerRig>>) =>
+      r.warnings.filter(what => what === 'a watch rests: its plan was replaced and has no yes yet').length;
+    const r = await timerRig();
+    await r.start('F1', spec({ everySec: 60 }), true);
+    r.endTask('F1', 'rests');
+    for (let i = 0; i < 3; i += 1) {
+      await r.fire();
+      r.time.advance(MIN);
+    }
+    expect(said(r)).toBe(1);
+    r.reopenTask('F1');
+    r.script(() => ({ startedAtMs: r.time.clock.nowMs(), observation: quiet(r.time.clock) }));
+    await r.fire();
+    r.time.advance(MIN);
+    r.endTask('F1', 'rests');
+    await r.fire();
+    expect(said(r)).toBe(2);
+    // a daemon restart while the watch rests: still no probe, and the rest is said again by the new timer
+    const ranBefore = r.ran.length;
+    const restarted = r.restart();
+    r.time.advance(MIN);
+    await restarted.tick();
+    await restarted.settled();
+    expect(r.ran).toHaveLength(ranBefore);
+    expect(said(r)).toBe(3);
+  });
+
   test('a resting watch whose window ends on its day still ends', async () => {
     const r = await timerRig();
     await r.start('F1', spec({ everySec: 60, window: { until: new Date(T0 + 10 * MIN).toISOString() } }), true);

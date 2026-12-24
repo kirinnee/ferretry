@@ -64,6 +64,8 @@ export interface TimerDeps {
 export class WatchTimer {
   readonly #flying = new Map<string, AbortController>();
   readonly #settling = new Set<Promise<void>>();
+  /** The watches whose rest was already said in the log: once for each rest, not on every pass. */
+  readonly #resting = new Set<string>();
 
   constructor(private readonly deps: TimerDeps) {}
 
@@ -78,6 +80,12 @@ export class WatchTimer {
       // that is DONE lets the check that is due next run once more (a merge that makes the task done must still be told), then ends the watch.
       const taskNow = await this.endedWithTask(row);
       if (taskNow === 'stopped') continue;
+      // A resting watch says so once in the log (fy watch show cannot carry it without a contract change): a silent wait is the thing to avoid.
+      if (taskNow !== 'rest') this.#resting.delete(row.task);
+      else if (!this.#resting.has(row.task)) {
+        this.#resting.add(row.task);
+        this.deps.warn('a watch rests: its plan was replaced and has no yes yet', { task: row.task });
+      }
       if (this.#flying.has(row.task)) continue;
       const step = plan(row.spec, row.stats, now);
       if (step.kind === 'end') {
