@@ -1,7 +1,16 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { DaemonCallError } from '@ferretry/app';
 import type { Authority, ViewPlace } from '@ferretry/app';
-import { interact, type Mounted, mount, must, settleUntil, WithViewPlace } from '@ferretry/app/testing';
+import {
+  forgetPageLines,
+  interact,
+  type Mounted,
+  mount,
+  must,
+  pageSays,
+  settleUntil,
+  WithViewPlace,
+} from '@ferretry/app/testing';
 import { patchFerretHypermedia, readFerretHypermedia } from '../../../../app/toolbar/hypermedia-api.ts';
 import { HypermediaPanel } from '../../../../app/toolbar/hypermedia-panel.tsx';
 import type { HypermediaState } from '@ferretry/core-mailbox/contract';
@@ -36,6 +45,7 @@ let mounted: Mounted | undefined;
 afterEach(async () => {
   await mounted?.unmount();
   mounted = undefined;
+  forgetPageLines();
 });
 
 const settle = (ready: () => boolean, what: string) => settleUntil(ready, what, interact);
@@ -85,8 +95,8 @@ describe('Hypermedia in the ferret toolbar', () => {
     const root = mounted.container;
     await settle(() => switchOf(root)?.getAttribute('data-hypermedia-switch') === 'on', 'the switch to read on');
     await interact(() => must(switchOf(root), 'the switch').click());
-    await settle(() => root.querySelector('[data-hypermedia-action-note]') !== null, 'the note');
-    expect(root.querySelector('[data-hypermedia-action-note]')?.textContent).toContain('wants your passkey first');
+    await settle(() => pageSays().length === 1, 'the note');
+    expect(pageSays('refused').join()).toContain('wants your passkey first');
     expect(client.callsTo(PATCH_ROUTE)).toEqual([]);
     expect(switchOf(root)?.getAttribute('data-hypermedia-switch')).toBe('on');
   });
@@ -100,26 +110,20 @@ describe('Hypermedia in the ferret toolbar', () => {
     expect(toggle.getAttribute('aria-pressed')).toBe('true');
     expect(toggle.textContent).toContain('On');
     await interact(() => toggle.click());
-    await settle(() => root.querySelector('[data-hypermedia-action-note]') !== null, 'the note');
+    await settle(() => pageSays().length === 1, 'the note');
     expect(client.callsTo(PATCH_ROUTE).map(call => [call.params, call.body])).toEqual([
       [{ ferretId: 'ferret-hadi' }, { enabled: false }],
     ]);
-    const note = must(root.querySelector('[data-hypermedia-action-note]'), 'the note');
-    expect(note.getAttribute('role')).toBe('status');
-    expect(note.textContent).toContain('takes effect when the ferret restarts');
+    expect(pageSays('answer').join()).toContain('takes effect when the ferret restarts');
     // The daemon's answer wins, so the switch does not flip back.
     expect(switchOf(root)?.getAttribute('aria-pressed')).toBe('false');
-    await interact(() =>
-      must(note.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]'), 'Dismiss').click(),
-    );
-    expect(root.querySelector('[data-hypermedia-action-note]')).toBeNull();
 
     client.on(PATCH_ROUTE, () => {
       throw refusal(403, 'forbidden', 'operator access is closed');
     });
     await interact(() => must(switchOf(root), 'the switch').click());
-    await settle(() => root.querySelector('[data-hypermedia-action-note]') !== null, 'the refusal');
-    expect(root.querySelector('[data-hypermedia-action-note]')?.textContent).toContain('operator access is closed');
+    await settle(() => pageSays('refused').length === 1, 'the refusal');
+    expect(pageSays('refused').join()).toContain('operator access is closed');
     expect(switchOf(root)?.getAttribute('aria-pressed')).toBe('false');
   });
 
@@ -192,6 +196,6 @@ for (const fail of [false, true]) {
     await interact(() => release());
     expect(switchOf(root)?.hasAttribute('aria-busy')).toBe(false);
     expect(switchOf(root)?.querySelector('[data-spinner]')).toBeNull();
-    expect(root.textContent).toContain(fail ? 'Switch refused' : 'Saved');
+    expect(pageSays(fail ? 'refused' : 'answer').join()).toContain(fail ? 'Switch refused' : 'Saved');
   });
 }
