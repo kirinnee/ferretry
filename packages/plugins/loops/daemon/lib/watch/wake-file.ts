@@ -75,16 +75,11 @@ const entryOf = (file: WatchWakesFile, task: string, generation: number): WatchW
   return found !== undefined && found.generation === generation ? found : empty(generation);
 };
 
-/** An entry with no wake in the last 24 hours and no stop mark holds nothing a person decided apart from its limit; {@link WakeFile.prune} drops it when its watch is not active. */
-const tidy = (file: WatchWakesFile, keep: string, nowMs: number): WatchWakesFile => {
-  const kept = Object.entries(file.watches).filter(
-    ([task, entry]) =>
-      task === keep ||
-      entry.limitStopped !== undefined ||
-      entry.wakes.some(wake => wake.at > Math.max(nowMs, entry.seenAt ?? 0) - WAKE_DAY_MS),
-  );
-  return { watches: Object.fromEntries(kept) };
-};
+/**
+ * A write keeps every entry: whether a watch is still active is not known here, so only {@link WakeFile.prune} (called with the active
+ * watches on each fire) drops an entry, and only one with no stop mark, no watch that runs and no stamp of the last 24 hours.
+ */
+const tidy = (file: WatchWakesFile, _keep: string, _nowMs: number): WatchWakesFile => file;
 
 export class WakeFile {
   constructor(private readonly state: Pick<StatePort, 'read' | 'update'>) {}

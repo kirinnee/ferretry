@@ -253,7 +253,7 @@ describe('the owner is told once, on his agenda', () => {
     expect(loopsAskCardOf(key)).toBeUndefined();
     expect(limitKeyOf(key)).toEqual({ task: 'F12', generation: 2 });
     expect(input).toMatchObject({ kind: 'reply', about: { kind: 'task', ref: 'F12' }, raisedBy: 'daemon' });
-    expect(String(input.context)).toContain('fy watch start F12');
+    expect(String(input.context)).toContain('fy watch show F12');
     expect(String(input.context)).toContain('--max-wakes');
     expect(String(input.title)).not.toContain('fy ');
   });
