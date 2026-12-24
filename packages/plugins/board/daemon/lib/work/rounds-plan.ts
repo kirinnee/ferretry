@@ -27,9 +27,16 @@ export interface RoundsPlanPorts {
   readonly weigh: (task: TaskId, project: string) => Promise<RoundsWeight>;
 }
 
+export interface RoundsWait {
+  readonly task: TaskId;
+  readonly why: string;
+  /** Something it needs cannot be read: nothing says that this ever ends. */
+  readonly unread?: true;
+}
+
 export interface RoundsPlan {
   readonly starts: readonly { readonly task: TaskId; readonly version: number }[];
-  readonly waits: readonly { readonly task: TaskId; readonly why: string }[];
+  readonly waits: readonly RoundsWait[];
   /** The places the starts of this pass take, for the plan that follows. */
   readonly holdings: readonly Holding[];
   /** What each start, and each order that is still open, launches in all, its lead counted when it holds the task. */
@@ -87,7 +94,7 @@ export const planRounds = async (
   const makes = at.tasks.filter(isWorkTask).filter(task => task.work.kind === 'make');
   const running = at.facts.startFerrets ?? new Map<string, number>();
   const ordered = makes.filter(task => isOpen(task.work.intent) && task.work.intent.kind === 'rounds');
-  const waits: { task: TaskId; why: string }[] = [];
+  const waits: RoundsWait[] = [];
   const weights = new Map<TaskId, number>();
   /** The lead that holds the task is one of the ferrets the run's reservation is filled by. */
   const reserve = (task: WorkTask, ferrets: number): void =>
@@ -121,7 +128,8 @@ export const planRounds = async (
   for (const task of makes) {
     if (at.only !== undefined && task.id !== at.only) continue;
     if (!isWaiting(task) || running.has(task.id) || isOpen(task.work.intent)) continue;
-    const no = (why: string): void => void waits.push({ task: task.id, why });
+    const no = (why: string, unread?: true): void =>
+      void waits.push({ task: task.id, why, ...(unread === undefined ? {} : { unread }) });
     const yes = ownersYes(task);
     if (!yes.start) {
       no(yes.why);
@@ -137,14 +145,14 @@ export const planRounds = async (
       if (look === undefined) continue;
       const may = roundsStart(atWork(look.task), look.facts);
       if (!may.start) {
-        no(may.why);
+        no(may.why, may.unread);
         continue;
       }
       const weight = await weigh(task);
-      if ('why' in weight) no(weight.why);
+      if ('why' in weight) no(weight.why, true);
       else wanted.set(task.id, { version: may.version, ferrets: weight.ferrets });
     } catch (error) {
-      no(`what it needs could not be read: ${wordsOf(error)}`);
+      no(`what it needs could not be read: ${wordsOf(error)}`, true);
     }
   }
 
@@ -172,8 +180,10 @@ export const planRounds = async (
   const stalled = new Map(made.stalled.map(each => [each.card, each.why]));
   for (const id of wanted.keys()) {
     if (starting.has(id)) continue;
+    const unread = !stalled.has(id) && picked.includes(id) && !at.spendable(id);
     waits.push({
       task: id,
+      ...(unread ? { unread } : {}),
       why:
         stalled.get(id) ??
         (!picked.includes(id)

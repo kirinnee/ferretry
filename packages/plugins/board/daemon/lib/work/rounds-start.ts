@@ -41,9 +41,11 @@ export interface RoundsStartFacts {
 
 export type RoundsStart =
   | { readonly start: true; readonly version: number }
-  | { readonly start: false; readonly why: string };
+  /** `unread`: it is not that something stands in the way, but that nobody can say. */
+  | { readonly start: false; readonly why: string; readonly unread?: true };
 
 const no = (why: string): { readonly start: false; readonly why: string } => ({ start: false, why });
+const unread = (why: string): RoundsStart => ({ ...no(why), unread: true });
 
 /** The version of the spec that has the owner's own yes and when it was given, or why there is none. The event is the proof, never the summary beside the spec. */
 export const ownersYes = (
@@ -96,9 +98,9 @@ export const roundsStart = (task: WorkTask, facts: RoundsStartFacts): RoundsStar
     return no(`version ${String(yes.version)} of its plan already had its rounds; a new version can start again`);
   if (work.selfStart?.pick?.version === yes.version && work.selfStart.pick.said === 'leave')
     return no('you chose to leave it: a new version of its plan can start again');
-  if (facts.run === 'unknown') return no('whether it already had rounds could not be read');
+  if (facts.run === 'unknown') return unread('whether it already had rounds could not be read');
   if (facts.waitsFor !== undefined) return no(facts.waitsFor);
-  if (facts.questions === 'unknown') return no('its open questions could not be read');
+  if (facts.questions === 'unknown') return unread('its open questions could not be read');
   if (facts.questions > 0)
     return no(
       facts.questions === 1 ? 'a question about it is open' : `${String(facts.questions)} questions about it are open`,

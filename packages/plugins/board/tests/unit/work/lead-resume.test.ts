@@ -110,6 +110,14 @@ describe('a stopped lead of a task whose rounds may start', () => {
     expect(leadResume(lead({ causes: started, mine: '2026-12-20T10:00:00.000Z' }))).toEqual(wait as never);
   });
 
+  test('a question says when its stop was, so a second one is another question', () => {
+    const later = { ...fact('stop', { kind: 'warden' }), at: '2026-12-20T11:00:00.000Z' } as CauseFact;
+    const first = lead({ ended: 'stopped', causes: read(STARTED, fact('stop', { kind: 'warden' })) });
+    expect(leadResume(first)).toMatchObject({ code: 'warden', at: '2026-12-20T10:00:00.000Z' });
+    expect(leadResume({ ...first, causes: read(STARTED, later) })).toMatchObject({ code: 'warden', at: later.at });
+    expect(leadResume(lead({ ended: 'gone', causes: { kind: 'absent' } }))).not.toHaveProperty('at');
+  });
+
   test('a login that is out waits and says why, and is not asked about', () => {
     expect(leadResume(lead({ loginOut: LOGIN }))).toEqual({
       do: 'wait',
@@ -164,6 +172,7 @@ describe('a stopped lead of a task whose rounds may start', () => {
       do: 'ask',
       why: 'its ferret could not be started again: its folder is gone',
       about: 'own',
+      code: 'resume-refused',
     });
   });
 

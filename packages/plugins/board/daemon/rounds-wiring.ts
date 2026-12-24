@@ -33,12 +33,13 @@ import {
 import { type RoundsLead, RoundsOrders } from './lib/work/rounds-orders.ts';
 import type { RoundsLook, RoundsPlanPorts } from './lib/work/rounds-plan.ts';
 import { roundsStart } from './lib/work/rounds-start.ts';
+import { RoundsUnread } from './lib/work/rounds-unread.ts';
 import { isWorkTask, type WorkTask } from './lib/work/to-scheduler.ts';
 
 /** What starting rounds needs besides what the dispatcher has. */
 export interface RoundsNeeds {
-  readonly switched: Pick<RoundsSwitch, 'since' | 'follow'>;
-  readonly asks: Pick<RoundsAsks, 'ask' | 'closeOver'>;
+  readonly switched: Pick<RoundsSwitch, 'since' | 'follow' | 'unread' | 'keepUnread'>;
+  readonly asks: Pick<RoundsAsks, 'ask' | 'closeOver' | 'askUnread' | 'closeUnread'>;
   /** How many open questions name the task; `undefined` when they could not all be read. */
   readonly questions: (task: Task) => Promise<number | undefined>;
   /** Why a login may not run now (its budget), or nothing. */
@@ -60,6 +61,7 @@ export interface RoundsWiringNeeds extends RoundsNeeds {
 export interface RoundsParts {
   readonly plan: RoundsPlanPorts;
   readonly orders: RoundsOrders;
+  readonly unread: RoundsUnread;
   /** Whether the task's lead runs now: what a refusal about its lead waits for. */
   readonly leadRuns: (task: Task) => Promise<boolean>;
 }
@@ -197,10 +199,10 @@ export const roundsParts = (needs: RoundsWiringNeeds): RoundsParts => {
       return resumed.ok ? undefined : resumed.error;
     },
     loginOut,
-    ask: async (task, version, why, about) => {
+    ask: async (task, version, trouble) => {
       const topic = await needs.topicOf(task);
       if (topic === null) throw new Error('it has no topic');
-      await needs.asks.ask(task, version, topic, why, about);
+      await needs.asks.ask(task, version, topic, trouble);
     },
   });
   return {
@@ -215,6 +217,21 @@ export const roundsParts = (needs: RoundsWiringNeeds): RoundsParts => {
       },
     },
     orders,
+    unread: new RoundsUnread({
+      now: () => InstantSchema.parse(needs.now()),
+      kept: async () => await needs.switched.unread(),
+      keep: async unread => await needs.switched.keepUnread(unread),
+      ask: async (ids, reasons, since) => {
+        const tasks = (await Promise.all(ids.map(async id => await needs.store.get(id)))).filter(
+          each => each !== undefined,
+        );
+        const [first] = tasks;
+        const topic = first === undefined ? null : await needs.topicOf(first);
+        if (topic === null) throw new Error('none of them has a topic');
+        await needs.asks.askUnread(tasks, topic, reasons, since);
+      },
+      close: async since => await needs.asks.closeUnread(since),
+    }),
     leadRuns,
   };
 };

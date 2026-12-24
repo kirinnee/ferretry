@@ -341,5 +341,9 @@ export const workPlanner = (
     diagnostics,
     bin: dispatch.bin,
   });
-  return new WorkPlanJob(deadlines, planner, reconciler);
+  return new WorkPlanJob(deadlines, planner, reconciler, async waits => {
+    await rounds?.unread.look(waits).catch((error: unknown) => {
+      diagnostics.warn(`the owner could not be told what cannot be read for the rounds: ${String(error)}`);
+    });
+  });
 };

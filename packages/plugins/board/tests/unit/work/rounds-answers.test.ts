@@ -4,7 +4,7 @@ import { BoardUnavailableError } from '../../../daemon/lib/board/index.ts';
 import type { RoundsPicks } from '../../../daemon/lib/work/rounds-choice.ts';
 import { roundsAnswers } from '../../../daemon/rounds-answers.ts';
 
-const ENTRY = 'rounds:F2:v3:n1:lead:ab12';
+const ENTRY = 'rounds:F2:v3:n1:lead:warden';
 const DEVICE = { by: 'device:phone', mayStartFerrets: true };
 
 const played = (was: 'open' | 'answered' | 'over' | Error = 'open') => {
@@ -41,7 +41,7 @@ describe('the owner’s pick about rounds that did not start', () => {
     expect(await p.say('go-on')).toBe('applied');
     expect(p.written).toEqual([
       {
-        asked: { task: 'F2', version: 3, nth: 1, about: 'lead', why: 'ab12' },
+        asked: { task: 'F2', version: 3, nth: 1, about: 'lead', code: 'warden' },
         said: 'go-on',
         at: '2026-10-30T10:00:00.000Z',
         caller: { kind: 'owner' },

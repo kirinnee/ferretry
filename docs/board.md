@@ -1757,11 +1757,15 @@ effect is one order to the round runner (Loops, through `board.work-dispatch`'s 
   with no end of its own (a folder that is gone, a figure nobody can read) is told to the owner once after a day (`TELL_AFTER_MS`, `work.selfStart.stood`), and is looked at
   all the same, so it still starts by itself. An order that is out is judged again from the start right before it acts,
   and ends when the task wants it no more or the switch went off. An answer that needs the owner raises ONE question.
+- **What nobody can read** (`rounds-unread.ts`). While Loops is off, or an agenda item is damaged, the plan starts nothing and no order is ever made. That is no trouble of one task: after a
+  day without a break ONE item names the tasks that wait for it (five of them, then the number), and it is closed when all of it can be read again. Since when it
+  stands is kept beside the switch (`state/board/rounds-switch.json`, `unread`).
 - **The question is a choice** (`lib/work/rounds-choice.ts`, `rounds-answers.ts`). "Go on" (or "Try again") ends the wait and the planner looks at the
   task as at any other; "Leave it" holds for this version of the plan: its ferret can still start the rounds by hand. "Go on" starts ferrets, so it counts only from a device that may, and never with the
   computer's own key. The questions of a version are numbered: an answer that arrives twice counts once. A "Try again" was asked about the start, so it answers no stop of the ferret. A
-  ferret the owner stopped is never offered "Go on", because Ferrets lets only the owner start it again: "I start it myself" waits for that, and the rounds follow. What is asked, and why, is part of the
-  question's key, so another reason closes the old question and asks a new one. A question of an older version, of a version that had its run (by hand too), of a task that is over, or one left when
+  ferret the owner stopped is never offered "Go on", because Ferrets lets only the owner start it again: "I start it myself" waits for that, and the rounds follow. What is asked, and a fixed code for the trouble, is part of the
+  question's key: another trouble closes the old question and asks a new one, and the same one with another amount or time in its words does not. One the owner closed
+  without a pick ("Got it", a dismissal) stays closed, whatever a ferret writes on the task: only the owner's own act on the task brings it back, or a new trouble, and a new stop is one. A question of an older version, of a version that had its run (by hand too), of a task that is over, or one left when
   the switch went off is closed by the next look. A ferret that is gone cannot go on: that item
   only says so ("Got it"), and the task keeps saying why it waits. The board's own question does not hold the rounds back.
 - **A stopped lead** (`lead-resume.ts`) is resumed, the same ferret, once for each yes (and once more for each "Go on"), when it finished (`fy signal done`), crashed, or another ferret, the daemon or a restart ended it: the

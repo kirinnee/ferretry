@@ -28,8 +28,15 @@ export const WorkSelfStartSchema = z.strictObject({
     .optional(),
 });
 
-/** `state/board/rounds-switch.json`: since when the board starts rounds by itself, or `null` while it does not. */
-export const RoundsSwitchFileSchema = z.strictObject({ format: z.literal(1), since: InstantSchema.nullable() });
+/**
+ * `state/board/rounds-switch.json`: since when the board starts rounds by itself, or `null` while it does not. `unread`: since when something it must
+ * read before a start cannot be read, and whether the owner was told.
+ */
+export const RoundsSwitchFileSchema = z.strictObject({
+  format: z.literal(1),
+  since: InstantSchema.nullable(),
+  unread: z.strictObject({ since: InstantSchema, told: z.literal(true).optional() }).optional(),
+});
 export type RoundsSwitchFile = z.infer<typeof RoundsSwitchFileSchema>;
 
 /** The order to start the rounds of a task. `key` is the task and the version: the same key twice is one run. */
@@ -43,6 +50,11 @@ export interface RoundsOrder {
 }
 
 const Why = z.string().min(1).max(500);
+/** Which trouble it is, in a word that never changes: the reason may name an amount or a time, and the same trouble is asked about once. */
+const Code = z
+  .string()
+  .regex(/^[a-z][a-z-]{0,39}$/u, 'a code is small letters and dashes')
+  .optional();
 
 /** What Loops says to an order. `later`, `unknown` and `needs-yes` are the money check's own answers. */
 export const RoundsAnswerSchema = z.discriminatedUnion('said', [
@@ -52,8 +64,8 @@ export const RoundsAnswerSchema = z.discriminatedUnion('said', [
   /** A figure it needs could not be read. */
   z.strictObject({ said: z.literal('unknown'), why: Why }),
   /** Only the owner lets it go on. */
-  z.strictObject({ said: z.literal('needs-yes'), why: Why }),
-  z.strictObject({ said: z.literal('refused'), why: Why }),
+  z.strictObject({ said: z.literal('needs-yes'), why: Why, code: Code }),
+  z.strictObject({ said: z.literal('refused'), why: Why, code: Code }),
 ]);
 export type RoundsAnswer = z.infer<typeof RoundsAnswerSchema>;
 

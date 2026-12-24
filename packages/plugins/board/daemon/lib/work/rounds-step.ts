@@ -42,6 +42,16 @@ export interface RoundsFacts {
 /** What the owner is asked about: the lead (one that runs again answers it), one only they can start, one that is gone, or the start itself. */
 export type AskedAbout = 'lead' | 'own' | 'gone' | 'start';
 
+/** What stands in the way and the owner is asked about. */
+export interface Trouble {
+  readonly why: string;
+  readonly about: AskedAbout;
+  /** The name of the question carries this and never its sentence, since that may hold an amount or a time. */
+  readonly code: string;
+  /** When it began, where the same trouble can come a second time (a new stop, a new wait). */
+  readonly at?: string;
+}
+
 /** Close the order until `until`: it takes no place meanwhile. `open`: the wait has no end of its own, so a day of it is told. */
 export interface LaterStep {
   readonly step: 'later';
@@ -61,7 +71,7 @@ export type RoundsStep =
   | { readonly step: 'cancel'; readonly why: string }
   | LaterStep
   /** Close the order and ask the owner, in one item. */
-  | { readonly step: 'ask'; readonly why: string; readonly about: AskedAbout };
+  | ({ readonly step: 'ask' } & Trouble);
 
 /** A step that is only written down: it starts and resumes nobody. */
 export type SettledStep = Exclude<RoundsStep, { readonly step: 'begin' | 'resume' }>;
@@ -80,8 +90,10 @@ export const roundsStep = (facts: RoundsFacts): RoundsStep => {
       return { step: 'resume' };
     case 'wait':
       return (facts.lead.open === true ? lookLater : lookAgain)(facts.lead.why, facts.now);
-    case 'ask':
-      return { step: 'ask', why: facts.lead.why, about: facts.lead.about };
+    case 'ask': {
+      const { do: _ask, ...trouble } = facts.lead;
+      return { step: 'ask', ...trouble };
+    }
   }
 };
 
@@ -98,6 +110,6 @@ export const afterBegin = (answer: RoundsAnswer, now: number): SettledStep => {
       return lookLater(answer.why, now);
     case 'needs-yes':
     case 'refused':
-      return { step: 'ask', why: answer.why, about: 'start' };
+      return { step: 'ask', why: answer.why, about: 'start', code: answer.code ?? answer.said };
   }
 };

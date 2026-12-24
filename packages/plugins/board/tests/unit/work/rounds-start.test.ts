@@ -147,6 +147,10 @@ describe('may the rounds of a task start by themselves', () => {
     expect(why(task(), { questions: 3 })).toBe('3 questions about it are open');
     expect(why(task(), { questions: 'unknown' })).toContain('could not be read');
     expect(why(task(), { run: 'unknown' })).toContain('could not be read');
+    // that nobody can say is another thing than that something stands in the way
+    for (const facts of [{ questions: 'unknown' }, { run: 'unknown' }] as const)
+      expect(roundsStart(task(), { ...READY, ...facts })).toMatchObject({ start: false, unread: true });
+    expect(roundsStart(task(), { ...READY, questions: 1 })).not.toHaveProperty('unread');
     const listed = task();
     const { markdown: _text, ...spec } = listed.work.spec as NonNullable<WorkBlock['spec']>;
     expect(why({ ...listed, work: { ...listed.work, spec } })).toBe('the text of its plan was not read');

@@ -24,16 +24,18 @@ export interface RoundsQuestion {
   /** The first question about a version is 1. */
   readonly nth: number;
   readonly about: AskedAbout;
-  /** A mark of the reason it gives: another reason is another question. */
-  readonly why: string;
+  /** Another trouble is another question; the same one with another amount in its words is not. */
+  readonly code: string;
+  /** When that trouble began (epoch milliseconds), where it can come again: a second stop is another question. */
+  readonly at?: number;
 }
 
 export const ROUNDS_ENTRIES = 'rounds:';
 export const roundsOfTask = (task: TaskId): string => `${ROUNDS_ENTRIES}${task}:`;
 export const roundsOfVersion = (task: TaskId, version: number): string => `${roundsOfTask(task)}v${String(version)}:`;
-const ENTRY = /^rounds:([A-Za-z0-9]+):v([1-9][0-9]*):n([1-9][0-9]*):(lead|own|gone|start):([0-9a-f]+)$/u;
+const ENTRY = /^rounds:([A-Za-z0-9]+):v([1-9][0-9]*):n([1-9][0-9]*):(lead|own|gone|start):([a-z-]+)(?::([0-9]+))?$/u;
 export const roundsEntry = (asked: RoundsQuestion): string =>
-  `${roundsOfVersion(asked.task, asked.version)}n${String(asked.nth)}:${asked.about}:${asked.why}`;
+  `${roundsOfVersion(asked.task, asked.version)}n${String(asked.nth)}:${asked.about}:${asked.code}${asked.at === undefined ? '' : `:${String(asked.at)}`}`;
 export const parseRoundsEntry = (entry: string): RoundsQuestion | undefined => {
   const found = ENTRY.exec(entry);
   return found === null
@@ -43,7 +45,8 @@ export const parseRoundsEntry = (entry: string): RoundsQuestion | undefined => {
         version: Number(found[2]),
         nth: Number(found[3]),
         about: found[4] as AskedAbout,
-        why: String(found[5]),
+        code: String(found[5]),
+        ...(found[6] === undefined ? {} : { at: Number(found[6]) }),
       };
 };
 

@@ -23,7 +23,6 @@ import type { RoundsLook } from './rounds-plan.ts';
 import { ownersYes, roundsKeyOf, roundsStart } from './rounds-start.ts';
 import {
   afterBegin,
-  type AskedAbout,
   type LaterStep,
   lookAgain,
   lookLater,
@@ -31,6 +30,7 @@ import {
   roundsStep,
   type SettledStep,
   TELL_AFTER_MS,
+  type Trouble,
 } from './rounds-step.ts';
 import { yesIsFromLimitedDevice } from './start-authority.ts';
 import { isWorkTask, type WorkTask } from './to-scheduler.ts';
@@ -99,8 +99,8 @@ export interface RoundsOrdersPorts {
     task: WorkTask,
   ) => Promise<{ readonly code: string; readonly reason: string } | undefined>;
   readonly loginOut: (lead: string) => Promise<string | undefined>;
-  /** Asks the owner, once for each task and version however often it is asked. */
-  readonly ask: (task: WorkTask, version: number, why: string, about: AskedAbout) => Promise<void>;
+  /** Asks the owner, once for the same trouble however often it is asked. */
+  readonly ask: (task: WorkTask, version: number, trouble: Trouble) => Promise<void>;
 }
 
 /** What the reconciler lends: its guarded writes and its last look before an effect. */
@@ -131,7 +131,12 @@ interface View {
   readonly lead?: RoundsLead;
 }
 
-const NOT_STARTED: SettledStep = { step: 'ask', why: 'its rounds could not be started', about: 'start' };
+const NOT_STARTED: SettledStep = {
+  step: 'ask',
+  why: 'its rounds could not be started',
+  about: 'start',
+  code: 'not-started',
+};
 
 const unmarked = (current: WorkTask): WorkTask => {
   const { leadResumed: _unused, ...kept } = current.work.selfStart ?? {};
@@ -273,8 +278,10 @@ export class RoundsOrders {
     const refused = await this.ports.resume(lead, task);
     if (refused === undefined) return 'resumed';
     const means = resumeRefused(refused, await this.ports.loginOut(lead));
-    if (means.do !== 'wait')
-      return await this.settle(task, version, { step: 'ask', why: means.why, about: means.about }, hands);
+    if (means.do !== 'wait') {
+      const { do: _ask, ...trouble } = means;
+      return await this.settle(task, version, { step: 'ask', ...trouble }, hands);
+    }
     // It never ran, so the one resume of this yes is still there.
     return await this.settle(task, version, lookAgain(means.why, this.ports.now()), hands, unmarked);
   }
@@ -301,7 +308,7 @@ export class RoundsOrders {
       case 'ask':
         // The question first: an order that closed without one would wait for nobody. One that cannot be asked now is asked at the next look.
         try {
-          await this.ports.ask(task, version, step.why, step.about);
+          await this.ports.ask(task, version, step);
         } catch (error) {
           const why = `${step.why}, and it could not be put on the agenda: ${wordsOf(error)}`;
           return await this.settle(task, version, lookLater(why, this.ports.now()), hands);
@@ -330,11 +337,13 @@ export class RoundsOrders {
     const since = before?.since ?? InstantSchema.parse(new Date(this.ports.now()).toISOString());
     let told = before?.told === true;
     if (step.open === true && !told && this.ports.now() - Date.parse(since) >= TELL_AFTER_MS)
-      told = await this.ports.ask(task, version, `${step.why}, for a day now`, 'start').then(
-        () => true,
-        // Not told yet, so it is tried again at the next look.
-        () => false,
-      );
+      told = await this.ports
+        .ask(task, version, { why: `${step.why}, for a day now`, about: 'start', code: 'a-day', at: since })
+        .then(
+          () => true,
+          // Not told yet, so it is tried again at the next look.
+          () => false,
+        );
     const stood = step.open === true ? { version, since, ...(told ? { told: true as const } : {}) } : undefined;
     const until = new Date(step.until).toISOString();
     await hands.close({ kind: 'refused', code: 'rounds-later', why: step.why, after: 0, until }, current =>

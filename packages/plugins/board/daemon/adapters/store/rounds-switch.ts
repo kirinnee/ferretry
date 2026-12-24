@@ -25,4 +25,15 @@ export class RoundsSwitch {
     if (on === ((await this.since()) !== undefined)) return;
     await this.state.write(this.file, { format: 1, since: on ? now : null });
   }
+
+  /** Since when something the board must read before a start cannot be read, and whether the owner was told. */
+  async unread(): Promise<RoundsSwitchFile['unread']> {
+    const read = await this.state.read(this.file);
+    return read.ok ? read.value?.unread : undefined;
+  }
+
+  async keepUnread(unread: RoundsSwitchFile['unread']): Promise<void> {
+    const since = (await this.since()) ?? null;
+    await this.state.write(this.file, { format: 1, since, ...(unread === undefined ? {} : { unread }) });
+  }
 }

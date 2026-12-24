@@ -16,6 +16,7 @@ import {
 } from '../../../contract/index.ts';
 import { type RoundsPick, RoundsPicks } from '../../../daemon/lib/work/rounds-choice.ts';
 import { whoGoesOn, ROUNDS_START_BY_THEMSELVES } from '../../../daemon/lib/work/rounds-orders.ts';
+import type { UnreadKept } from '../../../daemon/lib/work/rounds-unread.ts';
 import { workPlanner } from '../../../daemon/work-wiring.ts';
 import { NOW } from '../../support/board.ts';
 import { roundsAgenda } from '../../support/rounds-agenda.ts';
@@ -89,6 +90,8 @@ const play = async (
   const set = {
     since: '2026-10-30T10:00:00.000Z' as string | undefined,
     questions: new Map<string, number | undefined>(),
+    /** Since when something cannot be read, as the board keeps it. */
+    unread: undefined as UnreadKept | undefined,
     paused: undefined as string | undefined,
     runs: new Set<string>(),
     /** The history of runs cannot be read. */
@@ -162,6 +165,10 @@ const play = async (
         follow: async (on: boolean, now: string) => {
           set.since = on ? (set.since ?? now) : undefined;
         },
+        unread: async () => set.unread,
+        keepUnread: async (unread: typeof set.unread) => {
+          set.unread = unread;
+        },
       },
       asks: {
         ask: async (...asked: Parameters<typeof agenda.asks.ask>) => {
@@ -169,6 +176,8 @@ const play = async (
           await set.onAsk();
         },
         closeOver: async (over: never) => await agenda.asks.closeOver(over),
+        askUnread: async (...asked: Parameters<typeof agenda.asks.askUnread>) => await agenda.asks.askUnread(...asked),
+        closeUnread: async (since: string) => await agenda.asks.closeUnread(since),
       },
       // As the board counts them: every open item that names the task, but not its own questions about rounds.
       questions: async ({ id }: Task) => {
@@ -214,7 +223,7 @@ const play = async (
   const pick = async (said: RoundsPick, nth = 1, version = 1) => {
     const item = agenda.items.find(each => each.asked.nth === nth && each.asked.version === version);
     if (item?.state === 'open') item.state = 'answered';
-    const asked = item?.asked ?? { task: 'F2' as TaskId, version, nth, about: 'lead' as const, why: '0' };
+    const asked = item?.asked ?? { task: 'F2' as TaskId, version, nth, about: 'lead' as const, code: 'warden' };
     return await picks.apply(asked, said, clock.now as never, { kind: 'owner' });
   };
   /** Every question the owner got so far: about what, and why. */
@@ -879,6 +888,58 @@ describe('the owner’s own choice', () => {
     expect(w.about()).toEqual(['start', 'lead']);
   });
 
+  test('the same trouble with another amount in its words is no new question, whatever they write on the task meanwhile', async () => {
+    const w = await play([top(), approved('F2')]);
+    let spent = 0;
+    w.set.answer = () => {
+      spent += 1;
+      return { said: 'needs-yes', why: `this task has spent $${String(spent)}.00 of its $5.00` };
+    };
+    for (let round = 0; round < 3; round += 1) {
+      await w.planner.tick();
+      w.later(60_000);
+      await w.rig.store.write('F2' as TaskId, async current => {
+        const task = current as Task;
+        const seq = (task.history.at(-1)?.seq ?? 0) + 1;
+        const note = { seq, at: clock.now, actor: { kind: 'owner' }, type: 'note', text: 'I look at it later.' };
+        return { task: { ...task, history: [...task.history, note] } as unknown as Task, result: undefined };
+      });
+    }
+    // it was asked of Loops each time, and of the owner once
+    expect(spent).toBe(3);
+    expect(w.asked()).toEqual(['F2:1 this task has spent $1.00 of its $5.00']);
+    expect(w.agenda.open()).toHaveLength(1);
+  });
+
+  test('"Got it", and a ferret goes on writing on the task: the same question does not come back; the owner’s own word brings it', async () => {
+    const w = await play([top(), approved('F2')]);
+    w.ferrets.live.delete('lead');
+    const write = async (kind: 'owner' | 'ferret'): Promise<void> => {
+      w.later(600_000);
+      await w.rig.store.write('F2' as TaskId, async current => {
+        const task = current as Task;
+        const seq = (task.history.at(-1)?.seq ?? 0) + 1;
+        const note = {
+          seq,
+          at: clock.now,
+          actor: kind === 'owner' ? { kind } : { kind, name: 'lanie-1', ferret: 'lanie-1' },
+          type: 'note',
+          text: 'It goes well.',
+        };
+        return { task: { ...task, history: [...task.history, note] } as unknown as Task, result: undefined };
+      });
+      await w.planner.tick();
+      await w.planner.tick();
+    };
+    await w.planner.tick();
+    w.agenda.shut(w.agenda.items[0]?.id as string, 'answered', clock.now);
+    for (let note = 0; note < 4; note += 1) await write('ferret');
+    expect(w.about()).toEqual(['gone']);
+    expect(await w.waits('F2')).toContain('is gone');
+    await write('owner');
+    expect(w.about()).toEqual(['gone', 'gone']);
+  });
+
   test('"Got it" picks nothing, and the next question still reaches them', async () => {
     const w = await play([top(), approved('F2')]);
     w.ferrets.live.delete('lead');
@@ -1028,6 +1089,57 @@ describe('the owner’s own choice', () => {
     w.set.questions.set('F2', 0);
     await w.planner.tick();
     expect(w.started()).toHaveLength(6);
+  });
+});
+
+describe('what the plan itself cannot read', () => {
+  const hours = async (w: Awaited<ReturnType<typeof play>>, count: number): Promise<void> => {
+    for (let hour = 0; hour < count; hour += 1) {
+      await w.planner.tick();
+      w.later(3_600_000);
+    }
+  };
+
+  test('stands for a day: ONE item names every task that waits for it, and it is closed once it can be read again', async () => {
+    const w = await play([top(), approved('F2'), approved('F3')]);
+    w.set.unreadable = true;
+    await hours(w, 24);
+    expect(w.agenda.others).toEqual([]);
+    await hours(w, 48);
+    expect(w.agenda.others).toHaveLength(1);
+    expect(w.agenda.others[0]?.agenda.context).toContain('&F2, &F3');
+    expect(w.agenda.others[0]?.agenda.context).toContain('could not be read');
+    expect(w.asked()).toEqual([]);
+    w.set.unreadable = false;
+    await w.planner.tick();
+    await w.planner.tick();
+    expect(w.agenda.others[0]?.state).toBe('archived');
+    expect(w.set.unread).toBeUndefined();
+    expect([...w.started()].sort()).toEqual(['F2', 'F3']);
+  });
+
+  test('a break in between begins the day anew, and what only waits is never told', async () => {
+    const w = await play([top(), approved('F2')]);
+    w.set.unreadable = true;
+    await hours(w, 20);
+    w.set.unreadable = false;
+    w.set.questions.set('F2', 1);
+    await hours(w, 30);
+    w.set.questions.set('F2', undefined);
+    await hours(w, 20);
+    expect(w.agenda.others).toEqual([]);
+    await hours(w, 6);
+    expect(w.agenda.others).toHaveLength(1);
+  });
+
+  test('Asks is off when the day is over: it is told as soon as it can be', async () => {
+    const w = await play([top(), approved('F2')]);
+    w.set.unreadable = true;
+    w.set.askFails = 3;
+    await hours(w, 26);
+    expect(w.agenda.others).toEqual([]);
+    await hours(w, 4);
+    expect(w.agenda.others).toHaveLength(1);
   });
 });
 

@@ -43,10 +43,18 @@ export type LeadResume =
   /** `open`: it waits for a person, so nothing says that it ever ends. */
   | { readonly do: 'wait'; readonly why: string; readonly open?: true }
   /** `gone`: there is nobody left to start again. `own`: only the owner can start it again. */
-  | { readonly do: 'ask'; readonly why: string; readonly about: 'lead' | 'own' | 'gone' };
+  | {
+      readonly do: 'ask';
+      readonly why: string;
+      readonly about: 'lead' | 'own' | 'gone';
+      /** Which trouble it is, in a word that never changes: `why` may name a time or a folder. */
+      readonly code: string;
+      /** When the last thing on its record happened: a new stop is a new trouble. */
+      readonly at?: string;
+    };
 
 type Ask = Extract<LeadResume, { readonly do: 'ask' }>;
-const ask = (why: string, about: Ask['about'] = 'lead'): Ask => ({ do: 'ask', why, about });
+const ask = (code: string, why: string, about: Ask['about'] = 'lead'): Ask => ({ do: 'ask', why, about, code });
 
 /**
  * Who may have stopped a lead that is still resumed: another ferret that tidied up (or the lead itself), the daemon, a restart of the
@@ -106,21 +114,21 @@ const answered = ({ goOn, causes }: StoppedLead): boolean =>
 const braked = (lead: StoppedLead): Ask | undefined => {
   const last = lastOf(lead);
   if (last?.act === 'stop' && last.actor.kind === 'owner')
-    return ask('you stopped its ferret, so it is not started again without you', 'own');
+    return ask('your-stop', 'you stopped its ferret, so it is not started again without you', 'own');
   if (answered(lead)) return undefined;
   // A record that cannot be read may hold a stop by the owner. None at all holds no stop: then how it ended says it.
-  if (lead.causes.kind !== 'read' && lead.causes.kind !== 'absent') return ask(UNKNOWN);
+  if (lead.causes.kind !== 'read' && lead.causes.kind !== 'absent') return ask('unknown-stop', UNKNOWN);
   // The record holds no stop after its last start: an end nobody chose, or its own `signal done`, is told by Ferrets itself.
   if (last?.act !== 'stop') {
-    if (lead.ended === 'closed') return ask(CLOSED);
-    return lead.ended === 'stopped' || lead.ended === 'unknown' ? ask(UNKNOWN) : undefined;
+    if (lead.ended === 'closed') return ask('closed', CLOSED);
+    return lead.ended === 'stopped' || lead.ended === 'unknown' ? ask('unknown-stop', UNKNOWN) : undefined;
   }
   const { actor } = last;
   if (actor.kind === 'warden')
-    return ask('the Warden stopped its ferret (its page says why), so it is not started again without you');
+    return ask('warden', 'the Warden stopped its ferret (its page says why), so it is not started again without you');
   return actor.kind !== 'plugin' || actor.id === BUDGET_PLUGIN || TIDY_PLUGINS.includes(actor.id)
     ? undefined
-    : ask(`${actor.id} stopped its ferret, so it is not started again without you`);
+    : ask('plugin', `${actor.id} stopped its ferret, so it is not started again without you`);
 };
 
 /**
@@ -132,20 +140,24 @@ const cameBack = ({ version, resumed, causes }: StoppedLead): boolean =>
   (causes.kind !== 'read' ||
     causes.causes.some(each => each.act !== 'stop' && !(Date.parse(each.at) < Date.parse(resumed.at))));
 
-export const leadResume = (lead: StoppedLead): LeadResume => {
-  if (lead.ended === 'gone') return ask('its ferret is gone and cannot go on', 'gone');
+const judged = (lead: StoppedLead): LeadResume => {
+  if (lead.ended === 'gone') return ask('gone', 'its ferret is gone and cannot go on', 'gone');
   if (lead.mine !== undefined && !startedSince(lead, lead.mine))
     return { do: 'wait', why: 'it waits for you to start its ferret', open: true };
   const brake = braked(lead);
   if (brake !== undefined) return brake;
   if (cameBack(lead))
-    return ask(
-      lead.ended === 'signed-out'
-        ? 'its ferret was started again and its login ended: sign in to it first'
-        : 'its ferret was started again once for this plan and stopped again',
-    );
+    return lead.ended === 'signed-out'
+      ? ask('signed-out', 'its ferret was started again and its login ended: sign in to it first')
+      : ask('stopped-again', 'its ferret was started again once for this plan and stopped again');
   if (lead.loginOut !== undefined) return { do: 'wait', why: `its ferret cannot start now: ${lead.loginOut}` };
   return { do: 'resume' };
+};
+
+export const leadResume = (lead: StoppedLead): LeadResume => {
+  const found = judged(lead);
+  const at = lastOf(lead)?.at;
+  return found.do === 'ask' && at !== undefined ? { ...found, at } : found;
 };
 
 /** What a resume that was refused means: a login that cannot run now is waited for. Anything else would be refused again, so the owner starts it. */
@@ -155,4 +167,4 @@ export const resumeRefused = (
 ): Exclude<LeadResume, { readonly do: 'resume' }> =>
   failure.code === 'login_unavailable' || loginOut !== undefined
     ? { do: 'wait', why: `its ferret cannot start now: ${loginOut ?? failure.reason}` }
-    : ask(`its ferret could not be started again: ${failure.reason}`, 'own');
+    : ask('resume-refused', `its ferret could not be started again: ${failure.reason}`, 'own');

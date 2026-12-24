@@ -1023,17 +1023,37 @@ describe('a question about rounds that did not start, through real Asks', () => 
   const asked = async () => {
     const { made } = await rigged([]);
     const asks = new RoundsAsks(boardView());
-    const ask = async (n: number, version: number, why: string, about: 'gone' | 'start') =>
-      await asks.ask({ ...workTask(), id: id(n) }, version, { ferret: 'lead', id: made.id }, why, about);
+    const ask = async (
+      n: number,
+      version: number,
+      why: string,
+      about: 'gone' | 'start',
+      history = workTask().history,
+    ) =>
+      await asks.ask(
+        { ...workTask({}, { history }), id: id(n) },
+        version,
+        { ferret: 'lead', id: made.id },
+        {
+          why,
+          about,
+          code: about === 'gone' ? 'gone' : 'needs-yes',
+        },
+      );
     const openOf = async (n: number): Promise<readonly string[]> => [...(await asks.open(id(n)))];
     return { asks, ask, openOf };
   };
 
+  const wrote = (kind: 'owner' | 'ferret') =>
+    [
+      { seq: 1, at: '2036-01-01T00:00:00.000Z', actor: { kind, id: 'lanie-1' }, type: 'note', text: 'a note' },
+    ] as unknown as ReturnType<typeof workTask>['history'];
+
   test.each([
-    [201, 'the same reason', GONE, 'gone'],
+    [201, 'the same reason once the owner wrote on the task', GONE, 'gone'],
     [202, 'another reason', 'it may cost more than was agreed', 'start'],
   ] as const)(
-    'answered with "Got it", it is not handed back for the next one: &F%i, %s',
+    'answered with "Got it", a ferret’s note brings nothing back, and the next one is a new item: &F%i, %s',
     async (n, _when, why, about) => {
       const { ask, openOf } = await asked();
       await ask(n, 1, GONE, 'gone');
@@ -1045,7 +1065,9 @@ describe('a question about rounds that did not start, through real Asks', () => 
       const reply = { etag: read.etag, reply: { type: 'got-it' } } as const;
       await topics.answerAgenda('asks', first as never, reply, { ...meta(), by: 'host' });
       expect(await openOf(n)).toEqual([]);
-      await ask(n, 1, why, about);
+      await ask(n, 1, GONE, 'gone', wrote('ferret'));
+      expect(await openOf(n)).toEqual([]);
+      await ask(n, 1, why, about, wrote('owner'));
       const [second] = await openOf(n);
       expect(second).toBeDefined();
       expect(second).not.toBe(first as string);

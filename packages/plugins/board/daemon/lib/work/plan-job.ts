@@ -30,6 +30,8 @@ export class WorkPlanJob {
     private readonly deadlines: DeadlineSweep,
     private readonly planner: WorkPlanner,
     private readonly reconciler?: Reconciler,
+    /** Told which starts wait because something cannot be read, after each tick: a day of it is the owner's to know. */
+    private readonly unread?: (waits: WorkPlanReport['waits']) => Promise<void>,
   ) {}
 
   preview(): Promise<JobReport> {
@@ -50,6 +52,7 @@ export class WorkPlanJob {
       dispatch = merged(dispatch, await this.reconciler.run());
       report = followed(report, again);
     }
+    await this.unread?.(report.waits);
     return { ...report, dispatch };
   }
 

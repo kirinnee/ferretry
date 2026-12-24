@@ -49,12 +49,15 @@ describe('the next step of an order to start rounds', () => {
       until: NOW + LOOK_AGAIN_MS,
       why: 'out',
     });
-    expect(roundsStep(facts({ lead: { do: 'ask', why: 'you stopped it', about: 'lead' } }))).toEqual({
+    expect(roundsStep(facts({ lead: { do: 'ask', why: 'you stopped it', about: 'lead', code: 'warden' } }))).toEqual({
       step: 'ask',
       why: 'you stopped it',
       about: 'lead',
+      code: 'warden',
     });
-    expect(roundsStep(facts({ lead: { do: 'ask', why: 'gone', about: 'gone' } }))).toMatchObject({ about: 'gone' });
+    expect(roundsStep(facts({ lead: { do: 'ask', why: 'gone', about: 'gone', code: 'gone' } }))).toMatchObject({
+      about: 'gone',
+    });
   });
 });
 
@@ -87,7 +90,21 @@ describe('what Loops answered', () => {
   });
 
   test('what only the owner can lift, and any other no, is one question', () => {
-    expect(afterBegin({ said: 'needs-yes', why: 'w' }, NOW)).toEqual({ step: 'ask', why: 'w', about: 'start' });
-    expect(afterBegin({ said: 'refused', why: 'w' }, NOW)).toEqual({ step: 'ask', why: 'w', about: 'start' });
+    expect(afterBegin({ said: 'needs-yes', why: 'w' }, NOW)).toEqual({
+      step: 'ask',
+      why: 'w',
+      about: 'start',
+      code: 'needs-yes',
+    });
+    expect(afterBegin({ said: 'refused', why: 'w' }, NOW)).toEqual({
+      step: 'ask',
+      why: 'w',
+      about: 'start',
+      code: 'refused',
+    });
+    // Loops may say which trouble it is; its own word is the name then
+    expect(afterBegin({ said: 'refused', why: 'w', code: 'no-second-maker' }, NOW)).toMatchObject({
+      code: 'no-second-maker',
+    });
   });
 });
