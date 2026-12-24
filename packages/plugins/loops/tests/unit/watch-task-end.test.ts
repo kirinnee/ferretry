@@ -281,8 +281,8 @@ describe('a task that is DONE: the due check runs once more, tells once, then th
     r.endTask('F2', 'done');
     await r.fire();
     expect(r.ran).toEqual([]);
-    expect((await r.store.get('F1'))?.state).toBe('ended');
-    expect((await r.store.get('F2'))?.state).toBe('ended');
+    expect((await r.store.get('F1'))?.state).toBe('stopped');
+    expect((await r.store.get('F2'))?.state).toBe('stopped');
   });
 
   test('an approved watch of a done task whose folder cannot be read waits: nothing runs, then one check, one wake, ended', async () => {

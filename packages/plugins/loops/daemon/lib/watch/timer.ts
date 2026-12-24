@@ -206,15 +206,16 @@ export class WatchTimer {
   }
 
   /** The one place a watch ends with its task, and the one line that says why (`fy watch show` has no place for a reason without a contract change). */
-  private async stopForTask(row: WatchRecord, end: TaskEnd): Promise<void> {
+  private async stopForTask(row: WatchRecord, end: TaskEnd, afterLastCheck = false): Promise<void> {
     this.abort(row.task);
     this.deps.warn('a watch ended because its task is over', { task: row.task, end });
-    // A done task's watch finishes as 'ended': it adds no message of its own and keeps every wake still owed (the retry sends it, an older
-    // one too). Dropped and superseded finish as 'stopped', which deletes what is owed.
+    // The end AFTER a done task's last check is 'ended': it adds no message of its own and keeps every wake still owed (the retry sends it,
+    // an older one too). Every other end is 'stopped', which deletes what is owed: dropped and superseded, and a watch that never was (or no
+    // longer is) the approved one, whose old wake carries a command nobody approved any more. The owner's item reads 'stopped' for its words.
     await this.deps.store.finish(
       row.task,
       row,
-      end === 'done' ? 'ended' : 'stopped',
+      end === 'done' && afterLastCheck ? 'ended' : 'stopped',
       stopWatch(row.stats, this.deps.clock.now()),
     );
   }
@@ -222,7 +223,7 @@ export class WatchTimer {
   /** The check of a done task has run (and told the lead once if it had something to tell): the watch ends, whatever the check said. */
   private async stopAfterDone(task: string): Promise<void> {
     const row = await this.deps.store.get(task);
-    if (row?.state === 'active') await this.stopForTask(row, 'done');
+    if (row?.state === 'active') await this.stopForTask(row, 'done', true);
   }
 
   /** A send that throws is a send that did not happen: the wake is kept, never lost and never the reason a probe runs twice. */
