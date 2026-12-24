@@ -43,7 +43,7 @@ describe('a page opened while the machine is away is read again by itself when i
       const first = drawn(app);
       expect(first).not.toBeNull();
       await interact(async () => app.machine(MACHINE).transport.openFeed());
-      await pass(800);
+      await pass(MACHINE_AWAY_MS + 500);
       expect(page(app)?.hasAttribute('data-machine-offline')).toBe(false);
       expect(backLine(app)).toBeNull();
       expect(first?.isConnected).toBe(false);
@@ -53,7 +53,7 @@ describe('a page opened while the machine is away is read again by itself when i
       await interact(async () => app.machine(MACHINE).transport.dropFeed());
       await pass(MACHINE_AWAY_MS + 500);
       await interact(async () => app.machine(MACHINE).transport.openFeed());
-      await pass(800);
+      await pass(MACHINE_AWAY_MS + 500);
       expect(app.view.container.querySelector('[data-limits-badge]')).toBe(card);
     } finally {
       await app.view.unmount();
@@ -89,7 +89,7 @@ describe('a page opened while the machine is away is read again by itself when i
     const app = await boot();
     try {
       await interact(async () => app.machine(MACHINE).transport.openFeed());
-      await pass(500);
+      await pass(MACHINE_AWAY_MS + 500);
       const card = app.view.container.querySelector('[data-limits-badge]');
       expect(card).not.toBeNull();
       await interact(async () => app.machine(MACHINE).transport.dropFeed());
