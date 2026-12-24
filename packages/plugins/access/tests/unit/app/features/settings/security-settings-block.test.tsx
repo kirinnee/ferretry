@@ -58,6 +58,8 @@ const machine = (
   change: (patch: SecuritySettingsPatch) => { view: SecuritySettingsView; devicesExpiring: number } | Error,
   ledger: Ledger = { patches: [] },
 ): (() => Promise<SecuritySettingsClient>) => {
+  // A machine remembers what it was told: the read that follows a save hears the new value.
+  let held: SecuritySettingsView | Error = first;
   const client = {
     request: async (_path: string, _schema: unknown, init?: RequestInit) => {
       if (init?.method === 'PATCH') {
@@ -65,10 +67,11 @@ const machine = (
         ledger.patches.push(patch);
         const answer = change(patch);
         if (answer instanceof Error) throw answer;
+        held = answer.view;
         return answer;
       }
-      if (first instanceof Error) throw first;
-      return first;
+      if (held instanceof Error) throw held;
+      return held;
     },
   } as unknown as SecuritySettingsClient;
   return async () => client;
