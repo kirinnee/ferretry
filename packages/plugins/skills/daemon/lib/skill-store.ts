@@ -3,9 +3,9 @@ import type { RootsPort, SharedTree, StatePort } from '@ferretry/kernel/contract
 import { SKILLS_INSTALLED_STATE } from '../../contract/index.ts';
 
 /** The most files, bytes per file and bytes in all that one installed skill holds (the catalogue's own bounds, copied). */
-const MAX_INSTALLED_FILES = 200;
+export const MAX_INSTALLED_FILES = 200;
 export const MAX_INSTALLED_FILE_BYTES = 256 * 1024;
-const MAX_INSTALLED_BYTES = 2 * 1024 * 1024;
+export const MAX_INSTALLED_BYTES = 2 * 1024 * 1024;
 const MAX_PATH_DEPTH = 16;
 
 /** The file a skill folder is found by. */

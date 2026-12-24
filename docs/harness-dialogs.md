@@ -261,8 +261,8 @@ permission prompt and the usage-limit screen are never taught.
 
 **The notice carries no pane text.** A dialog's title, body and row labels, and a tool prompt's command, path or URL
 (a `curl` with a bearer token, say), are served only to a caller holding `terminal.use`; the agenda carries no
-capability and keeps every ask version. So the notice says only fixed words: "<ferret> is waiting on a <kind> prompt in
-<harness>; open its terminal to read and choose", sits on that ferret's own board (the link to the ferret and its
+capability and keeps every ask version. So the notice says only fixed words: the title "<ferret> is waiting for your choice", the line "<ferret> is stopped on a screen.
+Open its terminal, read it and choose.", and the screen kind and the program as details. It sits on that ferret's own board (the link to the ferret and its
 terminal), and names no row. What the screen says is read in the terminal.
 
 ## Shell-command prompts answered by Warden (5.0, Warden piece 3)

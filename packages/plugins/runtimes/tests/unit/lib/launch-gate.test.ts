@@ -225,6 +225,81 @@ describe('LaunchGate.parts', () => {
     await should(launch.parts.parts(spec())).be.rejectedWith(LaunchPartsRefusal);
   });
 
+  it('should hand a Codex launch its size: the ferret’s own over the login’s default, with no window needed, and nothing on Auto', async () => {
+    const row = (more: object) =>
+      gate({ ...FACTS, kind: 'codex', windows: { defaultModel: 'sol', models: [{ id: 'sol' }] }, ...more } as never);
+    const partsOf = async (launch: LaunchGate, more: Partial<LaunchSpec> = {}) => {
+      await launch.decide(input({ harness: 'codex', by: 'resume' }));
+      return await launch.parts.parts(spec({ harness: 'codex', ...more }));
+    };
+
+    should(await partsOf(row({}), { compactAt: 100_000 })).deepEqual([{ kind: 'compact', at: 100_000 }]);
+    should(await partsOf(row({ compactAt: 200_000 }))).deepEqual([{ kind: 'compact', at: 200_000 }]);
+    should(await partsOf(row({ compactAt: 200_000 }), { compactAt: 300_000 })).deepEqual([
+      { kind: 'compact', at: 300_000 },
+    ]);
+    should(await partsOf(row({ compactAt: 200_000 }), { compactAt: 'auto' })).deepEqual([]);
+    should(await partsOf(row({}))).deepEqual([]);
+    // Never Claude's 1M for its own screen, and never above what the list says the model holds.
+    const listed = (context: number) => row({ windows: { defaultModel: 'sol', models: [{ id: 'sol', context }] } });
+    should(await partsOf(listed(2_000_000))).deepEqual([]);
+    should(await partsOf(listed(200_000), { compactAt: 300_000 })).deepEqual([]);
+    // No runtime, an unpublished one, another tool's row, and a launch nothing was decided for: the ferret's own size still goes.
+    should(await gate(FACTS).parts.parts(spec({ harness: 'codex', runtime: undefined, compactAt: 100_000 }))).deepEqual(
+      [{ kind: 'compact', at: 100_000 }],
+    );
+    for (const launch of [gate(undefined), gate({ ...FACTS, compactAt: 200_000 } as never)])
+      should(await partsOf(launch, { compactAt: 100_000 })).deepEqual([{ kind: 'compact', at: 100_000 }]);
+    should(await partsOf(gate({ ...FACTS, compactAt: 200_000 } as never))).deepEqual([]);
+  });
+
+  it('should never refuse or hold up a Codex launch over facts it cannot read or that do not come: only the login’s default is missing, and that is said', async () => {
+    const damaged = async () => {
+      throw new Error('damaged');
+    };
+    const never = () => new Promise<undefined>(() => undefined);
+    for (const facts of [damaged, never]) {
+      const said: string[] = [];
+      const launch = new LaunchGate({ source: { facts }, codexFactsMs: 20, warn: message => said.push(message) });
+
+      should(await launch.decide(input({ harness: 'codex' }))).eql({ allow: true });
+      should(await launch.parts.parts(spec({ harness: 'codex', compactAt: 100_000 }))).deepEqual([
+        { kind: 'compact', at: 100_000 },
+      ]);
+      should(said).eql([
+        "runtime work: what is published for it could not be read in time, so ferret f1 starts without its login's compactAt, if it has one",
+      ]);
+    }
+  });
+
+  it('should hand Claude its own size on a runtime nothing is published for, or on none, only when the model’s name states a window', async () => {
+    const launch = gate(undefined);
+    await launch.decide(input());
+    should(await launch.parts.parts(spec({ compactAt: 100_000, model: 'claude-opus-5-6[1m]' }))).deepEqual([
+      { kind: 'compact', at: 100_000 },
+    ]);
+    await launch.decide(input());
+    should(await launch.parts.parts(spec({ compactAt: 100_000, model: 'made-up' }))).deepEqual([]);
+    should(await launch.parts.parts(spec({ compactAt: 100_000, model: 'm[1m]', runtime: undefined }))).deepEqual([
+      { kind: 'compact', at: 100_000 },
+    ]);
+    // On Auto such a launch stays as it was: nothing.
+    should(await launch.parts.parts(spec({ model: 'm[1m]', runtime: undefined }))).deepEqual([]);
+  });
+
+  it('should say in the log, once a launch, that a login’s default was not used, and nothing about the ferret’s own', async () => {
+    const said: string[] = [];
+    const unknown = { ...FACTS, compactAt: 200_000, windows: { defaultModel: 'm', models: [{ id: 'm' }] } };
+    const launch = new LaunchGate({ source: source(unknown as never), warn: message => said.push(message) });
+    for (const compactAt of [undefined, 300_000, 'auto'] as const) {
+      await launch.decide(input());
+      should(await launch.parts.parts(spec({ compactAt }))).deepEqual([]);
+    }
+    should(said).eql([
+      'runtime work: its compactAt 200000 was not used for ferret f1: the window of its model is smaller or not known',
+    ]);
+  });
+
   it('should contribute nothing for another harness or no runtime (nothing was checked, nothing is owed)', async () => {
     const launch = gate(FACTS);
 

@@ -178,3 +178,66 @@ test('a file that runs its tests concurrently counts its longest case, not the s
     ['s.test.ts', 60],
   ]);
 });
+
+// A file that mixes serial and concurrent cases must not lose its serial ones (2026-12-23: 10.2 s of the 446 browser seconds were hidden
+// in 6 of its 94 files because only the LONGEST case of any file with `.concurrent` was counted).
+test('a concurrent file counts the time the FILE took (its own suite), never only its longest case', () => {
+  const xml = [
+    '<testsuites>',
+    '<testsuite name="m.test.ts" file="m.test.ts" tests="4" time="7.2">',
+    '<testsuite name="a describe" file="m.test.ts" time="99">',
+    '<testcase name="serial 1" time="3" file="m.test.ts" />',
+    '<testcase name="serial 2" time="2" file="m.test.ts" />',
+    '<testcase name="beside 1" time="2" file="m.test.ts" />',
+    '<testcase name="beside 2" time="1.5" file="m.test.ts" />',
+    '</testsuite></testsuite>',
+    '<testsuite name="c.test.ts" file="c.test.ts" tests="2" time="41.5">',
+    '<testcase name="a" time="40" file="c.test.ts" />',
+    '<testcase name="b" time="38" file="c.test.ts" />',
+    '</testsuite>',
+    '<testsuite name="h.test.ts" file="h.test.ts" tests="2" time="90">',
+    '<testcase name="a" time="4" file="h.test.ts" />',
+    '<testcase name="b" time="3" file="h.test.ts" />',
+    '</testsuite>',
+    '<testsuite name="s.test.ts" file="s.test.ts" tests="2" time="70">',
+    '<testcase name="c" time="30" file="s.test.ts" />',
+    '<testcase name="d" time="30" file="s.test.ts" />',
+    '</testsuite>',
+    '</testsuites>',
+  ].join('\n');
+  const seconds = junitSeconds(xml, '/w', file => file !== 's.test.ts');
+  // serial 5 s + the longest concurrent 2 s: the old rule counted 2; the file's own elapsed time is 7.2 (the describe's 99 is not the file's)
+  expect(seconds.get('m.test.ts')).toBe(7.2);
+  // all cases beside each other: the file's elapsed time, a little over its longest case
+  expect(seconds.get('c.test.ts')).toBe(41.5);
+  // a file whose setup is long never counts more than its cases add up to
+  expect(seconds.get('h.test.ts')).toBe(7);
+  // a file that is not concurrent is the plain sum, whatever its suite says
+  expect(seconds.get('s.test.ts')).toBe(60);
+});
+
+test('a hand-made report without a file-level time still counts the longest case of a concurrent file', () => {
+  const xml =
+    '<testsuite><testcase name="a" time="2" file="/w/x.test.ts" /><testcase name="b" time="1" file="/w/x.test.ts" /></testsuite>';
+  const said: string[] = [];
+  expect(
+    junitSeconds(
+      xml,
+      '/w',
+      () => true,
+      line => said.push(line),
+    ).get('x.test.ts'),
+  ).toBe(2);
+  // and says so, once, naming the file (the silent fallback was the low count)
+  expect(said).toHaveLength(1);
+  expect(said[0]).toContain('x.test.ts');
+  // a file that has its file time says nothing
+  const quiet: string[] = [];
+  junitSeconds(
+    '<testsuite name="y.test.ts" file="y.test.ts" time="3"><testcase name="a" time="2" file="y.test.ts" /></testsuite>',
+    '/w',
+    () => true,
+    line => quiet.push(line),
+  );
+  expect(quiet).toEqual([]);
+});

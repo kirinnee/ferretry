@@ -330,7 +330,9 @@ for (const hasLead of [true, false])
     } else {
       const open = (await w.asks.find({ state: ['open'] })).rows;
       expect(open).toHaveLength(1);
-      expect(JSON.stringify(open)).toContain('its work folder is missing');
+      expect(JSON.stringify(await Promise.all(open.map(row => w.asks.show(row.id))))).toContain(
+        'its work folder is missing',
+      );
     }
   });
 
@@ -396,7 +398,13 @@ test('a damaged boot ledger lists one quiet fault while an ordinary same-boot cr
   await subsystem.run(false);
   expect(w.ferrets.resumes).toHaveLength(1);
   const notices = (await w.asks.find({ state: ['open'] })).rows;
-  expect(notices.filter(row => JSON.stringify(row).includes('cannot read its boot recovery ledger'))).toHaveLength(1);
+  expect(notices.filter(row => JSON.stringify(row).includes('cannot read its restart notes'))).toHaveLength(1);
+  expect(JSON.stringify(notices)).toContain('Some ferrets may stay stopped after a restart. Have a look at them.');
+  const shown = await Promise.all(notices.map(async row => await w.asks.show(row.id as never)));
+  expect(JSON.stringify(shown)).toContain(
+    'The Warden cannot bring back the ferrets from its notes until it can read them.',
+  );
+  expect(JSON.stringify(notices)).not.toContain('Restart recovery is paused');
   expect(w.logged.filter(row => row.includes('fleet.warden_boot_recovery_unreadable'))).toHaveLength(1);
 });
 

@@ -19,11 +19,19 @@ import type { AskReply } from '../chat/session-chat-page.tsx';
 export interface AgendaConversationProps {
   readonly ferret: string;
   readonly ask: string;
+  /** What the ask is about, for the chip on the message box. */
+  readonly topic?: string;
   readonly onReplied?: AskReply['onReplied'];
   readonly restore?: string;
   readonly onRestored?: () => void;
   readonly answerForm?: () => void;
   readonly formChanges?: number;
+  /** Told whether the box can take words now (not under a stopped, unread or moved ferret). */
+  readonly onUsable?: (usable: boolean) => void;
+  /** Told the words in the box, at first and on every change. */
+  readonly onDraft?: (words: string) => void;
+  /** Bumped when a part of the ask is asked about: the chip is back. */
+  readonly asked?: number;
 }
 
 export function isAgendaConversationProps(props: unknown): props is AgendaConversationProps {
@@ -34,16 +42,20 @@ export function isAgendaConversationProps(props: unknown): props is AgendaConver
 
 export function AgendaConversationPanel(props: PanelProps): ReactNode {
   if (!isAgendaConversationProps(props) || props.ferret.trim() === '') return null;
-  const { ask, onReplied, restore, onRestored, answerForm, formChanges } = props;
+  const { ask, topic, onReplied, restore, onRestored, answerForm, formChanges, onUsable, onDraft, asked } = props;
   return (
     <ChatScreen
       ask={{
         id: ask,
+        ...(typeof topic === 'string' ? { topic } : {}),
         ...(typeof onReplied === 'function' ? { onReplied } : {}),
         ...(typeof restore === 'string' ? { restore } : {}),
         ...(typeof onRestored === 'function' ? { onRestored } : {}),
         ...(typeof answerForm === 'function' ? { answerForm } : {}),
         ...(typeof formChanges === 'number' ? { formChanges } : {}),
+        ...(typeof onUsable === 'function' ? { onUsable } : {}),
+        ...(typeof onDraft === 'function' ? { onDraft } : {}),
+        ...(typeof asked === 'number' ? { asked } : {}),
       }}
       embedded
       params={{ ferret: props.ferret }}

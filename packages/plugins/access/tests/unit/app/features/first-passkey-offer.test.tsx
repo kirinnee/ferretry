@@ -109,7 +109,9 @@ describe('the first-passkey offer on the pairing-success screen', () => {
       // WHY, and what happens after the quick window; no bare countdown.
       expect(offer.textContent).toContain('approve risky actions with your fingerprint or face');
       expect(offer.textContent).toContain('about 7 minutes');
-      expect(offer.textContent).toContain('later in Settings');
+      expect(offer.textContent).toContain('here or in Settings');
+      // Settings alone does not help once the window closed: the machine's owner opens it again with a command.
+      expect(offer.textContent).toContain('Later it needs one command at the machine first.');
       expect(offer.textContent).not.toContain('minutes left');
 
       await interact(() =>

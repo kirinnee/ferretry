@@ -610,6 +610,39 @@ describe('a settings component whose text is saved with the change', () => {
   });
 });
 
+describe('what a change asks the person to confirm', () => {
+  const asked = async (paths: readonly string[]) => {
+    const first = world();
+    const { service } = world({
+      overrides: {
+        document: async () => ({
+          ...(await first.deps.document()),
+          documents: () => paths.map(path => ({ path: `/fy/config/${path}`, content: 'text: words\n', mode: 0o600 })),
+        }),
+      },
+    });
+    const staged = await service.propose(REMOVE);
+    const opened: unknown[] = [];
+    await service.apply(staged.id, OWNER, undefined, {
+      open: (kind, needsOwnConfirmation) => {
+        opened.push([kind, needsOwnConfirmation]);
+        return undefined;
+      },
+    });
+    return opened;
+  };
+
+  it('should ask when any file it writes is an instructions item, which would otherwise be held and not written at all', async () => {
+    should(await asked(['instructions/my-words.yaml'])).deepEqual([[REMOVE.kind, true]]);
+    should(await asked(['profiles/Default.yaml', 'instructions/my-words.yaml'])).deepEqual([[REMOVE.kind, true]]);
+  });
+
+  it('should ask nothing for a change that writes no instructions item', async () => {
+    for (const paths of [[], ['profiles/instructions.yaml'], ['model-sets/my-models.yaml', 'runtimes/second.yaml']])
+      should(await asked(paths)).deepEqual([[REMOVE.kind, false]]);
+  });
+});
+
 describe('how an apply ends', () => {
   it('should report a rolled-back apply as an outcome rather than a throw', async () => {
     const { service } = world({
@@ -704,7 +737,7 @@ describe('the first-run executors', () => {
 
   it('E3 tells a re-read of a change cut short mid-way what landed, not just that it was already applied', async () => {
     const aborted = new ApiError(499, 'the request ended', 'request_aborted', undefined, {
-      landed: ['learning.yaml'],
+      landed: ['lessons.yaml'],
     });
     const { service } = world({
       overrides: {
@@ -725,7 +758,7 @@ describe('the first-run executors', () => {
     const reread = await rejection(service.read(staged.id));
     should(reread).match({ code: 'fleet_change_consumed' });
     should((reread as Error).message).containEql(
-      'Part of this change was applied: learning.yaml. The rest was not. Review the change again to finish it.',
+      'Part of this change was applied: lessons.yaml. The rest was not. Review the change again to finish it.',
     );
     should((reread as Error).message).not.containEql('has already been applied');
   });
@@ -735,7 +768,7 @@ describe('the first-run executors', () => {
       'fleet_change_failed',
       'the disk is full. Part of this change was applied.',
       {
-        landed: ['learning.yaml'],
+        landed: ['lessons.yaml'],
         notLanded: ['voice.yaml', 'the runtimes and fleet files'],
       },
     );
@@ -758,11 +791,11 @@ describe('the first-run executors', () => {
     const reread = await rejection(service.read(staged.id));
     should(reread).match({ code: 'fleet_change_consumed' });
     should((reread as FleetCatalogRefusal).extra).eql({
-      landed: ['learning.yaml'],
+      landed: ['lessons.yaml'],
       notLanded: ['voice.yaml', 'the runtimes and fleet files'],
     });
     should((reread as Error).message).containEql(
-      'Part of this change was applied: learning.yaml. The rest was not: voice.yaml, the runtimes and fleet files.',
+      'Part of this change was applied: lessons.yaml. The rest was not: voice.yaml, the runtimes and fleet files.',
     );
     should((reread as Error).message).not.containEql('has already been applied');
   });
@@ -780,7 +813,7 @@ describe('the first-run executors', () => {
             execute: async () => {
               await gate;
               throw new FleetCatalogRefusal('fleet_change_failed', 'the disk is full.', {
-                landed: ['learning.yaml'],
+                landed: ['lessons.yaml'],
                 notLanded: ['voice.yaml'],
               });
             },
@@ -801,7 +834,7 @@ describe('the first-run executors', () => {
     await applying;
     const after = await rejection(service.read(staged.id));
     should((after as Error).message).containEql('was only partly applied');
-    should((after as FleetCatalogRefusal).extra).eql({ landed: ['learning.yaml'], notLanded: ['voice.yaml'] });
+    should((after as FleetCatalogRefusal).extra).eql({ landed: ['lessons.yaml'], notLanded: ['voice.yaml'] });
   });
 
   it('E3 fix2 settles an abort BEFORE the first write as not applied, so a re-read never says "already applied"', async () => {

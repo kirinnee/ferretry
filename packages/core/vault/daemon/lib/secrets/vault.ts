@@ -172,6 +172,14 @@ export class SecretDirectory {
     return await this.inTurn(async () => (await this.write(await this.document(), name, value)).summary);
   }
 
+  /** {@link put}, only when the store holds none of that name: checked and written in ONE turn. Nothing when it does. */
+  async putNew(name: SecretName, value: string): Promise<SecretSummary | undefined> {
+    return await this.inTurn(async () => {
+      const document = await this.document();
+      return document.entries[name] === undefined ? (await this.write(document, name, value)).summary : undefined;
+    });
+  }
+
   /**
    * {@link put}, answering also the identity of THIS write (the entry's random seal nonce, not a secret): what a mint
    * ledger records so it can tell a later write by somebody else from this one.

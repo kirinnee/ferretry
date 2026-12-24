@@ -19,6 +19,7 @@ import {
   RaiseKeySchema,
   RequestLine,
   closeRequest,
+  ferretInTitle,
   oneOffProducerKey,
   sweepRequests,
 } from '@ferretry/core-asks/contract/v2';
@@ -36,13 +37,24 @@ import type { PhoneApprovalAsksPort, PhoneApprovalCard, PhoneApprovalClose } fro
 import type { RecipeAgendaPort } from '../secrets/login-recipes.ts';
 import type { SignInStopAskCard, SignInStopAsksPort } from '../sign-in-stop/service.ts';
 
-/** One raise: the daemon's words only; the ferret this ask is about, so its sitrep shows it. */
+/**
+ * One raise: the daemon's words only; the ferret this ask is about, so its sitrep shows it.
+ *
+ * THE WORDS, for the owner: the title says who and what (at most 50 characters), `why` is ONE sentence of at most 160 that says
+ * what a yes does, and everything else is `context`, one point per line. A site, account or server a yes is about is in `why`
+ * (cut at a word when long) AND whole in the first line of `context`, so a cut name is never all the owner has to go on.
+ */
 interface Raise {
   /** The ask's raise key (`accounts.<kind>:<ids>`): one ask per key, however often it is raised. */
   readonly key: string;
   readonly kind: 'permission' | 'task' | 'notice';
-  readonly subject: string;
-  readonly why?: string;
+  /** A title of its own, when no ferret does the asking ("Link a saved sign-in again?"). */
+  readonly subject?: string;
+  /** What the ferret wants, to follow its name in the title ("needs your OK to sign in"): the title is `Willow needs your OK to sign in`. */
+  readonly ferretDoes?: string;
+  /** The ferret's name when the caller already holds it; otherwise it is looked up. */
+  readonly ferretName?: string;
+  readonly why: string;
   readonly context: string;
   readonly howToResolve: string;
   /**
@@ -69,7 +81,18 @@ export class SignInApprovalAsks {
    */
   readonly #line = new RequestLine({ holdsRaises: true });
 
-  constructor(private readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'find' | 'show' | 'oneOff'>) {}
+  constructor(
+    private readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'find' | 'show' | 'oneOff'>,
+    /** The ferret's name for a title. Total: none known is `A ferret`. */
+    private readonly nameOf: (ferret: string) => Promise<string | undefined> = async () => undefined,
+  ) {}
+
+  /** The title of a raise: its own, or the ferret's callsign and what it wants. */
+  async #titleOf(ferret: string, raise: Raise): Promise<string> {
+    if (raise.subject !== undefined) return raise.subject;
+    const name = raise.ferretName ?? (await this.nameOf(ferret).catch(() => undefined));
+    return `${ferretInTitle(name)} ${raise.ferretDoes ?? 'needs you'}`;
+  }
 
   /**
    * Raises the ask. A ONE-OFF request (a sign-in: its approval, its plan) also gets its own small topic and agenda, made once per
@@ -85,13 +108,14 @@ export class SignInApprovalAsks {
     return await this.#line.raise(
       raise.key,
       async () => {
-        const raised = await this.#raise(ferret, raise);
+        const title = await this.#titleOf(ferret, raise);
+        const raised = await this.#raise(ferret, raise, title);
         if (raised.ok)
           await this.asks
             .oneOff?.({
               key: raise.key,
-              title: raise.subject,
-              premise: raise.why ?? raise.subject,
+              title,
+              premise: raise.why,
               context: oneOff.context ?? raise.context,
               after: oneOff.after,
             })
@@ -140,15 +164,16 @@ export class SignInApprovalAsks {
     );
   }
 
-  async #raise(ferret: string, raise: Raise): Promise<Raised> {
+  async #raise(ferret: string, raise: Raise, named?: string): Promise<Raised> {
     const key = RaiseKeySchema.safeParse(raise.key);
     if (!key.success) return { ok: false, message: 'this approval has no id an ask can name' };
     try {
+      const title = named ?? (await this.#titleOf(ferret, raise));
       const id = await this.asks.raise(
         {
           kind: raise.kind,
-          title: raise.subject,
-          why: raise.why ?? raise.subject,
+          title,
+          why: raise.why,
           context: raise.context,
           howToResolve: raise.howToResolve,
           about: { kind: 'ferret', ref: ferret },
@@ -159,7 +184,7 @@ export class SignInApprovalAsks {
           // A standing re-raise IS a new request when its words changed, so the wording rides in the id.
           requestId: raiseRequestId(
             key.data,
-            raise.standing === true ? `${raise.episode ?? ''}\0${raise.subject}\0${raise.context}` : '',
+            raise.standing === true ? `${raise.episode ?? ''}\0${title}\0${raise.why}\0${raise.context}` : '',
           ),
           raiseKey: key.data,
           ...(raise.standing === true ? { mode: 'standing' as const } : {}),
@@ -207,7 +232,8 @@ export class JustInTimeGrantAsksAdapter implements JustInTimeAsksPort {
       kind: 'task',
       standing: true,
       episode: card.episode,
-      subject: card.subject,
+      ferretDoes: card.ferretDoes,
+      why: card.why,
       context: card.context,
       howToResolve: card.howToResolve,
     });
@@ -278,7 +304,8 @@ export class RecipeAsksAdapter implements RecipeAgendaPort {
     card: {
       readonly sourceRef: string;
       readonly signIn: string;
-      readonly subject: string;
+      readonly ferretDoes: string;
+      readonly why: string;
       readonly context: string;
       readonly howToResolve: string;
     },
@@ -289,7 +316,8 @@ export class RecipeAsksAdapter implements RecipeAgendaPort {
     return await this.asks.raise(sessionId, {
       key: signInApprovalKey({ kind: 'recipe-proposal', signIn: signIn.data, proposal: proposal.data }),
       kind: 'task',
-      subject: card.subject,
+      ferretDoes: card.ferretDoes,
+      why: card.why,
       context: card.context,
       howToResolve: card.howToResolve,
     });
@@ -338,7 +366,8 @@ export class PhoneApprovalAsksAdapter implements PhoneApprovalAsksPort {
       {
         key,
         kind: 'notice',
-        subject: card.subject,
+        ferretDoes: card.ferretDoes,
+        ferretName: card.agentName,
         why: card.why,
         context: card.context,
         howToResolve: card.howToResolve,
@@ -376,7 +405,8 @@ export class SignInStopAsksAdapter implements SignInStopAsksPort {
     return await this.asks.raise(ferret, {
       key: signInApprovalKey({ kind: 'sign-in-stop', stop: card.id }),
       kind: 'task',
-      subject: card.subject,
+      ferretDoes: card.ferretDoes,
+      why: card.why,
       context: card.context,
       howToResolve: card.howToResolve,
     });
@@ -429,8 +459,9 @@ export class DeviceCodeAsksAdapter {
       {
         key: signInApprovalKey({ kind: 'device-code', id: DeviceCodeIdSchema.parse(card.id) }),
         kind: 'notice',
-        subject: card.subject,
-        why: card.subject,
+        ferretDoes: card.ferretDoes,
+        ferretName: card.agentName,
+        why: card.why,
         context: card.context,
         howToResolve: card.howToResolve,
       },
@@ -469,7 +500,8 @@ export class PasswordChangeAsksAdapter {
     ferret: string,
     card: {
       readonly id: PasswordChangeId;
-      readonly subject: string;
+      readonly ferretDoes: string;
+      readonly why: string;
       readonly context: string;
       readonly howToResolve: string;
     },
@@ -477,7 +509,8 @@ export class PasswordChangeAsksAdapter {
     return await this.asks.raise(ferret, {
       key: signInApprovalKey({ kind: 'password-change', change: card.id }),
       kind: 'task',
-      subject: card.subject,
+      ferretDoes: card.ferretDoes,
+      why: card.why,
       context: card.context,
       howToResolve: card.howToResolve,
     });

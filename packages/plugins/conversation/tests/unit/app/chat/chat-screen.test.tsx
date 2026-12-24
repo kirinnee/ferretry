@@ -323,6 +323,32 @@ describe('a ferret the chat cannot read still gets its page (degrade, never blan
     expect(view.container.querySelector('[data-session-state]')?.getAttribute('data-session-state')).toBe('failed');
   });
 
+  test('a log that arrives before the first read of the ferret says it is opening, never that it could not be read', async () => {
+    const client = daemon(() => '[10:11:12] assistant/message: Here first.');
+    let answer: (() => void) | undefined;
+    const held = new Promise<void>(resolve => {
+      answer = resolve;
+    });
+    client.on(VIEW, async call => {
+      await held;
+      return ferretSummary(call.params['ferretId'] ?? '');
+    });
+    const view = await open(client, 'shared');
+    const box = () => view.container.querySelector('[data-session-input] [data-placeholder]');
+    await waitFor(() => view.container.textContent?.includes('Here first.') === true, 'the transcript');
+
+    expect(view.container.querySelector('[data-composer-unread]')).toBeNull();
+    expect(view.container.textContent).not.toContain('could not be read');
+    // Still shut: nothing may be sent to a ferret nobody has read yet, and the box says why.
+    expect(box()?.getAttribute('aria-disabled')).toBe('true');
+    expect(box()?.getAttribute('data-placeholder')).toBe('Opening this ferret…');
+
+    answer?.();
+    await waitFor(() => box()?.getAttribute('aria-disabled') === null, 'the message box to open');
+    expect(box()?.getAttribute('data-placeholder')).not.toBe('Opening this ferret…');
+    expect(view.container.querySelector('[data-composer-unread]')).toBeNull();
+  });
+
   test('a ferret Ferrets reads as stopped (its summary, not a view) opens connected, with no issue', async () => {
     const client = daemon(() => '[10:11:12] assistant/message: Done.');
     client.on(VIEW, call => ferretSummary(call.params['ferretId'] ?? '', { state: 'stopped' }));

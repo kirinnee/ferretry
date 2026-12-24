@@ -1,3 +1,4 @@
+import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import { describe, it } from 'bun:test';
 import should from 'should';
 import {
@@ -51,8 +52,8 @@ describe('the key of a move proposal', () => {
 describe('the words of a move proposal', () => {
   it('should give the actual investigation approval rule without claiming the logins are unmarked', () => {
     const words = proposalWords({ ...proposal, trigger: 'verdict' }, 'Planner', 'investigation');
-    should(words.why).containEql('This proposed move needs your approval');
-    should(words.why).not.containEql('not both marked');
+    should((words.details ?? []).join('\n')).containEql('This proposed move needs your approval');
+    should((words.details ?? []).join('\n')).not.containEql('not both marked');
   });
   it('should lead with the question, say the Warden did not move it itself, and name the way to refuse', () => {
     // Act
@@ -60,11 +61,15 @@ describe('the words of a move proposal', () => {
 
     // Assert
     should(words.title).equal('Move Planner to claude-b-wrapper?');
-    should(words.why).containEql('claude-a-wrapper hit its usage limit');
-    should(words.why).containEql('moves a ferret to another login by itself only between two logins you marked');
+    should(words.because).equal('claude-a-wrapper hit its usage limit');
+    should(words.why).equal('Its login hit its usage limit. It moves to claude-b-wrapper once you approve.');
+    should((words.details ?? []).join('\n')).containEql(
+      'moves a ferret to another login by itself only between two logins you marked',
+    );
     should(words.howToResolve).containEql('Reject to leave it on claude-a-wrapper');
-    should(words.howToResolve).containEql('fy ferret move f1');
-    should(words.why).containEql('claude-b-wrapper is ready and has room.');
+    should((words.details ?? []).join('\n')).containEql('`fy ferret move f1 -a <runtime>`');
+    should((words.details ?? []).join('\n')).containEql('`claude-b-wrapper` is ready and has room.');
+    checkNoticeWords({ title: words.title, why: words.why, howToResolve: words.howToResolve });
   });
 
   it('should not say a login has room when it has no fresh reading, and name why', () => {
@@ -77,9 +82,10 @@ describe('the words of a move proposal', () => {
     );
 
     // Assert
-    should(words.why).containEql('no fresh reading: unknown (last read 4 min ago)');
-    should(words.why).containEql('not known how much room it has');
-    should(words.why).not.containEql('has room.');
+    const details = (words.details ?? []).join('\n');
+    should(details).containEql('no fresh reading: unknown (last read 4 min ago)');
+    should(details).containEql('not known how much room it has');
+    should(details).not.containEql('has room.');
     should(proposedLine(proposal, 'claude-a hit its limit', 'no fresh reading: unknown (never read)')).containEql(
       'claude-a hit its limit (no fresh reading: unknown (never read))',
     );

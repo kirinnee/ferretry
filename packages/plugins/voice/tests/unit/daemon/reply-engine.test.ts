@@ -7,6 +7,7 @@ import { REPLY_IDLE_UNLOAD, ReplyVoiceEngine } from '../../../daemon/lib/reply/e
 import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
 import type { EnginePathsPort, ReplyThread } from '../../../daemon/lib/engine/ports.ts';
 import type { ReplyCall } from '../../../daemon/lib/reply/protocol.ts';
+import { warmRoutes } from '../../../daemon/lib/stream/warm.ts';
 import { putHeld, verifyHeld } from '../../support/daemon/engine-files.ts';
 
 const BODY = new TextEncoder().encode('voice file');
@@ -56,6 +57,8 @@ class Files implements EnginePathsPort {
 class FakeThread implements ReplyThread {
   readonly requests: ReplyCall[] = [];
   terminated = false;
+  /** Why its engine let it go: what the log will say. */
+  why: string | undefined;
   private ended: (() => void)[] = [];
   constructor(
     private readonly loadGate?: Promise<void>,
@@ -96,7 +99,8 @@ class FakeThread implements ReplyThread {
         };
     }
   }
-  async terminate() {
+  async terminate(why?: string) {
+    this.why = why;
     this.terminated = true;
     for (const listener of this.ended) listener();
   }
@@ -148,6 +152,14 @@ function build(
     catalog: CATALOG,
   });
   return { engine, files, threads, timers, logged, fields, hold };
+}
+
+/** An installed voice, nothing loaded. */
+async function ready() {
+  const built = build();
+  await built.engine.install();
+  await built.engine.settled();
+  return built;
 }
 
 describe('the reply voice: the shipped catalog', () => {
@@ -244,13 +256,6 @@ describe('the reply voice: install', () => {
 });
 
 describe('the reply voice: use', () => {
-  async function ready() {
-    const built = build();
-    await built.engine.install();
-    await built.engine.settled();
-    return built;
-  }
-
   test('speaks with the one speaker, loading once however many lines', async () => {
     const { engine, threads } = await ready();
     const made = await engine.speak('Let me check.');
@@ -302,9 +307,91 @@ describe('the reply voice: use', () => {
     last?.fn();
     await Promise.resolve();
     expect(threads[1]?.terminated).toBe(true);
+    expect([threads[0]?.why, threads[1]?.why]).toEqual(['install', 'idle']);
     expect((await engine.view()).loaded).toBe(false);
     await engine.speak('Two.');
     expect(threads).toHaveLength(3);
+  });
+
+  test('a call that is opened and then refused the microphone: two quick presses load the voice once, and it leaves memory after the idle time', async () => {
+    const { engine, timers, threads } = await ready();
+    const loadsBefore = threads.length;
+    const press = warmRoutes({
+      engine: { view: async () => ({ state: 'ready' }) as never, warm: async () => undefined },
+      reply: engine,
+      log: { info: () => undefined },
+    })['POST /v1/voice/warm'];
+    await press();
+    await press();
+    await engine.warm(); // joins the same load, so it is over here
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(threads).toHaveLength(loadsBefore + 1);
+    expect((await engine.view()).loaded).toBe(true);
+    const armed = timers.filter(timer => !timer.cancelled);
+    expect(armed.map(timer => timer.delay)).toEqual([REPLY_IDLE_UNLOAD]);
+    armed[0]?.fn();
+    await Promise.resolve();
+    expect(threads.at(-1)?.terminated).toBe(true);
+    expect((await engine.view()).loaded).toBe(false);
+  });
+
+  test('a call opened while speech is being removed loads nothing: no worker reads files that are going away', async () => {
+    const { engine, files, threads } = await ready();
+    let letGo = (): void => undefined;
+    const held = new Promise<void>(resolve => {
+      letGo = resolve;
+    });
+    const remove = files.remove.bind(files);
+    files.remove = async file => {
+      await held;
+      await remove(file);
+    };
+    const loadsBefore = threads.length;
+    const removing = engine.remove();
+    const logged: unknown[] = [];
+    await warmRoutes({
+      engine: { view: async () => ({ state: 'ready' }) as never, warm: async () => undefined },
+      reply: engine,
+      log: { info: (_message, fields) => void logged.push(fields) },
+    })['POST /v1/voice/warm']();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    letGo();
+    expect((await removing).state).toBe('not_installed');
+    expect(threads).toHaveLength(loadsBefore);
+    expect(logged).toHaveLength(1);
+    expect((await engine.view()).loaded).toBe(false);
+  });
+
+  test('an Install that began after the route read "ready": the early load is not let in, and the Install proves its own', async () => {
+    const { engine, files, threads } = await ready();
+    let letGo = (): void => undefined;
+    const held = new Promise<void>(resolve => {
+      letGo = resolve;
+    });
+    const verify = files.verify.bind(files);
+    files.verify = async wanted => {
+      await held;
+      return await verify(wanted);
+    };
+    const loadsBefore = threads.length;
+    await engine.install();
+    // Raced with the page's next moment: a load that is let in would wait for the held files for ever.
+    const early = engine.warm({ early: true }).then(
+      () => 'loaded',
+      (error: VoiceEngineError) => error.code,
+    );
+    const waited = new Promise(resolve => setTimeout(() => resolve('waits'), 10));
+    const answer = await Promise.race([early, waited]);
+    letGo();
+    expect(answer).toBe('not_ready');
+    expect(threads).toHaveLength(loadsBefore);
+    await engine.settled();
+    expect(await engine.view()).toMatchObject({ state: 'ready' });
+    // Once it is over the next call's early load is let in.
+    const after = threads.length;
+    await engine.warm({ early: true });
+    expect(threads).toHaveLength(after + 1);
+    expect((await engine.view()).loaded).toBe(true);
   });
 
   test('an open voice stream keeps the voice loaded: no idle timer runs while it holds, and the ten minutes start when it lets go', async () => {
@@ -339,6 +426,13 @@ describe('the reply voice: use', () => {
     expect(timers.filter(timer => !timer.cancelled)).toHaveLength(0);
     second();
     expect(timers.filter(timer => !timer.cancelled)).toHaveLength(1);
+  });
+
+  test('one that is loaded when the person removes it is let go for that reason', async () => {
+    const { engine, threads } = await ready();
+    await engine.speak('One.');
+    await engine.remove();
+    expect(threads.at(-1)).toMatchObject({ terminated: true, why: 'removed' });
   });
 
   test('every use re-arms the idle timer', async () => {
@@ -489,17 +583,186 @@ describe('the reply voice: a load that is overtaken', () => {
     expect(built.threads).toHaveLength(1);
   });
 
-  test('a call made after the unload starts ONE fresh load; the overtaken one cannot replace it', async () => {
+  test('a call made after the unload starts ONE fresh load, once the overtaken one has ended: never two at once', async () => {
     const { engine, threads, hold } = await held();
     const first = engine.speak('One.').catch((error: unknown) => error);
     await flush();
     await engine.unload();
     const second = engine.speak('Two.');
     await flush();
-    expect(threads).toHaveLength(3);
+    expect(threads).toHaveLength(2); // the overtaken worker still holds its model
     hold.release?.();
     expect(await first).toMatchObject({ code: 'not_ready' });
     expect((await second).samples).toHaveLength(16_000);
     expect(threads.map(thread => thread.terminated)).toEqual([true, true, false]);
+  });
+
+  test('a Cancel in the same moment as Install, after an earlier Remove, deletes nothing of the working voice', async () => {
+    const { engine, files } = await ready();
+    await engine.remove();
+    await engine.install();
+    await engine.settled();
+    const pressed = engine.install();
+    const view = await engine.cancelInstall();
+    await pressed;
+    expect(files.held.size).toBe(CATALOG.length);
+    expect(view).toMatchObject({ state: 'ready' });
+  });
+
+  test('a Cancel while Install still waits for a Remove ends as cancelled, and the Remove goes on', async () => {
+    const { engine, files } = await ready();
+    const gate = Promise.withResolvers<void>();
+    const remove = files.remove.bind(files);
+    files.remove = async file => {
+      await gate.promise;
+      await remove(file);
+    };
+    const removing = engine.remove();
+    await engine.install();
+    const cancelled = engine.cancelInstall();
+    gate.resolve();
+    await removing;
+    expect(await cancelled).toMatchObject({ state: 'failed', failure: { code: 'cancelled' } });
+    expect(files.held.size).toBe(0);
+  });
+
+  test('a Cancel while the proof lets go of its voice is still a Cancel: what the Install saved is deleted', async () => {
+    const { engine, files, threads, hold } = build();
+    const loads = Promise.withResolvers<void>();
+    hold.gate = loads.promise;
+    await engine.install();
+    const until = async (seen: () => boolean): Promise<void> => {
+      for (let turn = 0; turn < 200 && !seen(); turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    };
+    await until(() => threads.length === 1);
+    const thread = threads[0] as FakeThread;
+    const ends = Promise.withResolvers<void>();
+    const terminate = thread.terminate.bind(thread);
+    let ending = false;
+    thread.terminate = async () => {
+      ending = true;
+      await ends.promise;
+      await terminate();
+    };
+    loads.resolve();
+    await until(() => ending);
+    expect(ending).toBe(true);
+    const cancelled = engine.cancelInstall();
+    ends.resolve();
+    expect(await cancelled).toMatchObject({ state: 'failed', failure: { code: 'cancelled' } });
+    expect(files.held.size).toBe(0);
+  });
+
+  test('a Cancel deletes nothing under a load that is still landing: the files go once it has ended', async () => {
+    const { engine, files, threads, hold } = build();
+    hold.gate = new Promise<void>(resolve => {
+      hold.release = resolve;
+    });
+    const until = async (seen: () => boolean): Promise<void> => {
+      for (let turn = 0; turn < 200 && !seen(); turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    };
+    const saved = Promise.withResolvers<void>();
+    const put = files.put.bind(files);
+    // The last file is down, and a call begins to load the engine before the Install goes on.
+    files.put = async (file, chunks) => {
+      await put(file, chunks);
+      if (files.held.size < CATALOG.length) return;
+      void engine.warm().catch(() => undefined);
+      await until(() => threads.length === 1);
+      saved.resolve();
+      await until(() => cancelling);
+    };
+    let cancelling = false;
+    await engine.install();
+    await saved.promise;
+    expect(threads).toHaveLength(1);
+    const cancelled = engine.cancelInstall();
+    cancelling = true;
+    for (let turn = 0; turn < 20; turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    expect(files.held.size).toBe(CATALOG.length);
+    hold.release?.();
+    expect(await cancelled).toMatchObject({ state: 'failed', failure: { code: 'cancelled' } });
+    expect(threads[0]?.terminated).toBe(true);
+    expect(files.held.size).toBe(0);
+  });
+
+  test('an overtaken load that never lands holds the next one only until its limit', async () => {
+    const { engine, threads, hold, timers } = await held();
+    void engine.speak('One.').catch(() => undefined);
+    await flush();
+    await engine.unload();
+    const limit = timers.filter(timer => !timer.cancelled).at(-1);
+    expect(limit?.delay).toBeLessThan(REPLY_IDLE_UNLOAD);
+    delete hold.gate;
+    const second = engine.speak('Two.');
+    await flush();
+    expect(threads).toHaveLength(2);
+    limit?.fn();
+    expect((await second).samples).toHaveLength(16_000);
+    expect(threads).toHaveLength(3);
+  });
+
+  test('an Install pressed while an early load waits for an overtaken one keeps that early load out', async () => {
+    const { engine, threads, hold } = await held();
+    void engine.speak('One.').catch(() => undefined);
+    await flush();
+    await engine.unload();
+    const early = engine.warm({ early: true }).then(
+      () => 'loaded',
+      (error: VoiceEngineError) => error.code,
+    );
+    await flush();
+    await engine.install();
+    delete hold.gate;
+    hold.release?.();
+    expect(await early).toBe('not_ready');
+    await engine.settled();
+    expect(await engine.view()).toMatchObject({ state: 'ready', loaded: false });
+    // The first proof, the overtaken load and this Install's own proof: the early load started no worker.
+    expect(threads).toHaveLength(3);
+  });
+
+  test('a second unload while a load waits is waited for as well: the load that follows is alone', async () => {
+    const { engine, threads, hold } = await held();
+    void engine.speak('One.').catch(() => undefined);
+    await flush();
+    await engine.unload();
+    const waiting = engine.warm();
+    let gone = false;
+    const again = engine.unload().then(() => {
+      gone = true;
+    });
+    let free = false;
+    const freed = engine.freed().then(() => {
+      free = true;
+    });
+    await flush();
+    expect(threads).toHaveLength(2);
+    expect(gone).toBe(false); // its caller may delete files the ending voice still has open
+    expect(free).toBe(false); // a call that wants to load is told only when nothing is ending any more
+    hold.release?.();
+    await again;
+    await freed;
+    await waiting;
+    expect(threads.map(thread => thread.terminated)).toEqual([true, true, false]);
+  });
+
+  test('Remove leaves the files of a load that is still landing until it has ended, and an Install pressed meanwhile begins after it', async () => {
+    const { engine, files, threads, hold } = await held();
+    void engine.speak('One.').catch(() => undefined);
+    await flush();
+    const removing = engine.remove();
+    await flush();
+    expect(files.held.size).toBe(CATALOG.length);
+    await engine.install();
+    await flush();
+    delete hold.gate;
+    hold.release?.();
+    await removing;
+    await engine.settled();
+    // Every file is there again: the Install did not take the old ones for its own and then lose them to the Remove.
+    expect(files.held.size).toBe(CATALOG.length);
+    expect(await engine.view()).toMatchObject({ state: 'ready' });
+    expect(threads[1]?.terminated).toBe(true);
   });
 });

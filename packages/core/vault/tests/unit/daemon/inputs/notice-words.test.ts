@@ -1,0 +1,38 @@
+/**
+ * The words of the Vault's input cards, with the WORST input: the longest prompt a ferret may write, run through the real adapter over
+ * the Asks stand-in, which checks every raise a daemon part makes (`checkNoticeWords`). The service makes the card; the adapter says it.
+ */
+import { describe, expect, it } from 'bun:test';
+import { StubAsksV2Store, withOneOff } from '@ferretry/core-asks/contract/v2/testing';
+import { InputAsksAdapter } from '../../../../daemon/adapters/inputs/asks.ts';
+import { InputRequestService } from '../../../../daemon/lib/inputs/service.ts';
+import { SESSION } from './grant-fixtures.ts';
+import { PAGE_LOGIN, SUDO_RAISE, world } from './world.ts';
+
+/** 280 characters of ordinary words with no early stop, the most a prompt may hold. */
+const LONG_PROMPT = Array.from({ length: 40 }, (_, index) => `deployment${String(index)}`)
+  .join(' ')
+  .slice(0, 280);
+
+const adapter = () =>
+  new InputAsksAdapter(withOneOff(new StubAsksV2Store().view('vault')), { promptOf: async () => undefined });
+
+describe('the cards InputRequestService makes are understandable when raised through the Asks adapter', () => {
+  for (const [name, raise] of [
+    ['a page login', PAGE_LOGIN],
+    ['a sudo password', SUDO_RAISE],
+  ] as const) {
+    it(`should say ${name} within the rules, with the longest prompt`, async () => {
+      const w = world();
+      expect(w.service).toBeInstanceOf(InputRequestService);
+      await w.service.raise(SESSION, { ...raise, prompt: LONG_PROMPT });
+      expect(w.cards.length).toBeGreaterThan(0);
+      for (const card of w.cards) expect((await adapter().raise('f1', card)).ok).toBe(true);
+    });
+  }
+
+  it('should say a hand-over of a long page name within the rules', async () => {
+    const line = `Ferretry stopped asking for codes for ${'a-very-long-site-name.'.repeat(12)}example.com after 3 rejected codes in 10 minutes. Take the page to finish signing in.`;
+    await adapter().handOver('f1', 'request1:stopped', line);
+  });
+});
