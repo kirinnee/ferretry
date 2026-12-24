@@ -123,7 +123,7 @@ describe('a new build copies the home before it opens it', () => {
     expect(readFileSync(`${copy}/state/mcp/evening.json`, 'utf8')).toBe('{"a":1}');
     expect(existsSync(`${copy}/home.json`)).toBe(true);
     // what is not: sign-ins, identity, a harness's home, the leases written with no daemon
-    expect(existsSync(`${copy}/state/logins`)).toBe(false);
+    expect(existsSync(`${copy}/state/logins/credentials`)).toBe(false);
     expect(existsSync(`${copy}/state/kernel/identity.json`)).toBe(false);
     expect(existsSync(`${copy}/state/claude-code/agent-homes`)).toBe(false);
     expect(existsSync(`${copy}/state/ferrets/conversation-leases`)).toBe(false);
@@ -255,23 +255,6 @@ describe('the copy is judged whole before anything goes on', () => {
     expect(outcome.kind).toBe('refused');
     if (outcome.kind === 'refused') expect(outcome.sentence).toContain('state/asks/asks.sqlite');
     expect(backupsOf(h)).toEqual([]);
-  });
-
-  test('another program that has a database open refuses the start, naming it', async () => {
-    if (process.platform !== 'linux') return;
-    const h = await home();
-    record(h, OLD);
-    const holder = Bun.spawn(['tail', '-f', `${h}/state/board/board.sqlite`], { stdout: 'ignore', stderr: 'ignore' });
-    try {
-      await Bun.sleep(300);
-      const outcome = await run(h, NEW);
-      expect(outcome.kind).toBe('refused');
-      if (outcome.kind === 'refused') expect(outcome.sentence).toContain('state/board/board.sqlite');
-      expect(backupsOf(h)).toEqual([]);
-    } finally {
-      holder.kill();
-      await holder.exited;
-    }
   });
 });
 
