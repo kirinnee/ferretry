@@ -418,10 +418,12 @@ that is not digits only refuses everything. Signals are the usual names and numb
 **What it does not stop** (it stops accidents, not intent): `/usr/bin/pkill` by its path, `sudo`, plain `kill`,
 `kill $(pgrep …)`, `systemctl`, `tmux kill-server`, docker. A second command of the same ferret that only _mentions_ a word
 (`bash -c` holds the whole command text, so `pkill -f vite` matches another own `bash -c "…vite…"`) is own and is sent the
-signal. A program in the ferret's own `tmux new -d` may sit outside the slice and is left, called "not a ferret's". Under Claude, on a computer where
+signal. A program in the ferret's own `tmux new -d` may sit outside the slice and is left, called "not a ferret's". Under
+Claude, on a computer where
 `claude` comes through a Nix wrapper that puts another `procps` first, or in a project whose direnv puts its own first, a new shell
 (`bash -c`, a script file, `bun`/`make` tasks, `xargs`, `timeout`) takes OURS, because the hook puts our folder first on `PATH`;
-`command pkill`, `env pkill` and `/usr/bin/pkill` by its path take the one they name. Codex: the pane's `PATH` carries ours only where the launch pins it; elsewhere a person's own shell file that
+`command pkill`, `env pkill` and `/usr/bin/pkill` by its path take the one they name. Codex: the pane's `PATH` carries ours
+only where the launch pins it; elsewhere a person's own shell file that
 rebuilds `PATH` wins. The same holds for the terminals and jobs a ferret opens (a login shell): measured on Ubuntu 24.04 with
 `bash -l`, a plain profile keeps ours (behind the Nix folders, which hold no `pkill`), a profile that only appends keeps it, and a
 profile that builds `PATH` from nothing (Debian's `/etc/profile` is known to, for a non-root user; not run here) puts the real tools
@@ -431,16 +433,22 @@ the folder keeps what it has.
 **A start never gets a poorer `PATH` because of this.** The part puts our folder first and the daemon's own search path behind it. When the daemon's own search path cannot be read or is empty, the part is left out (no `PATH` is set by it, one log line says so) and the ferret starts exactly as it would without this feature, with the real `pkill`. The folder holds the two programs and nothing else.
 
 **What is ours and what is not, behind another `procps` (a Nix wrapper's, a project's through direnv, or a person's start file).**
-| the call | Claude, zsh or bash tool shell | Codex |
-| --- | --- | --- |
-| `pkill` typed | ours (function) | **the real one** when a start file puts another first |
-| `bash -c "pkill …"`, a `#!/bin/bash` or `#!/usr/bin/env bash` script | ours (`PATH`) | **the real one** |
-| a `#!/bin/sh` script, `sh -c`, a `bun` or `make` task | ours (`PATH`) | **the real one** |
-| `cd other-project && …` in the same command | ours (zsh follows the `cd`) | **the real one** |
-| the person's own function or alias `pkill` | theirs wins, rightly | theirs |
+
+| the call                                                             | Claude, zsh or bash tool shell | Codex, when a start file or a helper puts another `pkill` first |
+| -------------------------------------------------------------------- | ------------------------------ | --------------------------------------------------------------- |
+| `pkill` typed                                                        | ours (function)                | **the real one**                                                |
+| `bash -c "pkill …"`, a `#!/bin/bash` or `#!/usr/bin/env bash` script | ours (`PATH`)                  | **the real one**                                                |
+| a `#!/bin/sh` script, `sh -c`, a `bun` or `make` task                | ours (`PATH`)                  | **the real one**                                                |
+| `cd other-project && …` in the same command                          | ours (zsh follows the `cd`)    | **the real one**                                                |
+| the person's own function or alias `pkill`                           | theirs wins, rightly           | theirs                                                          |
+
 Codex stays open: it has no session file to write to, and its login shell reads the person's start files after ours.
 
-**Doctor.** The `own-kill` row of Ferrets' doctor runs nothing and reads no start file. It says ok, with the same sentence as above (a start file that sets `PATH` from nothing, `direnv` or `nix develop` can put the real ones first again in a terminal or a new shell); warns, with the reason and what to do, when the folder is not a plain folder only the person can change or a file cannot be written; and is not applicable when ferret limits are off, or on a computer that is not Linux ("only on Linux: a ferret has no group of its own here, so they send nothing").
+**Doctor.** The `own-kill` row of Ferrets' doctor runs nothing and reads no start file. It says ok, with the same sentence as
+above (a start file that sets `PATH` from nothing, `direnv` or `nix develop` can put the real ones first again in a terminal
+or a new shell); warns, with the reason and what to do, when the folder is not a plain folder only the person can change or a
+file cannot be written; and is not applicable when ferret limits are off, or on a computer that is not Linux ("only on Linux:
+a ferret has no group of its own here, so they send nothing").
 
 **Measured, and not.** Run on test servers with real systemd scopes named as Ferretry names them, a stand-in `tmux: server` as the
 harness's parent (a real ferret's was read: parent `tmux: server`, harness `.claude-unwrapp` under Nix, `claude` from npm), a real
@@ -448,7 +456,9 @@ tmux in a `t` scope as the agent terminal, an MCP server of the harness, and a s
 and 2.1.353 under bash and under zsh, five rows each (a dev server started with `&` ends; the harness and its MCP server live; the
 other ferret lives; a program in the agent terminal ends when asked from Claude's Bash; the harness lives when asked from the
 terminal): all pass. Codex 0.170.0 in auto mode, with the sandbox off, and installed with npm. With the real `procps` first on `PATH` (a Nix wrapper's doing) and the
-product hook on, our function still wins in bash and zsh for `pkill` typed in Claude's Bash; a new shell (`bash -c "pkill …"`) took the real one before `_fy_own_front` and takes ours with it, measured in the five ways of the table below. The harness's parent was a stand-in called `tmux: server`; the real parent was only read on a live ferret. Not measured: a
+product hook on, our function still wins in bash and zsh for `pkill` typed in Claude's Bash; a new shell (`bash -c "pkill
+…"`) took the real one before `_fy_own_front` and takes ours with it, measured in the five ways of the table below. The
+harness's parent was a stand-in called `tmux: server`; the real parent was only read on a live ferret. Not measured: a
 nixpkgs-built Claude, `nix develop` shells, a subagent or ACP agent, the Codex TUI, a Debian image.
 
 ## Declared gaps

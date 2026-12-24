@@ -205,6 +205,16 @@ for (const shell of shells) {
       if (shell === 'zsh') expect(out[0]).toBe('_fy_own_front');
     });
 
+    test('a person’s start file may set -u: nothing is printed, nothing fails, PATH is right', () => {
+      const w = world();
+      const strict = join(w.dir, 'strict.sh');
+      writeFileSync(strict, 'set -u\n');
+      const file = hook(w, 'env.sh', '');
+      const result = run(shell, w, [strict, file, file], 'printf %s "$PATH"', '/x:/y');
+      expect(result.err).toBe('');
+      expect(result.out.at(-1)).toBe(`${w.ours}:/x:/y`);
+    });
+
     test('a person’s own pkill function or alias wins, and a person’s own chpwd function still runs', () => {
       const w = world();
       const file = hook(w, 'env.sh', HELPER);

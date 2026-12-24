@@ -156,7 +156,7 @@ const FRONT_FUNCTION = [
   '  unset _fy_p',
   '}',
   '_fy_own_front',
-  `if [ -n "$ZSH_VERSION" ]; then eval 'typeset -ga chpwd_functions; (( \${chpwd_functions[(Ie)_fy_own_front]} )) || chpwd_functions+=(_fy_own_front)'; fi`,
+  `if [ -n "\${ZSH_VERSION:-}" ]; then eval 'typeset -ga chpwd_functions; (( \${chpwd_functions[(Ie)_fy_own_front]} )) || chpwd_functions+=(_fy_own_front)'; fi`,
 ];
 /** The end word of the heredoc that carries {@link FRONT_FUNCTION} inside the hook text. */
 const FRONT_END = 'FY_OWN_KILL_END';
