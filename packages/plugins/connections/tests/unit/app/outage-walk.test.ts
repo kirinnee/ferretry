@@ -7,10 +7,15 @@ import { describe, expect, test } from 'bun:test';
 import { DAEMON_REPLACED_CLOSE_CODE, RELAY_CLOSE_CODES, type PairedDaemon } from '@ferretry/app';
 import { jsonResponse } from '@ferretry/kernel/contract';
 import { LIVENESS_CHECK_DEADLINE_MS, RELAY_SESSION_DEADLINE_MS } from '../../../app/carriers/carrier-socket.ts';
-import { STREAM_LEADS_AFTER_MS, TURN_KEPT_MS, TURN_LASTS_MS } from '../../../app/carriers/outage-gate.ts';
+import {
+  STREAM_LEADS_AFTER_MS,
+  TUNNEL_TRY_EVERY_MS,
+  TURN_KEPT_MS,
+  TURN_LASTS_MS,
+} from '../../../app/carriers/outage-gate.ts';
 import { raceHeadStartMs } from '../../../app/carriers/router.ts';
 import type { CarrierPreference } from '../../../app/lib/carrier-preference.ts';
-import { DaemonConnectionHealth, reconnectDelayMs } from '../../../app/lib/connection-health.ts';
+import { ATTEMPT_LASTS_MS, DaemonConnectionHealth, reconnectDelayMs } from '../../../app/lib/connection-health.ts';
 import { PLACE_HELD_MS, REFUSED_REDIAL_MS, REFUSED_REDIALS_MAX } from '../../../app/carriers/proving-places.ts';
 import type { BrowserSocket } from '../../../app/adapters/browser-relay-dial.ts';
 import type { ScriptedHost } from '../../support/browser-network.ts';
@@ -66,6 +71,14 @@ async function away(
       return socket;
     },
     (_fx, network, timers) => {
+      /** Its channels are sockets of the page too, but no dial of a carrier. */
+      const peers = {
+        openSocket: (url: string) => {
+          const socket = network.openSocket(url);
+          sockets.push(socket);
+          return socket;
+        },
+      };
       const health = new DaemonConnectionHealth(
         {
           now: () => now,
@@ -97,7 +110,7 @@ async function away(
           ponged: (_id, kind) => void booked.figures.add(kind),
           carried: (_id, kind) => void booked.figures.add(kind),
         },
-        ...(options.offers === undefined ? {} : { webrtc: scriptedDialer(network, timers, 'needs-introducer').dialer }),
+        ...(options.offers === undefined ? {} : { webrtc: scriptedDialer(peers, timers, 'needs-introducer').dialer }),
         introduce: () => async (path: string) => {
           if (options.offers !== undefined) return await options.offers();
           const answer = await transport.request({ method: 'GET', path });
@@ -837,5 +850,112 @@ describe('what never waits, and what sets everybody free', () => {
     expect(v.health.state(v.r.fx.daemonId)).toEqual({ kind: 'connected' });
     w.r.fx.layer.close();
     v.r.fx.layer.close();
+  });
+});
+
+/** The WebRTC leg's own deadline: gathering, connecting, and the session over it. */
+const OFFER_LASTS_MS = 15_000;
+
+describe('a relay that opens and says nothing, before the page knows that the machine is away', () => {
+  /** A page whose sessions all ended without a request under them: nothing has told it that the machine is away. */
+  const lost = async (preference: 'default' | 'auto', had = true) => {
+    const offers = { hang: false };
+    const w = await away({
+      preference,
+      carriers: [RELAY, { kind: 'tunnel', url: TUNNEL_URL }],
+      unknown: true,
+      read: false,
+      ...(preference === 'auto'
+        ? { offers: async () => (offers.hang ? await new Promise<Response>(() => undefined) : new Response('{}')) }
+        : {}),
+    });
+    w.hosts[TUNNEL_HOST] = { kind: 'dead' };
+    w.hosts[PEER_HOST] = { kind: 'carries', carrier: 'webrtc' };
+    if (had) {
+      back(w);
+      expect(await w.ask()).toBe('200');
+    }
+    offers.hang = true;
+    w.hosts[PEER_HOST] = { kind: 'dead' };
+    w.hosts[RELAY_HOST] = { kind: 'silent' };
+    for (const socket of w.sockets) socket.close(1006, '');
+    await settle();
+    w.dialled.length = 0;
+    const heard: string[] = [];
+    w.health.subscribe(w.r.fx.daemonId, () => heard.push(w.health.state(w.r.fx.daemonId).kind));
+    const dials = (host: string) => w.dialled.filter(each => each === host).length;
+    return { ...w, heard, dials };
+  };
+
+  for (const preference of ['default', 'auto'] as const)
+    test(`${preference}: the tunnel is looked at beside it, and found within three seconds of the return`, async () => {
+      const w = await lost(preference);
+      const streams = ['/v1/events', '/v1/bus'].map(path => w.stream(path));
+      await settle();
+      if (preference === 'auto') await w.passes(OFFER_LASTS_MS);
+      const asked = w.dials(RELAY_HOST);
+      expect(asked).toBeGreaterThan(0);
+      const first = preference === 'auto' ? TUNNEL_TRY_EVERY_MS : ATTEMPT_LASTS_MS;
+      const before = w.dials(TUNNEL_HOST);
+      await w.passes(first);
+      expect(w.dials(TUNNEL_HOST) - before).toBe(1);
+      expect(streams.map(each => each.seen)).toEqual([[], []]);
+
+      w.hosts[TUNNEL_HOST] = { kind: 'carries', carrier: 'tunnel' };
+      await w.passes(TUNNEL_TRY_EVERY_MS);
+
+      expect(streams.map(each => each.seen)).toEqual([['open'], ['open']]);
+      expect(w.dials(RELAY_HOST)).toBe(asked);
+      expect(w.heard).not.toContain('reconnecting');
+      // The next session goes there too.
+      w.dialled.length = 0;
+      expect(await w.ask()).toBe('200');
+      expect(w.dials(RELAY_HOST)).toBe(0);
+      w.r.fx.layer.close();
+    });
+
+  test('a slow link whose relay speaks after twelve seconds keeps its sessions, costs no other dial and is never called away', async () => {
+    const w = await lost('default');
+    const late = Promise.withResolvers<void>();
+    w.hosts[RELAY_HOST] = { kind: 'carries', carrier: 'relay', when: late.promise };
+    const streams = ['/v1/events', '/v1/bus', '/v1/draft'].map(path => w.stream(path));
+    await settle();
+    const asked = w.dials(RELAY_HOST);
+    await w.passes(ATTEMPT_LASTS_MS);
+    late.resolve();
+    await settle();
+
+    expect(streams.map(each => each.seen)).toEqual([['open'], ['open'], ['open']]);
+    expect(w.dials(RELAY_HOST)).toBe(asked);
+    expect(w.heard).not.toContain('reconnecting');
+    // Nobody looks any more.
+    const looked = w.dials(TUNNEL_HOST);
+    await w.passes(TUNNEL_TRY_EVERY_MS);
+    expect(w.dials(TUNNEL_HOST)).toBe(looked);
+    w.r.fx.layer.close();
+  });
+
+  test('a page that never had a session waits as before', async () => {
+    const w = await lost('default', false);
+    w.stream('/v1/events');
+    await settle();
+    const before = w.dials(TUNNEL_HOST);
+    await w.passes(ATTEMPT_LASTS_MS);
+    await w.passes(TUNNEL_TRY_EVERY_MS);
+    expect(w.dials(TUNNEL_HOST)).toBe(before);
+    w.r.fx.layer.close();
+  });
+
+  test('a look that opened and heard nothing is the last: the machine counts those', async () => {
+    const w = await lost('default');
+    w.stream('/v1/events');
+    w.stream('/v1/bus');
+    await settle();
+    w.hosts[TUNNEL_HOST] = { kind: 'opens' };
+    const before = w.dials(TUNNEL_HOST);
+    await w.passes(ATTEMPT_LASTS_MS);
+    for (let i = 0; i < 3; i += 1) await w.passes(TUNNEL_TRY_EVERY_MS);
+    expect(w.dials(TUNNEL_HOST) - before).toBe(1);
+    w.r.fx.layer.close();
   });
 });
