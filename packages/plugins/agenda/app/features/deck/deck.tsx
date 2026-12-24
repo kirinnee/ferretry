@@ -278,7 +278,12 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
       setNotice(CHANGED);
       return;
     }
-    const act = now.later;
+    // The act of THIS press: what the bar keeps for Undo and Change, whatever the page draws afterwards.
+    const act = now.capture();
+    if (act === null || act === 'changed') {
+      setNotice(act === null ? ONLY_SKIP : CHANGED);
+      return;
+    }
     const at = picked ?? actions.laterAt(new Date());
     void run(
       now.id,
