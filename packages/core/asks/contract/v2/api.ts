@@ -100,14 +100,16 @@ export interface AsksApiV2 {
   ownerAnswerBarrier(): Promise<number>;
   /**
    * The owner's verbs on the machine's own asks (dismiss, resolve, snooze, unsnooze), applied once by `requestId`. Only a
-   * transport (the Agenda plugin) speaks for the owner here; the ask must be one the machine agenda holds. Returns the ask after.
+   * transport (the Agenda plugin) speaks for the owner here. Snooze and unsnooze (put away, bring back) take any ask of the owner;
+   * dismiss and resolve close an ask for good and take only one the machine agenda holds. Returns the ask after.
    */
   ownerAction(action: OwnerAction, meta: RequestMeta): Promise<AskFull>;
   /** Which of these asks are open notices their ferret finished (they wait for the owner's Got it). Tidy's port; no wire shape carries it. */
   finishedAmong?(refs: readonly AskRef[]): Promise<readonly AskRef[]>;
   /**
    * Tells a ferret something in its own terminal, once per `sendId` (`'known'`: already queued, sent or delivered). ONLY the
-   * Vault's and Accounts' views have this; every other caller's view has no `tell`. The text is the caller's and never a secret.
+   * Vault's, Accounts' and Board's views have this (Board tells a task's lead what the owner decided about its plan); every
+   * other caller's view has no `tell`. The text is the caller's and never a secret.
    */
   tell?(ferret: string, text: string, sendId: string): Promise<'queued' | 'known'>;
   /**

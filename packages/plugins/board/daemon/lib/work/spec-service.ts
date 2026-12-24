@@ -27,6 +27,7 @@ import {
   type Task,
   type TaskId,
   type TreeNode,
+  type TaskRef,
   type WorkApproveRequest,
   type WorkBlock,
   type WorkSpecRequest,
@@ -65,6 +66,14 @@ import {
 } from './spec-rules.ts';
 import type { WorkHost, WorkPorts } from './stage-service.ts';
 import { stagedWork } from './stage-rules.ts';
+import { roundsStops, type RoundMoneyAllowance } from '../../../contract/rounds-stops.ts';
+import { specMoneyIdentity, type SpecMoneyApproval } from './money-approval.ts';
+
+/** Trusted route evidence. No public Board port or request body accepts this field. */
+export interface SpecMoneyProof {
+  readonly version: number;
+  readonly usd: number;
+}
 
 export { specEntry } from './spec-rules.ts';
 export type { TopicFields } from './spec-rules.ts';
@@ -80,6 +89,7 @@ export interface SpecTopics {
 }
 
 export interface SpecApprovalDraft {
+  readonly money?: RoundMoneyAllowance;
   readonly task: Pick<Task, 'id' | 'title'> & { readonly work?: Pick<Task['work'], 'kind'> };
   /** The topic the agenda is raised on: the task's own top task's. */
   readonly topic: AskRef;
@@ -112,7 +122,27 @@ export interface SpecAsks {
 
 /** What stopping running work needs: E6's pause at the end of the round. Absent until E6 lands: the note names who to stop. */
 export interface SpecEffects {
+  money?(task: Task): RoundMoneyAllowance | undefined;
   pause?(ids: readonly TaskId[]): Promise<void>;
+  /**
+   * The owner's word on a plan was recorded (an approval, a change, a park): tell the task's lead, once. Called after the write and after the
+   * question is closed, also for a replay of the same answer, so what it sends must be idempotent by `requestId` (the answer's id). It rejects
+   * when the lead could not be told FOR NOW: the answer is then not finished and its caller tries it again.
+   */
+  told?(event: SpecTold): Promise<void>;
+}
+
+/** What the owner decided about a plan, for the line the task's lead is told. */
+export interface SpecTold {
+  readonly verb: 'approve' | 'change' | 'park';
+  readonly task: Task;
+  readonly version: number;
+  /** His words of a change, whole (the note on the task is cut at 2,000 characters; the lead is not). */
+  readonly words?: string;
+  /** An approved task that stays at its spec: the tasks it still waits on (only the open ones; empty when something else holds it). */
+  readonly waitsFor?: readonly TaskRef[];
+  /** The request the write was stamped with; for an answer of the owner's it names the answer. */
+  readonly requestId?: string;
 }
 
 const SPEC_ENTRY = /^spec:([A-Za-z0-9]+):v([1-9][0-9]*)$/u;
@@ -143,8 +173,9 @@ interface Context {
   readonly caller: BoardCaller;
 }
 interface Stored {
+  readonly moneyApproval?: SpecMoneyApproval;
   readonly task: Task;
-  readonly response: Pick<WorkSpecResponse, 'approval' | 'made'>;
+  readonly response: Pick<WorkSpecResponse, 'approval' | 'made' | 'moneySentence'>;
   readonly retriage: readonly TaskId[];
   readonly stopped: readonly TaskId[];
 }
@@ -224,6 +255,7 @@ export class SpecService {
     request: WorkApproveRequest,
     caller: BoardCaller,
     requestId?: string,
+    moneyProof?: SpecMoneyProof,
   ): Promise<WorkSpecResponse> {
     const done = await this.act(id, caller, requestId, { approve: request }, async (held, context) => {
       const work = this.requireTriaged(held);
@@ -240,10 +272,47 @@ export class SpecService {
         );
       const decided = await this.decide(held, spec.markdown ?? '');
       this.requireMaySay(held, decided, context.standing);
-      return await this.approved(held, decided, context.standing === 'owner-human' ? 'owner' : 'lead', context);
+      const money = this.effects.money?.(held);
+      if (money?.refusal !== undefined) throw new BoardError('invalid', money.refusal);
+      if (request.maxUsd !== undefined) {
+        if (request.version !== spec.version || money?.requestedUsd !== request.maxUsd)
+          throw new BoardError('version-conflict', 'The version or money amount changed: read the spec again.');
+        if (
+          request.maxUsd > money.settingUsd &&
+          (context.standing !== 'owner-human' ||
+            moneyProof?.version !== spec.version ||
+            moneyProof.usd !== request.maxUsd)
+        )
+          throw new BoardError('forbidden', 'Allow more money from the app on a paired device, with your passkey.');
+      }
+      return await this.approved(
+        held,
+        decided,
+        context.standing === 'owner-human' ? 'owner' : 'lead',
+        context,
+        moneyProof,
+      );
     });
     // The yes came another way (or this is the owner's own answer, whose agenda is closed already): no question is left open.
     await this.asks.withdraw(specEntry(done.task.id, done.version), 'approved').catch(() => undefined);
+    // The lead hears what the owner decided; a lead's own yes is not the owner's word.
+    if (caller.kind === 'owner') {
+      // Still at its spec after the yes OF THIS VERSION (a newer one has no approval): it waits, and the lead is told on what (the
+      // open ones only; what is done holds nothing).
+      const waitsFor =
+        done.task.work?.stage === 'spec' &&
+        done.task.work.spec?.version === done.version &&
+        done.task.work.spec.approved !== undefined
+          ? (await waitingOn(done.task, this.ports).catch(() => [])).map(each => each.ref)
+          : undefined;
+      await this.effects.told?.({
+        verb: 'approve',
+        task: done.task,
+        version: done.version,
+        ...(waitsFor === undefined ? {} : { waitsFor }),
+        ...(requestId === undefined ? {} : { requestId }),
+      });
+    }
     return done.response;
   }
 
@@ -256,7 +325,19 @@ export class SpecService {
     const held = (await this.ports.store.get(id)) ?? this.missing(id);
     const work = held.work;
     const spec = work?.spec;
+    const money = this.effects.money?.(held);
+    const approvedMoneyUsd = await this.ports.store.approvedMoneyUsd(held);
     const none = (version: number | null): WorkSpecState => ({
+      ...(money === undefined
+        ? {}
+        : {
+            money,
+            moneyAtSetting:
+              spec?.approved !== undefined &&
+              approvedMoneyUsd === undefined &&
+              money.requestedUsd !== undefined &&
+              money.requestedUsd > money.settingUsd,
+          }),
       task: { id: held.id },
       stage: work?.stage ?? 'triage',
       version,
@@ -271,7 +352,7 @@ export class SpecService {
     if (work.stage !== 'spec') return none(spec.version);
     const decided = await this.decide(held, spec.markdown ?? '');
     const answer = approvalAnswer(decided.approver, false, decided.reasons);
-    let canApprove = true;
+    let canApprove = money?.refusal === undefined;
     try {
       this.requireMaySay(held, decided, await this.host.standing(caller, held));
     } catch {
@@ -420,6 +501,13 @@ export class SpecService {
     });
     // The owner said no to this version: the question was answered, and the Log says what came of it (changes asked), never "answered".
     await this.asks.withdraw(specEntry(done.task.id, request.version), 'changes-asked').catch(() => undefined);
+    await this.effects.told?.({
+      verb: 'change',
+      task: done.task,
+      version: request.version,
+      words: request.text ?? '',
+      requestId,
+    });
     return done.response;
   }
 
@@ -446,6 +534,7 @@ export class SpecService {
     });
     // The owner said not now: the question was answered, and the Log says what came of it (not now), never "answered".
     await this.asks.withdraw(specEntry(done.task.id, request.version), 'not-now').catch(() => undefined);
+    await this.effects.told?.({ verb: 'park', task: done.task, version: request.version, requestId });
     return done.response;
   }
 
@@ -491,6 +580,7 @@ export class SpecService {
         const version = task.work?.spec?.version ?? 0;
         return {
           task,
+          ...(stored.moneyApproval === undefined ? {} : { moneyApproval: stored.moneyApproval }),
           result: { task, response, stopped: stored.stopped, version, current: true },
           answer: { response, stopped: stored.stopped, version },
         };
@@ -622,12 +712,26 @@ export class SpecService {
     decided: Decided,
     via: 'owner' | 'lead' | 'none',
     context: Context,
+    moneyProof?: SpecMoneyProof,
   ): Promise<Stored> {
     const work = task.work as WorkBlock;
     const spec = work.spec;
     if (spec === undefined) throw new BoardError('invalid', `${formatTaskRef(task)} has no spec to approve`);
     const by = via === 'owner' ? 'owner' : context.caller.kind === 'ferret' ? context.caller.ferret : undefined;
-    const approvedSpec = { ...spec, approved: { via, at: context.now, ...(by === undefined ? {} : { by }) } };
+    const money = this.effects.money?.(task);
+    if (money?.refusal !== undefined) throw new BoardError('invalid', money.refusal);
+    const moneyUsd =
+      via === 'owner' && moneyProof?.version === spec.version && moneyProof.usd === money?.requestedUsd
+        ? moneyProof.usd
+        : undefined;
+    const approvedSpec = {
+      ...spec,
+      approved: {
+        via,
+        at: context.now,
+        ...(by === undefined ? {} : { by }),
+      },
+    };
     let written = withEvent(
       freeSpecDecision({ ...task, work: { ...work, spec: approvedSpec } }, context.now),
       { type: 'spec-approved', version: spec.version, via, ...(by === undefined ? {} : { by }) },
@@ -657,9 +761,27 @@ export class SpecService {
         context,
       );
     } else if (moved.error.code !== 'blocked-by') throw new BoardError(moved.error.code, moved.error.message);
+    const identity = specMoneyIdentity(written);
     return {
       task: written,
+      ...(moneyUsd === undefined || identity === undefined
+        ? {}
+        : {
+            moneyApproval: {
+              ...identity,
+              usd: moneyUsd,
+              at: context.now,
+            },
+          }),
       response: {
+        ...(money === undefined
+          ? {}
+          : {
+              moneySentence:
+                money.requestedUsd !== undefined && money.requestedUsd > money.settingUsd && moneyUsd === undefined
+                  ? `Approved. The amount stays at $${money.settingMaximumUsd.toFixed(2)} (${money.settingSource}): allow more from the app on a paired device.`
+                  : roundsStops(money, false, true),
+            }),
         approval: approvalAnswer(via === 'none' ? 'none' : decided.approver, true, decided.reasons),
         made: [],
       },
@@ -711,6 +833,7 @@ export class SpecService {
     try {
       if (decided.approver === 'owner')
         await this.asks.approval({
+          ...(this.effects.money?.(task) === undefined ? {} : { money: this.effects.money?.(task) }),
           task,
           topic: decided.topic,
           version: spec.version,

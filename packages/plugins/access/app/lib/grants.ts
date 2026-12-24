@@ -110,6 +110,9 @@ const USE_ACTS: Readonly<Record<CapabilityName, string>> = {
  * when what the person is approving is another device getting into this machine.
  */
 const ACCESS_ACTS: Readonly<Record<NonNullable<StepUpDemand['act']>, string>> = {
+  'approve-loop-money': 'approve the money shown for this spec version',
+  'extend-loop-money': 'allow more money for this run',
+  'detach-loop-ferret': 'take this ferret out of its run and end its limit',
   'add-device': 'add a device',
   'register-worker': 'register a worker machine',
   'widen-device': 'give another device more access',

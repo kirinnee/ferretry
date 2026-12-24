@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { type AgendaCreate, type AsksApiV2, AskIdSchema, clipAtWord } from '@ferretry/core-asks/contract/v2';
-import { formatTaskRef, ROUNDS_STOPS, SPEC_APPROVE } from '../../contract/index.ts';
+import { formatTaskRef, ROUNDS_STOPS, roundsStops, SPEC_APPROVE } from '../../contract/index.ts';
 import {
   autonomyEntry,
   specEntry,
@@ -69,7 +69,7 @@ export class AsksSpecAsks implements SpecAsks {
             },
             after: [
               'Approve moves the task on, Change keeps it at its spec, Not now parks it. If its ferret does not go on by itself, write it a line.',
-              ...(draft.task.work?.kind === 'make' ? [ROUNDS_STOPS] : []),
+              ...(draft.task.work?.kind === 'make' ? [roundsStops(draft.money)] : []),
             ].join(' '),
           },
         ],
@@ -98,7 +98,7 @@ export class AsksSpecAsks implements SpecAsks {
                   id: AUTONOMY_OWN,
                   label: 'Keep going on its own',
                   detail:
-                    'Specs a ferret thought of run on, and the lead decides when to merge. You are asked about risky steps; what rounds cost is not one of them.',
+                    'Specs a ferret thought of run on within their money limits, and the lead decides when to merge. You are asked about risky steps.',
                 },
                 {
                   id: AUTONOMY_ASK,
@@ -108,7 +108,7 @@ export class AsksSpecAsks implements SpecAsks {
                 },
               ],
               recommended: AUTONOMY_ASK,
-              why: 'Rounds have no money limit yet, so your yes to a spec is the brake on them.',
+              why: 'Choose whether each spec needs your yes. Money limits still apply to rounds.',
             },
             after: `Your pick is the topic’s word from then on. On its own, a task a ferret thought of may run rounds without asking you. ${ROUNDS_STOPS}`,
           },

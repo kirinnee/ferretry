@@ -105,4 +105,6 @@ export const BOARD_DB_SCHEMA: readonly string[] = [
   // is only ever closed by the reconciler, so no row can hide an effect it still owes.
   'ALTER TABLE tasks ADD COLUMN intent INTEGER',
   'CREATE INDEX tasks_intent ON tasks (idk) WHERE intent = 1',
+  // A proved lift is local authority, never a key in the portable task body.
+  'CREATE TABLE work_money_approvals (task_id TEXT NOT NULL, spec_version INTEGER NOT NULL, spec_digest TEXT NOT NULL, usd REAL NOT NULL CHECK (usd > 0), at TEXT NOT NULL, PRIMARY KEY (task_id, spec_version, spec_digest)) WITHOUT ROWID',
 ];

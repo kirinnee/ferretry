@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
-import { ROUNDS_STOPS } from '../../../contract/index.ts';
+import { ROUNDS_STOPS, workSpecOf } from '../../../contract/index.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
 import type { BoardPort } from '../../../app/lib/board-client.ts';
@@ -113,7 +113,7 @@ describe('a Work task’s detail', () => {
 });
 
 describe('the owner’s yes on a spec', () => {
-  it('says beside the button, for a make task only, that rounds have no money limit yet (the agenda ask says the same words)', async () => {
+  it('says beside the button, for a make task only, the money limit and other stops (the agenda ask says the same words)', async () => {
     const make = await open(specTask());
     expect(make.querySelector('.fy-work-approve__note')?.textContent).toBe(ROUNDS_STOPS);
     expect(make.querySelector('.fy-work-approve')?.textContent).toContain('Approve version');
@@ -233,4 +233,44 @@ it('puts the daemon’s reason below the state when a find-out waits for its lea
   expect(reasons.textContent).toContain('The Bound is not in the Time: … form.');
   expect(reasons.previousElementSibling?.className).toBe('fy-work-state');
   expect(approveButtons(root)).toHaveLength(0);
+});
+
+describe('the amount that holds after the yes', () => {
+  const money = {
+    requestedUsd: 25,
+    settingUsd: 3,
+    maximumUsd: 25,
+    settingMaximumUsd: 2,
+    source: 'spec',
+    settingSource: 'the machine’s day limit',
+  };
+  it('R11: a moved task without a local lift displays the usual amount on its page', async () => {
+    const task = specTask(
+      {},
+      {
+        stage: 'work',
+        spec: workSpecOf({
+          version: 2,
+          markdown: '## Limits\n- money: $25\n',
+          approved: { via: 'owner', by: 'owner', at: '2026-08-01T09:00:00.000Z' },
+        }),
+      },
+    );
+    const root = await open(task, {
+      specState: async () => specState({ state: 'approved', canApprove: false, money, moneyAtSetting: true }) as never,
+    });
+    expect(root.querySelector('[data-section="spec"]')?.textContent).toContain('May use up to $2.00');
+    expect(root.querySelector('[data-section="spec"]')?.textContent).not.toContain('May use up to $25.00');
+  });
+  it('R12: an invalid amount is visible before an approval can be pressed', async () => {
+    const root = await open(specTask(), {
+      specState: async () =>
+        specState({
+          canApprove: false,
+          money: { ...money, refusal: 'The spec must name one positive amount.' },
+        }) as never,
+    });
+    expect(root.querySelector('[data-section="spec"]')?.textContent).toContain('one positive amount');
+    expect(approveButtons(root)).toHaveLength(0);
+  });
 });

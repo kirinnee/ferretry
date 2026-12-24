@@ -161,7 +161,7 @@ export class OwnerItems {
         const typed = applying.answer.text;
         let sentTo: string | undefined;
         const card = loopsAskCardOf(applying.raiseKey);
-        if (typed !== undefined && card !== undefined) {
+        if (typed !== undefined && card !== undefined && card.kind !== 'money') {
           const lead =
             card.kind === 'watch'
               ? (await this.deps.watches.read(card.task))?.lead

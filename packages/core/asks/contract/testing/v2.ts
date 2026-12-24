@@ -123,7 +123,7 @@ export class StubAsksV2Store {
   readonly answers: AskAnswerV2[] = [];
   readonly answered: StubAnswered[] = [];
   readonly sources = new Map<string, AskSourceV2>();
-  readonly tellers = new Set<string>(['vault', 'accounts']);
+  readonly tellers = new Set<string>(['vault', 'accounts', 'board']);
   readonly told = new Set<string>();
   /** Who started whom: sub-ferret → its lead. */
   readonly leads = new Map<string, string>();
@@ -412,7 +412,8 @@ export class StubAsksV2 implements AsksApiV2 {
       meta,
       (actor, ask) => {
         requireOwner(actor, 'an owner action');
-        if (ask.full.about.kind !== 'machine')
+        // Put away (snooze / unsnooze) is the owner's on any ask; dismiss and resolve close it for good: machine asks only.
+        if (parsed.action !== 'snooze' && parsed.action !== 'unsnooze' && ask.full.about.kind !== 'machine')
           throw new AskForbiddenError('these actions belong to the machine agenda');
       },
       async ask => {

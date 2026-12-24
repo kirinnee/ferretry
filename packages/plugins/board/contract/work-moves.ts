@@ -7,6 +7,7 @@
  * claim discovery ended, only record how it ended.
  */
 import { z } from 'zod';
+import { RoundMoneyAllowanceSchema } from './rounds-stops.ts';
 import { CardResponseSchema } from './wire.ts';
 import { AskIdTextSchema as AskIdSchema, CardRefSchema } from './refs.ts';
 import { MAX_WORK_SPEC_BYTES, specBytes } from './work-wire.ts';
@@ -114,7 +115,11 @@ export const WorkSpecRequestSchema = z.strictObject({ markdown: SpecMarkdownSche
 export type WorkSpecRequest = z.infer<typeof WorkSpecRequestSchema>;
 
 /** `fy task approve <id>`: says yes to the spec the task holds. Nothing else is claimed by the caller. */
-export const WorkApproveRequestSchema = z.strictObject({ version: z.number().int().positive().optional() });
+export const WorkApproveRequestSchema = z.strictObject({
+  version: z.number().int().positive().optional(),
+  /** Explicitly requests the exact amount shown. Missing approves with the setting, without a lift. */
+  maxUsd: z.number().positive().max(1_000_000).optional(),
+});
 export type WorkApproveRequest = z.infer<typeof WorkApproveRequestSchema>;
 
 /** `fy task supersede <id> --words ...`: the owner's new words, and optionally the new spec text. */
@@ -141,6 +146,8 @@ export type WorkApprovalAnswer = z.infer<typeof WorkApprovalAnswerSchema>;
  * awaited (no spec, or the task is past the spec stage or parked); `canApprove` is whether THIS caller's yes would be taken.
  */
 export const WorkSpecStateSchema = z.strictObject({
+  money: RoundMoneyAllowanceSchema.optional(),
+  moneyAtSetting: z.boolean().optional(),
   task: CardRefSchema,
   stage: CardStageSchema,
   version: z.number().int().positive().nullable(),
@@ -158,6 +165,7 @@ export type WorkSpecState = z.infer<typeof WorkSpecStateSchema>;
 
 /** The task after a spec write, and where its approval stands (and, for a supersede, who is left to re-triage). */
 export const WorkSpecResponseSchema = WorkMoveResponseSchema.extend({
+  moneySentence: z.string().optional(),
   approval: WorkApprovalAnswerSchema,
   retriage: z.array(CardRefSchema).default([]),
 });

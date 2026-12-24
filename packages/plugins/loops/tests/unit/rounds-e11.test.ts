@@ -432,6 +432,7 @@ describe('fy round rule', () => {
     const lead = { kind: 'ferret' as const, ferret: 'fy-lead' };
     const service = (stub: Partial<RunsServiceDeps['rounds']>) =>
       new RunsService({
+        money: r.fakes.money,
         runs: r.runs,
         rounds: {
           addRuling: r.rounds.addRuling.bind(r.rounds),

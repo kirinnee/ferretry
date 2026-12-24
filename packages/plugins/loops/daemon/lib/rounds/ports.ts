@@ -8,6 +8,7 @@ import type { Result } from '@ferretry/std';
 import type { MovedBy } from '../items/texts.ts';
 import type { LeadStanding } from '../lead-standing.ts';
 import type { ChecksRead, RequiredChecks } from '@ferretry/plugin-pulls/contract';
+import type { LoopRunMembership, LoopMoneyRefusal } from '@ferretry/core-ferrets/contract';
 
 /** One live pull request of a task, as far as picking the run's own takes it (see `pull.ts`). */
 export interface TaskPr {
@@ -38,8 +39,11 @@ export interface TaskFacts {
   readonly specMarkdown: string | undefined;
   /** The digest (sha-256, hex) of the spec's markdown: the identity of the spec version a round was opened under. */
   readonly specDigest: string | undefined;
+  readonly specVersion?: number;
   /** Whether the current spec carries an approval (owner, lead, or "needed none"). Commands run only when it does. */
   readonly specApproved: boolean;
+  /** Proved by a paired device for this exact approved spec version and amount. Old approvals have none. */
+  readonly ownerMoneyApproved?: boolean;
   readonly deadlineMs: number | undefined;
   /** The PRs that speak for the spec that stands (`livePrs`), never every link ever made. */
   readonly prs: readonly TaskPr[];
@@ -112,7 +116,8 @@ export interface RoundFerrets {
     readonly runtime: string;
     readonly title: string;
     readonly prompt: string;
-  }): Promise<Result<StartedRole, string>>;
+    readonly run?: LoopRunMembership;
+  }): Promise<Result<StartedRole, string | (LoopMoneyRefusal & { readonly sentence: string })>>;
   standing(ferret: string): Promise<RoleStanding>;
   /** Asks a live role to stop (polite). Never kills. */
   stop(ferret: string, reason: string): Promise<void>;

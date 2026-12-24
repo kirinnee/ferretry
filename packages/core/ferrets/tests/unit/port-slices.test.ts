@@ -184,6 +184,9 @@ const composedIsTheBaseInterface: Equal<
     | 'purgeScratch'
     | 'reading'
     | 'createRunWorktree'
+    | 'setLoopRun'
+    | 'refreshLoopRun'
+    | 'neverLaunched'
   >
 > = true;
 

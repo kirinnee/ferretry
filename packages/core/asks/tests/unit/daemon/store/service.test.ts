@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
+import type { Instant } from '@ferretry/std';
 import {
   AskConflictError,
   AskForbiddenError,
@@ -223,6 +224,34 @@ describe('answers, closes and the machine’s own verbs', () => {
     expect(again.version).toBe(plain.version);
     await owner.snooze(b, { until: null }, { requestId: 's1', ...OWNER });
     expect((await api.show(b))?.version).toBe(plain.version);
+  });
+
+  test('the owner may put away an ask about a task, but resolve and dismiss on it stay refused', async () => {
+    const rig = await fresh();
+    const api = rig.service().view('plugin-a');
+    const owner = rig.service().view('agenda');
+    const task = await api.raise(ask(5, { about: { kind: 'task', ref: 'F1' } }), { requestId: 'r5' });
+    const until = '2030-01-01T09:00:00.000Z' as Instant;
+    const put = await owner.ownerAction({ action: 'snooze', ask: task, until }, { requestId: 'o5', ...OWNER });
+    expect([put.state, put.waiting, put.snoozedUntil]).toEqual(['open', 'snoozed', until]);
+    const back = await owner.ownerAction({ action: 'unsnooze', ask: task }, { requestId: 'o6', ...OWNER });
+    expect([back.state, back.waiting === 'snoozed']).toEqual(['open', false]);
+    // A ferret (the raiser's own, or another one) is never the owner: put away and bring back are refused for it, with no change.
+    for (const ferret of ['plugin-a', 's1', 's2']) {
+      const view = rig.service().view(ferret);
+      for (const verb of [
+        { action: 'snooze' as const, ask: task, until },
+        { action: 'unsnooze' as const, ask: task },
+      ])
+        expect(await failure(view.ownerAction(verb, { requestId: `f-${ferret}-${verb.action}` }))).toBeInstanceOf(
+          AskForbiddenError,
+        );
+    }
+    expect((await api.show(task))?.version).toBe(back.version);
+    for (const action of ['resolve', 'dismiss'] as const)
+      expect(
+        await failure(owner.ownerAction({ action, ask: task }, { requestId: 'o7-' + action, ...OWNER })),
+      ).toBeInstanceOf(AskForbiddenError);
   });
 
   test('an ask nobody raised is not found, and neither is a malformed reference', async () => {
