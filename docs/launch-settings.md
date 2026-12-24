@@ -601,9 +601,14 @@ items and the messages it still owes a reply to. The **fixed layer** puts two mo
 
 Both are in the `fixed-layer` fingerprint, so a ferret launched before them reads as **Restart needed**. A Codex ferret
 gets the same two texts (written once, in `compaction-text.ts` of the Ferrets contract, with Board's lines added the same way) through Codex's own
-`-c compact_prompt=...`, which replaces Codex's summary prompt: it asks for the summary, asks it to keep the same things
-and ends it with the same re-read instructions. No hook is involved, so no `hooks.state` trust entry is needed. It is on
-the launch argv (`daemon/lib/compact-prompt.ts` in the Codex plugin), never in a settings entry.
+compaction prompt, which replaces Codex's summary prompt: it asks for the summary, asks it to keep the same things
+and ends it with the same re-read instructions. No hook is involved, so no `hooks.state` trust entry is needed. The
+text is a file in the ferret's own Codex home (`fy-compact-prompt.md`, written before every launch; `daemon/lib/compact-prompt.ts` in the
+Codex plugin). The command line only names it (`-c experimental_compact_prompt_file=...`) and carries no text of it, because everybody on
+the computer can read command lines and a search by name hits them. An empty `-c compact_prompt=""` stands beside it: Codex takes a text
+in any `config.toml`, the project's included, over a file, so without it a person's own prompt would now win where it never did.
+Codex does not start on a file that is missing, so a launch that does not find it leaves Codex's own prompt in charge and says so in the
+daemon's log. This text is in no fingerprint: a changed one reaches a running Codex ferret at its next launch and marks nothing.
 
 The model a relaunch asks for is the one the ferret is on: the CLI's own report when it is newer than the
 daemon's last decision (start, migration, or the previous relaunch) and names a model the login serves;
