@@ -55,7 +55,7 @@ describe('QuotaReadout', () => {
       <QuotaReadout quota={{ authOk: false, fiveHourPercent: 12 } as Quota} now={NOW} />,
     ).root.findByType('span');
 
-    expect(readout.props.children).toBe('quota auth!');
+    expect(readout.props.children).toBe('login needs you');
     expect(readout.props.className).toContain('text-warn');
   });
 

@@ -26,6 +26,8 @@ const step = (id: string, via: unknown) => ({ type: 'claude_code_session', id, v
 const turn = (extra: Record<string, unknown> = {}) => ({ type: 'user', sessionId: NEW, uuid: 'u1', ...extra });
 const judge = (records: readonly Record<string, unknown>[]) => judgeFollowed({ records, reported: NEW, bound: BOUND });
 const no: FollowJudgement = { proved: false, why: expect.any(String) as unknown as string };
+/** A file in good shape that only does not name the held conversation: the one kind of "no" the way back is asked for. */
+const unnamed: FollowJudgement = { ...no, unnamed: true };
 
 describe('the front window of a conversation file', () => {
   const bytes = (text: string) => new TextEncoder().encode(text);
@@ -72,8 +74,26 @@ describe('a lineage line (Claude 2.1.353)', () => {
       expect(judge([derived([step(BOUND, 'clear'), step(MIDDLE, via)])])).toEqual(no);
   });
 
+  test('proves a copy and a /clear of a conversation that was resumed before: Claude lists the resume as a step of its own', () => {
+    expect(judge([derived([step(BOUND, 'resume'), step(BOUND, 'compact'), step(BOUND, 'branch')])])).toEqual({
+      proved: true,
+      cleared: false,
+    });
+    expect(judge([derived([step(BOUND, 'resume'), step(BOUND, 'clear')])])).toEqual({ proved: true, cleared: true });
+  });
+
+  test('a resume opens no other door: a stranger’s, an older own conversation without the held one, a background copy after it', () => {
+    expect(judge([derived([step(THIRD, 'resume')])])).toEqual(unnamed);
+    expect(judge([derived([step(THIRD, 'resume'), step(THIRD, 'clear')])])).toEqual(unnamed);
+    // The person's /resume onto an earlier conversation: its own file lists only itself (and what came before it).
+    expect(judge([derived([step(NEW, 'resume')])])).toEqual(unnamed);
+    expect(judge([derived([step(MIDDLE, 'clear'), step(NEW, 'resume')])])).toEqual(unnamed);
+    expect(judge([derived([step(BOUND, 'resume'), step(BOUND, 'background')])])).toEqual(no);
+  });
+
   test('is refused when the held conversation is not in it', () => {
-    expect(judge([derived([step(THIRD, 'branch')])])).toEqual(no);
+    expect(judge([derived([step(THIRD, 'branch')])])).toEqual(unnamed);
+    // A lineage line that lists nothing says nothing: that is no file in good shape.
     expect(judge([derived([])])).toEqual(no);
   });
 
@@ -83,6 +103,20 @@ describe('a lineage line (Claude 2.1.353)', () => {
     expect(judge([derived('not a list' as never)])).toEqual(no);
     expect(judge([derived([null])])).toEqual(no);
     expect(judge([derived(['text'])])).toEqual(no);
+    // Odd entries are never taken for "merely names another conversation".
+    expect(judge([derived([step(THIRD, 7)])])).toEqual(no);
+    expect(judge([derived([{ type: 'claude_code_session', id: 7, via: 'clear' }])])).toEqual(no);
+    // One odd entry anywhere, before the held conversation too, and the whole line is not read.
+    for (const odd of [
+      { id: THIRD, via: 'clear' },
+      { type: 'another_session', id: THIRD, via: 'clear' },
+      { type: 'claude_code_session', id: '', via: 'clear' },
+      { type: 'claude_code_session', id: THIRD, via: '' },
+      { type: 'claude_code_session', id: THIRD },
+    ]) {
+      expect(judge([derived([odd])])).toEqual(no);
+      expect(judge([derived([odd, step(BOUND, 'clear')])])).toEqual(no);
+    }
   });
 
   test('decides alone: the FIRST lineage line, whatever marks the carried records have', () => {
@@ -90,7 +124,7 @@ describe('a lineage line (Claude 2.1.353)', () => {
       proved: true,
       cleared: false,
     });
-    expect(judge([derived([step(THIRD, 'branch')]), derived([step(BOUND, 'branch')])])).toEqual(no);
+    expect(judge([derived([step(THIRD, 'branch')]), derived([step(BOUND, 'branch')])])).toEqual(unnamed);
     expect(judge([derived([step(BOUND, 'branch')]), turn({ forkedFrom: { sessionId: THIRD } })])).toEqual({
       proved: true,
       cleared: false,
@@ -106,13 +140,13 @@ describe('an older Claude’s marks on the carried records', () => {
   });
 
   test('refuse a copy that was carried from a third conversation, or mixes two', () => {
-    expect(judge([marked(THIRD)])).toEqual(no);
+    expect(judge([marked(THIRD)])).toEqual(unnamed);
     expect(judge([marked(BOUND), marked(THIRD)])).toEqual(no);
   });
 
   test('refuse a mark that cannot be read', () => {
     for (const mark of [null, 'text', 7, {}, { sessionId: '' }, { sessionId: 7 }, { messageUuid: 'x' }])
-      expect(judge([marked(BOUND), turn({ forkedFrom: mark })])).toEqual(no);
+      for (const from of [BOUND, THIRD]) expect(judge([marked(from), turn({ forkedFrom: mark })])).toEqual(no);
   });
 
   test('say nothing yet for records that carry no mark and no lineage: the file may still be starting', () => {
@@ -120,6 +154,7 @@ describe('an older Claude’s marks on the carried records', () => {
       proved: false,
       why: expect.any(String) as unknown as string,
       pending: true,
+      unnamed: true,
     });
   });
 });

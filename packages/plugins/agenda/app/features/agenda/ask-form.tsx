@@ -25,10 +25,11 @@ import {
   readKept,
   restoreDraft,
   withAnswer,
+  withLeftBack,
   YES_NO,
 } from '../../lib/form-values.ts';
 import { useKept } from '../../hooks/use-kept.ts';
-import { LeftBlock } from './left-words.tsx';
+import { LeftBlock, useUndo } from './left-words.tsx';
 import './ask-form.css';
 
 export interface AskFormProps {
@@ -208,7 +209,17 @@ export function AskForm({
   const restored = restoreDraft(fields, readKept(raw));
   const { draft, left } = restored;
   /** Words left by a reworded question go beside the draft; Remove takes one of them away for good. */
-  const removeLeft = (gone: (typeof left)[number]): void =>
+  const undo = useUndo();
+  const latestFields = useRef(fields);
+  latestFields.current = fields;
+  // The answer was taken (it is the machine's now): there is no way back into a round that was sent.
+  const clearUndo = undo.clear;
+  useEffect(() => {
+    if (taken) clearUndo();
+  }, [taken, clearUndo]);
+  const removeLeft = (gone: (typeof left)[number]): void => {
+    // Undo adds back ONLY these words, to the form as it stands then: what he typed after the Remove stays.
+    undo.hold(() => write(held => withLeftBack(latestFields.current, held, [gone])));
     write(() =>
       keepForm(
         fields,
@@ -216,6 +227,7 @@ export function AskForm({
         left.filter(each => each !== gone),
       ),
     );
+  };
   /** The words said once: the round was rewritten while answers were kept. */
   const [told, setTold] = useState(restored.changed);
   useEffect(() => {
@@ -287,6 +299,7 @@ export function AskForm({
           words={each}
         />
       ))}
+      {undo.line}
       <div className="fy-ask-form__foot">
         <p className="fy-ask-form__count" data-form-count="" role="status">
           {count.answered} of {count.total} answered

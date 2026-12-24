@@ -4,6 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gate, refusal, repository } from './release-guards-kit.ts';
 
+// The two ways in of the hosted app: the exact opening of every job's `if` in pwa-pages-v5.yaml (release-guards.sh holds the same text).
+const TWO_WAYS =
+  "(github.ref == 'refs/heads/rebuild/preview' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-')))";
+
 // release-guards.sh: the release, preview and live-record rules. The deploy-job and token-job rules are in release-guards-pwa-deploy.test.ts and
 // release-guards-hosted.test.ts, split out of this file when its measured time passed 30 s; each part builds its own throwaway checkouts.
 
@@ -115,8 +119,8 @@ describe.concurrent('scripts/validate/release-guards.sh', () => {
         checkout(p =>
           edit(
             p('.github/workflows/cd.yaml'),
-            /(\n    if: \$\{\{ !cancelled\(\) && needs\.goreleaser\.result == 'success') && !contains\(github\.ref_name, '-'\) \}\}/u,
-            '$1 }}',
+            /(\n    if: \$\{\{ !cancelled\(\) && needs\.goreleaser\.result == 'success') && !contains\(github\.ref_name, '-'\)( && needs\.goreleaser\.outputs\.held == 'false' \}\})/u,
+            '$1$2',
           ),
         ),
         ['fury (apt/yum) job must skip a pre-release'],
@@ -175,11 +179,11 @@ describe.concurrent('scripts/validate/release-guards.sh', () => {
 
     test('a ferretry cask that would commit a pre-release to Casks/ is refused', async () => {
       const result = await refusal(
-        checkout(p => edit(p('.goreleaser.yaml'), '    skip_upload: auto\n', '')),
-        ['skip_upload: auto'],
+        checkout(p => edit(p('.goreleaser.yaml'), /    skip_upload: '\{\{ if eq \.Env\.FY_RELEASE_HELD[^\n]*\n/u, '')),
+        ['skip_upload auto'],
       );
       expect(result.status).toBe(1);
-      expect(result.err).toContain('skip_upload: auto');
+      expect(result.err).toContain('skip_upload auto');
     });
   });
 
@@ -216,15 +220,15 @@ describe.concurrent('scripts/validate/release-guards.sh', () => {
     const result = await refusal(
       checkout(p =>
         edit(
-          p('.github/workflows/pwa-pages.yaml'),
-          /    needs: build\n    if: github.ref == 'refs\/heads\/main'\n/,
-          '    needs: build\n',
+          p('.github/workflows/relay-hosted.yaml'),
+          /(name: Runtime Control\n    if: >-\n)      github\.ref == 'refs\/heads\/main' &&\n/,
+          '$1',
         ),
       ),
-      ['pwa-pages.yaml: job sign'],
+      ['relay-hosted.yaml: job control'],
     );
     expect(result.status).toBe(1);
-    expect(result.err).toContain('pwa-pages.yaml: job sign');
+    expect(result.err).toContain('relay-hosted.yaml: job control');
   });
 
   test('a tag trigger outside CD is refused', async () => {
@@ -245,7 +249,7 @@ describe.concurrent('scripts/validate/release-guards.sh', () => {
     expect(result.err).toContain('names Casks/');
   });
 
-  const triggerMessage = 'triggered by pushes to rebuild/preview alone';
+  const triggerMessage = 'triggered by pushes to rebuild/preview and to v*.*.* tags alone';
   const workflowPath = '.github/workflows/pwa-pages-v5.yaml';
   const triggerEdit = async (branches: string) =>
     await refusal(
@@ -254,7 +258,9 @@ describe.concurrent('scripts/validate/release-guards.sh', () => {
     );
 
   test('the preview is triggered by rebuild/preview and no other branch', async () => {
-    expect(readFileSync(join(repository, workflowPath), 'utf8')).toContain('    branches: [rebuild/preview]\n');
+    expect(readFileSync(join(repository, workflowPath), 'utf8')).toContain(
+      "    branches: [rebuild/preview]\n    tags: ['v*.*.*']\n",
+    );
   });
 
   test('the preview triggered by main is refused', async () => {
@@ -295,8 +301,8 @@ describe.concurrent('scripts/validate/release-guards.sh', () => {
           checkout(p =>
             edit(
               p(workflowPath),
-              /    needs: \[gate, build\]\n    if: github\.ref == 'refs\/heads\/rebuild\/preview'/,
-              `    needs: [gate, build]\n    if: github.ref == 'refs/heads/${ref}'`,
+              /    needs: \[gate, build\]\n    if: [^\n]*\n/,
+              `    needs: [gate, build]\n    if: github.ref == 'refs/heads/${ref}'\n`,
             ),
           ),
           ['must open its if with'],
@@ -312,8 +318,8 @@ describe.concurrent('scripts/validate/release-guards.sh', () => {
       checkout(p =>
         edit(
           p(workflowPath),
-          /    needs: \[gate, build\]\n    if: github\.ref == 'refs\/heads\/rebuild\/preview'/,
-          "    needs: [gate, build]\n    if: github.ref == 'refs/heads/rebuild/preview' || github.ref == 'refs/heads/main'",
+          /    needs: \[gate, build\]\n    if: [^\n]*\n/,
+          `    needs: [gate, build]\n    if: ${TWO_WAYS} || github.ref == 'refs/heads/main'\n`,
         ),
       ),
       ['followed only by && conditions'],
@@ -327,8 +333,8 @@ describe.concurrent('scripts/validate/release-guards.sh', () => {
       checkout(p =>
         edit(
           p(workflowPath),
-          /    needs: \[gate, build\]\n    if: github\.ref == 'refs\/heads\/rebuild\/preview'/,
-          "    needs: [gate, build]\n    if: github.ref == 'refs/heads/rebuild/preview' || github.event_name == 'push'",
+          /    needs: \[gate, build\]\n    if: [^\n]*\n/,
+          `    needs: [gate, build]\n    if: ${TWO_WAYS} || github.event_name == 'push'\n`,
         ),
       ),
       ['followed only by && conditions'],
@@ -338,7 +344,7 @@ describe.concurrent('scripts/validate/release-guards.sh', () => {
   });
 
   test('a top-level || hidden after an && condition is refused, but one inside parentheses or a string is not', async () => {
-    const guard = "github.ref == 'refs/heads/rebuild/preview'";
+    const guard = TWO_WAYS;
     const withTail = async (tail: string) =>
       await gate(
         checkout(p =>
@@ -365,8 +371,8 @@ describe.concurrent('scripts/validate/release-guards.sh', () => {
     expect(workflow).toContain('compare/${live}...${AFTER}');
     expect(workflow).toContain('behind | diverged)');
     expect(workflow).toContain('unexpected compare status');
-    // build, sign, project, verify, public-build, deploy and publish-build all wait on that decision.
-    expect(workflow.match(/needs\.gate\.outputs\.deploy == 'true'/gu)).toHaveLength(7);
+    // build, sign, project, verify, public-build, wait-release, deploy, served-app and publish-build all wait on that decision.
+    expect(workflow.match(/needs\.gate\.outputs\.deploy == 'true'/gu)).toHaveLength(9);
     // A deploy still goes to the Pages project's PRODUCTION alias.
     expect(workflow).toContain('--project-name=ferretry-v5 --branch=rebuild/5.0');
     expect(workflow).not.toContain('--branch=rebuild/preview');
@@ -400,7 +406,7 @@ describe.concurrent('scripts/validate/release-guards.sh', () => {
       expect(deploy).toBeGreaterThan(compare);
       expect(text).toContain('a newer commit ${current} is on ${BRANCH}; its own run deploys it');
       // The shared non-cancelling group stays: it serialises, the check above orders.
-      expect(text).toContain('group: pwa-pages-v5\n  cancel-in-progress: false');
+      expect(text).toContain('    concurrency:\n      group: pwa-pages-v5\n      cancel-in-progress: false');
       // The never-backwards gate before it compares with the last deployed commit.
       expect(text).toContain('compare/${live}...${AFTER}');
     });
@@ -567,6 +573,8 @@ describe.concurrent('the preview gate compares the pushed commit with what the L
         AFTER: spec.after,
         REPOSITORY: 'example/repo',
         RUN_ID: '99',
+        MODE: 'preview',
+        TAG: 'rebuild/preview',
       },
     });
     return { status: result.exitCode, err: result.stderr.toString(), deploy: readFileSync(output, 'utf8').trim() };

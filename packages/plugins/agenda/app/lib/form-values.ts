@@ -128,6 +128,19 @@ const isLeft = (value: unknown): value is readonly LeftWords[] =>
       (each as LeftWords).answer !== '',
   );
 
+/**
+ * AN UNDO OF A REMOVE puts back ONLY the words that were taken away, into the kept form as it stands NOW: what he typed or picked since is
+ * untouched, and the same words are never added twice. (Writing back the entry as it was at the press would wipe the newer answer.)
+ */
+export const withLeftBack = (fields: readonly FormField[], rawForm: string, back: readonly LeftWords[]): string => {
+  const kept = readKept(rawForm);
+  const left = kept?.left ?? [];
+  const add = back.filter(
+    each => !left.some(had => had.id === each.id && had.question === each.question && had.answer === each.answer),
+  );
+  return keepForm(fields, kept?.draft ?? {}, [...left, ...add]);
+};
+
 /** Everything a kept draft holds, as words (for a round that is no longer the one on the page). */
 export const wordsOfKept = (text: string): readonly LeftWords[] => {
   const kept = readKept(text);
