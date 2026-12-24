@@ -1192,13 +1192,14 @@ describe('the Warden save bar, when a change waits for the owner', () => {
   };
 
   for (const how of ['allowed', 'discarded']) {
-    it(`should end the line while the bar's receipt stays once the saved change is ${how} elsewhere`, async () => {
+    it(`should end the line, the not-applied words and the Review link once the saved change is ${how} elsewhere`, async () => {
       // Arrange — the held save is on screen, and the status says it waits
       const harness = configChangeHarness('a');
       let waiting: boolean | null = true;
       const renderer = await heldSaveOn(async () => waiting, harness);
       expect(json(renderer)).toContain(LINE);
       expect(json(renderer)).toContain(WAITS);
+      expect(json(renderer)).not.toContain('Changes apply when you press Save.');
 
       // Act — the kernel announces warden.yaml moved, and the status no longer lists it
       waiting = false;
@@ -1207,8 +1208,12 @@ describe('the Warden save bar, when a change waits for the owner', () => {
 
       // Assert
       expect(json(renderer)).not.toContain(LINE);
-      // The bar is a receipt of THIS save: it stays true after a yes or a no.
-      expect(json(renderer)).toContain(WAITS);
+      // A clear no from the newest read: the bar no longer says "not applied", the reasons stay, Review goes.
+      expect(json(renderer)).not.toContain(WAITS);
+      expect(json(renderer)).toContain('Saved for your approval.');
+      expect(json(renderer)).toContain('Held for your approval: ');
+      expect(json(renderer)).not.toContain('Review');
+      expect(json(renderer)).toContain('Changes apply when you press Save.');
       run(() => renderer.unmount());
     });
   }

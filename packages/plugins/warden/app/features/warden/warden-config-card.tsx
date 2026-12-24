@@ -65,14 +65,15 @@ export interface WardenConfigCardProps {
   readonly saving?: boolean;
   readonly error?: string | null;
   readonly saved?: boolean;
-  /**
-   * What happened to the last save, as a receipt: the daemon HELD it for the owner (its own answer's `held`). It says nothing
-   * about the status now: a yes, a no or a newer edit elsewhere leaves it true.
-   */
   /** Discard: back to the settings as they are NOW (not as they were when this page last drew). */
   readonly onDiscard?: () => void;
+  /**
+   * What happened to the last save, as a receipt: the daemon HELD it for the owner (its own answer's `held`). Its words drop
+   * "not applied" only once the newest status read says a clear no (`pending` false: allowed or discarded elsewhere); an
+   * unreadable status leaves them as they are.
+   */
   readonly savedHeld?: boolean;
-  /** The sentences the daemon named when it held the last save: a receipt, gone with the next edit or reread. */
+  /** The sentences the daemon named when it held the last save: a receipt, gone with the next edit. */
   readonly heldSentences?: readonly string[];
   /**
    * `warden.yaml` holds a change for the owner right now (the daemon's own status, read again after a reload, a save and
@@ -86,6 +87,9 @@ export interface WardenConfigCardProps {
 
 /** What the bar says once a save landed and the daemon left it waiting; the line on top carries the rest. */
 const WARDEN_SAVE_HELD_WORDS = 'Saved for your approval, not applied.';
+
+/** The same receipt once the newest status read says nothing waits any more (allowed or discarded elsewhere). */
+const WARDEN_SAVE_HELD_NOW_WORDS = 'Saved for your approval.';
 
 /** The line on top of the page while a change to these settings waits for the owner. */
 const WARDEN_CHANGE_WAITS_WORDS =
@@ -137,7 +141,7 @@ export function WardenConfigCard({
         </p>
       ) : null}
       {/* Every control here (the three on/off boxes too) is held until the ONE Save bar below is pressed. */}
-      <SettingSavesNote saves="on-save" />
+      {pending === true ? null : <SettingSavesNote saves="on-save" />}
       {/* Fields are off while a Save is in flight: the answer replaces the whole draft, so a keystroke made meanwhile would be erased. */}
       <SettingFieldset saving={saving}>
         <WardenSettingsForm
@@ -165,14 +169,20 @@ export function WardenConfigCard({
         error={error}
         blocked={hasWardenFormErrors(errors) || namingKey}
         saveLabel="Save Warden settings"
-        savedWords={savedHeld ? WARDEN_SAVE_HELD_WORDS : 'Saved — in effect now.'}
+        savedWords={
+          savedHeld
+            ? pending === false
+              ? WARDEN_SAVE_HELD_NOW_WORDS
+              : WARDEN_SAVE_HELD_WORDS
+            : 'Saved — in effect now.'
+        }
         onSave={() => onSave(patch)}
         onDiscard={() => (onDiscard === undefined ? onChange(view.config) : onDiscard())}
       />
       {heldSentences.map((sentence, index) => (
         <p key={sentence} className="m-0 text-ui text-warn">
           {`Held for your approval: ${sentence}`}
-          {index === heldSentences.length - 1 && filesHref !== undefined ? (
+          {index === heldSentences.length - 1 && filesHref !== undefined && pending !== false ? (
             <>
               {' '}
               <RouteLink
@@ -496,8 +506,10 @@ export function WardenConfigSurface({
     } catch (cause) {
       if (generation.current === mine) setError(reasonOf(cause));
     } finally {
-      namingRunning.current = false;
-      if (generation.current === mine) setNaming(false);
+      if (generation.current === mine) {
+        namingRunning.current = false;
+        setNaming(false);
+      }
     }
   }, []);
 
@@ -559,7 +571,7 @@ export function WardenConfigSurface({
       saved={saved}
       savedHeld={savedHeld}
       heldSentences={heldWords}
-      pending={pending === true}
+      pending={pending === null ? undefined : pending}
       filesHref={daemonSettingsHref(connection.daemonId, 'kernel', 'files')}
       onSave={patch => void save(loaded, patch)}
     />
