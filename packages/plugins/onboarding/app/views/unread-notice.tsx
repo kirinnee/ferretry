@@ -8,6 +8,9 @@
  * The other notice (`waiting`): a Try again answered after the person had gone to another page and setup is not finished, so setup did
  * not open by itself over what they were doing; the line says so and offers "Open setup".
  *
+ * The third (`unsaved`): the first setup went to the ferret while the machine had not said it saved these steps (not-saved.ts). It names
+ * them and offers "Open setup".
+ *
  * When the notice goes while the focus is inside it, the focus goes to the page's main area, never to the body.
  */
 import { Button } from '@ferretry/app/ui';
@@ -21,6 +24,11 @@ const BLOCKED_WORDS: Readonly<Record<UnreadBlock, string>> = {
   offline: 'is offline right now, so it cannot be read. Try again when it is back.',
   locked: 'is locked to this device right now, so it cannot be read. Unlock it, then try again.',
 };
+
+/** At most this many names are said; the rest is a number. */
+const NAMED = 3;
+const inWords = (names: readonly string[]): string =>
+  names.length > NAMED ? `${names.slice(0, NAMED).join(', ')} and ${names.length - NAMED} more` : names.join(', ');
 
 /** How long a notice that has just come must have been on screen before a pointer press on it counts (the notice of the next machine takes the place of the one just closed). */
 const SETTLE_MS = 500;
@@ -36,6 +44,7 @@ const focusMain = (): void => {
 export function UnreadNotice({
   machine,
   kind = 'unread',
+  unsaved = [],
   trying = false,
   blocked,
   onRetry,
@@ -43,14 +52,16 @@ export function UnreadNotice({
   onDismiss,
 }: {
   readonly machine: string;
-  /** `unread`: the setup could not be read. `waiting`: it was read, late, and is not finished. */
-  readonly kind?: 'unread' | 'waiting';
+  /** `unread`: the setup could not be read. `waiting`: it was read, late, and is not finished. `unsaved`: it was left with steps not saved. */
+  readonly kind?: 'unread' | 'waiting' | 'unsaved';
+  /** `unsaved` only: the names of the steps. */
+  readonly unsaved?: readonly string[];
   /** A Try again is reading now. */
   readonly trying?: boolean;
   /** The last Try again found the machine unreachable. */
   readonly blocked?: UnreadBlock;
-  readonly onRetry: () => void;
-  /** `waiting` only: open the machine's setup. */
+  readonly onRetry?: () => void;
+  /** `waiting` and `unsaved`: open the machine's setup. */
   readonly onOpen?: () => void;
   readonly onDismiss: () => void;
 }): ReactNode {
@@ -79,6 +90,10 @@ export function UnreadNotice({
           <>
             Setup is not finished on <strong>{machine}</strong>.
           </>
+        ) : kind === 'unsaved' ? (
+          <>
+            Not saved on <strong>{machine}</strong>: {inWords(unsaved)}.
+          </>
         ) : trying ? (
           <span data-setup-unread-trying="">Trying again…</span>
         ) : (
@@ -94,12 +109,12 @@ export function UnreadNotice({
         )}
       </p>
       <div className="fy-ob-unread__actions">
-        {kind === 'waiting' ? (
+        {kind !== 'unread' ? (
           <Button size="sm" onClick={guarded(() => onOpen?.())} data-setup-unread-open="">
             Open setup
           </Button>
         ) : (
-          <Button size="sm" busy={trying} onClick={guarded(onRetry)} data-setup-unread-retry="">
+          <Button size="sm" busy={trying} onClick={guarded(() => onRetry?.())} data-setup-unread-retry="">
             {trying ? 'Trying again…' : 'Try again'}
           </Button>
         )}

@@ -46,6 +46,7 @@ import {
 } from '../../lib/index.ts';
 import type { SummaryStep } from '../../views/steps-screen.tsx';
 import { readLater } from './client-later.ts';
+import { finishingOf, PROJECTS_PLUGIN } from './finishing.ts';
 import { forgetProjectDraft, markProjectSetupShown, PROJECT_SETUP_STEP } from './project-resume.ts';
 import type { Settled } from './defaults-host.tsx';
 import { type Unsaved, useAnswers } from './use-answers.ts';
@@ -163,6 +164,10 @@ export interface SetupFlow {
   readonly runtimesRead: RuntimesRead;
   /** The steps the closing page answers with their own default, in the order they run (permissions first); empty until the run is at its end. */
   readonly toSettle: readonly FlowStep[];
+  /** How many answers were sent to the machine and are not answered yet. */
+  readonly unheard: number;
+  /** The steps the machine has not said are saved: still to settle, sent and not answered, or a default that was left for later. */
+  readonly notSaved: readonly FlowStep[];
   /** A defaulted step ended: record it (done, found, skipped or left for later). */
   readonly settled: (step: FlowStep, how: Settled, wrote: boolean) => void;
   /** The person pressed Change on a default's closing row (see the closing page). */
@@ -209,6 +214,8 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     failed,
     outcomes,
     applied,
+    answered: answeredInRun,
+    unheard,
     answeredOf,
     answeredKeys,
     sendDaemon,
@@ -224,8 +231,16 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
   const [attempt, setAttempt] = useState(0);
   /** Bumped when a segment's memory changes, so the page counter (which reads it) is drawn again. */
   const [, setMemoryRead] = useState(0);
+  /** The run this page takes over from one the shell drew before it, while that one was finishing (finishing.ts). */
+  const [resumed] = useState(() => finishingOf(target));
   /** Segment memory: per plugin, this run only, never stored. */
-  const memory = useRef(new Map<string, StepSegmentMemory>());
+  const memory = useRef(
+    new Map<string, StepSegmentMemory>(
+      resumed === undefined ? [] : [[PROJECTS_PLUGIN, { openHref: resumed.href, firstFerretId: resumed.ferret }]],
+    ),
+  );
+  /** The machine and attempt whose plan was read: a machine that is gone for a moment and comes back is not read again. */
+  const planRead = useRef<string | undefined>(undefined);
   /** The pages the end of the run already told the machine about (a page still marked not needed when the run ends). */
   const toldAtEnd = useRef(new Set<string>());
   /** The pages truly drawn in this run: an offer page is walked only after one of them (`passesOffer`). */
@@ -254,6 +269,9 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
   // One read of every paired machine, once the machine being set up can be reached.
   useEffect(() => {
     if (target === undefined || !targetReady) return;
+    const plan = `${target}\n${attempt}`;
+    // Read again, the run would begin again: its answers, and what it still has to save, would be gone.
+    if (planRead.current === plan) return;
     let live = true;
     setLoading({ kind: 'loading' });
     // Try again is the person's own act: its read may raise the passkey prompt a first, quiet read must not. Only the
@@ -306,7 +324,8 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
       );
       if (!live) return;
       setLoading({ kind: 'ready', flow, pages, answered, unaskedAnswered, journey: address.journey });
-      setRun(startRun(pages, answered));
+      planRead.current = plan;
+      setRun(resumed === undefined ? startRun(pages, answered) : finishRun(startRun(pages, answered), pages, answered));
       reset();
       toldAtEnd.current = new Set();
       drawn.current = new Set();
@@ -317,7 +336,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     return () => {
       live = false;
     };
-  }, [target, targetReady, attempt, address.journey, reset]);
+  }, [target, targetReady, attempt, address.journey, reset, resumed]);
 
   const ready = loading.kind === 'ready' ? loading : undefined;
   const pages = ready?.pages ?? [];
@@ -412,12 +431,17 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
 
   const unasked = ready === undefined ? [] : [...unaskedSteps(ready.flow.daemon), ...unaskedSteps(ready.flow.client)];
   const unaskedAnswered = ready?.unaskedAnswered ?? new Set<string>();
-  /** Not yet answered: before the run, and in it (the ref is set the moment an answer is made, before its record lands). */
+  /** Not yet answered: before the run, and in it (from the moment an answer is made, before its record lands). State only: see use-answers.ts. */
   const unsettled = (step: FlowStep): boolean =>
-    !unaskedAnswered.has(step.key) && !(step.key in outcomes) && answeredOf(step.key) === undefined;
+    !unaskedAnswered.has(step.key) && !(step.key in outcomes) && !answeredInRun.has(step.key);
   const toSettle =
     run.at === END ? unasked.filter(step => !isOffer(step.key) && unsettled(step)).sort(byAuthority) : [];
   const offers = unasked.filter(step => isOffer(step.key) && unsettled(step));
+  const notSaved = [
+    ...toSettle,
+    ...unheard.values(),
+    ...unasked.filter(step => outcomes[step.key] === 'later' && !isOffer(step.key) && !unheard.has(step.key)),
+  ];
   const page = pages.find(candidate => candidate.key === live.at);
   const hidden = passedOver(live);
   const firstAfter = page === undefined ? live : advance(live, pages, answered);
@@ -504,6 +528,8 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     ),
     runtimesRead,
     toSettle,
+    unheard: unheard.size,
+    notSaved,
     settled,
     tookOver,
     offers,
