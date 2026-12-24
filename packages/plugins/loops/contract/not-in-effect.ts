@@ -1,37 +1,35 @@
 /**
- * THE LOOP LIMITS THAT DO NOTHING YET, IN WORDS (24 Dec 2026). Nothing enforces these: `effectiveLimits` (effective.ts) has no caller
- * and the runner is told only `concurrentRuns` and `run.minutes` (daemon/lib/rounds/adapters.ts `limitsAdapter`). The proof is
- * `tests/unit/limits-not-in-effect.test.ts`; the guard that says when it stops being true is `tests/unit/round-starts-guard.test.ts`.
+ * THE LOOP LIMITS THAT STILL DO NOTHING, IN WORDS (24 Dec 2026). The money limits made dollars and runs a day work (rounds/money.ts, read
+ * through `effectiveLimits` in contract/effective.ts): `usdPerDay` and `runsPerDay` (machine, project, per loop), `run.usd`, and with them
+ * `run.minutes` and `concurrentRuns` (adapters.ts `limitsAdapter`). These six are saved, shown and held, and nothing reads them yet:
+ * `startsPerMinute`, `queueMax`, `perLoop.maxRuns`, `perLoop.concurrent`, `haltAfter`, `selfHalt`. The proof is
+ * `tests/unit/limits-not-in-effect.test.ts`; the guard that says when a start by itself appears is `tests/unit/round-starts-guard.test.ts`.
  *
- * One source for the words, so the file check, `fy loop settings` and the held change say the same thing. Each limit is named the way
- * a person would say it, its key behind it.
+ * WHEN A LIMIT STARTS TO WORK (the starts a minute, the queue and the halts): its builder takes it OUT of the lists below, deletes its row in
+ * limits-not-in-effect.test.ts and shortens the words in docs/config-files.md; when a list is empty, delete the notes and this file.
+ *
+ * One source for the words, so the file check and `fy loop settings` say the same thing. Each limit is named the way a person would say it,
+ * its key behind it.
  */
 import { notInEffectYet } from '@ferretry/kernel/contract';
 import { DEFAULT_MACHINE_LOOP_CEILING, DEFAULT_PROJECT_LOOP_SETTINGS } from './limits.ts';
 
-/** What a round started by hand IS stopped by today, and what it is not. Said once, after the list. */
+/** What stops a round today and what does not: three plain sentences, in the words of docs/loops-money.md. */
 export const LOOP_LIMITS_WHAT_HOLDS =
-  'A round you start by hand is stopped today by: a login that is switched off or over its limit in usage.yaml (a new ferret is refused past its soft limit, a running one is stopped past its hard limit), the minutes a run may take (run.minutes), how many loop ferrets may be alive at once (concurrentRuns) and the round breaker. It is NOT stopped by these dollar and run limits, and not by the daily limit of work.yaml, which only holds back what the Board starts itself.';
+  'Today a round is stopped by the money per run, per task, per project and across all loops on this machine a day, by the runs a day, by the minutes a run may take and by the runs alive at once. A login that is over its limit in usage.yaml also stops its ferrets. The daily limit of work.yaml does not stop a round; it only holds back what the Board starts itself.';
 
 type Dotted = readonly [path: string, words: string];
 
 export const MACHINE_LIMITS_NOT_IN_EFFECT: readonly Dotted[] = [
-  ['usdPerDay', 'the dollars all loops together may spend in a day (usdPerDay)'],
-  ['runsPerDay', 'how many runs all loops together may start in a day (runsPerDay)'],
   ['startsPerMinute', 'how many ferrets loops may start in a minute (startsPerMinute)'],
   ['queueMax', 'how many runs one loop may keep waiting (queueMax)'],
 ];
 
 export const PROJECT_LIMITS_NOT_IN_EFFECT: readonly Dotted[] = [
-  ['run.usd', 'the dollars one run may spend (run.usd)'],
-  ['perLoop.usdPerDay', 'the dollars one loop may spend in a day (perLoop.usdPerDay)'],
-  ['perLoop.runsPerDay', 'how many runs one loop may start in a day (perLoop.runsPerDay)'],
   ['perLoop.maxRuns', 'how many rounds one trigger may open (perLoop.maxRuns)'],
   ['perLoop.concurrent', 'how many runs of one loop may be alive at once (perLoop.concurrent)'],
   ['haltAfter', 'how many equal failures in a row halt a loop (haltAfter)'],
   ['selfHalt', 'how many halts in an hour pause the whole project (selfHalt)'],
-  ['usdPerDay', 'the dollars the whole project may spend in a day (usdPerDay)'],
-  ['runsPerDay', 'how many runs the whole project may start in a day (runsPerDay)'],
 ];
 
 const valueAt = (document: unknown, path: string): unknown =>
