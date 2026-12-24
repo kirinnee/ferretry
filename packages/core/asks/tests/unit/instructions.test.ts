@@ -48,13 +48,6 @@ All work from the agenda becomes a spec and runs the same loop; only who holds t
 - Over three sentences: the long part on a topic page; the item says it in one or two.
 - No item for: a small job done in this reply ("read this file, tell me in one line"), a quick word back ("yes, done"). A question keeps its item, however short the answer.
 
-## A question he asks beside the work
-
-- About an item: answer in the chat AND on the item. On a topic: \`fy topic agenda put\`, the answer in \`whereWeAre\`; he answered it already: add ONE Got-it round too. No topic: \`fy agenda show A12 --yaml\`, the answer in \`why\`, \`fy agenda patch A12 --file f\`. Closed: raise ONE item.
-- Beside the work: answer in the chat AND raise ONE item with action Got it: on its topic \`fy topic agenda new\` (\`rounds: [{action: {type: got-it}, after}]\`), else \`fy agenda add -k info\`.
-- Over three sentences: the long part in a page of the topic (\`fy topic put\`); the item says it in one or two.
-- No item for: a small job done in this reply ("read this file, tell me in one line"), a quick word back ("yes, done"). A question keeps its item, however short the answer.
-
 ## Never stale
 
 - Never append. No old premise or context stays; old ones move to the Log. Show only the current options.
@@ -87,6 +80,11 @@ Every spec starts with its intent: what it is for, why, and what done looks like
     // Core Asks is always on, so its words are what a ferret reads with the work switch off: a task is Board's word.
     expect(ASKS_RULE).not.toMatch(/\bfy (?:task|board)\b|&F<n>|\btasks?\b/u);
     expect(ASKS_RULE).toContain('`fy agenda add`');
+  });
+
+  test('no heading of the text stands twice (a merge once put a whole block in again)', () => {
+    const headings = ASKS_RULE.split('\n').filter(line => line.startsWith('## '));
+    expect(headings.filter((heading, at) => headings.indexOf(heading) !== at)).toEqual([]);
   });
 
   // The limit: at most 5,400 bytes. Whoever adds a rule folds first; the next raise needs lizzette's word. What the three owner rules cost
