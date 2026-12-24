@@ -42,7 +42,9 @@ describe('what an owner reads of a hold passes the kernel’s own masking first'
   test('plain words that are not clear either fall back to the file alone', () => {
     const [sentence] = heldForAgentsSentences(defSaying(FAKE_KEY, FAKE_KEY), 'mcp/x.yaml', undefined, {});
     expect(sentence).toContain('mcp/x.yaml');
-    expect(sentence).toBe('A program or address in mcp/x.yaml could not be shown safely; see the file.');
+    expect(sentence).toBe(
+      'A program or address in mcp/x.yaml could not be shown safely, so it cannot be allowed from here: read the file; to use it, discard this and add it yourself in the app or with fy.',
+    );
     expect(sentence).not.toContain(FAKE_KEY);
   });
 
@@ -71,7 +73,7 @@ describe('what an owner reads of a hold passes the kernel’s own masking first'
  * And the other side: a value is hidden only when it is plain key letters, so a command can never pass for a key.
  */
 describe('a value after a credential word is hidden, and only a plain key is hidden as one', () => {
-  const SK = ['abcDEF', '123456'].join('');
+  const SK = ['abcDEF', '123456', 'ghiJKL', '7890'].join('');
   /** A value of 11 letters: the shared rule alone lets it stand, so a row with it proves the hiding here (adara). */
   const SHORT = ['hunt', 'er2', 'blue'].join('');
   const keyOf = (length: number): string =>
@@ -197,8 +199,8 @@ describe('a value after a credential word is hidden, and only a plain key is hid
     const [sentence] = heldForAgentsSentences(
       word('x'),
       'mcp/x.yaml',
-      ['old', 'Key123456'].join(''),
-      ['new', 'Key123456'].join(''),
+      ['old', 'Key', '1234567890', 'abc'].join(''),
+      ['new', 'Key', '1234567890', 'abc'].join(''),
     );
     expect(sentence).toBe(
       "a changed MCP server will start “tool --token ••••” (a value is hidden, the whole command is in mcp/x.yaml on this machine and the app's file view may hide it too; the hidden value changed)",
@@ -206,8 +208,8 @@ describe('a value after a credential word is hidden, and only a plain key is hid
     const [same] = heldForAgentsSentences(
       word('x'),
       'mcp/x.yaml',
-      ['same', 'Key123456'].join(''),
-      ['same', 'Key123456'].join(''),
+      ['same', 'Key', '1234567890', 'abc'].join(''),
+      ['same', 'Key', '1234567890', 'abc'].join(''),
     );
     expect(same).not.toContain('the hidden value changed');
   });
@@ -382,7 +384,7 @@ describe('a value after a credential word is hidden, and only a plain key is hid
       );
       expect(sentence).not.toContain('••••');
       expect(sentence).toBe(
-        'a new MCP server that starts a program (could not be shown safely; see the file mcp/x.yaml)',
+        'a new MCP server that starts a program (the command could not be shown safely, so it cannot be allowed from here: read the file mcp/x.yaml; to use it, discard this and add it yourself in the app or with fy)',
       );
     });
   }
