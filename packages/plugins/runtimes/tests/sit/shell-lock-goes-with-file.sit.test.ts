@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { chmod, mkdir, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { type FreshDaemon, startFreshDaemon } from '../support/fresh-daemon.ts';
 
@@ -203,5 +203,37 @@ describe('a shell added again after it was removed starts with the NEW content o
     // The lock never outlives its file: the new shell has no lock until the owner locks it.
     expect(after.lock?.source?.packages, 'the OLD lock is still there').toBeUndefined();
     expect(await exists(lockOf(name))).toBe(false);
+  });
+
+  it('a daemon that starts again keeps the lock of every shell that is there, and drops only the one with no file', async () => {
+    const kept = 'kept-over-restart';
+    const waiting = 'removal-waits';
+    await addAndLock(kept, ['hello']);
+    await addAndLock(waiting, ['cowsay']);
+    const before = await readFile(lockOf(kept), 'utf8');
+
+    await daemon.restart(async () => {
+      // A lock nobody has a file for: its going is the proof that the look at boot really ran before the daemon answered.
+      await writeFile(lockOf('left-behind'), before.replaceAll(kept, 'left-behind'), { mode: 0o600 });
+      // A file deleted while the daemon is off is a removal that waits for the owner: the shell, and so its lock, stays until the Allow.
+      await rm(fileOf(waiting));
+    });
+
+    await waitFor(
+      'the lock with no file to be gone',
+      async () => await exists(lockOf('left-behind')),
+      there => !there,
+    );
+    expect(await readFile(lockOf(kept), 'utf8')).toBe(before);
+    expect((await shellOf(kept)).lock?.source?.packages).toEqual(['hello']);
+    expect((await shellOf(waiting)).lock?.source?.packages).toEqual(['cowsay']);
+
+    await waitFor('the removal to be listed', allowHeld, held => held > 0);
+    await waitFor(
+      'the lock to go with the Allow',
+      async () => await exists(lockOf(waiting)),
+      there => !there,
+    );
+    expect(await exists(lockOf(kept))).toBe(true);
   });
 });
