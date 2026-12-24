@@ -50,6 +50,19 @@ describe('the lines `fy update check` prints', () => {
     });
     expect(out).toContain('latest    unknown (the last check failed: offline)');
   });
+  test('"no release yet" says none yet with the sentence, not that the check failed', () => {
+    const out = lines({
+      current: '5.0.0',
+      check: {
+        state: 'failed',
+        checkedAt: '2026-10-18T09:00:00.000Z',
+        reason: 'No 5.x release found yet. This looks like a test build.',
+      },
+      available: false,
+    });
+    expect(out).toContain('latest    none yet (No 5.x release found yet. This looks like a test build.)');
+    expect(out.join('\n')).not.toContain('the last check failed');
+  });
   test('a failed check keeps the last known release', () => {
     const out = lines({
       check: {

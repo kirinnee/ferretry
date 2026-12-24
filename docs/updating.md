@@ -87,9 +87,11 @@ as a switch, not as an update.
   answer is capped at 1 MiB, in the daemon and in `fy`. **Only the newest 20 are read, on purpose:** once 5.x is being released
   the newest releases are 5.x, so the first page holds the newest of the running major; paging would cost megabytes for nothing.
   "Stable" is read from the tag itself — `vX.Y.Z`, no pre-release part, with the `v` — AND GitHub saying it is neither a draft nor a
-  pre-release. If the 20 newest releases hold none of the running major, the check is a **failed** one with the true reason ("GitHub's 20
-  newest releases hold none of version 5"), so the check time and the last good answer stay on screen; garbage, an empty list
-  and drafts only keep the old sentence ("GitHub did not name a published release"). The changelog link is the release page.
+  pre-release. If the list is read well and holds releases but none of the running major, the check stays a **failed** one (no new
+  state), with one sentence as its reason ("No 5.x release found yet. This looks like a test build."; the number is the running
+  major, "found" because only the 20 newest are read), so the check time and the last good answer stay on screen. Settings › Updates
+  and `fy` read it as "no release yet", not as a failure. Garbage, an empty list, drafts only, a refused answer and no network keep
+  their old sentences ("GitHub did not name a published release", "GitHub answered 403", "could not reach GitHub") ("GitHub did not name a published release"). The changelog link is the release page.
 - **When**: once at boot, then at most every six hours — at the daemon's first look after that, which is
   never more than fifteen minutes late. A version compare only — nothing is
   downloaded until somebody asks for the update.
