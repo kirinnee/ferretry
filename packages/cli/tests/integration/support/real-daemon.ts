@@ -67,7 +67,7 @@ export interface RealDaemon {
 export async function bootRealDaemon(
   ferrets: readonly SeededFerret[],
   seed: Readonly<Record<string, string>> = {},
-  options: { readonly preload?: string; readonly workOn?: boolean; readonly restartable?: boolean } = {},
+  options: { readonly preload?: string; readonly workOn?: boolean | string; readonly restartable?: boolean } = {},
 ): Promise<RealDaemon> {
   const root = await mkdtemp(join(tmpdir(), 'fy-cli-real-'));
   const home = join(root, 'fy-home');
@@ -230,13 +230,13 @@ export async function bootRealDaemon(
     });
     if (!put.ok) throw new Error(`naming the port failed (${String(put.status)}): ${await put.text()}`);
   }
-  if (options.workOn === true) {
+  if (options.workOn !== undefined && options.workOn !== false) {
     // Turning `work` on is a loosening, held for a person; the host's admin token is that person at the machine, so it
     // applies at once, and the plugins it starts are chosen at boot, so the daemon restarts on it.
     const put = await fetch(`${url}/v1/config/file`, {
       method: 'PUT',
       headers: { authorization: `Bearer ${admin}`, 'x-ferretry-client': 'cli', 'content-type': 'application/json' },
-      body: JSON.stringify({ path: 'plugins.yaml', text: 'work: on\n' }),
+      body: JSON.stringify({ path: 'plugins.yaml', text: options.workOn === true ? 'work: on\n' : options.workOn }),
     });
     if (!put.ok) throw new Error(`turning work on failed (${String(put.status)}): ${await put.text()}`);
     await stop(child);
