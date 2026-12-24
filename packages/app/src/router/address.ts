@@ -171,25 +171,42 @@ export class AddressTaker {
     const browser = this.#browser;
     if (browser === undefined) return;
     const { pathname, hash } = browser.location;
+    const fate = this.#fateOf(pathname, hash);
+    if (fate.kind === 'leave') return;
+    this.#strip(browser);
+    if (fate.kind === 'hold') this.#hold(fate.slot, hash);
+  };
+
+  /**
+   * A fragment that comes from OUTSIDE the document — the one a link tapped with the installed app already open hands the
+   * running page (`launchQueue`, `shell/launch-links.ts`) — decided exactly as an ordinary opening decides it
+   * (`read`, `#adopt`), except that the address is NEVER written with it: it is held for its taker (or dropped) without
+   * ever being in the address bar or a history entry. Returns the part of the fragment that may stay in the address
+   * (`''` for everything this taker took or dropped; the fragment itself when it is not the shell's to take).
+   */
+  arrive(pathname: string, hash: string): string {
+    const fate = this.#fateOf(pathname, hash);
+    if (fate.kind === 'hold') this.#hold(fate.slot, hash);
+    return fate.kind === 'leave' ? hash : '';
+  }
+
+  /** What becomes of a fragment seen at `pathname`: held for one slot, stripped and dropped, or left alone. */
+  #fateOf(
+    pathname: string,
+    hash: string,
+  ): { readonly kind: 'hold'; readonly slot: string } | { readonly kind: 'drop' | 'leave' } {
     for (const { plugin, screen } of this.#paths) {
       const place = addressPlace(screen, pathname);
       if (place === 'elsewhere') continue;
-      if (hash === '' || hash === '#') return;
-      this.#strip(browser);
-      if (place === 'at') this.#hold(`path:${plugin}.${screen.id}`, hash);
-      return;
+      if (hash === '' || hash === '#') return { kind: 'leave' };
+      return place === 'at' ? { kind: 'hold', slot: `path:${plugin}.${screen.id}` } : { kind: 'drop' };
     }
     const key = fragmentKey(hash);
     const claim = key === undefined ? undefined : this.#keyed.get(key);
-    if (claim === undefined) {
-      // A pairing-shaped fragment on a path no one declared has no taker: it leaves the address and is dropped.
-      if (CREDENTIAL_FRAGMENT.test(hash)) this.#strip(browser);
-      return;
-    }
-    if (!claim.strip) return;
-    this.#strip(browser);
-    this.#hold(`keyed:${key}`, hash);
-  };
+    // A pairing-shaped fragment on a path no one declared has no taker: it leaves the address and is dropped.
+    if (claim === undefined) return CREDENTIAL_FRAGMENT.test(hash) ? { kind: 'drop' } : { kind: 'leave' };
+    return claim.strip ? { kind: 'hold', slot: `keyed:${key}` } : { kind: 'leave' };
+  }
 
   /** The slot a reader may take from, or `undefined`: keyed in its plugin's device view, path on its own screen. */
   slotFor(reader: FragmentReader, key: string): string | undefined {

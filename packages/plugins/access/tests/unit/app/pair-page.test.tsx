@@ -340,6 +340,42 @@ describe('the /pair page', () => {
     expect(leaks).toEqual([]);
   });
 
+  it('a link tapped while an exchange RUNS waits until it has ended, then replaces the screen', async () => {
+    let release: (() => void) | undefined;
+    const { Page } = setup(async input => {
+      await new Promise<void>(resolve => {
+        release = resolve;
+      });
+      await input.key.save(answer as never);
+      return {
+        kind: 'paired',
+        response: answer,
+        via: { kind: 'direct', address: 'https://daemon.example.test' },
+      } as PairedOver;
+    });
+    const moves: Navigation[] = [];
+    const shell = shellAt(`/pair${FRAGMENT}`);
+    view = await mount(
+      <shell.Harness place="daemonless" screen="pair">
+        <Page {...props(PAGE, moves)} />
+      </shell.Harness>,
+    );
+    await interact(() => button('Connect').click());
+    await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+    expect(release).toBeDefined(); // the exchange is running now
+    await interact(() =>
+      shell.arrive(`/pair#v1;url=${encodeURIComponent('https://other.example.test')};code=${FAKE_CODE};fp=${DAEMON}`),
+    );
+    // Still the first link's exchange: the newer link did not tear it down.
+    expect(must(view, 'the page').container.textContent).toContain('daemon.example.test');
+    expect(must(view, 'the page').container.textContent).not.toContain('other.example.test');
+    await interact(async () => release?.());
+    await interact(() => new Promise(resolve => setTimeout(resolve, 20)));
+    // The exchange has ended: the waiting link is taken now.
+    expect(must(view, 'the page').container.textContent).toContain('other.example.test');
+    expect(must(view, 'the page').container.innerHTML).not.toContain(FAKE_CODE);
+  });
+
   it('a hashchange with no fragment changes nothing', async () => {
     const { Page } = setup(async () => {
       throw new Error('not used');
