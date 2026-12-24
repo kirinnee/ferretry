@@ -9,7 +9,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import should from 'should';
-import { wayBackLines } from '../../src/adapters/daemon/foreign-home.ts';
+import { wayBackLine } from '../../src/adapters/daemon/foreign-home.ts';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -66,21 +66,26 @@ if [ -n "$out" ]; then cp "${rel}/$name" "$out"; else cat "${rel}/$name"; fi
 `,
   );
   chmodSync(join(bin, 'curl'), 0o755);
+  // The stand-in fy the way back ends by calling: it only logs, so a test can count the restarts.
+  writeFileSync(join(bin, 'fy'), `#!/bin/sh\necho "\$*" >> "${join(root, 'fy.log')}"\n`);
+  chmodSync(join(bin, 'fy'), 0o755);
   return { root, home, bin };
 }
 
 function lineFor(directory: string | undefined, defaultBinDirectory: string): string {
-  const lines = wayBackLines(
+  const line = wayBackLine(
     directory === undefined ? { kind: 'unknown', reason: 'x' } : { kind: 'standalone', directory },
     defaultBinDirectory,
   );
-  should(lines.length).equal(1);
-  return lines[0] ?? '';
+  should(line.split('\n').length).equal(1);
+  should(line.endsWith(' && fy daemon restart')).equal(true);
+  return line;
 }
 
 function runUnderDash(line: string, home: string, bin: string) {
   return Bun.spawnSync([DASH ?? 'dash', '-c', line], {
     env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home },
+    stdin: new Blob(['']),
   });
 }
 
@@ -109,4 +114,57 @@ describe('the way back line, run for real under dash against Ferretry 4.297.4’
       should(existsSync(join(home, '.local', 'bin', 'fy'))).equal(false);
     },
   );
+});
+
+describe('the way back is ONE line: a command that asks for something cannot eat a second line', () => {
+  /** Stand-ins: curl (writes the file), sudo (READS A LINE from its input as a password, then runs the rest), apt, dpkg, fy (logs). */
+  function boxWithSudoPassword() {
+    const root = mkdtempSync(join(tmpdir(), 'fy-sudo-'));
+    roots.push(root);
+    const bin = join(root, 'bin');
+    mkdirSync(bin);
+    const log = join(root, 'calls.log');
+    const tool = (name: string, body: string) => {
+      writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
+      chmodSync(join(bin, name), 0o755);
+    };
+    tool('curl', `echo "curl $*" >> "${log}"`);
+    tool('dpkg', 'echo amd64');
+    tool('sudo', `read -r password || password=; echo "sudo password-line=[$password]" >> "${log}"; exec "$@"`);
+    tool('apt', `echo "apt $*" >> "${log}"`);
+    tool('fy', `echo "fy $*" >> "${log}"`);
+    return { root, bin, log };
+  }
+  const restarts = (log: string) =>
+    readFileSync(log, 'utf8')
+      .split('\n')
+      .filter(line => line === 'fy daemon restart').length;
+
+  it.skipIf(!OS_OK)(
+    'should run fy daemon restart once when the deb line is pasted and sudo asks for a password',
+    () => {
+      const { bin, log } = boxWithSudoPassword();
+      const line = wayBackLine({ kind: 'system-package', manager: 'apt' } as Parameters<typeof wayBackLine>[0]);
+      should(line.split('\n').length).equal(1);
+      // A terminal paste: the script is typed into bash's input, the password after it, nothing else.
+      const result = Bun.spawnSync(['bash'], {
+        env: { PATH: `${bin}:/usr/bin:/bin` },
+        stdin: new Blob([`${line}\npassword\n`]),
+      });
+      should(result.exitCode).equal(0, result.stderr.toString());
+      should(restarts(log)).equal(1);
+      should(readFileSync(log, 'utf8')).containEql('apt install -y --allow-downgrades');
+    },
+  );
+
+  it.skipIf(!OS_OK)('should be red for the old three-line block: the restart line is eaten as the password', () => {
+    const { bin, log } = boxWithSudoPassword();
+    const oldBlock = [
+      'curl -fsSLO https://example.invalid/fy.deb',
+      'sudo apt install --allow-downgrades ./fy.deb',
+      'fy daemon restart',
+    ].join('\n');
+    Bun.spawnSync(['bash'], { env: { PATH: `${bin}:/usr/bin:/bin` }, stdin: new Blob([`${oldBlock}\npassword\n`]) });
+    should(restarts(log)).equal(0);
+  });
 });
