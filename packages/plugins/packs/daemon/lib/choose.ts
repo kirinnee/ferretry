@@ -76,10 +76,11 @@ export function autoSentence(
     bans.unknown.length === 0
       ? ''
       : ` Not understood: ${bans.unknown.map(name => `"${name}"`).join(', ')} (no such model here).`;
-  if (order.length === 0) return { ready: false, sentence: `Auto finds no ready model.${never}${lost}` };
+  const cut = bans.cut ? ' Only the first 1,200 characters of the prompt are read for bans.' : '';
+  if (order.length === 0) return { ready: false, sentence: `Auto finds no ready model.${never}${lost}${cut}` };
   return {
     ready: true,
-    sentence: `Auto will use ${order.map(option => option.modelLabel).join(', then ')}.${never}${lost}`,
+    sentence: `Auto will use ${order.map(option => option.modelLabel).join(', then ')}.${never}${lost}${cut}`,
   };
 }
 

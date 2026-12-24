@@ -90,7 +90,7 @@ describe('which model --auto starts on', () => {
   });
 
   describe('the sentence shown before a start', () => {
-    const none = { models: [], families: [], unknown: [] };
+    const none = { models: [], families: [], unknown: [], cut: false };
     const preview = (available: readonly PackModelOption[], bans: Parameters<typeof autoSentence>[2] = none) =>
       autoSentence(available, { by: 'owner' }, bans);
 
@@ -99,6 +99,7 @@ describe('which model --auto starts on', () => {
         models: [{ label: 'Model C' } as never],
         families: ['astra'],
         unknown: ['old-y-9'],
+        cut: false,
       });
       expect(shown).toEqual({
         ready: true,

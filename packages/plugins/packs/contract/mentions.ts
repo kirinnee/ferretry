@@ -240,10 +240,8 @@ export function modelNamed(vocabulary: ModelVocabulary, name: string): PackFleet
  * A negation: never, no, not, cannot, every `…n't` (with or without the apostrophe: dont, cant, shouldnt), avoid, without,
  * except, instead of, stop using, forbidden, banned, prohibited, excluded, off limits.
  */
-const NEGATION = new RegExp(
-  String.raw`(?<![\p{L}\p{N}'-])(?:never|no|not|cannot|avoid|without|except|instead of|stop using|forbidden|banned|prohibited|excluded|off[- ]limits|\p{L}+n't|(?:don|doesn|didn|can|couldn|shouldn|mustn|won|wouldn|isn|aren|wasn|weren|haven|hasn|hadn|needn)t)(?![\p{L}\p{N}-])`,
-  'giu',
-);
+const NEGATION =
+  /(?<![\p{L}\p{N}'-])(?:never|no|not|cannot|avoid|without|except|instead of|stop using|forbidden|banned|prohibited|excluded|off[- ]limits|\p{L}+n't|(?:don|doesn|didn|can|couldn|shouldn|mustn|won|wouldn|isn|aren|wasn|weren|haven|hasn|hadn|needn)t)(?![\p{L}\p{N}-])/giu;
 /** A word that gives permission again (`never X, then Y`, `not X, use Y`). */
 const PERMISSION = /(?<![\p{L}\p{N}-])(?:then|but|instead|prefer|take|try|use)(?![\p{L}\p{N}-])/giu;
 /** An effort that the negation is about, and nothing more of the word: `never max`, `not at high`, `never at max or low`. */
@@ -290,6 +288,11 @@ const FILLER = new Set([
   'such',
   'like',
 ]);
+/** `no`, `not` or `without` about a condition ("not ready", "if no quota") - but never when it goes straight on to use, run, take, try or start. */
+const isCondition = (word: string, rest: string): boolean =>
+  /^(?:no|not|without)$/u.test(word) &&
+  !/^\s*(?:use|run|take|try|start)(?![\p{L}\p{N}-])/iu.test(rest) &&
+  CONDITION.test(rest);
 const ABBREVIATION = /(?:^|[\s(,])(?:e\.g|i\.e|etc|incl|vs|cf)$/iu;
 const WAITING = /(?:^|\s)(?:never|not|use|any|or|and|of)$/iu;
 const OWN_HEADING = /^[\s\-*•\d.)]*\p{L}[\p{L}\p{N} ]{0,24}:/u;
@@ -410,21 +413,32 @@ function readBans(
   ranges.forEach(([clauseStart, clauseEnd], clauseIndex) => {
     const clauseText = text.slice(clauseStart, clauseEnd);
     const here = mentions.filter(segment => segment.start >= clauseStart && segment.end <= clauseEnd);
+    // Read ONCE per clause: the words, and which of them stand inside a model's name. Each negation then only walks to the end of its own clause.
+    const clauseWords = wordsOf(clauseText, clauseStart);
+    const insideName = clauseWords.map(entry => here.some(segment => inside(entry.start, segment)));
     for (const negation of clauseText.matchAll(NEGATION)) {
       const word = negation[0].toLocaleLowerCase();
       const end = clauseStart + (negation.index ?? 0) + negation[0].length;
       const after = text.slice(end, clauseEnd);
       if (EFFORT_NEGATED.test(after)) continue;
-      if (/^(?:no|not|without)$/u.test(word) && CONDITION.test(after)) continue;
+      if (isCondition(word, after)) continue;
       // The words after it that name a family (a whole word of a model's id, label or maker; or the word before "models").
-      const hits = wordsOf(after, end).filter(
-        entry =>
-          !here.some(segment => inside(entry.start, segment)) && !FILLER.has(entry.word) && entry.word.length >= 3,
+      const firstWord = clauseWords.findIndex(entry => entry.start >= end);
+      const afterWords = firstWord === -1 ? [] : clauseWords.slice(firstWord);
+      const hits = afterWords.filter(
+        (entry, at) => !insideName[firstWord + at] && !FILLER.has(entry.word) && entry.word.length >= 3,
       );
-      const family = hits.filter(entry => tokens.has(entry.word));
-      for (const entry of wordsOf(after, end).entries()) {
-        const [index, current] = entry;
-        const next = wordsOf(after, end)[index + 1];
+      // A word is compared whole and, split at its dashes, part by part ("Nova-Astra" names the Nova and the Astra family).
+      const family = hits.flatMap(entry =>
+        tokens.has(entry.word)
+          ? [entry]
+          : entry.word
+              .split('-')
+              .filter(part => tokens.has(part))
+              .map(part => ({ ...entry, word: part })),
+      );
+      for (const [index, current] of afterWords.entries()) {
+        const next = afterWords[index + 1];
         if (
           next !== undefined &&
           /^models?$/u.test(next.word) &&
@@ -438,9 +452,9 @@ function readBans(
       let reach = clauseEnd;
       for (const permission of after.matchAll(PERMISSION)) {
         const at = end + (permission.index ?? 0);
-        const before = text.slice(clauseStart, at).trimEnd();
+        const before = text.slice(Math.max(clauseStart, at - 8), at).trimEnd();
         const afterComma = before.endsWith(',');
-        const afterOr = /(?:^|\s)(?:or|nor)$/iu.test(before.slice(Math.max(0, before.length - 5)));
+        const afterOr = /(?:^|\s)(?:or|nor)$/iu.test(before);
         const met =
           here.some(segment => segment.start >= end && segment.end <= at) || family.some(entry => entry.end <= at);
         if (!afterOr && (met || afterComma)) {
@@ -468,7 +482,7 @@ function readBans(
       }
       // "Never use it / them / this / that": the names of the clause before.
       if (
-        here.every(segment => segment.start < end) &&
+        here.length === 0 &&
         /^\s*(?:(?:use|using|run|take|try)\s+)?(?:it|them|this|that)(?![\p{L}\p{N}-])/iu.test(after)
       ) {
         const previous = ranges[clauseIndex - 1];
@@ -478,22 +492,30 @@ function readBans(
       }
     }
     // A name with a negation after it, up to the next name of its clause.
-    here.forEach((mention, index) => {
-      const next = here[index + 1];
+    // (an unknown name is read here too: a ban that was not understood is told, not lost)
+    const named = segments.filter(
+      segment => segment.kind !== 'text' && segment.start >= clauseStart && segment.end <= clauseEnd,
+    );
+    const forbidNamed = (segment: MentionSegment): void => {
+      if (segment.model === undefined) unknown.add(segment.text);
+      else forbid(segment);
+    };
+    named.forEach((mention, index) => {
+      const next = named[index + 1];
       const gapEnd = next?.start ?? clauseEnd;
       const gap = text.slice(mention.end, gapEnd);
       for (const negation of gap.matchAll(NEGATION)) {
         const word = negation[0].toLocaleLowerCase();
         const rest = gap.slice((negation.index ?? 0) + negation[0].length);
         if (EFFORT_NEGATED.test(rest)) continue;
-        if (/^(?:no|not|without)$/u.test(word) && CONDITION.test(rest)) continue;
+        if (isCondition(word, rest)) continue;
         // `A, never B`: the negation belongs to the next name, which the first reading already forbade.
         if (next !== undefined && INTRODUCES.test(rest)) continue;
-        forbid(mention);
+        forbidNamed(mention);
         let joined = mention;
-        for (const before of here.slice(0, index).toReversed()) {
+        for (const before of named.slice(0, index).toReversed()) {
           if (!JOINED.test(text.slice(before.end, joined.start))) break;
-          forbid(before);
+          forbidNamed(before);
           joined = before;
         }
         break;
@@ -511,11 +533,24 @@ export interface PromptBans {
   readonly families: readonly string[];
   /** Names it rules out that are no model here: a ban that was not understood. */
   readonly unknown: readonly string[];
+  /** More than {@link READ_LIMIT} characters stood in the prompt: a ban behind them was not read. */
+  readonly cut: boolean;
 }
 
-export function promptBans(text: string, vocabulary: ModelVocabulary): PromptBans {
+/** The longest prompt that is read for bans; a routing prompt may not be longer, but a file edited by hand can be. */
+export const READ_LIMIT = 1_200;
+const INVISIBLE = /\u200B|\u200C|\u200D|\u2060|\uFEFF|\u00AD/gu;
+
+/** The text as it is read: invisible characters out, at most {@link READ_LIMIT} characters; `cut` says more stood there. */
+export function readable(text: string): { readonly text: string; readonly cut: boolean } {
+  const clean = text.replace(INVISIBLE, '');
+  return clean.length > READ_LIMIT ? { text: clean.slice(0, READ_LIMIT), cut: true } : { text: clean, cut: false };
+}
+
+export function promptBans(raw: string, vocabulary: ModelVocabulary): PromptBans {
+  const { text, cut } = readable(raw);
   const { models, families, unknown } = readBans(text, modelMentions(text, vocabulary), vocabulary.models);
-  return { models, families, unknown };
+  return { models, families, unknown, cut };
 }
 
 // ── The models a routing prompt names, in order ─────────────────────────────────────────────────
@@ -544,7 +579,8 @@ function effortAfter(text: string, end: number, model: PackFleetModel): string |
  * it first appears, with the effort named after it. This order is what `fy new --auto` tries, so the
  * highlighter and the router can never disagree about which word named which model.
  */
-export function namedModels(text: string, vocabulary: ModelVocabulary): readonly NamedModel[] {
+export function namedModels(raw: string, vocabulary: ModelVocabulary): readonly NamedModel[] {
+  const { text } = readable(raw);
   const segments = modelMentions(text, vocabulary);
   const forbidden = readBans(text, segments, vocabulary.models).keys;
   return mentionedModels(segments)

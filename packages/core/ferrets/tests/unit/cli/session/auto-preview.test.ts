@@ -57,12 +57,19 @@ describe('the sentence before an --auto start', () => {
     expect(api.calls.map(call => call.method)).toContain('start');
   });
 
-  test('nothing ready says so and starts nothing', async () => {
+  test('nothing ready is said, and the start is still asked: its refusal, not the preview, is the answer', async () => {
     const api = new PreviewingApi(async () => ({ ready: false, sentence: 'Auto finds no ready model.' }));
     const { io, failure } = await run(api);
-    expect(failure?.message).toBe('Auto finds no ready model.');
+    expect(failure).toBeUndefined();
     expect(io.err[0]).toBe('Auto finds no ready model.');
-    expect(api.calls.map(call => call.method)).not.toContain('start');
+    expect(api.calls.map(call => call.method)).toContain('start');
+  });
+
+  test('a repeat with the same request id still reaches the start, so the ferret it already started answers', async () => {
+    const api = new PreviewingApi(async () => ({ ready: false, sentence: 'Auto finds no ready model.' }));
+    await run(api, { requestId: 'same-key' });
+    const start = api.calls.find(call => call.method === 'start');
+    expect(start?.args[1]).toBe('same-key');
   });
 
   test('a start without --auto asks nothing', async () => {

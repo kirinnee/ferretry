@@ -1,4 +1,3 @@
-import { SessionCommandError } from './errors.ts';
 import type { ISessionApi, SessionEnvironment } from './ports.ts';
 import type { SessionPresenter } from './presenter.ts';
 import { buildStartRequest, type StartFlags, startWarnings } from './start-request.ts';
@@ -23,7 +22,7 @@ export class StartSessionController {
   /**
    * `--auto` says what it would use BEFORE anything starts: one sentence from the daemon, made from the same reading the
    * start chooses from. A daemon that cannot say (older, or Packs off or slow: 3 s) gets one line, and the start goes on,
-   * for the start itself still refuses in doubt. With nothing ready it says so and starts nothing.
+   * for the start itself still refuses in doubt. With nothing ready it says so and the start goes on to refuse for itself.
    */
   private async showAuto(flags: StartCommandFlags): Promise<void> {
     const ask = this.api.autoPreview?.bind(this.api);
@@ -43,8 +42,9 @@ export class StartSessionController {
       this.presenter.note('Could not show beforehand what auto will use.');
       return;
     }
+    // Said, never decided: with nothing ready the start refuses by itself and writes nothing, with its own reason, and a
+    // repeat of a start that already runs (the same --request-id) still answers its ferret.
     this.presenter.note(shown.sentence);
-    if (shown.ready === false) throw new SessionCommandError(shown.sentence);
   }
 
   async execute(flags: StartCommandFlags): Promise<void> {

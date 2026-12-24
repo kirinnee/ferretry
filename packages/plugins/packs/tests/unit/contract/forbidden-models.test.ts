@@ -158,6 +158,14 @@ describe('which names a routing prompt forbids', () => {
     ],
     ['an effort between a name and its friend', 'model-a, never max, then model-b.', []],
     ['not available is a condition', 'If model-a is not available, model-b.', []],
+    [
+      'a ban never reaches back over a clause that names a model',
+      'Planning: big-model. Everyday: model-a. model-b is too expensive, don’t use it.',
+      ['model-b'],
+    ],
+    ['not use model-b, limits are tight', 'Do not use model-b, limits are tight.', ['model-b']],
+    ['not use model-b when free', 'Do not use model-b when free.', ['model-b']],
+    ['a dashed family word', 'Chores: nova-astra-1. Never Nova-Astra.', ['nova-astra-1']],
     ['a model without quota', 'Without model-a quota, model-b.', []],
   ])('%s', (_what, prompt, expected) => {
     expect(readMore(prompt).toSorted()).toEqual([...expected].toSorted());
@@ -172,6 +180,41 @@ describe('which names a routing prompt forbids', () => {
     expect(bans.families.toSorted()).toEqual(['astra', 'zeta']);
     expect(bans.models).toEqual([]);
   });
+  test('a ban on a name no model here has is told, whether it comes before or after the ban', () => {
+    const vocabulary = modelVocabulary(FLEET);
+    expect(promptBans('Chores: model-a. old-y-9 (never).', vocabulary).unknown).toEqual(['old-y-9']);
+    expect(promptBans('Chores: model-a. old-y-9 is forbidden.', vocabulary).unknown).toEqual(['old-y-9']);
+    expect(promptBans('Chores: model-a. Never old-y-9.', vocabulary).unknown).toEqual(['old-y-9']);
+    expect(promptBans('Chores: model-a, old-y-9.', vocabulary).unknown).toEqual([]);
+  });
+
+  describe('a long or odd prompt is read in one quick pass', () => {
+    const vocabulary = modelVocabulary(FLEET);
+    const quick = (prompt: string): void => {
+      expect(promptBans(prompt, vocabulary)).toBeDefined();
+    };
+    test.each([
+      ['never ', 'never '.repeat(200)],
+      ['never X or ', 'never model-a or '.repeat(70)],
+      ['X, ', 'model-a, '.repeat(133)],
+      ['not and line breaks', 'not\n'.repeat(240)],
+      ['one word', 'a'.repeat(1_200)],
+    ])('1,200 characters of %s', (_what, prompt) => quick(prompt));
+
+    test('only the first 1,200 characters are read, and it is said', () => {
+      expect(promptBans(`Chores: model-a. ${' '.repeat(1_300)}Never model-b.`, vocabulary).cut).toBe(true);
+      expect(promptBans('Chores: model-a. Never model-b.', vocabulary).cut).toBe(false);
+    });
+
+    test('an invisible character inside a word changes nothing', () => {
+      const plain = promptBans('Chores: model-a. Never model-b.', vocabulary).models.map(model => model.id);
+      for (const mark of ['\u200B', '\u200C', '\u200D', '\u2060', '\uFEFF', '\u00AD'])
+        expect(promptBans(`Chores: model-a. Ne${mark}ver model-b.`, vocabulary).models.map(model => model.id)).toEqual(
+          plain,
+        );
+    });
+  });
+
   test('a long prompt written the way people write: only the Astra family and the mini are banned, "max" is an effort', () => {
     const fleet = [
       model('nova-6', 'Nova 6'),
