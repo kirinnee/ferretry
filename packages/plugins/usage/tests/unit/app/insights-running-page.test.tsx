@@ -425,7 +425,7 @@ describe('"in the numbers" is what stands in a bar of the page, not what the dae
   it('says a ferret that started before the period is not in these numbers (one running row on the page, the daemon counted 2)', () => {
     const counts = runningCounts([{ name: 'studio', running: counted(2) }], 1, 1);
     expect(counts).toMatchObject({ counted: 2, outside: 1, before: 1 });
-    expect(runningNowLine(now(2), 1, counts)).toBe('2 ferrets running, 1 not in the numbers. ~$2.00 so far.');
+    expect(runningNowLine(now(2), 1, counts)).toBe('2 ferrets running, 1 started before this period. ~$2.00 so far.');
   });
 
   it('says none are in the numbers when every running ferret started before the period', () => {
