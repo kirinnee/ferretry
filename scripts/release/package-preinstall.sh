@@ -7,7 +7,7 @@
 #        `install 4.x` means version 4 was REMOVED (leftovers only dpkg knows) and our own words tell the person to install 5 then: it passes.
 #        `abort-upgrade <old>` is dpkg undoing a failed upgrade by calling the preinst of the package ALREADY installed (Debian policy, 6.5):
 #        a refusal there would leave the package broken, so it always passes.
-#   rpm: $1 is a count (1 = first install, 2 = upgrade); the old package is still installed during %pre, so rpm can say its version.
+#   rpm: $1 is a count (1 = first install, 2 = upgrade); the old package is still installed while its pre-install script runs, so rpm can say its version.
 set -eu
 
 old=""
@@ -15,7 +15,9 @@ case "${1:-}" in
 upgrade) old="${2:-}" ;;
 [0-9]*)
   if [ "${1}" -ge 2 ] && command -v rpm >/dev/null 2>&1; then
-    old="$(rpm -q --qf '%{VERSION}' fy 2>/dev/null || true)"
+    # No percent sign in this script on purpose: rpm expands its macros inside a scriptlet it carries (a version macro would name the
+    # package being installed). `rpm -q fy` prints name-version-release.arch; the version is cut out of that.
+    old="$(rpm -q fy 2>/dev/null | sed -n 's/^fy-\([0-9][0-9.]*\)-.*/\1/p' | head -n 1 || true)"
   fi
   ;;
 esac

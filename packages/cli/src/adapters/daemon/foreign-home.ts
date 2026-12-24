@@ -12,7 +12,7 @@ const FOUR_RELEASE = 'v4.297.4';
  */
 export const FOUR_TO_FIVE_PAGE = 'https://github.com/kirinnee/ferretry/blob/main/docs/migration/v4-to-v5-prompt.md';
 
-const SCRIPT_LINE = `curl -fsSL https://github.com/kirinnee/ferretry/releases/download/${FOUR_RELEASE}/install.sh | VERSION=${FOUR_RELEASE} sh`;
+const SCRIPT_LINE = `curl -fsSL https://github.com/kirinnee/ferretry/releases/download/${FOUR_RELEASE}/install.sh | VERSION=${FOUR_RELEASE} bash`;
 
 const ARCH_OF_THIS_MACHINE = '$(case "$(uname -m)" in aarch64 | arm64) echo arm64 ;; *) echo amd64 ;; esac)';
 

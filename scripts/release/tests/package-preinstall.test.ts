@@ -17,7 +17,7 @@ function run(args: string[], rpmVersion?: string) {
   const bin = join(dir, 'bin');
   mkdirSync(bin);
   if (rpmVersion !== undefined) {
-    writeFileSync(join(bin, 'rpm'), `#!/bin/sh\nprintf '%s' '${rpmVersion}'\n`);
+    writeFileSync(join(bin, 'rpm'), `#!/bin/sh\nprintf 'fy-%s-1.x86_64\\n' '${rpmVersion}'\n`);
     chmodSync(join(bin, 'rpm'), 0o755);
   }
   const result = Bun.spawnSync(['sh', SCRIPT, ...args], { env: { PATH: `${bin}:/usr/bin:/bin` } });
