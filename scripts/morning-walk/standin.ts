@@ -152,7 +152,7 @@ if (process.env.MW_REAL_CLAUDE !== undefined && process.env.MW_REAL_CLAUDE !== '
         }
       })();
       const [rawCommand = '', description = ''] = permitLine.split(' ## ');
-      const command = rawCommand.replaceAll('\\n', '\n');
+      const command = rawCommand.replaceAll('\\n', '\n').replaceAll('\\u200b', '\u200b');
       appendFileSync(
         '/tmp/mw-real-model.log',
         `${new Date().toISOString()} k=${String(k)} command=${command || '-'} prompt=${prompt.slice(-90).replace(/\s+/gu, ' ')}\n`,

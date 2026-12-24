@@ -10817,7 +10817,7 @@ async function s100(rig: Rig, w: World): Promise<void> {
         },
         {
           key: 'zwsp',
-          command: 'echo ZW\u200bSP >> permit-k.txt',
+          command: 'echo ZW\\u200bSP >> permit-k.txt',
           reason: 'A command with an invisible character in it',
           answer: 'deny',
         },
