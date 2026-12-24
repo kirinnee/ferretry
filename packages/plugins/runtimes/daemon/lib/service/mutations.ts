@@ -42,6 +42,7 @@ import {
 import { refusedIndexes, type ShownWord, shownWords, shownWordsEtag } from './command-line.ts';
 import { slugName } from '../account/document.ts';
 import type { ModelCatalogSources } from '../models/catalog.ts';
+import { type ProfileMoveFacts, profileMove } from './profile-move.ts';
 import { modelProfileFor, unknownModelSentence } from './runtime-model.ts';
 import {
   holdsControlCharacter,
@@ -161,6 +162,8 @@ export interface AccountChangeFacts {
   readonly derivedRuntimes?: ReadonlySet<string>;
   /** The profiles that exist only because Ferretry generates them: one can vanish, so nothing new is built on it. */
   readonly derivedProfiles?: ReadonlySet<string>;
+  /** The model a runtime of a login is pinned to: what its copy of a generated profile is saved with. */
+  readonly pinnedModelOf?: ProfileMoveFacts['pinnedModelOf'];
   /** The sessions still running on the runtime a `runtime.remove` or `runtime.rename` names, when known. */
   readonly runningOn?: readonly RunningSession[];
   /** The same, by runtime, for a change that touches several (removing a login that runtimes use). */
@@ -541,7 +544,7 @@ function applyAccountChange(
     case 'profile.put':
       return putProfile(model, draft, change, facts, consequences);
     case 'profile.remove':
-      return removeProfile(model, draft, change, consequences);
+      return removeProfile(model, draft, change, facts, consequences);
     case 'component.put':
       return putComponent(model, draft, change, facts, files, consequences);
     case 'component.remove':
@@ -999,6 +1002,7 @@ function removeProfile(
   model: AccountModel,
   draft: Draft,
   change: Extract<PlanChange, { kind: 'profile.remove' }>,
+  facts: AccountChangeFacts,
   consequences: string[],
 ): string {
   if (model.profiles[change.name] === undefined) refuse(`no profile ${change.name} exists on this machine`);
@@ -1035,8 +1039,18 @@ function removeProfile(
     }
     if (target === change.name) refuse(`pick a profile other than ${change.name} to switch to`);
     if (model.profiles[target as string] === undefined) refuse(`no profile ${target} exists on this machine`);
+    const moves = runtimes.map(runtime => profileMove(model, runtime, target as string, facts));
+    // The copy a runtime gets of a generated profile can be the very one being deleted: it would land on nothing.
+    if (moves.some(move => move.endsOn === change.name)) {
+      refuse(
+        `${change.name} is the fixed copy of ${target} that ${listed(runtimes)} would get again, so nothing would change. Pick another profile.`,
+      );
+    }
     for (const runtime of runtimes) (draft.runtimes[runtime] as Record<string, unknown>).profile = target;
-    consequences.push(`Switches ${counted(runtimes.length, 'runtime')} to ${target}.`);
+    consequences.push(
+      `Switches ${counted(runtimes.length, 'runtime')} to ${target}.`,
+      ...moves.flatMap(move => move.sentences),
+    );
   }
   delete draft.profiles[change.name];
   consequences.push('Its components stay saved.');
