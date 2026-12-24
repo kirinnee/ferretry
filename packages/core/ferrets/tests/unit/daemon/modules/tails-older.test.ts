@@ -33,6 +33,7 @@ function world() {
       },
       lifecycle: { onStop: () => undefined } as unknown as TailsDeps['kernel']['lifecycle'],
     },
+    loaded: async () => undefined,
     registry: { list: () => records as never, get: id => records.find(record => record.id === id) as never },
     harnessOf: () => undefined,
   });
