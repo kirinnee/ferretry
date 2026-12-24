@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { endMarkedProcesses, markedEnvironment, newMark } from '../../../support/end-marked-processes.ts';
 import {
   chmodSync,
   copyFileSync,
@@ -53,6 +54,8 @@ const writeScripts = (daemon?: { pid: number; start: string }): void => {
   }
 };
 
+const mark = newMark();
+
 beforeAll(() => {
   root = mkdtempSync(join(tmpdir(), 'fy-own-kill-'));
   ours = join(root, 'ours');
@@ -74,6 +77,7 @@ beforeAll(() => {
 
 afterAll(() => {
   for (const kid of kids) kid.kill();
+  endMarkedProcesses(mark);
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -99,7 +103,7 @@ const startOf = (pid: number): string => {
 };
 
 const sleeper = (): { pid: number; alive: () => boolean } => {
-  const child = Bun.spawn(['sleep', '60'], { stdio: ['ignore', 'ignore', 'ignore'] });
+  const child = Bun.spawn(['sleep', '60'], { stdio: ['ignore', 'ignore', 'ignore'], env: markedEnvironment(mark) });
   kids.push(child);
   return { pid: child.pid, alive: () => alive(child.pid) };
 };
@@ -135,7 +139,7 @@ const tree = (pid: number, expected: number): number[] => {
 const underTmux = (argv: readonly string[], env?: Record<string, string>): number => {
   const tmux = Bun.spawn([tmuxCopy, '-c', '"$@" & wait', 'x', ...argv], {
     stdio: ['ignore', 'ignore', 'ignore'],
-    ...(env === undefined ? {} : { env }),
+    env: markedEnvironment(mark, env),
   });
   kids.push(tmux);
   const [first] = tree(tmux.pid, 1);
@@ -604,7 +608,7 @@ test('a child of this home’s daemon in the daemon’s own cgroup is the daemon
 
 /** A made-up program started by this test (not under a made-up tmux): the stand-in for the daemon. */
 function underTmuxFree(argv: readonly string[]): number {
-  const child = Bun.spawn([...argv], { stdio: ['ignore', 'ignore', 'ignore'] });
+  const child = Bun.spawn([...argv], { stdio: ['ignore', 'ignore', 'ignore'], env: markedEnvironment(mark) });
   kids.push(child);
   return child.pid;
 }
