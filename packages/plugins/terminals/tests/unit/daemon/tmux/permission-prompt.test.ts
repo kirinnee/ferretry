@@ -109,8 +109,7 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
     harness: 'claude',
     tool: 'Bash',
     action: 'run',
-    what: 'curl -s https://example.com | head',
-    detail: 'Fetch example',
+    what: 'curl -s https://example.com | head\nFetch example',
     question: 'Do you want to proceed?',
     options: [YES, opt(2, 'Yes, and don’t ask again for: curl -s https://example.com', 'allow-always'), NO],
   },
@@ -183,8 +182,7 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
     harness: 'claude',
     tool: 'Bash',
     action: 'run',
-    what: 'curl -s https://example.com | head',
-    detail: 'Fetch example',
+    what: 'curl -s https://example.com | head\nFetch example',
     question: 'Do you want to proceed?',
     options: [
       YES,
@@ -560,7 +558,7 @@ describe('parsePermissionPrompt — identity', () => {
     const other = parsePermissionPrompt(pane.replaceAll('curl -s https://example.com | head', 'rm -rf /'));
 
     // Assert
-    should(other?.what).equal('rm -rf /');
+    should(other?.what).equal('rm -rf /\nFetch example');
     should(other?.id).not.equal(parsePermissionPrompt(pane)?.id);
   });
 
@@ -721,21 +719,24 @@ describe('parsePermissionPrompt — a Bash dialog is read by its SHAPE, never by
 
   it('reads the same as before at 100 columns, with the hint whole, with no hint, and the real 2.1.281 frame', () => {
     should(read(['curl -s https://example.com | head', 'Fetch example'])).eql({
-      what: 'curl -s https://example.com | head',
-      detail: 'Fetch example',
+      what: 'curl -s https://example.com | head\nFetch example',
+      detail: undefined,
       kinds: SURE,
     });
     should(read(['ls'], [])).eql({ what: 'ls', detail: undefined, kinds: SURE });
-    should(parsePermissionPrompt(fixture('claude-2.1.281-bash'))?.what).equal('curl -s https://example.com | head');
+    should(parsePermissionPrompt(fixture('claude-2.1.281-bash'))?.what).equal(
+      'curl -s https://example.com | head\nFetch example',
+    );
   });
 
   it('does not care what the hint says: a new tip, a tip of three lines, the tip twice, the tip’s words after the command', () => {
     should(read(['ls'], ['Tip: something a later Claude says'])).eql({ what: 'ls', detail: undefined, kinds: SURE });
     should(read(['ls'], ['Tip: a tip', 'of three', 'lines'])).eql({ what: 'ls', detail: undefined, kinds: SURE });
     should(read(['ls'], [TIP, TIP])).eql({ what: 'ls', detail: undefined, kinds: SURE });
+    // a second line is part of the command, never "what the agent says": two real lines cannot be told from a broken one
     should(read(['ls', 'choose "switch to auto mode" below'], [TIP])).eql({
-      what: 'ls',
-      detail: 'choose "switch to auto mode" below',
+      what: 'ls\nchoose "switch to auto mode" below',
+      detail: undefined,
       kinds: SURE,
     });
   });
@@ -760,15 +761,18 @@ describe('parsePermissionPrompt — a Bash dialog is read by its SHAPE, never by
     should(stuck?.detail).containEql('rm -rf x');
     should(stuck?.options.map(option => option.kind)).eql(['allow', 'allow-always', 'deny']);
     should(PermissionRequestSchema.safeParse(stuck).success).be.true();
-    should(stuck && permissionAnswerKeys(stuck, { kind: 'choice', number: 2 })).be.undefined();
-    should(stuck && permissionAnswerKeys(stuck, { kind: 'choice', number: 1 })).not.be.undefined();
-    should(stuck && permissionAnswerKeys(stuck, { kind: 'deny' })).not.be.undefined();
+    // NO Allow of any kind: a command not known whole can only be denied.
+    for (const number of [1, 2])
+      should(stuck && permissionAnswerKeys(stuck, { kind: 'choice', number })).be.undefined();
+    should(stuck && permissionAnswerKeys(stuck, { kind: 'deny' })).equal('\u001b');
   });
 
-  it('is not sure of a command with a second title, a second rule, a line less than 3 in, or a second block', () => {
+  it('is not sure of a command with a second title, a line less than 3 in, or a second block; a rule drawn in it is only part of it', () => {
+    // every row of a command is drawn indented, so a rule in it is no rule: it is read as part of the whole block
+    const withRule = parsePermissionPrompt(bashPane(['echo hi', '─'.repeat(30), 'ls'], { hint: [TIP] }));
+    should(withRule?.what).equal(`echo hi\n${'─'.repeat(30)}\nls`);
     for (const block of [
       ['echo hi', 'Bash command', 'ls'],
-      ['echo hi', '─'.repeat(30), 'ls'],
       ['ls', '', 'rm -rf x'],
     ]) {
       const request = parsePermissionPrompt(bashPane(block, { hint: [TIP] }));
@@ -784,7 +788,8 @@ describe('parsePermissionPrompt — a Bash dialog is read by its SHAPE, never by
       bashPane([], { hint: ['x'.repeat(500), '  rm -rf x'] }).replace('\n\n\n', '\n'),
     );
     should(request?.detail?.length).be.belowOrEqual(300);
-    should(request?.detail?.endsWith('the rest is in the terminal')).be.true();
+    should(request?.detail?.endsWith('look at the terminal')).be.true();
+    should(request?.detail).match(/… \d+ more lines? (is|are) hidden, look at the terminal$/u);
   });
 
   it('shows no raw lines when nothing sits under the title', () => {
@@ -801,7 +806,7 @@ describe('parsePermissionPrompt — a Bash dialog is read by its SHAPE, never by
       'out',
       '   ls',
       '',
-      ' ' + NOTICE,
+      ` ${NOTICE}`,
       '',
       ' Do you want to proceed?',
       ' ❯ 1. Yes',
@@ -812,6 +817,7 @@ describe('parsePermissionPrompt — a Bash dialog is read by its SHAPE, never by
     should(request?.what).be.undefined();
     should(request?.options.map(option => option.kind)).eql(['allow', 'allow-always', 'deny']);
     should(request && permissionAnswerKeys(request, { kind: 'choice', number: 2 })).be.undefined();
+    should(request && permissionAnswerKeys(request, { kind: 'choice', number: 1 })).be.undefined();
   });
 
   it('still drops a Tip and a fence from every other dialog, wherever they sit', () => {
@@ -841,8 +847,10 @@ describe('parsePermissionPrompt — shapes no fixture draws', () => {
     // Act
     const request = parsePermissionPrompt(pane);
 
-    // Assert
-    should(request).containEql({ harness: 'claude', tool: 'Read', action: 'read', what: '/etc/hostname' });
+    // Assert: nobody can say what is asked, so it is a run with no `what`, the rows as they stand
+    should(request).containEql({ harness: 'claude', tool: 'Tool', action: 'run' });
+    should(request?.what).be.undefined();
+    should(request?.detail).equal('earlier output\nRead file\nRead(/etc/hostname)');
   });
 
   it('looks no more than eight rows above the question for a ruleless dialog’s title', () => {
@@ -859,8 +867,10 @@ describe('parsePermissionPrompt — shapes no fixture draws', () => {
     const request = parsePermissionPrompt(pane);
 
     // Assert
-    should(request?.tool).equal('row 2');
-    should(request?.action).equal('other');
+    should(request?.tool).equal('Tool');
+    should(request?.action).equal('run');
+    should(request?.what).be.undefined();
+    should(request?.detail).equal(Array.from({ length: 8 }, (_, index) => `row ${index + 2}`).join('\n'));
   });
 
   it('reads a ruleless dialog with a blank row above its question as a generic tool', () => {
@@ -871,8 +881,9 @@ describe('parsePermissionPrompt — shapes no fixture draws', () => {
     const request = parsePermissionPrompt(pane);
 
     // Assert
-    should(request).containEql({ tool: 'Tool', action: 'other' });
+    should(request).containEql({ tool: 'Tool', action: 'run' });
     should(request?.what).be.undefined();
+    should(request?.detail).equal('Read file\nls');
   });
 
   it('reads a Claude dialog without a rule as a generic tool', () => {
@@ -886,7 +897,7 @@ describe('parsePermissionPrompt — shapes no fixture draws', () => {
     should(request).containEql({
       harness: 'claude',
       tool: 'Tool',
-      action: 'other',
+      action: 'run',
       question: 'Do you want to proceed?',
     });
     should(request?.what).be.undefined();
@@ -987,7 +998,7 @@ describe('parsePermissionPrompt — shapes no fixture draws', () => {
 
   it('clips every long value to its limit, ending in an ellipsis', () => {
     // Arrange
-    const pane = bashPane(['x'.repeat(600), 'd'.repeat(400)], {
+    const pane = bashPane(['x'.repeat(300)], {
       width: 2000,
       question: `Do you want to ${'q'.repeat(400)}?`,
       choices: [' ❯ 1. Yes', `   2. ${'n'.repeat(400)}`],
@@ -999,8 +1010,15 @@ describe('parsePermissionPrompt — shapes no fixture draws', () => {
     const longTitle = parsePermissionPrompt(long);
 
     // Assert
-    should(request?.what).equal(`${'x'.repeat(499)}…`);
-    should(request?.detail).equal(`${'d'.repeat(299)}…`);
+    // a command is never clipped into a `what`: one that may not fit (400+ characters) is not sure, so no `what` at all
+    should(request?.what).equal('x'.repeat(300));
+    should(parsePermissionPrompt(bashPane(['x'.repeat(600)]))?.what).be.undefined();
+    should(parsePermissionPrompt(bashPane(['x'.repeat(600)]))?.detail).match(
+      /… \d+ more lines? (is|are) hidden, look at the terminal$/u,
+    );
+    should(parsePermissionPrompt(claudeDialog('Tool use', ['mcp__a: b', 'd'.repeat(400)]))?.detail).equal(
+      `${'d'.repeat(299)}…`,
+    );
     should(request?.question).equal(`Do you want to ${'q'.repeat(284)}…`);
     should(request?.options[1]?.label).equal(`${'n'.repeat(299)}…`);
     should(longTitle?.tool).equal(`${'T'.repeat(119)}…`);
@@ -1037,7 +1055,10 @@ describe('parsePermissionPrompt — shapes no fixture draws', () => {
     const request = parsePermissionPrompt(pane);
 
     // Assert
-    should(request).containEql({ tool: 'Bash', action: 'run', what: 'ls', question: 'Do you want to proceed?' });
+    // a rule drawn after a gutter is no rule from column 0: nobody can say what is asked, so it is deny-only
+    should(request).containEql({ tool: 'Bash', action: 'run', question: 'Do you want to proceed?' });
+    should(request?.what).be.undefined();
+    should(request?.detail).containEql('ls');
   });
 });
 
@@ -1087,7 +1108,7 @@ describe('paneBlockingPermission', () => {
 
   it('clips the line at 200 characters', () => {
     // Arrange
-    const pane = bashPane(['x'.repeat(400), 'describes it']);
+    const pane = bashPane(['x'.repeat(300), 'describes it']);
 
     // Act
     const line = paneBlockingPermission(pane);

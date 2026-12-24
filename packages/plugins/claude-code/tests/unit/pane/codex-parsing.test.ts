@@ -67,6 +67,8 @@ describe('Codex permission prompts, read by the Claude Code plugin’s parser', 
 
   const codexQuestion = (question: string, detail: readonly string[]): string =>
     [
+      '• Waiting for approval',
+      '',
       '  >_ OpenAI Codex (v0.164.0)',
       '',
       `  ${question}`,

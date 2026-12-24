@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { installManualClock, interact, type ManualClock, type Mounted, mount, must } from '@ferretry/app/testing';
+import {
+  installManualClock,
+  interact,
+  type ManualClock,
+  type Mounted,
+  mount,
+  must,
+  noteClientDaemon,
+} from '@ferretry/app/testing';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import type { ComponentType } from 'react';
 import { InstalledPage } from '../../../app/features/onboarding/installed-page.tsx';
@@ -282,7 +290,7 @@ describe('Claude Code: the permission card says only what was read', () => {
     expect(labels).toEqual(['Allow once', 'Always allow', 'Allow and switch to auto mode', 'Deny']);
   });
 
-  it('a command nobody could read says so, shows the raw lines, and offers only Allow once and Deny', async () => {
+  it('a command not known whole says so, shows the raw lines, and offers only Deny', async () => {
     const view = await render({
       ...REQUEST,
       action: 'run',
@@ -296,9 +304,41 @@ describe('Claude Code: the permission card says only what was read', () => {
       'Tip: auto mode handles\n  rm -rf x',
     );
     const kinds = [...view.container.querySelectorAll('button')].map(row => row.getAttribute('data-kind'));
-    expect(kinds).toEqual(['allow', 'deny']);
+    expect(kinds).toEqual(['deny']);
+    expect(view.container.textContent).toContain(
+      'The command could not be read whole, so it can only be denied here. To allow it, look at the terminal.',
+    );
+    expect(view.container.textContent).not.toContain('Allow once');
     expect(view.container.textContent).not.toContain('Always allow');
     expect(view.container.textContent).not.toContain('switch to auto mode');
+    // no daemon is known for this client, so no way on is offered; a card for a known machine says where to go
+    expect(view.container.querySelector('[data-permission-open-terminal]')).toBeNull();
+  });
+
+  it('says the same prompt is still on the screen when the answer was typed and nothing cleared it', async () => {
+    const calls: Call[] = [];
+    const client = scripted(
+      { 'POST /v1/ferrets/:ferretId/permission': () => ({ requestId: ID, cleared: false }) },
+      calls,
+    );
+    const view = await open(<PermissionCard client={client} ferret="f1" agentName="Sam" request={REQUEST} />);
+    await interact(() => button(view.container, '[data-permission-option="1"]').click());
+    await settle();
+    expect(view.container.textContent).toContain('is still on the ferret’s screen');
+  });
+
+  it('a deny-only card offers “Open the terminal to answer”, and a readable one does not', async () => {
+    const client = scripted({}, []);
+    noteClientDaemon(client, 'd1');
+    const open2 = async (request: PermissionRequest) =>
+      open(<PermissionCard client={client} ferret="f1" agentName="Sam" request={request} />);
+    const unread = await open2({ ...REQUEST, action: 'run', tool: 'Shell', what: undefined, options: OPTIONS });
+    const way = unread.container.querySelector('[data-permission-open-terminal]');
+    expect(way?.textContent).toBe('Open the terminal to answer');
+    await interact(() => (way as HTMLElement).click());
+    const readable = await open2({ ...REQUEST, action: 'run', tool: 'Bash', what: 'ls', options: OPTIONS });
+    expect(readable.container.querySelector('[data-permission-open-terminal]')).toBeNull();
+    expect(readable.container.querySelector('[data-permission-deny-only]')).toBeNull();
   });
 
   it('shows what the agent wrote and the harness’s reason after the command, each named or apart, never as the command', async () => {

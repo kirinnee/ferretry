@@ -12,7 +12,7 @@ import { parsePermissionPrompt, recordedPermissionId } from '../../../daemon/lib
  */
 
 const RECORDED_PERMISSION_IDS: Readonly<Record<string, string>> = {
-  'claude-2.1.220-bash': '2f9b842207f54ff4',
+  'claude-2.1.220-bash': 'b1a6b31be3d3d65d',
   'claude-2.1.220-edit': '192081887640b472',
   'claude-2.1.220-mcp': 'cfe6b47ae5404258',
   'claude-2.1.220-plan': 'a68f676ae432c4c4',
@@ -20,7 +20,7 @@ const RECORDED_PERMISSION_IDS: Readonly<Record<string, string>> = {
   'claude-2.1.220-webfetch': '1942d0f2acc905a0',
   'claude-2.1.220-write-outside': '0b2506d5198588bb',
   'claude-2.1.220-write': '3583938eb56e2abc',
-  'claude-2.1.281-bash': '9bdb6c2bfeab1469',
+  'claude-2.1.281-bash': '32a346c69eabb7dc',
   'claude-2.1.281-edit': '67c685639623244d',
   'claude-2.1.281-mcp': '157f40c3f50ccfa5',
   'claude-2.1.281-plan': 'a0e5c3aae23f54b8',

@@ -1,4 +1,13 @@
-import { bashDetail, type FormKey, rawDialogText, readBashDialog } from '@ferretry/core-ferrets/contract';
+import {
+  bashDetail,
+  type CodexCommandReading,
+  commandNotWhole,
+  type FormKey,
+  fitRows,
+  rawDialogText,
+  readBashDialog,
+  readCodexCommand,
+} from '@ferretry/core-ferrets/contract';
 import type {
   PermissionAction,
   PermissionOption,
@@ -36,6 +45,12 @@ const OPTION_WINDOW_LINES = 25;
 
 /** How far above the first choice the question may sit — Codex lists details between them. */
 const QUESTION_REACH_LINES = 12;
+
+/** Codex lists the whole command between its question and its choices, so a long one pushes the question this far up. */
+const CODEX_QUESTION_REACH_LINES = 120;
+
+/** With no rule in reach, this many rows above the question are shown as they stand. */
+const UNREAD_TAIL_ROWS = 8;
 
 /** How far above the question a Claude dialog's rule and title may sit — an edit shows its diff there. */
 const HEADER_REACH_LINES = 60;
@@ -200,18 +215,96 @@ function claudeSubject(title: string | undefined, body: readonly string[], below
     case 'exit plan mode?':
       return { tool: 'Plan', action: 'exit-plan', detail: below[0] };
     case undefined:
-      return { tool: 'Tool', action: 'other', what: body[0] };
+      // No title: nobody can say what is asked, so it is the deny-only case.
+      return { tool: 'Tool', action: 'run' };
     default:
       return { tool: title as string, action: 'other', what: body[0] };
   }
 }
 
+/** Claude draws "↑ N more lines" under the choices when its box is taller than the pane: part of the dialog is out of sight. */
+const MORE_LINES = /^↑\s*\d+\s+more\s+lines?$/iu;
+
+/** A dialog nobody can read whole: a run with no `what` (deny-only) and the last rows above its question as they stand. */
+function unreadSubject(lines: readonly string[], questionAt: number): Subject {
+  const rowsAbove = lines
+    .slice(0, questionAt)
+    .map(bare)
+    .filter(text => text !== '')
+    .slice(-UNREAD_TAIL_ROWS);
+  return { tool: 'Tool', action: 'run', detail: fitRows(rowsAbove, LIMITS.detail) || undefined };
+}
+
+/**
+ * The nearest rule above the question in reach, or -1. `strict`: only a RAW row from column 0 counts (no gutter, no indent), because
+ * every row of a command is drawn further in and could otherwise print a rule of its own.
+ */
+function ruleAbove(lines: readonly string[], questionAt: number, strict: boolean): number {
+  for (let index = questionAt; index >= Math.max(0, questionAt - HEADER_REACH_LINES); index -= 1) {
+    const line = lines[index] as string;
+    if (strict ? RULE.test(line.trimEnd()) : RULE.test(bare(line))) return index;
+  }
+  return -1;
+}
+
+/**
+ * The question of the dialog above its first choice. Codex's may be broken over two rows (a narrow pane: joined) and sits
+ * further up when a long command is listed between. `count` is how many questions the reach holds: a command that prints a
+ * dialog of its own makes more than one, and `top` is the highest.
+ */
+function findQuestion(
+  lines: readonly string[],
+  first: number,
+  codex: boolean,
+):
+  | {
+      readonly at: number;
+      readonly text: string;
+      readonly count: number;
+      readonly top: number;
+      readonly anchored: boolean;
+    }
+  | undefined {
+  const reach = codex ? CODEX_QUESTION_REACH_LINES : QUESTION_REACH_LINES;
+  let found: { at: number; text: string } | undefined;
+  let count = 0;
+  let top = -1;
+  for (let index = first - 1; index >= Math.max(0, first - reach); index -= 1) {
+    const row = bare(lines[index] as string);
+    let text = QUESTION.test(row) ? row : undefined;
+    if (text === undefined && codex && row !== '') {
+      let before = index - 1;
+      while (before >= 0 && bare(lines[before] as string) === '') before -= 1;
+      const joined = before < 0 ? '' : `${bare(lines[before] as string)} ${row}`;
+      if (QUESTION.test(joined)) text = joined;
+    }
+    if (text === undefined) continue;
+    found ??= { at: index, text };
+    count += 1;
+    top = index;
+  }
+  if (found === undefined) return undefined;
+  // Every row of a command is drawn indented, so nothing of it stands in column 0: a question is believed only when a RAW row in
+  // column 0 stands above it in reach (Codex's own "• Running …" line). A command longer than the screen can push the real head
+  // out and print a harmless dialog of its own; with no such row the question may be that one.
+  const anchored = lines.slice(Math.max(0, first - reach), top).some(line => line.trim() !== '' && !/^\s/u.test(line));
+  return { ...found, count, top, anchored };
+}
+
 /** What a Codex approval is about, from its question and the rows around it. */
-function codexSubject(question: string, above: readonly string[], below: readonly string[]): Subject {
+function codexSubject(
+  question: string,
+  above: readonly string[],
+  below: readonly string[],
+  command: CodexCommandReading,
+): Subject {
   const lower = question.toLowerCase();
   const reason = after(below, /^Reason:\s*(.*)$/u);
+  // A command is named only when it is WHOLE on the card: otherwise no `what`, and every row as it stands.
   if (lower.includes('run the following command'))
-    return { tool: 'Shell', action: 'run', what: after(below, /^\$\s+(.*)$/u), detail: reason };
+    return command.sure === true
+      ? { tool: 'Shell', action: 'run', what: command.command, detail: command.reason }
+      : { tool: 'Shell', action: 'run', detail: fitRows(command.raw, LIMITS.detail) || undefined };
   if (lower.includes('make the following edits')) {
     const changed = after(above, /^•\s+(?:Added|Edited|Updated|Deleted|Modified)\s+(.+?)(?:\s+\(.*\))?$/u);
     return { tool: 'Edit', action: 'edit', what: after(below, /^Destination:\s*(.*)$/u) ?? changed, detail: reason };
@@ -232,18 +325,12 @@ export function parsePermissionPrompt(pane: string): PermissionRequest | undefin
   if (rows === undefined) return undefined;
   const first = (rows[0] as Row).index;
 
-  let questionAt = -1;
-  for (let index = first - 1; index >= Math.max(0, first - QUESTION_REACH_LINES); index -= 1) {
-    if (QUESTION.test(bare(lines[index] as string))) {
-      questionAt = index;
-      break;
-    }
-  }
-  if (questionAt < 0) return undefined;
-  const question = bare(lines[questionAt] as string);
-  if (NOT_A_TOOL_PERMISSION.some(marker => question.toLowerCase().includes(marker))) return undefined;
-
   const harness: Harness = rows.some(row => CODEX_HINT.test(row.label)) ? 'codex' : 'claude-code';
+  const found = findQuestion(lines, first, harness === 'codex');
+  if (found === undefined) return undefined;
+  const questionAt = found.at;
+  const question = found.text;
+  if (NOT_A_TOOL_PERMISSION.some(marker => question.toLowerCase().includes(marker))) return undefined;
   const meaningful = (line: string): boolean => {
     const text = bare(line);
     return text !== '' && !FENCE.test(text) && !text.startsWith('Tip:') && text !== BASH_APPROVAL_NOTICE;
@@ -252,39 +339,54 @@ export function parsePermissionPrompt(pane: string): PermissionRequest | undefin
     .slice(questionAt + 1, first)
     .filter(meaningful)
     .map(bare);
+  // Every row between the question and the choices as it stands (a Codex command's rows among them), none left out. More than
+  // one question in reach means the rows between may be printing a dialog of their own: they are read from the first.
+  const rawBelow = lines
+    .slice((found.count > 1 ? found.top : questionAt) + 1, first)
+    .map(bare)
+    .filter(text => text !== '');
 
   const bash = harness === 'codex' ? undefined : bashSubject(lines, questionAt);
   let subject: Subject;
   if (bash !== undefined) {
     subject = bash;
   } else if (harness === 'codex') {
-    subject = codexSubject(question, lines.slice(Math.max(0, questionAt - 6), questionAt).map(bare), below);
+    subject =
+      found.count > 1 || !found.anchored
+        ? // several questions in reach, or none with a column-0 row above it: whatever kind it says it is, nobody can tell
+          { tool: 'Shell', action: 'run', detail: fitRows(rawBelow, LIMITS.detail) || undefined }
+        : codexSubject(
+            question,
+            lines.slice(Math.max(0, questionAt - 6), questionAt).map(bare),
+            below,
+            readCodexCommand(rawBelow),
+          );
   } else {
-    let rule = -1;
-    for (let index = questionAt; index >= Math.max(0, questionAt - HEADER_REACH_LINES); index -= 1) {
-      if (RULE.test(bare(lines[index] as string))) {
-        rule = index;
-        break;
-      }
-    }
-    // No rule in reach — a narrow or partly scrolled frame: the dialog is the block of rows that runs
-    // unbroken up to the question.
-    let top = rule + 1;
+    let rule = ruleAbove(lines, questionAt, true);
+    // The plan dialog's own rule is drawn 1 in and its title IS its question: it keeps the reading it has by its question.
+    if (rule < 0 && question.toLowerCase() === 'exit plan mode?') rule = ruleAbove(lines, questionAt, false);
+    // NO RULE in reach: the title may have scrolled out, so nobody can say what is asked (a command's own first line is no
+    // title). It is the deny-only case — a run with no `what`, the rows above the question as they stand.
     if (rule < 0) {
-      top = questionAt;
-      while (top > 0 && top > questionAt - 8 && bare(lines[top - 1] as string) !== '') top -= 1;
+      subject = unreadSubject(lines, questionAt);
+    } else {
+      const top = rule + 1;
+      const shown = lines
+        .slice(top, questionAt + 1)
+        .map(bare)
+        .filter(text => text !== '');
+      const dialog = shown.filter(meaningful);
+      // A lone question is no title — except the plan dialog's, whose title IS its question.
+      const title = dialog[0] === question && question.toLowerCase() !== 'exit plan mode?' ? undefined : dialog[0];
+      // The plan dialog's title IS its question, so nothing sits between them.
+      const body = dialog.slice(1, title === question ? 1 : -1);
+      subject = claudeSubject(title, body, below);
     }
-    const shown = lines
-      .slice(top, questionAt + 1)
-      .map(bare)
-      .filter(text => text !== '');
-    const dialog = shown.filter(meaningful);
-    // A lone question is no title — except the plan dialog's, whose title IS its question.
-    const title = dialog[0] === question && question.toLowerCase() !== 'exit plan mode?' ? undefined : dialog[0];
-    // The plan dialog's title IS its question, so nothing sits between them.
-    const body = dialog.slice(1, title === question ? 1 : -1);
-    subject = claudeSubject(title, body, below);
   }
+
+  // A box taller than the pane (Claude says so under the choices): part of the dialog is not in sight, so nothing is named.
+  if (harness !== 'codex' && lines.slice(first).some(line => MORE_LINES.test(bare(line))))
+    subject = unreadSubject(lines, questionAt);
 
   const options: PermissionOption[] = rows.map(row => {
     const label = clip(row.label.replace(KEY_HINT, '').trim(), LIMITS.label);
@@ -314,9 +416,6 @@ export function cursorKeys(from: number, to: number): FormKey[] {
   return Array.from({ length: Math.abs(distance) }, (): FormKey => (distance > 0 ? 'Down' : 'Up'));
 }
 
-/** A run was asked for and no command could be read for sure. */
-const commandUnread = (request: PermissionRequest): boolean => request.action === 'run' && request.what === undefined;
-
 /**
  * The presses that answer `request` with `answer`: the arrow keys that put the cursor on the chosen row, then the Enter
  * that confirms it. A refusal is Escape alone: the harness's own `(esc)`, which stops the tool and leaves the agent at
@@ -335,8 +434,8 @@ export function permissionAnswerKeys(
   // No fallback: a cursor that was not positively read is not row 1, and an Enter on it could confirm any row.
   if (request.selected === undefined) return undefined;
   const chosen = request.options.find(option => option.number === answer.number);
-  // A command nobody could read is never allowed "always" or switched to auto mode, whatever the page asks for.
-  if (chosen === undefined || (chosen.kind === 'allow-always' && commandUnread(request))) return undefined;
+  // A command not known WHOLE can only be denied, whatever the page asks for.
+  if (chosen === undefined || (chosen.kind !== 'deny' && commandNotWhole(request))) return undefined;
   return { moves: cursorKeys(request.selected, answer.number), confirm: 'Enter' };
 }
 

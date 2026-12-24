@@ -7,6 +7,7 @@
  * one request several ways.
  */
 
+import { commandNotWhole } from '@ferretry/core-ferrets/contract';
 import {
   type PermissionAnswerRequest,
   PermissionAnswerRequestSchema,
@@ -92,9 +93,12 @@ export const shortPermissionWhat = (request: PermissionRequest, max = PERMISSION
  */
 export const COMMAND_UNREADABLE = 'the command could not be read, look at the terminal';
 
-/** Whether the prompt asks to run a command that could not be read. */
-const commandUnreadable = (request: PermissionRequest): boolean =>
-  request.action === 'run' && request.what === undefined;
+/** The one sentence a card that can only be denied says. */
+export const DENY_ONLY_SENTENCE =
+  'The command could not be read whole, so it can only be denied here. To allow it, look at the terminal.';
+
+/** Whether the prompt asks to run a command that is not known WHOLE: the daemon's one test, shared with the answer path. */
+export const commandUnreadable = (request: PermissionRequest): boolean => commandNotWhole(request);
 
 /** What the action is, when the prompt names no command, path or URL. */
 const NOUN: Readonly<Record<'run' | 'read' | 'edit' | 'create' | 'fetch', string>> = {
@@ -192,8 +196,8 @@ export const permissionOptionWords = (option: PermissionOption): PermissionOptio
 });
 
 /**
- * The rows a card offers. A command nobody could read is never allowed "always" or switched to auto mode: only Allow once and
- * Deny stay (the daemon refuses the other rows too, see the pane reader).
+ * The rows a card offers. A command not known WHOLE can only be denied: no Allow once, no Always, no switch to auto mode (the
+ * daemon refuses every one of them too, see the pane reader).
  */
 export const offeredOptions = (request: PermissionRequest): readonly PermissionOption[] =>
-  commandUnreadable(request) ? request.options.filter(option => option.kind !== 'allow-always') : request.options;
+  commandUnreadable(request) ? request.options.filter(option => option.kind === 'deny') : request.options;

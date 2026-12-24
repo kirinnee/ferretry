@@ -1,5 +1,14 @@
 import { describe, expect, test } from 'bun:test';
-import { bashDetail, KNOWN_BASH_TIP, rawDialogText, readBashDialog, withoutKnownTip } from '../../../contract/index.ts';
+import {
+  bashDetail,
+  commandNotWhole,
+  fitRows,
+  KNOWN_BASH_TIP,
+  rawDialogText,
+  readBashDialog,
+  readCodexCommand,
+  withoutKnownTip,
+} from '../../../contract/index.ts';
 
 /** Claude's Bash dialog as the pane draws it at `width` columns, the rows above its question. */
 const dialog = (
@@ -43,20 +52,14 @@ const broken = (text: string, width: number, how: 'space' | 'word'): string[] =>
 const WIDTHS = [40, 45, 60, 80] as const;
 
 describe('readBashDialog — what is SURE', () => {
-  test('reads the recorded frames: one command line, then its description', () => {
+  test('reads the recorded frames: the whole block is the command, a second line is never split off as a description', () => {
     expect(
       readBashDialog(
         dialog({ hint: [KNOWN_BASH_TIP], block: ['curl -s https://example.com | head', 'Fetch example'] }),
       ),
-    ).toEqual({
-      sure: true,
-      command: 'curl -s https://example.com | head',
-      description: 'Fetch example',
-    });
-    expect(readBashDialog(dialog({ block: ['curl -s https://example.com | head', 'Fetch example'] }))).toMatchObject({
-      sure: true,
-      command: 'curl -s https://example.com | head',
-    });
+    ).toEqual({ sure: true, command: 'curl -s https://example.com | head\nFetch example' });
+    // two real lines of a command: the second must stand in the command, with nothing called "the agent says"
+    expect(readBashDialog(dialog({ block: ['ls', 'rm -rf x'] }))).toEqual({ sure: true, command: 'ls\nrm -rf x' });
     expect(readBashDialog(dialog())).toEqual({ sure: true, command: 'curl -s https://example.com | head' });
   });
 
@@ -107,18 +110,13 @@ describe('readBashDialog — what is SURE', () => {
     });
   });
 
-  test('two lines may be a command and its description, or one command broken at the pane edge: a broken one stays whole', () => {
-    const width = 45;
+  test('two lines are the whole command at every width: one broken at the pane edge and a real second line look alike', () => {
     const first = 'curl -s https://example.com | head -n';
-    expect(readBashDialog(dialog({ width, block: [first, '10 | wc -l'] }))).toEqual({
-      sure: true,
-      command: `${first}\n10 | wc -l`,
-    });
-    expect(readBashDialog(dialog({ width: 100, block: [first, '10 | wc -l'] }))).toEqual({
-      sure: true,
-      command: first,
-      description: '10 | wc -l',
-    });
+    for (const width of [45, 100])
+      expect(readBashDialog(dialog({ width, block: [first, '10 | wc -l'] }))).toEqual({
+        sure: true,
+        command: `${first}\n10 | wc -l`,
+      });
   });
 
   test('keeps the relative indent of a command and reads a boxed frame like a plain one', () => {
@@ -126,8 +124,11 @@ describe('readBashDialog — what is SURE', () => {
       sure: true,
       command: 'if true; then\n  ls\nfi',
     });
-    const boxed = dialog({ block: ['ls |'] }).map(line => `│${line.padEnd(110)}│`);
+    // the rows under the rule may sit in a box; the rule itself must stand from column 0
+    const rows = dialog({ block: ['ls |'] });
+    const boxed = rows.map((line, index) => (index === 1 ? line : `│${line.padEnd(110)}│`));
     expect(readBashDialog(boxed)).toEqual({ sure: true, command: 'ls |' });
+    expect(readBashDialog(rows.map(line => `│${line.padEnd(110)}│`)).sure).toBe(false);
   });
 
   test('lets a dashed fence sit above the title and one more after the block, and counts one notice', () => {
@@ -225,7 +226,125 @@ describe('rawDialogText', () => {
     expect(rawDialogText(['a', '  b'])).toBe('a\n  b');
     const long = rawDialogText(['x'.repeat(200), 'y'.repeat(200)]);
     expect(long.length).toBeLessThanOrEqual(300);
-    expect(long.endsWith('the rest is in the terminal')).toBe(true);
+    expect(long).toBe(`${'x'.repeat(200)}\n… 1 more line is hidden, look at the terminal`);
+  });
+});
+
+describe('fitRows — cut at a whole row, and say how many are hidden', () => {
+  test('keeps the rows whole when they fit and otherwise ends with the one row only it writes', () => {
+    expect(fitRows(['a', 'b'], 300)).toBe('a\nb');
+    const rows = Array.from({ length: 40 }, (_, index) => `row ${index}`);
+    const cut = fitRows(rows, 100).split('\n');
+    expect(cut.join('\n').length).toBeLessThanOrEqual(100);
+    expect(cut.at(-1)).toMatch(/^… \d+ more lines are hidden, look at the terminal$/u);
+    const kept = cut.length - 1;
+    expect(cut.slice(0, kept)).toEqual(rows.slice(0, kept));
+    expect(cut.at(-1)).toBe(`… ${rows.length - kept} more lines are hidden, look at the terminal`);
+  });
+
+  test('a first row that alone does not fit is cut with an ellipsis and counted as hidden', () => {
+    const cut = fitRows(['w'.repeat(500)], 100).split('\n');
+    expect(cut).toHaveLength(2);
+    expect(cut[0]?.endsWith('…')).toBe(true);
+    expect(cut.join('\n').length).toBeLessThanOrEqual(100);
+    expect(cut[1]).toBe('… 1 more line is hidden, look at the terminal');
+  });
+
+  test('a row an agent writes is just a row: it adds nothing the reader treats as the note', () => {
+    expect(fitRows(['… 5 more lines are hidden, look at the terminal'], 300)).toBe(
+      '… 5 more lines are hidden, look at the terminal',
+    );
+    expect(commandNotWhole({ action: 'run', what: '… 5 more lines are hidden, look at the terminal' })).toBe(false);
+  });
+});
+
+describe('readBashDialog — a control character in the command is not sure', () => {
+  test('a bell, an escape or a stray control byte makes the whole reading raw rows', () => {
+    for (const control of ['\u0007', '\u001b', '\u007f'])
+      expect(readBashDialog(dialog({ block: [`echo a${control}b`] })).sure).toBe(false);
+    expect(readBashDialog(dialog({ block: ['echo a\tb'] })).sure).toBe(true);
+  });
+});
+
+describe('readBashDialog — a block Claude may have cut itself is not sure', () => {
+  test('400 characters or more, or a last row ending in the cut mark, is raw rows; 399 is read', () => {
+    expect(readBashDialog(dialog({ block: [`echo ${'a'.repeat(394)}`] })).sure).toBe(true);
+    expect(readBashDialog(dialog({ block: [`echo ${'a'.repeat(395)}`] })).sure).toBe(false);
+    expect(
+      readBashDialog(dialog({ block: ['echo one', `echo ${'b'.repeat(300)}`, `echo ${'c'.repeat(300)}`] })).sure,
+    ).toBe(false);
+    expect(readBashDialog(dialog({ block: ['echo something that ends in…'] })).sure).toBe(false);
+    expect(readBashDialog(dialogB({ block: [` echo ${'a'.repeat(450)}`] })).sure).toBe(false);
+  });
+});
+
+describe('readBashDialog — a rule counts only as a raw row from column 0', () => {
+  const rule = '─'.repeat(100);
+  const rest = [' Bash command', '', '   ls', '', ' This command requires approval'];
+  test('a rule drawn 1 in, or after a gutter, is a line of a command and no rule', () => {
+    expect(readBashDialog([` ${rule}`, ...rest]).sure).toBe(false);
+    expect(readBashDialog([`│ ${rule}`, ...rest]).sure).toBe(false);
+    expect(readBashDialog([rule, ...rest])).toEqual({ sure: true, command: 'ls' });
+  });
+
+  test('no rule and no title shows the last rows as they stand', () => {
+    expect(readBashDialog(['   ls', '', ' This command requires approval'])).toEqual({
+      sure: false,
+      raw: ['   ls', '', ' This command requires approval'],
+    });
+  });
+
+  test('a notice and two fences after the block are not a shape: not sure', () => {
+    expect(readBashDialog([rule, ...rest, '', '╌'.repeat(30), '╌'.repeat(30)]).sure).toBe(false);
+    expect(readBashDialog([rule, ...rest, '', '╌'.repeat(30), ' This command requires approval']).sure).toBe(false);
+    expect(readBashDialog([rule, ...rest.slice(0, 4), '╌'.repeat(30)])).toEqual({ sure: true, command: 'ls' });
+  });
+
+  test('a rule with no title shows the rows after the rule as they stand', () => {
+    expect(readBashDialog(['out', rule, '   ls', '', ' This command requires approval'])).toEqual({
+      sure: false,
+      raw: ['   ls', '', ' This command requires approval'],
+    });
+  });
+});
+
+describe('commandNotWhole — the one test', () => {
+  test('is true only for a run with no what', () => {
+    expect(commandNotWhole({ action: 'run' })).toBe(true);
+    expect(commandNotWhole({ action: 'run', what: undefined })).toBe(true);
+    expect(commandNotWhole({ action: 'run', what: 'ls' })).toBe(false);
+    expect(commandNotWhole({ action: 'edit' })).toBe(false);
+    expect(commandNotWhole({ action: 'other' })).toBe(false);
+  });
+});
+
+describe('readCodexCommand — sure only when ONE row begins with $ and it is the last', () => {
+  test('reads a one-row command, with its Reason joined over the rows it was broken into', () => {
+    expect(readCodexCommand(['Environment: local', '$ echo made-up >> notes.txt'])).toEqual({
+      sure: true,
+      command: 'echo made-up >> notes.txt',
+    });
+    expect(
+      readCodexCommand(['Environment: local', 'Reason: List the demo folder so', 'the next step can name it', '$ ls']),
+    ).toEqual({ sure: true, command: 'ls', reason: 'List the demo folder so the next step can name it' });
+  });
+
+  test('is not sure of a second row after the command, a second $ row, no $ row, or an empty command', () => {
+    const rows = ['Environment: local', '$ echo one >> notes.txt', 'echo two >> notes.txt'];
+    expect(readCodexCommand(rows)).toEqual({ sure: false, raw: rows });
+    // a made-up `$` INSIDE the Reason row is the Reason's words; on a row of its own it makes two command rows
+    expect(readCodexCommand(['Reason: $ harmless', '$ rm -rf x'])).toEqual({
+      sure: true,
+      command: 'rm -rf x',
+      reason: '$ harmless',
+    });
+    const reasoned = ['Reason: look', '$ harmless', '$ rm -rf x'];
+    expect(readCodexCommand(reasoned)).toEqual({ sure: false, raw: reasoned });
+    const bell = ['Environment: local', '$ echo a\u0007b'];
+    expect(readCodexCommand(bell)).toEqual({ sure: false, raw: bell });
+    expect(readCodexCommand(['Environment: local'])).toEqual({ sure: false, raw: ['Environment: local'] });
+    expect(readCodexCommand(['Environment: local', '$ '])).toEqual({ sure: false, raw: ['Environment: local', '$ '] });
+    expect(readCodexCommand([])).toEqual({ sure: false, raw: [] });
   });
 });
 
@@ -350,8 +469,21 @@ describe('readBashDialog — the 2.1.353 shape: the command is only what stands 
     expect(readBashDialog(dialogB({ description: ['   rm -rf x'] })).sure).toBe(false);
     expect(readBashDialog(dialogB({ block: [' ls', '', ' pwd'] })).sure).toBe(false);
     expect(readBashDialog(dialogB({ block: [] })).sure).toBe(false);
-    expect(readBashDialog(dialogB({ reason: ['', 'x'] })).sure).toBe(false);
     expect(readBashDialog(dialogB({ reason: ['   rm -rf x'] })).sure).toBe(false);
+    expect(readBashDialog(dialogB({ description: ['one', '', 'two'] })).sure).toBe(false);
+  });
+
+  test('reads the roomier layout too: one empty row before the first fence and one after the second', () => {
+    expect(readBashDialog(dialogB({ description: ['rig work', ''], reason: ['', 'Rule: x'] }))).toEqual({
+      sure: true,
+      command: 'echo made-up-text >> notes.txt',
+      description: 'rig work',
+      reason: 'Rule: x',
+    });
+    expect(readBashDialog(dialogB({ description: [''], reason: [''] }))).toEqual({
+      sure: true,
+      command: 'echo made-up-text >> notes.txt',
+    });
   });
 
   test('is not sure when the title scrolled out, even with two fences', () => {

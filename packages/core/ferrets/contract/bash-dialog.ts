@@ -9,8 +9,8 @@
  *      Bash command                 the title, 1 space in
  *      Tip: auto mode handles …     the HINT ZONE: lines directly under the title, 1 space in, up to the first empty line
  *
- *        curl -s https://example.com   the BLOCK: every line 3 or more spaces in (the command, then its description)
- *        Fetch example
+ *        curl -s https://example.com   the BLOCK: every line 3 or more spaces in — ALL of it is the command
+ *        more command lines
  *
  *      This command requires approval
  *
@@ -33,16 +33,14 @@ const BLOCK_INDENT = 3;
 const HINT_INDENT = 1;
 /** With no title and no rule in the rows, this many rows above the question are shown. */
 const UNSURE_TAIL_ROWS = 8;
-/** A line's remaining room that still counts as "this line may have been broken here". */
-const WRAP_MARGIN = 3;
 
 /** The raw rows of a dialog read, or why they could not be. */
 export type BashDialogReading =
   | {
       readonly sure: true;
-      /** The command: one block line, or the whole block when a description cannot be told from a broken line. */
+      /** The command: the whole block (shape A), or the rows between the two fences (shape B). */
       readonly command: string;
-      /** What the MODEL wrote about the command (never part of it): a line under a one-line command that is clearly not its continuation, or the rows above it. */
+      /** What the MODEL wrote about the command (never part of it): shape B only, the rows above its first fence. */
       readonly description?: string;
       /** What Claude itself says about the question (2.1.353: `Rule Bash(echo *) … overrides auto mode.`), never part of the command. */
       readonly reason?: string;
@@ -62,12 +60,6 @@ function row(line: string): string {
 }
 
 const indentOf = (line: string): number => line.length - line.trimStart().length;
-
-/** Whether a line that ends at `before` may have been broken there: the next word would not have fitted. */
-function mayHaveBroken(before: string, next: string, width: number): boolean {
-  const word = next.trim().split(/\s+/u)[0] ?? '';
-  return before.length + 1 + word.length >= width - WRAP_MARGIN;
-}
 
 const trimEdges = (lines: readonly string[]): string[] => {
   let from = 0;
@@ -89,37 +81,37 @@ const trimEdges = (lines: readonly string[]): string[] => {
  */
 export function readBashDialog(above: readonly string[]): BashDialogReading {
   const rows = above.map(row);
-  const rules = rows.flatMap((line, index) => (RULE.test(line.trim()) ? [index] : []));
+  // A rule counts only as a RAW row from column 0 (no gutter, no indent): every row of a command is drawn further in.
+  const rules = rows.flatMap((line, index) =>
+    RULE.test(line.trim()) && RULE_AT_EDGE.test(above[index] as string) ? [index] : [],
+  );
   const titles = rows.flatMap((line, index) => (TITLE.test(line.trim()) ? [index] : []));
   // Nothing is guessed: the lines after the FIRST title (a forged second one hides nothing), else after the rule, else the last few rows.
-  const unsure = (): BashDialogReading => ({
-    sure: false,
-    raw: trimEdges(
-      rows.slice(
-        titles.length > 0
-          ? (titles[0] as number) + 1
-          : rules.length > 0
-            ? (rules[0] as number) + 1
-            : Math.max(0, rows.length - UNSURE_TAIL_ROWS),
-      ),
-    ),
-  });
+  const unsure = (): BashDialogReading => {
+    let from = Math.max(0, rows.length - UNSURE_TAIL_ROWS);
+    if (rules.length > 0) from = (rules[0] as number) + 1;
+    if (titles.length > 0) from = (titles[0] as number) + 1;
+    return { sure: false, raw: trimEdges(rows.slice(from)) };
+  };
   if (rules.length !== 1 || titles.length !== 1) return unsure();
   const rule = rules[0] as number;
   const title = titles[0] as number;
   if (rule >= title || indentOf(rows[title] as string) !== HINT_INDENT) return unsure();
   if (!rows.slice(rule + 1, title).every(line => FENCE.test(line.trim()))) return unsure();
-  const width = (rows[rule] as string).trim().length + indentOf(rows[rule] as string);
 
   const seg = rows.slice(title + 1);
-  return shapeA(seg, width) ?? shapeB(seg) ?? unsure();
+  const read = shapeA(seg) ?? shapeB(seg);
+  // A control character in a command (a bell, an escape, a stray carriage return) is never drawn the way it runs: not sure.
+  // CUT_AT characters or more is near the limit of what a card can carry, so it is not read (Claude itself draws the whole
+  // command: real 2.1.353, up to 1500 characters), nor is a command whose last row ends in a cut mark.
+  return read === undefined || hasControl(read.command) || mayBeCut(read.command) ? unsure() : read;
 }
 
 /** What a shape reader returns when the rows are its shape. */
 type Sure = Extract<BashDialogReading, { readonly sure: true }>;
 
 /** 2.1.220 and 2.1.281: hint zone (1 in), empty line, block (3 or more in), notice and fence. */
-function shapeA(seg: readonly string[], width: number): Sure | undefined {
+function shapeA(seg: readonly string[]): Sure | undefined {
   let at = 0;
   while (at < seg.length && (seg[at] as string).trim() !== '' && indentOf(seg[at] as string) === HINT_INDENT) at += 1;
   // The hint zone is closed by an empty line: a line that is neither empty nor 1 in, or the end of the rows, is a command
@@ -144,8 +136,7 @@ function shapeA(seg: readonly string[], width: number): Sure | undefined {
   }
   const cut = Math.min(...block.map(indentOf));
   const lines = block.map(line => line.slice(cut));
-  if (lines.length === 2 && !mayHaveBroken(block[0] as string, lines[1] as string, width))
-    return { sure: true, command: lines[0] as string, description: lines[1] as string };
+  // The whole block is the command, always: a description cannot be told from a second command line or a broken one.
   return { sure: true, command: lines.join('\n') };
 }
 
@@ -164,14 +155,16 @@ function shapeB(seg: readonly string[]): Sure | undefined {
   if (fences.length !== 2) return undefined;
   const [first, second] = fences as [number, number];
   if ((rows[first] as string).length !== (rows[second] as string).length) return undefined;
+  // The pane may draw ONE empty row before the first fence and after the second (it seems to depend on its height): empty rows at
+  // the end of the description and at the start of what follows are dropped. An empty row INSIDE either, or in the block, is not.
   const description = rows.slice(0, first);
+  while (description.length > 0 && (description.at(-1) as string).trim() === '') description.pop();
   const block = rows.slice(first + 1, second);
   const after = rows.slice(second + 1);
+  while (after.length > 0 && (after[0] as string).trim() === '') after.shift();
   const reason = after.map(line => line.trim()).filter(line => line !== '');
   if (description.some(line => indentOf(line) !== HINT_INDENT)) return undefined;
   if (block.length === 0 || block.some(line => line.trim() === '')) return undefined;
-  // The reason rows sit right under the fence, 1 in; an empty row only ends them.
-  if (reason.length > 0 && (after[0] as string).trim() === '') return undefined;
   if (after.some(line => line.trim() !== '' && indentOf(line) !== HINT_INDENT)) return undefined;
   // Behind the gutter on EVERY row, or on none (1 in): a mixed block is not read.
   const guttered = block.filter(line => GUTTER.test(line)).length;
@@ -197,14 +190,79 @@ export function bashDetail(reading: Extract<BashDialogReading, { readonly sure: 
   return `${says ?? ''}\n\n${reading.reason}`;
 }
 
-/** How much of the raw lines a card may carry, and what it says when the rest is cut. */
+/** How much of the raw rows a card may carry. */
 const RAW_LIMIT = 300;
-const RAW_CUT = '\n… the rest is in the terminal';
 
-/** The raw lines of an unsure reading as one text a card can show: whole when it fits, else cut with that said. */
-export function rawDialogText(raw: readonly string[]): string {
-  const text = raw.join('\n');
-  return text.length <= RAW_LIMIT ? text : `${text.slice(0, RAW_LIMIT - RAW_CUT.length)}${RAW_CUT}`;
+const hiddenNote = (hidden: number): string =>
+  `… ${hidden} more line${hidden === 1 ? ' is' : 's are'} hidden, look at the terminal`;
+
+/**
+ * Rows as one text of at most `limit` characters, cut only at a whole ROW: the last row says how many are hidden. Only this
+ * function adds that row, so no row an agent writes can stand for it. A first row that alone does not fit is cut with an
+ * ellipsis and counted as hidden.
+ */
+export function fitRows(rows: readonly string[], limit: number): string {
+  const whole = rows.join('\n');
+  if (whole.length <= limit) return whole;
+  const room = limit - hiddenNote(rows.length).length - 1;
+  const kept: string[] = [];
+  let used = 0;
+  for (const row of rows) {
+    const next = used + (kept.length === 0 ? 0 : 1) + row.length;
+    if (next > room) break;
+    kept.push(row);
+    used = next;
+  }
+  const shown = kept.length === 0 ? [`${(rows[0] as string).slice(0, Math.max(0, room - 1))}…`] : kept;
+  return [...shown, hiddenNote(rows.length - kept.length)].join('\n');
+}
+
+/** The raw rows of an unsure reading as one text a card can show: whole when it fits, else cut at a row with that said. */
+export const rawDialogText = (raw: readonly string[]): string => fitRows(raw, RAW_LIMIT);
+
+/**
+ * THE ONE TEST for "this run may only be denied": a command was asked for and none is known WHOLE. The parsers leave `what` out
+ * for every command they could not read for sure or could not keep whole; the daemon's answer path and the card both ask this.
+ */
+export const commandNotWhole = (request: { readonly action: string; readonly what?: string | undefined }): boolean =>
+  request.action === 'run' && request.what === undefined;
+
+/** A Codex "run the following command" read from the rows between its question and its choices (empty rows left out). */
+export type CodexCommandReading =
+  | { readonly sure: true; readonly command: string; readonly reason?: string }
+  | { readonly sure: false; readonly raw: readonly string[] };
+
+/** From this length on a command is never offered with Allow: a card carries at most 500 characters. */
+const CUT_AT = 400;
+const RULE_AT_EDGE = /^[─━]/u;
+export const mayBeCut = (command: string): boolean => command.length >= CUT_AT || command.endsWith('…');
+/** Whether the text holds a control character (a tab is only a space; the others are never drawn the way they act). */
+const hasControl = (text: string): boolean =>
+  [...text].some(char => {
+    const code = char.codePointAt(0) as number;
+    return (code < 32 && code !== 9 && code !== 10) || code === 127;
+  });
+const CODEX_TYPED = /^\$\s/u;
+const CODEX_REASON = /^Reason:\s*/u;
+
+/**
+ * SURE only when exactly ONE row begins with `$ ` and it is the LAST row: Codex draws a command's second line, and the rest of a
+ * line broken at the pane edge, at the same place, so any row after it may belong to the command. Two `$ ` rows (a Reason is the
+ * agent's text and may hold a made-up one) are not sure either. Not sure keeps every row, Environment and Reason included.
+ */
+export function readCodexCommand(rows: readonly string[]): CodexCommandReading {
+  const typed = rows.flatMap((row, index) => (CODEX_TYPED.test(row) ? [index] : []));
+  const at = typed[0];
+  if (typed.length !== 1 || at !== rows.length - 1) return { sure: false, raw: rows };
+  const command = (rows[at] as string).slice(1).trim();
+  if (command === '' || hasControl(command) || mayBeCut(command)) return { sure: false, raw: rows };
+  // The Reason may be broken over rows on a narrow pane: everything from its row down to the command row.
+  const reasonAt = rows.findIndex(row => CODEX_REASON.test(row));
+  const reason =
+    reasonAt < 0
+      ? undefined
+      : [(rows[reasonAt] as string).replace(CODEX_REASON, ''), ...rows.slice(reasonAt + 1, at)].join(' ').trim();
+  return { sure: true, command, ...(reason === undefined || reason === '' ? {} : { reason }) };
 }
 
 /** The ONE hint Claude 2.1.281 draws under the title, spelled as it is on a wide pane. */

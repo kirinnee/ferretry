@@ -210,9 +210,9 @@ describe('the plain words for a permission prompt', () => {
     expect(permissionOptionWords({ number: 1, label: 'No, and switch to auto mode', kind: 'deny' }).label).toBe('Deny');
   });
 
-  test('a command nobody could read offers only Allow once and Deny', () => {
+  test('a command not known whole offers only Deny', () => {
     const unread = request({ action: 'run', what: undefined, detail: 'rm -rf x' });
-    expect(offeredOptions(unread).map(option => option.kind)).toEqual(['allow', 'deny']);
+    expect(offeredOptions(unread).map(option => option.kind)).toEqual(['deny']);
     expect(offeredOptions(request()).map(option => option.kind)).toEqual(['allow', 'allow-always', 'deny']);
     expect(offeredOptions(request({ action: 'run', what: 'ls' })).length).toBe(3);
   });
