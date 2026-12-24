@@ -106,16 +106,16 @@ test('the parts of a run are every file exactly once, and the heavy files sit in
   expect(partFiles(files, weights, 1, 4)).toEqual(partFiles([...files].reverse(), weights, 1, 4));
 });
 
-test('the nightly perf matrix lists parts 1..n and says n once: no part is left unrun by a list that and a count that disagree', () => {
-  const workflow = readFileSync(join(REPO, '.github/workflows/int-after.yaml'), 'utf8');
-  const job = workflow.slice(workflow.indexOf('\n  perf:\n'), workflow.indexOf('\n  full-counts:'));
+test('the daily speed matrix lists parts 1..n and says n once: no part is left unrun by a list that and a count that disagree', () => {
+  const workflow = readFileSync(join(REPO, '.github/workflows/perf-daily.yaml'), 'utf8');
+  const job = workflow.slice(workflow.indexOf('\n  speed:\n'), workflow.indexOf('\n  verdict:'));
   const listed = /^\s+part: \[([0-9, ]+)\]\s*$/mu
     .exec(job)?.[1]
     ?.split(',')
     .map(value => Number(value.trim()));
   const count = Number(/^\s+parts: \[([0-9]+)\]\s*$/mu.exec(job)?.[1]);
-  expect(listed, 'the perf job has a `part: [...]` matrix list').toBeDefined();
-  expect(Number.isInteger(count) && count >= 1, 'the perf job has `parts: [n]`').toBe(true);
+  expect(listed, 'the speed job has a `part: [...]` matrix list').toBeDefined();
+  expect(Number.isInteger(count) && count >= 1, 'the speed job has `parts: [n]`').toBe(true);
   expect(listed).toEqual(Array.from({ length: count }, (_, index) => index + 1));
   expect(job).toContain('FY_PERF_PART: ${{ matrix.part }}/${{ matrix.parts }}');
 });
