@@ -72,10 +72,12 @@ export function registeredHarnessCases(): void {
         const box = fixture();
         box.channel(channel);
         const harness = box.build();
-        const sized = { ...box.spec(), parts: [{ kind: 'compact' as const, at: 100_000 }] };
+        // The channel is the runtime's: a ferret that names none always runs typed.
+        const plain = { ...box.spec(), runtime: 'runtime' };
+        const sized = { ...plain, parts: [{ kind: 'compact' as const, at: 100_000 }] };
         expect((await harness.start(sized, box.runner, ENV)).ok).toBe(true);
         expect((await harness.resume(sized, box.runner, ENV, 'conv-1')).ok).toBe(true);
-        expect((await harness.start(box.spec(), box.runner, ENV)).ok).toBe(true);
+        expect((await harness.start(plain, box.runner, ENV)).ok).toBe(true);
         const words = box.texts;
         expect(words[2]).toContain(channel === 'protocol' ? 'app-server --listen' : '--ask-for-approval');
         expect(words.map(line => line.includes('model_auto_compact_token_limit=100000'))).toEqual([true, true, false]);
