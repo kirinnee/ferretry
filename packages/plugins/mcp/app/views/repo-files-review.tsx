@@ -4,12 +4,12 @@
  * "Review…") and the agenda ask (always open) draw THIS one list, so the two can never say different things.
  */
 import { REPO_FILES_CONTENT_BOUNDARY, type RepoFileEntry, type RepoFilesRead } from '../../contract/index.ts';
-import { REPO_FILE_KIND_WORD, repoFileGroups } from '../lib/repo-files-model.ts';
+import { repoFileEntryWord, repoFileGroups } from '../lib/repo-files-model.ts';
 
 function Entry({ entry }: { readonly entry: RepoFileEntry }) {
   return (
     <div className="flex min-w-0 flex-col gap-0.5" data-repo-file-entry={entry.label}>
-      <span className="break-words text-meta text-fg">{REPO_FILE_KIND_WORD[entry.kind]}</span>
+      <span className="break-words text-meta text-fg">{repoFileEntryWord(entry)}</span>
       <code className="block whitespace-pre-wrap break-all rounded-control border border-border-soft bg-surface-2 p-control-x font-mono text-meta text-fg">
         {entry.text}
       </code>
@@ -37,7 +37,7 @@ function Changes({ changes }: { readonly changes: NonNullable<RepoFilesRead['cha
       {changes.removed.map(entry => (
         <div key={`r:${entry.file}:${entry.label}`} data-repo-files-removed={entry.label}>
           <span className="text-meta text-muted">
-            Gone from {entry.file}: {entry.label} · {REPO_FILE_KIND_WORD[entry.kind]}
+            Gone from {entry.file}: {entry.label} · {repoFileEntryWord(entry)}
           </span>
         </div>
       ))}
