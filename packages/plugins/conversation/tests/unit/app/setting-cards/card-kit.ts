@@ -84,6 +84,19 @@ export const MENU = settable('layout.menu', {
   },
   note: 'At this screen size. Your phone and laptop each keep their own.',
 });
+export const DENSITY = settable('layout.density', {
+  where: 'device',
+  title: 'How much fits',
+  says: [],
+  value: {
+    kind: 'choice',
+    options: [
+      { id: 'comfortable', label: 'Roomy' },
+      { id: 'compact', label: 'Close together' },
+    ],
+  },
+  note: 'At this screen size. Your phone and laptop each keep their own.',
+});
 export const QUIET = settable('notify.quiet-hours', {
   where: 'device',
   title: 'Quiet hours',

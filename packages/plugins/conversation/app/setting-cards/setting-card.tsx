@@ -166,7 +166,10 @@ export function SettingCard({
   useEffect(() => {
     if (!focusNext.current) return;
     focusNext.current = false;
-    action.current?.focus({ preventScroll: true });
+    // Only where nobody else has it: a person who went on typing elsewhere while the machine answered keeps their keyboard.
+    const holder = document.activeElement;
+    if (holder === null || holder === document.body || card.current?.contains(holder) === true)
+      action.current?.focus({ preventScroll: true });
   });
 
   /** Whether this press follows the last one so closely that it is the second half of a double press (a clock set back is not). */
