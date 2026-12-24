@@ -83,7 +83,7 @@ describe('may the rounds of a task start by themselves', () => {
     expect(why(task({ via: undefined }))).toContain('no yes yet');
     expect(why(task({ via: 'lead' }))).toContain('not approved by the owner');
     expect(why(task({ via: 'none' }))).toContain('not approved by the owner');
-    expect(why(task({ said: LIMITED }))).toContain('may not start ferrets');
+    expect(why(task({ said: LIMITED, moved: FERRET }))).toContain('its ferret starts it');
     // the host's own key is what a ferret uses that leaves its credential out
     expect(why(task({ said: { kind: 'owner', via: 'admin-token' } }))).toBe(
       'approved with fy on this computer: say yes on the agenda, or its ferret starts it',
@@ -93,8 +93,29 @@ describe('may the rounds of a task start by themselves', () => {
     expect(why(task({ said: FERRET }))).toBe('its plan was not approved by the owner');
     expect(why(task({ said: null }))).toContain('nothing records who approved');
     expect(why(task({ saidVersion: 1 }))).toContain('nothing records who approved');
-    expect(why(task({ moved: LIMITED }))).toContain('fleet.configure');
+    expect(why(task({ moved: LIMITED }))).toContain('may not start ferrets');
     expect(why(task({ moved: FERRET }))).toBe('starts version 2');
+  });
+
+  test('a yes from a limited device counts once the owner starts the task from a full one, from that moment on', () => {
+    const at = (ms: number): string => new Date(Date.parse(NOW) + ms).toISOString();
+    const limited = task({ said: LIMITED, moved: OWNER });
+    const later = {
+      ...limited,
+      history: limited.history.map(each => (each.seq === 3 ? { ...each, at: at(5) } : each)),
+    } as WorkTask;
+    expect(why(later)).toBe('starts version 2');
+    // the switch went on after the yes and before the owner's start
+    expect(why(later, { switchedOn: at(2) })).toBe('starts version 2');
+    expect(why(later, { switchedOn: at(6) })).toContain('older than the switch');
+    // the host's key, a ferret and another limited device lift nothing, and neither does a start before the yes
+    for (const moved of [{ kind: 'owner', via: 'admin-token' }, FERRET, LIMITED])
+      expect(why(task({ said: LIMITED, moved }))).toContain('its ferret starts it');
+    const before = {
+      ...limited,
+      history: limited.history.map(each => (each.seq === 2 ? { ...each, seq: 4 } : each)),
+    } as WorkTask;
+    expect(why(before)).toContain('its ferret starts it');
   });
 
   test('a yes from before the switch went on starts nothing, and neither does a time nobody can read', () => {

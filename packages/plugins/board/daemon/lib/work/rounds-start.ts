@@ -19,7 +19,7 @@
  * Pure and total: every answer that is no yes says why in words the owner reads.
  */
 import { saysRepeats, type Task } from '../../../contract/index.ts';
-import { startAuthorityRefusal } from './start-authority.ts';
+import { isOwnersStart, NOT_STARTED_BY_ITSELF, startAuthorityRefusal } from './start-authority.ts';
 import type { WorkTask } from './to-scheduler.ts';
 
 export interface RoundsStartFacts {
@@ -45,17 +45,6 @@ export type RoundsStart =
 
 const no = (why: string): { readonly start: false; readonly why: string } => ({ start: false, why });
 
-/** The yes to one version of the plan, as the task's history tells it. */
-const yesTo = (task: Pick<Task, 'history'>, version: number) =>
-  task.history.filter(event => event.type === 'spec-approved').findLast(event => event.version === version);
-
-/** Whether the plan that stands was approved by the owner from a device that may not start ferrets, or is not known to. */
-export const limitedYes = (task: Pick<Task, 'history'> & Pick<WorkTask, 'work'>): boolean => {
-  const { spec } = task.work;
-  const actor = spec === undefined ? undefined : yesTo(task, spec.version)?.actor;
-  return actor?.kind === 'owner' && actor.via === 'limited-device';
-};
-
 /** The version of the spec that has the owner's own yes and when it was given, or why there is none. The event is the proof, never the summary beside the spec. */
 export const ownersYes = (
   task: Pick<Task, 'history'> & Pick<WorkTask, 'work'>,
@@ -64,11 +53,22 @@ export const ownersYes = (
   | { readonly start: false; readonly why: string } => {
   const spec = task.work.spec;
   if (spec?.approved === undefined) return no('its plan has no yes yet');
-  const said = yesTo(task, spec.version);
+  const said = task.history
+    .filter(event => event.type === 'spec-approved')
+    .findLast(event => event.version === spec.version);
   if (said === undefined) return no('nothing records who approved this version of its plan');
   if (spec.approved.via !== 'owner' || said.via !== 'owner' || said.actor.kind !== 'owner')
     return no('its plan was not approved by the owner');
-  if (said.actor.via === 'limited-device') return no('its plan was approved from a device that may not start ferrets');
+  if (said.actor.via === 'limited-device') {
+    // The owner's own start after it, from a device that may start ferrets, stands for that yes. The host's key does not: it proves nobody.
+    const own = task.history.find(
+      event =>
+        event.seq > said.seq && isOwnersStart(event) && event.actor.kind === 'owner' && event.actor.via === undefined,
+    );
+    return own === undefined
+      ? no(`${NOT_STARTED_BY_ITSELF}; its ferret starts it`)
+      : { start: true, version: spec.version, at: own.at };
+  }
   // The host's own key is also what a ferret uses that left its credential out: it proves nobody.
   if (said.actor.via !== undefined)
     return no('approved with fy on this computer: say yes on the agenda, or its ferret starts it');

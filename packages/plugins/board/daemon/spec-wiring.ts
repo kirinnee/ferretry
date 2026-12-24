@@ -37,6 +37,7 @@ import {
   type SpecTold,
 } from './lib/work/spec-service.ts';
 import type { GoesOn } from './lib/work/rounds-orders.ts';
+import { NOT_STARTED_BY_ITSELF } from './lib/work/start-authority.ts';
 import type { WorkHost, WorkPorts } from './lib/work/stage-service.ts';
 
 /** What applying one answer came to, in the words `wiring.ts`'s apply hook speaks. */
@@ -86,10 +87,6 @@ const sendIdOf = (told: SpecTold): string => {
     : `spec-answer-${answered[1]}`;
 };
 
-/** Why a yes starts nothing: without it the lead would wait for a start that never comes. */
-const NOT_BY_ITSELF =
-  'from a device that may not start ferrets, or without the passkey this computer asks for each time: it does not start by itself';
-
 /** What the task's lead is told, in one or two plain sentences. */
 const leadLine = (told: SpecTold, goesOn: GoesOn): string => {
   const ref = formatTaskRef({ id: told.task.id });
@@ -105,7 +102,7 @@ const leadLine = (told: SpecTold, goesOn: GoesOn): string => {
         : `The owner approved ${plan}: the board starts it.`;
     const next = blocked ? `it still waits for ${waiting}; go on when it is free.` : 'go on with it.';
     return goesOn === 'held'
-      ? `The owner approved ${plan} ${NOT_BY_ITSELF}; ${next}`
+      ? `The owner said yes: ${plan} was ${NOT_STARTED_BY_ITSELF}; ${next}`
       : `The owner approved ${plan}: ${next}`;
   }
   if (told.verb === 'park') return `The owner parked ${ref} for now: do not go on with it until the owner asks for it.`;

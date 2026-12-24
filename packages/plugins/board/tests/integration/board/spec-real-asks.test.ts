@@ -6,6 +6,10 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { ApplyingAnswer, AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { FULL_DEVICE_GRANTS } from '@ferretry/core-gate/contract';
+import { governedDeviceStanding } from '@ferretry/core-gate/contract/testing';
+import { topicRoutes } from '../../../../../core/asks/daemon/lib/routes/topic-routes.ts';
+import { human, jsonBody, routeDispatcher } from '../../../../../core/asks/tests/unit/daemon/routes/support.ts';
 import { TopicFieldsService } from '../../../../../core/asks/daemon/lib/topics/fields.ts';
 import { TopicsService } from '../../../../../core/asks/daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../../../core/asks/tests/support/daemon/asks-db-rig.ts';
@@ -19,7 +23,7 @@ import {
 import { AnswerFeed, type FeedOutcome } from '../../../daemon/adapters/answer-feed.ts';
 import { entryOfKey } from '../../../daemon/adapters/asks.ts';
 import { actorOf } from '../../../daemon/lib/board/service.ts';
-import { startAuthorityRefusal } from '../../../daemon/lib/work/start-authority.ts';
+import { NOT_STARTED_BY_ITSELF, startAuthorityRefusal } from '../../../daemon/lib/work/start-authority.ts';
 import { specWiring } from '../../../daemon/spec-wiring.ts';
 import { boardTask, PROJECT } from '../../support/board.ts';
 import { workWorld } from '../../support/work.ts';
@@ -613,9 +617,110 @@ describe('a yes from a device: the plan is approved, and the start follows only 
       expect(card?.history.filter(event => event.type === 'spec-approved')).toHaveLength(1);
       const refusal = startAuthorityRefusal(card as never);
       if (each.starts) expect(refusal).toBeUndefined();
-      else expect(refusal).toContain('may not start ferrets');
+      else expect(refusal).toStartWith(NOT_STARTED_BY_ITSELF);
     });
   }
+
+  test('Change and Not now from a limited device are the owner\u2019s words too: the note is written, the task is parked, and neither starts anything', async () => {
+    const limited = { by: 'device:phone', mayStartFerrets: false } as const;
+    const change = await rigged([{ id: id(94), askedBy: 'person' }]);
+    await change.wiring.service.write(id(94), { markdown: spec() }, OWNER);
+    await change.reply(await change.agendaOf('board.spec:F94:v1'), 'change', 'make it smaller', undefined, limited);
+    await change.drain();
+    const changed = change.world.store.cards.get(id(94));
+    expect(changed?.work?.stage).toBe('spec');
+    const notes = changed?.history.filter(event => event.type === 'note') ?? [];
+    expect(notes).toHaveLength(1);
+    expect(notes[0]?.actor).toEqual({ kind: 'owner', via: 'limited-device' });
+    expect(changed?.history.some(event => event.type === 'spec-approved')).toBe(false);
+
+    const later = await rigged([{ id: id(95), askedBy: 'person' }]);
+    await later.wiring.service.write(id(95), { markdown: spec() }, OWNER);
+    await later.reply(await later.agendaOf('board.spec:F95:v1'), 'not-now', undefined, undefined, limited);
+    await later.drain();
+    const parked = later.world.store.cards.get(id(95));
+    expect(parked?.work?.stage).toBe('parked');
+    expect(parked?.history.find(event => event.type === 'staged' && event.to === 'parked')?.actor).toEqual({
+      kind: 'owner',
+      via: 'limited-device',
+    });
+    expect(parked?.history.some(event => event.type === 'spec-approved')).toBe(false);
+  });
+});
+
+/**
+ * The yes through the REAL route (`POST /v1/agendas/:id/answer`) to the Board, the whole way: the caller's grants become the mark, the mark is
+ * stored, the answers feed hands it to the Board, and the task says whether it starts. Nothing here hands in the mark itself.
+ */
+describe('a yes through the real route: the plan is approved by each, and only the ones that may start ferrets start it', () => {
+  const FULL = FULL_DEVICE_GRANTS;
+  const LIMITED = { ...FULL_DEVICE_GRANTS, fleet: { use: true, configure: false } };
+  const outer = {
+    rig: undefined as unknown as AsksRig,
+    topics: undefined as unknown as TopicsService,
+    fields: undefined as unknown as TopicFieldsService,
+  };
+  beforeAll(async () => {
+    Object.assign(outer, { rig, topics, fields });
+    rig = await asksRig();
+    const deps = { store: rig.store(), asks: rig.service(), clock: { now: () => NOW }, publish: { changed: () => {} } };
+    topics = new TopicsService({ ...deps, activity: () => 'unavailable' });
+    fields = new TopicFieldsService({ ...deps, topics });
+  });
+  afterAll(async () => {
+    await rig.dispose();
+    ({ rig, topics, fields } = outer);
+  });
+
+  const rows = [
+    {
+      name: 'a full device holding the passkey',
+      who: () => governedDeviceStanding('phone', { stepUp: true, grants: FULL }),
+      starts: true,
+    },
+    {
+      name: 'a full device WITHOUT the passkey this computer asks for each time: approved, nothing starts',
+      who: () => governedDeviceStanding('phone', { stepUp: false, grants: FULL }),
+      starts: false,
+    },
+    {
+      name: 'a --limited device without the passkey: approved, nothing starts',
+      who: () => governedDeviceStanding('phone', { stepUp: false, grants: LIMITED }),
+      starts: false,
+    },
+    {
+      name: 'a --limited device with a passkey: approved, nothing starts',
+      who: () => governedDeviceStanding('phone', { stepUp: true, grants: LIMITED }),
+      starts: false,
+    },
+    { name: 'the host\u2019s own key: approved and it may start (the plain rule)', who: () => human, starts: true },
+  ] as const;
+  for (const [index, row] of rows.entries()) {
+    test(row.name, async () => {
+      const task = id(80 + index);
+      const { world, wiring, drain, agendaOf } = await rigged([{ id: task, askedBy: 'person' }]);
+      await wiring.service.write(task, { markdown: spec() }, OWNER);
+      const agenda = await agendaOf(`board.spec:${task}:v1`);
+      const read = await topics.readAgenda(agenda as never, { existing: false });
+      const call = routeDispatcher(topicRoutes(topics, undefined, false));
+      const sent = await call({
+        method: 'POST',
+        path: `/v1/agendas/${agenda}/answer`,
+        headers: row.who() as never,
+        body: JSON.stringify({ etag: read?.etag, reply: { type: 'choice', choice: 'approve' } }),
+      });
+      expect([sent.status, sent.status === 200 ? '' : sent.body]).toEqual([200, '']);
+      await drain();
+
+      const card = world.store.cards.get(task);
+      expect(card?.work?.stage).toBe('work');
+      expect(card?.history.filter(event => event.type === 'spec-approved')).toHaveLength(1);
+      const refusal = startAuthorityRefusal(card as never);
+      if (row.starts) expect(refusal).toBeUndefined();
+      else expect(refusal).toStartWith(NOT_STARTED_BY_ITSELF);
+    });
+  }
+  void jsonBody;
 });
 
 describe('what the owner decided about a plan is told to the task’s lead, through real Asks', () => {
@@ -794,7 +899,7 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     await reply(agenda, 'approve');
     await drain();
     expect((await toldAbout(id(98))).map(line => line.text)).toEqual([
-      'The owner approved the spec of &F98 (version 1) from a device that may not start ferrets, or without the passkey this computer asks for each time: it does not start by itself; go on with it.',
+      'The owner said yes: the spec of &F98 (version 1) was approved or moved from a device that may not start ferrets, or without the passkey this computer asks for each time: it does not start by itself; go on with it.',
     ]);
   });
 

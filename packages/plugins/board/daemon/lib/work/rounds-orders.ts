@@ -20,7 +20,7 @@ import {
 import { isOpen } from './intent.ts';
 import { type LeadResume, resumeRefused } from './lead-resume.ts';
 import type { RoundsLook } from './rounds-plan.ts';
-import { limitedYes, ownersYes, roundsKeyOf, roundsStart } from './rounds-start.ts';
+import { ownersYes, roundsKeyOf, roundsStart } from './rounds-start.ts';
 import {
   afterBegin,
   type AskedAbout,
@@ -29,6 +29,7 @@ import {
   roundsStep,
   type SettledStep,
 } from './rounds-step.ts';
+import { yesIsFromLimitedDevice } from './start-authority.ts';
 import { isWorkTask, type WorkTask } from './to-scheduler.ts';
 
 /**
@@ -52,7 +53,7 @@ export const whoGoesOn = (
   if (dispatch === 'off' || !isWorkTask(task)) return 'lead';
   const byRounds = allowed && task.work.kind === 'make';
   if (!byRounds && dispatch !== 'on') return 'lead';
-  if (limitedYes(task)) return 'held';
+  if (yesIsFromLimitedDevice(task)) return 'held';
   if (!byRounds) return 'board';
   const markdown = task.work.spec?.markdown;
   return ownersYes(task).start && markdown !== undefined && !saysRepeats(markdown) ? 'board' : 'lead';

@@ -1740,7 +1740,8 @@ effect is one order to the round runner (Loops, through `board.work-dispatch`'s 
   handed a task. `on` does both. Each step up is held for the owner. `work.roundsAtOnce` (2) is how many tasks have rounds at once on the machine;
   a run started by hand counts and is never refused for it, and raising the number is held for the owner.
 - **What it needs** (`rounds-start.ts`, one pure rule read by the plan and again right before the start): the owner's OWN yes to this version, given
-  after the switch went on (`state/board/rounds-switch.json`), from a device that may start ferrets (the event in its history is the proof, and a yes given with the computer's own key proves nobody); no open
+  after the switch went on (`state/board/rounds-switch.json`), from a device that may start ferrets (the event in its history is the proof, and a yes given with the computer's own key proves nobody). A yes from any other
+  device counts once the owner moves the task into work from one that may; until then its ferret starts the rounds. Also: no open
   question about the task, the agenda items that link it included; nothing it waits for, no block and no deadline that is over; no helper on it; a lead; and no earlier rounds of this version. A plan with `## Repeats` is a loop's lasting task and never starts. What cannot
   be read holds a start back. `fy board plan` says for each task why it waits.
 - **Places and money.** A start takes the places of its builder and its reviewers together, and counts against the day's limit for each of them, or it
