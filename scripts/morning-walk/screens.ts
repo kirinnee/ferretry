@@ -8291,6 +8291,40 @@ async function s73(rig: Rig, w: World): Promise<void> {
         await sleep(6000);
         say(`[${p.tag}] after a newer spec version, item still open`, await bodyText(p));
         await shot('3-newer-version-while-open');
+        if (process.env.MW_S73_APPROVE === '1') {
+          // the yes to words he has not read: version 2 came while he reads version 1, and he presses Approve version 1
+          const specTab = p.page.getByRole('tab', { name: /^Spec/u }).first();
+          await specTab.click({ timeout: 3000 }).catch(() => undefined);
+          await sleep(1500);
+          const approve = p.page.getByRole('button', { name: /^Approve version/u });
+          api.seen(
+            `[${p.tag}] buttons named Approve version…: ${await approve
+              .allInnerTexts()
+              .then(a => a.join(' | '))
+              .catch(() => '?')}`,
+          );
+          const first = approve.first();
+          await first.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => undefined);
+          await shot('4-before-pressing-approve');
+          const pressed = await first.click({ timeout: 4000 }).then(
+            () => true,
+            () => false,
+          );
+          api.seen(`[${p.tag}] pressed the first 'Approve version…' button: ${pressed ? 'yes' : 'no (not clickable)'}`);
+          await sleep(6000);
+          say(`[${p.tag}] page after the press`, await bodyText(p));
+          await shot('5-after-pressing-approve');
+          await run(['task', 'show', id]);
+          const hist = await run(['task', 'show', id, '--yaml']);
+          say(
+            'task as yaml (stage, spec version, approved)',
+            hist.text
+              .split('\n')
+              .filter(l => /stage|lane|spec|approv|version|work/iu.test(l))
+              .join(' | '),
+          );
+          return;
+        }
       }
       say('task as the board shows it', board.text);
     },
