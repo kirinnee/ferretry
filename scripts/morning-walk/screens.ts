@@ -9576,12 +9576,27 @@ async function s94(rig: Rig, w: World): Promise<void> {
       say('security page', content(await bodyText(p)));
       api.seen(`security buttons: ${(await buttons()).slice(0, 400)}`);
       api.picture(await rig.shot(p, 'S94-security-w1280'));
-      // turn "Ask again for each change" on
-      const askOn = p.page.locator('[role="radio"], button').filter({ hasText: /^On$/ }).first();
-      api.seen(`"On" controls found: ${String(await askOn.count())}`);
-      await askOn.click({ timeout: 5000 }).catch(() => undefined);
-      await sleep(3000);
-      say('after pressing On', content(await bodyText(p)).slice(-500));
+      // 22 (first half): add a passkey with the rig's virtual authenticator, then turn "Ask again for each change" on
+      const addPk = p.page.getByRole('button', { name: /^add a passkey$/i }).first();
+      if ((await addPk.count()) > 0) {
+        await addPk.click({ timeout: 5000 }).catch(() => undefined);
+        await sleep(7000);
+        say('after Add a passkey', content(await bodyText(p)).slice(0, 600));
+        row(
+          '22a',
+          `pressed "Add a passkey" (virtual authenticator): ${content(await bodyText(p)).slice(content(await bodyText(p)).indexOf('PASSKEYS ON'), content(await bodyText(p)).indexOf('PASSKEYS ON') + 220)}`,
+        );
+        api.picture(await rig.shot(p, 'S94-passkey-added-w1280'));
+      } else row('22a', 'NOT PRESSED: no "Add a passkey" button');
+      const askSw = p.page.getByRole('switch', { name: /ask again for each change/i }).first();
+      const askWas = await askSw.isChecked().catch(() => undefined);
+      await askSw.click({ timeout: 5000 }).catch(() => undefined);
+      await sleep(5000);
+      row(
+        '67',
+        `pressed the "Ask again for each change" switch (was ${String(askWas)}): now ${String(await askSw.isChecked().catch(() => '?'))}; dialogs: ${String(await p.page.getByRole('dialog').count())}`,
+      );
+      api.picture(await rig.shot(p, 'S94-ask-again-switch-w1280'));
       // a change that needs the step-up: Warden save
       await go(p, m, 'settings/warden/warden', 4500);
       const move = p.page.getByRole('checkbox', { name: /^Warden on$/i }).first();
