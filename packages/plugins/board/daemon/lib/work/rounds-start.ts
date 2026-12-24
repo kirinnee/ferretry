@@ -44,6 +44,17 @@ export type RoundsStart =
 
 const no = (why: string): { readonly start: false; readonly why: string } => ({ start: false, why });
 
+/** The yes to one version of the plan, as the task's history tells it. */
+const yesTo = (task: Pick<Task, 'history'>, version: number) =>
+  task.history.filter(event => event.type === 'spec-approved').findLast(event => event.version === version);
+
+/** Whether the plan that stands was approved by the owner from a device that may not start ferrets, or is not known to. */
+export const limitedYes = (task: Pick<Task, 'history'> & Pick<WorkTask, 'work'>): boolean => {
+  const { spec } = task.work;
+  const actor = spec === undefined ? undefined : yesTo(task, spec.version)?.actor;
+  return actor?.kind === 'owner' && actor.via === 'limited-device';
+};
+
 /** The version of the spec that has the owner's own yes and when it was given, or why there is none. The event is the proof, never the summary beside the spec. */
 export const ownersYes = (
   task: Pick<Task, 'history'> & Pick<WorkTask, 'work'>,
@@ -52,9 +63,7 @@ export const ownersYes = (
   | { readonly start: false; readonly why: string } => {
   const spec = task.work.spec;
   if (spec?.approved === undefined) return no('its plan has no yes yet');
-  const said = task.history
-    .filter(event => event.type === 'spec-approved')
-    .findLast(event => event.version === spec.version);
+  const said = yesTo(task, spec.version);
   if (said === undefined) return no('nothing records who approved this version of its plan');
   if (spec.approved.via !== 'owner' || said.via !== 'owner' || said.actor.kind !== 'owner')
     return no('its plan was not approved by the owner');

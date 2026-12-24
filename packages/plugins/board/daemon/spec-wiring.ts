@@ -18,7 +18,7 @@ import {
   isOwner,
 } from '@ferretry/core-asks/contract/v2';
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
-import { type BoardProjectId, formatTaskRef, type TaskId } from '../contract/index.ts';
+import { type BoardProjectId, formatTaskRef, type Task, type TaskId } from '../contract/index.ts';
 import {
   AUTONOMY_ASK,
   AUTONOMY_OWN,
@@ -36,6 +36,7 @@ import {
   type SpecEffects,
   type SpecTold,
 } from './lib/work/spec-service.ts';
+import type { GoesOn } from './lib/work/rounds-orders.ts';
 import type { WorkHost, WorkPorts } from './lib/work/stage-service.ts';
 
 /** What applying one answer came to, in the words `wiring.ts`'s apply hook speaks. */
@@ -49,8 +50,8 @@ export interface SpecWiringPorts {
     'raiseAgenda' | 'find' | 'close' | 'topicFields' | 'setTopicAutonomy' | 'standingTopic'
   > &
     Partial<Pick<AsksApiV2, 'tell'>>;
-  /** Whether the board itself starts approved work (`work.dispatch` is on): the lead is then not asked to do what a helper is started for. */
-  readonly dispatching?: () => boolean;
+  /** Whether the board itself starts THIS task on this yes: its lead is then not asked to do what is started without it. Absent: the lead goes on. */
+  readonly goesOn?: (task: Task) => GoesOn;
   /** A note on a task by the board, once per `requestId`: where the owner's word is written when no lead can be told. */
   readonly note?: (task: TaskId, text: string, requestId: string) => Promise<void>;
   /** A project's name, for the title of its standing approvals topic (its id when none is known). */
@@ -83,8 +84,12 @@ const sendIdOf = (told: SpecTold): string => {
     : `spec-answer-${answered[1]}`;
 };
 
+/** Why a yes starts nothing: without it the lead would wait for a start that never comes. */
+const NOT_BY_ITSELF =
+  'from a device that may not start ferrets, or without the passkey this computer asks for each time: it does not start by itself';
+
 /** What the task's lead is told, in one or two plain sentences. */
-const leadLine = (told: SpecTold, boardStarts: boolean): string => {
+const leadLine = (told: SpecTold, goesOn: GoesOn): string => {
   const ref = formatTaskRef({ id: told.task.id });
   const plan = `the spec of ${ref} (version ${String(told.version)})`;
   if (told.verb === 'approve') {
@@ -92,13 +97,14 @@ const leadLine = (told: SpecTold, boardStarts: boolean): string => {
     const blocked = told.waitsFor !== undefined;
     const waitsFor = (told.waitsFor ?? []).map(each => formatTaskRef(each)).join(', ');
     const waiting = waitsFor === '' ? 'something else' : waitsFor;
-    if (boardStarts)
+    if (goesOn === 'board')
       return blocked
         ? `The owner approved ${plan}: it still waits for ${waiting}, and the board starts it when it is free.`
         : `The owner approved ${plan}: the board starts it.`;
-    return blocked
-      ? `The owner approved ${plan}: it still waits for ${waiting}; go on when it is free.`
-      : `The owner approved ${plan}: go on with it.`;
+    const next = blocked ? `it still waits for ${waiting}; go on when it is free.` : 'go on with it.';
+    return goesOn === 'held'
+      ? `The owner approved ${plan} ${NOT_BY_ITSELF}; ${next}`
+      : `The owner approved ${plan}: ${next}`;
   }
   if (told.verb === 'park') return `The owner parked ${ref} for now: do not go on with it until the owner asks for it.`;
   const words = (told.words ?? '').trim();
@@ -115,7 +121,7 @@ export function specWiring(wiring: SpecWiringPorts) {
    * or an Asks that cannot tell, is never silent: the word is noted on the task, where the page already says to write the lead a line.
    */
   const told = async (event: SpecTold): Promise<void> => {
-    const line = leadLine(event, wiring.dispatching?.() === true);
+    const line = leadLine(event, wiring.goesOn?.(event.task) ?? 'lead');
     const lead = event.task.owner;
     const tell = wiring.asks.tell;
     if (tell === undefined || !FerretIdSchema.safeParse(lead).success) {

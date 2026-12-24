@@ -13,7 +13,7 @@ import {
   type WorkBlock,
   workSpecOf,
 } from '../../../contract/index.ts';
-import { ROUNDS_START_BY_THEMSELVES } from '../../../daemon/lib/work/rounds-orders.ts';
+import { whoGoesOn, ROUNDS_START_BY_THEMSELVES } from '../../../daemon/lib/work/rounds-orders.ts';
 import { workPlanner } from '../../../daemon/work-wiring.ts';
 import { child, clock, disposeRigs, roster, stored, top, world } from '../../support/work-dispatch-world.ts';
 
@@ -551,5 +551,37 @@ describe('a lead that is stopped', () => {
     await w.planner.tick();
     expect(w.ferrets.calls.resumes).toEqual(['lead']);
     expect(w.started()).toEqual(['F2']);
+  });
+});
+
+describe('who goes on after a yes', () => {
+  const by = (task: Task, via: string): Task => ({
+    ...task,
+    history: task.history.map(each =>
+      each.type === 'spec-approved' ? { ...each, actor: { kind: 'owner', via } } : each,
+    ) as never,
+  });
+
+  test('the board only when it does so on this very yes; else its ferret', () => {
+    const task = approved('F2');
+    // the code keeps it off: its ferret goes on, whatever the settings say about rounds
+    expect(whoGoesOn(task, 'rounds')).toBe('lead');
+    expect(whoGoesOn(task, 'on')).toBe('board');
+    expect(whoGoesOn(task, 'rounds', true)).toBe('board');
+    expect(whoGoesOn(task, 'off', true)).toBe('lead');
+    for (const mode of ['rounds', 'on'] as const) expect(whoGoesOn(by(task, 'admin-token'), mode, true)).toBe('lead');
+    expect(whoGoesOn(child('F3'), 'rounds', true)).toBe('lead');
+    expect(whoGoesOn(child('F3'), 'on', true)).toBe('board');
+  });
+
+  test('a yes that starts nothing is held, and only where the board would have started it', () => {
+    const task = by(approved('F2'), 'limited-device');
+    expect(whoGoesOn(task, 'on')).toBe('held');
+    expect(whoGoesOn(task, 'rounds', true)).toBe('held');
+    expect(whoGoesOn(task, 'rounds')).toBe('lead');
+    expect(whoGoesOn(task, 'off', true)).toBe('lead');
+    const other = by(approved('F4', { kind: 'act' }), 'limited-device');
+    expect(whoGoesOn(other, 'on', true)).toBe('held');
+    expect(whoGoesOn(other, 'rounds', true)).toBe('lead');
   });
 });

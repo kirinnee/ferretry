@@ -9,6 +9,7 @@ import {
   RoundsAnswerSchema,
   type RoundsOrder,
   type RoundsAnswer,
+  saysRepeats,
   type Task,
   type TaskId,
   type WorkIntent,
@@ -16,15 +17,36 @@ import {
 } from '../../../contract/index.ts';
 import { type LeadResume, resumeRefused } from './lead-resume.ts';
 import type { RoundsLook } from './rounds-plan.ts';
-import { roundsKeyOf, roundsStart } from './rounds-start.ts';
+import { limitedYes, ownersYes, roundsKeyOf, roundsStart } from './rounds-start.ts';
 import { afterBegin, lookLater, type RoundsStep, roundsStep } from './rounds-step.ts';
-import type { WorkTask } from './to-scheduler.ts';
+import { isWorkTask, type WorkTask } from './to-scheduler.ts';
 
 /**
  * WHETHER THE BOARD MAY START ROUNDS BY ITSELF AT ALL. Off in the code, on purpose: no setting, no variable and no button turns it on. It becomes
  * `true` in a change of its own once the money limit of a run stands and was seen to stop one.
  */
 export const ROUNDS_START_BY_THEMSELVES: boolean = false;
+
+/** Who goes on with a task the owner just approved. `held`: the lead, because this yes starts nothing by itself although the settings would. */
+export type GoesOn = 'board' | 'lead' | 'held';
+
+/**
+ * Whether the board starts this approved task itself, so that its lead is not told to: two starts for one yes, or none. While the code keeps rounds
+ * from starting by themselves, `rounds` starts nothing and the lead goes on as before.
+ */
+export const whoGoesOn = (
+  task: Task,
+  dispatch: 'off' | 'rounds' | 'on',
+  allowed: boolean = ROUNDS_START_BY_THEMSELVES,
+): GoesOn => {
+  if (dispatch === 'off' || !isWorkTask(task)) return 'lead';
+  const byRounds = allowed && task.work.kind === 'make';
+  if (!byRounds && dispatch !== 'on') return 'lead';
+  if (limitedYes(task)) return 'held';
+  if (!byRounds) return 'board';
+  const markdown = task.work.spec?.markdown;
+  return ownersYes(task).start && markdown !== undefined && !saysRepeats(markdown) ? 'board' : 'lead';
+};
 
 export interface RoundsLead {
   readonly ferret: string;

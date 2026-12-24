@@ -1752,6 +1752,8 @@ effect is one order to the round runner (Loops, through `board.work-dispatch`'s 
 - **A stopped lead** (`lead-resume.ts`) is resumed, the same ferret, once for each yes, when it finished (`fy signal done`), crashed, or another ferret, the daemon or a restart ended it: the
   ordinary case, and nobody is asked. Out of its
   login's budget or signed out: it waits. Stopped by the owner, by the Warden or by nobody knows whom, left in its own terminal, or not resumable: ONE question, never a new ferret.
+- **Who tells the lead.** The words after a yes say the board starts the rounds only when it does so on this very yes (`whoGoesOn`); otherwise the lead
+  is told to go on, as before. After a yes from a device that may not start ferrets it is told that too, so it waits for no start that never comes.
 
 **Declared gaps.** In `rounds` mode a task that fails at its deadline does not stop its rounds (in `on` it does). In `on`, rounds take their places before
 helpers whatever the priority. The Warden's reason for a stop is not readable here, so a Warden stop is always asked about.

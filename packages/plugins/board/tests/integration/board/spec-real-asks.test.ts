@@ -98,7 +98,7 @@ const rigged = async (
     waitsOn?: readonly TaskId[];
     done?: boolean;
   }[],
-  options: { readonly dispatching?: boolean; readonly tellFails?: { left: number } } = {},
+  options: { readonly goesOn?: 'board' | 'lead' | 'held'; readonly tellFails?: { left: number } } = {},
 ) => {
   const made = await topics.createTopic(
     'asks',
@@ -140,7 +140,7 @@ const rigged = async (
     } as never,
     host: world.board,
     asks: view,
-    dispatching: () => options.dispatching === true,
+    goesOn: () => options.goesOn ?? 'lead',
     note: async (task, text, requestId) => void notes.push({ task, text, requestId }),
   });
   const applied = (outcome: Awaited<ReturnType<typeof wiring.apply>>): FeedOutcome =>
@@ -736,7 +736,7 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
   });
 
   test('a replay whose words changed meanwhile (the dispatch switch turned) is "already told", not "try again": one line, and the next answer goes through', async () => {
-    const options = { dispatching: false };
+    const options: { goesOn: 'board' | 'lead' } = { goesOn: 'lead' };
     // One rig for both tasks: the hook Asks calls is the one the last wiring registered.
     const set = await rigged(
       [
@@ -751,7 +751,7 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     await set.drain();
     expect(await toldAbout(id(78))).toHaveLength(1);
     // The board dies before the feed's cursor moved, the switch is turned, and the same answer comes again: the same send id, other words.
-    options.dispatching = true;
+    options.goesOn = 'board';
     const row = (await boardView().answers({})).rows.find(each => each.raiseKey === 'board.spec:F78:v1');
     expect(await set.wiring.apply(entryOfKey(row?.raiseKey ?? ''), row as never, true)).toBe('applied');
     expect(await toldAbout(id(78))).toHaveLength(1);
@@ -781,11 +781,20 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
   });
 
   test('with the board’s own dispatch on, the lead is told the board starts it, not to do the work', async () => {
-    const { reply, drain, agenda } = await raised(id(69), 'lead-69', { dispatching: true });
+    const { reply, drain, agenda } = await raised(id(69), 'lead-69', { goesOn: 'board' });
     await reply(agenda, 'approve');
     await drain();
     expect((await toldAbout(id(69))).map(line => line.text)).toEqual([
       'The owner approved the spec of &F69 (version 1): the board starts it.',
+    ]);
+  });
+
+  test('a yes that starts nothing: the lead is told so, and waits for no start that never comes', async () => {
+    const { reply, drain, agenda } = await raised(id(98), 'lead-98', { goesOn: 'held' });
+    await reply(agenda, 'approve');
+    await drain();
+    expect((await toldAbout(id(98))).map(line => line.text)).toEqual([
+      'The owner approved the spec of &F98 (version 1) from a device that may not start ferrets, or without the passkey this computer asks for each time: it does not start by itself; go on with it.',
     ]);
   });
 
