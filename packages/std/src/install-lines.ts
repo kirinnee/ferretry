@@ -46,13 +46,24 @@ const repoUrl = (tag: string | undefined): string =>
   releaseVersionOfTag(tag) === undefined
     ? 'https://github.com/kirinnee/ferretry/tree/rebuild/preview'
     : 'https://github.com/kirinnee/ferretry';
+/**
+ * The Quick start of `rebuild/preview` still gives version 4 lines, so a preview build links its own part of the file:
+ * the heading "Test builds (the rolling 5.0 preview)" (the script build stands there, the Nix part follows below).
+ */
+const PREVIEW_INSTALLATION_ANCHOR = 'test-builds-the-rolling-50-preview';
 const installationUrl = (tag: string | undefined): string =>
-  `https://github.com/kirinnee/ferretry/blob/${releaseVersionOfTag(tag) === undefined ? 'rebuild/preview' : 'main'}/INSTALLATION.md`;
+  releaseVersionOfTag(tag) === undefined
+    ? `https://github.com/kirinnee/ferretry/blob/rebuild/preview/INSTALLATION.md#${PREVIEW_INSTALLATION_ANCHOR}`
+    : 'https://github.com/kirinnee/ferretry/blob/main/INSTALLATION.md';
+
+/** What the page says before the INSTALLATION.md link: a preview build points at its own part, not at "every option". */
+const optionsLead = (tag: string | undefined): string =>
+  releaseVersionOfTag(tag) === undefined ? "The preview's options are in" : 'Every option is in';
 
 /** What the Nix tab says about updating: true for the line that is shown (docs/updating.md, "the rolling preview"). */
 const nixNote = (tag: string | undefined): string =>
   releaseVersionOfTag(tag) === undefined
-    ? 'This install follows a branch, so fy update does not see new commits: run the install line again to take a newer one. To go back, run nix profile rollback, then fy daemon restart.'
+    ? `To take a newer build, run nix profile upgrade --refresh ${nixPackage(tag)}, then fy daemon restart. To go back, run nix profile rollback, then fy daemon restart.`
     : 'Updates with fy update, no config to edit.';
 
 /** The lines the static get-started page stamps in. */
@@ -85,6 +96,7 @@ export const stampGetStarted = (page: string, version: string, tag: string | und
     .replaceAll('%FY_NIX_INPUT%', nixFlake(tag))
     .replaceAll('%FY_NIX_PACKAGE%', nixPackage(tag))
     .replaceAll('%FY_NIX_NOTE%', nixNote(tag))
+    .replaceAll('%FY_OPTIONS_LEAD%', optionsLead(tag))
     .replaceAll('%FY_INSTALLATION_URL%', installationUrl(tag))
     .replaceAll('%FY_REPO_URL%', repoUrl(tag))
     .replaceAll('%FY_BREW_NOTE%', lines.brewNote)

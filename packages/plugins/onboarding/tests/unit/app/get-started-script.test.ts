@@ -160,7 +160,9 @@ describe('the stamped page', () => {
       expect(href).not.toMatch(/^https:\/\/github\.com\/kirinnee\/ferretry$/u);
       expect(href).not.toContain('releases/latest');
     }
-    expect(hrefs).toContain('https://github.com/kirinnee/ferretry/blob/rebuild/preview/INSTALLATION.md');
+    expect(hrefs).toContain(
+      'https://github.com/kirinnee/ferretry/blob/rebuild/preview/INSTALLATION.md#test-builds-the-rolling-50-preview',
+    );
     expect(hrefs).toContain('https://github.com/kirinnee/ferretry/tree/rebuild/preview');
     expect(preview).not.toContain('Updates with <code>fy update</code>');
     expect(preview).toContain('nix profile rollback');
@@ -169,6 +171,48 @@ describe('the stamped page', () => {
     const release = [...page.matchAll(/href="([^"]*)"/gu)].map(match => match[1] ?? '');
     expect(release).toContain('https://github.com/kirinnee/ferretry/blob/main/INSTALLATION.md');
     expect(page).toContain('Updates with fy update, no config to edit.');
+  });
+
+  /** GitHub's anchor for a heading: lower case, punctuation dropped, spaces to hyphens. */
+  const slug = (heading: string): string =>
+    heading
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N} _-]/gu, '')
+      .replaceAll(' ', '-');
+
+  it('links a preview page to the preview part of INSTALLATION.md, a heading that stands there, with no version 4 line below it', () => {
+    const preview = stampGetStarted(source, '5.0.0', undefined);
+    const link = [...preview.matchAll(/href="([^"]*INSTALLATION\.md[^"]*)"/gu)].map(match => match[1] ?? '');
+    expect(link).toHaveLength(1);
+    const anchor = (link[0] ?? '').split('#')[1] ?? '';
+    expect(anchor).not.toBe('');
+    const doc = readFileSync(join(pluginDir, '../../../INSTALLATION.md'), 'utf8').split('\n');
+    const start = doc.findIndex(line => /^#{2,3} /u.test(line) && slug(line.replace(/^#+ /u, '')) === anchor);
+    expect(start).toBeGreaterThan(-1); // a renamed heading turns this red
+    const end = doc.findIndex((line, index) => index > start && line === '## Daemon credential');
+    expect(end).toBeGreaterThan(start);
+    const section = doc.slice(start, end).join('\n');
+    expect(section).not.toContain('releases/latest');
+    expect(section).not.toContain('brew install');
+    expect(section).not.toMatch(/github:kirinnee\/ferretry(?![\w/])/u);
+    // A release build links the plain file, and says every option is there; a preview says what is true.
+    expect(preview).toContain("The preview's options are in");
+    expect(preview).not.toContain('Every option is in');
+    expect(page).toContain('Every option is in');
+    expect(page).toContain('blob/main/INSTALLATION.md"');
+  });
+
+  it('tells a preview Nix reader the measured way to update and to go back, and nothing about fy update', () => {
+    const preview = stampGetStarted(source, '5.0.0', undefined);
+    const note = /<p class="note">(To take a newer build[^<]*)<\/p>/u.exec(preview)?.[1] ?? '';
+    expect(note).toContain('nix profile upgrade --refresh v5, then fy daemon restart');
+    expect(note).toContain('nix profile rollback, then fy daemon restart');
+    expect(note).not.toContain('install line again');
+    expect(note).not.toContain('fy update');
+    // The entry name in the note is the attribute of the install line.
+    const entry = /nix profile install \S+#(\w+)/u.exec(commands(preview).join('\n'))?.[1] ?? '';
+    expect(entry).not.toBe('');
+    expect(note).toContain(`--refresh ${entry},`);
   });
 
   it('keeps the plain flake and the default package in a release build', () => {
