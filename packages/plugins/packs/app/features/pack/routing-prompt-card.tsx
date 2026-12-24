@@ -243,8 +243,8 @@ export function RoutingPromptCard({
           Ferrets use this to pick which model runs each sub-task.
         </p>
         <p className="m-0 mt-1 px-1 text-meta leading-base text-faint">
-          The asking ferret reads it in its system prompt; Jev reads it when Jev decides. Models are tried in the order
-          it names them.
+          The asking ferret reads it in its system prompt; Jev reads it once Jev is connected. `fy recommend` lists the
+          ready models, the ones it names first.
         </p>
       </div>
       {nudge ? (
