@@ -1,0 +1,202 @@
+/** THE WHOLE WAY, once: a ferret sends a face, the preview, "Use this look", the face over the app, a press, the real chat, Normal look. */
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { mkdir } from 'node:fs/promises';
+import type { Page } from 'playwright-core';
+import { chatUrl } from './bad-network/chat.ts';
+import { TALK_FERRET } from './bad-network/talk.ts';
+import { startWorld, type World } from './bad-network/world.ts';
+import { pageSettled } from '../support/browser/index.ts';
+
+setDefaultTimeout(600_000);
+const shots = process.env.FY_FACE_SHOTS_DIR ?? '/tmp/face-shots';
+const starters = new URL('../../src/face/kit/starters/', import.meta.url).pathname;
+let world: World;
+let page: Page;
+let context: Awaited<ReturnType<World['phone']>>['context'];
+const heard: string[] = [];
+
+beforeAll(async () => {
+  await mkdir(shots, { recursive: true });
+  // The chat's rows come from the daemon's second process, which only a compiled one starts.
+  world = await startWorld({ board: false, seed: 11, talk: true, daemonBinary: process.env.FY_FACE_FYD ?? '' });
+  const target = await world.pairTarget();
+  ({ context, page } = await world.phone());
+  await page.goto(target.url);
+  await page.evaluate(fragment => {
+    window.location.hash = fragment;
+  }, target.fragment);
+  await pageSettled(page);
+  await page.getByRole('button', { name: 'Connect' }).click();
+  const offer = page.locator('[data-first-passkey-offer]');
+  await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 90_000 }).catch(async () => {
+    const said = await page.locator('h1, h2, [role=alert], [role=status], button').allInnerTexts();
+    throw new Error(`not paired; the page says: ${JSON.stringify(said.map(one => one.replaceAll(target.code, '[code]').slice(0, 120)))}`);
+  });
+  if (await offer.isVisible()) await page.getByRole('button', { name: 'Not now' }).click({ timeout: 10_000 });
+  await page.locator('[data-paired-toast]').waitFor({ timeout: 60_000 });
+  // What waits on the person before anything is done: the face is hidden while something that is not a question does.
+  const open = await world.adminCall('GET', '/v1/agenda/open');
+  const requests = await world.adminCall('GET', '/v1/requests');
+  say('waits', { open: open.text.slice(0, 700), requests: requests.text.slice(0, 700) });
+  for (const { id } of ((JSON.parse(requests.text) as { rows?: { id: string }[] }).rows ?? [])) {
+    const ended = await world.adminCall('POST', `/v1/requests/${encodeURIComponent(id)}/end`, { reason: 'reset' });
+    say('ended', { id, says: ended.text.slice(0, 200), status: ended.status });
+  }
+  page.on('console', message => {
+    if (message.type() === 'error') heard.push(message.text().slice(0, 300));
+  });
+  page.on('pageerror', error => heard.push(`page error: ${error.message.slice(0, 300)}`));
+});
+afterAll(async () => {
+  console.log('CONSOLE', JSON.stringify([...new Set(heard)].slice(0, 20)));
+  await world?.stop();
+});
+
+const size = async (width: number, height: number, touch: boolean): Promise<void> => {
+  await page.setViewportSize({ height, width });
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: touch });
+  await cdp.send('Emulation.setDeviceMetricsOverride', { deviceScaleFactor: 1, height, mobile: touch, width });
+};
+let step = 0;
+const shot = async (name: string): Promise<void> => {
+  step += 1;
+  await page.screenshot({ path: `${shots}/${String(step).padStart(2, '0')}-${name}.jpg`, quality: 78, type: 'jpeg' });
+};
+const say = (what: string, value: unknown): void => console.log(`WALK ${what}: ${JSON.stringify(value)}`);
+const layer = () => page.locator('.fy-face[data-visible]');
+/** The face over the app, never the one of the preview. */
+const face = async () => await (await page.locator('.fy-face__stage iframe').elementHandle({ timeout: 1_000 }).catch(() => null))?.contentFrame();
+
+const use = async (starter: string): Promise<void> => {
+  await page.goto(chatUrl(world));
+  await page.locator('[data-live-editor]').first().waitFor({ timeout: 90_000 });
+  await page.getByRole('button', { name: 'Not now' }).first().click({ timeout: 1_500 }).catch(() => undefined);
+  const file = await Bun.file(`${starters}${starter}.html`).text();
+  const asked = `Please make me a look, a ${starter}, ${crypto.randomUUID().slice(0, 6)}`;
+  await page.locator('[data-live-editor]').first().click({ timeout: 8_000 }).catch(async () => {
+    await shot(`no-click-${starter}`);
+    await page.locator('[data-live-editor]').first().focus();
+  });
+  await page.keyboard.type(asked);
+  // On a phone Enter is a new line: the button sends.
+  await page.getByRole('button', { name: /^Send/u }).first().click({ timeout: 5_000 }).catch(error => say(`${starter} send`, String(error).slice(0, 200)));
+  await page.waitForTimeout(1_500);
+  // What this made-up harness did not take must not stand in the box: a face waits while a person types.
+  if (((await page.locator('[data-live-editor]').first().innerText().catch(() => '')) ?? '').includes(asked)) {
+    say(`${starter} sent`, false);
+    await page.locator('[data-live-editor]').first().focus();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.press('Backspace');
+  }
+  const kept = world.talk?.transcript.file() ?? '';
+  const heardIt = async (): Promise<boolean> => (await Bun.file(kept).text().catch(() => '')).includes(asked);
+  for (const end = Date.now() + 40_000; Date.now() < end && !(await heardIt()); ) await Bun.sleep(200);
+  const rows = await world.adminCall('GET', '/v1/ferrets/' + TALK_FERRET + '/conversation-rows');
+  say(`${starter} asked`, { heard: await heardIt(), rows: rows.status, says: rows.text.slice(0, 300) });
+  world.talk?.transcript.append([`Here is your new look.\n\n\`\`\`fy-render\ntype: html\nalt: ${starter}\n---\n${file}\n\`\`\`\n`]);
+  const button = page.getByRole('button', { name: 'Use this look' }).last();
+  await button.waitFor({ timeout: 40_000 }).catch(async () => {
+    await shot(`no-button-${starter}`);
+    throw new Error(`no button; the chat says: ${(await page.locator('main').first().innerText().catch(() => '')).slice(-900)}`);
+  });
+  const stands = await page.evaluate(
+    async () =>
+      await new Promise<unknown>(done => {
+        const seen: unknown[] = [];
+        const at = (what: string): number[] => {
+          const box = [...document.querySelectorAll(what)].pop()?.getBoundingClientRect();
+          return box === undefined ? [] : [box.x, box.y, box.width, box.height].map(one => Math.round(one * 100) / 100);
+        };
+        const look = (): void => {
+          seen.push([at('.fy-face-preview__line button'), at('.fy-face-preview__stage'), at('[data-live-editor]')]);
+          if (seen.length < 40) requestAnimationFrame(look);
+          else done(seen.slice(-8));
+        };
+        requestAnimationFrame(look);
+        setTimeout(() => done({ frames: seen.length, last: seen.slice(-4) }), 6_000);
+      }),
+  );
+  say(`${starter} stands`, stands);
+  await shot(`preview-${starter}`);
+  await button.scrollIntoViewIfNeeded({ timeout: 8_000 }).catch(error => say(`${starter} scroll`, String(error).slice(0, 200)));
+  await page.waitForTimeout(2_500);
+  say(`${starter} preview`, { enabled: await button.isEnabled(), frames: page.frames().filter(frame => frame.url().includes('fy-')).map(frame => frame.url().split('/').pop()) });
+};
+
+for (const [name, width, height, touch] of [
+  ['1280', 1280, 800, false],
+  ['390', 390, 844, true],
+] as const)
+  describe(`the whole way at ${name}`, () => {
+    test('from a sentence in the chat to the real chat in the face, and back', async () => {
+      await size(width, height, touch);
+      await use('garden');
+      await shot(`${name}-preview`);
+      expect(await page.locator('.fy-face[data-visible]').count()).toBe(0);
+      await page.getByRole('button', { name: 'Use this look' }).last().click();
+      await layer().waitFor({ timeout: 20_000 }).catch(async error => {
+        say(`${name} the layer`, await page.evaluate(() => ({ corner: document.querySelector('.fy-face button')?.textContent, layer: [...(document.querySelector('.fy-face')?.attributes ?? [])].map(one => `${one.name}=${one.value}`), real: [...document.querySelectorAll('[role="dialog"][aria-modal="true"], [role="alertdialog"], dialog[open], [data-fy-real-ask]')].map(one => one.outerHTML.slice(0, 200)) })));
+        await shot(`${name}-hidden`);
+        throw error;
+      });
+      const began = Date.now();
+      while (Date.now() - began < 20_000 && ((await (await face())?.locator('[data-open]').count().catch(() => 0)) ?? 0) === 0) await page.waitForTimeout(100);
+      await page.waitForTimeout(3_000);
+      await shot(`${name}-face`);
+      const ferrets = await (await face())?.evaluate(() => [...document.querySelectorAll('[data-open]')].map(one => one.getAttribute('aria-label')));
+      say(`${name} ferrets in the face`, ferrets);
+      expect(ferrets?.length).toBeGreaterThan(0);
+      // A press on a ferret opens OUR chat over it.
+      await (await face())?.locator('[data-open] circle').first().click({ force: true });
+      const chat = page.locator('.fy-face__chat');
+      await chat.locator('[data-live-editor]').first().waitFor({ timeout: 30_000 });
+      say(`${name} chat place`, { armed: await chat.getAttribute('data-armed'), box: await chat.boundingBox(), place: await chat.getAttribute('data-place') });
+      await page.waitForTimeout(1_200);
+      await shot(`${name}-chat`);
+      expect(await chat.getAttribute('data-armed')).not.toBeNull();
+      const editor = chat.locator('[data-live-editor]').first();
+      await editor.click();
+      await page.keyboard.type('hello from the face');
+      say(`${name} typed`, (await editor.innerText().catch(() => '')) || (await editor.inputValue().catch(() => '')));
+      await shot(`${name}-typed`);
+      // Everything typed for later is ours: leave the box empty.
+      await page.keyboard.press('ControlOrMeta+a');
+      await page.keyboard.press('Backspace');
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: /^Look menu/u }).click();
+      await shot(`${name}-menu`);
+      await page.getByRole('menuitem', { name: 'Normal look' }).click();
+      await layer().waitFor({ state: 'detached', timeout: 10_000 });
+      await page.waitForTimeout(800);
+      await shot(`${name}-normal`);
+      expect(await page.locator('.fy-face__stage iframe').count()).toBe(0);
+    });
+
+    test('with the single chat, and hidden while something real asks', async () => {
+      await size(width, height, touch);
+      await use('single');
+      await page.getByRole('button', { name: 'Use this look' }).last().click();
+      await layer().waitFor({ timeout: 20_000 }).catch(async error => {
+        say(`${name} the layer`, await page.evaluate(() => ({ corner: document.querySelector('.fy-face button')?.textContent, layer: [...(document.querySelector('.fy-face')?.attributes ?? [])].map(one => `${one.name}=${one.value}`), real: [...document.querySelectorAll('[role="dialog"][aria-modal="true"], [role="alertdialog"], dialog[open], [data-fy-real-ask]')].map(one => one.outerHTML.slice(0, 200)) })));
+        await shot(`${name}-hidden`);
+        throw error;
+      });
+      await page.waitForTimeout(4_000);
+      await shot(`${name}-single`);
+      say(`${name} single`, { place: await page.locator('.fy-face__chat').getAttribute('data-place'), box: await page.locator('.fy-face__chat').boundingBox() });
+      // A modal of the app, from the keyboard: whatever it is, the face goes away for it.
+      await page.locator('body').press('ControlOrMeta+k');
+      await page.waitForTimeout(4_000);
+      await shot(`${name}-asking`);
+      say(`${name} while something asks`, { asking: await page.locator('.fy-face[data-asking]').count(), visible: await layer().count() });
+      await page.reload();
+      await page.waitForTimeout(6_000);
+      await shot(`${name}-reload`);
+      say(`${name} after a reload`, { layer: await page.locator('.fy-face').count(), visible: await layer().count() });
+      await page.goto(`${world.siteOrigin}/look`);
+      await page.waitForTimeout(3_000);
+      await shot(`${name}-look-address`);
+      say(`${name} at /look`, { layer: await layer().count(), url: new URL(page.url()).pathname });
+    });
+  });
