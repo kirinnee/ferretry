@@ -5,13 +5,10 @@ import { lockKeeper } from '../../daemon/lib/lock-keeper.ts';
 type Status = ConfigFileStatus | 'throws';
 const GONE: Status = { state: 'absent', inEffect: false, sentences: [] };
 const VALID: Status = { state: 'valid', inEffect: true, sentences: [] };
+const HELD_NEW: Status = { state: 'held', inEffect: false, sentences: ['a new shell'] };
 
 /** The config service's account of each shell file, the state's locks by name, and what the keeper said. */
-function rig(
-  files: Record<string, Status>,
-  locks: readonly string[],
-  options: { listFails?: boolean; removeFails?: string } = {},
-) {
+function rig(files: Record<string, Status>, locks: readonly string[], options: { removeFails?: string } = {}) {
   const held = new Set(locks);
   const warned: string[] = [];
   const listeners: ((change: ConfigStateChange) => void)[] = [];
@@ -31,10 +28,6 @@ function rig(
       },
     },
     state: {
-      list: async () => {
-        if (options.listFails === true) throw new Error('no state');
-        return [...held];
-      },
       remove: async (_def, name) => {
         if (name === options.removeFails) throw new Error('cannot remove');
         held.delete(name ?? '');
@@ -42,126 +35,97 @@ function rig(
     },
     log: { warn: message => void warned.push(message) },
   });
-  return { keeper, held, warned, listeners, cancelled: () => cancelled };
+  const hear = (change: ConfigStateChange) => listeners[0]?.(change);
+  const settle = async () => await Bun.sleep(5);
+  return { keeper, held, warned, listeners, hear, settle, cancelled: () => cancelled };
 }
+const wentTo = (name: string, state: ConfigStateChange['state']): ConfigStateChange =>
+  ({ name, state, etag: 'x' }) as ConfigStateChange;
 
-describe('the rows of the review', () => {
-  test('a) a late delete: the file went, the watch is slow, the name was saved again and its new lock written: the new lock stays', async () => {
+describe('a shell lock goes only when the daemon SAW its file go', () => {
+  test('a file that goes to absent drops its lock', async () => {
+    const r = rig({ web: GONE }, ['web', 'other']);
+    r.keeper.watch();
+    r.hear(wentTo('web', 'absent'));
+    await r.settle();
+    expect([...r.held]).toEqual(['other']);
+  });
+
+  test('a late answer: the event says the file went, but it was saved again and locked since: the new lock stays', async () => {
     const files: Record<string, Status> = { x: GONE };
     const r = rig(files, ['x']);
     r.keeper.watch();
-    files.x = VALID; // saved again and locked before the keeper's turn
-    r.listeners[0]?.({ name: 'x', state: 'absent', etag: 'absent' });
-    await Bun.sleep(5);
+    files.x = VALID;
+    r.hear(wentTo('x', 'absent'));
+    await r.settle();
     expect([...r.held]).toEqual(['x']);
   });
 
-  test('b) removed while the daemon was off: no event ever comes, only the boot sweep sees it', async () => {
+  test('a lock that lies there with no file, and no move seen (a restart, a daemon that was off): it STAYS', async () => {
     const r = rig({ gone: GONE, there: VALID }, ['gone', 'there']);
-    expect(r.listeners).toHaveLength(0);
-    await r.keeper.sweep();
-    expect([...r.held]).toEqual(['there']);
-  });
-
-  test('c) a lock left from before beside a HELD add of the same name at boot: the lock goes, and after the Allow there is none to inherit', async () => {
-    const files: Record<string, Status> = { again: { state: 'held', inEffect: false, sentences: ['a new shell'] } };
-    const r = rig(files, ['again']);
-    await r.keeper.sweep();
-    expect([...r.held]).toEqual([]);
-    files.again = VALID; // the owner's Allow
     r.keeper.watch();
-    r.listeners[0]?.({ name: 'again', state: 'valid', etag: 'x' });
-    await Bun.sleep(5);
-    expect([...r.held]).toEqual([]);
+    await r.settle();
+    expect([...r.held].toSorted()).toEqual(['gone', 'there']);
   });
 
-  test('d) a removal the owner REFUSES: the file stays in effect through the wait and after it, and so does its lock', async () => {
+  test('a lock beside a file put there by hand that reads held (no yes on record yet): it stays, before and after the Allow', async () => {
+    const files: Record<string, Status> = { again: HELD_NEW };
+    const r = rig(files, ['again']);
+    r.keeper.watch();
+    r.hear(wentTo('again', 'held'));
+    await r.settle();
+    expect([...r.held]).toEqual(['again']);
+    files.again = VALID; // the owner's Allow
+    r.hear(wentTo('again', 'valid'));
+    await r.settle();
+    expect([...r.held]).toEqual(['again']);
+  });
+
+  test('a removal that is held keeps its lock, and one the owner REFUSES keeps it after the wait', async () => {
     const files: Record<string, Status> = { keep: { state: 'held', inEffect: true, sentences: ['removing'] } };
     const r = rig(files, ['keep']);
     r.keeper.watch();
-    r.listeners[0]?.({ name: 'keep', state: 'held', etag: 'x' });
-    await r.keeper.sweep();
+    r.hear(wentTo('keep', 'held'));
     files.keep = VALID; // refused: the file is as it was
-    r.listeners[0]?.({ name: 'keep', state: 'valid', etag: 'x' });
-    await Bun.sleep(5);
+    r.hear(wentTo('keep', 'valid'));
+    await r.settle();
     expect([...r.held]).toEqual(['keep']);
   });
 
-  test('e) damage drops nothing: a file that does not check, one that cannot be judged, locks that cannot be listed', async () => {
+  test('damage drops nothing: a file that does not check, a held one, one that cannot be judged', async () => {
     const r = rig(
       {
         'bad-first': { state: 'invalid', inEffect: false, sentences: ['bad yaml'] },
         'bad-later': { state: 'invalid', inEffect: true, sentences: ['bad yaml'] },
+        waiting: HELD_NEW,
         unreadable: 'throws',
       },
-      ['bad-first', 'bad-later', 'unreadable'],
+      ['bad-first', 'bad-later', 'waiting', 'unreadable'],
     );
-    await r.keeper.sweep();
-    expect([...r.held].toSorted()).toEqual(['bad-first', 'bad-later', 'unreadable']);
-    const none = rig({}, ['x'], { listFails: true });
-    await none.keeper.sweep();
-    expect([...none.held]).toEqual(['x']);
+    r.keeper.watch();
+    for (const name of ['bad-first', 'bad-later', 'waiting', 'unreadable']) r.hear(wentTo(name, 'absent'));
+    await r.settle();
+    expect([...r.held].toSorted()).toEqual(['bad-first', 'bad-later', 'unreadable', 'waiting']);
+    expect(r.warned).toEqual(['a shell lock was kept because its file could not be judged']);
   });
 
-  test('f) a config folder that is away at boot reads as held removals of files still in effect: every lock stays', async () => {
-    const held: Status = { state: 'held', inEffect: true, sentences: ['removing'] };
-    const r = rig({ a: held, b: held, c: held }, ['a', 'b', 'c']);
-    await r.keeper.sweep();
-    expect([...r.held].toSorted()).toEqual(['a', 'b', 'c']);
-  });
-});
-
-describe('a shell lock goes with its file', () => {
-  test('boot: a lock whose file is gone, or only a new save still waiting, is dropped; every file in effect keeps its lock', async () => {
-    const r = rig(
-      {
-        gone: GONE,
-        waiting: { state: 'held', inEffect: false, sentences: ['a new shell'] },
-        fine: VALID,
-        'held-remove': { state: 'held', inEffect: true, sentences: ['removing'] },
-        broken: { state: 'invalid', inEffect: true, sentences: ['bad yaml'] },
-        'never-checked': { state: 'invalid', inEffect: false, sentences: ['bad yaml'] },
-      },
-      ['gone', 'waiting', 'fine', 'held-remove', 'broken', 'never-checked', 'unlisted'],
-    );
-    await r.keeper.sweep();
-    // `unlisted` has no record at all: the config service knows it as absent, so its lock goes too.
-    expect([...r.held].toSorted()).toEqual(['broken', 'fine', 'held-remove', 'never-checked']);
-    expect(r.warned).toEqual([]);
+  test('a doubt keeps the lock and says so: a lock that cannot be removed', async () => {
+    const r = rig({ stuck: GONE, ok: GONE }, ['stuck', 'ok'], { removeFails: 'stuck' });
+    r.keeper.watch();
+    r.hear(wentTo('stuck', 'absent'));
+    r.hear(wentTo('ok', 'absent'));
+    await r.settle();
+    expect([...r.held]).toEqual(['stuck']);
+    expect(r.warned).toEqual(['a shell lock was kept because its file could not be judged']);
   });
 
-  test('a doubt keeps the lock and says so: a file that cannot be judged, a lock that cannot be removed, locks that cannot be listed', async () => {
-    const r = rig({ unreadable: 'throws', stuck: GONE, ok: GONE }, ['unreadable', 'stuck', 'ok'], {
-      removeFails: 'stuck',
-    });
-    await r.keeper.sweep();
-    expect([...r.held].toSorted()).toEqual(['stuck', 'unreadable']);
-    expect(r.warned).toEqual([
-      'a shell lock was kept because its file could not be judged',
-      'a shell lock was kept because its file could not be judged',
-    ]);
-    const none = rig({}, ['x'], { listFails: true });
-    await none.keeper.sweep();
-    expect([...none.held]).toEqual(['x']);
-    expect(none.warned).toEqual(['the shell locks could not be listed, so none was checked against its file']);
-  });
-
-  test('watching: a file that moves to gone drops its lock; one still in effect, or a move with no name, does not; it can stop listening', async () => {
-    const files: Record<string, Status> = { a: VALID, b: VALID };
-    const r = rig(files, ['a', 'b']);
+  test('a move with no name, or to any state but absent, is not looked at; and it can stop listening', async () => {
+    const r = rig({ a: GONE }, ['a']);
     const cancel = r.keeper.watch();
     expect(r.listeners).toHaveLength(1);
-    const hear = (change: ConfigStateChange) => r.listeners[0]?.(change);
-    hear({ state: 'valid', etag: 'x' });
-    hear({ name: 'a', state: 'valid', etag: 'x' });
-    // A late answer: the event says the file went, but it was saved again and locked since. The config is read AGAIN right before a lock
-    // goes, so the lock just written is not taken (and if it ever were, the shell says "not locked", never old content).
-    hear({ name: 'a', state: 'absent', etag: 'absent' });
-    await Bun.sleep(5);
-    expect([...r.held].toSorted()).toEqual(['a', 'b']);
-    files.b = GONE;
-    hear({ name: 'b', state: 'absent', etag: 'absent' });
-    await Bun.sleep(5);
+    r.hear({ state: 'absent', etag: 'x' } as ConfigStateChange);
+    r.hear(wentTo('a', 'valid'));
+    await r.settle();
     expect([...r.held]).toEqual(['a']);
     cancel();
     expect(r.cancelled()).toBe(1);
