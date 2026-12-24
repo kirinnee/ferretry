@@ -364,8 +364,10 @@ export function createShellsService(deps: ShellsDeps): ShellsService {
         );
       const before = await lockOfName(name);
       const moved = changedFrom(before, resolved.value.lock);
-      // A pinned source cannot move: a different hash means the address now names other bytes, so nothing is written.
-      if (moved !== undefined && !item.floating)
+      // A pinned source cannot move: another hash under the SAME file means the address now names other bytes, so nothing is written.
+      // A file that names something else than the lock (another revision, another nixpkgs) is an edit: its hash goes to the owner below.
+      const { approvedHash: _approved, ...content } = item;
+      if (moved !== undefined && !item.floating && before !== undefined && !lockBehind(content, before))
         return refuse(
           409,
           SHELL_CODES.hashChanged,

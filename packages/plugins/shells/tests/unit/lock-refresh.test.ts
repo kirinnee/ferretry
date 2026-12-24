@@ -286,6 +286,72 @@ describe('a relock the owner allowed (a floating shell) is made by itself', () =
   });
 });
 
+describe('the command a waiting shell names (relock) takes the owner on', () => {
+  const pinned = (rev: string) => ({ flake: `github:me/shells/${rev}#web`, floating: false, approvedHash: HASH_A });
+  const lockOfA = {
+    format: 1,
+    name: 'web',
+    source: { kind: 'flake', ref: `github:me/shells/${REV_A}#web`, rev: REV_A, narHash: HASH_A },
+    resolvedAt: '2026-12-23T17:12:00.000Z',
+    floating: false,
+  } as ShellLock;
+  const WAITS = { kind: 'behind', reason: 'waits-for-you', heals: false } as const;
+
+  test('a pinned flake edited to another revision: relock asks the owner for the new hash and makes the lock', async () => {
+    const h = shellsHarness();
+    h.nix.metadata.set(`github:me/shells/${REV_B}`, flakeFacts(REV_B, HASH_B));
+    await lockedWith(h, pinned(REV_B), lockOfA);
+    expect(await h.service.refreshLock('web')).toEqual(WAITS);
+    expect(await h.service.relock('web', { expectedHash: HASH_B } as never)).toMatchObject({
+      ok: true,
+      value: { name: 'web', changedFrom: HASH_A },
+    });
+    expect(h.tree.calls.map(call => call.op)).toEqual(['write']);
+    expect(h.tree.documents.get('shells/web')).toMatchObject({ approvedHash: HASH_B });
+    expect((await lockNow(h))?.source).toMatchObject({ rev: REV_B, narHash: HASH_B });
+    expect(await h.service.refreshLock('web')).toEqual({ kind: 'current' });
+  });
+
+  test('a package list moved to another nixpkgs: the same', async () => {
+    const h = shellsHarness();
+    const newer = { rev: REV_B, narHash: HASH_B };
+    await lockedWith(h, { ...packagesItem(['hello']), nixpkgs: newer }, packagesLock(['hello']));
+    expect(await h.service.refreshLock('web')).toEqual(WAITS);
+    expect(await h.service.relock('web', { expectedHash: HASH_B } as never)).toMatchObject({ ok: true });
+    expect((await lockNow(h))?.source).toMatchObject({ kind: 'packages', nixpkgs: newer });
+  });
+
+  test('held for the owner: nothing is locked until the Allow, and then the lock is made by itself', async () => {
+    const h = shellsHarness({ hold: ['the shell will execute other content'] });
+    h.nix.metadata.set(`github:me/shells/${REV_B}`, flakeFacts(REV_B, HASH_B));
+    await lockedWith(h, pinned(REV_B), lockOfA);
+    expect(await h.service.relock('web', { expectedHash: HASH_B } as never)).toMatchObject({
+      ok: true,
+      value: { held: ['the shell will execute other content'] },
+    });
+    expect(await lockNow(h)).toEqual(lockOfA);
+    expect(await h.service.refreshLock('web')).toEqual(WAITS);
+    const [asked] = h.tree.calls;
+    h.tree.documents.set('shells/web', Bun.YAML.parse(asked?.text ?? '')); // the owner's Allow puts exactly the held text in effect
+    expect(await h.service.refreshLock('web')).toEqual({ kind: 'made' });
+    expect((await lockNow(h))?.source).toMatchObject({ rev: REV_B, narHash: HASH_B });
+  });
+
+  test('the SAME revision that now names other bytes is still refused, whatever the approved hash says', async () => {
+    for (const approvedHash of [HASH_A, HASH_B]) {
+      const h = shellsHarness();
+      h.nix.metadata.set(`github:me/shells/${REV_A}`, flakeFacts(REV_A, HASH_B));
+      await lockedWith(h, { ...pinned(REV_A), approvedHash }, lockOfA);
+      expect(await h.service.relock('web', { expectedHash: HASH_B } as never)).toMatchObject({
+        ok: false,
+        refusal: { status: 409, sentence: expect.stringContaining('is pinned to') },
+      });
+      expect(await lockNow(h)).toEqual(lockOfA);
+      expect(h.tree.calls).toEqual([]);
+    }
+  });
+});
+
 describe('a failed build goes with its lock', () => {
   test('a shell that failed to build, removed and added again, shows no build nobody made', async () => {
     const h = shellsHarness();
