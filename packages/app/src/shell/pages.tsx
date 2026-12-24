@@ -12,7 +12,6 @@ import { AppearanceSettingsBody, DeviceSettingsBody } from './device-settings-pa
 import { Link } from './link.tsx';
 import { SettingsNav } from './settings-nav.tsx';
 import { SettingsLines, settingsViewOf, useReopenedPage } from './settings-back.tsx';
-import { useHeldTrue } from './settings-offline-line.tsx';
 import { PanelTitleContext } from '../compose/panel-title.ts';
 import {
   APPEARANCE_TAB,
@@ -215,12 +214,8 @@ export function DaemonSettingsPage({
   const shellEntry = SHELL_PAGES.find(entry => entry.page === shellPage);
   const active = choice.kind === 'tab' && !listOnly && shellPage === undefined ? choice.tab : undefined;
   // A machine page of an away machine: the shell's one line stands over it and no loader turns under the line (`shell.css`), once it has been away a moment: a machine still being connected to is not away yet.
-  const away = useHeldTrue(!online && active !== undefined && scopeOf(active) !== 'device');
-  const back = useReopenedPage(
-    active === undefined || scopeOf(active) === 'device' ? '' : `${daemon}/${active.plugin}/${active.id}`,
-    online,
-    away,
-  );
+  const back = useReopenedPage(daemon, active, online);
+  const { away } = back;
   // A tab the address NAMES (a click on its link, or a deep link) takes focus (a screen reader says its name) and the
   // page opens at ITS TOP: the panel sits beside the list now, so there is nothing to scroll past. A bare /settings
   // steals no focus, and a Back/Forward/reload whose scroll was saved is the scroll memory's to put back.
