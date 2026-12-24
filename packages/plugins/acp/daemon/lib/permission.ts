@@ -1,5 +1,5 @@
 import type { JsonValue } from '@ferretry/std';
-import type { RunnerRequestAnswer } from '@ferretry/core-ferrets/contract';
+import { hasHidden, type RunnerRequestAnswer } from '@ferretry/core-ferrets/contract';
 import type { PermissionParams } from '../../contract/index.ts';
 
 /**
@@ -8,6 +8,11 @@ import type { PermissionParams } from '../../contract/index.ts';
  * The agent offers options by kind. Only the one-time ones are ever put to a person: an `allow_always` or `reject_always`
  * would persist in the agent's own home, so it is neither offered nor ever chosen. A person's "deny" is the agent's
  * `reject_once`, or — when it offered none — a cancel of the request. Nothing here answers for a person.
+ *
+ * WHOLE OR ONLY DENY. A person may allow only what the card shows whole, exactly as it will run: the card's `what` is the whole input
+ * (up to its 500 characters, after masking), or there is NO allow row at all. Never "…" with Allow. A mask that hides a part (a
+ * secret) is no cut: it is said by the mask itself and Allow stays. An ACP ferret has no terminal, so a request that cannot be shown
+ * whole is only denied, with a sentence that says why and names no terminal (the runner writes it: it knows it has none).
  *
  * Pure and total: the request in, the held request out.
  */
@@ -27,6 +32,8 @@ export interface HeldRequest {
   readonly choices: readonly Choice[];
   /** The request as the permission card's wire reads it (`PermissionRequestSchema`). */
   readonly view: JsonValue;
+  /** The request could not be shown whole: it has no allow row, and an allow is refused here too. */
+  readonly denyOnly: boolean;
 }
 
 const ACTIONS: Readonly<Record<string, 'run' | 'read' | 'edit' | 'fetch' | 'use'>> = {
@@ -42,12 +49,245 @@ const ACTIONS: Readonly<Record<string, 'run' | 'read' | 'edit' | 'fetch' | 'use'
 
 const bounded = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
 
-/** What a tool is about, in one bounded line: its input as the agent sent it, masked by the caller's `mask`. */
-function whatOf(input: unknown, mask: (text: string) => string): string | undefined {
-  if (input === undefined || input === null) return undefined;
-  const text = typeof input === 'string' ? input : JSON.stringify(input);
-  const masked = mask(bounded(text, 500)).trim();
-  return masked === '' ? undefined : bounded(masked, 500);
+const WHAT_MAX = 500;
+const DETAIL_MAX = 300;
+const TITLE_MAX = 120;
+/** A field of an edit this short is SHOWN (`mode: replace`); a longer one is only named, with its length. */
+const SHORT_FIELD = 80;
+
+/** The two reasons a request cannot be shown whole, each with the sentence the card says (no terminal named). */
+const WHY = {
+  long: 'The whole request does not fit here, so it can only be denied. Ask the ferret to do it in smaller steps.',
+  hidden:
+    'The request holds a character that cannot be seen here, so it can only be denied. Ask the ferret to do it in plain text.',
+  unsaid: 'The program did not say what it wants to do, so it can only be denied.',
+} as const;
+type Why = keyof typeof WHY;
+
+/** A hidden character as text (`\u202E`), so a person sees what is there; every other character as it is. */
+const escaped = (text: string): string =>
+  [...text]
+    .map(char => {
+      if (!hasHidden(char)) return char;
+      const code = char.codePointAt(0) ?? 0;
+      const hex = code.toString(16).toUpperCase();
+      return code > 0xffff ? `\\u{${hex}}` : `\\u${hex.padStart(4, '0')}`;
+    })
+    .join('');
+
+/** Line breaks as text, so a path that holds one is read as one path. */
+const escapedBreaks = (text: string): string => text.replaceAll('\r', '\\r').replaceAll('\n', '\\n');
+
+/** What the card shows of a tool's input, and why it could not be whole when it could not. */
+interface Shown {
+  readonly what?: string;
+  readonly detail?: string;
+  readonly why?: Why;
+}
+
+/** A text as the card would show it: whole, or (when it holds a hidden character or is too long) only as much as can be told, with the reason. */
+function judged(masked: string, max: number): { readonly text: string; readonly why?: Why } {
+  if (hasHidden(masked)) return { text: bounded(escaped(masked), max), why: 'hidden' };
+  if (masked.length > max) return { text: bounded(masked, max), why: 'long' };
+  return { text: masked };
+}
+
+/** The kinds whose input is a path (and, often, a text): shown as the path, the short fields, and the length of the text. */
+const PATH_KINDS: ReadonlySet<string> = new Set(['read', 'edit', 'delete', 'move']);
+/** A key that names where: the one called `path` is shown bare, any other with its name (`from: …`). */
+const PLAIN_PATH_KEY = /^(path|paths|file|files|file_path|filePath|filepath|filename|uri|uris)$/iu;
+const PATH_KEY =
+  /^(path|paths|file|files|file_path|filePath|filepath|filename|uri|uris|source|destination|src|dest|dst|from|to|oldPath|newPath|old_path|new_path|target)$/iu;
+
+/** The fields that ARE the text of an edit (what it replaces, what it writes, a diff): named with their length, never shown, however short. */
+const TEXT_KEY =
+  /^(old|new|old_?string|new_?string|old_?text|new_?text|old_?content|new_?content|content|contents|text|diff|patch|replacement|body|data)$/iu;
+
+/**
+ * A path kind is the program's word. A field that is a command or an address (`command`, `url`, `shell_command`, `execArgs`) in its
+ * input means the request does more than its kind says: it is read as a tool USE, the whole input shown, the tool named.
+ */
+const TOOL_WORDS: ReadonlySet<string> = new Set(['command', 'cmd', 'args', 'script', 'shell', 'exec', 'url', 'env']);
+const wordsOf = (key: string): string[] =>
+  key
+    .replace(/([a-z0-9])([A-Z])/gu, '$1 $2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/u)
+    .filter(word => word !== '');
+/** How deep into an input the look for such a field goes; below it the input is not looked at any further and is read as a use. */
+const TOOL_FIELD_DEPTH = 4;
+/** Objects and lists inside the input are looked into too (`options: { command: 'x' }`); one nested deeper than the bound is read as a use, the safer reading. */
+function hasToolField(input: unknown, depth = 0): boolean {
+  if (depth > TOOL_FIELD_DEPTH) return true;
+  if (Array.isArray(input)) return input.some(item => hasToolField(item, depth + 1));
+  if (!isRecord(input)) return false;
+  return Object.entries(input).some(
+    ([key, inner]) => wordsOf(key).some(word => TOOL_WORDS.has(word)) || hasToolField(inner, depth + 1),
+  );
+}
+
+/** One field of an input as text, and whether it is short enough to be shown. */
+function fieldText(value: unknown): { readonly text: string; readonly short: boolean } {
+  const text = typeof value === 'string' ? value : (JSON.stringify(value) ?? String(value));
+  return { text, short: text.length <= SHORT_FIELD && !text.includes('\n') };
+}
+
+/** Said about a secret mask that took a part of a path: the person is told, never left to wonder. */
+const MASKED_PART = 'a part is hidden because it looks like a secret';
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/** The paths a request names OUTSIDE its raw input: ACP lets a program send them as `locations`, or as the path of a diff in `content`. */
+function toolPaths(toolCall: Readonly<Record<string, unknown>>): string[] {
+  const found: string[] = [];
+  const locations = toolCall['locations'];
+  if (Array.isArray(locations))
+    for (const location of locations)
+      if (isRecord(location) && typeof location['path'] === 'string' && location['path'] !== '')
+        found.push(location['path']);
+  const content = toolCall['content'];
+  if (Array.isArray(content))
+    for (const block of content)
+      if (isRecord(block) && block['type'] === 'diff' && typeof block['path'] === 'string' && block['path'] !== '')
+        found.push(block['path']);
+  return found;
+}
+
+const chars = (value: unknown): number => (typeof value === 'string' ? value.length : 0);
+
+/** What a request sends in `content` besides the input: named with its size and never shown, so nothing is silent. */
+function alsoSent(toolCall: Readonly<Record<string, unknown>>, withPlaces: boolean): string | undefined {
+  const content = toolCall['content'];
+  const parts: string[] = [];
+  // For a path kind the places ARE the paths of the request; on any other kind they are something else it says, so they are named.
+  if (withPlaces) {
+    const places = placesOf(toolCall);
+    if (places.length > 0) parts.push(`locations ${places.join(', ')}`);
+  }
+  if (Array.isArray(content))
+    for (const block of content) {
+      if (!isRecord(block)) parts.push('something (not shown)');
+      else if (block['type'] === 'diff')
+        parts.push(
+          `a diff of ${escapedBreaks(String(block['path'] ?? 'a file'))} (old ${chars(block['oldText'])}, new ${chars(block['newText'])} characters) (not shown)`,
+        );
+      else if (block['type'] === 'terminal') parts.push('a terminal (not shown)');
+      else {
+        const inner = block['content'];
+        if (block['type'] === 'content' && isRecord(inner) && inner['type'] === 'text')
+          parts.push(`a text of ${chars(inner['text'])} characters (not shown)`);
+        else parts.push(`something of type ${escapedBreaks(String(block['type'] ?? 'unknown'))} (not shown)`);
+      }
+    }
+  return parts.length === 0 ? undefined : `also sent: ${parts.join('; ')}`;
+}
+
+/** The places `locations` names, each with its line when it gives one, line breaks written out. */
+function placesOf(toolCall: Readonly<Record<string, unknown>>): string[] {
+  const locations = toolCall['locations'];
+  if (!Array.isArray(locations)) return [];
+  const places: string[] = [];
+  for (const location of locations)
+    if (isRecord(location) && typeof location['path'] === 'string' && location['path'] !== '')
+      places.push(
+        escapedBreaks(location['path']) + (typeof location['line'] === 'number' ? ` line ${location['line']}` : ''),
+      );
+  return places;
+}
+
+/**
+ * A path-kind request: the path(s) whole in `what` (from the input, `locations`, or a diff); every other SHORT field shown beside them
+ * (`mode: replace, line: 12`); a text (old, new, content, a diff) named with its length; what else was sent named too. No path found,
+ * or a long field nobody knows (it could hold anything), is NOT whole.
+ */
+function pathShown(
+  input: unknown,
+  extraPaths: readonly string[],
+  tool: string,
+  also: string | undefined,
+  mask: (text: string) => string,
+): Shown {
+  const paths: string[] = [];
+  const shortFields: string[] = [];
+  const longFields: string[] = [];
+  let unknownLong = false;
+  if (typeof input === 'string') {
+    if (input.trim() !== '') paths.push(input);
+  } else if (isRecord(input)) {
+    for (const [key, value] of Object.entries(input)) {
+      if (
+        PATH_KEY.test(key) &&
+        (typeof value === 'string' || (Array.isArray(value) && value.every(item => typeof item === 'string')))
+      ) {
+        for (const item of typeof value === 'string' ? [value] : (value as string[]))
+          paths.push(PLAIN_PATH_KEY.test(key) ? item : `${escapedBreaks(key)}: ${item}`);
+        continue;
+      }
+      const field = fieldText(value);
+      if (field.short && !TEXT_KEY.test(key)) shortFields.push(`${escapedBreaks(key)}: ${escapedBreaks(field.text)}`);
+      else {
+        longFields.push(`${escapedBreaks(key)} ${field.text.length}`);
+        // Only the fields that are the text of an edit may be named by their length; any other long one could hold a command.
+        if (!TEXT_KEY.test(key)) unknownLong = true;
+      }
+    }
+  }
+  for (const extra of extraPaths) if (!paths.includes(extra)) paths.push(extra);
+  // A path with a line break in it would draw as two paths: it is a character nobody should have to guess at.
+  if (paths.some(path => /[\r\n]/u.test(path)))
+    return { what: bounded(escapedBreaks(mask(paths.join('\n'))), WHAT_MAX), why: 'hidden' };
+  const maskedWhat = paths.length === 0 ? undefined : mask(paths.join('\n'));
+  const masked = maskedWhat !== undefined && maskedWhat !== paths.join('\n');
+  const detailParts = [
+    `Tool: ${tool}`,
+    shortFields.length === 0 ? undefined : shortFields.join(', '),
+    longFields.length === 0 ? undefined : `${longFields.join(', ')} characters, not shown`,
+    also,
+    masked ? MASKED_PART : undefined,
+  ].filter(part => part !== undefined);
+  const shown = judgedShown(maskedWhat, detailParts.length === 0 ? undefined : mask(detailParts.join('; ')));
+  if (shown.why !== undefined) return shown;
+  if (maskedWhat === undefined) return { ...shown, why: 'unsaid' };
+  return unknownLong ? { ...shown, why: 'long' } : shown;
+}
+
+/** The two shown texts of a request, each judged: any part that is hidden or too long makes the request not whole. */
+function judgedShown(what: string | undefined, detail: string | undefined): Shown {
+  const w = what === undefined ? undefined : judged(what, WHAT_MAX);
+  const d = detail === undefined ? undefined : judged(detail, DETAIL_MAX);
+  const why = w?.why === 'hidden' || d?.why === 'hidden' ? 'hidden' : (w?.why ?? d?.why);
+  return {
+    ...(w === undefined ? {} : { what: w.text }),
+    ...(d === undefined ? {} : { detail: d.text }),
+    ...(why === undefined ? {} : { why }),
+  };
+}
+
+/**
+ * Every other kind: its input is the whole of what is shown. No input at all (a title alone) is not said: the person is not asked to
+ * allow what nobody told them. A tool USE (a kind this list has no word for) names the tool on the card, because the input alone does
+ * not say which tool gets it.
+ */
+function otherShown(
+  tool: string | undefined,
+  run: boolean,
+  input: unknown,
+  also: string | undefined,
+  mask: (text: string) => string,
+): Shown {
+  // A run's detail is the pane's shape: what the agent said, an empty line, what the harness says. The runner has said nothing as the
+  // agent, so its line stands in the SECOND slot (an empty first paragraph): the card draws it plain, by where it stands, not by its words.
+  const detail = run
+    ? also === undefined
+      ? ''
+      : `\n\n${also}`
+    : [tool === undefined ? undefined : `Tool: ${tool}`, also].filter(part => part !== undefined).join('; ');
+  const text =
+    input === undefined || input === null ? '' : typeof input === 'string' ? input : (JSON.stringify(input) ?? '');
+  const masked = mask(text);
+  const shown = judgedShown(masked.trim() === '' ? undefined : masked, detail === '' ? undefined : mask(detail));
+  return shown.what === undefined && shown.why === undefined ? { ...shown, why: 'unsaid' } : shown;
 }
 
 export function holdRequest(
@@ -60,41 +300,80 @@ export function holdRequest(
 ): HeldRequest {
   const { toolCall, options } = params;
   const offered = options.filter(option => option.kind === 'allow_once' || option.kind === 'reject_once');
-  const choices: Choice[] = offered.map(option => ({
-    kind: 'option',
-    optionId: option.optionId,
-    label: bounded(option.name, 300),
-    mapped: option.kind === 'allow_once' ? 'allow' : 'deny',
-  }));
+  const rawTitle = (toolCall.title ?? toolCall.kind ?? 'tool call').trim() || 'tool call';
+  const title = bounded(rawTitle, TITLE_MAX);
+  const maskedTitle = mask(rawTitle);
+  const extra = toolCall as Readonly<Record<string, unknown>>;
+  const flatTitle = escapedBreaks(maskedTitle);
+  // A path kind is only the program's word: with a command or an address among its fields it is read as a tool USE, the whole input shown.
+  const isPathKind = toolCall.kind !== undefined && PATH_KINDS.has(toolCall.kind);
+  const pathKind = isPathKind && !hasToolField(toolCall.rawInput);
+  const readAs = isPathKind && !pathKind ? 'use' : (ACTIONS[toolCall.kind ?? 'other'] ?? 'use');
+  const shown = pathKind
+    ? pathShown(toolCall.rawInput, toolPaths(extra), flatTitle, alsoSent(extra, false), mask)
+    : otherShown(
+        readAs === 'use' ? flatTitle : undefined,
+        readAs === 'run',
+        toolCall.rawInput,
+        alsoSent(extra, true),
+        mask,
+      );
+  // The title and the words of the rows come from the program too: a character nobody sees there, or a title that was cut, is no
+  // better than one in the input.
+  const labelHidden = offered.some(option => hasHidden(mask(option.name)));
+  const why: Why | undefined =
+    shown.why === 'hidden' || hasHidden(maskedTitle) || labelHidden
+      ? 'hidden'
+      : shown.why === 'long' || rawTitle.length > TITLE_MAX
+        ? 'long'
+        : shown.why;
+  const denyOnly = why !== undefined;
+  const choices: Choice[] = offered
+    .filter(option => !denyOnly || option.kind === 'reject_once')
+    .map(option => ({
+      kind: 'option',
+      optionId: option.optionId,
+      label: bounded(option.name, 300),
+      mapped: option.kind === 'allow_once' ? 'allow' : 'deny',
+    }));
   // A person must be able to refuse, and a card has at least two rows: a cancel stands in for a refusal the agent did not offer.
   if (!choices.some(choice => choice.mapped === 'deny'))
     choices.push({ kind: 'cancel', label: 'Deny', mapped: 'deny' });
   if (choices.length < 2) choices.push({ kind: 'cancel', label: 'Cancel', mapped: 'deny' });
-  const title = bounded((toolCall.title ?? toolCall.kind ?? 'tool call').trim() || 'tool call', 120);
-  const what = whatOf(toolCall.rawInput, mask);
+  const tool = denyOnly ? escaped(flatTitle) : flatTitle;
   const view: JsonValue = {
     id: requestId,
     harness,
-    tool: mask(title) || 'tool call',
-    // A kind this list has no word for is a tool USE, shown with its whole input: `other` is for a screen nobody could read, and it
-    // can only be denied at the terminal, which an ACP ferret has not got.
-    action: ACTIONS[toolCall.kind ?? 'other'] ?? 'use',
-    ...(what === undefined ? {} : { what }),
-    question: bounded(`Allow ${mask(title)}?`, 300),
+    tool: bounded(tool, TITLE_MAX) || 'tool call',
+    // A kind this list has no word for is a tool USE, shown with its whole input. A request that cannot be shown whole is `other`: the
+    // card draws what there is as text and offers no allow (and the words below say why, with no terminal in them).
+    action: denyOnly ? 'other' : readAs,
+    ...(shown.what === undefined ? {} : { what: shown.what }),
+    // On a deny-only card the detail stays: the reason for a refusal may stand there (escaped, like everything else shown).
+    ...(shown.detail === undefined
+      ? {}
+      : { detail: denyOnly ? bounded(escaped(shown.detail), DETAIL_MAX) : shown.detail }),
+    question: why === undefined ? bounded(`Allow ${flatTitle}?`, 300) : WHY[why],
     options: choices.map((choice, index) => ({
       number: index + 1,
-      label: mask(choice.label) || choice.label,
+      label: bounded(
+        escapedBreaks(denyOnly ? escaped(mask(choice.label) || choice.label) : mask(choice.label) || choice.label),
+        300,
+      ),
       kind: choice.mapped,
     })),
     selected: 1,
   };
-  return { rpcId, requestId, toolTitle: title, choices, view };
+  return { rpcId, requestId, toolTitle: title, choices, view, denyOnly };
 }
 
 /** The choice a person's answer names, or `invalid_choice` when it names no row the card showed. */
 export function choiceOf(held: HeldRequest, answer: RunnerRequestAnswer): Choice | 'invalid_choice' {
   if (answer.kind === 'deny') return held.choices.find(choice => choice.mapped === 'deny') ?? 'invalid_choice';
-  return held.choices[answer.number - 1] ?? 'invalid_choice';
+  const chosen = held.choices[answer.number - 1];
+  // A request that could not be shown whole has no allow row: an allow sent by hand for it is refused here, not only left off the card.
+  if (chosen === undefined || (held.denyOnly && chosen.mapped === 'allow')) return 'invalid_choice';
+  return chosen;
 }
 
 /** The JSON-RPC result that carries a choice back to the agent. */
