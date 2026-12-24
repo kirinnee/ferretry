@@ -16,7 +16,15 @@ export interface DeckFact {
   readonly version: string;
   /** The Later the machine takes for this item; `null` where it cannot (a notice, an agenda round). */
   readonly later: LaterAct | null;
+  /**
+   * What a NEW press takes from the page, at that instant: its live act. `null` = the page has none (refused, no fallback);
+   * `'changed'` = the page already draws another version than this fact. The deck keeps exactly the act it took for the bar's
+   * Undo and Change, so a newer render never repoints it.
+   */
+  readonly capture: () => LaterAct | null | 'changed';
 }
+
+import type { Sent } from '../../lib/answer-words.ts';
 
 export interface AskDeckSeam {
   readonly facts: (fact: DeckFact) => void;
@@ -25,7 +33,7 @@ export interface AskDeckSeam {
   /** A pressed answer is about to go: `false` when the deck is busy with another act (then nothing is sent), else the deck locks until it settles. */
   readonly onSending: (id: string) => boolean;
   /** The machine said yes: the card leaves and the bar says what was sent. */
-  readonly onSent: (id: string, label?: string) => void;
+  readonly onSent: (id: string, sent?: Sent) => void;
   /** The machine refused it: the card stays, with the page's own words, and the lock opens. */
   readonly onRefused: (id: string) => void;
   /** Nobody knows whether it arrived: the card stays and says so, and the lock opens. */

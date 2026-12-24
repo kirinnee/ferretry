@@ -8,6 +8,7 @@ import { ensureDom, interact, type Mounted, mount, ShellContext, WithAppHooks } 
 import type { ReactNode } from 'react';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import { INPUT_LIST_SUBJECT, INPUT_LIST_WHY } from '@ferretry/core-asks/contract/v2';
+import { answeredNotice } from '../../../../app/lib/answered-notice.ts';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { descriptionTextTarget } from '../../../../app/lib/ask-answer.ts';
 import { AGENDA_QUERY } from '../../../../app/lib/ask-find.ts';
@@ -477,6 +478,75 @@ it('keeps the ordinary Approve and Reject beside Accounts’ informational link-
   await spin();
   expect(mounted.container.querySelector('[data-probe-input-form]')).not.toBeNull();
   expect(labels(mounted.container)).toEqual(['Approve', 'Reject']);
+});
+
+describe('Loops’ cards on the page', () => {
+  const loopsAsk = (over: Record<string, unknown> = {}) =>
+    full(1, {
+      type: 'task',
+      raiser: 'loops',
+      from: undefined,
+      about: { kind: 'task', ref: 'F12' },
+      raiseKey: 'loops.held:F12:g1:3',
+      ...over,
+    } as never);
+
+  const drawLoops = async (ask: ReturnType<typeof loopsAsk>) => {
+    const world = askWorld();
+    world.daemon.asks.A1 = ask;
+    const table = tableOf(world);
+    const drawn: Record<string, unknown>[] = [];
+    mounted = await mount(
+      <ShellContext.Provider value={shellWithInputOwner(drawn, 'loops', 'ask:loops')}>
+        <RouterProvider>
+          <AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />
+        </RouterProvider>
+      </ShellContext.Provider>,
+    );
+    await spin();
+    return { root: mounted.container, drawn };
+  };
+
+  it('draws the card for an item that names no ferret (Loops raises as the daemon), with the raise key', async () => {
+    const { root, drawn } = await drawLoops(loopsAsk());
+    expect(root.querySelector('[data-probe-input-form]')).not.toBeNull();
+    expect(drawn.at(-1)).toMatchObject({ raiseKey: 'loops.held:F12:g1:3', ferret: '' });
+  });
+
+  it('with the renderer hidden or missing, the stored words and commands stay on the page, and the generic buttons cannot answer', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = loopsAsk({
+      raiseKey: 'loops.watch:F12:' + 'a'.repeat(64),
+      why: 'A ferret asks to run a check on this machine. Nothing runs until you approve it.',
+      context: 'Use the buttons on the item.\nWithout them, type `fy watch approve F12 --digest abc`',
+    });
+    const table = tableOf(world);
+    // a shell where nobody owns `ask:loops`
+    mounted = await mount(
+      <ShellContext.Provider value={shellWithInputOwner([], 'vault', 'ask:input')}>
+        <RouterProvider>
+          <AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />
+        </RouterProvider>
+      </ShellContext.Provider>,
+    );
+    await spin();
+    const fallback = mounted.container.querySelector('[data-ask-fallback="loops"]');
+    expect(fallback?.textContent).toContain('Nothing runs until you approve it.');
+    expect(fallback?.textContent).toContain('fy watch approve F12 --digest abc');
+    const buttons = [...mounted.container.querySelectorAll('button')].map(b => b.textContent);
+    expect(buttons).not.toContain('Approve');
+    expect(buttons).not.toContain('Reject');
+  });
+
+  it('draws no live card on a CLOSED item: a closed approval is a record', async () => {
+    const { root } = await drawLoops(loopsAsk({ state: 'answered' }));
+    expect(root.querySelector('[data-probe-input-form]')).toBeNull();
+  });
+
+  it('an old Loops item (another key) keeps its ordinary buttons and no card', async () => {
+    const { root } = await drawLoops(loopsAsk({ raiseKey: 'loops.trip:F12:g1:3', type: 'permission' }));
+    expect(root.querySelector('[data-probe-input-form]')).toBeNull();
+  });
 });
 
 describe('MCP’s repository-files approval on the page', () => {
@@ -1070,5 +1140,32 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     const items = [...document.body.querySelectorAll('[role="menu"] button')].map(b => b.textContent);
     expect(items).toContain('Skip');
     expect(items).not.toContain('Not needed');
+  });
+});
+
+describe('an ask closed with the owner’s yes while its page is open', () => {
+  it('leaves by itself and says Approved, but a closed ask opened from the Log stays', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, { state: 'open' });
+    let left = 0;
+    const root = await open(tableOf(world), 'A1', () => {
+      left += 1;
+    });
+    expect(left).toBe(0);
+    world.daemon.asks.A1 = full(1, { state: 'dismissed', closeReason: 'approved' });
+    await interact(() => world.changed());
+    await spin();
+    expect(left).toBe(1);
+    expect(answeredNotice.snapshot()).toMatch(/^Approved: /u);
+    expect(root).toBeDefined();
+    // The same closed ask opened fresh (from the Log) is only read, never left.
+    await mounted?.unmount();
+    mounted = null;
+    let again = 0;
+    await open(tableOf(world), 'A1', () => {
+      again += 1;
+    });
+    await spin();
+    expect(again).toBe(0);
   });
 });
