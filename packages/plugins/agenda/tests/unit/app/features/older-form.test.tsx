@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { FORM_ANSWER_LIMIT, formAnswer } from '../../../../app/lib/ask-answer.ts';
+import { flushKept } from '../../../../app/hooks/use-kept.ts';
 import { click, mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
 
@@ -178,5 +179,55 @@ describe('the words of an older form', () => {
   it('send nothing over the cap, and say by how much', () => {
     const made = formAnswer(source, fields, { type: 'form', values: { '1': 'South' } }, 'x'.repeat(FORM_ANSWER_LIMIT));
     expect('over' in made && made.over).toBeGreaterThan(0);
+  });
+});
+
+describe('the picks of an older form on a page that closed under him', () => {
+  const closedAskWith = async (waiting: boolean) => {
+    const { root, world, table } = await open();
+    await pick(root, '1', 'South');
+    flushKept();
+    const daemon = table.runtime.connection.daemonId;
+    if (waiting) {
+      // This device's own answer for the same ask stands in the outbox (queued before a reload, never delivered yet).
+      await table.backend.put({
+        format: 1,
+        id: 'r-1',
+        daemonId: daemon,
+        ferretId: 'ferret-1',
+        itemId: 'A1',
+        request: { route: 'act', body: { action: 'dismiss', id: 'A1' } },
+        createdAt: '2026-12-24T10:00:00.000Z',
+        seq: 1,
+      });
+      await table.answers.outbox.load();
+    }
+    await mounted?.unmount();
+    mounted = null;
+    world.daemon.asks.A1 = full(1, { type: 'form', from: 'ferret-1', state: 'answered' });
+    mounted = await mountShell(<AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />);
+    await spin(20);
+    return mounted.container;
+  };
+
+  it('are shown with their question under "not sent" when another device answered', async () => {
+    const root = await closedAskWith(false);
+    const block = root.querySelector('[data-ask-unsent]')?.textContent ?? '';
+    expect(block).toContain('You had started an answer here. It was not sent:');
+    expect(block).toContain('Which region?');
+    expect(block).toContain('South');
+  });
+
+  it('are NOT called unsent while this device’s own answer for the ask waits in the outbox', async () => {
+    const root = await closedAskWith(true);
+    expect(root.querySelector('[data-ask-unsent]')).toBeNull();
+  });
+
+  it('Remove takes them away for good, and Undo brings them back', async () => {
+    const root = await closedAskWith(false);
+    await click(root, '[data-ask-unsent-remove]');
+    expect(root.querySelector('[data-ask-unsent]')).toBeNull();
+    await click(root, '[data-left-undo-button]');
+    expect(root.querySelector('[data-ask-unsent]')?.textContent).toContain('South');
   });
 });
