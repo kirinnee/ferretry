@@ -33,8 +33,13 @@ const LONG_FIELDS: readonly FormField[] = [
   { id: 'colour', type: 'one', label: 'The colour', options: [{ label: 'Red' }, { label: 'Blue' }] },
   { id: 'note', type: 'text', label: 'A note' },
 ];
-const roundOf = (state: 'open' | 'answered', values?: Record<string, string>, page?: Record<string, unknown>) => {
-  const fields = page === undefined ? FIELDS : LONG_FIELDS;
+const roundOf = (
+  state: 'open' | 'answered',
+  values?: Record<string, string>,
+  page?: Record<string, unknown>,
+  now?: readonly FormField[],
+) => {
+  const fields = now ?? (page === undefined ? FIELDS : LONG_FIELDS);
   return {
     id: 'A9',
     etag: state === 'open' ? 'etag-1' : 'etag-2',
@@ -184,6 +189,151 @@ describe('words typed here that were not sent, on a page answered elsewhere', ()
     await mounted?.unmount();
     root = await load(tableOf(table.world));
     expect(unsent(root), 'the same pick as the answer is not "not sent"').toBe('');
+  });
+
+  describe('words stay under the question they were typed for (the ferret reworded it while he was away)', () => {
+    const DELETE: readonly FormField[] = [{ id: 'gone', type: 'yesno', label: 'Delete it?' }];
+    const KEEP: readonly FormField[] = [{ id: 'gone', type: 'yesno', label: 'Keep it?' }];
+
+    it('short form, the same id reworded: the OLD question over his Yes, and the machine taking Yes for the new one does not hide it', async () => {
+      const table = setup(roundOf('answered', { gone: 'Yes' }, undefined, KEEP), 'agenda', 'answered');
+      const daemon = table.runtime.connection.daemonId;
+      keep(`${daemon}/A9/form/1`, keepForm(DELETE, { gone: 'Yes' }));
+      const root = await load(table);
+      expect(unsent(root)).toContain('Delete it?');
+      expect(unsent(root)).toContain('Yes');
+      expect(unsent(root), 'never under the new wording').not.toContain('Keep it?');
+    });
+
+    it('short form, the picked option was taken out: the line stays, with the label he picked', async () => {
+      const US_ONLY: readonly FormField[] = [
+        { id: 'region', type: 'one', label: 'Which region?', options: [{ label: 'US' }] },
+        FIELDS[1] as FormField,
+      ];
+      const table = setup(roundOf('answered', { region: 'US' }, undefined, US_ONLY), 'agenda', 'answered');
+      const daemon = table.runtime.connection.daemonId;
+      keep(`${daemon}/A9/form/1`, keepForm(FIELDS, { region: 'EU' }));
+      const root = await load(table);
+      expect(unsent(root)).toContain('Which region?');
+      expect(unsent(root)).toContain('EU');
+    });
+
+    it('short form, the question was taken out: the line stays', async () => {
+      const table = setup(roundOf('answered', { region: 'US' }, undefined, [FIELDS[0] as FormField]), 'agenda', 'answered');
+      const daemon = table.runtime.connection.daemonId;
+      keep(`${daemon}/A9/form/1`, keepForm(FIELDS, { note: 'A word for the ferret' }));
+      const root = await load(table);
+      expect(unsent(root)).toContain('Anything else?');
+      expect(unsent(root)).toContain('A word for the ferret');
+    });
+
+    it('long form: the title he answered under comes from the kept entry, never from the new page', async () => {
+      const page = { ...longPage(), sections: [{ id: 'colour', title: 'The paint', body: 'Pick a colour for the gate.' }] };
+      const table = setup(roundOf('answered', { colour: 'Blue' }, page), 'agenda', 'answered');
+      const daemon = table.runtime.connection.daemonId;
+      keep(
+        `${daemon}/A9/item/1`,
+        JSON.stringify({ form: keepForm(LONG_FIELDS, { colour: 'Red' }), sig: {}, titles: { colour: 'The colour' }, wrote: {} }),
+      );
+      const root = await load(table);
+      expect(unsent(root)).toContain('The colour');
+      expect(unsent(root)).toContain('Red');
+      expect(unsent(root)).not.toContain('The paint');
+    });
+
+    it('long form, the question taken out: its words are still shown', async () => {
+      const page = { ...longPage(), sections: [SECTIONS[0]] };
+      const table = setup(roundOf('answered', { colour: 'Blue' }, page, [LONG_FIELDS[0] as FormField]), 'agenda', 'answered');
+      const daemon = table.runtime.connection.daemonId;
+      keep(
+        `${daemon}/A9/item/1`,
+        JSON.stringify({ form: keepForm(LONG_FIELDS, { note: 'My thought about it' }), sig: {}, titles: { note: 'A note' }, wrote: {} }),
+      );
+      const root = await load(table);
+      expect(unsent(root)).toContain('A note');
+      expect(unsent(root)).toContain('My thought about it');
+    });
+  });
+
+  it('the OLDER kind of form (its words sit under the ask’s own key, no round) is shown too', async () => {
+    const table = setup(roundOf('answered', { region: 'US' }), 'agenda', 'answered');
+    const daemon = table.runtime.connection.daemonId;
+    keep(`${daemon}/A9/form`, keepForm(FIELDS, { note: 'Words for an older form' }));
+    const root = await load(table);
+    expect(unsent(root)).toContain('Anything else?');
+    expect(unsent(root)).toContain('Words for an older form');
+  });
+
+  describe('brought into view: once, only when the item closes under him, never while he types in the message box', () => {
+    const watch = () => {
+      const seen = { scrolls: 0 };
+      const real = (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+      (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView = () => {
+        seen.scrolls += 1;
+      };
+      return { seen, restore: () => ((Element.prototype as { scrollIntoView?: unknown }).scrollIntoView = real) };
+    };
+    const halfFill = async (root: HTMLElement): Promise<void> => {
+      const row = [...(root.querySelector('[data-form-field="region"]') as HTMLElement).querySelectorAll<HTMLElement>('label, button')].find(
+        each => each.textContent?.includes('EU'),
+      );
+      await interact(() => (row?.querySelector<HTMLInputElement>('input') ?? row)?.click());
+      flushKept();
+    };
+
+    it('closes under him: once, the block takes the focus', async () => {
+      const { seen, restore } = watch();
+      try {
+        const table = setup(roundOf('open'));
+        const root = await load(table);
+        await halfFill(root);
+        closeElsewhere(table, { region: 'US' });
+        table.world.changed();
+        await spin(30);
+        expect(unsent(root)).toContain(LINE);
+        expect(seen.scrolls, 'once').toBe(1);
+        expect(document.activeElement?.getAttribute('data-ask-unsent')).toBe('');
+        table.world.changed();
+        await spin(30);
+        expect(seen.scrolls, 'a later re-read moves nothing').toBe(1);
+      } finally {
+        restore();
+      }
+    });
+
+    it('a page opened on an item that was already closed moves nothing', async () => {
+      const { seen, restore } = watch();
+      try {
+        const table = setup(roundOf('answered', { region: 'US' }), 'agenda', 'answered');
+        keep(`${table.runtime.connection.daemonId}/A9/form/1`, keepForm(FIELDS, { region: 'EU' }));
+        const root = await load(table);
+        expect(unsent(root)).toContain(LINE);
+        expect(seen.scrolls).toBe(0);
+      } finally {
+        restore();
+      }
+    });
+
+    it('while words are in the message box: no scroll and the focus stays', async () => {
+      const { seen, restore } = watch();
+      try {
+        const table = setup(roundOf('open'));
+        const root = await load(table);
+        await halfFill(root);
+        keep(`${table.runtime.connection.daemonId}/A9/words`, 'Typing to the ferret');
+        // The page's own message box: the textarea that is not a field of the form.
+        const box = [...root.querySelectorAll<HTMLTextAreaElement>('textarea')].find(each => each.closest('[data-form-field]') === null);
+        expect(box, 'the page draws its own message box here').toBeDefined();
+        await typeInto(box as HTMLTextAreaElement, 'Typing to the ferret');
+        closeElsewhere(table, { region: 'US' });
+        table.world.changed();
+        await spin(30);
+        expect(seen.scrolls).toBe(0);
+        expect(document.activeElement?.getAttribute('data-ask-unsent')).not.toBe('');
+      } finally {
+        restore();
+      }
+    });
   });
 
   it('an input item shows nothing, even if something sits under its keys', async () => {

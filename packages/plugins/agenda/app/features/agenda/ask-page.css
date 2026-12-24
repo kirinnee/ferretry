@@ -397,7 +397,15 @@
   background: var(--surface-2);
   overflow-wrap: anywhere;
 }
-.fy-ask-unsent__title,
+.fy-ask-unsent:focus {
+  outline: none;
+}
+.fy-ask-unsent__title {
+  margin: 0;
+  color: var(--fg);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
 .fy-ask-unsent__ask {
   margin: 0;
   color: var(--muted);
