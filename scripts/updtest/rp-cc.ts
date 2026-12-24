@@ -23,7 +23,7 @@ const KEY = `made-up-key-${crypto.randomUUID()}`;
 const NSLEEP = Number(process.env.UT_NSLEEP ?? '8');
 
 // ---------------- the made-up model server
-type Req = { model?: string; rules?: string; tools?: number; tool?: string; at: number; nested: boolean; k: number; kind: string; n: number; first: string; prompt: string; stream: boolean };
+type Req = { ctx?: string; model?: string; rules?: string; tools?: number; tool?: string; at: number; nested: boolean; k: number; kind: string; n: number; first: string; prompt: string; stream: boolean };
 const reqs: Req[] = [];
 const flatText = (c: unknown): string => (typeof c === 'string' ? c : Array.isArray(c) ? c.map(b => (b?.type === 'text' ? String(b.text) : '')).join('\n') : '');
 const hasToolResult = (c: unknown): boolean => Array.isArray(c) && c.some(b => b?.type === 'tool_result');
@@ -56,6 +56,7 @@ const server = Bun.serve({
     if (nested) { kind = 'nested'; reply = 'NESTED-HI'; }
     else if (compaction) { kind = 'compact'; reply = '<analysis>none</analysis><summary>SYNTHETIC-SUMMARY</summary>'; }
     else if (/NEST/.test(prompt)) { kind = 'NEST'; if (k === 0) command = 'echo "NEST-BEFORE $(date +%T) claude=$(command -v claude)"; claude -p "say hi" < /dev/null 2>&1 | head -5; echo "NEST-AFTER $(date +%T)"'; else if (k <= NSLEEP) command = 'sleep 4'; }
+    else if (/RUNCMD<<[\s\S]*?>>/.test(prompt)) { kind = 'RUN'; if (k === 0) command = /RUNCMD<<([\s\S]*?)>>/.exec(prompt)?.[1] ?? 'true'; }
     else if (/PERMD/.test(prompt)) { kind = 'PERMD'; if (k === 0) command = 'echo made-up-text >> notes.txt'; }
     else if (/PERMT/.test(prompt)) { kind = 'PERMT'; if (k === 0) command = 'echo first-made-up-line >> notes.txt\necho second-made-up-line that is long enough to run past the right edge of a narrow screen for sure >> notes.txt'; }
     else if (/PERML/.test(prompt)) { kind = 'PERML'; if (k === 0) command = 'echo aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa >> notes.txt'; }
@@ -66,7 +67,7 @@ const server = Bun.serve({
     else if (/SHELLCHK/.test(prompt)) { kind = 'SHELLCHK'; if (k === 0) command = 'echo "PATHFULL=$PATH" >> ' + process.env.UT_ROOT + '/marker-shell; echo "SHELLCHK program=$(command -v hello || echo MISSING) fy=$(command -v fy || echo MISSING) PATH-FULL=$PATH" >> ' + process.env.UT_ROOT + '/marker-shell; timeout 30 fy signal done "shell check ok" >> ' + process.env.UT_ROOT + '/marker-shell 2>&1; echo "SIGNAL-EXIT=$?" >> ' + process.env.UT_ROOT + '/marker-shell'; }
     else if (/SLOW(\d+)/.test(prompt)) { kind = 'SLOW'; if (k < Number(/SLOW(\d+)/.exec(prompt)?.[1])) command = 'sleep 4'; }
     if (stream && (body.tools?.length ?? 0) > 0 && !nested) { bodies.push({ at: Date.now(), prompt, text }); if (bodies.length > 120) bodies.shift(); }
-    reqs.push({ model: String(body.model ?? ''), at: Date.now(), nested, k, kind, n: msgs.length, first: firstText.slice(0, 30), prompt: prompt.slice(-60), stream, rules: ['first words', 'SECOND words', 'CODEXONLY-RULE'].map(w => w + ' x' + (text.split(w).length - 1)).join(', '), tools: body.tools?.length ?? 0, tool: k >= 1 ? JSON.stringify(msgs[msgs.length - 1]?.content ?? '').slice(0, 400) : '' });
+    reqs.push({ model: String(body.model ?? ''), at: Date.now(), nested, k, kind, n: msgs.length, first: firstText.slice(0, 30), prompt: prompt.slice(-60), ctx: [...new Set(JSON.stringify(msgs).match(/MK-[A-Za-z0-9]+/g) ?? [])].join(','), stream, rules: ['first words', 'SECOND words', 'CODEXONLY-RULE'].map(w => w + ' x' + (text.split(w).length - 1)).join(', '), tools: body.tools?.length ?? 0, tool: k >= 1 ? JSON.stringify(msgs[msgs.length - 1]?.content ?? '').slice(0, 400) : '' });
     const ev: [string, unknown][] = [['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }]];
     if (command !== '') ev.push(['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: `toolu_${Date.now()}_${k}`, name: 'Bash', input: {} } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ command, description: kind === 'PERMD' ? 'List the demo folder' : 'rig work', timeout: 120000 }) } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 5 } }]);
     else ev.push(['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: reply } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 5 } }]);
@@ -541,6 +542,186 @@ const clearFlow = async (name: string, after: string, lin: { mode?: string; othe
   lineage.stop();
   return id;
 };
+// ================= x rows (H head): after ONE /clear, five messages: each once at the model, once in the chat, delivery ticks; x1 = derived-from line, x2 = none, x3 = line + Restart CLI + one more
+for (const row of ROWS.filter(r => /^x[1-3]$/.test(r))) {
+  const name = 'X' + row.slice(1); const mode = row === 'x2' ? 'none' : 'clear';
+  out('\n=== ROW ' + row.toUpperCase() + ': /clear then five messages (' + (mode === 'none' ? 'NO derived-from line' : 'derived-from line added by the rig') + (row === 'x3' ? ', then Restart CLI and one more' : '') + ')');
+  if (proxy === undefined) await settle();
+  const m = (n: number): string => 'MK-' + name + 'm' + n;
+  const id = await startCC(name, m(0) + ' first'); const lineage = startLineage(id, { mode });
+  out('  ferret ' + id + '; first reply: ' + await waitReply(id, m(0), 60)); out('  CONTROL before /clear: model requests carrying the first message: ' + reqs.filter(r => r.prompt.includes(m(0))).length);
+  const oldConv = await recConv(id); out('  conversation BEFORE /clear: ' + oldConv.slice(0, 8));
+  out('  typed /clear: ' + await typePane(id, '/clear')); await sleep(12000);
+  out('  record conversation after /clear + 12 s: ' + (await recConv(id)).slice(0, 8) + '; journal: ' + journalOf(id));
+  const oneMessage = async (n: number): Promise<void> => {
+    const mk = m(n); const t0 = Date.now();
+    out('  ' + send(id, mk + ' say it'));
+    const ok = await waitReply(id, mk, 70); await sleep(5000);
+    const atModel = reqs.filter(r => r.prompt.includes(mk) && r.at >= t0).length;
+    const q = fy(TREE, ['queue', id]); const qLine = (q.out + q.err).split('\n').filter(l => l.includes(mk.slice(0, 14)) || /✓|✗|waiting|arrived|read/.test(l)).slice(-3).join(' | ').replace(/\s+/g, ' ').slice(0, 260);
+    out('  [msg ' + n + ' ' + mk + '] MEMORY (every MK- word the model had in its context for this message): ' + (reqs.filter(r => r.prompt.includes(mk)).slice(-1)[0]?.ctx ?? '-'));
+    out('  [msg ' + n + ' ' + mk + '] reply seen ' + ok + '; model requests carrying it: ' + atModel + ' (prompt text at the model, new request count); in the chat: sent x' + countIn(transcriptOf(id), mk) + ', reply x' + countIn(transcriptOf(id), 'REPLY(' + mk + ')') + '; in the conversation files: ' + whereMarker(mk) + '; in the OLD file ' + oldConv.slice(0, 8) + ': ' + (jsonls().find(j => j.path.includes(oldConv))?.text.split(mk).length ?? 1) + ' hit(s) -1; ticks/queue: ' + qLine);
+  };
+  for (let n = 1; n <= 5; n++) await oneMessage(n);
+  if (row !== 'x1') { const r = fy(TREE, ['restart', id]); out('  Restart CLI -> ' + r.code + ' ' + (r.out + r.err).replace(/\s+/g, ' ').slice(0, 120)); await sleep(20000); await oneMessage(6); await oneMessage(7); }
+  await snap(id, row + ' end', [1, 2, 3, 4, 5, 6, 7].map(m));
+  lineage.stop();
+}
+// ================= x4 / x5 (H head): the CHAT PAGE in real Chrome after /clear, messages typed INTO THE PAGE; x4 = derived-from line, x5 = no line then Restart CLI and one more
+for (const row of ROWS.filter(r => /^x[45]$/.test(r))) {
+  const name = 'X' + row.slice(1); const mode = row === 'x5' ? 'none' : 'clear';
+  out('\n=== ROW ' + row.toUpperCase() + ': the chat page in Chrome 390 px, /clear, five messages typed into the page' + (mode === 'none' ? ' (NO derived-from line), Restart CLI, one more' : ' (derived-from line added by the rig)'));
+  if (proxy === undefined) await settle();
+  const m = (n: number): string => 'MK-' + name + 'm' + n;
+  const id = await startCC(name, m(0) + ' first'); const lineage = startLineage(id, { mode });
+  out('  ferret ' + id + '; first reply: ' + await waitReply(id, m(0), 60));
+  const { chromium } = await import('playwright-core');
+  const treeKey = process.env.UT_SITE_KEY ?? 'hh'; const rootD = process.env.UT_ROOT ?? '.';
+  const childTest = join(rootD, 'site-child.test.ts'); const portFile = join(rootD, 'site-port.txt');
+  writeFileSync(childTest, "import { test, setDefaultTimeout } from 'bun:test'; import { writeFileSync } from 'node:fs'; import { buildSite, serveSite } from '/home/kirin/updtest/wt-" + treeKey + "/packages/app/tests/realworld/bad-network/site.ts'; setDefaultTimeout(1_800_000); test('serve', async () => { const b = await buildSite('off'); const s = serveSite(b.files); writeFileSync('" + portFile + "', String(s.port)); await Bun.sleep(1_500_000); });\n");
+  out('  building the app of tree wt-' + treeKey + ' in a child (bun test) ...');
+  const child = Bun.spawn(['bash', '-c', 'cd /home/kirin/updtest/wt-' + treeKey + ' && direnv exec . bun test --timeout 1700000 ' + childTest + ' > ' + rootD + '/site-child.log 2>&1'], { stdout: 'ignore', stderr: 'ignore' });
+  for (let i = 0; i < 180 && !existsSync(portFile); i++) await sleep(2000);
+  if (!existsSync(portFile)) { out('  SITE BUILD FAILED: ' + (existsSync(rootD + '/site-child.log') ? readFileSync(rootD + '/site-child.log', 'utf8').slice(-400) : 'no log')); continue; }
+  const site = { port: Number(readFileSync(portFile, 'utf8')), stop: () => { child.kill('SIGTERM'); } }; const origin = 'http://127.0.0.1:' + site.port;
+  const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', headless: true });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
+  const page = await ctx.newPage();
+  const mint = await call('POST', '/v1/pair/code', { form: 'phone' }); const pu = String((mint.json as { pairUrl?: string })?.pairUrl ?? ''); const code = String((mint.json as { code?: string })?.code ?? '');
+  const fp = new Map(new URL(pu).hash.slice(1).split(';').slice(1).map(p => [p.slice(0, p.indexOf('=')), p.slice(p.indexOf('=') + 1)])).get('fp') ?? '';
+  await page.goto(origin + '/pair'); await page.evaluate(h => { window.location.hash = h; }, 'v1;url=' + encodeURIComponent('http://127.0.0.1:' + process.env.UT_PORT) + ';code=' + code + ';fp=' + fp);
+  await page.getByRole('button', { name: 'Connect', exact: true }).waitFor({ timeout: 30000 }); await sleep(1500); await page.getByRole('button', { name: 'Connect', exact: true }).click(); await sleep(5000); out('  5 s after Connect: ' + (await page.locator('body').innerText()).replace(/\s+/g, ' ').slice(0, 260));
+  await page.getByRole('button', { name: 'Skip for now' }).or(page.locator('[data-first-passkey-offer]')).or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 90_000 }).catch(async () => { out('  PAIRING DID NOT FINISH: ' + (await page.locator('body').innerText()).replace(/\\s+/g, ' ').slice(0, 400)); });
+  if (await page.locator('[data-first-passkey-offer]').isVisible().catch(() => false)) await page.getByRole('button', { name: 'Not now' }).click().catch(() => undefined);
+  if (await page.getByRole('button', { name: 'Skip for now' }).isVisible().catch(() => false)) await page.getByRole('button', { name: 'Skip for now' }).click();
+  await sleep(2000);
+  const daemonId = String(((await call('GET', '/v1/pair/identity')).json as { daemonId?: string })?.daemonId ?? '');
+  const chatUrl = origin + '/d/' + encodeURIComponent(daemonId) + '/ferrets/' + id + '/chat';
+  const clean2 = (s: string): string => s.replace(/\s+/g, ' ').trim();
+  const look = async (label: string, mks: string[]): Promise<void> => { const b = clean2(await page.locator('body').innerText()); out('  [chat ' + label + '] drawn messages ' + await page.locator('[data-transcript-kind]').count() + '; ' + mks.map(mk => mk + ': in the page x' + countIn(b, mk) + ' (answer x' + countIn(b, 'REPLY(' + mk + ')') + ')').join(', ')); };
+  const typeIn = async (text: string): Promise<void> => { await page.locator('[data-live-editor]').first().fill(text); await page.locator('[data-composer-send]').click(); };
+  await page.goto(chatUrl); await sleep(7000); out('  chat opened: ' + clean2(await page.locator('body').innerText()).slice(0, 160));
+  await look('before /clear', [m(0)]);
+  out('  typed /clear: ' + await typePane(id, '/clear')); await sleep(14000);
+  out('  record conversation after /clear: ' + (await recConv(id)).slice(0, 8) + '; journal: ' + journalOf(id));
+  await look('after /clear, LIVE (no reload)', [m(0)]);
+  const sent: string[] = [];
+  const msg = async (n: number): Promise<void> => {
+    const mk = m(n); const t0 = Date.now(); sent.push(mk);
+    await typeIn(mk + ' say it'); await sleep(mode === 'none' && n <= 5 ? 14000 : 12000); if (mode !== 'none' || n > 5) await waitReply(id, mk, 40);
+    const q = fy(TREE, ['queue', id]); const ql = (q.out + q.err).split('\n').filter(l => l.includes(mk)).join(' ').replace(/\s+/g, ' ').slice(0, 90);
+    out('  [typed in the page ' + mk + '] model requests ' + reqs.filter(r => r.prompt.includes(mk) && r.at >= t0).length + '; MEMORY: ' + (reqs.filter(r => r.prompt.includes(mk)).slice(-1)[0]?.ctx ?? '-') + '; ticks: ' + ql);
+    await look('LIVE after ' + mk, [mk]);
+  };
+  for (let n = 1; n <= 5; n++) await msg(n);
+  await page.reload(); await sleep(8000); await look('after a RELOAD', [m(0), ...sent]);
+  if (mode === 'none') {
+    const r = fy(TREE, ['restart', id]); out('  Restart CLI -> ' + r.code + ' ' + (r.out + r.err).replace(/\s+/g, ' ').slice(0, 100)); await sleep(22000);
+    await look('right after Restart CLI, LIVE', [m(0), ...sent]);
+    await msg(6);
+    await page.reload(); await sleep(8000); await look('after Restart CLI + a RELOAD', [m(0), ...sent]);
+  }
+  lineage.stop(); await browser.close(); site.stop();
+}
+// ================= j (join 7d38d19277): setting cards and the sign-in card, in the chat of a real Claude Code ferret; width from UT_JW
+for (const row of ROWS.filter(r => r === 'j')) {
+  const W = Number(process.env.UT_JW ?? '390'); const name = 'J' + W;
+  out('\n=== ROW J: setting cards and sign-in card, chat page at ' + W + ' px');
+  if (proxy === undefined) await settle();
+  const { chromium } = await import('playwright-core');
+  const rootD = process.env.UT_ROOT ?? '.'; const portFile = join(rootD, 'site-port.txt'); const childTest = join(rootD, 'site-child.test.ts'); const treeKey = process.env.UT_SITE_KEY ?? 'jn';
+  writeFileSync(childTest, "import { test, setDefaultTimeout } from 'bun:test'; import { writeFileSync } from 'node:fs'; import { buildSite, serveSite } from '/home/kirin/updtest/wt-" + treeKey + "/packages/app/tests/realworld/bad-network/site.ts'; setDefaultTimeout(2_400_000); test('serve', async () => { const b = await buildSite('off'); const s = serveSite(b.files); writeFileSync('" + portFile + "', String(s.port)); await Bun.sleep(2_000_000); });\n");
+  const child = Bun.spawn(['bash', '-c', 'cd /home/kirin/updtest/wt-' + treeKey + ' && direnv exec . bun test --timeout 2300000 ' + childTest + ' > ' + rootD + '/site-child.log 2>&1'], { stdout: 'ignore', stderr: 'ignore' });
+  for (let i = 0; i < 180 && !existsSync(portFile); i++) await sleep(2000);
+  if (!existsSync(portFile)) { out('  SITE BUILD FAILED'); continue; }
+  const origin = 'http://127.0.0.1:' + readFileSync(portFile, 'utf8');
+  const id = await startCC(name, 'MK-' + name + ' first'); out('  ferret ' + id); await sleep(15000);
+  const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', headless: true, args: ['--no-sandbox'] });
+  const mkPhone = async () => {
+    const ctx = await browser.newContext({ viewport: { width: W, height: W < 500 ? 844 : 900 }, deviceScaleFactor: W < 500 ? 2 : 1, isMobile: W < 500, hasTouch: W < 500, serviceWorkers: 'block' });
+    const pg = await ctx.newPage();
+    const mint = await call('POST', '/v1/pair/code', { form: 'phone' }); const pu = String((mint.json as { pairUrl?: string })?.pairUrl ?? ''); const code = String((mint.json as { code?: string })?.code ?? '');
+    const fp = new Map(new URL(pu).hash.slice(1).split(';').slice(1).map(p => [p.slice(0, p.indexOf('=')), p.slice(p.indexOf('=') + 1)])).get('fp') ?? '';
+    await pg.goto(origin + '/pair'); await pg.evaluate(h => { window.location.hash = h; }, 'v1;url=' + encodeURIComponent('http://127.0.0.1:' + process.env.UT_PORT) + ';code=' + code + ';fp=' + fp);
+    await pg.getByRole('button', { name: 'Connect', exact: true }).waitFor({ timeout: 30000 }); await sleep(1500); await pg.getByRole('button', { name: 'Connect', exact: true }).click();
+    await pg.getByRole('button', { name: 'Skip for now' }).or(pg.locator('[data-first-passkey-offer]')).first().waitFor({ timeout: 60_000 }).catch(() => undefined);
+    if (await pg.locator('[data-first-passkey-offer]').isVisible().catch(() => false)) await pg.getByRole('button', { name: 'Not now' }).click().catch(() => undefined);
+    if (await pg.getByRole('button', { name: 'Skip for now' }).isVisible().catch(() => false)) await pg.getByRole('button', { name: 'Skip for now' }).click();
+    return pg;
+  };
+  const page = await mkPhone();
+  const daemonId = String(((await call('GET', '/v1/pair/identity')).json as { daemonId?: string })?.daemonId ?? '');
+  const chatUrl = origin + '/d/' + encodeURIComponent(daemonId) + '/ferrets/' + id + '/chat';
+  const clean2 = (s: string): string => s.replace(/\s+/g, ' ').trim();
+  await page.goto(chatUrl); await sleep(7000);
+  if (await page.getByRole('button', { name: 'Not now' }).isVisible().catch(() => false)) await page.getByRole('button', { name: 'Not now' }).click().catch(() => undefined);
+  const storeSnap = async (pg: import('playwright-core').Page): Promise<string> => pg.evaluate(() => JSON.stringify(Object.fromEntries(Object.entries(localStorage).filter(([k]) => /layout|setting|menu|notif|needs/i.test(k))))).catch(() => '?');
+  const cards = async (pg: import('playwright-core').Page, label: string): Promise<void> => {
+    const c = pg.locator('[data-setting-card]'); const n = await c.count(); const rows: string[] = [];
+    for (let i = 0; i < n; i++) { const e = c.nth(i); rows.push(i + ':' + (await e.getAttribute('data-setting-card')) + ' "' + clean2(await e.innerText()).slice(0, 170) + '"'); }
+    const url = pg.url().replace(/^.*\/d\/[^/]+/, '');
+    out('  [' + label + '] cards=' + n + ' | ' + rows.join(' || ') + ' | url ' + url + ' | scroll sideways: ' + (await pg.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)));
+  };
+  const gaps = async (pg: import('playwright-core').Page, label: string): Promise<void> => {
+    const info = await pg.evaluate(() => {
+      const els = [...document.querySelectorAll('[data-setting-card], [data-transcript-kind]')].filter(e => (e as HTMLElement).offsetParent !== null);
+      const rows = els.map(e => { const r = e.getBoundingClientRect(); return { kind: e.getAttribute('data-setting-card') ? 'card:' + e.getAttribute('data-setting-card') : 'row:' + e.getAttribute('data-transcript-kind'), top: Math.round(r.top), bottom: Math.round(r.bottom), text: (e.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 50) }; }).sort((a, b) => a.top - b.top);
+      const signBtns = [...document.querySelectorAll('button, a')].filter(b => /^Sign in/i.test((b.textContent ?? '').trim()) && (b as HTMLElement).offsetParent !== null).map(b => { let p: Element | null = b; const attrs: string[] = []; for (let i = 0; i < 6 && p; i++, p = p.parentElement) attrs.push(p.tagName.toLowerCase() + [...p.attributes].filter(a => a.name.startsWith('data-')).map(a => '[' + a.name + ']').join('')); const r = b.getBoundingClientRect(); return { text: (b.textContent ?? '').trim().slice(0, 30), top: Math.round(r.top), h: Math.round(r.height), path: attrs.join(' < ') }; });
+      return { rows, signBtns, H: window.innerHeight };
+    }).catch(() => ({ rows: [] as { kind: string; top: number; bottom: number; text: string }[], signBtns: [] as { text: string; top: number; h: number; path: string }[], H: 0 }));
+    out('  [' + label + '] viewport H ' + info.H + '; rows: ' + info.rows.slice(-6).map((r, i, a) => r.kind + ' ' + r.top + '..' + r.bottom + (i > 0 ? ' (gap ' + (r.top - (a[i - 1]?.bottom ?? 0)) + ')' : '') + ' "' + r.text + '"').join(' | '));
+    out('  [' + label + '] "Sign in" buttons visible: ' + info.signBtns.length + ' -> ' + info.signBtns.map(b => '"' + b.text + '" top ' + b.top + ' h ' + b.h + ' in ' + b.path).join(' || '));
+  };
+  const say = async (cmd: string, wait = 16000): Promise<void> => { await page.locator('[data-live-editor]').first().fill('RUNCMD<<' + cmd + '>> go'); await page.locator('[data-composer-send]').click(); await sleep(wait); };
+  out('  setting list: ' + (fy(TREE, ['setting', 'ls']).out + fy(TREE, ['setting', 'list']).out).replace(/\s+/g, ' ').slice(0, 500));
+  out('  store before: ' + await storeSnap(page));
+  // 1
+  await say('fy setting set layout.menu bottom'); await cards(page, '1 after the ferret ran the command'); out('  store (nothing should change before Use): ' + await storeSnap(page));
+  await page.screenshot({ path: join(rootD, 'j-' + W + '-1.png') });
+  // 2 double tap
+  const use = page.locator('[data-setting-card="offer"]').last().getByRole('button', { name: /^Use/ }).first();
+  out('  Use button label: "' + (await use.innerText().catch(() => '(none)')) + '", height ' + JSON.stringify(await use.boundingBox().catch(() => null)));
+  await use.dblclick({ delay: 0 }).catch(e => out('  dblclick failed: ' + String(e).slice(0, 100))); await sleep(4000);
+  await cards(page, '2 after a double tap on Use'); out('  store after Use: ' + await storeSnap(page));
+  await page.screenshot({ path: join(rootD, 'j-' + W + '-2.png') });
+  // 3 undo twice fast
+  const undo = page.getByRole('button', { name: 'Undo' }).last();
+  out('  Undo height ' + JSON.stringify(await undo.boundingBox().catch(() => null)));
+  await undo.dblclick({ delay: 0 }).catch(e => out('  undo dblclick failed: ' + String(e).slice(0, 100))); await sleep(4000);
+  await cards(page, '3 after Undo (double)'); out('  store after Undo: ' + await storeSnap(page));
+  // 4 same ask again further down
+  await say('fy setting set layout.menu bottom'); await cards(page, '4 asked again further down');
+  // 5 open again
+  const again = page.getByRole('button', { name: 'Open again' }).first();
+  if ((await again.count()) > 0) { const s0 = await storeSnap(page); await again.click(); await sleep(2500); await cards(page, '5 after Open again'); out('  store unchanged by Open again: ' + ((await storeSnap(page)) === s0)); } else out('  5: NO "Open again" button');
+  // 6 needs-you off
+  await say('fy setting set ferrets.needs-you off'); await cards(page, '6 needs-you off (command as guessed)'); out('  body words about hearing: ' + (clean2(await page.locator('body').innerText()).match(/[^.]*(nothing|notif|hear|tell)[^.]*\./gi) ?? []).slice(0, 4).join(' ~ ').slice(0, 500));
+  out('  settings a ferret may ask for (fy setting find): ' + fy(TREE, ['setting', 'find']).out.replace(/\s+/g, ' ').slice(0, 700));
+  { const lines = fy(TREE, ['setting', 'find']).out.split('\n'); const pick = lines.map(l => l.trim().split(/\s+/)[0] ?? '').filter(w => /machine|computer|daemon|warden|limit|budget|retention|relay|carrier/i.test(w))[0] ?? 'machine.name';
+    out('  5 computer setting tried: ' + pick); await say('fy setting set ' + pick + ' 1', 14000); await cards(page, '5 after a computer setting'); out('  5 page words: ' + (clean2(await page.locator('body').innerText()).match(/[^.]*(this computer|machine|cannot|can.t|not a|only|device)[^.]*\./gi) ?? []).slice(-3).join(' ~ ').slice(0, 400)); out('  5 transcript tail: ' + fy(TREE, ['transcript', id, '--json', '--limit', '3']).out.replace(/\s+/g, ' ').slice(-700)); }
+  // 7 later failure
+  await say("fy setting set layout.menu top; sh -c 'exit 3'"); await cards(page, '7 script failing after the setting command'); out('  store: ' + await storeSnap(page));
+  // 8 sign-in card between two settings
+  out('  login for the sign-in card: ' + fy(TREE, ['login', 'add', 'claude-code', '--id', 'so', '--no-sign-in', '--yes']).out.replace(/\s+/g, ' ').slice(0, 120));
+  await say('fy setting set layout.menu bottom; fy show sign-in so; fy setting set layout.menu top', 20000); await cards(page, '8 two setting commands with a sign-in card between');
+  out('  sign-in words on the page: ' + (clean2(await page.locator('body').innerText()).match(/[^.]*sign[ -]?in[^.]*\./gi) ?? []).slice(0, 4).join(' ~ ').slice(0, 500));
+  await gaps(page, '8');
+  { const pair = await page.evaluate(() => { const els = [...document.querySelectorAll('[data-setting-card], [data-show-sign-in]')].filter(e => (e as HTMLElement).offsetParent !== null).map(e => { const r = e.getBoundingClientRect(); return { k: e.hasAttribute('data-show-sign-in') ? 'SIGNIN' : 'card:' + e.getAttribute('data-setting-card'), top: r.top, bottom: r.bottom }; }).sort((a, b) => a.top - b.top); return els; });
+    out('  8 setting cards and sign-in card by position: ' + pair.map((p, i) => p.k + ' ' + Math.round(p.top) + '..' + Math.round(p.bottom) + (i > 0 ? ' (gap above ' + (p.top - (pair[i - 1]?.bottom ?? 0)).toFixed(1) + ' px)' : '')).join(' | '));
+    const si = page.locator('[data-show-sign-in]').first(); if ((await si.count()) > 0) { await si.scrollIntoViewIfNeeded(); await sleep(500); } }
+  await page.screenshot({ path: join(rootD, 'j-' + W + '-8.png') });
+  // 9 sign-in card + needs-you box
+  mkdirSync(join(PROJ, '.claude'), { recursive: true }); writeFileSync(join(PROJ, '.claude', 'settings.json'), JSON.stringify({ permissions: { ask: ['Bash(echo *)'] } }));
+  await say('echo asking', 4000); await say('fy show sign-in so', 6000);
+  const btns = (await page.locator('button').allInnerTexts()).map(clean2).filter(x => x !== ''); out('  9 all buttons on the page now: ' + btns.join(' | ').slice(0, 600));
+  await gaps(page, '9 sign-in card + needs-you box'); await page.screenshot({ path: join(rootD, 'j-' + W + '-9.png') });
+  // 10 second device
+  const p2 = await mkPhone(); await p2.goto(chatUrl); await sleep(7000); await cards(p2, '10 second device'); out('  10 second device says Already: ' + /Already/.test(await p2.locator('body').innerText()) + '; says Only this device: ' + /Only this device/.test(await p2.locator('body').innerText()));
+  await p2.goto(origin + '/d/' + encodeURIComponent(daemonId) + '/settings'); await sleep(5000);
+  const wide = await p2.evaluate(() => ({ w: window.innerWidth, sw: document.documentElement.scrollWidth, small: [...document.querySelectorAll('button')].filter(b => b.offsetParent !== null).map(b => Math.round(b.getBoundingClientRect().height)).filter(h => h < 44).length, n: [...document.querySelectorAll('button')].filter(b => b.offsetParent !== null).length }));
+  out('  10 Settings page at ' + W + ': width ' + wide.w + ' scrollWidth ' + wide.sw + '; buttons ' + wide.n + ', under 44 px: ' + wide.small);
+  await browser.close(); child.kill('SIGTERM');
+}
 for (const row of ROWS.filter(r => /^f/.test(r))) {
   out('\n=== ROW ' + row.toUpperCase() + ' (line added by the rig, appended after the file appeared; a real Claude writes it near the top)');
   if (proxy === undefined) await settle();
