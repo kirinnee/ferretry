@@ -502,7 +502,7 @@ describe('install channels', () => {
   });
 
   it('offers no Intel mac, because no release targets one', () => {
-    expect(installChannel('brew').command).toContain('brew install --cask ferretry');
+    expect(installChannel('brew').command).toContain('brew install --cask kirinnee/ferretry/ferretry');
     expect(INSTALL_CHANNELS.map(channel => channel.label).join('|')).not.toContain('Intel');
   });
 

@@ -680,9 +680,11 @@ const CHANNELS: Readonly<Record<InstallChannelId, InstallChannel>> = Object.free
   brew: Object.freeze({
     id: 'brew' as const,
     label: 'macOS',
-    command: ['brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry', 'brew install --cask ferretry'].join(
-      '\n',
-    ),
+    command: [
+      'brew install tmux',
+      'brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry',
+      'brew install --cask kirinnee/ferretry/ferretry',
+    ].join('\n'),
   }),
   nix: Object.freeze({
     id: 'nix' as const,

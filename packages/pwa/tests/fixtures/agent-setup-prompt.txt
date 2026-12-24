@@ -30,8 +30,9 @@ What you may run
 
 2. Hand me ONE "Run this" for my choice.
    Homebrew:
+     brew install tmux
      brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry
-     brew install --cask ferretry
+     brew install --cask kirinnee/ferretry/ferretry
      fy setup --yes
    nix profile:
      nix profile install github:kirinnee/ferretry
