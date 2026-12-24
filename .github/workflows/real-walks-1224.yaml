@@ -309,6 +309,56 @@ jobs:
               echo "COLD (timed install) version ${ver}: fy daemon install took $((SECONDS - s0)) s (the run line above includes the status wait it does itself)"
             done
           }
+          bump4() {
+            # a NEWER ferretry@4 for the tap's working copy ONLY (the generated 5.0.0 cask under the name ferretry@4, url local): a probe for trust, not a real cask.
+            # The tap's origin stays the real address (trust is keyed by it); nothing is committed to a remote.
+            local td
+            td="$(tapdir)"
+            sed -e 's/^cask "ferretry"/cask "ferretry@4"/' -e "s|url \"https://[^\"]*/fy_darwin_arm64\.tar\.gz\"|url \"file://${WALK}/fy_darwin_arm64.tar.gz\"|" "${WALK}/casks/ferretry.rb" >"${td}/Casks/ferretry@4.rb"
+            git -C "${td}" -c user.name=walk -c user.email=walk@example.invalid commit -q -am "probe: newer ferretry@4"
+            echo "tap copy now: $(grep -h '^  version' "${td}/Casks/ferretry@4.rb") (origin still $(git -C "${td}" remote get-url origin))"
+          }
+          unbump4() { git -C "$(tapdir)" reset -q --hard HEAD~1; echo "tap copy back: $(grep -h '^  version' "$(tapdir)/Casks/ferretry@4.rb")"; }
+          case_v() {
+            say "v: ferretry@4 installed by its FULL name (only that cask trusted); then the SHORT lines"
+            unset HOMEBREW_NO_AUTO_UPDATE
+            run 'brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry'
+            run 'brew install --cask kirinnee/ferretry/ferretry@4'
+            export HOMEBREW_NO_AUTO_UPDATE=1
+            run 'brew tap-info kirinnee/ferretry 2>&1 | head -4'
+            run 'brew list --cask'
+            run 'brew list --cask --versions | grep -i ferretry'
+            run 'brew outdated --cask --greedy 2>&1 | grep -i ferretry; echo "(outdated: nothing newer yet)"'
+            say "v: a newer ferretry@4 appears in the tap (probe)"
+            bump4
+            run 'brew outdated --cask --greedy 2>&1 | grep -i ferretry'
+            run 'brew upgrade --dry-run 2>&1 | grep -iE "ferretry|untrusted|trust" ; echo "(dry run end)"'
+            T=900 run 'brew upgrade 2>&1 | grep -iE "ferretry|untrusted|Refusing|not trusted|trust" ; echo "(plain brew upgrade end)"'
+            run 'brew list --cask --versions | grep -i ferretry'
+            unbump4
+            run 'brew uninstall --cask kirinnee/ferretry/ferretry@4'
+            run 'brew install --cask kirinnee/ferretry/ferretry@4'
+            bump4
+            run 'brew upgrade --cask ferretry@4'
+            run 'brew list --cask --versions | grep -i ferretry'
+            unbump4
+            run 'brew uninstall --cask kirinnee/ferretry/ferretry@4'
+            run 'brew install --cask kirinnee/ferretry/ferretry@4'
+            run 'brew reinstall --cask ferretry@4'
+            run 'brew list --cask --versions | grep -i ferretry'
+            run 'brew uninstall --cask ferretry@4'
+            say "v: an UNTRUSTED old install: short uninstall"
+            run 'brew install --cask kirinnee/ferretry/ferretry@4'
+            untrustall
+            run 'brew list --cask'
+            run 'brew uninstall --cask ferretry@4'
+            run 'brew install --cask kirinnee/ferretry/ferretry@4'
+            untrustall
+            run 'brew uninstall --cask kirinnee/ferretry/ferretry@4'
+            run 'brew install --cask kirinnee/ferretry/ferretry'
+            untrustall
+            run 'brew uninstall --cask ferretry'
+          }
           case_a() {
             install4
             local p0
@@ -575,7 +625,7 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        case: [u, a, d, e]
+        case: [v, a, d, e]
     permissions:
       contents: read
     steps:
