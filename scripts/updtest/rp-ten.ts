@@ -1,0 +1,402 @@
+/**
+ * rp-ten.ts — E2: TEN FERRET STARTS AT ONCE, with and without a gh the daemon trusts (4681, keli). UT_PROG=cc (the REAL Claude Code at a made-up model server)
+ * or cx (the REAL Codex at a made-up Responses server), through the compiled daemon in UT_CBIN; no login of a person, no token, relay off.
+ * UT_ROUNDS = comma list: none (no gh), gh (a link <daemon HOME>/.nix-profile/bin/gh to UT_GH, the real gh of the nix store, NEVER signed in). A 'gh' round counts only if
+ * <FY_HOME>/state/git-accounts/agent-homes/gh/shims/gh exists. Per round: starts accepted, refused (with the words), first message once each, name + folder, closed-config warnings in the log.
+ */
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync, chmodSync } from 'node:fs';
+import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { BIN, HOME, PROJ, U, USER_HOME, call, envFor, fy, prepWorld, run, say, sleep, startDaemon, stopDaemon } from './lib.ts';
+
+const TREE = process.env.UT_TREE_KEY ?? 'f5-base';
+const PROG = process.env.UT_PROG ?? 'cc';
+const ROUNDS = (process.env.UT_ROUNDS ?? 'none,gh,gh').split(',');
+const ROWS = (process.env.UT_ROWS ?? 'e2').split(',');
+const GH = process.env.UT_GH ?? '';
+const out = (line = ''): void => console.log(line);
+const KEY = `made-up-key-${crypto.randomUUID()}`;
+const NAMES_ALL = ['Jamshop', 'Labelprinter', 'Openhours', 'Dolores-menu', 'Cafe-menu', 'Unicode-naive', 'Plain', 'Startpage', 'Alongname' + 'x'.repeat(12), 'Pricelist-50'];
+const NAMES = NAMES_ALL.slice(0, Number(process.env.UT_N ?? '10'));
+const countIn = (s: string, n: string): number => s.split(n).length - 1;
+type Seen = { mk: string; first: boolean; fresh?: boolean };
+const seen: Seen[] = [];
+const occ = new Map<string, number>();
+const a3Out: string[] = [];
+const hasToolResult = (c: unknown): boolean => Array.isArray(c) && c.some(b => b?.type === 'tool_result');
+const flatText = (c: unknown): string => (typeof c === 'string' ? c : Array.isArray(c) ? c.map(b => (b?.type === 'text' || b?.type === 'input_text' ? String(b.text) : '')).join('\n') : '');
+const withFile = (prompt: string): string => { let p = prompt; const fm = /(\/\S*turns\/turn-\d+\.md)/.exec(p); if (fm !== null) { try { p += ' ' + readFileSync(fm[1] as string, 'utf8'); } catch { /* none */ } } return p; };
+const mkOf = (prompt: string): string => { let p = prompt; const fm = /(\/\S*turns\/turn-\d+\.md)/.exec(p); if (fm !== null) { try { p += ' ' + readFileSync(fm[1] as string, 'utf8'); } catch { /* none */ } } return /MK-[\w-]+/.exec(p)?.[0] ?? 'none'; };
+const sseEvent = (e: Record<string, unknown>): Uint8Array => new TextEncoder().encode(`event: ${String(e.type)}\ndata: ${JSON.stringify(e)}\n\n`);
+let nModel = 0;
+const server: ReturnType<typeof Bun.serve> = Bun.serve({
+  hostname: '127.0.0.1', port: 0, idleTimeout: 0,
+  async fetch(request) {
+    try { return await handle(request); } catch (e) { console.log('MODEL SERVER ERROR: ' + String((e as Error)?.stack ?? e).slice(0, 400)); return new Response('x', { status: 500 }); }
+  },
+});
+async function handle(request: Request): Promise<Response> {
+  {
+    const url = new URL(request.url);
+    if (request.method === 'GET') return Response.json({ data: [], has_more: false });
+    const text = await request.text();
+    if (url.pathname.endsWith('/count_tokens')) return Response.json({ input_tokens: 10 });
+    const body = (() => { try { return JSON.parse(text); } catch { return {}; } })() as Record<string, any>;
+    const n = ++nModel;
+    for (const t of ['MK-F3', 'MK-F3-MSG', 'MK-F3-RES', 'MK-F3-AFTER']) { const c = countIn(text, `${t} `) + countIn(text, `${t}\"`); if (c > 0) occ.set(t, Math.max(occ.get(t) ?? 0, c)); }
+    if (PROG === 'cc') {
+      const msgs = (body.messages ?? []) as { role?: string; content?: unknown }[];
+      if (body.stream !== true) return Response.json({ id: `m${n}`, type: 'message', role: 'assistant', model: 'fake', content: [{ type: 'text', text: 'OK' }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 5, output_tokens: 2 } });
+      const users = msgs.filter(m => m.role === 'user' && flatText(m.content).trim() !== '');
+      const mk = mkOf(flatText(users[users.length - 1]?.content));
+      if (mk !== 'none' && (body.tools?.length ?? 0) > 0) seen.push({ mk, first: !msgs.some(m => m.role === 'assistant') });
+      for (const t of ['MK-UP-A', 'MK-UP-B', 'MK-DOWN-A', 'MK-DOWN-B']) { const c = countIn(text, t); if (c > 0) occ.set(t, Math.max(occ.get(t) ?? 0, c)); }
+      const lastMsg = msgs[msgs.length - 1];
+      const fresh = lastMsg?.role === 'user' && !hasToolResult(lastMsg?.content);
+      if ((body.tools?.length ?? 0) > 0) for (const t of new Set(withFile(flatText(users[users.length - 1]?.content)).match(/MK-[\w-]+/g) ?? [])) if (t !== mk) seen.push({ mk: t, first: false, fresh });
+      const lastPromptIdx = msgs.lastIndexOf(users[users.length - 1] as never);
+      const k = msgs.slice(lastPromptIdx + 1).filter(m => m.role === 'user' && hasToolResult(m.content)).length;
+      const ptxt = withFile(flatText(users[users.length - 1]?.content));
+      let command = '';
+      const X = `export FY_HOME='${HOME}' FY_PORT='${process.env.UT_PORT}' FY_URL='http://127.0.0.1:${process.env.UT_PORT}'; `;
+      if (/MK-LEAD/.test(ptxt)) { if (k === 0) command = X + `fy new --runtime cc-env --cwd ${PROJ} --name Hela 'MK-HA first task' > /tmp/e18-a.txt 2>&1 & fy new --runtime cc-env --cwd ${PROJ} --name Helb 'MK-HB first task' > /tmp/e18-b.txt 2>&1 & wait; echo A=$(tail -1 /tmp/e18-a.txt) B=$(tail -1 /tmp/e18-b.txt); sleep 20`; else if (k === 1) command = X + `A=$(grep -o '[a-z0-9]\{8\}-[0-9a-f]\{8\}' /tmp/e18-a.txt | head -1); B=$(grep -o '[a-z0-9]\{8\}-[0-9a-f]\{8\}' /tmp/e18-b.txt | head -1); echo down-to $A $B; fy send $A 'MK-DOWN-A hello helper a'; fy send $B 'MK-DOWN-B hello helper b'; sleep 15`; }
+      else if (/MK-A3/.test(ptxt)) {
+        const lastTool = (() => { for (let i = msgs.length - 1; i >= 0; i--) { const m = msgs[i]; if (m?.role === 'user' && hasToolResult(m.content)) return JSON.stringify(m.content).slice(0, 6000); } return ''; })();
+        if (k > 0) a3Out[k - 1] = lastTool.length > 0 ? lastTool : '';
+        const ID = "$(fy agenda all 2>&1 | grep -o 'A[0-9][0-9]*' | head -1)";
+        if (k === 0) command = X + "fy agenda add 'Pick the first jam flavour' -t 'Which jam flavour first' -k choice -o strawberry -o raspberry --premise 'The shop opens with one flavour' --context 'Dolores decides it'  2>&1 | head -8; echo EXIT=$?";
+        else if (k === 1) command = X + "ID=$(fy agenda all 2>&1 | grep -o 'A[0-9][0-9]*' | head -1); echo ID=$ID; cd /tmp;\necho '== a) patch refused:'; fy agenda patch $ID --file /tmp/x.yaml 2>&1 | head -3;\necho '== a) obey: show --yaml > f, edit title, put'; fy agenda show $ID --yaml > /tmp/a3f.yaml 2>&1; sed -i 's/^title:.*/title: Which jam flavour now/' /tmp/a3f.yaml; grep -n '^title' /tmp/a3f.yaml; fy agenda put $ID --file /tmp/a3f.yaml 2>&1 | head -3; echo '== a) obey to the end: --still-true'; fy agenda put $ID --file /tmp/a3f.yaml --still-true premise,context,options 2>&1 | head -3; fy agenda show $ID --yaml 2>&1 | grep -n '^title';\necho '== b) answer refused:'; fy agenda answer $ID strawberry 2>&1 | head -3;\necho '== b) obey: answer: in the file, put'; fy agenda show $ID --yaml > /tmp/a3g.yaml 2>&1; printf 'answer: \"strawberry\"\\n' >> /tmp/a3g.yaml; fy agenda put $ID --file /tmp/a3g.yaml 2>&1 | head -4;\necho '== b) obey: with --still-true'; fy agenda put $ID --file /tmp/a3g.yaml --still-true premise,context,options 2>&1 | head -3; fy agenda show $ID --yaml 2>&1 | grep -n 'answer' | head -3;\necho '== c) near question'; fy agenda add 'Pick the jam flavour once more' -t 'Which jam flavour now' -k choice -o strawberry -o raspberry --premise 'The shop opens with one flavour' --context 'Dolores decides it' 2>&1 | head -4;\necho '== c) obey: --new --reason'; fy agenda add 'Pick the jam flavour once more' -t 'Which jam flavour now' -k choice -o strawberry -o raspberry --premise 'The shop opens with one flavour' --context 'Dolores decides it' --new --reason 'a different question: label size, not flavour' 2>&1 | head -6; echo ADD2_EXIT=$?;\necho '== list'; fy agenda all 2>&1 | head -12; echo DONE3";
+      }
+      else if (/SH-PROBE (\w+)/.test(ptxt)) { if (k === 0) { const tg = /SH-PROBE (\w+)/.exec(ptxt)?.[1] ?? 'x'; command = X + 'echo "hello=$(command -v hello || echo NONE) cowsay=$(command -v cowsay || echo NONE) fy=$(command -v fy || echo NONE)" > ' + process.env.UT_ROOT + '/probe-' + tg + '.txt'; } }
+      else if (/MK-HA/.test(ptxt) && k === 0) command = X + `fy send leadx 'MK-UP-A from helper a'`;
+      else if (/MK-HB/.test(ptxt) && k === 0) command = X + `fy send leadx 'MK-UP-B from helper b'`;
+      const message = { id: `msg_${n}`, type: 'message', role: 'assistant', model: body.model ?? 'fake', stop_sequence: null, usage: { input_tokens: 10, output_tokens: 5 } };
+      if (command !== '') { const evt: [string, unknown][] = [['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }], ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: `toolu_${n}`, name: 'Bash', input: {} } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ command, description: 'rig work', timeout: 120000 }) } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 5 } }], ['message_stop', { type: 'message_stop' }]]; return new Response(evt.map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } }); }
+      const ev: [string, unknown][] = [['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }], ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: `REPLY(${mk})` } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 5 } }], ['message_stop', { type: 'message_stop' }]];
+      return new Response(ev.map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } });
+    }
+    const inputs = (body.input ?? []) as { role?: string; content?: unknown }[];
+    const userTexts = inputs.filter(i => i.role === 'user').map(i => flatText(i.content));
+    const mk = mkOf(userTexts[userTexts.length - 1] ?? '');
+    if (mk !== 'none') seen.push({ mk, first: !inputs.some(i => i.role === 'assistant') });
+    const out_text = `REPLY(${mk})`;
+    const item = { type: 'message', id: `msg-${n}`, role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: out_text, annotations: [] }] };
+    const response = { id: `response-${n}`, object: 'response', created_at: 1, model: 'fake-model', status: 'completed', output: [item], usage: { input_tokens: 10, output_tokens: 2, total_tokens: 12 } };
+    return new Response(new ReadableStream({ start(c) {
+      c.enqueue(sseEvent({ type: 'response.created', response: { ...response, status: 'in_progress', output: [] } }));
+      c.enqueue(sseEvent({ type: 'response.output_item.added', output_index: 0, item: { ...item, status: 'in_progress', content: [] } }));
+      c.enqueue(sseEvent({ type: 'response.output_text.delta', item_id: item.id, output_index: 0, content_index: 0, delta: out_text }));
+      c.enqueue(sseEvent({ type: 'response.output_item.done', output_index: 0, item }));
+      c.enqueue(sseEvent({ type: 'response.completed', response }));
+      c.close();
+    } }), { headers: { 'content-type': 'text/event-stream' } });
+  }
+}
+say(`made-up ${PROG === 'cc' ? 'messages' : 'responses'} server on 127.0.0.1:${server.port}`);
+
+prepWorld();
+const real = PROG === 'cc' ? (process.env.UT_CC_BIN ?? '/home/kirin/updtest/cc/node_modules/.bin/claude') : (process.env.CODEX_SIT_BINARY ?? join(process.env.HOME ?? '', '.cache/ferretry/codex/0.170.0/codex'));
+const prog = PROG === 'cc' ? 'claude' : 'codex';
+const OWNCOPY = ROWS.includes('e21');
+rmSync(join(BIN, prog), { force: true });
+if (OWNCOPY) { /* placed after the daemon is up */ } else { symlinkSync(real, join(BIN, prog)); chmodSync(join(BIN, prog), 0o755); }
+if (process.env.UT_CBIN !== undefined) { rmSync(join(BIN, 'fy'), { force: true }); symlinkSync(join(process.env.UT_CBIN, 'fy'), join(BIN, 'fy')); }
+if (ROWS.includes('e22')) { rmSync(join(BIN, 'nix'), { force: true }); symlinkSync('/nix/var/nix/profiles/default/bin/nix', join(BIN, 'nix')); }
+const bash = Bun.which('bash'); if (bash !== null && !existsSync(join(BIN, 'sh'))) symlinkSync(bash, join(BIN, 'sh'));
+const ver = OWNCOPY ? 'own copy only (not on PATH)' : Bun.spawnSync([join(BIN, prog), '--version'], { stdout: 'pipe', stderr: 'pipe' }).stdout.toString().trim();
+const cbin = process.env.UT_CBIN as string;
+out(`##### RP-TEN ${PROG} build ${cbin.split('/').pop()} rounds ${ROUNDS.join(',')}; program ${ver}; made-up model; no login of a person; gh to link: ${GH || '(none)'}`);
+
+let runtime = '';
+let harness = '';
+if (PROG === 'cx') {
+  const codexHome = join(USER_HOME, '.codex'); mkdirSync(codexHome, { recursive: true, mode: 0o700 });
+  writeFileSync(join(codexHome, 'config.toml'), `model = "fake-model"\nmodel_provider = "fake"\ncheck_for_update_on_startup = false\n[model_providers.fake]\nname = "fake"\nbase_url = "http://127.0.0.1:${server.port}/v1"\nwire_api = "responses"\n[analytics]\nenabled = false\n`);
+  writeFileSync(join(codexHome, 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'synthetic-not-a-real-key' }), { mode: 0o600 });
+}
+const up = await startDaemon('rpten', TREE);
+if (!up.ready) { out('DAEMON DID NOT START'); process.exit(2); }
+if (OWNCOPY) { const pd = join(HOME, 'state/claude-code/downloads/claude-code/2.1.100/package'); mkdirSync(pd, { recursive: true, mode: 0o700 }); writeFileSync(join(pd, 'claude'), `#!/bin/sh\nexec ${real} "$@"\n`, { mode: 0o755 }); out('own copy placed at ' + pd + '/claude'); await stopDaemon('SIGTERM'); const upB = await startDaemon('rpten-own', TREE); out('daemon restarted with the copy in place: ready=' + upB.ready); await sleep(8000); }
+if (PROG === 'cc') {
+  const s = fy(TREE, ['secret', 'set', 'CC_MADE_UP_KEY'], KEY);
+  const lk = fy(TREE, ['runtime', 'link', 'claude-code', '--yes', '--name', 'cc-host']); out('runtime link claude-code -> ' + lk.code + ' ' + (lk.out + lk.err).replace(/\s+/g, ' ').slice(0, 200));
+  const r = fy(TREE, ['login', 'add', 'claude-code', '--id', 'cc-env', '--no-sign-in', '--yes', '--env', 'ANTHROPIC_AUTH_TOKEN=${secret:CC_MADE_UP_KEY}', '--env', `ANTHROPIC_BASE_URL=http://127.0.0.1:${server.port}`]);
+  out(`setup: secret ${s.code}; login cc-env -> ${r.code}`);
+  await call('POST', '/v1/config/confirm', {}).catch(() => undefined);
+  runtime = 'cc-env'; harness = 'claude-code';
+} else {
+  const link = fy(TREE, ['runtime', 'link', 'codex', '--yes', '--name', 'cx-host']);
+  out(`runtime link codex -> ${link.code}`);
+  runtime = 'cx-host'; harness = 'codex';
+}
+out(`runtimes: ${fy(TREE, ['runtime', 'ls']).out.replace(/\s+/g, ' ').slice(0, 260)}`);
+await sleep(Number(process.env.UT_FIRST_DELAY ?? '25') * 1000);
+
+const ghLink = join(USER_HOME, '.nix-profile/bin/gh');
+const shim = join(HOME, 'state/git-accounts/agent-homes/gh/shims/gh');
+const logWarn = (): number => { let n = 0; const dir = join(HOME, 'logs'); try { for (const f of readdirSync(dir)) { if (!/fyd/.test(f)) continue; const t = readFileSync(join(dir, f), 'utf8'); n += countIn(t, 'closed gh config could not be made ready') + countIn(t, 'GitHub client unavailable'); } } catch { /* none */ } return n; };
+
+const ferretEnv2 = (id: string): Record<string, string> | undefined => { for (const pid of readdirSync('/proc').filter(n => /^\d+$/.test(n))) { try { const env = readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0'); if (env.includes(`FY_SESSION_ID=${id}`) && env.some(e => e.startsWith('FY_SESSION_TOKEN='))) return Object.fromEntries(env.filter(e => e.includes('=')).map(e => [e.slice(0, e.indexOf('=')), e.slice(e.indexOf('=') + 1)])); } catch { /* gone */ } } return undefined; };
+let ri = 0;
+for (const mode of ROWS.includes('e2') ? ROUNDS : []) {
+  ri++;
+  mkdirSync(join(USER_HOME, '.nix-profile/bin'), { recursive: true });
+  rmSync(ghLink, { force: true });
+  if (mode === 'gh') { if (GH === '') { out(`ROUND ${ri} gh: NOT LOOKED AT (UT_GH empty)`); continue; } symlinkSync(GH, ghLink); }
+  const warn0 = logWarn();
+  const t0 = Date.now();
+  const tag = `T${ri}`;
+  // the real gh (never signed in) answers its own version through the link, so the link is a working program
+  const ghVer = mode === 'gh' ? Bun.spawnSync([ghLink, '--version'], { stdout: 'pipe', stderr: 'pipe', env: { PATH: '/usr/bin:/bin', HOME: '/nonexistent', GH_CONFIG_DIR: '/nonexistent' } }).stdout.toString().split('\n')[0] : '';
+  const results = await Promise.all(NAMES.map(async (name, i) => {
+    const r = await call('POST', '/v1/ferrets', { folder: PROJ, harness, mode: 'auto', runtime, name: `${name}-${tag.toLowerCase()}`, prompt: `MK-${tag}-${i} first task` }).catch(e => ({ status: 0, text: String(e), json: undefined }));
+    return { i, name, status: r.status, id: String(r.json?.id ?? ''), text: r.status < 300 ? '' : String(r.text).slice(0, 160) };
+  }));
+  const refused = results.filter(r => r.status >= 300 || r.id === '');
+  out(`ROUND ${ri} (${mode}) at once: accepted ${results.length - refused.length}/${NAMES.length} in ${Date.now() - t0} ms; REFUSED ${refused.length}${refused.length === 0 ? '' : ': ' + refused.map(r => `#${r.i} ${r.status} ${r.text}`).join(' | ')}`);
+  out(`  gh link ${mode === 'gh' ? 'present -> ' + ghVer : 'absent'}; shim file ${existsSync(shim) ? 'EXISTS' : 'not there'} (${shim.replace(HOME, '<FY_HOME>')})${mode === 'gh' && !existsSync(shim) ? '  => THIS ROUND DOES NOT COUNT' : ''}`);
+  for (let k = 0; k < 90; k++) { if (results.every(r => r.id === '' || seen.some(s => s.mk === `MK-${tag}-${r.i}`))) break; await sleep(1000); }
+  await sleep(3000);
+  const problems: string[] = [];
+  for (const r of results) {
+    if (r.id === '') continue;
+    const mk = `MK-${tag}-${r.i}`;
+    const first = seen.filter(s => s.mk === mk && s.first).length;
+    const rec = await call('GET', `/v1/ferrets/${r.id}`).catch(() => undefined);
+    const j = JSON.stringify(rec?.json ?? {});
+    const want = `${r.name}-${tag}`.toLowerCase(); const nameOk = j.toLowerCase().includes(want);
+    const folderOk = j.includes(PROJ);
+    if (first !== 1 || !nameOk || !folderOk) problems.push(`#${r.i} first message x${first}, name ${nameOk ? 'ok' : 'WRONG'}, folder ${folderOk ? 'ok' : 'WRONG'}`);
+  }
+  out(`  first message once each / right name / right folder: ${problems.length === 0 ? 'ALL ' + (results.length - refused.length) + ' OK' : 'PROBLEMS: ' + problems.join(' | ')}; closed-config / client-unavailable lines added to the log: ${logWarn() - warn0}`);
+  for (const r of results) if (r.id !== '') fy(TREE, ['stop', r.id]);
+  await sleep(4000);
+}
+
+// ---------------- E10 / E11: words of fy from a terminal (a FERRET's own, and the owner's)
+const fyBin = join(process.env.UT_CBIN as string, 'fy');
+const ferretEnv = (id: string): Record<string, string> | undefined => {
+  for (const pid of readdirSync('/proc').filter(n => /^\d+$/.test(n))) {
+    try { const env = readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0'); if (env.includes(`FY_SESSION_ID=${id}`) && env.some(e => e.startsWith('FY_SESSION_TOKEN='))) return Object.fromEntries(env.filter(e => e.includes('=')).map(e => [e.slice(0, e.indexOf('=')), e.slice(e.indexOf('=') + 1)])); } catch { /* gone */ }
+  }
+  return undefined;
+};
+const hashDir = (dir: string): string => { const h = createHash('sha256'); const walk = (d: string): void => { for (const n of readdirSync(d).sort()) { const p = join(d, n); try { const st = lstatSync(p); if (st.isDirectory()) walk(p); else if (st.isFile()) h.update(n).update(readFileSync(p)); } catch { /* gone */ } } }; try { walk(dir); } catch { /* none */ } return h.digest('hex').slice(0, 10); };
+if (ROWS.includes('e18') && PROG === 'cc') {
+  out('--- E18: ONE lead starts TWO helpers by fy new from its own shell at the same moment');
+  const t0 = Date.now();
+  const r0 = await call('POST', '/v1/ferrets', { folder: PROJ, harness, mode: 'auto', runtime, name: 'Leadx', prompt: 'MK-LEAD start two helpers' });
+  out(`lead ${String(r0.json?.id)} (HTTP ${r0.status})`);
+  for (let i = 0; i < 120; i++) { if (['MK-HA', 'MK-HB', 'MK-DOWN-A', 'MK-DOWN-B', 'MK-UP-A', 'MK-UP-B'].every(m => seen.some(x => x.mk === m)) ) break; await sleep(1000); }
+  await sleep(8000);
+  const socks = Bun.spawnSync(['find', HOME, '-maxdepth', '5', '-name', '*.sock', '-not', '-name', 'fyd*.sock'], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().split('\n').filter(l => l !== '');
+  for (const sock of socks) for (const line of Bun.spawnSync(['tmux', '-S', sock, 'list-panes', '-a', '-F', '#{session_name}:#{window_index}.#{pane_index}'], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().split('\n').filter(l => l !== '')) out(`  pane ${line}: ${Bun.spawnSync(['tmux', '-S', sock, 'capture-pane', '-p', '-t', line], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().replace(/\s+/g, ' ').trim().slice(-500)}`);
+  out(`  model server saw MK-LEAD x${seen.filter(x => x.mk === 'MK-LEAD').length}; all tokens: ${[...new Set(seen.map(x => x.mk))].join(',')}`);
+  const cnt = (m: string): number => seen.filter(x => x.mk === m && (x.fresh === true || x.first)).length;
+  out(`  most times a message was inside ONE request of the model (1 = it arrived once, 2+ = twice): ${['MK-UP-A', 'MK-UP-B', 'MK-DOWN-A', 'MK-DOWN-B'].map(t => `${t} x${occ.get(t) ?? 0}`).join(', ')}`);
+  out(`after ${Math.round((Date.now() - t0) / 1000)} s: first message of helper A x${cnt('MK-HA')}, helper B x${cnt('MK-HB')}; helper -> lead: A x${cnt('MK-UP-A')}, B x${cnt('MK-UP-B')}; lead -> helper: A x${cnt('MK-DOWN-A')}, B x${cnt('MK-DOWN-B')} (each want 1)`);
+  const ps = fy(TREE, ['ps', '--all']).out.split('\n').slice(0, 8).map(l => l.replace(/\s+/g, ' ').slice(0, 110)).join(' | ');
+  out(`ferrets now: ${ps}`);
+  out(`log lines about a refused/failed start: ${logWarn()}`);
+}
+if (ROWS.includes('e19')) {
+  out('--- F3: one ferret: start, message, stop, resume, Restart CLI; the pane command line; first message once');
+  const waitR = async (id: string, mk: string): Promise<number> => { const t0 = Date.now(); for (let i = 0; i < 90; i++) { if (fy(TREE, ['transcript', id, '--json', '--limit', '120']).out.includes(`REPLY(${mk})`)) return Date.now() - t0; await sleep(1000); } return -1; };
+  const st = async (id: string): Promise<string> => String((await call('GET', `/v1/ferrets/${id}`)).json?.state ?? '?');
+  const cmdlines = (id: string): string => { const rows: string[] = []; for (const pid of readdirSync('/proc').filter(n => /^\d+$/.test(n))) { try { const env = readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0'); if (!env.includes(`FY_SESSION_ID=${id}`)) continue; const c = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(a => a !== '').join(' '); if (/codex|sh /.test(c)) rows.push(`pid ${pid} (${c.length} chars): ${c.slice(0, 110)}`); } catch { /* gone */ } } return rows.length === 0 ? '(none seen)' : rows.join(' || '); };
+  const r0 = await call('POST', '/v1/ferrets', { folder: PROJ, harness, mode: 'auto', runtime, name: 'Ftree', prompt: 'MK-F3 first task' });
+  const id = String(r0.json?.id ?? ''); out(`start: HTTP ${r0.status} id ${id}`);
+  out(`  first answer after ${await waitR(id, 'MK-F3')} ms (-1 = none)`);
+  out(`  pane command lines of the live ferret: ${cmdlines(id)}`);
+  const filesA = Bun.spawnSync(['find', join(HOME, 'state/codex/agent-homes', id), '-maxdepth', '2', '-type', 'f', '-printf', '%p %m %s\\n'], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().split('\n').filter(l => /start|launch|script|\.sh/.test(l)).slice(0, 5);
+  out(`  start script file(s) in the ferret's Codex home (path mode size): ${filesA.join(' ; ') || 'none named like a script'}`);
+  const m1 = fy(TREE, ['send', id, 'MK-F3-MSG hello']); out(`  send -> exit ${m1.code}; answer after ${await waitR(id, 'MK-F3-MSG')} ms`);
+  let sp = fy(TREE, ['stop', 'orphan', id, '--yes']); out(`  stop orphan -> exit ${sp.code}: ${(sp.out + sp.err).replace(/\s+/g, ' ').slice(0, 200)}`); if (sp.code !== 0) { sp = fy(TREE, ['stop', 'cascade', id, '--yes']); out(`  stop cascade -> exit ${sp.code}: ${(sp.out + sp.err).replace(/\s+/g, ' ').slice(0, 200)}`); } await sleep(8000); out(`  state after stop: ${await st(id)}; pane programs left: ${cmdlines(id)}`);
+  const rs = fy(TREE, ['resume', id, 'MK-F3-RES back again']); out(`  resume -> exit ${rs.code} ${(rs.out + rs.err).replace(/\s+/g, ' ').slice(0, 120)}; answer after ${await waitR(id, 'MK-F3-RES')} ms; state ${await st(id)}`);
+  const rc = fy(TREE, ['restart', id]); await sleep(15000); out(`  Restart CLI (fy restart) -> exit ${rc.code} ${(rc.out + rc.err).replace(/\s+/g, ' ').slice(0, 140)}; state ${await st(id)}`);
+  out(`  pane command lines after the restart: ${cmdlines(id)}`);
+  const m2 = fy(TREE, ['send', id, 'MK-F3-AFTER after the restart']); out(`  send -> exit ${m2.code}; answer after ${await waitR(id, 'MK-F3-AFTER')} ms`);
+  out(`  times each message stood inside ONE model request (max): ${['MK-F3', 'MK-F3-MSG', 'MK-F3-RES', 'MK-F3-AFTER'].map(t => `${t} x${occ.get(t) ?? 0}`).join(', ')} (want 1 each: the first message was not sent again by resume or restart)`);
+  out(`  requests that carried the first message as the NEWEST text (fresh): ${seen.filter(x => x.mk === 'MK-F3' && (x.first || x.fresh)).length}`);
+}
+if (ROWS.includes('e23')) {
+  out('--- 4715: a restart keeps the port and host the old daemon had');
+  const cb = process.env.UT_CBIN as string;
+  const bare = (): Record<string, string> => { const e = { ...envFor() } as Record<string, string | undefined>; delete e.FY_PORT; delete e.FY_URL; return e as Record<string, string>; };
+  const bfy = (a: string[]): string => { const r = run([join(cb, 'fy'), ...a], { cwd: PROJ, env: bare(), timeoutMs: 150000 }); return 'exit ' + r.code + ': ' + (r.out + ' ' + r.err).replace(/\s+/g, ' ').trim().slice(0, 380); };
+  const recf = join(HOME, 'run/daemon.json');
+  const rec = (): string => { try { const j = JSON.parse(readFileSync(recf, 'utf8')); return 'port ' + j.port + ' host ' + j.host + ' pid ' + j.pid; } catch { return '(no run record)'; } };
+  const recPort = (): number => { try { return JSON.parse(readFileSync(recf, 'utf8')).port; } catch { return -1; } };
+  const free = async (): Promise<number> => { const l = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; };
+  const spawnFyd = (args: string[], home = HOME, extra: Record<string, string> = {}): void => { const e = { ...bare(), FY_HOME: home, ...extra }; Bun.spawn({ cmd: [join(cb, 'fyd'), ...args], env: e, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).unref(); };
+  const waitRec = async (ms = 60000): Promise<void> => { const t = Date.now(); while (Date.now() - t < ms) { if (recPort() > 0) { try { const r = await fetch('http://' + (JSON.parse(readFileSync(recf, 'utf8')).host) + ':' + recPort() + '/v1/health'); if (r.status > 0) return; } catch { /* not yet */ } } await sleep(500); } };
+  const ssOwn = (p: number): string => { const r = Bun.spawnSync(['bash', '-c', 'ss -ltnp 2>/dev/null | grep ":' + p + ' " | head -2 | tr -s " " | cut -c1-160'], { stdout: 'pipe' }); return r.stdout.toString().trim() || '(nothing listens)'; };
+  const adminCall = async (port: number, host: string, path: string): Promise<string> => { try { const token = readFileSync(join(HOME, 'state/gate/admin-token'), 'utf8').trim(); const r = await fetch('http://' + host + ':' + port + path, { headers: { authorization: 'Bearer ' + token } }); return 'HTTP ' + r.status; } catch (e) { return 'no answer (' + String(e).slice(0, 60) + ')'; } };
+  const ferretState = (id: string): string => { const r = run([join(cb, 'fy'), 'ps'], { cwd: PROJ, env: { ...bare(), FY_PORT: String(recPort()), FY_URL: 'http://' + (() => { try { return JSON.parse(readFileSync(recf, 'utf8')).host; } catch { return '127.0.0.1'; } })() + ':' + recPort() } }); const line = (r.out || '').split('\n').find(l => l.includes(id.slice(-8))) ?? '(ferret not listed)'; return line.replace(/\s+/g, ' ').slice(0, 160); };
+  const sendAt = (id: string, text: string): string => { const r = run([join(cb, 'fy'), 'send', id, text], { cwd: PROJ, env: { ...bare(), FY_PORT: String(recPort()) } }); return 'exit ' + r.code; };
+  const P0 = recPort(); out('start: daemon from the setup by FY_PORT, ' + rec());
+  const r0 = await call('POST', '/v1/ferrets', { folder: PROJ, harness, mode: 'auto', runtime, name: 'E23', prompt: 'NEST MK-E23 go' }); const fid = String(r0.json?.id ?? ''); out('  ferret: HTTP ' + r0.status + ' ' + fid);
+  await sleep(10000); out('  ferret now: ' + ferretState(fid));
+  const step = async (label: string, args: string[]): Promise<void> => { const before = rec(); const r = bfy(args); await sleep(1500); await waitRec(30000); out('  [' + label + '] before ' + before + ' | ' + r + ' | after ' + rec() + ' | ferret ' + ferretState(fid)); };
+  out('7457 now: ' + ssOwn(7457));
+  await step('1 env-set port, default host: fy daemon restart (shell without FY_PORT)', ['daemon', 'restart']);
+  await step('2 stop', ['daemon', 'stop']); await step('2 start', ['daemon', 'start']);
+  // 3 flag + host not default
+  bfy(['daemon', 'stop']); await sleep(2000); const P1 = await free(); spawnFyd(['--port', String(P1), '--host', '127.0.0.2']); await waitRec(60000); out('  3 started by FLAG --port ' + P1 + ' --host 127.0.0.2: ' + rec() + ' | health ' + await adminCall(P1, '127.0.0.2', '/v1/health'));
+  await step('3 flag+host: fy daemon restart', ['daemon', 'restart']); out('  3 answers at ' + P1 + ' on 127.0.0.2: ' + await adminCall(P1, '127.0.0.2', '/v1/health') + '; on 127.0.0.1: ' + await adminCall(P1, '127.0.0.1', '/v1/health'));
+  await step('3 flag+host: stop', ['daemon', 'stop']); await step('3 flag+host: start', ['daemon', 'start']);
+  out('  3 ferret answers a message after: ' + sendAt(fid, 'MK-E23-AFTER hello'));
+  // 4 config
+  bfy(['daemon', 'stop']); await sleep(2000); const P2 = await free(); mkdirSync(join(HOME, 'config'), { recursive: true }); writeFileSync(join(HOME, 'config/connections.yaml'), 'direct:\n  host: 127.0.0.2\n  port: ' + P2 + '\n'); out('  4 fy daemon start with only the config file: ' + bfy(['daemon', 'start'])); await waitRec(60000); out('  4 started by CONFIG connections.yaml direct.port ' + P2 + ': ' + rec());
+  await step('4 config: fy daemon restart', ['daemon', 'restart']); await step('4 config: stop', ['daemon', 'stop']); await step('4 config: start', ['daemon', 'start']);
+  // 5 foreign program takes the old port meanwhile
+  if (recPort() < 0) { const P3 = await free(); spawnFyd(['--port', String(P3)]); await waitRec(60000); } const keep = recPort(); out('  5 daemon before: ' + rec()); bfy(['daemon', 'stop']); await sleep(2500); const foreign = Bun.listen({ hostname: '127.0.0.1', port: keep, socket: { data() {} } }); out('  5 a foreign program now holds ' + keep + ' (the home\'s port)');
+  const w1 = bfy(['daemon', 'start']); await sleep(3000); out('  5 fy daemon start: ' + w1 + ' | run record ' + rec() + ' | 7457: ' + ssOwn(7457));
+  const w2 = bfy(['daemon', 'restart']); await sleep(3000); out('  5 fy daemon restart: ' + w2 + ' | run record ' + rec() + ' | 7457: ' + ssOwn(7457));
+  foreign.stop(true); await sleep(1000); await step('5 port free again: fy daemon start', ['daemon', 'start']);
+  // 6 a second Ferretry on the default port is never touched
+  const second = join(U, 'second-home'); mkdirSync(second, { recursive: true });
+  const held = ssOwn(7457); out('  6 7457 before: ' + held);
+  if (held.startsWith('(nothing')) { spawnFyd(['--port', '7457'], second); await sleep(12000); out('  6 a second Ferretry (other home) started on 7457: ' + ssOwn(7457)); } else { out('  6 7457 is held by a program that is not mine; it is only watched'); }
+  const before6 = ssOwn(7457); await step('6 restart of this home with the second one on 7457', ['daemon', 'restart']); out('  6 7457 after: ' + ssOwn(7457) + ' | same as before: ' + (before6 === ssOwn(7457)));
+  out('  6 second home record: ' + (() => { try { return readFileSync(join(second, 'run/daemon.json'), 'utf8').replace(/\s+/g, ' ').slice(0, 120); } catch { return '(none)'; } })());
+  out('fy update (a made-up step): NOT WALKED here: ' + bfy(['update', '--check']));
+}
+if (ROWS.includes('e22')) {
+  out('--- 4723: a shell lock goes with its file, REAL nix, real Claude Code on a made-up model');
+  const SHN = 'cc-env';
+  const nixReal = '/nix/var/nix/profiles/default/bin/nix';
+  out('nix: ' + Bun.spawnSync([nixReal, '--version'], { stdout: 'pipe', stderr: 'pipe' }).stdout.toString().trim());
+  const sh = (a: string[]): string => { const r = fy(TREE, a); return 'exit ' + r.code + ': ' + (r.out + ' ' + r.err).replace(/\s+/g, ' ').trim().slice(0, 420); };
+  const fileOf = (n: string): string => join(HOME, 'config/shells', n + '.yaml');
+  const lockOf = (n: string): string => join(HOME, 'state/shells/locks', n + '.json');
+  const has = (p: string): string => (existsSync(p) ? 'yes' : 'no');
+  const state = (label: string): void => { out('  [' + label + '] file ' + has(fileOf(SHN)) + ', lock ' + has(lockOf(SHN)) + (existsSync(lockOf(SHN)) ? ' packages ' + (/"packages":\s*\[[^\]]*\]/.exec(readFileSync(lockOf(SHN), 'utf8'))?.[0] ?? '?').replace(/\s+/g, ' ') : '') + '; fy shell ls: ' + sh(['shell', 'ls']).slice(0, 200)); };
+  const allow = async (): Promise<number> => { const st = await call('GET', '/v1/config/status'); const held = ((st.json?.pending ?? []) as { path: string; etag: string }[]).filter(i => i.path.startsWith('shells')); for (const i of held) await call('POST', '/v1/config/confirm', { path: i.path, etag: i.etag }); return held.length; };
+  const refuse = async (): Promise<number> => { const st = await call('GET', '/v1/config/status'); const held = ((st.json?.pending ?? []) as { path: string; etag: string }[]).filter(i => i.path.startsWith('shells')); for (const i of held) await call('POST', '/v1/config/discard', { path: i.path, etag: i.etag }); return held.length; };
+  const probe = async (id: string, tag: string): Promise<string> => { const file = join(process.env.UT_ROOT as string, 'probe-' + tag + '.txt'); if (tag !== 's1') fy(TREE, ['send', id, 'SH-PROBE ' + tag]); for (let i = 0; i < 90 && !existsSync(file); i++) await sleep(1000); return existsSync(file) ? readFileSync(file, 'utf8').trim() : '(no probe file)'; };
+  const startOn = async (name: string, tag: string): Promise<string> => { const r = await call('POST', '/v1/ferrets', { folder: PROJ, harness, mode: 'auto', runtime, name, prompt: 'SH-PROBE ' + tag + ' go' }); out('  start ' + name + ': HTTP ' + r.status + ' ' + JSON.stringify(r.json).slice(0, 160)); return String(r.json?.id ?? ''); };
+  const meta = Bun.spawnSync([nixReal, 'flake', 'prefetch', '--json', 'github:NixOS/nixpkgs/50ab793786d9de88ee30ec4e4c24fb4236fc2674'], { stdout: 'pipe', stderr: 'pipe' });
+  let REV = '', HASH = ''; try { const j = JSON.parse(meta.stdout.toString()); REV = j.locked?.rev ?? '50ab793786d9de88ee30ec4e4c24fb4236fc2674'; HASH = j.hash ?? j.locked?.narHash ?? ''; } catch { /* none */ }
+  out('nixpkgs pin: rev ' + REV.slice(0, 10) + ' hash ' + HASH.slice(0, 12) + (meta.exitCode !== 0 ? ' (metadata exit ' + meta.exitCode + ': ' + meta.stderr.toString().slice(0, 150) + ')' : ''));
+  const addApp = async (packages: string[]): Promise<string> => { const r = await call('POST', '/v1/shells', { name: SHN, item: { packages, nixpkgs: { rev: REV, narHash: HASH }, floating: false } }); let note = 'POST /v1/shells -> ' + r.status + ' ' + JSON.stringify(r.json).slice(0, 120); if (r.status === 202) { await sleep(1500); const a = await allow(); const rl = await call('POST', '/v1/shells/' + SHN + '/relock', { expectedHash: HASH }); note += ' | Allow ' + a + ' | relock -> ' + rl.status + ' ' + JSON.stringify(rl.json).slice(0, 100); } return note; };
+  out('add (the app route): ' + await addApp(['hello'])); await sleep(2000);
+  out('build: ' + sh(['shell', 'build', SHN])); state('A shell made, hello');
+  const f1 = await startOn('S1', 's1'); out('  1a ferret on the shell (app-made): ' + await probe(f1, 's1'));
+  out('  Restart CLI: ' + sh(['restart', f1])); await sleep(10000); out('  1a after Restart CLI: ' + await probe(f1, 's2'));
+  await stopDaemon('SIGTERM'); const dA = await startDaemon('rpten-sh1', TREE); out('  daemon restarted ready=' + dA.ready); await sleep(8000); state('after daemon restart');
+  out('  restart ferret: ' + sh(['restart', f1])); await sleep(15000); out('  1a after a daemon restart + Restart CLI: ' + await probe(f1, 's3'));
+  // 1b: the shell as FILES put there by hand (as from a repository)
+  const y = readFileSync(fileOf(SHN), 'utf8'), l = readFileSync(lockOf(SHN), 'utf8');
+  await stopDaemon('SIGTERM'); rmSync(fileOf(SHN)); rmSync(lockOf(SHN)); const dB = await startDaemon('rpten-sh2', TREE); out('  daemon up with no file/lock ready=' + dB.ready); await sleep(3000); await allow(); state('files taken away while off');
+  await stopDaemon('SIGTERM'); writeFileSync(fileOf(SHN), y); writeFileSync(lockOf(SHN), l); const dC = await startDaemon('rpten-sh3', TREE); out('  files put back by hand, daemon ready=' + dC.ready); await sleep(5000); await allow(); state('1b files from "git"');
+  const f2 = await startOn('S2', 's4'); out('  1b ferret on the by-hand shell: ' + await probe(f2, 's4'));
+  // 2: Remove (the file goes, held), Allow, same name other tool, Allow
+  rmSync(fileOf(SHN)); await sleep(3000); const heldN = await allow(); out('  2 file deleted: held removals allowed=' + heldN); await sleep(3000); state('2 after Remove + Allow');
+  out('  2 add same name, cowsay: ' + await addApp(['cowsay'])); await sleep(2000); state('2 same name, cowsay');
+  out('  2 shell show: ' + sh(['shell', 'show', SHN]));
+  const f3 = await startOn('S3', 's5'); out('  2 ferret after Allow (NEW tool = cowsay, not hello): ' + await probe(f3, 's5'));
+  // 3: a held Remove that is refused keeps the lock
+  state('3 before'); rmSync(fileOf(SHN)); await sleep(3000); out('  3 held removal now: refused=' + await refuse()); await sleep(3000); state('3 after the removal was refused');
+  const f4 = await startOn('S4', 's6'); out('  3 ferret after the refused Remove: ' + await probe(f4, 's6'));
+  // 4: the held way in: file deleted, Allow, the SAME name written by hand with OTHER content (a held save), Allow, start
+  rmSync(fileOf(SHN)); await sleep(3000); out('  4 file deleted, Allow: ' + await allow()); await sleep(3000); state('4 after Remove + Allow');
+  writeFileSync(fileOf(SHN), 'packages:\n  - hello\nnixpkgs:\n  rev: ' + REV + '\n  narHash: ' + HASH + '\napprovedHash: ' + HASH + '\n'); await sleep(3000); out('  4 same name written by hand with hello (held), Allow: ' + await allow()); await sleep(4000); state('4 same name, hello, held then allowed');
+  out('  4 shell show: ' + sh(['shell', 'show', SHN]));
+  const f5 = await startOn('S5', 's7'); out('  4 ferret (NEW content = hello, the old lock said cowsay): ' + await probe(f5, 's7')); state('4 after the start');
+  // what the ferret started BEFORE the relock was told (words): every file of its session folder that names the shell
+  const told = (id: string): string => { const out2: string[] = []; const walk = (d: string, depth: number): void => { if (depth > 5) return; let names: string[] = []; try { names = readdirSync(d); } catch { return; } for (const n of names) { const p = join(d, n); let st; try { st = lstatSync(p); } catch { continue; } if (st.isDirectory()) walk(p, depth + 1); else if (st.size < 400000 && /\.(md|json|txt|jsonl)$/.test(n)) { try { const t = readFileSync(p, 'utf8'); for (const m of t.matchAll(/[^\n]{0,160}(not locked|relock|shell "?cc-env)[^\n]{0,240}/gi)) out2.push(n + ': ' + m[0].replace(/\s+/g, ' ')); } catch { /* skip */ } } } }; for (const root of [join(HOME, 'state/sessions', id), join(HOME, 'state/ferrets', id)]) walk(root, 0); return out2.slice(0, 6).join(' || ') || '(no line naming the shell found in its session files)'; };
+  out('  5 what the ferret started before the relock was told: ' + told(f5));
+  out('  5 fy shell relock cc-env: ' + sh(['shell', 'relock', SHN]));
+  state('5 after relock'); out('  5 shell show: ' + sh(['shell', 'show', SHN]));
+  const f6 = await startOn('S6', 's8'); out('  5 next ferret after the relock (hello = the NEW tool): ' + await probe(f6, 's8')); out('  5 what it was told: ' + told(f6)); state('5 after the next start');
+}
+if (ROWS.includes('e21')) {
+  out('--- A: restart the daemon with Ferretry\'s OWN copy of Claude Code only (not on PATH); first auto start within 20 s; and one 2 minutes after');
+  const rd = (p: string): string => { try { return readFileSync(p, 'utf8').replace(/\s+/g, ' ').slice(0, 240); } catch { return '(no file)'; } };
+  const man = join(HOME, 'fleet/manifest.json'), ids = join(HOME, 'fleet/ids.json');
+  const rtn = (): string => fy(TREE, ['runtime', 'ls']).out.replace(/\s+/g, ' ').slice(0, 200);
+  const press = async (label: string): Promise<void> => { const r = await call('POST', '/v1/ferrets', { folder: PROJ, harness, mode: 'auto', runtime, name: label, prompt: 'MK-' + label + ' first words' }); out('  start ' + label + ': HTTP ' + r.status + ' ' + JSON.stringify(r.json).replace(/\s+/g, ' ').slice(0, 260)); };
+  out('before: runtimes: ' + rtn()); out('before: manifest ' + rd(man) + ' | ids ' + rd(ids));
+  await press('E21first'); await sleep(15000);
+  for (const [round, wait, doPress] of [['r1', 5, true], ['r2', 120, true]] as const) {
+    await stopDaemon('SIGTERM');
+    out('== restart ' + round); const t0 = Date.now(); const up3 = await startDaemon('rpten-r' + round, TREE); out('  daemon ready=' + up3.ready + ' after ' + Math.round((Date.now() - t0) / 1000) + ' s');
+    const t1 = Date.now();
+    for (const at of [1, 3, 5, 10, 20]) { while (Date.now() - t1 < at * 1000) await sleep(200); out('  +' + at + ' s: runtimes ' + rtn() + ' | manifest ' + rd(man) + ' | ids ' + rd(ids)); if (round === 'r1' && at === 5) await press('E21r1at5'); }
+    if (wait === 120) { while (Date.now() - t1 < 60000) await sleep(500); out('  +60 s: runtimes ' + rtn() + ' | manifest ' + rd(man) + ' | ids ' + rd(ids)); while (Date.now() - t1 < 120000) await sleep(500); out('  +120 s: runtimes ' + rtn() + ' | manifest ' + rd(man) + ' | ids ' + rd(ids)); await press('E21' + round + 'p120'); }
+    await sleep(15000);
+  }
+  out('fyd log warnings: ' + (() => { let n = ''; try { const dir = join(HOME, 'logs'); for (const fl of readdirSync(dir)) if (/fyd/.test(fl)) { const t = readFileSync(join(dir, fl), 'utf8'); n += (t.match(/could not be checked|not ready yet|no account is published/g) ?? []).length + ' '; } } catch { /* none */ } return n; })());
+}
+if (ROWS.includes('e20')) {
+  out('--- A3: a ferret started on the OLD build, daemon swapped to the NEW build, NO Restart CLI');
+  const NEWB = process.env.UT_CBIN_NEW as string;
+  const ownerFy = (args: string[]): string => { const r = run([join(process.env.UT_CBIN as string, 'fy'), ...args], { cwd: PROJ, env: envFor() }); return `exit ${r.code}: ${(r.out + ' ' + r.err).replace(/\s+/g, ' ').trim().slice(0, 600)}`; };
+  const r0 = await call('POST', '/v1/ferrets', { folder: PROJ, harness, mode: 'auto', runtime, name: 'Oldrules', prompt: 'MK-OLD first words' });
+  const oid = String(r0.json?.id ?? ''); out(`old build ${(process.env.UT_CBIN as string).split('/').pop()?.slice(0, 10)}: ferret ${oid} HTTP ${r0.status}`);
+  await sleep(20000);
+  await stopDaemon('SIGTERM'); process.env.UT_CBIN = NEWB; rmSync(join(BIN, 'fy'), { force: true }); symlinkSync(join(NEWB, 'fy'), join(BIN, 'fy'));
+  const up2 = await startDaemon('rpten-swap', TREE); out(`swapped to ${NEWB.split('/').pop()?.slice(0, 10)}: daemon ready=${up2.ready}`);
+  await sleep(25000);
+  const st2 = String((await call('GET', `/v1/ferrets/${oid}`)).json?.state ?? '?'); out(`ferret after the swap: state ${st2} (no Restart CLI)`);
+  out('owner view of the agenda before: ' + ownerFy(['agenda', 'all']));
+  if (PROG === 'cc') {
+    const m = fy(TREE, ['send', oid, 'MK-A3 please raise the agenda items']); out(`send -> exit ${m.code}`);
+    for (let i = 0; i < 150 && a3Out.length < 2; i++) await sleep(1000);
+    await sleep(8000);
+    a3Out.forEach((t, i) => out(`  step ${i} result the ferret read: ${t.replace(/\\n/g, " | ").slice(0, 5000)}`));
+    out('owner view of the agenda after (items of that ferret): ' + ownerFy(['agenda', '--session', oid, 'ls']));
+    out('owner view A1 whole: ' + ownerFy(['agenda', '--session', oid, 'show', 'A1']));
+    out('owner view (topic agenda): ' + ownerFy(['topic', 'agenda']));
+    out('owner view (agenda help): ' + ownerFy(['agenda', '--help']));
+    out('owner view (asks): ' + ownerFy(['asks']));
+  } else {
+    const fenv = ferretEnv2(oid);
+    out(`ferret's own environment found: ${fenv === undefined ? 'NO' : 'yes'}`);
+    const as = (args: string[]): string => { const r = run([join(NEWB, 'fy'), ...args], { cwd: PROJ, env: { PATH: `${BIN}:/usr/bin:/bin`, HOME: USER_HOME, LANG: 'C.UTF-8', ...Object.fromEntries(Object.entries(fenv ?? {}).filter(([k]) => /^FY_/.test(k))), FY_HOME: HOME, FY_URL: envFor().FY_URL as string, FY_PORT: envFor().FY_PORT as string } }); return `exit ${r.code}: ${(r.out + ' ' + r.err).replace(/\s+/g, ' ').trim().slice(0, 600)}`; };
+    out('  agenda add (old flags): ' + as(['agenda', 'add', '-k', 'question', '--title', 'Which jam flavour for the shop?', '--about', 'Dolores wants one flavour first', '--need', 'Pick one flavour']));
+    const idm = /A\d+/.exec(as(['agenda', 'all']))?.[0] ?? '';
+    out('  ids: ' + idm);
+    out('  agenda patch: ' + as(['agenda', 'patch', idm, '--title', 'x']));
+    out('  agenda answer: ' + as(['agenda', 'answer', idm, 'strawberry']));
+    out('  second near question: ' + as(['agenda', 'add', '-k', 'question', '--title', 'Which jam flavour for the shop?', '--about', 'asking again', '--need', 'Pick one flavour']));
+    out('owner view of the agenda after: ' + ownerFy(['agenda', 'all']));
+  }
+}
+if (ROWS.some(r => r === 'e10' || r === 'e11')) {
+  const r0 = await call('POST', '/v1/ferrets', { folder: PROJ, harness, mode: 'auto', runtime, name: 'Words ferret', prompt: 'MK-W first task' });
+  const wid = String(r0.json?.id ?? ''); out(`words ferret ${wid} (HTTP ${r0.status})`);
+  await sleep(15000);
+  const fenv = ferretEnv(wid);
+  out(`the ferret's own environment found: ${fenv === undefined ? 'NO (NOT LOOKED AT)' : 'yes (token never printed)'}`);
+  const one = (who: 'ferret' | 'owner', args: string[]): string => {
+    const env = who === 'ferret' ? { PATH: `${BIN}:/usr/bin:/bin`, HOME: USER_HOME, LANG: 'C.UTF-8', ...Object.fromEntries(Object.entries(fenv ?? {}).filter(([k]) => /^FY_/.test(k))), FY_HOME: HOME, FY_URL: envFor().FY_URL as string, FY_PORT: envFor().FY_PORT as string } : envFor();
+    const r = run([fyBin, ...args], { cwd: PROJ, env });
+    return `  [${who}] fy ${args.join(' ')} -> exit ${r.code}: ${(r.out + ' ' + r.err).replace(/\s+/g, ' ').trim().slice(0, 420)}`;
+  };
+  if (ROWS.includes('e10')) {
+    out('--- E10: budget as a ferret, shell add words');
+    out(one('owner', ['login', 'budget', '--help']).slice(0, 700));
+    const cfg0 = hashDir(join(HOME, 'config'));
+    out(one('ferret', ['login', 'budget', runtime]));
+    out(one('ferret', ['login', 'budget', runtime, '--json']));
+    out(one('ferret', ['login', 'budget', runtime, '--daily-hard', '5']));
+    out(`  config files hash before ${cfg0} / after the ferret's change ${hashDir(join(HOME, 'config'))} (same = nothing was changed)`);
+    out(one('owner', ['login', 'budget', runtime, '--daily-hard', '5']));
+    out(one('ferret', ['login', 'budget', runtime]));
+    out(one('ferret', ['shell', 'add', 'walkshell', '--packages', 'hello', '--yes']));
+    out(one('ferret', ['shell', 'relock', 'walkshell', '--yes']));
+  }
+  if (ROWS.includes('e11')) {
+    out('--- E11: compact size words');
+    for (const a of [[], ['250k'], ['250k'], [], ['50k'], ['abc'], ['1m'], ['500k'], ['inherit'], ['auto']]) out(one('owner', ['session', 'compact-at', wid, ...a]));
+    out(one('owner', ['compact-at', wid]));
+    out(one('owner', ['status', wid]).slice(0, 500));
+  }
+}
+out('\nRP-TEN DONE');
+server.stop(true);
+await stopDaemon('SIGTERM').catch(() => undefined);
+void lstatSync;
+process.exit(0);
