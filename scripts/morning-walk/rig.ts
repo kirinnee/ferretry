@@ -217,17 +217,25 @@ export async function startRig(options: RigOptions): Promise<Rig> {
   if (!existsSync(built('fy')) || !existsSync(built('fyd'))) {
     log(`compiling fy and fyd for ${suffix} (compile.sh) into ${bin}`);
     const t0 = Date.now();
-    const compiled = spawnSync('bash', ['./scripts/release/compile.sh'], {
-      cwd: ROOT,
-      env: {
-        ...process.env,
-        COMPILE_TARGETS: suffix,
-        COMPILE_OUTDIR: bin,
-        ...(build === 'preview' ? { FY_HOSTED_APP_ORIGIN: PREVIEW_APP, FY_TRY_INSTANCE: '1' } : {}),
+    // A product from 5cce1676b3 on refuses the test switch on the default app unless compile.sh is told `--preview-test-build`; an older compile.sh refuses the word. So: only when the file says it takes it.
+    const takesPreviewFlag =
+      build === 'preview' &&
+      /--preview-test-build/u.test(readFileSync(join(ROOT, 'scripts/release/compile.sh'), 'utf8'));
+    const compiled = spawnSync(
+      'bash',
+      ['./scripts/release/compile.sh', ...(takesPreviewFlag ? ['--preview-test-build'] : [])],
+      {
+        cwd: ROOT,
+        env: {
+          ...process.env,
+          COMPILE_TARGETS: suffix,
+          COMPILE_OUTDIR: bin,
+          ...(build === 'preview' ? { FY_HOSTED_APP_ORIGIN: PREVIEW_APP, FY_TRY_INSTANCE: '1' } : {}),
+        },
+        encoding: 'utf8',
+        maxBuffer: 64 * 1024 * 1024,
       },
-      encoding: 'utf8',
-      maxBuffer: 64 * 1024 * 1024,
-    });
+    );
     if (compiled.status !== 0 || !existsSync(built('fy')) || !existsSync(built('fyd')))
       throw new Error(`compile.sh failed (${compiled.status}): ${(compiled.stdout + compiled.stderr).slice(-1500)}`);
     log(`compiled in ${Math.round((Date.now() - t0) / 1000)} s`);
