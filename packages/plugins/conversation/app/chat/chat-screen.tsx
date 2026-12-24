@@ -392,7 +392,13 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
           {issue ?? ''}
         </p>
         {log.heldAt === undefined ? null : (
-          <StaleMark className="px-3 py-1" now={Date.now()} refreshed={log.status === 'live'} savedAt={log.heldAt} />
+          <StaleMark
+            className="px-3 py-1"
+            missing="Newer messages are not here yet; connecting."
+            now={Date.now()}
+            refreshed={log.status === 'live'}
+            savedAt={log.heldAt}
+          />
         )}
         {drawn !== null ? (
           <QueueActionsContext.Provider value={queueActionsValue}>
