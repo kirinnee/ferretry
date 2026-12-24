@@ -101,6 +101,8 @@ A test build of 5.0 is the GitHub pre-release `v5-preview`, replaced each time t
 curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview sh
 ```
 
+An Ubuntu desktop has no `curl`; there the same line starts with `wget -qO-` instead of `curl -fsSL`.
+
 - **It updates by installer only.** It is unsigned, so the standalone updater refuses it (no signature, no trusted key), and the binaries report
   `5.0.0`, which is not a pre-release version, so the daemon asks `releases/latest` (a v4 release, another major, never offered).
 - **No updater names it.** v4's checks read `releases/latest`, which never lists a pre-release (`parseGitHubLatestRelease` drops `prerelease: true`).

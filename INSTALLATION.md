@@ -59,7 +59,9 @@ curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferre
 PATH="$HOME/.local/bin:$PATH" fy setup
 ```
 
-If `tmux` or `git` is missing it asks one question — `Install git and tmux now? [Y/n]` — and installs them with your
+An Ubuntu desktop has no `curl`: use the [`wget` line](#github-release-one-line-installer) there.
+
+If `curl`, `tmux` or `git` is missing it asks one question — `Install git and tmux now? [Y/n]` — and installs them with your
 package manager, showing the command first (`sudo` asks for your password itself; the installer never sees it). If
 `~/.local/bin` is not on your `PATH`, it asks `Add it to ~/.bashrc now? [Y/n]` the same way. Details under
 [GitHub release](#github-release-one-line-installer).
@@ -314,9 +316,17 @@ Downloads the right archive for your OS/arch, verifies the checksum, and install
 curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/latest/download/install.sh | bash
 ```
 
+**Which line for which computer.** Every Mac, Fedora and Ubuntu Server have `curl`: use the line above. An Ubuntu desktop has
+`wget` and no `curl` (the line above says `curl: command not found`): use this one, and the installer offers to install
+`curl` with the rest, because it downloads the programs with it. A Mac has no `wget`, so neither line fits every computer.
+
+```bash
+wget -qO- https://github.com/kirinnee/ferretry/releases/latest/download/install.sh | bash
+```
+
 What it may change on your machine, and only after a yes:
 
-- **tmux and git, when missing.** One question, `Install git and tmux now? [Y/n]` (only the names that are missing). The
+- **curl, tmux and git, when missing.** One question, `Install git and tmux now? [Y/n]` (only the names that are missing). The
   answer is read from your terminal, so it works through `curl | sh`. Enter or `y` is yes; anything else is no, and the
   installer prints the command to run yourself and stops. On yes it runs your package manager in plain view — `apt-get`
   (after `apt-get update`), `dnf`, `yum`, `pacman`, `zypper` or `apk`, with `sudo` unless you are root — and checks again
@@ -341,6 +351,12 @@ newest, with the same command:
 
 ```bash
 curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview sh
+```
+
+On an Ubuntu desktop, which has no `curl`:
+
+```bash
+wget -qO- https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview sh
 ```
 
 It prints the commit it installed. It is **unsigned** (checksums only) and does not update itself: run the command again to take the next build.
