@@ -35,7 +35,7 @@ describe('who may lead the scheduler to start a ferret (E6h item 6)', () => {
 
   test('a device that holds only fleet.use is recorded as a limited device, and the task it moved into work is not started', () => {
     const refusal = startAuthorityRefusal(history({ actor: LIMITED, type: 'staged', to: 'work' }));
-    expect(refusal).toBe(NOT_STARTED_BY_ITSELF);
+    expect(refusal).toStartWith(NOT_STARTED_BY_ITSELF);
   });
 
   test('a capacity resume by the daemon never launders the move of a limited device', () => {
@@ -44,7 +44,7 @@ describe('who may lead the scheduler to start a ferret (E6h item 6)', () => {
       { actor: DAEMON, type: 'staged', to: 'stalled' },
       { actor: DAEMON, type: 'staged', to: 'work' },
     );
-    expect(startAuthorityRefusal(task)).toBe(NOT_STARTED_BY_ITSELF);
+    expect(startAuthorityRefusal(task)).toStartWith(NOT_STARTED_BY_ITSELF);
   });
 
   test('a later move by someone entitled stands: the owner moving it again makes it startable', () => {
@@ -53,7 +53,7 @@ describe('who may lead the scheduler to start a ferret (E6h item 6)', () => {
   });
 
   test('a task with no move into work reads its triage record, then its creation; one with neither is unattributable and waits', () => {
-    expect(startAuthorityRefusal(history({ actor: LIMITED, type: 'triaged' }))).toBe(NOT_STARTED_BY_ITSELF);
+    expect(startAuthorityRefusal(history({ actor: LIMITED, type: 'triaged' }))).toStartWith(NOT_STARTED_BY_ITSELF);
     expect(startAuthorityRefusal(history({ actor: OWNER, type: 'created' }))).toBeUndefined();
     expect(startAuthorityRefusal(history({ actor: DAEMON, type: 'created' }))).toContain('nothing records who');
     expect(startAuthorityRefusal(history({ actor: OWNER, type: 'note' }))).toContain('nothing records who');
@@ -68,7 +68,7 @@ describe('a plan approved by a limited device stays unstarted when the lead move
       { actor: LIMITED, type: 'spec-approved', version: 1 },
       { actor: FERRET, type: 'staged', to: 'work' },
     );
-    expect(startAuthorityRefusal(task)).toBe(NOT_STARTED_BY_ITSELF);
+    expect(startAuthorityRefusal(task)).toStartWith(NOT_STARTED_BY_ITSELF);
   });
 
   test('a task with a Plans part: approved by a limited device (to plans), the lead moves it on to work: still not started', () => {
@@ -79,26 +79,30 @@ describe('a plan approved by a limited device stays unstarted when the lead move
       { actor: LIMITED, type: 'staged', to: 'plans' },
       { actor: FERRET, type: 'staged', to: 'work' },
     );
-    expect(startAuthorityRefusal(task)).toBe(NOT_STARTED_BY_ITSELF);
+    expect(startAuthorityRefusal(task)).toStartWith(NOT_STARTED_BY_ITSELF);
   });
 
   test('after a limited yes: a lead moving it later is refused; the owner from a full device moving it starts it; the owner from a limited device is refused; a move made BEFORE the yes does not count', () => {
     const yes = { actor: LIMITED, type: 'spec-approved', version: 1 };
     const move = (actor: unknown) => ({ actor, type: 'staged', to: 'work' });
-    expect(startAuthorityRefusal(historyAt(1, yes, move(FERRET)))).toBe(NOT_STARTED_BY_ITSELF);
-    expect(startAuthorityRefusal(historyAt(1, yes, move({ kind: 'daemon', ferret: 'lanie-1' })))).toBe(
+    expect(startAuthorityRefusal(historyAt(1, yes, move(FERRET)))).toStartWith(NOT_STARTED_BY_ITSELF);
+    expect(startAuthorityRefusal(historyAt(1, yes, move({ kind: 'daemon', ferret: 'lanie-1' })))).toStartWith(
       NOT_STARTED_BY_ITSELF,
     );
     expect(startAuthorityRefusal(historyAt(1, yes, move(OWNER)))).toBeUndefined();
     expect(startAuthorityRefusal(historyAt(1, yes, move({ kind: 'owner', via: 'admin-token' })))).toBeUndefined();
-    expect(startAuthorityRefusal(historyAt(1, yes, move(LIMITED)))).toBe(NOT_STARTED_BY_ITSELF);
-    expect(startAuthorityRefusal(historyAt(1, move(OWNER), yes))).toBe(NOT_STARTED_BY_ITSELF);
+    expect(startAuthorityRefusal(historyAt(1, yes, move(LIMITED)))).toStartWith(NOT_STARTED_BY_ITSELF);
+    expect(startAuthorityRefusal(historyAt(1, move(OWNER), yes))).toStartWith(NOT_STARTED_BY_ITSELF);
   });
 
-  test('the sentence says what really helps: the owner moves it into work from a device that may start ferrets', () => {
-    expect(NOT_STARTED_BY_ITSELF).toContain('fy task stage <task> work');
-    expect(NOT_STARTED_BY_ITSELF).toContain('`parked` first');
+  test('the words say why it waits, then what really helps: the owner moves it into work from a device that may start ferrets', () => {
+    const refusal = startAuthorityRefusal(history({ actor: LIMITED, type: 'staged', to: 'work' }));
     expect(NOT_STARTED_BY_ITSELF).toStartWith('approved or moved from a device');
+    expect(NOT_STARTED_BY_ITSELF).toEndWith('it does not start by itself');
+    expect(NOT_STARTED_BY_ITSELF).not.toContain('fy task stage');
+    expect(refusal).toStartWith(`${NOT_STARTED_BY_ITSELF}. The owner starts it by moving it into work`);
+    expect(refusal).toContain('fy task stage <task> work');
+    expect(refusal).toContain('`parked` first');
   });
 
   test('a plan whose yes is not among the events read reads as held, never as full; only a later move by the owner lifts it', () => {
@@ -111,7 +115,7 @@ describe('a plan approved by a limited device stays unstarted when the lead move
     const move = (actor: unknown) => ({ actor, type: 'staged', to: 'work' });
     // The newest events read are only moves and notes: the yes itself fell off.
     expect(yesIsFromLimitedDevice(stands(move(FERRET)))).toBe(true);
-    expect(startAuthorityRefusal(stands(move(FERRET)))).toBe(NOT_STARTED_BY_ITSELF);
+    expect(startAuthorityRefusal(stands(move(FERRET)))).toStartWith(NOT_STARTED_BY_ITSELF);
     expect(startAuthorityRefusal(stands(move(FERRET), move(OWNER)))).toBeUndefined();
     // A plan the lead approved, or one that needed no yes, is not held.
     for (const via of ['lead', 'none']) {

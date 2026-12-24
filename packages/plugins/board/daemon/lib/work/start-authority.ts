@@ -16,7 +16,14 @@ import type { Task } from '../../../contract/index.ts';
  * the owner reads it (the agenda and the task page).
  */
 export const NOT_STARTED_BY_ITSELF =
-  'approved or moved from a device that may not start ferrets, or without the passkey this computer asks for each time: it does not start by itself. The owner starts it by moving it into work from a device that may start ferrets (`fy task stage <task> work`; if it already stands there, `parked` first)';
+  'approved or moved from a device that may not start ferrets, or without the passkey this computer asks for each time: it does not start by itself';
+
+/** What the owner can do about it, said after `NOT_STARTED_BY_ITSELF` where the owner reads a task's waiting reason (a lead's own line says its own next step instead). */
+const OWNER_STARTS_IT =
+  'The owner starts it by moving it into work from a device that may start ferrets (`fy task stage <task> work`; if it already stands there, `parked` first)';
+
+/** The two together: why it waits, and the one thing that really starts it. */
+const WAITS_FOR_THE_OWNER = `${NOT_STARTED_BY_ITSELF}. ${OWNER_STARTS_IT}`;
 
 /** What the start rule reads of a task: its history and the version of the plan that stands. */
 export type StartAuthorityTask = Pick<Task, 'history' | 'id'> & { readonly work?: Task['work'] };
@@ -56,7 +63,7 @@ export function yesIsFromLimitedDevice(task: StartAuthorityTask): boolean {
  * it, and the owner moving it from a caller that may start ferrets does.
  */
 export function startAuthorityRefusal(task: StartAuthorityTask): string | undefined {
-  if (yesIsFromLimitedDevice(task)) return NOT_STARTED_BY_ITSELF;
+  if (yesIsFromLimitedDevice(task)) return WAITS_FOR_THE_OWNER;
   const decisive = [...task.history]
     .reverse()
     .find(
@@ -65,6 +72,6 @@ export function startAuthorityRefusal(task: StartAuthorityTask): string | undefi
         ((event.type === 'staged' && event.to === 'work') || event.type === 'triaged' || event.type === 'created'),
     );
   if (decisive === undefined) return 'nothing records who moved it into work, so no ferret is started for it';
-  if (decisive.actor.kind === 'owner' && decisive.actor.via === 'limited-device') return NOT_STARTED_BY_ITSELF;
+  if (decisive.actor.kind === 'owner' && decisive.actor.via === 'limited-device') return WAITS_FOR_THE_OWNER;
   return undefined;
 }

@@ -617,7 +617,7 @@ describe('a yes from a device: the plan is approved, and the start follows only 
       expect(card?.history.filter(event => event.type === 'spec-approved')).toHaveLength(1);
       const refusal = startAuthorityRefusal(card as never);
       if (each.starts) expect(refusal).toBeUndefined();
-      else expect(refusal).toBe(NOT_STARTED_BY_ITSELF);
+      else expect(refusal).toStartWith(NOT_STARTED_BY_ITSELF);
     });
   }
 
@@ -717,7 +717,7 @@ describe('a yes through the real route: the plan is approved by each, and only t
       expect(card?.history.filter(event => event.type === 'spec-approved')).toHaveLength(1);
       const refusal = startAuthorityRefusal(card as never);
       if (row.starts) expect(refusal).toBeUndefined();
-      else expect(refusal).toBe(NOT_STARTED_BY_ITSELF);
+      else expect(refusal).toStartWith(NOT_STARTED_BY_ITSELF);
     });
   }
   void jsonBody;
