@@ -784,6 +784,67 @@ describe('A555 r7 follow-up: the unlock, the body, and a read that came back', (
     }
   });
 
+  test('a page that only LISTENS learns of the lock from its refused feed: Unlock is offered, no loop, live once after it', async () => {
+    const clock = installManualClock();
+    try {
+      const { fake, asked } = handler([]);
+      const { client, transport, sends } = daemon([OK], fake, { personActing: false });
+      await client.start();
+      transport.openFeed();
+      transport.dropFeed(); // the lock came on: the daemon ends the live feed
+      clock.advance(1_300);
+      const dialled = transport.eventStreams;
+      transport.refuseFeed(UNLOCK); // and refuses the next dial
+      expect(client.unaskedNeed()).toEqual({ kind: 'unlock' });
+      clock.advance(60_000);
+      expect(transport.eventStreams).toBe(dialled); // a locked machine is not asked again and again
+      expect([asked.length, sends().length]).toEqual([0, 0]); // no prompt opened over anything, no request was needed
+      client.noteConfirmed();
+      expect(client.unaskedNeed()).toBeUndefined();
+      expect(transport.eventStreams).toBe(dialled + 1);
+      transport.openFeed();
+      expect(client.feedLive).toBe(true);
+      client.stop();
+    } finally {
+      clock.restore();
+    }
+  });
+
+  test('a feed refused for anything but the unlock raises nothing and is dialled again', async () => {
+    const clock = installManualClock();
+    try {
+      const { fake } = handler([]);
+      const { client, transport } = daemon([OK], fake, { personActing: false });
+      await client.start();
+      const dialled = transport.eventStreams;
+      transport.refuseFeed({ status: 503, body: { code: 'starting' } });
+      expect(client.unaskedNeed()).toBeUndefined();
+      clock.advance(1_300);
+      expect(transport.eventStreams).toBe(dialled + 1);
+      client.stop();
+    } finally {
+      clock.restore();
+    }
+  });
+
+  test('a feed dialled before the confirm and refused after it raises no second Unlock, and is dialled again', async () => {
+    const clock = installManualClock();
+    try {
+      const { fake } = handler([]);
+      const { client, transport } = daemon([OK], fake, { personActing: false });
+      await client.start();
+      const dialled = transport.eventStreams; // this dial is on its way while the person confirms
+      client.noteConfirmed();
+      transport.refuseFeed(UNLOCK);
+      expect(client.unaskedNeed()).toBeUndefined();
+      clock.advance(1_300);
+      expect(transport.eventStreams).toBe(dialled + 1);
+      client.stop();
+    } finally {
+      clock.restore();
+    }
+  });
+
   test('an unasked unlock read that was not confirmed returns its refusal, is held back, and leaves the press offered', async () => {
     const { fake } = handler([false]);
     const { client, sends } = daemon([UNLOCK, UNLOCK, OK], fake, { personActing: false });
