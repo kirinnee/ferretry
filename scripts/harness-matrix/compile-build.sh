@@ -4,9 +4,9 @@
 # Run it in a fresh checkout of exactly the commit to be tested (on a test server; it is a full compile). Next to the programs it writes
 # BUILT-FROM-SHA (the HEAD of the tree they were compiled from), TREE-CLEAN (that tree had no edit) and SHA256SUMS (the hash of every
 # program): `matrix.ts` refuses a build whose files do not say the sha it was asked for, or whose programs no longer match their hashes.
-# Kinds (as the owner's builds are made): `test` = the preview build (FY_HOSTED_APP_ORIGIN + FY_TRY_INSTANCE, boots only as a preview
-# instance); `rc` = a release candidate (FY_RELEASE_TAG=v5.0.0-rc.1); `normal` = the ordinary build. Default: all three. A kind already
-# built from this sha is left alone.
+# Kinds: `rc` = a release candidate (FY_RELEASE_TAG=v5.0.0-rc.1); `normal` = the ordinary build. Default: both. A kind already built from
+# this sha is left alone. There is NO preview/test kind here: the build that skips the passkey is made only by scripts/local/try/, the one
+# local place that may set its switch, and no step of this matrix drives it.
 set -euo pipefail
 
 sha=$(git rev-parse HEAD)
@@ -22,7 +22,7 @@ aarch64 | arm64) target=linux-arm64 ;;
 *) target=linux-x64-baseline ;;
 esac
 kinds=("$@")
-[ "${#kinds[@]}" -gt 0 ] || kinds=(test rc normal)
+[ "${#kinds[@]}" -gt 0 ] || kinds=(rc normal)
 
 for kind in "${kinds[@]}"; do
   out="$root/$sha-$kind"
@@ -31,11 +31,10 @@ for kind in "${kinds[@]}"; do
     continue
   fi
   case "$kind" in
-  test) extra=(FY_HOSTED_APP_ORIGIN=https://ferretry-v5.pages.dev FY_TRY_INSTANCE=1) ;;
   rc) extra=(FY_RELEASE_TAG=v5.0.0-rc.1) ;;
   normal) extra=(FY_NONE=1) ;;
   *)
-    echo "unknown kind '$kind' (test | rc | normal)" >&2
+    echo "unknown kind '$kind' (rc | normal)" >&2
     exit 2
     ;;
   esac

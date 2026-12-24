@@ -17,7 +17,7 @@
  * "This app is newer than <machine>" and cannot pair.
  *
  * BUILD KIND: NORMAL only (cbin `<sha>-normal`; pairing ends in a passkey made by Chrome's virtual authenticator; the app is served as
- * https://ferretry.pages.dev). The TEST kind (FY_TRY_INSTANCE) needs port 7457 + FY_PREVIEW_INSTANCE=1 and is refused as RIG.
+ * https://ferretry.pages.dev). A preview/test build (made only by scripts/local/try/) needs port 7457 and is refused as RIG.
  * Chrome has an end time: it is launched through `timeout 600`, so it dies by itself after 10 minutes whatever happens to this process.
  * NEEDS ON THE SERVER: Chrome (/usr/bin/google-chrome), network for `playwright-core@1.62.1` on the first run. SERVERS ONLY.
  */

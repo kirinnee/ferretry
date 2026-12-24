@@ -14,17 +14,17 @@ Servers only (it starts daemons, tmux servers and real programs): never run it o
 
 ## Shape
 
-| File               | Owns                                                                                                                       |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------- |
-| `model.ts`         | the made-up model company, both wires (`/v1/messages` for Claude Code, `/v1/responses` for Codex)                          |
-| `world.ts`         | a throwaway user home, project, `bin/`, one compiled build installed like the updater does, one daemon                     |
-| `programs/*.ts`    | one small file per program: how to point it at the made-up company with no login                                           |
-| `steps/*.ts`       | each step written once; it returns **facts**, it never judges                                                              |
-| `judge.ts`         | the ONE place that decides green / red / not run from the facts                                                            |
-| `build-check.ts`   | every run prints `sha asked = compiled from = fy/fyd sha256` and refuses a build that is not that sha                      |
-| `compile-build.sh` | compiles one sha (kinds `test`, `rc`, `normal`) from a CLEAN checkout, writes `BUILT-FROM-SHA`, `TREE-CLEAN`, `SHA256SUMS` |
-| `judge.test.ts`    | for every rule of the judge, made-up facts the old judge passed and this one fails (run with `bun test`)                   |
-| `mcp-server.ts`    | the made-up MCP server step 11 puts in a profile                                                                           |
+| File               | Owns                                                                                                                                                                                                    |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model.ts`         | the made-up model company, both wires (`/v1/messages` for Claude Code, `/v1/responses` for Codex)                                                                                                       |
+| `world.ts`         | a throwaway user home, project, `bin/`, one compiled build installed like the updater does, one daemon                                                                                                  |
+| `programs/*.ts`    | one small file per program: how to point it at the made-up company with no login                                                                                                                        |
+| `steps/*.ts`       | each step written once; it returns **facts**, it never judges                                                                                                                                           |
+| `judge.ts`         | the ONE place that decides green / red / not run from the facts                                                                                                                                         |
+| `build-check.ts`   | every run prints `sha asked = compiled from = fy/fyd sha256` and refuses a build that is not that sha                                                                                                   |
+| `compile-build.sh` | compiles one sha (kinds `rc`, `normal`; the passkey-skipping preview build is made only by `scripts/local/try/`, never here) from a CLEAN checkout, writes `BUILT-FROM-SHA`, `TREE-CLEAN`, `SHA256SUMS` |
+| `judge.test.ts`    | for every rule of the judge, made-up facts the old judge passed and this one fails (run with `bun test`)                                                                                                |
+| `mcp-server.ts`    | the made-up MCP server step 11 puts in a profile                                                                                                                                                        |
 
 ## Steps
 
