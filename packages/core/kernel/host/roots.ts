@@ -791,6 +791,9 @@ async function ensureScopedBase(
   }
 }
 
+/** A full disk (or quota) is thrown as the system says it: `changed` would send the person looking for something else. */
+const diskIsFull = (error: unknown): boolean => ['ENOSPC', 'EDQUOT'].includes(errnoOf(error) ?? '');
+
 /**
  * Today's `createOutsideStateHomes` for a folder: the nearest existing folder at or above `full` is opened and
  * checked, and (with `make`) every missing folder below it is made THROUGH it one at a time, with `mode`, and checked
@@ -825,6 +828,7 @@ async function openFolderMaking(
       // folder this call did not make is not one it reports as created.
       let madeHere = true;
       await scope.fs.mkdir(at, mode).catch((error: unknown) => {
+        if (diskIsFull(error)) throw error;
         if (errnoOf(error) !== 'EEXIST') return refuse('changed');
         madeHere = false;
       });
@@ -1056,6 +1060,8 @@ async function publishFileChecked(
       if (there?.kind === 'link') refuse('link_escape');
       if (there !== undefined && there.kind !== 'file') refuse(there.kind === 'other' ? 'device_file' : 'not_a_file');
       const found = await file.stat();
+      // No name at all: another file was put at its name since it was opened.
+      if (found.links === 0) refuse('changed');
       if (found.links !== 1) refuse('hard_link');
       if (daemonUid === undefined || found.owner !== daemonUid) refuse('outside');
       for (const directory of ancestorsToPersist(to.scope, created, parent)) await syncChecked(to.scope, directory);
@@ -1095,16 +1101,21 @@ interface HeldLeaf {
 
 /**
  * One `rename(2)` between two checked, held folders, replacing what is at the new name: by the folders' descriptor paths, or by
- * their own descriptor calls where no path reaches them (macOS). Any failure is `changed`; a copy is never the fallback.
+ * their own descriptor calls where no path reaches them (macOS). A full disk is thrown as the system says it, any other failure
+ * is `changed`; a copy is never the fallback.
  */
 async function moveOnto(from: HeldLeaf, to: HeldLeaf): Promise<void> {
+  const failed = (error: unknown): never => {
+    if (diskIsFull(error)) throw error;
+    return refuse('changed');
+  };
   if (from.folder.at !== undefined && from.folder.entryPath('') === undefined) {
-    await from.folder.at.renameInto(from.leaf, to.folder, to.leaf).catch(() => refuse('changed'));
+    await from.folder.at.renameInto(from.leaf, to.folder, to.leaf).catch(failed);
     return;
   }
   const fromAt = await entry(from.scope, from.folder, from.real, from.leaf);
   const toAt = await entry(to.scope, to.folder, to.real, to.leaf);
-  await from.scope.fs.rename(fromAt, toAt).catch(() => refuse('changed'));
+  await from.scope.fs.rename(fromAt, toAt).catch(failed);
 }
 
 /**
@@ -2218,10 +2229,22 @@ function rootHandle(setup: HandleSetup): RootHandle {
     resolved: { readonly full: string; readonly base: CheckedBase },
   ): void => {
     if (!projectRoot && !attachmentsScope && setup.poolView !== true) return;
+    literalBelow(root, path, resolved);
+  };
+  const literalBelow = (
+    root: string,
+    path: FencedPath,
+    resolved: { readonly full: string; readonly base: CheckedBase },
+  ): void => {
     const lexical = lexicalInRoot(home, root, ownerRoot, path);
     if (!lexical.ok) throw new RootError(lexical.error);
     if (relative(resolved.base.real, resolved.full) !== relative(absolute(root, 'a root'), lexical.value))
       refuse('link_escape');
+  };
+  /** Refuses a checked name that was reached over a link, one to another place inside the root included (`publishFile`). */
+  const throughNoLink = (path: FencedPath, checked: Checked): void => {
+    const root = base() ?? refuse('outside');
+    literalBelow(root, path, { full: checked.full, base: checked.scope.base });
   };
   /**
    * `project-files` only: what is already at the leaf of a write. A link (dangling included) is refused, and so is a
@@ -2619,6 +2642,8 @@ function rootHandle(setup: HandleSetup): RootHandle {
       if (mine === undefined || at === undefined) return refuse('not_declared');
       const from = await realParent(at);
       const target = await realParent(to, true);
+      throughNoLink(at, from);
+      throughNoLink(to, target);
       const source = { file: mine.file, from, moved: () => mine.moved(to) };
       return await pinning(target.full, async () => await publishFileChecked(source, target, setup.daemonUid, options));
     },

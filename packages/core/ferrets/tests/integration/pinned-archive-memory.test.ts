@@ -36,7 +36,8 @@ async function world(make: (path: string) => Promise<void>) {
   await make(join(parent, 'tree/pkg/tool'));
   const archive = join(parent, 'tool.tar.gz');
   expect((await run(['tar', '-czf', archive, '-C', join(parent, 'tree'), 'pkg'])).code).toBe(0);
-  const install = async (killAt = '') => await run([process.execPath, INSTALL, home, archive, 'pkg/tool', killAt]);
+  const install = async (version = '1.0', killAt = '') =>
+    await run([process.execPath, INSTALL, home, archive, 'pkg/tool', version, killAt]);
   return { version, install, program: join(version, 'bin/tool') };
 }
 const answer = (out: string): { outcome: unknown; grewMb: number } => JSON.parse(out.trim().split('\n').at(-1) ?? '');
@@ -65,19 +66,23 @@ describe('a daemon killed while it installs', () => {
     ['tar', 'the old program'],
     ['check', 'the old program'],
     ['move', 'the new program'],
-  ])('after %s: the program at its place is whole, and the next install clears what was left', async (step, now) => {
-    const w = await world(async path => await writeFile(path, 'the new program', { mode: 0o755 }));
-    await mkdir(join(w.version, 'bin'), { recursive: true, mode: 0o700 });
-    await writeFile(w.program, 'the old program', { mode: 0o700 });
-    const killed = await w.install(step);
-    expect([killed.code, killed.out]).toEqual([137, '']);
-    expect(await readFile(w.program, 'utf8')).toBe(now);
-    const stages = async () => await readdir(join(w.version, '../../.unpacking'));
-    expect(await stages()).toHaveLength(1);
-    const again = await w.install();
-    expect(answer(again.out).outcome).toEqual({ installed: true });
-    expect(await readFile(w.program, 'utf8')).toBe('the new program');
-    expect(await stages()).toEqual([]);
-    expect(await readdir(join(w.version, 'candidate/bin'))).toEqual([]);
-  });
+  ])(
+    'after %s: the program at its place is whole, and the next install, of another version, clears what was left',
+    async (step, now) => {
+      const w = await world(async path => await writeFile(path, 'the new program', { mode: 0o755 }));
+      await mkdir(join(w.version, 'bin'), { recursive: true, mode: 0o700 });
+      await writeFile(w.program, 'the old program', { mode: 0o700 });
+      const killed = await w.install('1.0', step);
+      expect([killed.code, killed.out]).toEqual([137, '']);
+      expect(await readFile(w.program, 'utf8')).toBe(now);
+      const stages = async () => await readdir(join(w.version, '../../.unpacking'));
+      expect(await stages()).toHaveLength(1);
+      const again = await w.install('2.0');
+      expect(answer(again.out).outcome).toEqual({ installed: true });
+      expect(await readFile(join(w.version, '../2.0/bin/tool'), 'utf8')).toBe('the new program');
+      expect(await readFile(w.program, 'utf8')).toBe(now);
+      expect(await stages()).toEqual([]);
+      expect([await readdir(w.version), await readdir(join(w.version, '../2.0'))]).toEqual([['bin'], ['bin']]);
+    },
+  );
 });

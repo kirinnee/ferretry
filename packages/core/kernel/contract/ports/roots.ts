@@ -365,7 +365,7 @@ export interface RootHandle {
    * is replaced in that one step, so a damaged copy can be repaired: whoever opens `to` gets the old file or the new one, never a
    * part, and a process that runs the old one keeps it. A crash before the rename leaves the file where it was unpacked (the pinned
    * installs clear their private folder at the next install); `to` is never half a file. It copies nothing, so it needs no free disk
-   * of its own; a full disk is met by whoever writes the file (the pinned installs say so in words) or, for a new folder or a sync,
+   * of its own; a full disk is met by whoever writes the file (the pinned installs say so in words) or, for a new folder, the rename or a sync,
    * thrown as the system's `ENOSPC` with `to` untouched. A throw AFTER the rename (a folder sync) leaves the new file at `to`:
    * compare `fileIdentity`.
    *

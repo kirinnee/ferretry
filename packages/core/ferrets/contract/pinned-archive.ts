@@ -1,5 +1,5 @@
 import type { FencedPath, KernelPorts, RootHandle, RootOpenedBytes } from '@ferretry/kernel/contract';
-import { epochMs, milliseconds, seconds } from '@ferretry/std';
+import { milliseconds, seconds } from '@ferretry/std';
 
 /** One release archive a plugin pins: the exact address, its size in bytes and its SHA-256 (hex). */
 export interface PinnedArchive {
@@ -157,22 +157,26 @@ const takesFiles = (root: RootHandle): root is FileRoot =>
  */
 const STAGES = '.unpacking';
 
+/** The private folders of the installs that run in this process now. */
+const running = new Set<string>();
+
 /**
- * Removes what a daemon that was killed while it unpacked left behind. A folder last changed BEFORE this process
- * started belongs to a process that is gone (one daemon owns a home); a younger one may be an install that is running now, and
- * that one removes its own. Best effort: a leftover only costs disk.
+ * Removes what a daemon that was killed while it unpacked left behind: every folder but the ones of installs running in THIS
+ * process, which remove their own. One daemon owns a home, so any other belongs to a process that is gone; no clock is asked, since
+ * a file's time against the process's start would judge wrong once the machine's clock is set. Best effort: a leftover only costs disk.
  */
 async function sweepStages(root: FileRoot, stages: FencedPath): Promise<void> {
   for (const name of await root.list(stages).catch(() => [] as readonly string[])) {
     const left = `${stages}/${name}` as FencedPath;
-    const found = await root.stat(left).catch(() => undefined);
-    if (found !== undefined && epochMs(found.modified) < globalThis.performance.timeOrigin)
-      await root.remove(left).catch(() => undefined);
+    if (!running.has(left)) await root.remove(left).catch(() => undefined);
   }
 }
 
-/** What `tar` (asked for English, `LC_ALL=C`) and the system's own errors say when the disk ran out. */
-const DISK_FULL = /no space left on device|disk quota exceeded/iu;
+/**
+ * What `tar` (asked for English, `LC_ALL=C`) and the system's own errors say when the disk ran out. GNU tar names a write that got
+ * only partly through, which is how a disk fills up, by its counts alone (measured).
+ */
+const DISK_FULL = /no space left on device|disk quota exceeded|wrote only \d+ of \d+ bytes/iu;
 const isDiskFull = (error: unknown): boolean => error instanceof Error && DISK_FULL.test(error.message);
 
 /**
@@ -195,9 +199,10 @@ type InstallOptions = Parameters<typeof installPinnedArchive>[1];
 /**
  * The unpack that keeps the program OUT of the daemon's memory (400 MB for Claude Code; read back through `tar`'s stdout and
  * collected it made the daemon reach 5 GB): `tar` itself writes the one member, from the verified bytes on its stdin, into a new
- * private folder (`0700`, random name). That file is opened once and held until the end; its content is
- * hashed through the descriptor, and it is that held object that becomes the candidate, is run by the check, and is moved onto
- * the destination, each move hashing it again. So what was checked IS what is installed.
+ * private folder (`0700`, random name). That file is opened once and held until the end; its content is hashed through the
+ * descriptor, and it is that held object that is moved aside for the check (inside the same folder, so no other install ever
+ * meets it and one sweep finds all that is left), is run by the check, and is moved onto the destination, each move hashing it
+ * again. So what was checked IS what is installed.
  */
 async function installThroughDisk(
   kernel: Pick<KernelPorts, 'spawn'>,
@@ -216,12 +221,14 @@ async function installThroughDisk(
   if (!stages.ok) return refused;
   await sweepStages(root, stages.value);
   const stage = `${stages.value}/${globalThis.crypto.randomUUID()}` as FencedPath;
+  const unpackedAt = `${stage}/unpacked` as FencedPath;
   let held: RootOpenedBytes | undefined;
+  running.add(stage);
   try {
-    await root.makeDirectory(stage, { mode: 0o700 });
+    await root.makeDirectory(unpackedAt, { mode: 0o700 });
     const unpacked = await kernel.spawn.runBytes(
       'tar',
-      ['-xzf', '-', '-C', stage, '--no-same-owner', '--no-same-permissions', member],
+      ['-xzf', '-', '-C', unpackedAt, '--no-same-owner', '--no-same-permissions', member],
       {
         sealed: true,
         env: { LC_ALL: 'C' },
@@ -233,32 +240,24 @@ async function installThroughDisk(
     );
     if (DISK_FULL.test(unpacked.stderr)) return diskFull;
     if (unpacked.exitCode !== 0 || unpacked.stdoutTruncated) return refused;
-    held = await root.openBytes(`${stage}/${member}` as FencedPath);
+    held = await root.openBytes(`${unpackedAt}/${member}` as FencedPath);
     const sha256 = await held?.sha256?.();
     if (held === undefined || sha256 === undefined || (await held.stat()).size !== size) return refused;
     if (candidate !== undefined) {
-      const accepted = await moveMember(root, held, candidate.path, sha256)
-        .then(async () => await candidate.accept(candidate.path))
-        .catch((error: unknown) => {
-          if (isDiskFull(error)) throw error;
-          return false;
-        });
+      const checked = `${stage}/checked/${member.slice(member.lastIndexOf('/') + 1)}` as FencedPath;
+      await moveMember(root, held, checked, sha256);
+      const accepted = await candidate.accept(checked).catch(() => false);
       if (!accepted) return { installed: false, sentence: candidate.refusal };
     }
     await moveMember(root, held, options.destination, sha256);
     return { installed: true };
   } catch (error) {
-    if (isDiskFull(error)) return diskFull;
-    throw error;
+    // The kernel's own words (`root refused: changed`) tell a person nothing they can act on.
+    return isDiskFull(error) ? diskFull : { installed: false, sentence: `${label} could not be installed. Try again.` };
   } finally {
-    // Only this install's own candidate: another one of the same program may have put its file there meanwhile.
-    if (candidate !== undefined && held !== undefined) {
-      const there = await root.fileIdentity(candidate.path).catch(() => undefined);
-      if (there?.device === held.identity.device && there.inode === held.identity.inode)
-        await root.remove(candidate.path).catch(() => undefined);
-    }
     await held?.close().catch(() => undefined);
     await root.remove(stage).catch(() => undefined);
+    running.delete(stage);
   }
 }
 
@@ -271,14 +270,14 @@ async function installThroughDisk(
  * for one copy of the program and memory for the archive. The plugin declares the host in `permissions.network` and `tar` in
  * `permissions.spawn`.
  *
- * With `candidate`, the file is first moved to `candidate.path` and `candidate.accept` is asked about it there; only a yes moves
- * that same file to `destination`. So the check never runs the file `tar` has just written, only the one that was hashed and moved.
+ * With `candidate`, the file is first moved to a place of its own inside that folder and `candidate.accept` is asked about it there;
+ * only a yes moves that same file to `destination`. So the check never runs the file `tar` has just written, only the one that was hashed and moved.
  * A no (or a throw) leaves the destination, and any install already there, untouched, and the candidate is removed; `accept` ends
  * a program that hangs itself (its spawn's own time limit), which is a no. This is how a plugin gates an install on its own check
  * (the exact version it prints) before anything discovers the file.
  *
  * A root without `publishFile` (a test double; every root the kernel makes has it) takes the older way: the member comes back
- * through `tar`'s stdout into memory and is published from there.
+ * through `tar`'s stdout into memory and is published from there, first to `candidate.path` when there is a check.
  */
 export async function installPinnedArchive(
   kernel: Pick<KernelPorts, 'fetch' | 'roots' | 'spawn'> & Partial<Pick<KernelPorts, 'clock'>>,

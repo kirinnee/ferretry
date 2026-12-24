@@ -1,6 +1,6 @@
 /**
  * One pinned install in a process of its own, over the production spawn adapter and the production `downloads` root: what the
- * memory test measures and what the kill test kills. `bun install.ts <home> <archive> <member> [kill-at]`; the last line it prints is
+ * memory test measures and what the kill test kills. `bun install.ts <home> <archive> <member> [version] [kill-at]`; the last line it prints is
  * JSON: the outcome and how far the process's own peak memory (`VmHWM`, MB) rose while it installed.
  * `kill-at` ends it with SIGKILL, as the kernel's out-of-memory killer does: `tar` (the program is unpacked), `check` (the version
  * check has said yes) or `move` (the program is at its place, nothing is cleaned up yet).
@@ -12,7 +12,7 @@ import { bunSpawn } from '../../../../kernel/host/adapters/process.ts';
 import { rootsPortFor } from '../../../../kernel/host/roots.ts';
 import { installPinnedArchive } from '../../../contract/index.ts';
 
-const [home = '', archive = '', member = '', killAt = ''] = process.argv.slice(2);
+const [home = '', archive = '', member = '', version = '1.0', killAt = ''] = process.argv.slice(2);
 const die = (step: string): void => {
   if (killAt === step) process.kill(process.pid, 'SIGKILL');
 };
@@ -30,7 +30,7 @@ const place = (relative: string): FencedPath => {
   if (!at.ok) throw new Error(at.error);
   return at.value;
 };
-const destination = place('tool/1.0/bin/tool');
+const destination = place(`tool/${version}/bin/tool`);
 const watched: RootHandle = {
   ...root,
   publishFile: async (held, to, options) => {
@@ -67,7 +67,7 @@ const outcome = await installPinnedArchive(kernel, {
   member,
   destination,
   candidate: {
-    path: place('tool/1.0/candidate/bin/tool'),
+    path: place(`tool/${version}/candidate/bin/tool`),
     refusal: 'refused',
     accept: async () => {
       die('check');

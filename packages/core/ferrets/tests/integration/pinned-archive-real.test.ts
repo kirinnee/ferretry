@@ -139,20 +139,24 @@ describe('the pinned-archive install against real tar and the production downloa
     const refused = await installPinnedArchive(w.kernel, { ...(await w.options()), candidate: gate(false) });
     expect(refused).toEqual({ installed: false, sentence: 'The candidate was refused.' });
     expect(await readFile(w.path, 'utf8')).toBe('the existing install');
-    expect(await stat(candidatePath).catch(() => undefined)).toBeUndefined();
+    expect(await stat(seen[0]?.path ?? '').catch(() => undefined)).toBeUndefined();
     const accepted = await installPinnedArchive(w.kernel, { ...(await w.options()), candidate: gate(true) });
     expect(accepted).toEqual({ installed: true });
     expect(await readFile(w.path, 'utf8')).toBe('real program');
-    expect(await stat(candidatePath).catch(() => undefined)).toBeUndefined();
+    expect(await stat(seen[1]?.path ?? '').catch(() => undefined)).toBeUndefined();
+    const checked = expect.stringMatching(/\/\.unpacking\/[0-9a-f-]{36}\/checked\/tool$/u);
     expect(seen).toEqual([
-      { path: candidatePath, text: 'real program', mode: 0o700, installNow: 'the existing install' },
-      { path: candidatePath, text: 'real program', mode: 0o700, installNow: 'the existing install' },
+      { path: checked, text: 'real program', mode: 0o700, installNow: 'the existing install' },
+      { path: checked, text: 'real program', mode: 0o700, installNow: 'the existing install' },
     ]);
+    // The path the caller names is the older way's: nothing is ever put there.
+    expect(await stat(candidatePath).catch(() => undefined)).toBeUndefined();
   });
 
   test('a directory sync that fails AFTER the rename reports the install that happened, not a failure over a replaced file', async () => {
     const archive = await archiveOf(async root => void (await writeFile(join(root, MEMBER), 'real program')));
     let target = '';
+    let failed = 0;
     const eio = Object.assign(new Error('EIO: i/o error, fsync'), { code: 'EIO' });
     type Folder = Awaited<ReturnType<HostFs['openDirectory']>>;
     const failing = (folder: Folder): Folder => ({
@@ -163,7 +167,10 @@ describe('the pinned-archive install against real tar and the production downloa
       },
       sync: async () => {
         // The folder sync that follows the rename: the destination already holds the new bytes.
-        if ((await readFile(target, 'utf8').catch(() => '')) === 'real program') throw eio;
+        if ((await readFile(target, 'utf8').catch(() => '')) === 'real program') {
+          failed += 1;
+          throw eio;
+        }
         await folder.sync();
       },
     });
@@ -173,6 +180,7 @@ describe('the pinned-archive install against real tar and the production downloa
     }));
     target = w.path;
     expect(await installPinnedArchive(w.kernel, await w.options())).toEqual({ installed: true });
+    expect(failed).toBeGreaterThan(0);
     expect(await readFile(w.path, 'utf8')).toBe('real program');
   });
 
@@ -192,9 +200,11 @@ describe('the pinned-archive install against real tar and the production downloa
   test('a move that fails BEFORE the rename is a failure even when the old file already holds the same bytes at a non-executable mode', async () => {
     const archive = await archiveOf(async root => void (await writeFile(join(root, MEMBER), 'real program')));
     const eio = Object.assign(new Error('EIO: i/o error, rename'), { code: 'EIO' });
+    const renamed: string[] = [];
     const w = await world(archive, fs => ({
       ...fs,
-      rename: async () => {
+      rename: async (_from, to) => {
+        renamed.push(to);
         throw eio;
       },
     }));
@@ -203,6 +213,7 @@ describe('the pinned-archive install against real tar and the production downloa
     const done = await installPinnedArchive(w.kernel, await w.options());
     expect(done.installed).toBe(false);
     expect((await stat(w.path)).mode & 0o777).toBe(0o600);
+    expect(renamed.map(to => to.split('/').at(-1))).toEqual(['tool']);
   });
 });
 
@@ -241,7 +252,7 @@ describe('the program never passes through the daemon', () => {
         '-xzf',
         '-',
         '-C',
-        expect.stringMatching(/\/downloads\/\.unpacking\/[0-9a-f-]{36}$/u),
+        expect.stringMatching(/\/downloads\/\.unpacking\/[0-9a-f-]{36}\/unpacked$/u),
         '--no-same-owner',
         '--no-same-permissions',
         MEMBER,
@@ -300,7 +311,7 @@ describe('the program never passes through the daemon', () => {
         },
       },
     });
-    expect(done).toEqual({ installed: false, sentence: 'root refused: changed' });
+    expect(done).toEqual({ installed: false, sentence: 'Tool could not be installed. Try again.' });
     expect(await readFile(w.path, 'utf8')).toBe('the existing install');
     expect(await stat(place.value).catch(() => undefined)).toBeUndefined();
   });
@@ -315,46 +326,56 @@ describe('the program never passes through the daemon', () => {
     if (!place.ok) throw new Error('unplaceable');
     const env = { PATH: process.env.PATH ?? '/usr/bin:/bin' };
     const spawn = bunSpawn(env, () => undefined, {}, env);
+    const exitCodes: (number | null)[] = [];
     const done = await installPinnedArchive(w.kernel, {
       ...(await w.options()),
       candidate: {
         path: place.value,
         refusal: 'refused',
-        accept: async path => (await spawn.run(path, ['--version'], { timeout: milliseconds(300) })).exitCode === 0,
+        accept: async path => {
+          const { exitCode } = await spawn.run(path, ['--version'], { timeout: milliseconds(300) });
+          exitCodes.push(exitCode);
+          return exitCode === 0;
+        },
       },
     });
     expect(done).toEqual({ installed: false, sentence: 'refused' });
+    // 128 + SIGKILL: it was running, and the time limit ended it.
+    expect(exitCodes).toEqual([137]);
     expect(await readFile(w.path, 'utf8')).toBe('the existing install');
     expect(await left(w)).toEqual(['tool']);
     expect(await stat(place.value).catch(() => undefined)).toBeUndefined();
   });
 
-  test('a private folder a running install may own is left alone; one from before this process started is swept', async () => {
+  test('what a dead process left is swept, but never the folder of an install that is running, however old its time says it is', async () => {
     const w = await planted();
-    const [young, old] = ['young', 'old'].map(name => join(stagesOf(w), name)) as [string, string];
-    for (const folder of [young, old]) await mkdir(folder, { recursive: true });
-    const before = new Date(performance.timeOrigin - 1_000);
-    await utimes(old, before, before);
-    expect(await installPinnedArchive(w.kernel, await w.options())).toEqual({ installed: true });
-    expect(await left(w)).toEqual(['tool', 'young']);
+    await mkdir(join(stagesOf(w), 'dead'), { recursive: true });
+    let second: unknown;
+    const kernel = over(w, async (program, args, options) => {
+      if (args[0] === '-xzf') {
+        await utimes(args[3] as string, new Date(0), new Date(0));
+        second = await installPinnedArchive(w.kernel, await w.options());
+      }
+      return await real(program, args, options);
+    });
+    expect(await installPinnedArchive(kernel, await w.options())).toEqual({ installed: true });
+    expect(second).toEqual({ installed: true });
+    expect(await left(w)).toEqual(['tool']);
   });
 
-  test('two installs of one program at once: the program is whole, neither removes the other’s, and nothing is left', async () => {
+  test('two installs of one program at once, one ending while the other is in its check: both install, and nothing is left', async () => {
     const w = await planted();
-    const place = w.kernel.roots.root('downloads').resolve('tool/1.0/candidate/bin/tool');
-    if (!place.ok) throw new Error('unplaceable');
     const once = async (accept: (path: string) => Promise<boolean>) =>
       await installPinnedArchive(w.kernel, {
         ...(await w.options()),
-        candidate: { path: place.value, refusal: 'refused', accept },
+        candidate: { path: w.path as FencedPath, refusal: 'refused', accept },
       });
     let inner: unknown;
-    const outer = await once(async () => {
-      inner = await once(async path => (await readFile(path, 'utf8')) === 'real program');
-      return true;
+    const outer = await once(async path => {
+      inner = await once(async other => other !== path && (await readFile(other, 'utf8')) === 'real program');
+      return (await readFile(path, 'utf8')) === 'real program';
     });
-    expect(inner).toEqual({ installed: true });
-    expect(outer).toEqual({ installed: false, sentence: 'root refused: changed' });
+    expect([inner, outer]).toEqual([{ installed: true }, { installed: true }]);
     expect(await readFile(w.path, 'utf8')).toBe('real program');
     expect(await left(w)).toEqual(['tool']);
   });
