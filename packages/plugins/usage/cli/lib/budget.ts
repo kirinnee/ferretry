@@ -22,9 +22,15 @@ export interface BudgetEdit {
 export const OWNER_ONLY_WORDS =
   'Only the owner can change a budget. Nothing was changed.\nAsk the owner to run the same command, or to change it in Settings.';
 
-/** Said when `GET /v1/usage/budgets` answers in a shape of neither view (a daemon of another version). */
+/**
+ * Said when `GET /v1/usage/budgets` answers in a shape of neither view (a daemon of another version). The FIRST read adds
+ * "Nothing was changed." ({@link UNREADABLE_FIRST_READ_WORDS}); a read again after a 409 never does: a save may have been made.
+ */
 export const UNREADABLE_WORDS =
-  "fy could not read the budgets: the daemon's answer is not one this fy understands (is the daemon a different version?). Nothing was changed.";
+  "fy could not read the budgets: the daemon's answer is not one this fy understands (is the daemon a different version?).";
+
+/** The first read found nothing it could use, so nothing was sent. */
+export const UNREADABLE_FIRST_READ_WORDS = `${UNREADABLE_WORDS} Nothing was changed.`;
 
 /**
  * What a FERRET may be told about one login, from its own view (`{budgets:[{login, paused}]}`): paused or not, and for a login

@@ -39,6 +39,7 @@ import {
   OWNER_ONLY_WORDS,
   parseLevel,
   sameBudget,
+  UNREADABLE_FIRST_READ_WORDS,
   UNREADABLE_WORDS,
 } from './lib/budget.ts';
 import { liveCostSummary, renderLiveCost } from './lib/cost-render.ts';
@@ -195,7 +196,7 @@ export default implementCli(manifest, {
             // IN EFFECT: the kernel's version of usage.yaml (`limits`, `timeZone`) with the etag of the text they were read with.
             // Never the meter's standing (`budgets`): that is the last MEASUREMENT, and a limit just lowered is not in it yet.
             const first = await readBudgets();
-            if (first.kind === 'unknown') throw new BudgetEditError(UNREADABLE_WORDS);
+            if (first.kind === 'unknown') throw new BudgetEditError(UNREADABLE_FIRST_READ_WORDS);
             if (first.kind === 'ferret') {
               // A ferret holds no limit and no etag, and a budget is the owner's: a change is refused BEFORE anything is sent.
               if (setsLevel || edit.clear || zone !== undefined) throw new BudgetEditError(OWNER_ONLY_WORDS);

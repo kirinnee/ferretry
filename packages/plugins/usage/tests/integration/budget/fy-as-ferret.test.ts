@@ -18,11 +18,17 @@ import manifest from '../../../manifest.ts';
 type Verb = (input: unknown) => Promise<number>;
 
 /** The half over a fake client: `answer` is what `GET /v1/usage/budgets` says; every call is recorded. */
-function half(answer: (turn: number) => unknown | Error, logins: readonly string[] = ['work', 'walk']) {
+function half(
+  answer: (turn: number) => unknown | Error,
+  logins: readonly string[] = ['work', 'walk'],
+  patch: (turn: number) => unknown = () =>
+    Object.assign(new Error('conflict'), { status: 409, code: 'config_conflict' }),
+) {
   const calls: string[] = [];
   const out: string[] = [];
   const err: string[] = [];
   let reads = 0;
+  let patches = 0;
   const client = {
     call: async (route: string) => {
       calls.push(route);
@@ -34,8 +40,12 @@ function half(answer: (turn: number) => unknown | Error, logins: readonly string
         if (said instanceof Error) throw said;
         return said;
       }
-      if (route === 'PATCH /v1/usage/budget')
-        throw Object.assign(new Error('conflict'), { status: 409, code: 'config_conflict' });
+      if (route === 'PATCH /v1/usage/budget') {
+        patches += 1;
+        const said = patch(patches);
+        if (said instanceof Error) throw said;
+        return said;
+      }
       throw new Error(`unexpected ${route}`);
     },
     subscribe: () => () => undefined,
@@ -184,6 +194,31 @@ test('the read after a 409 goes through the same reader: an answer of another sh
     expect(said).toContain('Could not read what is in effect now.');
     expect(w.calls.filter(route => route === 'GET /v1/usage/budgets')).toHaveLength(2);
   }
+});
+
+test('a budget that SAVED, then a zone call whose 409 re-read is of another shape: the saved budget is named and "Nothing was changed" is never said', async () => {
+  const conflict = Object.assign(new Error('conflict'), { status: 409, code: 'config_conflict' });
+  const saved = {
+    outcome: 'applied',
+    etag: 'e2',
+    budgets: { work: { daily: { hard: 10 } } },
+    timeZone: 'UTC',
+    waiting: [],
+    replaced: [],
+    problem: false,
+  };
+  const w = half(
+    turn => (turn === 1 ? OWNER_VIEW : { nothing: 1 }),
+    ['work', 'walk'],
+    turn => (turn === 1 ? saved : conflict),
+  );
+  expect(await w.fy('work', { 'daily-hard': '10', 'time-zone': 'Asia/Tokyo' })).toBe(1);
+  const said = w.out.join('');
+  expect(said).toContain("work's budget is now");
+  expect(said).toContain('The time zone was NOT saved');
+  expect(said).toContain('Could not read what is in effect now.');
+  expect(said).not.toContain('Nothing was changed');
+  expect(w.err.join('')).toBe('');
 });
 
 test('the owner reads through the same reader: the budget in effect, what it spent, exit 0', async () => {
