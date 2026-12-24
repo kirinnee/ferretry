@@ -713,10 +713,20 @@ function configDirectoryOperations(input: ConfigDirectoryInput): readonly FleetW
     },
   ];
 
-  // Files an earlier Ferretry wrote into this harness's homes (the kit names them as `folder/name`): only a recorded, unedited one goes. Another
-  // file in the folder stays, and so does the folder; a folder that is absent or is a link is left alone.
-  for (const folder of new Set(droppedHomeFilesOf(input.kit).map(file => file.slice(0, file.lastIndexOf('/'))))) {
-    operations.push({ kind: 'prune-directory', path: joinPath(home, folder), keep: [], record, recordedAs: folder });
+  // Files an earlier Ferretry wrote into this harness's homes (the kit names each as `folder/name`): each is looked at by name alone, and goes only
+  // when the record names it and it is unedited. Nothing else in its folder is touched, not even moved aside; the folder stays; a folder that
+  // is absent or is a link is left alone.
+  for (const file of droppedHomeFilesOf(input.kit)) {
+    const cut = file.lastIndexOf('/');
+    const folder = file.slice(0, cut);
+    operations.push({
+      kind: 'prune-directory',
+      path: joinPath(home, folder),
+      keep: [],
+      only: [file.slice(cut + 1)],
+      record,
+      recordedAs: folder,
+    });
   }
 
   for (const entry of ownEntries) operations.push(entryOperation(entry, home, layout, record));

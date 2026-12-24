@@ -15,7 +15,8 @@ export const codexWordsKit: RuntimesHarnessKit = {
   homeEnv: 'CODEX_HOME',
   keepsSharedState: true,
   ownedSkillEntries: ['.system'],
-  // A ban on `pkill` and `killall` an earlier Ferretry wrote into every Codex home, dropped by the owner.
+  // A ban on `pkill` and `killall` an earlier Ferretry wrote into every Codex home. The owner dropped it: the ferrets' own `pkill` and
+  // `killall` (core ferrets) end only the ferret's own processes, so the ban is not needed. The next apply takes the file away.
   droppedHomeFiles: ['rules/ferretry.rules'],
   signInCatalog: 'openai',
   assets: [

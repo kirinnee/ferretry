@@ -652,6 +652,7 @@ export class FileFleetProvisioner implements FleetProvisioner {
           journal,
           state,
           operation.ownLinksUnder,
+          operation.recordedAs,
         );
       } else if (operation.recordedAs !== undefined && operation.record !== undefined) {
         await this.retireRecorded(
@@ -1115,14 +1116,19 @@ export class FileFleetProvisioner implements FleetProvisioner {
     journal: MutationJournal,
     state: ApplyState,
     ownLinksUnder?: string,
+    recordedAs?: string,
   ): Promise<void> {
     if ((await this.disk.lstat(directory))?.kind !== 'directory') return;
     for (const entry of only) {
       if (keep.has(entry) || isMutationReservedName(entry) || !isSingleComponent(entry)) continue;
+      const key = recordedAs === undefined ? entry : `${recordedAs}/${entry}`;
+      // Named by a record that does not name it: nothing to prove and nothing to move aside, so the entry is not touched and no line is
+      // said about it (a file beside it, the harness's own, must never leave its place for a moment).
+      if (recordedAs !== undefined && !(await this.recordView(record ?? '', state)).entries.has(key)) continue;
       const target = path.join(directory, entry);
       if ((await this.disk.lstat(target)) === undefined) continue;
       // With no record there is nothing to prove an entry by: a rule that names a record nobody wrote reads as empty.
-      await this.takeName(target, { record: record ?? '', key: entry }, 'remove', journal, state, ownLinksUnder);
+      await this.takeName(target, { record: record ?? '', key }, 'remove', journal, state, ownLinksUnder);
     }
   }
 

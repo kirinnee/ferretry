@@ -121,6 +121,29 @@ describe('operationSummary', () => {
       wire: { kind: 'retire', path: '/h/skills', only: ['old'], keep: ['k'] },
     },
     {
+      name: 'a recorded sweep with no names is a retire that names none',
+      operation: {
+        kind: 'prune-directory',
+        path: '/h/skills',
+        keep: ['k'],
+        record: '/h/.fy/r.json',
+        recordedAs: 'skills',
+      },
+      wire: { kind: 'retire', path: '/h/skills', only: [], keep: ['k'] },
+    },
+    {
+      name: 'a recorded sweep of one name is a retire that names it',
+      operation: {
+        kind: 'prune-directory',
+        path: '/h/rules',
+        keep: [],
+        only: ['ferretry.rules'],
+        record: '/h/.fy/r.json',
+        recordedAs: 'rules',
+      },
+      wire: { kind: 'retire', path: '/h/rules', only: ['ferretry.rules'], keep: [] },
+    },
+    {
       name: 'a whole-directory sweep stays a prune-directory',
       operation: { kind: 'prune-directory', path: '/h/skills', keep: ['k'] },
       wire: { kind: 'prune-directory', path: '/h/skills', keep: ['k'] },

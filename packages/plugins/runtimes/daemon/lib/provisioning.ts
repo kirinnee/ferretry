@@ -138,6 +138,9 @@ export type FleetWriteOperation =
        * `/memory` makes `CLAUDE.md` there). Each named child is removed only when it is provably the plan's (see
        * {@link UnlessUnrecorded}): {@link record} names it and it still matches. A symbolic link is no exception. Anything
        * else stays, and is named as skipped.
+       *
+       * With {@link recordedAs}: the names are children recorded as `<recordedAs>/<name>`, and a name the record does not name is not
+       * touched at all: not moved aside, not named. Nothing else in the directory is looked at.
        */
       readonly only?: readonly string[];
       /**

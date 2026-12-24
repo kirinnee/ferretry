@@ -403,6 +403,7 @@ describe('materialiseFleet', () => {
         kind: 'prune-directory',
         path: `${HOME_B}/rules`,
         keep: [],
+        only: ['ferretry.rules'],
         record: `${HOME_B}/${RUNTIME_STATE_DIRECTORY}/${MATERIALISED_RECORD_FILE}`,
         recordedAs: 'rules',
       },

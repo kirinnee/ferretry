@@ -10,7 +10,7 @@
  * directory is a temporary one, and the harnesses on `PATH` are scripts that print what they were given.
  */
 import { afterEach, describe, it } from 'bun:test';
-import { chmod, lstat, mkdir, readdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readdir, readFile, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import should from 'should';
 
@@ -340,6 +340,64 @@ describe('materialising the account model onto disk', () => {
       should(await readdir(path.join(host.codexHome, 'rules'))).eql(['mine.rules']);
       const record = JSON.parse(await readFile(path.join(host.codexHome, '.fy', 'materialised.json'), 'utf8'));
       should(record.entries).not.containEql(RULES_FILE);
+    });
+
+    const namesRules = (host: { readonly skippedByLastApply: () => readonly { readonly path: string }[] }): string[] =>
+      host
+        .skippedByLastApply()
+        .map(skipped => skipped.path)
+        .filter(skippedPath => skippedPath.includes(`${path.sep}rules${path.sep}`));
+
+    it("should not touch Codex's own rules/default.rules, with or without the file recorded", async () => {
+      // Arrange — Codex writes default.rules itself when a person allows a command for good
+      const host = await machine();
+      await host.apply(['skills/mine']);
+      const defaults = path.join(host.codexHome, 'rules', 'default.rules');
+      await mkdir(path.dirname(defaults), { recursive: true });
+      await writeFile(defaults, '# allowed for good\n');
+      const before = await stat(defaults);
+
+      // Act — twice, the file never recorded
+      await host.apply(['skills/mine']);
+      should(namesRules(host)).eql([]);
+      await host.apply(['skills/mine']);
+
+      // Assert
+      should(namesRules(host)).eql([]);
+      should((await stat(defaults)).ino).equal(before.ino);
+      should(await readFile(defaults, 'utf8')).equal('# allowed for good\n');
+    });
+
+    it('should take away a recorded rules/ferretry.rules and leave default.rules beside it untouched', async () => {
+      // Arrange
+      const host = await machine();
+      await host.apply(['skills/mine'], asEarlierPlan(host.codexHome));
+      const defaults = path.join(host.codexHome, 'rules', 'default.rules');
+      await writeFile(defaults, '# allowed for good\n');
+      const before = await stat(defaults);
+
+      // Act
+      await host.apply(['skills/mine']);
+
+      // Assert
+      should(await exists(path.join(host.codexHome, RULES_FILE))).be.false();
+      should(namesRules(host)).eql([]);
+      should((await stat(defaults)).ino).equal(before.ino);
+      should(await readFile(defaults, 'utf8')).equal('# allowed for good\n');
+    });
+
+    it('should name an edited rules/ferretry.rules once and stay silent after', async () => {
+      // Arrange
+      const host = await machine();
+      await host.apply(['skills/mine'], asEarlierPlan(host.codexHome));
+      await writeFile(path.join(host.codexHome, RULES_FILE), '# my own words now\n');
+
+      // Act / Assert
+      await host.apply(['skills/mine']);
+      should(namesRules(host)).eql([path.join(host.codexHome, RULES_FILE)]);
+      await host.apply(['skills/mine']);
+      should(namesRules(host)).eql([]);
+      should(await readFile(path.join(host.codexHome, RULES_FILE), 'utf8')).equal('# my own words now\n');
     });
 
     it('should do nothing, and not fail, when rules is a link', async () => {
