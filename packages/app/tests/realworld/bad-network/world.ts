@@ -10,6 +10,7 @@ import { constants } from 'node:fs';
 import { cp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
+import { providedFor } from '../../../../core/kernel/manifest/implement.ts';
 import { type RouteEntry, type StartedDaemon, startDaemon } from '../../../../../scripts/test/two-release/daemon.ts';
 import { realDaemonRegistry } from '../../../../../scripts/test/two-release/real-release.ts';
 import {
@@ -68,6 +69,11 @@ export interface World {
   blackoutReplies(): void;
   /** Resets every open connection on both links, as a carrier does when the signal returns, and carries again. */
   endBlackout(): void;
+  /**
+   * Raises one ask the way a PLUGIN does (the in-process daemon's own asks port, built for `plugin` as its needer): a plugin's
+   * raise key and `raisedBy` cannot be spoken over HTTP by a ferret. Test support only; absent on a compiled daemon.
+   */
+  raiseAs?(plugin: string, input: RaiseAsInput, requestId: string, raiseKey: string): Promise<string>;
   /** A small question for the answer runs; returns its agenda id. */
   raiseQuestion(subject: string): Promise<string>;
   /** How many times the daemon applied the owner's answer to this item. */
@@ -101,6 +107,13 @@ const PHONE = {
   userAgent:
     'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36',
 } as const;
+
+/** What `raiseAs` needs to raise one ask. */
+interface RaiseAsInput {
+  readonly kind: 'permission' | 'task';
+  readonly title: string;
+  readonly why: string;
+}
 
 export const startWorld = async (options: {
   readonly seed: number;
@@ -243,6 +256,24 @@ export const startWorld = async (options: {
         daemonShaper.blackout();
       },
       blackoutReplies: () => daemonShaper.blackout('down'),
+      ...('host' in daemon
+        ? {
+            raiseAs: async (plugin: string, input: RaiseAsInput, requestId: string, raiseKey: string) => {
+              const record = daemon.host.plugins.get('asks');
+              const provided = (record?.half?.provides as Record<string, unknown> | undefined)?.asksV2;
+              if (provided === undefined) throw new Error('the asks plugin is not running');
+              const needer = { id: plugin, permissions: {}, ownedSecretReferences: () => new Set<string>() };
+              const port = providedFor(provided, needer as never) as {
+                raise(input: unknown, meta: unknown): Promise<unknown>;
+              };
+              const ref = await port.raise(
+                { ...input, about: { kind: 'machine' }, raisedBy: 'daemon' },
+                { requestId, raiseKey },
+              );
+              return typeof ref === 'string' ? ref : JSON.stringify(ref);
+            },
+          }
+        : {}),
       raiseQuestion: subject => raiseQuestion((m, p, b) => adminCall(m, p, b, ANSWER_FERRET), subject),
       appliedAnswers: id => appliedAnswers((m, p, b) => adminCall(m, p, b, ANSWER_FERRET), id),
       dismissQuestion: id => dismissQuestion((m, p, b) => adminCall(m, p, b, ANSWER_FERRET), id),

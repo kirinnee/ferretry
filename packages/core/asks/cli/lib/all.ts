@@ -17,7 +17,7 @@ import { describeAnswer } from './answer.ts';
  *
  * The states are the daemon's: an item the owner answered is `state: 'answered'` with no `closeReason`; one put on Later is
  * `open` and `waiting: 'snoozed'`. No `fy` verb gives an answered item a close reason: it stops being listed when the ferret
- * writes the next round (`fy topic agenda put`), which the page says.
+ * writes the item back with the next round (`fy agenda put <id> --file f`), which the page says.
  *
  * At the deadline the page is NOT thrown away: what was read is printed (a topic counts from the moment it was read, its items
  * by title until their own words are in) and what was not is named. Only when not even the topic list was read does it throw,
@@ -477,10 +477,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
       `Not shown: ${plural(hidden, 'topic')}${hiddenAnswered > 0 ? `, ${plural(hiddenAnswered, 'answered item')} among them` : ''} (the page holds at most ${ALL_MAX_BYTES / 1024} KB). \`fy topic ls\` lists the topics; \`fy topic show <id>\` reads one.`,
     );
   if (shrunk > 0) notes.push(`${plural(shrunk, 'topic')} shown as one line: \`fy topic show <id>\` reads one.`);
-  if (owed > 0)
-    notes.push(
-      'Done with an answered item? Add the round that says so: `fy topic agenda put <id>` (read it with `fy topic agenda show <id> --yaml`).',
-    );
+  if (owed > 0) notes.push('Done with an answered item? `fy agenda done <id> --result "<what came out>"`.');
   if (gotItsTotal > 0) notes.push('A Got it he answered owes little: `fy topic show <id>` lists it with the topic.');
   if (oldHidden > 0) notes.push(`Not shown: ${oldHidden} old-kind items. \`fy agenda ls\` lists them.`);
   if (oldAnswered.length > oldAnsweredShown)
