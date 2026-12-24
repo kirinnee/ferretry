@@ -341,6 +341,50 @@ describe('Claude Code: the permission card says only what was read', () => {
     expect(readable.container.querySelector('[data-permission-deny-only]')).toBeNull();
   });
 
+  it('a request the RUNNER made deny-only (no allow row at all, an ACP ferret) says the runner’s own sentence and sends nobody to a terminal', async () => {
+    const client = scripted({}, []);
+    noteClientDaemon(client, 'd1');
+    const sentence =
+      'The whole request does not fit here, so it can only be denied. Ask the ferret to do it in smaller steps.';
+    const view = await open(
+      <PermissionCard
+        client={client}
+        ferret="f1"
+        agentName="Sam"
+        request={{
+          ...REQUEST,
+          action: 'other',
+          tool: 'Run it',
+          what: 'echo a…',
+          question: sentence,
+          options: [
+            { number: 1, label: 'Reject once', kind: 'deny' },
+            { number: 2, label: 'Cancel', kind: 'deny' },
+          ],
+        }}
+      />,
+    );
+    expect(view.container.querySelector('[data-permission-deny-only]')?.textContent).toBe(sentence);
+    expect(view.container.querySelector('[data-permission-open-terminal]')).toBeNull();
+    expect(view.container.textContent).not.toMatch(/terminal/iu);
+    expect([...view.container.querySelectorAll('button')].map(row => row.getAttribute('data-kind'))).toEqual(['deny']);
+  });
+
+  it('a path request shows what it carries besides the path, apart, and still offers Allow', async () => {
+    const view = await render({
+      ...REQUEST,
+      action: 'edit',
+      tool: 'Edit a file',
+      what: '/work/notes.txt',
+      detail: 'mode: replace, line: 12; old_string 40, new_string 210 characters, not shown',
+      options: OPTIONS,
+    });
+    expect(view.container.querySelector('[data-permission-note]')?.textContent).toBe(
+      'mode: replace, line: 12; old_string 40, new_string 210 characters, not shown',
+    );
+    expect(view.container.textContent).toContain('Allow once');
+  });
+
   it('a question of a kind nobody has a reading for is deny-only too, and says so in its own words', async () => {
     const view = await render({
       ...REQUEST,
