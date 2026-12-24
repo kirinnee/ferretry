@@ -35,7 +35,7 @@ import { useAsk } from '../../hooks/use-ask.ts';
 import { useAskTabs } from '../../hooks/use-ask-tabs.ts';
 import { useKept } from '../../hooks/use-kept.ts';
 import { agendaReferenceSurface } from '../../lib/agenda-references.ts';
-import { type AgendaRound, type AgendaRoundReply, answerAgendaRound } from '../../lib/agenda-round.ts';
+import { type AgendaRound, type AgendaRoundReply, answerAgendaRound, roundMatch } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { mayHaveArrived } from '../../lib/agenda-call.ts';
 import { useAgendaLinks } from '../../lib/agenda-links.ts';
@@ -274,6 +274,11 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   const asking = draftIs === 'question';
   /** The pick that waits because words are typed: a round's reply is a pick and nothing else, and nothing typed is left behind unsaid. */
   const [heldPick, setHeldPick] = useState<{ readonly etag: string; readonly reply: AgendaRoundReply } | null>(null);
+  /** The word typed to confirm a risky yes: for the round it was typed on, and never kept past the page. */
+  const [confirming, setConfirming] = useState<{ readonly etag: string; readonly typed: string }>({
+    etag: '',
+    typed: '',
+  });
   /** Words stand in the message box: an older form can then be sent with nothing picked. */
   const [noted, setNoted] = useState(false);
   const onDraft = useCallback(
@@ -468,6 +473,8 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   );
   const details = new Map((shown?.options ?? []).map(option => [option.label, option.description]));
   const readyRound = agenda && round.kind === 'ready' ? round.round : undefined;
+  const match = readyRound === undefined ? undefined : roundMatch(readyRound);
+  const confirmTyped = confirming.etag === readyRound?.etag ? confirming.typed : '';
   /** A held configuration change is opened, never answered here: one button, to its card in Settings › Files. */
   const heldChange =
     open && subject !== undefined && isHeldChange({ raiser: subject.raiser, raiseKey: shown?.raiseKey });
@@ -476,7 +483,10 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     : readyRound !== undefined && open
       ? roundChoices(readyRound, reply => {
           // In a deck a round's own Later carries a time too (the deck's default), never the daemon's 14 days.
-          if (reply.type !== 'later') void choose(readyRound, reply);
+          if (reply.type === 'choice' && reply.choice === match?.yes) {
+            // The button is off until the word is right; the word goes with this one pick and nowhere else.
+            if (confirmTyped.trim() === match.text) void choose(readyRound, { ...reply, match: match.text });
+          } else if (reply.type !== 'later') void choose(readyRound, reply);
           else void choose(readyRound, { type: 'later', until: usualLater(new Date()).toISOString() });
         })
       : inWords !== undefined && !ownBox
@@ -820,6 +830,20 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                         keep: () => setSureOf(null),
                       }
                     : undefined
+                }
+                confirm={
+                  match === undefined || heldChange || readyRound === undefined
+                    ? undefined
+                    : {
+                        key: match.yes,
+                        text: match.text,
+                        typed: confirmTyped,
+                        onTyped: typed => {
+                          setConfirming({ etag: readyRound.etag, typed });
+                          // Another word: a pick that waits for the message box is pressed again.
+                          setHeldPick(null);
+                        },
+                      }
                 }
                 note={note}
                 onAsk={onAsk === undefined ? undefined : () => onAsk('What I need from you', need ?? subject.title)}
