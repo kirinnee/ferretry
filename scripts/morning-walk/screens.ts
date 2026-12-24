@@ -7840,12 +7840,8 @@ async function s70(rig: Rig, w: World): Promise<void> {
       await look('empty');
       for (const p of [w.phone, w.desk]) {
         const wd = p.tag.includes('1280') ? '1280' : '390';
-        await go(p, m, 'settings', 4500);
-        await p.page
-          .getByText(/^Layout$/u)
-          .first()
-          .click({ timeout: 3000 })
-          .catch(() => undefined);
+        await go(p, m, 'settings/device', 4500);
+        await dismissNotNow(p);
         await sleep(1500);
         const inUse = p.page.locator('[data-layout-in-use]').first();
         await inUse.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => undefined);
