@@ -43,6 +43,10 @@ The settings: `voice.speed`, `voice.voice`, `voice.read-aloud`, `voice.read-butt
 
 - **The key in force at this width.** A phone follows `phone.nav.side` and `phone.density` before `nav.side` and `density`, so
   the binding reads and writes the one the screen it stands on follows.
+- **A press at a wide width leaves the phones as they are.** Neither built-in layout has a phone part, so a phone with no key of
+  its own follows the wide key. A wide press therefore writes the phone's key beside it (`phone.nav.side`, `phone.density`) with the
+  value a phone shows today, unless the phone already has its own (this device's, or the layout's); it is the same function for the
+  press on one device and for "On all my devices", and Undo takes both away. A press at a phone width never touches the wide key.
 - **Undo removes a key that was not there.** A device that follows the machine has no key; the box keeps a note of what the
   key held (`mark`) and `DeviceLayoutStore.restore` puts exactly that back, removing the key and an object it leaves empty.
 - **"On all my devices"** is a second press on the box, offered only when every line of it can be kept there and the machine's
@@ -51,9 +55,13 @@ The settings: `voice.speed`, `voice.voice`, `voice.read-aloud`, `voice.read-butt
   it away. A ferret's credential is refused on that route and on the config write below (a test each). The box says one short
   line before the press (the setting's note) and puts the filled "Use … here" button first, so a keyboard that leaves little
   room still shows it; the longer sentence about "all my devices" appears only after that press.
+- **A lost answer** is looked up before anything is said: if the PATCH's answer did not arrive, the file is read again and a key
+  that is there means it was kept; if the file cannot be read either, the box says "It may not have been kept: look in Settings",
+  never "Nothing was changed".
 - **Its Undo** puts back both: the machine's key exactly as it was, by an edit of `layout.yaml` through the person's
   `PUT /v1/config/file` (the PATCH can set a key and never remove one), and this device's own. It refuses, and puts nothing
-  back, when another device changed the layout since, or when this device chose its own since.
+  back, when another device changed the layout since (the file just read, with its revision, is what the check and the write both
+  look at), or when this device chose its own since.
 - `layout.yaml`, `layouts/` and `themes/` stay closed to a ferret's own write: the box sets listed values by the press.
 
 ### Notices and quiet hours

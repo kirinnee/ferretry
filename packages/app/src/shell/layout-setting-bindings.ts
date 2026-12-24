@@ -12,6 +12,10 @@
  *   the machine's key exactly as it was (an edit of `layout.yaml` through the person's config route, because the PATCH can set
  *   a key and never remove one), and refuses when another device changed it since.
  *
+ * - **A wide press leaves the phones as they are.** Neither built-in layout has a phone part, so a phone with no key of its own
+ *   follows the wide key. A press at a wide width therefore writes the phone's key beside it, with the value a phone shows
+ *   today, unless the phone already has its own; Undo takes both away. (A press at a phone width never touches the wide key.)
+ *
  * Nothing here checks who asks. Whoever draws a control over it (the chat's setting card) calls it ONLY on the person's press.
  */
 import { editConfigText, readConfigText } from '@ferretry/std/yaml';
@@ -28,6 +32,8 @@ interface Spec {
   readonly toLayout: (value: string) => string;
   /** What a layout holds at a width, as the setting's word. */
   readonly valueOf: (layout: Layout, viewport: Viewport) => string;
+  /** Whether the layout's own phone part already names this setting. */
+  readonly phoneOwn: (layout: Layout) => boolean;
 }
 
 const SPECS: Readonly<Record<string, Spec>> = {
@@ -35,11 +41,13 @@ const SPECS: Readonly<Record<string, Spec>> = {
     keys: { wide: 'nav.side', phone: 'phone.nav.side' },
     toLayout: value => (value === 'side' ? 'left' : value),
     valueOf: (layout, viewport) => (resolveLayout(layout, viewport).nav.side === 'bottom' ? 'bottom' : 'side'),
+    phoneOwn: layout => layout.phone?.nav?.side !== undefined,
   },
   'layout.density': {
     keys: { wide: 'density', phone: 'phone.density' },
     toLayout: value => value,
     valueOf: (layout, viewport) => resolveLayout(layout, viewport).density,
+    phoneOwn: layout => layout.phone?.density !== undefined,
   },
 };
 
@@ -68,23 +76,48 @@ export interface LayoutPorts {
 
 const LAYOUT_FILE = 'layout.yaml';
 
+/** The phone's key a wide press wrote beside the wide one, so the phones stay as they were. */
+interface Beside {
+  readonly path: string;
+  /** What this device held for it before (`null`: nothing). */
+  readonly device: string | null;
+  /** The value written, in the layout's words. */
+  readonly value: string;
+  /** What `layout.yaml` held for it before (`null`: no such key). Only an "all my devices" press has one. */
+  readonly shared?: string | null;
+}
+
 interface Mark {
   readonly path: string;
   /** What this device held for the key before (`null`: nothing, it followed the machine's). */
   readonly device: string | null;
   /** What `layout.yaml` held for it before (`null`: no such key). Only an "all my devices" press has one. */
   readonly shared?: string | null;
+  readonly beside?: Beside;
 }
 
 const markOf = (text: string): Mark => {
   const parsed: unknown = JSON.parse(text);
   const record = typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : {};
-  const { path, device, shared } = record;
+  const { path, device, shared, beside } = record;
   if (typeof path !== 'string' || !KEYS.has(path)) throw new Error('this device cannot tell what it was');
+  const next = isRecord(beside) ? beside : undefined;
+  if (next !== undefined && (typeof next.path !== 'string' || !KEYS.has(next.path) || typeof next.value !== 'string'))
+    throw new Error('this device cannot tell what it was');
   return {
     path,
     device: typeof device === 'string' ? device : null,
     ...(shared === undefined ? {} : { shared: typeof shared === 'string' ? shared : null }),
+    ...(next === undefined
+      ? {}
+      : {
+          beside: {
+            path: next.path as string,
+            device: typeof next.device === 'string' ? next.device : null,
+            value: next.value as string,
+            ...(next.shared === undefined ? {} : { shared: typeof next.shared === 'string' ? next.shared : null }),
+          },
+        }),
   };
 };
 
@@ -179,17 +212,39 @@ export function layoutBindings(ports: LayoutPorts): Readonly<Record<string, Sett
       if (shared === undefined) throw new Error('This machine’s layout cannot be reached, so nothing was changed.');
       return shared;
     };
+    /** What a phone shows in `layout`, in the layout's words: the value a wide press keeps the phones at. */
+    const phoneWord = (layout: Layout): string => spec.toLayout(spec.valueOf(layout, 'phone'));
+    /** The phone's key a press on THIS device writes beside a wide one, or `undefined` when the phone already has its own. */
+    const besideHere = (): { readonly path: string; readonly value: string } | undefined =>
+      ports.viewport() !== 'wide' || layouts.valueAt(spec.keys.phone) !== undefined || spec.phoneOwn(ports.base())
+        ? undefined
+        : { path: spec.keys.phone, value: phoneWord(inForce()) };
     return {
       read: () => spec.valueOf(inForce(), ports.viewport()),
       write: value => {
+        const beside = besideHere();
         const refused = layouts.set(ports.base(), pathNow(), spec.toLayout(value));
         if (refused !== undefined) throw new Error(refused);
+        if (beside === undefined) return;
+        const phoneRefused = layouts.set(ports.base(), beside.path, beside.value);
+        if (phoneRefused !== undefined) {
+          layouts.restore(beside.path, undefined);
+          throw new Error(phoneRefused);
+        }
       },
-      mark: () => JSON.stringify({ path: pathNow(), device: layouts.valueAt(pathNow()) ?? null }),
+      mark: () => {
+        const beside = besideHere();
+        return JSON.stringify({
+          path: pathNow(),
+          device: layouts.valueAt(pathNow()) ?? null,
+          ...(beside === undefined ? {} : { beside: { ...beside, device: null } }),
+        });
+      },
       // The key it was at when it was pressed, not the one this width has now: a window that was turned between is still undone.
       restore: text => {
         const mark = markOf(text);
         layouts.restore(mark.path, mark.device ?? undefined);
+        if (mark.beside !== undefined) layouts.restore(mark.beside.path, mark.beside.device ?? undefined);
       },
       // The setting at the width it was pressed at, not at this one: Undo stays after a window is turned between.
       readAt: text => spec.valueOf(inForce(), viewportOf(markOf(text).path)),
@@ -200,17 +255,36 @@ export function layoutBindings(ports: LayoutPorts): Readonly<Record<string, Sett
         write: async value => {
           const shared = need();
           const path = pathNow();
+          const word = spec.toLayout(value);
           // Everything that can refuse comes before the first write: the file is read, then the machine's own route is asked.
           const file = await readLayoutFile(shared.kernel);
           const before = overrideIn(file.text, path);
-          await shared.layouts.call('PATCH /v1/layouts/current', {
-            body: { changes: [{ path, value: spec.toLayout(value) }] },
-          });
+          // A wide press for every device keeps the phones where they are: their key is written in the same step.
+          const phoneBefore = overrideIn(file.text, spec.keys.phone);
+          const beside =
+            ports.viewport() === 'wide' && phoneBefore === undefined && !spec.phoneOwn(ports.base())
+              ? { path: spec.keys.phone, value: phoneWord(ports.base()) }
+              : undefined;
+          const changes = [{ path, value: word }, ...(beside === undefined ? [] : [{ path: beside.path, value: beside.value }])];
+          try {
+            await shared.layouts.call('PATCH /v1/layouts/current', { body: { changes } });
+          } catch (error) {
+            // The answer may have been lost after the machine took it: look at the file once more before saying anything.
+            const after = await readLayoutFile(shared.kernel).catch(() => undefined);
+            if (after === undefined)
+              throw Object.assign(new Error('It may not have been kept: look in Settings.'), { maybeKept: true });
+            if (overrideIn(after.text, path) !== word) throw error;
+          }
           const device = layouts.valueAt(path);
           // This device has heard the new layout before its own key goes, so the value never shows as the old one in between.
           await shared.refresh().catch(() => undefined);
           if (device !== undefined) layouts.restore(path, undefined);
-          return JSON.stringify({ path, device: device ?? null, shared: before ?? null } satisfies Mark);
+          return JSON.stringify({
+            path,
+            device: device ?? null,
+            shared: before ?? null,
+            ...(beside === undefined ? {} : { beside: { ...beside, device: null, shared: null } }),
+          } satisfies Mark);
         },
         undo: async (text, value) => {
           const shared = need();
@@ -222,7 +296,16 @@ export function layoutBindings(ports: LayoutPorts): Readonly<Record<string, Sett
           if (layouts.valueAt(mark.path) !== undefined)
             throw new Error('This device chose its own since, so nothing was put back.');
           const file = await readLayoutFile(shared.kernel);
-          await writeLayoutFile(shared.kernel, file, withOverride(file.text, mark.path, mark.shared ?? undefined));
+          // The check and the write are one step: the file just read, with its revision, is what both look at.
+          if (
+            overrideIn(file.text, mark.path) !== spec.toLayout(value) ||
+            (mark.beside !== undefined && overrideIn(file.text, mark.beside.path) !== mark.beside.value)
+          )
+            throw new Error('Another device changed it since, so nothing was put back.');
+          const wide = withOverride(file.text, mark.path, mark.shared ?? undefined);
+          const back =
+            mark.beside === undefined ? wide : withOverride(wide, mark.beside.path, mark.beside.shared ?? undefined);
+          await writeLayoutFile(shared.kernel, file, back);
           layouts.restore(mark.path, mark.device ?? undefined);
           await shared.refresh().catch(() => undefined);
         },

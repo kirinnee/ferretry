@@ -3,7 +3,7 @@
  * Undo that can be refused), and quiet hours, a window of the day with its two times edited in the card.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { memoryStore } from '@ferretry/app';
+import { memoryStore, type SettingBinding } from '@ferretry/app';
 import { interact, type Mounted, mount } from '@ferretry/app/testing';
 import { askedSettings } from '../../../../app/setting-cards/card-lines.ts';
 import { KeptChanges } from '../../../../app/setting-cards/kept-changes.ts';
@@ -58,14 +58,21 @@ interface Machine {
 }
 
 /** The menu, held in memory, that can also be kept for every device through a machine of its own. */
-const menu = (start: string, behave: { available?: boolean; refuse?: string; refuseUndo?: string } = {}) => {
+const menu = (
+  start: string,
+  behave: { available?: boolean; refuse?: string; refuseUndo?: string; maybe?: boolean } = {},
+  more: Partial<SettingBinding> = {},
+) => {
   const machine: Machine = { writes: [], undos: [] };
   const setting: HeldSetting = held(MENU, start, {
     everywhere: {
       available: () => behave.available ?? true,
       write: async value => {
         machine.writes.push(value);
-        if (behave.refuse !== undefined) throw new Error(behave.refuse);
+        if (behave.refuse !== undefined)
+          throw behave.maybe === true
+            ? Object.assign(new Error(behave.refuse), { maybeKept: true })
+            : new Error(behave.refuse);
         setting.change(value);
         return `was-${start}`;
       },
@@ -75,6 +82,7 @@ const menu = (start: string, behave: { available?: boolean; refuse?: string; ref
         setting.change(start);
       },
     },
+    ...more,
   });
   return { setting, machine };
 };
@@ -116,7 +124,7 @@ describe('On all my devices', () => {
     expect(text()).toContain('All my devices');
     expect(text()).toContain('Kept on your computer for every device at this screen size.');
     expect(view.container.querySelector('[role="status"]')?.textContent).toBe(
-      'Changed on all your devices: Where the menu is A bar at the bottom.',
+      'Changed on all your devices: Where the menu is: A bar at the bottom.',
     );
     expect(labels()).not.toContain('On all my devices');
     await press('Undo');
@@ -148,6 +156,46 @@ describe('On all my devices', () => {
     expect(labels()).toContain('Undo');
     await press('Undo');
     expect(putBack).toEqual(['wide']);
+  });
+
+  test('the keyboard goes on to Undo after the second press, and back to "Use" after its Undo', async () => {
+    const { setting } = menu('side');
+    const { press, button } = await draw('layout.menu bottom', [setting]);
+    await press('On all my devices');
+    expect(document.activeElement).toBe(button('Undo'));
+    await press('Undo');
+    expect(document.activeElement).toBe(button('Use A bar at the bottom here'));
+  });
+
+  test('a card kept for every device does not say "holds until you reload", whatever this browser stores', async () => {
+    const { setting } = menu('side', {}, { kept: () => false });
+    const everywhere = await draw('layout.menu bottom', [setting]);
+    await everywhere.press('On all my devices');
+    expect(everywhere.text()).not.toContain('until you reload');
+    const { setting: here } = menu('side', {}, { kept: () => false });
+    const alone = await draw('layout.menu bottom', [here]);
+    await alone.press('Use A bar at the bottom here');
+    expect(alone.text()).toContain('until you reload');
+  });
+
+  test('a note this device cannot read does not take the row down: the card says what the device holds', async () => {
+    const { setting } = menu('side', {}, {
+      readAt: () => {
+        throw new Error('this device cannot tell what it was');
+      },
+    });
+    const { press, card } = await draw('layout.menu bottom', [setting]);
+    await press('On all my devices');
+    expect(card().dataset['settingCard']).toBe('kept');
+  });
+
+  test('a write whose answer was lost is never "nothing was changed"', async () => {
+    const { setting } = menu('side', { refuse: 'It may not have been kept: look in Settings.', maybe: true });
+    const { press, view } = await draw('layout.menu bottom', [setting]);
+    await press('On all my devices');
+    const alert = view.container.querySelector('[role="alert"]')?.textContent ?? '';
+    expect(alert).toContain('may not have been kept');
+    expect(alert).not.toContain('Nothing was changed');
   });
 
   test('a refusal by the machine is a sentence on the card; nothing is kept and nothing changed', async () => {
