@@ -87,9 +87,10 @@ const isPlace = (value: unknown): value is FacePlace => (FACE_PLACES as readonly
 
 /** Words of a face, to show: one line, without control characters, bounded. */
 export const problemOf = (words: unknown, line?: unknown): FaceProblem => ({
-  words: String(typeof words === 'string' ? words : 'something went wrong')
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: they are what is taken out
-    .replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]+/gu, ' ')
+  // Cut first: cleaning a hundred million letters takes a second.
+  words: (typeof words === 'string' ? words : 'something went wrong')
+    .slice(0, 4 * FACE_WIRE.problemWords)
+    .replace(/[\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069]+/gu, ' ')
     .slice(0, FACE_WIRE.problemWords),
   ...(isId(line) ? { line } : {}),
 });
