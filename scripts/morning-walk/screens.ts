@@ -8103,6 +8103,152 @@ async function s72(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S73 TRAIN F1 A4 (4603 live spec tab, 4619 item parts): the TASK INSIDE the agenda item: a Spec tab and a Cards tab, the spec changes while the item is open ──
+async function s73(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S73',
+    'TRAIN F1 A4: an agenda item with a task shows its spec and its cards as tabs; a newer spec version while it is open says so',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      const sha = (process.env.MW_SHA10 ?? 'unknownsha').slice(0, 10);
+      const dir = join(process.env.MW_OUT ?? '.', 'pictures');
+      mkdirSync(dir, { recursive: true });
+      // notes are cut at 320 characters: say long text in pieces
+      const say = (label: string, text: string): void => {
+        const t = flat(text);
+        for (let i = 0; i < Math.min(t.length, 2400); i += 290)
+          api.seen(`${label}${i === 0 ? '' : ' (cont.)'}: ${t.slice(i, i + 290)}`);
+      };
+      const run = async (args: string[]): Promise<{ code: number; text: string }> => {
+        const r = await rig.fy(m, args);
+        const text = `${r.out}\n${r.err}`;
+        say(`fy ${args.slice(0, 3).join(' ')} -> exit ${String(r.code)}`, text);
+        return { code: r.code, text };
+      };
+      const helper = await newFerret(rig, m, 'Taskowner', 'SAY: ready');
+      await sleep(5000);
+      const made = await run([
+        'task',
+        'new',
+        'Build the stop button',
+        '--kind',
+        'feature',
+        '--summary',
+        'A made-up button that stops a made-up job.',
+        '--premise',
+        'made up for the walk',
+        '--context',
+        'nothing real, an invented task',
+        '--public',
+        '--session',
+        helper,
+      ]);
+      const id = /F(\d+)/u.exec(made.text)?.[0];
+      if (id === undefined) {
+        api.notSeen('could not create a task (see the lines above)');
+        return;
+      }
+      await run(['task', 'triage', id, '--kind', 'make', '--size', 'small', '--risk', 'low', '--session', helper]);
+      await run(['task', 'stage', id, 'spec', '--reason', 'walk: the spec is next', '--session', helper]);
+      const template = await rig.fy(m, ['task', 'spec', '--template', 'make']);
+      const specDir = join(process.env.MW_OUT ?? '.', 'spec');
+      mkdirSync(specDir, { recursive: true });
+      const spec = (version: number): string =>
+        template.out
+          .replace(/<!--[\s\S]*?-->/gu, '')
+          .replace(
+            /## Goal\s*/u,
+            `## Goal\n\nA made-up stop button for a made-up job, version ${String(version)} of this text.\n\n`,
+          )
+          .replace(
+            /## Done when\s*/u,
+            '## Done when\n\n- G1: pressing the button stops the made-up job. Check: the job state reads stopped.\n\n',
+          )
+          .replace(/## Approach\s*/u, `## Approach\n\nOne button on the job page; wording ${String(version)}.\n\n`);
+      const file1 = join(specDir, 'spec1.md');
+      writeFileSync(file1, spec(1));
+      say('spec file 1 (first 600)', spec(1).slice(0, 600));
+      const s1 = await run(['task', 'spec', id, '--file', file1, '--session', helper]);
+      const add = await run([
+        'agenda',
+        'add',
+        '--task',
+        id,
+        '--title',
+        'Build the stop button?',
+        '--kind',
+        'yesno',
+        '--ask',
+        'Shall the made-up stop button be built?',
+        '--premise',
+        'made up for the walk',
+        '--context',
+        'nothing real, an invented item',
+        '--session',
+        helper,
+      ]);
+      if (add.code !== 0 && s1.code !== 0) {
+        api.notSeen('neither the spec nor the item could be made: nothing to open');
+        return;
+      }
+      await sleep(4000);
+      const board = await run(['task', 'show', id]);
+      for (const p of [w.phone, w.desk]) {
+        const wd = p.tag.includes('1280') ? '1280' : '390';
+        const shot = async (name: string): Promise<void> => {
+          const f = join(dir, `${sha}-A4-${name}-${wd}.jpg`);
+          await p.page.screenshot({ path: f, type: 'jpeg', quality: 90 }).catch(() => undefined);
+          rig.log(`picture ${f}`);
+          api.picture(f);
+        };
+        await p.page.goto(`${APP}/d/${m.daemonId}/agenda`, { waitUntil: 'domcontentloaded' });
+        await sleep(4000);
+        await dismissNotNow(p);
+        await p.page
+          .getByText(/^Inbox/u)
+          .first()
+          .click({ timeout: 2500 })
+          .catch(() => undefined);
+        await sleep(1000);
+        const row = p.page.getByText(/Build the stop button/u).first();
+        if ((await row.count().catch(() => 0)) === 0) {
+          api.notSeen(
+            `[${p.tag}] the item 'Build the stop button?' is not in the Inbox: ${flat(await bodyText(p)).slice(0, 250)}`,
+          );
+          continue;
+        }
+        await row.click({ timeout: 3000 }).catch(() => undefined);
+        await sleep(3000);
+        await shot('1-item-as-it-opens');
+        const tabNames = await p.page
+          .getByRole('tab')
+          .allInnerTexts()
+          .catch(() => [] as string[]);
+        api.seen(`[${p.tag}] tabs on the item: ${tabNames.join(' | ') || '(none found)'}`);
+        for (const tab of ['Spec', 'Cards', 'Tasks']) {
+          const t = p.page.getByRole('tab', { name: new RegExp(`^${tab}`, 'u') }).first();
+          if ((await t.count().catch(() => 0)) === 0) continue;
+          await t.click({ timeout: 3000 }).catch(() => undefined);
+          await sleep(2000);
+          say(`[${p.tag}] tab ${tab}`, await bodyText(p));
+          await shot(`2-tab-${tab.toLowerCase()}`);
+        }
+        // a newer version while it is open (once per width, the phone first)
+        const t = p.page.getByRole('tab', { name: /^Spec/u }).first();
+        await t.click({ timeout: 3000 }).catch(() => undefined);
+        const file2 = join(specDir, `spec2-${wd}.md`);
+        writeFileSync(file2, spec(wd === '390' ? 2 : 3));
+        await run(['task', 'spec', id, '--file', file2, '--session', helper]);
+        await sleep(6000);
+        say(`[${p.tag}] after a newer spec version, item still open`, await bodyText(p));
+        await shot('3-newer-version-while-open');
+      }
+      say('task as the board shows it', board.text);
+    },
+  );
+}
+
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
   APP = rig.app;
@@ -8155,6 +8301,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S70')) await s70(rig, w);
     if (only?.includes('S71x')) await s71x(rig, w);
     if (only?.includes('S72')) await s72(rig, w);
+    if (only?.includes('S73')) await s73(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
@@ -8208,6 +8355,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S70')) await s70(rig, w);
     if (only?.includes('S71x')) await s71x(rig, w);
     if (only?.includes('S72')) await s72(rig, w);
+    if (only?.includes('S73')) await s73(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
