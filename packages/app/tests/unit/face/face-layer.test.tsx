@@ -642,7 +642,7 @@ describe('something real asks', () => {
     const real = globalThis.performance.getEntriesByType;
     const as = (type: string): void => {
       globalThis.performance.getEntriesByType = ((name: string) =>
-        name === 'navigation' ? [{ name: 'https://app.example/d/d1/no-such-page', type }] : []) as typeof real;
+        name === 'navigation' ? [{ name: 'https://app.example/d/d1/no-such-page', type }] : []) as unknown as typeof real;
     };
     try {
       lookStore.choose(FACE);

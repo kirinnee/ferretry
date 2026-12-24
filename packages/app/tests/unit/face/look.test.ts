@@ -17,7 +17,7 @@ afterEach(() => {
 
 const navigationEntry = (url: string | undefined): void => {
   globalThis.performance.getEntriesByType = ((type: string) =>
-    type === 'navigation' && url !== undefined ? [{ name: url }] : []) as typeof real;
+    type === 'navigation' && url !== undefined ? [{ name: url }] : []) as unknown as typeof real;
 };
 
 describe('the page loaded at /look', () => {
@@ -36,7 +36,7 @@ describe('the page loaded at /look', () => {
   test('a navigation entry that cannot be read falls back to the address of the page', () => {
     globalThis.performance.getEntriesByType = (() => {
       throw new Error('no');
-    }) as typeof real;
+    }) as unknown as typeof real;
     setLocation('/look');
     if (globalThis.location?.pathname !== '/look') return;
     expect(startOfPage('/d/some-computer')).toEqual({ mode: 'normal', note: 'address' });
@@ -56,7 +56,7 @@ describe('the page loaded at /look', () => {
 describe('a reload of a tab in which the look was on the screen', () => {
   const kind = (type: string): void => {
     globalThis.performance.getEntriesByType = ((name: string) =>
-      name === 'navigation' ? [{ name: 'https://app.example/d/x/ferrets/y', type }] : []) as typeof real;
+      name === 'navigation' ? [{ name: 'https://app.example/d/x/ferrets/y', type }] : []) as unknown as typeof real;
   };
 
   test('shows the look again; the same tab opened by a link or by a typed address does not', () => {
@@ -80,7 +80,7 @@ describe('a reload of a tab in which the look was on the screen', () => {
     noteShownInTab(true);
     globalThis.performance.getEntriesByType = (() => {
       throw new Error('no');
-    }) as typeof real;
+    }) as unknown as typeof real;
     expect(reloadShowsLook()).toBe(false);
     noteShownInTab(false);
   });
