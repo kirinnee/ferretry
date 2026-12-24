@@ -383,6 +383,7 @@ jobs:
             run 'mv ~/.ferretry ~/.ferretry-v5-saved'
             run 'mv ~/.ferretry-v4-saved ~/.ferretry'
             run "${FOUR_LINE}"
+            run 'fy daemon install'
             sleep 8
             snap "4 again after the way back"
             check "L1: fy says 4.297.4" v_is 4.297.4
@@ -461,8 +462,9 @@ jobs:
     runs-on: macos-15
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
-        case: [t, c]
+        case: [c, a, d, e]
     permissions:
       contents: read
     steps:
@@ -485,14 +487,13 @@ jobs:
 
   linux:
     name: Linux ARM ${{ matrix.case }}
-    if: ${{ false }}
     needs: build
     timeout-minutes: 45
     runs-on: ubuntu-24.04-arm
     strategy:
       fail-fast: false
       matrix:
-        case: [linux_script, linux_deb]
+        case: [linux_script]
     permissions:
       contents: read
     steps:
