@@ -1,0 +1,89 @@
+/**
+ * A FERRET ASKED FOR A SETTING, in a real browser: the card draws with its buttons 44 px tall, nothing scrolls sideways, the press
+ * says what it did in a polite `role="status"` and Undo puts it back — at 390 (with the keyboard open) and 1280, light and dark.
+ * The scene (`fixtures/setting-card-scene.tsx`) is the real `SettingCard` over made-up settings held in memory.
+ * `FY_SETTING_CARD_SHOTS_DIR` keeps a picture of every state.
+ */
+import { expect, it } from 'bun:test';
+import type { Page } from 'playwright-core';
+import { type CellLike, visualScene } from '@ferretry/app/testing/browser';
+
+const scene = visualScene({ entry: 'fixtures/setting-card-scene.tsx', from: import.meta.dir, shots: 'SETTING_CARD' });
+
+interface Cell extends CellLike {
+  readonly name: string;
+}
+const CELLS: readonly Cell[] = [
+  { name: '390-light', width: 390, height: 844, scheme: 'light' },
+  { name: '390-dark-keyboard', width: 390, height: 420, scheme: 'dark' },
+  { name: '1280-light', width: 1280, height: 800, scheme: 'light' },
+  { name: '1280-dark', width: 1280, height: 800, scheme: 'dark' },
+];
+
+const buttons = async (page: Page): Promise<{ readonly name: string; readonly height: number; readonly width: number }[]> =>
+  await page.evaluate(() =>
+    [...document.querySelectorAll('[data-setting-card] button')].map(each => {
+      const box = each.getBoundingClientRect();
+      return { name: each.textContent ?? '', height: box.height, width: box.width };
+    }),
+  );
+
+const noSidewaysScroll = async (page: Page): Promise<number> =>
+  await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+for (const cell of CELLS) {
+  it(`the menu card offers, keeps and undoes (${cell.name})`, () =>
+    scene.open(cell, async (page, run) => {
+      await run.goto(`/?theme=studio-${cell.scheme}&card=menu`);
+      await page.waitForSelector('[data-setting-card="offer"]');
+      const offered = await buttons(page);
+      expect(offered.map(each => each.name)).toEqual(['On all my devices', 'Use A bar at the bottom here']);
+      for (const each of offered) expect(each.height).toBeGreaterThanOrEqual(44);
+      expect(await noSidewaysScroll(page)).toBeLessThanOrEqual(0);
+      await run.shot(page, `menu-offer-${cell.name}`);
+      await page.getByRole('button', { name: 'Use A bar at the bottom here' }).click();
+      await page.waitForSelector('[data-setting-card="kept"]');
+      expect(await page.locator('[role="status"]').innerText()).toContain('Menu place');
+      for (const each of await buttons(page)) expect(each.height).toBeGreaterThanOrEqual(44);
+      await run.shot(page, `menu-kept-${cell.name}`);
+      // Half a second passes before a second press counts.
+      await page.waitForTimeout(600);
+      await page.getByRole('button', { name: 'Undo' }).click();
+      await page.waitForSelector('[data-setting-card="offer"]');
+      expect(run.errors).toEqual([]);
+    }));
+
+  it(`quiet hours say what they silence, and edit as two times (${cell.name})`, () =>
+    scene.open(cell, async (page, run) => {
+      await run.goto(`/?theme=studio-${cell.scheme}&card=quiet`);
+      await page.waitForSelector('[data-setting-card="offer"]');
+      expect(await page.locator('[data-setting-card]').innerText()).toContain('“needs you” ones too');
+      expect(await page.locator('input[type="time"]').count()).toBe(2);
+      // The words keep room: the target's text is not squeezed to a letter beside the fields, and the fields stay inside the card.
+      expect((await page.locator('.fy-setting-words').boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(120);
+      const edge = (await page.locator('[data-setting-card]').boundingBox()) as { x: number; width: number };
+      for (const box of await page.locator('input[type="time"]').all()) {
+        const at = (await box.boundingBox()) as { x: number; width: number };
+        expect(at.x + at.width).toBeLessThanOrEqual(edge.x + edge.width);
+      }
+      for (const each of await buttons(page)) expect(each.height).toBeGreaterThanOrEqual(44);
+      for (const box of await page.locator('input[type="time"]').all())
+        expect((await box.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+      expect(await noSidewaysScroll(page)).toBeLessThanOrEqual(0);
+      await run.shot(page, `quiet-offer-${cell.name}`);
+      await page.getByRole('button', { name: /^Use / }).click();
+      await page.waitForSelector('[data-setting-card="kept"]');
+      await run.shot(page, `quiet-kept-${cell.name}`);
+      expect(run.errors).toEqual([]);
+    }));
+
+  it(`turning off "needs you" warns before the press (${cell.name})`, () =>
+    scene.open(cell, async (page, run) => {
+      await run.goto(`/?theme=studio-${cell.scheme}&card=notice`);
+      await page.waitForSelector('[data-setting-card="offer"]');
+      expect(await page.locator('[data-setting-card]').innerText()).toContain('no longer hear');
+      expect(await noSidewaysScroll(page)).toBeLessThanOrEqual(0);
+      await run.shot(page, `notice-offer-${cell.name}`);
+      expect(run.errors).toEqual([]);
+    }));
+}
