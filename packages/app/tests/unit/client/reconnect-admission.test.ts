@@ -186,7 +186,7 @@ describe('a reconnect keeps admitting calls on the held live plugin list while i
     client.stop();
   });
 
-  test('a re-read that fails to answer leaves the list unreadable, as a failed read always did', async () => {
+  test('a re-read that fails to answer keeps the held list and asks again (held-list-stays.test.ts)', async () => {
     const { transport, client } = gated();
     await client.start();
     transport.answer = request => {
@@ -194,8 +194,10 @@ describe('a reconnect keeps admitting calls on the held live plugin list while i
       return json({ protocol: 1, version: '5.0.0' });
     };
     transport.reconnect();
-    await until(() => client.inventory?.kind === 'unreadable', 'the failed re-read');
-    expect(client.standing('board')).toEqual({ state: 'blocked', reason: 'unreadable' });
+    await until(() => transport.paths().filter(p => p === 'GET /v1/plugins').length === 2, 'the failed re-read');
+    await wait(20);
+    expect(client.inventory?.kind).toBe('read');
+    expect(client.standing('board').state).toBe('allowed');
     client.stop();
   });
 
