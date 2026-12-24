@@ -13,7 +13,6 @@ import { isLong } from '../../lib/ask-view.ts';
 import { RendererView } from '../../shell.ts';
 import type { FormReply } from '../../lib/form-values.ts';
 import { AskForm } from './ask-form.tsx';
-import { EarlierWords } from './left-words.tsx';
 import type { AskChoice } from './ask-need.tsx';
 import { AskSection } from './ask-section.tsx';
 import { squash } from '../../lib/ask-view.ts';
@@ -102,25 +101,18 @@ export function AgendaRoundForm({
   // One slot a ROUND (its place in the thread), never one an ask: a raiser that adds a next round of the same shape must find a blank form,
   // while a rewrite of the SAME round keeps its slot (and `restoreDraft` keeps the answers of the fields that did not change).
   const slot = `${daemon}/${round.id}/form/${round.agenda.rounds.length}`;
-  const earlier = Array.from(
-    { length: round.agenda.rounds.length - 1 },
-    (_, at) => `${daemon}/${round.id}/form/${at + 1}`,
-  );
   return (
-    <>
-      <EarlierWords keys={earlier} owner={owner} />
-      <AskForm
-        disabled={disabled}
-        fields={action.fields}
-        key={slot}
-        keptKey={slot}
-        onSend={onSend}
-        owner={owner}
-        sending={sending}
-        taken={taken}
-        wordsStay={wordsStay}
-      />
-    </>
+    <AskForm
+      disabled={disabled}
+      fields={action.fields}
+      key={slot}
+      keptKey={slot}
+      onSend={onSend}
+      owner={owner}
+      sending={sending}
+      taken={taken}
+      wordsStay={wordsStay}
+    />
   );
 }
 

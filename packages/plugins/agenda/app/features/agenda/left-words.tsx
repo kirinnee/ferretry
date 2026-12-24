@@ -7,6 +7,7 @@
 import { useState } from 'react';
 import { forgetKept, peekKept } from '../../hooks/use-kept.ts';
 import { type LeftWords, wordsOfKept } from '../../lib/form-values.ts';
+import { itemDraftKey } from '../../lib/item-page.ts';
 import { Button } from '../../shell.ts';
 import './left-words.css';
 
@@ -17,7 +18,8 @@ export function LeftBlock({
 }: {
   readonly words: LeftWords;
   readonly heading?: string;
-  readonly onRemove: () => void;
+  /** None: the block is one of several in a group that has ONE Remove of its own. */
+  readonly onRemove?: () => void;
 }) {
   const [copy, setCopy] = useState<'idle' | 'copied' | 'refused'>('idle');
   return (
@@ -45,9 +47,11 @@ export function LeftBlock({
         >
           {copy === 'copied' ? 'Copied' : 'Copy'}
         </Button>
-        <Button data-left-remove="" onClick={onRemove} size="sm" type="button" variant="quiet">
-          Remove
-        </Button>
+        {onRemove === undefined ? null : (
+          <Button data-left-remove="" onClick={onRemove} size="sm" type="button" variant="quiet">
+            Remove
+          </Button>
+        )}
       </div>
       {copy === 'refused' ? (
         <p className="fy-left__line" data-left-refused="" role="status">
@@ -61,9 +65,19 @@ export function LeftBlock({
 /** What a kept entry holds as words: a form's draft, or a long form's entry (its form is inside it). */
 const wordsOfEntry = (raw: string): readonly LeftWords[] => {
   try {
-    const body: unknown = JSON.parse(raw);
-    if (typeof body === 'object' && body !== null && typeof (body as { form?: unknown }).form === 'string')
-      return wordsOfKept((body as { form: string }).form);
+    const body = JSON.parse(raw) as { form?: unknown; wrote?: unknown };
+    if (typeof body === 'object' && body !== null && typeof body.form === 'string') {
+      const words = wordsOfKept(body.form);
+      const wrote =
+        typeof body.wrote === 'object' && body.wrote !== null
+          ? Object.entries(body.wrote as Record<string, { title?: unknown; text?: unknown }>).flatMap(([id, each]) =>
+              typeof each?.title === 'string' && typeof each.text === 'string' && each.text.trim() !== ''
+                ? [{ id, question: each.title, answer: each.text }]
+                : [],
+            )
+          : [];
+      return [...words, ...wrote.filter(each => !words.some(had => had.answer === each.answer))];
+    }
   } catch {
     // not a long form's entry: a form's own draft
   }
@@ -71,26 +85,61 @@ const wordsOfEntry = (raw: string): readonly LeftWords[] => {
 };
 
 /**
- * WORDS TYPED FOR AN EARLIER ROUND: the ferret moved on to the next round (an answer from another device), and what was half typed for the
- * round before lies in this device's storage. It is shown at the top of the new round, with Remove taking that round's entry away for good.
+ * WORDS TYPED FOR AN EARLIER ROUND: the ferret moved on to the next round (an answer from another device, or a new round of any kind), and what
+ * was half typed for a round before lies in this device's storage (a form's `form/<n>` or a long form's `item/<n>`). One block a round, with ONE
+ * Remove that takes that round's entry away for good; a round's lines have their own Copy.
  */
-export function EarlierWords({ owner, keys }: { readonly owner: object; readonly keys: readonly string[] }) {
-  // Reading the kept entries is done while drawing; a press on Remove only asks for another draw.
+export function EarlierWords({
+  owner,
+  daemon,
+  id,
+  rounds,
+}: {
+  readonly owner: object;
+  readonly daemon: string;
+  readonly id: string;
+  /** How many rounds the thread has now: the ones before the last are the earlier ones. */
+  readonly rounds: number;
+}) {
   const [, setRemoved] = useState(0);
-  const found = keys.flatMap(key => wordsOfEntry(peekKept(owner, key)).map(words => ({ key, words })));
+  const keys = Array.from({ length: Math.max(0, rounds - 1) }, (_, at) => [
+    `${daemon}/${id}/form/${at + 1}`,
+    itemDraftKey(daemon, id, at + 1),
+  ]).flat();
+  const found = keys.flatMap(key => {
+    const words = wordsOfEntry(peekKept(owner, key));
+    return words.length === 0 ? [] : [{ key, words }];
+  });
   if (found.length === 0) return null;
   return (
     <div className="fy-left__earlier" data-earlier-words="">
       {found.map(({ key, words }) => (
-        <LeftBlock
-          heading="You had typed for an earlier question:"
-          key={`${key}\u0000${words.id}\u0000${words.answer}`}
-          onRemove={() => {
-            forgetKept(owner, key);
-            setRemoved(count => count + 1);
-          }}
-          words={words}
-        />
+        <section
+          aria-label="Words typed for an earlier question"
+          className="fy-left__round"
+          data-earlier-round=""
+          key={key}
+        >
+          {words.map(each => (
+            <LeftBlock
+              heading="You had typed for an earlier question:"
+              key={`${each.id}\u0000${each.question}\u0000${each.answer}`}
+              words={each}
+            />
+          ))}
+          <Button
+            data-left-remove=""
+            onClick={() => {
+              forgetKept(owner, key);
+              setRemoved(count => count + 1);
+            }}
+            size="sm"
+            type="button"
+            variant="quiet"
+          >
+            Remove
+          </Button>
+        </section>
       ))}
     </div>
   );

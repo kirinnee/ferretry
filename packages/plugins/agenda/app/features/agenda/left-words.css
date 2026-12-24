@@ -28,3 +28,18 @@
   min-height: 2.75rem;
   padding-inline: var(--gap-md);
 }
+.fy-left__round {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+  align-items: flex-start;
+}
+.fy-left__round > .kt-btn {
+  min-height: 2.75rem;
+  padding-inline: var(--gap-md);
+}
+.fy-left__earlier {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-md);
+}
