@@ -11,6 +11,7 @@
 
 import { useEffect, useId, useState } from 'react';
 import { useKept } from '../../../hooks/use-kept.ts';
+import { LeftBlock } from '../left-words.tsx';
 import type { AgendaRound, AgendaRoundReply } from '../../../lib/agenda-round.ts';
 import {
   answeredCount,
@@ -184,7 +185,13 @@ function SectionsBody({
   const text = (nextDraft: FormDraft, nextWrote: Wrote): string =>
     Object.keys(nextDraft).length === 0 && Object.keys(nextWrote).length === 0
       ? ''
-      : JSON.stringify({ form: keepForm(fields, nextDraft), sig, titles, wrote: nextWrote });
+      : JSON.stringify({ form: keepForm(fields, nextDraft, restored.left), sig, titles, wrote: nextWrote });
+  /** Words left by a reworded or removed question that are not already shown as a long text that left; Remove takes one away for good. */
+  const shownLeft = restored.left.filter(each => !Object.values(wrote).some(had => had.text === each.answer));
+  const removeLeft = (gone: (typeof restored.left)[number]): void =>
+    write(() =>
+      JSON.stringify({ form: keepForm(fields, draft, restored.left.filter(each => each !== gone)), sig, titles, wrote }),
+    );
   const [told, setTold] = useState(restored.changed);
   /** The questions whose answer had to go, and whether his words were kept (a long text) or only a pick was lost. */
   const [named, setNamed] = useState<
@@ -237,7 +244,8 @@ function SectionsBody({
     <div className="fy-item__sections" data-item-sections="">
       {told && open ? (
         <p className="fy-item__line" data-form-changed="" role="status">
-          The form changed. Answers to fields that stayed the same are kept.
+          The form changed. Answers to questions that stayed the same are kept.
+          {shownLeft.length > 0 ? ' What you had typed for the others is shown below.' : ''}
         </p>
       ) : null}
       {note !== '' && open ? (
@@ -284,6 +292,11 @@ function SectionsBody({
         );
       })}
       {open ? orphans.map(([id, each]) => <WroteBlock key={id} named text={each.text} title={each.title} />) : null}
+      {open
+        ? shownLeft.map(each => (
+            <LeftBlock key={`${each.id}\u0000${each.answer}`} onRemove={() => removeLeft(each)} words={each} />
+          ))
+        : null}
       {fields.length === 0 || !open ? null : (
         <div className="fy-item__foot">
           <p className="fy-item__count" data-item-count="" role="status">
