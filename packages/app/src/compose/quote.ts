@@ -81,7 +81,9 @@ export interface BoxFiles {
 }
 
 /** What taking the guard answers: the box as it stood at that moment, or why it could not be taken. */
-export type BoxGrab = { readonly ok: true; readonly files: BoxFiles } | { readonly ok: false; readonly why: string };
+export type BoxGrab =
+  | { readonly ok: true; readonly files: BoxFiles; readonly token?: number }
+  | { readonly ok: false; readonly why: string };
 
 /** A mounted composer, addressable by the daemon and ferret it belongs to. */
 export interface ComposerQuoteTarget extends DaemonFerretScope {
@@ -97,13 +99,13 @@ export interface ComposerQuoteTarget extends DaemonFerretScope {
    */
   readonly grab?: (line: (files: number) => string) => BoxGrab;
   /** Gives the guard back (every outcome: yes, a refusal, a doubt, a failure). A box that has gone away has nothing to give back. */
-  readonly free?: () => void;
+  readonly free?: (token?: number) => void;
   /** Whether the daemon's own copy of this box names exactly these files and nothing waits to be sent (see the shared draft's `holds`). */
-  readonly confirmIds?: (ids: readonly string[]) => Promise<boolean>;
+  readonly confirmIds?: (ids: readonly string[], token?: number) => Promise<boolean>;
   /** Whether this very mounted box, still held, shows exactly these ready files, with nothing uploading or failed and no place. */
-  readonly same?: (ids: readonly string[]) => boolean;
+  readonly same?: (ids: readonly string[], token?: number) => boolean;
   /** After a yes: clears exactly these files (by id) through the shared draft and waits, bounded, for the daemon to acknowledge it. */
-  readonly release?: (ids: readonly string[]) => Promise<void>;
+  readonly release?: (ids: readonly string[], token?: number) => Promise<void>;
   /**
    * Replace the draft, then focus and put the caret at the end of it. With `{ focus: false }` the draft changes and NOTHING else
    * does: focus and the caret stay where they were, so a keystroke the person meant for something else never lands here.

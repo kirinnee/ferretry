@@ -5,7 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { composerMarksOf, composerQuoteTarget, setComposerMarks, writeMdComposePref } from '@ferretry/app';
-import { ensureDom, render, run } from '@ferretry/app/testing';
+import { ensureDom, render, run, runAsync } from '@ferretry/app/testing';
 import type { ReactTestRenderer } from 'react-test-renderer';
 import { Composer, type ComposerProps } from '../../../../app/composer/composer.tsx';
 import { fileIdOfEntry } from '../../../../app/composer/composer-shared-items.ts';
@@ -73,7 +73,11 @@ describe('the box guard of an answer with files, over the real composer', () => 
     expect(JSON.stringify(view.toJSON())).toContain('Sending your answer with 0 files…');
     expect(taking(() => target().grab?.(() => 'x'))).toMatchObject({ ok: false });
     // the answer's own words may still be cleared by the page, but nothing else of the box moves
-    run(() => target().free?.());
+    const token = first?.ok ? first.token : undefined;
+    // a ticket that is not this press's frees nothing
+    run(() => target().free?.((token ?? 0) + 7));
+    expect(textarea(view).props.disabled).toBe(true);
+    run(() => target().free?.(token));
     expect(textarea(view).props.disabled).toBeFalsy();
     expect(taking(() => target().grab?.(() => 'again'))).toMatchObject({ ok: true });
   });
@@ -90,8 +94,8 @@ describe('the box guard of an answer with files, over the real composer', () => 
   test('a box that is itself sending a message refuses the guard with a sentence', async () => {
     const { view, sends } = mount();
     type(view, 'a message');
-    await run(async () => view.root.findByType('form').props.onSubmit({ preventDefault: () => undefined }));
-    await run(async () => {
+    await runAsync(async () => view.root.findByType('form').props.onSubmit({ preventDefault: () => undefined }));
+    await runAsync(async () => {
       for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
     });
     expect(sends.length).toBeGreaterThan(0);
@@ -102,9 +106,12 @@ describe('the box guard of an answer with files, over the real composer', () => 
   test('once unmounted the box confirms nothing and shows no files (an unmounted box is never the same box)', () => {
     const { view } = mount();
     const handle = target();
-    run(() => handle.grab?.(() => 'x'));
+    const taken = taking(() => handle.grab?.(() => 'x'));
+    const token = taken?.ok ? taken.token : undefined;
+    // this test unmounts the box itself: the shared clean-up must not unmount it a second time
+    renderers.splice(renderers.indexOf(view), 1);
     run(() => view.unmount());
-    expect(handle.same?.([])).toBe(false);
+    expect(handle.same?.([], token)).toBe(false);
   });
 });
 

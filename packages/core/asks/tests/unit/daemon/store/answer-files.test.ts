@@ -12,9 +12,10 @@ afterAll(async () => {
   for (const rig of rigs) await rig.dispose();
 });
 /** A rig whose ferret `s1` holds the files named in `held`. */
-const fresh = async (held: Record<string, string> = { [A]: 'a.png', [B]: 'b.pdf' }) => {
+const fresh = async (held: Record<string, string> = { [A]: 'a.png', [B]: 'b.pdf' }, applyDeadlineMs?: number) => {
   const asked: string[][] = [];
   const rig = await asksRig({
+    ...(applyDeadlineMs === undefined ? {} : { applyDeadlineMs }),
     files: async (ferret, ids) => {
       asked.push([ferret, ...ids]);
       return ids.filter(id => held[id] !== undefined).map(id => ({ id, name: held[id] as string }));
@@ -145,6 +146,31 @@ describe('an answer that carries files', () => {
     expect(sameReply({ ...base, attachmentIds: [A] }, { ...base, attachmentIds: [B] })).toBe(false);
     expect(sameReply({ ...base, attachmentIds: [A, B] }, { ...base, attachmentIds: [B, A] })).toBe(true);
     expect(sameReply(base, { ...base })).toBe(true);
+  });
+
+  test('an eligible agent raiser: its apply is slow, the same request id settles the SAME answer once, and exactly one effect carries the words and the files', async () => {
+    const { rig } = await fresh({ [A]: 'a.png', [B]: 'b.pdf' }, 60);
+    const own = rig.service().view('s1');
+    const owner = rig.service().view('agenda');
+    let release = (): void => undefined;
+    const held = new Promise<void>(resolve => (release = resolve));
+    own.registerSource({ apply: async () => (await held, 'applied' as const) } as never);
+    const ref = await own.raise(ask(1), { requestId: 'r1' });
+    const reply = { effect: 'choose' as const, choice: 'Blue', text: 'words', attachmentIds: [B, A] };
+    await owner.answer(ref, reply, { requestId: 'a1', ...OWNER }).catch(() => undefined);
+    release();
+    for (let tries = 0; tries < 5000 && (await queued(rig)).length === 0; tries += 1)
+      await new Promise(resolve => setImmediate(resolve));
+    // The same press again (a retry of the same request id, ids in another order): the same answer, no second effect.
+    await owner.answer(ref, { ...reply, attachmentIds: [A, B] }, { requestId: 'a1', ...OWNER }).catch(() => undefined);
+    const effects = await queued(rig);
+    expect(effects).toHaveLength(1);
+    // the ids are kept sorted, so the same set in another order is the same answer
+    expect(effects[0]?.files).toEqual([
+      { id: A, name: 'a.png' },
+      { id: B, name: 'b.pdf' },
+    ]);
+    expect(effects[0]?.text).toContain('words');
   });
 
   test('answer, restart, then delivery: the durable effect is delivered ONCE with the words and the files in the same send, however often it is drained', async () => {

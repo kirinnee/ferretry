@@ -6,6 +6,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { filesLine } from '../../lib/answer-files.ts';
 import { type AgendaRound, type AgendaRoundReply, readAgendaRound } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { isLong } from '../../lib/ask-view.ts';
@@ -145,6 +146,16 @@ export function AgendaRoundWords({
           text={agenda.whereWeAre}
         />
       )}
+      {/* The files that went with an EARLIER answer, one small line under that round: the names the machine stored, nothing the page typed. */}
+      {agenda.rounds.map((each, index) => {
+        const line = filesLine(each.reply?.answer);
+        return line === undefined ? null : (
+          // biome-ignore lint/suspicious/noArrayIndexKey: a round is its place in the thread
+          <p className="fy-ask-page__meta" data-ask-round-files={index + 1} key={index}>
+            Answer {index + 1}: {line}
+          </p>
+        );
+      })}
       {agenda.links.tasks.length === 0 ? null : (
         <div data-agenda-tasks="">
           <span className="fy-ask-part__label">Tasks</span>

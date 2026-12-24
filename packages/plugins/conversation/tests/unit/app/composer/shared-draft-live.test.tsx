@@ -389,6 +389,73 @@ describe('useSharedDraft', () => {
       devices.unmount();
     });
 
+    test('EXACTLY these files: an extra file or a place on the daemon\'s copy is not "these files" (a subset is not enough)', async () => {
+      const daemonSide = new FakeDaemon();
+      const devices = mountDevices(daemonSide, { laptop: '', phone: '' });
+      await settle();
+      const extra = { ...shot, id: 'att_2', name: 'late.png' };
+      run(() => devices.hooks.laptop?.changeItems({ add: [shot] }));
+      await settle();
+      expect(await devices.hooks.laptop?.holds(['att_1'])).toBe(true);
+      expect(devices.hooks.laptop?.holdsNow(['att_1'])).toBe(true);
+      // another device adds a second file DURING the wait: the live check says no at once
+      run(() => devices.hooks.phone?.changeItems({ add: [extra] }));
+      await settle();
+      expect(devices.hooks.laptop?.holdsNow(['att_1'])).toBe(false);
+      const pending = devices.hooks.laptop?.holds(['att_1'], 100);
+      devices.timers.advance(100);
+      expect(await pending).toBe(false);
+      expect(await devices.hooks.laptop?.holds(['att_1', 'att_2'])).toBe(true);
+      // and the other way: the extra goes again
+      run(() => devices.hooks.phone?.changeItems({ remove: ['att_2'] }));
+      await settle();
+      expect(devices.hooks.laptop?.holdsNow(['att_1'])).toBe(true);
+      // a place beside the file is also "not exactly these"
+      run(() =>
+        devices.hooks.phone?.changeItems({
+          add: [
+            { kind: 'location' as const, id: 'loc_1', latitude: 1, longitude: 2, accuracyMeters: 3, capturedAt: 4 },
+          ],
+        }),
+      );
+      await settle();
+      expect(devices.hooks.laptop?.holdsNow(['att_1'])).toBe(false);
+      devices.unmount();
+    });
+
+    test("a reconnect: before the new stream's own snapshot the old copy does not confirm", async () => {
+      const daemonSide = new FakeDaemon();
+      const devices = mountDevices(daemonSide, { laptop: '' });
+      await settle();
+      run(() => devices.hooks.laptop?.changeItems({ add: [shot] }));
+      await settle();
+      expect(devices.hooks.laptop?.holdsNow(['att_1'])).toBe(true);
+      daemonSide.kill(daemonSide.streams[0] as FakeStream);
+      await settle();
+      expect(devices.hooks.laptop?.holdsNow(['att_1'])).toBe(false);
+      // the next stream confirms again only once its own snapshot has come
+      devices.timers.advance(1_000);
+      await settle();
+      expect(devices.hooks.laptop?.holdsNow(['att_1'])).toBe(true);
+      devices.unmount();
+    });
+
+    test('clearedOf: settles once none of the pressed files stands on the daemon, whatever else does', async () => {
+      const daemonSide = new FakeDaemon();
+      const devices = mountDevices(daemonSide, { laptop: '', phone: '' });
+      await settle();
+      const extra = { ...shot, id: 'att_2', name: 'late.png' };
+      run(() => devices.hooks.laptop?.changeItems({ add: [shot, extra] }));
+      await settle();
+      run(() => devices.hooks.laptop?.changeItems({ remove: ['att_1'] }));
+      await settle();
+      expect(await devices.hooks.laptop?.clearedOf(['att_1'])).toBe(true);
+      const still = devices.hooks.laptop?.clearedOf(['att_2'], 100);
+      devices.timers.advance(100);
+      expect(await still).toBe(false);
+      devices.unmount();
+    });
+
     test('a file added on ANOTHER device is held once the daemon names it; clearing exactly the pressed ones leaves the other', async () => {
       const daemonSide = new FakeDaemon();
       const devices = mountDevices(daemonSide, { laptop: '', phone: '' });

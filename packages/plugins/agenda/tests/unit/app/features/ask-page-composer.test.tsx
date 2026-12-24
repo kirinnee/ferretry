@@ -711,6 +711,21 @@ describe('the composer under an open ask', () => {
       expect(box.released).toEqual([]);
     });
 
+    it('an old task’s Need more info cannot carry files: the press only says so, sends nothing, clears nothing', async () => {
+      const task = await open({ type: 'task', title: 'Fix the door' });
+      task.box.ready = ['att_a'];
+      const needs = Array.from(task.root.querySelectorAll('button')).find(
+        button => button.textContent?.trim() === 'Need more info',
+      );
+      expect(needs).toBeDefined();
+      await interact(() => (needs as HTMLButtonElement).click());
+      await spin();
+      expect(task.posts()).toEqual([]);
+      expect(task.root.querySelector('[data-ask-hint]')?.textContent).toContain('cannot take files');
+      expect(task.box.released).toEqual([]);
+      expect(task.box.held).toBe(false);
+    });
+
     it('an answer with no files is exactly as before: no field is added', async () => {
       const choice = await open(CHOICE);
       await click(choice.root, '[data-recommended]');

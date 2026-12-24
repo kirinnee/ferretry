@@ -528,6 +528,12 @@ export function Composer({
   /** The ONE guard of this box: taken by an answer that carries its files, from the press to a definite outcome. */
   const [held, setHeld] = useState<string | null>(null);
   const heldRef = useRef(false);
+  /** Who holds the guard: a ticket and the item (scope) it was taken for. Free, confirm, check and clear all answer to THIS pair only. */
+  const heldTicket = useRef<{ readonly n: number; readonly scope: string } | null>(null);
+  const ticketSeq = useRef(0);
+  /** An ordinary press waiting for an unfinished word is a press already taken. */
+  const resubmitPending = useRef(false);
+  const unconfirmedNow = useRef(false);
   const alive = useRef(true);
   // A LAYOUT effect: the box is gone the instant it unmounts, so nothing that still holds this guard acts on it afterwards.
   useLayoutEffect(() => {
@@ -579,6 +585,7 @@ export function Composer({
     readonly busy: boolean;
     readonly failure?: string;
   } | null>(null);
+  unconfirmedNow.current = unconfirmed !== null;
   // Once the machine answers again an outage line is cleared — or, for a send that may already have
   // arrived, replaced by one that points at the transcript, whose send row settles it under the original id.
   useEffect(() => {
@@ -775,36 +782,52 @@ export function Composer({
   }));
   grabNow.current = line => {
     if (heldRef.current) return { ok: false, why: 'Your answer is already on its way.' };
+    if (resubmitPending.current || inputRef.current?.endComposition?.() === true)
+      return { ok: false, why: 'Finish the word you are typing, then press again.' };
+    if (unconfirmedNow.current || unconfirmedLock.current || resolvingLock.current)
+      return { ok: false, why: 'Your last message is not confirmed yet. Finish it first.' };
     if (submitLock.current || sending)
       return { ok: false, why: 'This box is sending a message. Press again when it has gone.' };
-    if (inputRef.current?.endComposition?.() === true)
-      return { ok: false, why: 'Finish the word you are typing, then press again.' };
+    ticketSeq.current += 1;
+    heldTicket.current = { n: ticketSeq.current, scope: scopeKeyNow.current };
     heldRef.current = true;
     setHeld(line(boxNow.current.ids.length));
-    return { ok: true, files: boxNow.current };
+    return { ok: true, files: boxNow.current, token: ticketSeq.current };
   };
-  const freeNow = useRef<() => void>(() => undefined);
-  freeNow.current = () => {
+  /** The guard of THIS press, still on THIS item's box: a ticket for another press, or an item that has since changed, matches nothing. */
+  const ownsGuard = (token: number | undefined): boolean =>
+    alive.current &&
+    heldRef.current &&
+    token !== undefined &&
+    heldTicket.current?.n === token &&
+    heldTicket.current.scope === scopeKeyNow.current;
+  const freeNow = useRef<(token?: number) => void>(() => undefined);
+  freeNow.current = token => {
+    if (token === undefined || heldTicket.current?.n !== token) return;
+    heldTicket.current = null;
     heldRef.current = false;
     if (alive.current) setHeld(null);
   };
-  const sameNow = useRef<(ids: readonly string[]) => boolean>(() => false);
-  sameNow.current = ids => {
+  const sameNow = useRef<(ids: readonly string[], token?: number) => boolean>(() => false);
+  sameNow.current = (ids, token) => {
     const box = boxNow.current;
     return (
-      alive.current &&
-      heldRef.current &&
+      ownsGuard(token) &&
       !box.pending &&
       !box.failed &&
       !box.place &&
       box.ids.length === ids.length &&
-      ids.every(id => box.ids.includes(id))
+      ids.every(id => box.ids.includes(id)) &&
+      // The live state of the shared draft at this instant, not the last drawing.
+      shared.holdsNow(ids)
     );
   };
+  const confirmNow = useRef<(ids: readonly string[], token?: number) => Promise<boolean>>(async () => false);
+  confirmNow.current = async (ids, token) => ownsGuard(token) && (await holdsNow.current(ids)) && ownsGuard(token);
   /** After a yes: clears exactly the PRESSED files through the shared draft, then waits (bounded) for the daemon to acknowledge. */
-  const releaseNow = useRef<(ids: readonly string[]) => Promise<void>>(async () => undefined);
-  releaseNow.current = async ids => {
-    if (!alive.current) return;
+  const releaseNow = useRef<(ids: readonly string[], token?: number) => Promise<void>>(async () => undefined);
+  releaseNow.current = async (ids, token) => {
+    if (!ownsGuard(token)) return;
     const gone = sharedItems.entries.filter(entry => {
       const id = fileIdOfEntry(entry);
       return id !== undefined && ids.includes(id);
@@ -812,8 +835,17 @@ export function Composer({
     for (const entry of gone) sharedItems.remove(entry);
     const rest = ids.filter(id => !gone.some(entry => fileIdOfEntry(entry) === id));
     if (rest.length > 0) shared.changeItems({ remove: rest });
-    await holdsNow.current([], 3_000);
+    await shared.clearedOf(ids, 3_000);
   };
+  // The composer now shows another item: a guard taken for the one before is not this box's, and nothing stands still here.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only the item matters
+  useEffect(() => {
+    if (heldTicket.current !== null && heldTicket.current.scope !== scopeKeyNow.current) {
+      heldTicket.current = null;
+      heldRef.current = false;
+      setHeld(null);
+    }
+  }, [scopeKey]);
 
   const appNote = useAppDraftNote(draft, setDraft);
 
@@ -830,11 +862,13 @@ export function Composer({
             holdsMore: () => holdsMore.current,
             files: () => boxNow.current,
             grab: line => grabNow.current(line),
-            free: () => freeNow.current(),
-            confirmIds: ids => holdsNow.current(ids),
-            same: ids => sameNow.current(ids),
-            release: ids => releaseNow.current(ids),
+            free: token => freeNow.current(token),
+            confirmIds: (ids, token) => confirmNow.current(ids, token),
+            same: (ids, token) => sameNow.current(ids, token),
+            release: (ids, token) => releaseNow.current(ids, token),
             replaceDraft: appNote.around(next => {
+              // The box stands still while an answer is on its way: a quote that arrives now waits for the person to ask again.
+              if (heldRef.current) return;
               // A quote or an "Add to chat" delivery is a reader who is about to
               // TYPE. Landing them in normal mode would answer their next letter
               // with a command, so every programmatic draft delivery returns to
@@ -1011,6 +1045,7 @@ export function Composer({
     // The word a phone keyboard is still composing is part of the message: the composition ends here,
     // and when that changed the text this press goes once the composer holds it (the effect below).
     if (inputRef.current?.endComposition?.() === true) {
+      resubmitPending.current = true;
       setResubmit({ interrupt });
       return;
     }
@@ -1097,6 +1132,7 @@ export function Composer({
   // biome-ignore lint/correctness/useExhaustiveDependencies: `submit` is this render's, which is the point
   useEffect(() => {
     if (resubmit === null) return;
+    resubmitPending.current = false;
     setResubmit(null);
     void submit(resubmit.interrupt);
   }, [resubmit]);
@@ -1145,7 +1181,7 @@ export function Composer({
    */
   const actOnUnconfirmed = async (action: UnconfirmedAction): Promise<void> => {
     const pending = unconfirmed;
-    if (pending === null || unconfirmedLock.current) return;
+    if (pending === null || unconfirmedLock.current || heldRef.current) return;
     unconfirmedLock.current = true;
     setUnconfirmed({ sendId: pending.sendId, busy: true });
     // The words in the box are this send's: what they are at the tap is what leaves the draft.
@@ -1396,7 +1432,7 @@ export function Composer({
 
   /** One reading per tap. A stale answer (the chip was removed, or asked again) is dropped. */
   const shareLocation = (): void => {
-    if (locationHost === null) return;
+    if (locationHost === null || heldRef.current) return;
     locating.current += 1;
     const ticket = locating.current;
     setLocation({ kind: 'locating' });
@@ -1411,6 +1447,7 @@ export function Composer({
     );
   };
   const removeLocation = (): void => {
+    if (heldRef.current) return;
     locating.current += 1;
     setLocation(null);
   };
@@ -1609,6 +1646,7 @@ export function Composer({
       <ComposerReferenceStrip
         draft={draft}
         onRemove={(start, end) => {
+          if (heldRef.current) return;
           // Exactly the token's own bytes, and nothing either side of them: the
           // offsets come from the shared parser that found it.
           const next = `${draft.slice(0, start)}${draft.slice(end)}`;
@@ -1845,7 +1883,7 @@ export function Composer({
       {unconfirmed === null ? null : (
         <UnconfirmedSendNotice
           actions={unconfirmedActions}
-          busy={unconfirmed.busy || sending}
+          busy={unconfirmed.busy || sending || held !== null}
           failure={unconfirmed.failure}
           onAct={action => void actOnUnconfirmed(action)}
         />

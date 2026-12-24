@@ -197,8 +197,13 @@ export interface SharedDraft {
    * Whether the daemon's own copy of this draft slot names exactly these files, with nothing waiting to be sent (waiting at most `waitMs`).
    * No stream, no snapshot, no re-sync in progress and no unanswered edit all read as "not confirmed". With no ids it says only that the draft is
    * settled (an acknowledged clear).
+   * EXACTLY these files: no other file, no place, and the stream's own first snapshot (or catch-up) must have arrived.
    */
   readonly holds: (ids: readonly string[], waitMs?: number) => Promise<boolean>;
+  /** The same question, answered from the live state at this instant and without waiting (the last look before a request). */
+  readonly holdsNow: (ids: readonly string[]) => boolean;
+  /** Whether the daemon's copy has settled with NONE of these files in it (an acknowledged clear), waiting at most `waitMs`. Other files may stand. */
+  readonly clearedOf: (ids: readonly string[], waitMs?: number) => Promise<boolean>;
   /** Whether a stream is open right now. */
   readonly live: boolean;
   /** The files and places every device agrees on, this device's unanswered changes included. */
@@ -266,6 +271,8 @@ export function useSharedDraft({
     setConflict(joinRestore(copies));
   }, []);
   const [live, setLive] = useState(false);
+  /** True once THIS stream has delivered its snapshot or its catch-up: before that the copy may be one a reconnect left behind. */
+  const fresh = useRef(false);
   const [items, setItems] = useState<readonly DraftItem[]>(state.current.items);
   /** What this device last told the others, so a report about typing does not drop the uploads. */
   const presence = useRef<{ typing: boolean; uploading: readonly string[] }>({ typing: false, uploading: [] });
@@ -483,7 +490,10 @@ export function useSharedDraft({
         });
         return;
       }
-      if (frame.kind === 'ready' || frame.kind === 'snapshot') attempt = 0;
+      if (frame.kind === 'ready' || frame.kind === 'snapshot') {
+        attempt = 0;
+        fresh.current = true;
+      }
       // Words of this box not yet made an edit go first, so the frame is merged with them, never drawn over them.
       publish();
       run(applyServerFrame(state.current, frame, ids));
@@ -525,6 +535,7 @@ export function useSharedDraft({
       cancelRetry = timers.after(wait, () => void connect());
     };
     const connect = async (): Promise<void> => {
+      fresh.current = false;
       const current = state.current;
       try {
         const opened = await openSharedDraftStream(client, scope, current.resyncing ? undefined : current.position, {
@@ -532,6 +543,7 @@ export function useSharedDraft({
           onClosed: (code: number) => {
             if (stopped) return;
             if (link.current === opened) link.current = null;
+            fresh.current = false;
             queued.current = [];
             // A frame no record could carry: the next stream starts from the whole draft, in parts.
             state.current =
@@ -552,6 +564,7 @@ export function useSharedDraft({
         setLive(true);
       } catch {
         if (stopped) return;
+        fresh.current = false;
         queued.current = [];
         state.current = applyDisconnect(state.current);
         retry();
@@ -656,24 +669,37 @@ export function useSharedDraft({
     [enabled, timers],
   );
 
-  const holds = useCallback(
-    async (ids: readonly string[], waitMs: number = SHARED_DRAFT_SEND_CLEAR_WAIT_MS): Promise<boolean> => {
-      // POSITIVE, from the live snapshot of this very slot: a stream is open, the position is known, no re-sync is running, no edit is
-      // waiting or in flight, and the draft the daemon holds names exactly these files. Anything less is "not confirmed".
-      const known = (): boolean => {
-        const current = state.current;
-        return (
-          enabled &&
-          link.current !== null &&
-          current.position !== undefined &&
-          !current.resyncing &&
-          current.inflight === undefined &&
-          current.buffer === undefined &&
-          queued.current.length === 0 &&
-          ids.every(id => current.items.some(item => item.id === id))
-        );
-      };
-      if (known()) return true;
+  /** Nothing waiting, nothing in flight, a stream open whose own snapshot has come, for THIS slot. */
+  const standing = useCallback((): boolean => {
+    const current = state.current;
+    return (
+      enabled &&
+      stateScope.current === scopeNow.current &&
+      link.current !== null &&
+      fresh.current &&
+      current.position !== undefined &&
+      !current.resyncing &&
+      current.inflight === undefined &&
+      current.buffer === undefined &&
+      queued.current.length === 0
+    );
+  }, [enabled]);
+  /** The daemon's copy AND what is shown name exactly these files and nothing else (no other file, no place). */
+  const exactly = useCallback(
+    (ids: readonly string[]): boolean => {
+      if (ids.length === 0) return false;
+      const current = state.current;
+      const same = (items: readonly DraftItem[]): boolean =>
+        items.length === ids.length &&
+        items.every(item => item.kind === 'attachment' && ids.includes(item.id)) &&
+        ids.every(id => items.some(item => item.id === id));
+      return standing() && same(current.serverItems) && same(current.items);
+    },
+    [standing],
+  );
+  const waitFor = useCallback(
+    async (ready: () => boolean, waitMs: number): Promise<boolean> => {
+      if (ready()) return true;
       if (!enabled) return false;
       return await new Promise<boolean>(resolve => {
         let cancel: (() => void) | undefined;
@@ -683,13 +709,30 @@ export function useSharedDraft({
           resolve(value);
         };
         const listener = (): void => {
-          if (known()) done(true);
+          if (ready()) done(true);
         };
         settled.current.add(listener);
         cancel = timers.after(waitMs, () => done(false));
       });
     },
     [enabled, timers],
+  );
+  const holds = useCallback(
+    async (ids: readonly string[], waitMs: number = SHARED_DRAFT_SEND_CLEAR_WAIT_MS): Promise<boolean> =>
+      await waitFor(() => exactly(ids), waitMs),
+    [waitFor, exactly],
+  );
+  const holdsNow = useCallback((ids: readonly string[]): boolean => exactly(ids), [exactly]);
+  const clearedOf = useCallback(
+    async (ids: readonly string[], waitMs: number = SHARED_DRAFT_SEND_CLEAR_WAIT_MS): Promise<boolean> =>
+      await waitFor(
+        () =>
+          standing() &&
+          !state.current.serverItems.some(item => ids.includes(item.id)) &&
+          !state.current.items.some(item => ids.includes(item.id)),
+        waitMs,
+      ),
+    [waitFor, standing],
   );
 
   const abandonSend = useCallback((mark: SharedDraftSendMark): void => {
@@ -808,6 +851,8 @@ export function useSharedDraft({
     sent,
     abandonSend,
     holds,
+    holdsNow,
+    clearedOf,
     live,
     items,
     changeItems,
