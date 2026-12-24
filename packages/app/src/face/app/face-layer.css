@@ -99,6 +99,9 @@
 
 /* The corner button: 44 px, always above the stage, also while the face is hidden. */
 .fy-face__corner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
   position: fixed;
   /* Above every cover of ours (in the document body): the corner and Normal look are always reachable. */
   z-index: 2147483001;
@@ -107,6 +110,8 @@
   pointer-events: auto;
 }
 
+.fy-face__normal,
+.fy-face__needs,
 .fy-face__corner-button {
   min-width: 44px;
   padding: 0 var(--pad-control-x, 16px);

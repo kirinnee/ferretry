@@ -66,6 +66,20 @@ export function CornerMenu(props: CornerMenuProps) {
   // does. Nothing in it approves anything.
   return createPortal(
     <div className="fy-face__corner" data-open={open ? '' : undefined}>
+      {/* The way out is one press and says what it is. */}
+      <button type="button" className="fy-face__normal" onClick={props.onNormal}>
+        Normal look
+      </button>
+      {/* The others who need the person: a second, small thing; it opens that list. Nothing is drawn while nothing waits or it is not known. */}
+      {waiting && props.onNeeds !== undefined ? (
+        <button type="button" className="fy-face__needs" onClick={props.onNeeds}>
+          {needsWords(props.needsYou)}
+        </button>
+      ) : waiting ? (
+        <span className="fy-face__needs" role="status">
+          {needsWords(props.needsYou)}
+        </span>
+      ) : null}
       <button
         ref={button}
         type="button"
@@ -76,9 +90,7 @@ export function CornerMenu(props: CornerMenuProps) {
         aria-label={`Look menu, ${needsWords(props.needsYou)}`}
         onClick={() => setOpen(current => !current)}
       >
-        <span aria-hidden="true">
-          {props.needsYou === undefined ? 'Look ?' : waiting ? `Look ${props.needsYou > 99 ? '99+' : props.needsYou}` : 'Look'}
-        </span>
+        <span aria-hidden="true">⋯</span>
       </button>
       {open ? (
         <div ref={menu} id={id} className="fy-face__menu" role="menu" aria-label="Look">

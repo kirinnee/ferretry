@@ -236,7 +236,7 @@ describe('our real chat in the hole', () => {
     expect(box.querySelector('[data-testid="real-chat"]')?.getAttribute('data-ferret')).toBe('real-bbb-2');
     // OUR line with the ferret's name stands at the top of the chat, before anything the chat draws.
     expect(box.firstElementChild?.className).toBe('fy-face__name');
-    expect(box.firstElementChild?.textContent).toBe('second');
+    expect(box.firstElementChild?.textContent).toBe('second, Ferret 2 in your look');
     expect(page.querySelector('[data-testid="frame"]')?.contains(box)).toBe(false);
   });
 
@@ -700,7 +700,7 @@ describe('something real asks', () => {
     const page = await open();
     await interact(calm);
     await interact(() => frame().onParts?.(parts(2)));
-    expect(chatBox(page).firstElementChild?.textContent).toBe('second');
+    expect(chatBox(page).firstElementChild?.textContent).toBe('second, Ferret 2 in your look');
   });
 
   test('the corner menu names the look in quotation marks, and the number is the true one', async () => {
@@ -708,7 +708,10 @@ describe('something real asks', () => {
     await open();
     await pass(300);
     const corner = must(document.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the corner');
-    expect(corner.textContent).toBe('Look 2');
+    // The way out says what it is, and the number of the others is a second thing beside it.
+    expect(document.querySelector('.fy-face__normal')?.textContent).toBe('Normal look');
+    expect(document.querySelector('.fy-face__needs')?.textContent).toBe('2 need you');
+    expect(corner.getAttribute('aria-label')).toContain('2 need you');
     await interact(() => corner.click());
     expect(document.querySelector('.fy-face__menu')?.textContent).toContain('Look: “Garden”');
   });
@@ -948,6 +951,20 @@ describe('something real asks', () => {
 });
 
 describe('the corner button', () => {
+  test('Normal look leaves the look with ONE press; the count of the others is beside it and opens their list', async () => {
+    lookStore.choose(FACE);
+    const page = await open();
+    await pass(300);
+    const normal = must(document.querySelector<HTMLButtonElement>('.fy-face__normal'), 'Normal look');
+    expect(normal.textContent).toBe('Normal look');
+    expect(document.querySelector('.fy-face__needs')?.textContent).toBe('2 need you');
+    await interact(() => normal.click());
+    await pass(100);
+    expect(layer(page)).toBeNull();
+    expect(lookStore.active()).toBeUndefined();
+    expect(lookStore.look()?.file).toBe(FACE);
+  });
+
   test('opens Normal look, Settings and Find, and says how many need you', async () => {
     lookStore.choose(FACE);
     await open();

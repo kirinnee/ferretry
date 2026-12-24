@@ -624,7 +624,7 @@ function FaceStage({
         <ChatHole
           boxRef={chat}
           place={chatHeld && shown !== undefined ? { kind: 'whole', key: shown.key } : shown}
-          name={chatLine(nameOf(snapshot.ferrets, shown, maker), chatHeld ? (gone ? 'gone' : chatAsk ? 'asks' : 'answered') : undefined, held)}
+          name={chatLine(nameOf(snapshot.ferrets, shown, maker), tieOf(shown, maker, snapshot.ferrets), chatHeld ? (gone ? 'gone' : chatAsk ? 'asks' : 'answered') : undefined, held)}
           bounds={view}
           daemon={daemon}
           armed={armed}
@@ -681,7 +681,7 @@ function DeadCover({ scope, onPress }: { readonly scope: 'stage' | 'window'; rea
 }
 
 /** The line of ours at the top of the chat: the real name; when the chat asks (the look is gone), who asks; and why a tap did nothing. */
-function chatLine(name: string, asking: 'asks' | 'gone' | 'answered' | undefined, held: boolean): string {
+function chatLine(name: string, tie: string, asking: 'asks' | 'gone' | 'answered' | undefined, held: boolean): string {
   const base =
     asking === 'asks'
       ? `The ferret “${name}” asks you something`
@@ -689,11 +689,19 @@ function chatLine(name: string, asking: 'asks' | 'gone' | 'answered' | undefined
         ? `“${name}” is not in the list any more`
         : asking === 'answered'
           ? 'Nothing is asked any more. “Back” brings your look again'
-          : name;
+          : `${name}${tie}`;
   return held ? `${base} · Not sent yet: send or clear it first.` : base;
 }
 
 /** OUR line over the real chat: the ferret's real name from the feed, one clean line. It is ours and outside the frame; it never reaches the world. */
+/** The two names of one ferret: its real name and the number the face knows it by (our own, never the face's words). */
+function tieOf(shown: ChatShown, maker: WorldMaker, ferrets: readonly FaceFeedFerret[]): string {
+  if (shown === undefined) return '';
+  const real = ferrets.find(ferret => ferret.key === shown.key)?.name;
+  const number = maker.numberOf(shown.key);
+  return real === undefined || oneLine(real, 40) === '' || number === undefined ? '' : `, Ferret ${number} in your look`;
+}
+
 function nameOf(ferrets: readonly FaceFeedFerret[], shown: ChatShown, maker: WorldMaker): string {
   if (shown === undefined) return '';
   const real = ferrets.find(ferret => ferret.key === shown.key)?.name;
