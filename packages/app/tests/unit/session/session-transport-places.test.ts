@@ -25,7 +25,7 @@ afterEach(() => {
   for (const transport of open.splice(0)) transport.close();
 });
 
-async function relay(limit: number, says = 'session limit reached') {
+async function relay(limit: number, first = 'session limit reached') {
   const identity = await newDaemonIdentity();
   /** Who holds a place, as `<page>:<path>`. */
   const held = new Map<number, string>();
@@ -33,6 +33,7 @@ async function relay(limit: number, says = 'session limit reached') {
   /** Streams the machine itself refuses, each with its status: it is locked, or knows no such stream. */
   const denied = new Map<string, number>();
   let dialled = 0;
+  let says = first;
   const page = (name: string) => {
     const dial = (events: CarrierSocketEvents) => {
       dialled += 1;
@@ -116,6 +117,7 @@ async function relay(limit: number, says = 'session limit reached') {
     page,
     refused,
     denied,
+    say: (reason: string) => void (says = reason),
     dialled: () => dialled,
     holds: (name: string) =>
       [...held.values()]
@@ -266,6 +268,30 @@ describe('pages of one machine over a relay with eight places', () => {
     await settle();
     expect((await computer.press()).body).toBe('ok');
     expect(told).toEqual([true, false]);
+  });
+
+  test('"too many pages" stands while the relay only counts dials, and goes when a page closes', async () => {
+    const { page, holds, say } = await relay(3);
+    const phone = page('phone');
+    chat(phone);
+    await settle();
+    expect(holds('phone')).toEqual(NEEDED);
+    const computer = page('computer');
+    chat(computer);
+    await settle();
+    expect(computer.transport.crowded()).toBe(true);
+    say('too many connections');
+    computer.stream('/v1/sync');
+    await computer.press().catch(() => {});
+    await settle();
+    expect(computer.transport.crowded()).toBe(true);
+    phone.transport.close();
+    await settle();
+    computer.stream('/v1/sync');
+    computer.stream('/v1/bus');
+    await computer.press();
+    await settle();
+    expect(computer.transport.crowded()).toBe(false);
   });
 
   test('a relay that counted too many dials is not a page too many, and takes no extra away', async () => {

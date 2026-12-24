@@ -15,6 +15,8 @@
 
 /** How long a dropped essential session counts as wanted: above the longest wait of its owner between two dials (15 s). */
 export const PLACE_WAIT_MS = 20_000;
+/** How long "no place" stands when nobody asks again: long above every owner's wait and its place in the queue behind an outage. */
+export const REFUSAL_STANDS_MS = 60_000;
 /** How long the first extra of a page that just loaded waits for an essential session nobody has asked for yet. */
 export const FIRST_ASK_MS = 3_000;
 /** How long the extras stay away after the relay had no place for one, doubled each time up to the second number. */
@@ -79,7 +81,7 @@ export class Places {
   /** An essential session is being dialled, or the carrier just dropped it. */
   want(key: string): void {
     this.#unasked.delete(key);
-    this.#wanted.set(key, this.now() + PLACE_WAIT_MS);
+    this.#wanted.set(key, Math.max(this.#wanted.get(key) ?? 0, this.now() + PLACE_WAIT_MS));
     this.#look();
   }
 
@@ -92,12 +94,13 @@ export class Places {
   /** The carrier dropped an essential session, or could not reach the machine: what the relay said about places is over. */
   dropped(key: string): void {
     this.#refused.delete(key);
+    this.#wanted.delete(key);
     this.want(key);
   }
 
   /** The relay had no place for an essential session: `true` when an extra gave its own up, so a dial now can find one. */
   refused(key: string): boolean {
-    this.#wanted.set(key, this.now() + PLACE_WAIT_MS);
+    this.#wanted.set(key, this.now() + REFUSAL_STANDS_MS);
     if (this.give()) return true;
     this.#refused.set(key, this.now());
     this.#look();
