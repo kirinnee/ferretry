@@ -7288,7 +7288,7 @@ async function s65(rig: Rig, w: World): Promise<void> {
       await shotAs('long-notice-item-page');
       // 4659: the PAGE TITLE (h1) of a notice with the longest line the daemon takes and long words, at 390 and 360
       const HUGE =
-        'Nothing to do: the infrastructure reconfiguration documentation synchronisation completed successfully, notwithstanding the administrative authentication misconfigurations, and the internationalisation troubleshooting recommendations are available whenever convenient';
+        'Nothing to do: the infrastructure reconfiguration documentation synchronisation completed, notwithstanding the administrative authentication misconfigurations; internationalisation troubleshooting recommendations are available';
       await add('Walk huge notice', 'info', HUGE);
       await sleep(5000);
       for (const width of [390, 360]) {
@@ -7304,14 +7304,25 @@ async function s65(rig: Rig, w: World): Promise<void> {
         const hrow = p.page.getByText(/Nothing to do: the infrastructure/u).first();
         await hrow.click({ timeout: 4000 }).catch(() => undefined);
         await sleep(3000);
-        const hh = p.page.locator('h1').first();
+        const hh = p.page
+          .locator('h1, h2')
+          .filter({ hasText: /Nothing to do: the infrastructure/u })
+          .first();
         const hbox = await hh.boundingBox().catch(() => null);
+        const clamp = await hh
+          .evaluate(el => ({
+            clamped: el.scrollHeight > el.clientHeight + 1,
+            lc: getComputedStyle(el).getPropertyValue('-webkit-line-clamp'),
+            full: el.scrollHeight,
+            shown: el.clientHeight,
+          }))
+          .catch(() => null);
         const htext = flat(await hh.innerText().catch(() => '(no h1)'));
         const lineH = await hh.evaluate(el => Number.parseFloat(getComputedStyle(el).lineHeight) || 20).catch(() => 20);
         const lines = hbox === null ? 0 : Math.round(hbox.height / lineH);
         const endsClean = !/\w…$/u.test(htext) || /\s…$/u.test(htext);
         api.seen(
-          `[${String(width)}] the page title (h1) of a ${String(HUGE.length)}-character notice: ${String(lines)} line(s), ${htext.length} characters shown: "${htext}"; ends ${/…$/u.test(htext) ? (/\s…$|[^\w]…$/u.test(htext) ? 'at a word with …' : 'INSIDE a word with …') : 'whole (no …)'}`,
+          `[${String(width)}] (the page style: ${JSON.stringify(clamp)}) the page title (h1) of a ${String(HUGE.length)}-character notice: ${String(lines)} line(s), ${htext.length} characters shown: "${htext}"; ends ${/…$/u.test(htext) ? (/\s…$|[^\w]…$/u.test(htext) ? 'at a word with …' : 'INSIDE a word with …') : 'whole (no …)'}`,
         );
         void endsClean;
         await shotAs('huge-notice-title', String(width));
