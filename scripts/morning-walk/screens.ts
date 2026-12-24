@@ -10931,6 +10931,48 @@ async function s103(rig: Rig, w: World): Promise<void> {
         last = view;
         if (movedAt !== undefined && Date.now() - movedAt > 25_000) break;
       }
+      // what the program drew and what Ferretry recorded about the limit (the question: is a Claude ferret at its limit seen at all?)
+      const socks = spawnSync('find', [m.home, '-maxdepth', '5', '-name', '*.sock', '-not', '-name', 'fyd*.sock'], {
+        encoding: 'utf8',
+      })
+        .stdout.split('\n')
+        .filter(l => l !== '');
+      for (const sock of socks) {
+        const listed = spawnSync(
+          'tmux',
+          ['-S', sock, 'list-panes', '-a', '-F', '#{session_name}:#{window_index}.#{pane_index} #{pane_pid}'],
+          {
+            encoding: 'utf8',
+          },
+        ).stdout.split('\n');
+        for (const line of listed) {
+          const [target, pid] = line.split(' ');
+          if (target === undefined || pid === undefined) continue;
+          try {
+            if (!readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`FY_SESSION_ID=${id}`)) continue;
+          } catch {
+            continue;
+          }
+          const pane = spawnSync('tmux', ['-S', sock, 'capture-pane', '-p', '-t', target], { encoding: 'utf8' })
+            .stdout.split('\n')
+            .filter(l => l.trim() !== '')
+            .slice(-14)
+            .join(' ⏎ ');
+          api.seen(`PANE of the ferret on claude-a (last rows): ${pane.slice(0, 900)}`);
+        }
+      }
+      const fin = await rig.api(m, 'GET', `/v1/ferrets/${id}`);
+      api.seen(`final record: ${flat(fin.text).slice(0, 700)}`);
+      for (const route of [`/v1/sessions/${id}`, `/v1/ferrets/${id}/state`]) {
+        const ans = await rig.api(m, 'GET', route);
+        const t2 = flat(ans.text);
+        const k = t2.search(/rate_limited|quota|usage_limit|limitNotice/iu);
+        api.seen(
+          `GET ${route.replace(id, '<id>')} -> ${String(ans.status)}: ${k < 0 ? '(no limit/quota field) ' + t2.slice(0, 200) : t2.slice(Math.max(0, k - 80), k + 400)}`,
+        );
+      }
+      const ps = await rig.fy(m, ['ps']);
+      api.seen(`fy ps: ${flat(ps.out + ps.err).slice(0, 300)}`);
       const status = await rig.api(m, 'GET', '/v1/warden/status');
       const text = flat(status.text);
       const at = text.search(/moved|auto_?move|limit/iu);
@@ -10939,7 +10981,9 @@ async function s103(rig: Rig, w: World): Promise<void> {
       );
       api.check(
         movedAt !== undefined,
-        wardenOff ? 'WARDEN OFF: moved (a move here is NOT the Warden)' : 'the ferret was moved to claude-b',
+        wardenOff
+          ? 'WARDEN OFF: moved (a move here is NOT the Warden)'
+          : 'the ferret was moved to claude-b (NOT MOVED if this line is BROKEN)',
       );
     },
   );
