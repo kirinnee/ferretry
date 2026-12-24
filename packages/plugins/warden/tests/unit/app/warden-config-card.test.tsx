@@ -1339,6 +1339,34 @@ describe('the Warden save bar, when a change waits for the owner', () => {
     });
   };
 
+  it('should drop the refusal of a save together with the draft it was about (Discard changes)', async () => {
+    // Arrange — the daemon refuses the save
+    const renderer = render(
+      <Surface
+        connection={connection('a')}
+        createClient={async () =>
+          client({
+            config: async () => view(wardenConfig({ layers: { jev: false, llm: true } })),
+            updateConfig: () => Promise.reject(new Error('save refused by the daemon')),
+          })
+        }
+        deps={quiet()}
+      />,
+    );
+    await settle();
+    turnOff(renderer);
+    await save(renderer);
+    await settle();
+    expect(json(renderer)).toContain('save refused by the daemon');
+
+    // Act
+    run(() => button(renderer, 'Discard changes').props.onClick());
+
+    // Assert
+    expect(json(renderer)).not.toContain('save refused by the daemon');
+    run(() => renderer.unmount());
+  });
+
   it('should apply only the newest started status read: a slow post-save "waits" never beats a newer "no"', async () => {
     // Arrange — mount read true; the post-save read (2nd) is slow; the event read (3rd) answers false at once
     const harness = configChangeHarness('a');
