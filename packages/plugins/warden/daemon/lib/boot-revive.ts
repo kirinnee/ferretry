@@ -83,6 +83,8 @@ export class BootRevive {
         dying: 'was running when the machine restarted',
         // The token identifies this incident. Handoff time is not the death time the teller reconciles.
         outcome: { status: 'left', why: { code: 'refused', reason: row.word.reason } },
+        // The row's own word says the last start is not known: it is told by that word, never by the sentence.
+        ...(row.word.key === 'uncertain' || row.word.key === 'expired' ? { doubt: 'start_unknown' as const } : {}),
       },
     });
     if (outcome !== 'unsent') {

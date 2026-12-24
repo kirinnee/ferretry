@@ -18,7 +18,7 @@ const EDGE_PX = 22;
 export interface SwipeCardProps<Held> {
   readonly children: ReactNode;
   /** The words each direction says on the ground while the finger is down. */
-  readonly says: Readonly<Record<Direction, string>>;
+  readonly says: (direction: Direction, startedAt: Date) => string;
   /** Whether letting go to the right does something: when it does not the card springs back. */
   readonly canRight: boolean;
   /** What the card shows right now: called when the finger locks, and handed back to `onCommit` at release. */
@@ -53,6 +53,8 @@ export function SwipeCard<Held>({
   reduced,
 }: SwipeCardProps<Held>) {
   const drag = useRef<Drag<Held> | null>(null);
+  /** When this drag began: the time a Later stamp shows is worked out from it, not from when the deck was drawn. */
+  const startedAt = useRef(new Date());
   /** An IME is composing words: no swipe starts. */
   const composing = useRef(false);
   useEffect(() => {
@@ -93,7 +95,11 @@ export function SwipeCard<Held>({
       : ({ '--deck-dx': `${moved.dx}px`, '--deck-tilt': `${moved.dx / 40}deg` } as CSSProperties);
   const direction: Direction | undefined = pull === null || pull.dx === 0 ? undefined : pull.dx > 0 ? 'right' : 'left';
   const stamp =
-    direction === undefined ? undefined : direction === 'right' && !canRight ? 'Only Skip here' : says[direction];
+    direction === undefined
+      ? undefined
+      : direction === 'right' && !canRight
+        ? 'Only Skip here'
+        : says(direction, startedAt.current);
 
   return (
     <div
@@ -116,6 +122,7 @@ export function SwipeCard<Held>({
         // What the card shows NOW is what this swipe is for, whatever it shows when the finger lets go; a card not read yet is no swipe.
         const held = capture();
         if (held === null) return;
+        startedAt.current = new Date();
         drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, locked: false, held, dx: 0, dy: 0 };
       }}
       onPointerMove={event => {

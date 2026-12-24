@@ -1,4 +1,4 @@
-import { provideToShell } from '@ferretry/app';
+import { daemonOfClient, provideToShell } from '@ferretry/app';
 import { endpointsClient, implementApp } from '@ferretry/kernel/manifest';
 import { createElement } from 'react';
 import { TerminalsEndpoints } from '../contract/index.ts';
@@ -59,7 +59,7 @@ export default provideToShell(
           terminals: () =>
             createElement(TerminalSlotsSettings, { connection: THIS_DAEMON, createClient: createSlotsClient }),
           // Read-only: limits change only through limits.yaml (docs/ferret-limits.md).
-          limits: () => createElement(LimitsSurface, { api }),
+          limits: () => createElement(LimitsSurface, { api, daemon: daemonOfClient(client) ?? '' }),
         },
         renderers: {
           'reference:%terminal': ({ value }) =>
