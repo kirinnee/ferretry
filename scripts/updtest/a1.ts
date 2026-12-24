@@ -355,6 +355,8 @@ const answerIdle = async (who: string, id: string, tag: string, label: string): 
   if (id === '') { out('  ANSWER idle ' + label + ': no item id'); return; }
   const mark = 'MK-ans' + tag; const before = asked.get(mark) ?? 0;
   const sh0 = fy(TREE, ['agenda', 'show', id, '--session', ferrets[who] as string]);
+  const sj = fy(TREE, ['agenda', 'show', id, '--json', '--session', ferrets[who] as string]);
+  out('  raisedBy of ^' + id + ' (agenda show --json): ' + ((/"raisedBy"\s*:\s*"?(\w+)/.exec(sj.out)?.[1]) ?? '(no raisedBy field; ' + j(sj.out, 160) + ')'));
   const r = await call('POST', '/v1/ferrets/' + (ferrets[who] as string) + '/agenda', { action: 'resolve', id, response: { kind: 'open-question', answer: mark + ' raspberry' } });
   await sleep(30_000);
   out('  ANSWER idle ' + label + ' ^' + id + ' (ferret ' + who + ' idle) -> HTTP ' + r.status + '; model asked with ' + mark + ': ' + ((asked.get(mark) ?? 0) - before) + ' time(s); item as the ferret reads it before: ' + j(sh0.out, 120));
