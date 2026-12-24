@@ -176,7 +176,7 @@ describe('the overview model with running rows', () => {
       const inStripes = buckets.reduce((sum, bucket) => sum + liveFerrets(bucket, metric).known, 0);
       // the sentence's "in the numbers" is the sum of the striped ferrets over all days
       if (metric !== 'turns') expect(inStripes).toBe(counts.counted);
-      expect(runningNowLine(undefined, 0, counts)).toContain(`${String(inStripes)} are in the numbers below`);
+      expect(runningNowLine(undefined, 0, counts)).toContain(`${String(inStripes)} in the numbers below`);
     }
     // 22 Dec: two ferrets with a part, one not counted yet; 21 Dec: one
     expect(liveFerrets(buckets[1]!, 'cost')).toEqual({ known: 2, unknown: 1 });
@@ -442,7 +442,7 @@ describe('"in the numbers" is what stands in a bar of the page, not what the dae
     const counts = runningCounts([{ name: 'studio', running: counted(2) }], 1, 0);
     expect(counts).toMatchObject({ outside: 1, before: 0 });
     const line = runningNowLine(now(2), 1, counts);
-    expect(line).toContain('1 is in the numbers below (striped), 1 is not in these numbers.');
+    expect(line).toContain('1 in the numbers below, 1 not in the numbers.');
     expect(line).not.toContain('started before this period');
   });
 
@@ -500,7 +500,8 @@ describe('"in the numbers" is what stands in a bar of the page, not what the dae
       />,
     );
     await pass();
-    expect(text(renderer)).toContain('2 ferrets running: 1 in the numbers below, 1 started before this period.');
+    // with the cost beside it the saying that names the reason is too long for two lines of a phone, so the shorter one stands
+    expect(text(renderer)).toContain('2 ferrets running: 1 in the numbers below, 1 not in them yet.');
   });
 });
 
