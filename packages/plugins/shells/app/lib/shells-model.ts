@@ -55,3 +55,13 @@ export function addRequestOf(draft: AddDraft): { ok: true; request: ShellAddRequ
   if (packages.length === 0) return { ok: false, why: 'List at least one package.' };
   return { ok: true, request: { name: name.data, item: { packages, floating: false } } };
 }
+
+/**
+ * What the page says after a save the OWNER still has to confirm. The daemon stores no lock for it, so the shell is not pinned,
+ * and the way on is the same as the CLI's: confirm the held config edit, then resolve it again and re-lock it.
+ */
+export const heldRelockWords = (name: string, held: readonly string[]): string =>
+  `${name} is waiting for your confirmation: ${held.join(' ')} It is not re-locked yet: after you confirm the held config edit, press Resolve again on ${name} and Re-lock it.`;
+
+export const heldAddWords = (name: string, held: readonly string[]): string =>
+  `${name} is waiting for your confirmation: ${held.join(' ')} It is not pinned yet: after you confirm the held config edit, press Resolve again on ${name} and Re-lock it to pin it.`;

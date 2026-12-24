@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { addRequestOf, packageNames, shellLine } from '../../../app/lib/shells-model.ts';
+import { addRequestOf, heldAddWords, heldRelockWords, packageNames, shellLine } from '../../../app/lib/shells-model.ts';
 
 describe('the Shells tab model', () => {
   it('splits package names on spaces and commas', () => {
@@ -26,5 +26,18 @@ describe('the Shells tab model', () => {
     expect(
       shellLine({ name: 'web', kind: 'packages', locked: false, floating: false, build: 'not-built', usedBy: [] }),
     ).toBe('Package list · not locked · used by nothing yet');
+  });
+});
+
+describe('the words after a save that waits for the owner', () => {
+  it('say it is waiting, name what waits, say it is not pinned or re-locked yet, and the way on', () => {
+    const add = heldAddWords('tools', ['A new shell will build git.']);
+    expect(add).toContain('tools is waiting for your confirmation: A new shell will build git.');
+    expect(add).toContain('not pinned yet');
+    expect(add).toContain('Resolve again on tools and Re-lock it');
+    const relock = heldRelockWords('web', ['Approve these bytes.']);
+    expect(relock).toContain('web is waiting for your confirmation: Approve these bytes.');
+    expect(relock).toContain('not re-locked yet');
+    expect(`${add}${relock}`).not.toMatch(/Added|Re-locked web/u);
   });
 });

@@ -3,7 +3,16 @@
 import type { PluginClient, SettingsProps } from '@ferretry/kernel/manifest';
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useState } from 'react';
 import type { NixFacts, ShellName, ShellPreview, ShellSummary } from '../../contract/index.ts';
-import { type AddDraft, addRequestOf, BUILD_TONES, BUILD_WORDS, EMPTY_DRAFT, shellLine } from '../lib/shells-model.ts';
+import {
+  type AddDraft,
+  addRequestOf,
+  BUILD_TONES,
+  BUILD_WORDS,
+  EMPTY_DRAFT,
+  heldAddWords,
+  heldRelockWords,
+  shellLine,
+} from '../lib/shells-model.ts';
 import { type ShellsClient, shellsClient } from '../lib/shells-client.ts';
 import { Loading } from '@ferretry/app/ui';
 import './shells-settings.css';
@@ -69,11 +78,12 @@ function ShellsTab({ shells }: { readonly shells: ShellsClient }) {
     act('relock', async () => {
       if (preview === undefined) return;
       const lock = preview.lock;
-      await shells.relock(
+      const locked = await shells.relock(
         preview.name,
         lock.source.kind === 'flake' ? lock.source.narHash : lock.source.nixpkgs.narHash,
       );
-      setNote(`Re-locked ${preview.name}.`);
+      // A HELD relock stored no lock: it is not re-locked, and the page says so (the CLI's words, the same facts).
+      setNote(locked.held === undefined ? `Re-locked ${preview.name}.` : heldRelockWords(preview.name, locked.held));
       setPreview(undefined);
       setRelocking(false);
     });
@@ -92,11 +102,7 @@ function ShellsTab({ shells }: { readonly shells: ShellsClient }) {
       const done = await shells.add(request.request);
       setPreview(undefined);
       setDraft(EMPTY_DRAFT);
-      setNote(
-        done.held === undefined
-          ? `Added ${done.name}.`
-          : `Added ${done.name}. It waits for your yes before it can run: ${done.held.join(' ')}`,
-      );
+      setNote(done.held === undefined ? `Added ${done.name}.` : heldAddWords(done.name, done.held));
     });
 
   const input = 'kt-input min-h-[44px] w-full min-w-0 max-w-[28rem]';

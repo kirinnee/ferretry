@@ -212,6 +212,105 @@ describe('adding a shell is two separate presses', () => {
   });
 });
 
+describe('a HELD save is not said to be done', () => {
+  const LOCK = {
+    format: 1,
+    name: 'web',
+    source: { kind: 'flake', ref: 'github:me/shells/abc#web', rev: 'b'.repeat(40), narHash: HASH },
+    resolvedAt: '2026-11-20T12:00:00Z',
+    floating: false,
+  };
+  const NIX = { present: true, version: '2.24.0', path: '/nix/bin/nix' };
+  const WAITS = 'A new shell will build git.';
+
+  const press = async (view: Awaited<ReturnType<typeof open>>, words: string) => {
+    const button = [...view.container.querySelectorAll('button')].find(each => each.textContent?.trim() === words);
+    await interact(() => must(button, words).click());
+    await settle();
+  };
+  const note = (view: Awaited<ReturnType<typeof open>>) =>
+    view.container.querySelector('[data-testid="shells-note"]')?.textContent ?? '';
+
+  it('a held relock says it is waiting for the owner, not "Re-locked", and what to do next', async () => {
+    const client = fakeClient({
+      'GET /v1/shells': { shells: [SUMMARY] },
+      'GET /v1/shells/nix': NIX,
+      'GET /v1/shells/:name': { name: 'web', item: { packages: ['git'], floating: false }, summary: SUMMARY },
+      'POST /v1/shells/preview': { name: 'web', lock: LOCK },
+      'POST /v1/shells/:name/relock': { name: 'web', lock: LOCK, held: [WAITS] },
+    });
+    const view = await open(client);
+    await press(view, 'Resolve again');
+    await press(view, 'Re-lock it');
+    expect(note(view)).toContain('web is waiting for your confirmation');
+    expect(note(view)).toContain(WAITS);
+    expect(note(view)).toContain('not re-locked');
+    expect(note(view)).toContain('Resolve again');
+    expect(note(view)).not.toContain('Re-locked web');
+    await view.unmount();
+  });
+
+  it('a relock that is in effect still says "Re-locked <name>."', async () => {
+    const client = fakeClient({
+      'GET /v1/shells': { shells: [SUMMARY] },
+      'GET /v1/shells/nix': NIX,
+      'GET /v1/shells/:name': { name: 'web', item: { packages: ['git'], floating: false }, summary: SUMMARY },
+      'POST /v1/shells/preview': { name: 'web', lock: LOCK },
+      'POST /v1/shells/:name/relock': { name: 'web', lock: LOCK },
+    });
+    const view = await open(client);
+    await press(view, 'Resolve again');
+    await press(view, 'Re-lock it');
+    expect(note(view)).toBe('Re-locked web.');
+    await view.unmount();
+  });
+
+  const addFlow = async (added: Record<string, unknown>) => {
+    const client = fakeClient({
+      'GET /v1/shells': { shells: [] },
+      'GET /v1/shells/nix': NIX,
+      'POST /v1/shells/preview': { name: 'tools', lock: LOCK },
+      'POST /v1/shells': added,
+    });
+    const view = await open(client);
+    const field = must(
+      view.container.querySelectorAll<HTMLInputElement>('[data-testid="shells-add"] input.kt-input')[0],
+      'the name field',
+    );
+    const second = must(
+      view.container.querySelectorAll<HTMLInputElement>('[data-testid="shells-add"] input.kt-input')[1],
+      'the packages field',
+    );
+    for (const [input, value] of [
+      [field, 'tools'],
+      [second, 'git jq'],
+    ] as const)
+      await interact(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    await press(view, 'Resolve and look');
+    await press(view, 'Add it');
+    return view;
+  };
+
+  it('a held add says it is waiting and NOT pinned yet, and how it gets pinned', async () => {
+    const view = await addFlow({ name: 'tools', lock: LOCK, held: [WAITS] });
+    expect(note(view)).toContain('tools is waiting for your confirmation');
+    expect(note(view)).toContain(WAITS);
+    expect(note(view)).toContain('not pinned yet');
+    expect(note(view)).toContain('Resolve again');
+    expect(note(view)).not.toContain('Added tools');
+    await view.unmount();
+  });
+
+  it('an add that is in effect still says "Added <name>."', async () => {
+    const view = await addFlow({ name: 'tools', lock: LOCK });
+    expect(note(view)).toBe('Added tools.');
+    await view.unmount();
+  });
+});
+
 describe('the first read of the shells list', () => {
   it('draws a panel loader while the list is out, and no top bar for it', async () => {
     const waiting = { ...fakeClient({}), call: () => new Promise(() => undefined) } as unknown as Fake;
