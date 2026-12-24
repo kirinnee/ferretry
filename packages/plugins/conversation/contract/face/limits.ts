@@ -9,7 +9,7 @@ export const FACE_LIMITS = {
   fileBytes: FY_RENDER_LIMITS.htmlBytes,
   /** One drawing the face hands the drawer: bytes of HTML, and elements in it. */
   drawingBytes: 256 * 1024,
-  drawingElements: 5_000,
+  drawingElements: 2_000,
   /** At most this many drawings a second reach the screen; the rest are dropped. */
   drawingsPerSecond: 60,
   /** At most this many `world` messages a second go to the face. */
@@ -42,15 +42,33 @@ export const FACE_LIMITS = {
     animations: 300,
     /** Elements times the steps of their animations. */
     readings: 20_000,
-    /** In one another: grids and tables, flex boxes, CSS rules. */
+    /** In one another: grids and tables, flex boxes, boxes that scroll, `@media` in `@media`, clips and masks. */
     gridsInGrids: 5,
     flexInFlex: 20,
+    scrollsInScrolls: 4,
     rulesInRules: 3,
-    /** In one `repeat()`. */
+    clipsInClips: 2,
+    /** Rows and columns written for one grid, the highest line a thing may be put on, and all grids together. */
     tracks: 200,
+    tracksTogether: 5_000,
+    /** Grids with as many columns as fit (`auto-fill`). */
+    fillingGrids: 12,
+    /** `colspan` times `rowspan` of every cell, added up; one of them is at most 20. */
+    spans: 2_000,
+    /** Of the gradients of one element, its layers counted together. MEASURED: one gradient of 800 ends the whole of Firefox 153. */
+    colours: 32,
+    /** The same for every element that wears one, added up. */
+    coloursTogether: 2_000,
+    /**
+     * What a look may say at most, in pixels: what is painted outside the box of a thing, or is larger than any face needs, is refused by
+     * its name. `shadows`: parts of one `box-shadow` or `text-shadow`. `dash`: one round of a `stroke-dasharray`, at least.
+     */
+    outlineWidth: 8,
+    strokeWidth: 100,
+    fontSize: 400,
+    shadows: 4,
+    dash: 1,
     /** CSS rules times elements. */
     questions: 1_000_000,
-    /** Characters that CSS (`content`), not the HTML, puts into the drawing. */
-    cssWords: 1_000_000,
   },
 } as const;
