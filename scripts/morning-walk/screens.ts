@@ -7057,6 +7057,7 @@ async function s64(rig: Rig, w: World): Promise<void> {
       const tight = await rig.fy(m, ['login', 'budget', 'walk', '--daily-trigger', '5', '--daily-hard', '10']);
       api.seen(`budget set tight: exit ${String(tight.code)}`);
       await sleep(3000);
+      const actionRe = (a: string): RegExp => (a === 'Allow' ? /^Allow/u : /^(Refuse|Reject|Decline|Discard)/iu);
       for (const [p, action, trig, hard] of [
         [w.phone, 'Refuse', 50, 100],
         [w.desk, 'Allow', 500, 1000],
@@ -7077,7 +7078,7 @@ async function s64(rig: Rig, w: World): Promise<void> {
         api.seen(`[${p.tag}] the held change's page BEFORE ${action}: ${before}`);
         api.seen(`[${p.tag}] buttons: ${(await names(p)).join(' | ').slice(0, 300)}`);
         await shotAs(p, `held-page-before-${action.toLowerCase()}`);
-        let btn = p.page.getByRole('button', { name: new RegExp(`^${action}`, 'u') }).first();
+        let btn = p.page.getByRole('button', { name: actionRe(action) }).first();
         if (!(await btn.isVisible().catch(() => false))) {
           // this page offers no answer button (the old build): the way on is "Open in Settings"
           const os = p.page.getByRole('button', { name: /Open in Settings/u }).first();
@@ -7089,7 +7090,13 @@ async function s64(rig: Rig, w: World): Promise<void> {
             );
             api.seen(`[${p.tag}] buttons there: ${(await names(p)).join(' | ').slice(0, 300)}`);
             await shotAs(p, `settings-page-before-${action.toLowerCase()}`);
-            btn = p.page.getByRole('button', { name: new RegExp(`^${action}`, 'u') }).first();
+            api.seen(
+              `[${p.tag}] answer-like buttons there: ${(await names(p))
+                .filter(n => /allow|refuse|reject|decline|discard|keep|default/iu.test(n))
+                .join(' | ')
+                .slice(0, 300)}`,
+            );
+            btn = p.page.getByRole('button', { name: actionRe(action) }).first();
           }
         }
         if (!(await btn.isVisible().catch(() => false))) {
@@ -7102,8 +7109,14 @@ async function s64(rig: Rig, w: World): Promise<void> {
         api.seen(`[${p.tag}] right after ${action} (2.5 s): ${right}`);
         await shotAs(p, `after-${action.toLowerCase()}-2s`);
         const pk = p.page.getByRole('button', { name: /Use passkey/u }).first();
-        if (await pk.isVisible().catch(() => false))
-          api.seen(`[${p.tag}] ${action} opened a passkey window (the test build should not)`);
+        if (await pk.isVisible().catch(() => false)) {
+          api.seen(`[${p.tag}] ${action} opened a passkey window: ${flat(await bodyText(p)).slice(0, 300)}`);
+          await shotAs(p, `passkey-window-${action.toLowerCase()}`);
+          await pk.click({ timeout: 5000 }).catch(() => undefined);
+          await sleep(5000);
+          api.seen(`[${p.tag}] after Use passkey: ${flat(await bodyText(p)).slice(0, 300)}`);
+          await shotAs(p, `after-passkey-${action.toLowerCase()}`);
+        }
         await sleep(6000);
         const later = flat(await bodyText(p)).slice(0, 600);
         api.seen(
@@ -7113,7 +7126,126 @@ async function s64(rig: Rig, w: World): Promise<void> {
         await shotAs(p, `after-${action.toLowerCase()}-8s`);
         api.check(true, `[${p.tag}] ${action} pressed once; what the page said is logged above`);
       }
-      api.seen('NOT PROVED here: 4553 passkey window (the preview build has no passkey)');
+      if (rig.build === 'preview')
+        api.seen(
+          'NOT PROVED here: 4553 passkey window (this run is the preview build: it has no passkey; run with --build normal)',
+        );
+    },
+  );
+}
+
+// ── S65 TRAIN E (orion 4659, everlee's last two): a LONG title on the item page and as a Sort quickly card; the first page with a 'Nothing to do' notice raised AFTER two questions ──
+async function s65(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S65',
+    'TRAIN E 4659: an item with a 120-character title (item page and Sort quickly card, 390 light); the first page with a notice raised after two questions (order and the Needs you number)',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      const p = w.phone;
+      const sha = (process.env.MW_SHA10 ?? 'unknownsha').slice(0, 10);
+      const shotAs = async (name: string): Promise<void> => {
+        const dir = join(process.env.MW_OUT ?? '.', 'pictures');
+        mkdirSync(dir, { recursive: true });
+        const file = join(dir, `${sha}-E-${name}-390.jpg`);
+        await p.page.screenshot({ path: file, type: 'jpeg', quality: 90 }).catch(() => undefined);
+        rig.log(`picture ${file}`);
+        api.picture(file);
+      };
+      const lead = await newFerret(rig, m, 'Titler', 'Wait for instructions.');
+      await sleep(15000);
+      const add = async (title: string, kind: string, ask: string, extra: string[] = []): Promise<void> => {
+        const r = await rig.fy(m, [
+          'agenda',
+          'add',
+          '--title',
+          title,
+          '--kind',
+          kind,
+          '--ask',
+          ask,
+          '--premise',
+          'made up for the walk',
+          '--context',
+          'nothing real, a made-up fact',
+          '--session',
+          lead,
+          ...extra,
+        ]);
+        rig.log(`agenda add "${title.slice(0, 40)}": exit ${String(r.code)} ${flat(r.out + r.err).slice(0, 140)}`);
+      };
+      const LONG =
+        'Should the made up walk team move the weekly planning meeting from Tuesday morning to Thursday afternoon because two people are away on Tuesday';
+      api.seen(`the long title has ${String(LONG.length)} characters`);
+      await add(LONG, 'choice', 'Which day is better for everyone?', [
+        '-o',
+        'Move it to Thursday',
+        '-o',
+        'Keep Tuesday',
+      ]);
+      await sleep(6000);
+      await go(p, m, 'agenda', 4500);
+      await dismissNotNow(p);
+      await p.page
+        .getByText(/^Inbox/u)
+        .first()
+        .click({ timeout: 3000 })
+        .catch(() => undefined);
+      await sleep(900);
+      // the row, then the item page
+      const row = p.page.getByText(/Should the made up walk team/u).first();
+      api.seen(`[390] the list row says: ${flat(await row.innerText().catch(() => '(no row)')).slice(0, 200)}`);
+      await shotAs('long-title-list');
+      await row.click({ timeout: 5000 }).catch(() => undefined);
+      await sleep(3000);
+      const h = flat(
+        await p.page
+          .locator('h1')
+          .first()
+          .innerText()
+          .catch(() => '(no h1)'),
+      );
+      const whole = h.includes('are away on Tuesday');
+      const betweenWords = / [A-Za-z]+…$|[a-z]…$/u.test(h) ? 'ends with an ellipsis' : 'no ellipsis';
+      api.seen(
+        `[390] item page title: "${h}" (${String(h.length)} chars): ${whole ? 'WHOLE' : 'cut'}; ${betweenWords}`,
+      );
+      await shotAs('long-title-item-page');
+      // Sort quickly: the card
+      await go(p, m, 'agenda', 4000);
+      await dismissNotNow(p);
+      const sort = p.page.locator('[data-sort-quickly]').first();
+      if ((await sort.count().catch(() => 0)) === 0) api.notSeen('[390] no Sort quickly button');
+      else {
+        await sort.click({ timeout: 4000 }).catch(() => undefined);
+        await sleep(2500);
+        const card = flat(await bodyText(p)).slice(0, 500);
+        api.seen(
+          `[390] the Sort quickly card: ${card}; title ${card.includes('are away on Tuesday') ? 'WHOLE' : card.includes('Should the made up walk team') ? 'cut or ends earlier' : 'a different card first'}`,
+        );
+        await shotAs('long-title-sort-card');
+        await p.page.keyboard.press('Escape').catch(() => undefined);
+        await sleep(700);
+      }
+      // the notice AFTER two questions
+      await add('Walk first question', 'question', 'What colour should the first walk badge be?');
+      await sleep(2500);
+      await add('Walk second question', 'question', 'What size should the second walk badge be?');
+      await sleep(2500);
+      await add('Walk late notice', 'info', 'Nothing to do: a made-up notice that only says things went well.');
+      await sleep(6000);
+      await go(p, m, '', 5000);
+      await dismissNotNow(p);
+      const first = flat(await bodyText(p));
+      api.seen(`[390] first page: ${first.slice(0, 700)}`);
+      const num = /Needs you\s*(\d+)/iu.exec(first)?.[1] ?? '(no number)';
+      const q1 = first.indexOf('Walk first question');
+      const q2 = first.indexOf('Walk second question');
+      const nt = first.indexOf('Walk late notice');
+      api.seen(
+        `[390] the number beside Needs you: ${num} (3 = the long item + 2 questions; 4 would count the notice); positions: first question ${String(q1)}, second ${String(q2)}, notice ${String(nt)} (questions above the notice: ${String(q1 >= 0 && q2 >= 0 && (nt < 0 || (q1 < nt && q2 < nt)))})`,
+      );
+      await shotAs('first-page-notice-after-questions');
     },
   );
 }
@@ -7162,6 +7294,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S47')) await s47(rig, w);
     if (only?.includes('S63')) await s63(rig, w);
     if (only?.includes('S64')) await s64(rig, w);
+    if (only?.includes('S65')) await s65(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
@@ -7207,6 +7340,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S47')) await s47(rig, w);
     if (only?.includes('S63')) await s63(rig, w);
     if (only?.includes('S64')) await s64(rig, w);
+    if (only?.includes('S65')) await s65(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
