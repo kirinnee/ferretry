@@ -133,8 +133,13 @@ export class AttemptStores {
     let names: readonly string[];
     try {
       names = await this.deps.state.list(AttemptsFile);
-    } catch {
-      this.deps.warn('the Mailbox could not list attempt files for purge cleanup');
+    } catch (error) {
+      // Said ONCE per cause: this pass runs at boot and every ten minutes, and a refusal that does not change is not news.
+      const cause = causeText(error);
+      if (!this.warned.has(`list\n${cause}`)) {
+        this.warned.add(`list\n${cause}`);
+        this.deps.warn(`the Mailbox could not list attempt files for purge cleanup: ${cause}`);
+      }
       return;
     }
     for (let at = 0; at < names.length; at += 1) {

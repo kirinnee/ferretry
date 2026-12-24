@@ -4,6 +4,7 @@ import { parseRouteKey } from '../contract/route.ts';
 import { privacyProblems } from './privacy.ts';
 import { delegateProblems } from './delegate.ts';
 import { publicDoorProblems } from './public-door.ts';
+import type { StrayKeys } from './unread-keys.ts';
 import type { SocketDescriptor } from '../contract/socket.ts';
 import type {
   AppActionDecl,
@@ -96,7 +97,7 @@ const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
  * The one declaration (§3.3). Keeps every literal (route keys, tool names, hook names) so the halves are typed
  * against it. Checks identity at load; the generator's `manifest-match` and the plugin-graph checks do the rest.
  */
-export function definePlugin<const M extends Manifest>(manifest: M): M {
+export function definePlugin<const M extends Manifest>(manifest: M & StrayKeys<M>): M {
   PluginIdSchema.parse(manifest.id);
   if (!SEMVER.test(manifest.version)) throw new TypeError(`plugin ${manifest.id}: version "${manifest.version}"`);
   if (manifest.api !== PLUGIN_API) throw new TypeError(`plugin ${manifest.id}: made for api ${manifest.api}`);

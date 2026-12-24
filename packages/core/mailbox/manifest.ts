@@ -47,8 +47,7 @@ export default definePlugin({
   ],
   needs: { ferrets: FerretsPort },
   provides: { mailbox: MailboxPort },
-  data: { publishes: [QueueChanged] },
-  state: [AttemptsFile],
+  data: { publishes: [QueueChanged], state: [AttemptsFile] },
   // The Mailbox offers the delivery-way slot and contributes the first way itself (the ferret's terminal, through Ferrets).
   hooks: {
     offers: [{ hook: MailboxHosts }, { hook: DeliveryWays }],

@@ -1,5 +1,6 @@
 /** `@ferretry/kernel/manifest` — the plugin SDK: `definePlugin`, the builders, and the halves' shapes (§3.3). */
 export * from './builders.ts';
+export * from './unread-keys.ts';
 export * from './call-headers.ts';
 export * from './endpoints.ts';
 export * from './held-reads.ts';
