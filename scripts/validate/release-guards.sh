@@ -114,7 +114,9 @@ release=.github/workflows/release.yaml
 cd_workflow=.github/workflows/cd.yaml
 preview=.github/workflows/pwa-pages-v5.yaml
 main_ref="github.ref == 'refs/heads/main'"
-preview_ref_guard="github.ref == 'refs/heads/rebuild/preview'"
+# THE TWO WAYS IN of the hosted app, and no third: a push to rebuild/preview, or a stable tag (a 'v' name with no '-', so never a release candidate).
+# Every job opens its `if` with exactly this text; the tag's major, its place on main and its public release are decided inside (pwa-app-gate.sh).
+preview_ref_guard="(github.ref == 'refs/heads/rebuild/preview' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-')))"
 try_app=.github/workflows/pwa-pages-try.yaml
 try_ref_guard="github.ref == 'refs/heads/rebuild/5.0-after' && github.event_name == 'workflow_dispatch'"
 feed_workflow=.github/workflows/model-feed.yaml
@@ -211,6 +213,47 @@ for workflow in "${workflows[@]}"; do
     | "\(.key)\t\(if ((.value.if // "") | tostring | contains($ref)) then "yes" else "no" end)"')
 done
 
+# 3b. A MERGE INTO MAIN DEPLOYS NOTHING. The version 4 hosted app and the hosted Worker are shared with 5.0, so what a push to main
+#     starts must hold no Cloudflare secret, no environment and no wrangler. GitHub's branch-pattern language is not parsed here: a
+#     workflow may be started by a push only if it is ci.yaml, or the push is tags only, or `branches` is a list of exact names (never
+#     `main`); a workflow_run workflow is release.yaml or refused. ci.yaml, release.yaml and the local workflows they call hold nothing above.
+ls .github/workflows/*.yml >/dev/null 2>&1 && fail ".github/workflows holds a *.yml file; every rule here reads *.yaml only (rename it)"
+for workflow in "${workflows[@]}"; do
+  triggers "${workflow}" | jq -e --arg ci ".github/workflows/ci.yaml" --arg release "${release}" --arg me "${workflow}" '
+    (if type == "string" then {(.): null} elif type == "array" then (map({(.): null}) | add // {}) else . end) as $t
+    | (($t | has("push") | not) or $me == $ci
+       or ($t.push | type == "object" and (has("branches") | not) and (has("branches-ignore") | not) and has("tags"))
+       or ($t.push | type == "object" and (has("branches-ignore") | not) and (.branches | type == "array") and (.branches | all(type == "string" and test("^[A-Za-z0-9._/-]+$") and . != "main"))))
+      and (($t | has("workflow_run") | not) or $me == $release)' >/dev/null ||
+    fail "${workflow}: a push or workflow_run may start only ci.yaml, release.yaml, a tags-only push, or a push on a list of exact branch names other than main (no pattern, no branches-ignore, no filter at all)"
+done
+declare -A reached=()
+reach() { # a workflow and every local workflow it calls
+  [[ -z ${reached[$1]:-} && -f $1 ]] || return 0
+  reached[$1]=1
+  local next
+  while IFS= read -r next; do reach "${next#./}"; done < <(json "$1" | jq -r '.jobs[]? | .uses // empty | select(startswith("./.github/workflows/"))')
+}
+reach .github/workflows/ci.yaml
+reach "${release}"
+for workflow in "${!reached[@]}"; do
+  json "${workflow}" | jq -e '[.. | strings | select(test("secrets\\.cloudflare|secrets\\[|tojson\\(\\s*secrets|^inherit$|wrangler"; "i"))] == [] and ([.. | objects | has("environment")] | any | not)' >/dev/null ||
+    fail "${workflow}: what a push to main starts (this file, or one it calls) reads a Cloudflare secret, uses an environment or runs wrangler"
+done
+# Every Pages deploy names its project, as a literal from this list (never a variable), and so does every --project-name. A run step is
+# read whole, its backslash-newline continuations joined: a step that holds `pages deploy` anywhere must hold a listed --project-name.
+# The version 4 project name `ferretry` is refused in every other place a project is named (project create/delete, an API path).
+pages_projects='ferretry-v5|ferretry-try|ferretry-feed'
+for workflow in "${workflows[@]}"; do
+  json "${workflow}" | jq -e --arg names "${pages_projects}" '
+    [.jobs[]?.steps[]? | (.run // "") | gsub("\\\\\n"; " ")] as $steps
+    | ("--project-name(=|\\s+)[\"\u0027]?(" + $names + ")[\"\u0027]?(\\s|$)") as $named
+    | ([$steps[] | select(test("pages\\s+deploy"))] | all(test($named)))
+      and ([$steps[] | scan("--project-name(?:=|\\s+)(\\S+)") | .[0] | gsub("[\"\u0027]"; "") | select(test("^(" + $names + ")$") | not)] == [])
+      and ([.. | strings | select(test("pages\\s+project\\s+(create|delete)\\s+[\"\u0027]?ferretry(?![\\w.-])|pages/projects/ferretry(?![\\w.-])|project_name\\s*==\\s*\"ferretry\"|projectName:\\s*[\"\u0027]?ferretry(?![\\w.-])"))] == [])' >/dev/null ||
+    fail "${workflow}: every step with \`pages deploy\` and every --project-name must name a literal Pages project from (${pages_projects//|/, }); never a variable, never \`ferretry\` itself (the version 4 app), in a deploy, a project create or an API path"
+done
+
 # 4e. The rolling preview
 if [[ -f ${rolling} ]]; then
   can_write='test("contents\": *\"write|secrets\\.|\"environment\"")'
@@ -249,8 +292,8 @@ fi
 
 # 4. The preview workflow
 if [[ -f ${preview} ]]; then
-  triggers "${preview}" | jq -e '.push.branches == ["rebuild/preview"] and ((.push | has("tags")) | not) and ((.push | has("paths")) | not)' >/dev/null ||
-    fail "${preview} must be triggered by pushes to rebuild/preview alone"
+  triggers "${preview}" | jq -e '.push.branches == ["rebuild/preview"] and .push.tags == ["v*.*.*"] and ((.push | has("paths")) | not)' >/dev/null ||
+    fail "${preview} must be triggered by pushes to rebuild/preview and to v*.*.* tags alone (its two ways in)"
   triggers "${preview}" | jq -e 'keys == ["push"]' >/dev/null ||
     fail "${preview} may be triggered only by a push (no workflow_dispatch: a dispatch would skip the never-backwards comparison)"
   # The guard must OPEN the `if`, and only `&&` may follow it: a correctly parenthesised guard followed by a top-level
@@ -281,6 +324,39 @@ if [[ -f ${preview} ]]; then
                   and ($r | contains("exit 1")))]
            | length > 0)' >/dev/null ||
     fail "${preview}: the deploy job must, before wrangler pages deploy, read the run branch head with git ls-remote --exit-code --heads, refuse (exit 1) unless it equals GITHUB_SHA (an older commit must not publish after a newer one)"
+  # A RELEASE RUN'S DEPLOY MUST REFUSE A MOVED TAG the way it refuses a moved branch: a step before the upload reads the tag from the remote
+  # (git ls-remote --exit-code --tags, peeled form too), compares it with GITHUB_SHA and exits 1 when they differ; the branch check is for a
+  # branch ref only, so a tag run does not read a head that does not exist.
+  json "${preview}" | jq -e '
+    .jobs.deploy.steps as $steps
+    | ([$steps | to_entries[] | select((.value.run // "") | contains("wrangler pages deploy")) | .key] | first) as $deploy_at
+    | $deploy_at != null
+      and ([$steps | to_entries[]
+            | select(.key < $deploy_at)
+            | select((.value.if // "") == "github.ref_type == '"'"'tag'"'"'"
+                and ((.value.run // "") as $r
+                  | ($r | contains("git ls-remote --exit-code --tags"))
+                  and ($r | contains("refs/tags/${TAG}^{}"))
+                  and ($r | contains("!= \"${GITHUB_SHA}\""))
+                  and ($r | contains("exit 1"))))] | length > 0)
+      and ([$steps | to_entries[] | select((.value.run // "") | contains("git ls-remote --exit-code --heads")) | .value.if // ""] | all(. == "github.ref_type != '"'"'tag'"'"'"))' >/dev/null ||
+    fail "${preview}: the deploy job must refuse a moved release tag before wrangler pages deploy (git ls-remote --exit-code --tags, compared with GITHUB_SHA, exit 1), and read a branch head only when the ref is not a tag"
+  # A RELEASE MUST BE PUBLIC FIRST: `deploy` needs the read-only `wait-release` job, which holds no secret, runs only for a release and runs
+  # pwa-release-public.sh; and the rolling build's two jobs run for the preview alone, never for a tag.
+  json "${preview}" | jq -e '
+    (.jobs.deploy.needs | index("wait-release") != null)
+    and (.jobs["wait-release"] | (.if | contains("needs.gate.outputs.mode == '"'"'release'"'"'"))
+        and ((tostring | contains("secrets.")) | not) and (has("environment") | not)
+        and ([.steps[]?.run // ""] | any(contains("./scripts/ci/pwa-release-public.sh"))))
+    and ([.jobs["public-build"].if, .jobs["publish-build"].if] | all(contains("needs.gate.outputs.mode == '"'"'preview'"'"'")))
+    and (.jobs.gate.steps | map(select(.run == "./scripts/ci/pwa-app-gate.sh")) | length == 1)' >/dev/null ||
+    fail "${preview}: deploy must need wait-release (no secret, no environment, runs pwa-release-public.sh for a release only), public-build and publish-build must run for the preview way alone, and the gate must run pwa-app-gate.sh"
+  # NO GROUP AROUND A WAITING RUN: the workflow has no top-level concurrency (a release run waits up to ~85 minutes for its release); only
+  # the `deploy` job holds the group.
+  json "${preview}" | jq -e 'has("concurrency") | not' >/dev/null ||
+    fail "${preview}: no workflow-level concurrency (a run that waits for a release would hold every preview push behind it); the group is on the deploy job"
+  json "${preview}" | jq -e '.jobs.deploy.concurrency == {"group": "pwa-pages-v5", "cancel-in-progress": false}' >/dev/null ||
+    fail "${preview}: the deploy job must hold the pwa-pages-v5 group, never cancelled"
   # THE PROJECT -> VERIFY -> DEPLOY CHAIN IS THE AUTHORITY ON "NEVER BACKWARDS". GitHub can re-run `deploy` alone on a
   # stale gate result, so BEFORE the upload (1) the `project` job, which holds the Cloudflare token and has no checkout
   # (no `./scripts/`), reads the project's production deployment from the Pages API (canonical_deployment) and hands
@@ -587,7 +663,7 @@ forbidden_run_re='(^|[^A-Za-z0-9_./-])(nix|bun|bunx|npx|npm\s+(-\S+\s+)*(exec|x)
 #   forbidden_exec_re: a token job runs nothing it did not install: no `bash`, `sh`, `dash`, `zsh`, `ksh`, `source`, `.` or
 #           `node` on a file (`env` in front changes nothing, a path to the shell neither). `node -p` / `node -e` (inline
 #           code, as the install's version check) are the only `node` it may use.
-pages_workflows=(.github/workflows/pwa-pages.yaml "${preview}" "${try_app}")
+pages_workflows=("${preview}" "${try_app}")
 worker_workflows=(.github/workflows/relay-hosted.yaml .github/workflows/link-store-hosted.yaml)
 command_start="(^|[\n;&|(])[[:space:]]*(env[[:space:]]+(-[^[:space:]]+[[:space:]]+)*)?"
 wrangler_use_re="(^|[\n;&|(])[[:space:]]*(node[[:space:]]+)?[\"']?([^[:space:]\"';&|()]*/)?(wrangler(\\.js)?|cli\\.js)[\"']?[[:space:]]"
