@@ -377,6 +377,13 @@ await sleep(20_000);
 hold('P3 forward on new');
 items = agendaState('P3 FORWARD on the NEW build');
 await dumpState('P3 FORWARD');
+// what an OLD-rules ferret reads on the new build (no restart): the old commands
+const someId = idOf(items, 'Jar order form');
+for (const args of [['agenda', 'patch', someId], ['agenda', 'answer', someId, 'MK-oldrule text']]) { const r = fy(TREE, [...args, '--session', ferrets.c1 as string]); out('  OLD COMMAND ' + args.slice(0, 2).join(' ') + ' -> exit ' + r.code + ' ' + j(r.out + r.err, 400)); }
+const sh = fy(TREE, ['agenda', 'show', someId, '--yaml', '--session', ferrets.c1 as string]); const f = join(process.env.UT_ROOT as string, 'form.yaml'); writeFileSync(f, sh.out);
+const pt = fy(TREE, ['agenda', 'put', someId, '--file', f, '--session', ferrets.c1 as string]); out('  put the item back unchanged -> exit ' + pt.code + ' ' + j(pt.out + pt.err, 300));
+await sleep(5000);
+items = agendaState('P3b after the put');
 await answer(idOf(items, 'Review the jar page'), ferrets.c3 as string, ['--good', '--note', 'MK-review looks good'], 'MK-review', 'review (new build, forward)');
 await answer(idOf(items, 'Jar order form'), ferrets.c1 as string, ['--answer', 'MK-form size=small'], 'MK-form', 'form (new build, forward)');
 await answer(idOf(items, 'Prices changed'), ferrets.c2 as string, ['--note', 'MK-info seen'], 'MK-info', 'info (new build, forward)');
@@ -390,13 +397,7 @@ writeFileSync(lf, 'maxMinersPerRun: 8\n'); await sleep(12_000);
 hold('P3 second change waiting');
 const dc = fy(TREE, ['config', 'discard', 'lessons.yaml']); out('  DISCARD the waiting change -> exit ' + dc.code + ' ' + j(dc.out + dc.err, 300));
 await sleep(5000); hold('P3 after discard'); const dc2 = fy(TREE, ['config', 'discard', 'lessons.yaml']); out('  second discard -> exit ' + dc2.code + ' ' + j(dc2.out + dc2.err, 200));
-// what an OLD-rules ferret reads on the new build (no restart): the old commands
-const someId = items[0]?.id ?? '';
-for (const args of [['agenda', 'patch', someId], ['agenda', 'answer', someId, 'MK-oldrule text']]) { const r = fy(TREE, [...args, '--session', ferrets.c1 as string]); out('  OLD COMMAND ' + args.slice(0, 2).join(' ') + ' -> exit ' + r.code + ' ' + j(r.out + r.err, 400)); }
-const sh = fy(TREE, ['agenda', 'show', someId, '--yaml', '--session', ferrets.m1 as string]); const f = join(process.env.UT_ROOT as string, 'form.yaml'); writeFileSync(f, sh.out);
-const pt = fy(TREE, ['agenda', 'put', someId, '--file', f, '--session', ferrets.m1 as string]); out('  put the item back unchanged -> exit ' + pt.code + ' ' + j(pt.out + pt.err, 300));
-await sleep(5000);
-items = agendaState('P3b after the put');
+
 for (const who of ['c1', 'x1', 'm1']) { const rr = fy(TREE, ['restart', ferrets[who] as string]); out('  Restart CLI ' + who + ' -> ' + rr.code + ' ' + j(rr.out + rr.err, 100)); }
 await sleep(40_000);
 items = agendaState('P4 after Restart CLI of c1, x1, m1');
