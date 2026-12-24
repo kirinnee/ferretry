@@ -296,7 +296,7 @@ export function DaemonSettingsPage({
             <h2 className="fy-settings-title">{choice.tab.label}</h2>
             <SettingsLines paired={paired} away={away} back={back} retry={() => runtime.retryReads()} />
             <PanelTitleContext.Provider value={choice.tab.label}>
-              <PluginView key={back.round} {...settingsViewOf(daemon, choice.tab)} />
+              {choice.tab.plugin === 'layouts' ? null : <PluginView key={back.round} {...settingsViewOf(daemon, choice.tab)} />}
             </PanelTitleContext.Provider>
           </section>
         )}
