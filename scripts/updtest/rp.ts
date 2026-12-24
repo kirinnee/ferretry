@@ -731,8 +731,8 @@ if (ROWS.includes('h4726')) {
   const clean = (s: string): string => s.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/\x1b\][^\x07]*\x07/g, '').replace(/\r/g, '').replace(/\s+/g, ' ').trim();
   const sec = fy(TREE, ['secret', 'set', 'H_SECRET'], 'made-up-secret-value-1');
   const mkLogin = (id: string): string => { const r = fy(TREE, ['login', 'add', 'claude-code', '--id', id, '--preset', 'custom-gateway', '--no-sign-in', '--yes', '--env', 'ANTHROPIC_AUTH_TOKEN=${secret:H_SECRET}', '--env', `ANTHROPIC_BASE_URL=http://127.0.0.1:1/x-${id}`]); return `${id} -> ${r.code} ${r.code === 0 ? '' : (r.out + r.err).replace(/\s+/g, ' ').slice(0, 260)}`; };
-  out(`  setup: secret ${sec.code}; logins ${['L-a', 'L-b', 'L-c', 'L-d', 'L-e', 'L-f'].map(mkLogin).join(', ')}`);
-  for (const n of ['spare1', 'spare2', 'spare3', 'spare4', 'spare5']) { const ra = fy(TREE, ['runtime', 'add', n, '--login', 'L-a', '--profile', 'ferretry-claude', '--yes', '--add-another']); out(`  runtime add ${n}: ${ra.code} ${ra.code === 0 ? '' : (ra.out + ra.err).replace(/\s+/g, ' ').slice(0, 220)}`); }
+  out(`  setup: secret ${sec.code}; logins ${['l-a', 'l-b', 'l-c', 'l-d', 'l-e', 'l-f'].map(mkLogin).join(', ')}`);
+  for (const n of ['spare1', 'spare2', 'spare3', 'spare4', 'spare5']) { const ra = fy(TREE, ['runtime', 'add', n, '--login', 'l-a', '--profile', 'ferretry-claude', '--yes', '--add-another']); out(`  runtime add ${n}: ${ra.code} ${ra.code === 0 ? '' : (ra.out + ra.err).replace(/\s+/g, ' ').slice(0, 220)}`); }
   await call('POST', '/v1/config/confirm', {}).catch(() => undefined);
   const has = (kind: 'runtime' | 'login', name: string): boolean => new RegExp(`(^|\\s)${name}(\\s|$)`, 'm').test(fy(TREE, [kind, 'ls']).out);
   const hashTree = (): string => Bun.spawnSync(['bash', '-c', `cd ${HOME} && find config -type f 2>/dev/null | sort | xargs sha256sum 2>/dev/null | sha256sum | cut -c1-12`], { stdout: 'pipe' }).stdout.toString().trim();
@@ -765,9 +765,9 @@ if (ROWS.includes('h4726')) {
   // 2) fy login rm
   out('\n  --- fy login rm <id>  (Logins)');
   h0 = hashTree();
-  r = await atPty(['login', 'rm', 'L-d'], /\[y\/N\]|Type "|\(y\/n\)|confirm/i, 'n'); line('at a terminal, answer n', r, `L-d still there: ${has('login', 'L-d')}; config hash same: ${hashTree() === h0}; `);
-  r = await piped(['login', 'rm', 'L-e']); line('stdout piped, stdin /dev/null', r, `L-e still there: ${has('login', 'L-e')}; `);
-  r = await atPty(['login', 'rm', 'L-f'], /\[y\/N\]|Type "|\(y\/n\)|confirm/i, 'y'); line('at a terminal, answer y', r, `L-f gone: ${!has('login', 'L-f')}; `);
+  r = await atPty(['login', 'rm', 'l-d'], /\[y\/N\]|Type "|\(y\/n\)|confirm/i, 'n'); line('at a terminal, answer n', r, `l-d still there: ${has('login', 'l-d')}; config hash same: ${hashTree() === h0}; `);
+  r = await piped(['login', 'rm', 'l-e']); line('stdout piped, stdin /dev/null', r, `l-e still there: ${has('login', 'l-e')}; `);
+  r = await atPty(['login', 'rm', 'l-f'], /\[y\/N\]|Type "|\(y\/n\)|confirm/i, 'y'); line('at a terminal, answer y', r, `l-f gone: ${!has('login', 'l-f')}; `);
   // 3) fy secret set (hidden)
   out('\n  --- fy secret set MADE_UP  (Vault; the value is hidden)');
   r = await atPty(['secret', 'set', 'H_HIDDEN'], /value|secret|paste|enter/i, 'made-up-typed-value-9'); line('at a terminal, a value typed', r, `value visible on the screen: ${r.screen.includes('made-up-typed-value-9')}; secret listed: ${/H_HIDDEN/.test(fy(TREE, ['secret', 'ls']).out)}; `);
@@ -791,9 +791,9 @@ if (ROWS.includes('h4726')) {
     out(`  [inside ferret: ${cmd}] ${existsSync(f) ? clean(readFileSync(f, 'utf8')).slice(0, 360) : '(no output file: the ferret did not run it)'}`);
   };
   await inside('a', 'fy runtime rm spare4');
-  await inside('b', 'fy login rm L-c');
+  await inside('b', 'fy login rm l-c');
   await inside('c', 'fy agenda clear --agents');
-  out(`  after those: spare4 still there ${has('runtime', 'spare4')}; L-c still there ${has('login', 'L-c')}; open asks: ${fy(TREE, ['agenda', 'open']).out.replace(/\s+/g, ' ').slice(0, 120)}`);
+  out(`  after those: spare4 still there ${has('runtime', 'spare4')}; l-c still there ${has('login', 'l-c')}; open asks: ${fy(TREE, ['agenda', 'open']).out.replace(/\s+/g, ' ').slice(0, 120)}`);
   void ak;
 }
 
