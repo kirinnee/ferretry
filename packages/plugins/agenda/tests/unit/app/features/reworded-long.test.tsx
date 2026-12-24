@@ -167,6 +167,30 @@ describe('a LONG form keeps what was typed or picked for a reworded question', (
   });
 });
 
+describe('a LONG form, page OPEN: the words typed for a reworded question never stand bare under the new one', () => {
+  const treeFields: readonly FormField[] = [{ id: 'tree', type: 'text', label: 'The tree' }];
+  const tree = (title: string, body: string) => [section('tree', title, body)];
+
+  it('the TITLE turned round: the old question is named over his words', async () => {
+    const day = await daemonKey();
+    keep(`${day}/A9/item/1`, entryFor(treeFields, { tree: 'yes, cut it down' }, tree('Cut the tree down?', 'The old tree.')));
+    const root = await open(longRound('open', treeFields, tree('Keep the tree?', 'The old tree.')));
+    const wrote = root.querySelector('[data-section="tree"] [data-item-wrote]')?.textContent ?? '';
+    expect(wrote).toContain('You wrote, for “Cut the tree down?”:');
+    expect(wrote).toContain('yes, cut it down');
+    expect(wrote).not.toContain('You wrote:yes');
+  });
+
+  it('only the BODY turned round (same title): it says typed for an earlier wording of that title', async () => {
+    const day = await daemonKey();
+    keep(`${day}/A9/item/1`, entryFor(treeFields, { tree: 'yes, cut it down' }, tree('The old tree', 'Shall I cut it down?')));
+    const root = await open(longRound('open', treeFields, tree('The old tree', 'Shall I keep it standing?')));
+    const wrote = root.querySelector('[data-section="tree"] [data-item-wrote]')?.textContent ?? '';
+    expect(wrote).toContain('Typed for an earlier wording of “The old tree”:');
+    expect(wrote).toContain('yes, cut it down');
+  });
+});
+
 describe('a page that closed shows what was left by a reworded question, and an earlier round is one block with one Remove', () => {
   it('a short form reworded while open, then answered elsewhere: the left words show under the old question; a question taken out says so', async () => {
     const day = await daemonKey();
