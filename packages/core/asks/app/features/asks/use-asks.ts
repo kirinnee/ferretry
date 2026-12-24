@@ -3,7 +3,7 @@
  * again whenever Asks says an ask changed (`AsksChangedV2`), and again after each answer. Holds nothing of its own beyond the
  * last read.
  */
-import { isStepUpRefusal } from '@ferretry/app/ui';
+import { answersRefused, isStepUpRefusal, useChangeAuthority } from '@ferretry/app/ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AsksChangedV2 } from '../../../contract/v2/index.ts';
 import { type AllBoards, type AsksClient, answerAsk, reasonOf } from './asks-api.ts';
@@ -23,10 +23,13 @@ export interface AsksView {
   readonly refresh: (loud: boolean) => void;
   /** Send one answer (no response: the bare Done of a task that asks nothing); resolves once it landed and the list is re-read, rejects with the daemon's sentence. */
   readonly answer: (ask: WaitingAsk, response: AgendaResponse | undefined) => Promise<void>;
+  /** This device reads and chats but answers nothing (it holds no right to change the machine): the cards draw one line, no answer controls. */
+  readonly limited: boolean;
 }
 
 export function useAsks(client: AsksClient, load: (quiet: boolean) => Promise<AllBoards>): AsksView {
   const [read, setRead] = useState<AsksRead>({ status: 'loading' });
+  const limited = answersRefused(useChangeAuthority(client));
   const generation = useRef(0);
   const loadRef = useRef(load);
   loadRef.current = load;
@@ -58,5 +61,5 @@ export function useAsks(client: AsksClient, load: (quiet: boolean) => Promise<Al
     [client, refresh],
   );
 
-  return { read, refresh, answer };
+  return { read, refresh, answer, limited };
 }

@@ -153,3 +153,32 @@ export function useChangeAuthority(client: Pick<PluginClient, 'call'>): ChangeAu
   }, [client, cached]);
   return fromCache === null ? own : changeAuthorityFrom(fromCache);
 }
+
+/**
+ * The one line a LIMITED device (one that holds no right to change the machine) reads where the answer buttons would stand. A limited
+ * device reads and chats; it never answers, puts off, dismisses, stops or resumes, and the daemon refuses those acts with the same words.
+ */
+export const LIMITED_DEVICE_LINE = 'This device can read and chat. Answer on another one.';
+
+/**
+ * Whether the answer buttons are NOT drawn: only when the authority was READ and says `refused`. Still loading (`null`), unreadable and a
+ * passkey-to-come (`step-up`) draw the buttons as before, and a refusal then says the daemon's own words: no sentence about the owner's
+ * decisions is put on screen on the strength of no answer.
+ */
+export const answersRefused = (authority: ChangeAuthority | null): boolean => authority?.kind === 'refused';
+
+/**
+ * The same authority for a machine named by its daemon id, for a half that holds no client of its own (the Board draws its Approve from a
+ * store). Inside an app shell it is a thin read of the shell's one per-daemon grants cache; outside one, or with no daemon, `null`
+ * (unknown: the buttons stay as before).
+ */
+export function useDaemonChangeAuthority(daemon: string | undefined): ChangeAuthority | null {
+  const runtime = useOptionalShell()?.runtime;
+  const cached = runtime !== undefined && daemon !== undefined;
+  const read = useCallback(
+    () => (runtime === undefined || daemon === undefined ? null : runtime.authority(daemon, 'fleet', 'configure')),
+    [runtime, daemon],
+  );
+  const authority = useSyncExternalStore(cached ? runtime.subscribe : noSubscription, read, read);
+  return authority === null ? null : changeAuthorityFrom(authority);
+}

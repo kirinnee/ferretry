@@ -200,6 +200,31 @@ describe('Decisions', () => {
     expect(world.asked.some(each => each.route === 'POST /v1/agendas/:id/answer')).toBe(false);
   });
 
+  it('draws no answer on a decision of a LIMITED device: one line stands where the buttons were; a full device keeps them', async () => {
+    const grants = (configure: boolean) => ({
+      capabilities: [
+        { capability: 'fleet', configure, configureRefusal: configure ? 'granted' : 'device-not-granted' },
+      ],
+    });
+    for (const [configure, buttons] of [
+      [false, 0],
+      [true, 2],
+    ] as const) {
+      const world = topicWorld();
+      world.topic = topicRead({ agendas: [summary(2)] });
+      world.agendas = { A2: openAgenda(2) };
+      world.grants = grants(configure);
+      const root = await draw(world, { tab: 'decisions' });
+      const item = root.querySelector('[data-agenda="A2"]') as HTMLElement;
+      expect(item.querySelectorAll('.fy-topic__answers button').length === 0).toBe(buttons === 0);
+      expect(item.querySelector('[data-ask-limited]')?.textContent ?? null).toBe(
+        configure ? null : 'This device can read and chat. Answer on another one.',
+      );
+      await mounted?.unmount();
+      mounted = null;
+    }
+  });
+
   it('never sends Change on the Board’s plan question from a row: it says Change needs words and links the item; other raisers keep their answers', async () => {
     const world = topicWorld();
     world.topic = topicRead({ agendas: [summary(2), summary(3)] });

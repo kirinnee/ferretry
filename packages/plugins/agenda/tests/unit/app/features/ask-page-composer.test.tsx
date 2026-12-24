@@ -19,6 +19,9 @@ import { waitFor } from '../../../support/app/learning-dom.ts';
 
 ensureDom();
 
+/** One frozen reading, as the shell's grants cache hands one back: a stub that made a new object per read would never settle. */
+const UNKNOWN_AUTHORITY = Object.freeze({ kind: 'unknown' });
+
 interface Box {
   draft: string;
   /** A file or a place stands in the box beside the words. */
@@ -87,6 +90,7 @@ const open = async (
       ],
       uiHidden: () => false,
       appHook: () => undefined,
+      authority: () => UNKNOWN_AUTHORITY,
       subscribe: () => () => undefined,
       version: () => 0,
       titleOf: (plugin: string) => plugin,
