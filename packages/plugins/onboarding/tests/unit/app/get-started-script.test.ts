@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { stampGetStarted } from '@ferretry/std';
+import { NIX_UPDATE_SCRIPT_COMMIT, nixBackToCopy, nixUpdateWithCopy, stampGetStarted } from '@ferretry/std';
 import '../support/dom.ts';
 
 // Boots the page's own script in a DOM; `../support/dom.ts` is happy-dom.
@@ -165,14 +165,16 @@ describe('the stamped page', () => {
     );
     expect(hrefs).toContain('https://github.com/kirinnee/ferretry/tree/rebuild/preview');
     expect(preview).not.toContain('Updates with <code>fy update</code>');
-    expect(preview).toContain('nix profile rollback');
+    expect(preview).not.toContain('nix profile rollback');
     expect(preview).not.toContain('%FY_');
     // A release build keeps main and its own note.
     const release = [...page.matchAll(/href="([^"]*)"/gu)].map(match => match[1] ?? '');
     expect(release).toContain('https://github.com/kirinnee/ferretry/blob/main/INSTALLATION.md');
-    expect(page).toContain('Updates with fy update, no config to edit.');
+    expect(page).toContain('Updates with <code>fy update</code>, no config to edit.');
   });
 
+  const decode = (text: string): string =>
+    text.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
   /** GitHub's anchor for a heading: lower case, punctuation dropped, spaces to hyphens. */
   const slug = (heading: string): string =>
     heading
@@ -207,17 +209,91 @@ describe('the stamped page', () => {
     expect(page).toContain('blob/main/INSTALLATION.md"');
   });
 
-  it('tells a preview Nix reader the measured way to update and to go back, and nothing about fy update', () => {
+  it('tells a preview Nix reader to copy the folder first, gives THE update line, links the section, promises no rollback', () => {
     const preview = stampGetStarted(source, '5.0.0', undefined);
-    const note = /<p class="note">(To take a newer build[^<]*)<\/p>/u.exec(preview)?.[1] ?? '';
-    expect(note).toContain('nix profile upgrade --refresh v5, then fy daemon restart');
-    expect(note).toContain('nix profile rollback, then fy daemon restart');
-    expect(note).not.toContain('install line again');
-    expect(note).not.toContain('fy update');
-    // The entry name in the note is the attribute of the install line.
+    const note = /<p class="note">(Before you take a newer build[\s\S]*?)<\/p>/u.exec(preview)?.[1] ?? '';
+    expect(note).not.toBe('');
+    expect(note).toContain('copy your Ferretry folder');
+    expect(note).toContain('an older build can refuse a database that a newer one has changed');
+    expect(note).not.toContain('cannot read files');
+    // The entry name is the attribute of the install line.
     const entry = /nix profile install \S+#(\w+)/u.exec(commands(preview).join('\n'))?.[1] ?? '';
     expect(entry).not.toBe('');
-    expect(note).toContain(`--refresh ${entry},`);
+    const line = decode(/<code>([\s\S]*?)<\/code>/u.exec(note)?.[1] ?? '');
+    expect(line).toBe(nixUpdateWithCopy(entry));
+    expect(line.endsWith(` update ${entry}`)).toBe(true);
+    const prose = note.replace(/<code>[\s\S]*?<\/code>/u, '');
+    expect(prose).not.toMatch(/rollback/iu);
+    expect(prose).not.toMatch(/go back, run/iu);
+    expect(prose).not.toContain('install line again');
+    expect(prose).not.toContain('fy update');
+    expect(note.split('. ').length).toBeLessThanOrEqual(3);
+    // The link goes to the preview branch and its anchor stands as a heading in docs/updating.md.
+    const link = /<a href="([^"]+)">Going back to an older build<\/a>/u.exec(note)?.[1] ?? '';
+    expect(link).toStartWith('https://github.com/kirinnee/ferretry/blob/rebuild/preview/docs/updating.md#');
+    const anchor = link.split('#')[1] ?? '';
+    const docLines = readFileSync(join(pluginDir, '../../../docs/updating.md'), 'utf8').split('\n');
+    const headings = docLines.filter(l => /^#{2,4} /u.test(l)).map(l => slug(l.replace(/^#+ /u, '')));
+    expect(headings).toContain(anchor); // a renamed heading turns this red
+    // The doc shows the SAME line.
+    expect(docLines).toContain(nixUpdateWithCopy(entry));
+    expect(docLines).toContain(nixBackToCopy(entry));
+    for (const sentence of [
+      'It asks nothing. Ferrets go on running; Ferretry itself is away for some seconds. It first gets the new version, then stops, copies and starts. Nothing new = nothing stopped.',
+      'It says what will happen and waits for Enter. It ends the running ferrets. What you did since the copy is kept in a folder beside it, called …-newer-…. Nothing is deleted: the copies take disk space until you delete them.',
+      'The last line begins with a green tick when it worked and with a red cross when it did not, and says what is true now. If you see neither, it was cut off: run `fy daemon status`, and if Ferretry is off, `fy daemon restart`. Then run the line again.',
+      '- `nix-collect-garbage -d` removes the older versions, and with them the way back; the line then says so.',
+      '- If the computer loses power in the second in which the folders are renamed, Ferretry starts empty. Your data is safe: run the back line again.',
+      'Your folder is somewhere else: run `export FY_HOME=<that folder>` first.',
+      'Linux only. On a Mac the script refuses.',
+    ])
+      expect(docLines).toContain(sentence);
+    // No marker, no stand-in sentence left in the public document.
+    const doc = docLines.join('\n');
+    expect(doc).not.toContain('going-back-lines');
+    expect(doc).not.toContain('Tested commands for this do not stand here yet');
+    expect(doc).not.toContain('"NOT done"');
+  });
+
+  it('accepts only a safe profile entry name in the update line', () => {
+    for (const ok of ['v5', 'ferretry-1', 'a.b_c']) {
+      expect(nixUpdateWithCopy(ok)).toEndWith(` update ${ok}`);
+      expect(nixBackToCopy(ok)).toEndWith(` back ${ok}`);
+    }
+    for (const bad of [
+      '',
+      'v5; rm -rf ~',
+      'a b',
+      '$(x)',
+      'v5\n',
+      "v5'",
+      'a&b',
+      'a|b',
+      '`x`',
+      '-v5',
+      '--impure',
+      '.v5',
+      '.',
+      '-',
+    ]) {
+      expect(() => nixUpdateWithCopy(bad)).toThrow();
+      expect(() => nixBackToCopy(bad)).toThrow();
+    }
+  });
+
+  it('names the script by one commit of exactly 40 hex characters, on the repository the file already uses', () => {
+    expect(NIX_UPDATE_SCRIPT_COMMIT).toMatch(/^[0-9a-f]{40}$/u);
+    for (const line of [nixUpdateWithCopy('v5'), nixBackToCopy('v5')]) {
+      expect(line).toContain(
+        `https://raw.githubusercontent.com/kirinnee/ferretry/${NIX_UPDATE_SCRIPT_COMMIT}/scripts/release/nix-update.sh`,
+      );
+      expect(line).toStartWith('bash <(curl -fsSL --connect-timeout 30 --max-time 60 ');
+    }
+  });
+
+  it('keeps the release note as it was', () => {
+    expect(page).toContain('Updates with <code>fy update</code>, no config to edit.');
+    expect(page).not.toContain('copy your Ferretry folder');
   });
 
   it('keeps the plain flake and the default package in a release build', () => {

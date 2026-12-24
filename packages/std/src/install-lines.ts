@@ -60,11 +60,56 @@ const installationUrl = (tag: string | undefined): string =>
 const optionsLead = (tag: string | undefined): string =>
   releaseVersionOfTag(tag) === undefined ? "The preview's options are in" : 'Every option is in';
 
-/** What the Nix tab says about updating: true for the line that is shown (docs/updating.md, "the rolling preview"). */
+/** The section of docs/updating.md a preview reader is sent to; its heading is "Going back to an older build". */
+const GOING_BACK_ANCHOR = 'going-back-to-an-older-build';
+
+/**
+ * The commit of `scripts/release/nix-update.sh` that both lines below run: 40 lower-case hex characters, so the line runs
+ * exactly the script that was walked and never a later one.
+ *
+ * It is the one place that names the commit.
+ */
+export const NIX_UPDATE_SCRIPT_COMMIT = 'f63dbd4802df62ddb37db2d3b1f644c2134e5621';
+
+/** The script's address at that commit, on the repository the other lines of this file already name. */
+const nixUpdateScript = (): string =>
+  `https://raw.githubusercontent.com/kirinnee/ferretry/${NIX_UPDATE_SCRIPT_COMMIT}/scripts/release/nix-update.sh`;
+
+/** `entry` is the name of the profile entry on the machine (`v5`, or whatever it has). It lands in a line people paste into a shell. */
+const checkedEntry = (entry: string): string => {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(entry))
+    throw new Error(
+      'a profile entry name begins with a letter or digit and holds only letters, digits, dot, underscore and hyphen',
+    );
+  return entry;
+};
+
+const nixScriptLine = (verb: 'update' | 'back', entry: string): string =>
+  `bash <(curl -fsSL --connect-timeout 30 --max-time 60 ${nixUpdateScript()}) ${verb} ${checkedEntry(entry)}`;
+
+/**
+ * THE ONE LINE that updates a Nix profile entry with a copy of the Ferretry folder first. The page note and
+ * docs/updating.md both show exactly this string, and a test holds the two equal, so a later change is this string and
+ * the doc line. The entry name must begin with a letter or digit (a leading dash would be an option) and hold only
+ * letters, digits, dot, underscore and hyphen; anything else throws.
+ */
+export const nixUpdateWithCopy = (entry: string): string => nixScriptLine('update', entry);
+
+/** The line that goes back to the copy the update made: the same script, the same entry check. docs/updating.md shows it. */
+export const nixBackToCopy = (entry: string): string => nixScriptLine('back', entry);
+
+const htmlText = (text: string): string =>
+  text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+
+/**
+ * What the Nix tab says about updating: true for the line that is shown (docs/updating.md, "the rolling preview").
+ * A newer build may change the files in the Ferretry folder, and an older build can refuse a database that a newer one has changed,
+ * so the note promises no way back by rolling the programs back: it asks for a copy of the folder first, gives the one line and links the section.
+ */
 const nixNote = (tag: string | undefined): string =>
   releaseVersionOfTag(tag) === undefined
-    ? `To take a newer build, run nix profile upgrade --refresh ${nixPackage(tag)}, then fy daemon restart. To go back, run nix profile rollback, then fy daemon restart.`
-    : 'Updates with fy update, no config to edit.';
+    ? `Before you take a newer build, copy your Ferretry folder: an older build can refuse a database that a newer one has changed. This line stops the daemon, makes the copy, updates and restarts the daemon: <code>${htmlText(nixUpdateWithCopy(nixPackage(tag)))}</code> <a href="https://github.com/kirinnee/ferretry/blob/rebuild/preview/docs/updating.md#${GOING_BACK_ANCHOR}">Going back to an older build</a>.`
+    : 'Updates with <code>fy update</code>, no config to edit.';
 
 /** The lines the static get-started page stamps in. */
 const getStartedInstallLines = (
