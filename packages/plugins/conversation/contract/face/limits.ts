@@ -10,6 +10,8 @@ export const FACE_LIMITS = {
   /** One drawing the face hands the drawer: bytes of HTML, and elements in it. */
   drawingBytes: 256 * 1024,
   drawingElements: 2_000,
+  /** Of one tag. An SVG shape with everything it can have has about thirty. */
+  attributes: 64,
   /** At most this many drawings a second reach the screen; the rest are dropped. */
   drawingsPerSecond: 60,
   /** At most this many `world` messages a second go to the face. */

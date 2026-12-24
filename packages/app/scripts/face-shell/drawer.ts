@@ -7,6 +7,7 @@
  */
 import { FACE_CSS_VALUE_CHARACTERS, FACE_LIMITS } from '../../src/fy-render/bounds.ts';
 import { pixelsOf } from './picture.ts';
+import { crowded } from './tags.ts';
 import { beforeLayout, tooHeavy } from './weight.ts';
 import { cleanDeclarations, cleanSheet, type Names, settle } from './css.ts';
 import { attributeValue, elementAllowed, REFERENCES } from './list.ts';
@@ -172,6 +173,8 @@ export const createDrawer = (root: HTMLElement): Drawer => {
     draw: (html, css) => {
       if (html.length + css.length > FACE_LIMITS.drawingBytes) throw new DrawingRefused('the drawing is too large');
       if (tooManyTags(html)) throw new DrawingRefused(MANY);
+      if (crowded(html, FACE_LIMITS.attributes))
+        throw new DrawingRefused(`a tag of more than ${FACE_LIMITS.attributes} attributes, or a quote that is not closed`);
       show(html, css);
       const why = tooHeavy(root, dressed.sheet);
       if (why !== null) {

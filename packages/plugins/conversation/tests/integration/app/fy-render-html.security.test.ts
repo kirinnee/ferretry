@@ -924,6 +924,7 @@ describe('a face — the walls', () => {
       ['<p>x</p>'.repeat(700), 'p::before,p::after{content:"x"}', '::before and ::after'],
       // The browser's parser walks through all that is open for each tag that closes nothing.
       [`${'<span>'.repeat(19_000)}${'</x>'.repeat(29_000)}`, '', 'more than 2000 elements'],
+      [`<p ${Array.from({ length: 38_000 }, (_, n) => `a${n}`).join(' ')}>x</p>`, '', 'more than 64 attributes'],
       // One word is enough for these: they are refused by name.
       ['<p>x</p>', 'p{outline:9px solid red}', 'an outline wider than 8px'],
       ['<p>x</p>', 'p:hover{outline:9px solid red}', 'an outline wider than 8px'],
