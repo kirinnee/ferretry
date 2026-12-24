@@ -626,7 +626,7 @@ describe('a refused start is told by its kind and scope, never by its words (g4)
     r.fakes.startRefusal = {
       kind: 'later',
       scope: 'project-day',
-      sentence: 'Today this project used $9.00 of $10.00. Could not check this run’s money.',
+      sentence: 'This project used $9.00 of $10.00 today. Could not check this run’s money.',
     };
     await r.ticks(3);
     expect(toLead(r).filter(message => message.includes('could not start'))).toHaveLength(2);

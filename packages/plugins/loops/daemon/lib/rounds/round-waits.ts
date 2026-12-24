@@ -1,0 +1,425 @@
+/**
+ * Every state in which a make task's rounds may WAIT or STAND, as ONE closed list. A step of the runner returns what it did, or the
+ * reason it waits, or that the guard overtook it; a bare `return` does not compile, so a new wait cannot exist without a row here.
+ * A row says who is told, in what words, what wakes it and within how many looks (a look = 15 s), and how it ends. The test walks the
+ * record (round-waits.test.ts) and `docs`-style readers can print it; the words are the ones the code says.
+ *
+ * `where` names the place that owns the wait: the runner's own step, the start line, a stop, or a computer restart. Only the runner's
+ * rows are RETURNED by the runner; the others are named here so one table holds them all and their proofs share keys.
+ */
+import { ROUND_TIMES } from '../../../contract/round-run.ts';
+
+export interface WaitRow {
+  readonly where: 'runner' | 'line' | 'stop' | 'boot';
+  readonly told: 'lead' | 'owner' | 'writer' | 'caller' | 'line-words' | 'nobody';
+  /** What the words of the telling look like. */
+  readonly words: RegExp;
+  readonly wakes: string;
+  readonly withinLooks: number;
+  /** How it ends when what wakes it never comes: a time and what it becomes, a person's act, or "open but told". */
+  readonly end:
+    | { readonly afterMs: number; readonly becomes: 'stop+item' | 'missed' | 'cancelled' | 'on' }
+    | 'person'
+    | 'open-told';
+  readonly proof: 'runner' | 'ferrets' | 'daemon';
+  /** The only way to be silent without an end; the test pins the number of such rows. */
+  readonly owed?: 'B8';
+}
+
+const MIN = 60_000;
+const LOOK = 15_000;
+const SPEND = /until spend is known/iu;
+const RESERVE = /set aside for/iu;
+const CEILING = /limit of live loop ferrets/iu;
+
+export const ROUND_WAITS = {
+  // ── A. the runner waits ─────────────────────────────────────────────────────────────────────────────────────────────────
+  'spend-unknown': {
+    where: 'runner',
+    told: 'lead',
+    words: SPEND,
+    wakes: 'the figure is read',
+    withinLooks: 1,
+    end: { afterMs: 5 * MIN, becomes: 'stop+item' },
+    proof: 'runner',
+  },
+  'usage-off': {
+    where: 'runner',
+    told: 'lead',
+    words: SPEND,
+    wakes: 'Usage answers again',
+    withinLooks: 1,
+    end: { afterMs: 5 * MIN, becomes: 'stop+item' },
+    proof: 'runner',
+  },
+  'other-unknown': {
+    where: 'runner',
+    told: 'lead',
+    words: SPEND,
+    wakes: 'the other run’s figure is read, or that run is stopped',
+    withinLooks: 1,
+    end: { afterMs: 5 * MIN, becomes: 'stop+item' },
+    proof: 'runner',
+  },
+  'others-reserve': {
+    where: 'runner',
+    told: 'lead',
+    words: RESERVE,
+    wakes: 'a ferret of another run ends and its last figure is read',
+    withinLooks: 2,
+    end: 'open-told',
+    proof: 'runner',
+  },
+  'own-idle': {
+    where: 'runner',
+    told: 'lead',
+    words: RESERVE,
+    wakes: 'the idle member of this run ends',
+    withinLooks: 2,
+    end: { afterMs: ROUND_TIMES.reviewMs, becomes: 'stop+item' },
+    proof: 'runner',
+  },
+  'gate-shut': {
+    where: 'runner',
+    told: 'lead',
+    words: /./u,
+    wakes: 'the gate opens (a halt is lifted, the settings are fixed)',
+    withinLooks: 1,
+    end: 'person',
+    proof: 'runner',
+  },
+  'machine-full': {
+    where: 'runner',
+    told: 'lead',
+    words: CEILING,
+    wakes: 'a role ends',
+    withinLooks: 1,
+    end: 'open-told',
+    proof: 'runner',
+  },
+  'project-full': {
+    where: 'runner',
+    told: 'lead',
+    words: CEILING,
+    wakes: 'a role ends',
+    withinLooks: 1,
+    end: 'open-told',
+    proof: 'runner',
+  },
+  'start-refused': {
+    where: 'runner',
+    told: 'lead',
+    words: /could not start/iu,
+    wakes: 'the same request id is accepted',
+    withinLooks: 1,
+    end: 'open-told',
+    proof: 'runner',
+  },
+  'launch-burnt': {
+    where: 'runner',
+    told: 'lead',
+    words: /could not start/iu,
+    wakes: 'nothing: the id was used by a launch that failed',
+    withinLooks: 0,
+    end: { afterMs: 3 * LOOK, becomes: 'missed' },
+    proof: 'runner',
+  },
+  'head-unread-at-start': {
+    where: 'runner',
+    told: 'lead',
+    words: /head/iu,
+    wakes: 'the folder’s head can be read',
+    withinLooks: 1,
+    end: 'open-told',
+    proof: 'runner',
+  },
+  'prompt-missing': {
+    where: 'runner',
+    told: 'lead',
+    words: /start text is missing/iu,
+    wakes: 'nothing: the saved start has no text',
+    withinLooks: 0,
+    end: 'open-told',
+    proof: 'runner',
+  },
+  'lead-unknown': {
+    where: 'runner',
+    told: 'nobody',
+    words: /./u,
+    wakes: 'the roster is complete',
+    withinLooks: 1,
+    end: 'open-told',
+    proof: 'runner',
+    owed: 'B8',
+  },
+  'money-says-no': {
+    where: 'runner',
+    told: 'nobody',
+    words: /./u,
+    wakes: 'the money look names the reason: a figure is read or the run is stopped',
+    withinLooks: 1,
+    end: { afterMs: 2 * LOOK, becomes: 'stop+item' },
+    proof: 'runner',
+  },
+  // The same table proves these two: they are not waits, the run is stopped or ended at once.
+  'too-little-left': {
+    where: 'stop',
+    told: 'owner',
+    words: /too little is left/iu,
+    wakes: 'the owner’s choice',
+    withinLooks: 0,
+    end: { afterMs: 0, becomes: 'stop+item' },
+    proof: 'runner',
+  },
+  'ended-quietly': {
+    where: 'stop',
+    told: 'lead',
+    words: /Rounds ended/iu,
+    wakes: 'the lead starts the rounds again',
+    withinLooks: 1,
+    end: 'open-told',
+    proof: 'runner',
+  },
+  // ── E. old, proven already ──────────────────────────────────────────────────────────────────────────────────────────────
+  'worker-runs': {
+    where: 'runner',
+    told: 'nobody',
+    words: /./u,
+    wakes: 'the worker ends',
+    withinLooks: 1,
+    end: { afterMs: ROUND_TIMES.buildMs, becomes: 'missed' },
+    proof: 'runner',
+  },
+  'reviewers-run': {
+    where: 'runner',
+    told: 'nobody',
+    words: /./u,
+    wakes: 'the verdicts arrive',
+    withinLooks: 1,
+    end: { afterMs: ROUND_TIMES.reviewMs, becomes: 'missed' },
+    proof: 'runner',
+  },
+  'verifier-runs': {
+    where: 'runner',
+    told: 'nobody',
+    words: /./u,
+    wakes: 'the verifiers end',
+    withinLooks: 1,
+    end: { afterMs: ROUND_TIMES.reviewMs, becomes: 'on' },
+    proof: 'runner',
+  },
+  'quick-fix-runs': {
+    where: 'runner',
+    told: 'nobody',
+    words: /./u,
+    wakes: 'the quick fixer ends',
+    withinLooks: 1,
+    end: { afterMs: ROUND_TIMES.reviewMs, becomes: 'on' },
+    proof: 'runner',
+  },
+  'design-runs': {
+    where: 'runner',
+    told: 'nobody',
+    words: /./u,
+    wakes: 'the design reviewer answers',
+    withinLooks: 1,
+    end: { afterMs: ROUND_TIMES.reviewMs, becomes: 'missed' },
+    proof: 'runner',
+  },
+  'head-unread': {
+    where: 'runner',
+    told: 'lead',
+    words: /head/iu,
+    wakes: 'the head can be read',
+    withinLooks: 1,
+    end: 'open-told',
+    proof: 'runner',
+  },
+  'head-moving': {
+    where: 'runner',
+    told: 'nobody',
+    words: /./u,
+    wakes: 'the next look reads the head again',
+    withinLooks: 1,
+    end: { afterMs: LOOK, becomes: 'on' },
+    proof: 'runner',
+  },
+  'ci-unread': {
+    where: 'runner',
+    told: 'lead',
+    words: /waiting/iu,
+    wakes: 'the checks can be read',
+    withinLooks: 1,
+    end: 'open-told',
+    proof: 'runner',
+  },
+  'checks-pending': {
+    where: 'runner',
+    told: 'lead',
+    words: /waiting/iu,
+    wakes: 'the check’s result',
+    withinLooks: 1,
+    end: 'open-told',
+    proof: 'runner',
+  },
+  'checks-running': {
+    where: 'runner',
+    told: 'nobody',
+    words: /./u,
+    wakes: 'the command ends',
+    withinLooks: 1,
+    end: { afterMs: ROUND_TIMES.commandMs, becomes: 'missed' },
+    proof: 'runner',
+  },
+  // ── B. the start line (proved with the real Loops door, beside this commit) ─────────────────────────────────────────────
+  'line-unknown': {
+    where: 'line',
+    told: 'line-words',
+    words: /waiting for the money check/iu,
+    wakes: 'the figure is read',
+    withinLooks: 1,
+    end: { afterMs: 5 * MIN, becomes: 'cancelled' },
+    proof: 'ferrets',
+  },
+  'line-reserve': {
+    where: 'line',
+    told: 'line-words',
+    words: /waiting for the money check/iu,
+    wakes: 'a reserve ends',
+    withinLooks: 2,
+    end: { afterMs: LOOK, becomes: 'cancelled' },
+    proof: 'ferrets',
+  },
+  'board-unread': {
+    where: 'line',
+    told: 'line-words',
+    words: /waiting for the money check/iu,
+    wakes: 'the Board answers',
+    withinLooks: 1,
+    end: { afterMs: 5 * MIN, becomes: 'stop+item' },
+    proof: 'ferrets',
+  },
+  'loops-off': {
+    where: 'line',
+    told: 'line-words',
+    words: /waiting for the money check/iu,
+    wakes: 'Loops is on again',
+    withinLooks: 1,
+    end: 'open-told',
+    proof: 'ferrets',
+  },
+  'line-machine-again': {
+    where: 'line',
+    told: 'line-words',
+    words: /waiting for memory/iu,
+    wakes: 'the computer’s hold goes',
+    withinLooks: 1,
+    end: 'open-told',
+    proof: 'ferrets',
+  },
+  // ── C. after a stop (Friday) ──────────────────────────────────────────────────────────────────────────────────────────────
+  stopping: {
+    where: 'stop',
+    told: 'owner',
+    words: /Stopping/iu,
+    wakes: 'the stop answers',
+    withinLooks: 1,
+    end: 'open-told',
+    proof: 'runner',
+  },
+  'money-stopped': {
+    where: 'stop',
+    told: 'owner',
+    words: /./u,
+    wakes: 'the owner’s yes',
+    withinLooks: 0,
+    end: 'person',
+    proof: 'runner',
+  },
+  'day-stopped': {
+    where: 'stop',
+    told: 'owner',
+    words: /./u,
+    wakes: 'the owner’s yes (midnight alone changes nothing)',
+    withinLooks: 0,
+    end: 'person',
+    proof: 'runner',
+  },
+  'left-stopped': {
+    where: 'stop',
+    told: 'owner',
+    words: /./u,
+    wakes: 'the next 9:00 AM of his zone',
+    withinLooks: 0,
+    end: 'person',
+    proof: 'runner',
+  },
+  'half-done': {
+    where: 'stop',
+    told: 'lead',
+    words: /Start the rounds again/iu,
+    wakes: 'a new run within 10 s, or the lead is told',
+    withinLooks: 1,
+    end: { afterMs: 10_000, becomes: 'on' },
+    proof: 'runner',
+  },
+  'spec-renewed': {
+    where: 'stop',
+    told: 'writer',
+    words: /spec/iu,
+    wakes: 'a yes to the new version',
+    withinLooks: 1,
+    end: 'person',
+    proof: 'runner',
+  },
+  'spec-waits-yes': {
+    where: 'stop',
+    told: 'owner',
+    words: /Go on/iu,
+    wakes: 'his yes and Go on',
+    withinLooks: 0,
+    end: 'person',
+    proof: 'runner',
+  },
+  'asks-off': {
+    where: 'stop',
+    told: 'lead',
+    words: /./u,
+    wakes: 'Asks is back: the item is raised within 1 look',
+    withinLooks: 1,
+    end: 'open-told',
+    proof: 'runner',
+  },
+  'lead-ended': {
+    where: 'stop',
+    told: 'owner',
+    words: /has ended/iu,
+    wakes: 'the lead is started: the same send id goes out',
+    withinLooks: 1,
+    end: 'person',
+    proof: 'runner',
+  },
+  // ── D. a computer restart (kaiya) ────────────────────────────────────────────────────────────────────────────────────────
+  'boot-resume': {
+    where: 'boot',
+    told: 'nobody',
+    words: /./u,
+    wakes: 'the money door says yes, asked every 15 s',
+    withinLooks: 1,
+    end: { afterMs: 10 * MIN, becomes: 'missed' },
+    proof: 'daemon',
+  },
+} as const satisfies Record<string, WaitRow>;
+
+/** The closed list of reasons: a new one cannot be written without its row above. */
+export type WaitReason = keyof typeof ROUND_WAITS;
+
+/**
+ * What one step of the runner did. `did`: an act was made (or the step had nothing to wait for). `waits`: the step cannot go on, and
+ * says why. `overtaken`: a guard (`holds`, `intend`, `headIs`) said no: not a wait, the next look decides anew.
+ */
+export type StepOutcome = { readonly did: true } | { readonly waits: WaitReason } | { readonly overtaken: true };
+
+export const DID: StepOutcome = { did: true };
+export const OVERTAKEN: StepOutcome = { overtaken: true };
+export const waits = (reason: WaitReason): StepOutcome => ({ waits: reason });
