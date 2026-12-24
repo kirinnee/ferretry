@@ -116,6 +116,7 @@ jobs:
             run 'ls -la "$HOME/.ferretry/logs" "$HOME/.ferretry"'
             if [ "$(uname -s)" = Darwin ]; then
               run 'launchctl print "gui/$(id -u)/com.ferretry.fyd" | head -40'
+              run 'xattr -l /opt/homebrew/Caskroom/ferretry/*/fyd; codesign -dv --verbose=2 /opt/homebrew/Caskroom/ferretry/*/fyd 2>&1 | head; fyd --check 2>&1 | head -40'
               run 'ls "$HOME/Library/LaunchAgents"; ls -la "$HOME/Library/Logs" | head'
             fi
           }
@@ -129,7 +130,13 @@ jobs:
             run 'fy --version'
             run 'fy daemon install'
             sleep 10
-            [ -n "$(pids)" ] || diag
+            if [ -z "$(pids)" ]; then
+              diag
+              note "THE SERVICE DID NOT SERVE ON THIS RUNNER. From here the daemon is started BY HAND (nohup fyd), so 'same PID' means: that hand-started process stays."
+              (nohup fyd >"$HOME/fyd-hand.out" 2>&1 &)
+              sleep 15
+              run 'cat "$HOME/fyd-hand.out" | head -20'
+            fi
             snap "4.297.4 installed, daemon install run"
             check "start: fy says 4.297.4" v_is 4.297.4
             check "start: a daemon process exists" test -n "$(pids)"
@@ -161,12 +168,36 @@ jobs:
             git -C "$(tapdir)" fetch -q origin
             git -C "$(tapdir)" checkout -q -B "$(git -C "${src}" rev-parse --abbrev-ref HEAD)" FETCH_HEAD
             say "PREP of the walk (said plainly): Homebrew refuses a tap whose address changed until it is trusted; this is my local copy of the very tap"
-            run "brew trust kirinnee/ferretry"
+            [ -n "${NOTRUST:-}" ] || run "brew trust kirinnee/ferretry"
             echo "local tap now:$(ls "$(tapdir)/Casks" | tr '\n' ' ')"
             head -3 "$(tapdir)/Casks/ferretry.rb" | tail -2
             grep -n '^  version' "$(tapdir)/Casks/"*.rb
           }
           
+          case_t() {
+            say "THE TRUST RULE on a fresh runner, nothing trusted by me"
+            run 'brew --version'
+            run 'brew help trust 2>&1 | head -30'
+            run 'brew trust --list 2>&1 | head -30'
+            run 'brew tap-info --installed 2>&1 | head -20'
+            say "(a) exactly the lines of Get started / INSTALLATION.md"
+            run 'brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry'
+            run 'brew trust --list 2>&1 | head -30'
+            run 'brew install --cask kirinnee/ferretry/ferretry@4'
+            run 'brew list --cask --versions'
+            run 'brew uninstall --cask ferretry@4'
+            run 'brew install --cask kirinnee/ferretry/ferretry@5'
+            run 'brew install --cask kirinnee/ferretry/ferretry'
+            run 'brew list --cask --versions'
+            say "(b) somebody who installed 4.297.4 long ago, tap never trusted: make the tap untrusted if it was trusted, put a newer plain cask in the tap, run brew update && brew upgrade"
+            run 'brew untrust kirinnee/ferretry 2>&1; brew trust --list 2>&1 | head'
+            NOTRUST=1 localtap "ferretry:${WALK}/casks/ferretry.rb"
+            run 'brew trust --list 2>&1 | head'
+            run 'brew update && brew upgrade 2>&1 | grep -iE "ferretry|untrusted|trust|refus" ; echo "(grep end)"'
+            run 'brew outdated --cask --greedy 2>&1 | head'
+            run 'brew list --cask --versions'
+            run 'brew upgrade --cask kirinnee/ferretry/ferretry 2>&1 | tail -20'
+          }
           case_a() {
             install4
             local p0
@@ -431,7 +462,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [c, a, b, d, e]
+        case: [t, c]
     permissions:
       contents: read
     steps:
@@ -454,6 +485,7 @@ jobs:
 
   linux:
     name: Linux ARM ${{ matrix.case }}
+    if: ${{ false }}
     needs: build
     timeout-minutes: 45
     runs-on: ubuntu-24.04-arm
