@@ -1098,16 +1098,11 @@ export class TopicsService {
         const questionOf = (title: string, need: string | undefined): string => `${title}\n${need ?? ''}`;
         const wasQuestion = questionOf(row.title, stored.page?.need);
         const nowQuestion = questionOf(item.title, item.need === NOT_NEEDED ? undefined : item.need);
-        const finishedOne =
-          (projection.page.steps?.length ?? 0) === 1 &&
-          last.action.type === 'got-it' &&
-          current.action.type === 'got-it' &&
-          wasQuestion.replace(/\s+/gu, ' ').trim().toLowerCase() ===
-            nowQuestion.replace(/\s+/gu, ' ').trim().toLowerCase();
         if (
           answered &&
           !stepsOpen &&
-          (finishedOne ||
+          // A list with steps that are all done and sent is asked again only by a step that is new or reworded: a new title, a detail or a step taken out is the same list.
+          ((projection.page.steps?.length ?? 0) > 0 ||
             askedAgain(
               {
                 type: last.action.type,
