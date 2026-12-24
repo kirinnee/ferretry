@@ -20,4 +20,12 @@ export interface Program {
   readonly rulesFile: string;
   /** The user's shell files the program reads before it runs a command (where another `fy` may be put first). */
   readonly shellFilesRead: readonly string[];
+  /** The version the program must report with `--version` (a substring), or the run is refused: a table is of ONE program version. */
+  readonly expectedVersion: string;
+  /**
+   * Steps (rows) this program cannot be asked, with the reason. FIXED HERE, before any run, and never set by a step: a row the program
+   * declares "n/a, because …" is printed beside the green count and does not fail the exit; any other row that is not run does.
+   * `judge.test.ts` pins the list, so a new entry needs a change somebody reads.
+   */
+  readonly notApplicable: Readonly<Record<string, string>>;
 }

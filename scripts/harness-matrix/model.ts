@@ -10,7 +10,8 @@
  *   SAY: <text>                   words in the final answer
  * Every request is classified from the conversation alone (no state is kept between requests but the log), so a
  * resumed or restarted conversation scripts itself the same way. After the last script line the model answers
- * `ACK-<turn> …` and the turn ends.
+ * `ACK <nonce> …` (every task and message carries its own nonce, see `newNonce`) and the turn ends. `NO-NONCE` / `NO-FILE`
+ * answer a task whose file holds no nonce or cannot be read, so a missing or wrong task never looks answered.
  *
  * Nothing here is a login or a secret: every word is made up. The server never reads anything but its own requests.
  */
@@ -42,6 +43,14 @@ export interface Seen {
   readonly answered: 'tool' | 'text';
   /** The tool call this request was answered with (name and input), '' for a text answer. */
   readonly asked: string;
+  /** The words of the final answer ('' when the answer was a tool call): `ACK <nonce> …`. */
+  readonly finalText: string;
+  /** The nonces the newest pointer's task carries (the file's, or the message's own words). */
+  readonly nonces: readonly string[];
+  /** For every nonce: how many user texts of the conversation carry it, directly or through the file they point at. */
+  readonly typed: Readonly<Record<string, number>>;
+  /** The names of the tools the program called after the newest pointer, in order: `callNames[i]` is answered by `results[i]`. */
+  readonly callNames: readonly string[];
 }
 
 export interface ModelServer {
@@ -53,15 +62,17 @@ export interface ModelServer {
   stop(): void;
 }
 
-/** A short message is typed into the program as it is; the rig tags each one with a token so it can be counted. */
-const TOKEN = /\bMSG-[A-Z0-9-]+/u;
+/** Every task and message of a step carries a nonce of its own, so it can be told from every other and counted. */
+export const NONCE = /\bMXN-[0-9a-f]{12}\b/gu;
+export const newNonce = (): string => `MXN-${crypto.randomUUID().replaceAll('-', '').slice(0, 12)}`;
+export const noncesOf = (text: string): string[] => [...new Set(text.match(NONCE) ?? [])];
 
-/** What a user text refers to: the file the daemon pointed at (id = its path) or a tagged message (id = its token). */
+/** What a user text refers to: the file the daemon pointed at (id = its path) or a message with its own nonce (id = the nonce). */
 export const refOf = (userText: string): { id: string; ferret: string } | undefined => {
   const file = POINTER.exec(userText);
   if (file !== null) return { id: file[1] ?? '', ferret: file[2] ?? '' };
-  const token = TOKEN.exec(userText)?.[0];
-  return token === undefined ? undefined : { id: token, ferret: '' };
+  const nonce = noncesOf(userText)[0];
+  return nonce === undefined ? undefined : { id: nonce, ferret: '' };
 };
 
 /** A file the daemon points the program at: a first task (`turns/turn-001.md`) or a queued message (`channel/queued-<id>.md`). */
@@ -137,7 +148,9 @@ interface Conversation {
   readonly userTexts: string[];
   /** index into `userTexts` entries is by order; `results` are the tool results after the newest pointer */
   readonly results: { text: string; error: boolean }[];
-  readonly pointer: { path: string; ferret: string; turn: number; script: string } | undefined;
+  readonly pointer: { path: string; ferret: string; turn: number; script: string; unreadable: boolean } | undefined;
+  /** nonce -> how many user texts carry it (directly, or through the file they point at) */
+  readonly typed: Record<string, number>;
   readonly instructions: string;
 }
 
@@ -207,11 +220,14 @@ const finish = (userTexts: string[], events: Event[], instructions: string): Con
     if (!paths.includes(ref.id)) paths.push(ref.id);
     at = index;
     // a file is read when asked for; a tagged message IS its script
+    const fromFile = !ref.id.startsWith('MXN-');
+    const read = fromFile ? safeRead(ref.id) : undefined;
     pointer = {
       path: ref.id,
       ferret: ref.ferret,
       turn: paths.length,
-      script: ref.id.startsWith('MSG-') ? event.text : safeRead(ref.id),
+      script: fromFile ? (read ?? '') : event.text,
+      unreadable: fromFile && read === undefined,
     };
   });
   if (pointer !== undefined && pointer.ferret === '') pointer = { ...pointer, ferret };
@@ -219,7 +235,14 @@ const finish = (userTexts: string[], events: Event[], instructions: string): Con
     .slice(at + 1)
     .flatMap(event => (event.kind === 'result' ? [{ text: event.text, error: event.error }] : []));
   const calls = events.slice(at + 1).flatMap(event => (event.kind === 'call' ? [event.name] : []));
-  return { userTexts, results, calls, pointer, instructions };
+  const typed: Record<string, number> = {};
+  for (const userText of userTexts) {
+    const file = POINTER.exec(userText);
+    const carried = new Set(noncesOf(userText));
+    if (file !== null) for (const nonce of noncesOf(safeRead(file[1] ?? '') ?? '')) carried.add(nonce);
+    for (const nonce of carried) typed[nonce] = (typed[nonce] ?? 0) + 1;
+  }
+  return { userTexts, results, calls, pointer, typed, instructions };
 };
 
 /** The distinct files a conversation was pointed at, in the order they first appear (ordinal n = the n-th message). */
@@ -270,6 +293,15 @@ export const startModel = (wire: Wire, options: ModelOptions = {}): ModelServer 
       const script = main ? parseScript(conversation.pointer?.script ?? '') : parseScript('');
       const position = conversation.results.length;
       const toolCall = main ? planNext(wire, script.steps, conversation.calls, tools, index.split) : undefined;
+      // the task's own nonce is the FIRST one in its text (a script line may carry others, for the helpers it starts)
+      const nonces = main ? noncesOf(conversation.pointer?.script ?? '').slice(0, 1) : [];
+      const finalText = !main
+        ? REPLY_FALLBACK
+        : conversation.pointer?.unreadable === true
+          ? 'NO-FILE'
+          : nonces.length === 0
+            ? 'NO-NONCE'
+            : `ACK ${nonces.join(' ')}${script.say === '' ? '' : ` ${script.say}`}`;
       if (main && conversation.pointer !== undefined) {
         const entry: Seen = {
           at: Date.now(),
@@ -284,6 +316,10 @@ export const startModel = (wire: Wire, options: ModelOptions = {}): ModelServer 
           raw,
           answered: toolCall === undefined ? 'text' : 'tool',
           asked: toolCall === undefined ? '' : `${toolCall.name} ${JSON.stringify(toolCall.input)}`,
+          finalText: toolCall === undefined ? finalText : '',
+          nonces,
+          typed: conversation.typed,
+          callNames: conversation.calls,
         };
         seen.push(entry);
         if (options.logFile !== undefined)
@@ -294,11 +330,9 @@ export const startModel = (wire: Wire, options: ModelOptions = {}): ModelServer 
       }
       const hold = (main ? script.waitMs : 0) + (options.delayMs ?? 0);
       if (hold > 0) await Bun.sleep(hold);
-      const turn = conversation.pointer?.turn ?? 0;
-      const final = main ? `ACK-${String(turn)}${script.say === '' ? '' : ` ${script.say}`}` : REPLY_FALLBACK;
       return wire === 'messages'
-        ? answerMessages(body, wantsStream, toolCall, final)
-        : answerResponses(body, wantsStream, toolCall, final);
+        ? answerMessages(body, wantsStream, toolCall, finalText)
+        : answerResponses(body, wantsStream, toolCall, finalText);
     },
   });
   return {
@@ -310,11 +344,14 @@ export const startModel = (wire: Wire, options: ModelOptions = {}): ModelServer 
   };
 };
 
-const safeRead = (path: string): string => {
+/** The file's text, or undefined when it cannot be read (a missing task must never look like an empty script). */
+const safeRead = (path: string): string | undefined => {
+  // only a task or queued-message file of a ferret session (the pointer pattern), never a path that climbs out of it
+  if (path.split('/').includes('..') || !POINTER.test(`Read the file ${path}`)) return undefined;
   try {
     return readFileSync(path, 'utf8');
   } catch {
-    return '';
+    return undefined;
   }
 };
 

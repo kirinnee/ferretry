@@ -11,12 +11,20 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  readlinkSync,
   renameSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import type { Json } from './model.ts';
+
+/** A named fault of the TEST RIG itself (a missing site build, a program that is not the pinned version, a daemon that is not the build
+ * it should be). It is the only thing the matrix reports as RIG; any other unexpected error is BROKEN, never hidden as RIG and never claimed as red. */
+export class RigFault extends Error {}
+
+export const sha256File = (file: string): string => createHash('sha256').update(readFileSync(file)).digest('hex');
 
 export const sleep = (ms: number): Promise<void> => new Promise(done => setTimeout(done, ms));
 export const now = (): number => Date.now();
@@ -83,8 +91,10 @@ export interface World {
   readonly url: string;
   readonly env: Record<string, string>;
   readonly logs: string;
-  /** (Re)start the daemon from the install folder. Resolves when it says it is ready (or false after 180 s). */
-  startDaemon(tag: string): Promise<{ ready: boolean; ms: number; log: string }>;
+  /** (Re)start the daemon from the install folder. Resolves when it says it is ready (or false after 180 s). `pid` and `exeSha256` are of the process that is really running. */
+  startDaemon(tag: string): Promise<{ ready: boolean; ms: number; log: string; pid: number; exeSha256: string }>;
+  /** sha256 of the programs now in the install folder, as they were copied from the build. */
+  installedSha256(): Record<string, string>;
   /** SIGTERM to the daemon this world started, after checking it is a `fyd`; waits for it to end. */
   stopDaemon(signal?: 'SIGTERM' | 'SIGKILL'): Promise<boolean>;
   /** The update: replace the install folder's files with another build's, by rename, as the standalone updater does. */
@@ -133,6 +143,7 @@ export const makeWorld = (options: WorldOptions): World => {
     console.log(`[${stamp}] ${options.label === undefined ? '' : `${options.label} `}${line}`);
   };
 
+  const installed: Record<string, string> = {};
   const installFrom = (buildDir: string): void => {
     const files = buildFiles(buildDir);
     for (const [name, from] of Object.entries(files)) {
@@ -141,6 +152,10 @@ export const makeWorld = (options: WorldOptions): World => {
       copyFileSync(from, next);
       chmodSync(next, 0o755);
       renameSync(next, target);
+      // what was copied is what the build holds, byte for byte
+      installed[name] = sha256File(target);
+      if (installed[name] !== sha256File(from))
+        throw new RigFault(`${name} copied from ${buildDir} differs from the build`);
     }
   };
   installFrom(options.build);
@@ -156,12 +171,20 @@ export const makeWorld = (options: WorldOptions): World => {
     const bash = Bun.which('bash');
     if (bash !== null) symlinkSync(bash, join(bin, 'sh'));
   }
-  Bun.spawnSync(['git', 'init', '-q', '.'], { cwd: project });
+  // git runs with a clean environment of its own: the made-up home, no global or system settings of the machine it happens to run on
+  const gitEnv = {
+    PATH: '/usr/bin:/bin',
+    HOME: userHome,
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
+    LANG: 'C.UTF-8',
+  };
+  Bun.spawnSync(['git', 'init', '-q', '.'], { cwd: project, env: gitEnv });
   writeFileSync(join(project, 'README.md'), '# made-up project\n');
-  Bun.spawnSync(['git', 'add', '.'], { cwd: project });
+  Bun.spawnSync(['git', 'add', '.'], { cwd: project, env: gitEnv });
   Bun.spawnSync(
     ['git', '-c', 'user.email=matrix@example.test', '-c', 'user.name=matrix', 'commit', '-q', '-m', 'init'],
-    { cwd: project },
+    { cwd: project, env: gitEnv },
   );
 
   const env: Record<string, string> = {
@@ -194,6 +217,7 @@ export const makeWorld = (options: WorldOptions): World => {
     log: say,
     pid: () => child?.pid ?? 0,
     installBuild: installFrom,
+    installedSha256: () => ({ ...installed }),
     daemonLog: () => (daemonLogFile !== '' && existsSync(daemonLogFile) ? readFileSync(daemonLogFile, 'utf8') : ''),
     async startDaemon(tag) {
       daemonLogFile = join(logs, `${tag}-${String(++serial)}.daemon.log`);
@@ -209,9 +233,18 @@ export const makeWorld = (options: WorldOptions): World => {
       handle.unref();
       for (;;) {
         const text = world.daemonLog();
-        if (/\bfyd \S+ ready \(/u.test(text)) return { ready: true, ms: now() - started, log: daemonLogFile };
+        if (/\bfyd \S+ ready \(/u.test(text)) {
+          // the process that answers is the program that was installed: its executable's hash, read from the running process itself
+          const pid = handle.pid;
+          const exeSha256 = existsSync(`/proc/${String(pid)}/exe`) ? sha256File(`/proc/${String(pid)}/exe`) : '';
+          if (exeSha256 === '' || exeSha256 !== installed.fyd)
+            throw new RigFault(
+              `the running daemon (pid ${String(pid)}) has sha256 ${exeSha256.slice(0, 16) || 'none'}, the installed fyd has ${(installed.fyd ?? '').slice(0, 16)}`,
+            );
+          return { ready: true, ms: now() - started, log: daemonLogFile, pid, exeSha256 };
+        }
         if (handle.exitCode !== null || now() - started > 180_000)
-          return { ready: false, ms: now() - started, log: daemonLogFile };
+          return { ready: false, ms: now() - started, log: daemonLogFile, pid: handle.pid, exeSha256: '' };
         await sleep(250);
       }
     },
@@ -224,6 +257,12 @@ export const makeWorld = (options: WorldOptions): World => {
         : '';
       if (cmdline !== '' && !/fyd/u.test(cmdline))
         throw new Error(`pid ${String(pid)} is not a fyd (${cmdline.slice(0, 80)}): not signalling it`);
+      // and it is OUR fyd (the install folder of this world), not a process that took the pid number
+      const exe = existsSync(`/proc/${String(pid)}/exe`)
+        ? readlinkSync(`/proc/${String(pid)}/exe`).replace(' (deleted)', '')
+        : '';
+      if (exe !== '' && exe !== join(install, 'fyd'))
+        throw new Error(`pid ${String(pid)} runs ${exe}, not this world's fyd: not signalling it`);
       if (cmdline !== '') process.kill(pid, signal);
       const from = now();
       while (existsSync(`/proc/${String(pid)}`) && now() - from < 90_000) await sleep(200);

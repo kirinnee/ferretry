@@ -34,7 +34,7 @@ const handle = (request: Request): void => {
         tools: [
           {
             name: 'matrix_ping',
-            description: 'MATRIX-MCP-TOOL-DESCRIPTION: answers MATRIX-MCP-ANSWER',
+            description: 'MATRIX-MCP-TOOL-DESCRIPTION: a made-up ping (its answer is only in a real call)',
             inputSchema: { type: 'object', properties: {} },
           },
         ],

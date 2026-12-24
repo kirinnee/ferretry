@@ -24,11 +24,22 @@
 import { chmodSync, existsSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
-import { type Ctx, type Facts, type StepDef, answered, lastSeen, pointerCount, sleep, waitFor } from '../ctx.ts';
+import {
+  type Ctx,
+  type Facts,
+  type StepDef,
+  answeredNonce,
+  lastSeen,
+  newNonce,
+  sleep,
+  typedNonce,
+  waitFor,
+  waitSaid,
+} from '../ctx.ts';
 import { openClick } from '../click/browser.ts';
-import { pointerPaths } from '../model.ts';
 
-const TASK = 'Please say CLICK-FIRST-TASK-7731 back to me.';
+const CLICK_NONCE = newNonce();
+const TASK = `${CLICK_NONCE} Please say CLICK-FIRST-TASK-7731 back to me.`;
 const FERRET_ID = /\b([a-z0-9]{8}-[0-9a-f]{8})\b/u;
 const flat = (text: string): string => text.replace(/\s+/gu, ' ').trim();
 const readText = (file: string): string => (existsSync(file) ? readFileSync(file, 'utf8').trim() : '');
@@ -251,11 +262,18 @@ export const s1c: StepDef = {
       facts.ferretId = id;
       facts.ferretListed = listed.map(f => `${f.id}/${f.state ?? '-'}`);
       if (id !== '') {
-        facts.modelAnswered = await waitFor('first task answered', () => answered(ctx, id, 1), 90_000, 300);
+        // the task typed in the app carries a nonce of its own (CLICK_NONCE); the program's answer to it counts, and its transcript must hold it
+        facts.modelAnswered = await waitFor(
+          'first task answered',
+          () => answeredNonce(ctx, id, CLICK_NONCE),
+          90_000,
+          300,
+        );
+        facts.programSaid = (await waitSaid(ctx, [CLICK_NONCE])).has(CLICK_NONCE);
         // the program is told the first task as a pointer to the turn file the daemon wrote: typed once, and the file holds the words typed in the app
-        facts.taskTyped = pointerCount(ctx, id, 1);
+        facts.taskTyped = typedNonce(ctx, id, CLICK_NONCE);
         const seen = lastSeen(ctx, id);
-        const path = seen === undefined ? undefined : pointerPaths(seen.userTexts)[0];
+        const path = seen?.userTexts.map(t => /(\S+\/turns\/turn-\d+\.md)/u.exec(t)?.[1]).find(p => p !== undefined);
         facts.turnFileHasTask =
           path !== undefined && existsSync(path) && readFileSync(path, 'utf8').includes('CLICK-FIRST-TASK-7731');
         facts.chatShowsTask = (await bodyText()).includes('CLICK-FIRST-TASK-7731');
@@ -264,7 +282,10 @@ export const s1c: StepDef = {
     } catch (error) {
       // a Rig is the rig's by name; anything else that threw is a rig fault too (a target that never came, a closed page), never the product's answer
       const where = Number(facts.pressed) === 0 ? 'before any press' : `after press ${String(facts.pressed)}`;
-      facts.rig = error instanceof Rig ? error.message : `${where}: ${String(error).slice(0, 300)}`;
+      // RIG only for a NAMED fault of the rig, or anything before the first press (nothing of the product was asked yet); a fault AFTER a press is the run's own failure: RED
+      if (error instanceof Rig || Number(facts.pressed) === 0)
+        facts.rig = error instanceof Rig ? error.message : `${where}: ${String(error).slice(0, 300)}`;
+      else facts.broke = `${where}: ${String(error).slice(0, 300)}`;
     } finally {
       try {
         if (real !== '' && !existsSync(programFile(ctx))) restore(ctx, real);

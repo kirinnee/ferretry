@@ -16,6 +16,8 @@ export const codex: Program = {
   profileFile: runtime => `profiles/${runtime}.yaml`,
   rulesFile: 'AGENTS.md',
   shellFilesRead: ['.zshrc', '.bashrc'],
+  expectedVersion: '0.170.0',
+  notApplicable: { '11d': 'Codex has no profile item that forbids a command' },
   async prepare(world, model) {
     const home = join(world.userHome, '.codex');
     mkdirSync(home, { recursive: true, mode: 0o700 });

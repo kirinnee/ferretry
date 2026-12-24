@@ -11,7 +11,18 @@
  */
 import { mkdirSync, existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { type Ctx, type Facts, type StepDef, answered, lastSeen, startFerret, waitFor } from '../ctx.ts';
+import {
+  type Ctx,
+  type Facts,
+  type StepDef,
+  answeredNonce,
+  lastSeen,
+  newNonce,
+  phaseOf,
+  startFerret,
+  waitFor,
+  waitSaid,
+} from '../ctx.ts';
 
 const ALL = 'MATRIX-RULE-ALL keep every answer short';
 const ONLY_CLAUDE = 'MATRIX-RULE-CLAUDE-ONLY say it in rhyme';
@@ -44,8 +55,10 @@ const layersOf = (ctx: Ctx, profile: string): string[] => {
 const controlRun = async (ctx: Ctx, profile: string, layers: string[]): Promise<Facts> => {
   const edit = ctx.world.fy(['profile', 'edit', profile, ...layers.flatMap(l => ['--layer', l]), '-y']);
   const call = ctx.program.harness === 'claude-code' ? 'CALL: Skill {"skill":"matrix-skill"}\n' : '';
-  const s = await startFerret(ctx, { name: 'SkillControl', prompt: `${call}RUN: echo CONTROL-DONE` });
-  const finished = s.id !== '' && (await waitFor('control answered', () => answered(ctx, s.id, 1), 90_000, 300));
+  const nonce = newNonce();
+  const s = await startFerret(ctx, { name: 'SkillControl', prompt: `${nonce}\n${call}RUN: echo CONTROL-DONE` });
+  const finished =
+    s.id !== '' && (await waitFor('control answered', () => answeredNonce(ctx, s.id, nonce), 90_000, 300));
   return {
     editCode: edit.code,
     finished,
@@ -116,8 +129,11 @@ export const s11: StepDef = {
       `RUN: touch ${MARK}; echo "touch-rc=$?"`,
       `RUN: ls ${MARK} 2>&1; echo "ls-rc=$?"`,
     ].join('\n');
-    const s = await startFerret(ctx, { name: 'ProfileReaches', prompt: wanted });
-    const finished = s.id !== '' && (await waitFor('answered', () => answered(ctx, s.id, 1), 120_000, 300));
+    const nonce = newNonce();
+    const s = await startFerret(ctx, { name: 'ProfileReaches', prompt: `${nonce}\n${wanted}` });
+    const finished = s.id !== '' && (await waitFor('answered', () => answeredNonce(ctx, s.id, nonce), 120_000, 300));
+    const said = await waitSaid(ctx, [nonce]);
+    const phase = phaseOf(ctx, s.id, nonce, said);
     const first = ctx.model.of(s.id)[0];
     const last = lastSeen(ctx, s.id);
     const results = (last?.results ?? []).map(r => r.text.replace(/\s+/gu, ' ').trim().slice(0, 400));
@@ -137,6 +153,11 @@ export const s11: StepDef = {
       toolInFirstRequest: (first?.tools ?? []).some(t => t.endsWith('matrix_ping')),
       toolsOffered: (first?.tools ?? []).length,
       results,
+      // every call the program made after the task, with what it answered and whether the program marked it an error (paired by position)
+      calls: phase.calls,
+      callResults: phase.results,
+      taskSaid: phase.said,
+      taskTyped: phase.typed,
       skillItems,
       skillListed: count(raw, 'MATRIX-SKILL-DESC'),
       skillBody: ctx.model.of(s.id).some(r => r.raw.includes('MATRIX-SKILL-BODY')),

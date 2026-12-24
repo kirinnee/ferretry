@@ -15,6 +15,8 @@ export const claude: Program = {
   profileFile: runtime => `profiles/${runtime}.yaml`,
   rulesFile: 'CLAUDE.md',
   shellFilesRead: ['.bashrc'],
+  expectedVersion: '2.1.353',
+  notApplicable: {},
   async prepare(world, model) {
     // The host's own made-up Claude sign-in, so the one import path has something to link.
     const cred = join(world.userHome, '.claude', '.credentials.json');
