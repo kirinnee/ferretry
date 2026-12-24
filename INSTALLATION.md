@@ -59,7 +59,7 @@ curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferre
 PATH="$HOME/.local/bin:$PATH" fy setup
 ```
 
-An Ubuntu desktop has no `curl`: use the [`wget` line](#github-release-one-line-installer) there.
+An Ubuntu desktop has no `curl`: run `sudo apt install curl` first.
 
 If `curl`, `tmux` or `git` is missing it asks one question — `Install git and tmux now? [Y/n]` — and installs them with your
 package manager, showing the command first (`sudo` asks for your password itself; the installer never sees it). If
@@ -316,13 +316,8 @@ Downloads the right archive for your OS/arch, verifies the checksum, and install
 curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/latest/download/install.sh | bash
 ```
 
-**Which line for which computer.** Every Mac, Fedora and Ubuntu Server have `curl`: use the line above. An Ubuntu desktop has
-`wget` and no `curl` (the line above says `curl: command not found`): use this one, and the installer offers to install
-`curl` with the rest, because it downloads the programs with it. A Mac has no `wget`, so neither line fits every computer.
-
-```bash
-wget -nv -O- https://github.com/kirinnee/ferretry/releases/latest/download/install.sh | bash
-```
+Every Mac, Fedora and Ubuntu Server have `curl`. An Ubuntu desktop has none (the line says `curl: command not found`): run
+`sudo apt install curl` first.
 
 What it may change on your machine, and only after a yes:
 
@@ -353,7 +348,7 @@ newest, with the same command:
 curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview sh
 ```
 
-On an Ubuntu desktop, which has no `curl`:
+On an Ubuntu desktop, which has `wget` and no `curl`, use this line; the installer then offers to install `curl` with the rest:
 
 ```bash
 wget -nv -O- https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview sh
