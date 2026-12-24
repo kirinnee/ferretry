@@ -78,6 +78,7 @@
   outline: var(--focus-width) solid var(--focus-color);
   outline-offset: 2px;
 }
+.kt-btn.fy-ask-head__tool,
 .kt-btn.fy-ask-head__close {
   flex: none;
   width: 2.75rem;
@@ -186,9 +187,9 @@
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
+/* Every answer is the same size: a row of two or three share the width; a longer set is a list, each the full width. */
 .fy-ask-page__answers {
   display: flex;
-  flex-wrap: wrap;
   gap: var(--gap-sm);
 }
 .fy-ask-page__answers[data-listed] {
@@ -197,7 +198,8 @@
 /* An answer is the ferret's own words, often a whole sentence: the button wraps and grows with it. */
 .kt-btn.fy-ask-choice {
   height: auto;
-  min-width: 6rem;
+  flex: 1 1 0;
+  min-width: 0;
   min-height: 2.75rem;
   max-width: 100%;
   padding-block: var(--gap-sm);
@@ -205,6 +207,7 @@
   white-space: normal;
 }
 .fy-ask-page__answers[data-listed] .fy-ask-choice {
+  flex: none;
   justify-content: flex-start;
   width: 100%;
   padding: var(--gap-md) var(--ask-inset);
@@ -237,17 +240,22 @@
   flex: none;
   padding: 2px var(--gap-sm);
   border-radius: var(--radius-pill);
-  background: var(--accent);
-  color: var(--accent-fg);
+  border: var(--stroke-hair, 1px) solid var(--accent);
+  color: var(--accent);
   font-size: var(--text-xs);
   font-weight: var(--weight-strong);
 }
-.kt-btn[data-variant='primary'] .fy-ask-choice__mark {
-  background: var(--accent-fg);
-  color: var(--accent);
+/* A Later's "Back at … · Change · Undo", and the field for a time of one's own. */
+.fy-ask-own {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-sm);
 }
-[data-listed] .kt-btn.fy-ask-choice[data-recommended] {
-  border-color: var(--accent);
+.fy-ask-own label {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
 }
 .fy-ask-page__tools {
   display: flex;
@@ -358,7 +366,8 @@
 }
 @media (pointer: coarse) {
   .kt-btn.fy-ask-part__ask,
-  .fy-ask-page__tools .kt-btn {
+  .fy-ask-page__tools .kt-btn,
+  [data-ask-later-bar] .kt-btn {
     min-height: 2.75rem;
   }
 }
