@@ -150,17 +150,26 @@ To take a newer build with a copy first, run this one line. It runs a script tha
 bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/0000000000000000000000000000000000000000/scripts/release/nix-update.sh) update v5
 ```
 
+It asks nothing. Ferrets go on running; Ferretry itself is away for some seconds. It first gets the new version, then stops, copies and starts. Nothing new = nothing stopped.
+
 To go back to the copy the update made, the same script with `back`:
 
 ```bash
 bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/0000000000000000000000000000000000000000/scripts/release/nix-update.sh) back v5
 ```
 
-The last line the script prints is "done" with what is true, or "NOT done". If you see neither, nothing was done.
+It says what will happen and waits for Enter. It ends the running ferrets. What you did since the copy is kept in a folder beside it, called …-newer-…. Nothing is deleted: the copies take disk space until you delete them.
 
-<!-- going-back-lines: magaly -->
+The last line begins with a green tick when it worked and with a red cross when it did not, and says what is true now. If you see neither, it was cut off: run `fy daemon status`, and if Ferretry is off, `fy daemon restart`. Then run the line again.
 
-Tested commands for this do not stand here yet. Until they do, do not go back without a copy.
+Two limits:
+
+- `nix-collect-garbage -d` removes the older versions, and with them the way back; the line then says so.
+- If the computer loses power in the second in which the folders are renamed, Ferretry starts empty. Your data is safe: run the back line again.
+
+Your folder is somewhere else: run `export FY_HOME=<that folder>` first.
+
+Linux only. On a Mac the script refuses.
 
 ## Major versions
 
