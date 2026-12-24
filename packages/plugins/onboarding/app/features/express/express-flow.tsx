@@ -96,11 +96,13 @@ export interface ExpressFlowProps {
   /** The machine's name, for "Connected to". */
   readonly machine: string | undefined;
   readonly onAdvanced: () => void;
+  /** "Skip for now" on the first question: nothing is answered and the setup is left. */
+  readonly onSkip: () => void;
   /** Express is over: this ferret answered; go to this address. */
   readonly onDone: (href: string, ferret: string) => void;
 }
 
-export function ExpressFlow({ client, machine, onAdvanced, onDone }: ExpressFlowProps): ReactNode {
+export function ExpressFlow({ client, machine, onAdvanced, onSkip, onDone }: ExpressFlowProps): ReactNode {
   const daemon = daemonOfClient(client) ?? '';
   const [place, setPlace] = useState<Place>(() => keptPlace(daemon));
   const go = useCallback(
@@ -131,7 +133,7 @@ export function ExpressFlow({ client, machine, onAdvanced, onDone }: ExpressFlow
 
   const have = place.at === 'start' || place.at === 'have' ? undefined : haveOf(place.have);
   if (place.at === 'start')
-    return <StartPage machine={machine} onExpress={() => go({ at: 'have' })} onAdvanced={onAdvanced} />;
+    return <StartPage machine={machine} onExpress={() => go({ at: 'have' })} onAdvanced={onAdvanced} onSkip={onSkip} />;
   if (place.at === 'have' || have === undefined)
     return <HavePage onBack={() => go(START)} onPick={picked => go(placeFor(picked))} onElse={onAdvanced} />;
   if (place.at === 'plan')

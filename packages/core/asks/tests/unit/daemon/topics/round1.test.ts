@@ -29,7 +29,7 @@ beforeAll(async () => {
     activity: ((key: string) =>
       key === 'board' ? { runningOn: (id: string) => board.runningOn(id) } : { active: async () => [] }) as never,
   });
-  call = routeDispatcher(topicRoutes(topics));
+  call = routeDispatcher(topicRoutes(topics, undefined, false));
 });
 afterAll(async () => await rig.dispose());
 
@@ -71,7 +71,10 @@ const CHOICE = {
   why: 'Friday deploys are risky.',
 };
 const makeTopic = async (who: Parameters<typeof send>[2] = agentIn(LEAD), topic: object = TOPIC) =>
-  jsonBody(await send('POST', '/v1/topics', who, { topic })) as { id: string; etag: string };
+  jsonBody(await send('POST', '/v1/topics', who, { topic, newItem: { reason: 'fixture' } })) as {
+    id: string;
+    etag: string;
+  };
 const makeAgenda = async (
   topic: string,
   rounds?: unknown[],
@@ -158,10 +161,11 @@ describe('a rewrite and a reply to one agenda are never both half way through (G
       .registerSource({ apply: async () => 'applied' });
   });
 
-  test('a later reply is checked inside the same queue: it must fit the round', async () => {
+  // Replaces "it must fit the round": the owner said Later works on every open round (2026-12-23), so a choice round parks.
+  test('a later reply is checked inside the same queue and parks any open round', async () => {
     const topic = await makeTopic();
     const made = await makeAgenda(topic.id, [{ action: CHOICE, after: 'It goes out.' }]);
-    expect((await answer(made.id, made.etag, { type: 'later', until: FAR })).status).toBe(400);
+    expect((await answer(made.id, made.etag, { type: 'later', until: FAR })).status).toBe(200);
   });
 });
 
@@ -192,7 +196,6 @@ describe('a topic and an agenda are not answered through the ask verbs (Opus 3 /
           ),
       /is a topic/u,
     );
-    await refused(() => rig.service().say(topic.id as never, 'hi', { requestId: 't-say', by: LEAD }), /is a topic/u);
     for (const action of ['dismiss', 'resolve', 'unsnooze'] as const)
       await refused(
         () =>
@@ -277,14 +280,24 @@ describe('what is stored can be read back (GPT 2)', () => {
       { id: 'a', title: 'A', type: 'x', body: cjk },
       { id: 'b', title: 'B', type: 'x', body: cjk },
     ];
-    const made = await send('POST', '/v1/topics', agentIn(LEAD), { topic: { ...TOPIC, tabs } });
+    const made = await send('POST', '/v1/topics', agentIn(LEAD), {
+      topic: { ...TOPIC, tabs },
+      newItem: { reason: 'fixture' },
+    });
     expect(made.status).toBe(409);
     expect(made.body).toContain(`at most ${MAX_OBJECT_BYTES / 1024} KiB`);
   });
 
   test('control characters count at their escaped size; a large write that fits is read back whole', async () => {
     const noisy = { id: 'a', title: 'A', type: 'x', body: '\u0001'.repeat(190_000) };
-    expect((await send('POST', '/v1/topics', agentIn(LEAD), { topic: { ...TOPIC, tabs: [noisy] } })).status).toBe(409);
+    expect(
+      (
+        await send('POST', '/v1/topics', agentIn(LEAD), {
+          topic: { ...TOPIC, tabs: [noisy] },
+          newItem: { reason: 'fixture' },
+        })
+      ).status,
+    ).toBe(409);
     const big = await makeTopic(agentIn(LEAD), {
       ...TOPIC,
       tabs: [{ id: 'a', title: 'A', type: 'x', body: 'x'.repeat(190_000) }],
@@ -550,7 +563,7 @@ describe('pick-many values are the options the field offered (GPT 9)', () => {
     expect((await reply({ regions: ['mars'] })).status).toBe(400);
     expect((await reply({ regions: 'eu' })).status).toBe(400);
     expect((await reply({ regions: ['eu', 'eu'] })).status).toBe(400);
-    expect((await reply({ regions: [] })).status).toBe(400);
+    // nothing is required (&F922): an empty list is a field left empty, and the form can still be answered
     expect((await reply({ regions: ['eu', 'us'] })).status).toBe(200);
     const read = await readAgenda(made.id);
     expect(read.state).toBe('answered');

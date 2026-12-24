@@ -124,18 +124,19 @@ describe('the words come from the guard and follow the pressure', () => {
     expect(request.title).toBe('The disk is nearly full');
     expect(request.subject).toContain('97% full');
     expect(request.subject).toContain('3% free');
-    expect(request.why).toContain('holding automatic ferret starts');
-    expect(request.why).toContain('one you ask for yourself still goes through');
-    expect(request.why).toContain('paused');
-    expect(request.why).toContain('already running');
+    expect(request.why).toContain('holding new automatic ferret starts');
+    expect(request.why.length).toBeLessThanOrEqual(160);
+    expect(request.context).toContain('you start yourself still goes through');
+    expect(request.context).toContain('paused its extra checks');
+    expect(request.context).toContain('already running');
     expect(request.howToResolve).toContain('Free disk space');
     expect(request.howToResolve).toContain('closes by itself');
   });
 
   test('what Ferretry did is read from the hold, never assumed', async () => {
     const { request } = await lasting({ shedOptional: false, holdStarts: false, reason: 'healthy' }, { disk: 0.03 });
-    expect(request.why).not.toContain('holding automatic ferret starts');
-    expect(request.why).toContain('has not held');
+    expect(request.why).not.toContain('holding new automatic ferret starts');
+    expect(request.why).toContain('New automatic starts are still allowed');
   });
 
   test('disk and memory together are one item that names both', async () => {
@@ -144,7 +145,7 @@ describe('the words come from the guard and follow the pressure', () => {
       { disk: 0.04, memory: 0.02 },
     );
     expect(world.raised).toHaveLength(1);
-    expect(request.title).toBe('The disk is nearly full and the machine is low on memory');
+    expect(request.title).toBe('The machine is under strain');
     expect(request.subject).toContain('Disk');
     expect(request.subject).toContain('Memory');
     expect(request.howToResolve).toContain('Free disk space');
@@ -213,18 +214,12 @@ describe('the title names exactly the pressures that are set', () => {
   }
 
   test("memory and Ferretry's own size do not claim the disk is short (the disk is fine)", async () => {
-    expect(await titleOf({ memory: 0.02, daemonMemoryBytes: GIB5 })).toBe(
-      'The machine is low on memory and Ferretry is using a lot of memory',
-    );
+    expect(await titleOf({ memory: 0.02, daemonMemoryBytes: GIB5 })).toBe('The machine is under strain');
   });
 
   test("disk with Ferretry's own size, and all three", async () => {
-    expect(await titleOf({ disk: 0.03, daemonMemoryBytes: GIB5 })).toBe(
-      'The disk is nearly full and Ferretry is using a lot of memory',
-    );
-    expect(await titleOf({ disk: 0.03, memory: 0.02, daemonMemoryBytes: GIB5 })).toBe(
-      'The disk is nearly full, the machine is low on memory and Ferretry is using a lot of memory',
-    );
+    expect(await titleOf({ disk: 0.03, daemonMemoryBytes: GIB5 })).toBe('The machine is under strain');
+    expect(await titleOf({ disk: 0.03, memory: 0.02, daemonMemoryBytes: GIB5 })).toBe('The machine is under strain');
   });
 
   test('a percentage and its free share always add up to a hundred', async () => {
@@ -293,7 +288,7 @@ describe('a disk that cannot be read is no opinion', () => {
     await notice.sync({ shedOptional: true, holdStarts: true, reason: 'memory' }, { memory: 0.03, diskUnread: true });
     const last = world.raised.at(-1)?.request;
     expect(last?.subject).toContain('Disk: 97% full');
-    expect(last?.title).toBe('The disk is nearly full and the machine is low on memory');
+    expect(last?.title).toBe('The machine is under strain');
   });
 
   test('an episode that never named the disk ends normally on a host that cannot read it', async () => {

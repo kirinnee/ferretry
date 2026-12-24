@@ -221,7 +221,7 @@ describe('the registered production carrier router, with its real default', () =
   }, 60_000);
 
   test('3. a Relay only the person CHOSE stays strict: blocked, the relay named as the cause, the Connection setting reachable', async () => {
-    await withDevice({ relay: { up: false }, chosenRelayOnly: true }, async session => {
+    await withDevice({ relay: { up: false }, chosenRelayOnly: true, openingGraceMs: 0 }, async session => {
       await session.ready();
       expect(inventoryKind(session)).toBe('unreadable');
       expect(session.runtime.wholeDaemonLine(session.daemonId)).toContain('Could not read');
@@ -265,7 +265,7 @@ describe('the registered production carrier router, with its real default', () =
   }, 60_000);
 
   test('5. a pairing without the "paired over direct" mark (every older record, a relayed pairing) has no fallback: blocked with the relay as the cause', async () => {
-    await withDevice({ unmarkedPairing: true }, async session => {
+    await withDevice({ unmarkedPairing: true, openingGraceMs: 0 }, async session => {
       await session.ready();
       expect(inventoryKind(session)).toBe('unreadable');
       expect(session.runtime.wholeDaemonLine(session.daemonId)).toContain('Could not read');

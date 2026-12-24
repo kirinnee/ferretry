@@ -385,6 +385,14 @@ describe('the tasks a helper holds under his ask start after every triage of it'
 
     await world.work.triage(F1, { triage: tiny() }, OWNER);
 
-    expect(stored(world, 'F2' as TaskId).work.stage).toBe('triage');
+    const child = stored(world, 'F2' as TaskId);
+    expect(child.work.stage).toBe('triage');
+    const all = new Map([stored(world, F1), child].map(each => [each.id, each] as const));
+    expect(
+      heldInNew(
+        child,
+        chainOf(child, id => all.get(id)),
+      ),
+    ).toBeUndefined();
   });
 });

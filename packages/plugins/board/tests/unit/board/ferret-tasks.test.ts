@@ -59,6 +59,8 @@ interface Options {
   readonly work?: FerretTasksPorts['work'];
   /** What the board says to a ferret (recorded by the test). */
   readonly told?: { ferret: string; message: string; key: string }[];
+  /** Replaces what is said to a ferret (a board that cannot reach it). */
+  readonly tell?: NonNullable<FerretTasksPorts['tell']>;
   /** Replaces the lookup of a board's name. */
   readonly nameOf?: FerretTasksPorts['projects']['nameOf'];
 }
@@ -99,7 +101,8 @@ const build = (options: Options = {}) => {
     focus,
     diagnostics: { warn: message => warnings.push(message) },
     bin: 'fy',
-    ...(options.told === undefined
+    ...(options.tell === undefined ? {} : { tell: options.tell }),
+    ...(options.told === undefined || options.tell !== undefined
       ? {}
       : {
           tell: async (ferret: string, message: string, key: string) =>
@@ -1305,6 +1308,42 @@ describe("a ferret's done on the board", () => {
     should(told[0]?.message).containEql('its PR is still open: wait for the merge');
     should(told[0]?.message).containEql('fy task stage &F2 done');
     should(told[0]?.message).not.containEql('fy task stage &F2 built');
+  });
+
+  it('should say only "done" for a task that is not a make task and has no PR: there is no built to pass', async () => {
+    // Arrange
+    const told: { ferret: string; message: string; key: string }[] = [];
+    const ask = { text: 'fix the footer link', source: 'owner' };
+    const { subject, focus } = build({
+      told,
+      cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', ask, work: { kind: 'act', stage: 'triage' } })],
+    });
+    focus.focused.set('child', { id: 'F2' });
+
+    // Act
+    await subject.signalled('child', 'shipped it');
+
+    // Assert
+    should(told[0]?.message).containEql('fy task stage &F2 done');
+    should(told[0]?.message).not.containEql('fy task stage &F2 built');
+  });
+
+  it('should log, and never throw, when the notice itself cannot be sent', async () => {
+    // Arrange
+    const ask = { text: 'fix the footer link', source: 'owner' };
+    const { subject, focus, warnings } = build({
+      tell: async () => {
+        throw new Error('the ferret is gone');
+      },
+      cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', ask })],
+    });
+    focus.focused.set('child', { id: 'F2' });
+
+    // Act
+    await subject.signalled('child', 'shipped it');
+
+    // Assert
+    should(warnings).containEql('could not say that &F2 is still in New: the ferret is gone');
   });
 
   it('should word it as "say done again" for the ferret that said done itself, and the lead acting on a held child finishes it, not its own ask', async () => {

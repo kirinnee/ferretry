@@ -162,7 +162,7 @@ describe('jobs parity', () => {
   test('his Start on a task a ferret was only assigned (under his triaged ask) starts it: at work, and the first turn says nothing of waiting', async () => {
     const folder = '/work/badge';
     const projects = fakeProjects({ folders: [folder] } as never);
-    const { ferrets, host } = await boot({ uses: { projects } });
+    const { ferrets, host, db } = await boot({ uses: { projects } });
     const registered = await projects.register({ kind: 'existing-folder', path: folder });
     if (!registered.ok) throw new Error(registered.error.message);
     const project = registered.value;
@@ -190,9 +190,15 @@ describe('jobs parity', () => {
 
     const started = await host.request('POST', `/v1/board/tasks/${child.id}/start`, { headers: as('owner') });
     expect(started.status).toBe(200);
+    const startedFerret = started.json<{ ferret: string }>().ferret;
 
     const read = await host.request('GET', `/v1/board/tasks/${child.id}`, { headers: as('owner') });
-    expect(read.json<{ task: { work: { stage: string } } }>().task.work.stage).toBe('work');
+    const card = read.json<{ task: { work: { stage: string }; assignee: string | null } }>().task;
+    expect(card.work.stage).toBe('work');
+    expect(card.assignee).toBe(startedFerret);
+    // The ferret list reads the ferret's focus: right after the Start it holds this task.
+    const focus = await db.read<{ task: string }>('SELECT task FROM focus_rows WHERE ferret = ?', [startedFerret]);
+    expect(focus.ok ? focus.value.map(row => row.task) : focus).toEqual([child.id]);
     const prompt = ferrets.starts.at(-1)?.prompt ?? '';
     expect(prompt).toContain('moved it into its working lane');
     expect(prompt).not.toContain('stays in New');

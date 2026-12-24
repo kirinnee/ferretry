@@ -44,6 +44,7 @@ import { packSwitchOutcome } from './lib/switch.ts';
 import { COMMON_SCRATCH_ROOTS, resolveScratchRoots } from './lib/scratch.ts';
 import { shareInFlight } from './lib/in-flight.ts';
 import { buildPackEvents, type PackEventFact } from './lib/pack-events.ts';
+import { lastSentBy } from './lib/last-sent.ts';
 import { buildPackMessages, type MemberMail, reduceMail } from './lib/pack-messages.ts';
 import { memoFigures, readFigures } from './lib/figures.ts';
 import { mapBounded } from './lib/bounded.ts';
@@ -260,6 +261,13 @@ export default implementDaemon(manifest, {
           figures,
           spend,
           mayReadSpend: reach,
+          // What the members sent the asking ferret (the pack's root for a person): ONE queue read, whatever the pack's size.
+          sent: async members => {
+            const mailbox = uses.mailbox.current();
+            return mailbox === undefined
+              ? new Map()
+              : lastSentBy((await mailbox.queue((caller ?? root.id) as FerretId)).messages, members);
+          },
           // A ferret above the asked one is shown under the very test that let the caller ask: it is in the caller's lineage.
           mayShowAbove: above =>
             caller === undefined ||
@@ -456,6 +464,7 @@ export default implementDaemon(manifest, {
                     depth: await packFerrets.depth(spec.ferret),
                   },
                   async () => await routingKeep.line(),
+                  message => kernel.log.warn(message),
                 );
                 return [{ kind: 'env' as const, env }];
               },

@@ -36,6 +36,16 @@ export class DaemonResponseError extends Error {
  */
 export const requestIdHeaders = (id: string = crypto.randomUUID()): PluginCallHeaders => ({ 'x-fy-request-id': id });
 
+/**
+ * Whether a WRITE that failed may still have happened: no answer came (a dropped line, a timeout), the machine failed on its side, or it
+ * says itself that it cannot tell. Every other status is the machine having read it and said no.
+ */
+export const mayHaveArrived = (failure: unknown): boolean => {
+  const { status, code } = (typeof failure === 'object' && failure !== null ? failure : {}) as CallFailure;
+  if (typeof status !== 'number' || status === 0 || status >= 500) return true;
+  return status === 409 && (code === 'outcome_unknown' || code === 'in_flight');
+};
+
 interface CallFailure {
   readonly status?: unknown;
   readonly code?: unknown;

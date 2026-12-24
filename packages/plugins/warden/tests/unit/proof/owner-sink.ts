@@ -9,6 +9,7 @@ import type {
 } from '../../../daemon/lib/index.ts';
 import type { MachineAgendaPort, MachineRaise } from '../../../daemon/lib/machine-notices.ts';
 import type { MoveProposal } from '../../../daemon/lib/move-proposal.ts';
+import { reviveNoticeWords } from '../../../daemon/lib/revive-notice.ts';
 
 /**
  * The owner-path checker ("sink checker") of the proof suite (docs: site-warden `proof.mdx`, "Who heard").
@@ -175,8 +176,8 @@ export class OwnerSink {
   };
 
   /**
-   * The auto-move service's owner-facing ports, all three: `propose` (a buzzing approval), `notifyOwner` (a plain
-   * notice on the ferret's board, filed as a `raise`: quiet) and `failed` (the one machine item of ferrets that could not be moved: it
+   * The auto-move service's owner-facing ports, all three: `propose` (a buzzing approval), `notifyOwner` (the ferret goes on the one machine notice
+   * of ferrets that wait or could not move) and `failed` (the one machine item of ferrets that could not be moved: it
    * buzzes unless `quiet`). The test hands everything else; it cannot hand a silent one of these.
    */
   autoMovePorts(ports: AutoMoveBasePorts): WardenAutoMovePorts {
@@ -185,12 +186,13 @@ export class OwnerSink {
       propose: async proposal => await this.proposeMove(proposal),
       notifyOwner: async notice => {
         this.touch();
+        // The ferret goes on the ONE machine notice; it buzzes only when a move failed (a ferret that waits for a login is told quietly).
         this.record({
-          path: 'raise',
-          key: `warden-auto-move|${notice.sessionId}`,
-          kind: 'warden-auto-move',
-          buzz: 'quiet',
-          text: `${notice.title}: ${notice.subject}`,
+          path: 'list',
+          key: 'warden:auto-move-failed',
+          kind: 'warden:auto-move-failed',
+          buzz: notice.facts.kind === 'waiting' ? 'quiet' : 'buzz',
+          text: `${notice.sessionId}: ${notice.subject}`,
         });
       },
       failed: async (sessionId, detail, quiet) => {
@@ -213,12 +215,13 @@ export class OwnerSink {
       notifyOwner: async notice => {
         this.touch();
         const kind = notice.kind === 'cap' ? 'warden-revive-cap' : 'warden-revive-breaker';
+        const words = reviveNoticeWords(notice, undefined);
         this.record({
           path: 'raise',
           key: `${kind}|${notice.sessionId}`,
           kind,
           buzz: 'quiet',
-          text: `${notice.title}: ${notice.subject}`,
+          text: `${words.subject}: ${words.why}`,
         });
       },
     };

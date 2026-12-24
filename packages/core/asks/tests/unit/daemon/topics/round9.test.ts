@@ -36,7 +36,7 @@ beforeAll(async () => {
 afterAll(async () => await rig.dispose());
 
 test('159 ASCII units plus an emoji produce a lossless topic summary in SQLite', async () => {
-  const call = routeDispatcher(topicRoutes(makeService()));
+  const call = routeDispatcher(topicRoutes(makeService(), undefined, false));
   const premise = `${'a'.repeat(159)}😀tail`;
   const made = await call({
     method: 'POST',
@@ -53,12 +53,12 @@ test('159 ASCII units plus an emoji produce a lossless topic summary in SQLite',
       'SELECT summary, why, hex(summary) AS bytes FROM asks WHERE id = ?',
       [Number(id.slice(1))],
     );
-  expect(rows).toMatchObject({ ok: true, value: [{ summary: 'a'.repeat(159), why: premise }] });
+  expect(rows).toMatchObject({ ok: true, value: [{ summary: `${'a'.repeat(159)}…`, why: premise }] });
   if (rows.ok) expect(rows.value[0]?.bytes).not.toContain('EFBFBD');
 });
 
 test('a whole agenda PUT with due: Tomorrow refuses the unknown round field with HTTP 400 naming due', async () => {
-  const call = routeDispatcher(topicRoutes(makeService()));
+  const call = routeDispatcher(topicRoutes(makeService(), undefined, false));
   const send = async (method: string, path: string, body: unknown) =>
     await call({
       method,
@@ -112,33 +112,16 @@ test('close and owner notes at 2048 units never split a character in SQLite', as
       { action: 'resolve', ask: owner, note },
       { requestId: `unicode-owner-note-${length}`, by: 'host' },
     );
-    const agent = await rig
-      .service()
-      .view('f1')
-      .raise(
-        { kind: 'notice', title: 'Agent note', why: 'w', raisedBy: 'agent', from: 'f1' },
-        { requestId: `unicode-say-${length}` },
-      );
-    await rig.service().say(agent, note, { requestId: `unicode-say-note-${length}`, by: 'f1' });
     const derived = await rig
       .db()
-      .read<{ text: string; bytes: string }>(
-        'SELECT text, hex(text) AS bytes FROM ask_messages WHERE ask_id IN (?, ?)',
-        [Number(owner.slice(1)), Number(agent.slice(1))],
-      );
+      .read<{ text: string; bytes: string }>('SELECT text, hex(text) AS bytes FROM ask_messages WHERE ask_id = ?', [
+        Number(owner.slice(1)),
+      ]);
     expect(derived).toMatchObject({
       ok: true,
-      value: [
-        { text: length <= 2_048 ? note : 'a'.repeat(length - 2) },
-        { text: length <= 2_048 ? note : 'a'.repeat(length - 2) },
-      ],
+      value: [{ text: length <= 2_048 ? note : 'a'.repeat(length - 2) }],
     });
     if (derived.ok) expect(derived.value.every(row => !row.bytes.includes('EFBFBD'))).toBe(true);
-    const refused = await rig
-      .service()
-      .say(agent, `${'a'.repeat(3_000)}\ud800`, { requestId: `unicode-say-malformed-${length}`, by: 'f1' })
-      .catch(error => error);
-    expect(refused.message).toContain('lone surrogate');
   }
 });
 

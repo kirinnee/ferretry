@@ -3,6 +3,7 @@
  * share: reading a bundle as a model, where a renamed document lands, and what a path is.
  */
 import { isAbsolute, normalize, relative } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { type CloneBundle, CloneBundleSchema, type CloneCredential } from '../../../contract/index.ts';
 import { canonicalAssetReference, expandAssetPath } from '../paths.ts';
 import { harnessKindOfKey } from '../manifest.ts';
@@ -54,6 +55,22 @@ export function assetReference(path: string, roots: AssetRoots): string | undefi
 
 /** A path under a person's home on macOS or Linux, as it appears in text. */
 export const HOME_PATH = /\/(?:Users|home)\/[^\s"'`,;)}\]]+/u;
+
+/** Whether a component names documents, whose text its own value does not show. */
+export const carriesDocuments = (component: Readonly<Record<string, unknown>>): boolean =>
+  ['file', 'directory', 'items'].some(field => component[field] !== undefined);
+
+/** Whether two components are one value, whatever each says about the machine it was copied from. */
+export function sameApartFromOrigin(
+  here: Readonly<Record<string, unknown>> | undefined,
+  theirs: Readonly<Record<string, unknown>> | undefined,
+): boolean {
+  const own = (component: Readonly<Record<string, unknown>>) => {
+    const { clonedFrom: _from, clonedFromDaemon: _daemon, clonedFromKey: _key, ...rest } = component;
+    return rest;
+  };
+  return here !== undefined && theirs !== undefined && isDeepStrictEqual(own(here), own(theirs));
+}
 
 export type MutableComponents = Record<ComponentKind, Record<string, Record<string, unknown>>>;
 

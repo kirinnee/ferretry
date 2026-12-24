@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import { DEFAULT_ROUND_CAP, MISSED_ROUNDS_LIMIT } from '@ferretry/plugin-loops/contract';
 import { ROUNDS_STOPS } from '../../../contract/index.ts';
 import {
@@ -19,6 +20,7 @@ describe('AsksSpecAsks', () => {
   type Agenda = Record<string, unknown> & {
     topic: string;
     title: string;
+    premise: string;
     context: string;
     links: { tasks: string[]; artifacts: unknown[] };
     rounds: { after?: string; action: { type: string; options: { id: string }[]; recommended: string } }[];
@@ -55,7 +57,7 @@ describe('AsksSpecAsks', () => {
     const agenda = (raised[0] as Raised).input.agenda;
     should(agenda.topic).equal('A7');
     should(agenda.links).eql({ tasks: ['F1'], artifacts: [] });
-    should(agenda.context).equal('Intent: Ship it.');
+    should(agenda.context).equal('Intent: Ship it.\nWhy it needs you: his idea.');
     should(agenda.rounds).have.length(1);
     should(agenda.rounds[0]?.action.type).equal('choice');
     should(agenda.rounds[0]?.action.options.map((option: { id: string }) => option.id)).eql([
@@ -86,10 +88,11 @@ describe('AsksSpecAsks', () => {
 
     const after = (index: number) => (raised[index] as Raised).input.agenda.rounds[0]?.after;
     should(after(0)).containEql(ROUNDS_STOPS);
-    // The sentence's numbers are the loops contract's own.
+    // The sentence's numbers are the loops contract's own; it names no deadline, because nothing can give a task one.
     should(ROUNDS_STOPS).containEql(
-      `stop after ${String(DEFAULT_ROUND_CAP)} rounds, after ${String(MISSED_ROUNDS_LIMIT)} that did not finish`,
+      `stop after ${String(DEFAULT_ROUND_CAP)} rounds, or after ${String(MISSED_ROUNDS_LIMIT)} that did not finish`,
     );
+    should(ROUNDS_STOPS).not.containEql('deadline');
     should(after(1)).not.containEql('Rounds have no money limit');
   });
 
@@ -109,6 +112,27 @@ describe('AsksSpecAsks', () => {
     should(agenda.context).containEql('The spec of &F2');
   });
 
+  it('should say the yes of a spec in words the owner reads, with the longest title and many reasons', async () => {
+    const { raised, adapter } = view();
+    const reasons = ['his idea', 'it crosses a bound', 'a new decision', 'it is hard to undo'];
+    await adapter.approval({
+      task: {
+        id: 'F1',
+        title: 'A spec with a title that goes on and on and on, far past what a title may say',
+      } as never,
+      topic: TOPIC,
+      version: 12,
+      intent: 'Ship it.',
+      reasons,
+    });
+    const agenda = (raised[0] as Raised).input.agenda;
+    should(agenda.title.length).be.belowOrEqual(50);
+    should(agenda.title.endsWith('…')).equal(true);
+    should(agenda.premise.length).be.belowOrEqual(160);
+    should(agenda.context).containEql('Why it needs you: his idea; it crosses a bound');
+    checkNoticeWords({ title: agenda.title, why: agenda.premise, context: agenda.context });
+  });
+
   it('should raise the topic’s word once with its two option ids, in words that name no task', async () => {
     const { raised, adapter } = view();
 
@@ -124,6 +148,19 @@ describe('AsksSpecAsks', () => {
     ]);
     should(agenda.links.tasks).eql([]);
     should(JSON.stringify(agenda)).not.containEql('F1');
+  });
+
+  it('should recommend asking every time, and say with the topic’s word that rounds have no money limit yet', async () => {
+    const { raised, adapter } = view();
+
+    await adapter.autonomy({ topic: TOPIC });
+
+    const agenda = (raised[0] as Raised).input.agenda;
+    const round = agenda.rounds[0] as unknown as { after: string; action: { recommended: string; why: string } };
+    should(round.action.recommended).equal(AUTONOMY_ASK);
+    should(round.action.why).containEql('Rounds have no money limit yet');
+    should(round.after).containEql(ROUNDS_STOPS);
+    checkNoticeWords({ title: agenda.title, why: agenda.premise, context: agenda.context });
   });
 
   it('should raise nothing on a build with no topics', async () => {

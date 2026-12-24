@@ -85,7 +85,10 @@ export const KIND_ONE: Readonly<Record<ComponentKind, string>> = {
 };
 
 /** Settings and hooks belong to one harness; the other kinds may be generic (K2). */
-export const harnessBound = (kind: ComponentKind): boolean => kind === 'settings' || kind === 'hooks';
+export const harnessBound = (kind: ComponentKind): kind is ToolItemKind => kind === 'settings' || kind === 'hooks';
+
+/** The kinds a tool's own plugin holds the files of: Runtimes shows them and never writes them through a change. */
+export type ToolItemKind = 'settings' | 'hooks';
 
 type ComponentBadgeTone = 'pend' | 'accent' | 'warn';
 

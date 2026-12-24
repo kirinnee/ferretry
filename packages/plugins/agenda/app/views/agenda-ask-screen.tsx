@@ -1,7 +1,6 @@
 /**
- * The `agenda-ask` screen (`agenda/:ferret/:ask` under its machine): where a buzz lands. It is one ask's own page: the ask with
- * its answer buttons at the top, the ferret's conversation under it (Conversation's panel in the `agenda.conversation` slot),
- * and the Agenda list when it is closed.
+ * The `agenda-ask` screen (`agenda/:ferret/:ask` under its machine): one ask over its ferret's real composer (`ask-page.tsx`). Its X goes
+ * back to where it was opened: the ferret's chat (`?from=chat`, the agenda line and the ferret's Agenda tab), else the Agenda list.
  */
 
 import type { ScreenProps } from '@ferretry/kernel/manifest';
@@ -10,9 +9,10 @@ import { AskPage } from '../features/agenda/ask-page.tsx';
 import { useItemOpened } from '../hooks/use-item-opened.tsx';
 import { AgendaClientContext } from '../lib/agenda-client-context.tsx';
 import type { AgendaFleet } from '../lib/agenda-fleet.ts';
-import { useAgendaLinks } from '../lib/agenda-links.ts';
+import { openedFromChat, useAgendaLinks } from '../lib/agenda-links.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { AskIdSchema } from '@ferretry/core-asks/contract/v2';
+import { placeFromSearch, placeHref } from '../lib/places.ts';
 import { useRouter } from '../shell.ts';
 
 export function createAgendaAskScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) {
@@ -23,7 +23,17 @@ export function createAgendaAskScreen(runtime: AgendaRuntime, fleet?: AgendaFlee
     const itemOpened = useItemOpened({ daemon, client: runtime.client }, fleet);
     const ask = AskIdSchema.safeParse(params.ask);
     const ferret = params.ferret;
-    const back = useCallback(() => navigate(links.agenda(daemon)), [navigate, links]);
+    const inChat = ferret !== undefined && typeof window !== 'undefined' && openedFromChat(window.location.search);
+    const back = useCallback(
+      // Back to where it was opened: its ferret's chat, else the place of the Agenda it came from (Inbox, Requests, Topics).
+      () =>
+        navigate(
+          inChat
+            ? links.chat(daemon, ferret)
+            : placeHref(links.agenda(daemon), placeFromSearch(window.location.search)),
+        ),
+      [navigate, links, inChat, ferret],
+    );
     // Told on the ask's machine (the owner opened it): its buzz comes down on every device.
     // biome-ignore lint/correctness/useExhaustiveDependencies: told once per ask opened
     useEffect(() => {
@@ -40,7 +50,14 @@ export function createAgendaAskScreen(runtime: AgendaRuntime, fleet?: AgendaFlee
     return (
       <AgendaClientContext.Provider value={runtime.client}>
         {itemOpened.host}
-        <AskPage ask={ask.data} onBack={back} runtime={runtime} />
+        {/* One page per ask: what was pressed or typed on one never stands on the next. */}
+        <AskPage
+          ask={ask.data}
+          closeLabel={inChat ? 'Back to the chat' : 'Back to the agenda'}
+          key={ask.data}
+          onBack={back}
+          runtime={runtime}
+        />
       </AgendaClientContext.Provider>
     );
   };

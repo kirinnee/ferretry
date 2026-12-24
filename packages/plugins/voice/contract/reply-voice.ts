@@ -60,8 +60,11 @@ export interface ReplyVoiceApi {
   cancelInstall(): Promise<ReplyVoiceView>;
   /** Unloads, then deletes the downloaded files. */
   remove(): Promise<ReplyVoiceView>;
-  /** Loads the voice into memory now, so the first line a person hears is not what pays for the load. */
-  warm(): Promise<void>;
+  /**
+   * Loads the voice into memory now, so the first line a person hears is not what pays for the load. `early`: a call is only opening
+   * and nobody waits for it, so it is refused (`not_ready`) while an Install runs.
+   */
+  warm(when?: { readonly early: true }): Promise<void>;
   /** One short piece of text (a sentence or a clause) as sound. Loads the voice first if it is not in memory. */
   speak(text: string): Promise<ReplySpeech>;
 }
