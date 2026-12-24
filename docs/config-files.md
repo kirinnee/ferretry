@@ -1295,8 +1295,8 @@ the file.
   OWNER, because it changes what an agent runs with, which every editor may already change. An AGENT's add or change of
   an MCP server, a Claude Code hook, a Codex hook or an instructions file is held (above).
 - Things in a ferret's reach that can still start a program and are NOT held (each a declared GAP, listed so nobody believes
-  the hold above is whole): a **skill** named in `skills/<name>.yaml` (its scripts), and the files listed in
-  `reach-programs.md` of the review that this change came from. An agent with a shell can also write the files by hand today, switch on or off (the
+  the hold above is whole): a **skill** named in `skills/<name>.yaml` (its scripts), and any other file of a
+  ferret's reach (`agent-reach.ts`) that is not named above. An agent with a shell can also write the files by hand today, switch on or off (the
   kill-switch note: "a kill switch, not a boundary"): a hand edit of an MCP server or a Claude Code hook is held at the next
   load, not stopped.
 - A reviewed change in the app is made against the configuration IN EFFECT. If `machine.yaml` holds a
