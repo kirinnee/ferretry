@@ -1338,7 +1338,9 @@ export function runtimeCatalog(model: AccountModel, facts: CatalogFacts): Runtim
         const blocked =
           off !== undefined
             ? off.clauses.join('. ')
-            : kitRefusal !== undefined
+            : runtime.refused !== undefined && model.profiles[runtime.profile] === undefined
+              ? runtime.refused
+              : kitRefusal !== undefined
               ? kitRefusal.message
               : facts.tools[harness] === undefined
                 ? `Install ${displayNameOf(harness)} to launch`
