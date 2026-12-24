@@ -19,6 +19,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { deflateSync } from 'node:zlib';
 import { spawnSync } from 'node:child_process';
 import { cpus, loadavg, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -10389,6 +10390,270 @@ async function s98(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S99 THE PICTURE VIEWER LOADS ONLY WHEN A PICTURE IS ON SCREEN (PR 4771, geoffery; ROW-4771.md) ───────────────────────────────────
+async function s99(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S99',
+    'LOOKED AT: the picture viewer: normal, slow (the viewer file held 10 s), offline (the file refused), 390 and 1280',
+    async api => {
+      api.seen(`${STAND_IN}; build ${rig.build}; sha ${rig.sha}`);
+      const { m } = w;
+      const row = (n: string, text: string): void => api.seen(`ROW ${n}: ${text}`);
+      // a made-up picture: 240x160 PNG, stripes (no real content)
+      const crcTable = Array.from({ length: 256 }, (_, n) => {
+        let c = n;
+        for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+        return c >>> 0;
+      });
+      const crc = (buf: Buffer): number => {
+        let c = 0xffffffff;
+        for (const b of buf) c = (crcTable[(c ^ b) & 255] as number) ^ (c >>> 8);
+        return (c ^ 0xffffffff) >>> 0;
+      };
+      const chunk = (type: string, data: Buffer): Buffer => {
+        const len = Buffer.alloc(4);
+        len.writeUInt32BE(data.length);
+        const body = Buffer.concat([Buffer.from(type), data]);
+        const sum = Buffer.alloc(4);
+        sum.writeUInt32BE(crc(body));
+        return Buffer.concat([len, body, sum]);
+      };
+      const W = 240;
+      const H = 160;
+      const raw = Buffer.alloc((W * 3 + 1) * H);
+      for (let y = 0; y < H; y += 1) {
+        raw[y * (W * 3 + 1)] = 0;
+        for (let x = 0; x < W; x += 1) {
+          const o = y * (W * 3 + 1) + 1 + x * 3;
+          const band = Math.floor(x / 30) % 2 === 0;
+          raw[o] = band ? 230 : 40;
+          raw[o + 1] = Math.floor((y / H) * 200);
+          raw[o + 2] = band ? 60 : 210;
+        }
+      }
+      const ihdr = Buffer.alloc(13);
+      ihdr.writeUInt32BE(W, 0);
+      ihdr.writeUInt32BE(H, 4);
+      ihdr[8] = 8;
+      ihdr[9] = 2;
+      const png = Buffer.concat([
+        Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+        chunk('IHDR', ihdr),
+        chunk('IDAT', deflateSync(raw)),
+        chunk('IEND', Buffer.alloc(0)),
+      ]);
+      const picPath = join(m.work, 'walk-picture.png');
+      writeFileSync(picPath, png);
+      const b64 = png.toString('base64');
+      // the chat: a ferret whose answer holds an inline fy-render image, and an owner message with an attached picture
+      const id = await newFerret(rig, m, 'Pic Pia', 'Wait for my next message.');
+      await sleep(6000);
+      await rig.sayAs(
+        m,
+        id,
+        `SAY: Here is the picture.\\n\\n\`\`\`fy-render\\ntype: image\\nalt: A made-up striped picture\\nmime: image/png\\n---\\n${b64}\\n\`\`\``,
+        'owner',
+      );
+      await sleep(6000);
+      const jsSeen: string[] = [];
+      for (const [tagW, p] of [
+        ['390', w.phone],
+        ['1280', w.desk],
+      ] as const) {
+        const page = p.page;
+        const R = (n: string, t: string): void => row(`${tagW}-${n}`, t);
+        const triggers = (): ReturnType<typeof page.locator> =>
+          page.locator('main button:has(img), [role="main"] button:has(img)');
+        const ctx = page.context();
+        // no installed service worker for 2 and 3: remove it and reload, so the page's own routes see the viewer file
+        await go(p, m, chatPath(id), 5000);
+        await page
+          .evaluate(async () => {
+            const regs = await navigator.serviceWorker?.getRegistrations?.();
+            await Promise.all((regs ?? []).map(r => r.unregister()));
+          })
+          .catch(() => undefined);
+        // (a) a picture in a message sent by the owner: attach in the box and send
+        const input = page.locator('input[type="file"]').first();
+        if ((await input.count().catch(() => 0)) > 0) {
+          await input.setInputFiles(picPath).catch(() => undefined);
+          await sleep(1500);
+          await page
+            .getByRole('textbox')
+            .last()
+            .fill(`Owner picture ${tagW}`)
+            .catch(() => undefined);
+          await page.keyboard.press('Enter').catch(() => undefined);
+          await sleep(4000);
+        } else R('a', 'no file input on the chat page: the owner-picture message NOT TESTED');
+        await go(p, m, chatPath(id), 5000);
+        const n = await triggers()
+          .count()
+          .catch(() => 0);
+        const names: string[] = [];
+        for (let i = 0; i < Math.min(n, 6); i += 1) {
+          const b = triggers().nth(i);
+          const box = await b.boundingBox().catch(() => null);
+          names.push(
+            `#${String(i)} ${flat((await b.getAttribute('aria-label').catch(() => '')) ?? '')} ${box ? `${String(Math.round(box.width))}x${String(Math.round(box.height))}` : 'hidden'}`,
+          );
+        }
+        R('0', `picture triggers in the chat: ${String(n)}: ${names.join(' | ')}`);
+        const dialog = page.locator('[role="dialog"]').first();
+        // 1 NORMAL
+        for (let i = 0; i < Math.min(n, 2); i += 1) {
+          const b = triggers().nth(i);
+          await b.scrollIntoViewIfNeeded().catch(() => undefined);
+          const t1 = Date.now();
+          await b.click({ timeout: 5000 }).catch(() => undefined);
+          await dialog.waitFor({ state: 'visible', timeout: 8000 }).catch(() => undefined);
+          const opened = (await dialog.count().catch(() => 0)) > 0 && (await dialog.isVisible().catch(() => false));
+          const ms = Date.now() - t1;
+          if (i === 0) api.picture(await rig.shot(p, `S99-normal-open-w${tagW}`));
+          await page.keyboard.press('Escape').catch(() => undefined);
+          await sleep(600);
+          const gone = !(await dialog.isVisible().catch(() => false));
+          const focusBack = await b.evaluate(el => el === document.activeElement).catch(() => false);
+          R(
+            '1',
+            `normal tap on #${String(i)}: viewer ${opened ? 'opened' : 'NOT opened'} in ${String(ms)} ms; Escape closed it: ${String(gone)}; focus back on the picture: ${String(focusBack)}`,
+          );
+        }
+        // 2 SLOW and 3 OFFLINE: only the viewer's file
+        const hits: string[] = [];
+        page.on('request', rq => {
+          if (/\.js(\?|$)/u.test(rq.url()) && /viewer|image/iu.test(rq.url())) jsSeen.push(rq.url().slice(-60));
+        });
+        for (const mode of ['slow', 'offline'] as const) {
+          await page.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => undefined);
+          hits.length = 0;
+          await page.route(/image-viewer|ImageViewer|viewer-[A-Za-z0-9_-]+\.js/u, async route => {
+            hits.push(route.request().url().slice(-50));
+            if (mode === 'slow') {
+              await new Promise(r => setTimeout(r, 10_000));
+              await route.continue().catch(() => undefined);
+            } else await route.abort('failed').catch(() => undefined);
+          });
+          await page.goto(`${APP}/d/${m.daemonId}/${chatPath(id)}`, { waitUntil: 'domcontentloaded' });
+          const first = triggers().first();
+          await first.waitFor({ state: 'visible', timeout: 20_000 }).catch(() => undefined);
+          await first.click({ timeout: 5000 }).catch(() => undefined);
+          await sleep(700);
+          const early = flat(
+            await page
+              .locator('body')
+              .innerText()
+              .catch(() => ''),
+          );
+          const saysOpening = /Opening the picture/u.test(early);
+          const saysCould = /Could not load the picture viewer/u.test(early);
+          R(
+            mode,
+            `route hits on the viewer file: ${String(hits.length)} (${hits.slice(0, 2).join(', ')}); js files named viewer/image seen: ${jsSeen.slice(-3).join(', ')}; 0.7 s after the tap: "Opening the picture" ${String(saysOpening)}, "Could not load the picture viewer" ${String(saysCould)}`,
+          );
+          if (mode === 'slow') {
+            api.picture(await rig.shot(p, `S99-slow-opening-w${tagW}`));
+            await first.click({ timeout: 3000 }).catch(() => undefined); // 5: a second tap while slow
+            await dialog.waitFor({ state: 'visible', timeout: 15_000 }).catch(() => undefined);
+            const dialogs = await page
+              .locator('[role="dialog"]')
+              .count()
+              .catch(() => 0);
+            R(
+              'slow-5',
+              `after a second tap while slow, the viewer opened by itself: ${String(await dialog.isVisible().catch(() => false))}; dialogs on the page: ${String(dialogs)}`,
+            );
+            await page.keyboard.press('Escape').catch(() => undefined);
+          } else {
+            await sleep(2500);
+            const text = flat(
+              await page
+                .locator('body')
+                .innerText()
+                .catch(() => ''),
+            );
+            const at = text.indexOf('Could not load the picture viewer');
+            R('offline-text', at >= 0 ? text.slice(at, at + 200) : 'the "Could not load" line NOT seen');
+            api.picture(await rig.shot(p, `S99-offline-line-w${tagW}`));
+            const inView = await page
+              .getByText(/Could not load the picture viewer/u)
+              .first()
+              .isVisible()
+              .catch(() => false);
+            const box = await page
+              .getByText(/Could not load the picture viewer/u)
+              .first()
+              .boundingBox()
+              .catch(() => null);
+            const vp = page.viewportSize();
+            R(
+              'offline-place',
+              `the line is visible: ${String(inView)}; box ${box ? `y ${String(Math.round(box.y))}..${String(Math.round(box.y + box.height))}` : 'none'} of a ${String(vp?.height ?? 0)} px window`,
+            );
+            // 4: half-typed words and the waiting picture survive a Reload
+            const ta = page.getByRole('textbox').last();
+            await ta.fill(`half typed ${tagW}`).catch(() => undefined);
+            if ((await input.count().catch(() => 0)) > 0) await input.setInputFiles(picPath).catch(() => undefined);
+            await sleep(1000);
+            // Dismiss
+            const dismissBtn = page.getByRole('button', { name: /^dismiss$/i }).first();
+            const hadDismiss = (await dismissBtn.count().catch(() => 0)) > 0;
+            await dismissBtn.click({ timeout: 4000 }).catch(() => undefined);
+            await sleep(900);
+            const after = flat(
+              await page
+                .locator('body')
+                .innerText()
+                .catch(() => ''),
+            );
+            R(
+              'offline-dismiss',
+              `Dismiss button present: ${String(hadDismiss)}; line gone after it: ${String(!/Could not load the picture viewer/u.test(after))}; picture still there: ${String(
+                await triggers()
+                  .count()
+                  .catch(() => 0),
+              )} trigger(s)`,
+            );
+            // tap again offline, then allow the file and press Reload
+            await triggers()
+              .first()
+              .click({ timeout: 4000 })
+              .catch(() => undefined);
+            await sleep(1500);
+            await page.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => undefined);
+            const reload = page.getByRole('button', { name: /^reload$/i }).first();
+            const hadReload = (await reload.count().catch(() => 0)) > 0;
+            await reload.click({ timeout: 4000 }).catch(() => undefined);
+            await sleep(6000);
+            const box2 = flat(await ta.inputValue().catch(() => ''));
+            const chips = await page
+              .locator('[data-composer-chip], [data-attachment], button:has(img)')
+              .count()
+              .catch(() => 0);
+            R(
+              'offline-reload',
+              `Reload button present: ${String(hadReload)}; after Reload: the half-typed words in the box: "${box2.slice(0, 40)}"; picture-like controls on the page: ${String(chips)}`,
+            );
+            api.picture(await rig.shot(p, `S99-after-reload-w${tagW}`));
+            await triggers()
+              .first()
+              .click({ timeout: 4000 })
+              .catch(() => undefined);
+            await dialog.waitFor({ state: 'visible', timeout: 8000 }).catch(() => undefined);
+            R(
+              'offline-then-open',
+              `with the file allowed again and a fresh tap: the viewer opens: ${String(await dialog.isVisible().catch(() => false))}`,
+            );
+            await page.keyboard.press('Escape').catch(() => undefined);
+          }
+        }
+        await page.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => undefined);
+        void ctx;
+      }
+    },
+  );
+}
+
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
   APP = rig.app;
@@ -10454,6 +10719,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S96')) await s96(rig, w);
     if (only?.includes('S97')) await s97(rig, w);
     if (only?.includes('S98')) await s98(rig, w);
+    if (only?.includes('S99')) await s99(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
@@ -10520,6 +10786,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S96')) await s96(rig, w);
     if (only?.includes('S97')) await s97(rig, w);
     if (only?.includes('S98')) await s98(rig, w);
+    if (only?.includes('S99')) await s99(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
