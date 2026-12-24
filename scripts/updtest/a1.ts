@@ -322,11 +322,15 @@ const lf = join(HOME, 'config', 'lessons.yaml');
 out('\n=== HELD APPROVAL: config/lessons.yaml before: ' + (existsSync(lf) ? j(readFileSync(lf, 'utf8'), 300) : '(absent)'));
 const cur = existsSync(lf) ? readFileSync(lf, 'utf8') : '';
 writeFileSync(lf, /maxMinersPerRun:/.test(cur) ? cur.replace(/maxMinersPerRun:\s*\d+/, 'maxMinersPerRun: 5') : cur + (cur.endsWith('\n') || cur === '' ? '' : '\n') + 'maxMinersPerRun: 5\n');
+const lim = join(HOME, 'config', 'limits.yaml');
+out('  limits.yaml before: ' + (existsSync(lim) ? j(readFileSync(lim, 'utf8'), 200) : '(absent)'));
+writeFileSync(lim, 'enabled: false\n');
 await sleep(15_000);
 const hold = (label: string): void => {
   const st = fy(TREE, ['config', 'status']); const ck = fy(TREE, ['config', 'check']);
   out('  [held ' + label + '] config status: ' + j(st.out + st.err, 420));
   out('  [held ' + label + '] config check: exit ' + ck.code + ' ' + j(ck.out + ck.err, 300));
+  out('  [held ' + label + '] limits.yaml on disk: ' + (existsSync(lim) ? j(readFileSync(lim, 'utf8'), 100) : '(absent)') + '; fy config show limits.yaml: ' + j((fy(TREE, ['config', 'show', 'limits.yaml']).out), 260));
   out('  [held ' + label + '] lessons.yaml now: ' + (existsSync(lf) ? j(readFileSync(lf, 'utf8'), 200) : '(absent)'));
   const op = fy(TREE, ['agenda', 'open']).out; out('  [held ' + label + '] agenda open mentions lessons/config/held: ' + j((op.match(/[^\n]*(lesson|held|config|loosen)[^\n]*/gi) ?? ['(no line)']).join(' | '), 300));
 };
@@ -420,15 +424,18 @@ await answer(idOf(items, 'Review the jar page'), ferrets.c3 as string, ['--good'
 await answer(idOf(items, 'Jar order form'), ferrets.c1 as string, ['--answer', 'MK-form size=small'], 'MK-form', 'form (new build, forward)');
 await answer(idOf(items, 'Prices changed'), ferrets.c2 as string, ['--note', 'MK-info seen'], 'MK-info', 'info (new build, forward)');
 items = agendaState('P3a after form+info');
-const cf = fy(TREE, ['config', 'confirm', 'lessons.yaml', '--yes']); out('  ALLOW the held change (fy config confirm lessons.yaml --yes) -> exit ' + cf.code + ' ' + j(cf.out + cf.err, 300));
-if (cf.code !== 0) { const cf1 = fy(TREE, ['config', 'confirm', 'lessons.yaml'], 'y\n'); out('  ALLOW again with y on stdin -> exit ' + cf1.code + ' ' + j(cf1.out + cf1.err, 300)); }
-await sleep(10_000);
-hold('P3 after allow'); const cf2 = fy(TREE, ['config', 'confirm', 'lessons.yaml', '--yes']); out('  second allow (nothing should be left) -> exit ' + cf2.code + ' ' + j(cf2.out + cf2.err, 200));
-// DISCARD, once: a second loosening, then drop it
-writeFileSync(lf, 'maxMinersPerRun: 8\n'); await sleep(12_000);
+const etagOf = (txt: string): string => /etag:\s*([0-9a-f]{40,64})/.exec(txt)?.[1] ?? '';
+const peek = fy(TREE, ['config', 'confirm', 'limits.yaml']); const et = etagOf(peek.out + peek.err);
+out('  fy config confirm limits.yaml (no terminal) -> exit ' + peek.code + ' ' + j(peek.out + peek.err, 400));
+const cf = fy(TREE, ['config', 'confirm', 'limits.yaml', '--etag', et]); out('  ALLOW the held change (fy config confirm limits.yaml --etag) -> exit ' + cf.code + ' ' + j(cf.out + cf.err, 300));
+await sleep(8000);
+hold('P3 after allow');
+const cf2 = fy(TREE, ['config', 'confirm', 'limits.yaml', '--etag', et]); out('  second allow with the same etag (nothing should be left) -> exit ' + cf2.code + ' ' + j(cf2.out + cf2.err, 200));
+writeFileSync(lim, 'enabled: false\nionice: false\n'); await sleep(12_000);
+const pk2 = fy(TREE, ['config', 'discard', 'limits.yaml']); const et2 = etagOf(pk2.out + pk2.err);
 hold('P3 second change waiting');
-const dc = fy(TREE, ['config', 'discard', 'lessons.yaml']); out('  DISCARD the waiting change -> exit ' + dc.code + ' ' + j(dc.out + dc.err, 300));
-await sleep(5000); hold('P3 after discard'); const dc2 = fy(TREE, ['config', 'discard', 'lessons.yaml']); out('  second discard -> exit ' + dc2.code + ' ' + j(dc2.out + dc2.err, 200));
+const dc = fy(TREE, ['config', 'discard', 'limits.yaml', '--etag', et2]); out('  DISCARD the waiting change (etag ' + et2.slice(0, 8) + ') -> exit ' + dc.code + ' ' + j(dc.out + dc.err, 300));
+await sleep(5000); hold('P3 after discard'); const dc2 = fy(TREE, ['config', 'discard', 'limits.yaml', '--etag', et2]); out('  second discard -> exit ' + dc2.code + ' ' + j(dc2.out + dc2.err, 200));
 
 for (const who of ['c1', 'x1', 'm1']) { const rr = fy(TREE, ['restart', ferrets[who] as string]); out('  Restart CLI ' + who + ' -> ' + rr.code + ' ' + j(rr.out + rr.err, 100)); }
 await sleep(40_000);
