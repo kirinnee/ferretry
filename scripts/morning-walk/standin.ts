@@ -176,12 +176,12 @@ let outTokens = 0;
 const usage = (output: number): Record<string, number> => {
   const input = 40 + Math.floor(Math.random() * 30);
   inTokens += input;
-  outTokens += output;
+  outTokens += Math.round(output);
   return {
     input_tokens: input,
-    output_tokens: output,
+    output_tokens: Math.round(output),
     cache_read_input_tokens: 9000 + serial * 150,
-    cache_creation_input_tokens: 200 + (serial % 5) * 20,
+    cache_creation_input_tokens: 0,
   };
 };
 
