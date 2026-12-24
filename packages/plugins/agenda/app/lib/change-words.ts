@@ -27,6 +27,12 @@ export const asksForWords = (ask: { readonly raiser?: string | undefined }, opti
 /** The device's key for the words typed in the box of one item on one machine. */
 export const changeWordsKey = (daemon: string, id: string): string => `${daemon}/${id}/change-words`;
 
+/** The device's key for whether the box was left open or closed (beside the words). */
+export const changeOpenKey = (daemon: string, id: string): string => `${daemon}/${id}/change-open`;
+
+/** Said above Send when words wait in the page's message box: they do not travel with Change. */
+export const MESSAGE_WORDS_STAY = 'Your words in the message box are not sent with this.';
+
 /** How many characters over the limit these words are (after the trim that is sent); 0 when they fit. */
 export const overBy = (words: string): number => Math.max(0, words.trim().length - MAX_CHANGE_WORDS);
 
@@ -49,8 +55,24 @@ const answeredLabel = (round: Pick<AgendaRound, 'agenda'>): string => {
   return last?.action?.options?.find(option => option.id === choice)?.label ?? '';
 };
 
-/** The page's words when another device answered the round first: the option's LABEL, never an id; without a label, just "Already answered." */
-export const alreadyAnswered = (round: Pick<AgendaRound, 'agenda'>): string => {
+/**
+ * The page's words when the round was answered before this press: the option's LABEL, never an id; without a label, just "Already answered.".
+ * It says "on another device" only when this page has no send of its own whose arrival is unknown (a broken line can hide a send that arrived).
+ */
+export const alreadyAnswered = (round: Pick<AgendaRound, 'agenda'>, thisDevice = false): string => {
   const label = answeredLabel(round);
-  return label === '' ? 'Already answered.' : `Already answered on another device: ${label}.`;
+  if (label === '') return 'Already answered.';
+  return thisDevice ? `Already answered: ${label}.` : `Already answered on another device: ${label}.`;
 };
+
+/** The words for a refusal with code `closed`, from the round read again: answered, or closed without an answer (withdrawn, replaced), or not read. */
+export const closedSentence = (
+  round: (Pick<AgendaRound, 'agenda'> & { readonly state?: string }) | undefined,
+  thisDevice: boolean,
+): string =>
+  round?.state === 'answered'
+    ? alreadyAnswered(round, thisDevice)
+    : 'This question was closed before your answer arrived.';
+
+/** The question asked when a pick is pressed while the box under Change still holds words. */
+export const CHANGE_HELD = 'Your words under “What should change?” are not sent with this.';
