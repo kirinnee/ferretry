@@ -265,6 +265,40 @@ describe('a home from before', () => {
     expect(after.loginOf('amber')).toBe('birch');
   });
 
+  describe('whose file was touched since', () => {
+    /** `now`: what the disk holds at the first start of this build, `undefined` when the file was taken away. */
+    async function touched(now: string | undefined) {
+      const fs = await earlierHome({ amber: on('birch') });
+      if (now === undefined) await fs.remove(path('amber'));
+      else fs.seed(path('amber'), now);
+      const said: string[] = [];
+      return { fs, said, m: await machine({ fs, said }) };
+    }
+
+    it('put right by hand: that move off login birch still waits', async () => {
+      const { m } = await touched(on('amber'));
+      expect(m.files.held()).toMatchObject([
+        { path: 'runtimes/amber.yaml', sentences: [expect.stringContaining('moves off login "birch" to "amber"')] },
+      ]);
+      expect(m.loginOf('amber')).toBe('birch');
+    });
+
+    it('removed by hand: the removal still waits', async () => {
+      const { m } = await touched(undefined);
+      expect(m.files.held()).toMatchObject([{ path: 'runtimes/amber.yaml', removal: true }]);
+      expect(m.loginOf('amber')).toBe('birch');
+    });
+
+    it('broken: the last good version stays, and the next start with a good file asks', async () => {
+      const { m, fs, said } = await touched('login: [birch\n');
+      expect(m.loginOf('amber')).toBe('birch');
+      expect(m.held()).toEqual([]);
+      expect(said.filter(line => line.includes('asked about again at the next start'))).toHaveLength(1);
+      fs.seed(path('amber'), on('birch'));
+      expect((await machine({ fs })).files.held()).toMatchObject([{ path: 'runtimes/amber.yaml', sentences: WORDS }]);
+    });
+  });
+
   it('asks again at the next start when the note cannot be read or written, says so, and still takes a yes until then', async () => {
     const fs = await earlierHome({ amber: on('birch') });
     const broken = new Proxy(fs, {

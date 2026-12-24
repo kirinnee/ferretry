@@ -714,17 +714,18 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     const next = new Map<string, Settled>();
     const looking = await firstLook.begins();
     /** An earlier build's silent yes to a first file (`./first-look.ts`). */
-    const unasked = (slot: Slot, text: string): boolean => {
+    const unasked = (slot: Slot, disk: DiskState, text: string): boolean => {
       const { def } = slot.declaration;
       const was = checkInLoad(def, slot.path, text);
-      return was.ok && takenUnasked(def, was.value, placeOf(slot, paths));
+      if (!was.ok || !takenUnasked(def, was.value, placeOf(slot, paths))) return false;
+      return firstLook.drops(disk, text, now => checkInLoad(def, slot.path, now).ok);
     };
     for (const slot of slots) {
       const disk = await readDisk(slot.path);
       const plugin = slot.declaration.plugin;
       const stored = await readStored(slot.path);
       const mine = acceptedFor(plugin, stored);
-      let accepted = looking && mine !== undefined && unasked(slot, mine.text) ? undefined : mine;
+      let accepted = looking && mine !== undefined && unasked(slot, disk, mine.text) ? undefined : mine;
       const ack = acknowledged.get(slot.path);
       if (ack !== undefined) {
         if (disk.kind === 'text' && digest(disk.text) === ack.etag) {
