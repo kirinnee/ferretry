@@ -159,7 +159,7 @@ const readItems = (): Item[] => {
     const owner = raised.find(r => r.id === id)?.who;
     const sh = fy(TREE, ['agenda', 'show', id, '--yaml', ...(owner !== undefined ? ['--session', ferrets[owner] as string] : ['--session', ferrets.m1 as string])]);
     const t = sh.out;
-    items.push({ id, hash: h6(t), title: (raised.find(r => r.id === id)?.title ?? /^title:\s*(.*)$/m.exec(t)?.[1] ?? /^subject:\s*(.*)$/m.exec(t)?.[1] ?? '?').slice(0, 40), kind: /^(?:kind|type):\s*(\S+)/m.exec(t)?.[1] ?? '?', text: t });
+    items.push({ id, hash: h6(t), title: (raised.find(r => r.id === id)?.title ?? /^title:\s*(.*)$/m.exec(t)?.[1] ?? /^subject:\s*(.*)$/m.exec(t)?.[1] ?? '?').slice(0, 40), kind: (/^(?:kind|type):\s*(\S+)/m.exec(t)?.[1] ?? '?') + '|' + (/^(?:status|state|phase|resolution)\w*:\s*(\S+)/m.exec(t)?.[0] ?? 'no-status-line').replace(/\s+/g, ' ').slice(0, 30) + '|inOpen:' + (open.out.includes('^' + id) ? 'yes' : 'NO'), text: t });
   }
   return items;
 };
@@ -181,7 +181,7 @@ const agendaFiles = (): string => {
 let prev: Item[] = [];
 const agendaState = (label: string): Item[] => {
   const items = readItems();
-  out('\n##### AGENDA ' + label + ': ' + items.length + ' open items');
+  out('\n##### AGENDA ' + label + ' [agenda open: ' + j(fy(TREE, ['agenda', 'open']).out, 400) + ']' + ': ' + items.length + ' items read, ' + items.filter(i => i.kind.endsWith('inOpen:yes')).length + ' in agenda open');
   for (const it of items) {
     const was = prev.find(p => p.id === it.id);
     out('  ^' + it.id + ' [' + it.kind + '] "' + it.title + '" yaml ' + it.hash + (was === undefined ? (prev.length > 0 ? ' NEW HERE' : '') : was.hash === it.hash ? ' same as before' : ' CHANGED since before'));
@@ -201,8 +201,13 @@ const idOf = (items: Item[], title: string): string => items.find(i => i.title.i
 const answer = async (id: string, session: string, args: string[], mark: string, label: string): Promise<void> => {
   if (id === '') { out('  ANSWER ' + label + ': no such item'); return; }
   const before = asked.get(mark) ?? 0;
-  const r = fy(TREE, ['agenda', 'done', id, '--session', session, ...args]);
-  out('  ANSWER ' + label + ' ^' + id + ' -> exit ' + r.code + ' ' + j(r.out + r.err, 200));
+  const body: Record<string, unknown> = { action: 'resolve', id, note: mark + ' ' + label };
+  if (args[0] === '--choice') body.response = { kind: 'multiple-choice', choice: args[1] };
+  else if (args[0] === '--approve') body.response = { kind: 'permission', decision: 'approve' };
+  else if (args[0] === '--good') body.response = { kind: 'answer-review', verdict: 'good' };
+  else if (args[0] === '--answer') body.response = { kind: 'open-question', answer: mark + ' ' + String(args[1]).slice(0, 60) };
+  const r = await call('POST', '/v1/ferrets/' + session + '/agenda', body);
+  out('  ANSWER (owner, POST /v1/ferrets/<id>/agenda) ' + label + ' ^' + id + ' -> HTTP ' + r.status + ' ' + j(r.text, 200));
   await sleep(30_000);
   out('    model asked with ' + mark + ': ' + ((asked.get(mark) ?? 0) - before) + ' time(s) (exactly 1 wanted)');
 };
@@ -303,7 +308,7 @@ addItem('c1', 'Jar order form', ['-k', 'form', '--field', 'size|one|Which jar si
 const tk = fy(TREE, ['task', 'new', '--assignee', ferrets.c1 as string, '--kind', 'feature', '--public', '--new', '--title', 'Jam label refresh', '--ask', 'Please refresh the jar label', '--ask-source', 'https://example.com/made-up', '--summary', 'made-up', '--how-to-test', '1. look']);
 out('  task -> exit ' + tk.code + ' ' + j(tk.out + tk.err, 160));
 const lh = fy(TREE, ['loop', 'new', '--help']); out('  loop new --help: ' + j(lh.out + lh.err, 700));
-const lp = fy(TREE, ['loop', 'new', '--project', 'unfiled', '--title', 'Jam stock check', '--goal', 'know the jam stock', '--brief', 'MK-loop look at the jam stock', '--every', '0 9 * * *', '--tz', 'America/Los_Angeles']); out('  loop new -> exit ' + lp.code + ' ' + j(lp.out + lp.err, 200));
+const lp = fy(TREE, ['loop', 'new', '--project', 'unfiled', '--runtime', 'cc-env', '--title', 'Jam stock check', '--goal', 'know the jam stock', '--brief', 'MK-loop look at the jam stock', '--every', '0 9 * * *', '--tz', 'America/Los_Angeles']); out('  loop new -> exit ' + lp.code + ' ' + j(lp.out + lp.err, 200));
 await sleep(15_000);
 let items = agendaState('P0 OLD (d1ecc3b9c8), before the swap');
 await snap('P0 old, mid-turn ferrets working');
