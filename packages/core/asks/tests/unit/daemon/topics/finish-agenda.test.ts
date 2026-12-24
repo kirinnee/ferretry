@@ -156,4 +156,46 @@ describe('done --result on an agenda', () => {
     const done = await topics.finishAgenda(id as never, 'It restarted fine.', { requestId: 'fin-5', by: 'f-fin-5' });
     expect(done.finished).toBe(true);
   });
+
+  test('an answered choice finished once stays "Finished:" on a retry and after his Got it, and a bare done or stale withdraw never removes it', async () => {
+    const lead = agentIn('f-fin-6');
+    const topic = await topicOf(lead, 'Finish retry');
+    const id = await raise(
+      lead,
+      item(topic, 'Pick a size', {
+        type: 'choice',
+        options: [{ label: 'Small' }, { label: 'Large' }],
+        recommended: 'Small',
+        why: 'It is cheaper.',
+      }),
+    );
+    const before = await readOf(id);
+    expect(
+      (
+        await send('POST', `/v1/agendas/${id}/answer`, human, {
+          etag: before.etag,
+          reply: { type: 'choice', choice: 'small' },
+        })
+      ).status,
+    ).toBe(200);
+    const meta = { requestId: 'fin-6', by: 'f-fin-6' };
+    expect((await topics.finishAgenda(id as never, 'We shipped the small one.', meta)).finished).toBe(true);
+    const mid = await readOf(id);
+    expect(mid.agenda.whereWeAre.startsWith('Finished: ')).toBe(true);
+    // The same words again, and a bare withdraw: nothing changes.
+    expect(
+      (await topics.finishAgenda(id as never, 'We shipped the small one.', { ...meta, requestId: 'fin-6b' })).finished,
+    ).toBe(false);
+    await rig.service().close('asks', id as never, { reason: 'withdrawn' }, { requestId: 'fin-6c', by: 'f-fin-6' });
+    expect((await readOf(id)).state).toBe('open');
+    // His Got it, then the same words again: still nothing, and the lead did not flip.
+    const open = await readOf(id);
+    expect(
+      (await send('POST', `/v1/agendas/${id}/answer`, human, { etag: open.etag, reply: { type: 'got-it' } })).status,
+    ).toBe(200);
+    expect(
+      (await topics.finishAgenda(id as never, 'We shipped the small one.', { ...meta, requestId: 'fin-6d' })).finished,
+    ).toBe(false);
+    expect((await readOf(id)).agenda.whereWeAre.startsWith('Finished: ')).toBe(true);
+  });
 });

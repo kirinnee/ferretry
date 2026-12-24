@@ -188,6 +188,10 @@ const listPlans = (topic: number) => [
 ];
 const noDocument = (id: number): AskRefusedError =>
   new AskRefusedError(`ask A${id} has no document: it is not one of the two objects`, 'invalid');
+/** The two leads of a finished item's words. An agenda object writes no version row, so the older kind's mark (finished in the newest version row) has nowhere to live: for tonight the lead is the mark. It is forgeable by typing it, which only ever protects the item; a lasting mark is a stored shape and comes with the next piece. */
+const FINISHED_LEAD = 'Finished: ';
+const UNANSWERED_LEAD = 'You did not answer this: ';
+
 const mark = (id: number): ChangeMark => ({ entity: 'ask', id: idText(id), tombstone: false });
 /** A verify-pending mark no earlier mark has: the instant plus a random suffix (two marks in one millisecond differ). */
 const newMark = (at: string): string => `${at}#${randomUUID()}`;
@@ -985,10 +989,13 @@ export class TopicsService {
           'invalid',
         );
     }
-    const lead = answered ? 'Finished: ' : `You did not answer this: ${read.agenda.title}. `;
+    // An item this verb already finished keeps its lead whatever he did since (his Got it moves the answer, never the sentence): the same
+    // result again is nothing, and a different one rewrites only the result.
+    const leads = [FINISHED_LEAD, `${UNANSWERED_LEAD}${read.agenda.title}. `];
+    const kept = last?.action.type === 'got-it' ? leads.find(own => read.agenda.whereWeAre.startsWith(own)) : undefined;
+    const lead = kept ?? (answered ? FINISHED_LEAD : `${UNANSWERED_LEAD}${read.agenda.title}. `);
     const words = `${lead}${text}`;
-    const whole = Array.from(words);
-    const where = whole.length > MAX_PART ? `${whole.slice(0, MAX_PART - 1).join('')}…` : words;
+    const where = words.length > MAX_PART ? clipText(words, MAX_PART) : words;
     // A result that does not fit in a line keeps every word in a page of the item.
     const item = {
       topic: read.topic,
@@ -997,12 +1004,15 @@ export class TopicsService {
       about: Array.from(read.agenda.premise).length <= MAX_PART ? read.agenda.premise : NOT_NEEDED,
       where,
       need: NOT_NEEDED,
-      tabs: whole.length > MAX_PART ? [{ id: 'result', title: 'What came out', body: words }] : NOT_NEEDED,
+      tabs: words.length > MAX_PART ? [{ id: 'result', title: 'What came out', body: words }] : NOT_NEEDED,
       after: 'Nothing is asked of you: it is finished.',
       links: read.agenda.links,
     };
-    // The same words again: already a Got it saying this.
-    if (last?.action.type === 'got-it' && read.agenda.whereWeAre === where) return { finished: false };
+    // The same words again: already a Got it saying this (a long result is compared whole, from its page).
+    const storedWords = (page as { tabs?: { id: string; body?: string }[] } | undefined)?.tabs?.find(
+      tab => tab.id === 'result',
+    )?.body;
+    if (kept !== undefined && (storedWords ?? read.agenda.whereWeAre) === words) return { finished: false };
     await this.replaceItem('asks', ref, { etag: read.etag, item } as never, meta, { ferret: false });
     return { finished: true };
   }
