@@ -836,6 +836,26 @@ describe('A555 r7 follow-up: the unlock, the body, and a read that came back', (
     }
   });
 
+  test('the lock ends without a confirm told here (the first passkey after pairing): the grants say so, and the feed is dialled once', async () => {
+    const { fake } = handler([]);
+    let locked = true;
+    const transport = new FakeTransport(request => {
+      if (request.path === '/v1/plugins') return json(inventoryOf(compiled));
+      if (request.path === '/v1/health') return json({ protocol: 1, version: '5.0.0' });
+      return locked ? UNLOCK : OK;
+    });
+    const client = new DaemonClient({ transport, surfaces: compiled, passkey: { daemon: DAEMON, handler: fake } });
+    await client.start();
+    transport.refuseFeed(UNLOCK);
+    await client.readGrants({ noPause: true });
+    const dialled = transport.eventStreams;
+    locked = false;
+    await client.readGrants({ noPause: true });
+    expect(client.unaskedNeed()).toBeUndefined();
+    expect(transport.eventStreams).toBe(dialled + 1);
+    client.stop();
+  });
+
   test('a feed refused for anything but the unlock raises nothing and is dialled again', async () => {
     const clock = installManualClock();
     try {

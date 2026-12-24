@@ -671,10 +671,12 @@ export class DaemonClient {
     }
     if (generation === this.#generation && answer !== undefined) {
       if (this.#need(answer)?.kind === 'unlock') this.#lockedAnswer = answer;
-      else if (answer.status < 400 && this.#lockedAnswer !== undefined) {
+      else if (answer.status < 400 && (this.#lockedAnswer !== undefined || this.#unasked?.kind === 'unlock')) {
         this.#lockedAnswer = undefined;
         this.#backoff.clear();
         if (this.#unasked?.kind === 'unlock') this.#setUnasked(undefined);
+        // The lock is over with no confirm told here (the first passkey after pairing), and nothing dials a feed the lock refused.
+        this.#ensureEvents();
       }
     }
     return { generation, answer, need: answer === undefined ? undefined : this.#need(answer) };
