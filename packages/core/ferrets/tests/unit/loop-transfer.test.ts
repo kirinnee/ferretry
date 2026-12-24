@@ -31,13 +31,12 @@ test('the transfer preserves the active stamp and its original home byte for byt
   expect((await loopStampStore(target, 'home-b').read(id)).run).toEqual(run);
 });
 
-test('ended travels as ended, while an ordinary ferret contributes no new transfer file', async () => {
+test('F1: ended and ordinary ferrets contribute no new transfer file, so older computers accept their moves', async () => {
   const state = new MemoryStateFolder().port([FerretLoopRunFiles]);
   expect(await loopTransferBytes(state, record, () => 'home-a')).toBeUndefined();
   await loopStampStore(state, 'home-a').write(id, undefined);
   const packed = await loopTransferBytes(state, record, () => 'home-a');
-  if (packed === undefined) throw new Error('no ended stamp');
-  expect(readTransferredLoopStamp(packed)).toEqual({ state: 'ended', home: 'home-a' });
+  expect(packed).toBeUndefined();
 });
 
 test('a damaged source or unsupported moved format refuses rather than stripping membership', async () => {

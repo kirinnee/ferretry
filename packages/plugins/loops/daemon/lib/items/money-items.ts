@@ -2,6 +2,7 @@
 import { clipAtWord, NOTICE_LINE_LENGTH, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { zonedWords } from '@ferretry/std';
 import type { MoneyStop } from '../rounds/money-store.ts';
+import { SPEC_MONEY_RECOVERY } from '../rounds/money-words.ts';
 
 export function moneyItems(input: {
   readonly asks: () => Pick<AsksApiV2, 'find' | 'raise' | 'close' | 'show'> | undefined;
@@ -25,15 +26,17 @@ export function moneyItems(input: {
                 `The day turns ${zonedWords(stop.resetsAtMs, input.displayZone() ?? stop.timeZone, true)}. It stays stopped until you choose.`,
               ]
             : []),
-          ...(unknown
-            ? [
-                'Open Usage and check the transcript and the model’s price in the price list, then allow the run again from the app on a paired device.',
-              ]
-            : day
+          ...(stop.setBy === 'spec'
+            ? [SPEC_MONEY_RECOVERY]
+            : unknown
               ? [
-                  'Raise the day limit in Settings, or wait until the day turns, then allow more money from the app on a paired device.',
+                  'Open Usage and check the transcript and the model’s price in the price list, then allow the run again from the app on a paired device.',
                 ]
-              : ['Allow more money from the app on a paired device, or approve a new spec with a higher amount.']),
+              : day
+                ? [
+                    'Raise the day limit in Settings, or wait until the day turns, then allow more money from the app on a paired device.',
+                  ]
+                : ['Allow more money from the app on a paired device, or approve a new spec with a higher amount.']),
           'Or choose New spec or Drop it on the task. More rounds keeps the money already used today.',
         ].join('\n');
         await asks.raise(

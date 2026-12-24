@@ -27,6 +27,8 @@ const MoneySnapshotSchema = z.strictObject({
   amountUsd: Amount,
   settingUsd: Amount,
   sentence: z.string(),
+  /** A read of current capacity, never approval. Missing on an older response means do not offer Allow. */
+  allowAvailable: z.boolean().optional(),
 });
 export type MoneySnapshot = z.infer<typeof MoneySnapshotSchema>;
 const Answer = z.strictObject({ ok: z.literal(true), sentence: z.string() });

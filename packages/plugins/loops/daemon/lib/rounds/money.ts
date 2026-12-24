@@ -154,7 +154,10 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
       refusal: spent.scope.endsWith('-day')
         ? { kind: 'later', scope: spent.scope, laterAtMs: day!.endMs }
         : { kind: 'needs-yes', scope: spent.scope },
-      sentence: `Stopped at ${dollars(spent.usedUsd)} of the ${dollars(spent.limit.value)} ${scopeWords(spent.scope)}.`,
+      sentence:
+        spent.limit.setBy === 'spec'
+          ? `This task has used ${dollars(spent.usedUsd)} of the ${dollars(spent.limit.value)} its spec allows.`
+          : `Stopped at ${dollars(spent.usedUsd)} of the ${dollars(spent.limit.value)} ${scopeWords(spent.scope)}.`,
     };
   if (unknown !== undefined)
     return {

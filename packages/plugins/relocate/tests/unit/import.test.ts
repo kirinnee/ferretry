@@ -313,6 +313,33 @@ describe('a failure at any step leaves the target with nothing new', () => {
 });
 
 describe('an offer opens one bundle, once', () => {
+  test('F2: a stamped refused offer stays spent; release and a fresh offer can start after the refusal is fixed', async () => {
+    const stamp = { format: 1, state: 'active', task: 'F12', generation: 1, home: 'home-a' };
+    const w = await world({ extra: { [LOOP_RUN_TRANSFER_FILE]: JSON.stringify(stamp) } });
+    const options: { start: 'ok' | 'refuse' } = { start: 'refuse' };
+    const t = await targetWorld(options, w.fixture.remote);
+    const first = await t.carry(w);
+    expect(
+      await refusal(
+        t.importer.import(first.offerId, { header: first.header, sourceDaemonId: first.header.sourceDaemonId }),
+      ),
+    ).toMatchObject({ code: 'start_refused' });
+    options.start = 'ok';
+    expect(
+      await refusal(
+        t.importer.import(first.offerId, { header: first.header, sourceDaemonId: first.header.sourceDaemonId }),
+      ),
+    ).toMatchObject({ code: 'offer_spent' });
+    expect(t.started).toHaveLength(1);
+    await w.relocation.release(FERRET);
+    const next = await t.carry(w);
+    await t.importer.import(next.offerId, { header: next.header, sourceDaemonId: next.header.sourceDaemonId });
+    expect(t.started).toHaveLength(2);
+    expect(t.startCalls.map(call => call?.requestId)).toEqual([
+      `relocate:${first.offerId}`,
+      `relocate:${next.offerId}`,
+    ]);
+  });
   test('a replayed offer is refused, with nothing written the second time', async () => {
     const w = await world();
     const t = await targetWorld({}, w.fixture.remote);

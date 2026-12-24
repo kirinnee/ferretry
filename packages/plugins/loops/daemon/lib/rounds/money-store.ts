@@ -4,6 +4,7 @@ import type { RoundRunRow } from '../../../contract/round-run.ts';
 import { type LoopsStore, unwrap } from '../store.ts';
 import type { MoneyRun, MoneyScope } from './money.ts';
 import type { MoneyMember } from './money-source.ts';
+import type { LimitLevel } from '../../../contract/effective.ts';
 
 export interface MoneyRunRow extends MoneyRun {
   readonly endedAt: number | null;
@@ -30,6 +31,7 @@ export interface MoneyStop {
   readonly runs: readonly { readonly task: string; readonly generation: number; readonly folder: string }[];
   readonly resetsAtMs: number;
   readonly timeZone: string;
+  readonly setBy?: LimitLevel;
 }
 
 const RUN_COLUMNS = `task, generation, project, started_at AS startedAt, ended_at AS endedAt,
@@ -338,7 +340,12 @@ export class MoneyStore {
             stop.dayStart,
             stop.sentence,
             stop.at,
-            JSON.stringify({ runs: stop.runs, resetsAtMs: stop.resetsAtMs, timeZone: stop.timeZone }),
+            JSON.stringify({
+              runs: stop.runs,
+              resetsAtMs: stop.resetsAtMs,
+              timeZone: stop.timeZone,
+              setBy: stop.setBy,
+            }),
           ],
         },
         ...affected.map(run => ({
@@ -355,15 +362,17 @@ export class MoneyStore {
     let after = '';
     for (;;) {
       const rows = unwrap(
-        await this.db.page<Omit<MoneyStop, 'runs' | 'resetsAtMs' | 'timeZone'> & { readonly details: string }>(
-          `SELECT ${STOP_COLUMNS} FROM round_money_stops WHERE cleared_at IS NULL AND key > ? ORDER BY key LIMIT ?`,
-          [after, PAGE],
-        ),
+        await this.db.page<
+          Omit<MoneyStop, 'runs' | 'resetsAtMs' | 'timeZone' | 'setBy'> & { readonly details: string }
+        >(`SELECT ${STOP_COLUMNS} FROM round_money_stops WHERE cleared_at IS NULL AND key > ? ORDER BY key LIMIT ?`, [
+          after,
+          PAGE,
+        ]),
       );
       out.push(
         ...rows.map(({ details, ...row }) => ({
           ...row,
-          ...(JSON.parse(details) as Pick<MoneyStop, 'runs' | 'resetsAtMs' | 'timeZone'>),
+          ...(JSON.parse(details) as Pick<MoneyStop, 'runs' | 'resetsAtMs' | 'timeZone' | 'setBy'>),
         })),
       );
       const last = rows.at(-1);

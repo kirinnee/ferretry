@@ -38,7 +38,8 @@ for (const [name, project, machine, spec, scope, kind] of [
     expect(decision.kind).toBe('stop');
     if (decision.kind === 'allow') throw new Error('must stop');
     expect(decision.refusal).toMatchObject({ scope, kind });
-    if (scope === 'run') expect(decision.sentence).toContain('this run may use');
+    if (name === 'spec') expect(decision.sentence).toContain('its spec allows');
+    else if (scope === 'run') expect(decision.sentence).toContain('this run may use');
   });
 
 test('R16: a detached helper is never re-stamped and passes no membership to a new helper', async () => {
@@ -111,7 +112,7 @@ test('R17: a never-answering first stop does not hold the other members or the n
   const previousReads = reads;
   const next = w.money.tick();
   await Bun.sleep(0);
-  expect(attempts).toBe(2);
+  expect(attempts).toBe(1);
   expect(reads).toBeGreaterThan(previousReads);
   for (const fire of [...timers]) fire();
   await next;

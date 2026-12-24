@@ -15,6 +15,7 @@ export async function loopTransferBytes(
   if (version !== undefined) {
     const read = await state.read(FerretLoopRunFiles, record.id);
     if (!read.ok || read.value === undefined) throw new Error('The run stamp could not be read for the move.');
+    if (read.value.state === 'ended') return undefined;
     return new TextEncoder().encode(JSON.stringify({ format: FerretLoopRunFiles.format, ...read.value }));
   }
   const run = record.loopRun;

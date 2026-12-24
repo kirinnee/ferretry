@@ -18,6 +18,7 @@ import type { RunStore } from './run-store.ts';
 import type { TaskFacts } from './ports.ts';
 import { ApiError } from '@ferretry/kernel/contract';
 import type { MoneyConsent, MoneySnapshot } from '../../../contract/money.ts';
+import { moneyHoldSentence, SPEC_MONEY_RECOVERY } from './money-words.ts';
 
 export interface RoundMoney {
   check(run: RoundRunRow, start: boolean): Promise<MoneyDecision>;
@@ -64,6 +65,7 @@ export class MoneyService implements RoundMoney {
   readonly #lastClosingObservation = new Map<string, number>();
   readonly #inFlight = new Set<string>();
   readonly #foreignTold = new Set<string>();
+  readonly #settlements = new Map<string, { work: Promise<void>; warnedAt: number }>();
   readonly #source;
   #seeded = false;
 
@@ -95,7 +97,7 @@ export class MoneyService implements RoundMoney {
       if (held?.stopKey !== null && held?.stopKey !== undefined)
         throw new ApiError(
           409,
-          'This run stopped for money. Allow more money from the app on a paired device before More rounds.',
+          moneyHoldSentence((await this.deps.store.stops()).find(stop => stop.key === held.stopKey)),
           'money_refused',
           undefined,
           { money: { kind: 'needs-yes' } },
@@ -229,9 +231,7 @@ export class MoneyService implements RoundMoney {
     const saved = await this.deps.store.run(run.task, run.generation);
     if (saved?.stopKey !== null && saved?.stopKey !== undefined) {
       const stop = (await this.deps.store.stops()).find(each => each.key === saved.stopKey);
-      return refused(
-        `${stop?.sentence ?? 'This run stopped for money.'} Allow more money, or take this ferret out of the run from the app on a paired device.`,
-      );
+      return refused(moneyHoldSentence(stop));
     }
     const facts = givenFacts ?? (await this.deps.facts(run.task));
     if (facts === undefined) return refused('This task could not be read, so no new ferret may start.');
@@ -315,6 +315,7 @@ export class MoneyService implements RoundMoney {
           runs: affected.map(each => ({ task: each.task, generation: each.generation, folder: each.config.folder })),
           resetsAtMs: day?.endMs ?? now,
           timeZone: zone ?? this.deps.hostTimeZone(),
+          ...(decision.bound === undefined ? {} : { setBy: decision.bound.limit.setBy }),
         },
         affected,
       );
@@ -361,7 +362,10 @@ export class MoneyService implements RoundMoney {
           return {
             allow: false,
             refusal: { kind: stop === undefined ? 'unknown' : 'needs-yes' },
-            sentence: `${stop?.sentence ?? run?.reason?.replace(/^budget-used:?\s*/u, '') ?? 'This run is not active here.'} Allow more money, or take this ferret out of the run from the app on a paired device.`,
+            sentence: moneyHoldSentence(
+              stop,
+              run?.reason?.replace(/^budget-used:?\s*/u, '') ?? 'This run is not active here.',
+            ),
           };
         }
         const prior = await this.deps.store.member(input.ferret, input.run);
@@ -473,13 +477,35 @@ export class MoneyService implements RoundMoney {
     const settingUsd = amount(this.deps.limits({ ...facts, ownerMoneyApproved: false }));
     const saved = await this.deps.store.run(task, run.generation);
     const stop = (await this.deps.store.stops()).find(each => each.key === saved?.stopKey);
+    let allowAvailable = false;
+    let sentence = stop?.sentence ?? `May use up to $${amountUsd.toFixed(2)}. Today’s spend still counts.`;
+    if (stop !== undefined) {
+      const reading = await this.readMoney(await this.deps.runs.active());
+      const preview = decideMoney({
+        run: { ...run, generation: run.generation + 1, startedAt: this.deps.nowMs() },
+        runs: reading.runs,
+        sessions: reading.sessions,
+        limits: this.deps.limits(facts),
+        now: this.deps.nowMs(),
+        day: reading.day,
+        start: true,
+        unknownForMs: 0,
+      });
+      allowAvailable = preview.kind === 'allow';
+      if (stop.setBy === 'spec')
+        sentence =
+          preview.kind === 'allow'
+            ? `May use up to $${amountUsd.toFixed(2)}. Allow the run again on this page, then choose More rounds. What this task used today counts toward it.`
+            : `${preview.sentence} ${SPEC_MONEY_RECOVERY}`;
+    }
     return {
       task,
       generation: run.generation,
       version,
       amountUsd,
       settingUsd,
-      sentence: stop?.sentence ?? `May use up to $${amountUsd.toFixed(2)}. Today’s spend still counts.`,
+      sentence,
+      allowAvailable,
     };
   }
 
@@ -572,7 +598,7 @@ export class MoneyService implements RoundMoney {
     await Promise.all([
       ...active.map(
         async run =>
-          await this.boundedSettlement({ task: run.task }, async () => {
+          await this.boundedSettlement(`run:${run.task}:${run.generation}`, { task: run.task }, async () => {
             const money = await this.deps.store.run(run.task, run.generation);
             const stop = stops.find(each => each.key === money?.stopKey);
             if (stop !== undefined) await this.deps.stopRun(run, stop.sentence);
@@ -580,9 +606,13 @@ export class MoneyService implements RoundMoney {
       ),
       ...members.map(
         async member =>
-          await this.boundedSettlement({ ferret: member.id }, async () => {
-            await this.settleMember(member, stops);
-          }),
+          await this.boundedSettlement(
+            `member:${member.id}:${member.task}:${member.generation}`,
+            { ferret: member.id },
+            async () => {
+              await this.settleMember(member, stops);
+            },
+          ),
       ),
     ]);
     try {
@@ -592,19 +622,38 @@ export class MoneyService implements RoundMoney {
     }
   }
 
-  /** A stuck lifecycle call never holds the machine's money clock. Durable rows make the next tick retry. */
-  private async boundedSettlement(detail: Readonly<Record<string, string>>, work: () => Promise<void>): Promise<void> {
+  /** The deadline releases the tick, not the underlying work. Never pile more work on a still-running settlement. */
+  private async boundedSettlement(
+    key: string,
+    detail: Readonly<Record<string, string>>,
+    work: () => Promise<void>,
+  ): Promise<void> {
+    const pending = this.#settlements.get(key);
+    if (pending !== undefined) {
+      if (this.deps.nowMs() - pending.warnedAt >= 60_000) {
+        pending.warnedAt = this.deps.nowMs();
+        this.deps.warn('a money settlement is still running; another was not started', detail);
+      }
+      return;
+    }
+    const held = { work: Promise.resolve().then(work), warnedAt: this.deps.nowMs() };
+    this.#settlements.set(key, held);
+    const clear = () => {
+      if (this.#settlements.get(key) === held) this.#settlements.delete(key);
+    };
+    void held.work.then(clear, clear);
     let cancel = () => {};
     const deadline = new Promise<void>((_resolve, reject) => {
       cancel = this.deps.after(15_000, () => reject(new Error('The money stop did not finish within 15 seconds.')));
     });
     try {
-      await Promise.race([work(), deadline]);
+      await Promise.race([held.work, deadline]);
     } catch (error) {
-      this.deps.warn('a money stop or settlement did not finish; the next tick retries it', {
+      this.deps.warn('a money stop or settlement did not finish; later ticks check it again', {
         ...detail,
         error: String(error),
       });
+      held.warnedAt = this.deps.nowMs();
     } finally {
       cancel();
     }
