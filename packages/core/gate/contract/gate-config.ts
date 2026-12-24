@@ -254,6 +254,17 @@ export const GateConfigFile = defineConfig({
   axis: 'configure',
   loosens: gateConfigLoosens,
   personOnly: true,
+  // This key is read from registries.yaml only; here it is stripped before use, so a value here changes nothing.
+  notes: written =>
+    (written as { security?: { memberUnlockDays?: unknown } } | null)?.security?.memberUnlockDays === undefined
+      ? []
+      : [
+          {
+            message:
+              'security.memberUnlockDays is not in effect: nothing reads it here. How long a member unlock lasts is set by memberUnlockDays in registries.yaml.',
+            fix: 'Set it in registries.yaml, then take it out of gate.yaml.',
+          },
+        ],
 });
 
 // ─── state ────────────────────────────────────────────────────────────────────────────────────────────────────────

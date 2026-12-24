@@ -60,4 +60,9 @@ export const LESSONS_CONFIG = defineConfig({
   schema: LessonsFileSchema,
   axis: 'configure',
   loosens: lessonsLoosens,
+  // A cap that nothing reads protects nothing.
+  notes: written =>
+    (written as { maxMinersPerRun?: unknown } | null)?.maxMinersPerRun === undefined
+      ? []
+      : [{ message: 'maxMinersPerRun is not in effect: nothing reads it, so it does not cap how many lesson miners run.', fix: "It protects nothing yet: do not rely on it. Take the key out if you do not want this reminder." }],
 });
