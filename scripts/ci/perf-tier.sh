@@ -33,9 +33,11 @@ out="${FY_PERF_OUT:-coverage/perf}"
 summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
 junit() { bun scripts/ci/perf-junit.ts "$@"; }
 
-say() { printf '%s\n' "$*" | tee -a "${summary}"; }
+# `say` also writes ${out}/summary.md: it is in the uploaded artifact, so perf-daily.sh reads the numbers of a red day from it.
+say() { printf '%s\n' "$*" | tee -a "${summary}" "${out}/summary.md"; }
 
 rm -rf "${out}"
+mkdir -p "${out}"
 echo "🧪 Running ${#files[@]} perf test files in ${processes} process(es)..."
 pids=()
 # THE SPLIT is by measured seconds (scripts/ci/perf-split.ts, weights in config/perf-seconds.tsv), so the processes end
@@ -149,6 +151,15 @@ if [[ ${report_only} == true ]]; then
   exit 0
 fi
 
+# WHY a file failed, for the day's issue (scripts/ci/perf-daily.sh): the `(fail)`, `Expected` and `Received` lines of its console output.
+# `failure_lines` filters stdin; `file_section <file> <console.log>...` is one file's share of a process log (between its ▶ and ■ lines).
+failure_lines() { { grep -E '^\(fail\)|^[[:space:]]*(Expected|Received)' | head -n 12; } || true; }
+file_section() {
+  local file=$1
+  shift
+  awk -v tail=": ${file}" 'index($0, "▶ perf ") == 1 && substr($0, length($0) - length(tail) + 1) == tail { on = 1; next } index($0, "■ perf ") == 1 { on = 0 } on' "$@" 2>/dev/null || true
+}
+
 # BLOCKING: one re-run of just the failing files, one process per file (nothing else on the runner while it is timed).
 say "↻ perf: re-running ${#failed_files[@]} failing file(s) once, one process each"
 twice=()
@@ -156,6 +167,7 @@ flaked=()
 rerun_budget="${FY_PERF_RERUN_SECONDS:-0}"
 [[ ${rerun_budget} =~ ^[0-9]+$ ]] || { echo "❌ FY_PERF_RERUN_SECONDS must be a whole number of seconds (0 = no budget)" >&2 && exit 2; }
 rerun_started="$(date +%s)"
+declare -A rerun_log=()
 for index in "${!failed_files[@]}"; do
   file="${failed_files[index]}"
   # A file the first attempt KILLED (exit 124: stalled, or over its cap) is not run again: a second try spends the cap again to learn
@@ -183,11 +195,26 @@ for index in "${!failed_files[@]}"; do
   FY_PERF_FILE_SECONDS="${rerun_cap}" "${runner}" "${dir}" "./${file}" || status=$?
   echo "──── perf re-run: ${file} ────"
   cat "${dir}/console.log" 2>/dev/null || true
+  rerun_log["${file}"]="${dir}/console.log"
   say "- ${file}: re-run $([[ ${status} -eq 0 ]] && echo 'PASSED' || echo "FAILED (exit ${status})")"
   junit times "${file}" "${dir}/junit.xml" | while IFS=$'\t' read -r ms verdict name; do
     say "    attempt 2: ${ms} ms ${verdict}  ${name}"
   done
   if [[ ${status} -eq 0 ]]; then flaked+=("${file}"); else twice+=("${file}"); fi
+done
+
+# Under each file that failed twice (or was not re-run): why, from the attempt-2 console output (attempt-1's when there was no second).
+for file in "${twice[@]}"; do
+  if [[ -n ${rerun_log["${file}"]:-} ]]; then
+    source_name="attempt 2"
+    lines="$(failure_lines <"${rerun_log["${file}"]}")"
+  else
+    source_name="attempt 1"
+    lines="$(file_section "${file}" "${out}"/attempt-1/process-*/console.log | failure_lines)"
+  fi
+  [[ -n ${lines} ]] || continue
+  say "- ${file}: why it failed (${source_name}):"
+  while IFS= read -r line; do say "    ${line}"; done <<<"${lines}"
 done
 
 warnings

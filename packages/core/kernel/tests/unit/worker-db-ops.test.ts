@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
-import type { SqliteHandle } from '../../contract/index.ts';
+import { NEWER_FILE_WORDS, type SqliteHandle } from '../../contract/index.ts';
 import { StoreDamagedError } from '../../host/state/errors.ts';
 import { answerRequest } from '../../worker-db/answer.ts';
 import { requestDigest } from '../../worker-db/digest.ts';
@@ -462,6 +462,44 @@ describe('worker-db schema hash: a file built from another schema is damaged, ne
     bare.run('CREATE TABLE precious (v TEXT)');
     expect(() => installSchema(bare, plugin)).toThrow(StoreDamagedError);
     expect(bare.query<{ n: number }>("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table'")[0]?.n).toBe(1);
+  });
+});
+
+describe('worker-db schema: a file another version wrote says so, real damage keeps its words', () => {
+  const older = ['CREATE TABLE cards (id TEXT PRIMARY KEY, title TEXT NOT NULL)'];
+  const newer = [...older, 'CREATE TABLE loops_extra (id TEXT PRIMARY KEY)'];
+  const damageOf = (open: () => unknown): { file: string; reason: string; sentence: string } => {
+    try {
+      open();
+    } catch (error) {
+      if (error instanceof StoreDamagedError) return error.damage;
+    }
+    throw new Error('the open was not refused as damaged');
+  };
+
+  test('a filled file with one more table, opened by the older build, says it was changed by another version and is untouched', () => {
+    const db = memory();
+    installSchema(db, newer);
+    db.run("INSERT INTO cards (id, title) VALUES ('a', 'kept')");
+    const tables = db.query('SELECT name, sql FROM sqlite_master ORDER BY name');
+    const hash = db.query("SELECT value FROM meta WHERE key = 'schema_hash'");
+    const damage = damageOf(() => installSchema(db, older, 'board.sqlite'));
+    expect(damage).toEqual({ file: 'board.sqlite', reason: 'schema', sentence: NEWER_FILE_WORDS });
+    expect(NEWER_FILE_WORDS).toBe(
+      'This file was changed by another version of Ferretry, probably a newer one. Nothing is lost and nothing was changed here. Update Ferretry to use it again.',
+    );
+    expect(db.query('SELECT id, title FROM cards')).toEqual([{ id: 'a', title: 'kept' }]);
+    expect(db.query('SELECT name, sql FROM sqlite_master ORDER BY name')).toEqual(tables);
+    expect(db.query("SELECT value FROM meta WHERE key = 'schema_hash'")).toEqual(hash);
+  });
+
+  test('a file with no stored hash is not called a newer one: it keeps its own words', () => {
+    const bare = memory();
+    bare.run('CREATE TABLE precious (v TEXT)');
+    const damage = damageOf(() => installSchema(bare, older, 'board.sqlite'));
+    expect(damage.reason).toBe('schema');
+    expect(damage.sentence).not.toBe(NEWER_FILE_WORDS);
+    expect(damage.sentence).toContain('board.sqlite has no stored schema hash');
   });
 });
 

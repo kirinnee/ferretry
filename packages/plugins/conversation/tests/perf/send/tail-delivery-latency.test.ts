@@ -69,7 +69,15 @@ async function control(home: string) {
   return { p50: percentile(samples, 0.5), p95: percentile(samples, 0.95) };
 }
 
-test('idle delivery stays within the accepted disk-barrier regression envelope', async () => {
+/**
+ * What delivery through the Tail (saved attempt, hand-over, claim, typing) adds to a message for an idle ferret, beside the same send
+ * without it: at the 95th percentile at most 20 ms. The target is 50 ms; 20 is the alarm, set 2026-12-24 when single measurements on
+ * GitHub's runners were about 7 to 12 ms, once 14.3.
+ * The four disk barriers are printed for the reader and judge nothing: the limit used to be 2.5 times their time, so a FASTER disk was red.
+ */
+const ADDED_P95_MS = 20;
+
+test('delivery through the Tail adds at most 20 ms to an idle send at the p95', async () => {
   const triples = [];
   for (let triple = 1; triple <= 3; triple += 1) {
     const home = await mkdtemp(join(tmpdir(), 'fy-tail-latency-'));
@@ -83,6 +91,7 @@ test('idle delivery stays within the accepted disk-barrier regression envelope',
       const after = await profile(tailHome, true);
       expect(barriers.p95).toBeGreaterThan(0);
       const addedP95Ms = after.p95Typed - before.p95Typed;
+      expect(addedP95Ms).toBeGreaterThan(0);
       triples.push({ triple, before, control: barriers, after, addedP95Ms, ratio: addedP95Ms / barriers.p95 });
     } finally {
       await rm(home, { recursive: true, force: true });
@@ -90,6 +99,10 @@ test('idle delivery stays within the accepted disk-barrier regression envelope',
   }
   const medianRatio = percentile(
     triples.map(triple => triple.ratio),
+    0.5,
+  );
+  const medianAddedP95Ms = percentile(
+    triples.map(triple => triple.addedP95Ms),
     0.5,
   );
   console.log(
@@ -101,11 +114,11 @@ test('idle delivery stays within the accepted disk-barrier regression envelope',
       control: 'four 500-byte append/fsync barriers in the same folder, open/close for each append',
       triples,
       medianRatio,
-      regressionLimitRatio: 2.5,
+      medianAddedP95Ms,
+      limitAddedP95Ms: ADDED_P95_MS,
       tailStartedWrites: 360,
-      absoluteTargetMs: 50,
-      absoluteFollowUp: 're-measure on a quiet machine before 5.0 ships',
+      targetMs: 50,
     }),
   );
-  expect(medianRatio).toBeLessThanOrEqual(2.5);
+  expect(medianAddedP95Ms).toBeLessThanOrEqual(ADDED_P95_MS);
 }, 120000);

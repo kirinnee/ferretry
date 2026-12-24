@@ -84,6 +84,9 @@ const tabOf = (raw: unknown): ItemTab | undefined => {
   return { kind: 'unknown', id: tab.id, ...(tab.title === undefined ? {} : { title: tab.title }) };
 };
 
+/** Where one round of a long form keeps what he half-typed: one place a machine, an item and a round. */
+export const itemDraftKey = (daemon: string, id: string, round: number): string => `${daemon}/${id}/item/${round}`;
+
 /** The round an agenda is in now: the thread's length (the first round is 1). */
 export const currentRound = (read: Pick<AgendaRound, 'agenda'>): number => read.agenda.rounds.length;
 

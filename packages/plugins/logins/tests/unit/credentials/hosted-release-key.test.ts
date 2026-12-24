@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { generateKeyPairSync } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 const GLOBAL = '__FY_HOSTED_APP_RELEASE_KEY__';
 const PREVIEW_KEY = generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'pem' }).toString();
@@ -20,10 +22,17 @@ afterEach(() => {
 });
 
 describe('the hosted app’s release key', () => {
-  it('should be the production key when the build names no other', async () => {
+  it('should be the app’s own signing key when the build names no other', async () => {
     const key = await loadWith(undefined);
     expect(key).toContain('BEGIN PUBLIC KEY');
     expect(key).not.toBe(PREVIEW_KEY);
+  });
+
+  // The plugin may not import the app's file, so it holds a COPY; the file owns the fact, and the copy must be its exact bytes
+  // (a daemon built without defines, such as a source run, trusts the catalog the app at the default address signs).
+  it('should be exactly the bytes of packages/app/release-signing-key.pub', async () => {
+    const file = readFileSync(join(import.meta.dir, '../../../../../app/release-signing-key.pub'), 'utf8');
+    expect(await loadWith(undefined)).toBe(file);
   });
 
   it('should be the key a build for another hosted app is given, so its catalog verifies against its own origin', async () => {

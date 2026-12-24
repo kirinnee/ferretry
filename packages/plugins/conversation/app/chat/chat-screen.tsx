@@ -123,15 +123,13 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   // Per ferret, not per history entry: coming back to a conversation by any route finds the reading position.
   const readingPosition = useChatScrollSlot(daemonFerretKey(scope));
   const [view, setView] = useState<ChatSession | null>(null);
-  const log = useConversationLog(useDeviceSync(daemonId), client, ferretId);
+  const ferretStatus = view?.state.status;
+  const log = useConversationLog(useDeviceSync(daemonId), client, ferretId, ferretStatus);
   useEffect(() => {
-    if (
-      (view?.state.status === 'stopped' || view?.state.status === 'completed') &&
-      log.status === 'gone' &&
-      log.history === 'unavailable'
-    )
-      void log.control.loadOlder();
-  }, [view?.state.status, log.status, log.history, log.control]);
+    if (ferretStatus !== 'stopped' && ferretStatus !== 'completed') return;
+    if (log.missing) void log.control.replaceKept();
+    else if (log.status === 'gone' && log.history === 'unavailable') void log.control.loadOlder();
+  }, [ferretStatus, log.missing, log.status, log.history, log.control]);
   const entries = log.entries;
   /** The ferret's send ledger — where each message the reader (or a teammate) sent actually went. */
   const [sends, setSends] = useState<readonly LedgerSendRecord[]>([]);

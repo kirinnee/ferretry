@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { endMarkedProcesses, markedEnvironment, newMark } from '../../../support/end-marked-processes.ts';
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -24,6 +25,8 @@ const kids: { kill: () => void }[] = [];
 const word = `fyk${Math.random().toString(36).slice(2, 8)}`;
 const longWord = `fy-own-kill-long-name-${Math.random().toString(36).slice(2, 8)}`;
 
+const mark = newMark();
+
 beforeAll(() => {
   root = mkdtempSync(join(tmpdir(), 'fy-own-kill-real-'));
   ours = join(root, 'ours');
@@ -46,11 +49,15 @@ beforeAll(() => {
 });
 afterAll(() => {
   for (const kid of kids) kid.kill();
+  endMarkedProcesses(mark);
   rmSync(root, { recursive: true, force: true });
 });
 
 const start = (name: string): number => {
-  const child = Bun.spawn([join(root, name), '300'], { stdio: ['ignore', 'ignore', 'ignore'] });
+  const child = Bun.spawn([join(root, name), '300'], {
+    stdio: ['ignore', 'ignore', 'ignore'],
+    env: markedEnvironment(mark),
+  });
   kids.push(child);
   return child.pid;
 };
@@ -81,6 +88,7 @@ const run = (name: string, args: string[]): { code: number; err: string } => {
 const startUnderTmux = (name: string): number => {
   const tmux = Bun.spawn([tmuxCopy, '-c', '"$@" & wait', 'x', join(root, name), '300'], {
     stdio: ['ignore', 'ignore', 'ignore'],
+    env: markedEnvironment(mark),
   });
   kids.push(tmux);
   for (let tries = 0; tries < 60; tries += 1) {

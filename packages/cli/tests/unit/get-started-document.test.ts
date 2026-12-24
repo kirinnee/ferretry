@@ -70,6 +70,8 @@ describe('the static /get-started document', () => {
     }
     expect(pageCommands).toContain('xattr -d com.apple.quarantine "$(command -v fy)"');
     expect(page).toContain('v%FY_RELEASE_VERSION%');
+    expect(stampGetStarted(page, '5.0.0', 'v5.0.0')).toContain('This release <strong>v5.0.0</strong>');
+    expect(stampGetStarted(page, '5.0.0', 'v5-preview')).toContain('Test build of <strong>5.0</strong>');
   });
 
   it('shows only registered fy commands', () => {
