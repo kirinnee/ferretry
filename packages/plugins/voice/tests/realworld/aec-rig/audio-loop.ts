@@ -38,7 +38,7 @@ export function findTools(): { readonly tools: Tools } | { readonly missing: rea
     paplay: which('paplay', dir),
     parec: which('parec', dir),
     xvfb: Bun.which('Xvfb'),
-    chrome: Bun.which('google-chrome') ?? Bun.which('chromium'),
+    chrome: process.env.FY_VOICE_AEC_CHROME ?? Bun.which('google-chrome') ?? Bun.which('chromium'),
   };
   const missing = [
     found.pulseaudio === null || found.paplay === null || found.parec === null
@@ -169,6 +169,7 @@ export async function startLoop(tools: Tools): Promise<Loop> {
       `load-module module-native-protocol-unix socket=${socket} auth-anonymous=1`,
       'load-module module-null-sink sink_name=spk sink_properties=device.description=Speaker rate=48000',
       'load-module module-remap-source source_name=mic master=spk.monitor source_properties=device.description=LoopMic',
+      `set-sink-volume spk ${process.env.FY_VOICE_AEC_VOLUME ?? '65536'}`,
       'set-default-sink spk',
       'set-default-source mic',
       '',
