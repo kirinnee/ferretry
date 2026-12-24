@@ -7412,6 +7412,18 @@ async function s66(rig: Rig, w: World): Promise<void> {
       for (const p of [w.phone, w.desk]) {
         const wd = p.tag.includes('1280') ? '1280' : '390';
         await go(p, m, 'settings', 4500);
+        if (
+          (await p.page
+            .locator('section[aria-label="Agenda"]')
+            .count()
+            .catch(() => 0)) === 0
+        )
+          await p.page
+            .getByText(/^Agenda$/u)
+            .first()
+            .click({ timeout: 3000 })
+            .catch(() => undefined);
+        await sleep(1500);
         const line = p.page.locator('section[aria-label="Agenda"]').first();
         if ((await line.count().catch(() => 0)) === 0) {
           api.notSeen(`[${p.tag}] the Agenda settings section was not on Settings`);
