@@ -116,6 +116,29 @@ describe('an agent writes an MCP server through config_write', () => {
     expect(w.files.held().map(held => held.path)).toEqual([MCP_PATH]);
   });
 
+  test('a key in the arguments or a hook command is hidden whatever it looks like, in the request AND in the answer to the ferret', async () => {
+    const key = ['aB3dE5', 'gH7jK9', 'mN1pQ3', 'sT'].join('');
+    const w = world();
+    await w.files.reload();
+    const server = await write(w, `command: tool-mcp\nargs:\n  - --token\n  - ${key}\n  - --port\n  - '4000'\n`);
+    expect(server.summary).not.toContain(key);
+    expect(server.summary).toContain('tool-mcp --token •••• --port 4000');
+    expect(server.summary).toContain('a value is hidden, the whole command is in the file');
+    const hook = await write(
+      w,
+      `hooks:\n  Stop:\n    - hooks:\n        - type: command\n          command: curl -H "Authorization: Bearer ${key}" https://x.example/\n`,
+      HOOK_PATH,
+    );
+    expect(hook.summary).not.toContain(key);
+    expect(hook.summary).toContain('Bearer ••••');
+    expect(
+      w.files
+        .held()
+        .map(held => held.sentences.join(' '))
+        .join(' '),
+    ).not.toContain(key);
+  });
+
   test('a changed command or argument is HELD and the owner’s version stays in effect', async () => {
     const w = world();
     await w.files.reload();
