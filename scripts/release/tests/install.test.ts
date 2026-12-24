@@ -1254,6 +1254,50 @@ describe('install.sh meets the home of an older Ferretry before it copies anythi
     expect(notThere.code).toBe(0);
   });
 
+  describe('FY_HOME elsewhere while the fy already installed is a 4.x', () => {
+    const v4 = HOMES['version 4 (layout-version, no home.json)'];
+    /** A 4.x fy already in BIN_DIR, and ~/.ferretry holding `kind` of home. */
+    const withInstalledFour =
+      (mine: ((home: string) => void) | undefined, version = '4.297.4') =>
+      (home: string) => {
+        mkdirSync(join(home, '.local', 'bin'), { recursive: true });
+        writeExecutable(join(home, '.local', 'bin', 'fy'), `echo "fy ${version}"`);
+        mine?.(join(home, '.ferretry'));
+        mkdirSync(join(home, 'elsewhere'), { recursive: true });
+      };
+    const env = { VERSION: 'v5.0.0', FY_HOME: '__TOOLS__/../home/elsewhere' };
+
+    test('~/.ferretry is version 4 and the fy there is a 4.x: stopped, nothing replaced', async () => {
+      const result = await run({ ...five, env, prepareHome: withInstalledFour(v4) });
+      expect(result.code).toBe(1);
+      expect(result.err).toContain('Nothing was installed or changed.');
+      expect(readFileSync(join(result.binDir, 'fy'), 'utf8')).toContain('fy 4.297.4');
+    });
+
+    test('the person moved ~/.ferretry aside although fy is still a 4.x: goes through', async () => {
+      const result = await run({ ...five, env, prepareHome: withInstalledFour(undefined) });
+      expect(result.code).toBe(0);
+      expect(readFileSync(join(result.binDir, 'fy'), 'utf8')).not.toContain('fy 4.297.4');
+    });
+
+    test('~/.ferretry is version 4 but the fy there is already a 5.x: as today, goes through', async () => {
+      const result = await run({ ...five, env, prepareHome: withInstalledFour(v4, '5.0.0') });
+      expect(result.code).toBe(0);
+    });
+
+    test('~/.ferretry is version 4 and there is no fy at all: as today, goes through', async () => {
+      const result = await run({
+        ...five,
+        env,
+        prepareHome: home => {
+          v4?.(join(home, '.ferretry'));
+          mkdirSync(join(home, 'elsewhere'), { recursive: true });
+        },
+      });
+      expect(result.code).toBe(0);
+    });
+  });
+
   test('installing a version 4 (VERSION=v4.297.4) is never stopped by a version 4 home', async () => {
     const result = await run({
       releases: [['v4.297.4', true]],

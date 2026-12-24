@@ -557,6 +557,22 @@ refuse_older_home() {
   exit 1
 }
 
+# Looks at the home this install would use (FY_HOME, else ~/.ferretry) and, when the fy already in BIN_DIR says 4.x, ALSO at ~/.ferretry:
+# that fy and its daemon are version 4's, and replacing them kills version 4 at its next restart whichever folder this install was told
+# to use. A person who moved ~/.ferretry aside (the 4-to-5 page) gets through although fy is still a 4.x. Stops with the sentence.
+refuse_if_older_home() {
+  rh_default="${HOME}/.ferretry"
+  if older_home_present "${fy_home}"; then refuse_older_home "${fy_home}"; fi
+  if [ "${fy_home}" != "${rh_default}" ] && [ -x "${BIN_DIR}/${BINARY}" ]; then
+    rh_have="$("${BIN_DIR}/${BINARY}" --version 2>/dev/null | grep -Eo '[0-9]+[.][0-9]+[.][0-9]+' | head -n 1 || true)"
+    case "${rh_have}" in
+    4.*)
+      if older_home_present "${rh_default}"; then refuse_older_home "${rh_default}"; fi
+      ;;
+    esac
+  fi
+}
+
 # ---- the install ------------------------------------------------------------------------------------------
 
 main() {
@@ -649,7 +665,7 @@ main() {
   fy_home="${FY_HOME:-${HOME}/.ferretry}"
   case "${VERSION}" in
   "${PREVIEW_TAG}" | v[5-9]* | v[1-9][0-9]* | [5-9]* | [1-9][0-9]*)
-    if older_home_present "${fy_home}"; then refuse_older_home "${fy_home}"; fi
+    refuse_if_older_home
     ;;
   esac
 
@@ -692,7 +708,7 @@ main() {
     opened_version="$("${contents}/${BINARY}" --version 2>/dev/null | grep -Eo '[0-9]+[.][0-9]+[.][0-9]+' | head -n 1 || true)"
     case "${opened_version}" in
     [5-9].* | [1-9][0-9].*)
-      if older_home_present "${fy_home}"; then refuse_older_home "${fy_home}"; fi
+      refuse_if_older_home
       ;;
     esac
   fi

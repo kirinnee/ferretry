@@ -49,7 +49,9 @@ export function wayBackLines(method: InstallMethod): readonly string[] {
 }
 
 /** The whole answer: the kernel's sentence, then the way back, then the page. `fy daemon restart` ends it, as installing 4 again needs it. */
-export function foreignHomeAnswer(sentence: string, method: InstallMethod, binary: string): string {
+export function foreignHomeAnswer(sentence: string, method: InstallMethod, binary: string, isFour = true): string {
+  // A folder without layout-version is not Ferretry 4's (a 5.0 folder that lost its home.json, or somebody's own): no way back to 4.
+  if (!isFour) return [sentence, '', `To move to Ferretry 5 on purpose, follow ${FOUR_TO_FIVE_PAGE}`].join('\n');
   return [
     sentence,
     '',
@@ -75,11 +77,11 @@ export interface ForeignHomeInputs {
  * `decideHome` refuses it (one rule, one sentence: `homeRefusal`). One stat and one small read for an ordinary home.
  */
 export async function foreignHomeAnswerFor(inputs: ForeignHomeInputs): Promise<string | undefined> {
-  const sentence = await homeRefusal(inputs.home);
-  if (sentence === undefined) return undefined;
+  const refusal = await homeRefusal(inputs.home);
+  if (refusal === undefined) return undefined;
   const method = await classifyOwnInstall(
     { product: inputs.product, homeDirectory: inputs.userHome, platform: inputs.platform ?? process.platform },
     inputs.selfPath,
   );
-  return foreignHomeAnswer(sentence, method, inputs.binary);
+  return foreignHomeAnswer(refusal.sentence, method, inputs.binary, refusal.isFour);
 }

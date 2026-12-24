@@ -72,11 +72,25 @@ export const homeMarker: Pick<IStateHomeClaimPort, 'inspect'> = createHomeMarker
  * question `fy` asks BEFORE it connects, starts a daemon or touches a service; it is `serviceRefusal` without the
  * "not yet a home" answers, which are no refusal.
  */
-export async function homeRefusal(home: string): Promise<string | undefined> {
+export async function homeRefusal(
+  home: string,
+): Promise<{ readonly sentence: string; readonly isFour: boolean } | undefined> {
   if ((await homeMarker.inspect(home)) !== 'unclaimed') return undefined;
-  const text = await readFile(join(home, 'home.json'), 'utf8').catch(() => undefined);
-  const decision = decideHome(home, text === undefined ? { kind: 'no-home-json' } : { kind: 'home-json', text });
-  return decision.kind === 'refuse' ? decision.sentence : undefined;
+  // ONLY a folder with content and NO home.json at all (not-empty-no-home-json). A home.json that is damaged, unreadable or of
+  // another format is the daemon's own refusal, and `fy` behaves there as it did before: a living daemon stays reachable.
+  const present = await lstat(join(home, 'home.json')).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => error.code !== 'ENOENT' && error.code !== 'ENOTDIR',
+  );
+  if (present) return undefined;
+  const decision = decideHome(home, { kind: 'no-home-json' });
+  if (decision.kind !== 'refuse' || decision.found !== 'not-empty-no-home-json') return undefined;
+  // Ferretry 4's own mark: its layout-version file. Only such a folder is told the way back to 4.
+  const isFour = await lstat(join(home, 'layout-version')).then(
+    info => info.isFile(),
+    () => false,
+  );
+  return { sentence: decision.sentence, isFour };
 }
 
 export async function serviceRefusal(home: string): Promise<string | undefined> {

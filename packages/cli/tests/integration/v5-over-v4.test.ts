@@ -22,7 +22,18 @@ afterEach(async () => {
 });
 
 /** A user home whose `.ferretry` is `kind`; a `fyd` that would be started is recorded, never run. */
-async function fixture(kind: 'v4' | 'v5' | 'empty' | 'missing' | 'killed-first-boot') {
+type Kind =
+  | 'v4'
+  | 'v5'
+  | 'empty'
+  | 'missing'
+  | 'killed-first-boot'
+  | 'v5-damaged-home-json'
+  | 'v5-unreadable-home-json'
+  | 'v5-newer-format'
+  | 'v5-lost-home-json'
+  | 'somebodys-own';
+async function fixture(kind: Kind) {
   const root = await mkdtemp(join(tmpdir(), 'fy-v5-over-v4-'));
   roots.push(root);
   const home = join(root, '.ferretry');
@@ -31,6 +42,26 @@ async function fixture(kind: 'v4' | 'v5' | 'empty' | 'missing' | 'killed-first-b
   else if (kind === 'killed-first-boot') {
     for (const folder of ['config', 'state', 'state/kernel', 'run', 'logs'])
       await mkdir(join(home, folder), { recursive: true });
+  } else if (kind === 'v5-damaged-home-json') {
+    await mkdir(home, { recursive: true });
+    await Bun.write(join(home, 'home.json'), '{ not json');
+    await Bun.write(join(home, 'monitor.json'), '{}');
+  } else if (kind === 'v5-unreadable-home-json') {
+    // A directory where the file should be: present, but not readable as a home.json.
+    await mkdir(join(home, 'home.json'), { recursive: true });
+  } else if (kind === 'v5-newer-format') {
+    await mkdir(home, { recursive: true });
+    await Bun.write(
+      join(home, 'home.json'),
+      JSON.stringify({ format: 9, createdBy: 'later', createdAt: '2030-01-01T00:00:00.000Z' }),
+    );
+  } else if (kind === 'v5-lost-home-json') {
+    for (const folder of ['config', 'state/kernel', 'run', 'logs', 'sessions'])
+      await mkdir(join(home, folder), { recursive: true });
+    await Bun.write(join(home, 'config', 'host.yaml'), 'version: 1\n');
+  } else if (kind === 'somebodys-own') {
+    await mkdir(home, { recursive: true });
+    await Bun.write(join(home, 'notes.txt'), 'mine');
   } else if (kind === 'v5') {
     await mkdir(home, { recursive: true });
     await Bun.write(
@@ -127,6 +158,26 @@ describe('fy beside a Ferretry 4 home', () => {
     it(`should not say the sentence for a ${kind} home: that is as before`, async () => {
       const f = await fixture(kind);
       should(await f.world.foreignHome?.()).be.undefined();
+    });
+  }
+
+  // Only a folder with content and NO home.json is stopped early. A damaged, unreadable or newer home.json is the daemon's own refusal,
+  // and fy goes on exactly as before H (a daemon that still runs stays reachable).
+  for (const kind of ['v5-damaged-home-json', 'v5-unreadable-home-json', 'v5-newer-format'] as const) {
+    it(`should leave a ${kind} alone: no early answer, no way back to 4`, async () => {
+      const f = await fixture(kind);
+      should(await f.world.foreignHome?.()).be.undefined();
+    });
+  }
+
+  for (const kind of ['v5-lost-home-json', 'somebodys-own'] as const) {
+    it(`should give the kernel sentence WITHOUT the way back for ${kind}: it has no layout-version, so it is not Ferretry 4's`, async () => {
+      const f = await fixture(kind);
+      const said = (await f.world.foreignHome?.()) ?? '';
+      should(said).containEql('Ferretry 5 does not read an older Ferretry');
+      should(said).not.containEql('To go back to Ferretry 4');
+      should(said).not.containEql('v4.297.4');
+      should(said).containEql('To move to Ferretry 5 on purpose');
     });
   }
 
