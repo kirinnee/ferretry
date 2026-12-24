@@ -1,8 +1,4 @@
-const convo = spawnSync(
-  'bash',
-  ['-c', `ls -t ${join(m.parent, 'user-home')}/.claude/projects/*/*.jsonl 2>/dev/null | head -1`],
-  { encoding: 'utf8' },
-).stdout.trim(); /**
+/**
  * WALKER B, THE SCREENS HALF: S5 PACK, S6 INSIGHTS, S7 FILES, S8 SHARED BROWSER, S9 VOICE, S11 SETTINGS, S14 MARKS.
  *   bun scripts/morning-walk/screens.ts [--only S5,S6] [--out <dir>]
  *   bun scripts/morning-walk/screens.ts --final   (the lead's final-walk order: S20 S5 S1D S6 S7 S8 S11 S18 S14; Paint light, Paint dark only first page, chat, Pack, Insights)
@@ -10884,7 +10880,7 @@ async function s104(rig: Rig, w: World): Promise<void> {
             const sessions = join(m.home, 'state', 'ferrets', 'sessions', id);
             const convo = spawnSync(
               'bash',
-              ['-c', `ls -t ${sessions}/*.jsonl ${sessions}/**/*.jsonl 2>/dev/null | head -1`],
+              ['-c', `ls -t ${join(m.parent, 'user-home')}/.claude/projects/*/*.jsonl 2>/dev/null | head -1`],
               { encoding: 'utf8' },
             ).stdout.trim();
             writeFileSync(
