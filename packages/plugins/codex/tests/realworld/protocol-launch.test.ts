@@ -528,7 +528,8 @@ screen_reader_detection_done = true
         return found === '' ? [] : found.split('\n');
       };
       observed.beforePaneDeath = alive().length;
-      expect(alive().length).toBeGreaterThanOrEqual(3);
+      // The server and the window. The pane's own shell names a file, so its line no longer holds the socket.
+      expect(alive().length).toBeGreaterThanOrEqual(2);
       sh(['tmux', '-L', socket, 'kill-session', '-t', 'f2']);
       await until('both processes to end', () => alive().length === 0, 15_000);
       observed.afterPaneDeath = alive().length;
