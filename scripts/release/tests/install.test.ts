@@ -79,7 +79,7 @@ const writeExecutable = (path: string, body: string): void => {
 interface Case {
   readonly os?: 'Linux' | 'Darwin';
   readonly arch?: 'x86_64' | 'arm64';
-  /** Stub programs on PATH, by name; tmux and git are present unless set to `null`. */
+  /** Stub programs on PATH, by name; tmux and git (and the real curl) are present unless set to `null`. */
   readonly stubs?: Record<string, string | null>;
   readonly env?: Record<string, string>;
   /** Tags the fake release host serves (each with its own archive and checksums); `v5-preview` also gets a `preview.txt`. */
@@ -127,7 +127,7 @@ const run = async (spec: Case = {}): Promise<Outcome> => {
   mkdirSync(tools, { recursive: true });
   writeFileSync(log, '');
   for (const name of REAL_TOOLS) {
-    const real = Bun.which(name);
+    const real = spec.stubs?.[name] === null ? undefined : Bun.which(name);
     if (real) symlinkSync(real, join(tools, name));
   }
   const os = spec.os ?? 'Linux';
@@ -713,6 +713,75 @@ describe('install.sh installs a missing tmux and git after one question', () => 
     expect(result.code).toBe(0);
     expect(result.out).toContain('Install git and tmux now?');
     expect(result.calls).toContain('apt-get install -y git tmux');
+  });
+});
+
+describe('install.sh on a computer without curl (an Ubuntu desktop, reached with wget)', () => {
+  /** apt-get that puts the real curl on PATH when it is asked for, and stub tmux and git, like the real package would. */
+  const aptGet = [
+    'echo "apt-get $*" >>"$LOG"',
+    'case "$*" in install*curl*) ln -s "$REAL_CURL" "${0%/*}/curl" ;; esac',
+    `case "$*" in install*tmux*) for t in tmux git; do printf '#!/bin/sh\\nexit 0\\n' >"\${0%/*}/$t"; chmod +x "\${0%/*}/$t"; done ;; esac`,
+  ].join('\n');
+  const tools = {
+    curl: null,
+    'apt-get': aptGet,
+    ln: `exec ${Bun.which('ln') ?? '/bin/ln'} "$@"`,
+    sudo: SUDO,
+    id: USER_ID,
+  };
+  const env = { REAL_CURL: Bun.which('curl') ?? '/usr/bin/curl' };
+
+  test('curl, git and tmux missing: one question names all three, one install, and the download then works', async () => {
+    const result = await run({ stubs: { ...tools, tmux: null, git: null }, env, answers: 'y\n' });
+    expect(result.code).toBe(0);
+    expect(result.out).toContain('curl is missing. This installer downloads fy with it.');
+    expect(result.out).toContain('Install curl, git and tmux now? [Y/n]');
+    expect(result.calls.filter(call => call.startsWith('apt-get'))).toEqual([
+      'apt-get update',
+      'apt-get install -y curl git tmux',
+    ]);
+    expect(existsSync(join(result.binDir, 'fy'))).toBe(true);
+  });
+
+  test('only curl missing: the question and the install name only curl', async () => {
+    const result = await run({ stubs: tools, env, answers: 'y\n' });
+    expect(result.code).toBe(0);
+    expect(result.out).toContain('Install curl now? [Y/n]');
+    expect(result.calls).toContain('apt-get install -y curl');
+  });
+
+  test('curl and one more missing reads as two names', async () => {
+    const result = await run({ stubs: { ...tools, tmux: null }, env, answers: 'y\n' });
+    expect(result.out).toContain('Install curl and tmux now? [Y/n]');
+  });
+
+  test('no: the curl line is printed, nothing is downloaded, and skipping the check is not offered', async () => {
+    const result = await run({ stubs: { ...tools, tmux: null }, env, answers: 'n\n' });
+    expect(result.code).toBe(1);
+    expect(result.err).toContain('sudo apt install curl');
+    expect(result.err).toContain('Then run this installer again.');
+    expect(result.err).not.toContain('FY_INSTALL_SKIP_PREFLIGHT');
+    expect(result.out).not.toContain('downloading');
+  });
+
+  test('an account that may not install programs gets one line for the administrator, with curl in it', async () => {
+    const result = await run({
+      stubs: { ...tools, tmux: null, git: null, sudo: SUDO_REFUSES },
+      env,
+      answers: 'y\n',
+    });
+    expect(result.code).toBe(1);
+    expect(result.err).toContain('apt-get update && apt-get install -y curl git tmux');
+    expect(result.err).not.toContain('FY_INSTALL_SKIP_PREFLIGHT');
+  });
+
+  test('FY_INSTALL_SKIP_PREFLIGHT=1 still says that curl is missing, before any download', async () => {
+    const result = await run({ stubs: tools, env: { ...env, FY_INSTALL_SKIP_PREFLIGHT: '1' } });
+    expect(result.code).toBe(1);
+    expect(result.err).toContain('curl is missing. This installer downloads fy with it.');
+    expect(result.err).toContain('sudo apt install curl');
+    expect(result.out).not.toContain('downloading');
   });
 });
 
