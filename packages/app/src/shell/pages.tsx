@@ -292,7 +292,7 @@ export function DaemonSettingsPage({
           >
             {/* The shell owns the panel's heading, for EVERY tab at EVERY width: one h2 from the tab's own label (a tab draws none). */}
             <h2 className="fy-settings-title">{choice.tab.label}</h2>
-            {!away || paired === undefined ? null : (
+            {!away || paired === undefined || active?.plugin === 'layout' ? null : (
               <SettingsOfflineLine machine={daemonTitle(paired)} onLookAgain={() => runtime.retryReads()} />
             )}
             <PanelTitleContext.Provider value={choice.tab.label}>
