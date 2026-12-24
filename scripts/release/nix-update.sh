@@ -276,7 +276,7 @@ back() {
   echo "📝 2. What you did since that copy is not in Ferretry any more. It is kept in ${aside}."
   echo "📝 3. A login you renewed since then may ask you to sign in again, and programs you installed with nix since then leave your profile."
   echo "📝 4. The app in your browser stays new. If it then asks for an update, it cannot use this older version: only fy in the terminal works until you update again."
-  echo "📝 5. A browser or phone you removed since that copy can get in again. Look with fy device ls, and remove it again with fy device revoke <name>."
+  echo "📝 5. A browser or phone you removed since that copy can get in again, and one you paired since then must be paired again. When you are back, look with fy device ls and remove what should not be there with fy device revoke <id>."
   echo "📝 6. It deletes nothing."
   echo "📝 Press Enter to go back, or Ctrl-C to leave everything as it is."
   read -r _ || fail "nobody answered: run it in a terminal"
