@@ -36,7 +36,24 @@ describe('fy new --auto on a real daemon', () => {
       },
     );
     expect(
-      JSON.stringify({ code: recommended.code, out: recommended.out.slice(0, 3000), err: recommended.err, started }),
+      JSON.stringify({
+        code: recommended.code,
+        rec: (
+          recommended.json as {
+            available?: {
+              model: string;
+              runtime: string;
+              ready: boolean;
+              named?: number;
+              refusal?: { code: string; message: string };
+            }[];
+            next?: string;
+          }
+        )?.available?.map(o => [o.model, o.runtime, o.ready, o.named, o.refusal?.code, o.refusal?.message]),
+        next: (recommended.json as { next?: string })?.next,
+        err: recommended.err.slice(0, 500),
+        started,
+      }),
     ).toBe('probe');
   });
 });

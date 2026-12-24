@@ -153,6 +153,12 @@ describe('fy recommend and fy guide on the real ports', () => {
 
     expect(response.status).toBe(200);
     const recommendation = PackRecommendationSchema.parse(response.json());
+    expect(
+      JSON.stringify({
+        routing: recommendation.routing,
+        a: recommendation.available.map(o => [o.model, o.ready, o.named, o.forbidden]),
+      }),
+    ).toBe('dbg');
     expect(recommendation.available.map(option => [option.model, option.runtime, option.ready])).toEqual([
       ['gpt-6.1-sol', 'codex-main', true],
       ['opus', 'claude-main', true],
