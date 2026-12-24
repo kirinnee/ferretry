@@ -36,6 +36,7 @@ import {
 import { type RepoFacts, repoIdentity } from '../catalog/repo-identity.ts';
 import { coversOf } from '../catalog/trust.ts';
 import { McpDocumentUnreadable, McpInventoryRefusal } from '../inventory/service.ts';
+import { anchorRulePaths, RulePathRefusal } from './rule-paths.ts';
 import {
   baselineOf,
   CLAUDE_SETTINGS_SOURCES,
@@ -85,7 +86,8 @@ export interface RepoFilesAsks {
     readonly context: string;
     readonly howToResolve: string;
   }): Promise<string | undefined>;
-  close(id: string, note: string): Promise<void>;
+  /** `approved` when the owner's yes settled it; otherwise the ask is withdrawn. */
+  close(id: string, note: string, reason?: 'approved'): Promise<void>;
 }
 
 /** What of a ferret decides which files its harness reads. */
@@ -227,7 +229,10 @@ export class RepoFiles {
           state: 'unreadable',
           folder,
           entries: [],
-          line: `${await this.deps.redact(error.message)} The harness would read it and Ferretry cannot tell what it runs, so this ferret did not start: make it a plain file Ferretry can read, or remove it.`,
+          line:
+            error instanceof RulePathRefusal
+              ? `${await this.deps.redact(error.message)} This ferret did not start.`
+              : `${await this.deps.redact(error.message)} The harness would read it and Ferretry cannot tell what it runs, so this ferret did not start: make it a plain file Ferretry can read, or remove it.`,
         },
         raw: [],
       };
@@ -408,7 +413,9 @@ export class RepoFiles {
     for (const [, row] of started) {
       if (row.ask === undefined || stillWaiting.has(row.ask) || closed.has(row.ask)) continue;
       closed.add(row.ask);
-      await this.deps.asks?.close(row.ask, 'Approved: the ferret starts again by itself.').catch(() => undefined);
+      await this.deps.asks
+        ?.close(row.ask, 'Approved: the ferret starts again by itself.', 'approved')
+        .catch(() => undefined);
     }
     return started.length;
   }
@@ -462,7 +469,10 @@ export class RepoFiles {
     return {
       entries: await this.#scrubbed([...settings, ...scripts]),
       pin: {
-        documents: documents.flatMap(({ document }) => (isRecord(document) ? [document] : [])),
+        // The entries above are of the files as they are; the PIN carries their path rules anchored to the working folder (rule-paths.ts).
+        documents: documents.flatMap(({ document }) =>
+          isRecord(document) ? [anchorRulePaths(document, subject.folder)] : [],
+        ),
         directories: [subject.folder],
       },
     };

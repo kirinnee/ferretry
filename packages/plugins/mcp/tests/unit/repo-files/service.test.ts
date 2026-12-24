@@ -3,7 +3,7 @@ import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
 import { sampleLaunchSpec } from '@ferretry/core-ferrets/contract/testing';
 import { EMPTY_MCP_CATALOG_STATE, type McpCatalogStateFile } from '../../../contract/index.ts';
 import { McpDocumentUnreadable, McpInventoryRefusal } from '../../../daemon/lib/inventory/service.ts';
-import { repoFilesFamilyOfKey } from '../../../daemon/lib/repo-files/surface.ts';
+import { entriesDigest, repoFilesFamilyOfKey } from '../../../daemon/lib/repo-files/surface.ts';
 import { repoFilesRoutes } from '../../../daemon/routes.ts';
 import { RepoFilesGate } from '../../../daemon/lib/repo-files/gate.ts';
 import { RepoFiles, type RepoFilesDeps, type RepoFilesSubject } from '../../../daemon/lib/repo-files/service.ts';
@@ -46,6 +46,8 @@ function world(
   let unreadable: string | undefined;
   const raised: unknown[] = [];
   const closed: [string, string][] = [];
+  /** The reason each close was made with: `approved` only for a started ferret, never for a refusal or a stop. */
+  const closedReasons: [string, string][] = [];
   const resumed: string[] = [];
   const facts: string[] = [];
   const reads: string[] = [];
@@ -67,6 +69,7 @@ function world(
     unreadable: (message: string | undefined) => (unreadable = message),
     raised,
     closed,
+    closedReasons,
     resumed,
     facts,
     reads,
@@ -129,8 +132,9 @@ function world(
         raised.push(request);
         return world.askId(request.ferret);
       },
-      close: async (id, note) => {
+      close: async (id, note, reason) => {
         closed.push([id, note]);
+        closedReasons.push([id, reason ?? 'withdrawn']);
       },
     },
     redact: async text => world.secrets.reduce((masked, secret) => masked.split(secret).join('••••'), text),
@@ -475,6 +479,7 @@ describe('starting the refused ferrets again', () => {
     expect(done.resumed).toBe(2);
     expect(w.resumed.sort()).toEqual(['ferret-1', 'ferret-2']);
     expect(w.closed).toEqual([['ask_1', 'Approved: the ferret starts again by itself.']]);
+    expect(w.closedReasons).toEqual([['ask_1', 'approved']]);
     expect(w.state.waiting).toEqual({});
   });
 
@@ -849,6 +854,7 @@ describe('an ask does not outlive its reason', () => {
     await w.files.changed('ferret-1', 'stopped', false);
     expect(w.w.state.waiting['ferret-1']).toBeUndefined();
     expect(w.w.closed).toEqual([['ask-of-ferret-1', 'The ferret was stopped, so nothing waits for this approval.']]);
+    expect(w.w.closedReasons).toEqual([['ask-of-ferret-1', 'withdrawn']]);
   });
 
   test('a REFUSED start leaves the ferret stopped by itself: the ask stays', async () => {
@@ -926,5 +932,111 @@ describe('an ask does not outlive its reason', () => {
     await expect(w.files.gate(subject())).rejects.toBeInstanceOf(LaunchRefusal);
     expect(w.w.closed).toEqual([['ask-of-ferret-1', 'The files changed, so a newer request replaces this one.']]);
     expect(w.w.state.waiting['ferret-1']?.ask).toBe('ask-two');
+  });
+});
+
+const isRulesHolder = (document: Record<string, unknown>): boolean =>
+  typeof document.permissions === 'object' && document.permissions !== null && 'deny' in document.permissions;
+
+describe('a deny or ask path rule with one leading slash in the pin', () => {
+  const RULES = {
+    permissions: { deny: ['Read(/private/**)', 'Bash(rm:*)'], ask: ['Edit(//abs/x)'], allow: ['Read(/ok/**)'] },
+  };
+
+  test('the pin carries it as the absolute rule it means live; the entries and the digest are of the files as they are', async () => {
+    const { files } = world({ settings: { '.claude/settings.json': { ...HOOK, ...RULES } } });
+    const { pin, read, raw } = await files.read(subject());
+    expect(pin?.documents[0]?.permissions).toEqual({
+      deny: ['Read(//work/app/private/**)', 'Bash(rm:*)'],
+      ask: ['Edit(//abs/x)'],
+      allow: ['Read(/ok/**)'],
+    });
+    // Approved on what the files say; the digest is over the entries, which never held the rule.
+    expect(read.entries.map(entry => entry.text)).toEqual(['echo stopped']);
+    expect(read.digest).toBe(entriesDigest(raw));
+    expect(JSON.stringify(read)).not.toContain('//work/app/private');
+  });
+
+  test('the same read gives the same digest as before: no approval is asked again because of it', async () => {
+    const plain = world({ settings: { '.claude/settings.json': { ...HOOK } } });
+    const withRule = world({ settings: { '.claude/settings.json': { ...HOOK, ...RULES } } });
+    expect((await withRule.files.read(subject())).read.digest).toBe((await plain.files.read(subject())).read.digest);
+  });
+
+  test('a rule in the main checkout’s local file of a linked worktree names the WORKING folder (measured live)', async () => {
+    const { files } = world({
+      settings: {
+        '.claude/settings.local.json': { permissions: { deny: ['Read(/a/**)'] } },
+        'main:.claude/settings.local.json': { permissions: { deny: ['Read(/b/**)'] } },
+      },
+      facts: () => ({ common: '/work/main/.git', top: '/work/wt', origin: ORIGIN, branch: 'wt' }),
+    });
+    const { pin } = await files.read(subject({ folder: '/work/wt' }));
+    // The documents that HOLD a deny rule (the first pinned document is the hook-only settings.json, with no permissions at all).
+    const holding = (pin?.documents ?? []).filter(document => isRulesHolder(document));
+    expect(holding.map(document => (document.permissions as { deny: string[] }).deny)).toEqual([
+      ['Read(//work/wt/a/**)'],
+      ['Read(//work/wt/b/**)'],
+    ]);
+  });
+
+  test('a folder whose name cannot be spelled in a rule refuses the start ONLY when such a rule is there, saying which rule and what to do', async () => {
+    const { files } = world({ settings: { '.claude/settings.json': RULES } });
+    const odd = subject({ folder: '/work/a\nb' });
+    const { read } = await files.read(odd);
+    expect(read.state).toBe('unreadable');
+    expect(read.line).toContain('The deny rule Read(/private/**) starts with one slash');
+    expect(read.line).toContain('Write the rule without the leading slash');
+    expect(read.line).not.toContain('plain file');
+    await expect(files.gate(odd)).rejects.toBeInstanceOf(LaunchRefusal);
+    // The same odd name with no such rule starts as today (no rule, a hook, and a rule that needs no spelling).
+    for (const settings of [
+      {},
+      { ...HOOK },
+      { permissions: { deny: ['Read(//abs/x)', 'Read(private/**)'], allow: ['Read(/ok)'] } },
+    ]) {
+      const plain = world({ settings: { '.claude/settings.json': settings } });
+      expect((await plain.files.read(odd)).read.state).not.toBe('unreadable');
+    }
+  });
+
+  test('the same rule in two documents ends as one identical rule; allow stays as written', async () => {
+    const rule = { permissions: { deny: ['Read(/p/**)'], allow: ['Read(/p/**)'] } };
+    const { files } = world({ settings: { '.claude/settings.json': rule, '.claude/settings.local.json': rule } });
+    const { pin } = await files.read(subject());
+    expect(pin?.documents.map(document => (document.permissions as { deny: string[] }).deny)).toEqual([
+      ['Read(//work/app/p/**)'],
+      ['Read(//work/app/p/**)'],
+    ]);
+    expect(pin?.documents.map(document => (document.permissions as { allow: string[] }).allow)).toEqual([
+      ['Read(/p/**)'],
+      ['Read(/p/**)'],
+    ]);
+  });
+
+  test('every launch reads the files afresh: a ferret approved before this change, restarted or revived, gets the corrected pin', async () => {
+    const { files } = world({ settings: { '.claude/settings.json': { ...HOOK, ...RULES } } });
+    // Approved on what the files say (the digest never held the rule), as an approval made before this change was.
+    const { read } = await files.read(subject());
+    await files.approve(subject(), read.digest as string);
+    for (const _launch of ['start', 'restart', 'revive']) {
+      const pin = await files.gate(subject());
+      expect(pin?.documents[0]?.permissions).toMatchObject({ deny: ['Read(//work/app/private/**)', 'Bash(rm:*)'] });
+    }
+  });
+
+  test('a ferret working in the root folder is not refused: its rule is Read(//private/**)', async () => {
+    const { files } = world({ settings: { '.claude/settings.json': RULES } });
+    const { pin, read } = await files.read(subject({ folder: '/' }));
+    expect(read.state).not.toBe('unreadable');
+    expect(pin?.documents[0]?.permissions).toMatchObject({ deny: ['Read(//private/**)', 'Bash(rm:*)'] });
+  });
+
+  test('a repository with no such rule is pinned exactly as before', async () => {
+    const { files } = world({
+      settings: { '.claude/settings.json': { ...HOOK, permissions: { deny: ['Read(//abs/x)', 'Read(~/y)'] } } },
+    });
+    const { pin } = await files.read(subject());
+    expect(pin?.documents[0]).toEqual({ ...HOOK, permissions: { deny: ['Read(//abs/x)', 'Read(~/y)'] } });
   });
 });

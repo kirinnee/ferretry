@@ -47,6 +47,8 @@ export interface FreshDaemonOptions {
    * place the daemon trusts a client from (`bindProgram`). The built-in agent is launched through that client (`fy acp`).
    */
   readonly clientBesideDaemon?: string;
+  /** Where a port comes from; a test swaps it to hand out a port that is taken, to prove the start is repeated on a fresh one. */
+  readonly pick?: () => Promise<number> | number;
   /** Runs once the folders exist and BEFORE the daemon starts: files a machine already had (a built shell, say). */
   readonly seed?: (where: {
     readonly root: string;
@@ -64,7 +66,7 @@ async function run(program: string, args: readonly string[], cwd: string): Promi
 
 /** A port taken between the pick and the daemon's bind (another test file runs beside this one) starts a wholly new machine on another port. */
 export async function startFreshDaemon(options: FreshDaemonOptions = {}): Promise<FreshDaemon> {
-  return await startOnFreePort(async port => await startOnPort(options, port));
+  return await startOnFreePort(async port => await startOnPort(options, port), { pick: options.pick });
 }
 
 async function startOnPort(options: FreshDaemonOptions, port: number): Promise<FreshDaemon> {

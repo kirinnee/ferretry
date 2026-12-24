@@ -319,8 +319,49 @@ is the one that skips the spec step).
 
 ### A task nobody triaged
 
-A helper's task, or one a person asked a ferret for, is born in New and nobody writes its triage. So that it never sits in New for
-good, the Board gives it a **quick path**:
+A helper's task is born in New and nobody writes its triage. So that it never sits in New for good, the Board gives it a **quick
+path** (below). **The owner's own ask is the exception: it is triaged first.** Whose ask it is is read on **the task and every task
+above it** (the stored `askedBy: person`): a child made under his ask is the agent's by its own record, and his ask can be put under
+an agent's task, so reading one task alone would let either go round the rule. While such a task stands in New with no triage, no
+ferret starts on it by the quick path:
+
+- a ferret that **hands it on** (`fy new --task`), **claims** it, or runs a plain `fy new` while its own focus task is itself still
+  in New under such an ask, is refused before anything is written or launched, with one sentence that names the command
+  (`fy task triage <id> --kind … --size … --risk …`; a `--no <question>` answer needs `--discovery`; a helper asks its lead to run
+  it). A plain `fy new` goes on when the focus task is at work. The plain `fy new` refusal also names the way for other work
+  (`fy new --task <other task>`, or `fy task focus <other task>` first). The dependency is judged first, then this hold, so a start
+  of his ask that waits on another task is still refused `blocked-by`;
+- the owner's own **Start** (or a New session on it) goes on, and the task **stays in New**: the ferret is TOLD to triage it first
+  (a message to the ferret on a New session and on `fy start --task`; the first turn of the app's Start).
+
+**It is never silent afterwards.** ONE function (`heldInNew`) answers "is this task itself still in New (stage `triage`), why, and
+who does what"; the first turn of a start, a start, a claim, a merge notice and a done notice all read it, and a task in discovery,
+spec or plans, at work or past it is never told. Never triaged: "triage it" with the command. Triaged but not at work: "it needs its
+spec and a yes". A merge on such a task tells the ferret that holds it, an interactive session too (typed, not only logged). A
+`fy signal done` on it tells the ferret that said it, or its lead, in words for who reads them: the ferret itself reads "triage it with the
+command, then say done again (`fy signal done`)"; a lead reading about its helper reads "triage it, then `fy task stage <id> built` and
+`done`" (with its PR still open: wait for the merge, a green merge moves it to built, then `done`: a stage move does not look at PRs)
+and is told NOT to run `signal done` (it would end the lead and finish the task it has in focus). The done is not kept, so the
+second act is the one that finishes it. When his ask is triaged, tiny or not, the tasks a helper holds under it start (they stayed in
+New while it was untriaged); one that cannot start (it waits on another task, a file clash is enough) stays in New, its holder is told why
+and that it is started with `fy new --task <id> …` once what it waits for is finished (nothing retries by itself; the owner's Start route starts it too, as a ferret's start does, though no page draws it yet), and
+`heldInNew` answers for it, so its merge and its done are not silent.
+
+After the triage the Board decides by what the record says. **Tiny, low risk, all clear, no risk tag, no emergency, no discovery, no
+blocking assumption** on his own top task: the Board itself marks it `quick` and moves it to work in the same write, held by the ferret
+that triaged it (reason "his ask, triaged tiny, low risk and clear: no spec step"); this keeps "direct and no-code work goes fast". A
+quick task of any kind finishes by its done (a `make` task through built). A tiny ask that waits on another task is not moved: it
+takes the spec. Anything else takes the normal spec and his yes. Its intent stands on the topic as the task's own
+**title**, stage and lane (the topic's to-do list), as for every task; the why and the done-when are not stored there.
+`TINY_ASK_PATH` (`daemon/lib/work/triage-first.ts`) is the one constant that turns the tiny path off: with `false` every ask of his
+gets a spec and his yes first. A task already at work before this rule keeps its mark and goes on to built and done as before.
+
+**Not covered:** a tiny ask that grows is **not stopped yet** (a second task under it, or a new triage that no longer says tiny; a
+done said before the triage is not kept either: the ferret says it again; both are a separate change); a ferret that changes the work without a new triage; a plain
+`fy new` under a quick ask; the children of a bigger ask before his yes (a triaged `medium` ask holds nothing under it, which needs a
+rule for find-out children first: Work 5).
+
+Every other task takes the quick path:
 
 1. When a ferret **starts** work on it (`fy new`, `fy start --card`) or **claims** it, the Board writes the smallest true triage
    record (`size: tiny`, clear, low risk, no discovery, marked `quick`, reason "started without triage") and moves it to **work**
@@ -1031,10 +1072,11 @@ Two writes give a task its Work shape and move it. Both call part A's rules and 
 (`daemon/lib/work/stage-rules.ts`), and both go through the board's one task write, so a retried request id answers the
 first write, the board's lane-move hook is asked of every lane change, and the change feed is told.
 
-| Write                   | CLI                                        | Route                                 |
-| ----------------------- | ------------------------------------------ | ------------------------------------- |
-| write the triage record | `fy task triage <id> --kind … \| --file f` | `POST /v1/board/tasks/:taskId/triage` |
-| move to another stage   | `fy task stage <id> <stage> [--reason]`    | `POST /v1/board/tasks/:taskId/stage`  |
+| Write                         | CLI                                        | Route                                 |
+| ----------------------------- | ------------------------------------------ | ------------------------------------- |
+| write the triage record       | `fy task triage <id> --kind … \| --file f` | `POST /v1/board/tasks/:taskId/triage` |
+| move to another stage         | `fy task stage <id> <stage> [--reason]`    | `POST /v1/board/tasks/:taskId/stage`  |
+| answer a stop the rounds made | (the Loops item's buttons)                 | `POST /v1/board/tasks/:taskId/hold`   |
 
 - **Who may.** The board's own `move` standings: the owner, the task's owner ferret, a lead above it, and the ferret holding
   it. A helper never triages (that is its lead's call); it moves only a task it holds.
@@ -1146,8 +1188,7 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   the scheduler never resumes a held task (it is read as kept, and a free slot is no disposition), a new round start is refused (the task is not at work), and a stage
   move out of `stalled` or `parked` into a phase is refused unless the OWNER makes it (a lead's move, or parking and resuming, does not get round it); a drop closes the task
   and the scheduler and the rounds ignore it. A trip for the deadline is the deadline sweep's to write (`failed`): the write answers it and writes
-  nothing. A pass is admitted by the stage service's own admission (the dependency section and the clash queue settled first), so it is refused like any move to built while a wait is owed. **A trip is idempotent by its own key** (`loops.trip:<task>:g<generation>:<round>`, kept on the task as `work.roundTrips`; its newest generation/round also rejects older keys after eviction): applying it twice is one effect, a replay after the owner's disposition changes nothing, and a task already stalled for capacity takes the owner hold for the current trip. A pass is idempotent by the task's own stage (`already`). **Declared GAP:** the owner's answer to the trip's Inbox question does not lift the hold by
-  itself (Asks lets only the raiser read its asks, and Loops registers no answer source yet): the owner's answer records the choice, and the owner frees the task with `fy task stage <id> work` before more rounds can start; the trip's Inbox item says so with the real task id.
+  nothing. A pass is admitted by the stage service's own admission (the dependency section and the clash queue settled first), so it is refused like any move to built while a wait is owed. **A trip is idempotent by its own key** (`loops.trip:<task>:g<generation>:<round>`, kept on the task as `work.roundTrips`; its newest generation/round also rejects older keys after eviction): applying it twice is one effect, a replay after the owner's disposition changes nothing, and a task already stalled for capacity takes the owner hold for the current trip. A pass is idempotent by the task's own stage (`already`). **The owner's disposition arrives through `POST /v1/board/tasks/:taskId/hold`**, from the buttons of the Loops item for the stop (body `{ask, choice, words?}`; `choice` is `more-rounds`, `new-spec` or `drop`; the owner's, `caller: 'person'`, `fleet.use` like `/stage`; split is not offered). It is ONE guarded write: it acts only while the task is `stalled` or `parked` (a lead may park a held task and the hold stays: one rule for a park by the lead and by him) and `work.ownerHold.ask` equals the `ask` he saw, otherwise it is refused 409 "already answered" and writes nothing (a second device, an old item, any other stage, a task with no hold, a task that failed on its deadline). The same request id replays the first answer; the answer is the `/stage` answer. `more-rounds` moves the task to `work` through the same admission as a person's `/stage` to work (open waits refuse it with their reason and the hold stays); `new-spec` parks it (a task already parked stays parked), his words and "new spec" in the history, so the lead's `fy task supersede` works; `drop` drops it. Each clears the hold in that same write. `fy task stage <id> work` by the owner still lifts a hold, as before.
   A run the Board's own Built ends from outside (a lead's move, the watcher) is `completed` in Loops, never `passed`: only the judge's recorded pass is
   proof for a merge (`judgePassed`).
 
@@ -1203,6 +1244,10 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
 - **The owner's yes is an AGENDA on the task's topic** (Asks' E7a objects): one agenda per spec version, linked to the task
   (`links.tasks`), raised under `board.spec:<task>:v<n>` (Approve, Change, Not now; the intent and the reasons in it), and the task holds an
   open `decision` block (`worldBlocks`, freed by the yes, a "not now" or a newer version) written with the spec from the same versioned record.
+  For a **make** task the item (and the Approve button on the task page) also says that rounds have no money limit yet and names the real
+  stops: the loops contract's round cap and missed-round limit. No deadline is named: nothing can give a task one yet. The topic's word
+  ("How should this topic run?") recommends asking every time and says the same, because "on its own" lets an agent's make task run rounds
+  without his yes.
   **A task not started from a topic of its own is put on its project's ONE standing approvals topic** (Asks `standingTopic`, key
   `board.approvals:<project id>`, made on first need and reused, never one per task; the top task holds it in `work.topic`), so a task made
   the normal way reaches the owner's inbox. **A task made for an agenda of a topic** (`fy task new --thread <agenda>`) carries that agenda's topic: Asks' own

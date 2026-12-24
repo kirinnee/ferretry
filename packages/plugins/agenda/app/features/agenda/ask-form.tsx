@@ -89,7 +89,7 @@ function GrowBox({
 }
 
 /** One field's control, named by its question. */
-function Options({
+export function Options({
   field,
   draft,
   label,
@@ -199,7 +199,7 @@ export function AskForm({
   onSend,
   typed,
 }: AskFormProps) {
-  const [raw, write] = useKept<string>(owner, keptKey);
+  const [raw, write] = useKept<string>(owner, keptKey, { persist: true });
   useEffect(() => {
     if (taken) write(() => '');
   }, [taken, write]);

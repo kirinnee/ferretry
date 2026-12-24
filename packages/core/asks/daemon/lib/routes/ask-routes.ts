@@ -65,6 +65,8 @@ export interface AskRouteContext {
   readonly reach: FerretReach;
   /** The near check on a ferret's add. On unless a rig that raises one item many times says `false`. */
   readonly near?: boolean;
+  /** `done --result` on an agenda (an object, not an old-kind item): the Topics part writes the Got it through its one door. */
+  readonly finishAgenda?: (ref: never, result: string, meta: { requestId: string; by: string }) => Promise<unknown>;
 }
 
 /** The kinds that ask the owner something: a bare done on one nobody answered is refused. */
@@ -516,11 +518,18 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     };
     const all = (await asks.child(id as never, 'versions', { limit: 200 })).rows;
     const latest = all.at(-1)?.v ?? number;
-    // The version the owner answered: the last one written at or before his answer. It shows what he said, and is closed, never active.
-    const act = found.row.state === 'open' ? undefined : await service.lastAnswerAct(id);
-    const answeredNumber = act === undefined ? undefined : all.filter(each => each.at <= act.at).at(-1)?.v;
-    const answeredHere = act !== undefined && answeredNumber === number && number !== latest;
-    const closed = found.row.state !== 'open' && (number === latest || answeredHere);
+    // The answer this version got: the owner's act written while it was the newest version, whatever the item is now. It shows what he
+    // said and the version is closed, never active.
+    const from = kept.at;
+    const until = all.find(each => each.v > number)?.at;
+    const acts = (await service.answerActs(id)).filter(
+      each => each.at >= from && (until === undefined || each.at < until),
+    );
+    // The finishing row names the row it finished and the answer it carried: exact, whatever the clock said.
+    const stamped = await service.stampedAnswer(id, number, all.find(each => each.v > number)?.v);
+    const act = stamped !== undefined ? { at: stamped.at ?? from, json: stamped.json } : acts.at(-1);
+    const answeredHere = act !== undefined;
+    const closed = answeredHere || (found.row.state !== 'open' && number === latest);
     return jsonResponse({
       version: number,
       at: kept.at,
@@ -528,7 +537,10 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
       change: number === 1 ? 'created' : 'edited',
       lifecycle: closed ? 'addressed' : 'active',
       item: closed
-        ? resolvedOf(answeredHere ? { ...then, answer_json: act.json } : then, await service.dismissers([found.row.id]))
+        ? resolvedOf(
+            act === undefined ? then : { ...then, state: 'answered', answer_json: act.json, closed_at: act.at },
+            await service.dismissers([found.row.id]),
+          )
         : itemOf({ ...then, state: 'open', closed_at: null }, clock.now()),
     });
   });
@@ -582,7 +594,9 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
         // The ferret that raised it finishes it: the result and a Got it, never a quiet close.
         if (!own)
           throw new NoEffectError(403, 'only the ferret that raised an item finishes it with --result', 'forbidden');
-        await service.finish(ref, request.result, meta);
+        if (target.kind === 'agenda' && ctx.finishAgenda !== undefined)
+          await ctx.finishAgenda(ref, request.result, meta);
+        else await service.finish(ref, request.result, meta);
       } else if (own) {
         // A bare done on a question nobody answered is not a finish: it says what came out, or why it is withdrawn. A finished item
         // waits for the owner's Got it, so a retry of done never removes it.
@@ -610,11 +624,10 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
       };
       if (request.askVersion === undefined) await asks.close(ref, closing, meta);
       else {
-        // The exact request again (a lost response) finds its receipt and is a success; an old version of an item that moved or was closed
-        // elsewhere is refused.
-        const repeated = await service.hasReceipt(by, meta.requestId);
-        const done = await asks.closeIfRevision(ref, request.askVersion, closing, meta);
-        if (!done.consumed && !repeated)
+        // The receipt of a request keeps whether it took effect: the same request again answers as it first did, and an old version of an item
+        // that moved or was closed elsewhere is refused every time.
+        const done = await service.closeIfRevisionOutcome('asks', ref, request.askVersion, closing, meta);
+        if (!done.landed && !done.consumed)
           throw new NoEffectError(
             409,
             'the item changed since you read it: read it again, then dismiss',

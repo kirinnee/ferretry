@@ -817,8 +817,20 @@ describe('finish keeps a long decision whole, and an old-version dismiss is refu
       body: JSON.stringify({ action: 'resolve', id, result: 'It shipped and the notes are posted.' }),
     });
     expect([done.status, done.status === 200 ? '' : JSON.stringify(done.body)]).toEqual([200, '']);
-    const tabs = jsonBody(await call({ method: 'GET', path: `${base(K)}/${id}`, headers: human })) as unknown;
-    expect(JSON.stringify(tabs)).toContain('What you decided');
+    const shownTabs = (jsonBody(await readDoc(K, id)) as { document: { tabs: { name: string; body: string }[] } })
+      .document.tabs;
+    expect(shownTabs.find(tab => tab.name === 'What you decided')?.body).toContain('word word word');
+    // The version the owner answered still shows his answer, before and after he taps Got it, and it is closed, never active.
+    const early = jsonBody(await call({ method: 'GET', path: `${base(K)}/${id}/versions/1`, headers: human })) as {
+      lifecycle: string;
+      item: { response?: { choice?: string } };
+    };
+    expect([early.lifecycle, early.item.response?.choice]).toEqual(['addressed', 'Ship']);
+    await rig.service().answer('host', id as never, { effect: 'good' }, { requestId: 'long-ack', by: 'host' });
+    const again = jsonBody(await call({ method: 'GET', path: `${base(K)}/${id}/versions/1`, headers: human })) as {
+      item: { response?: { choice?: string } };
+    };
+    expect(JSON.stringify(again)).toContain('"choice":"Ship"');
   });
 
   test('an old version dismissed after the item was closed elsewhere is refused, a repeat of the same request is not', async () => {
@@ -833,5 +845,48 @@ describe('finish keeps a long decision whole, and an old-version dismiss is refu
         body: JSON.stringify({ action: 'dismiss', id, askVersion: seen }),
       });
     expect((await dismiss('elsewhere-1')).status).toBe(409);
+    // The same request again is the same refusal, never a success.
+    expect((await dismiss('elsewhere-1')).status).toBe(409);
+  });
+});
+
+describe('history reads the answer a finish carried', () => {
+  test('a needs-info reply is not an answer, and the finishing row names the answer exactly', async () => {
+    const K2 = 'f-stamp';
+    const id = await raise(K2, { subject: 'Stamp it' });
+    await rig
+      .service()
+      .answer('host', id as never, { effect: 'needs-info', text: 'Which one?' }, { requestId: 'st-1', by: 'host' });
+    const notYet = jsonBody(await call({ method: 'GET', path: `${base(K2)}/${id}/versions/1`, headers: human })) as {
+      lifecycle: string;
+    };
+    expect(notYet.lifecycle).toBe('active');
+    await rig
+      .service()
+      .answer('host', id as never, { effect: 'choose', choice: 'Hold' }, { requestId: 'st-2', by: 'host' });
+    await call({
+      method: 'POST',
+      path: base(K2),
+      headers: agentIn(K2) as never,
+      body: JSON.stringify({ action: 'resolve', id, result: 'We held it back until Monday.' }),
+    });
+    const old = jsonBody(await call({ method: 'GET', path: `${base(K2)}/${id}/versions/1`, headers: human }));
+    expect(JSON.stringify(old)).toContain('"choice":"Hold"');
+  });
+});
+
+describe('closeIfRevision keeps its meaning for every other caller', () => {
+  test('the same request again says it did not consume the revision itself, and says it landed', async () => {
+    const K3 = 'f-consume';
+    const id = await raise(K3, { subject: 'Consume once' });
+    const version = await versionsOf(K3, id);
+    const meta = { requestId: 'consume-1', by: K3 };
+    const first = await rig
+      .service()
+      .closeIfRevisionOutcome('asks', id as never, version, { reason: 'withdrawn' }, meta);
+    const again = await rig
+      .service()
+      .closeIfRevisionOutcome('asks', id as never, version, { reason: 'withdrawn' }, meta);
+    expect([first.consumed, first.landed, again.consumed, again.landed]).toEqual([true, true, false, true]);
   });
 });

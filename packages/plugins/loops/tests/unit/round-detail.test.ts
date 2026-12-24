@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { OWNER_CHOICES, type Ruling } from '../../contract/index.ts';
+import { type Ruling } from '../../contract/index.ts';
 import { needsLedger } from '../../daemon/lib/rounds/assess.ts';
-import { CHOICE_WORDS } from '../../daemon/lib/rounds/breaker.ts';
+import { CHOICE_WORDS, OFFERED_CHOICES } from '../../daemon/lib/rounds/breaker.ts';
 import { projectRoundDetail } from '../../daemon/lib/rounds/detail.ts';
 import {
   currentReviewers,
@@ -110,18 +110,20 @@ describe('E17 review probes: the authoritative round detail', () => {
     expect(loaded.rulings).toBe(24);
   });
 
-  test('a tripped run shows its four breaker choices and the judge outcome', () => {
+  test('a tripped run shows its three offered breaker choices and the judge outcome', () => {
     const view = projectRoundDetail(
       detailFacts({
-        run: { ...RUN, state: 'tripped', reason: 'The deadline has passed.' },
-        decision: TRIP,
+        run: { ...RUN, state: 'tripped', reason: 'The same needs stayed open.' },
+        decision: STALLED_TRIP,
         askId: '^A12',
       }),
     );
     expect(view.judge?.outcome).toBe('stop');
-    expect(view.breaker?.choices).toEqual(OWNER_CHOICES.map(choice => ({ choice, ...CHOICE_WORDS[choice] })));
+    expect(view.breaker?.choices).toEqual(OFFERED_CHOICES.map(choice => ({ choice, ...CHOICE_WORDS[choice] })));
+    expect(view.breaker?.choices.map(each => each.choice)).toEqual(['more-rounds', 'change-spec', 'drop']);
+    expect(view.breaker?.hold).toBeNull();
     expect(view.breaker?.askId).toBe('^A12');
-    expect(view.breaker?.askKey).toBe('loops.trip:F12:g1:2');
+    expect(view.breaker?.askKey).toBe('loops.held:F12:g1:2');
     expect(
       projectRoundDetail(
         detailFacts({ run: { ...RUN, state: 'tripped', reason: null }, judgement: 'no checkpoint', round: undefined }),
@@ -137,20 +139,19 @@ describe('E17 review probes: the authoritative round detail', () => {
           decision: { ...STALLED_TRIP, built },
         }),
       );
-      expect(view.breaker?.hold).toBeNull();
-      expect(view.breaker?.choices).toHaveLength(4);
+      expect(view.breaker).toBeNull();
     }
   });
 
-  test('a stalled trip says how the owner frees the held task, a failed one says nothing of the kind', () => {
+  test('no trip carries the old lift-the-hold sentence: the owner’s item has the buttons now', () => {
     const stalled = projectRoundDetail(
       detailFacts({ run: { ...RUN, state: 'tripped', reason: 'same needs' }, decision: STALLED_TRIP, askId: '^A12' }),
     );
-    expect(stalled.breaker?.hold).toContain('run `fy task stage F12 work`');
+    expect(stalled.breaker?.hold).toBeNull();
     const failed = projectRoundDetail(
       detailFacts({ run: { ...RUN, state: 'tripped', reason: 'deadline' }, decision: TRIP, askId: '^A12' }),
     );
-    expect(failed.breaker?.hold).toBeNull();
+    expect(failed.breaker).toBeNull();
   });
 
   test('nothing, watch-only, notes, verify, missed rounds and an unreadable judgement stay explicit', async () => {

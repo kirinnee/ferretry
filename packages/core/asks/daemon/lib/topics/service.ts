@@ -22,7 +22,9 @@ import {
   TickInputSchema,
   type TickResult,
   MAX_CONTEXT,
+  MAX_PART,
   NOT_NEEDED,
+  doneStepsOf,
   mergeTicks,
   withAnswerDone,
   pageOf,
@@ -99,7 +101,7 @@ import { type NearCandidate, nearItem, nearSentence } from '../near.ts';
 import { askedAgain, changedAnything, stillTrueProblem, unchangedFields } from '../unchanged.ts';
 import { comparedOfItem, comparedOfStored, inItemWords, itemTopicRequestId, optionsOf, toCompared } from './item.ts';
 import { type AskDb, idNumber, idText, waitingOf } from '../store/rows.ts';
-import { clipText } from '../../../contract/v2/text.ts';
+import { clipText, storableText, UNSTORABLE_TEXT_MESSAGE } from '../../../contract/v2/text.ts';
 import { insertMessage, MAX_OPEN_PER_FERRET } from '../store/statements.ts';
 
 const MAX_MESSAGE = 2_048;
@@ -186,6 +188,10 @@ const listPlans = (topic: number) => [
 ];
 const noDocument = (id: number): AskRefusedError =>
   new AskRefusedError(`ask A${id} has no document: it is not one of the two objects`, 'invalid');
+/** The two leads of a finished item's words. An agenda object writes no version row, so the older kind's mark (finished in the newest version row) has nowhere to live: for tonight the lead is the mark. It is forgeable by typing it, which only ever protects the item; a lasting mark is a stored shape and comes with the next piece. */
+const FINISHED_LEAD = 'Finished: ';
+const UNANSWERED_LEAD = 'You did not answer this: ';
+
 const mark = (id: number): ChangeMark => ({ entity: 'ask', id: idText(id), tombstone: false });
 /** A verify-pending mark no earlier mark has: the instant plus a random suffix (two marks in one millisecond differ). */
 const newMark = (at: string): string => `${at}#${randomUUID()}`;
@@ -298,31 +304,50 @@ export class TopicsService {
    * (the topic is in the query, so nothing is cut before the topic is looked at). A plugin's or the machine's agenda is never compared.
    */
   async nearOpen(by: string, kind: 'topic' | 'agenda', topic: string | undefined): Promise<readonly NearCandidate[]> {
-    const rows = await this.deps.store.rows<{
+    type Row = {
       id: number;
       title: string;
       why: string;
       raiser: string;
+      topic_id: number | null;
       has_page: number | null;
-    }>(
-      kind === 'agenda' && topic !== undefined
-        ? {
-            sql: "SELECT a.id, a.title, a.why, a.raiser, json_type(o.body_json, '$.page') IS NOT NULL AS has_page FROM asks a JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id WHERE (o.topic_id = ? OR a.raiser = ?) AND a.kind = 'agenda' AND a.state = 'open' AND a.raised_by = 'agent' AND a.raise_key IS NULL AND r.ask_id IS NULL ORDER BY a.id DESC LIMIT 50",
-            params: [Number(topic.slice(1)), by],
-          }
-        : {
-            sql: "SELECT id, title, why, raiser, 0 AS has_page FROM asks WHERE raiser = ? AND kind = ? AND state = 'open' AND raised_by = 'agent' AND raise_key IS NULL ORDER BY id DESC LIMIT 50",
-            params: [by, kind],
-          },
-    );
-    return rows.map(row => ({
-      id: idText(row.id),
-      title: row.title,
-      ask: row.why,
-      from: row.raiser,
-      card: topic,
-      ...(row.has_page === 1 ? { page: true } : {}),
-    }));
+    };
+    const base =
+      "SELECT a.id, a.title, a.why, a.raiser, o.topic_id, json_type(o.body_json, '$.page') IS NOT NULL AS has_page FROM asks a JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id WHERE a.kind = 'agenda' AND a.state = 'open' AND a.raised_by = 'agent' AND a.raise_key IS NULL AND r.ask_id IS NULL";
+    const { store } = this.deps;
+    const rows: readonly Row[] =
+      kind === 'agenda' && topic === undefined
+        ? // A new topic with its first item: every topic of this ferret, the same joins (an item is told from an old agenda, a Request is never compared).
+          await store.rows<Row>({ sql: `${base} AND a.raiser = ? ORDER BY a.id DESC LIMIT 50`, params: [by] })
+        : kind === 'agenda'
+          ? [
+              // Any ferret's open agendas on this topic, and this ferret's own on any topic: two reads, each cut at 50.
+              ...(await store.rows<Row>({
+                sql: `${base} AND o.topic_id = ? ORDER BY a.id DESC LIMIT 50`,
+                params: [Number((topic as string).slice(1))],
+              })),
+              ...(await store.rows<Row>({
+                sql: `${base} AND a.raiser = ? ORDER BY a.id DESC LIMIT 50`,
+                params: [by],
+              })),
+            ]
+          : (
+              await store.rows<{ id: number; title: string; why: string; raiser: string }>({
+                sql: "SELECT id, title, why, raiser FROM asks WHERE raiser = ? AND kind = ? AND state = 'open' AND raised_by = 'agent' AND raise_key IS NULL ORDER BY id DESC LIMIT 50",
+                params: [by, kind],
+              })
+            ).map(row => ({ ...row, topic_id: null, has_page: 0 }));
+    const seen = new Set<number>();
+    return rows
+      .filter(row => !seen.has(row.id) && seen.add(row.id))
+      .map(row => ({
+        id: idText(row.id),
+        title: row.title,
+        ask: row.why,
+        from: row.raiser,
+        card: row.topic_id === null ? topic : idText(row.topic_id),
+        ...(row.has_page === 1 ? { page: true } : {}),
+      }));
   }
 
   /** Creates an agenda on a topic: the topic must exist and be open, and the writer is the owner, the topic's lead or the topic's own raiser. */
@@ -638,8 +663,8 @@ export class TopicsService {
               before !== undefined &&
               next !== undefined &&
               askedAgain(
-                { type: before.type, question: before.why, options: before.options ?? before.fields },
-                { type: next.type, question: next.why, options: next.options ?? next.fields },
+                { type: before.type, question: row.why, options: before.options ?? before.fields },
+                { type: next.type, question: parsed.agenda.premise, options: next.options ?? next.fields },
               )
             )
               throw new AskRefusedError(
@@ -926,6 +951,76 @@ export class TopicsService {
   }
 
   /**
+   * `done --result` on an agenda the caller raised: the item becomes a Got it holding the result, written through the one door
+   * ({@link replaceItem}) under the etag just read. An open round he has not answered is replaced in place; an answered one stays, with his
+   * answer, and the Got it is the next round. A Request (expiry, default, match) is never finished this way. The same words again are a no-op.
+   */
+  async finishAgenda(
+    ref: AskRef,
+    result: string,
+    meta: RequestMeta & { readonly by: string },
+  ): Promise<{ readonly finished: boolean }> {
+    const text = result.trim();
+    if (text === '') throw new AskRefusedError('say what came out: --result "<a line or two>"', 'invalid');
+    if (!storableText(text)) throw new AskRefusedError(UNSTORABLE_TEXT_MESSAGE, 'invalid');
+    const read = await this.readAgenda(ref, { existing: false });
+    if (read === undefined) throw new AskNotFoundError(ref);
+    if (read.state !== 'open' && read.state !== 'answered')
+      throw new AskRefusedError(`${ref} is ${read.state}: it takes no further rounds`, 'closed');
+    if (read.request !== undefined)
+      throw new AskRefusedError(
+        `${ref} is a Request (it has an expiry): it ends with its own verbs, not with --result`,
+        'invalid',
+      );
+    if ('answering' in read && read.answering === true)
+      throw new AskRefusedError('an answer is being applied; read it again shortly', 'busy');
+    const last = read.agenda.rounds.at(-1);
+    const answered = last?.reply !== undefined;
+    // A to-do he answered while steps are still open is not finished by a ferret's word: it names them and changes nothing.
+    const page = (
+      read as {
+        page?: { type: string; steps?: { id: string; text: string }[]; ticks: { done: Record<string, string> } };
+      }
+    ).page;
+    if (answered && page?.type === 'todo') {
+      // The one answer to "which steps are done": his ticks, the steps picked in his reply, and a one-step list answered with its Got it.
+      const finished = doneStepsOf(page.steps as never, page.ticks as never, last?.reply?.answer as never);
+      const open = (page.steps ?? []).filter(step => !finished.has(step.id));
+      if (open.length > 0)
+        throw new AskRefusedError(
+          `${ref} still has open steps: ${open.map(step => `“${step.text}”`).join(', ')}. Finish them (or rewrite the item without them) first`,
+          'invalid',
+        );
+    }
+    // An item this verb already finished keeps its lead whatever he did since (his Got it moves the answer, never the sentence): the same
+    // result again is nothing, and a different one rewrites only the result.
+    const leads = [FINISHED_LEAD, `${UNANSWERED_LEAD}${read.agenda.title}. `];
+    const kept = last?.action.type === 'got-it' ? leads.find(own => read.agenda.whereWeAre.startsWith(own)) : undefined;
+    const lead = kept ?? (answered ? FINISHED_LEAD : `${UNANSWERED_LEAD}${read.agenda.title}. `);
+    const words = `${lead}${text}`;
+    const where = words.length > MAX_PART ? clipText(words, MAX_PART) : words;
+    // A result that does not fit in a line keeps every word in a page of the item.
+    const item = {
+      topic: read.topic,
+      title: read.agenda.title,
+      type: 'got-it' as const,
+      about: Array.from(read.agenda.premise).length <= MAX_PART ? read.agenda.premise : NOT_NEEDED,
+      where,
+      need: NOT_NEEDED,
+      tabs: words.length > MAX_PART ? [{ id: 'result', title: 'What came out', body: words }] : NOT_NEEDED,
+      after: 'Nothing is asked of you: it is finished.',
+      links: read.agenda.links,
+    };
+    // The same words again: already a Got it saying this (a long result is compared whole, from its page).
+    const storedWords = (page as { tabs?: { id: string; body?: string }[] } | undefined)?.tabs?.find(
+      tab => tab.id === 'result',
+    )?.body;
+    if (kept !== undefined && (storedWords ?? read.agenda.whereWeAre) === words) return { finished: false };
+    await this.replaceItem('asks', ref, { etag: read.etag, item } as never, meta, { ferret: false });
+    return { finished: true };
+  }
+
+  /**
    * Rewrites an item whole, under the etag a read printed, in the agenda's own queue. The words go to the plain version again and the page is
    * built again; his ticks are NOT in the file: they are merged here from the stored page (kept for the same round and a step that still exists)
    * so a rewrite never drops them, and a rewrite after a reply adds the next round with none. The type may change; ticks go with the steps.
@@ -999,27 +1094,32 @@ export class TopicsService {
         if (merged.problems.length > 0) throw new AskRefusedError(merged.problems.join('; '), 'invalid');
         // His order: the status of the list stays across rewrites. The same list may come back while a step of it is still open; all ticked and sent, it is asked again.
         const stepsOpen = (projection.page.steps ?? []).some(step => !Object.hasOwn(merged.ticks.done, step.id));
-        // The question is its title and its need: "Paint the door?" and then "Paint the window?" with the same Yes / No are two questions.
+        // A choice's question is its title and its need ("Paint the door?", then "Paint the window?", with the same Yes / No: two questions); a to-do is its steps and a form its fields.
         const questionOf = (title: string, need: string | undefined): string => `${title}\n${need ?? ''}`;
         const wasQuestion = questionOf(row.title, stored.page?.need);
         const nowQuestion = questionOf(item.title, item.need === NOT_NEEDED ? undefined : item.need);
-        const finishedOne =
-          (projection.page.steps?.length ?? 0) === 1 &&
-          last.action.type === 'got-it' &&
-          current.action.type === 'got-it' &&
-          wasQuestion.replace(/\s+/gu, ' ').trim().toLowerCase() ===
-            nowQuestion.replace(/\s+/gu, ' ').trim().toLowerCase();
         if (
           answered &&
           !stepsOpen &&
-          (finishedOne ||
+          // A list with steps that are all done and sent is asked again only by a step that is new or reworded: a new title, a detail or a step taken out is the same list.
+          ((projection.page.steps?.length ?? 0) > 0 ||
             askedAgain(
-              { type: last.action.type, question: wasQuestion, options: optionsOf(last.action) },
-              { type: current.action.type, question: nowQuestion, options: optionsOf(current.action) },
+              {
+                type: last.action.type,
+                question: last.action.type === 'choice' ? wasQuestion : undefined,
+                options: optionsOf(last.action),
+              },
+              {
+                type: current.action.type,
+                question: current.action.type === 'choice' ? nowQuestion : undefined,
+                options: optionsOf(current.action),
+              },
             ))
         )
           throw new AskRefusedError(
-            'the owner already answered this: write the next question, or close the item',
+            (projection.page.steps?.length ?? 0) > 0
+              ? 'the owner already answered this list: write the next question, or close the item. If it is the same job a second time, give each step a new id'
+              : 'the owner already answered this: write the next question, or close the item',
             'invalid',
           );
         const written: readonly AgendaRoundWrite[] = [

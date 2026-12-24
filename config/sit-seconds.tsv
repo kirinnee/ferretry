@@ -2,6 +2,7 @@
 # (longest first to the lighter half) on these numbers; a file with no row weighs the mean row. Source: the "Run SIT" step of the job
 # "Compile Binaries + SIT" in GitHub's own logs, the time from one file's group line to the next, the mean of three green train rounds
 # (24d run 51266835036, 24e run 51282611629, 24f run 51291835901): about 228 s for the whole tier on a 2x4. Refresh from a round's SIT logs.
+# tools-hand-over: the mean of three GitHub rounds (24h 25.0 s, 24i 26.3 s, 24j 27.4 s, group line to group line). It had NO row in the train 24 file, so it weighed the mean (6 s) and was dealt as a light file.
 0.2	packages/cli/tests/sit/acp-refusals.sit.test.ts
 4.0	packages/cli/tests/sit/cli.sit.test.ts
 0.3	packages/cli/tests/sit/closed-output.sit.test.ts
@@ -15,6 +16,7 @@
 16.9	packages/core/ferrets/tests/sit/fence-move.sit.test.ts
 2.7	packages/core/ferrets/tests/sit/signal.sit.test.ts
 22.5	packages/core/ferrets/tests/sit/start-line.sit.test.ts
+26.2	packages/core/ferrets/tests/sit/tools-hand-over.sit.test.ts
 14.1	packages/core/ferrets/tests/sit/wait-restart.sit.test.ts
 4.0	packages/core/ferrets/tests/sit/wait-words.sit.test.ts
 0.0	packages/core/kernel/tests/sit/copilot-delivery.sit.test.ts
@@ -44,3 +46,13 @@
 6.6	packages/plugins/runtimes/tests/sit/fresh-machine-first-run.sit.test.ts
 13.6	packages/plugins/tidy/tests/sit/worktrees.sit.test.ts
 3.4	packages/plugins/writing/tests/sit/writing.sit.test.ts
+# Six files that had NO row until train 24 (each weighed the table mean, 6 s). pane-path-snapshot: 2.2 s, GitHub run 51437007957 (24j), group line to group line.
+# The other five are the sum of their cases on a test server in train D2 (own cgroup, runs d2a / d2b) and are small: the first GitHub round replaces them.
+2.2	packages/plugins/codex/tests/sit/pane-path-snapshot.test.ts
+2.4	packages/plugins/codex/tests/sit/compact-at.test.ts
+4.9	packages/plugins/runtimes/tests/sit/copy-setup.sit.test.ts
+3.1	packages/plugins/runtimes/tests/sit/ferret-with-shell.sit.test.ts
+0.5	packages/plugins/runtimes/tests/sit/profile-instructions-builtin-agent.sit.test.ts
+0.5	packages/plugins/runtimes/tests/sit/shell-first-tmux-server.sit.test.ts
+# first-message-after-approval (from train D, 4644): no row until now. 13.5 s = its three cases on a test server (0.4 + 6.8 + 6.3 s, D final run d5a); the first GitHub round replaces it.
+13.5	packages/plugins/runtimes/tests/sit/first-message-after-approval.sit.test.ts
