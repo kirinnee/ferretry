@@ -768,8 +768,8 @@ describe('a face — the walls', () => {
 
   test('should hold every rule inside the face, and put names in as values', async () => {
     await mount(
-      `face(() => '<main><p>x</p></main>');`,
-      ':root{--card:rgb(1, 2, 3)}body{background:rgb(9, 9, 9);opacity:.5}*{outline:1px solid red}body::before{content:"x"}p{color:var(--card);width:var(--none)}p{color:red;& b{color:red}}p{color:var(--card)!important}main:hover{width:9px;color:red}.a\\(, *{opacity:.4}.a\\", html{opacity:.3}:root:hover ~ *{opacity:.2}:is(#face, .x){opacity:.6}html > :is(body, .x){opacity:.7}',
+      `face(() => '<main><p>x</p></main><svg><mask id="m"><circle r="9" opacity=".5" style="opacity:.4"/></mask><circle r="9" fill="var(--card)" mask="url(#m)"/></svg>');`,
+      'circle{filter:blur(9px)!important;opacity:.5;animation:k 1s infinite}@keyframes k{to{opacity:.1}}:root{--card:rgb(1, 2, 3)}body{background:rgb(9, 9, 9);opacity:.5}*{outline:1px solid red}body::before{content:"x"}p{color:var(--card);width:var(--none)}p{color:red;& b{color:red}}p{color:var(--card)!important}main:hover{width:9px;color:red}.a\\(, *{opacity:.4}.a\\", html{opacity:.3}:root:hover ~ *{opacity:.2}:is(#face, .x){opacity:.6}html > :is(body, .x){opacity:.7}',
     );
     await said('ready');
     const seen = await inside().evaluate(() => {
@@ -782,6 +782,7 @@ describe('a face — the walls', () => {
           look(at, 'outline-style'),
           look(at, 'content', '::before'),
         ]),
+        masked: ['filter', 'opacity', 'animation-name'].map(name => look(document.querySelector('mask circle'), name)),
         root: look(document.getElementById('face'), 'background-color'),
         beyond: document.adoptedStyleSheets
           .slice(1)
@@ -799,6 +800,7 @@ describe('a face — the walls', () => {
       ['1', 'none', 'none'],
     ]);
     should(seen.beyond).eql([]);
+    should(seen.masked).eql(['none', '1', 'none']);
     should(seen.root).equal('rgb(9, 9, 9)');
     should(seen.words).equal('rgb(1, 2, 3)');
     should(seen.text).not.match(/var\(|--|!important|width/u);
