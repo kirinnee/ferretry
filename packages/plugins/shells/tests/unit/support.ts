@@ -144,6 +144,7 @@ export function shellsHarness(
     hold?: readonly string[];
     forced?: ConfigWriteOutcome;
     client?: NonNullable<Parameters<typeof createShellsService>[0]['client']>;
+    zone?: string;
   } = {},
 ) {
   const warned: Array<{ message: string; fields: unknown }> = [];
@@ -166,6 +167,7 @@ export function shellsHarness(
     events,
     log,
     ...(options.client === undefined ? {} : { client: options.client }),
+    ...(options.zone === undefined ? {} : { zone: options.zone }),
   });
   return { service, tree, state, nix, published, warned };
 }
