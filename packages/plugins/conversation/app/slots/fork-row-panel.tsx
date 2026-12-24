@@ -4,7 +4,7 @@
  * nothing of its own: it offers the row while this connection may change the ferret and may fork on this machine, takes it
  * back when it may not, and opens the fork dialog from `run` — the same form a message's "Fork from here…" opens, at the
  * latest message. The dialog is drawn on the host's floating surface (the page), because the menu it was opened from is put
- * away by the run. A form that cannot be fetched is said in the menu's toast, not drawn.
+ * away by the run. A form that cannot be fetched is said on the page's own line, not drawn.
  */
 
 import { type ActionsRowOffer, isActionsRowSlotProps } from '@ferretry/core-ferrets/contract';
@@ -25,14 +25,13 @@ const rowOf = (run: () => Promise<void>, unavailable: string | undefined): Actio
   run,
 });
 
-/** What the menu's toast says when the form's chunk cannot be fetched (with no toast, the alert line adds "Fork into a new ferret failed:"). */
+/** What the page's line says when the form's chunk cannot be fetched (a host with no `notify` adds "Fork into a new ferret failed:"). */
 export const FORK_CHUNK_FAILED = 'Could not load the fork form. Reload this page, then try again.';
 
 /**
  * Fetches the form before the row says it is open, and whether it came. This row is run from Options, which is reachable from
- * every phone tab, so a failure is not drawn into a chat that may be behind another tab: it goes to the menu's own toast
- * (`notify`: on screen on every tab, over no panel control, gone by itself). A host with no toast gets it as the run's failure,
- * which the menu says in its alert line.
+ * every phone tab, so a failure is not drawn into a chat that may be behind another tab: it goes to the page's own line
+ * (`notify`: on screen on every tab, gone by itself). A host that hands none gets it as the run's failure.
  */
 const fetchForm = async (notify: ((sentence: string) => void) | undefined): Promise<boolean> => {
   try {
