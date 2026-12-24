@@ -33,6 +33,7 @@ import { createSetupFlow } from '../../../app/features/setup-flow/setup-flow.tsx
 import { type HarnessView, ONBOARDING_CODES, sideOf } from '../../../contract/index.ts';
 import { isComplete } from '../../../daemon/lib/steps.ts';
 import { CLIENT_LATER_KEY } from '../../../app/features/setup-flow/client-later.ts';
+import { readNotSaved } from '../../../app/features/setup-flow/not-saved.ts';
 import { SaidOnPage } from '../../../app/features/setup-flow/held-save.ts';
 import { CLIENT_LEDGER_KEY } from '../../../app/lib/client-ledger.ts';
 import { fakeDaemon } from '../../fixtures/fake-steps/index.ts';
@@ -167,11 +168,15 @@ function ProjectSetupPage({ step }: { readonly step: StepHost }): ReactNode {
  * A step the manifest declares `asked: false`: its page is never drawn, and the closing page runs the save it registers. Each
  * save records what it wrote, so a test can say what was written, in what order, and how many times.
  */
-const defaults: { writes: string[]; refuse: Set<string> } = { writes: [], refuse: new Set() };
+const defaults: { writes: string[]; refuse: Set<string>; hold?: Promise<void> | undefined } = {
+  writes: [],
+  refuse: new Set(),
+};
 function DefaultWritePage({ step, subject, value }: { step: StepHost; subject: string; value: string }): ReactNode {
   useEffect(() => {
     step.ready();
     step.commit(async () => {
+      if (defaults.hold !== undefined) await defaults.hold;
       defaults.writes.push(`${subject}=${value}`);
       if (defaults.refuse.has(subject)) throw new Error('locked');
     });
@@ -2271,6 +2276,166 @@ describe('the flow ends in project setup (C59 O8-13)', () => {
     } finally {
       startedFerret.value = false;
     }
+  });
+
+  /** The first ferret has started and the setup is at its end, with these defaults still to settle; `gate` holds the machine's replies. */
+  const CHAT = '/d/fy_daemon_a/ferrets/f1/chat';
+  const toTheFerret = async (
+    defaults: readonly (readonly [plugin: string, id: string, title: string])[],
+    options: Pick<Parameters<typeof setup>[0], 'gate' | 'failSteps'> = {},
+  ) => {
+    window.history.replaceState(null, '', '/d/fy_daemon_a/onboarding/setup');
+    const base = atlas();
+    const steps = defaults.map(([plugin, id, title], index) => ({
+      plugin,
+      id,
+      title,
+      order: 60 + index,
+      side: 'daemon' as const,
+      stepHost: true as const,
+      asked: false as const,
+      state: 'pending' as const,
+    }));
+    const run = setup({
+      machines: [{ ...base, steps: [...steps, ...base.steps] }],
+      storage: ledgerWithAppearance(),
+      ...options,
+    });
+    view = await mount(<RouterProvider>{run.tree}</RouterProvider>);
+    await settle();
+    expect(pageKey()).toBe('projects.first-ferret');
+    await next();
+    return run;
+  };
+  const asFerretStarts = async (body: () => Promise<void>): Promise<void> => {
+    startedFerret.value = true;
+    try {
+      await body();
+    } finally {
+      startedFerret.value = false;
+    }
+  };
+  const waiting = (): boolean => (view?.container.querySelector('[data-flow-opening]') ?? null) !== null;
+  const unsavedNames = (): readonly string[] => [...(readNotSaved().get(A)?.values() ?? [])];
+
+  it('goes to the ferret when the last answer is saved, in whatever order the replies land (it stood there for good)', async () => {
+    await asFerretStarts(async () => {
+      const held = new Map<string, () => void>();
+      const run = await toTheFerret(
+        [
+          ['warden', 'warden', 'Warden'],
+          ['lessons', 'lessons', 'Lessons'],
+        ],
+        { gate: (_state, step) => new Promise<void>(resolve => held.set(step, resolve)) },
+      );
+      await later(40);
+      // Both are settled and both records are out; the replies land one by one, each drawn by itself.
+      expect([...held.keys()].sort()).toEqual(['lessons', 'warden']);
+      expect(waiting()).toBe(true);
+      must(held.get('warden'), 'the warden record')();
+      await later(20);
+      // One reply is still out: a page that left now could not say that it failed.
+      expect(window.location.pathname).not.toBe(CHAT);
+      must(held.get('lessons'), 'the lessons record')();
+      await later(20);
+      expect(window.location.pathname).toBe(CHAT);
+      expect(run.answers.map(answer => `${answer.step}:${answer.state}`).sort()).toEqual([
+        'lessons:done',
+        'warden:done',
+      ]);
+      expect(unsavedNames()).toEqual([]);
+    });
+  });
+
+  it('a machine that never answers holds the person 10 seconds at most, and what is not saved is kept to be said there', async () => {
+    await asFerretStarts(async () => {
+      const held: (() => void)[] = [];
+      await toTheFerret([['lessons', 'lessons', 'Lessons']], {
+        gate: () => new Promise<void>(resolve => held.push(resolve)),
+      });
+      await later(9_500);
+      expect(waiting()).toBe(true);
+      expect(window.location.pathname).not.toBe(CHAT);
+      await later(600);
+      expect(window.location.pathname).toBe(CHAT);
+      expect(unsavedNames()).toEqual(['Lessons']);
+      // The reply comes after all: it is saved, so nothing is said any more.
+      for (const release of held) release();
+      await later(20);
+      expect(unsavedNames()).toEqual([]);
+    });
+  });
+
+  it('a default whose page never says a word holds nobody longer either, and is named', async () => {
+    await asFerretStarts(async () => {
+      const run = await toTheFerret([['fake-pack', 'silent', 'Quiet step']]);
+      await later(10_100);
+      expect(window.location.pathname).toBe(CHAT);
+      expect(unsavedNames()).toEqual(['Quiet step']);
+      expect(run.answers.filter(answer => answer.state === 'done')).toEqual([]);
+    });
+  });
+
+  it('"Open the ferret" goes there at once while it waits', async () => {
+    await asFerretStarts(async () => {
+      await toTheFerret([['lessons', 'lessons', 'Lessons']], { gate: () => new Promise<void>(() => undefined) });
+      await later(200);
+      expect(waiting()).toBe(true);
+      expect(buttonText('Open the ferret')).toBeDefined();
+      await press('[data-flow-open-now]');
+      expect(window.location.pathname).toBe(CHAT);
+      expect(unsavedNames()).toEqual(['Lessons']);
+    });
+  });
+
+  it('a save under way when the person leaves is not cut off: it ends, is recorded done, and the line goes', async () => {
+    await asFerretStarts(async () => {
+      let release: () => void = () => undefined;
+      defaults.hold = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      defaults.writes.length = 0;
+      try {
+        const run = await toTheFerret([['warden', 'warden', 'Warden']]);
+        await later(1_000);
+        await press('[data-flow-open-now]');
+        expect(window.location.pathname).toBe(CHAT);
+        expect(unsavedNames()).toEqual(['Warden']);
+        expect(run.answers).toEqual([]);
+        release();
+        await later(100);
+        expect(defaults.writes).toEqual(['warden.warden=rules']);
+        expect(run.answers.map(answer => `${answer.step}:${answer.state}`)).toEqual(['warden:done']);
+        expect(unsavedNames()).toEqual([]);
+      } finally {
+        defaults.hold = undefined;
+      }
+    });
+  });
+
+  it('a default the machine refused to write is never called done: it is left for later and named on the ferret page', async () => {
+    await asFerretStarts(async () => {
+      defaults.refuse.add('warden.warden');
+      try {
+        const run = await toTheFerret([['warden', 'warden', 'Warden']]);
+        await later(100);
+        expect(window.location.pathname).toBe(CHAT);
+        expect(run.answers.map(answer => `${answer.step}:${answer.state}`)).toEqual(['warden:later']);
+        expect(unsavedNames()).toEqual(['Warden']);
+      } finally {
+        defaults.refuse.clear();
+      }
+    });
+  });
+
+  it('a record the machine refuses keeps the end page, which says so with Try again', async () => {
+    await asFerretStarts(async () => {
+      await toTheFerret([['lessons', 'lessons', 'Lessons']], { failSteps: new Set(['lessons']) });
+      await later(10_500);
+      expect(window.location.pathname).not.toBe(CHAT);
+      expect(view?.container.querySelector('[data-flow-end] [role="alert"]')).not.toBeNull();
+      expect(view?.container.querySelector('[data-step-next]')?.textContent).toBe('Open your ferret');
+    });
   });
 
   it('without a router the first ferret still ends on the end page, which opens its conversation', async () => {

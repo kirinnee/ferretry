@@ -163,6 +163,10 @@ export interface SetupFlow {
   readonly runtimesRead: RuntimesRead;
   /** The steps the closing page answers with their own default, in the order they run (permissions first); empty until the run is at its end. */
   readonly toSettle: readonly FlowStep[];
+  /** How many answers were sent to the machine and are not answered yet. */
+  readonly unheard: number;
+  /** The steps the machine has not said are saved: still to settle, sent and not answered, or a default that was left for later. */
+  readonly notSaved: readonly FlowStep[];
   /** A defaulted step ended: record it (done, found, skipped or left for later). */
   readonly settled: (step: FlowStep, how: Settled, wrote: boolean) => void;
   /** The person pressed Change on a default's closing row (see the closing page). */
@@ -209,6 +213,8 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     failed,
     outcomes,
     applied,
+    answered: answeredInRun,
+    unheard,
     answeredOf,
     answeredKeys,
     sendDaemon,
@@ -412,12 +418,17 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
 
   const unasked = ready === undefined ? [] : [...unaskedSteps(ready.flow.daemon), ...unaskedSteps(ready.flow.client)];
   const unaskedAnswered = ready?.unaskedAnswered ?? new Set<string>();
-  /** Not yet answered: before the run, and in it (the ref is set the moment an answer is made, before its record lands). */
+  /** Not yet answered: before the run, and in it (from the moment an answer is made, before its record lands). State only: see use-answers.ts. */
   const unsettled = (step: FlowStep): boolean =>
-    !unaskedAnswered.has(step.key) && !(step.key in outcomes) && answeredOf(step.key) === undefined;
+    !unaskedAnswered.has(step.key) && !(step.key in outcomes) && !answeredInRun.has(step.key);
   const toSettle =
     run.at === END ? unasked.filter(step => !isOffer(step.key) && unsettled(step)).sort(byAuthority) : [];
   const offers = unasked.filter(step => isOffer(step.key) && unsettled(step));
+  const notSaved = [
+    ...toSettle,
+    ...unheard.values(),
+    ...unasked.filter(step => outcomes[step.key] === 'later' && !isOffer(step.key) && !unheard.has(step.key)),
+  ];
   const page = pages.find(candidate => candidate.key === live.at);
   const hidden = passedOver(live);
   const firstAfter = page === undefined ? live : advance(live, pages, answered);
@@ -504,6 +515,8 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     ),
     runtimesRead,
     toSettle,
+    unheard: unheard.size,
+    notSaved,
     settled,
     tookOver,
     offers,

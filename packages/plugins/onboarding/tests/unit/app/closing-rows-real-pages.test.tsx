@@ -24,8 +24,11 @@ import type { StepHost } from '@ferretry/kernel/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import type { Instant } from '@ferretry/std';
 import type { ReactNode } from 'react';
+import { AppearanceChoices } from '../../../app/features/setup-flow/appearance-page.tsx';
 import { createSetupFlow } from '../../../app/features/setup-flow/setup-flow.tsx';
 import { LayoutStep } from '../../../../layouts/app/features/onboarding/layout-step.tsx';
+import { LessonsStep } from '../../../../lessons/app/features/onboarding/lessons-step.tsx';
+import { fakeLessonsDaemon } from '../../../../lessons/tests/support/app/lessons.ts';
 import { ShellsStep } from '../../../../shells/app/features/onboarding/shells-step.tsx';
 import { SpeedupsStep } from '../../../../voice/app/features/onboarding/speedups-step.tsx';
 import { VoiceStep } from '../../../../voice/app/features/onboarding/voice-step.tsx';
@@ -52,6 +55,9 @@ const world: {
   nix: () => Promise<{ kind: 'unreadable' }>;
   warden: Parameters<typeof WardenStepPage>[0]['deps'];
   patches: unknown[];
+  lessons: ReturnType<typeof fakeLessonsDaemon>;
+  /** What reached the machine or this device, in order: a default written, and a step recorded. */
+  order: string[];
 } = {
   voice: DEFAULT_STT_SETTINGS,
   voiceWrites: [],
@@ -67,17 +73,23 @@ const world: {
   nix: async () => ({ kind: 'unreadable' }),
   warden: undefined as never,
   patches: [],
+  lessons: fakeLessonsDaemon(),
+  order: [],
 };
 
 /** The warden's page over a daemon whose write may wait (`wait`) or is held. */
-const wardenWorld = (options: { readonly wait?: Promise<void> } = {}): void => {
+const wardenWorld = (options: { readonly wait?: Promise<void>; readonly readMs?: number } = {}): void => {
   world.patches = [];
   world.warden = {
     client: fakeWardenClient({
-      config: async () => ({ config: wardenConfig(), accounts: [], warnings: [] }),
+      config: async () => {
+        if (options.readMs !== undefined) await new Promise<void>(resolve => setTimeout(resolve, options.readMs));
+        return { config: wardenConfig(), accounts: [], warnings: [] };
+      },
       updateConfig: async (patch: unknown) => {
         if (options.wait !== undefined) await options.wait;
         world.patches.push(patch);
+        world.order.push('written');
         return { config: wardenConfig(), accounts: [], warnings: [] };
       },
     } as never),
@@ -101,6 +113,10 @@ const PAGES: Record<string, (step: StepHost) => ReactNode> = {
   'voice.speedups': step => <SpeedupsStep settings={world.voice} step={step} keys={world.keys as never} />,
   'layouts.layout': step => <LayoutStep step={step} device={world.device} viewport={world.viewport} />,
   'shells.nix': step => <ShellsStep step={step} check={world.nix as never} />,
+  'onboarding.appearance': step => (
+    <AppearanceChoices theme={null} motion="system" setMotion={() => undefined} step={step} />
+  ),
+  'lessons.lessons': step => <LessonsStep connection={world.lessons.connection} step={step} />,
   'warden.warden': step => <WardenStepPage deps={world.warden} step={step} />,
 };
 
@@ -134,12 +150,13 @@ const machineWith = (plugin: string, id: string, side: 'daemon' | 'client'): Mac
 
 function setup(machine: Machine) {
   const client = {
-    async call(route: string) {
+    async call(route: string, init?: { body?: { state?: string } }) {
       if (route.startsWith('GET /v1/runtimes/setup/scan')) return {};
       if (route === 'GET /v1/onboarding') return { steps: machine.steps, harnesses: [], complete: false, setUp: false };
       if (route === 'GET /v1/onboarding/host-tools') return { platform: 'linux', tools: [] };
       if (route === 'GET /v1/runtimes') return { runtimes: [] };
       if (route === 'GET /v1/config/file') return { text: '', etag: 'e1' };
+      if (route.startsWith('POST /v1/onboarding/steps')) world.order.push(`recorded ${init?.body?.state}`);
       return { ...machine.steps[0], state: 'done' };
     },
     subscribe: () => () => undefined,
@@ -160,6 +177,8 @@ function setup(machine: Machine) {
       stepPanel('voice', 'step'),
       stepPanel('layouts', 'step'),
       stepPanel('shells', 'step'),
+      stepPanel('lessons', 'step'),
+      stepPanel('onboarding', 'step'),
       stepPanel('warden', 'step'),
     ],
   };
@@ -245,6 +264,46 @@ describe('closing rows with the real pages: the default words only after a save 
     for (let round = 0; round < 6; round += 1) await settle();
     expect(row('warden.warden')).toEqual({ ticked: false, words: 'Setup could not confirm this.' });
   });
+
+  // Which default is really written, for EVERY step the setup never asks (the machine's name is the shell's own page and needs a
+  // whole shell; it registers its save in the same pass as `ready()`, the shape `DefaultWritePage` has in setup-flow.test.tsx). One that writes is recorded done only after the machine said it is written, however
+  // late its page read what it needs; one that has nothing to write writes nothing and is live as it is.
+  for (const [plugin, id, side, writes] of [
+    ['warden', 'warden', 'daemon', true],
+    ['lessons', 'lessons', 'daemon', false],
+    ['shells', 'nix', 'daemon', false],
+    ['voice', 'voice', 'client', false],
+    ['voice', 'speedups', 'client', false],
+    ['layouts', 'layout', 'client', false],
+    ['onboarding', 'appearance', 'client', false],
+  ] as const)
+    it(`${plugin}.${id}: ${writes ? 'recorded done only after its default was written' : 'has nothing to write, and writes nothing'}`, async () => {
+      let release: () => void = () => undefined;
+      wardenWorld({
+        readMs: 5,
+        wait: new Promise<void>(resolve => {
+          release = resolve;
+        }),
+      });
+      world.voice = DEFAULT_STT_SETTINGS;
+      world.voiceWrites = [];
+      world.keys = { status: async () => ({ kind: 'none' }) };
+      world.lessons = fakeLessonsDaemon();
+      world.order = [];
+      await walk(machineWith(plugin, id, side));
+      const recorded = world.order.filter(entry => entry.startsWith('recorded')).slice(1);
+      // The first record is the welcome page's own.
+      expect(recorded).toEqual(writes || side === 'client' ? [] : ['recorded done']);
+      release();
+      for (let round = 0; round < 4; round += 1) await settle();
+      expect(world.order.slice(1)).toEqual(
+        writes ? ['written', 'recorded done'] : side === 'client' ? [] : ['recorded done'],
+      );
+      expect(world.voiceWrites).toEqual([]);
+      expect(world.lessons.calls.filter(call => call.route.startsWith('PATCH'))).toEqual([]);
+      // Speed-ups passes itself over while dictation is off, so it has no row; every other one is ticked.
+      expect(row(`${plugin}.${id}`)?.ticked).toBe(id === 'speedups' ? undefined : true);
+    });
 
   it('a real save that ran keeps the default words and the tick', async () => {
     wardenWorld();

@@ -16,9 +16,12 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 're
 import { CHECKING, type StandingRow } from '../permissions/permissions-model.ts';
 import { readStandingAfterWrites } from '../permissions/permissions-panel.tsx';
 import { DefaultsHost } from './defaults-host.tsx';
+import { defaultName } from './defaults-summary.tsx';
 import { EndPage } from './end-page.tsx';
 import { NextPagePrefetch } from './next-page-prefetch.tsx';
+import { leaveNotSaved } from './not-saved.ts';
 import { type FlowDeps, useSetupFlow } from './use-setup-flow.ts';
+import { Opening, OPENING_WAIT_MS } from './opening.tsx';
 import { FlowPage, ONBOARDING_WAIT_MS } from './page-frame.tsx';
 import { ExpressFlow } from '../express/express-flow.tsx';
 import { AGENTS_KEY, END, pickedOf } from './flow-model.ts';
@@ -52,7 +55,9 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
       resetScroll(root.current);
     }, [here]);
     // The first ferret (projects' last step) said where its conversation is: once the closing steps have settled their
-    // defaults, the flow goes there instead of drawing the end page. A settle that failed keeps the end page, with its retry.
+    // defaults and the machine has answered every record, the flow goes there instead of drawing the end page. A record the machine
+    // refused keeps the end page, with its retry. A machine that does not answer never holds the person: after OPENING_WAIT_MS, or
+    // when they press "Open the ferret", the flow goes there anyway and what is not saved is said there (not-saved.ts).
     const router = useOptionalRouter();
     // The Permissions question left unanswered: the closing page says what the files say now (read once, only then).
     const left = flow.summary.some(
@@ -141,13 +146,33 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
     const { openHref, firstFerretId } = flow.memoryOf(PROJECTS_PLUGIN);
     const opening = typeof firstFerretId === 'string' && typeof openHref === 'string' ? openHref : undefined;
     const goes = opening !== undefined && router !== null && flow.unsaved.length === 0;
+    const waits = goes && flow.at === END;
     const opened = useRef(false);
-    useEffect(() => {
-      if (!goes || router === null || opening === undefined) return;
-      if (flow.at !== END || flow.toSettle.length > 0 || opened.current) return;
+    const open = (): void => {
+      if (router === null || opening === undefined || opened.current) return;
       opened.current = true;
+      if (flow.target !== undefined)
+        leaveNotSaved(
+          flow.target,
+          new Map(flow.notSaved.map(step => [step.key, defaultName(step.key) ?? step.group ?? step.title])),
+        );
       router.navigate(opening);
-    }, [goes, flow.at, flow.toSettle.length, router, opening]);
+    };
+    const openNow = useRef(open);
+    openNow.current = open;
+    const settledAll = waits && flow.toSettle.length === 0 && flow.unheard === 0;
+    useEffect(() => {
+      if (settledAll) openNow.current();
+    }, [settledAll]);
+    useEffect(() => {
+      if (!waits) return;
+      const timer = setTimeout(() => openNow.current(), OPENING_WAIT_MS);
+      return () => clearTimeout(timer);
+    }, [waits]);
+    // The setup is open again: what an earlier run left unsaved is asked here, not said beside it.
+    useEffect(() => {
+      if (flow.target !== undefined) leaveNotSaved(flow.target, new Map());
+    }, [flow.target]);
     // The first question, Express or Advanced: asked in place of the run's first page. Advanced is the pages below, as they are.
     const [advanced, setAdvanced] = useState(false);
     const atFirst = flow.at === AGENTS_KEY && !flow.canBack && flow.journey !== 'pair';
@@ -170,12 +195,7 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
             <Loading delayMs={ONBOARDING_WAIT_MS} kind="page" label="Looking at what this machine can set up…" />
           </div>
         );
-      if ((flow.at === END || flow.page === undefined) && goes)
-        return (
-          <div className="fy-sf-cover" data-flow-opening="">
-            <Loading delayMs={ONBOARDING_WAIT_MS} kind="page" label="Opening your ferret…" />
-          </div>
-        );
+      if ((flow.at === END || flow.page === undefined) && goes) return <Opening onOpen={open} />;
       if (flow.at === END || flow.page === undefined) {
         // Project setup (the last page) leaves where its project is: the end page opens it instead of the machine's Home.
         const { openLabel, openHref } = flow.memoryOf(PROJECTS_PLUGIN);
