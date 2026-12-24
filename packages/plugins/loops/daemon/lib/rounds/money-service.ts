@@ -45,6 +45,8 @@ export interface MoneyServiceDeps {
 
 /** Time between two looks counts at most this long: a sleeping computer is not time Ferretry watched (docs/loops-money.md). */
 const MAX_LOOK_MS = 30_000;
+/** Two looks are at least this far apart (the money job looks every 15 s): asks of the door in between are not looks. */
+const MONEY_LOOK_GAP_MS = 10_000;
 
 const same = (a: MoneyRun, b: Pick<MoneyRun, 'task' | 'generation'>): boolean =>
   a.task === b.task && a.generation === b.generation;
@@ -96,6 +98,8 @@ export class MoneyService implements RoundMoney {
   #tail: Promise<unknown> = Promise.resolve();
   #tick: Promise<void> | undefined;
   readonly #lastUnknownObservation = new Map<string, number>();
+  /** Looks in a row that found a figure of the run's own task old, and when the last one was counted (a look is every 15 s: door asks in between do not count). */
+  readonly #staleLooks = new Map<string, { count: number; at: number }>();
   readonly #lastClosingObservation = new Map<string, number>();
   readonly #inFlight = new Set<string>();
   readonly #foreignTold = new Set<string>();
@@ -138,6 +142,7 @@ export class MoneyService implements RoundMoney {
     });
     const deps = this.deps;
     this.#source = moneySource({
+      nowMs: () => deps.nowMs(),
       usage: deps.usage,
       rememberFinal: (member, micros) => deps.store.final(member, micros),
     });
@@ -270,6 +275,8 @@ export class MoneyService implements RoundMoney {
       }),
     );
     const out: MoneyMember[] = [];
+    /** The ferrets' own names, for words only. */
+    const names = new Map<string, string>();
     for (const member of members) {
       if (member.closed) {
         out.push(member);
@@ -313,6 +320,7 @@ export class MoneyService implements RoundMoney {
         continue;
       }
       this.#inFlight.delete(member.id);
+      if (typeof found.name === 'string' && found.name !== '') names.set(member.id, found.name);
       if (member.pending === 1) await this.deps.store.observed(member);
       if (member.endedAt === null || found.state === 'stopped') {
         // Decided from the RECORD, never from `pending` (a tick clears that) and never from Usage having no transcript.
@@ -346,7 +354,7 @@ export class MoneyService implements RoundMoney {
         out.push({ ...running, live: member.detached === 0, endedAt: null });
       }
     }
-    return out;
+    return out.map(member => (names.has(member.id) ? { ...member, name: names.get(member.id) } : member));
   }
 
   /**
@@ -442,8 +450,15 @@ export class MoneyService implements RoundMoney {
             },
           ]
         : sessions;
+    const staleNow = sessions.some(session => session.stale === true && session.task === run.task);
+    const staleSeen = this.#staleLooks.get(key);
+    if (!staleNow) this.#staleLooks.delete(key);
+    else if (staleSeen === undefined) this.#staleLooks.set(key, { count: 1, at: now });
+    else if (now - staleSeen.at >= MONEY_LOOK_GAP_MS)
+      this.#staleLooks.set(key, { count: staleSeen.count + 1, at: now });
     const ask = (liveWaitedOut: boolean) =>
       decideMoney({
+        staleLooks: this.#staleLooks.get(key)?.count ?? 0,
         run,
         runs: reading.runs,
         sessions: unknown,

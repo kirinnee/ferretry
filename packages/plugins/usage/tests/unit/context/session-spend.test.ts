@@ -597,3 +597,77 @@ describe('session spend, peeked without a read', () => {
     expect(w.reader.busy).toBe(false);
   });
 });
+
+describe('an old figure of a running ferret is never passed off as a current one', () => {
+  test('a price list that cannot be read keeps the figure AND its old time, says why, and is asked again until it can', async () => {
+    const w = new World();
+    w.sizes.set('a', 4 * MiB);
+    w.reader.spend(['a']);
+    await w.settle();
+    const good = w.spendOf('a');
+    expect(good).toMatchObject({ status: 'read', readAtMs: T0 });
+    // Three minutes later the price list is gone: the same ask must not make the figure look fresh.
+    w.ratesFail = true;
+    w.now += 180_000;
+    w.reader.spend(['a']);
+    await w.settle();
+    const old = w.spendOf('a');
+    expect(old).toMatchObject({ status: 'read', readAtMs: T0, incompleteBecause: 'price-list' });
+    expect(old.status === 'read' ? old.cost : undefined).toEqual(good.status === 'read' ? good.cost : undefined);
+    // It is asked again by itself; when the price list is back the figure is current and the reason is gone.
+    w.now += 20_000;
+    w.ratesFail = false;
+    w.reader.spend(['a']);
+    await w.settle();
+    const back = w.spendOf('a');
+    expect(back).toMatchObject({ status: 'read', readAtMs: w.now });
+    expect(back).not.toHaveProperty('incompleteBecause');
+  });
+
+  test('a ferret that runs and is asked for while hundreds of stopped ones are queued is read within a few picks, and every one is read in the end', async () => {
+    const w = new World();
+    for (let n = 0; n < 300; n += 1) {
+      w.sizes.set(`stopped-${String(n)}`, 4 * MiB);
+      w.states.set(`stopped-${String(n)}`, 'stopped');
+    }
+    w.sizes.set('member', 4 * MiB);
+    w.reader.spend([...w.sizes.keys()].filter(name => name !== 'member'));
+    // The reader is partway through: the member is asked for NOW, behind the whole queue of the first call.
+    while (w.log.filter(line => line.startsWith('read:')).length < 5)
+      await new Promise(resolve => setImmediate(resolve));
+    const askedAfter = w.log.filter(line => line.startsWith('read:')).length;
+    w.reader.spend(['member']);
+    await w.settle();
+    const reads = w.log.filter(line => line.startsWith('read:'));
+    const at = reads.findIndex(line => line.startsWith('read:member:'));
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(at - askedAfter).toBeLessThanOrEqual(8);
+    for (let n = 0; n < 300; n += 1) expect(w.spendOf(`stopped-${String(n)}`).status).toBe('read');
+  });
+
+  test('a steady stream of running ferrets never starves a stopped one', async () => {
+    const w = new World();
+    w.sizes.set('stopped', 4 * MiB);
+    w.states.set('stopped', 'stopped');
+    for (let n = 0; n < 12; n += 1) w.sizes.set(`run-${String(n)}`, 4 * MiB);
+    w.reader.spend([...w.sizes.keys()]);
+    await w.settle();
+    expect(w.spendOf('stopped').status).toBe('read');
+    const first = w.log.findIndex(line => line.startsWith('read:stopped:'));
+    expect(first).toBeGreaterThanOrEqual(0);
+  });
+
+  test('an idle running ferret stays read and fresh for half an hour of asking every 15 seconds', async () => {
+    const w = new World();
+    w.sizes.set('idle', 4 * MiB);
+    w.reader.spend(['idle']);
+    await w.settle();
+    for (let look = 0; look < 120; look += 1) {
+      w.now += 15_000;
+      const asked = w.reader.spend(['idle']).get('idle');
+      expect(asked?.status).toBe('read');
+      expect(w.now - ((asked as { readAtMs?: number }).readAtMs ?? 0)).toBeLessThan(40_000);
+      await w.settle();
+    }
+  });
+});

@@ -9,6 +9,8 @@ import type { FerretFold } from './fold-state.ts';
  * waits for one: it is read from memory, and the transcripts are read afterwards by ONE background reader that takes a bounded
  * bite of one ferret at a time. Set here and nowhere else.
  */
+/** How many reads pass before the roster and the price list are asked again. */
+const DRAIN_REFRESH = 10;
 export const SPEND_LIMITS = {
   /** Sessions whose figures are kept in memory (the oldest asked for goes first). */
   kept: 2_000,
@@ -179,28 +181,40 @@ export class SessionSpendReader {
     });
   }
 
+  /**
+   * Who is read next: ferrets that RUN first (their figures are the ones changing), the one read longest ago first; but every fourth pick
+   * is the oldest of everybody, so a steady stream of running ferrets never starves the rest.
+   */
+  #next(running: (session: string) => boolean, picks: number): string {
+    const readAt = (session: string): number => this.#entries.get(session)?.checkedAt ?? Number.NEGATIVE_INFINITY;
+    const oldest = (list: readonly string[]): string =>
+      list.reduce((best, each) => (readAt(each) < readAt(best) ? each : best));
+    const queued = [...this.#queue];
+    const live = queued.filter(running);
+    return live.length === 0 || picks % 4 === 3 ? oldest(queued) : oldest(live);
+  }
+
   /** Whether the queue was worked to its end; `false` when something unexpected stopped it. */
   async #drain(): Promise<boolean> {
     try {
       await this.deps.yieldToLoop();
+      // The NEXT ferret is picked anew each time, never from a batch taken at the start: a ferret that runs and is asked for while three
+      // hundred stopped ones are queued is read within a few picks, not after all of them (a figure of a running ferret must not age).
+      let picks = 0;
+      let states = new Map<string, string>();
+      let catalog: readonly AnalyticsPricingRate[] | undefined;
       while (this.#queue.size > 0) {
-        const batch = [...this.#queue];
-        this.#queue.clear();
-        const states = new Map((await this.deps.list().catch(() => [])).map(f => [f.id as string, f.state]));
-        // Ferrets still running first: their figures are the ones changing.
-        const ordered = [...batch].sort(
-          (a, b) =>
-            Number(states.get(a) === undefined || states.get(a) === 'stopped') -
-            Number(states.get(b) === undefined || states.get(b) === 'stopped'),
-        );
-        const catalog = await this.deps.rates().catch(() => undefined);
-        {
-          for (const session of ordered) {
-            const running = states.get(session) !== undefined && states.get(session) !== 'stopped';
-            await this.#one(session, catalog, running);
-            await this.deps.yieldToLoop();
-          }
+        if (picks % DRAIN_REFRESH === 0) {
+          states = new Map((await this.deps.list().catch(() => [])).map(f => [f.id as string, f.state]));
+          catalog = await this.deps.rates().catch(() => undefined);
         }
+        const running = (session: string): boolean =>
+          states.get(session) !== undefined && states.get(session) !== 'stopped';
+        const session = this.#next(running, picks);
+        this.#queue.delete(session);
+        picks += 1;
+        await this.#one(session, catalog, running(session));
+        await this.deps.yieldToLoop();
       }
       return true;
     } catch {
@@ -213,12 +227,17 @@ export class SessionSpendReader {
     const checkedAt = this.deps.nowMs();
     let recheckMs = running ? SPEND_LIMITS.recheckRunningMs : SPEND_LIMITS.recheckStoppedMs;
     if (catalog === undefined) {
-      if (!this.#entries.has(session))
+      const known = this.#entries.get(session);
+      if (known === undefined)
         this.#remember(session, {
           spend: { status: 'pending', note: 'Not read yet: the price list could not be read; it is asked again.' },
           checkedAt,
           recheckMs: 0,
         });
+      // A figure already read stays as it was, with its OWN old time (never made to look fresh, never changed): it says only why it is old,
+      // so whoever limits money by it can say so. It is asked again at the next call.
+      else if ('cost' in known.spend && known.spend.incompleteBecause === undefined)
+        this.#remember(session, { ...known, spend: { ...known.spend, incompleteBecause: 'price-list' } });
       return;
     }
     const budget: Budget = { bytes: SPEND_LIMITS.passBytes, deadline: checkedAt + SPEND_LIMITS.passMs };

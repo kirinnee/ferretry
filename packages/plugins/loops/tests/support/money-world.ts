@@ -69,10 +69,19 @@ export async function moneyWorld() {
       stopped.push(id);
     },
   } as unknown as FerretsApi;
+  /** Ferrets whose read Usage does NOT keep fresh (a price list it cannot read, a reader that hangs): their figure ages with the clock. */
+  const frozen = new Set<string>();
   const usage = {
     budgets: async () => ({ budgets: [], limits: {}, timeZone: 'America/Los_Angeles', etag: 'invented' }),
+    // A healthy Usage re-reads a ferret that still runs every few seconds: its figure carries the time of NOW, as in the real reader.
     sessionSpend: async (ids: readonly string[]) =>
-      new Map(ids.map(id => [id, spends.get(id) ?? ({ status: 'pending', note: 'Not read yet.' } as SessionSpend)])),
+      new Map(
+        ids.map(id => {
+          const spend = spends.get(id) ?? ({ status: 'pending', note: 'Not read yet.' } as SessionSpend);
+          const fresh = 'cost' in spend && !frozen.has(id) && records.get(id)?.state !== 'stopped';
+          return [id, fresh ? { ...spend, readAtMs: r.fakes.now } : spend];
+        }),
+      ),
   } as unknown as UsageApi;
   const deps = {
     store,
@@ -117,5 +126,5 @@ export async function moneyWorld() {
       live: true,
     });
   };
-  return { r, run, records, spends, proof, stopped, cleared, told, store, ferrets, usage, deps, money, add };
+  return { r, run, records, spends, frozen, proof, stopped, cleared, told, store, ferrets, usage, deps, money, add };
 }

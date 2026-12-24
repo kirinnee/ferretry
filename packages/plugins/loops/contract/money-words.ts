@@ -86,6 +86,20 @@ export function moneyKeptSentence(
 export const moneyLeadEndedSentence = (name: string): string =>
   `The lead ${name} has ended. Write to it: your message starts it again.`;
 
+const nameList = (names: readonly string[]): string =>
+  names.length <= 1
+    ? (names[0] ?? 'a ferret')
+    : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1] ?? 'a ferret'}`;
+const hasSpent = (names: readonly string[]): string => `${names.length > 1 ? 'have' : 'has'} spent`;
+/** A figure of a running ferret is OLD (not read for 75 seconds): it still counts as a floor, but what it spent now is not known. */
+export const moneyOldSpendSentence = (names: readonly string[]): string =>
+  `We do not know yet what ${nameList(names)} ${hasSpent(names)}. We check again by ourselves.`;
+export const moneyOldSpendStopSentence = (names: readonly string[]): string =>
+  `Stopped: for five minutes we could not find out what ${nameList(names)} ${hasSpent(names)}.`;
+/** The price list is why the figure is old: say that, so the way on (Usage's price list) is the right one. */
+export const moneyPriceListStopSentence = (names: readonly string[]): string =>
+  `Stopped: the price list could not be read, so we cannot say what ${nameList(names)} ${hasSpent(names)}.`;
+
 export const MONEY_RAISE_LIMIT = 'Or ask a ferret to raise the limit: you confirm it here in the app.';
 
 /** Midnight is the device's (or the supplied Usage zone's); another day boundary names its local day and time. */
