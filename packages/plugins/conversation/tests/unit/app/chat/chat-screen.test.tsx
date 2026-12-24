@@ -243,7 +243,7 @@ describe('the chat screen', () => {
       });
       for (let turn = 0; turn < 6; turn += 1) due?.();
       expect(asked).toBe(6);
-      expect(waits).toEqual([1_000, 2_000, 4_000, 8_000, 15_000, 15_000, 15_000]);
+      expect(waits).toEqual([300, 1_000, 2_000, 4_000, 8_000, 15_000, 15_000]);
       stop();
       expect(due).toBeUndefined();
 

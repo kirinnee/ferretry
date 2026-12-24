@@ -39,6 +39,8 @@ export interface ConversationHistoryView {
   readonly error: string | null;
   readonly heldAt: number | undefined;
   readonly status: ObjectView['status'];
+  /** The machine just called this log gone, and its rows are still drawn: see {@link GONE_ROWS_KEPT}. */
+  readonly missing: boolean;
   readonly holes: ReadonlyMap<string, ConversationHoleState>;
 }
 
@@ -47,6 +49,14 @@ interface Hole {
   readonly direction?: 'down';
   pending?: Promise<void>;
 }
+
+/**
+ * How many answers "gone" in a row leave the rows on screen. A machine that has just started says it until its transcript reader
+ * is up, a fraction of a second later, and the chat would go blank at every update. The next questions follow within about a
+ * second (`GONE_RETRIES_MS`); a log that is really gone, or that this device may not read any more, is cleared with the answer
+ * after these.
+ */
+export const GONE_ROWS_KEPT = 2;
 
 /** History lives beside the shared sync object, never in its cache or its resume version. */
 export class ConversationHistory {
@@ -58,8 +68,11 @@ export class ConversationHistory {
     error: null,
     heldAt: undefined,
     status: 'loading',
+    missing: false,
     holes: new Map(),
   };
+  /** Answers "gone" in a row since the log was last held. */
+  #goneSaid = 0;
   #object: ObjectView | undefined;
   #liveRows: readonly ChatLogRow[] = [];
   #generation = 0;
@@ -89,6 +102,7 @@ export class ConversationHistory {
       ...this.#view,
       generation: this.#generation,
       rows: [],
+      missing: false,
       holes: new Map(),
       history: 'unavailable',
       error: null,
@@ -129,6 +143,14 @@ export class ConversationHistory {
       (object.status === 'loading' || object.status === 'gone')
     )
       return;
+    if (object.status === 'gone' && this.#view.rows.length > 0 && this.#goneSaid < GONE_ROWS_KEPT) {
+      this.#goneSaid += 1;
+      if (!this.#view.missing) this.#say({ missing: true });
+      return;
+    }
+    if (this.#view.missing && object.status === 'loading' && object.value === undefined) return;
+    if (object.value !== undefined) this.#goneSaid = 0;
+    this.#view = { ...this.#view, missing: false };
     this.#epoch = object.version?.epoch ?? this.#epoch;
     const reconnected = previous?.status !== 'live' && object.status === 'live';
     if (reconnected) for (const id of this.#holes.keys()) void this.fillGap(id);
