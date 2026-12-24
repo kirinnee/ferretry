@@ -93,9 +93,11 @@ export function SettingsOfflineLine({
     return () => clearTimeout(timer);
   }, [phase]);
   const press = useCallback(() => {
+    // Not `disabled`: a disabled button drops the keyboard focus for good; this one keeps it and ignores a second press.
+    if (phase === 'looking') return;
     onLookAgain();
     setPhase('looking');
-  }, [onLookAgain]);
+  }, [onLookAgain, phase]);
   return (
     <div className="fy-settings-offline" data-settings-offline="">
       <ShellLine tone="warn">{settingsOfflineWords(machine)}</ShellLine>
@@ -103,7 +105,8 @@ export function SettingsOfflineLine({
         type="button"
         className="kt-btn"
         data-settings-look-again=""
-        disabled={phase === 'looking'}
+        aria-disabled={phase === 'looking' ? true : undefined}
+        aria-busy={phase === 'looking' ? true : undefined}
         onClick={press}
       >
         Look again now
