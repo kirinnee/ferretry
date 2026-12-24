@@ -54,10 +54,28 @@ const grants = (configure: boolean | 'unreadable') => ({
   ...(configure === 'unreadable' ? { broken: true } : {}),
 });
 
-const open = async (configure: boolean | 'unreadable' | 'missing') => {
+const TODO_ACTION = {
+  type: 'form',
+  fields: [{ id: 'steps', type: 'many', label: 'Chores', options: [{ label: 'Read the notes' }] }],
+};
+const paged = {
+  ...round,
+  agenda: { ...round.agenda, rounds: [{ action: TODO_ACTION, after: 'Then it is built.' }] },
+  action: TODO_ACTION,
+  page: {
+    type: 'todo',
+    need: 'Read the notes and say yes.',
+    leftOut: [],
+    tabs: [{ id: 'notes', title: 'Notes', body: 'The kettle has a steel lid.' }],
+    steps: [{ id: 'read', text: 'Read the notes' }],
+    ticks: { round: 1, done: {} },
+  },
+};
+
+const open = async (configure: boolean | 'unreadable' | 'missing', page?: typeof paged) => {
   const world = askWorld();
   world.daemon.asks.A9 = full(9, { type: 'agenda', from: undefined, about: { kind: 'machine' }, raiser: 'board' });
-  world.daemon.agendas.A9 = round;
+  world.daemon.agendas.A9 = page ?? round;
   if (configure === 'missing') world.daemon.routes = { 'GET /v1/grants': () => new Error('down') };
   else if (configure === 'unreadable') world.daemon.routes = { 'GET /v1/grants': () => ({ nonsense: true }) };
   else world.daemon.routes = { 'GET /v1/grants': () => grants(configure) };
@@ -80,6 +98,17 @@ describe('the item page on a limited device', () => {
     expect(sent(world)).toEqual([]);
     // The question itself is read whole.
     expect(root.textContent).toContain('needs your yes');
+  });
+
+  it('reads an item page whole: its needs and its tabs stay, its steps, fields and buttons go', async () => {
+    const { root, world } = await open(false, paged);
+    expect(root.textContent).toContain('Read the notes and say yes.');
+    await click(root, '[data-item-tab="notes"]');
+    expect(root.textContent).toContain('The kettle has a steel lid.');
+    expect(root.querySelector('[data-item-steps], [data-item-finish], input[type="checkbox"]')).toBeNull();
+    expect(root.querySelector('[data-item-words], [data-item-count]')).toBeNull();
+    expect(root.querySelectorAll('[data-ask-limited]')).toHaveLength(1);
+    expect(sent(world)).toEqual([]);
   });
 
   it('offers no Not needed in the More menu either', async () => {

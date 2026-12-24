@@ -1073,8 +1073,9 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                 </Button>
               </p>
             ) : null}
-            {readyRound === undefined || (limited && open) ? null : (
+            {readyRound === undefined ? null : (
               <ItemRound
+                limited={limited && open}
                 disabled={phase.kind === 'sending' || phase.kind === 'sent' || !roundIsOpen(readyRound)}
                 sendDisabled={!sendable || !roundIsOpen(readyRound)}
                 onAnswer={(held, reply) => void choose(held, reply, true)}

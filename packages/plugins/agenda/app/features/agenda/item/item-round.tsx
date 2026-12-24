@@ -35,6 +35,8 @@ export interface ItemRoundProps {
   /** Words wait in the message box: they are not sent with a to-do or a long form. */
   readonly wordsStay: boolean;
   readonly onAsk?: ((label: string, text: string) => void) | undefined;
+  /** A limited device reads and chats and answers nothing: the page and its tabs are read whole, and no step, field or answer button is drawn. */
+  readonly limited?: boolean | undefined;
 }
 
 /** Reads the round again when Asks says an ask changed (this one, or any: the event names none), or on a timer where there is no stream. */
@@ -109,6 +111,7 @@ function Parts({
   onWorking,
   wordsStay,
   onAsk,
+  limited,
   renderTopicTab,
   topicTabTitle,
 }: ItemRoundProps & {
@@ -132,6 +135,7 @@ function Parts({
       renderTopicTab={renderTopicTab}
       topicTabTitle={topicTabTitle}
       wordsStay={wordsStay}
+      limited={limited}
     />
   );
 }
