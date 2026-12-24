@@ -52,8 +52,9 @@ describe('the next step of an order to start rounds', () => {
     expect(roundsStep(facts({ lead: { do: 'ask', why: 'you stopped it' } }))).toEqual({
       step: 'ask',
       why: 'you stopped it',
-      lead: true,
+      about: 'lead',
     });
+    expect(roundsStep(facts({ lead: { do: 'ask', why: 'gone', gone: true } }))).toMatchObject({ about: 'gone' });
   });
 });
 
@@ -71,7 +72,7 @@ describe('what Loops answered', () => {
   });
 
   test('what only the owner can lift, and any other no, is one question', () => {
-    expect(afterBegin({ said: 'needs-yes', why: 'w' }, NOW)).toEqual({ step: 'ask', why: 'w' });
-    expect(afterBegin({ said: 'refused', why: 'w' }, NOW)).toEqual({ step: 'ask', why: 'w' });
+    expect(afterBegin({ said: 'needs-yes', why: 'w' }, NOW)).toEqual({ step: 'ask', why: 'w', about: 'start' });
+    expect(afterBegin({ said: 'refused', why: 'w' }, NOW)).toEqual({ step: 'ask', why: 'w', about: 'start' });
   });
 });

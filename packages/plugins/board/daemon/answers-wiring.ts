@@ -6,9 +6,10 @@
 import type { ApplyingAnswer, AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { AnswerFeed, type FeedOutcome } from './adapters/answer-feed.ts';
 import { entryOfKey, isBoardKey } from './adapters/asks.ts';
-import { isRoundsEntry } from './adapters/rounds-asks.ts';
 import type { KernelAnswerLog } from './adapters/store/answer-log.ts';
 import type { TaskAskLinks } from './lib/board/index.ts';
+import { roundsAnswers } from './rounds-answers.ts';
+import type { RoundsPicks } from './lib/work/rounds-choice.ts';
 import type { specWiring } from './spec-wiring.ts';
 
 export interface AnswersWiring {
@@ -22,11 +23,13 @@ export const buildAnswers = (input: {
   readonly asks: AsksApiV2;
   readonly answerLog: KernelAnswerLog;
   readonly specs: Pick<ReturnType<typeof specWiring>, 'apply'>;
+  readonly picks: Pick<RoundsPicks, 'state' | 'apply'>;
   readonly askLinks: Pick<TaskAskLinks, 'invalidate'>;
   readonly diagnostics: { readonly warn: (message: string) => void };
   readonly nowMs: () => number;
 }): AnswersWiring => {
   const { asks, answerLog, specs, askLinks, diagnostics } = input;
+  const rounds = roundsAnswers(input.picks);
   /**
    * Asks calls this BEFORE it records the answer: a refusal leaves the ask open and is the sentence the owner is told. A
    * replay finds the task already past that question and moves nothing.
@@ -42,7 +45,8 @@ export const buildAnswers = (input: {
     // A spec's yes or a topic's word (E3'): its own entries, answered by its own service.
     const specAnswer = await specs.apply(entry, answer, committed);
     if (specAnswer !== undefined) return specAnswer;
-    if (isRoundsEntry(entry)) return 'applied';
+    const pick = await rounds(entry, answer, committed);
+    if (pick !== undefined) return pick;
     // Any other question under the board's key is not one it answers: nothing to apply.
     return refusal('that question is not one the board answers, so nothing was moved', 'final');
   };

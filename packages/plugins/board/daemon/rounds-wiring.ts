@@ -33,7 +33,7 @@ export interface RoundsNeeds {
   readonly switched: Pick<RoundsSwitch, 'since' | 'follow'>;
   readonly asks: Pick<RoundsAsks, 'ask' | 'answered'>;
   /** How many open questions name the task; `undefined` when they could not all be read. */
-  readonly questions: (task: TaskId) => Promise<number | undefined>;
+  readonly questions: (task: Task) => Promise<number | undefined>;
   /** Why a login may not run now (its budget), or nothing. */
   readonly paused: (login: string) => string | undefined;
 }
@@ -101,7 +101,7 @@ export const roundsParts = (needs: RoundsWiringNeeds): RoundsParts => {
         holder: await holderOf(task, live),
         lead: (await leadOf(task)) !== undefined,
         waitsFor: await waitsFor(task),
-        questions: (await needs.questions(id)) ?? 'unknown',
+        questions: (await needs.questions(task)) ?? 'unknown',
         run: runner === undefined || version === undefined ? 'unknown' : await runner.ran(id, version),
         // Not kept yet: it goes on now, so every yes there is came before it.
         switchedOn: (await needs.switched.since()) ?? InstantSchema.parse(needs.now()),
@@ -114,6 +114,7 @@ export const roundsParts = (needs: RoundsWiringNeeds): RoundsParts => {
     if (ferret === undefined) return undefined;
     if ((await liveNow()).has(ferret)) return { ferret, state: 'running' };
     const id = FerretIdSchema.safeParse(ferret);
+    const pick = task.work.selfStart?.pick;
     const record = id.success ? await needs.ferrets.get(id.data) : undefined;
     return {
       ferret,
@@ -121,6 +122,7 @@ export const roundsParts = (needs: RoundsWiringNeeds): RoundsParts => {
         version,
         resumed: task.work.selfStart?.leadResumed,
         ended: record === undefined ? 'gone' : endedAs(record.cause?.kind),
+        goOn: pick?.version === version && pick.said === 'go-on' ? pick.at : undefined,
         // A read that fails tells nothing, as a record that cannot be read does: the owner is asked, once.
         causes: (id.success ? await needs.ferrets.causes?.(id.data).catch(() => undefined) : undefined) ?? {
           kind: 'unavailable',
@@ -178,12 +180,12 @@ export const roundsParts = (needs: RoundsWiringNeeds): RoundsParts => {
       return resumed.ok ? undefined : resumed.error;
     },
     loginOut,
-    ask: async (task, version, why) => {
+    ask: async (task, version, why, about) => {
       const topic = await needs.topicOf(task);
       if (topic === null) throw new Error('it has no topic');
-      await needs.asks.ask(task, version, topic, why);
+      await needs.asks.ask(task, version, topic, why, about);
     },
-    answered: async (task, version) => await needs.asks.answered(task.id, version),
+    answered: async (task, version) => await needs.asks.answered(task, version),
   });
   return {
     plan: {

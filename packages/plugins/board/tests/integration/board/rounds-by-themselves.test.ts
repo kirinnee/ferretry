@@ -14,6 +14,7 @@ import {
   type WorkBlock,
   workSpecOf,
 } from '../../../contract/index.ts';
+import { RoundsPicks } from '../../../daemon/lib/work/rounds-choice.ts';
 import { whoGoesOn, ROUNDS_START_BY_THEMSELVES } from '../../../daemon/lib/work/rounds-orders.ts';
 import { workPlanner } from '../../../daemon/work-wiring.ts';
 import { NOW } from '../../support/board.ts';
@@ -74,6 +75,7 @@ const play = async (
     stops: [] as string[],
     orders: [] as RoundsOrder[],
     asked: [] as string[],
+    about: [] as string[],
     answered: [] as string[],
     may: [] as string[],
   };
@@ -87,6 +89,8 @@ const play = async (
     /** What else happens the moment the questions of a task are read. */
     onQuestions: (): void => undefined,
     askFails: 0,
+    /** What happens the moment the owner is asked. */
+    onAsk: async (): Promise<void> => undefined,
     /** What the owner turned the switch to since. */
     mode: undefined as 'off' | undefined,
     /** How many ferrets a task's rounds are; two when a test says nothing. */
@@ -146,16 +150,18 @@ const play = async (
         },
       },
       asks: {
-        ask: async (task: Task, version: number, _topic: unknown, why: string) => {
+        ask: async (task: Task, version: number, _topic: unknown, why: string, about: string) => {
           if (set.askFails > 0) {
             set.askFails -= 1;
             throw new Error('Asks is off');
           }
           seen.asked.push(`${task.id}:${String(version)} ${why}`);
+          seen.about.push(about);
+          await set.onAsk();
         },
-        answered: async (task: TaskId, version: number) => void seen.answered.push(`${task}:${String(version)}`),
+        answered: async (task: Task, version: number) => void seen.answered.push(`${task.id}:${String(version)}`),
       },
-      questions: async (id: TaskId) => {
+      questions: async ({ id }: Task) => {
         set.onQuestions();
         return set.questions.has(id) ? set.questions.get(id) : 0;
       },
@@ -180,7 +186,22 @@ const play = async (
   const later = (ms: number): void => {
     clock.now = new Date(Date.parse(clock.now) + ms).toISOString();
   };
-  return { ...w, planner, make, seen, set, started, waits, later, causes };
+  /** The owner's pick, applied as the answers feed does it. */
+  const picks = new RoundsPicks(
+    {
+      store: w.rig.store,
+      clock: { now: () => clock.now },
+      valid: (task: Task) => task,
+      actorOf: async () => ({ kind: 'owner' }),
+    } as never,
+    {
+      write: async (id: TaskId, decide: never) => await w.rig.store.write(id, decide),
+      afterWrite: async () => undefined,
+    } as never,
+  );
+  const pick = async (said: 'go-on' | 'leave', nth = 1, version = 1) =>
+    await picks.apply({ task: 'F2' as TaskId, version, nth }, said, clock.now as never, { kind: 'owner' });
+  return { ...w, planner, make, seen, set, started, waits, later, causes, pick };
 };
 
 const OLD = '2026-10-30T10:00:10.000Z';
@@ -688,6 +709,92 @@ describe('a lead that is stopped', () => {
     await w.planner.tick();
     expect(w.ferrets.calls.resumes).toEqual(['lead']);
     expect(w.started()).toEqual(['F2']);
+  });
+});
+
+describe('the owner’s own choice', () => {
+  const braked = async () => {
+    const w = await play([top(), approved('F2')]);
+    w.ferrets.live.delete('lead');
+    w.ferrets.ends.set('lead', 'stopped');
+    w.causes.set('lead', { kind: 'read', causes: [{ at: OLD, act: 'stop', actor: { kind: 'owner' } }] });
+    await w.planner.tick();
+    expect(w.seen.about).toEqual(['lead']);
+    return w;
+  };
+
+  test('Go on: the same ferret runs again, then the rounds; the same answer twice is one', async () => {
+    const w = await braked();
+    expect(await w.pick('go-on')).toBe('open');
+    expect(await w.pick('go-on')).toBe('answered');
+    const { history } = (await stored(w.rig, 'F2')) as Task;
+    expect(history.filter(each => each.type === 'note' && each.actor.kind === 'owner')).toHaveLength(1);
+    await w.planner.tick();
+    await w.planner.tick();
+    expect(w.ferrets.calls.resumes).toEqual(['lead']);
+    expect(w.started()).toEqual(['F2']);
+    expect(w.seen.asked).toHaveLength(1);
+  });
+
+  test('Go on answered in the very moment it was asked is not lost', async () => {
+    const w = await play([top(), approved('F2')]);
+    w.ferrets.live.delete('lead');
+    w.ferrets.ends.set('lead', 'stopped');
+    w.causes.set('lead', { kind: 'read', causes: [{ at: OLD, act: 'stop', actor: { kind: 'owner' } }] });
+    w.set.onAsk = async () => void (await w.pick('go-on'));
+    for (let tick = 0; tick < 3; tick += 1) await w.planner.tick();
+    expect(w.ferrets.calls.resumes).toEqual(['lead']);
+    expect(w.started()).toEqual(['F2']);
+  });
+
+  test('Leave it: nothing starts, the task says so, and only a new version can', async () => {
+    const w = await braked();
+    await w.pick('leave');
+    w.ferrets.live.add('lead');
+    for (let tick = 0; tick < 3; tick += 1) await w.planner.tick();
+    expect(w.started()).toEqual([]);
+    expect(w.ferrets.calls.resumes).toEqual([]);
+    expect(await w.waits('F2')).toContain('you chose to leave it');
+  });
+
+  test('stopped again after "Go on": it is asked about again, under a new name', async () => {
+    const w = await braked();
+    await w.pick('go-on');
+    w.later(60_000);
+    w.causes.set('lead', { kind: 'read', causes: [{ at: clock.now, act: 'stop', actor: { kind: 'owner' } }] });
+    await w.planner.tick();
+    expect(w.ferrets.calls.resumes).toEqual([]);
+    expect(w.seen.asked).toHaveLength(2);
+    // the old answer moves nothing any more, the new question takes its own
+    expect(await w.pick('leave')).toBe('answered');
+    expect(await w.pick('go-on', 2)).toBe('open');
+  });
+
+  test('an answer for another version, or one nobody asked yet, moves nothing', async () => {
+    const w = await braked();
+    expect(await w.pick('go-on', 1, 2)).toBe('over');
+    expect(await w.pick('go-on', 2)).toBe('over');
+    expect((await stored(w.rig, 'F2'))?.work?.selfStart?.pick).toBeUndefined();
+  });
+
+  test('Try again after five tries: it is tried again, and places and questions still hold', async () => {
+    const w = await play([top(), approved('F2')]);
+    w.set.answer = () => {
+      throw new Error('Loops is off');
+    };
+    for (let tick = 0; tick < 8; tick += 1) {
+      await w.planner.tick();
+      w.later(3_600_000);
+    }
+    expect(w.seen.about).toEqual(['start']);
+    await w.pick('go-on');
+    w.set.answer = () => ({ said: 'started' });
+    w.set.questions.set('F2', 1);
+    await w.planner.tick();
+    expect(w.started()).toHaveLength(5);
+    w.set.questions.set('F2', 0);
+    await w.planner.tick();
+    expect(w.started()).toHaveLength(6);
   });
 });
 

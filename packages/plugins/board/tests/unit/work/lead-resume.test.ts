@@ -81,6 +81,19 @@ describe('a stopped lead of a task whose rounds may start', () => {
     expect(leadResume(lead({ resumed, causes: { kind: 'absent' } }))).toMatchObject({ do: 'ask' });
   });
 
+  test('the owner’s "Go on" answers what was before it, and nothing after it', () => {
+    const before = '2026-12-20T10:00:00.001Z';
+    const same = '2026-12-20T10:00:00.000Z';
+    const stopped = lead({ ended: 'stopped', causes: read(STARTED, OWNER_STOP) });
+    expect(leadResume({ ...stopped, goOn: before })).toEqual({ do: 'resume' });
+    expect(leadResume({ ...stopped, goOn: same })).toMatchObject({ do: 'ask' });
+    expect(leadResume({ ...stopped, goOn: before, loginOut: LOGIN })).toMatchObject({ do: 'wait' });
+    expect(leadResume(lead({ ended: 'stopped', causes: { kind: 'unavailable' }, goOn: before }))).toEqual({
+      do: 'resume',
+    });
+    expect(leadResume(lead({ ended: 'gone', goOn: before }))).toMatchObject({ do: 'ask', gone: true });
+  });
+
   test('a login that is out waits and says why, and is not asked about', () => {
     expect(leadResume(lead({ loginOut: LOGIN }))).toEqual({
       do: 'wait',

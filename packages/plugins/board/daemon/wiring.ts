@@ -72,6 +72,7 @@ import { ownNoteLine } from './lib/board/own-note-line.ts';
 import { workLaneName } from '../contract/index.ts';
 import { prOf } from './lib/board/task-pr.ts';
 import { WorkOutcomes } from './lib/work/work-outcomes.ts';
+import { RoundsPicks } from './lib/work/rounds-choice.ts';
 import { whoGoesOn } from './lib/work/rounds-orders.ts';
 import { StackKeeper } from './lib/work/index.ts';
 import { WorkService } from './lib/work/stage-service.ts';
@@ -426,6 +427,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     asks,
     answerLog,
     specs,
+    picks: new RoundsPicks(workPorts, service),
     askLinks,
     diagnostics,
     nowMs: () => kernel.clock.nowMs(),

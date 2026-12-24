@@ -68,7 +68,9 @@ const LIMITED_OWNER = { kind: 'owner', via: 'limited-device' } as const;
  * the yes still approves the plan, but nothing starts by itself on it. The computer's own key proves nobody (a ferret that leaves its credential out
  * answers as `host` too), so it is recorded as the board's routes record it.
  */
-const ownerOf = (answer: Pick<ApplyingAnswer, 'by' | 'mayStartFerrets'>): Extract<BoardCaller, { kind: 'owner' }> => {
+export const ownerOf = (
+  answer: Pick<ApplyingAnswer, 'by' | 'mayStartFerrets'>,
+): Extract<BoardCaller, { kind: 'owner' }> => {
   if (answer.by === 'host') return { kind: 'owner', via: 'admin-token' };
   return answer.mayStartFerrets === true ? OWNER : LIMITED_OWNER;
 };

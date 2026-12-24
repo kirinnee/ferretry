@@ -7,6 +7,8 @@
  * - `ask`: the owner is asked, in ONE item, because going on would undo what they did, or because it cannot go on: they stopped it by
  *   hand, the Warden braked it, nobody can tell who stopped it, it cannot be resumed, or the one resume did not hold.
  *
+ * The owner's "Go on" answers every stop before it: the ferret is resumed once more, and only a stop after it is asked about.
+ *
  * "Nobody can tell" is read as "the owner did": the record of causes is written before each stop, so a ferret whose record cannot be
  * read, or a stopped one whose record is missing or silent about the stop, may be one the owner ended.
  */
@@ -26,6 +28,8 @@ export interface StoppedLead {
    */
   readonly ended: 'stopped' | 'completed' | 'crashed' | 'closed' | 'signed-out' | 'unknown' | 'gone';
   readonly causes: CausesRead;
+  /** When the owner said "Go on" to this version, if they did: a stop before that is answered by it. */
+  readonly goOn?: string | undefined;
   /** Why its login cannot run a ferret now (out of quota, signed out), or nothing when it can. */
   readonly loginOut?: string | undefined;
 }
@@ -33,7 +37,8 @@ export interface StoppedLead {
 export type LeadResume =
   | { readonly do: 'resume' }
   | { readonly do: 'wait'; readonly why: string }
-  | { readonly do: 'ask'; readonly why: string };
+  /** `gone`: there is nobody left to start again. */
+  | { readonly do: 'ask'; readonly why: string; readonly gone?: true };
 
 const ask = (why: string): { readonly do: 'ask'; readonly why: string } => ({ do: 'ask', why });
 
@@ -73,8 +78,13 @@ export const endedAs = (cause: FerretEndCause['kind'] | undefined): StoppedLead[
 const CLOSED = 'its ferret was closed in its own terminal, maybe by you, so it needs your word';
 const UNKNOWN = 'its ferret was stopped and it is not known by whom, so it needs your word';
 
+/** Whether the owner's "Go on" came after everything the record knows: then nothing it says is undone by a resume. */
+const answered = ({ goOn, causes }: StoppedLead): boolean =>
+  goOn !== undefined && (causes.kind !== 'read' || causes.causes.every(each => Date.parse(each.at) < Date.parse(goOn)));
+
 /** Why the owner is asked about the way it stopped, or `undefined` when a resume undoes nothing. */
 const braked = (lead: StoppedLead): string | undefined => {
+  if (answered(lead)) return undefined;
   // A record that cannot be read may hold a stop by the owner. None at all holds no stop: then how it ended says it.
   if (lead.causes.kind !== 'read' && lead.causes.kind !== 'absent') return UNKNOWN;
   const last = lead.causes.kind === 'read' ? lead.causes.causes.at(-1) : undefined;
@@ -110,7 +120,7 @@ const cameBack = ({ version, resumed, causes }: StoppedLead): boolean =>
     causes.causes.some(each => each.act !== 'stop' && !(Date.parse(each.at) < Date.parse(resumed.at))));
 
 export const leadResume = (lead: StoppedLead): LeadResume => {
-  if (lead.ended === 'gone') return ask('its ferret is gone and cannot go on');
+  if (lead.ended === 'gone') return { ...ask('its ferret is gone and cannot go on'), gone: true };
   const brake = braked(lead);
   if (brake !== undefined) return ask(brake);
   if (cameBack(lead))

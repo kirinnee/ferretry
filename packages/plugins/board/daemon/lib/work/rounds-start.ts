@@ -11,6 +11,7 @@
  *   by another one by itself. Only a new version with a yes is.
  * - Nothing it waits for is open: no other task, no block, and its deadline is not over. The scheduler judges this for the plan; here it is
  *   read again for an order that is already out.
+ * - The owner did not pick "Leave it" for this version when its rounds did not start.
  * - No question about the task is open. Questions that cannot be read are not "none": the task waits.
  * - Its lead runs. One that stopped is `lead-resume.ts`'s to judge: this rule is read again once it runs.
  * - The lead may hold the task; a helper that holds it is at work on it, and is left alone.
@@ -93,6 +94,8 @@ export const roundsStart = (task: WorkTask, facts: RoundsStartFacts): RoundsStar
   if (saysRepeats(markdown)) return no('it repeats: each run gets its own task');
   if (work.selfStart?.ran === yes.version || facts.run === 'had')
     return no(`version ${String(yes.version)} of its plan already had its rounds; a new version can start again`);
+  if (work.selfStart?.pick?.version === yes.version && work.selfStart.pick.said === 'leave')
+    return no('you chose to leave it: a new version of its plan can start again');
   if (facts.run === 'unknown') return no('whether it already had rounds could not be read');
   if (facts.waitsFor !== undefined) return no(facts.waitsFor);
   if (facts.questions === 'unknown') return no('its open questions could not be read');

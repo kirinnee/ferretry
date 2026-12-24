@@ -112,6 +112,14 @@ describe('may the rounds of a task start by themselves', () => {
     expect(why(task(), { run: 'had' })).toContain('already had its rounds');
   });
 
+  test('the owner’s "Leave it" holds for its version only, and "Go on" holds nothing back', () => {
+    const pick = (version: number, said: 'leave' | 'go-on') =>
+      task({ work: { selfStart: { pick: { version, nth: 1, said, at: NOW as never } } } });
+    expect(why(pick(2, 'leave'))).toContain('you chose to leave it');
+    expect(why(pick(1, 'leave'))).toBe('starts version 2');
+    expect(why(pick(2, 'go-on'))).toBe('starts version 2');
+  });
+
   test('an open question holds it back, and what could not be read is never taken as nothing', () => {
     expect(why(task(), { waitsFor: 'a block on it is still open' })).toBe('a block on it is still open');
     expect(why(task(), { questions: 1 })).toBe('a question about it is open');

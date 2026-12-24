@@ -21,7 +21,14 @@ import { isOpen } from './intent.ts';
 import { type LeadResume, resumeRefused } from './lead-resume.ts';
 import type { RoundsLook } from './rounds-plan.ts';
 import { limitedYes, ownersYes, roundsKeyOf, roundsStart } from './rounds-start.ts';
-import { afterBegin, lookLater, type RoundsStep, roundsStep, type SettledStep } from './rounds-step.ts';
+import {
+  afterBegin,
+  type AskedAbout,
+  lookLater,
+  type RoundsStep,
+  roundsStep,
+  type SettledStep,
+} from './rounds-step.ts';
 import { isWorkTask, type WorkTask } from './to-scheduler.ts';
 
 /**
@@ -79,7 +86,7 @@ export interface RoundsOrdersPorts {
   ) => Promise<{ readonly code: string; readonly reason: string } | undefined>;
   readonly loginOut: (lead: string) => Promise<string | undefined>;
   /** Asks the owner, once for each task and version however often it is asked. */
-  readonly ask: (task: WorkTask, version: number, why: string) => Promise<void>;
+  readonly ask: (task: WorkTask, version: number, why: string, about: AskedAbout) => Promise<void>;
   /** The rounds run: the question asked about them, if there was one, is over. */
   readonly answered: (task: WorkTask, version: number) => Promise<void>;
 }
@@ -112,7 +119,7 @@ interface View {
   readonly lead?: RoundsLead;
 }
 
-const NOT_STARTED: SettledStep = { step: 'ask', why: 'its rounds could not be started' };
+const NOT_STARTED: SettledStep = { step: 'ask', why: 'its rounds could not be started', about: 'start' };
 
 const unmarked = (current: WorkTask): WorkTask => {
   const { leadResumed: _unused, ...kept } = current.work.selfStart ?? {};
@@ -245,7 +252,7 @@ export class RoundsOrders {
     if (refused === undefined) return 'resumed';
     const means = resumeRefused(refused, await this.ports.loginOut(lead));
     if (means.do !== 'wait')
-      return await this.settle(task, version, { step: 'ask', why: means.why, lead: true }, hands);
+      return await this.settle(task, version, { step: 'ask', why: means.why, about: 'lead' }, hands);
     // It never ran, so the one resume of this yes is still there.
     return await this.settle(task, version, lookLater(means.why, this.ports.now()), hands, unmarked);
   }
@@ -277,16 +284,17 @@ export class RoundsOrders {
       case 'ask':
         // The question first: an order that closed without one would wait for nobody. One that cannot be asked now is asked at the next look.
         try {
-          await this.ports.ask(task, version, step.why);
+          await this.ports.ask(task, version, step.why, step.about);
         } catch (error) {
           const why = `${step.why}, and it could not be put on the agenda: ${wordsOf(error)}`;
           return await this.settle(task, version, lookLater(why, this.ports.now()), hands);
         }
         await hands.close({
           kind: 'refused',
-          code: step.lead === true ? 'rounds-lead' : 'rounds-ask',
+          code: step.about === 'start' ? 'rounds-ask' : 'rounds-lead',
           why: step.why,
-          after: 0,
+          // The owner may answer before this is written: whatever they do after what was read here ends the wait.
+          after: task.history.at(-1)?.seq ?? 0,
         });
         return 'closed';
     }

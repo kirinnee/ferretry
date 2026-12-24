@@ -111,13 +111,24 @@ export class TaskAskLinks implements TaskAskLinkSource {
 
   /**
    * How many open asks a task carries, the agenda items that link it among them; `undefined` when they could not all be read, so nobody
-   * takes a partial read for none.
+   * takes a partial read for none. A read that Asks changed under is made again. `own`: the asks that do not count, looked up only when
+   * there are any at all.
    */
-  async openOn(task: TaskId): Promise<number | undefined> {
-    const [{ mentions, complete }, linked] = [await this.reads(), await this.linkedItems()];
-    if (!complete || linked === undefined) return undefined;
-    const open = [...mentions, ...linked].filter(item => item.notice !== true && item.cardId === task);
-    return new Set(open.map(askKey)).size;
+  async openOn(task: TaskId, own: () => Promise<ReadonlySet<string>>): Promise<number | undefined> {
+    for (let look = 0; look < 3; look += 1) {
+      const { generation } = this;
+      const [{ mentions, complete }, linked] = [await this.reads(), await this.linkedItems()];
+      if (!complete || linked === undefined) return undefined;
+      const open = new Map(
+        [...mentions, ...linked]
+          .filter(item => item.notice !== true && item.cardId === task)
+          .map(item => [askKey(item), item.id] as const),
+      );
+      const except = open.size === 0 ? undefined : await own();
+      if (generation !== this.generation) continue;
+      return [...open.values()].filter(id => except?.has(id) !== true).length;
+    }
+    return undefined;
   }
 
   /** The open agenda items that link tasks, kept until Asks changes like the read below. */

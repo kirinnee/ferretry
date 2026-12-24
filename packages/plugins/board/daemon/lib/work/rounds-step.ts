@@ -37,6 +37,9 @@ export interface RoundsFacts {
   readonly lead: 'running' | LeadResume;
 }
 
+/** What the owner is asked about: the lead (one that runs again answers it), a lead that is gone, or the start itself. */
+export type AskedAbout = 'lead' | 'gone' | 'start';
+
 export type RoundsStep =
   /** Write down that this version had its rounds, and close the order. */
   | { readonly step: 'record' }
@@ -48,8 +51,8 @@ export type RoundsStep =
   | { readonly step: 'cancel'; readonly why: string }
   /** Close the order until `until`: it takes no place meanwhile. */
   | { readonly step: 'later'; readonly until: number; readonly why: string }
-  /** Close the order and ask the owner, in one item. `lead`: it is about the lead alone, so a lead that runs again answers it. */
-  | { readonly step: 'ask'; readonly why: string; readonly lead?: true };
+  /** Close the order and ask the owner, in one item. */
+  | { readonly step: 'ask'; readonly why: string; readonly about: AskedAbout };
 
 /** A step that is only written down: it starts and resumes nobody. */
 export type SettledStep = Exclude<RoundsStep, { readonly step: 'begin' | 'resume' }>;
@@ -69,7 +72,7 @@ export const roundsStep = (facts: RoundsFacts): RoundsStep => {
     case 'wait':
       return lookLater(facts.lead.why, facts.now);
     case 'ask':
-      return { step: 'ask', why: facts.lead.why, lead: true };
+      return { step: 'ask', why: facts.lead.why, about: facts.lead.gone === true ? 'gone' : 'lead' };
   }
 };
 
@@ -84,6 +87,6 @@ export const afterBegin = (answer: RoundsAnswer, now: number): SettledStep => {
       return { step: 'later', until: now + LOOK_AGAIN_MS, why: answer.why };
     case 'needs-yes':
     case 'refused':
-      return { step: 'ask', why: answer.why };
+      return { step: 'ask', why: answer.why, about: 'start' };
   }
 };

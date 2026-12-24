@@ -1754,7 +1754,11 @@ effect is one order to the round runner (Loops, through `board.work-dispatch`'s 
   never starts again: a new version with a yes does, or a person. A run that is there is written down as `work.selfStart.ran`.
 - **Not now.** An answer with a time closes the order until then, so a waiting task holds no place; what cannot be read closes it the same way. An order that is out is judged again from the start right before it acts,
   and ends when the task wants it no more or the switch went off. An answer that needs the owner raises ONE question.
-- **A stopped lead** (`lead-resume.ts`) is resumed, the same ferret, once for each yes, when it finished (`fy signal done`), crashed, or another ferret, the daemon or a restart ended it: the
+- **The question is a choice** (`lib/work/rounds-choice.ts`, `rounds-answers.ts`). "Go on" (or "Try again") ends the wait and the planner looks at the
+  task as at any other; "Leave it" holds for this version of the plan. "Go on" starts ferrets, so it counts only from a device that may, and never with the
+  computer's own key. The questions of a version are numbered: an answer that arrives twice counts once. A ferret that is gone cannot go on: that item
+  only says so ("Got it"), and the task keeps saying why it waits. The board's own question does not hold the rounds back.
+- **A stopped lead** (`lead-resume.ts`) is resumed, the same ferret, once for each yes (and once more for each "Go on"), when it finished (`fy signal done`), crashed, or another ferret, the daemon or a restart ended it: the
   ordinary case, and nobody is asked. Out of its
   login's budget or signed out: it waits. Stopped by the owner, by the Warden or by nobody knows whom, left in its own terminal, or not resumable: ONE question, never a new ferret.
 

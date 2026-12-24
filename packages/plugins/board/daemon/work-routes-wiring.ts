@@ -46,6 +46,7 @@ export const buildWorkReadings = (input: {
   const { ctx, world, config } = input;
   const { kernel } = ctx;
   const defs = { config };
+  const roundsAsks = new RoundsAsks(ctx.needs.asks);
   const planner = workPlanner(
     {
       kernel,
@@ -77,8 +78,9 @@ export const buildWorkReadings = (input: {
       takers: () => ctx.hooks.contributions(WorkDispatch).map(contribution => contribution.item),
       rounds: {
         switched: new RoundsSwitch(kernel.state, input.roundsSwitch, { warn: message => kernel.log.warn(message) }),
-        asks: new RoundsAsks(ctx.needs.asks),
-        questions: async task => await world.askLinks.openOn(task),
+        asks: roundsAsks,
+        questions: async task =>
+          await world.askLinks.openOn(task.id, async () => await roundsAsks.open(task, task.work?.spec?.version ?? 0)),
         paused: login =>
           ctx.uses.usage
             .current()
