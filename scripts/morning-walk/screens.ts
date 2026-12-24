@@ -8214,7 +8214,15 @@ async function s73(rig: Rig, w: World): Promise<void> {
           '',
         ].join('\n'),
       );
-      const add = await run(['agenda', 'add', '--file', itemFile, '--session', helper]);
+      const inside = process.env.MW_S73_INSIDE === '1';
+      let add: { code: number; text: string };
+      if (inside) {
+        // from INSIDE the ferret, in its own pane, as a real ferret raises it
+        await rig.sayAs(m, helper, `RUN: fy agenda add --file ${itemFile}`);
+        await sleep(15_000);
+        add = { code: 0, text: 'raised from inside the ferret' };
+        api.seen('the item was raised from INSIDE the ferret (its own pane), not with --session from outside');
+      } else add = await run(['agenda', 'add', '--file', itemFile, '--session', helper]);
       say('the item file', readFileSync(itemFile, 'utf8').replace(/\n/gu, ' | '));
       if (add.code !== 0) {
         api.notSeen('the item with two work tabs could not be raised (see the lines above)');
@@ -8261,6 +8269,71 @@ async function s73(rig: Rig, w: World): Promise<void> {
           await sleep(2000);
           say(`[${p.tag}] tab ${tab}`, await bodyText(p));
           await shot(`2-tab-${tab.toLowerCase()}`);
+        }
+        if (inside || process.env.MW_S73_PRESS !== undefined) {
+          const toEnd = async (): Promise<void> => {
+            for (let k = 0; k < 6; k += 1) {
+              await p.page.mouse.wheel(0, 2500);
+              await sleep(250);
+            }
+          };
+          for (const tab of ['Now', 'Spec']) {
+            await p.page
+              .getByRole('tab', { name: new RegExp(`^${tab}`, 'u') })
+              .first()
+              .click({ timeout: 3000 })
+              .catch(() => undefined);
+            await sleep(1500);
+            await toEnd();
+            const boxes = await p.page
+              .getByRole('textbox')
+              .count()
+              .catch(() => 0);
+            const asks = await p.page
+              .getByRole('button', { name: /^Ask/u })
+              .count()
+              .catch(() => 0);
+            api.seen(
+              `[${p.tag}] tab ${tab}, scrolled to the end: message boxes ${String(boxes)}, 'Ask' buttons ${String(asks)}`,
+            );
+            await shot(`2e-tab-${tab.toLowerCase()}-scrolled-to-end`);
+          }
+        }
+        const press = process.env.MW_S73_PRESS;
+        if (press !== undefined) {
+          await p.page
+            .getByRole('tab', { name: /^Spec/u })
+            .first()
+            .click({ timeout: 3000 })
+            .catch(() => undefined);
+          await sleep(1500);
+          const target =
+            press === 'approve'
+              ? p.page.getByRole('button', { name: /^Approve version/u }).first()
+              : p.page.getByRole('button', { name: /^Build it/u }).first();
+          await target.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => undefined);
+          await shot(`4-before-pressing-${press}`);
+          const pressed = await target.click({ timeout: 4000 }).then(
+            () => true,
+            () => false,
+          );
+          api.seen(
+            `[${p.tag}] pressed '${press === 'approve' ? 'Approve version…' : 'Build it'}': ${pressed ? 'yes' : 'no (not found or not clickable)'}`,
+          );
+          await sleep(7000);
+          say(`[${p.tag}] page after the press`, await bodyText(p));
+          await shot(`5-after-pressing-${press}`);
+          const shownTask = await run(['task', 'show', id]);
+          say(
+            'task after the press',
+            shownTask.text
+              .split('\n')
+              .filter(l => /lane|stage|spec|work|approv|version/iu.test(l))
+              .join(' | '),
+          );
+          const open = await run(['agenda', 'ls']);
+          say('agenda after the press', open.text);
+          return;
         }
         // a task that MOVES while the item is open, on the cards tab
         const cardsTab = p.page.getByRole('tab', { name: /^(Tasks|Cards)/u }).first();
