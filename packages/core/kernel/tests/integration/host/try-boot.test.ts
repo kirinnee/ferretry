@@ -62,7 +62,7 @@ describe('a try build (the define compiled in)', () => {
     expect(answer.exit).toBe(78);
     expect(answer.said.join('')).toContain(`its port is ${String(TRY_PORTS[0])}, not ${String(PREVIEW_PORT)}`);
     expect(answer.said.join('')).toContain('FY_PREVIEW_INSTANCE is not 1');
-    expect(answer.said.join('')).toContain('fyd: this is a TEST build');
+    expect(answer.said.join('')).toContain('fyd: this is a PREVIEW build');
   });
 
   test('refuses off a try port', async () => {
