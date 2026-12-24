@@ -112,12 +112,13 @@ no config file at all and cannot do that.
 
 A budget can also be taken away without touching `budget:`, so this is held as a removal too:
 
-- **Deleting a login** is not held, whatever limits `usage.yaml` names for it: the limit stays in `usage.yaml` attached to
-  that id (the meter goes by the stored id), and applies to a login made again with the same id. (It was never held for a
-  `usage.yaml` limit; only a limit written in the login's own file, which nothing measured, used to hold it.)
-- **moving a runtime off a login** (any login: the file judge cannot see which logins have limits, so it fails closed) — its `credential` re-pointed, or its file deleted. A budget
-  counts the spend of the runtimes on its login and stops their ferrets, so a runtime that leaves takes its
-  week of spend and its running ferrets out of the budget's reach.
+- **moving a runtime off a login** (any login: the file judge cannot see which logins have limits, so it fails closed) — its
+  `credential` re-pointed, or its file deleted. A budget counts the spend of the runtimes on its login and stops their ferrets, so a
+  runtime that leaves takes its week of spend and its running ferrets out of the budget's reach.
+
+**Deleting a login** is not held, whatever limits `usage.yaml` names for it: the limit stays in `usage.yaml` attached to that id (the
+meter goes by the stored id), and applies to a login made again with the same id. It was never held for a `usage.yaml` limit; only a
+limit written in the login's own file, which nothing measured, used to hold it.
 
 The owner's own reviewed changes (`fy login rm`, `fy runtime rm`, a runtime's login changed in the app) are
 acknowledged as they are applied and are not asked about again.
