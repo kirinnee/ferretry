@@ -9211,11 +9211,15 @@ async function s92(rig: Rig, w: World): Promise<void> {
         const name = p.page
           .locator('input[type="password"]')
           .first()
-          .locator('xpath=preceding::input[@type="text"][1]');
+          .locator('xpath=preceding::input[not(@type) or @type="text"][1]');
         const value = p.page.locator('input[type="password"]').first();
         await name.fill('WALK_SCENE_A').catch(() => undefined);
         await value.fill('walk-made-up-value-1').catch(() => undefined);
         await press(/^save$/i, 'Save');
+        say('secrets after Save', content(await bodyText(p)).slice(-700));
+        api.seen(
+          `secret rows now: ${flat((await p.page.getByRole('button', { name: /^(Replace|Delete) /i }).evaluateAll(els => els.map(e => e.getAttribute('aria-label') ?? ''))).join(' | '))}`,
+        );
         const listed = await rig.fy(m, ['secret', 'list']);
         row(
           '57',
@@ -9224,8 +9228,9 @@ async function s92(rig: Rig, w: World): Promise<void> {
         api.picture(await rig.shot(p, 'S92-secret-saved-w1280'));
         await press(/replace walk_scene_a/i, 'Replace WALK_SCENE_A');
         const nameNow = await p.page
-          .locator('input[type="text"]')
+          .locator('input[type="password"]')
           .first()
+          .locator('xpath=preceding::input[not(@type) or @type="text"][1]')
           .inputValue()
           .catch(() => '?');
         row('59', `pressed "Replace WALK_SCENE_A": the name box now holds "${nameNow}"`);
@@ -9343,6 +9348,15 @@ async function s92(rig: Rig, w: World): Promise<void> {
           await sleep(2500);
           say('after Set as default', content(await bodyText(p)));
           const undo = p.page.getByRole('button', { name: /undo/i }).first();
+          const saveDef = p.page.getByRole('button', { name: /save default runtime/i }).first();
+          if ((await saveDef.count()) > 0) {
+            await saveDef.click({ timeout: 5000 }).catch(() => undefined);
+            await sleep(3000);
+            row(
+              '36',
+              `pressed "Make default" then "Save default runtime": ${content(await bodyText(p)).slice(content(await bodyText(p)).indexOf('DEFAULT FOR NEW'), content(await bodyText(p)).indexOf('DEFAULT FOR NEW') + 200)}`,
+            );
+          }
           row('36', `pressed "Set as default": Undo button ${(await undo.count()) > 0 ? 'there' : 'not found'}`);
           if ((await undo.count()) > 0) {
             await undo.click({ timeout: 4000 }).catch(() => undefined);
