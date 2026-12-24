@@ -218,6 +218,7 @@ describe('boot (§7.6)', () => {
     expect(host.trace).toEqual([
       'home',
       'lock',
+      'copy',
       'identity',
       'config',
       'check',
