@@ -8,7 +8,7 @@ import { interact, type Mounted, mount } from '@ferretry/app/testing';
 import { askedSettings } from '../../../../app/setting-cards/card-lines.ts';
 import { KeptChanges } from '../../../../app/setting-cards/kept-changes.ts';
 import { SettingCard } from '../../../../app/setting-cards/setting-card.tsx';
-import { type HeldSetting, held, MENU, MODE, QUIET, ran } from './card-kit.ts';
+import { DENSITY, type HeldSetting, held, MENU, MODE, QUIET, ran } from './card-kit.ts';
 
 const NOW = Date.parse('2026-12-23T23:00:00.000Z');
 const mounted: Mounted[] = [];
@@ -211,6 +211,54 @@ describe('On all my devices', () => {
     const alert = view.container.querySelector('[role="alert"]')?.textContent ?? '';
     expect(alert).toContain('may not have been kept');
     expect(alert).not.toContain('Nothing was changed');
+  });
+
+  test('a lost answer on the second line still names the first line, which stays changed and could not be put back', async () => {
+    const { setting: first } = menu('side', { refuseUndo: 'This machine did not answer.' });
+    const second = held(DENSITY, 'comfortable', {
+      everywhere: {
+        available: () => true,
+        write: async () => {
+          throw Object.assign(new Error('It may not have been kept: look in Settings.'), { maybeKept: true });
+        },
+        undo: async () => undefined,
+      },
+    });
+    const { press, view } = await draw('layout.menu=bottom layout.density=compact', [first, second]);
+    await press('On all my devices');
+    const alert = view.container.querySelector('[role="alert"]')?.textContent ?? '';
+    expect(alert).toContain('Look at Where the menu is in Settings');
+    expect(alert).toContain('may not have been kept');
+    expect(alert).not.toContain('Nothing was changed');
+  });
+
+  test('the keyboard stays where somebody is typing outside the card while the machine answers', async () => {
+    let answer: (() => void) | undefined;
+    const { setting } = menu('side', {}, {
+      everywhere: {
+        available: () => true,
+        write: () =>
+          new Promise<string>(resolve => {
+            answer = () => resolve('was-side');
+          }),
+        undo: async () => undefined,
+      },
+    });
+    const { press, button } = await draw('layout.menu bottom', [setting]);
+    const typing = document.createElement('input');
+    document.body.append(typing);
+    try {
+      await press('On all my devices');
+      typing.focus();
+      await interact(async () => {
+        answer?.();
+        await new Promise(resolve => setTimeout(resolve, 0));
+      });
+      expect(button('Undo')).toBeDefined();
+      expect(document.activeElement).toBe(typing);
+    } finally {
+      typing.remove();
+    }
   });
 
   test('a refusal by the machine is a sentence on the card; nothing is kept and nothing changed', async () => {
