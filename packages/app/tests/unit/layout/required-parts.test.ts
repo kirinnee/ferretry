@@ -79,12 +79,13 @@ describe('the two files that used to hide what must be seen', () => {
   const noCards = mine({ 'conversation.above-composer': [] });
   const noNeeds = mine({ 'home.needs': [] });
 
-  test('an empty list above the composer still draws the permission prompt, the questions and the agenda line, not the optional ones', () => {
+  test('an empty list above the composer still draws the permission prompt, the sign-in, the questions and the agenda line, not the optional ones', () => {
     const above = drawn(noCards, 'conversation.above-composer');
     expect(above).toEqual(
       expect.arrayContaining([
         'claude-code.permission-request',
         'claude-code.harness-dialog',
+        'logins.ferret-sign-in',
         'asks.ferret-asks',
         'agenda.ferret-agenda-line',
       ]),
@@ -120,7 +121,13 @@ describe('the two files that used to hide what must be seen', () => {
 
   test('a layout that lists every required part says nothing', () => {
     const whole = mine({
-      'conversation.above-composer': ['permission-request', 'harness-dialog', 'ferret-asks', 'ferret-agenda-line'],
+      'conversation.above-composer': [
+        'permission-request',
+        'harness-dialog',
+        'ferret-sign-in',
+        'ferret-asks',
+        'ferret-agenda-line',
+      ],
       'home.needs': [...new Set(declared('home.needs').map(panel => panel.id))],
     });
     expect(planFrame(resolveLayout(whole, 'wide'), views).notes).toEqual([]);
