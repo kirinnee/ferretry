@@ -75,6 +75,9 @@ class SendFerrets extends FakeFerrets {
   readonly authors: (FerretTurnAuthor | undefined)[] = [];
   readonly files: { readonly sendId: string; readonly payload: string }[] = [];
   markersCleared = 0;
+  /** Every file the harness was handed, and whether writing one fails (a transient disk error). */
+  readonly handed: { readonly name: string; readonly folder: string | undefined; readonly bytes: Uint8Array }[] = [];
+  writeFiles: 'ok' | 'failing' = 'ok';
   busy = false;
   typing = false;
   /** The person's own unsent words the composer holds: every typing is refused around them (409 `composer_occupied`). */
@@ -150,6 +153,11 @@ class SendFerrets extends FakeFerrets {
       queue: async (text, options) => {
         this.queued.push({ text, options });
         return ok('held' as const);
+      },
+      deliverFiles: async files => {
+        if (this.writeFiles === 'failing') throw new Error('the disk is busy');
+        for (const file of files) this.handed.push({ name: file.name, folder: file.folder, bytes: file.contents });
+        return files.map(file => `/state/attachments/${file.folder}/${file.name}`);
       },
       interrupt: async () => ok({ pressed: true, working: false }),
       observe: async () =>
@@ -1596,6 +1604,85 @@ describe('ask.delivery:ferret answers an agenda ask through this same send path'
     expect(ferrets.typed).toEqual(['yes, go']);
     expect(await hook.composer('f1')).toBe('empty');
     await host.stop();
+  });
+
+  describe('an answer that carries files is ONE message with the words and the paths', () => {
+    type FilesHook = {
+      send(ferret: string, message: string, sendId: string, files?: { id: string; name: string }[]): Promise<void>;
+      files(ferret: string, ids: string[]): Promise<{ id: string; name: string }[]>;
+    };
+    const upload = async (
+      api: () => {
+        addAttachment: (
+          f: typeof F1,
+          u: { filename: string; mime: string; base64: string },
+        ) => Promise<{ ok: boolean; value?: { id: string } }>;
+      },
+      name: string,
+      text: string,
+    ) => {
+      const made = await api().addAttachment(F1, {
+        filename: name,
+        mime: 'image/png',
+        base64: Buffer.from(text).toString('base64'),
+      });
+      if (!made.ok) throw new Error('upload refused');
+      if (!made.ok || made.value === undefined) throw new Error('upload refused');
+      return made.value.id;
+    };
+
+    test('the ferret gets ONE message: the words, then the path of each file, and the bytes are the owner’s; a repeat of the same id adds nothing', async () => {
+      const { host, ferrets, api, built } = await conversation();
+      const hook = delivery(built) as unknown as FilesHook;
+      const id = await upload(api, 'shot.png', 'PICTURE-BYTES');
+      expect(await hook.files('f1', [id, 'att_missing'])).toEqual([{ id, name: 'shot.png' }]);
+      await hook.send('f1', 'yes, go', 'ask-files-1', [{ id, name: 'shot.png' }]);
+      await hook.send('f1', 'yes, go', 'ask-files-1', [{ id, name: 'shot.png' }]);
+      expect(ferrets.typed).toHaveLength(1);
+      expect(ferrets.typed[0]).toContain('yes, go');
+      expect(ferrets.typed[0]).toContain(`/state/attachments/${id}/shot.png`);
+      expect(ferrets.handed).toHaveLength(1);
+      expect(new TextDecoder().decode(ferrets.handed[0]?.bytes)).toBe('PICTURE-BYTES');
+      await host.stop();
+    });
+
+    test('a file proven gone never holds the answer back: ONE message, the good file attached, the gone one named', async () => {
+      const { host, ferrets, api, built } = await conversation();
+      const hook = delivery(built) as unknown as FilesHook;
+      const id = await upload(api, 'good.png', 'GOOD');
+      await hook.send('f1', 'yes, go', 'ask-files-2', [
+        { id, name: 'good.png' },
+        { id: `att_${'f'.repeat(64)}`, name: 'gone.pdf' },
+      ]);
+      expect(ferrets.typed).toHaveLength(1);
+      expect(ferrets.typed[0]).toContain('yes, go');
+      expect(ferrets.typed[0]).toContain('(a file could not be attached: gone.pdf)');
+      expect(ferrets.typed[0]).toContain(`/state/attachments/${id}/good.png`);
+      await host.stop();
+    });
+
+    test('a transient write failure drops NOTHING: no message is typed, nothing is replaced by a sentence, and the retry sends the whole', async () => {
+      const { host, ferrets, api, built } = await conversation();
+      const hook = delivery(built) as unknown as FilesHook;
+      const id = await upload(api, 'shot.png', 'BYTES');
+      ferrets.writeFiles = 'failing';
+      await expect(hook.send('f1', 'yes', 'ask-files-3', [{ id, name: 'shot.png' }])).rejects.toThrow();
+      expect(ferrets.typed).toEqual([]);
+      ferrets.writeFiles = 'ok';
+      await hook.send('f1', 'yes', 'ask-files-3', [{ id, name: 'shot.png' }]);
+      expect(ferrets.typed).toHaveLength(1);
+      expect(ferrets.typed[0]).not.toContain('could not be attached');
+      expect(ferrets.typed[0]).toContain('shot.png');
+      await host.stop();
+    });
+
+    test('a row with no files goes out exactly as today', async () => {
+      const { host, ferrets, built } = await conversation();
+      const hook = delivery(built) as unknown as FilesHook;
+      await hook.send('f1', 'plain', 'ask-files-4');
+      expect(ferrets.typed).toEqual(['plain']);
+      await host.stop();
+    });
   });
 
   test('a receipt is pending while nothing is recorded or the send is still on its way, and delivered on proof', async () => {

@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { AnswerInputSchema, type RaiseInput } from '../../../../contract/v2/index.ts';
 import { failure } from '../../../../contract/testing/v2.ts';
+import { sameReply } from '../../../../daemon/lib/agenda-answers.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 
 const A = `att_${'a'.repeat(64)}`;
@@ -135,6 +136,14 @@ describe('an answer that carries files', () => {
     const rows = await queued(rig);
     expect(rows).toHaveLength(1);
     expect(rows[0]?.files).toEqual([{ id: A, name: 'a.png' }]);
+  });
+
+  test('the same words with OTHER files are another answer; the same files in another order are the same one', () => {
+    const base = { effect: 'choose' as const, choice: 'Blue', text: 'words' };
+    expect(sameReply(base, { ...base, attachmentIds: [A] })).toBe(false);
+    expect(sameReply({ ...base, attachmentIds: [A] }, { ...base, attachmentIds: [B] })).toBe(false);
+    expect(sameReply({ ...base, attachmentIds: [A, B] }, { ...base, attachmentIds: [B, A] })).toBe(true);
+    expect(sameReply(base, { ...base })).toBe(true);
   });
 
   test('an answer stored by today’s version (no files at all) still opens and carries none', () => {
