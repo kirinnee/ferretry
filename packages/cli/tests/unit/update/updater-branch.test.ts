@@ -202,6 +202,8 @@ function fakeNix(host: FakeHost, versions: Record<string, string>, form: Form = 
           host.versions.set(PROFILE_DAEMON, versionOf(rev));
           host.installedBuild = times[rev];
           host.installedProgram = programOfRev(rev);
+          // What the launched path leads through follows the profile: the next update reads the new chain.
+          host.launched = [programOfRev(rev), bundleOf(rev)];
           state.pendingConcurrent = state.concurrent;
         }
         if (state.foreign) {
@@ -222,6 +224,7 @@ function fakeNix(host: FakeHost, versions: Record<string, string>, form: Form = 
           host.versions.set(PROFILE_DAEMON, versionOf(lockedRevision(element.url, form) ?? OLD));
           host.installedBuild = times[lockedRevision(element.url, form) ?? OLD];
           host.installedProgram = programOfRev(lockedRevision(element.url, form) ?? OLD);
+          host.launched = [host.installedProgram, bundleOf(lockedRevision(element.url, form) ?? OLD)];
         }
         state.generation = target;
         return ok('');
