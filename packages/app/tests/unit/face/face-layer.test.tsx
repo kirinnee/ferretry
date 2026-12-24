@@ -63,6 +63,9 @@ function FrameDouble(props: FaceFrameProps) {
 }
 
 let feedNow: unknown;
+// Every ferret quiet (nothing asks): the chat opens in the hole. The fixture's second ferret asks, for the tests of the asking chat.
+const calm = (): void =>
+  (feedNow as { ferrets(rows: readonly FaceFeedFerret[]): void }).ferrets(FERRETS.map(row => ({ ...row, state: 'working' as const })));
 const feedPanel = ({ feed }: PanelProps & { readonly feed?: unknown }) => {
   useEffect(() => {
     if (!isFaceFeed(feed)) return;
@@ -221,6 +224,7 @@ describe('our real chat in the hole', () => {
   test("is laid at the hole's box, outside the frame, for the REAL ferret", async () => {
     lookStore.choose(FACE);
     const page = await open();
+    await interact(calm);
     await pass(300);
     await interact(() => frame().onParts?.(parts(2)));
     await pass(300);
@@ -306,6 +310,7 @@ describe('our real chat in the hole', () => {
   test('after a message was SENT (the box emptied with no input event) a tap on another ferret opens it', async () => {
     lookStore.choose(FACE);
     const page = await open();
+    await interact(calm);
     await interact(() => frame().onParts?.(parts(1)));
     await pass(FOLLOW);
     const box = must(page.querySelector<HTMLTextAreaElement>('[data-testid="box"]'), 'the message box');
@@ -327,6 +332,7 @@ describe('our real chat in the hole', () => {
   test('a voice mode or an answered question that leaves the page frees the chat', async () => {
     lookStore.choose(FACE);
     const page = await open();
+    await interact(calm);
     await interact(() => frame().onParts?.(parts(1)));
     await pass(FOLLOW);
     for (const html of ['<div data-voice-mode-controls=""><span data-voice-phase="listening"></span></div>', '<section class="fy-question-form" data-fy-busy=""></section>']) {
@@ -657,6 +663,7 @@ describe('something real asks', () => {
   test('a face that hides the chat name by writing a name of its own changes nothing in OUR line', async () => {
     lookStore.choose(FACE);
     const page = await open();
+    await interact(calm);
     await interact(() => frame().onParts?.(parts(2)));
     expect(chatBox(page).firstElementChild?.textContent).toBe('second');
   });
@@ -713,7 +720,7 @@ describe('something real asks', () => {
     expect(inertNow(page)).toBe(true);
     await pass(ARM_MS + 100);
     expect(inertNow(page)).toBe(false);
-    expect(document.querySelector('.fy-body')?.closest('[inert]') ?? document.querySelector('[inert] .fy-body')).not.toBeNull();
+    expect(page.querySelector('.fy-body')?.closest('[inert]')).not.toBeNull();
     // Answered: the face comes back with the wait.
     await interact(() => (feedNow as { ferrets(rows: readonly FaceFeedFerret[]): void }).ferrets(FERRETS.map(row => ({ ...row, state: 'working' as const }))));
     await pass(200);

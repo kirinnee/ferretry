@@ -120,6 +120,7 @@ export function undoFace(): void {
 }
 
 let started: ReturnType<LookStore['decideStart']> | undefined;
+const LOADED_AT_LOOK = globalThis.location?.pathname === '/look';
 
 /**
  * What this page opened in, decided ONCE per page (a second call, a re-render or React's double render gets the same answer and
@@ -127,7 +128,8 @@ let started: ReturnType<LookStore['decideStart']> | undefined;
  */
 export function startOfPage(pathname: string): ReturnType<LookStore['decideStart']> {
   if (started !== undefined) return started;
-  started = lookStore.decideStart(pathname);
+  // `/look` is the way back and must always work: the address the page was LOADED at counts, also when the router has already moved on.
+  started = lookStore.decideStart(LOADED_AT_LOOK ? '/look' : pathname);
   if (started.mode === 'normal' && started.note !== undefined && started.note !== 'address') {
     notice = { kind: 'start', note: started.note };
   }

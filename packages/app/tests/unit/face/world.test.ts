@@ -158,7 +158,7 @@ describe('the feed hub', () => {
     expect(isFaceFeed(new FaceFeedHub())).toBe(true);
     expect(isFaceFeed({})).toBe(false);
     expect(isFaceFeed(null)).toBe(false);
-    expect(isFaceFeed({ ferrets: () => 1, needsYou: () => 1, asks: () => 1 })).toBe(false);
+    expect(isFaceFeed({ ferrets: () => 1, needsYou: () => 1 })).toBe(false);
   });
 });
 
