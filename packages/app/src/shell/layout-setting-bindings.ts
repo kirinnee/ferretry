@@ -244,7 +244,9 @@ export function layoutBindings(ports: LayoutPorts): Readonly<Record<string, Sett
       restore: text => {
         const mark = markOf(text);
         layouts.restore(mark.path, mark.device ?? undefined);
-        if (mark.beside !== undefined) layouts.restore(mark.beside.path, mark.beside.device ?? undefined);
+        // The phone's key goes back only while it still holds what the press wrote: a phone value chosen later is the person's own.
+        if (mark.beside !== undefined && layouts.valueAt(mark.beside.path) === mark.beside.value)
+          layouts.restore(mark.beside.path, mark.beside.device ?? undefined);
       },
       // The setting at the width it was pressed at, not at this one: Undo stays after a window is turned between.
       readAt: text => spec.valueOf(inForce(), viewportOf(markOf(text).path)),
@@ -300,14 +302,14 @@ export function layoutBindings(ports: LayoutPorts): Readonly<Record<string, Sett
             throw new Error('This device chose its own since, so nothing was put back.');
           const file = await readLayoutFile(shared.kernel);
           // The check and the write are one step: the file just read, with its revision, is what both look at.
-          if (
-            overrideIn(file.text, mark.path) !== spec.toLayout(value) ||
-            (mark.beside !== undefined && overrideIn(file.text, mark.beside.path) !== mark.beside.value)
-          )
+          if (overrideIn(file.text, mark.path) !== spec.toLayout(value))
             throw new Error('Another device changed it since, so nothing was put back.');
           const wide = withOverride(file.text, mark.path, mark.shared ?? undefined);
+          // The phone's key goes back only while it still holds what the press wrote; a later phone choice stays.
           const back =
-            mark.beside === undefined ? wide : withOverride(wide, mark.beside.path, mark.beside.shared ?? undefined);
+            mark.beside !== undefined && overrideIn(file.text, mark.beside.path) === mark.beside.value
+              ? withOverride(wide, mark.beside.path, mark.beside.shared ?? undefined)
+              : wide;
           await writeLayoutFile(shared.kernel, file, back);
           layouts.restore(mark.path, mark.device ?? undefined);
           await shared.refresh().catch(() => undefined);

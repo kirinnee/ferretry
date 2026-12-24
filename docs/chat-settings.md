@@ -46,7 +46,9 @@ The settings: `voice.speed`, `voice.voice`, `voice.read-aloud`, `voice.read-butt
 - **A press at a wide width leaves the phones as they are.** Neither built-in layout has a phone part, so a phone with no key of
   its own follows the wide key. A wide press therefore writes the phone's key beside it (`phone.nav.side`, `phone.density`) with the
   value a phone shows today, unless the phone already has its own (this device's, or the layout's); it is the same function for the
-  press on one device and for "On all my devices", and Undo takes both away. A press at a phone width never touches the wide key.
+  press on one device and for "On all my devices", and Undo takes both away. Undo takes the phone's key away only while it still
+  holds the value the press wrote: a phone value the person chose afterwards stays, and the wide key still goes back. A press at a
+  phone width never touches the wide key.
 - **Undo removes a key that was not there.** A device that follows the machine has no key; the box keeps a note of what the
   key held (`mark`) and `DeviceLayoutStore.restore` puts exactly that back, removing the key and an object it leaves empty.
 - **"On all my devices"** is a second press on the box, offered only when every line of it can be kept there and the machine's
