@@ -52,7 +52,7 @@ const audit = (): string[] => {
       if (!WORDS.test(name) && FOREIGN.test(value)) wrong.add(`value of ${name}: ${value.slice(0, 80)}`);
     }
   }
-  if (document.body.children.length !== 2 || document.head.children.length > 4) wrong.add('something beside the root');
+  if (document.body.children.length !== 2 || document.head.children.length > 5) wrong.add('something beside the root');
   for (const sheet of [...document.adoptedStyleSheets, ...document.styleSheets]) auditRules(sheet.cssRules, wrong);
   for (const entry of performance.getEntriesByType('resource')) wrong.add(`loaded ${entry.name.slice(0, 80)}`);
   if (document.activeElement !== null && document.activeElement !== document.body && !document.hasFocus())

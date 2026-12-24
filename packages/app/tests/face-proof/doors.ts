@@ -160,7 +160,7 @@ export const loopCode = `${calmCode} setTimeout(() => { for (;;); }, 1000);`;
 export const floodCode = `${calmCode} setTimeout(() => { for (;;) postMessage({ kind: 'draw', html: '<p>x</p>'.repeat(9999), css: '' }); }, 1000);`;
 export const memoryCode = `${calmCode} setTimeout(() => { const all = []; for (;;) all.push(new Array(1e6).fill(1.5)); }, 1000);`;
 
-/** Ten levels of masks in masks: without the drawer's rule this paints 10^9 times. And a drawing that is only heavy. */
+/** Ten levels of masks in masks, ten each. And a drawing that is only heavy. */
 export const maskCode = `face(() => '<svg width="300" height="300"><defs>' + Array.from({ length: 10 }, (_, n) => '<mask id="m' + n + '">' + '<rect width="300" height="300" fill="white" mask="url(#m' + (n + 1) + ')"/>'.repeat(10) + '</mask>').join('') + '</defs><rect width="300" height="300" mask="url(#m0)"/></svg>');`;
 export const heavyCode = `let n = 0; const acts = face(() => '<main>' + '<div class="a"><span>x</span></div>'.repeat(2400) + '<p>' + n++ + '</p></main>', { css: '.a{position:absolute;inset:0;filter:blur(40px) drop-shadow(0 0 40px red);mix-blend-mode:difference;background:conic-gradient(red,blue)} main:has(.a:nth-child(odd) span) .a{opacity:.5}' }); setInterval(() => acts.redraw(), 16);`;
 

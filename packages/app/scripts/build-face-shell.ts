@@ -27,11 +27,13 @@ const bundle = async (
   return (await output.text()).trim().replace(/<(?=\/script|!--)/giu, '\\x3C');
 };
 
+/** `format-detection`: an iPhone makes a link of a telephone number by itself, and a face has no links. */
 const page = (policy: string, script: string): string => `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />${policy === '' ? '' : `\n    <meta http-equiv="Content-Security-Policy" content="${policy}" />`}
     <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="format-detection" content="telephone=no,date=no,address=no,email=no" />
     <title>face</title>
   </head>
   <body>

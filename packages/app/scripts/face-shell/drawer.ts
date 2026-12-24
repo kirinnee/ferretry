@@ -97,7 +97,7 @@ const copyChildren = (source: Node, into: Node, depth: number, budget: { left: n
 
 /**
  * A reference leads to a gradient, clip or mask of the SAME drawing, or it goes. Inside a clip or a mask there is none: masks in
- * masks multiply, and ten small levels would keep the browser painting for ever.
+ * masks multiply: ten small levels ask for up to 10^10 paintings, and this frame is ours, not the Worker's.
  */
 const checkReferences = (drawing: Element): void => {
   for (const [name, targets] of Object.entries(REFERENCES))

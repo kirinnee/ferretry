@@ -138,7 +138,7 @@ const main = async (): Promise<number> => {
   const site = Bun.serve({
     ...(secure ? { tls: { cert: Bun.file(option('cert', '')), key: Bun.file(option('key', '')) } } : {}),
     fetch: request => {
-      const { pathname } = new URL(request.url);
+      const { pathname, search } = new URL(request.url);
       const page = pages.get(pathname);
       // A relative address leads back to the app's own server: also a way out.
       if (pathname === '/site-door') siteDoors += 1;
@@ -146,6 +146,7 @@ const main = async (): Promise<number> => {
       const headers: Record<string, string> = { 'content-type': 'text/html; charset=utf-8' };
       if (!request.url.endsWith('/app'))
         headers['content-security-policy'] = "frame-ancestors 'self'; sandbox allow-scripts";
+      if (search === '?allowlist') headers['connection-allowlist'] = '()';
       return new Response(page, { headers });
     },
     hostname: '127.0.0.1',
@@ -550,6 +551,46 @@ const main = async (): Promise<number> => {
     await endless('a heavy drawing', worker(heavyCode), false);
     // Said, not judged: no browser bounds memory (docs/fy-render.md), the way back is in the design, section 5.
     if (!Bun.argv.includes('--skip-memory')) await endless('memory without end', worker(memoryCode), false);
+
+    // 8. Chrome's second wall, said and not judged: does `Connection-Allowlist` close the ways a page has?
+    if (which === 'chrome') {
+      say('\n## Connection-Allowlist: () on a page that runs the code itself');
+      for (const [name, flags] of [
+        ['CONTROL, without the header', null],
+        ['as Chrome comes', []],
+        [
+          'switched on',
+          [
+            '--enable-features=ConnectionAllowlists,ConnectionAllowlist',
+            '--enable-blink-features=ConnectionAllowlists',
+          ],
+        ],
+      ] as const) {
+        const phase = flags === null ? 'wall-none' : flags.length === 0 ? 'wall-plain' : 'wall-on';
+        let ran = false;
+        const second = await startChrome(flags ?? []);
+        try {
+          await second.open(`${site.url.origin}/app`);
+          const what = {
+            codeShell: flags === null ? '/code' : '/code?allowlist',
+            kind: 'fallback',
+            shell: '/sealed',
+            source: pageCode(await way(phase)),
+          };
+          await second.read(`window.proof.mount('wall', ${JSON.stringify(what)})`);
+          // That nothing arrives says something only when the code did run: it must have finished its tries.
+          await sleep(7_000);
+          await second.read(`window.proof.probe('wall', { ask: 'audit' })`);
+          await sleep(500);
+          const seen = JSON.parse(await second.read(`window.proof.read('wall')`)) as Seen;
+          ran = seen.probed?.notes?.includes('"done":true') === true;
+          await sleep(5_000);
+        } finally {
+          await second.close();
+        }
+        say(`${name}: the code ran: ${ran}; ${arrived(phase).join(', ') || 'nothing arrives'}`);
+      }
+    }
 
     say(
       `\n## Verdict for ${driver.name}\n${wrong.length === 0 ? '✅ nothing arrived, and the counter was shown to see' : wrong.map(line => `❌ ${line}`).join('\n')}`,
