@@ -85,6 +85,7 @@ describe('MCP servers an owner wrote into config/ are visible with no config wri
       version: '5.0.0',
       seed: async home => await write(home, OWNER_CONFIG),
     });
+    // The rig boots once on an empty home before it seeds, so the seeded server file waits for the owner.
     await confirmProgram(daemon, 'mcp/acme.yaml');
 
     // The once-after-start publish is a job: it finishes a moment after the listener is up.

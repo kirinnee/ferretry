@@ -98,7 +98,7 @@ async function boot(): Promise<{ started: StartedDaemon; root: string }> {
     seed: async home => await write(home, OWNER_CONFIG),
   });
   daemon = started;
-  // The MCP server file was written by hand: it waits for the owner, who confirms it as at the machine.
+  // The rig boots once on an empty home before it seeds: the seeded MCP server file waits for the owner, who confirms it as at the machine.
   await confirmProgram(started, 'mcp/acme.yaml');
   ok(
     await call(started, 'POST', '/v1/projects', { kind: 'existing-folder', path: root }),

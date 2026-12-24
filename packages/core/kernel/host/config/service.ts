@@ -509,6 +509,29 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     }
   };
 
+  /**
+   * The first start with the hold on programs, per kind of file. A kind that holds something for agents (`heldForAgents`) is
+   * adopted ONCE: the files already there when this build first loads that kind are taken as in effect, whoever wrote them, and
+   * the fact is recorded in the accepted store (a record named `.adopted-for-agents/<claim>`, which no file path can be).
+   * So an update never stops or asks for what was already in use, whether its accepted record exists or not; a record that
+   * is lost or unreadable as a whole means the marker is lost with it, and the next start adopts again (and says so). A single
+   * file that is new after the marker is judged as new, as before. Cost: a file a ferret wrote into the folder in the window
+   * before the first start of this build is adopted too; the line in the log is the only trace.
+   */
+  const adoptedSeen = new Set<string>();
+  const adoptedPath = (claim: string): string => `.adopted-for-agents/${claim}`;
+  const claimsToAdopt = async (): Promise<ReadonlySet<string>> => {
+    const adopt = new Set<string>();
+    for (const { def } of declarations) {
+      if ((def as { heldForAgents?: unknown }).heldForAgents === undefined) continue;
+      const claim = claimOf(def);
+      if (adoptedSeen.has(claim) || adopt.has(claim)) continue;
+      if ((await readStored(adoptedPath(claim))) !== undefined) adoptedSeen.add(claim);
+      else adopt.add(claim);
+    }
+    return adopt;
+  };
+
   const readDisk = async (path: string): Promise<DiskState> => await readConfigDisk(fs, `${root}/${path}`);
 
   /** Every slot there is: each declared file, each collection item on disk, and each accepted item whose file is gone. */
@@ -673,6 +696,8 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     await recoverWriteSet();
     const extra: ConfigIssue[] = [];
     const slots = await gatherSlots(extra);
+    const adopting = await claimsToAdopt();
+    const adopted = new Map<string, number>();
     const now = options.clock.nowMs();
     const next = new Map<string, Settled>();
     for (const slot of slots) {
@@ -702,8 +727,16 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
         accepted,
         digest,
         binary,
+        ...(adopting.has(claimOf(slot.declaration.def)) ? { adoptHeldForAgents: true } : {}),
         check: text => checkInLoad(slot.declaration.def, slot.path, text),
       });
+      if (
+        adopting.has(claimOf(slot.declaration.def)) &&
+        disk.kind === 'text' &&
+        evaluated.state === 'ok' &&
+        (mine === undefined || mine.etag !== digest(disk.text))
+      )
+        adopted.set(claimOf(slot.declaration.def), (adopted.get(claimOf(slot.declaration.def)) ?? 0) + 1);
       // Compared with this plugin's own record, so another plugin's record is never removed by a load that accepts nothing.
       if (JSON.stringify(evaluated.accepted) !== JSON.stringify(mine))
         await writeAccepted(plugin, slot.path, evaluated.accepted);
@@ -714,6 +747,15 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
         diskText,
         diskEtag: diskText === undefined ? ABSENT_CONFIG_ETAG : digest(diskText),
       });
+    }
+    for (const claim of adopting) {
+      await writeAccepted('kernel', adoptedPath(claim), { etag: 'adopted', text: '' });
+      adoptedSeen.add(claim);
+      const count = adopted.get(claim) ?? 0;
+      if (count > 0)
+        log.info(
+          `config: first start with the hold on programs for ${claim}: ${String(count)} file(s) already there were taken as in effect, once`,
+        );
     }
     const previous = settled;
     const wasLoaded = loaded;
