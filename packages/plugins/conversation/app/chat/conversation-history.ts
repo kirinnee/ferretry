@@ -27,6 +27,8 @@ export type ConversationPlace = { readonly recordId: string } | { readonly ident
 interface HistoryDeps {
   readonly page: (query: ConversationQuery, press?: ReadPress) => Promise<ConversationPage>;
   readonly around?: (place: ConversationPlace) => Promise<ConversationAround>;
+  /** Runs `run` once after `ms`, unless the returned function is called first. The browser's own timer when absent. */
+  readonly after?: (ms: number, run: () => void) => () => void;
 }
 interface ConversationHoleState {
   readonly loading: boolean;
@@ -39,7 +41,7 @@ export interface ConversationHistoryView {
   readonly error: string | null;
   readonly heldAt: number | undefined;
   readonly status: ObjectView['status'];
-  /** The machine just called this log gone, and its rows are still drawn: see {@link GONE_ROWS_KEPT}. */
+  /** The machine just called this log gone, and its rows are still drawn: see {@link GONE_ROWS_MS}. */
   readonly missing: boolean;
   readonly holes: ReadonlyMap<string, ConversationHoleState>;
 }
@@ -51,12 +53,11 @@ interface Hole {
 }
 
 /**
- * How many answers "gone" in a row leave the rows on screen. A machine that has just started says it until its transcript reader
- * is up, a fraction of a second later, and the chat would go blank at every update. The next questions follow within about a
- * second (`GONE_RETRIES_MS`); a log that is really gone, or that this device may not read any more, is cleared with the answer
- * after these.
+ * How long the rows stay on screen after the machine called their log gone. A machine that has just started says it until its
+ * transcript reader has the ferret, a fraction of a second later, and the chat would go blank at every update. It is a limit in
+ * time, not in answers: a lost link brings none, and what this device may not read any more must not stay.
  */
-export const GONE_ROWS_KEPT = 2;
+export const GONE_ROWS_MS = 5_000;
 
 /** History lives beside the shared sync object, never in its cache or its resume version. */
 export class ConversationHistory {
@@ -71,12 +72,14 @@ export class ConversationHistory {
     missing: false,
     holes: new Map(),
   };
-  /** Answers "gone" in a row since the log was last held. */
-  #goneSaid = 0;
+  /** Calls off the end of the kept rows, while there is one. */
+  #cancelKept: (() => void) | undefined;
   #object: ObjectView | undefined;
   #liveRows: readonly ChatLogRow[] = [];
   #generation = 0;
   #epoch: number | undefined;
+  /** The head last accepted in that epoch. */
+  #seq: number | undefined;
   #cursor: ConversationQuery | undefined;
   #pending: Promise<void> | undefined;
   readonly #holes = new Map<string, Hole>();
@@ -92,7 +95,23 @@ export class ConversationHistory {
     this.#view = { ...this.#view, ...patch };
     for (const listener of this.#listeners) listener();
   }
+  /** The rows of a log that is called gone stay until this ends, or an answer comes first. */
+  #keepRows(): void {
+    const after =
+      this.deps.after ??
+      ((ms: number, run: () => void) => {
+        const timer = setTimeout(run, ms);
+        return () => clearTimeout(timer);
+      });
+    this.#cancelKept?.();
+    this.#cancelKept = after(GONE_ROWS_MS, () => {
+      this.#reset();
+      this.#say({ status: 'gone', heldAt: undefined });
+    });
+  }
   #reset(): void {
+    this.#cancelKept?.();
+    this.#cancelKept = undefined;
     this.#generation += 1;
     this.#cursor = undefined;
     this.#pending = undefined;
@@ -129,9 +148,14 @@ export class ConversationHistory {
     if (this.#stopped || object === this.#object) return;
     const previous = this.#object;
     this.#object = object;
+    const { missing } = this.#view;
+    // The log came back shorter than the rows kept: what lies behind its head is not in it any more.
+    const rolledBack =
+      missing && object.version !== undefined && this.#seq !== undefined && object.version.seq < this.#seq;
     if (
       previous !== undefined &&
       (previous.generation !== object.generation ||
+        rolledBack ||
         (object.version !== undefined && this.#epoch !== undefined && object.version.epoch !== this.#epoch))
     )
       this.#reset();
@@ -143,15 +167,22 @@ export class ConversationHistory {
       (object.status === 'loading' || object.status === 'gone')
     )
       return;
-    if (object.status === 'gone' && this.#view.rows.length > 0 && this.#goneSaid < GONE_ROWS_KEPT) {
-      this.#goneSaid += 1;
-      if (!this.#view.missing) this.#say({ missing: true });
+    if (object.status === 'gone' && this.#view.rows.length > 0) {
+      if (this.#view.missing) return;
+      this.#keepRows();
+      this.#say({ missing: true });
       return;
     }
-    if (this.#view.missing && object.status === 'loading' && object.value === undefined) return;
-    if (object.value !== undefined) this.#goneSaid = 0;
-    this.#view = { ...this.#view, missing: false };
+    if (this.#view.missing) {
+      if (object.status === 'loading' && object.value === undefined) return;
+      // Any other answer without a log ends the wait: nothing says these rows are still there.
+      if (object.value === undefined) this.#reset();
+      this.#cancelKept?.();
+      this.#cancelKept = undefined;
+      this.#view = { ...this.#view, missing: false };
+    }
     this.#epoch = object.version?.epoch ?? this.#epoch;
+    this.#seq = object.version?.seq ?? this.#seq;
     const reconnected = previous?.status !== 'live' && object.status === 'live';
     if (reconnected) for (const id of this.#holes.keys()) void this.fillGap(id);
     if (object.value === undefined || object.status === 'gone') {
@@ -169,6 +200,7 @@ export class ConversationHistory {
     }
     let rows = readConversationRows(object.value);
     if (rows === undefined) {
+      if (missing) this.#reset();
       this.#say({ status: 'unreadable', error: 'Transcript: the conversation log could not be read.' });
       return;
     }
@@ -352,9 +384,12 @@ export class ConversationHistory {
 
   start(): void {
     this.#stopped = false;
+    if (this.#view.missing) this.#keepRows();
   }
   stop(): void {
     this.#stopped = true;
+    this.#cancelKept?.();
+    this.#cancelKept = undefined;
     this.#generation += 1;
     this.#pending = undefined;
     for (const hole of this.#holes.values()) hole.pending = undefined;
