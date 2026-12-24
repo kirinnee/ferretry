@@ -188,6 +188,12 @@ describe('the update machine a person’s fy builds', () => {
     should(await (await machineIn(await aHome(await deadPort()))).machine.deps.lifecycle.probe()).be.undefined();
   });
 
+  it('should find no daemon for a NAMED home with no run record, whatever answers at the well-known address', async () => {
+    const h = await aHome();
+    const named = { ...h, environment: { ...h.environment, FY_HOME: h.home } };
+    should(await (await machineIn(named)).machine.deps.lifecycle.probe()).be.undefined();
+  });
+
   it('should ask a daemon at the SAVED address, with no run record at all, and nothing when it is down, unwell or garbled', async () => {
     const at = (port: number) => ({ host: '127.0.0.1', port, pid: 4242 });
     const serving = standInDaemon(() => Response.json({ ...HEALTH, pid: 4242 }));
