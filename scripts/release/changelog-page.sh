@@ -28,6 +28,11 @@ if grep -q '^## ' "${page}"; then
   echo "❌ ${page} has a '## ' line; only a release's own heading may start so" >&2
   exit 1
 fi
+# The app counts `* ` lines as a generated list (packages/plugins/updates/app/lib/changelog.ts), so a page writes `- `.
+if grep -q '^\* ' "${page}"; then
+  echo "❌ ${page} has a '* ' line; write '- ', or the app takes the page for a generated list" >&2
+  exit 1
+fi
 [ -f Changelog.old.md ] || { echo "❌ Changelog.old.md is missing: backup-changelog.sh runs first" >&2 && exit 1; }
 
 # Changelog.old.md is the file as it was before this release (backup-changelog.sh), so nothing of the generated section stays.

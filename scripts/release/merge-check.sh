@@ -153,8 +153,15 @@ if [ "${fact}" = "4" ]; then
 else report fail "${fact_path} is '${fact}', not 4"; fi
 
 # 7. No marker that makes GitHub skip every workflow, in the message of the commit that is checked.
-marker="$(git log -1 --format=%B "${commit}" | "${here}/skip-marker.sh" 2>/dev/null)"
-case "$?" in
+# The message is read by itself first: an unreadable one is no input, and no input holds no marker.
+message="$(git log -1 --format=%B "${commit}" 2>/dev/null)" || message=""
+if [ -z "${message}" ]; then
+  status=2
+else
+  marker="$(printf '%s\n' "${message}" | "${here}/skip-marker.sh" 2>/dev/null)"
+  status="$?"
+fi
+case "${status}" in
 0) report fail "the commit's message has ${marker}: GitHub would start no workflow for it" ;;
 1) report ok "the commit's message has no skip marker (write none into the merge commit either)" ;;
 *) report fail "the commit's message could not be read for skip markers" ;;

@@ -46,6 +46,7 @@ describe('the release commit', () => {
     for (const text of ['[skip ci]', '[ci skip]', '[no ci]', '[skip actions]', '[actions skip]', '[Skip CI]'])
       expect(marker(`fix: a\n\nbody ${text} more\n`)).toEqual({ code: 0, out: text });
     expect(marker('fix: a\n\nskip-checks: true\n').code).toBe(0);
+    expect(marker('fix: a\r\n\r\nskip-checks: true\r\n').code).toBe(0);
     for (const text of ['skip ci', 'we do not skip ci here', '[skip]', 'x-skip-checks: true and more', ''])
       expect(marker(`fix: a\n\n${text}\n`).code).toBe(1);
   });
@@ -86,10 +87,11 @@ describe('the changelog of a release with a hand-written page', () => {
     expect({ code, text }).toEqual({ code: 0, text: generated });
   });
 
-  test('refuses, and changes nothing: another version on top, a page with a second release heading, no backup', () => {
+  test('refuses, and changes nothing: another version on top, a page with a second release heading or `* ` lines, no backup', () => {
     for (const bad of [
       { page: 'x\n', top: HEADING.replace('5.0.0]', '5.0.1]') },
       { page: 'x\n\n## [9.0.0] (2026-01-01)\n' },
+      { page: 'x\n\n* a line of a list\n' },
       { page: 'x\n', noBackup: true },
     ]) {
       const { code, text, generated } = run(bad);

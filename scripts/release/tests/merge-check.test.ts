@@ -203,6 +203,18 @@ describe('merge-check.sh', () => {
     expect(r.text.match(/^FAIL/gm)?.length).toBe(1);
   });
 
+  test('red 7: a message that is empty or cannot be read is never "no marker"', () => {
+    const w = world();
+    const c = candidateWith(w, 'silent', () => {
+      mergeMainWith(w, 'Merge 5.0', () => {});
+      git(w.work, 'commit', '-q', '--amend', '--allow-empty-message', '-m', '');
+    });
+    const r = run(w, c, w.record(w.live));
+    expect(r.code).toBe(1);
+    expect(r.text).toContain("FAIL the commit's message could not be read for skip markers");
+    expect(r.text.match(/^FAIL/gm)?.length).toBe(1);
+  });
+
   test('red 1: main is not an ancestor', () => {
     const w = world();
     const c = candidateWith(w, 'no-merge', () => {
