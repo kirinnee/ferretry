@@ -135,7 +135,7 @@ export default implementCli(manifest, {
               ...lockLines(locked.lock),
               ...(locked.held === undefined
                 ? []
-                : [...locked.held, 'confirm the held config edit, then run relock again']),
+                : [...locked.held, `confirm the held config edit, then run \`fy shell relock ${name} --yes\``]),
             ],
             invocation,
           );

@@ -178,7 +178,8 @@ test('relock reports a held candidate as waiting for owner confirmation', async 
   });
   expect(await h.run('shell relock', ['web'], { yes: true })).toBe(1);
   expect(h.out[0]).toContain('waiting for owner confirmation');
-  expect(h.out.join(' ')).toContain('run relock again');
+  // A shell that already has a lock: the second run needs --yes, so the way on says so.
+  expect(h.out.at(-1)).toContain('confirm the held config edit, then run `fy shell relock web --yes`');
   expect(h.sent.at(-1)?.body).toEqual({ expectedHash: HASH_A });
 });
 
