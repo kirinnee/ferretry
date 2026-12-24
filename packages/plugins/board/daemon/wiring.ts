@@ -69,7 +69,7 @@ import {
   TaskStartRefused,
   type FerretRoster,
   LivenessActivityDeriver,
-  sessionTitleOf,
+  ferretStartOf,
   startOnTask,
   type StartOnTaskPorts,
   BoardError,
@@ -391,11 +391,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       await service.requireHandOver(task.id);
       // The task's title is the session's TITLE (free-form, cut to its 120): no callsign is asked for, so the ferret gets a free name
       // and a title with a space, an emoji or a twin on another task starts.
-      const sessionTitle = sessionTitleOf(title);
-      const started = await ferrets.start(
-        { folder, prompt, by: 'board', ...(sessionTitle === undefined ? {} : { options: { title: sessionTitle } }) },
-        PERSON_ORIGIN,
-      );
+      const started = await ferrets.start(ferretStartOf({ folder, prompt, title }), PERSON_ORIGIN);
       if (!started.ok) {
         // ONE line for the log: the task and the reason, never its title.
         kernel.log.warn(`no ferret started on ${task.id}: ${started.error.reason}`);

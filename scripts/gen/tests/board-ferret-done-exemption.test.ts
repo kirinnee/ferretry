@@ -38,14 +38,6 @@ test('the done proof may import Ferrets’ public daemon entry, and only from it
   expect(refusal({ ...entry, fromPkg: { ...board, name: '@ferretry/plugin-other' } })).toBeDefined();
 });
 
-test('the Start proof may import it too, from itself only', () => {
-  const start = `${board.dir}/tests/integration/daemon/start-button-title.test.ts`;
-  expect(refusal({ ...entry, from: start })).toBeUndefined();
-  expect(
-    refusal({ ...entry, from: `${board.dir}/tests/integration/daemon/start-button-title2.test.ts` }),
-  ).toBeDefined();
-});
-
 test('a Gate daemon import from the done proof is refused', () => {
   expect(refusal(edge('@ferretry/core-gate/daemon', gate, 'daemon'))).toBeDefined();
 });
