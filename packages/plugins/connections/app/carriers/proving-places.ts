@@ -12,7 +12,7 @@
  * {@link PLACE_HELD_MS} passes it on (an address that swallows the dial), and takes it back if it opens after all.
  *
  * ANOTHER DEVICE BEHIND THE SAME ADDRESS shares the daemon's two places and this page cannot see it. So a dial refused at
- * once, while another socket of this page is open on that very address, is dialled again shortly, a few times: the address
+ * once, while another socket of this page is open on that very address, is dialled again shortly, several times: the address
  * answers, it is only busy. With nothing open there it fails at once, as an address that is not there.
  */
 import type { RelayCarrierSocket } from '../adapters/browser-relay-dial.ts';
@@ -23,8 +23,12 @@ export const PROVING_AT_ONCE = 2;
 export const PLACE_HELD_MS = 3_000;
 /** The longest a dial waits for a place before it fails, so the walk can try another carrier. */
 export const PLACE_WAIT_MAX_MS = 15_000;
-/** How often a dial refused by an address that is known to answer goes again, and after how long (half of it jitter). */
-export const REFUSED_REDIALS_MAX = 3;
+/**
+ * How often a dial refused by an address that is known to answer goes again, and after how long (half of it jitter): about
+ * two and a half seconds in all, for another device needs that long to open its own sessions, two at a time. Three
+ * redials lost one session in fifty to the relay when two devices opened the page at once.
+ */
+export const REFUSED_REDIALS_MAX = 8;
 export const REFUSED_REDIAL_MS = 400;
 
 /** How a browser reports a socket that never opened. */
