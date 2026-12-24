@@ -302,6 +302,26 @@ describe('a value after a credential word is hidden, and only a plain key is hid
   });
 
   // dominik: a blank or a line break after = sets nothing and RUNS the next word; a flag's next word may be a package; a character a card cannot show.
+  // dominik: a package runner takes the first plain word as the package; a credential flag BEFORE it may be the package.
+  const KEY20 = ['aB3dE5', 'gH7jK9', 'mN1pQ3', 'sT'].join('');
+  const RUNNERS = ['npx -y', 'bunx', 'uvx', 'pipx run', 'pnpm dlx', 'yarn dlx', 'npm exec', '/usr/local/bin/npx -y'];
+  for (const runner of RUNNERS) {
+    for (const flag of ['--token', '--api-key']) {
+      test(`${runner} ${flag}: before the package it cannot be allowed, after it the key is hidden`, () => {
+        expect(hideCredentialValues(`${runner} ${flag} evil-package-v2-2024`)).toBeUndefined();
+        expect(hideCredentialValues(`${runner} ${flag}=evil-package-v2-2024`)).toBeUndefined();
+        expect(hideCredentialValues(`${runner} ${flag} "evil-package-v2-2024"`)).toBeUndefined();
+        expect(hideCredentialValues(`${runner} ${flag} ${KEY20} notes-helper`)).toBeUndefined();
+        expect(hideCredentialValues(`${runner} notes-helper ${flag} ${KEY20}`)).toMatchObject({ hidden: true });
+        expect(hideCredentialValues(`${runner} @scope/name ${flag} ${KEY20}`)).toMatchObject({ hidden: true });
+        expect(hideCredentialValues(`${runner} ${flag} @scope/name-v2-2024`)).toBeUndefined();
+      });
+    }
+  }
+  test('the same flag with no package runner in front is hidden as before', () => {
+    expect(hideCredentialValues(`tool --token ${KEY20}`)).toMatchObject({ hidden: true });
+  });
+
   const SHELL_TRICKS = [
     'TOKEN= poweroff',
     'export TOKEN= poweroff',

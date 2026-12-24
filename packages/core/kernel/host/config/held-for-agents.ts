@@ -18,7 +18,12 @@ import { hiddenValue, rawTextHoldsSecret } from '@ferretry/std/credential-words'
 import { type HeldWords, judgeHeldForAgents } from '../../contract/define.ts';
 
 /** Whether the kernel's rule lets a text be shown: no key-shaped line, nothing a hidden-value rule hides. */
-const clear = (text: string): boolean => !rawTextHoldsSecret(text) && !hiddenValue('', text, 'words');
+const clear = (text: string): boolean => {
+  // Our own curved quotes around a command are taken apart first: a command never holds one (it was made plain before), and
+  // glued to the end of a secret's name they would read as text glued to a secret.
+  const judged = text.replace(/[“”]/gu, ' ');
+  return !rawTextHoldsSecret(judged) && !hiddenValue('', judged, 'words');
+};
 
 /**
  * The words a held sentence carries when something stands where a key should be and is not one. A sentence that says them
@@ -67,6 +72,23 @@ const HIDDEN_CHARACTER = /(?![\n\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 const MIN_FLAG_KEY = 16;
 const SMALL_WORD = /^[a-z-]+$/u;
 /**
+ * A package runner (npx, bunx, uvx, pipx run, pnpm/yarn dlx, npm exec, also by path) takes the first plain word after its
+ * flags as the PACKAGE it runs. A flag with a credential word that stands BEFORE that word may be the package itself
+ * (`npx -y --token evil-package-v2-2024`), so its value is not hidden as a key and the command cannot be allowed. After the
+ * package the flag is the package's own and the value is hidden as before.
+ */
+const RUNNER = /(?:^|[\s“"'/])(?:npx|pnpx|bunx|uvx|pipx\s+run|pnpm\s+dlx|yarn\s+dlx|npm\s+exec|bun\s+x)(?=\s)/gu;
+function flagBeforePackage(before: string): boolean {
+  let end = -1;
+  for (const found of before.matchAll(RUNNER)) end = (found.index ?? 0) + found[0].length;
+  if (end < 0) return false;
+  const words = before
+    .slice(end)
+    .split(/\s+/u)
+    .filter(word => word !== '' && word !== '“' && word !== '"');
+  return words.every(word => word.startsWith('-'));
+}
+/**
  * A value that is only the NAME of a secret (`${secret:NAME}`, `${NAME}`, `$NAME`) is the safe way to write a credential:
  * nothing to hide, shown as written. Anything glued to it, a substitution `$(…)`, a default `${X:-…}` or a backtick is not.
  */
@@ -92,20 +114,32 @@ export function hideCredentialValues(
   const values: string[] = [];
   let out = text;
   for (const [index, rule] of CREDENTIAL_RULES.entries()) {
-    out = out.replace(rule, (whole: string, keep: string, dq?: string, sq?: string, bare?: string) => {
-      const value = dq ?? sq ?? bare ?? '';
-      if (value === HIDDEN) return whole;
-      // The second rule is the flag with its value in the next word: that word may as well be a package or a program.
-      if (SECRET_NAME.test(value)) return whole;
-      const mayBeProgram = index === 1 && (value.length < MIN_FLAG_KEY || SMALL_WORD.test(value));
-      if (mayBeProgram || !plainKey(value)) {
-        unsafe = true;
-        return whole;
-      }
-      hidden = true;
-      values.push(value);
-      return `${keep}${dq !== undefined ? '"' : sq !== undefined ? "'" : ''}${HIDDEN}${dq !== undefined ? '"' : sq !== undefined ? "'" : ''}`;
-    });
+    out = out.replace(
+      rule,
+      (
+        whole: string,
+        keep: string,
+        dq: string | undefined,
+        sq: string | undefined,
+        bare: string | undefined,
+        offset: number,
+        source: string,
+      ) => {
+        const value = dq ?? sq ?? bare ?? '';
+        if (value === HIDDEN) return whole;
+        // The second rule is the flag with its value in the next word: that word may as well be a package or a program.
+        if (SECRET_NAME.test(value)) return whole;
+        const mayBeProgram = index === 1 && (value.length < MIN_FLAG_KEY || SMALL_WORD.test(value));
+        const flag = index === 1 || source[offset - 1] === '-';
+        if (mayBeProgram || !plainKey(value) || (flag && flagBeforePackage(source.slice(0, offset)))) {
+          unsafe = true;
+          return whole;
+        }
+        hidden = true;
+        values.push(value);
+        return `${keep}${dq !== undefined ? '"' : sq !== undefined ? "'" : ''}${HIDDEN}${dq !== undefined ? '"' : sq !== undefined ? "'" : ''}`;
+      },
+    );
   }
   return unsafe ? undefined : { text: out, hidden, values };
 }
@@ -135,7 +169,10 @@ export function heldForAgentsSentences(
       ? `${hiding.text} (a value is hidden, the whole command is in ${path} on this machine and the app's file view may hide it too${changed ? '; the hidden value changed' : ''}${/[$`]/u.test(hiding.text) ? '; the command uses the shell, so the hidden value may be run' : ''})`
       : hiding.text;
     if (clear(shown)) return shown;
-    return clear(plain) ? `${plain} (file ${path})` : fileOnly(path);
+    // What is shown does not clear: the program and the file, and no Allow, never a sentence that hides something and asks.
+    return clear(plain)
+      ? `${plain} (the command could not be shown safely, so it ${CANNOT_ALLOW}: read the file ${path}; to use it, discard this and add it yourself in the app or with fy)`
+      : fileOnly(path);
   });
 }
 

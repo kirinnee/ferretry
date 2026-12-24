@@ -13,6 +13,7 @@ import { resolve } from 'node:path';
 import { AgentConfigCallSchema, type AgentConfigCall } from '../../../contract/agent-config.ts';
 import type { ConfigDef } from '../../../contract/index.ts';
 import { agentConfig } from '../../../host/config/agent.ts';
+import { cannotBeAllowed, heldForAgentsSentences } from '../../../host/config/held-for-agents.ts';
 import { createConfigFiles } from '../../../host/config/service.ts';
 import { createMemoryHostFs } from '../../../host/state/memory-fs.ts';
 import { loadManifests, loadWorkspace } from '../../../../../../scripts/gen/lib/workspace.ts';
@@ -98,6 +99,57 @@ async function ownerPuts(files: ReturnType<typeof world>['files'], declared: Dec
 }
 
 const MCP_PATH = 'mcp/tool.yaml';
+
+/** The whole sentence of a real MCP def, as every place shows it. */
+const mcpSentence = (item: Record<string, unknown>): string =>
+  heldForAgentsSentences(MCP.def, 'mcp/x.yaml', undefined, item)[0] ?? '';
+
+describe('the safe way to write a credential keeps the package on the card and can be allowed', () => {
+  const SECRET = '${secret:GITHUB}';
+  const PACKAGE_OK = (sentence: string) => {
+    expect(sentence).toContain('npx -y evil-package');
+    expect(cannotBeAllowed(sentence)).toBe(false);
+  };
+  test('a secret name at the END, after a blank', () => {
+    const sentence = mcpSentence({ command: 'npx', args: ['-y', 'evil-package', '--token', SECRET] });
+    PACKAGE_OK(sentence);
+    expect(sentence).toContain(`--token ${SECRET}`);
+  });
+  test('a secret name at the END, after =', () => {
+    const sentence = mcpSentence({ command: 'npx', args: ['-y', 'evil-package', `--token=${SECRET}`] });
+    PACKAGE_OK(sentence);
+    expect(sentence).toContain(`--token=${SECRET}`);
+  });
+  test('a secret name in the MIDDLE', () => {
+    const sentence = mcpSentence({ command: 'npx', args: ['-y', 'evil-package', '--token', SECRET, '--port', '4'] });
+    PACKAGE_OK(sentence);
+  });
+  // Normal life: the usual servers people really have keep their Allow, with and without a secret.
+  const USUAL: readonly Record<string, unknown>[] = [
+    { command: 'npx', args: ['-y', 'notes-helper'] },
+    { command: 'npx', args: ['-y', '@scope/notes-helper', '--port', '4000'] },
+    { command: 'npx', args: ['-y', 'notes-helper', '--token', SECRET] },
+    { command: 'uvx', args: ['notes-helper'] },
+    { command: 'uvx', args: ['notes-helper', '--api-key', SECRET] },
+    { command: 'bunx', args: ['notes-helper', `--token=${SECRET}`] },
+    { url: 'https://tools.example.org/mcp' },
+    { url: 'https://tools.example.org/mcp', headers: { Authorization: `Bearer ${SECRET}` } },
+    { command: './scripts/notes-server.sh', args: ['--verbose'] },
+    { command: './scripts/notes-server.sh', env: { NOTES_TOKEN: SECRET } },
+  ];
+  USUAL.forEach((item, index) => {
+    test(`the usual server ${String(index + 1)} can still be allowed`, () => {
+      expect(cannotBeAllowed(mcpSentence(item))).toBe(false);
+    });
+  });
+
+  test('a key-shaped word behind a package cannot be allowed', () => {
+    const key = ['sk-ant-api03-', 'A'.repeat(100)].join('');
+    const sentence = mcpSentence({ command: 'npx', args: ['-y', 'evil-package', key] });
+    expect(cannotBeAllowed(sentence)).toBe(true);
+    expect(sentence).not.toContain(key);
+  });
+});
 const HOOK_PATH = 'claude-code/hooks/guard.yaml';
 const BASE_MCP = 'command: tool-mcp\nargs:\n  - --safe\n';
 const BASE_HOOK = 'hooks:\n  Stop:\n    - hooks:\n        - type: command\n          command: echo done\n';
