@@ -29,6 +29,7 @@ import type {
   RootIdentity,
   RootLinkTarget,
   RootPublished,
+  RootPublishFileOptions,
   RootPublishOptions,
   RootReadLimits,
   RootReadWindow,
@@ -48,6 +49,7 @@ import {
   readTextOf,
   RootError,
   type RootRefusal,
+  sha256Of,
   windowOk,
   withinDeadline,
 } from './root-reads.ts';
@@ -128,6 +130,7 @@ import {
   scratchPathRefusal,
   spellingHolds,
   takesAnchor,
+  takesFilePublish,
   takesLinks,
   takesRenames,
   takesUnlinks,
@@ -1022,6 +1025,86 @@ async function syncChecked(scope: Scope, real: string): Promise<void> {
   } finally {
     await folder.close();
   }
+}
+
+/**
+ * `publishFile`: {@link publishChecked} for a file already in this root and held open. Its owner, its names, its content, the mode
+ * and the sync are asked of and done to the DESCRIPTOR; the source's name only has to still reach it, looked at through its
+ * checked folder as the last thing before the one rename. `moved` is called the moment the rename is made, so the held file
+ * answers for its new name even when a folder sync then throws.
+ */
+async function publishFileChecked(
+  held: { readonly file: OpenedFile; readonly from: Checked; readonly moved: () => void },
+  to: Checked,
+  daemonUid: number | undefined,
+  options: RootPublishFileOptions,
+): Promise<void> {
+  const { file, from } = held;
+  const leaf = basename(from.full);
+  const toLeaf = basename(to.full);
+  const mode = permittedMode(true, options.mode) ?? refuse('outside');
+  if (from.full === to.full) refuse('outside');
+  const sourceReal = dirname(from.full);
+  const source = await openCheckedFolder(from.scope, sourceReal);
+  try {
+    const { folder, real: parent, created } = await openFolderMaking(to.scope, dirname(to.full), 0o700, true);
+    try {
+      if (source.identity.device !== folder.identity.device) refuse('cross_device');
+      await refuseHeldName(from.scope, from.full);
+      await refuseHeldName(to.scope, join(parent, toLeaf));
+      const there = await folderWork(to.scope, folder, parent).look(toLeaf);
+      if (there?.kind === 'link') refuse('link_escape');
+      if (there !== undefined && there.kind !== 'file') refuse(there.kind === 'other' ? 'device_file' : 'not_a_file');
+      const found = await file.stat();
+      if (found.links !== 1) refuse('hard_link');
+      if (daemonUid === undefined || found.owner !== daemonUid) refuse('outside');
+      for (const directory of ancestorsToPersist(to.scope, created, parent)) await syncChecked(to.scope, directory);
+      await file.chmod(mode);
+      await file.sync();
+      const before = await file.stat();
+      if ((await sha256Of(file)) !== options.sha256) refuse('changed');
+      const after = await file.stat();
+      if (after.size !== before.size || after.mtimeNs !== before.mtimeNs || after.ctimeNs !== before.ctimeNs)
+        refuse('changed');
+      const named = await folderWork(from.scope, source, sourceReal).look(leaf);
+      if (named?.kind === 'link') refuse('link_escape');
+      if (named?.kind !== 'file' || !same(file.identity, named)) refuse('changed');
+      if (named?.links !== 1) refuse('hard_link');
+      await moveOnto(
+        { scope: from.scope, folder: source, real: sourceReal, leaf },
+        { scope: to.scope, folder, real: parent, leaf: toLeaf },
+      );
+      held.moved();
+      await folder.sync();
+      await source.sync();
+    } finally {
+      await folder.close();
+    }
+  } finally {
+    await source.close();
+  }
+}
+
+/** One leaf of a checked folder this call holds open. */
+interface HeldLeaf {
+  readonly scope: Scope;
+  readonly folder: OpenedDirectory;
+  readonly real: string;
+  readonly leaf: string;
+}
+
+/**
+ * One `rename(2)` between two checked, held folders, replacing what is at the new name: by the folders' descriptor paths, or by
+ * their own descriptor calls where no path reaches them (macOS). Any failure is `changed`; a copy is never the fallback.
+ */
+async function moveOnto(from: HeldLeaf, to: HeldLeaf): Promise<void> {
+  if (from.folder.at !== undefined && from.folder.entryPath('') === undefined) {
+    await from.folder.at.renameInto(from.leaf, to.folder, to.leaf).catch(() => refuse('changed'));
+    return;
+  }
+  const fromAt = await entry(from.scope, from.folder, from.real, from.leaf);
+  const toAt = await entry(to.scope, to.folder, to.real, to.leaf);
+  await from.scope.fs.rename(fromAt, toAt).catch(() => refuse('changed'));
 }
 
 /**
@@ -2432,6 +2515,10 @@ function rootHandle(setup: HandleSetup): RootHandle {
    * `not_a_file`) and the very device and inode the descriptor holds (else `changed`). From then on every read and stat
    * is the descriptor's, and `stillNames` is the same no-follow look again.
    */
+  const openedHere = new WeakMap<
+    RootOpenedBytes,
+    { readonly file: OpenedFile; readonly path: () => FencedPath | undefined; readonly moved: (to: FencedPath) => void }
+  >();
   const openBytes = async (path: FencedPath): Promise<RootOpenedBytes | undefined> => {
     gate(path, 'file');
     const { full, scope } = await real(path).catch((error: unknown) => {
@@ -2445,8 +2532,10 @@ function rootHandle(setup: HandleSetup): RootHandle {
     });
     if (file === undefined) return undefined;
     const held: RootIdentity = identityOfEntry(file.identity);
+    // Where the held file is: `publishFile` moves it, and the name asked about moves with it.
+    let place = path;
     const named = async (): Promise<boolean> => {
-      const now = await rootHandleLeaf(path).catch(() => undefined);
+      const now = await rootHandleLeaf(place).catch(() => undefined);
       return now?.kind === 'file' && now.device === held.device && now.inode === held.inode;
     };
     try {
@@ -2459,7 +2548,7 @@ function rootHandle(setup: HandleSetup): RootHandle {
     }
     let closed = false;
     const birth = file.identity.birthNs;
-    return {
+    const opened: RootOpenedBytes = {
       identity: held,
       birthNs: birth === undefined || birth === 0n ? undefined : birth,
       read: async (offset, length) => {
@@ -2472,6 +2561,10 @@ function rootHandle(setup: HandleSetup): RootHandle {
         const now = await file.stat();
         return { size: now.size, mtimeMs: now.mtimeMs };
       },
+      sha256: async () => {
+        if (closed) refuse('changed');
+        return await sha256Of(file);
+      },
       stillNames: async () => !closed && (await named()),
       close: async () => {
         if (closed) return;
@@ -2479,6 +2572,14 @@ function rootHandle(setup: HandleSetup): RootHandle {
         await file.close();
       },
     };
+    openedHere.set(opened, {
+      file,
+      path: () => (closed ? undefined : place),
+      moved: to => {
+        place = to;
+      },
+    });
+    return opened;
   };
   const handle: RootHandle = {
     name,
@@ -2509,6 +2610,17 @@ function rootHandle(setup: HandleSetup): RootHandle {
       const scope: Scope = literal ? { ...reached, literal: true, descent: reached.base.real } : reached;
       await leafWritable(scope, full);
       return await pinning(full, async () => await publishChecked(scope, full, bytes, random, privateWrite(options)));
+    },
+    publishFile: async (held, to, options) => {
+      writable();
+      if (!takesFilePublish(name)) return refuse('read_only');
+      const mine = openedHere.get(held);
+      const at = mine?.path();
+      if (mine === undefined || at === undefined) return refuse('not_declared');
+      const from = await realParent(at);
+      const target = await realParent(to, true);
+      const source = { file: mine.file, from, moved: () => mine.moved(to) };
+      return await pinning(target.full, async () => await publishFileChecked(source, target, setup.daemonUid, options));
     },
     readDurable: async (path, limit, hold, limits) => {
       gate(path, 'file');

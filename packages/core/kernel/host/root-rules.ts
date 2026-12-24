@@ -33,6 +33,11 @@ export function takesRenames(name: RootName): boolean {
   return RENAME_ROOTS.has(name);
 }
 
+/** Whether `publishFile` may move a file already on the disk onto a name in this root: the plugins' own downloaded programs, nothing else. */
+export function takesFilePublish(name: RootName): boolean {
+  return name === 'downloads';
+}
+
 /**
  * The refusal `rename` gives before any disk is asked, from the two names alone: `undefined` when both are sane. A
  * name is a string without NUL whose segments (after the one leading `/` of an absolute path) are all plain: no
