@@ -98,6 +98,8 @@ for (const { channel, shell } of LAUNCHES.filter(each => existsSync(each.shell))
       symlinkSync(shell, join(root, 'bin', 'sh'));
       const { asked, server } = loopbackModel();
       writeFileSync(join(home, 'config.toml'), config(server.port ?? 0));
+      // What `prepareHome` leaves: with it the launch names the file, and a window that stopped on that would never reach the model.
+      writeFileSync(join(home, 'fy-compact-prompt.md'), 'summarise');
       // tmux hands a new pane the PATH of the client that asked for it, over any `-e PATH`.
       const env = { ...process.env, PATH: `${join(root, 'bin')}:${process.env.PATH ?? ''}` };
       const tmux = (...args: string[]) =>
@@ -109,7 +111,7 @@ for (const { channel, shell } of LAUNCHES.filter(each => existsSync(each.shell))
         resolve: (relative: string) =>
           ok((relative.startsWith('/') ? relative : relative === '' ? home : `${home}/${relative}`) as FencedPath),
         list: async () => [],
-        lstat: async () => undefined,
+        lstat: async (path: string) => (existsSync(path) ? { kind: 'file' } : undefined),
         makeDirectory: async () => undefined,
         entries: async () => [],
         stat: async () => undefined,
@@ -143,6 +145,7 @@ for (const { channel, shell } of LAUNCHES.filter(each => existsSync(each.shell))
       });
       const open = async (spec: RunSpec) => {
         launches += 1;
+        expect(spec.command.join(' ')).toContain('experimental_compact_prompt_file=');
         const made = tmux(
           ...['new-session', '-d', '-s', 'first', '-x', '180', '-y', '50', '-c', work],
           ...['-e', 'FAKE_KEY=x', '-e', 'OTEL_SDK_DISABLED=true', '-e', 'DO_NOT_TRACK=1'],

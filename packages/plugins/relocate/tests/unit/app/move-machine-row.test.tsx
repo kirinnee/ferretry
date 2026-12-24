@@ -10,7 +10,9 @@ import {
 } from '@ferretry/app';
 import {
   deviceViewHarness,
+  dialogSeen,
   ensureDom,
+  focusBackOnMenuButton,
   interact,
   type Mounted,
   mount,
@@ -18,7 +20,9 @@ import {
   noteClientDaemon,
   pressKey,
   RouterProvider,
+  runMenuRow,
   settleUntil,
+  ShuttingMenu,
 } from '@ferretry/app/testing';
 import type { ActionsRowOffer } from '@ferretry/core-ferrets/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
@@ -214,6 +218,33 @@ describe('the move-machine row', () => {
     expect(document.querySelector('[data-move-machine]')).toBeNull();
     expect(document.querySelector('[data-moved-to]')?.textContent).toContain('Moved to another machine');
     expect(document.querySelector('[data-moved-to]')?.textContent).not.toContain('fy_daemon_');
+  });
+  it('is seen and has the focus once the menu it was run from is shut; X and Escape give the focus back', async () => {
+    noteClientDaemon(client, 'alpha');
+    const harness = deviceViewHarness({ plugin: 'relocate', fragments: [] });
+    harness.setRows([{ ...fakeReachRow({ daemon: 'alpha', client, machine: 'alpha-box' }) }]);
+    const offers: (ActionsRowOffer | null)[] = [];
+    const Panel = createMoveMachineRowPanel(client, createMovedStore(client)) as unknown as FC<Record<string, unknown>>;
+    const offer = (id: string, row: ActionsRowOffer | null) => void (id === 'move-machine' && offers.push(row));
+    await interact(async () => {
+      mounted = await mount(
+        <harness.Harness place="daemon">
+          <ShuttingMenu>
+            <Panel canControl ferret="f1" name="Marin" offer={offer} />
+          </ShuttingMenu>
+        </harness.Harness>,
+      );
+    });
+    for (const leave of [
+      () => must(document.querySelector<HTMLElement>('[data-move-machine] header button'), 'X').click(),
+      () => pressKey(document, 'Escape'),
+    ]) {
+      await runMenuRow(() => must(offers.at(-1), 'the row').run());
+      expect(dialogSeen('[data-move-machine]')).toEqual({ seen: true, focused: true });
+      await interact(leave);
+      expect(document.querySelector('[data-move-machine]')).toBeNull();
+      expect(focusBackOnMenuButton()).toBe(true);
+    }
   });
   it('B5-24 Check for an interrupted move shows it is working while the machine answers, and a second press asks once', async () => {
     let release: () => void = () => {};

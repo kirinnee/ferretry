@@ -7,7 +7,7 @@
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
 
-export type LoginsClient = Pick<PluginClient, 'call'>;
+export type LoginsClient = Pick<PluginClient, 'call'> & Partial<Pick<PluginClient, 'subscribe'>>;
 
 /** The failure fields a shell client puts on what it throws (`DaemonCallError`): read structurally, never by class. */
 interface CallFailure {
