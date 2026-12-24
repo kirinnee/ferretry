@@ -82,6 +82,24 @@ describe('a plan approved by a limited device stays unstarted when the lead move
     expect(startAuthorityRefusal(task)).toBe(NOT_STARTED_BY_ITSELF);
   });
 
+  test('after a limited yes: a lead moving it later is refused; the owner from a full device moving it starts it; the owner from a limited device is refused; a move made BEFORE the yes does not count', () => {
+    const yes = { actor: LIMITED, type: 'spec-approved', version: 1 };
+    const move = (actor: unknown) => ({ actor, type: 'staged', to: 'work' });
+    expect(startAuthorityRefusal(historyAt(1, yes, move(FERRET)))).toBe(NOT_STARTED_BY_ITSELF);
+    expect(startAuthorityRefusal(historyAt(1, yes, move({ kind: 'daemon', ferret: 'lanie-1' })))).toBe(
+      NOT_STARTED_BY_ITSELF,
+    );
+    expect(startAuthorityRefusal(historyAt(1, yes, move(OWNER)))).toBeUndefined();
+    expect(startAuthorityRefusal(historyAt(1, yes, move({ kind: 'owner', via: 'admin-token' })))).toBeUndefined();
+    expect(startAuthorityRefusal(historyAt(1, yes, move(LIMITED)))).toBe(NOT_STARTED_BY_ITSELF);
+    expect(startAuthorityRefusal(historyAt(1, move(OWNER), yes))).toBe(NOT_STARTED_BY_ITSELF);
+  });
+
+  test('the sentence says what really helps: the owner starts it from a device that may start ferrets', () => {
+    expect(NOT_STARTED_BY_ITSELF).toContain('Start a ferret on the task');
+    expect(NOT_STARTED_BY_ITSELF).toContain('moving it into work again');
+  });
+
   test('the check the lead’s words use says the same: true for the limited yes of the version that stands, false for the others', () => {
     const limited = historyAt(1, { actor: LIMITED, type: 'spec-approved', version: 1 });
     const full = historyAt(1, { actor: OWNER, type: 'spec-approved', version: 1 });

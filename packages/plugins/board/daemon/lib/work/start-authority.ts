@@ -16,27 +16,40 @@ import type { Task } from '../../../contract/index.ts';
  * the owner reads it (the agenda and the task page).
  */
 export const NOT_STARTED_BY_ITSELF =
-  'approved from a device that may not start ferrets, or without the passkey this computer asks for each time: it does not start by itself';
+  'approved from a device that may not start ferrets, or without the passkey this computer asks for each time: it does not start by itself. The owner starts it from a device that may start ferrets (Start a ferret on the task) or by moving it into work again from one';
 
 /** What the start rule reads of a task: its history and the version of the plan that stands. */
 export type StartAuthorityTask = Pick<Task, 'history' | 'id'> & { readonly work?: Task['work'] };
 
 /**
- * Whether the yes of the plan version that stands was given by a limited device (or a device that gave it without the passkey asked each time).
- * Exported for the words the lead is told (PR 4747), which say the same thing about the same yes.
+ * Whether the yes of the plan version that stands was given by a limited device (or a device that gave it without the passkey asked each time)
+ * AND the owner has not since moved the task into `work` from a caller that may start ferrets. That later move is the owner's own start, so it
+ * ends the hold: without it a limited yes would stay a dead end until a new plan version. A move by a lead ferret, by the daemon or by a limited
+ * device does not end it, and a move made BEFORE the yes does not either. Exported for the words the lead is told (PR 4747).
  */
 export function yesIsFromLimitedDevice(task: StartAuthorityTask): boolean {
   const version = task.work?.spec?.version;
   if (version === undefined) return false;
-  const approved = [...task.history]
-    .reverse()
-    .find(event => event.type === 'spec-approved' && event.version === version);
-  return approved !== undefined && approved.actor.kind === 'owner' && approved.actor.via === 'limited-device';
+  const history = [...task.history];
+  const at = history.map(event => event.type === 'spec-approved' && event.version === version).lastIndexOf(true);
+  const approved = history[at];
+  if (approved === undefined || approved.actor.kind !== 'owner' || approved.actor.via !== 'limited-device')
+    return false;
+  return !history
+    .slice(at + 1)
+    .some(
+      event =>
+        event.type === 'staged' &&
+        event.to === 'work' &&
+        event.actor.kind === 'owner' &&
+        event.actor.via !== 'limited-device',
+    );
 }
 
 /**
  * The reason a task may not be started, or `undefined` when whoever put it into `work` may start ferrets. A plan approved by a limited device
- * stays that way for the version that stands: moving the task into `work` later (a waiting task, a task with a Plans part) does not launder it.
+ * stays that way for the version that stands: a lead moving the task into `work` later (a waiting task, a task with a Plans part) does not launder
+ * it, and the owner moving it from a caller that may start ferrets does.
  */
 export function startAuthorityRefusal(task: StartAuthorityTask): string | undefined {
   if (yesIsFromLimitedDevice(task)) return NOT_STARTED_BY_ITSELF;
