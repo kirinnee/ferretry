@@ -60,13 +60,6 @@ export function createHomeMarker(scan: HomeScanPort): Pick<IStateHomeClaimPort, 
 export const homeMarker: Pick<IStateHomeClaimPort, 'inspect'> = createHomeMarker(createNodeScan());
 
 /**
- * Why a service definition may not be written for `home`, or `undefined` when it is a Ferretry 5 home. Reads only.
- * A folder with content and no usable `home.json` (a Ferretry 4 home above all) is refused with the SAME sentence the
- * daemon gives (`decideHome`, one owner of the words): it says Ferretry 5 does not read an older home,
- * and says nothing was changed. "The daemon creates it on its first start" is true only of a folder that is missing or
- * empty, so it is said only of those.
- */
-/**
  * Why `home` may not be used at all (the kernel's `decideHome` says REFUSE: a folder with content, no usable `home.json`), or
  * `undefined` for a Ferretry 5 home, an empty or missing folder, or a killed first boot's leftovers. Reads only. This is the
  * question `fy` asks BEFORE it connects, starts a daemon or touches a service; it is `serviceRefusal` without the
@@ -93,6 +86,13 @@ export async function homeRefusal(
   return { sentence: decision.sentence, isFour };
 }
 
+/**
+ * Why a service definition may not be written for `home`, or `undefined` when it is a Ferretry 5 home. Reads only.
+ * A folder with content and no usable `home.json` (a Ferretry 4 home above all) is refused with the SAME sentence the
+ * daemon gives (`decideHome`, one owner of the words): it says Ferretry 5 does not read an older home,
+ * and says nothing was changed. "The daemon creates it on its first start" is true only of a folder that is missing or
+ * empty, so it is said only of those.
+ */
 export async function serviceRefusal(home: string): Promise<string | undefined> {
   const state = await homeMarker.inspect(home);
   if (state === 'claimed') return undefined;

@@ -164,7 +164,12 @@ export function createWorld(inputs: WorldInputs): CliWorld {
       await new DaemonUpdater(machine.deps).update(options);
       return machine.exitCode();
     },
-    async foreignHome() {
+    async foreignHome(options) {
+      // FY_URL names ANOTHER computer's daemon: this `fy` then talks to that one and the folder here does not matter (a Ferretry 4
+      // puts its own loopback FY_URL into its ferrets' environment, so only a non-loopback address lets a verb through). The
+      // `daemon` verbs act on this computer and are looked at all the same.
+      const url = environment.FY_URL?.trim() ?? '';
+      if (url !== '' && options?.actsHere !== true && !isLocalDaemonUrl(url)) return undefined;
       const { foreignHomeAnswerFor } = await import('./daemon/foreign-home.ts');
       return foreignHomeAnswerFor({
         home,

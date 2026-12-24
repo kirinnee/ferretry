@@ -1219,7 +1219,8 @@ describe('install.sh meets the home of an older Ferretry before it copies anythi
       const refuses = await kernelRefuses(folder);
       // Only the "not empty, no home.json" refusal is the installer's; a broken home.json is the daemon's own sentence.
       const hasHomeJson = existsSync(join(folder, 'home.json'));
-      const installerRefused = result.code === 1 && result.err.includes('Nothing was installed or changed.');
+      const installerRefused =
+        result.code === 1 && result.err.includes('Nothing of Ferretry was installed or changed.');
       expect(installerRefused).toBe(refuses && !hasHomeJson);
       if (installerRefused) {
         expect(result.err).toContain(OLDER_HOME_REMEDY);
@@ -1250,7 +1251,7 @@ describe('install.sh meets the home of an older Ferretry before it copies anythi
       env: { VERSION: 'v5.0.0', FY_HOME: '__TOOLS__/../home/elsewhere' },
     });
     expect(there.code).toBe(1);
-    expect(there.err).toContain('Nothing was installed or changed.');
+    expect(there.err).toContain('Nothing of Ferretry was installed or changed.');
     const notThere = await run({
       ...five,
       prepareHome: home => v4?.(join(home, '.ferretry')),
@@ -1275,7 +1276,10 @@ describe('install.sh meets the home of an older Ferretry before it copies anythi
     test('~/.ferretry is version 4 and the fy there is a 4.x: stopped, nothing replaced', async () => {
       const result = await run({ ...five, env, prepareHome: withInstalledFour(v4) });
       expect(result.code).toBe(1);
-      expect(result.err).toContain('Nothing was installed or changed.');
+      expect(result.err).toContain('Nothing of Ferretry was installed or changed.');
+      // "point FY_HOME elsewhere" is a circle here (the person just did): the way out is another BIN_DIR.
+      expect(result.err).toContain("This would replace Ferretry 4's own programs in");
+      expect(result.err).toContain('set BIN_DIR to another folder to have both.');
       expect(readFileSync(join(result.binDir, 'fy'), 'utf8')).toContain('fy 4.297.4');
     });
 

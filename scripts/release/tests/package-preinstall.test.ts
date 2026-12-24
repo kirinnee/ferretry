@@ -33,8 +33,13 @@ describe('package-preinstall.sh', () => {
     expect(result.err).toContain('restart the computer');
   });
 
-  test('a deb install over a removed 4.x package is refused too', () => {
-    expect(run(['install', '4.291.18']).code).toBe(1);
+  test('a deb install with a 4.x version named (version 4 was REMOVED, only leftovers) goes on: our own words say to install 5 then', () => {
+    expect(run(['install', '4.291.18']).code).toBe(0);
+  });
+
+  test('dpkg undoing a failed upgrade calls the preinst of the package already installed: abort-upgrade never refuses', () => {
+    expect(run(['abort-upgrade', '4.297.4']).code).toBe(0);
+    expect(run(['abort-upgrade', '5.0.0']).code).toBe(0);
   });
 
   test('a deb first install, and an upgrade from 5.x, go on', () => {

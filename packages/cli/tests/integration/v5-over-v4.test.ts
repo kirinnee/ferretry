@@ -9,7 +9,12 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import should from 'should';
-import { FOUR_TO_FIVE_PAGE, foreignHomeAnswer, wayBackLines } from '../../src/adapters/daemon/foreign-home.ts';
+import {
+  FOUR_TO_FIVE_PAGE,
+  foreignHomeAnswer,
+  wayBackLines,
+  wayBackNote,
+} from '../../src/adapters/daemon/foreign-home.ts';
 import { type LaunchPorts, launchDaemon } from '../../src/adapters/daemon/launcher.ts';
 import { createWorld } from '../../src/adapters/world.ts';
 import { runFy } from '../../src/lib/run.ts';
@@ -33,7 +38,7 @@ type Kind =
   | 'v5-newer-format'
   | 'v5-lost-home-json'
   | 'somebodys-own';
-async function fixture(kind: Kind) {
+async function fixture(kind: Kind, environment: Record<string, string> = {}) {
   const root = await mkdtemp(join(tmpdir(), 'fy-v5-over-v4-'));
   roots.push(root);
   const home = join(root, '.ferretry');
@@ -73,7 +78,7 @@ async function fixture(kind: Kind) {
   const spawned: string[][] = [];
   const world = createWorld({
     io,
-    environment: {},
+    environment,
     userHome: root,
     identity: { binary: 'fy', version: '5.0.0' },
     product: 'ferretry',
@@ -181,6 +186,25 @@ describe('fy beside a Ferretry 4 home', () => {
     });
   }
 
+  // FY_URL names a daemon: a ferret of version 4 carries ITS OWN loopback FY_URL, so only a NON-loopback address is another computer.
+  for (const [url, stops] of [
+    ['http://203.0.113.9:9', false],
+    ['https://box.example.test', false],
+    ['http://127.0.0.1:9', true],
+    ['http://localhost:9', true],
+    ['http://[::1]:9', true],
+  ] as const) {
+    it(`should ${stops ? 'still stop' : 'let through'} a verb when FY_URL is ${url}`, async () => {
+      const f = await fixture('v4', { FY_URL: url });
+      const said = await f.world.foreignHome?.({ actsHere: false });
+      should(said === undefined).equal(!stops);
+    });
+  }
+  it("should stop a `daemon` verb even for another computer's FY_URL: those act on THIS computer", async () => {
+    const f = await fixture('v4', { FY_URL: 'http://203.0.113.9:9' });
+    should(await f.world.foreignHome?.({ actsHere: true })).be.a.String();
+  });
+
   it('should name the way back for how THIS fy was installed (a plain binary: the 4.297.4 script)', async () => {
     const f = await fixture('v4');
     const said = (await f.world.foreignHome?.()) ?? '';
@@ -198,7 +222,7 @@ describe('the way back, per way of installing', () => {
   });
   it('should say, for a nix profile, rollback first and else remove and install the v4 tag', () => {
     const said = lines({ kind: 'nix-profile', element: 'ferretry' });
-    should(said).containEql('nix profile rollback');
+    should(wayBackNote({ kind: 'nix-profile', element: 'ferretry' })).containEql('nix profile rollback');
     should(said).containEql('nix profile remove ferretry');
     should(said).containEql('nix profile install github:kirinnee/ferretry/v4.297.4');
   });
@@ -206,7 +230,7 @@ describe('the way back, per way of installing', () => {
     should(lines({ kind: 'system-package', manager: 'apt' })).containEql(
       'sudo apt install --allow-downgrades ./fy_4.297.4_linux_$(dpkg --print-architecture).deb',
     );
-    should(lines({ kind: 'system-package', manager: 'dnf' })).containEql('sudo dnf downgrade');
+    should(lines({ kind: 'system-package', manager: 'dnf' })).containEql('sudo rpm -Uvh --oldpackage');
   });
   it('should give the release script for a plain binary and for an install it cannot place', () => {
     for (const method of [
@@ -219,6 +243,43 @@ describe('the way back, per way of installing', () => {
     const said = foreignHomeAnswer('THE SENTENCE', { kind: 'unknown', reason: 'x' }, 'fy');
     should(said.startsWith('THE SENTENCE\n')).equal(true);
     should(said).containEql('  fy daemon restart');
+  });
+});
+
+describe('every way-back line can be pasted', () => {
+  const methods = [
+    { kind: 'homebrew', cask: 'ferretry@5' },
+    { kind: 'nix-profile', element: 'ferretry' },
+    { kind: 'nix-shell' },
+    { kind: 'nix-module' },
+    { kind: 'system-package', manager: 'apt' },
+    { kind: 'system-package', manager: 'dnf' },
+    { kind: 'standalone', directory: '/home/a/.local/bin' },
+    { kind: 'unknown', reason: 'x' },
+  ] as const;
+  for (const method of methods) {
+    it(`should hold only commands on every indented line (${method.kind}${'manager' in method ? ` ${method.manager}` : ''})`, () => {
+      const answer = foreignHomeAnswer('S', method as Parameters<typeof wayBackLines>[0], 'fy');
+      const indented = answer.split('\n').filter(line => line.startsWith('  '));
+      should(indented.length).be.aboveOrEqual(1);
+      for (const line of indented) {
+        const parsed = Bun.spawnSync(['sh', '-n', '-c', line.trim()]);
+        should(parsed.exitCode).equal(0);
+        should(line).not.match(/\s{2,}\(/);
+        should(line).not.containEql('(if ');
+      }
+    });
+  }
+  it('should say what to run instead of restart after an uninstall, and keep remarks off the command lines', () => {
+    const answer = foreignHomeAnswer(
+      'S',
+      { kind: 'nix-profile', element: 'e' } as Parameters<typeof wayBackLines>[0],
+      'fy',
+    );
+    should(answer).containEql(
+      'If you already ran `fy daemon uninstall`, run `fy daemon install` instead of the last line.',
+    );
+    should(answer).containEql('\nIf the Ferretry 5 upgrade was the last change');
   });
 });
 

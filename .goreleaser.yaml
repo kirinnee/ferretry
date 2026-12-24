@@ -143,7 +143,9 @@ homebrew_casks:
       pre:
         install: |
           {{- if gt .Major 4 }}
-          home = ENV["FY_HOME"] || File.join(Dir.home, ".ferretry")
+          # Homebrew starts its Ruby through an `env -i` that keeps only HOME, PATH and a short list (bin/brew, "filter the user
+          # environment"): FY_HOME never reaches a cask, so only the default folder can be looked at.
+          home = File.join(Dir.home, ".ferretry")
           if File.exist?(home) && !File.exist?(File.join(home, "home.json"))
             ours = ["config", "state", "state/kernel", "run", "logs"]
             found = Dir.glob("**/*", File::FNM_DOTMATCH, base: home).reject { |path| path == "." || path.end_with?("/.") }
@@ -159,7 +161,7 @@ homebrew_casks:
               end
             end
             if !found.empty? && !mine
-              raise "#{home} is not empty and has no home.json, so Ferretry will not use or change it. Ferretry 5 does not read an older Ferretry's home. If it is Ferretry 4's, do this in this order: first `fy daemon uninstall` (a stop alone lets its service come back at the next login), then restart the computer (that ends its ferrets), then move this folder aside or delete it, then `fy daemon install`, and Ferretry starts empty. Or point FY_HOME at another folder. Nothing was installed or changed."
+              raise "#{home} is not empty and has no home.json, so Ferretry will not use or change it. Ferretry 5 does not read an older Ferretry's home. If it is Ferretry 4's, do this in this order: first `fy daemon uninstall` (a stop alone lets its service come back at the next login), then restart the computer (that ends its ferrets), then move this folder aside or delete it, then `fy daemon install`, and Ferretry starts empty. Or point FY_HOME at another folder. Nothing of Ferretry was installed or changed."
             end
           end
           {{- end }}

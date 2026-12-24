@@ -3,13 +3,16 @@
 # a user's folder (a package knows no user's home): Ferretry 4 is replaced only on purpose, because 5 does not read 4's home
 # and a running version 4 service would be left without its programs. Refusing here leaves version 4 whole and the package manager
 # unbroken: a failing preinstall stops the install before anything is unpacked.
-#   deb: $1 is `install` or `upgrade`, then the OLD version (`upgrade 4.297.4`, or `install 4.297.4` over a removed package).
+#   deb: $1 is `install`, `upgrade` or `abort-upgrade`, then a version. ONLY `upgrade 4.x` is a replacement of Ferretry 4 and refused.
+#        `install 4.x` means version 4 was REMOVED (leftovers only dpkg knows) and our own words tell the person to install 5 then: it passes.
+#        `abort-upgrade <old>` is dpkg undoing a failed upgrade by calling the preinst of the package ALREADY installed (Debian policy, 6.5):
+#        a refusal there would leave the package broken, so it always passes.
 #   rpm: $1 is a count (1 = first install, 2 = upgrade); the old package is still installed during %pre, so rpm can say its version.
 set -eu
 
 old=""
 case "${1:-}" in
-install | upgrade | abort-upgrade) old="${2:-}" ;;
+upgrade) old="${2:-}" ;;
 [0-9]*)
   if [ "${1}" -ge 2 ] && command -v rpm >/dev/null 2>&1; then
     old="$(rpm -q --qf '%{VERSION}' fy 2>/dev/null || true)"
