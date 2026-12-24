@@ -6,7 +6,7 @@
  *     [--public-key <pem>] [--commit <sha>] [--created-at <iso>]
  *
  * `--sequence` (or `PWA_RELEASE_SEQUENCE`) is what ORDERS releases, and only CI chooses it:
- * `pwa-pages.yaml` passes its own run number, a counter GitHub owns and only ever raises. Without it the release is sequence 0, which
+ * `pwa-pages-v5.yaml` passes its own run number, a counter GitHub owns and only ever raises. Without it the release is sequence 0, which
  * every deployed release outranks — a local build can never displace a real one. The other flags exist
  * for `tests/integration/release-worker.test.ts`, which signs with a throwaway key and needs several
  * DIFFERENT releases from one checkout; a real build compiles in the committed

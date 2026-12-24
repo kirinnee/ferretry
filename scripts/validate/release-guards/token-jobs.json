@@ -1,8 +1,4 @@
 {
-  ".github/workflows/pwa-pages.yaml": {
-    "sign": "a2565435cf48df6518b1bbad652241bd824d8f04f41b34e1c891d3913db44307",
-    "deploy": "bbe3973e2377b067b1c4833b3ba6d1bf8229ca112ab57a889004684cb8206d08"
-  },
   ".github/workflows/pwa-pages-v5.yaml": {
     "sign": "e1788e3fd272869fa29c8822765e0c47f5fae59ad0ca32a52c62672165ee486e",
     "project": "386c1eacff4724e2fea0ceb49225720df4b3812cc84e8f9e6ea786cb52eb5d3c",

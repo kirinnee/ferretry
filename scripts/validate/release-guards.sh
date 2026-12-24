@@ -211,6 +211,39 @@ for workflow in "${workflows[@]}"; do
     | "\(.key)\t\(if ((.value.if // "") | tostring | contains($ref)) then "yes" else "no" end)"')
 done
 
+# 3b. A MERGE INTO MAIN DEPLOYS NOTHING. the version 4 hosted app (the production Pages project) stays as it is for good, and the hosted Worker is one live service
+#     both versions use, so no workflow that a push to main starts (a `push` that is not tags-only and does not leave main out, or a
+#     `workflow_run` that may follow main) may read a Cloudflare secret, use an environment or run wrangler: a deploy is a person's
+#     `workflow_dispatch`. And no workflow names the Pages project `ferretry` itself (`ferretry-v5`, `ferretry-try` and the relay names are others).
+# The branch filter is read as GitHub reads it: a pattern with `*` stands for any run of characters; `!pattern` and `branches-ignore` take branches out.
+starts_on_main_re='^(main|refs/heads/main|\*\*?|\*\*/\*|main\*|m\*|ma\*|mai\*|\*n|\*in|\*ain|\*\*/main)$'
+for workflow in "${workflows[@]}"; do
+  starts="$(triggers "${workflow}" | jq -r --arg re "${starts_on_main_re}" '
+    def list: if type == "array" then . elif type == "string" then [.] else [] end;
+    def reaches($f): ($f // {}) as $f
+      | (if ($f | has("branches")) then ($f.branches | list) else null end) as $b
+      | (($f["branches-ignore"] // []) | list) as $ignored
+      | if ($f | has("tags")) and ($b == null) and (($f | has("branches-ignore")) | not) then false
+        elif ([$ignored[] | select(test($re))] | length) > 0 then false
+        elif $b == null then true
+        else ([$b[] | select(startswith("!") | not) | select(test($re))] | length) > 0
+             and ([$b[] | select(startswith("!")) | .[1:] | select(test($re))] | length) == 0 end;
+    (if type == "object" then . else {} end) as $t
+    | if ($t | has("push")) and reaches($t.push) then "push"
+      elif ($t | has("workflow_run")) and reaches($t.workflow_run) then "workflow_run"
+      else "" end')"
+  [[ -n ${starts} ]] || continue
+  if json "${workflow}" | jq -e '[.jobs // {} | to_entries[] | select(.value | tostring | test("secrets\\.cloudflare|secrets\\[|tojson\\(\\s*secrets|\"secrets\":\"inherit\"|\"environment\"|wrangler"; "i"))] | length > 0' >/dev/null; then
+    fail "${workflow}: a ${starts} to main starts this workflow, and a job of it reads a Cloudflare secret, uses an environment or runs wrangler; a merge into main must deploy nothing (a deploy is a person's workflow_dispatch)"
+  fi
+done
+for workflow in "${workflows[@]}"; do
+  # shellcheck disable=SC2016 # a regular expression
+  if rg -v '^[[:space:]]*#' "${workflow}" | rg -qP -- '--project-name[= ]["'"'"']?ferretry(?![\w.-])|pages project (create|delete) ["'"'"']?ferretry(?![\w.-])|pages/projects/ferretry(?![\w.-])|projectName:\s*["'"'"']?ferretry(?![\w.-])|project_name\s*==\s*"ferretry"'; then
+    fail "${workflow}: names the Cloudflare Pages project \`ferretry\`, which is the version 4 app for good (the 5.0 app is \`ferretry-v5\`)"
+  fi
+done
+
 # 4e. The rolling preview
 if [[ -f ${rolling} ]]; then
   can_write='test("contents\": *\"write|secrets\\.|\"environment\"")'
@@ -587,7 +620,7 @@ forbidden_run_re='(^|[^A-Za-z0-9_./-])(nix|bun|bunx|npx|npm\s+(-\S+\s+)*(exec|x)
 #   forbidden_exec_re: a token job runs nothing it did not install: no `bash`, `sh`, `dash`, `zsh`, `ksh`, `source`, `.` or
 #           `node` on a file (`env` in front changes nothing, a path to the shell neither). `node -p` / `node -e` (inline
 #           code, as the install's version check) are the only `node` it may use.
-pages_workflows=(.github/workflows/pwa-pages.yaml "${preview}" "${try_app}")
+pages_workflows=("${preview}" "${try_app}")
 worker_workflows=(.github/workflows/relay-hosted.yaml .github/workflows/link-store-hosted.yaml)
 command_start="(^|[\n;&|(])[[:space:]]*(env[[:space:]]+(-[^[:space:]]+[[:space:]]+)*)?"
 wrangler_use_re="(^|[\n;&|(])[[:space:]]*(node[[:space:]]+)?[\"']?([^[:space:]\"';&|()]*/)?(wrangler(\\.js)?|cli\\.js)[\"']?[[:space:]]"

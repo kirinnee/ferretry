@@ -228,7 +228,7 @@ Nodes.
   decides its version. Node 24 strips types by default, which the Vite config load relies on.
 - `scripts/validate/pinned-toolchain.sh` fails if `node` or `bun` resolves (after `readlink -f`)
   outside `/nix/store`. `scripts/ci/test.sh` and `scripts/ci/build-pwa.sh` run it first, so every CI
-  test lane and both PWA builds (`ci.yaml` `pwa-bundle`, `pwa-pages.yaml` `build`) refuse a drifted
+  test lane and both PWA builds (`ci.yaml` `pwa-bundle`, `pwa-pages-v5.yaml` `build`) refuse a drifted
   `PATH` before doing any work. The Pages release build must stay that script, not a bare `task`.
 - On Linux every shell also sets `FONTCONFIG_FILE` to a flake-built fonts configuration over DejaVu
   (`nix/shells.nix`), so Chrome in the browser tiers has fonts on a host that has none; the same script

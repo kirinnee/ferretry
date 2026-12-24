@@ -198,7 +198,7 @@ A model list changes without a release: Ferretry publishes the catalogs with the
 paired daemon follows them.
 
 **Publishing.** The hosted app's build (Logins' `packages/plugins/logins/scripts/publish-model-catalog.ts`, chained by `packages/app`'s `bun run build` and run by
-`pwa-pages.yaml` on every push to `main`) writes two files beside the app:
+`pwa-pages-v5.yaml` on every push to `rebuild/preview`) writes two files beside the app:
 
 - `https://ferretry.pages.dev/catalog/version.json` — `{ "version": N, "digest": "<SHA-256 base64url>" }`;
 - `https://ferretry.pages.dev/catalog/models.json` — `{ "version": N, "registry": { … }, "prices": { … }, "catalogsV2": { … }, "suggestions": { … } }`,

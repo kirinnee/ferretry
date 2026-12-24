@@ -315,7 +315,7 @@ only the hosted-relay carrier is closed to it, and clients (browsers) are never 
 on its build: 4.296.4 and earlier redial on their ordinary backoff and say only "rendezvous connection ended (… 4434 this
 relay requires a newer Ferretry: update the daemon)" in their log; from 4.297.0 on, a refused daemon says "This Ferretry is too
 old for the hosted relay: update it" in `fy daemon status` and the machine's Connection panel and asks again once an hour.
-The Worker enforces the setting whenever the hosted relay is deployed (`relay-hosted.yaml` publishes from `main` only).
+The Worker enforces the setting whenever the hosted relay is deployed (`relay-hosted.yaml` publishes by hand, from `main` only).
 
 **`claim-probe`**:
 
@@ -1115,8 +1115,10 @@ deployment.
 
 #### Deploying it (operator, in this order)
 
-**Merging to `main` is the deploy.** `relay-hosted.yaml` publishes on a push that touches `packages/relay/**`
-whenever the bundle fingerprint changed, and this change changes it. Merge at a quiet time, after step 1.
+**Merging to `main` deploys nothing.** `relay-hosted.yaml` starts only when a person runs it (`workflow_dispatch`, on
+`main`), because Version 4 and 5.0 share this one live Worker. Run it when you mean to, at a quiet time, after step 1.
+One stored name changed between the 4.x and the 5.0 Worker: `tunnel:retired:` became `tunnel:deleting:`. A Worker that reads
+only the new name forgets the tunnels still waiting for deletion under the old one, so deploy the Worker that reads both.
 
 1. **Warn the owner**, and pick the quiet time.
 2. **The link-store Worker must already be deployed**, because a service binding names a Worker that has to
@@ -1125,7 +1127,7 @@ whenever the bundle fingerprint changed, and this change changes it. Merge at a 
    `workflow_dispatch`: `operation: deploy`, `confirm_deploy` ticked. That deploy drops no relay session. It
    need not be _enabled_ first: the store's flags (`available`, `serving`) default **on**, and the Worker has
    no address of its own (`workers_dev: false`), so nothing can reach it until step 3.
-3. **Deploy the relay**: merge the PR (or run `Deploy Hosted Relay` with `operation: deploy`). Watch the job
+3. **Deploy the relay**: run `Deploy Hosted Relay` with `operation: deploy`. Watch the job
    finish; the daemons and phones reconnect as above.
 4. **Verify**: `curl -s https://<relay-origin>/v1/link-store` answers `200` with `"version":1`. Then set the
    repository variable `LINK_STORE_ORIGIN` to the relay's origin (the same value as `HOSTED_RELAY_ORIGIN`, or

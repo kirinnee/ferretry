@@ -8,7 +8,7 @@ set -euo pipefail
 # SHA-256 is over jq -cS plus its terminating newline.
 policy="${BASH_SOURCE[0]%/*}/token-jobs.json"
 status=0
-for workflow in .github/workflows/{pwa-pages,pwa-pages-v5,pwa-pages-try,relay-hosted,link-store-hosted,model-feed,model-feed-key}.yaml; do
+for workflow in .github/workflows/{pwa-pages-v5,pwa-pages-try,relay-hosted,link-store-hosted,model-feed,model-feed-key}.yaml; do
   [[ -f ${workflow} ]] || continue
   document="$(yq -o=json '.' "${workflow}")"
   # A job that can write to the repository is reviewed the same way: its token is a deployment credential too.

@@ -125,7 +125,7 @@ No second key exists for it.
 | `scripts/ci/check-pwa-release.sh`                 | proves the list says only what the run decided, before signing/deploy |
 | `scripts/ci/verify-pwa-release.sh`                | proves the signature before a deploy                                  |
 | `packages/pwa/release-signing-key.pub`            | the public key, compiled into every worker                            |
-| `.github/workflows/pwa-pages.yaml`                | four jobs — build, sign, verify, deploy — key never meets the build   |
+| `.github/workflows/pwa-pages-v5.yaml`             | four jobs — build, sign, verify, deploy — key never meets the build   |
 
 ### Wire formats
 
@@ -164,8 +164,8 @@ outranks.
 Two consequences to know:
 
 - **Re-running an old workflow run republishes an old release** (a re-run keeps its run number), and
-  installed copies refuse it. Deploy a fix by pushing to `main` or starting a new `workflow_dispatch`.
-- **Renaming `pwa-pages.yaml` restarts the counter at 1**, and every installed copy would refuse every
+  installed copies refuse it. Deploy a fix by pushing to `rebuild/preview` or starting a new `workflow_dispatch`.
+- **Renaming `pwa-pages-v5.yaml` restarts the counter at 1**, and every installed copy would refuse every
   later release as `older`. Do not rename it. If it must be renamed, add the old workflow's last run
   number to `PWA_RELEASE_SEQUENCE` in the build job.
 
@@ -216,7 +216,7 @@ decision the build made out loud, never a missing upload.
   Selected branches → `main`**. Add required reviewers if you want a human to approve each deploy.
   GitHub creates a referenced environment that does not exist yet with **no** branch policy, so
   until this is set, a workflow on any branch could name the environment and read the secret.
-- **Only the `sign` job holds it.** `pwa-pages.yaml` runs four jobs:
+- **Only the `sign` job holds it.** `pwa-pages-v5.yaml` runs the jobs below (the version 4 workflow, `pwa-pages.yaml`, is gone: `ferretry.pages.dev` keeps its last deployment, the 4.297.4 app, and a push to `main` deploys nothing):
   - **`build`** installs dependencies and builds the release, and holds no secret. Any dependency's
     install script or build plugin runs here, so nothing it produces is trusted downstream.
   - **`sign`** holds the key. It installs nothing and runs no build: it checks out the repository for
@@ -297,7 +297,7 @@ Someone holding the private key can sign a release every installed copy will acc
 also get it served from the Pages address. Act in this order:
 
 1. **Remove the secret** from the `pwa-release` environment and revoke the Cloudflare token used by
-   `pwa-pages.yaml` if the same machine or account was involved.
+   `pwa-pages-v5.yaml` if the same machine or account was involved.
 2. **Generate a new key pair** and commit the new public key as `release-signing-key.pub` (do not
    announce it through `nextKey` — that would be signed by the compromised key).
 3. **Deploy** a release signed with the new key. Installed copies refuse it ("a key this app does not
