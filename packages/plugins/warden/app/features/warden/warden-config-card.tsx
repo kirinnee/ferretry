@@ -168,7 +168,7 @@ export function WardenConfigCard({
       />
       {heldSentences.map(sentence => (
         <p key={sentence} className="m-0 text-ui text-warn">
-          Held for your approval: {sentence}
+          {`Held for your approval: ${sentence}`}
         </p>
       ))}
       {view.warnings.map(warning => (

@@ -623,7 +623,7 @@ describe('WardenConfigSurface', () => {
       run(() => renderer.unmount());
     });
 
-    it('should read nothing for a move that lands before the first read has answered', async () => {
+    it('should read once more, after the first read, for a move that landed before it answered', async () => {
       // Arrange
       let answer: ((value: WardenConfigView) => void) | undefined;
       let reads = 0;
@@ -656,7 +656,7 @@ describe('WardenConfigSurface', () => {
       await settle();
 
       // Assert
-      expect(reads).toBe(1);
+      expect(reads).toBe(2);
       expect(json(renderer)).toContain('claude-auto-late');
       run(() => renderer.unmount());
     });
