@@ -74,7 +74,8 @@ prepWorld();
 rmSync(join(BIN, 'claude'), { force: true });
 symlinkSync(ccBin, join(BIN, 'claude'));
 chmodSync(join(BIN, 'claude'), 0o755);
-if (!existsSync(join(BIN, 'fy')) && process.env.UT_CBIN !== undefined) symlinkSync(join(process.env.UT_CBIN, 'fy'), join(BIN, 'fy'));
+if (process.env.UT_CBIN !== undefined) { rmSync(join(BIN, 'fy'), { force: true }); symlinkSync(join(process.env.UT_CBIN, 'fy'), join(BIN, 'fy')); }
+say('fy beside the daemon: ' + join(BIN, 'fy') + ' -> ' + (existsSync(join(BIN, 'fy')) ? readlinkSync(join(BIN, 'fy')) : 'MISSING'));
 const bash = Bun.which('bash');
 if (bash !== null && !existsSync(join(BIN, 'sh'))) symlinkSync(bash, join(BIN, 'sh'));
 const ver = Bun.spawnSync([join(BIN, 'claude'), '--version'], { stdout: 'pipe', stderr: 'pipe' }).stdout.toString().trim();
