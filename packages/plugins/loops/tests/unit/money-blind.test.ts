@@ -86,7 +86,7 @@ test('blind for six minutes: every stamped member stops, ONE item; the lead and 
   await look(w)();
   expect(w.stopped.sort()).toEqual(['builder', 'helper']);
   expect(items).toHaveLength(1);
-  expect(items[0]?.title).toBe('Loops stopped: Ferretry could not save what they spent.');
+  expect(items[0]?.title).toBe(BLIND_TITLE);
   // Back: the ordinary 'unknown' stop with its Go on, under the key of the item; nothing goes on by itself.
   fix();
   await w.money.tick();

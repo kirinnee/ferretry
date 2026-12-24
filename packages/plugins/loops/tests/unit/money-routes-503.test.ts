@@ -19,7 +19,10 @@ const call = (body: unknown = {}): CallContext =>
       method: 'POST',
       path: '/x',
     },
-    params: new Map([['task', 'F12']]),
+    params: new Map([
+      ['task', 'F12'],
+      ['key', 'unknown:blind:F12:1'],
+    ]),
   }) as unknown as CallContext;
 
 const busy = new LoopsStoreError({ kind: 'busy' });
