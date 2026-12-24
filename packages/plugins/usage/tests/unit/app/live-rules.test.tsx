@@ -243,17 +243,8 @@ describe('usage#0 the Insights overview', () => {
     expect(count(client, 'GET /v1/usage/cost')).toBeGreaterThan(running);
   });
 
-  it('HARD CEILING: the daemon speaks every 2.5 s for a minute (the most it ever does), the "Running now" line is read at most 13 times (12 gaps of 5 s and the first), and not once in a hidden tab', async () => {
+  it('HIDDEN: the daemon speaks every 2.5 s for a minute (the most it ever does) and the "Running now" line is not read once in a hidden tab (the count while shown is the HARD CEILING case below)', async () => {
     const { client, feed, view } = await overview();
-    const before = count(client, 'GET /v1/usage/cost');
-    for (let n = 0; n < 24; n += 1) {
-      feed.fire();
-      await page.wait(2_500);
-    }
-    const shown = count(client, 'GET /v1/usage/cost') - before;
-    expect(shown).toBeLessThanOrEqual(13);
-    // And it is not silent: the line follows the daemon.
-    expect(shown).toBeGreaterThanOrEqual(8);
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
     Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
     document.dispatchEvent(new Event('visibilitychange'));
@@ -324,6 +315,21 @@ describe('usage#0 the Insights overview', () => {
       await view.unmount();
       // Nothing moved but the moment the answer was computed: the read AND the confirm read after it.
       expect(costCalls(client) - from).toBe(2);
+    });
+
+    it('HARD CEILING while the number moves on every read: events every 2.5 s for 57.5 s, at most 12 reads of the line (one in 5 s); the whole read a minute after the first adds its own', async () => {
+      const { client, state } = moving();
+      const { feed, view } = await mountOverview(client);
+      const from = costCalls(client);
+      for (let n = 0; n < 23; n += 1) {
+        state.micros += 1_000_000;
+        feed.fire();
+        await page.wait(2_500);
+      }
+      const shown = costCalls(client) - from;
+      await view.unmount();
+      expect(shown).toBeLessThanOrEqual(12);
+      expect(shown).toBeGreaterThanOrEqual(8);
     });
 
     it('NO JUMPING: the numbers change in place: the same line, the same open row, the same focus after the answer moved three times', async () => {
