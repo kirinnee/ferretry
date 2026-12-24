@@ -198,7 +198,7 @@ describe('jobs parity', () => {
     expect(card.assignee).toBe(startedFerret);
     // The ferret list reads the ferret's focus: right after the Start it holds this task.
     const focus = await db.read<{ task: string }>('SELECT task FROM focus_rows WHERE ferret = ?', [startedFerret]);
-    expect(focus.ok ? focus.value.map(row => row.task) : focus).toEqual([child.id]);
+    expect(focus.ok ? focus.value.map(row => JSON.parse(row.task)) : focus).toEqual([{ id: child.id }]);
     const prompt = ferrets.starts.at(-1)?.prompt ?? '';
     expect(prompt).toContain('moved it into its working lane');
     expect(prompt).not.toContain('stays in New');
