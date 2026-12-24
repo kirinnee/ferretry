@@ -88,6 +88,36 @@ describe('Codex report command against a private daemon socket', () => {
     }
   });
 
+  test('reads no ~/.curlrc of the person: a trace asked for there leaves no file with the credential', async () => {
+    // Arrange
+    const home = await mkdtemp(join(tmpdir(), 'codex-hook-'));
+    await mkdir(join(home, 'run'));
+    const trace = join(home, 'trace');
+    await writeFile(join(home, '.curlrc'), `trace = "${trace}"\n`);
+    let notify: (() => void) | undefined;
+    const delivered = new Promise<void>(resolve => {
+      notify = resolve;
+    });
+    const server = Bun.serve({
+      unix: join(home, 'run/fyd.sock'),
+      fetch: () => {
+        notify?.();
+        return new Response(null, { status: 202 });
+      },
+    });
+    try {
+      // Act
+      const env = { HOME: home, CURL_HOME: home, FY_HOME: home, FY_SESSION_TOKEN: TOKEN };
+      expect(await run(codexSignalCommand('turn-done'), env)).toEqual(quiet);
+      await withinDeadline(delivered);
+      // Assert
+      expect(await Bun.file(trace).exists()).toBe(false);
+    } finally {
+      server.stop(true);
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
   test('exits silently when its home, credential or curl is missing, or curl-config injection is attempted', async () => {
     // Arrange
     const command = codexSignalCommand('waiting-permission');
