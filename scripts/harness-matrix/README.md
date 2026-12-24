@@ -77,6 +77,10 @@ The running daemon's own executable is hashed (`/proc/<pid>/exe`) against the in
   every such call was made between the swap's start and its end, no other refusal text stands beside it, nothing else in row 9 is wrong
   (daemon back, new pid, the build under test, every message answered once), and the same run proves the cure: a fresh ferret started
   after the update AND the old ferret after the app's own Restart CLI call both carry `FY_HOME`. Never in row 9a. It is not green.
+  Codex cannot get it: the made-up model marks every Codex tool result as no error, so no call counts as "unauthorized" and a Codex row 9 on a
+  server with a foreign daemon is red or green on its own facts. A red there is then NOT a product fault until the answer texts are read. Only a
+  Claude Code tool call's refusal is timed against the swap; a refusal that shows only in fy's own text in the queued message is not, and a lasting
+  one is caught by the message 45 s later.
 - **not run, because …** — the step cannot run in this setup (for example step 9 without `--before`), and says why. It fails the exit.
 - **n/a, because …** — only what the program's file declares, fixed before the run.
 

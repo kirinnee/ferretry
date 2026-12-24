@@ -160,7 +160,10 @@ export const waitSaid = async (ctx: Ctx, wanted: readonly string[], ms = 20_000)
 /** The ferrets the daemon lists now (id, name, state). */
 export const listFerrets = async (ctx: Ctx): Promise<{ id: string; name: string; state: string }[]> => {
   const res = await ctx.world.api('GET', '/v1/ferrets');
-  const items = Array.isArray(res.json.items) ? (res.json.items as Record<string, unknown>[]) : [];
+  // an answer that is not the list is a failure to read, never "no ferrets": an empty list that was really an error hid a fault once
+  if (res.status !== 200 || !Array.isArray(res.json.items))
+    throw new Error(`GET /v1/ferrets did not answer a list: status ${String(res.status)} ${res.text.slice(0, 120)}`);
+  const items = res.json.items as Record<string, unknown>[];
   return items.map(i => ({ id: String(i.id ?? ''), name: String(i.name ?? ''), state: String(i.state ?? '') }));
 };
 

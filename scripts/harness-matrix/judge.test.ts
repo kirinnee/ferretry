@@ -337,6 +337,14 @@ describe('B2: row 1c reads the ferrets the way the daemon answers (huey must 4)'
     };
     red(judge('1c', { ...click, afterFirst: ['my-1/idle'] }), /left ferrets behind/);
   });
+  it('an answer that is not the list is a failure to read, never "no ferrets"', async () => {
+    const bad = (status: number, json: Record<string, unknown>) => ({
+      world: { api: async () => ({ status, text: 'x', json }) },
+    });
+    await expect(listFerrets(bad(500, {}) as never)).rejects.toThrow(/did not answer a list/);
+    await expect(listFerrets(bad(200, { ferrets: [] }) as never)).rejects.toThrow(/did not answer a list/);
+    expect(await listFerrets(bad(200, { items: [] }) as never)).toEqual([]);
+  });
   it('the step no longer reads a field the daemon never sends', () => {
     const text = readFileSync(join(import.meta.dir, 'steps/s1-click.ts'), 'utf8');
     expect(text).not.toContain('json.ferrets');
