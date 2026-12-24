@@ -115,7 +115,22 @@ export const promptHowToResolve = (ref: PromptAskRef): string =>
   ref.kind === 'prompt' ? PROMPT_HOW_TO_RESOLVE_TERMINAL : PROMPT_HOW_TO_RESOLVE;
 
 /** The context of a wait whose screen could not be read: no word of the screen is claimed. */
-const UNREAD_WORDS = 'could not read this question';
+const UNREAD_WORDS = 'Ferretry could not read this question.';
+
+/**
+ * Whether a structured question of the ferret still stands: one is stored AND it was not answered (the answer is stamped before
+ * the question is cleared, so a question that was answered but not yet cleared must not hide an unreadable screen after it).
+ */
+export const questionStands = (stored: StateRead, answered: StateRead): boolean => {
+  // Unreadable evidence is a question that stands: nothing is told twice on a guess.
+  if (!stored.ok || !answered.ok) return true;
+  return stored.value !== undefined && stored.value.toolUseId !== answered.value?.toolUseId;
+};
+
+/** The two ways a state read comes back, as far as the question's id goes. */
+type StateRead =
+  | { readonly ok: false }
+  | { readonly ok: true; readonly value: { readonly toolUseId: string } | undefined };
 
 /** The wait of a ferret parked on a screen nobody could read: one id, so it stays one wait for as long as it stands. */
 export const UNREAD_WAIT: PromptWait = { ref: { kind: 'prompt', prompt: 'unread' }, words: UNREAD_WORDS };

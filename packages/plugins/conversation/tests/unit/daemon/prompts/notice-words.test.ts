@@ -33,7 +33,7 @@ test('the words of a screen nobody could read name no word of it, and the termin
   checkNoticeWords({
     title: promptSubject('willow', { kind: 'prompt', prompt: 'unread' }),
     why: PROMPT_WHY,
-    context: 'could not read this question',
+    context: 'Ferretry could not read this question.',
     howToResolve: PROMPT_HOW_TO_RESOLVE_TERMINAL,
   });
 });

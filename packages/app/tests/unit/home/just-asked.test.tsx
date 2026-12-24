@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import {
   JUST_ASKED_POLL_MS,
   JUST_ASKED_WITHIN_MS,
@@ -7,12 +7,27 @@ import {
   readJustAsked,
   useFerretJustAsked,
 } from '../../../src/home/just-asked.ts';
+import { installManualClock, type ManualClock } from '../../../src/testing/manual-clock.ts';
 import { interact, mount } from '../../support/dom.ts';
 
 const NOW = Date.parse('2026-01-01T12:00:00.000Z');
 const at = (agoMs: number): string => new Date(NOW - agoMs).toISOString();
 const row = (id: string, ago: number, state = 'idle'): JustAskedRow => ({ id, state, stateAt: at(ago) });
-const wait = (ms: number) => interact(() => new Promise(done => setTimeout(done, ms)));
+let clock: ManualClock;
+beforeEach(() => {
+  clock = installManualClock();
+});
+afterEach(() => {
+  clock.restore();
+  // A test that hid the page puts nothing back by itself: the property goes, and the document's own answer stands again.
+  Reflect.deleteProperty(document, 'visibilityState');
+});
+/** Moves the page's clock and lets every read it started come back. */
+const wait = (ms: number) =>
+  interact(async () => {
+    clock.advance(ms);
+    for (let turn = 0; turn < 12; turn += 1) await Promise.resolve();
+  });
 
 /** A client whose prompts are in the test's hand; a value that is an Error is thrown. It records which ferrets were read. */
 const clientOf = (prompts: Record<string, unknown> = {}) => {
@@ -160,7 +175,7 @@ describe('the page hook', () => {
     await wait(5);
     await p.view.unmount();
     const seen = c.asked.length;
-    await new Promise(done => setTimeout(done, 60));
+    await wait(60);
     expect(c.asked).toHaveLength(seen);
   });
 
