@@ -165,8 +165,15 @@ describe('reading an ask', () => {
     const world = askWorld();
     world.daemon.asks.A1 = full(1, { state: 'answered' });
     const root = await open(tableOf(world));
-    expect(root.querySelector('[data-ask-closed]')?.textContent).toBe('answered');
+    expect(root.querySelector('[data-ask-closed]')?.textContent).toBe('Answered');
     expect(root.querySelector('[data-ask-answer]')).toBeNull();
+  });
+
+  it('says Approved for an ask its writer closed with the owner’s yes, never Dismissed', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, { state: 'dismissed', closeReason: 'approved' });
+    const root = await open(tableOf(world));
+    expect(root.querySelector('[data-ask-closed]')?.textContent).toBe('Approved');
   });
 });
 
@@ -395,6 +402,22 @@ describe('answering an ask', () => {
     await click(root, { text: 'Done' });
     expect(left).toBe(0);
     expect(root.querySelector('[data-ask-sent]')?.textContent).toContain('may already have had it');
+  });
+
+  it('"Why" stands under the pick: directly under a short row, naming it, and inside its button in a list', async () => {
+    const row = await open(setup({ type: 'yesno', recommendation: 'Yes — it is cheaper.' }));
+    expect(row.querySelector('[data-ask-recommend]')?.textContent).toBe('Yes, because it is cheaper');
+    expect(row.querySelector('.fy-ask-page__answers [data-ask-recommend]')).toBeNull();
+    const list = await open(
+      setup({
+        type: 'choice',
+        options: [{ label: 'Blue', description: 'A calm colour.' }, { label: 'Red' }],
+        recommendation: 'Blue — it reads best.',
+      }),
+    );
+    expect(list.querySelector('.fy-ask-page__answers button[data-recommended] [data-ask-recommend]')?.textContent).toBe(
+      'it reads best.',
+    );
   });
 
   it('reads the ask again after an answer is given', async () => {
@@ -671,7 +694,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     const root = await open(setup(), 'A9');
 
     expect(labels(root)).toEqual([
-      'ApproveMy pickThe spec is right: start the work.',
+      'ApproveMy pickThe spec is right: start the work.Approve starts the work when you say yes.',
       'ChangeIt needs changes.',
       'Not now',
     ]);
@@ -733,6 +756,80 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(root.querySelector('[data-ask-sent]')?.textContent).toBe('Sent');
   });
 
+  describe('a risky yes that needs a typed word', () => {
+    const RISKY = {
+      ...SPEC_ROUND,
+      action: {
+        type: 'choice',
+        options: [
+          { id: 'allow', label: 'Overwrite' },
+          { id: 'deny', label: 'Keep' },
+        ],
+        recommended: 'deny',
+        why: 'It is safer.',
+      },
+      request: { yes: ['allow'], match: { yes: 'allow', text: 'garden-plan' } },
+    };
+    const field = (root: ParentNode) =>
+      root.querySelector<HTMLInputElement>('[data-ask-confirm-word]') as HTMLInputElement;
+    const button = (root: ParentNode, key: string) =>
+      root.querySelector<HTMLButtonElement>(`[data-answer="${key}"]`) as HTMLButtonElement;
+
+    it('shows the word and its field right above that option; the button is off until the word is typed in full', async () => {
+      const table = setup(RISKY);
+      const root = await open(table, 'A9');
+      expect(root.querySelectorAll('[data-ask-confirm]')).toHaveLength(1);
+      expect(root.querySelector('[data-ask-confirm]')?.textContent).toBe('To pick “Overwrite”, type: garden-plan');
+      expect(root.querySelector('[data-ask-confirm]')?.nextElementSibling).toBe(button(root, 'allow'));
+      expect(button(root, 'allow').disabled).toBe(true);
+      expect(button(root, 'deny').disabled).toBe(false);
+      for (const wrong of ['garden', 'Garden-plan', 'garden-plan now']) {
+        await typeInto(field(root), wrong);
+        expect([wrong, button(root, 'allow').disabled]).toEqual([wrong, true]);
+      }
+      await click(root, '[data-answer="allow"]');
+      expect(answers(table)).toHaveLength(0);
+
+      // A phone's keyboard adds a space after a word it completes.
+      await typeInto(field(root), 'garden-plan ');
+      expect(button(root, 'allow').disabled).toBe(false);
+      await click(root, '[data-answer="allow"]');
+      expect(answers(table).map(each => each.body)).toEqual([
+        { etag: 'etag-1', reply: { type: 'choice', choice: 'allow', match: 'garden-plan' } },
+      ]);
+      expect(root.querySelector('[data-ask-sent]')?.textContent).toBe('Sent');
+    });
+
+    it('leaves the other options free, and never sends the word with them', async () => {
+      const table = setup(RISKY);
+      const root = await open(table, 'A9');
+      await typeInto(field(root), 'garden-plan');
+      await click(root, '[data-answer="deny"]');
+      expect(answers(table).map(each => each.body)).toEqual([
+        { etag: 'etag-1', reply: { type: 'choice', choice: 'deny' } },
+      ]);
+    });
+
+    it('forgets the word when the round was rewritten: it is typed again for what is on screen now', async () => {
+      const table = setup(RISKY);
+      table.world.daemon.answer = { status: 409, code: 'stale', message: 'That round was rewritten.' };
+      const root = await open(table, 'A9');
+      await typeInto(field(root), 'garden-plan');
+      table.world.daemon.agendas.A9 = { ...RISKY, etag: 'etag-2' };
+      await click(root, '[data-answer="allow"]');
+      await spin();
+      expect(field(root).value).toBe('');
+      expect(button(root, 'allow').disabled).toBe(true);
+    });
+
+    it('draws no field where no option needs a word, or the word guards an option that is not offered', async () => {
+      expect((await open(setup(), 'A9')).querySelector('[data-ask-confirm]')).toBeNull();
+      const other = await open(setup({ ...RISKY, request: { match: { yes: 'gone', text: 'x' } } }), 'A9');
+      expect(other.querySelector('[data-ask-confirm]')).toBeNull();
+      expect(button(other, 'allow').disabled).toBe(false);
+    });
+  });
+
   it('draws the autonomy question the same way, and says the daemon’s words when it refuses the answer', async () => {
     const autonomy = {
       ...SPEC_ROUND,
@@ -770,7 +867,10 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     table.world.daemon.answer = { status: 409, code: 'closed', message: 'That round was already answered.' };
     const root = await open(table, 'A9');
 
-    expect(labels(root)).toEqual(['Keep going on its own', 'Ask me every timeMy pick']);
+    expect(labels(root)).toEqual([
+      'Keep going on its own',
+      'Ask me every timeMy pickAsking costs a tap; running on cannot be called back.',
+    ]);
     expect(root.querySelector('[data-agenda-tasks]')).toBeNull();
     await click(root, '[data-answer="ask"]');
 
