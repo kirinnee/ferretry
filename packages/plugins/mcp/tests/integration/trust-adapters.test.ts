@@ -8,6 +8,7 @@ import {
   type McpCatalogStateFile,
   type McpTrustConfig,
   orgLoosening,
+  orgLooseningBefore,
 } from '../../contract/index.ts';
 import { gitRepoFacts } from '../../daemon/adapters/git-repo-facts.ts';
 import { ConfigTrustOrgs } from '../../daemon/adapters/trust-orgs.ts';
@@ -256,6 +257,11 @@ function fakeConfig(initial: McpTrustConfig | undefined) {
       state = 'held';
       heldSentences = orgs.map(orgLoosening);
     },
+    /** A change already waiting when this build opened the home: it carries the words the earlier build held it under. */
+    holdUnderOldWords: (...orgs: readonly string[]) => {
+      state = 'held';
+      heldSentences = orgs.map(orgLooseningBefore);
+    },
   };
 }
 
@@ -282,6 +288,17 @@ describe('the organization allowlist through the config port', () => {
     config.hold('third');
     expect(orgs.held('third')).toBe(true);
     // Only the organization whose addition is held waits (the sentence names it, in any letter case).
+    expect(orgs.held('Third')).toBe(true);
+    expect(orgs.held('liftoff')).toBe(false);
+  });
+
+  test('an addition that was already waiting under the earlier words is still seen as waiting (the update loses no hold)', () => {
+    const config = fakeConfig({ orgs: [] });
+    const orgs = new ConfigTrustOrgs(config.port);
+
+    config.holdUnderOldWords('third');
+
+    expect(orgs.held('third')).toBe(true);
     expect(orgs.held('Third')).toBe(true);
     expect(orgs.held('liftoff')).toBe(false);
   });
