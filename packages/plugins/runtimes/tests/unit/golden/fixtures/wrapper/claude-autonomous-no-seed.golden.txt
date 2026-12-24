@@ -60,7 +60,7 @@
   - Charts, svg, interactive html, maps, media, live tasks: a fence whose info string is exactly fy-render: `type: chart|svg|html|map|image|video|audio|pdf|lottie|task|board`, `alt: <one line>`, `---`, then the payload.
   - chart (fy-render only; a part named chart is shown as code): YAML {kind: bar|line|area|pie|…, x: […], series: [{name, data}]}; no colours.
   References are plain text, never links: `:agent @file &F12 ^A3 +project /skill $skill %terminal:dev %browser:app`.
-  Every spec: `fy render guide <part>`. Before sending, run `fy render check <file|->`: prints `line N: …` per problem; exit 1 on error.
+  Every spec: `fy render guide <part>`. Asked for a new look, layout or game of the whole app? Run `fy render guide face` first. Before sending, run `fy render check <file|->`: prints `line N: …` per problem; exit 1 on error.
   fy-render draws in chat and the ferret'\''s Queue panel only; agenda and tasks draw the other parts and show fy-render as code; never in files, docs, commits.'; fi
     if [ "${FY_PACK:-0}" = 1 ]; then _fy_sections="$_fy_sections"'
 
