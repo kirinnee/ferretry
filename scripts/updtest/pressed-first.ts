@@ -46,6 +46,7 @@ const snap = (dir: string): string => {
 };
 
 const helperIds: string[] = [];
+const forksOnly = process.env.PF_FORKS_ONLY === '1';
 const ids: Record<string, string> = { clean: '', dirty: '', unpushed: '', busy: '' };
 
 const text = async (p: Phone): Promise<string> => flat(await p.page.locator('body').innerText().catch(() => ''));
@@ -137,7 +138,7 @@ const setup = async (rig: Rig, m: Machine, base: string, titleA: string, titleB:
     rig.log(`project add ${title}: ${added.code} ${flat(added.out + added.err).slice(0, 160)}`);
   }
   // a ferret that works in C's "busy" checkout
-  const ferret = await rig.fy(m, ['new', '--runtime', 'claude-default', '--cwd', ids.busy, '--name', 'Jam busy helper', 'SLOW20 tidy the price list']);
+  const ferret = forksOnly ? { out: '', err: '', code: 0 } : await rig.fy(m, ['new', '--runtime', 'claude-default', '--cwd', ids.busy, '--name', 'Jam busy helper', 'SLOW20 tidy the price list']);
   helperIds.push(/\b([a-z0-9]{8}-[0-9a-f]{8})\b/u.exec(ferret.out + ferret.err)?.[1] ?? '');
   rig.log(`busy ferret: ${ferret.code} ${flat(ferret.out + ferret.err).slice(0, 160)}`);
   // dominik's way in: a ferret has stood in each project's MAIN folder and is stopped (its folder is then reachable for the worktree reader)
@@ -149,7 +150,7 @@ const setup = async (rig: Rig, m: Machine, base: string, titleA: string, titleB:
     if (fid !== '') rig.log(`fy stop main ferret: ${flat((await rig.fy(m, ['stop', fid])).out).slice(0, 100)}`);
   }
   // a ferret has stood in (and left) each hand-made checkout: only then may the daemon reach it to adopt it (read in pf14m: "adoption requires an authorized ... checkout")
-  for (const k of ['clean', 'dirty', 'unpushed'] as const) {
+  for (const k of (forksOnly ? [] : ['clean', 'dirty', 'unpushed']) as ('clean' | 'dirty' | 'unpushed')[]) {
     const r = await rig.fy(m, ['new', '--runtime', 'claude-default', '--cwd', ids[k] as string, '--name', `Jam ${k} helper`, 'jam ledger']);
     const fid = /\b([a-z0-9]{8}-[0-9a-f]{8})\b/u.exec(r.out + r.err)?.[1] ?? '';
     rig.log(`loose ferret in ${k}: ${r.code} ${fid}`);
@@ -193,7 +194,7 @@ await runWalk({ out, machines: ['Jam'] }, async rig => {
   const TITLE_C = 'jamplain';
   const base = join(process.env.MW_USER_HOME as string, 'Jam', 'work');
   const mainA = join(base, TITLE_C);
-  if (want('move') || want('remove')) await setup(rig, m, base, TITLE_A, TITLE_B, TITLE_C);
+  if (want('move') || want('remove') || want('close')) await setup(rig, m, base, TITLE_A, TITLE_B, TITLE_C);
   const desk = await rig.openApp(m, 'desktop');
   const phone = await rig.openApp(m, 'phone');
   const logSnap = (label: string): void => rig.log(`=== FILES ${label} ===\n${listAll()}`);
@@ -410,6 +411,54 @@ await runWalk({ out, machines: ['Jam'] }, async rig => {
     });
   }
 
+  // ── CLOSE: press the delete, close the page after 10 s: does the daemon finish, stop half way? ──────────────────────────────
+  if (want('close')) {
+    await rig.step('CLOSE', 'Remove project: press, close the page after 10 s, look again', async api => {
+      const wts = worktreeList();
+      const forked = wts.filter(w => w.includes('-worktrees'));
+      api.seen(`before: ${wts.length - 1} extra worktrees, ${forked.length} Ferretry-made`);
+      if (!(await openSettings(rig, desk, m, TITLE_C, api))) return;
+      await desk.page.locator('[data-remove-ask]').first().scrollIntoViewIfNeeded().catch(() => undefined);
+      await desk.page.locator('[data-remove-ask]').first().click();
+      await sleep(3500);
+      for (const id of helperIds) if (id !== '') await rig.fy(m, ['stop', id]);
+      await sleep(3000);
+      await desk.page.reload({ waitUntil: 'domcontentloaded' });
+      await sleep(3000);
+      await desk.page.locator('[data-remove-ask]').first().scrollIntoViewIfNeeded().catch(() => undefined);
+      await desk.page.locator('[data-remove-ask]').first().click();
+      await sleep(3500);
+      const ticks = desk.page.locator('[data-accept-unpushed],[data-accept-dirty]');
+      const n = await ticks.count();
+      for (let i = 0; i < n; i += 1) await ticks.nth(i).check();
+      await sleep(600);
+      const conf = desk.page.locator('[data-remove-confirm]').first();
+      api.seen(`ticks ${n}; confirm "${flat(await conf.innerText().catch(() => ''))}" disabled ${await conf.isDisabled().catch(() => 'n/a')}`);
+      const t0 = Date.now();
+      await conf.click();
+      await sleep(10_000);
+      api.seen(`10 s after the press (page still open): button "${flat(await conf.innerText().catch(() => ''))}"; Ferretry-made worktrees still on disk: ${worktreeList().filter(w => w.includes('-worktrees')).length}`);
+      await desk.page.close();
+      api.seen('the page was CLOSED at 10 s');
+      for (let i = 0; i < 18; i += 1) {
+        await sleep(10_000);
+        const left = worktreeList().filter(w => w.includes('-worktrees')).length;
+        const listed = /jamplain/.test(flat((await rig.fy(m, ['project', 'list'])).out));
+        rig.log(`CLOSE t+${Math.round((Date.now() - t0) / 1000)} s: Ferretry-made worktrees on disk ${left}; project listed ${listed}`);
+        if (left === 0 && !listed) break;
+      }
+      const left = worktreeList().filter(w => w.includes('-worktrees')).length;
+      const listed = /jamplain/.test(flat((await rig.fy(m, ['project', 'list'])).out));
+      api.seen(`after waiting (up to 3 min) with the page closed: Ferretry-made worktrees left ${left}; project still listed ${listed}; hand-made still there ${worktreeList().filter(w => !w.includes('-worktrees')).length - 1}`);
+      api.seen(`branches: ${sh(mainA, 'branch', '-v').out.replace(/\n/g, ' // ').slice(0, 600)}`);
+      const desk2 = await rig.openApp(m, 'desktop');
+      await desk2.page.goto(`${rig.app}/d/${m.daemonId}/projects`, { waitUntil: 'domcontentloaded' });
+      await sleep(3500);
+      api.seen(`a NEW page, Projects: ${(await text(desk2)).slice(0, 400)}`);
+      api.picture(await rig.shot(desk2, 'close-1-projects-after-reopen-1280'));
+    });
+  }
+
   // ── REMOVE ────────────────────────────────────────────────────────────────────────────────────────────────────────────
   if (want('remove')) {
     await rig.step('REMOVE', 'Project settings: "Remove project…" (cancel, choices, ticks, confirm)', async api => {
@@ -494,9 +543,18 @@ await runWalk({ out, machines: ['Jam'] }, async rig => {
       api.picture(await rig.shot(desk, 'remove-4-all-ticked-1280'));
       api.seen(`all ticked: confirm "${flat(await confirmBtn.innerText().catch(() => ''))}", disabled ${await confirmBtn.isDisabled().catch(() => 'n/a')}`);
       // CONFIRM
+      const tClick = Date.now();
       await confirmBtn.click();
-      await sleep(8000);
+      // the removal takes seconds per worktree: wait until the button stops saying "Removing…" (up to 4 min), then settle
+      for (let i = 0; i < 120; i += 1) {
+        await sleep(2000);
+        const label = flat(await confirmBtn.innerText().catch(() => ''));
+        if (!/Removing/.test(label)) break;
+      }
+      api.seen(`the press took ${Math.round((Date.now() - tClick) / 1000)} s until the button stopped saying Removing`);
+      await sleep(3000);
       api.seen(`after confirm: ${(await text(desk)).slice(0, 500)}`);
+      api.seen(`REFUSAL sentence on the page after confirm: ${(/This daemon refused it:(.{0,900})/u.exec(await text(desk))?.[1] ?? '(none)').trim()}`);
       api.picture(await rig.shot(desk, 'remove-5-after-confirm-1280'));
       const branchesAfter = sh(mainA, 'branch', '-a', '-v').out;
       api.seen(`branches after: ${branchesAfter.replace(/\n/g, ' // ')} (before: ${branchesBefore.replace(/\n/g, ' // ')}) — every branch and its commit hash still there: ${branchesBefore === branchesAfter}`);
