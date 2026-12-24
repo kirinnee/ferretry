@@ -654,7 +654,7 @@ function removeCredential(
   }
   if (removals.length > 0) {
     consequences.push(
-      `Removes ${counted(removals.length, 'runtime')}: ${listed(removals)}. Their past sessions stay in history.`,
+      `Removes ${counted(removals.length, 'runtime')}: ${listed(removals)}. ${removals.length === 1 ? 'Its' : 'Their'} past sessions stay in history.`,
     );
   }
   if (change.defaultRuntime !== undefined) {
@@ -1178,9 +1178,10 @@ function runningSentences(
   if (signIn && (gone.length > 0 || moved.length > 0)) {
     const total = [...gone, ...moved.map(([name]) => name)].reduce((sum, name) => sum + sessionsOf(name).length, 0);
     const them = total === 1 ? 'it' : 'them';
+    const namesOf = (list: readonly string[]) => list.filter(name => sessionsOf(name).length > 0).join(', ');
     const then =
       gone.length > 0 && moved.length > 0
-        ? `restart or move ${them} soon`
+        ? `restart the ones on ${namesOf(moved.map(([name]) => name))}, move the ones on ${namesOf(gone)} soon`
         : gone.length > 0
           ? `move ${them} to another runtime soon`
           : `restart ${them} soon`;

@@ -16,6 +16,18 @@ import {
   fakeLogins,
   sampleLogin,
 } from '@ferretry/plugin-logins/contract/testing';
+import { QUOTA_KEY_REFUSED_NOTE } from '@ferretry/plugin-logins/contract';
+
+/** What a login reads when the company refused its key (the whole reading, as the daemon's list carries it). */
+const REFUSED_READING = {
+  source: 'zai-coding-plan',
+  via: 'unknown',
+  windows: [],
+  exhausted: false,
+  unverified: false,
+  note: QUOTA_KEY_REFUSED_NOTE,
+  at: '2026-12-24T01:00:00.000Z',
+};
 import { hostAssembly, type RuntimesAssembler, runtimesDaemon } from '../../../daemon/index.ts';
 import { cleanupWorlds, fleetWorld } from '../support/fleet-world.ts';
 import { settingsOwners } from '../../support/settings-owners.ts';
@@ -193,6 +205,39 @@ describe('credential.remove with a move through the composed daemon', () => {
     });
     expect(staged.status).not.toBe(200);
     expect(JSON.stringify(staged.json())).toContain('from another company');
+    expect(await names(host)).toContain('claude-extra');
+  });
+
+  it('refuses, before anything is written, a move to a same-company key the company refused', async () => {
+    const zai = (id: string, extra: object = {}) =>
+      sampleLogin(id, {
+        store: 'environment',
+        environment: {
+          preset: { id: 'zai', label: 'zai', docs: 'https://example.test/zai' },
+          variables: [],
+          quotaSource: 'zai-coding-plan',
+          missingSecrets: [],
+          test: { available: false, reason: 'No test.' },
+        },
+        ...extra,
+      } as never);
+    const host = await compose(
+      () => ownerStanding(),
+      [zai('claude-you'), zai('claude-spare', { usage: { fiveHour: {}, weekly: {}, provider: REFUSED_READING } })],
+      true,
+    );
+    const staged = await host.request('POST', '/v1/runtimes/proposals', {
+      body: {
+        change: {
+          kind: 'credential.remove',
+          id: 'claude-you',
+          switchRuntimes: { 'claude-default': 'claude-spare' },
+          removeRuntimes: ['claude-extra'],
+        },
+      },
+    });
+    expect(staged.status).not.toBe(200);
+    expect(JSON.stringify(staged.json())).toContain('the company refused the key of login claude-spare');
     expect(await names(host)).toContain('claude-extra');
   });
 });

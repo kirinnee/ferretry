@@ -22,6 +22,7 @@ import {
   defaultCandidates,
   losesDefault,
   moveTargets,
+  refusedTargets,
   removalChange,
   type Choices,
   type RuntimeChoice,
@@ -349,6 +350,9 @@ export function RemoveLoginInUse({ client, loginId, name, onRemoved, onKeep }: R
                   {targets.length === 0 ? (
                     <span className="text-meta leading-base text-muted" data-login-remove-no-target="">
                       No other login of the same kind is ready.
+                      {refusedTargets(row, logins, loginId, sayLogin)
+                        .map(name => ` ${name}: its key was refused.`)
+                        .join('')}
                     </span>
                   ) : null}
                 </li>

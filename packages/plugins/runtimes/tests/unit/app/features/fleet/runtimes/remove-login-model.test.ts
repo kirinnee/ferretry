@@ -2,12 +2,24 @@ import { describe, expect, it } from 'bun:test';
 import {
   losesDefault,
   moveTargets,
+  refusedTargets,
   removalChange,
   runtimesOnLogin,
   stillFit,
 } from '../../../../../../app/features/fleet/runtimes/remove-login-model.ts';
 import { credential, runtime, withStatus } from '../account-support.ts';
-import { LoginListSchema } from '@ferretry/plugin-logins/contract';
+import { LoginListSchema, QUOTA_KEY_REFUSED_NOTE } from '@ferretry/plugin-logins/contract';
+
+/** What a login reads when the company refused its key (the whole reading, as the daemon's list carries it). */
+const REFUSED_READING = {
+  source: 'zai-coding-plan',
+  via: 'unknown',
+  windows: [],
+  exhausted: false,
+  unverified: false,
+  note: QUOTA_KEY_REFUSED_NOTE,
+  at: '2026-12-24T01:00:00.000Z',
+};
 
 const logins = (...each: ReturnType<typeof credential>[]) =>
   LoginListSchema.parse({ format: 1, machine: 'studio-mac', logins: each }).logins;
@@ -89,6 +101,15 @@ describe('moveTargets: the same kind only', () => {
       ),
     ).toEqual(['zai-2']);
     expect(ids('bare', key('bare', undefined), key('bare-2', undefined))).toEqual([]);
+  });
+
+  it('a same-company key the company REFUSED reads ready but is not offered, and is named when nothing else is', () => {
+    const refused = key('zai-2', 'zai', { usage: { fiveHour: {}, weekly: {}, provider: REFUSED_READING } });
+    expect(ids('zai-1', key('zai-1', 'zai'), refused, key('zai-3', 'zai'))).toEqual(['zai-3']);
+    expect(ids('zai-1', key('zai-1', 'zai'), refused)).toEqual([]);
+    expect(
+      refusedTargets(runtime({ name: 'r' }), logins(key('zai-1', 'zai'), refused), 'zai-1', login => login.id),
+    ).toEqual(['zai-2']);
   });
 });
 

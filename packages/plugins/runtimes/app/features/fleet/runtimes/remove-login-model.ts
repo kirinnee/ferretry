@@ -5,7 +5,7 @@
  * `defaultRuntime`) and refuses what cannot work. This module turns what the browser already holds into the choices on
  * screen and the one change they make; it decides nothing the daemon does not check again.
  */
-import type { LoginView } from '@ferretry/plugin-logins/contract';
+import { keyRefused, type LoginView } from '@ferretry/plugin-logins/contract';
 import type { AccountChange, MachineView, RuntimeView } from '../../../../contract/index.ts';
 
 /** One runtime's choice: move it to another login, or remove it with this one. */
@@ -54,9 +54,31 @@ export const moveTargets = (
         sameKind(from, login) &&
         login.disabled === undefined &&
         login.status.word === 'ready' &&
+        !keyRefused(login) &&
         login.harnesses.includes(runtime.harness),
     )
     .map(login => ({ id: login.id, name: said(login) }));
+};
+
+/** Same-kind logins that read as ready but whose key the company refused: never offered, and named when nothing else is. */
+export const refusedTargets = (
+  runtime: RuntimeView,
+  logins: readonly LoginView[],
+  removing: string,
+  said: (login: LoginView) => string,
+): readonly string[] => {
+  const from = logins.find(login => login.id === removing);
+  if (from === undefined) return [];
+  return logins
+    .filter(
+      login =>
+        login.id !== removing &&
+        sameKind(from, login) &&
+        login.disabled === undefined &&
+        keyRefused(login) &&
+        login.harnesses.includes(runtime.harness),
+    )
+    .map(said);
 };
 
 /** Choices that still fit after a fresh read: the runtime is still on the login (same id), a move's target is still offered. */

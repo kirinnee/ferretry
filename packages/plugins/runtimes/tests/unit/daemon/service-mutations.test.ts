@@ -970,7 +970,7 @@ describe('credential.remove (the Runtimes half)', () => {
     should(edit.model.runtimes.second).be.undefined();
     should(edit.summary).equal('Remove login claude-b, removing 1 runtime');
     should(edit.consequences).eql([
-      'Removes 1 runtime: second. Their past sessions stay in history.',
+      'Removes 1 runtime: second. Its past sessions stay in history.',
       '1 ferret is running on second: s1. It keeps running, but it cannot be restarted or resumed: move it to another runtime first.',
       'A ferret on a sign-in may stop answering within some days, when its old sign-in needs renewing: move it to another runtime soon.',
     ]);
@@ -992,7 +992,7 @@ describe('credential.remove (the Runtimes half)', () => {
     should(edit.consequences.slice(2)).eql([
       '1 ferret is running on third: s2. It keeps running, but it cannot be restarted or resumed: move it to another runtime first.',
       '1 ferret is running on second: s1. It keeps running on the old login until you restart it; then it uses login claude-a.',
-      'A ferret on a sign-in may stop answering within some days, when its old sign-in needs renewing: restart or move them soon.',
+      'A ferret on a sign-in may stop answering within some days, when its old sign-in needs renewing: restart the ones on second, move the ones on third soon.',
     ]);
     const switchedOnly = derive(remove({ switchRuntimes: { second: 'claude-a' } }), {
       runningByRuntime: { second: [{ id: 's1' } as never] },
@@ -1053,7 +1053,7 @@ describe('credential.remove (the Runtimes half)', () => {
       should(edit.consequences.slice(-3)).eql([
         '1 ferret is running on third: Cy. It keeps running, but it cannot be restarted or resumed: move it to another runtime first.',
         '2 ferrets are running on second: Ada and Bo. They keep running on the old login until you restart them; then they use login claude-a.',
-        'A ferret on a sign-in may stop answering within some days, when its old sign-in needs renewing: restart or move them soon.',
+        'A ferret on a sign-in may stop answering within some days, when its old sign-in needs renewing: restart the ones on second, move the ones on third soon.',
       ]);
     });
 

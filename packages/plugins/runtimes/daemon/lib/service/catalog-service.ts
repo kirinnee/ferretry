@@ -31,7 +31,7 @@
  * live passkey step-up. The order is: read the change, consume synchronously, check it is still current,
  * then act — restoring it only while it is certain nothing was attempted.
  */
-import type { LoginLaunchStore } from '@ferretry/plugin-logins/contract';
+import { keyRefused, type LoginLaunchStore } from '@ferretry/plugin-logins/contract';
 import type { AccountModel } from '../account/schema.ts';
 import { standInsNamedBy, type StoodInLogin, stoodInLoginSentence } from '../account/runtimes-model.ts';
 import { type ClaudeStatuslineCommand, skillFrontmatterKeys, skillSourceReference } from '../account/adapt.ts';
@@ -1236,6 +1236,12 @@ export class FleetCatalogService {
         throw new FleetCatalogRefusal(
           'fleet_change_refused',
           `login ${to} is switched off. Pick a login that is on, or switch it on first.`,
+        );
+      }
+      if (keyRefused(login)) {
+        throw new FleetCatalogRefusal(
+          'fleet_change_refused',
+          `the company refused the key of login ${to}. Give it a new key first, or pick another login.`,
         );
       }
       if (login.status.word === 'needs_sign_in') {
