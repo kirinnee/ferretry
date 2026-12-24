@@ -91,6 +91,8 @@ export interface ComposerQuoteTarget extends DaemonFerretScope {
   readonly draft: () => string;
   /** Whether it holds more than words (a file, a place): something only a message carries, never the words of an answer. */
   readonly holdsMore?: () => boolean;
+  /** Which mounted box this is: a box mounted again for the same item is another one. */
+  readonly instance?: object;
   /** What the box holds of files and places RIGHT NOW (read at the press, and again after any wait). */
   readonly files?: () => BoxFiles | undefined;
   /**

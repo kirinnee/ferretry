@@ -486,7 +486,17 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     void give(answer.key, answer.body(said), said, answer.label, taken);
   };
   /** A to-do's "Mark all as done" waits for its ticks: the box as it was at the press, until its answer (or its refusal). */
-  const todoPress = useRef<{ readonly had: boolean } | null>(null);
+  const todoPress = useRef<{ readonly had: boolean; readonly instance: object | null } | null>(null);
+  /** The box of a to-do's press is gone, another one stands for the item, it holds something now, or this page left: its answer does not go. */
+  const todoMoved = (pressed: { readonly had: boolean; readonly instance: object | null }): boolean => {
+    const box = composer();
+    return (
+      !here.current ||
+      (pressed.had && box === null) ||
+      (box?.instance ?? null) !== pressed.instance ||
+      box?.holdsMore?.() === true
+    );
+  };
   /** The deck's lock was taken when "Mark all as done" was pressed, before the answer itself. */
   const deckHeld = useRef(false);
   /** The press of "Mark all as done": the deck locks now, not after the ticks (a swipe in between could otherwise lose the answer). */
@@ -498,7 +508,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       return false;
     }
     // What the box was when the press was made: the answer after the ticks goes only into the SAME box and only while it still holds nothing.
-    todoPress.current = on ? { had: composer() !== null } : null;
+    todoPress.current = on ? { had: composer() !== null, instance: composer()?.instance ?? null } : null;
     if (deck === undefined) return true;
     if (on) {
       if (deckHeld.current) return true;
@@ -522,13 +532,10 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     // one that shows another item stops it. The ticks stay; the owner presses again.
     const pressed = todoPress.current;
     todoPress.current = null;
-    if (pressed !== null) {
-      const box = composer();
-      if ((pressed.had && box === null) || box?.holdsMore?.() === true) {
-        working(false);
-        setHint(TODO_AGAIN);
-        return;
-      }
+    if (pressed !== null && todoMoved(pressed)) {
+      working(false);
+      setHint(TODO_AGAIN);
+      return;
     }
     if (words() !== '' && !without) {
       working(false);
@@ -537,7 +544,8 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       return;
     }
     // A Later is no answer: it never takes files, and the files stay where they are.
-    const taken: Taken = reply.type === 'later' ? NO_FILES : takeBox();
+    // A to-do's finish takes no batch after its ticks: its request carries no files at all.
+    const taken: Taken = reply.type === 'later' || pressed !== null ? NO_FILES : takeBox();
     if (!taken.ok) {
       working(false);
       setHint(taken.stop);
@@ -558,6 +566,8 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     try {
       await confirmBox(taken);
       lastLook(taken);
+      // The last look of a to-do, in the same step as the request.
+      if (pressed !== null && todoMoved(pressed)) throw Object.assign(new Error(TODO_AGAIN), { notSent: true });
       sentIds = taken.ids;
       await answerAgendaRound(runtime.client, held, reply, sentIds);
       // The machine has it: exactly the PRESSED files leave the box, acknowledged by the shared draft before the page leaves.

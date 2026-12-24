@@ -528,6 +528,8 @@ export function Composer({
   /** The ONE guard of this box: taken by an answer that carries its files, from the press to a definite outcome. */
   const [held, setHeld] = useState<string | null>(null);
   const heldRef = useRef(false);
+  /** This mounted box, as the quote target names it. */
+  const instanceRef = useRef({});
   /** Who holds the guard: a ticket and the item (scope) it was taken for. Free, confirm, check and clear all answer to THIS pair only. */
   const heldTicket = useRef<{ readonly n: number; readonly scope: string } | null>(null);
   const ticketSeq = useRef(0);
@@ -861,6 +863,7 @@ export function Composer({
             ...scope,
             draft: () => draftRef.current,
             holdsMore: () => holdsMore.current,
+            instance: instanceRef.current,
             files: () => boxNow.current,
             grab: line =>
               alive.current && scopeKeyNow.current === registeredFor

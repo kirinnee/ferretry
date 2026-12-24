@@ -381,20 +381,36 @@ describe('Later, Not needed, the deck and what is kept, on the whole page (read 
   });
 
   /** A to-do whose box holds nothing at the press; `during` runs at the answer's look at the box (after the ticks). */
-  const todoWithBox = async (during: (release: () => void) => boolean, closesDuringTicks = false) => {
+  const todoWithBox = async (
+    during: (release: () => void) => boolean,
+    closesDuringTicks = false,
+    /** The same item is opened again before the ticks are back: a NEW box (or, with 'late', the first one this item ever had) stands for it. */
+    reopens: 'no' | 'again' | 'late' = 'no',
+  ) => {
     const world = askWorld();
     world.daemon.asks.A9 = full(9, { type: 'agenda', from: 'ferret-1', about: { kind: 'machine' }, raiser: 'board' });
     world.daemon.agendas.A9 = agendaOf(todoPage());
     const table = tableOf(world);
     let looks = 0;
+    const scope = daemonFerretScope({ daemonId: table.runtime.connection.daemonId }, 'ferret-1', 'A9');
+    const box = (instance: object) =>
+      ({ ...scope, instance, draft: () => '', holdsMore: () => false, replaceDraft: () => undefined }) as never;
+    let freed: (() => void) | undefined;
+    const first = {};
     const release = registerComposerQuoteTarget({
-      ...daemonFerretScope({ daemonId: table.runtime.connection.daemonId }, 'ferret-1', 'A9'),
+      ...scope,
+      instance: first,
       draft: () => '',
       // The first look is the press (an empty box); the second is the answer's, after the ticks.
       holdsMore: () => {
         looks += 1;
         // The page is closed right after the press, while the ticks are still on their way.
         if (looks === 1 && closesDuringTicks) queueMicrotask(() => release());
+        if (looks === 1 && reopens !== 'no')
+          queueMicrotask(() => {
+            release();
+            freed = registerComposerQuoteTarget(box({}));
+          });
         return looks > 1 ? during(() => release()) : false;
       },
       replaceDraft: () => undefined,
@@ -402,6 +418,7 @@ describe('Later, Not needed, the deck and what is kept, on the whole page (read 
     mounted = await mountShell(<AskPage ask="A9" onBack={() => {}} runtime={table.runtime} />);
     await click(mounted.container as HTMLElement, '[data-item-finish]');
     await spin();
+    freed?.();
     return { world, root: mounted.container as HTMLElement };
   };
   const posted = (world: { daemon: { asked: { route: string }[] } }, route: string) =>
@@ -409,6 +426,13 @@ describe('Later, Not needed, the deck and what is kept, on the whole page (read 
 
   it('a to-do: a file that came in during the ticks stops the answer, the ticks stay, and it says to press again', async () => {
     const { world, root } = await todoWithBox(() => true);
+    expect(posted(world, 'PUT /v1/agendas/:id/ticks')).toBe(2);
+    expect(posted(world, 'POST /v1/agendas/:id/answer')).toBe(0);
+    expect(root.textContent).toContain('Press Mark all as done again.');
+  });
+
+  it('a to-do: the same item opened AGAIN during the ticks (a new box stands for it): the answer does not go', async () => {
+    const { world, root } = await todoWithBox(() => false, false, 'again');
     expect(posted(world, 'PUT /v1/agendas/:id/ticks')).toBe(2);
     expect(posted(world, 'POST /v1/agendas/:id/answer')).toBe(0);
     expect(root.textContent).toContain('Press Mark all as done again.');
