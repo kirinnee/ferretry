@@ -313,7 +313,7 @@ describe('a long form', () => {
 
   it('marks the recommended pick with a small badge and picks nothing for him', async () => {
     const { root } = await draw(longRound());
-    expect(text(root, '[data-section="colour"]')).toContain('Recommended');
+    expect(text(root, '[data-section="colour"]')).toContain('My pick');
     expect(root.querySelectorAll('input:checked')).toHaveLength(0);
   });
 

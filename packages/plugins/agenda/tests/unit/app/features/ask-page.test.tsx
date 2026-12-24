@@ -8,6 +8,7 @@ import { ensureDom, interact, type Mounted, mount, ShellContext, WithAppHooks } 
 import type { ReactNode } from 'react';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import { INPUT_LIST_SUBJECT, INPUT_LIST_WHY } from '@ferretry/core-asks/contract/v2';
+import { answeredNotice } from '../../../../app/lib/answered-notice.ts';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { descriptionTextTarget } from '../../../../app/lib/ask-answer.ts';
 import { AGENDA_QUERY } from '../../../../app/lib/ask-find.ts';
@@ -1139,5 +1140,32 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     const items = [...document.body.querySelectorAll('[role="menu"] button')].map(b => b.textContent);
     expect(items).toContain('Skip');
     expect(items).not.toContain('Not needed');
+  });
+});
+
+describe('an ask closed with the owner’s yes while its page is open', () => {
+  it('leaves by itself and says Approved, but a closed ask opened from the Log stays', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, { state: 'open' });
+    let left = 0;
+    const root = await open(tableOf(world), 'A1', () => {
+      left += 1;
+    });
+    expect(left).toBe(0);
+    world.daemon.asks.A1 = full(1, { state: 'dismissed', closeReason: 'approved' });
+    await interact(() => world.changed());
+    await spin();
+    expect(left).toBe(1);
+    expect(answeredNotice.snapshot()).toMatch(/^Approved: /u);
+    expect(root).toBeDefined();
+    // The same closed ask opened fresh (from the Log) is only read, never left.
+    await mounted?.unmount();
+    mounted = null;
+    let again = 0;
+    await open(tableOf(world), 'A1', () => {
+      again += 1;
+    });
+    await spin();
+    expect(again).toBe(0);
   });
 });
