@@ -650,9 +650,9 @@
                 <h3 class="panel-title">Homebrew</h3>
                 <div class="command">
                   <header><span>Homebrew · macOS</span><button class="copy" type="button" hidden>Copy</button></header>
-                  <pre><code data-command>brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry</code><code data-command>brew install --cask ferretry@5</code><code data-command>fy onboard</code></pre>
+                  <pre><code data-command>brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry</code>%FY_BREW_INSTALL%<code data-command>fy onboard</code></pre>
                 </div>
-                <p class="note">The cask clears macOS's quarantine flag for you, so the first run just works.</p>
+                <p class="note">%FY_BREW_NOTE%</p>
               </div>
               <div class="panel" id="panel-nix" role="tabpanel" aria-labelledby="tab-nix" data-method="nix">
                 <h3 class="panel-title">Nix profile</h3>
@@ -695,7 +695,7 @@
                 <h3 class="panel-title">Installer</h3>
                 <div class="command">
                   <header><span>Any Mac or Linux</span><button class="copy" type="button" hidden>Copy</button></header>
-                  <pre><code data-command>curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/download/v%FY_RELEASE_VERSION%/install.sh | VERSION=v%FY_RELEASE_VERSION% bash</code><code data-command>PATH=&quot;$HOME/.local/bin:$PATH&quot; fy onboard</code></pre>
+                  <pre><code data-command>curl -fsSL --connect-timeout 30 --max-time 600 %FY_SCRIPT_INSTALL%</code><code data-command>PATH=&quot;$HOME/.local/bin:$PATH&quot; fy onboard</code></pre>
                 </div>
                 <p class="note">
                   It checks the download and puts both programs in <code>~/.local/bin</code>; add that to your

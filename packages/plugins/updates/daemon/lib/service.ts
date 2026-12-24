@@ -119,8 +119,6 @@ export class DaemonUpdateService implements DaemonUpdateSubsystem {
   #method: Promise<InstallMethod> | undefined;
   #check: UpdateCheck | undefined;
   #checking: Promise<UpdateCheck> | undefined;
-  /** When the last answer was `none` (nothing of this major in the list); asking again waits one interval. */
-  #askedNone: number | undefined;
   #pending: Pending | undefined;
   /** The last pass stopped only because a ferret was mid-turn: the next idle moment is worth a look. */
   #idleWanted = false;
@@ -315,10 +313,7 @@ export class DaemonUpdateService implements DaemonUpdateSubsystem {
   /** Asks for the latest release when the last answer is older than the interval; one ask at a time. */
   async #refreshIfDue(): Promise<UpdateCheck> {
     const check = await this.#loadedCheck();
-    const now = this.#options.clock.now();
-    const due =
-      (check.state === 'never' || now - Date.parse(check.checkedAt) >= this.#intervalMs) &&
-      (this.#askedNone === undefined || now - this.#askedNone >= this.#intervalMs);
+    const due = check.state === 'never' || this.#options.clock.now() - Date.parse(check.checkedAt) >= this.#intervalMs;
     if (!due || !this.#options.checks) return check;
     this.#checking ??= this.#refresh(check).finally(() => {
       this.#checking = undefined;
@@ -328,12 +323,6 @@ export class DaemonUpdateService implements DaemonUpdateSubsystem {
 
   async #refresh(previous: UpdateCheck): Promise<UpdateCheck> {
     const answer = await this.#options.releases.latest();
-    // "Nothing newer is known": keep what was known, claim nothing, and do not ask again before the interval is up.
-    if (answer.kind === 'none') {
-      this.#askedNone = this.#options.clock.now();
-      return previous;
-    }
-    this.#askedNone = undefined;
     const checkedAt = this.#nowIso();
     let next: UpdateCheck;
     if (answer.kind === 'ok') {

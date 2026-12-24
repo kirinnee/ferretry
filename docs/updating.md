@@ -39,15 +39,15 @@ Walking the launched path's links therefore shows it (`passes through home-manag
   anything under `/run/current-system/sw/bin` (`environment.systemPackages`): no `home-manager-path`
   on the chain. Reported as a **nix-darwin** or **NixOS** module.
 
-| method           | how it is recognised                                                              | update                                                                         |
-| ---------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `homebrew`       | the resolved path is under `…/Caskroom/<product>/` or `…/Caskroom/<product>@4/`   | **self**: `brew update`, `brew upgrade --cask <product>`, restart              |
-| `nix-profile`    | a store path reached through the user's nix profile, held by a profile element    | **self**: install a guarded locked revision, replace the element, then restart |
-| `nix-shell`      | the launched path is itself a `/nix/store/…` path (an ephemeral `nix shell`)      | **switch**: offer a nix profile install; never silently                        |
-| `nix-module`     | a store path reached through home-manager, nix-darwin or NixOS (see above)        | **manual**: bump the flake input, then switch                                  |
-| `system-package` | `dpkg` or `rpm` owns the file (`/usr/bin/<daemon>` from the deb/rpm)              | **manual**: the exact `sudo apt`/`sudo dnf` command                            |
-| `standalone`     | a release archive or `install.sh` binary anywhere else                            | **self**: download, verify the signature, swap, keep a rollback                |
-| `unknown`        | a development build (`bun …/fyd.ts`) or anything the rules above do not recognise | **manual**: none — said so                                                     |
+| method           | how it is recognised                                                                 | update                                                                         |
+| ---------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| `homebrew`       | the resolved path is under `…/Caskroom/<product>/`, `<product>@4/` or `<product>@5/` | **self**: `brew update`, `brew upgrade --cask <product>`, restart              |
+| `nix-profile`    | a store path reached through the user's nix profile, held by a profile element       | **self**: install a guarded locked revision, replace the element, then restart |
+| `nix-shell`      | the launched path is itself a `/nix/store/…` path (an ephemeral `nix shell`)         | **switch**: offer a nix profile install; never silently                        |
+| `nix-module`     | a store path reached through home-manager, nix-darwin or NixOS (see above)           | **manual**: bump the flake input, then switch                                  |
+| `system-package` | `dpkg` or `rpm` owns the file (`/usr/bin/<daemon>` from the deb/rpm)                 | **manual**: the exact `sudo apt`/`sudo dnf` command                            |
+| `standalone`     | a release archive or `install.sh` binary anywhere else                               | **self**: download, verify the signature, swap, keep a rollback                |
+| `unknown`        | a development build (`bun …/fyd.ts`) or anything the rules above do not recognise    | **manual**: none — said so                                                     |
 
 Two things deliberately do NOT self-update:
 
@@ -84,9 +84,12 @@ as a switch, not as an update.
   `releases/latest`, because while 5.x is held that stays on 4.x and a 5.x would hear "up to date" for ever. A test build
   (`5.0.0-rc.1`) is offered the newest release of its major, pre-releases included. `fy daemon update` reads the same list
   once and also hears of a later major (told, never installed unasked). One release is about 17 KB, so 20 are about 420 KB; the
-  answer is capped at 1 MiB. If the 20 newest releases hold none of the running major (many 4.x or 6.x in front) the answer is
-  "nothing newer is known": the daemon keeps what it knew, claims nothing and asks again after the interval; `fy daemon update`
-  says so as a sentence. The changelog link is the release page.
+  answer is capped at 1 MiB, in the daemon and in `fy`. **Only the newest 20 are read, on purpose:** once 5.x is being released
+  the newest releases are 5.x, so the first page holds the newest of the running major; paging would cost megabytes for nothing.
+  "Stable" is read from the tag itself — `vX.Y.Z`, no pre-release part, with the `v` — AND GitHub saying it is neither a draft nor a
+  pre-release. If the 20 newest releases hold none of the running major, the check is a **failed** one with the true reason ("GitHub's 20
+  newest releases hold none of version 5"), so the check time and the last good answer stay on screen; garbage, an empty list
+  and drafts only keep the old sentence ("GitHub did not name a published release"). The changelog link is the release page.
 - **When**: once at boot, then at most every six hours — at the daemon's first look after that, which is
   never more than fifteen minutes late. A version compare only — nothing is
   downloaded until somebody asks for the update.
@@ -107,6 +110,7 @@ A test build of 5.0 is the GitHub pre-release `v5-preview`, replaced each time t
 curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview sh
 ```
 
+- **After v5.0.0 exists** a preview machine reports 5.0.0 as well, and is offered 5.0.1: it moves to the release by running the release's install line once (the installer with `VERSION=v<version>`, as on the get-started page), because the preview is unsigned and not on any package manager.
 - **It updates by installer only.** It is unsigned, so the standalone updater refuses it (no signature, no trusted key), and the binaries report
   `5.0.0`, which is not a pre-release version, so the daemon reads the stable list of its own major (a v4 release is another major, never offered).
 - **No updater names it.** v4's checks read `releases/latest`, which never lists a pre-release (`parseGitHubLatestRelease` drops `prerelease: true`).
@@ -289,9 +293,9 @@ at any step names the manual recovery. The cask clears macOS quarantine in its o
 By hand:
 
 ```bash
-brew update && brew upgrade --cask ferretry && fy daemon restart
+brew update && brew upgrade --cask ferretry@5 && fy daemon restart   # use the cask you installed from
 # if the tap is wedged:
-brew untap kirinnee/ferretry && brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry && brew reinstall --cask ferretry
+brew untap kirinnee/ferretry && brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry && brew reinstall --cask ferretry@5
 ```
 
 ### The standalone binary

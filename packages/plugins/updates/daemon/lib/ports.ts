@@ -10,15 +10,9 @@ export interface InstallFactsSource {
   facts(): Promise<InstallFacts>;
 }
 
-/**
- * One answer from the release source; a failure is a sentence, never a throw.
- *
- * `none`: GitHub answered and its newest releases hold NONE of the running major (many 4.x or 6.x stand in front).
- * That is neither a failure nor "up to date": nothing newer is KNOWN, and nothing is claimed.
- */
+/** One answer from the release source; a failure is a sentence, never a throw. */
 export type LatestReleaseAnswer =
   | { readonly kind: 'ok'; readonly release: LatestRelease }
-  | { readonly kind: 'none' }
   | { readonly kind: 'failed'; readonly reason: string };
 
 /** Where the latest published release is read from. */

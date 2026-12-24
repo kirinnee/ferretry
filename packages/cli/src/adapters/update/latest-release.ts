@@ -1,3 +1,4 @@
+import { readCappedText } from '@ferretry/std';
 import {
   compareVersions,
   isPrereleaseVersion,
@@ -21,6 +22,9 @@ export interface GitHubLatestReleaseOptions {
 }
 
 const RELEASE_TIMEOUT_MS = 15_000;
+
+/** The answer cap, the daemon's too: 20 releases with their asset lists are about 420 KB. */
+const MAX_ANSWER_BYTES = 1024 * 1024;
 
 /**
  * The latest published release, asked of the GitHub releases API — the release GoReleaser publishes —
@@ -53,13 +57,17 @@ export class GitHubLatestRelease implements ILatestReleasePort {
           ? parseGitHubNewestRelease(body.json, current)
           : stableTarget(body.json, current);
     if (release === undefined) {
-      // A list that names releases, none of this major: nothing newer is KNOWN. It is not "up to date".
-      return Array.isArray(body.json) && body.json.length > 0 && current !== undefined
-        ? {
-            kind: 'failed',
-            reason: `GitHub's newest releases hold none of version ${current.split('.')[0] ?? current}, so no newer release is known`,
-          }
-        : { kind: 'failed', reason: 'GitHub named no published release' };
+      // The list was read and holds none of this major: not "up to date", and not unknown by accident.
+      const published =
+        current !== undefined &&
+        !isPrereleaseVersion(current) &&
+        parseGitHubStableReleases(body.json, current).published;
+      return {
+        kind: 'failed',
+        reason: published
+          ? `GitHub's 20 newest releases hold none of version ${current.split('.')[0] ?? current}`
+          : 'GitHub named no published release',
+      };
     }
     return { kind: 'found', release };
   }
@@ -84,8 +92,21 @@ export class GitHubLatestRelease implements ILatestReleasePort {
       return { failed: 'could not reach GitHub' };
     }
     if (!response.ok) return { failed: `GitHub answered ${String(response.status)}` };
+    // The same size cap as the daemon's read: a list of 20 releases is about 420 KB.
+    const declared = Number(response.headers.get('content-length'));
+    if (Number.isFinite(declared) && declared > MAX_ANSWER_BYTES) {
+      await response.body?.cancel().catch(() => undefined);
+      return { failed: 'GitHub answer too large' };
+    }
+    let text: string | undefined;
     try {
-      return { json: await response.json() };
+      text = await readCappedText(response, MAX_ANSWER_BYTES);
+    } catch {
+      return { failed: 'could not read the GitHub answer' };
+    }
+    if (text === undefined) return { failed: 'GitHub answer too large' };
+    try {
+      return { json: JSON.parse(text) as unknown };
     } catch {
       return { failed: 'GitHub answered something that is not JSON' };
     }

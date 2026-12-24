@@ -31,14 +31,14 @@ export interface InstallDisclosureProps {
   readonly write: ClipboardWriter;
   /** The route to show first, guessed from the browser; every other stays one tap away. */
   readonly channel: InstallChannelId;
-  /** This build's version, which the script route needs; without it that route is not offered. */
-  readonly version?: string | undefined;
+  /** The install tag: which routes exist for this build (see `install-facts.ts`). */
+  readonly tag?: string | undefined;
 }
 
-export function InstallDisclosure({ write, channel, version }: InstallDisclosureProps) {
+export function InstallDisclosure({ write, channel, tag }: InstallDisclosureProps) {
   const [selected, setSelected] = useState<InstallChannelId>(channel);
-  const options = installChannels(version);
-  const chosen = installChannel(selected, version) ?? options[0];
+  const options = installChannels(tag);
+  const chosen = installChannel(selected, tag) ?? options[0];
   if (chosen === undefined) return null;
   return (
     <details className="min-w-0 rounded-control border border-border bg-surface-2 px-3 py-1" data-pair-install="">

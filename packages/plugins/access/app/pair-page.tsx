@@ -174,7 +174,6 @@ export function pairPage(ports: DaemonlessPorts, environment: PairPageEnvironmen
           selectedDaemonId={snapshot.selected === null ? null : daemonId(snapshot.selected)}
           {...(environment.defaultName === undefined ? {} : { defaultName: environment.defaultName })}
           passkeyClient={passkeyClient}
-          {...(ports.appVersion === undefined ? {} : { releaseVersion: ports.appVersion })}
           {...(environment.passkeyOffer === undefined ? {} : { passkeyOffer: environment.passkeyOffer })}
           // The page draws no shell chrome, so it carries its own way back: the machine this tab works on. A cold first
           // visit has none, and draws no Back.

@@ -83,9 +83,9 @@ const daemons = new DaemonList({
   // The device key goes with its pairing (Access keeps it).
   forget: daemon => registered.claims?.forget(daemon).catch(() => {}),
 });
+
 // The session layer's parts and the pairing walk (R582: direct first, then the one discovered rendezvous).
 const sessionPorts = {
-  appVersion: generated.appVersion, // the Connect page's install lines are for this build
   crypto,
   subtle: window.crypto.subtle,
   indexedDB: databases(),

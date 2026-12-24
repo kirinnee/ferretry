@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { stampGetStarted } from '@ferretry/std';
 import '../support/dom.ts';
 
 // Boots the page's own script in a DOM; `../support/dom.ts` is happy-dom.
 const pluginDir = join(import.meta.dir, '../../..');
-const page = readFileSync(join(pluginDir, 'app/get-started/index.html'), 'utf8');
+const source = readFileSync(join(pluginDir, 'app/get-started/index.html'), 'utf8');
+// The page as a RELEASE build serves it (FY_RELEASE_TAG=v5.0.1), the one a person copies from.
+const page = stampGetStarted(source, '5.0.1', 'v5.0.1');
 
 describe('the page script', () => {
   const script = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)][0]?.[1] ?? '';
@@ -77,6 +80,38 @@ describe('the page script', () => {
     for (const button of buttons) {
       expect(button.closest('.command')?.querySelector('[data-command]')).not.toBeNull();
       expect(button.getAttribute('aria-label')).toMatch(/^Copy: /);
+    }
+  });
+});
+
+/** The install lines of the REAL page, stamped for a release and for the preview, and no line that installs version 4. */
+describe('the stamped page', () => {
+  const commands = (html: string): string[] =>
+    [...html.matchAll(/<code[^>]*data-command[^>]*>([\s\S]*?)<\/code>/g)].map(match => match[1] ?? '');
+
+  it('gives a release build the 5.x cask and the versioned installer', () => {
+    const lines = commands(page);
+    expect(lines).toContain('brew install --cask ferretry@5');
+    expect(lines.some(line => line.includes('releases/download/v5.0.1/install.sh | VERSION=v5.0.1 bash'))).toBe(true);
+  });
+
+  it('gives the preview build only the preview installer: no release address, no cask that is not there', () => {
+    const preview = stampGetStarted(source, '5.0.0', undefined);
+    const lines = commands(preview);
+    expect(lines.some(line => line.includes('releases/download/v5-preview/install.sh | CHANNEL=preview bash'))).toBe(
+      true,
+    );
+    expect(preview).not.toContain('ferretry@5');
+    expect(preview).not.toContain('releases/download/v5.0.0');
+    expect(preview).not.toContain('%FY_');
+  });
+
+  it('turns red when any install line points at releases/latest or installs the plain cask', () => {
+    for (const html of [page, stampGetStarted(source, '5.0.0', undefined)]) {
+      for (const line of commands(html)) {
+        expect(line).not.toContain('releases/latest');
+        expect(line).not.toMatch(/brew install --cask ferretry$/u);
+      }
     }
   });
 });

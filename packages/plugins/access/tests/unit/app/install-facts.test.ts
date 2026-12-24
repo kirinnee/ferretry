@@ -1,40 +1,75 @@
 import { describe, expect, it } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
-import {
-  detectInstallChannel,
-  installChannel,
-  installChannels,
-  installerCommand,
-} from '../../../app/lib/install-facts.ts';
+import { PREVIEW_INSTALLER, releaseVersionOfTag, stampGetStarted } from '@ferretry/std';
+import { detectInstallChannel, installChannel, installChannels } from '../../../app/lib/install-facts.ts';
 
-describe('the install lines of a 5.x build', () => {
-  const lines = (version: string | undefined): string =>
-    installChannels(version)
-      .map(channel => channel.command)
-      .join('\n');
+const all = (tag: string | undefined): string =>
+  installChannels(tag)
+    .map(channel => channel.command)
+    .join('\n');
 
-  it('give this version: the 5.x cask and the versioned installer, never latest or the plain cask', () => {
-    const all = lines('5.0.1');
-    expect(all).toContain('brew install --cask ferretry@5');
-    expect(all).toContain(
-      'https://github.com/kirinnee/ferretry/releases/download/v5.0.1/install.sh | VERSION=v5.0.1 bash',
-    );
-    expect(all).not.toContain('releases/latest');
-    expect(all).not.toMatch(/--cask ferretry$/mu);
-    expect(all).not.toContain('apt');
-    expect(all).not.toContain('dnf');
-  });
-
-  it('leave the script out with no version, rather than point at latest', () => {
-    expect(installChannels(undefined).map(channel => channel.id)).toEqual(['brew', 'nix']);
-    expect(lines(undefined)).not.toContain('releases/latest');
-    expect(installChannel('curl', undefined)).toBeUndefined();
-    expect(detectInstallChannel('Mozilla/5.0 (X11; Linux x86_64)', undefined)).toBe('nix');
+describe('the install lines of a release build (FY_RELEASE_TAG=vX.Y.Z)', () => {
+  it('give that release: the 5.x cask and the versioned installer, never latest or the plain cask', () => {
+    const text = all('v5.0.1');
+    expect(text).toContain('brew install --cask ferretry@5');
+    expect(text).toContain('releases/download/v5.0.1/install.sh | VERSION=v5.0.1 bash');
+    expect(text).not.toContain('releases/latest');
+    expect(text).not.toMatch(/--cask ferretry$/mu);
+    expect(text).not.toContain('apt');
+    expect(text).not.toContain('dnf');
   });
 
   it('pick brew on a Mac and the script elsewhere', () => {
-    expect(detectInstallChannel('Mozilla/5.0 (Macintosh)', '5.0.0')).toBe('brew');
-    expect(detectInstallChannel('Mozilla/5.0 (X11; Linux)', '5.0.0')).toBe('curl');
-    expect(installerCommand('5.0.0')).toContain('VERSION=v5.0.0');
+    expect(detectInstallChannel('Mozilla/5.0 (Macintosh)', 'v5.0.0')).toBe('brew');
+    expect(detectInstallChannel('Mozilla/5.0 (X11; Linux)', 'v5.0.0')).toBe('curl');
+  });
+});
+
+describe('the install lines before v5.0.0 exists (unset tag or v5-preview)', () => {
+  for (const tag of [undefined, '', 'v5-preview', 'v5.0.0-rc.1', 'latest'] as const) {
+    it(`give only what exists for ${JSON.stringify(tag)}: the preview installer, no release address, no cask`, () => {
+      const text = all(tag);
+      expect(text).toContain(PREVIEW_INSTALLER);
+      expect(text).toContain('releases/download/v5-preview/install.sh | CHANNEL=preview');
+      expect(text).not.toContain('v5.0.0');
+      expect(text).not.toContain('ferretry@5');
+      expect(installChannel('brew', tag)).toBeUndefined();
+      expect(detectInstallChannel('Mozilla/5.0 (Macintosh)', tag)).toBe('curl');
+    });
+  }
+
+  it('read a release only from the exact tag', () => {
+    expect(releaseVersionOfTag('v5.0.1')).toBe('5.0.1');
+    expect(releaseVersionOfTag('5.0.1')).toBeUndefined();
+    expect(releaseVersionOfTag('v5.0.1-rc.1')).toBeUndefined();
+    expect(releaseVersionOfTag('v5-preview')).toBeUndefined();
+  });
+});
+
+describe('the get-started page lines come from the same facts', () => {
+  const page = '%FY_BREW_INSTALL%|%FY_SCRIPT_INSTALL%|%FY_RELEASE_VERSION%';
+  it('stamp the release lines for a release tag and the preview line otherwise', () => {
+    const release = stampGetStarted(page, '5.0.1', 'v5.0.1');
+    expect(release).toContain('brew install --cask ferretry@5');
+    expect(release).toContain('VERSION=v5.0.1');
+    expect(stampGetStarted(page, '5.0.1', undefined)).toBe(`|${PREVIEW_INSTALLER}|5.0.1`);
+  });
+});
+
+/** A negative contract on the documents a person copies from: no install line points at latest or the plain cask. */
+describe('the install lines in the documents', () => {
+  const root = join(import.meta.dir, '../../../../../..');
+  const lines = (file: string): string[] =>
+    readFileSync(join(root, file), 'utf8')
+      .split('\n')
+      .filter(line => /(brew install|curl -fsSL|install\.sh)/u.test(line));
+
+  it('INSTALLATION.md points no install command at releases/latest or the plain cask', () => {
+    for (const line of lines('INSTALLATION.md')) {
+      expect(line).not.toContain('releases/latest/download');
+      expect(line).not.toMatch(/brew install --cask ferretry(\s|$)/u);
+    }
   });
 });

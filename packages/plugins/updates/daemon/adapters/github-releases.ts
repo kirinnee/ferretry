@@ -64,12 +64,22 @@ export class GitHubLatestRelease implements LatestReleaseSource {
     }
     if (body === undefined) return { kind: 'failed', reason: 'GitHub answer too large' };
     const json = parseJson(body);
-    const release = preview ? parseGitHubNewestRelease(json, current) : parseGitHubStableReleases(json, current).own;
-    if (release !== undefined) return { kind: 'ok', release };
-    // A list that names releases, none of this major: nothing newer is known. Anything else is not a release list.
-    return Array.isArray(json) && json.length > 0
-      ? { kind: 'none' }
-      : { kind: 'failed', reason: 'GitHub did not name a published release' };
+    if (preview) {
+      const newest = parseGitHubNewestRelease(json, current);
+      return newest === undefined
+        ? { kind: 'failed', reason: 'GitHub did not name a published release' }
+        : { kind: 'ok', release: newest };
+    }
+    const { own, published } = parseGitHubStableReleases(json, current);
+    if (own !== undefined) return { kind: 'ok', release: own };
+    // The list was read and holds none of this major: not "up to date", and not unknown by accident. A failed check
+    // keeps the check time and the last good answer, which a new answer kind would lose.
+    return {
+      kind: 'failed',
+      reason: published
+        ? `GitHub's 20 newest releases hold none of version ${current.split('.')[0] ?? current}`
+        : 'GitHub did not name a published release',
+    };
   }
 }
 

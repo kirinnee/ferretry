@@ -141,21 +141,33 @@ export interface StableReleases {
   readonly own: LatestRelease | undefined;
   /** The newest stable release of a LATER major: told of, never offered. */
   readonly newerMajor: LatestRelease | undefined;
+  /** Whether the list holds ANY published release (not a draft, tagged `v<semver>`): false for garbage, an empty list, drafts only. */
+  readonly published: boolean;
 }
+
+/** A stable tag is spelled `vX.Y.Z`: the `v`, three numbers and no pre-release part. GitHub's own flag is not trusted alone. */
+const STABLE_TAG = /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/u;
 
 /**
  * For a stable build: the newest stable release of its own major, and the newest of a later major, from a GitHub
  * `releases` list. While 5.x is held `releases/latest` names 4.x, so the list is the only place 5.0.1 can be found.
- * A release of an EARLIER major is ignored; a draft, a pre-release and a tag that is not `v<semver>` never count.
+ * A release of an EARLIER major is ignored. STABLE means the tag itself is `vX.Y.Z` (no `v` or a pre-release part
+ * never counts, whatever GitHub's flag says) AND GitHub says neither draft nor pre-release.
+ *
+ * Only the first page of the list is read (20 releases, newest first): that is enough because the newest releases of
+ * a major that is being released are of that major, and 100 would be 1.7 MB.
  */
 export function parseGitHubStableReleases(value: unknown, current: string): StableReleases {
   const list = GitHubReleaseListSchema.safeParse(value);
   const major = majorOfVersion(current);
-  if (!list.success || major === undefined) return { own: undefined, newerMajor: undefined };
+  if (!list.success || major === undefined) return { own: undefined, newerMajor: undefined, published: false };
   let own: LatestRelease | undefined;
   let newerMajor: LatestRelease | undefined;
+  let published = false;
   for (const item of list.data) {
-    const release = parseGitHubLatestRelease(item);
+    published ||= parseGitHubRelease(item) !== undefined;
+    const tag = GitHubReleaseSchema.safeParse(item);
+    const release = tag.success && STABLE_TAG.test(tag.data.tag_name) ? parseGitHubLatestRelease(item) : undefined;
     const releaseMajor = release === undefined ? undefined : majorOfVersion(release.version);
     if (release === undefined || releaseMajor === undefined || releaseMajor < major) continue;
     if (releaseMajor === major) {
@@ -164,5 +176,5 @@ export function parseGitHubStableReleases(value: unknown, current: string): Stab
       newerMajor = release;
     }
   }
-  return { own, newerMajor };
+  return { own, newerMajor, published };
 }

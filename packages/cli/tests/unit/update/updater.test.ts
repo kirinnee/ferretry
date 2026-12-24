@@ -170,7 +170,7 @@ describe('DaemonUpdater — artifact binding', () => {
       await h.run({ yes: true, major: true, report: '/r.json', ...(explicit ? { to: '5.0.0' } : {}) });
       should(h.report().outcome).equal('failed');
       should(h.report().message).equal(
-        'The ferretry@4 package stays on v4. To move to 5.0 after preparing the home, run: brew uninstall --cask ferretry@4 && brew install --cask kirinnee/ferretry/ferretry',
+        'The ferretry@4 package stays on v4. To move to 5.0 after preparing the home, run: brew uninstall --cask ferretry@4 && brew install --cask kirinnee/ferretry/ferretry@5',
       );
       should(h.host.trail).deepEqual([]);
       should(h.prompt.asked).deepEqual([]);
@@ -279,6 +279,30 @@ describe('DaemonUpdater — artifact binding', () => {
     should(h.report().message).containEql('restore the previous binaries');
     should(h.host.running).equal('1.2.3');
     should(h.host.trail).deepEqual(['stage:1.3.0:/opt/fy', 'swap:fy,fyd']);
+  });
+
+  it('never starts brew for a cask OLDER than what runs: a plain cask on 5.x that holds 4.x is pointed at ferretry@5', async () => {
+    const h = harness('homebrew', {
+      version: '5.0.0',
+      latest: new FakeLatest({ kind: 'found', release: { version: '5.0.1', url: 'https://example.com/v5.0.1' } }),
+    });
+    h.packages.sourceVersion = '4.297.4';
+    await h.run({ yes: true, report: '/r.json' });
+    should(h.report().outcome).equal('failed');
+    should(h.report().message).startWith(
+      'kirinnee/ferretry/ferretry holds 4.297.4, which is older than the 5.0.0 that runs. Nothing was changed.',
+    );
+    should(h.report().message).containEql('brew install --cask kirinnee/ferretry/ferretry@5');
+    should(h.host.trail).deepEqual([BREW_REFRESH]);
+  });
+
+  it('refuses a cask older than the version asked for with --to, and starts no upgrade', async () => {
+    const h = harness('homebrew-v4', { version: '4.291.9' });
+    h.packages.sourceVersion = '4.291.10';
+    await h.run({ yes: true, to: '4.292.0', report: '/r.json' });
+    should(h.report().outcome).equal('failed');
+    should(h.report().message).containEql('holds 4.291.10, which is older than the 4.292.0 asked for');
+    should(h.host.trail).deepEqual([BREW_REFRESH]);
   });
 
   it('updates the pinned @4 cask through its full name even when latest is v5', async () => {
@@ -1214,7 +1238,7 @@ describe('DaemonUpdater — methods that cannot update themselves', () => {
     const h = harness('system-package');
     await h.run();
     should(h.host.trail).be.empty();
-    should(h.report().message).match(/needs sudo[\s\S]*sudo apt-get update/u);
+    should(h.report().message).match(/needs sudo[\s\S]*sudo apt-get install \.\/fy_/u);
     should(h.out.exitCode).equal(1);
   });
 

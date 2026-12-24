@@ -1,3 +1,5 @@
+import { BREW_CASK, PREVIEW_INSTALLER, releaseInstaller, releaseVersionOfTag } from '@ferretry/std';
+
 /**
  * FERRETRY'S OWN INSTALL FACTS, for the Connect page's one disclosure ("Ferretry isn't on that computer yet").
  *
@@ -34,55 +36,46 @@ export interface InstallChannel {
   readonly fallback?: true;
 }
 
-/** The Homebrew cask of the 5.x line. Plain `ferretry` and `ferretry@4` give version 4 while 5.x is held. */
-const BREW_CASK = 'ferretry@5';
-
-/** The release address one version's installer is served from: never `releases/latest`, which is version 4 while 5.x is held. */
-const installerUrl = (version: string): string =>
-  `https://github.com/kirinnee/ferretry/releases/download/v${version}/install.sh`;
-
-/** The one-line installer of ONE version; the installer's own default (`latest`) would install version 4. */
-export const installerCommand = (version: string): string =>
-  `curl -fsSL --connect-timeout 30 --max-time 600 ${installerUrl(version)} | VERSION=v${version} bash`;
-
 /**
- * The documented install routes that give THIS version.
+ * The documented install routes that exist for THIS build.
  *
  * Copied out of `INSTALLATION.md`, which `scripts/validate/cli-contracts.sh` pins; a paraphrase here would be a
  * command that has never been tested. apt and dnf are not offered: they give version 4 while 5.x is held. macOS is
- * arm64-only upstream. The Nix route is the flake's default package. The script needs this build's `version`; without
- * it the route is left out rather than pointing at `latest`.
+ * arm64-only upstream. The Nix route is the flake's default package. A release build gets the `ferretry@5` cask and
+ * its versioned installer; a preview build gets only the preview's installer (and Nix), nothing that does not exist yet.
  */
-export const installChannels = (version: string | undefined): readonly InstallChannel[] =>
-  Object.freeze([
-    Object.freeze({
-      id: 'brew' as const,
-      label: 'macOS',
-      command: [
-        'brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry',
-        `brew install --cask ${BREW_CASK}`,
-      ].join('\n'),
-    }),
+export const installChannels = (tag: string | undefined): readonly InstallChannel[] => {
+  const version = releaseVersionOfTag(tag);
+  return Object.freeze([
+    ...(version === undefined
+      ? []
+      : [
+          Object.freeze({
+            id: 'brew' as const,
+            label: 'macOS',
+            command: [
+              'brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry',
+              `brew install --cask ${BREW_CASK}`,
+            ].join('\n'),
+          }),
+        ]),
     Object.freeze({
       id: 'nix' as const,
       label: 'Nix',
       command: 'nix profile install github:kirinnee/ferretry',
     }),
-    ...(version === undefined
-      ? []
-      : [
-          Object.freeze({
-            id: 'curl' as const,
-            label: 'Anything else (script)',
-            command: installerCommand(version),
-            fallback: true as const,
-          }),
-        ]),
+    Object.freeze({
+      id: 'curl' as const,
+      label: 'Anything else (script)',
+      command: version === undefined ? PREVIEW_INSTALLER : releaseInstaller(version),
+      fallback: true as const,
+    }),
   ]);
+};
 
-/** The channel with this id, or `undefined` when this build offers none by that name (the script without a version). */
-export const installChannel = (id: InstallChannelId, version: string | undefined): InstallChannel | undefined =>
-  installChannels(version).find(channel => channel.id === id);
+/** The channel with this id, or `undefined` when this build offers none by that name (Homebrew in a preview). */
+export const installChannel = (id: InstallChannelId, tag: string | undefined): InstallChannel | undefined =>
+  installChannels(tag).find(channel => channel.id === id);
 
 /** Proves the install landed. */
 export const VERIFY_COMMAND = 'fy --version';
@@ -99,10 +92,10 @@ export const PAIR_COMMAND = 'fy pair';
  * most likely to work on the machine they are standing next to: an iPhone's
  * owner is probably at a Mac, an Android's owner probably at Linux. Anything
  * unrecognised gets the one-line installer, the only route that works on every
- * supported target — or Nix when this build has no version to give it.
+ * supported target (and the only one a preview build has besides Nix).
  */
-export const detectInstallChannel = (userAgent: string | undefined, version: string | undefined): InstallChannelId => {
+export const detectInstallChannel = (userAgent: string | undefined, tag: string | undefined): InstallChannelId => {
   const agent = (userAgent ?? '').toLowerCase();
-  if (agent.includes('mac') || agent.includes('iphone') || agent.includes('ipad')) return 'brew';
-  return version === undefined ? 'nix' : 'curl';
+  const onMac = agent.includes('mac') || agent.includes('iphone') || agent.includes('ipad');
+  return onMac && releaseVersionOfTag(tag) !== undefined ? 'brew' : 'curl';
 };

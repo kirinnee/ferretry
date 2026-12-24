@@ -109,7 +109,7 @@ describe('GitHubLatestRelease — a test build follows its own pre-releases', ()
     }).latest('5.0.0-rc.1');
     should(answer).deepEqual({
       kind: 'failed',
-      reason: "GitHub's newest releases hold none of version 5, so no newer release is known",
+      reason: 'GitHub named no published release',
     });
   });
 });
@@ -157,7 +157,20 @@ describe('GitHubLatestRelease — a held stable 5.x finds its own updates', () =
     const answer = await ask([entry('v4.297.4'), entry('v4.297.3')], '5.0.0');
     should(answer).deepEqual({
       kind: 'failed',
-      reason: "GitHub's newest releases hold none of version 5, so no newer release is known",
+      reason: "GitHub's 20 newest releases hold none of version 5",
     });
+  });
+});
+
+describe("GitHubLatestRelease — the read has the daemon's size cap", () => {
+  it('refuses a declared length and a streamed body over 1 MiB, never parsing them', async () => {
+    const declared = await new GitHubLatestRelease('ferretry', {
+      fetcher: answering(() => new Response('[]', { headers: { 'content-length': String(2 * 1024 * 1024) } })),
+    }).latest('5.0.0');
+    should(declared).deepEqual({ kind: 'failed', reason: 'GitHub answer too large' });
+    const streamed = await new GitHubLatestRelease('ferretry', {
+      fetcher: answering(() => new Response(' '.repeat(1024 * 1024 + 1))),
+    }).latest('5.0.0');
+    should(streamed).deepEqual({ kind: 'failed', reason: 'GitHub answer too large' });
   });
 });

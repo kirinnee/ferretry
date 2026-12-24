@@ -221,8 +221,6 @@ export type DaemonlessPorts = Pick<
    * the reason, when no Connections is installed or its read could not be made).
    */
   readonly hostedRelay: () => Promise<HostedRelayState>;
-  /** The release version this app was built from; the Connect page's install lines are for it. Absent in a harness. */
-  readonly appVersion?: string;
 };
 
 /**

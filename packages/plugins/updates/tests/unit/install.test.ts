@@ -716,6 +716,43 @@ describe('the held 5.x channel', () => {
 
   it('finds nothing of this major when the list holds only others', () => {
     const others = list({ tag: 'v4.297.4' }, { tag: 'v4.297.3' });
-    should(parseGitHubStableReleases(others, '5.0.0').own).be.undefined();
+    const found = parseGitHubStableReleases(others, '5.0.0');
+    should(found.own).be.undefined();
+    should(found.published).equal(true);
+  });
+
+  it('reads stable from the tag itself: no pre-release part, a v, and a draft or a flagged pre-release never counts', () => {
+    const odd = [
+      { ...list({ tag: 'v5.1.0-rc.1' })[0], prerelease: false },
+      ...list({ tag: '5.9.0' }, { tag: 'v5.0.3', prerelease: true }, { tag: 'v5.0.4', draft: true }),
+      ...list({ tag: 'v5.0.1' }),
+    ];
+    should(parseGitHubStableReleases(odd, '5.0.0').own?.version).equal('5.0.1');
+  });
+
+  it('says whether the list held any published release at all, so garbage and drafts keep the old sentence', () => {
+    should(parseGitHubStableReleases([], '5.0.0').published).equal(false);
+    should(parseGitHubStableReleases(list({ tag: 'v5.0.0', draft: true }), '5.0.0').published).equal(false);
+    should(parseGitHubStableReleases('nope', '5.0.0').published).equal(false);
+  });
+
+  it('gives a package install the package file of exactly that release, before and after the switch', () => {
+    const apt = planUpdate(
+      { kind: 'system-package', manager: 'apt' },
+      { product: 'ferretry', clientName: 'fy', target: '5.0.1' },
+    );
+    const dnf = planUpdate(
+      { kind: 'system-package', manager: 'dnf' },
+      { product: 'ferretry', clientName: 'fy', target: '5.0.1' },
+    );
+    const text = (plan: ReturnType<typeof planUpdate>) => ('steps' in plan ? plan.steps.map(step => step.command) : []);
+    should(text(apt).slice(0, 2)).deepEqual([
+      "curl -fsSLO https://github.com/kirinnee/ferretry/releases/download/v5.0.1/fy_5.0.1_linux_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').deb",
+      "sudo apt-get install ./fy_5.0.1_linux_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').deb",
+    ]);
+    should(text(dnf)[1]).match(/^sudo dnf install \.\/fy_5\.0\.1_linux_.*\.rpm$/u);
+    should(
+      text(planUpdate({ kind: 'system-package', manager: 'apt' }, { product: 'ferretry', clientName: 'fy' }))[0],
+    ).match(/--only-upgrade/u);
   });
 });
