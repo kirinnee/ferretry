@@ -12,6 +12,7 @@ import {
   REFUSED_REDIAL_MS,
   REFUSED_REDIALS_MAX,
 } from '../../../app/carriers/proving-places.ts';
+import { RACE_JOIN_CAP_MS } from '../../../app/carriers/router.ts';
 import { MAX_DIRECT_UNPROVEN_PER_PEER } from '../../../daemon/lib/relay/direct-carrier.ts';
 import { HandTimers } from '../../support/browser-network.ts';
 import { carriedOver, type Rig, rig } from '../../support/router-rig.ts';
@@ -189,6 +190,8 @@ interface Seen {
   proving: number;
   refused: number;
   dialled: number;
+  /** How many dials to come are refused because another device of the same home holds the places. */
+  busy?: number;
   held?: (() => void)[] | undefined;
 }
 
@@ -199,7 +202,9 @@ function boundedTunnel(host: string, most: Seen) {
     (url: string): BrowserSocket => {
       if (new URL(url).host !== host) return inner(url);
       most.dialled += 1;
-      if (proving >= MAX_DIRECT_UNPROVEN_PER_PEER) {
+      const busy = (most.busy ?? 0) > 0;
+      if (busy) most.busy = (most.busy ?? 0) - 1;
+      if (busy || proving >= MAX_DIRECT_UNPROVEN_PER_PEER) {
         most.refused += 1;
         return inner('wss://refused.example.test/');
       }
@@ -301,6 +306,54 @@ describe('a page that opens five sessions at once', () => {
     expect(await answers).toEqual([200, 200, 200, 200, 200]);
     expect(carriedOver(made.fx)).toEqual(Array.from({ length: 6 }, () => '/v1/carriers direct'));
     expect(most.refused).toBe(0);
+  });
+
+  test('one refused because another device holds the places waits outside its deadline and ends on the same address', async () => {
+    const most: Seen = { proving: 0, refused: 0, dialled: 0 };
+    const made = await page('direct', most);
+    most.busy = 1;
+    const answer = (await made.connect())?.request(request);
+    await settle();
+    expect(most).toMatchObject({ dialled: 2, refused: 1 });
+    // The deadline of the refused dial runs out before the redial: it says nothing about the next one.
+    made.timers.fireExactly(4_000);
+    for (const { ms } of [...made.timers.pending]) if (ms >= 200 && ms <= 400) made.timers.fireExactly(ms);
+    expect((await answer)?.status).toBe(200);
+    expect(carriedOver(made.fx)).toEqual(['/v1/carriers direct', '/v1/carriers direct']);
+  });
+
+  test('a tunnel withdrawn while a race waits for its place is not dialled again', async () => {
+    const most: Seen = { proving: 0, refused: 0, dialled: 0, held: [] };
+    const host = 'k3x9.tunnel.example.com';
+    const bounded = boundedTunnel(host, most);
+    const made = await rig(
+      { [host]: { kind: 'carries', carrier: 'tunnel' }, 'relay.example.test': { kind: 'carries', carrier: 'relay' } },
+      [
+        { kind: 'tunnel', url: `https://${host}` },
+        { kind: 'relay', url: 'wss://relay.example.test' },
+      ],
+      'auto',
+      null,
+      network => bounded(network.openSocket),
+    );
+    r = made;
+    const answers = five(made);
+    await settle();
+    // Nobody has won: one after another they stop waiting for the race before theirs and run their own.
+    for (let more = 0; more < 4; more += 1) {
+      made.timers.fireExactly(RACE_JOIN_CAP_MS);
+      await settle();
+    }
+    expect(most.dialled).toBe(2);
+    const relayOnly = { ...made.daemon, carriers: [{ kind: 'relay', url: 'wss://relay.example.test' }] };
+    const next = (await made.connect(relayOnly))?.request(request);
+    await settle();
+    const held = most.held ?? [];
+    most.held = undefined;
+    for (const arrive of held) arrive();
+    expect((await next)?.status).toBe(200);
+    await answers;
+    expect(most.dialled).toBe(2);
   });
 
   test('a pairing that ends while three of them wait dials none of the three', async () => {

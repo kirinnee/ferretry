@@ -688,6 +688,9 @@ class WalkingSocket implements ScopedSocket {
       };
       // One that waits for its place is timed from its dial: the wait is neither a silent carrier nor a slow link.
       let cancelDeadline = socket.waiting?.() === true ? () => undefined : once(this.deps, leg.deadlineMs, missed);
+      socket.onWait = () => cancelDeadline();
+      // Its walk may have gone stale while it waited (a republish that no longer names the address): then nothing is dialled.
+      socket.wanted = () => !this.#ended && this.walk.scope.stale() === undefined;
       socket.onDial = () => {
         if (stage !== 'dialling') return;
         cancelDeadline();
