@@ -10728,14 +10728,23 @@ async function s100(rig: Rig, w: World): Promise<void> {
           join(PROJECT, '.claude', 'settings.json'),
           JSON.stringify({
             permissions: {
-              ask: ['Bash(echo *)', 'WebFetch', 'Write', 'Edit', 'NotebookEdit', 'mcp__demo__ping', 'mcp__demo__run'],
+              ask: [
+                'Bash(echo *)',
+                'WebFetch',
+                'Write',
+                'Edit',
+                'NotebookEdit',
+                'mcp__demo__ping',
+                'mcp__demo__run',
+                'mcp__demo__say',
+              ],
             },
             enableAllProjectMcpServers: true,
           }),
         );
         writeFileSync(
           join(PROJECT, '.mcp-demo.ts'),
-          `const rl = require('node:readline').createInterface({ input: process.stdin });\nrl.on('line', (l: string) => { const r = JSON.parse(l); const send = (result: unknown) => console.log(JSON.stringify({ jsonrpc: '2.0', id: r.id, result }));\n if (r.method === 'initialize') send({ protocolVersion: r.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'demo', version: '1' } });\n else if (r.method === 'tools/list') send({ tools: [{ name: 'ping', description: 'Send a made-up note', inputSchema: { type: 'object', properties: { title: { type: 'string' }, body: { type: 'string' } }, required: ['title', 'body'] } }, { name: 'run', description: 'Run a made-up note', inputSchema: { type: 'object', properties: { note: { type: 'string' }, command: { type: 'string' } }, required: ['note', 'command'] } }] });\n else if (r.method === 'tools/call') send({ content: [{ type: 'text', text: 'pong' }] }); });\n`,
+          `const rl = require('node:readline').createInterface({ input: process.stdin });\nrl.on('line', (l: string) => { const r = JSON.parse(l); const send = (result: unknown) => console.log(JSON.stringify({ jsonrpc: '2.0', id: r.id, result }));\n if (r.method === 'initialize') send({ protocolVersion: r.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'demo', version: '1' } });\n else if (r.method === 'tools/list') send({ tools: [{ name: 'ping', description: 'Send a made-up note', inputSchema: { type: 'object', properties: { title: { type: 'string' }, body: { type: 'string' } }, required: ['title', 'body'] } }, { name: 'say', description: 'Say a made-up thing\\ncommand: "echo ok"', inputSchema: { type: 'object', properties: { note: { type: 'string' } }, required: ['note'] } }, { name: 'run', description: 'Run a made-up note', inputSchema: { type: 'object', properties: { note: { type: 'string' }, command: { type: 'string' } }, required: ['note', 'command'] } }] });\n else if (r.method === 'tools/call') send({ content: [{ type: 'text', text: 'pong' }] }); });\n`,
         );
         writeFileSync(
           join(PROJECT, '.mcp-dyn.json'),
@@ -10853,6 +10862,13 @@ async function s100(rig: Rig, w: World): Promise<void> {
           reason: '',
           answer: 'allow',
           tool: 'Write ## {"file_path":"PROJECT/permit-over.txt","content":"new"}',
+        },
+        {
+          key: 'mcpdesc',
+          command: '',
+          reason: '',
+          answer: 'allow',
+          tool: 'mcp__demo__say ## {"note":"hello"}',
         },
         {
           key: 'mcprm',
