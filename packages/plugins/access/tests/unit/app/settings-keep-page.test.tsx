@@ -669,6 +669,25 @@ describe('Security limits: a typed number over a value that moved elsewhere', ()
     await shown.unmount();
   });
 
+  it('the moved-setting sentence stays on the bar with nothing unsaved, and Clear takes it away', async () => {
+    const shown = await open(SECURITY);
+    await typed(shown.container, 'idleExpiryDays', '4');
+    world.answers = { ...SECURITY.first, 'GET /v1/security': now(settingsWith({ idleExpiryDays: 1 })) };
+    await again();
+    await settleUntil(
+      () => (shown.container.textContent ?? '').includes(SETTING_MOVED_SENTENCE),
+      'the moved-setting sentence',
+      runAsync,
+    );
+    const clear = [...shown.container.querySelectorAll<HTMLButtonElement>('button')].find(
+      each => each.textContent === 'Clear',
+    );
+    expect(clear?.disabled, 'Clear is on').toBe(false);
+    await interact(async () => clear?.click());
+    expect(shown.container.textContent ?? '').not.toContain(SETTING_MOVED_SENTENCE);
+    await shown.unmount();
+  });
+
   it('stays when the re-read brings the same value, and says nothing', async () => {
     const shown = await open(SECURITY);
     await typed(shown.container, 'idleExpiryDays', '4');

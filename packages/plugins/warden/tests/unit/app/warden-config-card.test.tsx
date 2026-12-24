@@ -938,6 +938,29 @@ describe('c58-22 the Jev key warden.yaml does or does not name', () => {
     run(() => renderer.unmount());
   });
 
+  it('should let Clear take away the refusal of Use stored key, where nothing is unsaved', async () => {
+    const renderer = render(
+      <Surface
+        connection={connection('a')}
+        deps={stored}
+        createClient={async () =>
+          client({ config: async () => unnamed(), nameJevKey: async () => Promise.reject(new Error('not allowed')) })
+        }
+      />,
+    );
+    await settle();
+    await runAsync(async () => {
+      button(renderer, 'Use stored key').props.onClick();
+      await Promise.resolve();
+    });
+    await settle();
+    expect(json(renderer)).toContain('not allowed');
+    expect(button(renderer, 'Clear').props.disabled).toBe(false);
+    run(() => button(renderer, 'Clear').props.onClick());
+    expect(json(renderer)).not.toContain('not allowed');
+    run(() => renderer.unmount());
+  });
+
   it('should not leave the button busy when the machine is switched while the key is being named', async () => {
     // Arrange — naming on machine a never answers until after the switch
     let finish: ((value: Awaited<ReturnType<WardenClient['nameJevKey']>>) => void) | undefined;
