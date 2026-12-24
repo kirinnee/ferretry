@@ -10884,6 +10884,216 @@ async function s100(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S101 THE PICTURE VIEWER, SLOW ROW, MEASURED (geoffery's three points, new sha of PR 4771) ──────────────────────────────────────
+async function s101(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S101',
+    'LOOKED AT: the picture viewer while its file is held 10 s: one tap, two taps, the picture waiting in the message box (390)',
+    async api => {
+      api.seen(`${STAND_IN}; build ${rig.build}; sha ${rig.sha}`);
+      const { m } = w;
+      const row = (n: string, text: string): void => api.seen(`ROW ${n}: ${text}`);
+      const holdFile = process.env.MW_FRONT_HOLD ?? '/tmp/mw-no-hold';
+      // a made-up picture (same recipe as S99)
+      const crcTable = Array.from({ length: 256 }, (_, n) => {
+        let c = n;
+        for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+        return c >>> 0;
+      });
+      const crc = (buf: Buffer): number => {
+        let c = 0xffffffff;
+        for (const b of buf) c = (crcTable[(c ^ b) & 255] as number) ^ (c >>> 8);
+        return (c ^ 0xffffffff) >>> 0;
+      };
+      const chunk = (type: string, data: Buffer): Buffer => {
+        const len = Buffer.alloc(4);
+        len.writeUInt32BE(data.length);
+        const body = Buffer.concat([Buffer.from(type), data]);
+        const sum = Buffer.alloc(4);
+        sum.writeUInt32BE(crc(body));
+        return Buffer.concat([len, body, sum]);
+      };
+      const W = 240;
+      const H = 160;
+      const raw = Buffer.alloc((W * 3 + 1) * H);
+      for (let y = 0; y < H; y += 1) {
+        for (let x = 0; x < W; x += 1) {
+          const o = y * (W * 3 + 1) + 1 + x * 3;
+          const band = Math.floor(x / 30) % 2 === 0;
+          raw[o] = band ? 230 : 40;
+          raw[o + 1] = Math.floor((y / H) * 200);
+          raw[o + 2] = band ? 60 : 210;
+        }
+      }
+      const ihdr = Buffer.alloc(13);
+      ihdr.writeUInt32BE(W, 0);
+      ihdr.writeUInt32BE(H, 4);
+      ihdr[8] = 8;
+      ihdr[9] = 2;
+      const png = Buffer.concat([
+        Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+        chunk('IHDR', ihdr),
+        chunk('IDAT', deflateSync(raw)),
+        chunk('IEND', Buffer.alloc(0)),
+      ]);
+      const picPath = join(m.parent, 'walk-picture.png');
+      writeFileSync(picPath, png);
+      const b64 = png.toString('base64');
+      const id = await newFerret(rig, m, 'Slow Sia', 'Wait for my next message.');
+      await sleep(6000);
+      await rig.sayAs(
+        m,
+        id,
+        `SAY: Here is the picture.\\n\\n\`\`\`fy-render\\ntype: image\\nalt: A made-up striped picture\\nmime: image/png\\n---\\n${b64}\\n\`\`\``,
+        'owner',
+      );
+      await sleep(6000);
+      for (const [label, p] of [
+        ['390', w.phone],
+        ['1280', w.desk],
+      ] as const) {
+        const page = p.page;
+        const R = (n: string, t: string): void => row(`${label}-${n}`, t);
+        const viewerUp = (): Promise<number> =>
+          page
+            .getByRole('button', { name: /zoom in/i })
+            .count()
+            .catch(() => 0);
+        const triggers = (): ReturnType<typeof page.locator> =>
+          page.locator('main button:has(img), [role="main"] button:has(img)');
+        const boxOf = async (loc: ReturnType<typeof page.locator>): Promise<string> => {
+          const b = await loc.boundingBox().catch(() => null);
+          return b
+            ? `x${String(Math.round(b.x))} y${String(Math.round(b.y))} ${String(Math.round(b.width))}x${String(Math.round(b.height))}`
+            : 'none';
+        };
+        const arrival: number[] = [];
+        let t0 = 0;
+        page.on('response', r => {
+          if (/\/assets\/image-viewer-[^/]*\.js/u.test(r.url())) arrival.push(Date.now() - t0);
+        });
+        const freshLoad = async (): Promise<void> => {
+          writeFileSync(holdFile, '');
+          await page
+            .evaluate(async () => {
+              const regs = await navigator.serviceWorker?.getRegistrations?.();
+              await Promise.all((regs ?? []).map(reg => reg.unregister()));
+              for (const k of await caches.keys()) await caches.delete(k);
+            })
+            .catch(() => undefined);
+          await go(p, m, chatPath(id), 2500);
+          writeFileSync(holdFile, 'slow');
+          arrival.length = 0;
+          t0 = Date.now();
+          await page.goto(`${APP}/d/${m.daemonId}/${chatPath(id)}`, { waitUntil: 'domcontentloaded' });
+          await triggers()
+            .first()
+            .waitFor({ state: 'visible', timeout: 25_000 })
+            .catch(() => undefined);
+        };
+        const textbox = (): ReturnType<typeof page.locator> => page.getByRole('textbox').last();
+        // 1 ONE tap
+        await freshLoad();
+        const pic = triggers().first();
+        const picBefore = await boxOf(pic);
+        const boxBefore = await boxOf(textbox());
+        const tTap1 = Date.now() - t0;
+        await pic.click({ timeout: 5000 }).catch(() => undefined);
+        await sleep(900);
+        const notice = page.getByText(/Opening the picture/u).first();
+        const noticeUp = await notice.isVisible().catch(() => false);
+        const noticeBox = await boxOf(notice);
+        const picDuring = await boxOf(pic);
+        const boxDuring = await boxOf(textbox());
+        R(
+          '1-one-tap',
+          `tap at +${String(tTap1)} ms after the page load began; notice visible: ${String(noticeUp)} at ${noticeBox} (window ${JSON.stringify(page.viewportSize())}); the picture before ${picBefore}, during ${picDuring}; the message box before ${boxBefore}, during ${boxDuring}`,
+        );
+        api.picture(await rig.shot(p, `S101-one-tap-held-w${label}`));
+        const end1 = Date.now() + 20_000;
+        while (Date.now() < end1 && (await viewerUp()) === 0) await sleep(250);
+        R(
+          '1-one-tap-open',
+          `viewer opened by itself: ${String((await viewerUp()) > 0)} at +${String(Date.now() - t0)} ms (file arrived at ${arrival.map(a => `+${String(a)} ms`).join(', ') || 'not seen'}); notice gone: ${String(!(await notice.isVisible().catch(() => false)))}`,
+        );
+        await page.keyboard.press('Escape').catch(() => undefined);
+        await sleep(800);
+        // 2 TWO taps
+        await freshLoad();
+        const tFirst = Date.now() - t0;
+        await triggers()
+          .first()
+          .click({ timeout: 5000 })
+          .catch(() => undefined);
+        await sleep(3000);
+        const tSecond = Date.now() - t0;
+        const secondNotice = await page
+          .getByText(/Opening the picture/u)
+          .first()
+          .isVisible()
+          .catch(() => false);
+        await triggers()
+          .first()
+          .click({ timeout: 4000 })
+          .catch(() => undefined);
+        const end2 = Date.now() + 22_000;
+        while (Date.now() < end2 && (await viewerUp()) === 0) await sleep(250);
+        await sleep(1500);
+        const viewers = await viewerUp();
+        const closeBtns = await page
+          .getByRole('button', { name: /^close$/i })
+          .count()
+          .catch(() => 0);
+        R(
+          '2-two-taps',
+          `first tap +${String(tFirst)} ms, second tap +${String(tSecond)} ms (box still there at the second tap: ${String(secondNotice)}); at +${String(Date.now() - t0)} ms: viewers open (zoom toolbars) ${String(viewers)}, Close buttons ${String(closeBtns)}; notice still there: ${String(
+            await page
+              .getByText(/Opening the picture/u)
+              .first()
+              .isVisible()
+              .catch(() => false),
+          )}; file arrived at ${arrival.map(a => `+${String(a)} ms`).join(', ') || 'not seen'}`,
+        );
+        api.picture(await rig.shot(p, `S101-two-taps-end-w${label}`));
+        await page.keyboard.press('Escape').catch(() => undefined);
+        await sleep(800);
+        // 3 the picture waiting in the message box (390 only)
+        if (label === '390') {
+          const input = page.locator('input[type="file"]').first();
+          if ((await input.count().catch(() => 0)) > 0) {
+            await go(p, m, chatPath(id), 3500);
+            await input.setInputFiles(picPath).catch(() => undefined);
+            await sleep(1500);
+            await freshLoad();
+            const chip = page.getByRole('button', { name: /Open walk-picture\.png/i }).first();
+            const chipBefore = await boxOf(chip);
+            await chip.click({ timeout: 5000 }).catch(() => undefined);
+            await sleep(900);
+            const chipNotice = await page
+              .getByText(/Opening the picture/u)
+              .first()
+              .isVisible()
+              .catch(() => false);
+            R(
+              '3-chip',
+              `the waiting picture (chip at ${chipBefore}): tap; notice visible 0.9 s after: ${String(chipNotice)} at ${await boxOf(page.getByText(/Opening the picture/u).first())}; message box ${await boxOf(textbox())}`,
+            );
+            api.picture(await rig.shot(p, 'S101-chip-held-w390'));
+            const end3 = Date.now() + 20_000;
+            while (Date.now() < end3 && (await viewerUp()) === 0) await sleep(250);
+            R(
+              '3-chip-open',
+              `viewer opened by itself: ${String((await viewerUp()) > 0)} at +${String(Date.now() - t0)} ms; file arrived ${arrival.map(a => `+${String(a)} ms`).join(', ') || 'not seen'}`,
+            );
+            await page.keyboard.press('Escape').catch(() => undefined);
+          } else R('3-chip', 'no file input: NOT TESTED');
+        }
+        writeFileSync(holdFile, '');
+      }
+    },
+  );
+}
+
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
   APP = rig.app;
@@ -10951,6 +11161,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S98')) await s98(rig, w);
     if (only?.includes('S99')) await s99(rig, w);
     if (only?.includes('S100')) await s100(rig, w);
+    if (only?.includes('S101')) await s101(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
@@ -11019,6 +11230,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S98')) await s98(rig, w);
     if (only?.includes('S99')) await s99(rig, w);
     if (only?.includes('S100')) await s100(rig, w);
+    if (only?.includes('S101')) await s101(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
