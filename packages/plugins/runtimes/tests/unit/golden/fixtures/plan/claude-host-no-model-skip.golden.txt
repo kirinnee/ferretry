@@ -205,11 +205,7 @@
         <<<
           {
             "permissions": {
-              "defaultMode": "bypassPermissions",
-              "deny": [
-                "Bash(pkill:*)",
-                "Bash(killall:*)"
-              ]
+              "defaultMode": "bypassPermissions"
             },
             "remoteControlAtStartup": false,
             "skipDangerousModePermissionPrompt": true

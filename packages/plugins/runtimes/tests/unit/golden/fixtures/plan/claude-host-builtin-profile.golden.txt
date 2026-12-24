@@ -197,11 +197,7 @@
         <<<
           {
             "permissions": {
-              "defaultMode": "auto",
-              "deny": [
-                "Bash(pkill:*)",
-                "Bash(killall:*)"
-              ]
+              "defaultMode": "auto"
             },
             "remoteControlAtStartup": false,
             "skipAutoPermissionPrompt": true

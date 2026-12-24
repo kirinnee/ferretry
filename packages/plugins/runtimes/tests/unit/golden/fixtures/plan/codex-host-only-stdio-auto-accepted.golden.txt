@@ -130,6 +130,13 @@
       "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
     }
     {
+      "keep": []
+      "kind": "prune-directory"
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/rules"
+      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+      "recordedAs": "rules"
+    }
+    {
       "kind": "symlink"
       "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/AGENTS.md"
       "source": "/fy/fleet/assets/components/instructions/main.md"
@@ -195,26 +202,6 @@
       "preserveExisting": true
     }
     {
-      "kind": "directory"
-      "mode": 448
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/rules"
-    }
-    {
-      "content":
-        <<<
-          prefix_rule(pattern=["pkill"], decision="forbidden", justification="pkill can stop other ferrets' processes; stop the one process you started instead")
-          prefix_rule(pattern=["killall"], decision="forbidden", justification="killall can stop other ferrets' processes; stop the one process you started instead")
-
-        >>>
-      "kind": "file"
-      "mode": 384
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/rules/ferretry.rules"
-      "unlessUnrecorded":
-        "byName": true
-        "key": "rules/ferretry.rules"
-        "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-    }
-    {
       "dangling": true
       "kind": "symlink"
       "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/auth.json"
@@ -227,7 +214,7 @@
     {
       "content":
         <<<
-          {"version":1,"entries":["AGENTS.md","auth.json","rules/ferretry.rules","skills/review"]}
+          {"version":1,"entries":["AGENTS.md","auth.json","skills/review"]}
 
         >>>
       "kind": "file"

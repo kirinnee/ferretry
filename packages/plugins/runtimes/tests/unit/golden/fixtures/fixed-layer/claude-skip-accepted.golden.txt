@@ -22,13 +22,7 @@
       "claude-opus-5": true
     "projects": "/golden/launch-folder": "hasTrustDialogAccepted": true
   "claudeSettingsOverlay":
-    "permissions":
-      "defaultMode": "bypassPermissions"
-      "deny":
-        [
-          "Bash(pkill:*)"
-          "Bash(killall:*)"
-        ]
+    "permissions": "defaultMode": "bypassPermissions"
     "remoteControlAtStartup": false
     "skipDangerousModePermissionPrompt": true
   "entries":
