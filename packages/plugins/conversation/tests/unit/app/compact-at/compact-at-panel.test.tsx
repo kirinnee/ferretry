@@ -125,6 +125,28 @@ describe('Compact memory at in the ferret toolbar', () => {
     await settle(() => toggle(own.root).textContent?.includes('250k') === true, 'the ferret’s own value');
   });
 
+  it('says that a size is not used, and why, until another one is chosen and saved', async () => {
+    const why = 'Compact memory at 250k is not used: the reason.';
+    const { root } = await openPanel({
+      [READ_ROUTE]: () => ({ own: 250_000, effective: 'auto', restartRequired: false, note: why }),
+      [PATCH_ROUTE]: () => ({ effective: 200_000, restartRequired: true, note: 'At next launch.' }),
+    });
+    await settle(() => toggle(root).textContent?.includes('250k (not used)') === true, 'the label');
+    await interact(() => toggle(root).click());
+    await settle(() => radio(root, '250000') !== null, 'the form');
+    const said = () => must(root.querySelector('.fy-action-form__note'), 'the line').textContent;
+    expect(said()).toBe(why);
+    await interact(() => radio(root, '200000')?.click());
+    expect(said()).toBe('Takes effect when the ferret restarts.');
+    await interact(() =>
+      must(root.querySelector('form'), 'the form').dispatchEvent(
+        new Event('submit', { bubbles: true, cancelable: true }),
+      ),
+    );
+    await settle(() => toggle(root).textContent?.includes('200k') === true, 'the saved size');
+    expect(toggle(root).textContent).not.toContain('not used');
+  });
+
   it('shows a note while it reads, then the form on what the daemon answered', async () => {
     let release: (answer: unknown) => void = () => undefined;
     const pending = new Promise(resolve => {

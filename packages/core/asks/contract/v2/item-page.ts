@@ -459,13 +459,11 @@ const itemTab = (tab: z.infer<typeof StoredTabSchema>): ItemTab =>
 const firstLine = (text: string, max: number): string => {
   const line = (text.split('\n', 1)[0] ?? '').trim();
   // cut on whole characters: a cut inside an emoji would leave half of one, which is not storable text
-  const chars = Array.from(line);
-  return line.length <= max
-    ? line
-    : `${chars
-        .slice(0, max - 1)
-        .join('')
-        .slice(0, max - 1)}…`;
+  if (line.length <= max) return line;
+  // whole characters only, until the words and the closing mark fit the limit counted as the schema counts it (UTF-16 units)
+  const chars = Array.from(line).slice(0, max - 1);
+  while (chars.join('').length > max - 1) chars.pop();
+  return `${chars.join('')}…`;
 };
 
 /**
@@ -630,6 +628,39 @@ export interface TickMerge {
  * step sit under another id or the words of a TICKED step changed (unless `sameJob` names its id: the ferret says it is the same job reworded);
  * a ticked step taken out, or reworded in a new round, goes and its words are returned so the answer can say so.
  */
+/**
+ * THE ONE ANSWER TO "which steps did this answer finish": his ticks, the steps picked inside the reply (`values.steps`, by their words: what
+ * `fy topic agenda answer --values` and the build before this one send), and the only step of a one-step list when the reply is its "Got it"
+ * (a list of one step is a Got it in the plain version). Used for the message the ferret reads and for the round that comes next.
+ */
+export function doneStepsOf(
+  steps: readonly ItemStep[] | undefined,
+  ticks: PageTicks | undefined,
+  answer:
+    | { readonly effect?: string; readonly values?: Readonly<Record<string, string | readonly string[]>> }
+    | undefined,
+): ReadonlySet<string> {
+  const done = new Set<string>(Object.keys(ticks?.done ?? {}));
+  const list = steps ?? [];
+  const picked = answer?.values?.steps;
+  const words = typeof picked === 'string' ? [picked] : [...(picked ?? [])];
+  for (const step of list) if (words.some(word => word.trim() === step.text)) done.add(step.id);
+  if (answer?.effect === 'done' && list.length === 1) done.add((list[0] as ItemStep).id);
+  return done;
+}
+
+/** The ticks of the round he answered with the steps that answer finished added (a tick he made keeps its instant). */
+export function withAnswerDone(
+  steps: readonly ItemStep[] | undefined,
+  ticks: PageTicks,
+  answer: Parameters<typeof doneStepsOf>[2],
+  at: PageTicks['done'][string],
+): PageTicks {
+  const done = { ...ticks.done };
+  for (const id of doneStepsOf(steps, ticks, answer)) if (!Object.hasOwn(done, id)) done[id] = at;
+  return { ...ticks, done };
+}
+
 export function mergeTicks(
   stored: PageTicks | undefined,
   storedSteps: readonly ItemStep[] | undefined,

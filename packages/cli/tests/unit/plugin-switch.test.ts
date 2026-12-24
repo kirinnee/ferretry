@@ -239,7 +239,7 @@ describe('fy plugin on|off writes plugins.yaml and restarts the daemon', () => {
     const refusal = new Error('fyd.service supervises the fyd for /home/x/.ferretry; nothing was changed.');
     const unsafe = world({ 'GET /v1/config/file': [FILE('')], 'PUT /v1/config/file': [APPLIED] }, ['agenda', 'board'], {
       throws: refusal,
-      unit: { unit: 'fy5.service', killMode: 'other' },
+      unit: { unit: 'fy5.service', killMode: 'other', pid: 4242 },
     });
     should(await runFy(['plugin', 'on', 'agenda'], unsafe.world)).equal(1);
     should(unsafe.io.stderr()).equal(
@@ -247,7 +247,7 @@ describe('fy plugin on|off writes plugins.yaml and restarts the daemon', () => {
     );
     const safe = world({ 'GET /v1/config/file': [FILE('')], 'PUT /v1/config/file': [APPLIED] }, ['voice'], {
       code: 3,
-      unit: { unit: 'fyd.service', killMode: 'process' },
+      unit: { unit: 'fyd.service', killMode: 'process', pid: 4242 },
     });
     should(await runFy(['plugin', 'on', 'voice'], safe.world)).equal(3);
     should(safe.io.stderr()).equal(
@@ -255,7 +255,7 @@ describe('fy plugin on|off writes plugins.yaml and restarts the daemon', () => {
     );
     const unknown = world({ 'GET /v1/config/file': [FILE('')], 'PUT /v1/config/file': [APPLIED] }, ['voice'], {
       code: 3,
-      unit: { unit: 'fyd.service', killMode: 'unknown' },
+      unit: { unit: 'fyd.service', killMode: 'unknown', pid: 4242 },
     });
     should(await runFy(['plugin', 'on', 'voice'], unknown.world)).equal(3);
     should(unknown.io.stderr()).equal(

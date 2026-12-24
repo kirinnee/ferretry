@@ -177,8 +177,8 @@ the push unless `git merge-base --is-ancestor origin/<base> <pushed sha>` holds,
   whose fork point with the pushed commit is newest. When several are equally near the push passes if it contains
   any of them, and when no base can be told with confidence it passes with a warning. Set `ferretry-base` to
   be certain. No network call asks a PR's base (`gh pr view` is not used).
-- **Rebase** your own branch (`git fetch && git rebase origin/<base>`, then `git push --force-with-lease`). On a
-  release, integration or stacked branch, merge the base in instead; never rewrite those.
+- **Bring the base in** before a push: rebase a branch that was never pushed (`git fetch && git rebase origin/<base>`); merge the
+  base into one that was. Never force-push a branch somebody has read, nor a release, integration or stacked branch.
 - **Skipped:** tag pushes, branch deletes and a push of the base branch itself.
 - **Offline:** when the fetch fails the push is allowed, with a warning. The gate never blocks on the network.
 - **Escape:** `FY_ALLOW_BEHIND_PUSH=1 git push …`. `scripts/validate/pre-push-fresh.sh --help` prints the same.

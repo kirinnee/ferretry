@@ -18,6 +18,10 @@ import { useConversationClient } from '../client.ts';
 import { getFerretCompactAt, patchFerretCompactAt } from './compact-at-api.ts';
 import { CompactAtForm, type CompactAtFormHost } from './compact-at-form.tsx';
 
+/** Why the ferret's own size is not used, when the daemon says that it runs on Auto all the same. */
+const unusedOf = (read: FerretCompactAt): string | undefined =>
+  typeof read.own === 'number' && read.effective === 'auto' ? read.note : undefined;
+
 /** The route a save sends: what this device may do with it is the panel's whole authority. */
 const COMPACT_AT_ROUTE = 'PATCH /v1/ferrets/:ferretId/compact-at';
 
@@ -63,11 +67,14 @@ function CompactAtControl({
   const [note, setNote] = useState<string | null>(null);
   // The ferret's own value as last answered or saved; `undefined` while unread or when it follows the default.
   const [own, setOwn] = useState<CompactAt | undefined>(undefined);
+  const [unused, setUnused] = useState(false);
   useEffect(() => {
     let live = true;
     getFerretCompactAt(client, ferretId).then(
       read => {
-        if (live) setOwn(read.own);
+        if (!live) return;
+        setOwn(read.own);
+        setUnused(unusedOf(read) !== undefined);
       },
       () => undefined,
     );
@@ -76,6 +83,10 @@ function CompactAtControl({
     };
   }, [client, ferretId]);
 
+  const saved = (value: CompactAt): void => {
+    setOwn(value);
+    setUnused(false);
+  };
   const host: CompactAtFormHost = { close: () => setOpen(false), notify: setNote };
   return (
     <div className="fy-toolbar-panel" data-compact-at-panel="">
@@ -90,11 +101,13 @@ function CompactAtControl({
       >
         <Gauge aria-hidden="true" size={14} />
         <span>Compact memory at…</span>
-        <span className="text-muted">{own === undefined ? 'Default' : describeCompactAt(own)}</span>
+        <span className="text-muted">
+          {own === undefined ? 'Default' : `${describeCompactAt(own)}${unused ? ' (not used)' : ''}`}
+        </span>
       </button>
       {open ? (
         <fieldset className="kt-panel fy-action-form m-0 min-w-0" id={formId} aria-label="Compact memory at">
-          <CompactAtLoader client={client} host={host} own={own} onSaved={setOwn} ferretId={ferretId} press={press} />
+          <CompactAtLoader client={client} host={host} own={own} onSaved={saved} ferretId={ferretId} press={press} />
         </fieldset>
       ) : null}
       {note === null ? null : (
@@ -149,10 +162,12 @@ export function CompactAtLoader({
   }, [client, ferretId]);
 
   if (reading === 'pending') return <Loading compact kind="page" label="Reading the current setting…" />;
+  const unused = reading === 'unavailable' ? undefined : unusedOf(reading);
   return (
     <CompactAtForm
       current={reading === 'unavailable' ? own : reading.own}
       following={reading === 'unavailable' ? 'auto' : reading.effective}
+      {...(unused === undefined ? {} : { unused })}
       host={host}
       save={async wanted => {
         const result = await press(() => patchFerretCompactAt(client, ferretId, wanted));

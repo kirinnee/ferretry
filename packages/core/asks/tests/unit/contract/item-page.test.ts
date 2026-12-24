@@ -457,3 +457,43 @@ describe('option ids', () => {
     expect(optionIds(['漢字', '1st'])).toEqual(['option-1', 'option-2']);
   });
 });
+
+describe('the first line of a step detail is cut on whole characters (read 3)', () => {
+  const strings = (value: unknown, into: string[] = []): string[] => {
+    if (typeof value === 'string') into.push(value);
+    else if (Array.isArray(value)) for (const each of value) strings(each, into);
+    else if (value !== null && typeof value === 'object') for (const each of Object.values(value)) strings(each, into);
+    return into;
+  };
+  test('an emoji at the cut never leaves half of one, for every length around the limit', () => {
+    for (let letters = 225; letters <= 245; letters += 1) {
+      const item = ItemDocumentSchema.parse({
+        type: 'todo',
+        topic: 'A1',
+        title: 'Three jobs',
+        about: 'The frame needs jobs.',
+        where: 'Nothing is done.',
+        need: 'Tick them.',
+        tabs: 'not-needed',
+        steps: [
+          { id: 'one', text: 'First job', detail: 'a'.repeat(letters) + '😀'.repeat(30) },
+          { id: 'two', text: 'Second job' },
+        ],
+        after: 'Then the roof.',
+      });
+      const projection = projectItem(item, CONTEXT);
+      for (const text of strings(projection.rounds)) expect(text.toWellFormed()).toBe(text);
+      expect(
+        FrozenAgendaBodySchema.safeParse({
+          title: item.title,
+          topic: 'A1',
+          premise: projection.premise,
+          context: projection.context,
+          whereWeAre: projection.whereWeAre,
+          rounds: projection.rounds,
+          links: projection.links,
+        }).success,
+      ).toBe(true);
+    }
+  });
+});

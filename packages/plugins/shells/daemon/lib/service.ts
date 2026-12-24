@@ -71,6 +71,14 @@ export interface ShellsDeps {
   readonly clock: Pick<Clock, 'now'>;
   readonly events: EventsPort;
   readonly log: Log;
+  /**
+   * Where a program of the ferret's own client's name is found (`kernel.paths.which`: the folders asked first, then the daemon's PATH).
+   * Unbound: no check is made. A shell that brings a program of that name is SAID, because its tools win on the pane's PATH.
+   */
+  readonly client?: {
+    readonly name: string;
+    find(name: string, directories: readonly string[]): Promise<string | undefined>;
+  };
 }
 
 type Added = { readonly lock: ShellLock; readonly held: readonly string[] | undefined };
@@ -104,9 +112,28 @@ const shellNamedBy = (runtime: string | undefined, names: ReadonlySet<string>): 
   runtime !== undefined && names.has(runtime) ? runtime : undefined;
 
 export function createShellsService(deps: ShellsDeps): ShellsService {
-  const { config, state, nix, clock, events, log } = deps;
+  const { config, state, nix, clock, events, log, client } = deps;
   const building = new Map<string, Promise<Result<Readonly<Record<string, string>>, string>>>();
   const failed = new Map<string, string>();
+
+  /** Whether the shell's PATH holds a program of the client's name that is not the one the daemon finds itself. A doubt (an error) is no. */
+  const bringsOwnClient = async (shellPath: string | undefined): Promise<boolean> => {
+    if (client === undefined || shellPath === undefined) return false;
+    const folders = shellPath.split(':').filter(folder => folder.startsWith('/'));
+    if (folders.length === 0) return false;
+    try {
+      const inShell = await client.find(client.name, folders);
+      // The lookup falls back to the daemon's own PATH, so it answers the daemon's own program for a shell that has none: only an
+      // answer in one of the shell's own folders, and not the file the daemon finds by itself, is the shell's.
+      return (
+        inShell !== undefined &&
+        folders.includes(inShell.slice(0, inShell.lastIndexOf('/'))) &&
+        inShell !== (await client.find(client.name, []))
+      );
+    } catch {
+      return false;
+    }
+  };
 
   const items = (): ReadonlyMap<string, ShellItem> => config.collection(SHELLS_CONFIG);
 
@@ -396,7 +423,18 @@ export function createShellsService(deps: ShellsDeps): ShellsService {
         if (lock === undefined) return without('it has not been locked');
         const built = await environment(name, lock);
         if (!built.ok) return without('it could not be built');
-        return [{ kind: 'shell', name, env: built.value.env }];
+        const shell: LaunchPart = { kind: 'shell', name, env: built.value.env };
+        if (!(await bringsOwnClient(built.value.env['PATH']))) return [shell];
+        log.warn('a shell brings its own client', { shell: name });
+        return [
+          shell,
+          {
+            kind: 'instruction',
+            // The launch record keeps an entry's NAME and size, never its text: the name is what a person reads there.
+            id: `shell-${name}-has-its-own-${client?.name}`,
+            text: `The shell "${name}" has its own ${client?.name}, so this ferret may not reach this machine.`,
+          },
+        ];
       } catch (error) {
         log.warn('a shell could not be prepared for a launch', {
           shell: name,
