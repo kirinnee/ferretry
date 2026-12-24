@@ -53,11 +53,7 @@ const priceOf = (look: Look): Price => {
   }
   if (set(look('opacity'))) price.group += 11;
   if (set(look('backdrop-filter'))) price.group += 45;
-  if (set(look('mix-blend-mode'))) price.group += 6;
-  if (set(look('mask-image'))) price.group += 15 * count(look('mask-image'), /gradient\(|var\(/gu);
   if (set(look('clip-path'))) price.group += 3;
-  if (set(look('will-change')) || set(look('perspective')) || look('transform').startsWith('matrix3d'))
-    price.group += 5;
   return price;
 };
 
@@ -174,6 +170,116 @@ const keyframesOf = (owner: Rules): CSSStyleDeclaration[] =>
       : keyframesOf(rule as unknown as Rules),
   );
 
+/** What one block of declarations asks for, with every name (`var(--a)`) unfolded. */
+export interface Asked {
+  /** Of all gradients in it together. */
+  readonly colours: number;
+  /** Rows and columns of its grid, or the number of the line it stands on in one. */
+  readonly tracks: number;
+  /** As many columns as fit; and whether one of them may be so narrow that far too many do. */
+  readonly fills: boolean;
+  readonly narrow: boolean;
+}
+
+/** What stands in a `repeat(auto-fill, ...)`, up to two brackets deep. */
+const FILLS = /repeat\(\s*auto-fi(?:ll|t)\s*,((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)/giu;
+/** Any `repeat(...)`: how often, and what. */
+const REPEATS = /repeat\(([^,()]*(?:\([^()]*\))?[^,()]*),((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)/giu;
+const PIXELS: Readonly<Record<string, number>> = { ch: 8, em: 16, px: 1, rem: 16 };
+/** A column that is at least twenty pixels wide in every reading. What cannot be read is narrow. */
+const isNarrow = (columns: string): boolean => {
+  const lengths = Array.from(columns.matchAll(/([\d.]+)(px|rem|em|ch)\b/giu), ([, many, unit = '']) => {
+    return Number(many) * (PIXELS[unit.toLowerCase()] ?? 0);
+  });
+  const others = columns.replaceAll('100%', '').replaceAll(/[\d.]+fr\b/giu, '');
+  return lengths.length === 0 || Math.min(...lengths) < 20 || /%|var\(|calc\(|(?<![\w.])0(?![\w.])/iu.test(others);
+};
+
+/** The rows and columns written in a value, each `repeat(4, 1fr 2fr)` as many times as it says. How often a name says is not known. */
+const tracksOf = (value: string): number => {
+  const words = (text: string): number => text.split(/[\s/]+/u).filter(word => word !== '').length;
+  let tracks = 0;
+  const rest = value.replaceAll(REPEATS, (_all, many: string, columns: string) => {
+    const times = many.trim();
+    if (!/^auto-/iu.test(times)) tracks += (/^\d+$/u.test(times) ? Number(times) : Number.POSITIVE_INFINITY) * words(columns);
+    return ' ';
+  });
+  return tracks + words(rest);
+};
+
+/**
+ * A name counts for the longest thing that stands behind it in any block, and one that leads back to itself has no end.
+ */
+export const askedBy = (blocks: readonly string[]): Asked[] => {
+  const names = new Map<string, string[]>();
+  const all = blocks.map(block =>
+    block.split(';').map(declaration => {
+      const at = declaration.indexOf(':');
+      const name = declaration.slice(0, at).trim();
+      const value = declaration.slice(at + 1).trim();
+      if (name.startsWith('--')) names.set(name, (names.get(name) ?? []).concat(value));
+      return { name, value };
+    }),
+  );
+  interface Unfolded {
+    readonly colours: number;
+    readonly words: number;
+    readonly gradient: boolean;
+    readonly fills: boolean;
+    readonly narrow: boolean;
+  }
+  const known = new Map<string, Unfolded>();
+  const unfold = (value: string): Unfolded => {
+    // The commas inside a colour are its own: what is left stands between colours.
+    const text = value.replaceAll(/(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^()]*\)/giu, 'x');
+    const auto = Array.from(text.matchAll(FILLS), ([, columns = '']) => columns);
+    const behind = Array.from(text.matchAll(/var\(\s*(--[^\s,)]+)/giu), ([, name = '']) => lookUp(name));
+    return {
+      // The name itself stood for one already.
+      colours: behind.reduce((sum, one) => sum + Math.max(0, one.colours - 1), text.split(',').length),
+      fills: /auto-fi(?:ll|t)/iu.test(text) || behind.some(one => one.fills),
+      gradient: /gradient\(/iu.test(text) || behind.some(one => one.gradient),
+      narrow: auto.some(isNarrow) || (auto.length === 0 && /auto-fi(?:ll|t)/iu.test(text)) || behind.some(one => one.narrow),
+      words: Math.max(
+        tracksOf(text),
+        // `grid-row: 900` makes nine hundred rows.
+        ...Array.from(text.matchAll(/(?<![\w.])\d+(?![\w.%])/gu), ([line]) => Number(line)),
+        behind.reduce((sum, one) => sum + one.words, 0),
+      ),
+    };
+  };
+  const lookUp = (name: string): Unfolded => {
+    const before = known.get(name);
+    if (before !== undefined) return before;
+    const endless = Number.POSITIVE_INFINITY;
+    known.set(name, { colours: endless, fills: false, gradient: false, narrow: false, words: endless });
+    const every = (names.get(name) ?? []).map(unfold);
+    const found = {
+      colours: Math.max(0, ...every.map(({ colours }) => colours)),
+      fills: every.some(({ fills }) => fills),
+      gradient: every.some(({ gradient }) => gradient),
+      narrow: every.some(({ narrow }) => narrow),
+      words: Math.max(0, ...every.map(({ words }) => words)),
+    };
+    known.set(name, found);
+    return found;
+  };
+  return all.map(block => {
+    const sum = { colours: 0, fills: false, narrow: false, tracks: 0 };
+    for (const { name, value } of block) {
+      const grid = /^(?:-webkit-)?(?:grid(?:-|$)|column-count|columns)/u.test(name);
+      if (!grid && !/gradient\(|var\(/iu.test(value)) continue;
+      const { colours, fills, gradient, narrow, words } = unfold(value);
+      if (gradient) sum.colours += colours;
+      if (!grid) continue;
+      sum.tracks += words;
+      sum.fills ||= fills;
+      sum.narrow ||= narrow;
+    }
+    return sum;
+  });
+};
+
 /** Asked BEFORE anything is laid out. The sentence why not, or null. */
 export const beforeLayout = (drawing: Element, sheet: Rules): string | null => {
   const elements = Array.from(drawing.querySelectorAll('*'));
@@ -186,11 +292,14 @@ export const beforeLayout = (drawing: Element, sheet: Rules): string | null => {
 
   const grids = new Set<Element>(drawing.querySelectorAll('table'));
   const flexes = new Set<Element>();
+  const most = FACE_LIMITS.cost;
   let words = 0;
-  let tracks = false;
+  let made = elements.length;
+  const blocks: string[] = [];
+  const wearers: number[] = [];
   const ask = (style: CSSStyleDeclaration, dressed: () => readonly Element[]): void => {
-    for (const [, times] of style.cssText.matchAll(/repeat\(\s*(\d+)/gu))
-      if (Number(times) > FACE_LIMITS.cost.tracks) tracks = true;
+    blocks.push(style.cssText);
+    wearers.push(dressed().length);
     const layout = ['display', 'columns', 'column-count', 'column-width']
       .map(name => style.getPropertyValue(name))
       .join(' ');
@@ -204,10 +313,40 @@ export const beforeLayout = (drawing: Element, sheet: Rules): string | null => {
     const { style } = element as HTMLElement;
     if (style.length > 0) ask(style, () => [element]);
   }
+  for (const { selector } of rules)
+    if (/::(?:before|after)/u.test(selector)) made += drawing.querySelectorAll(widest(selector)).length;
+  if (made > FACE_LIMITS.drawingElements)
+    return `more than ${FACE_LIMITS.drawingElements} elements: what ::before and ::after make counts too`;
   for (const { style, selector } of rules) ask(style, () => Array.from(drawing.querySelectorAll(widest(selector))));
   for (const style of keyframesOf(sheet)) ask(style, () => elements);
   if (words > FACE_LIMITS.cost.cssWords) return 'the rules put too many words into the drawing';
-  if (tracks) return `a grid of more than ${FACE_LIMITS.cost.tracks} repeated rows or columns`;
+  const gradients = new Map(
+    Array.from(drawing.querySelectorAll('linearGradient, radialGradient'), one => [one.id, one.children.length] as const),
+  );
+  const stops = Array.from(drawing.querySelectorAll('[fill^="url("], [stroke^="url("]'), shape =>
+    ['fill', 'stroke'].reduce(
+      (sum, name) => sum + (gradients.get(shape.getAttribute(name)?.slice('url(#'.length, -1) ?? '') ?? 0),
+      0,
+    ),
+  );
+  const asked = askedBy(blocks);
+  const colours = [...asked.map(one => one.colours), ...stops];
+  if (Math.max(0, ...colours) > most.colours) return `more than ${most.colours} colours in the gradients of one element`;
+  const together = (each: (one: Asked) => number): number =>
+    asked.reduce((sum, one, index) => sum + each(one) * (wearers[index] ?? 1), 0);
+  if (together(one => one.colours) + stops.reduce((sum, many) => sum + many, 0) > most.coloursTogether)
+    return `more than ${most.coloursTogether} gradient colours in the whole drawing`;
+  if (asked.some(one => one.narrow))
+    return 'repeat(auto-fill, ...) needs columns of at least 20px, as in repeat(auto-fill, minmax(160px, 1fr))';
+  if (together(one => Number(one.fills)) > most.fillingGrids)
+    return `more than ${most.fillingGrids} grids with auto-fill or auto-fit`;
+  if (asked.some(one => one.tracks > most.tracks)) return `a grid of more than ${most.tracks} rows and columns`;
+  if (together(one => one.tracks) > most.tracksTogether)
+    return `more than ${most.tracksTogether} grid rows and columns in the whole drawing`;
+  const spans = Array.from(drawing.querySelectorAll('[colspan], [rowspan]'), cell =>
+    ['colspan', 'rowspan'].reduce((area, name) => area * (Number(cell.getAttribute(name)) || 1), 1),
+  );
+  if (spans.reduce((sum, area) => sum + area, 0) > most.spans) return 'table cells that reach over too many rows and columns';
 
   const deepest = (kind: ReadonlySet<Element>): number => {
     const levels = new Map<Element, number>();
@@ -220,6 +359,8 @@ export const beforeLayout = (drawing: Element, sheet: Rules): string | null => {
     }
     return most;
   };
+  if (deepest(new Set(drawing.querySelectorAll('[clip-path^="url("], [mask^="url("]'))) > most.clipsInClips)
+    return `more than ${most.clipsInClips} clips or masks in one another`;
   if (deepest(grids) > FACE_LIMITS.cost.gridsInGrids)
     return `more than ${FACE_LIMITS.cost.gridsInGrids} grids or tables in one another`;
   if (deepest(flexes) > FACE_LIMITS.cost.flexInFlex)
