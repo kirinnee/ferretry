@@ -9,7 +9,21 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { type ChangedSetting, isWhatWasSet, type ReadFile } from './computer-lines.ts';
 
-const FileSchema = z.looseObject({ text: z.string(), etag: z.string().min(1), state: z.string().default('ok') });
+const FileSchema = z.looseObject({
+  text: z.string(),
+  etag: z.string().min(1),
+  state: z.string().default('ok'),
+  changed: z
+    .looseObject({
+      at: z.string(),
+      ferret: z.string().optional(),
+      found: z.literal(true).optional(),
+      settings: z.array(z.looseObject({ name: z.string(), before: z.string().nullable().optional() })),
+    })
+    // What an Undo needs, and no more: a shape this app does not know gives no card, never a file it can not read.
+    .optional()
+    .catch(undefined),
+});
 const PutSchema = z.looseObject({ outcome: z.enum(['applied', 'pending']) });
 
 const yaml = () => import('@ferretry/std/yaml');
