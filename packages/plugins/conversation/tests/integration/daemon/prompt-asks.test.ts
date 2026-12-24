@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { type AskId, type AskRow, harnessPromptIdOfKey, harnessPromptKindOfKey } from '@ferretry/core-asks/contract/v2';
 import type { PromptWaitRecord } from '../../../contract/index.ts';
 import {
+  HELPER_HOLD_MS,
   HOLD_MS,
   LOOK_AGAIN_MS,
   STAND_CAP_MS,
@@ -1009,25 +1010,6 @@ describe('a pane whose reading flips while the ferret stands in one needs-input'
     expect(made.asks.raises[0]?.subject).toContain('is waiting for permission');
   });
 
-  test('counts the three minutes from the stored instant, and a flip just before it is told at it, not a minute later', async () => {
-    const made = harness();
-    made.state.read = () => asked('aaaaaaaaaaaaaaaa');
-    made.prompts.changed('f1');
-    made.clock.ms = CLOCK_START + 30_000;
-    await made.prompts.sweep(idle('f1'));
-    made.state.read = () => asked('bbbbbbbbbbbbbbbb');
-    made.clock.ms = CLOCK_START + 100_000;
-    await made.prompts.sweep(idle('f1'));
-    made.state.read = () => asked('cccccccccccccccc');
-    made.clock.ms = CLOCK_START + STAND_CAP_MS - 1_000;
-    await made.prompts.sweep(idle('f1'));
-    expect(made.asks.raises).toEqual([]);
-    made.state.read = () => asked('dddddddddddddddd');
-    made.clock.ms = CLOCK_START + STAND_CAP_MS;
-    await made.prompts.sweep(idle('f1'));
-    expect(made.asks.raises).toHaveLength(1);
-  });
-
   test('keeps its one task across a restart when the same stand shows another id, and replaces it when the stand moved on', async () => {
     const made = harness();
     made.state.read = () => asked('aaaaaaaaaaaaaaaa');
@@ -1048,6 +1030,116 @@ describe('a pane whose reading flips while the ferret stands in one needs-input'
     await restarted.sweep(idle('f1'));
     expect(made.asks.closes).toHaveLength(1);
     expect(made.asks.open()).toHaveLength(1);
+  });
+});
+
+describe('a helper whose lead can answer is held for five minutes', () => {
+  const asked = (id = permission.id) => parked(id, new Date(CLOCK_START).toISOString());
+  /** The lead and one helper; each state is the test's to move. */
+  const crew = (lead: PromptRoster['state'] | 'gone' = 'working'): PromptRoster[] => [
+    ...(lead === 'gone' ? [] : [{ id: 'lead', state: lead }]),
+    { id: 'h1', state: 'idle', parent: 'lead' },
+  ];
+  const setup = () => {
+    const made = harness();
+    made.state.read = ferret => (ferret === 'h1' ? asked() : working);
+    made.prompts.changed('h1');
+    return made;
+  };
+  const at = (made: ReturnType<typeof setup>, ms: number) => {
+    made.clock.ms = CLOCK_START + ms;
+  };
+
+  test('is told only after five minutes while its lead is live and not itself waiting, then once', async () => {
+    const made = setup();
+    for (const second of [10, 61, 120, 299]) {
+      at(made, second * 1_000);
+      await made.prompts.sweep(crew());
+      expect(made.asks.raises).toEqual([]);
+    }
+    at(made, HELPER_HOLD_MS);
+    await made.prompts.sweep(crew());
+    await made.prompts.sweep(crew());
+    expect(made.asks.raises).toHaveLength(1);
+  });
+
+  test('is held only a minute when its lead is stopped, or cannot be read (not in the roster)', async () => {
+    const stopped = setup();
+    at(stopped, HOLD_MS);
+    await stopped.prompts.sweep(crew('stopped'));
+    expect(stopped.asks.raises).toHaveLength(1);
+
+    const gone = setup();
+    at(gone, HOLD_MS - 1_000);
+    await gone.prompts.sweep(crew('gone'));
+    expect(gone.asks.raises).toEqual([]);
+    at(gone, HOLD_MS);
+    await gone.prompts.sweep(crew('gone'));
+    expect(gone.asks.raises).toHaveLength(1);
+  });
+
+  test('is held only a minute when its lead is itself parked on the owner', async () => {
+    const made = setup();
+    made.state.read = ferret =>
+      ferret === 'h1' || ferret === 'lead' ? asked(ferret === 'h1' ? permission.id : 'aaaaaaaaaaaaaaaa') : working;
+    made.prompts.changed('lead');
+    at(made, 5_000);
+    await made.prompts.sweep([
+      { id: 'lead', state: 'idle' },
+      { id: 'h1', state: 'idle', parent: 'lead' },
+    ]);
+    at(made, HOLD_MS + 5_000);
+    await made.prompts.sweep([
+      { id: 'lead', state: 'idle' },
+      { id: 'h1', state: 'idle', parent: 'lead' },
+    ]);
+    // Both wait on the owner: the lead's own task and the helper's, each after its minute.
+    expect(made.asks.raises).toHaveLength(2);
+  });
+
+  test('is told at once when its lead ends meanwhile, if its question has stood for a minute', async () => {
+    const made = setup();
+    at(made, 10_000);
+    await made.prompts.sweep(crew());
+    at(made, 120_000);
+    await made.prompts.sweep(crew());
+    expect(made.asks.raises).toEqual([]);
+    await made.prompts.sweep(crew('stopped'));
+    expect(made.asks.raises).toHaveLength(1);
+  });
+
+  test('is told after five minutes when the lead starts waiting meanwhile only if a minute has passed (and at once then)', async () => {
+    const made = setup();
+    made.state.read = ferret => (ferret === 'h1' ? asked() : ferret === 'lead' ? asked('aaaaaaaaaaaaaaaa') : working);
+    at(made, 10_000);
+    await made.prompts.sweep(crew());
+    expect(made.asks.raises).toEqual([]);
+    made.prompts.changed('lead');
+    at(made, 100_000);
+    await made.prompts.sweep([
+      { id: 'lead', state: 'idle' },
+      { id: 'h1', state: 'idle', parent: 'lead' },
+    ]);
+    // The lead's own question is told after its minute too; the helper no longer waits five minutes behind a lead that waits itself.
+    expect(made.asks.raises.map(draft => draft.ferret).sort()).toEqual(['h1', 'lead']);
+  });
+
+  test('counts the three minutes for a flipping screen from the end of the hold (five plus three)', async () => {
+    const made = setup();
+    for (const [second, id] of [
+      [30, 'aaaaaaaaaaaaaaaa'],
+      [200, 'bbbbbbbbbbbbbbbb'],
+      [479, 'cccccccccccccccc'],
+    ] as const) {
+      made.state.read = ferret => (ferret === 'h1' ? asked(id) : working);
+      at(made, second * 1_000);
+      await made.prompts.sweep(crew());
+      expect(made.asks.raises).toEqual([]);
+    }
+    made.state.read = ferret => (ferret === 'h1' ? asked('dddddddddddddddd') : working);
+    at(made, 480_000);
+    await made.prompts.sweep(crew());
+    expect(made.asks.raises).toHaveLength(1);
   });
 });
 

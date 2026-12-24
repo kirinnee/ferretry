@@ -38,6 +38,14 @@ export const LOOK_AGAIN_MS = 60_000;
 export const HOLD_MS = 60_000;
 
 /**
+ * The hold of a HELPER whose lead is live and not itself waiting: its lead can answer, so the owner is asked only after five
+ * minutes. It is judged again at every look: a lead that ends (or cannot be read, or starts waiting itself) meanwhile makes it
+ * {@link HOLD_MS} from then on, so a question that has stood for a minute is told at once. The cap for a screen that flips counts
+ * from the END of this hold (5 + 3 minutes).
+ */
+export const HELPER_HOLD_MS = 300_000;
+
+/**
  * How long a ferret may stand in ONE needs-input (the turn watch's stored instant unchanged) before it is told whichever question
  * the pane shows: a screen whose reading flips (unread, read, another id after a resize) restarts the minute with every flip and
  * would otherwise wait for ever with no line.
@@ -71,6 +79,8 @@ export interface PromptRoster {
   /** Ferrets' own word that `name` is the ferret's id, not a name (`FerretSummary.unnamed`). */
   readonly unnamed?: true | undefined;
   readonly state: 'starting' | 'working' | 'idle' | 'stopped';
+  /** The ferret's lead (the ferret that started it), when it is a helper. */
+  readonly parent?: string | undefined;
 }
 
 /**
@@ -106,6 +116,8 @@ export class PromptAsks {
   /** The stored instant of the needs-input a ferret's raised task was raised for (this process): the same stand keeps its one task. */
   readonly #raisedFor = new Map<string, string>();
   #records: Map<string, PromptWaitRecord> | undefined;
+  /** The roster of the sweep running now: a helper's hold depends on its lead. */
+  #roster = new Map<string, PromptRoster>();
 
   constructor(
     private readonly asks: PromptAsksPort,
@@ -135,6 +147,7 @@ export class PromptAsks {
   async sweep(roster: readonly PromptRoster[]): Promise<void> {
     const records = await this.#loaded();
     if (records === undefined) return;
+    this.#roster = new Map(roster.map(ferret => [ferret.id, ferret]));
     const live = new Map(roster.map(ferret => [ferret.id, ferret.state]));
     const names = new Map(roster.map(ferret => [ferret.id, nameOfFerret(ferret)]));
     const owed = [...records].filter(([, record]) => record.waiting || record.ask !== undefined).map(([id]) => id);
@@ -229,7 +242,8 @@ export class PromptAsks {
     }
     if (record.ask !== undefined) return true;
     // Held: the wait is recorded (so every tick looks again) but nothing is raised until it has stood for {@link HOLD_MS}.
-    if (this.now() - since < HOLD_MS && !this.#stoodTooLong(stand)) return true;
+    const hold = this.#holdOf(id);
+    if (this.now() - since < hold && !this.#stoodTooLong(stand, hold)) return true;
     const entry = promptEntry(id, ref, record.occurrence);
     const raise = {
       kind: 'task' as const,
@@ -251,10 +265,23 @@ export class PromptAsks {
     return true;
   }
 
-  /** The ferret has stood in the same needs-input for {@link STAND_CAP_MS}: told, whichever question the pane shows now. */
-  #stoodTooLong(stand: string | undefined): boolean {
+  /**
+   * How long this ferret's question is held before the owner is told. A helper whose lead is live and not itself waiting is held
+   * for {@link HELPER_HOLD_MS} (the lead can answer); a lead that is stopped, gone from the roster (it cannot be read) or itself
+   * parked on the owner cannot, so the helper is held only {@link HOLD_MS}, like any other ferret.
+   */
+  #holdOf(id: string): number {
+    const parent = this.#roster.get(id)?.parent;
+    if (parent === undefined) return HOLD_MS;
+    const lead = this.#roster.get(parent);
+    if (lead === undefined || lead.state === 'stopped') return HOLD_MS;
+    return this.#records?.get(parent)?.waiting === true ? HOLD_MS : HELPER_HOLD_MS;
+  }
+
+  /** The ferret has stood in the same needs-input for {@link STAND_CAP_MS} past its hold: told, whichever question the pane shows now. */
+  #stoodTooLong(stand: string | undefined, hold: number): boolean {
     const began = stand === undefined ? Number.NaN : Date.parse(stand);
-    return !Number.isNaN(began) && this.now() - began >= STAND_CAP_MS;
+    return !Number.isNaN(began) && this.now() - began >= (hold === HELPER_HOLD_MS ? hold : 0) + STAND_CAP_MS;
   }
 
   /**
@@ -275,7 +302,7 @@ export class PromptAsks {
     }
     const parsed = stored === undefined ? Number.NaN : Date.parse(stored);
     const another = record?.waiting === true && record.key !== key;
-    const told = record?.ask !== undefined || (held !== undefined && now - held.ms >= HOLD_MS);
+    const told = record?.ask !== undefined || (held !== undefined && now - held.ms >= this.#holdOf(id));
     const carried = another && told ? held?.ms : undefined;
     const ms = carried ?? (another || Number.isNaN(parsed) ? now : Math.min(parsed, now));
     this.#since.set(id, { key, ms });

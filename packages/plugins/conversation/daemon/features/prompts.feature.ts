@@ -39,6 +39,7 @@ export default {
             name: ferret.name,
             unnamed: ferret.unnamed,
             state: ferret.state,
+            ...(ferret.parent === undefined ? {} : { parent: ferret.parent }),
           }));
           const known = new Set<string>(live.map(ferret => ferret.id));
           const owed = (await promptAsks.owed()).filter(id => !known.has(id));

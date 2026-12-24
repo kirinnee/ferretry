@@ -17,13 +17,16 @@ const at = (agoMs: number): string => new Date(NOW - agoMs).toISOString();
 const row = (id: string, ago: number, state = 'idle'): JustAskedRow => ({ id, state, stateAt: at(ago) });
 
 let clock: ManualClock;
+let visibility: PropertyDescriptor | undefined;
 beforeEach(() => {
   clock = installManualClock();
+  visibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
 });
 afterEach(() => {
   clock.restore();
-  // A test that hid the page puts nothing back by itself: the property goes, and the document's own answer stands again.
-  Reflect.deleteProperty(document, 'visibilityState');
+  // A test that hid the page puts back exactly what the document had: its own property as it was, or none (the prototype answers).
+  if (visibility === undefined) Reflect.deleteProperty(document, 'visibilityState');
+  else Object.defineProperty(document, 'visibilityState', visibility);
 });
 /** Moves the page's clock and lets every read it started come back. */
 const wait = (ms: number) =>
