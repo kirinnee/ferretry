@@ -1202,9 +1202,10 @@ asks for it before anything is written, because a change that is held is not wri
 only moves when a deadline warning buzzes: no spend and no authority, so an agent may change it.
 
 The built-in **Set up Ferretry** skill teaches any agent the layout, the schemas, the commands and the rules.
-Every agent runtime's system prompt carries its short form (where the files are, no secret values,
-`fy config check` after every edit, a loosening waits for the owner) and points at `fy config guide`, which
-prints the whole skill as a `SKILL.md` to drop into any skills directory.
+Every agent runtime's system prompt carries its short form (no secret values, `fy config check` after every edit, a
+loosening waits for the owner) and points at `fy config guide`, which prints the whole skill as a `SKILL.md` to drop into
+any skills directory. What a person sees and hears on their own device is not a file: a ferret asks for it with
+`fy setting` ([chat-settings.md](chat-settings.md)).
 
 ## Live changes
 
