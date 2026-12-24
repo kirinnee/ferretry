@@ -34,7 +34,7 @@ import type {
   NixBranchFollow,
   StandalonePendingState,
 } from './ports.ts';
-import { programRoot, revisionReference, shortRevision } from './branch-follow.ts';
+import { revisionReference, shortRevision } from './branch-follow.ts';
 import { isYes, lastLine, lastLines, type NixProfileSwitch } from './profile-switch.ts';
 import { stepObserver } from './step-observer.ts';
 
@@ -109,8 +109,11 @@ interface UpdateIntent {
   readonly startedAt: number;
   /** Set when the install follows a branch: which one, the revision judged and the revision it held. */
   readonly branch?: {
-    /** The store package of the build step's own output, captured BEFORE the move: the program that must serve after it. */
-    readonly program: string;
+    /**
+     * The program (the store package the built `fyd` resolves into) of the build step's own output, captured BEFORE
+     * the move: the program that must be in the profile and serve after it. Absent only where programs cannot be read.
+     */
+    readonly program?: string;
     readonly ref: string;
     readonly revision: string;
     readonly held: string;
@@ -269,7 +272,7 @@ export class DaemonUpdater {
           ? await this.deps.packages.nixFollowed(
               releaseFlakeReference(),
               method.element,
-              this.deps.lifecycle.programOf(daemon.path),
+              await this.deps.lifecycle.launchedStorePaths(daemon.path),
             )
           : undefined;
       if (followed !== undefined) {
@@ -469,6 +472,14 @@ export class DaemonUpdater {
         current,
         `could not read the version of the built ${this.deps.daemonName}; nothing was changed`,
       );
+    // The program the built `fyd` resolves into: the build output may be a bundle that only links to it, so the
+    // resolved executable is the identity, the same one the profile and /proc are read as.
+    const program = this.deps.lifecycle.programOf(`${built.outPath}/bin/${this.deps.daemonName}`);
+    if (program === undefined && this.deps.lifecycle.readsPrograms())
+      throw this.#branchRefusal(
+        current,
+        `could not resolve the program of the built ${this.deps.daemonName}, so it could not be proved after the restart; nothing was changed`,
+      );
     const builtAt = await packages.nixBranchCommitTime(follow, revision);
     if (builtAt === undefined)
       throw this.#branchRefusal(
@@ -489,7 +500,15 @@ export class DaemonUpdater {
       reference: revisionReference(follow, revision),
       version: target,
       profile: follow.profile,
-      branch: { kind: follow.kind, base: follow.base, ref, revision, held, link: follow.link },
+      branch: {
+        kind: follow.kind,
+        base: follow.base,
+        ref,
+        revision,
+        held,
+        link: follow.link,
+        launched: follow.launched,
+      },
     };
     const priorBuild = await this.deps.lifecycle.servingBuild();
     const priorProgram = this.deps.lifecycle.programOf(base.daemon.path);
@@ -513,7 +532,7 @@ export class DaemonUpdater {
       target,
       artifact: { version: target, nix: locked },
       // The program the BUILD STEP gave, captured before the move: it is never derived again from the profile afterwards.
-      branch: { ref, revision, held, builtAt, program: programRoot(built.outPath) },
+      branch: { ref, revision, held, builtAt, ...(program === undefined ? {} : { program }) },
       ...(priorBuild === undefined ? {} : { priorBuild }),
       ...(priorProgram === undefined ? {} : { priorProgram }),
     };
@@ -1055,6 +1074,9 @@ export class DaemonUpdater {
       branch === undefined
         ? `${intent.current} → ${installed}${newer}`
         : `${branch.ref} ${shortRevision(branch.held)} → ${shortRevision(branch.revision)}, version ${installed}`;
+    // Whether the daemon runs or not, the profile must hold the program that was built before this counts as done.
+    const wrongProgram = this.#builtProgramFailure(intent, applied.daemonPath);
+    if (wrongProgram !== undefined) return await this.#rollBack(intent, applied, wrongProgram, options);
     if (!intent.running) {
       if (intent.method.kind === 'standalone') {
         try {
@@ -1099,6 +1121,13 @@ export class DaemonUpdater {
   }
 
   /** Restart onto the new executable and wait for it to report the target; answers why not. */
+  /** Why the profile does not hold the program that was built, or `undefined` when it does (or no program was proved). */
+  #builtProgramFailure(intent: UpdateIntent, daemonPath: string): string | undefined {
+    const expected = intent.branch?.program;
+    if (expected === undefined || this.deps.lifecycle.programOf(daemonPath) === expected) return undefined;
+    return `the profile does not hold the program that was built (${expected}), so ${this.deps.daemonName} was not started on it`;
+  }
+
   async #restartInto(
     intent: UpdateIntent,
     daemonPath: string,
@@ -1107,11 +1136,8 @@ export class DaemonUpdater {
   ): Promise<string | undefined> {
     // The profile must hold the program that was BUILT before anything restarts: another change to it in between would
     // otherwise start a different revision of the same version and compare it to itself.
-    if (intent.branch !== undefined) {
-      const held = this.deps.lifecycle.programOf(daemonPath);
-      if (held !== intent.branch.program && (held !== undefined || this.deps.lifecycle.readsPrograms()))
-        return `the profile does not hold the program that was built (${intent.branch.program}) any more, so ${this.deps.daemonName} was not restarted`;
-    }
+    const wrong = this.#builtProgramFailure(intent, daemonPath);
+    if (wrong !== undefined) return wrong;
     try {
       if (daemonPath === intent.daemon.path) {
         const ferretsKeepRunning = await this.#midTurn();
@@ -1131,7 +1157,7 @@ export class DaemonUpdater {
         ? {}
         : {
             build: intent.branch.builtAt,
-            program: intent.branch.program,
+            ...(intent.branch.program === undefined ? {} : { program: intent.branch.program }),
             ...(intent.priorPid === undefined ? {} : { notPid: intent.priorPid }),
           };
     return (await this.#serves(installed, this.deps.lifecycle, proof))

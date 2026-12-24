@@ -1,11 +1,11 @@
 /** Production composition copied from today's bin/program.ts: package managers, verified releases and lifecycle. */
 import { realpathSync } from 'node:fs';
-import { readlink } from 'node:fs/promises';
+import { readlink, realpath } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { createInterface } from 'node:readline/promises';
 import type { TerminalIo } from '@ferretry/kernel/manifest';
-import { DAEMON_RELEASE_KEYS } from '@ferretry/plugin-updates/contract';
+import { DAEMON_RELEASE_KEYS, storePathHops, symlinkHops } from '@ferretry/plugin-updates/contract';
 import { resolveDaemonBinaryPath } from '../../lib/daemon/binary.ts';
 import { resolveDaemonLayout } from '../../lib/daemon/layout.ts';
 import type { IStateHomeClaimPort } from '../../lib/daemon/ports.ts';
@@ -167,6 +167,15 @@ export function buildUpdateMachine(
       }
     },
     readsPrograms: (inputs.platform ?? process.platform) === 'linux',
+    // The chain the launched path leads through, as `fy daemon status` reads it (the same two helpers).
+    launched: async path => {
+      try {
+        const hops = await symlinkHops(path, file => readlink(file).catch(() => undefined));
+        return [await realpath(path), ...storePathHops(hops)];
+      } catch {
+        return [];
+      }
+    },
     servingProgram: async () => {
       if ((inputs.platform ?? process.platform) !== 'linux') return undefined;
       try {

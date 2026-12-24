@@ -1,4 +1,4 @@
-import { VersionSchema } from '@ferretry/plugin-updates/contract';
+import { parseNixProfileList, VersionSchema } from '@ferretry/plugin-updates/contract';
 import { z } from 'zod';
 import type { CommandOutcome } from '../../lib/update/machine.ts';
 import { plainLine } from '../../lib/update/progress.ts';
@@ -15,7 +15,6 @@ import type {
 import {
   branchSource,
   lockedRevision,
-  programRoot,
   repositoryUrl,
   revisionReference,
   shortRevision,
@@ -111,16 +110,16 @@ export class CommandPackageManagers implements IPackageManagerPort {
   async nixFollowed(
     flake: string,
     element: string,
-    program: string | undefined,
+    launched: readonly string[],
   ): Promise<NixBranchFollow | { readonly failure: string } | undefined> {
     try {
       // The profile and the entry are found TOGETHER: the one profile whose entry `element` owns the daemon's store
       // package. An unrelated profile with an entry of the same name is never touched, and an install whose
       // `~/.nix-profile` link is absent (the XDG profile only) is found all the same.
-      const found: { link: string; entry: ProfileEntry }[] = [];
+      const found: { link: string; read: ProfileRead }[] = [];
       for (const link of await this.#profileLinks()) {
         const read = await this.#profileRead(element, link).catch(() => undefined);
-        if (read !== undefined && !('failure' in read)) found.push({ link, entry: read.entry });
+        if (read !== undefined && !('failure' in read)) found.push({ link, read });
       }
       if (found.length === 0) {
         // No numbered profile could be read: the default profile still says whether this follows a branch at all.
@@ -133,25 +132,27 @@ export class CommandPackageManagers implements IPackageManagerPort {
             'could not find the Nix profile link (~/.nix-profile or the XDG profile), so a branch install cannot be updated and undone safely; refusing to update',
         };
       }
-      const owners = found.filter(
-        candidate => program !== undefined && candidate.entry.storePaths.some(path => programRoot(path) === program),
-      );
+      // Ownership is the rule `fy daemon status` already uses: the entry holds the launched path's resolved file OR one of
+      // its symlink hops (a symbolic-link join is held under its outer path), never a second rule of its own.
+      const owners = found.filter(candidate => launched.length > 0 && owns(candidate.read.list, launched, element));
       const [owner] = owners;
       if (owner === undefined) {
         // Not ours to judge: a source that follows no branch keeps the rules it had.
-        if (found.every(candidate => branchSource(candidate.entry.originalUrl, flake) === undefined)) return undefined;
+        if (found.every(candidate => branchSource(candidate.read.entry.originalUrl, flake) === undefined))
+          return undefined;
         return {
           failure:
-            program === undefined
-              ? 'could not tell which store package the daemon runs, so the Nix profile entry that owns it could not be found; refusing to update'
-              : `no Nix profile holds an entry ${element} that owns the daemon's program ${program}; refusing to update`,
+            launched.length === 0
+              ? 'could not tell which store paths the launched daemon leads through, so the Nix profile entry that owns it could not be found; refusing to update'
+              : `no Nix profile holds an entry ${element} that owns the daemon's program; refusing to update`,
         };
       }
       if (owners.length > 1)
         return {
           failure: `two Nix profiles (${owners.map(candidate => candidate.link).join(', ')}) hold an entry ${element} that owns the daemon's program; refusing to guess which one to update`,
         };
-      const { entry, link } = owner;
+      const { link } = owner;
+      const { entry } = owner.read;
       const branch = branchSource(entry.originalUrl, flake);
       if (branch === undefined) return undefined;
       const held = lockedRevision(entry.url, branch);
@@ -164,6 +165,7 @@ export class CommandPackageManagers implements IPackageManagerPort {
         held,
         profile: { attribute: entry.attrPath, priority: entry.priority },
         link,
+        launched,
       };
     } catch {
       return { failure: 'could not parse the Nix profile; refusing to update' };
@@ -245,7 +247,12 @@ export class CommandPackageManagers implements IPackageManagerPort {
     };
     // Right before the move: the whole profile list is kept, and the entry must still be exactly the one judged.
     const before = await read();
-    if (before === undefined || !judged(before.entry) || lockedRevision(before.entry.url, branch) !== branch.held)
+    if (
+      before === undefined ||
+      !judged(before.entry) ||
+      lockedRevision(before.entry.url, branch) !== branch.held ||
+      !owns(before.list, branch.launched, element)
+    )
       return failed(
         'the Nix profile element is not the one that was judged any more (its source, attribute, priority or revision changed, or it cannot be read); nothing was changed. Run the update again',
       );
@@ -388,6 +395,7 @@ export class CommandPackageManagers implements IPackageManagerPort {
     if (own === undefined) return { failure: 'could not find the Nix profile element' };
     return {
       entry: entrySchema.parse(own),
+      list: JSON.parse(listed.stdout) as unknown,
       own: stable(own),
       others: stable(entries.filter(([name]) => name !== key)),
     };
@@ -501,9 +509,15 @@ interface ProfileEntry {
 /** One read of the profile list: the element, and fingerprints of it and of every other element. */
 interface ProfileRead {
   readonly entry: ProfileEntry;
+  /** The whole list as nix gave it, for the one ownership rule. */
+  readonly list: unknown;
   readonly own: string;
   readonly others: string;
 }
+
+/** Whether `element` of a profile list is the entry that holds one of the launched daemon's store paths. */
+const owns = (list: unknown, launched: readonly string[], element: string): boolean =>
+  parseNixProfileList(list, launched).element === element;
 
 /** JSON with its keys in sorted order, so two reads of the same record compare equal as text. */
 function stable(value: unknown): string {

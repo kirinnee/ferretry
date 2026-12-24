@@ -85,6 +85,7 @@ const following = (held = OLD, form: Form = FORMS[0] as Form): NixBranchFollow =
   held,
   profile: { attribute: ATTRIBUTE, priority: 5 },
   link: LINK,
+  launched: [],
 });
 
 /**
@@ -92,7 +93,9 @@ const following = (held = OLD, form: Form = FORMS[0] as Form): NixBranchFollow =
  * the commit time, upgrades, rolls back and shows the profile's generation through its links. Every command is written
  * down, so a test can say what ran and in which order.
  */
-const outOfRev = (rev: string): string => `/nix/store/${rev.slice(0, 8)}-ferretry`;
+/** What a real #v5 machine has: the entry holds the OUTER bundle, the running program is the INNER package. */
+const bundleOf = (rev: string): string => `/nix/store/${rev.slice(0, 8)}-ferretry-v5`;
+const programOfRev = (rev: string): string => `/nix/store/${rev.slice(0, 8)}-fyd-v5`;
 
 function fakeNix(host: FakeHost, versions: Record<string, string>, form: Form = FORMS[0] as Form) {
   const ran: string[] = [];
@@ -102,7 +105,7 @@ function fakeNix(host: FakeHost, versions: Record<string, string>, form: Form = 
     attrPath: ATTRIBUTE,
     priority: 5 as number,
     /** The store package this element holds: the daemon's program. */
-    storePaths: [outOfRev(OLD)],
+    storePaths: [bundleOf(OLD)],
   };
   /** Another element of the same profile: a foreign operation changes it. */
   const other = {
@@ -140,7 +143,6 @@ function fakeNix(host: FakeHost, versions: Record<string, string>, form: Form = 
     legacy: false,
   };
   const versionOf = (rev: string): string => versions[rev] ?? '5.0.0';
-  const outOf = outOfRev;
   const namesake = { ...element, url: form.lock(OLD), storePaths: ['/nix/store/zzzzzzzz-other-ferretry'] };
   const managers = new CommandPackageManagers(
     argv => {
@@ -185,8 +187,9 @@ function fakeNix(host: FakeHost, versions: Record<string, string>, form: Form = 
       if (command.startsWith('build --no-link --print-out-paths ')) {
         const rev = /(?:ferretry\/|rev=)([a-f0-9]{40})/u.exec(command)?.[1] ?? '';
         if (state.buildFails) return no('error: build of derivation failed');
-        host.versions.set(`${outOf(rev)}/bin/fyd`, versionOf(rev));
-        return ok(`${outOf(rev)}\n`);
+        host.versions.set(`${bundleOf(rev)}/bin/fyd`, versionOf(rev));
+        host.programs.set(`${bundleOf(rev)}/bin/fyd`, programOfRev(rev));
+        return ok(`${bundleOf(rev)}\n`);
       }
       if (command === `profile upgrade --profile ${LINK} --refresh ferretry`) {
         const rev = state.landsAt ?? state.head;
@@ -195,10 +198,10 @@ function fakeNix(host: FakeHost, versions: Record<string, string>, form: Form = 
           state.highest += 1;
           state.generation = state.highest;
           element.url = form.lock(rev);
-          element.storePaths = [outOf(rev)];
+          element.storePaths = [bundleOf(rev)];
           host.versions.set(PROFILE_DAEMON, versionOf(rev));
           host.installedBuild = times[rev];
-          host.installedProgram = outOf(rev);
+          host.installedProgram = programOfRev(rev);
           state.pendingConcurrent = state.concurrent;
         }
         if (state.foreign) {
@@ -218,7 +221,7 @@ function fakeNix(host: FakeHost, versions: Record<string, string>, form: Form = 
           Object.assign(element, saved);
           host.versions.set(PROFILE_DAEMON, versionOf(lockedRevision(element.url, form) ?? OLD));
           host.installedBuild = times[lockedRevision(element.url, form) ?? OLD];
-          host.installedProgram = saved.storePaths[0];
+          host.installedProgram = programOfRev(lockedRevision(element.url, form) ?? OLD);
         }
         state.generation = target;
         return ok('');
@@ -753,6 +756,30 @@ describe('DaemonUpdater — a branch, another head: build first, then move (B, C
     should(h.host.runningProgram).equal(P0);
   });
 
+  it('checks the built program in the profile also when the daemon is stopped, and puts the profile back when it is another', async () => {
+    const h = harness({ running: false });
+    h.host.installedProgram = P0;
+    h.host.readsPrograms = true;
+    h.packages.builtProgram = P1;
+    h.packages.moveProgram = P2;
+    await h.run();
+    should(h.report().outcome).equal('rolled-back');
+    should(h.report().message).containEql('does not hold the program that was built');
+    should(h.host.trail).deepEqual(['nix-branch-upgrade:ferretry', 'nix-rollback']);
+    should(h.host.installedProgram).equal(P0);
+  });
+
+  it('refuses before moving when the program of the built fyd cannot be resolved, where programs can be read', async () => {
+    const h = harness();
+    h.host.installedProgram = P0;
+    h.host.runningProgram = P0;
+    h.host.readsPrograms = true;
+    await h.run();
+    should(h.report().outcome).equal('failed');
+    should(h.report().message).containEql('could not resolve the program of the built fyd');
+    should(h.host.trail).deepEqual([]);
+  });
+
   it('is not proved when the serving program cannot be read after the restart, where programs can be read (no timestamp fallback)', async () => {
     const h = harness();
     h.host.installedProgram = P0;
@@ -894,10 +921,12 @@ for (const form of FORMS)
     const withNix = (
       versions: Record<string, string> = { [OLD]: '5.0.0', [NEW]: '5.0.0', [OTHER]: '5.0.1' },
       version = '5.0.0',
+      running = true,
     ) => {
       let nix: ReturnType<typeof fakeNix> | undefined;
       const h = harness({
         version,
+        running,
         managers: host => {
           nix = fakeNix(host, versions, form);
           return nix.managers;
@@ -905,8 +934,10 @@ for (const form of FORMS)
       });
       if (nix === undefined) throw new Error('no fake nix');
       // The daemon runs the program the profile holds, and this host can read it (Linux).
-      h.host.installedProgram = outOfRev(OLD);
-      h.host.runningProgram = outOfRev(OLD);
+      h.host.installedProgram = programOfRev(OLD);
+      h.host.runningProgram = programOfRev(OLD);
+      // The launched path leads through the inner program AND the outer bundle the profile entry holds.
+      h.host.launched = [programOfRev(OLD), bundleOf(OLD)];
       h.host.readsPrograms = true;
       return { h, nix };
     };
@@ -1070,6 +1101,27 @@ for (const form of FORMS)
       should(moves(nix.ran)).deepEqual([]);
     });
 
+    it('works on the shape of a real #v5 machine: the entry holds the OUTER bundle, the daemon runs the INNER package (bundle)', async () => {
+      const { h, nix } = withNix();
+      nix.state.head = NEW;
+      should(nix.element.storePaths).deepEqual([bundleOf(OLD)]);
+      should(h.host.installedProgram).equal(programOfRev(OLD));
+      await h.run();
+      should(h.report().outcome).equal('succeeded');
+      should(nix.element.storePaths).deepEqual([bundleOf(NEW)]);
+      should(h.host.runningProgram).equal(programOfRev(NEW));
+      should(bundleOf(NEW)).not.equal(programOfRev(NEW));
+    });
+
+    it('the same for a stopped daemon: the program the profile holds is the one that was built (bundle)', async () => {
+      const { h, nix } = withNix(undefined, '5.0.0', false);
+      nix.state.head = NEW;
+      await h.run();
+      should(h.report().outcome).equal('succeeded');
+      should(h.report().message).containEql('was not running');
+      should(h.host.installedProgram).equal(programOfRev(NEW));
+    });
+
     it('finds an install whose ~/.nix-profile link is absent: the XDG profile alone (profile)', async () => {
       const { h, nix } = withNix();
       nix.state.head = NEW;
@@ -1094,7 +1146,7 @@ for (const form of FORMS)
     it('refuses when no profile holds an entry that owns the daemon\u2019s program (profile)', async () => {
       const { h, nix } = withNix();
       nix.state.head = NEW;
-      h.host.installedProgram = '/nix/store/yyyyyyyy-elsewhere';
+      h.host.launched = ['/nix/store/yyyyyyyy-elsewhere'];
       await h.run();
       should(h.report().outcome).equal('failed');
       should(h.report().message).containEql('owns the daemon');

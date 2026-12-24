@@ -48,6 +48,8 @@ export interface LockedNixTarget {
     readonly held: string;
     /** The profile link the entry was found in, given as `--profile` to every profile call of this update. */
     readonly link: string;
+    /** The store paths the launched daemon leads through (see `NixBranchFollow.launched`), for the check before the move. */
+    readonly launched: readonly string[];
   };
 }
 
@@ -77,6 +79,12 @@ export interface NixBranchFollow {
   readonly profile: { readonly attribute: string; readonly priority: number };
   /** The profile link that holds this element AND owns the daemon's store path: found once, together with the entry. */
   readonly link: string;
+  /**
+   * Every store path the launched daemon path leads through: its final resolved file AND the symlink hops, because an
+   * element that holds a symbolic-link join (`ferretry-v5`) holds it under its OUTER path, which the running program
+   * (`fyd-v5`) is not under. The entry that owns the daemon is told by these, as `fy daemon status` tells it.
+   */
+  readonly launched: readonly string[];
 }
 
 /**
@@ -94,13 +102,14 @@ export interface IPackageManagerPort {
   /**
    * What a profile element follows: `undefined` when it follows no branch (a bare source, a revision pin, a tag, a
    * fork: those keep the rules they had), or why the element cannot be judged. An element that cannot be read is a
-   * refusal, never a fall through to the release list. The profile is the one whose entry `element` owns `program` (the
-   * store package the daemon runs): an unrelated profile with an entry of the same name is never touched.
+   * refusal, never a fall through to the release list. The profile is the one whose entry `element` holds one of the
+   * `launched` store paths (the chain the launched daemon path leads through): an unrelated profile with an entry of the
+   * same name is never touched.
    */
   nixFollowed(
     flake: string,
     element: string,
-    program: string | undefined,
+    launched: readonly string[],
   ): Promise<NixBranchFollow | { readonly failure: string } | undefined>;
   /**
    * The newest commit of the followed branch, from `git ls-remote --heads`: that is how a branch is told from a tag
@@ -211,6 +220,8 @@ export interface IUpdateLifecyclePort {
    * cannot be resolved.
    */
   programOf(path: string): string | undefined;
+  /** Every store path a launched path leads through: the resolved file and each symlink hop (empty when unreadable). */
+  launchedStorePaths(path: string): Promise<readonly string[]>;
   /** Whether this host can say which program a serving process runs (Linux: `/proc/<pid>/exe`). Elsewhere a weaker proof is used. */
   readsPrograms(): boolean;
   /** The program the serving process runs (on Linux its `/proc/<pid>/exe`); `undefined` where that cannot be read. */

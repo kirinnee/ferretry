@@ -123,6 +123,10 @@ export class FakeHost {
   restartProgram: string | undefined;
   /** Whether this host can read the program a serving process runs (Linux); otherwise the weaker build time proves it. */
   readsPrograms = false;
+  /** The program each executable path resolves into, where it differs from the installed one (a built bundle's `bin/fyd`). */
+  readonly programs = new Map<string, string>();
+  /** The store paths the launched daemon path leads through; `undefined` is just the installed program. */
+  launched: readonly string[] | undefined;
   /** The serving process's program cannot be read although the host could (`/proc` denied). */
   programUnreadable = false;
   readonly trail: string[] = [];
@@ -248,7 +252,10 @@ export class FakePackages implements IPackageManagerPort {
     this.asked.push(`build:${revision.slice(0, 1)}`);
     this.#tell(observer);
     if (this.buildFailure !== undefined) return Promise.resolve({ failure: this.buildFailure });
-    const outPath = this.builtProgram ?? this.moveProgram ?? `/nix/store/${revision.slice(0, 8)}-ferretry`;
+    // The build output is a bundle that links to the program, as on a real machine: two different store paths.
+    const outPath = `/nix/store/${revision.slice(0, 8)}-ferretry-v5`;
+    const built = this.builtProgram ?? this.moveProgram;
+    if (built !== undefined) this.host.programs.set(`${outPath}/bin/fyd`, built);
     const version =
       this.branchVersion === undefined ? (this.sourceVersion ?? this.upgradeTo ?? '1.3.0') : this.branchVersion;
     this.host.versions.set(`${outPath}/bin/fyd`, version ?? undefined);
@@ -430,8 +437,13 @@ export class FakeLifecycle implements IUpdateLifecyclePort {
     return Promise.resolve(this.host.running === undefined ? undefined : this.host.runningBuild);
   }
 
-  programOf(): string | undefined {
-    return this.host.installedProgram;
+  programOf(path: string): string | undefined {
+    return this.host.programs.get(path) ?? (path === this.daemonPath ? this.host.installedProgram : undefined);
+  }
+
+  launchedStorePaths(): Promise<readonly string[]> {
+    const installed = this.host.installedProgram;
+    return Promise.resolve(this.host.launched ?? (installed === undefined ? [] : [installed]));
   }
 
   servingProgram(): Promise<string | undefined> {

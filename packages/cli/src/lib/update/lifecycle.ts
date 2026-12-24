@@ -33,6 +33,8 @@ export interface UpdateLifecycleDeps {
   program?(path: string): string | undefined;
   /** Whether this host can read the program a serving process runs. */
   readsPrograms?: boolean;
+  /** Every store path a launched path leads through. */
+  launched?(path: string): Promise<readonly string[]>;
   /** The program the serving process runs; `undefined` where it cannot be read. */
   servingProgram?(): Promise<string | undefined>;
   verifyIsolated(path: string, version: string, timeoutMs: number): Promise<void>;
@@ -57,6 +59,9 @@ export class UpdateLifecycle implements IUpdateLifecyclePort {
   }
   programOf(path: string): string | undefined {
     return this.deps.program?.(path);
+  }
+  async launchedStorePaths(path: string): Promise<readonly string[]> {
+    return (await this.deps.launched?.(path)) ?? [];
   }
   readsPrograms(): boolean {
     return this.deps.readsPrograms === true;
