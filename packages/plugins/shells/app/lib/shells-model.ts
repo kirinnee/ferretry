@@ -1,4 +1,5 @@
 /** Pure helpers for the Shells tab: the words on screen and the request a form makes. No React, no daemon. */
+import { waitingChangeWords } from '@ferretry/kernel/contract';
 import type { ShellAddRequest, ShellBuildState, ShellSummary } from '../../contract/index.ts';
 import { ShellNameSchema } from '../../contract/index.ts';
 
@@ -57,11 +58,12 @@ export function addRequestOf(draft: AddDraft): { ok: true; request: ShellAddRequ
 }
 
 /**
- * What the page says after a save the OWNER still has to confirm. The daemon stores no lock for it, so the shell is not pinned,
- * and the way on is the same as the CLI's: confirm the held config edit, then resolve it again and re-lock it.
+ * What the page says after a save the OWNER still has to confirm. The daemon stores no lock for it, so the shell is not pinned
+ * or re-locked yet. The waiting sentences are the kernel's (`waitingChangeWords`: each quoted, separated, made safe for one
+ * line, and it names Settings › Files); the way on after the confirmation is the CLI's: resolve it again, then re-lock it.
  */
 export const heldRelockWords = (name: string, held: readonly string[]): string =>
-  `${name} is waiting for your confirmation: ${held.join(' ')} It is not re-locked yet: after you confirm the held config edit, press Resolve again on ${name} and Re-lock it.`;
+  `${name} is not re-locked yet. ${waitingChangeWords(held)} Once you have confirmed it, press Resolve again on ${name}, then Re-lock it.`;
 
 export const heldAddWords = (name: string, held: readonly string[]): string =>
-  `${name} is waiting for your confirmation: ${held.join(' ')} It is not pinned yet: after you confirm the held config edit, press Resolve again on ${name} and Re-lock it to pin it.`;
+  `${name} is not pinned yet. ${waitingChangeWords(held)} Once you have confirmed it, press Resolve again on ${name}, then Re-lock it.`;

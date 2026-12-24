@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { addRequestOf, heldAddWords, heldRelockWords, packageNames, shellLine } from '../../../app/lib/shells-model.ts';
+import { shellLoosens } from '../../../contract/index.ts';
 
 describe('the Shells tab model', () => {
   it('splits package names on spaces and commas', () => {
@@ -29,15 +30,32 @@ describe('the Shells tab model', () => {
   });
 });
 
-describe('the words after a save that waits for the owner', () => {
-  it('say it is waiting, name what waits, say it is not pinned or re-locked yet, and the way on', () => {
-    const add = heldAddWords('tools', ['A new shell will build git.']);
-    expect(add).toContain('tools is waiting for your confirmation: A new shell will build git.');
-    expect(add).toContain('not pinned yet');
-    expect(add).toContain('Resolve again on tools and Re-lock it');
-    const relock = heldRelockWords('web', ['Approve these bytes.']);
-    expect(relock).toContain('web is waiting for your confirmation: Approve these bytes.');
-    expect(relock).toContain('not re-locked yet');
-    expect(`${add}${relock}`).not.toMatch(/Added|Re-locked web/u);
-  });
+describe('the words after a save that waits for the owner, fed by the REAL held sentences', () => {
+  const approvedHash = `sha256-${'A'.repeat(43)}=`;
+  const cases = {
+    'a new shell': shellLoosens(undefined, { packages: ['git', 'jq'], floating: false }),
+    'a changed content': shellLoosens(
+      { packages: ['git'], floating: false, approvedHash },
+      { packages: ['git'], floating: false, approvedHash: `sha256-${'B'.repeat(43)}=` },
+    ),
+    'two sentences at once': shellLoosens(
+      { packages: ['git'], floating: false, approvedHash },
+      { packages: ['git', 'jq'], floating: true, approvedHash: `sha256-${'C'.repeat(43)}=` },
+    ),
+  };
+
+  for (const [name, held] of Object.entries(cases))
+    it(`${name}: each sentence quoted and separated, Settings › Files named, no sentence running into the next`, () => {
+      expect(held.length).toBeGreaterThan(0);
+      for (const words of [heldAddWords('tools', held), heldRelockWords('web', held)]) {
+        for (const sentence of held) expect(words).toContain(`“${sentence}”`);
+        expect(words).toContain('Settings › Files');
+        expect(words).not.toContain('. .');
+        expect(words).not.toMatch(/[a-z0-9]\s+It is not/u);
+        expect(words).not.toMatch(/Added|Re-locked web/u);
+      }
+      expect(heldAddWords('tools', held)).toMatch(/^tools is not pinned yet\. /u);
+      expect(heldRelockWords('web', held)).toMatch(/^web is not re-locked yet\. /u);
+      expect(heldAddWords('tools', held)).toContain('press Resolve again on tools, then Re-lock it.');
+    });
 });

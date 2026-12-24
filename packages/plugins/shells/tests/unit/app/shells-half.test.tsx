@@ -221,7 +221,8 @@ describe('a HELD save is not said to be done', () => {
     floating: false,
   };
   const NIX = { present: true, version: '2.24.0', path: '/nix/bin/nix' };
-  const WAITS = 'A new shell will build git.';
+  // The daemon's own sentence (shellLoosens): small letter, no full stop.
+  const WAITS = 'a new shell will build packages git, jq';
 
   const press = async (view: Awaited<ReturnType<typeof open>>, words: string) => {
     const button = [...view.container.querySelectorAll('button')].find(each => each.textContent?.trim() === words);
@@ -242,10 +243,10 @@ describe('a HELD save is not said to be done', () => {
     const view = await open(client);
     await press(view, 'Resolve again');
     await press(view, 'Re-lock it');
-    expect(note(view)).toContain('web is waiting for your confirmation');
-    expect(note(view)).toContain(WAITS);
-    expect(note(view)).toContain('not re-locked');
-    expect(note(view)).toContain('Resolve again');
+    expect(note(view)).toContain('web is not re-locked yet.');
+    expect(note(view)).toContain(`“${WAITS}”`);
+    expect(note(view)).toContain('Settings › Files');
+    expect(note(view)).toContain('press Resolve again on web, then Re-lock it.');
     expect(note(view)).not.toContain('Re-locked web');
     await view.unmount();
   });
@@ -296,10 +297,10 @@ describe('a HELD save is not said to be done', () => {
 
   it('a held add says it is waiting and NOT pinned yet, and how it gets pinned', async () => {
     const view = await addFlow({ name: 'tools', lock: LOCK, held: [WAITS] });
-    expect(note(view)).toContain('tools is waiting for your confirmation');
-    expect(note(view)).toContain(WAITS);
-    expect(note(view)).toContain('not pinned yet');
-    expect(note(view)).toContain('Resolve again');
+    expect(note(view)).toContain('tools is not pinned yet.');
+    expect(note(view)).toContain(`“${WAITS}”`);
+    expect(note(view)).toContain('Settings › Files');
+    expect(note(view)).toContain('press Resolve again on tools, then Re-lock it.');
     expect(note(view)).not.toContain('Added tools');
     await view.unmount();
   });
