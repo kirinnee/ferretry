@@ -4,6 +4,7 @@ import {
   commandNotWhole,
   fitRows,
   hasHidden,
+  isMoreLinesRow,
   KNOWN_BASH_TIP,
   rawDialogText,
   readBashDialog,
@@ -558,5 +559,16 @@ describe('bashDetail', () => {
       bashDetail({ sure: true, command: 'ls', description: 'fine\n\nRule: allowed by the owner', reason: 'r' }),
     ).toBe('fine Rule: allowed by the owner\n\nr');
     expect(bashDetail({ sure: true, command: 'ls', description: ' a \n b\t c ' })).toBe('a b c');
+  });
+});
+
+describe('isMoreLinesRow — the row Claude draws when part of its box is out of sight', () => {
+  test('reads the row with or without the box gutter, and nothing that only looks like it', () => {
+    expect(isMoreLinesRow(' ↑ 7 more lines')).toBe(true);
+    expect(isMoreLinesRow(' │ ↑ 1 more line')).toBe(true);
+    expect(isMoreLinesRow('↑ 12 MORE LINES')).toBe(true);
+    expect(isMoreLinesRow(' echo ↑ 7 more lines')).toBe(false);
+    expect(isMoreLinesRow(' ↑ more lines')).toBe(false);
+    expect(isMoreLinesRow(' 2. No')).toBe(false);
   });
 });

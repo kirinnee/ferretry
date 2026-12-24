@@ -9,14 +9,12 @@
  * THE DESCRIPTION AND THE REASON NEVER COUNT: only `reading.command` leaves this file. What the agent wrote and what Claude says
  * about the question are not compared, not judged and not shown to a model.
  */
-import { type BashDialogReading, readBashDialog } from '@ferretry/core-ferrets/contract';
+import { type BashDialogReading, isMoreLinesRow, readBashDialog } from '@ferretry/core-ferrets/contract';
 
 /** How far above its question a dialog's rows are read (the same reach the card's pane reader uses). */
 const REACH_ROWS = 60;
 const FENCE = /^[╌┄-]{20,}$/u;
 const TITLE = /^bash command$/iu;
-/** Claude draws "↑ N more lines" under the choices when its box is taller than the pane: part of the dialog is out of sight. */
-const MORE_LINES = /^↑\s*\d+\s+more\s+lines?$/iu;
 
 /** The row as it reads without Claude's box gutter and indent. */
 const bare = (row: string): string => row.replace(/^\s*[│|]\s?/u, '').trim();
@@ -47,7 +45,7 @@ export function readClaudeBashFrame(visible: string, asked: string, fold: (text:
   const fenced = above.slice(titleAt + 1).some(row => FENCE.test(bare(row)));
   if (!fenced) return { kind: 'plain' };
   // Part of the dialog is out of sight: whatever the rows above the question show is not the whole of it.
-  if (rows.slice(questionAt + 1).some(row => MORE_LINES.test(bare(row))))
+  if (rows.slice(questionAt + 1).some(isMoreLinesRow))
     return { kind: 'fenced', reading: { sure: false, raw: [] } };
   return { kind: 'fenced', reading: readBashDialog(above) };
 }
