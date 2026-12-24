@@ -86,6 +86,7 @@ import { MERMAID_LEGIBLE_SCALE, svgNaturalSize, viewBoxSize } from './fy-render-
 import { FyRenderChart, type FyRenderChartModules } from './fy-render-chart.tsx';
 import { FyRenderFragment } from './fy-render-fragment.tsx';
 import { FyRenderHtmlFrame, type FyRenderHtmlPaint } from './fy-render-html-frame.tsx';
+import { FyRenderFace, type FyRenderFaceActions } from './fy-render-face.tsx';
 import { FyRenderMap, type FyRenderMapModules } from './fy-render-map.tsx';
 import { FyRenderMedia } from './fy-render-media.tsx';
 import { FyRenderSandbox, type FyRenderSandboxFailure } from './fy-render-sandbox.tsx';
@@ -254,6 +255,8 @@ export interface FyRenderBlockProps {
   readonly loadMap?: () => Promise<FyRenderMapModules>;
   /** Where a chart's reader and engine come from; a test passes a fake, the app never passes this. */
   readonly loadChart?: () => Promise<FyRenderChartModules>;
+  /** What a face's preview may ask of the app (use, undo, put words in the message box). Absent: the preview only remembers the press. */
+  readonly face?: FyRenderFaceActions;
 }
 
 const humanType: Record<ParsedBlock['type'], string> = {
@@ -269,6 +272,9 @@ const humanType: Record<ParsedBlock['type'], string> = {
   video: 'video',
 };
 
+/** The first line of a face file (`<!-- fy face 1 -->`): what makes an `html` block a face. */
+const FACE_FILE_START = /^\uFEFF?<!--\s*fy face\b/iu;
+
 const RETRYABLE: ReadonlySet<Fallback['kind']> = new Set(['startup', 'library', 'deadline']);
 
 /** A failure that hands the block back to its source, as opposed to a designed stop. */
@@ -280,6 +286,7 @@ export function FyRenderBlock({
   settleMs = SETTLE_MS,
   loadMap,
   loadChart,
+  face: faceActions,
 }: FyRenderBlockProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const block = useSettledBlock(arriving, settleMs);
@@ -539,7 +546,9 @@ export function FyRenderBlock({
   /** An authored SVG with a size is shown through the same viewport. Without one it stays a plain image. */
   const svgSize = presentation === 'visual' && block.type === 'svg' ? svgNaturalSize(block.payload) : null;
   const lottie = live && presentation === 'sandbox' && block.type === 'lottie';
-  const fragment = live && presentation === 'fragment';
+  /** A FACE: an `html` block whose file starts with the face line. It is not a page: it is previewed, with made-up ferrets, and used only by a press. */
+  const face = live && block.type === 'html' && FACE_FILE_START.test(block.payload);
+  const fragment = live && !face && presentation === 'fragment';
   /**
    * AN INTERACTIVE PAGE RUNS ONLY WHILE IT IS ON (OR NEAR) SCREEN. Scrolled well away it is UNLOADED —
    * the frame removed, its scripts with it — and a plane of its last height holds its place; scrolled
@@ -547,7 +556,7 @@ export function FyRenderBlock({
    * one a screen away is one the reader is scrolling back to, and keeps its state.
    * Fullscreen keeps it, because then it is the only thing on screen.
    */
-  const interactive = live && presentation === 'interactive';
+  const interactive = live && !face && presentation === 'interactive';
   const running = interactive && (visible || held || fullscreen);
   // A parked page is a new frame when it comes back, so its first draw is awaited again.
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new page, a run-again or a re-entry is a new frame
@@ -701,6 +710,14 @@ export function FyRenderBlock({
         payload={block.payload}
         theme={resolved.theme}
         visible={visible || fullscreen}
+      />
+    ) : face ? (
+      <FyRenderFace
+        actions={faceActions}
+        alt={block.alt}
+        key={`face:${generation.current}:${revision}`}
+        paint={paint}
+        source={block.payload}
       />
     ) : fragment ? (
       /** Static markup, sanitized into a closed shadow root — see `fy-render-fragment.tsx`. Nothing runs. */

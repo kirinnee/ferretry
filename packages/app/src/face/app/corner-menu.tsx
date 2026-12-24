@@ -1,0 +1,123 @@
+/**
+ * THE CORNER BUTTON (piece 7, 1b, item 3): ours, 44 px, drawn by the app above the frame, the last stop for Tab (it stands at the end of the body). It opens
+ * Normal look, Settings, Find, and what needs you with its number. No bar across the top (the owner's wish of Nov 18).
+ *
+ * While the person is somewhere else in the app (Settings, a place the face sent them to) the first row says "Back to <face>".
+ */
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { quotedTitle } from './look-notice.tsx';
+
+export interface CornerMenuProps {
+  readonly title: string;
+  readonly away: boolean;
+  /** How many things wait on the person on the computer in front; `undefined` = not known yet (never "nothing"). */
+  readonly needsYou: number | undefined;
+  readonly onBack: () => void;
+  readonly onNormal: () => void;
+  /** Deletes everything this device keeps of the face. */
+  readonly onRemove: () => void;
+  readonly onSettings: (() => void) | undefined;
+  readonly onFind: (() => void) | undefined;
+  readonly onNeeds: (() => void) | undefined;
+}
+
+function needsWords(count: number | undefined): string {
+  if (count === undefined) return 'Not known yet';
+  if (count <= 0) return 'Nothing needs you';
+  return count === 1 ? '1 needs you' : `${count} need you`;
+}
+
+export function CornerMenu(props: CornerMenuProps) {
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement | null>(null);
+  const menu = useRef<HTMLDivElement | null>(null);
+  const id = useId();
+  const close = useCallback((): void => {
+    setOpen(false);
+    button.current?.focus();
+  }, []);
+  useEffect(() => {
+    if (!open) return;
+    menu.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        close();
+      }
+    };
+    const onPointer = (event: PointerEvent): void => {
+      const target = event.target as Node | null;
+      if (target !== null && !menu.current?.contains(target) && !button.current?.contains(target)) setOpen(false);
+    };
+    document.addEventListener('keydown', onKey, true);
+    document.addEventListener('pointerdown', onPointer, true);
+    return () => {
+      document.removeEventListener('keydown', onKey, true);
+      document.removeEventListener('pointerdown', onPointer, true);
+    };
+  }, [open, close]);
+  const choose = (run: (() => void) | undefined) => () => {
+    setOpen(false);
+    run?.();
+  };
+  const waiting = props.needsYou !== undefined && props.needsYou > 0;
+  // In the document body, above every cover of ours: the corner and **Normal look** take every press and key, always, whatever the face
+  // does. Nothing in it approves anything.
+  return createPortal(
+    <div className="fy-face__corner" data-open={open ? '' : undefined}>
+      <button
+        ref={button}
+        type="button"
+        className="fy-face__corner-button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        aria-label={`Look menu, ${needsWords(props.needsYou)}`}
+        onClick={() => setOpen(current => !current)}
+      >
+        <span aria-hidden="true">
+          {props.needsYou === undefined ? 'Look ?' : waiting ? `Look ${props.needsYou > 99 ? '99+' : props.needsYou}` : 'Look'}
+        </span>
+      </button>
+      {open ? (
+        <div ref={menu} id={id} className="fy-face__menu" role="menu" aria-label="Look">
+          <p role="none" className="fy-face__menu-line">
+            {`Look: ${quotedTitle(props.title)}`}
+          </p>
+          {props.away ? (
+            <button type="button" role="menuitem" onClick={choose(props.onBack)}>
+              {`Back to ${quotedTitle(props.title)}`}
+            </button>
+          ) : null}
+          <button type="button" role="menuitem" onClick={choose(props.onNormal)}>
+            Normal look
+          </button>
+          <button type="button" role="menuitem" onClick={choose(props.onRemove)}>
+            Remove this look
+          </button>
+          {props.onSettings === undefined ? null : (
+            <button type="button" role="menuitem" onClick={choose(props.onSettings)}>
+              Settings
+            </button>
+          )}
+          {props.onFind === undefined ? null : (
+            <button type="button" role="menuitem" onClick={choose(props.onFind)}>
+              Find
+            </button>
+          )}
+          {waiting && props.onNeeds !== undefined ? (
+            <button type="button" role="menuitem" onClick={choose(props.onNeeds)}>
+              {`${needsWords(props.needsYou)} on this computer`}
+            </button>
+          ) : (
+            <p role="none" className="fy-face__menu-line">
+              {`${needsWords(props.needsYou)} on this computer`}
+            </p>
+          )}
+        </div>
+      ) : null}
+    </div>,
+    document.body,
+  );
+}
