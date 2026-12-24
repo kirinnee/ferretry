@@ -176,6 +176,7 @@ export function renderSettingsShellOf(
     if (request.path === '/v1/grants') return json(GRANTS);
     return json({ ok: true });
   });
+  (globalThis as { __FY_SCENE_TRANSPORT__?: unknown }).__FY_SCENE_TRANSPORT__ = transport;
   const handler: PasskeyHandler = {
     need: () => undefined,
     confirm: async () => true,
