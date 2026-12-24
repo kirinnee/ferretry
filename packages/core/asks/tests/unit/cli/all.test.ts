@@ -25,7 +25,7 @@ interface Item {
   action?: string;
   /** The ferret has dealt with it: an answered item that was closed with a reason. */
   closeReason?: string;
-  answer?: { effect: string; choice?: string; text?: string };
+  answer?: { effect: string; choice?: string; text?: string; values?: Record<string, string | string[]> };
 }
 
 function world(
@@ -521,6 +521,97 @@ describe('what the daemon really gives, and what is left out', () => {
       },
     };
     await expect(agendaAll(never, options({ signal: reads.signal }))).rejects.toThrow('did not answer in time');
+  });
+
+  /** The same world, with the answer to the topic read changed by `change`. */
+  const changed = (topics: Fake['topics'], change: (answer: Record<string, unknown>) => Record<string, unknown>): AllClient => {
+    const { client } = world(topics);
+    return {
+      call: async (route, request) => {
+        const answer = (await client.call(route, request)) as Record<string, unknown>;
+        return route === 'GET /v1/topics/:id' ? change(answer) : answer;
+      },
+    };
+  };
+
+  test('the first page of a topic: a heading alone is still said, and a topic with no words says nothing', async () => {
+    const headingOnly = changed(topic([{ id: 'A401', title: 'One', waiting: 'owner' }]), answer => ({
+      ...answer,
+      topic: { ...(answer.topic as object), premise: '', tabs: [{ id: 's', title: 'S', type: 'markdown', body: '# Only a heading' }] },
+    }));
+    expect(await agendaAll(headingOnly, options())).toContain('first page: # Only a heading');
+    const empty = changed(topic([{ id: 'A401', title: 'One', waiting: 'owner' }]), answer => ({
+      ...answer,
+      topic: { ...(answer.topic as object), premise: '', tabs: [] },
+    }));
+    expect(await agendaAll(empty, options())).not.toContain('first page:');
+  });
+
+  test('a filled-in form is said field by field, a pick-many with its picks', async () => {
+    const page = await agendaAll(
+      world(
+        topic([
+          {
+            id: 'A402',
+            title: 'Region form',
+            waiting: 'ferret',
+            answer: { effect: 'done', values: { region: 'EU', alerts: ['Failures', 'Slow builds'] } },
+          },
+        ]),
+      ).client,
+      options(),
+    );
+    expect(page).toContain('his answer: done region=EU alerts=Failures/Slow builds');
+  });
+
+  test('the topic list that never ends stops after its pages and says so; one that stalls after a page keeps that page', async () => {
+    const rows = [{ id: 'A901', title: 'Endless', state: 'open', raiser: ME }];
+    const endless: AllClient = {
+      call: async route => {
+        if (route === 'GET /v1/topics') return { rows, next: 'more' };
+        if (route === 'GET /v1/topics/:id') return (await world(topic([])).client.call(route, { params: { id: 'A400' } }));
+        return snapshot([], { sessionId: ME });
+      },
+    };
+    const page = await agendaAll(endless, options());
+    expect(page).toContain('of 50+ open topics read');
+    expect(page).toContain('The topic list goes on past what was read: `fy topic ls`.');
+
+    const reads = new AbortController();
+    setTimeout(() => reads.abort(), 20);
+    let pages = 0;
+    const stalls: AllClient = {
+      call: async route => {
+        if (route === 'GET /v1/topics') {
+          pages += 1;
+          return pages === 1 ? { rows: [], next: 'more' } : await new Promise(() => undefined);
+        }
+        return snapshot([], { sessionId: ME });
+      },
+    };
+    const partial = await agendaAll(stalls, options({ signal: reads.signal }));
+    expect(partial).toContain('The topic list goes on past what was read');
+    expect(partial).toContain('The time allowed for reading ran out');
+  });
+
+  test('old-kind items say whose turn it is: the owner replied, put on Later, asked; and more answered ones than are listed are counted', async () => {
+    const parked = (id: string, subject: string, over: Record<string, unknown>) => ({ ...humanItem(id, subject), ...over }) as never;
+    const manyAnswered = Array.from({ length: 7 }, (_, at) =>
+      resolvedItem(`A3${at}`, `Done ${at}`, { resolvedAt: `2026-12-23T1${at}:00:00.000Z` }),
+    );
+    const board = snapshot(
+      [
+        parked('A41', 'Replied one', { waitingOn: 'ferret', askedAt: '2026-12-23T20:00:00.000Z' }),
+        parked('A42', 'Later one', { parked: { reason: 'snoozed', at: '2026-12-23T20:00:00.000Z', until: '2026-12-25T08:00:00.000Z' } }),
+        humanItem('A43', 'Plain one'),
+      ],
+      { sessionId: ME, resolved: manyAnswered },
+    );
+    const page = await agendaAll(world([], board).client, options());
+    expect(page).toMatch(/A41 .*the owner replied, your turn/u);
+    expect(page).toMatch(/A42 .*put on Later by him/u);
+    expect(page).toMatch(/A43 .*asked, no answer yet/u);
+    expect(page).toContain('2 more old-kind items he answered');
   });
 
   test('"you hold nothing" is not said when the old board could not be read', async () => {
