@@ -1,5 +1,6 @@
 /** ONE ROW OF THE AGENDA (G1): a summary row (≤ 512 B) as a line: what it is, who it is from, how long ago. A tap opens the ask. */
 
+import { summaryOf } from '../../lib/ask-view.ts';
 import type { AskRow } from '../../../contract/index.ts';
 import { askAge, pacificMoment } from '../../lib/ask-time.ts';
 import { boardOf } from '../../lib/ask-answer.ts';
@@ -42,7 +43,7 @@ export function AskRowView({
     <li className="fy-ask-row" data-ask={row.id} data-urgency={row.urgency} data-held={held ? '' : undefined}>
       <button className="fy-ask-row__open" onClick={() => onOpen(row, boardOf(row))} type="button">
         <span className="fy-ask-row__title">{row.title}</span>
-        {row.summary === undefined ? null : <span className="fy-ask-row__summary">{row.summary}</span>}
+        {summaryOf(row) === undefined ? null : <span className="fy-ask-row__summary">{summaryOf(row)}</span>}
         <span className="fy-ask-row__meta">
           <span className="fy-ask-row__kind">{KIND_LABEL[row.type]}</span>
           {from === undefined ? null : <span className="fy-ask-row__from">{from}</span>}

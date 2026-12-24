@@ -58,7 +58,8 @@ const seamOf = () => {
       events.push('sending');
       return true;
     },
-    onSent: (_id, label) => void events.push(`sent:${label ?? ''}`),
+    onSent: (_id, sent) =>
+      void events.push(`sent:${sent === undefined ? '' : sent.sent === 'choice' ? sent.label : sent.sent}`),
     onRefused: () => void events.push('refused'),
     onUnknown: () => void events.push('unknown'),
   };
@@ -503,6 +504,8 @@ describe('the deck', () => {
       await spin();
       expect(count(root)).toBe('2 of 2');
       expect(root.querySelector('[data-deck-later]')?.textContent).toContain('tomorrow');
+      // The line names the card that went, while the NEXT card is already on screen.
+      expect(root.querySelector('[data-deck-later] span')?.textContent).toMatch(/^Ask 1: back at /u);
       await interact(() => gate.release('sent'));
     } finally {
       restore();

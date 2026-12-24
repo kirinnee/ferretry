@@ -158,6 +158,7 @@ describe('the app half the shell builds', () => {
       'card-progress',
       'cards-of-ferret',
       'decision-action',
+      'item-work',
       'topic-health',
       'topic-tasks',
     ]);
