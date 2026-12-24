@@ -51,8 +51,10 @@
  * (`other`), and it can only refuse. Pure but for its ports.
  */
 import {
+  type BashDialogReading,
   byRecordedHarness,
   type FormKey,
+  hasHidden,
   isRecordedHarness,
   type RecordedFamily,
   withoutKnownTip,
@@ -76,6 +78,8 @@ import type { GuardedKey } from './guarded-key.ts';
 import { fyRmPaths } from './fy-rm-command.ts';
 import { hasMaskMarker } from './command-overrules.ts';
 import { isRecordedBashPrompt } from './owner-prompt-frame.ts';
+import { readClaudeBashFrame } from './claude-dialog.ts';
+import { UNREAD_QUESTION_NOTE } from '../../contract/index.ts';
 
 /** The key the unresolved episodes are kept under in the Warden's state file. */
 export const COMMAND_PROMPT_REF = 'warden:command-prompt';
@@ -85,6 +89,9 @@ const OWNERS = 'owners';
 
 /** The second member of an owner's-ferret prompt the owner was TOLD of (its state could not be read): kept told while it is held or typing, so the notice is not closed and raised again. */
 const TOLD = 'told';
+
+/** The second member of a question this reader could not read: kept so its Activity row is written once per question, not once per look. */
+const UNREAD = 'unread';
 
 /** How many times a key that did not land is tried for the SAME standing prompt before it is handed back as persistent. */
 export const MAX_KEY_TRIES = 3;
@@ -197,7 +204,7 @@ export interface CommandPromptPorts {
   acted(
     sessionId: string,
     action: 'approve_command' | 'refuse_command',
-    outcome: 'done' | 'failed',
+    outcome: 'done' | 'held' | 'failed',
     detail: string,
     /** Who decided: absent is the fixed rules (`auto`). */
     by?: 'jev' | 'owner',
@@ -296,11 +303,15 @@ const squash = (text: string): string => text.replaceAll(/\s+/gu, '');
 const CURSOR_ROW = /^[❯›>»▌]\s*\d+[.)]\s/u;
 const YES_ROW = /^[❯›>»▌]\s*1[.)]\s+Yes$/u;
 
+/** The record's question as a frame row begins it: countdown folded away, cut at the first `#` or `(`, lower case. */
+const askedOf = (read: CommandPromptRead): string =>
+  withoutCountdown(read.question).split(/[#(]/u)[0]?.trim().toLowerCase() ?? '';
+
 /** Where the dialog's title and question sit among the frame's lines, or `undefined` when this is not that dialog. */
 function locate(frame: ClearFrame, read: CommandPromptRead) {
   if (frame.blocking !== 'permission') return undefined;
   const shown = lines(frame.visible);
-  const asked = withoutCountdown(read.question).split(/[#(]/u)[0]?.trim().toLowerCase() ?? '';
+  const asked = askedOf(read);
   const questionAt = shown.findLastIndex(
     line => asked !== '' && withoutCountdown(line).toLowerCase().startsWith(asked),
   );
@@ -327,8 +338,41 @@ export function showsPrompt(frame: ClearFrame, read: CommandPromptRead, approve 
   });
 }
 
+/**
+ * The card's reading of a 2.1.353 frame (a fence between the title and the question), or `undefined` for any other frame, which
+ * the older reader below still reads exactly as before.
+ */
+function claudeFenced(frame: ClearFrame, read: CommandPromptRead) {
+  if (frame.blocking !== 'permission') return undefined;
+  const seen = readClaudeBashFrame(frame.visible, askedOf(read), withoutCountdown);
+  return seen.kind === 'fenced' ? seen.reading : undefined;
+}
+
+/**
+ * {@link showsPrompt} for a 2.1.353 frame. Only a SURE reading shows anything: otherwise the frame is not known, and nothing is
+ * decided on it. The compare is the COMMAND alone, never the description or the reason. A decline reads whitespace folded; a Yes
+ * (`approve`) is bound to ONE command line, byte for byte the record's.
+ */
+function showsFencedPrompt(reading: BashDialogReading, read: CommandPromptRead, approve: boolean): boolean {
+  if (!reading.sure) return false;
+  if (read.command === undefined) return true;
+  // ONE line (a command broken over two rows by a narrow pane is two lines here), byte for byte the record's.
+  // A character nobody sees (the card's own `hasHidden`: zero width, bidi, braille blank ...) in the frame or in the record: whatever
+  // the rules say, no Yes: it may run something other than what a person would read.
+  if (approve)
+    return (
+      !reading.command.includes('\n') &&
+      reading.command === read.command &&
+      !hasHidden(reading.command) &&
+      !hasHidden(read.command)
+    );
+  return collapse(reading.command) === collapse(read.command);
+}
+
 /** {@link showsPrompt} for a Claude Bash dialog. */
 function showsClaudePrompt(frame: ClearFrame, read: CommandPromptRead, approve: boolean): boolean {
+  const fenced = claudeFenced(frame, read);
+  if (fenced !== undefined) return showsFencedPrompt(fenced, read, approve);
   const at = locate(frame, read);
   if (at === undefined) return false;
   if (approve && !hasOneHeader(at.shown, at.questionAt)) return false;
@@ -408,6 +452,24 @@ function ownerShape(frame: ClearFrame, read: CommandPromptRead): boolean {
   );
 }
 
+/**
+ * The line the rules are told sits under the command. On a SURE 2.1.353 frame the fences prove it is the agent's description, which
+ * never counts for a decision, so the rules are told none; on every other frame it is the record's, as before.
+ */
+const judgedDetail = (frame: ClearFrame, read: CommandPromptRead): string | undefined =>
+  claudeFenced(frame, read)?.sure === true ? undefined : read.detail;
+
+/**
+ * Whether Warden has to say it could not read the question: a Claude Bash question that no reader of this file knows whole, or a
+ * 2.1.353 frame that does not show the command of the record (an invisible character is drawn as its letters, a stale frame).
+ * Called only where the prompt was not shown, so a fenced frame that reaches here is one that was not matched.
+ */
+const cannotRead = (frame: ClearFrame, read: CommandPromptRead): boolean => {
+  if (frame.blocking !== 'permission' || harnessOf(read) !== 'claude') return false;
+  const seen = readClaudeBashFrame(frame.visible, askedOf(read), withoutCountdown);
+  return seen.kind === 'none' || seen.kind === 'fenced';
+};
+
 /** Whether a mask marker is in the text or on the pane: whatever was hidden may be in what a person would be allowing. */
 const marked = (frame: ClearFrame, read: CommandPromptRead): boolean =>
   hasMaskMarker(read.command ?? '') || hasMaskMarker(frame.visible);
@@ -428,6 +490,17 @@ type Pressed = 'sent' | 'failed' | 'stale' | 'unproven' | 'held' | 'unconfirmed'
 
 export class WardenCommandPrompts {
   private readonly queue = new SerialQueue();
+  /**
+   * The question each ferret was last said to be unreadable (ONE Activity row per question, however many looks it stands for or
+   * however its drawing flickers). Forgotten after two looks in a row with no prompt, as the failed-key counts are.
+   */
+  private readonly said = new Map<string, { readonly episode: string; absent: number }>();
+  /**
+   * The question each ferret was unreadable for on its LAST look only. The pane and the record are read a moment apart, so one look
+   * that disagrees may be a race (the next question drawn before the record has it, or the other way round): the row is written on
+   * the SECOND look in a row for the same question, never on the first.
+   */
+  private readonly firstUnread = new Map<string, string>();
 
   constructor(private readonly ports: CommandPromptPorts) {}
 
@@ -463,6 +536,13 @@ export class WardenCommandPrompts {
       // A ferret that showed no prompt this look keeps its saved key attempts: a prompt list that could not be read is not "no prompt",
       // and even a readable "none" is believed only on the second look in a row (a failed stored-state read reads as none too).
       const seen = new Set(dialogs.map(watched => watched.sessionId));
+      for (const sessionId of [...this.firstUnread.keys()])
+        if (!seen.has(sessionId)) this.firstUnread.delete(sessionId);
+      for (const [sessionId, said] of [...this.said]) {
+        if (seen.has(sessionId)) said.absent = 0;
+        else if (said.absent + 1 >= ABSENT_LOOKS_TO_FORGET) this.said.delete(sessionId);
+        else said.absent += 1;
+      }
       for (const [sessionId, entry] of Object.entries(memory)) {
         if (seen.has(sessionId) || entry[1] !== 'failed' || entry[0] === undefined) continue;
         if (unreadable.includes(sessionId)) next[sessionId] = entry;
@@ -525,9 +605,27 @@ export class WardenCommandPrompts {
     // How many looks in a row a hold that lasts has stopped the key (autonomous ferrets only).
     const heldLooks = kept?.[0] === episode && kept[1] === 'failed' ? Number(kept[3] ?? '0') : 0;
     if (!showsPrompt(frame, read)) {
-      keepAttempts();
+      // A Claude question in a layout this reader does not know, or a 2.1.353 frame that is not exactly the known shape: nothing is
+      // pressed, ONE row says so per question, and the notice path shows the ferret as waiting (as for any prompt Warden leaves alone).
+      if (cannotRead(frame, read)) {
+        const told = (kept?.[0] === episode && kept[1] === UNREAD) || this.said.get(sessionId)?.episode === episode;
+        if (!told && this.firstUnread.get(sessionId) !== episode) {
+          // The first look that cannot read it: maybe a race. Nothing is written yet.
+          this.firstUnread.set(sessionId, episode);
+          keepAttempts();
+          return { ...mine, tell: true };
+        }
+        this.firstUnread.delete(sessionId);
+        if (!told) this.ports.acted(sessionId, 'refuse_command', 'held', UNREAD_QUESTION_NOTE);
+        this.said.set(sessionId, { episode, absent: 0 });
+        next[sessionId] = [episode, UNREAD];
+      } else {
+        this.firstUnread.delete(sessionId);
+        keepAttempts();
+      }
       return { ...mine, tell: true };
     }
+    this.firstUnread.delete(sessionId);
     const owner =
       read.launch !== undefined && read.provenance === 'transcript' && read.command !== undefined
         ? await this.ports.overrule?.matching(sessionId, read).catch(() => undefined)
@@ -550,7 +648,7 @@ export class WardenCommandPrompts {
       read.provenance === 'pane' &&
       hasTranscriptSource(read) &&
       kept?.[0] !== episode &&
-      judgeCommand(read.command, read.detail, 'transcript').safe
+      judgeCommand(read.command, judgedDetail(frame, read), 'transcript').safe
     ) {
       next[sessionId] = [episode, 'waiting'];
       return mine;
@@ -566,7 +664,9 @@ export class WardenCommandPrompts {
     }
     if ((await this.ports.offlineNow?.().catch(() => false)) === true) return mine;
     const judged: PromptJudgement =
-      owner === undefined ? await this.judge(sessionId, read) : { safe: true, by: 'owner', overrule: owner };
+      owner === undefined
+        ? await this.judge(sessionId, read, judgedDetail(frame, read))
+        : { safe: true, by: 'owner', overrule: owner };
     // The owner's prompt that is not judged safe is theirs: never an Esc, never a hint. The fy rm Yes is for autonomous ferrets only.
     if (
       driven &&
@@ -620,8 +720,12 @@ export class WardenCommandPrompts {
     return (await this.ports.screenState?.(sessionId).catch(() => undefined)) ?? 'unknown';
   }
 
-  private async judge(sessionId: string, read: CommandPromptRead): Promise<CommandJudgement & { readonly by?: 'jev' }> {
-    const ruled = judgeCommand(read.command, read.detail, read.provenance);
+  private async judge(
+    sessionId: string,
+    read: CommandPromptRead,
+    detail: string | undefined,
+  ): Promise<CommandJudgement & { readonly by?: 'jev' }> {
+    const ruled = judgeCommand(read.command, detail, read.provenance);
     // A command with a byte outside plain printable ASCII is never put to a later decider: it judged text it cannot see whole.
     if (ruled.safe || ruled.kind !== 'other' || read.command === undefined || !isPlainCommand(read.command))
       return ruled;
