@@ -35,15 +35,28 @@ const settle = async (): Promise<void> => {
   });
 };
 
-const open = async (slots: Record<string, readonly PlacedPanel[]>, calls: Call[] = []) => {
+/** `reads`: what the list answers before the stage is refused, and (second) after it; an Error is a read that fails. */
+const open = async (
+  slots: Record<string, readonly PlacedPanel[]>,
+  calls: Call[] = [],
+  reads: readonly unknown[] = [loginList(login({ id: 'claude-you', usedBy: ['main'] }))],
+) => {
+  let staged = false;
   window.history.pushState({}, '', '/');
   const client = scripted(
     {
-      'GET /v1/logins': loginList(login({ id: 'claude-you', usedBy: ['main'] })),
+      'GET /v1/logins': () => {
+        const answer = reads[staged ? Math.min(1, reads.length - 1) : 0];
+        if (answer instanceof Error) throw answer;
+        return answer;
+      },
       'GET /v1/grants': {
         capabilities: [{ capability: 'fleet', use: true, configure: true, configureRefusal: 'granted' }],
       },
-      'POST /v1/logins/changes': new Error(REFUSAL),
+      'POST /v1/logins/changes': () => {
+        staged = true;
+        throw new Error(REFUSAL);
+      },
     },
     calls,
   );
@@ -100,5 +113,26 @@ describe('Remove on a login card while a runtime uses it', () => {
     await settle();
     expect(view.container.querySelector('[data-remove-in-use-standin]')).toBeNull();
     expect(view.container.querySelector('[data-login-card-remove]')).not.toBeNull();
+  });
+
+  it('a login that read as free but is in use when the daemon refuses: the card reads it again and hands over', async () => {
+    const view = await open(
+      { 'logins.remove-in-use': [standIn] },
+      [],
+      [loginList(login({ id: 'claude-you', usedBy: [] })), loginList(login({ id: 'claude-you', usedBy: ['main'] }))],
+    );
+    expect(
+      view.container.querySelector('[data-remove-in-use-standin]')?.getAttribute('data-remove-in-use-standin'),
+    ).toBe('claude-you');
+  });
+
+  it('a refusal whose re-read fails stays the daemon’s sentence: never a hand-over, never "removed"', async () => {
+    const view = await open(
+      { 'logins.remove-in-use': [standIn] },
+      [],
+      [loginList(login({ id: 'claude-you', usedBy: [] })), new Error('daemon unreachable')],
+    );
+    expect(view.container.querySelector('[data-remove-in-use-standin]')).toBeNull();
+    expect(view.container.textContent ?? '').toContain('Move it to another login first');
   });
 });
