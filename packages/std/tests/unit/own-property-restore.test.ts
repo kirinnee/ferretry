@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 
 /**
  * A test that stubs a method of a DOM prototype and puts it back by plain assignment (`HTMLElement.prototype.scrollTo = saved`)
@@ -43,20 +43,19 @@ describe('plainRestoreLines', () => {
   });
 });
 
+/** Every `*.test.ts(x)` below a folder, not entering node_modules or a build folder. */
+const testFilesUnder = (folder: string): string[] =>
+  readdirSync(folder, { withFileTypes: true }).flatMap(entry => {
+    if (entry.isDirectory()) {
+      return entry.name === 'node_modules' || entry.name === 'dist' ? [] : testFilesUnder(join(folder, entry.name));
+    }
+    return /\.test\.tsx?$/u.test(entry.name) ? [join(folder, entry.name)] : [];
+  });
+
 describe('every test file', () => {
   it('should put a stubbed DOM prototype method back with rememberOwn, never by plain assignment', () => {
     const root = resolve(import.meta.dir, '../../../..');
-    const listed = Bun.spawnSync(
-      ['git', 'ls-files', '-co', '--exclude-standard', '-z', '--', 'packages/*.test.ts', 'packages/*.test.tsx'],
-      {
-        cwd: root,
-      },
-    );
-    expect(listed.exitCode).toBe(0);
-    const files = listed.stdout
-      .toString()
-      .split('\0')
-      .filter(path => path !== '' && !path.includes('/node_modules/'));
+    const files = testFilesUnder(join(root, 'packages')).map(path => path.slice(root.length + 1));
     expect(files.length).toBeGreaterThan(500);
     const offences: string[] = [];
     for (const file of files) {
