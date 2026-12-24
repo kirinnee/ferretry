@@ -61,3 +61,5 @@
 6.5	packages/plugins/runtimes/tests/sit/many-starts-at-once.sit.test.ts
 # approve-soon-after-restart (4687): no row until now. 27.5 s = its 4 cases alone on a test server (train E head 69a56c99f9, Dec 24); peak memory alone 757 MiB, one real daemon (startFreshDaemon), so not a sit-heavy file. The first GitHub round replaces it.
 27.5	packages/plugins/runtimes/tests/sit/approve-soon-after-restart.sit.test.ts
+# terminal-question (4726): 7.2 s = its 19 cases alone on a test server (2f28f03001, Dec 24)
+7.2	packages/cli/tests/sit/terminal-question.sit.test.ts
