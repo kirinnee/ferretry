@@ -48,6 +48,8 @@ main() {
   refusal="this is not a Nix install of Ferretry 5"
   case "${home}" in /*) ;; *) fail "FY_HOME must be a full path, not ${home}" ;; esac
   [ -f "${home}/home.json" ] || fail "${refusal}: ${home} is not a Ferretry 5 folder"
+  # Ferretry itself keeps the name it was given, also when that is a link: its terminals carry this one.
+  named="${home%/}"
   home="$(cd "${home}" && pwd -P)"
   version="$(fy --version 2>/dev/null || true)"
   grep -Eq '(^|[^0-9.])5\.[0-9]' <<<"${version}" || fail "${refusal}: fy is ${version:-not there}"
@@ -180,7 +182,7 @@ update() {
 # of tmux carries TMUX=<socket>,… and keeps it when its terminal, or an earlier run of this line, is long gone.
 ferret_processes() {
   { tmux -S "${socket}" list-panes -a -F '#{pane_pid}' 2>/dev/null || true; }
-  { grep -lszF "TMUX=${socket}," /proc/[0-9]*/environ 2>/dev/null || true; } | cut -d/ -f3
+  { grep -lszF -e "TMUX=${socket}," -e "TMUX=${named}/state/terminals/tmux.sock," /proc/[0-9]*/environ 2>/dev/null || true; } | cut -d/ -f3
 }
 
 # End the ferrets of this folder and wait until they are gone: they outlive the daemon, and would go on writing by path into
@@ -196,7 +198,9 @@ end_ferrets() {
     [ -n "${alive}" ] || return 0
     sleep 0.2
   done
-  fail "these processes of your ferrets did not end within 20 seconds:${alive}. End them (kill${alive}), then run this line again"
+  names=""
+  for pid in ${alive}; do names="${names} ${pid} ($(cat "/proc/${pid}/comm" 2>/dev/null || true))"; done
+  fail "what your ferrets started did not end within 20 seconds:${names}. End it (kill${alive}), then run this line again"
 }
 
 back() {
@@ -214,10 +218,11 @@ back() {
   ferrets=0
   if [ -S "${socket}" ]; then
     command -v tmux >/dev/null || fail "tmux is not there, so the running ferrets could not be ended"
+    # By its tty, and by TMUX for a shell that was started from one (screen, a pipe): `back` would wait for itself.
+    own="this terminal is one of Ferretry's own and would be closed: run the line in a normal terminal or over SSH"
+    case "${TMUX:-}" in "${socket},"* | "${named}/state/terminals/tmux.sock,"*) fail "${own}" ;; esac
     here="$(tty || true)"
-    if { tmux -S "${socket}" list-panes -a -F '#{pane_tty}' 2>/dev/null || true; } | grep -xF "${here}" >/dev/null; then
-      fail "this terminal is one of Ferretry's own and would be closed: run the line in a normal terminal or over SSH"
-    fi
+    if { tmux -S "${socket}" list-panes -a -F '#{pane_tty}' 2>/dev/null || true; } | grep -xF "${here}" >/dev/null; then fail "${own}"; fi
     # A ferret's terminal is called fy-<id>; fy-webterm-<id> is a terminal opened in the app.
     ferrets="$({ tmux -S "${socket}" list-sessions -F '#{session_name}' 2>/dev/null || true; } | awk '/^fy-/ && !/^fy-webterm-/ { n++ } END { print n + 0 }')"
   fi
@@ -248,7 +253,7 @@ back() {
   said="Your newer data is at ${aside}, the older data at ${second}: rename one of them to ${home}, then run fy daemon restart"
   mv -T "${second}" "${home}"
   said="You are back. What you did since the copy is kept in ${aside}. Some ferrets may be stopped: fy ps shows them, fy resume <name> wakes one"
-  sync -f "${home}"
+  sync -f "${home}" || true
 }
 
 main "$@"

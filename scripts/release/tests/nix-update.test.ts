@@ -132,9 +132,9 @@ const machine = (made: Machine = {}) => {
   );
   if (made.freeKb !== undefined) stub('df', `printf 'h\\nd 1 1 ${String(made.freeKb)} 1%% /\\n'`);
 
-  const run = (args: readonly string[], stdin = '') => {
+  const run = (args: readonly string[], stdin = '', env: Readonly<Record<string, string>> = {}) => {
     const ran = Bun.spawnSync([BASH, SCRIPT, ...args], {
-      env: { HOME: user, PATH: bin, TMPDIR: root, ...made.env },
+      env: { HOME: user, PATH: bin, TMPDIR: root, ...made.env, ...env },
       stdin: Buffer.from(stdin),
       stdout: 'pipe',
       stderr: 'pipe',
@@ -483,11 +483,33 @@ describe('back', () => {
       env: { TMUX: `${it.home}/state/terminals/tmux.sock,1,0` },
     });
     const ran = it.run(['back'], '\n');
+    // The names of folders hold the second; the wait of 20 s between two runs is a stand-in here.
+    Bun.sleepSync(1_100);
     const again = it.run(['back'], '\n');
     left.kill();
     expect(ran.err).toContain(`(kill ${String(left.pid)})`);
     expect(again.err).toContain(`(kill ${String(left.pid)})`);
     expect(it.data()).toBe('new data');
+  });
+
+  test('the folder is a link: a process that carries the name of the link is found too', () => {
+    const it = updated();
+    const link = join(it.home, '..', 'linked');
+    symlinkSync(it.home, link);
+    const left = Bun.spawn([Bun.which('sleep') ?? 'sleep', '60'], {
+      env: { TMUX: `${link}/state/terminals/tmux.sock,1,0` },
+    });
+    const ran = it.run(['back'], '\n', { FY_HOME: link });
+    left.kill();
+    expect(ran.err).toContain(`${String(left.pid)} (`);
+    expect(it.data()).toBe('new data');
+  });
+
+  test('a shell that was started from a terminal of the app: refused, because back would wait for itself', () => {
+    const it = updated();
+    const ran = it.run(['back'], '\n', { TMUX: `${it.home}/state/terminals/tmux.sock,1,0` });
+    expect(ran.err).toContain("this terminal is one of Ferretry's own");
+    expect(touched(it.calls())).toEqual([]);
   });
 
   test('typed in a terminal of the app: refused before the question, because back would close it', () => {
