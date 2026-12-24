@@ -50,33 +50,15 @@
   font-weight: var(--weight-strong);
   line-height: 1.25;
 }
-/* A short topic is one line; two are fine on a phone. A longer one ends in "…", and a tap shows it whole. */
+/* The topic is always shown whole, however long: it wraps (a word breaks only when it is longer than the line). */
 .fy-ask-page__title .fy-ask-head__title {
-  display: -webkit-box;
+  display: block;
   width: 100%;
   min-width: 0;
-  min-height: 0;
   /* Its first line stands level with the X (and the phone's menu button). */
   padding: calc((2.75rem - 1lh) / 2) 0 0;
-  overflow: hidden;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: start;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   white-space: normal;
-  cursor: pointer;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-.fy-ask-page__title[data-whole] .fy-ask-head__title {
-  display: block;
-  overflow: visible;
-}
-.fy-ask-head__title:focus-visible {
-  outline: var(--focus-width) solid var(--focus-color);
-  outline-offset: 2px;
 }
 .kt-btn.fy-ask-head__tool,
 .kt-btn.fy-ask-head__close {
@@ -214,6 +196,28 @@
   width: 100%;
   padding: var(--gap-md) var(--ask-inset);
   text-align: start;
+}
+/* The word a risky yes needs, right above its button. */
+.fy-ask-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+  margin-top: var(--gap-sm);
+}
+.fy-ask-confirm__word {
+  overflow-wrap: anywhere;
+}
+.fy-ask-confirm input {
+  width: 100%;
+  min-height: 2.75rem;
+  padding-inline: var(--ask-inset);
+  border: var(--stroke-control) solid var(--border-strong);
+  border-radius: var(--radius-input);
+  background: var(--surface);
+  color: var(--fg);
+  font-family: var(--font-ui);
+  /* 16px: a smaller field makes a phone zoom in. */
+  font-size: 1rem;
 }
 .fy-ask-choice__words {
   display: flex;

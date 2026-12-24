@@ -81,7 +81,7 @@ const ferretLines = (
         {
           key: 'ferrets-more',
           tone: 'accent',
-          title: `${plural(rest, 'more ferret', 'more ferrets')} ask you`,
+          title: `${plural(rest, 'more ferret', 'more ferrets')} ${rest === 1 ? 'asks' : 'ask'} you`,
           why: 'They are waiting on an answer.',
           act: 'Open Agenda',
           to: { kind: 'agenda' },
@@ -132,7 +132,7 @@ const approvalLines = (rows: readonly AskRow[]): readonly HomeNeedLine[] => {
         {
           key: 'approvals-more',
           tone: 'accent',
-          title: `${plural(rest, 'more approval', 'more approvals')} wait for you`,
+          title: `${plural(rest, 'more approval', 'more approvals')} ${rest === 1 ? 'waits' : 'wait'} for you`,
           why: 'Warden is asking before it moves a ferret.',
           act: 'Open Agenda',
           to: { kind: 'agenda' },
@@ -180,7 +180,13 @@ const machineLines = (rows: readonly AskRow[], options: HomeNeedOptions): readon
         !(options.loginsDraws && isEndedLogin(row)) &&
         (row.type === 'notice' || groupOf(row) === 'needs-you'),
     )
-    .sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
+    // Questions first, notices after (a notice asks nothing); newest first inside each.
+    .sort(
+      (a, b) =>
+        Number(a.type === 'notice') - Number(b.type === 'notice') ||
+        b.at.localeCompare(a.at) ||
+        a.id.localeCompare(b.id),
+    );
   const shown: HomeNeedLine[] = own.slice(0, HOME_NEEDS_CAP).map(row => ({
     key: `machine:${row.id}`,
     tone: row.type === 'notice' ? 'quiet' : 'accent',
@@ -197,7 +203,7 @@ const machineLines = (rows: readonly AskRow[], options: HomeNeedOptions): readon
         {
           key: 'machine-more',
           tone: 'quiet',
-          title: `${plural(rest, 'more notice', 'more notices')} wait for you`,
+          title: `${plural(rest, 'more notice', 'more notices')} ${rest === 1 ? 'waits' : 'wait'} for you`,
           why: 'This computer has more to tell you.',
           act: 'Open Agenda',
           to: { kind: 'agenda' },
