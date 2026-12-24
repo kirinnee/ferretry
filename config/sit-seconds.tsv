@@ -71,3 +71,5 @@
 44.4	packages/plugins/runtimes/tests/sit/login-ended-go-on.sit.test.ts
 # terminal-question (4726): 7.2 s = its 19 cases alone on a test server (2f28f03001, Dec 24)
 7.2	packages/cli/tests/sit/terminal-question.sit.test.ts
+# ferret-finds-its-daemon: 27 s = its 6 cases alone on a test server (Dec 24, load 42; 35 s at load 55), three real daemons one after the other (startFreshDaemon). On a busy machine up to 5 minutes more: a helper a ferret starts is held back there. The first GitHub round replaces it.
+27.0	packages/plugins/runtimes/tests/sit/ferret-finds-its-daemon.sit.test.ts
