@@ -88,7 +88,7 @@ function hook(w: World, name: string, before: string, folder = w.ours): string {
 
 function run(shell: string, w: World, files: readonly string[], command: string, path?: string) {
   const source = files.map(file => `. ${JSON.stringify(file)}`).join('\n');
-  const result = Bun.spawnSync([shell, '-c', `${source}\n${command}`], {
+  const result = Bun.spawnSync([Bun.which(shell) ?? shell, '-c', `${source}\n${command}`], {
     cwd: w.a,
     env: { PATH: path ?? `${join(w.dir, 'wrapper')}:/usr/bin:/bin`, _H_COUNT: w.count, _H_CACHE: w.cache },
     stdout: 'pipe',
@@ -199,10 +199,10 @@ for (const shell of shells) {
     test('read twice (resume, compact): PATH once, and under zsh our function once in chpwd_functions', () => {
       const w = world();
       const file = hook(w, 'env.sh', '');
-      const probe = shell === 'zsh' ? 'print -r -- "${#${(M)chpwd_functions:#_fy_own_front}}"; ' : '';
+      const probe = shell === 'zsh' ? 'print -r -- "${(j: :)chpwd_functions}"; ' : '';
       const out = run(shell, w, [file, file], `${probe}printf %s "$PATH"`, '/x:/y').out;
       expect(out.at(-1)).toBe(`${w.ours}:/x:/y`);
-      if (shell === 'zsh') expect(out[0]).toBe('1');
+      if (shell === 'zsh') expect(out[0]).toBe('_fy_own_front');
     });
 
     test('a person’s own pkill function or alias wins, and a person’s own chpwd function still runs', () => {
