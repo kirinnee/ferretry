@@ -4,6 +4,7 @@
  * worker, behind a thin database that refuses what a rule names, exactly as the worker's own size cap would.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
+import { NEWER_FILE_WORDS } from '@ferretry/kernel/contract';
 import { StoreDamagedError } from '@ferretry/kernel/worker-db';
 import type { Clock, WorkersPort } from '@ferretry/kernel/contract';
 import type { DbFailure } from '@ferretry/kernel/worker-db';
@@ -231,6 +232,22 @@ describe('every refusal of the worker has its sentence', () => {
     }
     expect(refusalOf({ kind: 'conflict', caller: 'c', requestId: 'r1' })).toBeInstanceOf(BoardError);
     expect(refusalOf({ kind: 'stale', statement: 0, expected: 1, changes: 0 })).toBeInstanceOf(Error);
+  });
+});
+
+describe('a file another version wrote', () => {
+  test('refusalOf says so for a schema difference and keeps the fixed words for real damage', () => {
+    const newer = refusalOf({
+      kind: 'damaged',
+      damage: { file: 'board.sqlite', reason: 'schema', sentence: NEWER_FILE_WORDS },
+    });
+    const broken = refusalOf({
+      kind: 'damaged',
+      damage: { file: 'board.sqlite', reason: 'unparsable', sentence: 'board.sqlite cannot be read' },
+    });
+    expect(newer).toBeInstanceOf(BoardUnavailableError);
+    expect(newer.message).toBe(NEWER_FILE_WORDS);
+    expect(broken.message).toBe('the board cannot be reached right now');
   });
 });
 

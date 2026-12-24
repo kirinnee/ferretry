@@ -1,5 +1,7 @@
 import { describe, it } from 'bun:test';
+import { NEWER_FILE_WORDS } from '@ferretry/kernel/contract';
 import should from 'should';
+import { reraiseBoardError } from '../../../daemon/routes/http.ts';
 import { BoardError, BoardUnavailableError, BOARD_UNAVAILABLE_MESSAGE } from '../../../daemon/lib/board/index.ts';
 
 describe('board errors', () => {
@@ -19,5 +21,27 @@ describe('board errors', () => {
     // Assert
     should(error.message).equal(BOARD_UNAVAILABLE_MESSAGE);
     should(error.detail).containEql('/home/someone');
+  });
+
+  it('should say a file another version wrote was changed by another version, and keep real damage on the fixed words', () => {
+    // Arrange
+    const newer = { file: 'board.sqlite', reason: 'schema', sentence: NEWER_FILE_WORDS } as const;
+    const damaged = { file: 'board.sqlite', reason: 'unparsable', sentence: 'board.sqlite cannot be read' } as const;
+
+    // Act
+    const asNewer = BoardUnavailableError.fromDamage(newer);
+    const asDamaged = BoardUnavailableError.fromDamage(damaged);
+
+    // Assert
+    should(asNewer.message).equal(NEWER_FILE_WORDS);
+    should(asDamaged.message).equal(BOARD_UNAVAILABLE_MESSAGE);
+    should(asDamaged.detail).equal('board.sqlite cannot be read');
+    should(() => reraiseBoardError(asNewer)).throw(NEWER_FILE_WORDS);
+    should(() => reraiseBoardError(asNewer)).throw({ status: 503, code: 'unavailable' });
+    should(() => reraiseBoardError(asDamaged)).throw({
+      status: 503,
+      message: BOARD_UNAVAILABLE_MESSAGE,
+      code: 'unavailable',
+    });
   });
 });

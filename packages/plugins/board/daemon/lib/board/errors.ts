@@ -1,3 +1,4 @@
+import { isNewerFile, NEWER_FILE_WORDS, type StateDamage } from '@ferretry/kernel/contract';
 import type { BoardErrorCode } from '../../../contract/index.ts';
 import type { BoardStanding } from './authority.ts';
 
@@ -33,9 +34,17 @@ export const BOARD_UNAVAILABLE_MESSAGE = 'the board cannot be reached right now'
 export class BoardUnavailableError extends Error {
   readonly detail: string;
 
-  constructor(detail: string) {
-    super(BOARD_UNAVAILABLE_MESSAGE);
+  constructor(detail: string, words: string = BOARD_UNAVAILABLE_MESSAGE) {
+    super(words);
     this.name = 'BoardUnavailableError';
     this.detail = detail;
+  }
+
+  /** A database the board could not open: a file another version wrote says so ({@link NEWER_FILE_WORDS}), anything else keeps the fixed words. */
+  static fromDamage(damage: StateDamage): BoardUnavailableError {
+    return new BoardUnavailableError(
+      damage.sentence,
+      isNewerFile(damage) ? NEWER_FILE_WORDS : BOARD_UNAVAILABLE_MESSAGE,
+    );
   }
 }
