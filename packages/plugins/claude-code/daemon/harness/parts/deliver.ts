@@ -1,5 +1,6 @@
 import type { Delivery, FerretId, OutboundMessage, RunnerHandle } from '@ferretry/core-ferrets/contract';
 import { err, milliseconds, ok, type Result } from '@ferretry/std';
+import { TYPED_TEXTS_KEPT } from '../../lib/harness/followed-by-typed.ts';
 import { type ClaudeCore, type Serves, TMUX_TIMEOUT_MS } from './core.ts';
 
 async function tmux(core: ClaudeCore, args: readonly string[]): Promise<Result<true, string>> {
@@ -24,6 +25,8 @@ export const deliverPart = (core: ClaudeCore): Serves<'deliver'> => ({
     const entered = await tmux(core, ['send-keys', '-t', handle, 'Enter']);
     if (!entered.ok) return { status: 'refused', id: message.id, reason: entered.error };
     core.delivered.add(message.id);
+    const kept = [...(core.typed.get(ferret) ?? []), { text, at: core.deps.clock.nowMs() }];
+    core.typed.set(ferret, kept.slice(-TYPED_TEXTS_KEPT));
     return { status: 'delivered', id: message.id };
   },
 });
