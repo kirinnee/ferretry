@@ -14,6 +14,7 @@ import type { VoiceEngineView, VoiceGoogleChoice } from '../../../contract/index
 import { type DaemonConnection, SettingGroup, SettingRow } from '../../shell-voice.ts';
 import { useDaemonClient } from '../../lib/voice-store.tsx';
 import { PauseRow } from './pause-row.tsx';
+import { ShortWordsRow } from './short-words-row.tsx';
 import { SlotOutlet, voiceModeSettingsRows } from '../../lib/voice-mode/slots.tsx';
 import { HeldPick, MachineEngineChoice, saveMachineEngine } from './machine-engine-choice.tsx';
 import { EngineSmallPrint } from './small-print.tsx';
@@ -81,6 +82,8 @@ interface VoiceModePanelProps {
   readonly onChoose: (pick: VoiceGoogleChoice) => void;
   readonly reply: ReplyVoiceState;
   readonly source: ReplyVoiceSourceState;
+  /** The machine's client, once it answered: what the rows kept in voice.yaml are read and saved through. */
+  readonly client: VoiceEngineClient | null;
   readonly connection: DaemonConnection;
   readonly createClient: SpeedupClientFactory;
 }
@@ -102,6 +105,7 @@ function VoiceModePanel({
   hear,
   reply,
   source,
+  client,
   connection,
   createClient,
   busy,
@@ -248,6 +252,7 @@ function VoiceModePanel({
         hear={hear}
       />
       <PauseRow />
+      <ShortWordsRow client={client} />
       <SlotOutlet props={{}} registry={voiceModeSettingsRows} />
     </SettingGroup>
   );
@@ -362,6 +367,7 @@ export function VoiceModeSettings({
       hear={hear}
       reply={reply}
       source={source}
+      client={client}
       connection={connection}
       createClient={createClient as SpeedupClientFactory}
       busy={busy}

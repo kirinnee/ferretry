@@ -29,6 +29,8 @@ export interface RepoFilesFeatureDeps {
 export function repoFilesFeature(deps: RepoFilesFeatureDeps): {
   readonly subsystem: RepoFilesSubsystem;
   readonly gate: RepoFilesGate;
+  /** A ferret changed (`ferret.changed`): an ask that waits for nobody any more is closed. */
+  readonly changed: RepoFiles['changed'];
 } {
   const { kernel, ferrets } = deps;
   const subjects: RepoFilesDeps['ferrets'] = {
@@ -37,6 +39,12 @@ export function repoFilesFeature(deps: RepoFilesFeatureDeps): {
       return ferret?.folder === undefined
         ? undefined
         : { id: ferret.id, harness: ferret.harness, folder: ferret.folder };
+    },
+    status: async id => {
+      const ferret = await ferrets.get(id as FerretId);
+      return ferret === undefined
+        ? undefined
+        : { stopped: ferret.state === 'stopped', stoppedOnPurpose: ferret.cause?.kind === 'stopped' };
     },
     resume: async id =>
       (await ferrets.resume(id as FerretId, undefined, { origin: { kind: 'person' }, automatic: true })).ok,
@@ -69,5 +77,6 @@ export function repoFilesFeature(deps: RepoFilesFeatureDeps): {
       approve: async (id, request) => await files.approve(await subject(id), request.digest),
     },
     gate: new RepoFilesGate(files),
+    changed: (ferret, change, replacing) => files.changed(ferret, change, replacing),
   };
 }

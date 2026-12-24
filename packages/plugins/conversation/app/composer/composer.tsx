@@ -724,6 +724,9 @@ export function Composer({
   // re-registering on each character would churn the quote registry for nothing.
   const draftRef = useRef(draft);
   draftRef.current = draft;
+  const holdsMore = useRef(false);
+  // Every file the box shows, the ones another of the owner's devices put in it included.
+  holdsMore.current = sharedItems.entries.length > 0 || location !== null;
 
   const appNote = useAppDraftNote(draft, setDraft);
 
@@ -737,6 +740,7 @@ export function Composer({
         : registerComposerQuoteTarget({
             ...scope,
             draft: () => draftRef.current,
+            holdsMore: () => holdsMore.current,
             replaceDraft: appNote.around(next => {
               // A quote or an "Add to chat" delivery is a reader who is about to
               // TYPE. Landing them in normal mode would answer their next letter
@@ -1411,7 +1415,8 @@ export function Composer({
   );
   // ONE SLOT, THREE PLACES: controls at the start of the row, Talk beside Send, readouts on the status line (composer-status-panels.ts).
   const tools = slotted ? placeTools(panel => !isStatusPanel(panel) && !isEndPanel(panel)) : attachButton;
-  const endTools = slotted ? placeTools(isEndPanel) : null;
+  // Talk is the whole conversation's: under an open ask (`draftSlot`) the box answers that ask, so it is not offered there.
+  const endTools = slotted && draftSlot === undefined ? placeTools(isEndPanel) : null;
   const statusTools = slotted ? placeTools(isStatusPanel) : null;
 
   return (

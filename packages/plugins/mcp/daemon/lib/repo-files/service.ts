@@ -19,6 +19,7 @@
  * WHAT IS KEPT is a digest and, per entry, its place and a fingerprint: never a command, a value or a rule's text. WHAT IS SHOWN
  * (the read, the refusal, the ask) passes the Vault's redactor first, every field of it.
  */
+import { clipAtWord, clipLines, NOTICE_TITLE_LENGTH } from '@ferretry/core-asks/contract/v2';
 import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
 import {
   type McpCatalogStateFile,
@@ -30,6 +31,7 @@ import {
   type RepoFilesRead,
   type RepoFilesState,
   type RepoFilesWaiting,
+  repoFilesContextOf,
 } from '../../../contract/index.ts';
 import { type RepoFacts, repoIdentity } from '../catalog/repo-identity.ts';
 import { coversOf } from '../catalog/trust.ts';
@@ -110,6 +112,8 @@ export interface RepoFilesDeps {
     get(id: string): Promise<RepoFilesSubject | undefined>;
     /** Starts a ferret whose start was refused again: its resume, as the person who just approved. Resolves whether it started. */
     resume(id: string): Promise<boolean>;
+    /** Where the ferret stands now: `undefined` when it is gone; `stopped` and `stoppedOnPurpose` (its end cause is "stopped", never a refused or failed start) otherwise. */
+    status(id: string): Promise<{ readonly stopped: boolean; readonly stoppedOnPurpose: boolean } | undefined>;
   };
   /** Absent: the agenda is not reachable; the refusal sentence still names everything. */
   readonly asks?: RepoFilesAsks;
@@ -161,6 +165,34 @@ function offLine(entries: readonly RepoFileEntry[], changed: boolean): string {
     entries.some(entry => entry.kind === 'rule') ? 'rules that allow commands' : undefined,
   ].filter(kind => kind !== undefined);
   return `${changed ? 'Changed since you approved them: ' : ''}${plural(entries.length, 'item', 'items')} (${kinds.join(', ')}) in ${files} would run or change what this ferret starts with, so it did not start.`;
+}
+
+/**
+ * What the ask says. The title is the topic in one line, never a command, with the folder's name cut at a word. The first line of
+ * `why` says what happens now; under it, one point per line, which files, and the whole folder when the title had to cut it.
+ */
+export function repoFilesAskWords(
+  read: Pick<RepoFilesRead, 'state' | 'entries'>,
+  where: string,
+): { readonly title: string; readonly why: string } {
+  const { entries } = read;
+  const noun = entries.some(entry => entry.kind === 'env')
+    ? plural(entries.length, 'item', 'items')
+    : plural(entries.length, 'command', 'commands');
+  const head = `Approve ${noun} in `;
+  const folder = clipAtWord(where, NOTICE_TITLE_LENGTH - head.length);
+  const files = filesOf(entries);
+  const shown = files.slice(0, 3).map(file => `\`${file}\``);
+  const named = shown.join(', ') + (files.length > 3 ? ` and ${files.length - 3} more` : '');
+  return {
+    title: `${head}${folder}`,
+    why: [
+      `${read.state === 'changed' ? 'These changed since you approved them. ' : ''}The ferret waits, and starts by itself once you approve.`,
+      '',
+      `- ${named} would run commands or change what this ferret starts with.`,
+      ...(folder === where ? [] : [`- Folder: ${where}`]),
+    ].join('\n'),
+  };
 }
 
 /** What approving does NOT do for Claude: trust the repository's own skills, agents and commands (docs/repo-trust.md). */
@@ -295,13 +327,16 @@ export class RepoFiles {
       throw new LaunchRefusal(read.line ?? 'This ferret was not started: its repository files cannot be read.');
     const ask = await this.#raise(subject, key, read);
     const digest = read.digest;
-    await this.deps.state.update(file => ({
+    // A row this ferret already had, for other files, is replaced: its ask closes unless another ferret still waits on it.
+    const replaced = await this.deps.state.update(file => ({
       file: {
         ...file,
         waiting: { ...file.waiting, [subject.id]: { key, digest, ...(ask === undefined ? {} : { ask }) } },
       },
-      result: undefined,
+      result: file.waiting[subject.id],
     }));
+    if (replaced?.ask !== undefined && replaced.ask !== ask)
+      await this.#closeIfUnwanted(replaced.ask, 'The files changed, so a newer request replaces this one.');
     throw new LaunchRefusal(sentence(read.line ?? offLine([], false), this.deps.family(subject.harness)));
   }
 
@@ -483,23 +518,67 @@ export class RepoFiles {
     };
   }
 
+  /** Closes an ask when no waiting row names it any more. */
+  async #closeIfUnwanted(ask: string, note: string): Promise<void> {
+    const file = await this.deps.state.read();
+    if (Object.values(file.waiting).some(row => row.ask === ask)) return;
+    await this.deps.asks?.close(ask, note).catch(() => undefined);
+  }
+
+  /** Drops a ferret's waiting row and closes its ask when nobody else waits on it. */
+  async #withdraw(ferret: string, note: string): Promise<void> {
+    const row = await this.deps.state.update(file => {
+      const held = file.waiting[ferret];
+      if (held === undefined) return { result: undefined };
+      return {
+        file: { ...file, waiting: Object.fromEntries(Object.entries(file.waiting).filter(([id]) => id !== ferret)) },
+        result: held,
+      };
+    });
+    if (row?.ask !== undefined) await this.#closeIfUnwanted(row.ask, note);
+  }
+
+  /**
+   * A ferret that waits for an approval changed (`ferret.changed`). The ask must not outlive its reason, so the row and the ask go
+   * when nothing waits for them any more: the ferret is gone or archived; a person stopped it (its end cause is "stopped" — a
+   * REFUSED start ends `start_failed`, which is exactly when the ask is needed, so a failed or stopped-by-the-refusal ferret
+   * keeps it); or it runs now with its files approved (or nothing left to approve). It reads the truth now, never the event's
+   * words, so a late event of an older state closes nothing.
+   */
+  async changed(ferret: string, change: string, replacing: boolean): Promise<void> {
+    if ((await this.deps.state.read()).waiting[ferret] === undefined || replacing) return;
+    if (change === 'removed' || change === 'archived')
+      return await this.#withdraw(ferret, 'The ferret is gone, so there is nothing left to approve.');
+    const status = await this.deps.ferrets.status(ferret);
+    if (status === undefined)
+      return await this.#withdraw(ferret, 'The ferret is gone, so there is nothing left to approve.');
+    if (status.stopped) {
+      if (status.stoppedOnPurpose)
+        await this.#withdraw(ferret, 'The ferret was stopped, so nothing waits for this approval.');
+      return;
+    }
+    const subject = await this.deps.ferrets.get(ferret);
+    if (subject === undefined) return;
+    const { read } = await this.read(subject);
+    if (read.state === 'approved' || read.state === 'none')
+      await this.#withdraw(ferret, 'The ferret started without this approval, so nothing waits for it.');
+  }
+
   /** One ask per repository and digest: every command in full (masked), and where to approve. */
   async #raise(subject: RepoFilesSubject, key: string, read: RepoFilesRead): Promise<string | undefined> {
     if (this.deps.asks === undefined) return undefined;
-    const lines = read.entries.map(entry => `- ${entry.file} › ${entry.label}: ${entry.text}`);
-    let context = lines.join('\n');
+    let context = repoFilesContextOf(read.entries);
     if (context.length > FILE_LIST_LIMIT)
-      context = `${context.slice(0, FILE_LIST_LIMIT)}\n… (the ferret's MCP panel shows all ${read.entries.length})`;
+      context = `${clipLines(context, FILE_LIST_LIMIT)} (the review shows all ${read.entries.length})`;
     const where = await this.deps.redact(subject.folder.split('/').filter(Boolean).at(-1) ?? 'this repository');
     return await this.deps.asks
       .raise({
         key: `${key}\n${read.digest}`,
         ferret: subject.id,
-        title: `Approve the harness files of ${where}`,
-        why: read.line ?? 'A repository file would run or allow commands.',
+        ...repoFilesAskWords(read, where),
         context,
         howToResolve:
-          "Open the ferret's MCP panel and approve exactly what is listed. The ferret starts by itself, and so does every other ferret waiting for the same files.",
+          'Read what is listed, then approve it here. The ferret starts by itself, and so does every other ferret waiting for the same files.',
       })
       .catch(() => undefined);
   }
