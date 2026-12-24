@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { realDaemonRegistry } from '../../../../../scripts/test/two-release/real-release.ts';
 import type { DaemonRegistry } from '../../../../../scripts/test/two-release/releases.ts';
 import { type StartedDaemon, startDaemon } from '../../../../../scripts/test/two-release/daemon.ts';
+import { confirmProgram } from '../support/confirm-program.ts';
 
 let registry: DaemonRegistry;
 let daemon: StartedDaemon | undefined;
@@ -76,33 +77,6 @@ async function until<T>(read: () => Promise<T>, done: (value: T) => boolean, ms 
     if (done(value) || Date.now() > deadline) return value;
     await new Promise(resolve => setTimeout(resolve, 100));
   }
-}
-
-/**
- * An MCP server file written onto the disk by hand waits for the owner (a hand edit of a program is held at the load), so the
- * owner at the machine confirms it, by the path and the etag it reads; the test is about what happens after that.
- */
-async function confirmProgram(started: StartedDaemon, path: string): Promise<void> {
-  const headers = {
-    authorization: `Bearer ${await started.adminToken()}`,
-    'x-ferretry-client': 'cli',
-    'content-type': 'application/json',
-  };
-  const confirmed = await until(
-    async () => {
-      const got = await fetch(`${started.url}/v1/config/file?path=${encodeURIComponent(path)}`, { headers });
-      if (!got.ok) return false;
-      const { etag } = (await got.json()) as { etag: string };
-      const answer = await fetch(`${started.url}/v1/config/confirm`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ path, etag }),
-      });
-      return ((await answer.json()) as { confirmed?: boolean }).confirmed === true;
-    },
-    done => done,
-  );
-  expect(confirmed).toBe(true);
 }
 
 describe('MCP servers an owner wrote into config/ are visible with no config write', () => {

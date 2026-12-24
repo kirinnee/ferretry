@@ -298,11 +298,16 @@ async function confirmWrittenPrograms(url: string, admin: string, paths: readonl
     if (!/^(mcp|claude-code\/hooks)\//u.test(relative)) continue;
     const got = await fetch(`${url}/v1/config/file?path=${encodeURIComponent(relative)}`, { headers });
     if (!got.ok) continue;
-    const { etag } = (await got.json()) as { etag: string };
-    await fetch(`${url}/v1/config/confirm`, {
+    const { etag, state } = (await got.json()) as { etag: string; state: string };
+    if (state !== 'pending') continue;
+    const answer = await fetch(`${url}/v1/config/confirm`, {
       method: 'POST',
       headers,
       body: JSON.stringify({ path: relative, etag }),
     });
+    const said = (await answer.json().catch(() => ({}))) as { confirmed?: boolean };
+    // A held file the owner could not confirm stops the test here, not at some later, opaque failure.
+    if (!answer.ok || said.confirmed !== true)
+      throw new Error(`confirming ${relative} for the owner failed (${String(answer.status)})`);
   }
 }
