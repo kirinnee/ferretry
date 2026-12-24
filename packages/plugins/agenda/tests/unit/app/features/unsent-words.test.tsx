@@ -435,6 +435,31 @@ describe('words typed here that were not sent, on a page answered elsewhere', ()
     });
   });
 
+  it('an input item shows nothing, even if something sits under its keys', async () => {
+    const table = setup(roundOf('answered', { region: 'US' }), 'input', 'answered');
+    const daemon = table.runtime.connection.daemonId;
+    keep(`${daemon}/A9/form/1`, keepForm(FIELDS, { region: 'EU' }));
+    keep(`${daemon}/A9/words`, 'a secret-looking word');
+    const root = await load(table);
+    expect(unsent(root)).toBe('');
+  });
+
+  it('the page that sent its own answer shows nothing', async () => {
+    const table = setup(roundOf('open'));
+    const root = await load(table);
+    const row = [
+      ...(root.querySelector('[data-form-field="region"]') as HTMLElement).querySelectorAll<HTMLElement>(
+        'label, button',
+      ),
+    ].find(each => each.textContent?.includes('EU'));
+    await interact(() => (row?.querySelector<HTMLInputElement>('input') ?? row)?.click());
+    await click(root, '[data-form-send]');
+    await spin(20);
+    flushKept();
+    expect(unsent(root)).toBe('');
+    expect(globalThis.localStorage.getItem(KEPT_STORAGE_KEY) ?? '').not.toContain('A9/form/1');
+  });
+
   it('Copy says Copied; when the browser refuses, the words stay selectable and the page says so', async () => {
     const table = setup(roundOf('answered', { region: 'US' }), 'agenda', 'answered');
     const daemon = table.runtime.connection.daemonId;
