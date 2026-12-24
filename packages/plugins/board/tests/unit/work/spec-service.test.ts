@@ -568,6 +568,10 @@ describe('SpecService.approve', () => {
       should(world.raised.approvals).have.length(1);
       await world.spec.approve(F1, { version: 1 }, OWNER);
       should(world.raised.withdrawn).containEql('autonomy:A900');
+      // Closed WITH a sentence that says why, and as withdrawn: never counted as a yes.
+      const closed = world.raised.closed.find(each => each.entry === 'autonomy:A900');
+      should(closed?.reason).equal('withdrawn');
+      should(closed?.note).containEql('No longer asked here');
     });
 
     it('should not be asked again when its agenda was raised already, in any state', async () => {

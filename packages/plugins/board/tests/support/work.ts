@@ -85,7 +85,7 @@ export const workWorld = (
     autonomy: AutonomyDraft[];
     withdrawn: string[];
     /** Every close with the words it was closed with (`approved`, `changes-asked`, `superseded`…), in order. */
-    closed: { entry: string; reason: string }[];
+    closed: { entry: string; reason: string; note?: string }[];
   } = {
     approvals: [],
     autonomy: [],
@@ -113,13 +113,13 @@ export const workWorld = (
         ? undefined
         : `A${String(raised.approvals.indexOf(draft) + 1)}`;
     },
-    withdraw: async (entry, reason) => {
+    withdraw: async (entry, reason, note) => {
       if (options.firstWithdrawalLost === true && !lost) {
         lost = true;
         throw new Error('the process ended before the follow-up');
       }
       raised.withdrawn.push(entry);
-      raised.closed.push({ entry, reason });
+      raised.closed.push({ entry, reason, ...(note === undefined ? {} : { note }) });
     },
   };
   const standingMade: string[] = [];

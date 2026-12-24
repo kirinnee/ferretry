@@ -66,7 +66,7 @@ import {
 } from './spec-rules.ts';
 import type { WorkHost, WorkPorts } from './stage-service.ts';
 import { stagedWork } from './stage-rules.ts';
-import { isStandingTopic, topicWordDue } from './topic-word-rule.ts';
+import { isStandingTopic, STANDING_TOPIC_NOTE, topicWordDue } from './topic-word-rule.ts';
 
 export { specEntry } from './spec-rules.ts';
 export type { TopicFields } from './spec-rules.ts';
@@ -107,7 +107,7 @@ export interface SpecAsks {
   approval(draft: SpecApprovalDraft): Promise<void>;
   autonomy(draft: AutonomyDraft): Promise<void>;
   /** Ends the ask of an entry: closes it while it is open, or, once the owner answered it, records how that answer came out. */
-  withdraw(entry: string, reason: SpecClose): Promise<void>;
+  withdraw(entry: string, reason: SpecClose, note?: string): Promise<void>;
   /** Whether an entry's agenda was raised already, in ANY state (open, answered, closed without a pick, archived): one keyed look. */
   raised(entry: string): Promise<boolean>;
   /** The id of the OPEN agenda an entry raised, when there is one: the one agenda that is the owner's yes to that version of that spec. */
@@ -833,7 +833,7 @@ export class SpecService {
       if (topic === undefined) return;
       if (isStandingTopic(topic)) {
         // A question raised there before this rule and still open is closed: the owner is not asked something that has no effect.
-        await this.asks.withdraw(autonomyEntry(topic), 'withdrawn').catch(() => undefined);
+        await this.asks.withdraw(autonomyEntry(topic), 'withdrawn', STANDING_TOPIC_NOTE).catch(() => undefined);
         return;
       }
       const fields = await this.topics.fieldsOf(topic);
