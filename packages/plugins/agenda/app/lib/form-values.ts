@@ -140,3 +140,29 @@ export const restoreDraft = (fields: readonly FormField[], kept: KeptForm | unde
   }
   return { draft, changed: Object.keys(kept.draft).length > 0 };
 };
+
+/** What a kept draft holds, question by question, with each question as it was WHEN he answered it (its label is in the kept shape). */
+export const keptQuestions = (
+  kept: KeptForm,
+): readonly { readonly id: string; readonly question: string; readonly answer: string }[] => {
+  const out: { id: string; question: string; answer: string }[] = [];
+  for (const shape of kept.shapes) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(shape);
+    } catch {
+      continue;
+    }
+    if (!Array.isArray(parsed) || typeof parsed[0] !== 'string' || typeof parsed[2] !== 'string') continue;
+    const [id, , label] = parsed as [string, unknown, string];
+    if (!Object.hasOwn(kept.draft, id)) continue;
+    const value = kept.draft[id];
+    const answer = (typeof value === 'string' ? value : (value ?? []).join(', ')).trim();
+    if (answer !== '') out.push({ id, question: label, answer });
+  }
+  return out;
+};
+
+/** The ids of the fields that are STILL the question the kept draft was made for (same id, type, wording and options). */
+export const unchangedFieldIds = (fields: readonly FormField[], kept: KeptForm): ReadonlySet<string> =>
+  new Set(fields.filter(field => kept.shapes.includes(fieldShape(field))).map(field => field.id));

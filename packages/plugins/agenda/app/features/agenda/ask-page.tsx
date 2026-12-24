@@ -201,6 +201,8 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     persist: true,
   });
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
+  /** This page saw the item open: a block that shows later was brought about by the item closing under the owner. */
+  const sawOpen = useRef(false);
   /** A line about the composer: what to type first, or that a reply went. */
   const [hint, setHint] = useState<string | null>(null);
   /** Which button was pressed, so only that one spins while the answer is on its way. */
@@ -522,6 +524,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   }
 
   const open = subject.state === 'open';
+  if (open) sawOpen.current = true;
   // Facts still on their way hold the answers back: a rewritten ask is never approved beside what the last version said.
   const sendable =
     phase.kind !== 'sending' && phase.kind !== 'sent' && tabs.state !== 'reading' && later?.busy !== true;
@@ -836,6 +839,8 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                 id={id}
                 owner={runtime.store}
                 round={readyRound}
+                closedHere={sawOpen.current}
+                typing={typedWords || text.trim() !== ''}
               />
             )}
             {read.kind === 'ready' && read.lost === true ? (
