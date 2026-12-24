@@ -5,7 +5,7 @@ import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
 import { RUNTIME_START_KEY, RuntimeStart, Logins, Runners, type FerretId } from '../../../../ferrets/contract/index.ts';
 import { FakeLoginKind, FakeRunner, FakeRuntimeStart } from '../../../../ferrets/contract/testing/index.ts';
 import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '../../../../gate/contract/testing/index.ts';
-import { type SecretName } from '../../../../vault/contract/index.ts';
+import type { SecretName } from '../../../../vault/contract/index.ts';
 import { FakeVault } from '../../../../vault/contract/testing/index.ts';
 import { definePlugin, implementDaemon } from '../../../manifest/index.ts';
 import { daemonImplementations } from '../../../src/generated/plugins.ts';

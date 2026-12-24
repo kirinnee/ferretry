@@ -6,7 +6,7 @@
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
 import { CardActionRequestSchema, type Task, type TaskId } from '../../../contract/index.ts';
-import { BoardError, BoardService } from '../../../daemon/lib/board/index.ts';
+import { type BoardError, BoardService } from '../../../daemon/lib/board/index.ts';
 import { KeyedSerial } from '../../../daemon/lib/projects/index.ts';
 import { boardTask, world, FakeProjects } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';

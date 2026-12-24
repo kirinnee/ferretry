@@ -11,7 +11,7 @@ import {
 } from '../../../../contract/index.ts';
 import { SessionQueueService } from '../../../../daemon/lib/queue/service.ts';
 import { NotifyingSessionQueueStore, type QueueChangePublisher } from '../../../../daemon/lib/queue/notifying-store.ts';
-import { type FerretId as SessionId } from '@ferretry/core-ferrets/contract';
+import type { FerretId as SessionId } from '@ferretry/core-ferrets/contract';
 import { ferretId as parseSessionId } from '@ferretry/core-ferrets/contract/testing';
 import { at } from '../../../support/instant.ts';
 
