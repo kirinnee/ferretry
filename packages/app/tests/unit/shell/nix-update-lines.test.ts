@@ -10,6 +10,7 @@ import { join, relative } from 'node:path';
  * This reads the SOURCES (not one constant): EVERY line naming `nix profile upgrade` in the non-test text files of `packages/`, in
  * `INSTALLATION.md` and in `scripts/release/install.sh`. A hit passes only as: the one spelling (copy first), a comment (it explains, it
  * shows nothing), steps in WORDS that say the copy first, or a NAMED entry of the allow-list below, each with the true reason.
+ * NOT seen: a command built as an array (`['nix', 'profile', 'upgrade', 'v5']`) or split over two lines.
  * NOT scanned: `docs/` (prose; `docs/updating.md` owns the update line and its examples carry the copy) and `*.test.*` / `tests/` (they
  * quote the bad forms on purpose).
  */
@@ -100,6 +101,10 @@ test('the check turns red on the bad forms: every entry, a variable, --all, a re
     "command: 'nix profile upgrade --all',",
     '<code>nix  profile   upgrade v5</code>',
     '  nix profile upgrade --refresh v5 && fy daemon restart',
+    'const line = `nix profile upgrade ${REAL_ENTRY} && fy daemon restart`;',
+    'steps: [{ command: `nix profile upgrade ${method.element}` }, restart],',
+    "const line = 'nix profile upgrade ferretry';",
+    "const line = 'nix profile upgrade preview';",
   ];
   for (const text of bad) {
     const hit = hitsIn('packages/app/src/shell/some-page.tsx', text)[0];

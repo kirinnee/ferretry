@@ -301,12 +301,12 @@ describe('the words of each page', () => {
       'Both say version 5.0.0, so the app cannot tell which is older. Reload once. If this page comes back, update Orbstack machine.',
     );
     expect(stop.next).toBe(
-      'This keeps a copy of your data first. Installed with Nix on Linux? Run this in a terminal on Orbstack machine:',
+      'This keeps a copy of your data first. Installed with nix profile on Linux? Run this in a terminal on Orbstack machine:',
     );
     expect(stop.primary.action).toBe('reload');
     // The name hint is small, below the command, in front of the reference line, and only beside the nix command.
     expect(stop.reference).toBe(
-      'Is the entry called something else in nix profile list? Use that name in place of v5. Your data is in another folder? Set FY_HOME to it in that terminal first. Installed another way? Stop the daemon (fy daemon stop), copy the folder ~/.ferretry, then update it the way you installed it (with the installer: run it again). Reference: asks, vault, ferrets and mailbox were built differently in this app and on that machine.',
+      'Is the entry called something else in nix profile list? Use that name in place of v5. Your data is in another folder? Run export FY_HOME=<that folder> in that terminal first. Installed another way? Stop the daemon (fy daemon stop), copy the folder ~/.ferretry, then update it the way you installed it (with the installer: run it again) and run fy daemon restart. Reference: asks, vault, ferrets and mailbox were built differently in this app and on that machine.',
     );
   });
 
@@ -326,10 +326,10 @@ describe('the words of each page', () => {
     const older = describeStop({ kind: 'needs-update', machine: 'laptop', sameVersion: '5.0.0' });
     expect(older.command).toBe(nixUpdateWithCopy('v5'));
     expect(older.next).toBe(
-      'This keeps a copy of your data first. Installed with Nix on Linux? Run this in a terminal on laptop:',
+      'This keeps a copy of your data first. Installed with nix profile on Linux? Run this in a terminal on laptop:',
     );
     expect(older.reference).toContain(
-      'Is the entry called something else in nix profile list? Use that name in place of v5. Your data is in another folder? Set FY_HOME to it in that terminal first. Installed another way? Stop the daemon (fy daemon stop), copy the folder ~/.ferretry, then update it the way you installed it (with the installer: run it again).',
+      'Is the entry called something else in nix profile list? Use that name in place of v5. Your data is in another folder? Run export FY_HOME=<that folder> in that terminal first. Installed another way? Stop the daemon (fy daemon stop), copy the folder ~/.ferretry, then update it the way you installed it (with the installer: run it again) and run fy daemon restart.',
     );
     const plain = describeStop({ kind: 'needs-update', machine: 'laptop' });
     expect(plain.command).toBe('fy update');
@@ -379,7 +379,7 @@ describe('the words of each page', () => {
     for (const entry of ['-x', '', 'a b', 'v5; rm -rf ~', 'v5\n']) {
       const part = nixUpdatePart('laptop', entry);
       expect(part.command, entry).toBeUndefined();
-      expect(part.next).toContain('Installed with Nix on Linux?');
+      expect(part.next).toContain('Installed with nix profile on Linux?');
       expect(part.next).toContain('fy daemon stop');
       expect(part.next).toContain('copy the folder');
       expect(part.next).toContain('fy daemon restart');

@@ -104,18 +104,18 @@ export function nixUpdatePart(name: string, entry: string): { readonly next: str
     return { next: `${COPY_FIRST} ${nixRunOn(name)}`, command: nixUpdateWithCopy(entry) };
   } catch {
     return {
-      next: `Installed with Nix on Linux? Run these on ${name}, one after the other: stop the daemon with fy daemon stop, copy the folder ~/.ferretry to a new name next to it, update the Ferretry entry in nix profile list with nix profile upgrade --refresh and its name, then start the daemon again with fy daemon restart.`,
+      next: `Installed with nix profile on Linux? Run these on ${name}, one after the other: stop the daemon with fy daemon stop, copy the folder ~/.ferretry to a new name next to it, update the Ferretry entry in nix profile list with nix profile upgrade --refresh and its name, then start the daemon again with fy daemon restart.`,
     };
   }
 }
 
 /**
  * Small, in front of the reference line, and only beside the nix command: the entry's name can differ; the line copies `~/.ferretry` unless
- * `FY_HOME` is set in THAT terminal (a service can have it while the terminal has not), so a person with data elsewhere sets it first; and
+ * `FY_HOME` is set in THAT terminal (a service can have it while the terminal has not), so a person with data elsewhere exports it first (a plain assignment is not passed on to `fy`); and
  * a machine that was not set up with Nix has no such entry, so it copies the folder and updates the way it was installed.
  */
 const ENTRY_NAME_HINT =
-  'Is the entry called something else in nix profile list? Use that name in place of v5. Your data is in another folder? Set FY_HOME to it in that terminal first. Installed another way? Stop the daemon (fy daemon stop), copy the folder ~/.ferretry, then update it the way you installed it (with the installer: run it again).';
+  'Is the entry called something else in nix profile list? Use that name in place of v5. Your data is in another folder? Run export FY_HOME=<that folder> in that terminal first. Installed another way? Stop the daemon (fy daemon stop), copy the folder ~/.ferretry, then update it the way you installed it (with the installer: run it again) and run fy daemon restart.';
 
 /**
  * The line that introduces the command: it names the machine, because the command must run THERE, not on this device. The words make
@@ -126,7 +126,7 @@ const ENTRY_NAME_HINT =
 const runOn = (name: string): string => `Run this in a terminal on ${name}:`;
 
 /** The same, in front of the Nix line: a Mac's `cp` may stop at the home's socket file and nobody tried it, so only Linux is promised. */
-const nixRunOn = (name: string): string => `Installed with Nix on Linux? ${runOn(name)}`;
+const nixRunOn = (name: string): string => `Installed with nix profile on Linux? ${runOn(name)}`;
 
 const the = (machine: string | undefined): string => machine ?? 'that machine';
 
