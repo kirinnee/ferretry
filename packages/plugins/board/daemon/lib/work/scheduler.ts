@@ -275,7 +275,10 @@ function whyNotFit(card: SchedulerCard, as: Held['as'], at: Situation): Unfit | 
     : undefined;
   if (project === undefined) return { code: 'no-capacity', why: `no capacity is set for project ${card.project}` };
   const key = treeKeyOf(card, at.tree);
-  const held = [...at.held, { card, as, ferrets: 1, ...(card.carrier === undefined ? {} : { ferret: card.carrier }) }];
+  const held = [
+    ...at.held,
+    { card, as, ferrets: card.ferrets ?? 1, ...(card.carrier === undefined ? {} : { ferret: card.carrier }) },
+  ];
   // A card needs a slot only if it RAISES its tree's usage; a new lead (its tree has no lead running) always needs
   // one free slot. A scope that may run nothing (max 0) stalls everything.
   for (const [scope, max, label] of [
@@ -467,7 +470,7 @@ export function plan(input: ScheduleInput, now: Instant): Plan {
       }
     }
     if (unfit === null) {
-      held.push({ card, as, ferrets: 1, ...(carrier === undefined ? {} : { ferret: carrier }) });
+      held.push({ card, as, ferrets: card.ferrets ?? 1, ...(carrier === undefined ? {} : { ferret: carrier }) });
       if (card.unit !== undefined) unitsTaken.add(card.unit);
       if (carrier !== undefined) carriersTaken.add(carrier);
       for (const scope of [card.project, null])

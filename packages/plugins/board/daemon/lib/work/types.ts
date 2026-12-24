@@ -88,6 +88,11 @@ const SchedulerCardSchema = z.object({
   unitOrder: z.number().int().nonnegative().optional(),
   /** The idle live ferret that would take this step instead of a new one (the unit's own agent): it needs no new place, and takes one step per plan (W1). */
   carrier: z.string().min(1).optional(),
+  /**
+   * How many ferrets starting it launches in all: a make task whose rounds start runs a builder and its reviewers. It fits only when
+   * every one of them does, and all their places are taken at once. Absent is one.
+   */
+  ferrets: z.number().int().min(1).optional(),
   /** What starting it is expected to spend today, in whole USD MICROS (1 USD = 1_000_000). Optional: absent means free for the budget check. */
   costMicros: z.number().int().nonnegative().optional(),
 });

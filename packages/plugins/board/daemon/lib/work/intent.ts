@@ -42,7 +42,7 @@ const leadKeyOf = (task: string, id: number): string => `work-lead:${task}:${Str
 const stopKeyOf = (task: string, id: number): string => `work-stop:${task}:${String(id)}`;
 
 /** The key an intent of `kind` and `id` on `task` carries. */
-export const keyOf = (kind: WorkIntent['kind'], task: string, id: number): string => {
+export const keyOf = (kind: Exclude<WorkIntent['kind'], 'rounds'>, task: string, id: number): string => {
   switch (kind) {
     case 'start':
       return startKeyOf(task, id);

@@ -1,0 +1,83 @@
+/**
+ * THE NEXT STEP OF A STORED ORDER TO START A TASK'S ROUNDS (`rounds` intent). Pure and total, like `nextStep` for the other kinds: the
+ * reconciler reads the facts afresh and does the one step.
+ *
+ * - A run that is there is recorded FIRST, whatever else moved: the order went out and the daemon ended before it was written down, or
+ *   somebody started it by hand meanwhile. Either way this version had its rounds.
+ * - "Not now" CLOSES the order with the time to look again, so a task that waits (for money, for a login) never keeps one of the few
+ *   places another task could use.
+ * - Nothing here starts a ferret: `begin` asks Loops, through its one door; `resume` is the same lead again, once for each yes.
+ */
+import type { RoundsAnswer } from '../../../contract/index.ts';
+import type { LeadResume } from './lead-resume.ts';
+import type { RoundsStart } from './rounds-start.ts';
+
+/** How long a start waits when nobody can say until when. */
+export const LOOK_AGAIN_MS = 5 * 60_000;
+
+/** A lead that cannot run now is looked at again after the usual wait. */
+export const leadLater = (why: string, now: number): RoundsStep => ({ step: 'later', until: now + LOOK_AGAIN_MS, why });
+
+export interface RoundsFacts {
+  readonly now: number;
+  readonly switchOn: boolean;
+  /** Whether the settings are still the ones the order was decided on. */
+  readonly sameConfig: boolean;
+  /** The version the order was made for. */
+  readonly version: number;
+  /** Whether a run of that version is there, started by this order or by hand. */
+  readonly run: 'none' | 'had' | 'unknown';
+  /** What the ONE rule says of the task now, its lead taken as running. */
+  readonly may: RoundsStart;
+  /** The lead: it runs, or what the rule about a stopped one says. */
+  readonly lead: 'running' | LeadResume;
+}
+
+export type RoundsStep =
+  /** Nothing now; the order stays open. */
+  | { readonly step: 'wait'; readonly why: string }
+  /** Write down that this version had its rounds, and close the order. */
+  | { readonly step: 'record' }
+  /** Ask Loops to start them, under the order's key. */
+  | { readonly step: 'begin' }
+  /** Resume the same lead, written down before it is done. */
+  | { readonly step: 'resume' }
+  /** Close the order: the task no longer wants it. */
+  | { readonly step: 'cancel'; readonly why: string }
+  /** Close the order until `until`: it takes no place meanwhile. */
+  | { readonly step: 'later'; readonly until: number; readonly why: string }
+  /** Close the order and ask the owner, in one item. `lead`: it is about the lead alone, so a lead that runs again answers it. */
+  | { readonly step: 'ask'; readonly why: string; readonly lead?: true };
+
+export const roundsStep = (facts: RoundsFacts): RoundsStep => {
+  if (facts.run === 'had') return { step: 'record' };
+  if (facts.run === 'unknown') return { step: 'wait', why: 'whether it already had rounds could not be read' };
+  if (!facts.may.start) return { step: 'cancel', why: facts.may.why };
+  if (facts.may.version !== facts.version) return { step: 'cancel', why: 'its plan has a newer version' };
+  if (!facts.sameConfig) return { step: 'cancel', why: 'the settings changed since it was decided' };
+  if (!facts.switchOn) return { step: 'wait', why: 'starting by itself is switched off' };
+  if (facts.lead === 'running') return { step: 'begin' };
+  switch (facts.lead.do) {
+    case 'resume':
+      return { step: 'resume' };
+    case 'wait':
+      return leadLater(facts.lead.why, facts.now);
+    case 'ask':
+      return { step: 'ask', why: facts.lead.why, lead: true };
+  }
+};
+
+/** What an answer makes of the order. A time that is over, or none, is looked at again after the usual wait, never at once. */
+export const afterBegin = (answer: RoundsAnswer, now: number): RoundsStep => {
+  switch (answer.said) {
+    case 'started':
+      return { step: 'record' };
+    case 'later':
+      return { step: 'later', until: Math.max(answer.until ?? 0, now + LOOK_AGAIN_MS), why: answer.why };
+    case 'unknown':
+      return { step: 'later', until: now + LOOK_AGAIN_MS, why: answer.why };
+    case 'needs-yes':
+    case 'refused':
+      return { step: 'ask', why: answer.why };
+  }
+};

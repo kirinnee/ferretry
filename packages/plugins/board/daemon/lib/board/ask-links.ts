@@ -103,6 +103,14 @@ export class TaskAskLinks implements TaskAskLinkSource {
     return wanted;
   }
 
+  /** How many open asks a task carries; `undefined` when they could not all be read, so nobody takes a partial read for none. */
+  async openOn(task: TaskId): Promise<number | undefined> {
+    const { mentions, complete } = await this.reads();
+    if (!complete) return undefined;
+    const open = mentions.filter(item => item.notice !== true && item.cardId === task);
+    return new Set(open.map(askKey)).size;
+  }
+
   /** The kept read of Asks, or a new one every derivation in flight shares. A read that failed is not kept. */
   private reads(): Promise<AskReads> {
     const generation = this.generation;

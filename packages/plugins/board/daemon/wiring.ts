@@ -21,11 +21,13 @@ import {
   type FocusTask,
   type OrphanedTasks,
   BoardQuerySchema,
+  type RoundsSwitchFile,
   type SweepFile,
   type AnswersFile,
 } from '../contract/index.ts';
 import { milliseconds } from '@ferretry/std';
 import type { z } from 'zod';
+import { isRoundsEntry } from './adapters/rounds-asks.ts';
 import { entryOfKey, AsksTaskAskReader, AsksOptIn, AsksThreads, isBoardKey } from './adapters/asks.ts';
 import { AnswerFeed, type FeedOutcome } from './adapters/answer-feed.ts';
 import { assembleTopics, type BoardTopics, topicAttached, topicsWiring } from './topics-wiring.ts';
@@ -106,6 +108,7 @@ export interface BoardDefs {
   readonly boards: StateFileDef<string, z.infer<typeof BoardFileSchema>>;
   readonly sweep: StateFileDef<string, SweepFile>;
   readonly answers: StateFileDef<string, AnswersFile>;
+  readonly roundsSwitch: StateFileDef<string, RoundsSwitchFile>;
   readonly config: ConfigFileDef<BoardConfig>;
 }
 
@@ -609,6 +612,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     // A spec's yes or a topic's word (E3'): its own entries, answered by its own service.
     const specAnswer = await specs.apply(entry, answer, committed);
     if (specAnswer !== undefined) return specAnswer;
+    if (isRoundsEntry(entry)) return 'applied';
     // Any other question under the board's key is not one it answers: nothing to apply.
     return refusal('that question is not one the board answers, so nothing was moved', 'final');
   };

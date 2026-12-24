@@ -22,6 +22,8 @@ import { BOARD_DB_WORKER_URL } from './adapters/store/lazy-db.ts';
 import { boardLaunchParts } from './launch-wiring.ts';
 import { BoardReferenceCatalog } from './adapters/reference-catalog.ts';
 import { boardAgendaContext } from './adapters/agenda-context.ts';
+import { RoundsAsks } from './adapters/rounds-asks.ts';
+import { RoundsSwitch } from './adapters/store/rounds-switch.ts';
 import { assemble, type BoardDefs, machineIdOf } from './wiring.ts';
 import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS, cardWaits } from './lib/board/index.ts';
 import { boardRoutes } from './routes/board.ts';
@@ -84,6 +86,7 @@ export default implementDaemon(manifest, {
       boards: stateOf('boards') as BoardDefs['boards'],
       sweep: stateOf('sweep') as BoardDefs['sweep'],
       answers: stateOf('answers') as BoardDefs['answers'],
+      roundsSwitch: stateOf('rounds-switch') as BoardDefs['roundsSwitch'],
       config: manifest.data.config[0] as unknown as ConfigFileDef<BoardConfig>,
     };
     // The planner is built after the world (it reads its store); a write before then has nothing to wake.
@@ -182,6 +185,16 @@ export default implementDaemon(manifest, {
         }),
         // Loops (the round runner, the watch timer) contributes the takers of the orders for work no single ferret holds.
         takers: () => ctx.hooks.contributions(WorkDispatch).map(contribution => contribution.item),
+        rounds: {
+          switched: new RoundsSwitch(kernel.state, defs.roundsSwitch, { warn: message => kernel.log.warn(message) }),
+          asks: new RoundsAsks(ctx.needs.asks),
+          questions: async task => await world.askLinks.openOn(task),
+          paused: login =>
+            ctx.uses.usage
+              .current()
+              ?.pauses()
+              .find(each => each.login === login)?.phrase,
+        },
         bin: 'fy',
       },
     );

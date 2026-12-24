@@ -58,6 +58,7 @@ import {
   TOPIC_TASKS_SLOT,
   TOPIC_HEALTH_SLOT,
   DECISION_ACTION_SLOT,
+  RoundsSwitchFileSchema,
 } from './contract/index.ts';
 
 // state/board/ (§9.2). A task is one file; a collection path holds one `*`.
@@ -72,6 +73,15 @@ const BOARDS = defineState({
   schema: BoardFileSchema,
 });
 const SWEEP = defineState({ name: 'sweep', path: 'sweep.json', store: 'json', format: 1, schema: SweepFileSchema });
+/** Since when rounds start by themselves: only a yes given after it does. */
+const ROUNDS_SWITCH = defineState({
+  name: 'rounds-switch',
+  path: 'rounds-switch.json',
+  store: 'json',
+  maxBytes: 1024,
+  format: 1,
+  schema: RoundsSwitchFileSchema,
+});
 /** How far the board has read Asks' answers (an answer committed while the board was off is owed). */
 const ANSWERS = defineState({
   name: 'answers',
@@ -1060,7 +1070,7 @@ export default definePlugin({
   },
 
   data: {
-    state: [CARDS, BOARDS, SWEEP, ANSWERS, GITHUB, PLANNING_SKILL],
+    state: [CARDS, BOARDS, SWEEP, ROUNDS_SWITCH, ANSWERS, GITHUB, PLANNING_SKILL],
     config: [BOARD_CONFIG],
     readModels: ['tasks', 'progress', 'lanes'],
     publishes: [CardMoved, BoardChanged],

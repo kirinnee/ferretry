@@ -15,6 +15,7 @@ import { WorkCardIdSchema, WorkKindSchema } from './work/kinds.ts';
 import { CARD_PHASES, CardPhaseSchema, CardStageSchema } from './work/phases.ts';
 import { TriageRecordSchema } from './work/triage.ts';
 import { RoundTripKeySchema, TRIPS_KEPT, WorkOwnerHoldSchema } from './work-round.ts';
+import { WorkSelfStartSchema } from './work-rounds.ts';
 import { NonNegativeIntegerSchema, PositiveIntegerSchema } from '@ferretry/std';
 
 /** The most bytes of a stored spec (Markdown). Every older version is a history event, not kept here. */
@@ -128,12 +129,20 @@ export type WorkProof = z.infer<typeof WorkProofSchema>;
 export const WorkOriginSchema = z.strictObject({ kind: z.enum(['mitigation', 'scoping']), of: WorkCardIdSchema });
 export type WorkOrigin = z.infer<typeof WorkOriginSchema>;
 
-/** What a dispatcher intent does: launch a helper, hand a unit's next step to its idle agent, hand a parent to its lead, or stop what a failed task still holds. */
-export const WorkIntentKindSchema = z.enum(['start', 'continue', 'lead', 'stop']);
+/** What a dispatcher intent does: launch a helper, hand a unit's next step to its idle agent, hand a parent to its lead, stop what a failed task still holds, or start its rounds. */
+export const WorkIntentKindSchema = z.enum(['start', 'continue', 'lead', 'stop', 'rounds']);
 export type WorkIntentKind = z.infer<typeof WorkIntentKindSchema>;
 
 /** The fact a refusal waits on: it is read as a wait that takes no place until THAT fact changes (or the config digest moves). */
-export const WorkRefusalCodeSchema = z.enum(['no-lead', 'no-folder', 'no-authority', 'start-refused']);
+export const WorkRefusalCodeSchema = z.enum([
+  'no-lead',
+  'no-folder',
+  'no-authority',
+  'start-refused',
+  'rounds-later',
+  'rounds-lead',
+  'rounds-ask',
+]);
 export type WorkRefusalCode = z.infer<typeof WorkRefusalCodeSchema>;
 
 /** How an intent ended. A terminal outcome is never reopened: the next intent has the next id. */
@@ -147,6 +156,8 @@ export const WorkIntentOutcomeSchema = z.discriminatedUnion('kind', [
     code: WorkRefusalCodeSchema,
     why: z.string().min(1),
     after: NonNegativeIntegerSchema,
+    /** When a `rounds-later` is looked at again. */
+    until: BoardInstantSchema.optional(),
   }),
 ]);
 export type WorkIntentOutcome = z.infer<typeof WorkIntentOutcomeSchema>;
@@ -162,6 +173,8 @@ export const WorkIntentSchema = z.strictObject({
   kind: WorkIntentKindSchema,
   key: z.string().min(1),
   ferret: z.string().min(1).optional(),
+  /** The version of the plan a `rounds` intent starts. */
+  version: PositiveIntegerSchema.optional(),
   /** The digest of the work config (the switch and the caps) the decision read: a moved digest cancels the intent. */
   config: z.string().min(1),
   attempt: NonNegativeIntegerSchema,
@@ -240,6 +253,7 @@ export const WorkBlockSchema = z
      * including evicted keys. Written only by the round outcome.
      */
     roundTrips: z.array(RoundTripKeySchema).max(TRIPS_KEPT).optional(),
+    selfStart: WorkSelfStartSchema.optional(),
     intent: WorkIntentSchema.optional(),
   })
   .superRefine((work, context) => {

@@ -19,7 +19,7 @@ import {
 
 const NOW = Date.parse('2026-12-20T10:00:00.000Z');
 const CONFIG = 'cfg-a';
-const intent = (kind: WorkIntent['kind'], over: Partial<WorkIntent> = {}): WorkIntent => ({
+const intent = (kind: Exclude<WorkIntent['kind'], 'rounds'>, over: Partial<WorkIntent> = {}): WorkIntent => ({
   id: 1,
   kind,
   key: keyOf(kind, 'F2', 1),
