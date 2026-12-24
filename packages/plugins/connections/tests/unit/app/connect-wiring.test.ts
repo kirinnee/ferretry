@@ -86,8 +86,12 @@ function connectWith(
   const listeners: Array<(signal: ConnectionSignal) => void> = [];
   const caches: Array<{ clearDaemon(daemonId: string): void }> = [];
   const timers: Array<{ readonly delayMs: number; readonly run: () => void }> = [];
+  const opened: string[] = [];
   const ports = {
-    openSocket,
+    openSocket: (url: string) => {
+      opened.push(url);
+      return openSocket(url);
+    },
     after: (delayMs: number, run: () => void) => void timers.push({ delayMs, run }),
     now: () => 0,
     daemons: {
@@ -114,6 +118,8 @@ function connectWith(
     connect,
     timers,
     caches,
+    /** Every address dialled, in order. */
+    opened,
     signal: (signal: ConnectionSignal) => {
       for (const listener of listeners) listener(signal);
     },
@@ -532,6 +538,49 @@ describe('a reconnecting machine and its outage sheet', () => {
     expect(wired.connect.health.state(DAEMON).kind).toBe('reconnecting');
   });
 
+  test('while the machine is away a new walk waits for the loop, which “online” sets off', async () => {
+    const preferences = new CarrierPreferenceStore();
+    preferences.set(DAEMON, 'auto');
+    const list = storedList([DIRECT]);
+    const wired = connectWith(list, undefined, preferences);
+    const closed: number[] = [];
+    const dial = (): void =>
+      run(() => {
+        wired.connect.router.dial(list.get(DAEMON) as PairedDaemon)({
+          onBinary: () => undefined,
+          onText: () => undefined,
+          onClose: code => closed.push(code),
+        });
+      });
+    dial();
+    await settle();
+    expect([wired.opened.length, closed.length]).toEqual([1, 1]);
+
+    dial();
+    await settle();
+    expect([wired.opened.length, closed.length]).toEqual([1, 1]);
+
+    wired.signal('online');
+    await settle();
+    expect([wired.opened.length, closed.length]).toEqual([2, 2]);
+  });
+
+  test('a preference changed while the machine is away is tried at once, not at the next retry', async () => {
+    const preferences = new CarrierPreferenceStore();
+    preferences.reset(DAEMON);
+    const wired = connectWith(storedList([DIRECT]), undefined, preferences);
+    const { fake, unmount } = await held(wired, {});
+    wired.connect.health.outage(DAEMON, OUTAGE);
+    const before = carrierReads(fake.calls);
+
+    preferences.set(DAEMON, 'auto');
+    await settle();
+
+    expect(carrierReads(fake.calls)).toBe(before + 1);
+    expect(wired.connect.health.state(DAEMON)).toEqual({ kind: 'connected' });
+    unmount();
+  });
+
   test('an unpaired machine is no longer reconnecting', async () => {
     const wired = connectWith(storedList([DIRECT]));
     wired.connect.health.outage(DAEMON, OUTAGE);
@@ -545,7 +594,13 @@ describe('a reconnecting machine and its outage sheet', () => {
   test('S-0145 the Connection panel shows one machine’s outage while it is reconnecting, and not before', async () => {
     const wired = connectWith(storedList([DIRECT]));
     const fake = fakeClient({ 'GET /v1/carriers': { carriers: [DIRECT] } });
-    const Panel = buildConnectionsApp({ manifest, client: fake.client }, undefined, undefined, {
+    const again: string[] = [];
+    const measured = {
+      choice: () => undefined,
+      subscribe: () => () => undefined,
+      dialAgain: (daemonId: string) => void again.push(daemonId),
+    };
+    const Panel = buildConnectionsApp({ manifest, client: fake.client }, measured, undefined, {
       webrtc: undefined,
       tunnelSwitch: wired.connect.tunnelSwitch,
       health: wired.connect.health,
@@ -565,6 +620,8 @@ describe('a reconnecting machine and its outage sheet', () => {
     const retry = drawn.root.findByProps({ 'data-connection-retry': '' });
     run(() => retry.props.onClick());
     expect(wired.connect.health.state(DAEMON)).toMatchObject({ kind: 'reconnecting', attempt: 1 });
+    // What a carrier answered before the press is not believed after it.
+    expect(again).toEqual([DAEMON]);
     expect(JSON.stringify(drawn.toJSON())).toContain('1 automatic attempt');
 
     run(() => wired.connect.health.answered(DAEMON));

@@ -235,6 +235,38 @@ describe('RestartService.restart', () => {
   });
 });
 
+describe('RestartService.restart, asked twice at once', () => {
+  it('should run one request id once, also while its first run is still going', async () => {
+    const w = world([idle('a')]);
+    const service = make(w);
+    const [one, two] = await Promise.all([
+      service.restart({ scope: 'ids', ids: ['a'] }, PERSON_ORIGIN, 'r-1'),
+      service.restart({ scope: 'ids', ids: ['a'] }, PERSON_ORIGIN, 'r-1'),
+    ]);
+    should(two).equal(one);
+    should(w.restarted).eql(['a']);
+  });
+
+  it('should run a request id again when its first run failed', async () => {
+    const w = world([idle('a')]);
+    const { subjects } = w;
+    let down = true;
+    Object.defineProperty(w, 'subjects', {
+      get: () => {
+        if (down) throw new Error('the list can not be read');
+        return subjects;
+      },
+    });
+    const service = make(w);
+    await should(service.restart({ scope: 'ids', ids: ['a'] }, PERSON_ORIGIN, 'r-1')).be.rejectedWith(
+      /can not be read/u,
+    );
+    down = false;
+    should((await service.restart({ scope: 'ids', ids: ['a'] }, PERSON_ORIGIN, 'r-1')).restarted).eql([{ id: 'a' }]);
+    should(w.restarted).eql(['a']);
+  });
+});
+
 describe('RestartService.status and cancel', () => {
   it('should list outdated running ferrets and the queue, skipping unreadable ones', async () => {
     const w = world([idle('a', 'Wren'), idle('throws'), stopped('d')], { a: REASON, d: REASON });

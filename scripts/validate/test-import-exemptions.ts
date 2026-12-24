@@ -75,6 +75,14 @@ const ROWS: readonly Row[] = [
     inside(edge) === 'tests/unit/daemon/tail-channel-link-key.test.ts' &&
     toPkg.name === '@ferretry/plugin-claude-code' &&
     resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'tail/index.ts'),
+  // One launch test asks the real rules source, so the pane and the rules a ferret is told cannot read different switches.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/core-ferrets' &&
+    inside(edge) === 'tests/unit/daemon/ferrets/launch-login-env.test.ts' &&
+    toPkg.name === '@ferretry/plugin-runtimes' &&
+    to === 'daemon' &&
+    resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'daemon/lib/own-rules.ts'),
   // Warden proof limits-10: one scenario file composes MCP's real launch parts and its real sign-in request reconciler, because a
   // contract fake cannot prove that a missing token never blocks a start and raises exactly one request. Two exact files, no glob.
   ({ edge, from, to, toPkg }) =>
@@ -291,6 +299,7 @@ const ROWS: readonly Row[] = [
     inside(edge) === 'tests/unit/app/closing-rows-real-pages.test.tsx' &&
     [
       '@ferretry/plugin-layouts',
+      '@ferretry/plugin-lessons',
       '@ferretry/plugin-shells',
       '@ferretry/plugin-voice',
       '@ferretry/plugin-warden',

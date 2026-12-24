@@ -36,6 +36,7 @@ import {
   heldItemWhy,
   refusedAnswerWords,
   watchClosedWords,
+  watchEndedWithTaskWords,
   watchItemContext,
   watchItemTitle,
   watchItemWhy,
@@ -262,6 +263,17 @@ export class OwnerItems {
             : now.approval === 'approved'
               ? 'approved'
               : 'superseded';
+        // A watch that ended with its task says why on the item and tells NOBODY: every message costs a ferret a turn, and the task is over.
+        if (now !== undefined && now.state === 'stopped') {
+          const stage = (await this.deps.board.hold(card.task))?.stage;
+          if (stage === 'dropped' || stage === 'done' || stage === 'superseded')
+            return await this.close(
+              asks,
+              row,
+              { reason: 'withdrawn', note: watchEndedWithTaskWords(stage) },
+              'closed-watch',
+            );
+        }
         // One message per event. A stop already told the LEAD (unless the lead stopped it), so a rejected or ended watch tells only a
         // creator who is neither the lead nor the owner; the other two endings tell the lead and that creator.
         if (now !== undefined) {

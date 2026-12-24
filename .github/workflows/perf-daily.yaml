@@ -1,0 +1,139 @@
+name: Speed check (daily)
+
+# THE SPEED CHECKS, ONCE A DAY. Every speed or size budget (bunfig.perf.toml, `scripts/ci/test.sh perf`) runs here, in six parts, and a
+# push to `rebuild/5.0-after` measures at most once in 24 hours (docs/standards/ci-cd, "The daily speed check"). They used to be the
+# `perf` job of int-after.yaml and ran red for days unseen: a landing proved by a train skips that workflow's jobs, the dispatched nights
+# were cancelled at their cap, and nobody took a cancel for red. Decided by the lead: an own workflow, the speed part LEAVES
+# the after-merge run, RED IS RED, an UNFINISHED run (cancelled, timed out, a part missing) is red too, and ONE issue carries it.
+#
+# WHEN IT MEASURES. A `push` measures UNLESS another run of this workflow on this branch started in the last 24 h (FY_PERF_DAILY_HOURS)
+# and is still going or FINISHED measuring (every part measured: ended success, or failure in its "Run the perf tier" step). A red finished
+# run holds the day on purpose: a `workflow_dispatch` ALWAYS measures (its gate has its own concurrency group, so a push never replaces it),
+# and is how a fix is proved. An unfinished run (a part cancelled, timed out, missing, or broken in checkout/Nix/the runner) holds nothing. A skipped push says
+# "measured by run <id> (started <time>)" and is green. There is NO `schedule`: GitHub fires it only from the DEFAULT branch and this
+# file is not on `main`. The logic is scripts/ci/perf-daily.sh (`gate`, `verdict`, and `watch` for a timer on a computer outside GitHub).
+#
+# WHAT A RED DAY DOES. `verdict` (always) opens or comments on ONE issue "Daily speed check red" (label `speed-red`) assigned to the named
+# owner (FY_PERF_DAILY_OWNER, set once below) with the failing files and their numbers, and closes every open one of that title on a green
+# day. Only a run on rebuild/5.0-after touches it: on any other branch the verdict only prints, unless FY_PERF_DAILY_ISSUE_TITLE names an
+# issue of its own (a probe). `issues: write` is on that job alone. Nothing here can write code, publish or read a secret: `contents: read`
+# everywhere else. `watch` (a timer outside GitHub) is not run by anything yet.
+env:
+  FY_PERF_DAILY_OWNER: kirinnee
+
+on:
+  push:
+    branches: [rebuild/5.0-after]
+  workflow_dispatch:
+
+jobs:
+  # Cheap: decides whether the six parts run. The gate jobs of two pushes never overlap (their own group per event, never cancelled), so the
+  # second one always sees the first one's run. The event is in the group so a push waiting behind a push can never replace a dispatch
+  # (GitHub keeps ONE waiting job per group): a dispatch always measures.
+  gate:
+    name: Gate
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    concurrency:
+      group: ${{ github.workflow }}-gate-${{ github.event_name }}-${{ github.ref }}
+      cancel-in-progress: false
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+      covered_by: ${{ steps.gate.outputs.covered_by }}
+      covered_at: ${{ steps.gate.outputs.covered_at }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - id: gate
+        run: ./scripts/ci/perf-daily.sh gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  # THE SPEED CHECKS, as a MATRIX OF PARTS (`matrix.parts` jobs, each a quiet 4x8 with two processes): ONE job over all 146 files never
+  # finished - 25 minutes of test time (11-14 min on two processes) plus the second run of the ~12 files that fail, one by one, ~80 s each,
+  # against a 20-minute cap: four dispatched runs in a row were cancelled with the files still going and nothing in the log said which
+  # (docs/standards/ci-cd, "Why the performance tier is parts"). Each part is the files of `scripts/ci/perf-split.ts part <i>/<n>`
+  # (longest-first by config/perf-seconds.tsv, every file exactly once across the parts; a part that cannot be computed fails and never runs
+  # the whole tier or nothing), is bounded in itself, and says what it is doing as it does it:
+  #   - every file prints "▶ ... file i/n: <path>" before and "■ ... exit <code> in <s> s" after, to the job log, live (perf-run-files.sh);
+  #   - a file has a hard wall cap (`FY_PERF_FILE_SECONDS`) and a silent one is killed after `FY_TEST_STALL_SECONDS`: the kill NAMES the file and the share goes on;
+  #   - the second run of the failing files has a time budget (`FY_PERF_RERUN_SECONDS`): a file it has no time for stays failed and is named;
+  #   - `timeout-minutes` is only the last backstop. It is 15, not raised: a part ends in well under 10 minutes (measured on the test servers: 2.7 to 6 min, see docs/standards/ci-cd).
+  # A failing file is re-run ONCE (scripts/ci/perf-tier.sh) and fails its part only if it fails again; `verdict` reads the result of the
+  # whole matrix (any part red = red). Each part uploads `perf-results-<part>`. `matrix.parts` and the `matrix.part` list are one fact: scripts/ci/perf-split.test.ts fails when they differ.
+  speed:
+    name: Speed Tests (${{ matrix.part }}/${{ matrix.parts }})
+    needs: gate
+    if: ${{ needs.gate.outputs.run == 'true' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
+        # How many parts there are: the one number every part divides the files by (perf-split.test.ts: it is the length of `part`).
+        parts: [6]
+    runs-on:
+      [
+        nscloud-ubuntu-24.04-amd64-4x8-with-cache,
+        nscloud-cache-tag-ferretry-nix,
+        nscloud-cache-size-10gb,
+        nscloud-cache-allow-commit-from-main,
+      ]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-nix
+      - name: Choose where the test homes live
+        run: ./scripts/ci/test-tmp-base.sh
+      - name: Run the perf tier (part ${{ matrix.part }}/${{ matrix.parts }})
+        env:
+          FY_CI_PERF_PARALLEL: '2'
+          FY_PERF_PART: ${{ matrix.part }}/${{ matrix.parts }}
+          FY_PERF_FILE_SECONDS: '360'
+          FY_PERF_RERUN_SECONDS: '360'
+        run: ./scripts/ci/in-devshell.sh ./scripts/ci/test.sh perf
+      - name: Upload perf results
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: perf-results-${{ matrix.part }}
+          path: coverage/perf/
+          if-no-files-found: warn
+
+  # A red day must reach a person: this reads every part, turns a cancel, a timeout, a part that broke before measuring or a missing part
+  # into red, and files the issue. `issues: write` is on THIS job only. Always runs, so a gate that failed is judged too. No concurrency
+  # group: a group would let a newer push's skipped verdict replace this one while it waits. A dispatch always measures, so two verdicts can
+  # both be red together; the script opens the issue once (it lists again before a second create) and a green day closes every open one.
+  verdict:
+    name: Verdict
+    needs: [gate, speed]
+    if: ${{ always() }}
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Download every part's results
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: perf-results-*
+          path: results
+      - name: Judge the day, file or close the issue
+        run: ./scripts/ci/perf-daily.sh verdict results "${{ needs.gate.result }}" "${{ needs.gate.outputs.run }}" "${{ needs.speed.result }}" "${{ needs.gate.outputs.covered_by }}" "${{ needs.gate.outputs.covered_at }}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

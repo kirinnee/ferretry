@@ -129,7 +129,7 @@ export const boardTask = (given: Omit<Partial<Task>, 'laneId'> & { readonly lane
     brief: '',
     howToTest: '',
     owner: 'lead',
-    assignee: null,
+    assignee,
     parent: null,
     dependsOn: [],
     blocked: null,
