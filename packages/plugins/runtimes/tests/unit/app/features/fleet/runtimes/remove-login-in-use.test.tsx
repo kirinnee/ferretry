@@ -1,3 +1,4 @@
+import { STEP_UP_REQUIRED_CODE } from '@ferretry/core-gate/contract';
 import { LoginListSchema } from '@ferretry/plugin-logins/contract';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { RemoveLoginInUse } from '../../../../../../app/features/fleet/runtimes/remove-login-in-use.tsx';
@@ -309,11 +310,13 @@ describe('removing a login a runtime still uses', () => {
       routes: {
         [APPLY]: () => {
           asked += 1;
-          throw Object.assign(new Error('No.'), {
-            status: 403,
-            code: 'grant_step_up_required',
-            message: 'Waiting for your confirmation. Try again and confirm with your passkey.',
-          });
+          if (asked > 1) return REMOVED;
+          throw Object.assign(
+            new Error(
+              'to remove this login and move its runtimes from this device, confirm with a passkey: it changes settings that need your OK, and one passkey covers all of it',
+            ),
+            { status: 403, code: STEP_UP_REQUIRED_CODE },
+          );
         },
       },
     });
@@ -321,12 +324,17 @@ describe('removing a login a runtime still uses', () => {
     await click(view.view.container, '[data-login-remove-check]');
     await click(view.view.container, '[data-change-submit]');
     expect(view.events).toEqual([]);
-    expect(view.view.container.querySelector('[data-change-refusal]')).not.toBeNull();
+    expect(view.view.container.querySelector('[data-change-refusal]')?.textContent).toBe(
+      'Nothing was changed, because it was not confirmed with a passkey.',
+    );
     expect(view.view.container.querySelector('[data-change-submit]')).not.toBeNull();
     expect(view.view.container.querySelector('[data-change-submit]')?.hasAttribute('disabled')).toBe(false);
     expect(said(view.view)).not.toContain('The login is gone');
+    // The second press applies the SAME staged change (one stage, the same apply route twice) and now it lands, once.
     await click(view.view.container, '[data-change-submit]');
     expect(asked).toBe(2);
+    expect(view.calls.filter(call => call.route === PROPOSE)).toHaveLength(1);
+    expect(view.events).toEqual(['removed']);
   });
 
   it('held after the runtimes were changed: says they moved, that the login waits, and is not "removed"', async () => {
