@@ -2825,7 +2825,7 @@ async function s28f(rig: Rig, w: World): Promise<void> {
           } else {
             tally.fileTested += 1;
             const name = `fileA-${String(n).padStart(2, '0')}.txt`;
-            const path = join(m.work, name);
+            const path = join(m.parent, name);
             writeFileSync(path, `made up file ${name}\n`);
             await typeIn(ta, human);
             await input.setInputFiles(path).catch(() => undefined);
@@ -10472,7 +10472,7 @@ async function s99(rig: Rig, w: World): Promise<void> {
         chunk('IDAT', deflateSync(raw)),
         chunk('IEND', Buffer.alloc(0)),
       ]);
-      const picPath = join(m.work, 'walk-picture.png');
+      const picPath = join(m.parent, 'walk-picture.png');
       writeFileSync(picPath, png);
       const b64 = png.toString('base64');
       // the chat: a ferret whose answer holds an inline fy-render image, and an owner message with an attached picture
