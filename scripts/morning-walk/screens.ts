@@ -8335,26 +8335,28 @@ async function s73(rig: Rig, w: World): Promise<void> {
           say('agenda after the press', open.text);
           return;
         }
-        // a task that MOVES while the item is open, on the cards tab
-        const cardsTab = p.page.getByRole('tab', { name: /^(Tasks|Cards)/u }).first();
-        await cardsTab.click({ timeout: 3000 }).catch(() => undefined);
-        await sleep(1500);
-        await run([
-          'task',
-          'progress',
-          id,
-          '--now',
-          wd === '390' ? 'drawing the made-up button' : 'wiring the made-up button',
-          '--done',
-          'spec written',
-          '--next',
-          'try it',
-        ]);
-        if (wd === '390')
-          await run(['task', 'stage', id, 'parked', '--reason', 'walk: the task moves while the item is open']);
-        await sleep(6000);
-        say(`[${p.tag}] cards tab after the task moved`, await bodyText(p));
-        await shot('3a-task-moved-while-open');
+        if (process.env.MW_S73_APPROVE !== '1') {
+          // a task that MOVES while the item is open, on the cards tab
+          const cardsTab = p.page.getByRole('tab', { name: /^(Tasks|Cards)/u }).first();
+          await cardsTab.click({ timeout: 3000 }).catch(() => undefined);
+          await sleep(1500);
+          await run([
+            'task',
+            'progress',
+            id,
+            '--now',
+            wd === '390' ? 'drawing the made-up button' : 'wiring the made-up button',
+            '--done',
+            'spec written',
+            '--next',
+            'try it',
+          ]);
+          if (wd === '390')
+            await run(['task', 'stage', id, 'parked', '--reason', 'walk: the task moves while the item is open']);
+          await sleep(6000);
+          say(`[${p.tag}] cards tab after the task moved`, await bodyText(p));
+          await shot('3a-task-moved-while-open');
+        }
         // a newer version while it is open (once per width, the phone first)
         const t = p.page.getByRole('tab', { name: /^Spec/u }).first();
         await t.click({ timeout: 3000 }).catch(() => undefined);
