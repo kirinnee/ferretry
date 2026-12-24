@@ -23,6 +23,8 @@ const DIR = process.env.RIG_DIR ?? '/tmp/money-rig';
   const log = (...words: unknown[]): void => console.log(new Date().toISOString().slice(11, 19), ...words);
   const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
+  // The app is built first, with the ordinary PATH (the daemon's PATH is the fake model's).
+  const built = await buildSite();
   const w = await moneyDaemon();
   const ok = async (method: string, path: string, body?: unknown) => {
     const answer = await w.call(method, path, body);
@@ -94,7 +96,7 @@ const DIR = process.env.RIG_DIR ?? '/tmp/money-rig';
   log('task', task, 'lead', TALK_FERRET, 'builder', builder);
 
   // The app and a paired Chrome with a virtual passkey.
-  const site = serveSite((await buildSite()).files);
+  const site = serveSite(built.files);
   const siteOrigin = `http://127.0.0.1:${site.server.port}`;
   const minted = await w.call('POST', '/v1/pair/code', {});
   const body = minted.json() as { code: string; pairUrl?: string };
