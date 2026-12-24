@@ -68,6 +68,7 @@ describe('a lead that was away is told once', () => {
     const r = await timerRig();
     await r.start('F1', spec({ everySec: 60 }), true);
     await awayFor(r, 3);
+    r.script(() => ({ startedAtMs: r.time.clock.nowMs(), observation: quiet(r.time.clock) }));
     r.time.advance(15_000);
     await r.fire();
     expect(owedCount(r)).toBe(3);
@@ -78,7 +79,17 @@ describe('a lead that was away is told once', () => {
 
   test('a different finding in between is told on its own', async () => {
     const r = await timerRig();
-    await r.start('F1', spec({ everySec: 60 }), true);
+    await r.start(
+      'F1',
+      spec({
+        everySec: 60,
+        rules: [
+          { kind: 'contains', text: 'ERROR' },
+          { kind: 'contains', text: 'FATAL' },
+        ],
+      }),
+      true,
+    );
     r.failWake();
     finds(r, 'ERROR boom');
     for (let i = 0; i < 2; i += 1) {
@@ -116,7 +127,7 @@ describe('a lead that was away is told once', () => {
     await r.fire();
     expect(r.woke).toHaveLength(2);
     expect(r.woke[1]?.sendId).toBe(newest.send_id);
-    expect(owedCount(r)).toBe(0);
+    expect(r.db.rows('SELECT task, tick_at, send_id FROM unsent_wakes')).toEqual([]);
   });
 
   test('a watch that is stopped by a later wake of the same list sends nothing of what it owed', async () => {
