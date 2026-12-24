@@ -332,10 +332,17 @@ export function buildConnectionsApp(
     const tunnel = daemonId === undefined ? undefined : switches[daemonId];
     const coming =
       tunnel?.kind === 'known' && (tunnel.view.state === 'provisioning' || tunnel.view.state === 'connecting');
-    // Nothing tells a page that a tunnel came up or gave up, so it is asked for as long as it is on its way and on screen.
+    const up = tunnel?.kind === 'known' && tunnel.view.state === 'up';
+    const onRelay = heard?.ok === true && heard.method.kind === 'relay';
+    const onTunnel = heard?.ok === true && heard.method.kind === 'tunnel';
+    const moves = onRelay && walksTunnel(setting);
+    // On the relay although the tunnel was up at the last answer: it may have been switched off at the machine since.
+    const doubted = up && moves;
+    // Nothing tells a page that a tunnel came up, gave up or was switched off, so it is asked for while that is open and on screen.
     useEffect(() => {
-      if (!coming || daemonId === undefined || tunnelSwitch === undefined) return;
-      let asked = 0;
+      if (!(coming || doubted) || daemonId === undefined || tunnelSwitch === undefined) return;
+      if (doubted) void tunnelSwitch.refresh({ daemonId });
+      let asked = doubted ? TUNNEL_QUICK_ASKS : 0;
       let timer: ReturnType<typeof setTimeout>;
       const askLater = (): void => {
         asked += 1;
@@ -350,14 +357,10 @@ export function buildConnectionsApp(
         drawn = false;
         clearTimeout(timer);
       };
-    }, [coming]);
+    }, [coming, doubted]);
     // The page's first winner carries it until it reloads, so a tunnel that comes up later is walked to once, by itself.
-    const onRelay = heard?.ok === true && heard.method.kind === 'relay';
-    const up = tunnel?.kind === 'known' && tunnel.view.state === 'up';
     const seenDown = useRef(false);
     const [cameUp, setCameUp] = useState(false);
-    const onTunnel = heard?.ok === true && heard.method.kind === 'tunnel';
-    const moves = onRelay && walksTunnel(setting);
     useEffect(() => {
       if (tunnel?.kind !== 'known' || daemonId === undefined) return;
       if (!up) seenDown.current = true;

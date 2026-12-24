@@ -218,6 +218,9 @@ export interface TypeOptions {
   readonly protect?: (where: { readonly origins: readonly string[] }) => void;
 }
 
+/** The title of the card of a paste: the card says by it that nothing is typed, so the words and the buttons the owner is told of follow it. */
+export const PASTE_TITLE = 'Wants to paste a secure copy';
+
 /** The card the owner answers. The daemon words the title and ask; the agent's prompt rides as `prompt` only. */
 export interface InputCard {
   readonly requestId: string;

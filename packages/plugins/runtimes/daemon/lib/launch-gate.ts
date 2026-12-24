@@ -1,8 +1,8 @@
 /**
- * What a runtime's login does to a Claude launch, answered to Ferrets through the hooks it offers: its compaction
+ * What a runtime's login does to a launch, answered to Ferrets through the hooks it offers: its compaction
  * trigger, and for a key of another company the names of that company's models (`launch-model.ts`), as plain launch
  * variables. A project's `.claude` env still wins over both, as it did in v4 before 4.291.9 (owner ruling, !A500): nothing
- * here reads a folder's settings or refuses a start over one (docs/secrets.md).
+ * here reads a folder's settings or refuses a start over one (docs/secrets.md). A Codex launch gets the compaction trigger alone.
  *
  * ONE checked snapshot per launch. A start, a restart, a revive, a move and an adoption all launch through Ferrets' one
  * `launchAttempt`, which is preceded by `start.decide`:
@@ -15,7 +15,9 @@
  * FAIL CLOSED. Facts that cannot be read refuse the start of a Claude ferret that names a runtime. The parts source is
  * REQUIRED (`LaunchPartSource.required`): if it has no checked snapshot for a launch it throws a
  * {@link LaunchPartsRefusal}, and Ferrets refuses the launch with nothing started instead of skipping the source. A
- * runtime that is not published and a harness or ferret that names no runtime contribute nothing, deliberately.
+ * runtime that is not published and a ferret that names no runtime contribute only the ferret's own trigger, judged by what its
+ * model's name states. A CODEX launch that names no size is never refused here: facts that cannot be read, or not in
+ * {@link CODEX_FACTS_MS}, leave out the login's default, no more.
  *
  * ONE exception: a login that sends Claude Code to another company, whose runtime is not published. Told no model, Claude Code
  * would ask that company for a Claude one, so the start is refused and a publish is asked for, which the next try finds done.
@@ -30,10 +32,17 @@ import {
   type StartDecideInput,
 } from '@ferretry/core-ferrets/contract';
 import type { HookDecision } from '@ferretry/kernel/contract';
-import { type HarnessKind, kindOrUndefined } from './harness-kind.ts';
+import { deadlineIn, raceDeadline } from '@ferretry/std';
+import { type HarnessKind, kindOrUndefined, limitsCompactAtOf } from './harness-kind.ts';
 import { CLAUDE_MODEL, resumedModel } from './launch-model.ts';
 import { FleetManifestUnreadableError } from './manifest-reading.ts';
-import { launchCompactAt, launchContextWindow, type ModelWindows } from './launch-compact-at.ts';
+import {
+  codexCompactAt,
+  launchCompactAt,
+  launchContextWindow,
+  type ModelWindows,
+  resolveLaunchCompactAt,
+} from './launch-compact-at.ts';
 
 /** What the launch gate needs of one published runtime. */
 interface RuntimeLaunchFacts {
@@ -74,6 +83,18 @@ export const factsByFormerName = (
 
 const CLAUDE_CODE = 'claude-code';
 
+/** Codex: it limits a size that is too large itself, so its launch needs no published facts to be given one. */
+const limitsCompactAt = (harness: string): boolean => {
+  const kind = kindOrUndefined(harness);
+  return kind !== undefined && limitsCompactAtOf(kind);
+};
+
+/**
+ * How long a Codex launch waits for its login's default size. The read waits for a publish in flight, and a hook that has not
+ * answered in ten seconds refuses the start: Codex has nothing else to read here, so it starts without the default long before.
+ */
+const CODEX_FACTS_MS = 3_000;
+
 /** No window is declared anywhere: an unstated window is UNKNOWN, and only the compact-at floor is checked. */
 const NO_WINDOWS: ModelWindows = { models: [] };
 
@@ -82,6 +103,9 @@ interface CheckedLaunch {
   readonly runtime: string;
   readonly facts: RuntimeLaunchFacts | undefined;
 }
+
+const compactPart = (at: number | undefined): readonly LaunchPart[] =>
+  at === undefined ? [] : [{ kind: 'compact', at }];
 
 export class LaunchGate {
   readonly #checked = new Map<string, CheckedLaunch>();
@@ -96,6 +120,10 @@ export class LaunchGate {
       readonly organizationType?: (login: string) => Promise<string | undefined>;
       /** The model a ferret last ran on, as its harness reported it: what a resumed conversation stays on. Absent or failing: not known. */
       readonly lastModel?: (ferret: StartDecideInput['ferret']) => Promise<string | undefined>;
+      /** One line for the daemon's log. Absent: nothing is said. */
+      readonly warn?: (message: string) => void;
+      /** How long a Codex launch waits for its login's default ({@link CODEX_FACTS_MS}); a seam for tests. */
+      readonly codexFactsMs?: number;
       /** What a launch does about a runtime nothing is published for. Absent: it starts with no facts. */
       readonly unpublished?: {
         /** Whether this login sends Claude Code to another company, so that it must be told which model to ask for. */
@@ -122,6 +150,10 @@ export class LaunchGate {
           : checkCompactAt(explicitCompactAt, launchContextWindow(input.harness, input.model, NO_WINDOWS));
       return refusal === undefined ? { allow: true } : { allow: false, reason: refusal };
     }
+    if (limitsCompactAt(input.harness) && explicitCompactAt === undefined) {
+      this.#checked.set(input.ferret, { runtime: input.runtime, facts: await this.#codexFacts(input) });
+      return { allow: true };
+    }
     if (input.harness !== CLAUDE_CODE && explicitCompactAt === undefined) return { allow: true };
     let facts: RuntimeLaunchFacts | undefined;
     try {
@@ -145,6 +177,7 @@ export class LaunchGate {
       );
       if (refusal !== undefined) return { allow: false, reason: refusal };
     }
+    if (limitsCompactAt(input.harness)) this.#checked.set(input.ferret, { runtime: input.runtime, facts });
     if (input.harness !== CLAUDE_CODE) return { allow: true };
     // A row of ANOTHER tool holds no name for this one (its login ran Codex until Claude Code came): the same as no row.
     if (facts?.kind !== kindOrUndefined(input.harness) && (await this.#wouldGuess(input.login))) {
@@ -181,11 +214,65 @@ export class LaunchGate {
     return model === undefined ? {} : { [CLAUDE_MODEL]: model };
   }
 
+  /** What is published for a Codex launch that names no size, or nothing when it cannot be read in time: that is only said. */
+  async #codexFacts(input: StartDecideInput): Promise<RuntimeLaunchFacts | undefined> {
+    const read = await raceDeadline<RuntimeLaunchFacts | undefined | 'unread'>(
+      this.deps.source.facts(input.runtime as string),
+      deadlineIn(this.deps.codexFactsMs ?? CODEX_FACTS_MS),
+      'unread',
+    ).catch(() => 'unread' as const);
+    if (read !== 'unread') return read;
+    this.deps.warn?.(
+      `runtime ${String(input.runtime)}: what is published for it could not be read in time, so ferret ${input.ferret} starts without its login's compactAt, if it has one`,
+    );
+    return undefined;
+  }
+
+  /** A Codex launch's trigger: the ferret's own, else the default of the login that was checked for it. */
+  #codexParts(spec: Parameters<LaunchPartSource['parts']>[0]): readonly LaunchPart[] {
+    const checked = this.#checked.get(spec.ferret);
+    this.#checked.delete(spec.ferret);
+    const facts =
+      checked?.runtime === spec.runtime && checked?.facts?.kind === kindOrUndefined(spec.harness)
+        ? checked?.facts
+        : undefined;
+    const at = codexCompactAt({
+      own: spec.compactAt,
+      accountDefault: facts?.compactAt,
+      window: launchContextWindow(spec.harness, spec.model, facts?.windows ?? NO_WINDOWS),
+    });
+    this.#sayUnusedDefault(spec, facts, at);
+    return compactPart(at);
+  }
+
+  /** The login's default a launch could not use is said here; the ferret's own size is said by Ferrets, at the ferret. */
+  #sayUnusedDefault(
+    spec: Parameters<LaunchPartSource['parts']>[0],
+    facts: RuntimeLaunchFacts | undefined,
+    at: number | undefined,
+  ): void {
+    if (spec.compactAt !== undefined || facts?.compactAt === undefined || at === facts.compactAt) return;
+    this.deps.warn?.(
+      `runtime ${String(spec.runtime)}: its compactAt ${String(facts.compactAt)} was not used for ferret ${spec.ferret}: the window of its model is smaller or not known`,
+    );
+  }
+
   /** The `launch.parts` source: the checked login's compaction trigger, from the snapshot. */
   readonly parts: LaunchPartSource = {
     required: true,
     parts: async (spec): Promise<readonly LaunchPart[]> => {
-      if (spec.harness !== CLAUDE_CODE || spec.runtime === undefined) return [];
+      if (limitsCompactAt(spec.harness)) return this.#codexParts(spec);
+      if (spec.harness !== CLAUDE_CODE) return [];
+      // Nothing is published for it: the ferret's own size, when its model's name states the window (`[1m]`).
+      const unpublished = () =>
+        compactPart(
+          resolveLaunchCompactAt({
+            own: spec.compactAt,
+            accountDefault: undefined,
+            window: launchContextWindow(spec.harness, spec.model, NO_WINDOWS),
+          }),
+        );
+      if (spec.runtime === undefined) return unpublished();
       const checked = this.#checked.get(spec.ferret);
       this.#checked.delete(spec.ferret);
       if (checked === undefined || checked.runtime !== spec.runtime)
@@ -193,7 +280,7 @@ export class LaunchGate {
           `the login settings of runtime ${spec.runtime} were not checked for this launch, so the ferret was not started`,
         );
       const facts = checked.facts;
-      if (facts === undefined || facts.kind !== kindOrUndefined(spec.harness)) return [];
+      if (facts === undefined || facts.kind !== kindOrUndefined(spec.harness)) return unpublished();
       // v4's `resolveCompactAt`: the ferret's own value over the login's default, and nothing the model cannot honour; on Auto a
       // model known to hold 1M gets 1M (Claude's 400k screen), any other model stays on Auto (docs/launch-settings.md).
       const at = launchCompactAt({
@@ -201,10 +288,11 @@ export class LaunchGate {
         accountDefault: facts.compactAt,
         window: launchContextWindow(spec.harness, spec.model, facts.windows),
       });
+      this.#sayUnusedDefault(spec, facts, at);
       const organizationType =
         spec.login === undefined ? undefined : await this.deps.organizationType?.(spec.login).catch(() => undefined);
       return [
-        ...(at === undefined ? [] : [{ kind: 'compact' as const, at }]),
+        ...compactPart(at),
         ...(facts.modelEnv === undefined
           ? []
           : [{ kind: 'env' as const, env: { ...facts.modelEnv, ...(await this.#resumed(spec, facts.windows)) } }]),
