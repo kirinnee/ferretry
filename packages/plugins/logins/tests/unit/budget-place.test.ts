@@ -19,6 +19,15 @@ describe('a spend limit written in a login file', () => {
     expect(usageYamlLines('x', { daily: {} })).toBe('budgets:\n  x:');
   });
 
+  test('an id that would not read back as the same string is quoted, by the yaml library’s own rule', async () => {
+    const { parse } = await import('yaml');
+    for (const id of ['001', '0x10', '1e5', 'true', 'null', 'walk-2', 'y']) {
+      const lines = usageYamlLines(id, { daily: { hard: 5 } });
+      expect(Object.keys((parse(lines) as { budgets: Record<string, unknown> }).budgets)).toEqual([id]);
+    }
+    expect(usageYamlLines('001', { daily: { hard: 5 } })).toContain('  "001":');
+  });
+
   test('a new or changed limit is refused with the exact sentence and fix', () => {
     const after = { budget: { daily: { trigger: 5.25, hard: 10.5 } } };
     const [first] = budgetRefusal(undefined, after, 'walk');

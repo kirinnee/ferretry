@@ -36,7 +36,7 @@ const pasted = async (shown: string) => {
 
 const linesOf = (message: string | undefined): string => (message ?? '').split('\n').slice(1).join('\n');
 
-for (const id of ['walk', 'walk-2'])
+for (const id of ['walk', 'walk-2', '001'])
   test(`the refusal's lines for "${id}" paste into usage.yaml beside timeZone and give the same limits`, async () => {
     const [refusal] = budgetRefusal(undefined, { budget: LIMITS }, id);
     const { issues, value } = await pasted(linesOf(refusal?.message));

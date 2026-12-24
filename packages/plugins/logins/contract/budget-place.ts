@@ -1,3 +1,4 @@
+import { yamlKey } from '@ferretry/std/yaml';
 import type { LoginFile } from './index.ts';
 
 /** The periods a budget may name, in the order they are written. */
@@ -24,7 +25,7 @@ export function usageYamlLines(id: string, budget: unknown): string {
     const parts = LEVELS.flatMap(name => (level?.[name] === undefined ? [] : [`${name}: ${exactAmount(level[name])}`]));
     return parts.length === 0 ? [] : [`    ${period}: { ${parts.join(', ')} }`];
   });
-  return ['budgets:', `  ${id}:`, ...periods].join('\n');
+  return ['budgets:', `  ${yamlKey(id)}:`, ...periods].join('\n');
 }
 
 const hasLimit = (budget: Budget): boolean => PERIODS.some(period => LEVELS.some(l => budget[period]?.[l] !== undefined));

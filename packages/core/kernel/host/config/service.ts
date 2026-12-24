@@ -469,7 +469,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
       };
     } catch (error) {
       // A rule that stops working must not do so silently: the save goes on unjudged by it, and this says so.
-      log.warn(`config ${path}: the def's \`refuses\` threw (${error instanceof Error ? error.message : String(error)}); this save was not judged by it`);
+      log.warn(`config ${path}: the def's \`refuses\` failed (${error instanceof Error ? error.name : 'error'}); this save was not judged by it`);
       return undefined;
     }
   };
