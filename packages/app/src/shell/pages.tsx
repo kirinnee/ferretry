@@ -215,7 +215,7 @@ export function DaemonSettingsPage({
   const active = choice.kind === 'tab' && !listOnly && shellPage === undefined ? choice.tab : undefined;
   // A machine page of an away machine: the shell's one line stands over it and no loader turns under the line (`shell.css`), once it has been away a moment: a machine still being connected to is not away yet.
   const back = useReopenedPage(daemon, active, online);
-  const { away } = back;
+  const away = back.away && active?.plugin !== 'layouts';
   // A tab the address NAMES (a click on its link, or a deep link) takes focus (a screen reader says its name) and the
   // page opens at ITS TOP: the panel sits beside the list now, so there is nothing to scroll past. A bare /settings
   // steals no focus, and a Back/Forward/reload whose scroll was saved is the scroll memory's to put back.
