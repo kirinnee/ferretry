@@ -7,6 +7,7 @@
  * the person back to itself.
  */
 
+import { DEFAULT_HOSTED_APP_ORIGIN, HOSTED_APP_ORIGIN, PREVIEW_ORIGIN } from '@ferretry/kernel/contract';
 import type { PasskeysView } from '../../contract/index.ts';
 
 /** This computer's own names: the only plain-http addresses taken, for development. */
@@ -31,9 +32,20 @@ export function otherAppAddress(view: Pick<PasskeysView, 'appOrigin'>, here: str
   return served === undefined || served === here ? undefined : served;
 }
 
+/** The app's OWN addresses: this build's, the hosted app and the 5.0 preview. */
+const KNOWN_ADDRESSES: ReadonlySet<string> = new Set([HOSTED_APP_ORIGIN, DEFAULT_HOSTED_APP_ORIGIN, PREVIEW_ORIGIN]);
+
+/**
+ * Whether the page may LEAD to `address`. The machine says it, and a machine somebody took over could name a copy of the
+ * app that asks for the pairing codes of the other machines. So only the app's own addresses get a link; any other is text.
+ */
+export const isKnownAppAddress = (address: string): boolean => KNOWN_ADDRESSES.has(address);
+
 /** What a page at the wrong address says. Pairing is per address, so the way on has two steps. */
 export const otherAddressSentence = (address: string): string =>
-  `Passkeys for this machine work only at ${address}, not at the address you are at now. Open Ferretry there and connect this device to the machine again.`;
+  isKnownAppAddress(address)
+    ? `Passkeys for this machine work only at ${address}, not at the address you are at now. Open Ferretry there and connect this device to the machine again.`
+    : `This machine says its passkeys work only at ${address}, not at the address you are at now. Only open it if you know this address.`;
 
 /** The refusal of a machine that did not say its address first: true for every machine, and it guesses nothing. */
 export const REFUSED_ADDRESS_SENTENCE = 'This machine takes passkeys only on its own app address.';

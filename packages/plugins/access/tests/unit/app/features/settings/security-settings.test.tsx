@@ -1,5 +1,6 @@
 import type { Instant } from '@ferretry/std';
 import { describe, expect, it } from 'bun:test';
+import { DEFAULT_HOSTED_APP_ORIGIN } from '@ferretry/kernel/contract';
 import type { PasskeysView } from '../../../../../contract/index.ts';
 import type { ReactTestRenderer } from 'react-test-renderer';
 import should from 'should';
@@ -238,19 +239,30 @@ describe('SecuritySurface', () => {
     for (const registration of ['first-window', 'reopened', 'closed', 'confirm-existing'] as const) {
       // Arrange / Act
       const surface = await mountSurface(
-        machine([view({ registration, deviceName: 'Phone', appOrigin: 'https://app.example.test' })]),
+        machine([view({ registration, deviceName: 'Phone', appOrigin: DEFAULT_HOSTED_APP_ORIGIN })]),
       );
 
       // Assert
       should(marked(surface, 'data-security-add')).be.empty();
       should(marked(surface, 'data-passkey-owner-command')).be.empty();
       expect(text(surface)).not.toContain('passkey window');
-      expect(text(surface)).toContain('work only at https://app.example.test');
+      expect(text(surface)).toContain(`work only at ${DEFAULT_HOSTED_APP_ORIGIN}`);
       should(marked(surface, 'data-passkey-other-address').map(link => link.props.href)).eql([
-        'https://app.example.test',
+        DEFAULT_HOSTED_APP_ORIGIN,
       ]);
       run(() => surface.unmount());
     }
+  });
+
+  it("says an address that is not the app's own as text, with no link to it", async () => {
+    const surface = await mountSurface(
+      machine([view({ registration: 'closed', appOrigin: 'https://app.example.test' })]),
+    );
+    expect(text(surface)).toContain('https://app.example.test');
+    expect(text(surface)).toContain('Only open it if you know this address.');
+    should(marked(surface, 'data-passkey-other-address')).be.empty();
+    should(marked(surface, 'data-security-add')).be.empty();
+    run(() => surface.unmount());
   });
 
   it("keeps the button at the machine's own address", async () => {

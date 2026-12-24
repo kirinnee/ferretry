@@ -4,9 +4,11 @@
  */
 import { describe, expect, it } from 'bun:test';
 import type { PairedDaemon, PasskeyNeed, PasskeyPorts } from '@ferretry/app';
+import { DEFAULT_HOSTED_APP_ORIGIN, PREVIEW_ORIGIN } from '@ferretry/kernel/contract';
 import type { PasskeysView } from '../../../contract/index.ts';
 import { OTHER_ADDRESS_TITLE } from '../../../app/features/step-up/step-up-dialog.tsx';
 import {
+  isKnownAppAddress,
   otherAddressSentence,
   otherAppAddress,
   plainAppOrigin,
@@ -15,8 +17,10 @@ import {
 import { accessPasskey } from '../../../app/step-up-shell.tsx';
 import { interact, mount, must } from '../../support/app/dom.ts';
 
-const PREVIEW = 'https://preview.example.test';
-const NORMAL = 'https://app.example.test';
+const PREVIEW = PREVIEW_ORIGIN;
+const NORMAL = DEFAULT_HOSTED_APP_ORIGIN;
+/** An address only the machine knows: a self-hosted app, or the copy a machine somebody took over would send a person to. */
+const STRANGE = 'https://app.example.test';
 const BOX: PairedDaemon = {
   daemon: 'd1',
   machine: 'dev-box',
@@ -29,7 +33,7 @@ const BOX: PairedDaemon = {
 
 describe('the address a machine says', () => {
   it('is taken only as a bare https address, or this computer over http', () => {
-    for (const good of [NORMAL, 'http://localhost:5173', 'http://127.0.0.1:8080'])
+    for (const good of [NORMAL, STRANGE, 'http://localhost:5173', 'http://127.0.0.1:8080'])
       expect(plainAppOrigin(good)).toBe(good);
     for (const bad of [
       undefined,
@@ -51,6 +55,19 @@ describe('the address a machine says', () => {
     expect(otherAppAddress({ appOrigin: NORMAL }, NORMAL)).toBeUndefined();
     expect(otherAppAddress({}, PREVIEW)).toBeUndefined();
     expect(otherAppAddress({ appOrigin: `${NORMAL}/pair` }, PREVIEW)).toBeUndefined();
+  });
+
+  it("is one the page may lead to only when it is one of the app's own", () => {
+    for (const own of [NORMAL, PREVIEW]) expect(isKnownAppAddress(own)).toBe(true);
+    const near = new URL(NORMAL).hostname;
+    for (const other of [
+      STRANGE,
+      `https://${near}.example.test`,
+      `https://x-${near}`,
+      `http://${near}`,
+      'http://localhost:5173',
+    ])
+      expect(isKnownAppAddress(other)).toBe(false);
   });
 });
 
@@ -115,6 +132,22 @@ describe('the prompt of the preview page on an ordinary machine', () => {
           await screen.unmount();
         }
       });
+
+  for (const need of NEEDS)
+    it(`says an address that is not the app's own as text, with no link to it (${need.kind})`, async () => {
+      const { screen, dialog } = await prompted(PREVIEW, { ...CLOSED, appOrigin: STRANGE }, need);
+      try {
+        expect(dialog().querySelector('h2')?.textContent).toBe(OTHER_ADDRESS_TITLE);
+        expect(dialog().textContent).toContain(STRANGE);
+        expect(dialog().textContent).toContain('Only open it if you know this address.');
+        expect(dialog().querySelector('a')).toBeNull();
+        expect(dialog().querySelector('[data-step-up-confirm]')).toBeNull();
+        // The one answer left is the way out.
+        expect([...dialog().querySelectorAll('button')].map(button => button.textContent)).toEqual(['Cancel']);
+      } finally {
+        await screen.unmount();
+      }
+    });
 
   for (const need of NEEDS)
     it(`keeps the address that arrives while a confirmation runs, when that confirmation fails (${need.kind})`, async () => {
