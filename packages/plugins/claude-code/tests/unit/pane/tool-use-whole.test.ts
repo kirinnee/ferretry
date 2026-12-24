@@ -192,6 +192,21 @@ describe('the real Claude Code 2.1.353 MCP screens (made-up server "demo")', () 
     }
   });
 
+  it('a long server description does not decide: the note is cut and Allow stays; a mark that rows are missing is only Deny', () => {
+    const description = [`│ ${'a'.repeat(300)}`, '│', `│ ${'b'.repeat(300)}`, '│', `│ ${'c'.repeat(300)}`].join('\n ');
+    const long = real('mcprm-120x24').replace('│ Run a made-up note', description);
+    const request = parsePermissionPrompt(long);
+    should(request?.what).equal('demo — Run Tool\nnote: "A made-up note"\ncommand: "rm -rf /made-up"');
+    should(request?.detail).match(
+      /^The server says: a+ … \(the rest stands in the terminal\)\n\nClaude Code says: Rule /u,
+    );
+    should((request?.detail ?? '').length).be.belowOrEqual(300);
+    should(allowed(long)).be.true();
+    const forged = real('mcprm-120x24').replace('│ Run a made-up note', '│ Run a made-up note\n ↓ 12 more lines');
+    should(allowed(forged)).be.false();
+    should(denied(forged)).be.true();
+  });
+
   it('a box taller than the pane ("↑ N more lines"): only Deny', () => {
     should(allowed(real('mcp-80x24'))).be.false();
     should(denied(real('mcp-80x24'))).be.true();

@@ -44,8 +44,16 @@ const GUTTER = /^\s*[│|]\s?/u;
 /** The dashed rows that fence the arguments. */
 const FENCE = /^[╌┄]{20,}$/u;
 
-/** A mark that part of a row, or of the dialog, is not on the screen: an ellipsis, "+3 lines", "more lines", "ctrl+o to expand". */
-const FOLD = /…|\+\s?\d+\s+lines?\b|\bmore\s+lines?\b|ctrl\+o to expand/iu;
+/** A mark that ROWS are missing: "+3 lines", "↓ 12 more lines", "ctrl+o to expand". It counts ANYWHERE in the dialog. */
+const ROWS_MISSING = /\+\s?\d+\s+lines?\b|\bmore\s+lines?\b|ctrl\+o to expand/iu;
+
+/** A mark that part of a row, or of the dialog, is not on the screen: an ellipsis or a mark that rows are missing. */
+const FOLD = new RegExp(`…|${ROWS_MISSING.source}`, 'iu');
+
+/** What the server's words are cut to in the card's note when they do not fit, and what says so. */
+const SERVER_WORDS_CUT = 200;
+const CUT_NOTE = ' … (the rest stands in the terminal)';
+const SERVER_PREFIX = 'The server says: ';
 
 /** The header Claude draws over the server's lines (any call's: a row that reads as one but is not this call's is not understood). */
 const ABOUT = /^About (?:the )?.+:$/iu;
@@ -97,11 +105,23 @@ const hasBrokenValue = (rows: readonly string[]): boolean =>
   rows.some((row, index) => GUTTER.test(row) && GUTTER.test(rows[index + 1] ?? ''));
 
 /** The named lines of the server and of Claude, as the card's note. */
-function noteOf(said: readonly string[], harness: readonly string[]): string | undefined {
-  const parts = [
-    said.length === 0 ? undefined : `The server says: ${said.join('\n')}`,
-    harness.length === 0 ? undefined : `Claude Code says: ${harness.map(row => row.replace(GUTTER, '')).join('\n')}`,
-  ].filter(part => part !== undefined);
+function noteOf(said: readonly string[], harness: readonly string[], mayCut = false): string | undefined | null {
+  const claude =
+    harness.length === 0 ? undefined : `Claude Code says: ${harness.map(row => row.replace(GUTTER, '')).join('\n')}`;
+  let server = said.length === 0 ? undefined : said.join('\n');
+  // With the two fences the server's words may be cut (they decide nothing: the arguments are what is allowed), Claude's own
+  // lines are kept whole beside them. null: Claude's lines alone leave no room, so the note is not known.
+  if (mayCut && server !== undefined) {
+    const room = DETAIL_LIMIT - (claude === undefined ? 0 : claude.length + 2) - SERVER_PREFIX.length - CUT_NOTE.length;
+    const keep = Math.min(SERVER_WORDS_CUT, room);
+    if (server.length + SERVER_PREFIX.length + (claude === undefined ? 0 : claude.length + 2) > DETAIL_LIMIT) {
+      if (keep < 20) return null;
+      server = `${server.slice(0, keep).trimEnd()}${CUT_NOTE}`;
+    }
+  }
+  const parts = [server === undefined ? undefined : `${SERVER_PREFIX}${server}`, claude].filter(
+    part => part !== undefined,
+  );
   return parts.length === 0 ? undefined : parts.join('\n\n');
 }
 
@@ -122,7 +142,8 @@ export function readToolUse(rawRows: readonly string[]): ToolDialogReading {
   if (call === undefined) return unsure(false, rows);
   const mcp = /\(MCP\)\s*$/u.test(call);
   const name = call.replace(/\s*\(MCP\)\s*$/u, '').replace(/:$/u, '');
-  if (name === '' || rows.some(row => FOLD.test(row))) return unsure(mcp, rows);
+  // A mark that rows are missing counts anywhere: a value that prints a fence and a header could else push the real rest out of sight.
+  if (name === '' || rows.some(row => ROWS_MISSING.test(row))) return unsure(mcp, rows);
   const body = rows.slice(1);
   const fences = body.flatMap((row, index) => (isFence(row) ? [index] : []));
   if (fences.length !== 0 && fences.length !== 2) return unsure(mcp, rows);
@@ -141,6 +162,10 @@ export function readToolUse(rawRows: readonly string[]): ToolDialogReading {
     args = at < 0 ? body : body.slice(0, at);
     tail = at < 0 ? [] : body.slice(at);
   }
+  const fenced = fences.length === 2;
+  // The call and what it GETS may not be cut or folded. With the two fences, the tail is the server's and Claude's own words: an
+  // ellipsis there only shortens the note. Without fences nothing tells where the arguments end, so every row counts.
+  if (call.includes('…') || (fenced ? args : body).some(row => FOLD.test(row))) return unsure(mcp, rows);
   const harness = takeHarness(tail);
   const said: string[] = [];
   const rest = dropEdgeBlanks(tail);
@@ -153,8 +178,8 @@ export function readToolUse(rawRows: readonly string[]): ToolDialogReading {
   const shown = dropEdgeBlanks(args);
   if (hasBrokenValue(shown)) return unsure(mcp, rows);
   const what = [name, ...shown].join('\n');
-  const detail = noteOf(said, harness);
-  if (what.length > WHAT_LIMIT || (detail?.length ?? 0) > DETAIL_LIMIT) return unsure(mcp, rows);
+  const detail = noteOf(said, harness, fenced);
+  if (detail === null || what.length > WHAT_LIMIT || (detail?.length ?? 0) > DETAIL_LIMIT) return unsure(mcp, rows);
   return { sure: true, what, ...(detail === undefined ? {} : { detail }), mcp };
 }
 
@@ -177,6 +202,6 @@ export function readFetch(rawRows: readonly string[]): ToolDialogReading {
     return unsure(false, rows);
   const what = args.join('\n');
   const detail = noteOf([], harness);
-  if (what.length > WHAT_LIMIT || (detail?.length ?? 0) > DETAIL_LIMIT) return unsure(false, rows);
+  if (detail === null || what.length > WHAT_LIMIT || (detail?.length ?? 0) > DETAIL_LIMIT) return unsure(false, rows);
   return { sure: true, what, ...(detail === undefined ? {} : { detail }), mcp: false };
 }
