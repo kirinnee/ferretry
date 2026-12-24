@@ -8,6 +8,8 @@ import { MemoryAgendaOutboxBackend } from '../../../app/features/outbox/agenda-o
 import { AgendaAnswers } from '../../../app/lib/ask-answers.ts';
 import { AGENDA_QUERY } from '../../../app/lib/ask-find.ts';
 import { AskStore } from '../../../app/lib/ask-store.ts';
+import { peekKept, putKept } from '../../../app/hooks/use-kept.ts';
+import { olderFormKeptKey } from '../../../app/lib/older-form.ts';
 import { daemonId } from '../../../app/lib/machine.ts';
 import { askWorld, page, row } from '../../support/app/ask-world.ts';
 import { flush, stored } from '../../support/app/outbox-harness.ts';
@@ -126,6 +128,29 @@ describe('an answer kept before a reload', () => {
     await flush();
     expect(t.posts().map(each => each.headers?.['x-fy-request-id'])).toEqual(['old-1']);
     expect(t.answered).toEqual(['daemon-a']);
+  });
+
+  test('the picks of an OLDER form that went with it are forgotten once the daemon took it; another ask’s stay', async () => {
+    const backend = new MemoryAgendaOutboxBackend();
+    await backend.put(stored('old-1', { daemonId: 'daemon-a', itemId: 'A1' }));
+    const t = await setup([row(1)], backend);
+    putKept(t.store, olderFormKeptKey('daemon-a', 'A1'), 'picks of A1');
+    putKept(t.store, olderFormKeptKey('daemon-a', 'A2'), 'picks of A2');
+    await t.answers.outbox.start();
+    await flush();
+    expect(peekKept(t.store, olderFormKeptKey('daemon-a', 'A1'))).toBe('');
+    expect(peekKept(t.store, olderFormKeptKey('daemon-a', 'A2'))).toBe('picks of A2');
+  });
+
+  test('...and stay when the daemon refused the answer', async () => {
+    const backend = new MemoryAgendaOutboxBackend();
+    await backend.put(stored('old-2', { daemonId: 'daemon-a', itemId: 'A1' }));
+    const t = await setup([row(1)], backend);
+    t.world.daemon.answer = { status: 403, code: 'forbidden', message: 'No.' };
+    putKept(t.store, olderFormKeptKey('daemon-a', 'A1'), 'picks of A1');
+    await t.answers.outbox.start();
+    await flush();
+    expect(peekKept(t.store, olderFormKeptKey('daemon-a', 'A1'))).toBe('picks of A1');
   });
 
   test('is only kept for this page when the browser has no IndexedDB', async () => {

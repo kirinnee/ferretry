@@ -12,6 +12,7 @@
 import { Button } from '@ferretry/app';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { forgetKept, peekKept, putKept } from '../../hooks/use-kept.ts';
+import { olderFormKeptKey } from '../../lib/older-form.ts';
 import type { AgendaRound } from '../../lib/agenda-round.ts';
 import { type FormField, keptQuestions, readKept, unchangedFieldIds } from '../../lib/form-values.ts';
 import { CHANGE_LABEL, changeOpenKey, changeWordsKey } from '../../lib/change-words.ts';
@@ -154,8 +155,9 @@ export function UnsentWords({
   const keys = useMemo(
     () =>
       round === undefined
-        ? { form: undefined, long: undefined, change: undefined }
+        ? { older: olderFormKeptKey(daemon, id), form: undefined, long: undefined, change: undefined }
         : {
+            older: olderFormKeptKey(daemon, id),
             change: changeWordsKey(daemon, id),
             form: `${daemon}/${round.id}/form/${round.agenda.rounds.length}`,
             long: itemDraftKey(daemon, id, currentRound(round)),
@@ -180,6 +182,8 @@ export function UnsentWords({
       ...unsentLines({
         fields: round?.action.type === 'form' ? round.action.fields : [],
         kept: [
+          // The OLDER kind of form keeps its picks under the item alone, with the questions inside the entry.
+          { text: peekKept(owner, keys.older), titles: {} },
           { text: keys.form === undefined ? '' : peekKept(owner, keys.form), titles: {} },
           {
             text: long.form,
@@ -249,6 +253,7 @@ export function UnsentWords({
           data-ask-unsent-remove=""
           onClick={() => {
             const gone = [
+              keys.older,
               keys.form,
               keys.long,
               keys.change,
