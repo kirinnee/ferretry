@@ -515,7 +515,7 @@ jobs:
     name: Homebrew case ${{ matrix.case }}
     needs: build
     timeout-minutes: 45
-    runs-on: macos-14
+    runs-on: macos-15
     strategy:
       fail-fast: false
       matrix:
