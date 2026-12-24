@@ -10696,6 +10696,134 @@ async function s99(rig: Rig, w: World): Promise<void> {
 }
 
 // ── S100 THE PERMISSION CARD ON THE REAL PROGRAM AT TWO PANE WIDTHS (keli's piece, dominik's order) ──────────────────────────────────
+/**
+ * WALK 3 (the Warden moves a ferret off a login that hit its limit), row 1: two MADE-UP logins on the REAL Claude Code. Login A's model server
+ * answers as Anthropic answers a subscription at its limit (the stand-in's MW_LIMIT), login B answers. Both carry "Allow automatic moves".
+ * MODEL: made up. The Warden is on (its default); the same row with it off is S103 with MW_S103_WARDEN=off.
+ */
+async function s103(rig: Rig, w: World): Promise<void> {
+  const wardenOff = process.env.MW_S103_WARDEN === 'off';
+  const markB = process.env.MW_S103_MARK_B !== 'no';
+  await rig.step(
+    'S103',
+    `WALK 3 row 1${wardenOff ? ' (Warden OFF)' : ''}: ferret on login A (at its limit), B has room, A${markB ? ' and B' : ' only'} marked: moved by itself? (REAL Claude Code, MADE-UP model)`,
+    async api => {
+      const { m } = w;
+      api.seen(`${STAND_IN}; build ${rig.build}; sha ${rig.sha}; MODEL: made up`);
+      if ((process.env.MW_REAL_CLAUDE ?? '') === '') {
+        api.broken('needs MW_REAL_CLAUDE (the real program)');
+        return;
+      }
+      const clock = (): string => new Date().toISOString().slice(11, 19) + 'Z';
+      const fileEtag = async (path: string): Promise<string> => {
+        const cur = await rig.api(m, 'GET', `/v1/config/file?path=${path}`);
+        try {
+          return (JSON.parse(cur.text) as { etag?: string }).etag ?? '';
+        } catch {
+          return '';
+        }
+      };
+      const putFile = async (path: string, text: string): Promise<number> =>
+        (await rig.api(m, 'PUT', '/v1/config/file', { path, text, etag: await fileEtag(path) })).status;
+      const confirmHeld = async (): Promise<void> => {
+        const status = await rig.api(m, 'GET', '/v1/config/status');
+        const pending = (JSON.parse(status.text) as { pending?: { path: string; etag: string }[] }).pending ?? [];
+        for (const held of pending)
+          await rig.api(m, 'POST', '/v1/config/confirm', { path: held.path, etag: held.etag });
+      };
+      for (const [name, value] of [
+        ['WALK_LIMIT_A', 'made-up-oauth-a'],
+        ['WALK_LIMIT_B', 'made-up-oauth-b'],
+      ] as const)
+        await rig.api(m, 'POST', '/v1/secrets', { name, value });
+      const loginText = (secret: string, extra: string, mark: boolean): string =>
+        `harness: claude-code\nstore: environment\nenv:\n  CLAUDE_CODE_OAUTH_TOKEN: \${secret:${secret}}\n${extra}${mark ? 'allowAutoMove: true\n' : ''}`;
+      api.seen(
+        `login files: A ${await putFile('logins/walk-a.yaml', loginText('WALK_LIMIT_A', "  MW_LIMIT: '1'\n  MW_LIMIT_RESET_S: '900'\n", true))}, B ${await putFile('logins/walk-b.yaml', loginText('WALK_LIMIT_B', '', markB))}`,
+      );
+      await confirmHeld();
+      for (const [rt, login] of [
+        ['claude-a', 'walk-a'],
+        ['claude-b', 'walk-b'],
+      ] as const) {
+        const prof = await rig.fy(m, [
+          'profile',
+          'build',
+          `walk-plain-${rt}`,
+          '--layer',
+          'instructions/walk-main',
+          '--yes',
+        ]);
+        const add = await rig.fy(m, ['runtime', 'add', rt, '--login', login, '--profile', `walk-plain-${rt}`, '--yes']);
+        api.seen(
+          `runtime ${rt}: profile exit ${prof.code}, add exit ${add.code} ${flat(add.out + add.err).slice(0, 140)}`,
+        );
+        await confirmHeld();
+      }
+      const listed = await rig.waitFor(
+        'runtimes claude-a and claude-b listed',
+        async () => {
+          const r = await rig.fy(m, ['runtimes']);
+          return r.code === 0 && r.out.includes('claude-a') && r.out.includes('claude-b');
+        },
+        60_000,
+        1000,
+      );
+      api.check(listed, 'both made-up runtimes are listed');
+      const warden = await rig.api(m, 'GET', '/v1/warden/config');
+      api.seen(`warden config (autoMove): ${flat(warden.text).slice(0, 300)}`);
+      if (wardenOff) {
+        const off = await rig.api(m, 'PATCH', '/v1/warden/config', { enabled: false });
+        api.seen(`the Warden switched off: ${off.status}`);
+      }
+      const t0 = Date.now();
+      const made = await rig.fy(m, [
+        'new',
+        '--runtime',
+        'claude-a',
+        '--cwd',
+        PROJECT,
+        '--name',
+        'walk3a',
+        'Say hello in one word.',
+      ]);
+      const id = /\b([a-z0-9]{8}-[0-9a-f]{8})\b/u.exec(made.out + made.err)?.[1];
+      api.seen(`${clock()} fy new on claude-a: exit ${made.code} ${flat(made.out + made.err).slice(0, 160)}`);
+      if (id === undefined) {
+        api.broken('the ferret did not start');
+        return;
+      }
+      let last = '';
+      let movedAt: number | undefined;
+      for (let i = 0; i < 40; i += 1) {
+        await sleep(5000);
+        const rec = await rig.api(m, 'GET', `/v1/ferrets/${id}`);
+        let view = '';
+        try {
+          const r = JSON.parse(rec.text) as { runtime?: string; login?: string; state?: string; status?: string };
+          view = `runtime ${r.runtime} login ${r.login} state ${r.state} status ${r.status}`;
+          if (r.runtime === 'claude-b' && movedAt === undefined) movedAt = Date.now();
+        } catch {
+          view = flat(rec.text).slice(0, 120);
+        }
+        if (view !== last) api.seen(`${clock()} (+${Math.round((Date.now() - t0) / 1000)} s) ${view}`);
+        last = view;
+        if (movedAt !== undefined && Date.now() - movedAt > 25_000) break;
+      }
+      const status = await rig.api(m, 'GET', '/v1/warden/status');
+      const text = flat(status.text);
+      const at = text.search(/moved|auto_?move|limit/iu);
+      api.seen(
+        `warden status around the first 'move/limit' word: ${at < 0 ? '(none)' : text.slice(Math.max(0, at - 120), at + 420)}`,
+      );
+      api.check(
+        movedAt !== undefined,
+        wardenOff ? 'WARDEN OFF: moved (a move here is NOT the Warden)' : 'the ferret was moved to claude-b',
+      );
+    },
+  );
+}
+
 async function s100(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S100',
@@ -11553,6 +11681,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S100')) await s100(rig, w);
     if (only?.includes('S101')) await s101(rig, w);
     if (only?.includes('S102')) await s102(rig, w);
+    if (only?.includes('S103')) await s103(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
@@ -11623,6 +11752,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S100')) await s100(rig, w);
     if (only?.includes('S101')) await s101(rig, w);
     if (only?.includes('S102')) await s102(rig, w);
+    if (only?.includes('S103')) await s103(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
