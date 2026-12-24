@@ -192,9 +192,13 @@ update() {
   flake="$(entry_fact e.originalUrl)#$(entry_fact e.attrPath)"
   built="$(nix build --no-link --print-out-paths --refresh "${flake}")"
   if [ "${built}" = "${held}" ]; then
-    said="You already have the newest version of ${flake}. Nothing was changed."
     # So it is after a run that was cut off (power, a closed window) between the upgrade and the start.
     is_running || off=yes
+    # GitHub answers a computer only so often in an hour. Nix then takes what it knew before, and says so in passing.
+    if nix flake metadata --refresh "${flake%%#*}" 2>&1 >/dev/null | grep 'using cached version' >/dev/null; then
+      fail "GitHub did not answer just now, so nobody knows whether there is a newer version. Try again in an hour"
+    fi
+    said="You already have the newest version of ${flake}. Nothing was changed."
     return 0
   fi
   need_space "${home}"

@@ -275,6 +275,19 @@ describe('update', () => {
     );
   });
 
+  test('nothing new, but GitHub did not answer nix: it does not say that this is the newest version', () => {
+    const it = machine({
+      newest: 'old',
+      before: { 'nix flake metadata': 'echo "warning: unable to download: HTTP error 403; using cached version" >&2' },
+    });
+    const ran = it.run(['update']);
+    expect(ran.code).toBe(1);
+    expect(ran.err).toContain('GitHub did not answer just now');
+    expect(ran.err).toContain('❌ NOT done.');
+    expect(ran.out + ran.err).not.toContain('You already have the newest version');
+    expect(touched(it.calls()).filter(call => !call.startsWith('nix build'))).toEqual([]);
+  });
+
   const untouched: readonly (readonly [string, Machine])[] = [
     ['the build fails', { before: { 'nix build': 'exit 1' } }],
     ['the disk is too full', { freeKb: 1 }],
