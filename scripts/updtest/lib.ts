@@ -88,7 +88,7 @@ export function envFor(): Record<string, string> {
     FY_MODEL_CATALOG: 'off',
     FY_LOCAL_MODELS: 'off',
     FY_RELAY_DIRECTORY_ORIGIN: 'off',
-    FY_UPDATE_CHECK: 'off',
+    FY_UPDATE_CHECK: "off", ...(process.env.UT_EXTRA_CA === undefined ? {} : { NODE_EXTRA_CA_CERTS: process.env.UT_EXTRA_CA }),
     ...(process.env.UT_PREVIEW === '1' ? { FY_PREVIEW_INSTANCE: '1' } : {}),
   };
 }
