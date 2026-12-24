@@ -223,6 +223,15 @@ outdated when the version is _different_, so old files on `main` would send vers
 
 After 5.0.0, **never re-run the release workflow (CD) of a 4.x release made before this guard**: it runs the OLD workflow and would put the plain cask, `ferretry@4` and apt/dnf back. Make a new release instead.
 
+### From v5.0.0 on, the test app gets no updates of its own
+
+`https://ferretry-v5.pages.dev` is one address. Until the tag `v5.0.0` exists it shows the test build. From that tag on it belongs to the release, and only a stable 5.x release moves it.
+
+- **A push to `rebuild/preview` then deploys nothing.** The run stays green, `Deploy PWA` is skipped, and the job "Does this ref feed the preview" says: "the tag v5.0.0 (major 5, the app's major is 5) exists: the app at this address follows its release, so a push to rebuild/preview deploys nothing".
+- **An automatic preview rebuild that waits for `Deploy PWA` reads "skipped" as a failed deploy.** Nothing failed. It must stop there and leave the daemon alone. Keep it off (it is off since step 2); do not switch it on again after the release.
+- **Move the test machine to the release soon after 5.0.0.** 5.0.0 is cut from the code that machine runs, so it goes on working. The first later 5.x release with changed contracts would ask it to reload for an app it does not fit.
+- A test build that goes on beside the release needs an address of its own. That is not built yet.
+
 ### What to look at afterwards
 
 Only after step 9, so a good-looking version 4 channel cannot hide a release that never came:
