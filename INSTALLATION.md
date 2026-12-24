@@ -207,7 +207,7 @@ fixes updates for good (`fy daemon update --switch-to-profile`; `fy daemon insta
 home-manager, nix-darwin, NixOS and apt/dnf installs are shown the exact steps instead: their version
 is pinned by your own configuration, or needs `sudo`.
 
-That puts back the programs only. Homebrew keeps no previous version, so nothing is put back there.
+A rollback puts back the programs only. Homebrew keeps no previous version, so nothing is put back there.
 **Before an update, keep a copy:** stop the daemon (`fy daemon stop`), copy your Ferretry folder, then update. With the daemon stopped the update does not try the new version on your folder, so start it yourself afterwards: `fy daemon start`. Why a copy: an older build can refuse a database that a newer one has changed, see [Going back to an older build](docs/updating.md#going-back-to-an-older-build).
 
 If a Homebrew update does not land the latest version, refresh the tap and upgrade by hand:
