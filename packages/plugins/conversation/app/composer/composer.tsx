@@ -1402,6 +1402,8 @@ export function Composer({
     <form
       aria-busy={sending ? true : undefined}
       className="fy-composer"
+      // An attachment waiting in the box: a face that hides behind the chat must not move it (read by the face's own typing check).
+      data-fy-busy={attachments.entries.length > 0 ? '' : undefined}
       data-composer-dropping={dropping ? '' : undefined}
       data-composer-empty={draft.trim() === '' ? '' : undefined}
       data-composer-layout={compact ? 'phone' : undefined}

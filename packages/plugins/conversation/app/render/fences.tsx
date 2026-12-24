@@ -7,9 +7,10 @@
  * plain fence. Markdown (`@ferretry/app`) never draws one, so every other reader shows the inert escaped fence.
  */
 
-import type { MarkdownAstFenceNode, ReferenceFences } from '@ferretry/app';
+import { chooseFace, type MarkdownAstFenceNode, type ReferenceFences, undoFace } from '@ferretry/app';
 import { tolerateAuthoringNoise } from './authoring-noise.ts';
 import { FyRenderBlock } from './fy-render-block.tsx';
+import type { FyRenderFaceActions } from './fy-render-face.tsx';
 import { FyRenderTaskEmbed, type FyRenderTaskEmbedHost } from './fy-render-task-embed.tsx';
 import {
   FY_RENDER_FENCE_ATTRIBUTE,
@@ -39,6 +40,13 @@ export function fyRenderFenceBody(node: MarkdownAstFenceNode | null | undefined)
   return tolerateAuthoringNoise(body.value.replace(/\n$/u, ''));
 }
 
+/**
+ * What the line under a face preview may ask of the app: only a press on its own button calls these (`FyRenderFace`). `chooseFace` refuses a
+ * file that is not a face and keeps the look before for `undoFace`; both are this device's own. "Tell the ferret" is left for the next piece: the
+ * composer door is not exported by the app.
+ */
+const FACE_ACTIONS: FyRenderFaceActions = { undo: undoFace, use: chooseFace };
+
 /** What a surface lends the blocks it draws: the file reader for a `src: @path`, and the board to ask for a task. */
 export interface FyRenderFenceHost {
   /**
@@ -58,7 +66,7 @@ export function fyRenderFences(host: FyRenderFenceHost = {}): ReferenceFences {
       const parsed = body === null ? null : parseFyRender(body);
       if (parsed?.ok !== true) return null;
       if (!isFyRenderEmbedBlock(parsed.block))
-        return <FyRenderBlock block={parsed.block} readWorkspaceMedia={host.readWorkspaceMedia} />;
+        return <FyRenderBlock block={parsed.block} face={FACE_ACTIONS} readWorkspaceMedia={host.readWorkspaceMedia} />;
       if (host.cardEmbed === undefined) return null;
       return <FyRenderTaskEmbed block={parsed.block} host={host.cardEmbed} onTaskOpen={onTaskOpen} />;
     },
