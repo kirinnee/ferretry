@@ -115,6 +115,18 @@ describe('log history joined with the shared sync store', () => {
     history.accept({ ...view(['a', 'b']), value: 'not a log' });
     expect(history.get()).toMatchObject({ status: 'unreadable', missing: false, rows: [] });
   });
+  test('a log that comes back takes the place of every row kept, in one step', async () => {
+    const { history, missing } = keptRows(async () => page(['0', '9']));
+    await history.loadOlder();
+    expect(history.get().rows.length).toBeGreaterThan(2);
+    history.accept({ ...missing, status: 'loading' });
+    const drawn: number[] = [];
+    history.subscribe(() => void drawn.push(history.get().rows.length));
+    history.accept(view(['a', 'b']));
+    expect(history.get().rows.map(row => row.id)).toEqual(['a', 'b']);
+    expect(history.get().history).toBe('more');
+    expect(drawn).not.toContain(0);
+  });
   test('a log that comes back shorter takes the rows behind its head away, also with an older page still on its way', async () => {
     let finish!: (value: ReturnType<typeof page>) => void;
     const { history, missing } = keptRows(
