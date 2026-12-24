@@ -2,7 +2,7 @@ import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { Clock, FencedPath, RootHandle, SpawnPort } from '@ferretry/kernel/contract';
 import { err, ok } from '@ferretry/std';
 import type { WatchSpec } from '../../contract/index.ts';
-import { type ApprovedWatch, approvedWatch, specDigest } from '../../daemon/lib/watch/approval.ts';
+import { type ApprovedWatch, approvedWatch, bindingDigest } from '../../daemon/lib/watch/approval.ts';
 import { type GithubReader, ProbeRunner } from '../../daemon/lib/watch/probes.ts';
 import { spec as makeSpec, virtualClock } from './watch-rig.ts';
 
@@ -34,7 +34,10 @@ export const approve = (watch: WatchSpec): ApprovedWatch => {
     state: 'active',
     spec: watch,
     lead: LEAD,
-    approvedDigest: specDigest(watch),
+    folder: '/w',
+    startedAt: 1,
+    generation: 1,
+    approvedDigest: bindingDigest({ spec: watch, lead: LEAD, folder: '/w', startedAt: 1, generation: 1 }),
   });
   if (approved === undefined) throw new Error('the test spec must be approvable');
   return approved;
@@ -51,12 +54,15 @@ export const probeRunner = (input: {
   github?: GithubReader;
   /** The clock the runner's deadline reads (default: one whose timers never fire). */
   clock?: Pick<Clock, 'after'>;
+  /** The last question before a launch (default: yes). */
+  confirm?: (approved: ApprovedWatch, folder: string) => Promise<boolean>;
 }) =>
   new ProbeRunner({
     spawn: input.spawn,
     clock: { ...virtualClock().clock, ...input.clock } as Clock,
     place: input.place ?? (async (_ferret, command) => ok(command)),
     work: () => input.root ?? folderRoot(input.folder),
+    confirm: input.confirm ?? (async () => true),
     github: input.github,
   });
 
