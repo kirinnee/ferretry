@@ -19,6 +19,7 @@ const OWN = `${STEM}-real\\x2done.slice`;
 
 let root: string;
 let ours: string;
+let tmuxCopy: string;
 const kids: { kill: () => void }[] = [];
 const word = `fyk${Math.random().toString(36).slice(2, 8)}`;
 const longWord = `fy-own-kill-long-name-${Math.random().toString(36).slice(2, 8)}`;
@@ -38,6 +39,10 @@ beforeAll(() => {
     chmodSync(join(ours, name), 0o755);
   }
   for (const name of [word, longWord]) copyFileSync('/bin/sleep', join(root, name));
+  // The pane's process is started by the tmux server, which names itself `tmux: server`: a copy of `sh` with that name.
+  tmuxCopy = join(root, 'tmux: server');
+  copyFileSync('/bin/sh', tmuxCopy);
+  chmodSync(tmuxCopy, 0o755);
 });
 afterAll(() => {
   for (const kid of kids) kid.kill();
@@ -72,12 +77,25 @@ const run = (name: string, args: string[]): { code: number; err: string } => {
   });
   return { code: result.exitCode, err: new TextDecoder().decode(result.stderr).trim() };
 };
+/** The harness stand-in: a process of this word whose parent is the made-up tmux server, as a pane's first process is. */
+const startUnderTmux = (name: string): number => {
+  const tmux = Bun.spawn([tmuxCopy, '-c', '"$@" & wait', 'x', join(root, name), '300'], {
+    stdio: ['ignore', 'ignore', 'ignore'],
+  });
+  kids.push(tmux);
+  for (let tries = 0; tries < 60; tries += 1) {
+    const children = readFileSync(`/proc/${String(tmux.pid)}/task/${String(tmux.pid)}/children`, 'utf8').trim();
+    if (children !== '') return Number(children.split(/\s+/u)[0]);
+    Bun.sleepSync(50);
+  }
+  throw new Error('no child under the made-up tmux');
+};
 const harness = (): void => {
-  const pid = start(word);
-  const dir = join(root, 'sys', `${PARENT}/${OWN}/${AGENT}-real-one-n1.scope`);
+  const pid = startUnderTmux(word);
+  const dir = join(root, 'sys', `${PARENT}/${OWN}/${AGENT}-real-one-abcdef01.scope`);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'cgroup.procs'), `${String(pid)}\n`);
-  place(pid, mine(`${AGENT}-real-one-n1.scope`));
+  place(pid, mine(`${AGENT}-real-one-abcdef01.scope`));
 };
 
 test('pkill -f with the real pgrep: the ferret’s own are sent, the others are left, the harness is kept', () => {

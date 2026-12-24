@@ -1302,6 +1302,8 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   launch.seal();
 
   return {
+    // Ferretry's own pkill and killall come first for every ferret (the `own-kill` feature fills it in).
+    doctor: { 'own-kill': async () => await late.ownKillDoctor?.() },
     provides: {
       ferrets: perNeeder(needer => ({
         ...ferretsPort(service, needer.id, startGate),

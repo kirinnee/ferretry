@@ -383,8 +383,19 @@ so it can be ended). From the harness's process down the chain, the first proces
 Codex app-server, `fy mcp serve`) are spared, and only the shell directly below it is a tool command that may end. Every
 `tmux: server`; this home's daemon (by number and start time) and what it started that stands in its own cgroup (the voice host).
 These are said once as "Left 1 that keeps this ferret running." When the harness is above the script and a signal went out, it is
-not said (a common word on its command line would report it every time); when nothing went out, it is. In Codex's sandbox
-with its own process namespace the group lists `0` for what it cannot see: no harness is found there, and nothing of it can be hit.
+not said (a common word on its command line would report it every time); when nothing went out, it is. A harness that is started through a
+launcher runs as `node` (or `bun`, `MainThread`) then `codex` or `claude` (npm's Codex launcher, 0.170.0, replaces node with the native binary through `process.execve` where Node has it (22.15 and later): measured on Node 24, the harness is plain `codex`; on an older Node the launcher spawns it and stays as its parent, which is the case this rule is for, tested with stand-ins only): when the first non-shell is one of those three and the next
+process's name begins with `codex` or `claude`, that one is the harness. Only below a node-like process is a name matched: a Nix
+copy is called `.claude-unwrapp` and is found by its parent, not by its name.
+
+**When no harness can be named, nothing is sent.** If the harness scopes list processes we can see but none has the tmux server as its
+parent, and no entry is `0`, the harness itself would count as the ferret's own, so the script says "this ferret's own harness could
+not be found, so nothing was sent" and stops. Codex in auto mode (workspace-write) runs commands in its own process namespace:
+`cgroup.procs` there lists `0` for what it cannot see (measured: `0 0 0 1 2 3 10 0 39 40 41`, the zeros being Codex itself), so the
+harness cannot be hit, a dev server the command started ends, and another ferret's process with the same word is not even visible.
+Codex's sandbox needs bubblewrap: without it Codex 0.170.0 refuses every command (exit 101, "bubblewrap is unavailable"), so there is
+no run without a namespace in that mode. With sandboxing off (`danger-full-access`, our machines' default) the harness is visible as
+`codex` under the tmux server, a tool command is `sh` below a `bash` below it, and the dev server ends.
 
 **Options.** An exact list, everything else (a shortened long option included) is refused by name and nothing is sent: for
 `pkill` `-f -x -i -u -U -g -G -P -t -s -r`, their long forms, `--`, one pattern and a signal (`-9`, `-TERM`, `-SIGTERM`,
@@ -401,7 +412,23 @@ signal. A program in the ferret's own `tmux new -d` may sit outside the slice an
 `claude` comes through a Nix wrapper that puts another `procps` first, a new shell (`bash -c`, a script file, `xargs`, `timeout`,
 `command pkill`, `env pkill`) takes the real one, because a shell function is not inherited; the same after `direnv` or
 `nix develop`. Codex: the pane's `PATH` carries ours only where the launch pins it; elsewhere a person's own shell file that
-rebuilds `PATH` wins.
+rebuilds `PATH` wins. The same holds for the terminals and jobs a ferret opens (a login shell): measured on Ubuntu 24.04 with
+`bash -l`, a plain profile keeps ours (behind the Nix folders, which hold no `pkill`), a profile that only appends keeps it, and a
+profile that builds `PATH` from nothing (Debian's `/etc/profile` is known to, for a non-root user; not run here) puts the real tools
+first again. There is no cure for that today; it is stated here and in the pull request, and a terminal opened before the daemon had
+the folder keeps what it has.
+
+**Doctor.** The `own-kill` row of Ferrets' doctor runs nothing and reads no start file. It says ok, with the same sentence as above (a start file that sets `PATH` from nothing, `direnv` or `nix develop` can put the real ones first again in a new shell); warns, with the reason and what to do, when the folder is not a plain folder only the person can change or a file cannot be written; and is not applicable when ferret limits are off (no slice of its own, so nothing is sent).
+
+**Measured, and not.** Run on test servers with real systemd scopes named as Ferretry names them, a stand-in `tmux: server` as the
+harness's parent (a real ferret's was read: parent `tmux: server`, harness `.claude-unwrapp` under Nix, `claude` from npm), a real
+tmux in a `t` scope as the agent terminal, an MCP server of the harness, and a second ferret in its own slice: Claude Code 2.1.327
+and 2.1.353 under bash and under zsh, five rows each (a dev server started with `&` ends; the harness and its MCP server live; the
+other ferret lives; a program in the agent terminal ends when asked from Claude's Bash; the harness lives when asked from the
+terminal): all pass. Codex 0.170.0 in auto mode, with the sandbox off, and installed with npm. With the real `procps` first on `PATH` (a Nix wrapper's doing) and the
+product hook on, our function still wins in bash and zsh for `pkill` typed in Claude's Bash; a new shell (`bash -c "pkill …"`) takes the real one,
+measured. The harness's parent was a stand-in called `tmux: server`; the real parent was only read on a live ferret. Not measured: a
+nixpkgs-built Claude, `nix develop` shells, a subagent or ACP agent, the Codex TUI, a Debian image.
 
 ## Declared gaps
 

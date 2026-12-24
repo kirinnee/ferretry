@@ -463,6 +463,29 @@ test('a wrapper that is a shell and does not exec: the wrapper and the harness b
   expect(alive(head)).toBe(true);
 });
 
+test('a harness installed with npm (node -> codex -> shell): codex is the harness, its helper is spared, and the shell below it can end', () => {
+  noHarness();
+  const codexCopy = join(root, 'codex');
+  copyFileSync('/bin/sh', codexCopy);
+  chmodSync(codexCopy, 0o755);
+  // node (here bun) -> codex -> [a helper `sleep`, a tool command `sh -c` with its own `sleep`]
+  const head = underTmux([
+    'bun',
+    '-e',
+    `require("node:child_process").spawn("${codexCopy}", ["-c", "sleep 58 & sh -c 'sleep 56 & wait' & wait"]); setInterval(() => {}, 1000);`,
+  ]);
+  const below = tree(head, 4);
+  harness([head]);
+  for (const pid of below) place(pid, ownPath());
+  expect(below.map(commOf).sort()).toEqual(['codex', 'sh', 'sleep', 'sleep']);
+  const result = run(PKILL, ['x'], [head, ...below]);
+  Bun.sleepSync(150);
+  // codex and the helper sleep live (spared with everything codex runs for itself that is no shell); the shell and its sleep were sent TERM
+  expect(below.filter(alive).map(commOf).sort()).toEqual(['codex', 'sleep']);
+  expect(result.err).toBe('Sent TERM to 2 of yours. Left 3 that keep this ferret running.');
+  expect(alive(head)).toBe(true);
+});
+
 test('after a Restart CLI, a leftover of the OLD scope (parent not tmux) is no harness: it can be ended, today’s harness stays', () => {
   noHarness();
   const leftover = sleeper(); // its parent is this test, standing for systemd
@@ -475,14 +498,27 @@ test('after a Restart CLI, a leftover of the OLD scope (parent not tmux) is no h
   expect(result.err).toBe('Sent TERM to 1 of yours. Left 1 that keeps this ferret running.');
 });
 
-test('an old scope with only a leftover and no harness of today: no root, so the leftover can be ended', () => {
+test('visible processes but no harness we can name (no parent is the tmux server, no 0 entry): nothing is sent, and it says so', () => {
   noHarness();
-  const leftover = sleeper();
-  harness([leftover.pid]);
-  const result = run(PKILL, ['dev-server'], [leftover.pid]);
+  const stray = sleeper(); // its parent is this test, not a tmux server
+  harness([stray.pid]);
+  const mine = sleeper();
+  place(mine.pid, ownPath());
+  const result = run(PKILL, ['dev-server'], [stray.pid, mine.pid]);
+  expect(result.code).toBe(1);
+  expect(result.err).toContain("this ferret's own harness could not be found, so nothing was sent");
   Bun.sleepSync(120);
-  expect(leftover.alive()).toBe(false);
-  expect(result.code).toBe(0);
+  expect(stray.alive() && mine.alive()).toBe(true);
+});
+
+test('a 0 entry (Codex’s own pid namespace) beside visible processes with no root: the script goes on as before', () => {
+  noHarness();
+  const stray = sleeper();
+  harness([0, stray.pid]);
+  const result = run(PKILL, ['-9', 'dev-server'], [stray.pid]);
+  expect(result).toMatchObject({ code: 0, err: '' });
+  Bun.sleepSync(120);
+  expect(stray.alive()).toBe(false);
 });
 
 test('two harness scopes, both rooted under tmux: both harnesses are spared', () => {

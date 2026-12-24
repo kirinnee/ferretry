@@ -267,6 +267,8 @@ below_me() { # $1 pid: this script or something it started (neither counted nor 
 # (Codex's sandbox): not visible, so not roots, and they cannot be hit either.
 ROOTS=" "
 _found=
+_zero=
+_visible=
 set +f
 for _d in "$CGROOT$SLICEPATH"/"$AGENT"-*.scope; do
   [ -f "$_d/cgroup.procs" ] || continue
@@ -275,8 +277,9 @@ for _d in "$CGROOT$SLICEPATH"/"$AGENT"-*.scope; do
   _best=
   _root=
   { while IFS= read -r _p; do
-      case $_p in ''|0|*[!0-9]*) continue ;; esac
+      case $_p in 0) _zero=1; continue ;; ''|*[!0-9]*) continue ;; esac
       stat_of "$_p" || continue
+      _visible=1
       if [ -z "$_best" ] || [ "$ST_START" -lt "$_best" ]; then _best=$ST_START; _root=$_p; fi
     done < "$_d/cgroup.procs"; } 2>/dev/null
   # a leftover handed to systemd after a restart is no harness: the pane's process is started by tmux
@@ -286,7 +289,10 @@ for _d in "$CGROOT$SLICEPATH"/"$AGENT"-*.scope; do
   fi
 done
 set -f
-if [ -z "$_found" ]; then
+# Fail closed: processes are visible in the harness scopes but none of them is a harness we can name (a tmux of another name, a stat
+# that failed just then): nothing is sent, because the harness itself would be "the ferret's own" and get the signal. A scope that
+# lists only 0 (Codex's own pid namespace) shows no process to name and is left alone.
+if [ -z "$_found" ] || { [ "$ROOTS" = " " ] && [ -z "$_zero" ] && [ -n "$_visible" ]; }; then
   say "$name: this ferret's own harness could not be found, so nothing was sent. If a process really has to end, name its number to the person and ask."
   exit 1
 fi
@@ -326,12 +332,28 @@ spared() { # $1 pid: the harness and what it runs for itself (0 = spare it)
   done
   # H = the first process of the chain that is not a shell (a wrapper script is a shell, and may not exec). Only the shell
   # directly below H is a tool command; a program directly below H (an MCP server, the app-server) is spared with all below it.
+  # npm's launcher (@openai/codex bin/codex.js, 0.170.0) turns node itself into the native binary where Node can
+  # it (22.15 and later: measured on Node 24, the harness is then plain codex under the tmux server), and otherwise SPAWNS the
+  # binary and stays as its parent: node -> codex (a claude launcher alike). In that second shape, when H is node or bun and the
+  # next one is called codex or claude, THAT one is H, so a dev server below it can still be ended.
   _h=
   _next=
+  _wrap=
   for _n in $CH; do
-    if [ -n "$_h" ]; then _next=$_n; break; fi
+    if [ -n "$_h" ]; then
+      if [ -n "$_wrap" ]; then
+        _wrap=
+        comm_of "$_n"
+        case $COMM in codex*|claude*) _h=$_n; continue ;; esac
+      fi
+      _next=$_n
+      break
+    fi
     comm_of "$_n"
-    if ! is_shell; then _h=$_n; fi
+    if ! is_shell; then
+      _h=$_n
+      case $COMM in node|nodejs|bun|MainThread) _wrap=1 ;; esac
+    fi
   done
   [ -n "$_h" ] || return 0
   [ -n "$_next" ] || return 0

@@ -63,6 +63,7 @@ export default definePlugin({
     { word: 'state', means: 'starting, working, idle, stopped' },
   ],
   needs: { gate: GatePort, vault: VaultPort, asks: AsksPortV2 },
+  doctor: ['own-kill'],
   provides: { ferrets: FerretsPort, workFolders: WorkFoldersPort, agentControl: AgentControlPort },
   /** The Tail host's program (`fyd tails`): the kernel starts and supervises it; it asks the daemon to mask (`redaction.mask`) and nothing else. */
   tail: { entry: 'tail/hosted.ts', hosts: 'tails', hostMethods: ['redaction.mask'] },

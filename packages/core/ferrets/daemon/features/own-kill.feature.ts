@@ -1,6 +1,9 @@
 import { parseDaemonStamp } from '../lib/own-kill/daemon-stamp.ts';
+import { ownKillDoctor } from '../lib/own-kill/doctor.ts';
 import { OWN_KILL_NAMES, ownKillLaunchParts } from '../lib/own-kill/parts.ts';
 import type { FerretsFeature } from './types.ts';
+
+const FOLDER = 'own-kill';
 
 /**
  * Ferretry's own `pkill` and `killall` for every ferret, whether Terminals is on or not (docs/ferret-limits.md): two small
@@ -8,9 +11,6 @@ import type { FerretsFeature } from './types.ts';
  * launch part. They act only on the ferret's own slice, so with limits off they send nothing and say so. The folder is
  * `own-kill` under the `agent-homes` root, like the shims of gh and the tools: inside the state home, never on the daemon's own `PATH`.
  */
-/** Where our own folder is: a scoped folder of the `agent-homes` root, inside the state home (never on the daemon's own PATH). */
-const FOLDER = 'own-kill';
-
 export default {
   id: 'own-kill',
   register: f => {
@@ -49,8 +49,19 @@ export default {
       warn: (message, fields) => f.log.warn(message, fields),
     });
     f.late.ownKill = source;
+    f.late.ownKillDoctor = ownKillDoctor({
+      limitsOn: async () => {
+        try {
+          return (await f.service.effectiveLimits()).enabled !== false;
+        } catch {
+          return undefined;
+        }
+      },
+      folder: source.folder,
+    });
     // M3: a daemon restarted from inside a ferret has a new number; write it in at boot, not only at the next launch.
-    void f.ready().then(() => source.refresh());
+    // It does not wait for the daemon to be ready (nothing here needs the registry); `refresh` never throws.
+    void source.refresh();
     return { port: { ownKillFolder: async () => await source.folder() } };
   },
 } satisfies FerretsFeature;

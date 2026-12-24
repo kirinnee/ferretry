@@ -1,6 +1,6 @@
 import type { LineageStore } from '../lib/registry/lineage-store.ts';
 import type { CallContext, FerretId, RouteHandler, SocketAccept, StateFileDef } from '@ferretry/kernel/contract';
-import type { DaemonContext, ToolHandler } from '@ferretry/kernel/manifest';
+import type { DaemonContext, DoctorRun, ToolHandler } from '@ferretry/kernel/manifest';
 import type {
   FerretChangedPayload,
   FerretIngestEvidence,
@@ -94,6 +94,8 @@ export interface LateBindings {
   settingsTool?: ToolHandler;
   /** Ferretry's own pkill and killall as a launch part every ferret gets (the own-kill feature). */
   ownKill?: LaunchPartSource;
+  /** The `own-kill` doctor row, set by the feature of that name. */
+  ownKillDoctor?: DoctorRun;
 }
 
 type Daemon = DaemonContext<typeof manifest>;
