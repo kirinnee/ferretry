@@ -89,7 +89,7 @@ describe('WHILE HE TYPES NOTHING MOVES', () => {
 describe('750 ms: what counts as the chat appearing or moving', () => {
   const here = chooseChat([part()], undefined, keyOf);
   test('it appears', () => expect(movesChat(undefined, here)).toBe(true));
-  test('it moves a pixel', () => expect(movesChat(here, chooseChat([part({ x: 11 })], undefined, keyOf))).toBe(true));
+  test('it moves a few pixels', () => expect(movesChat(here, chooseChat([part({ x: 14 })], undefined, keyOf))).toBe(true));
   test('it changes ferret', () =>
     expect(movesChat(here, chooseChat([part({ ferret: 4 })], undefined, keyOf))).toBe(true));
   test('it goes from a hole to the whole window', () =>

@@ -203,7 +203,7 @@ describe('a face the person chose', () => {
 
   test('the Normal look takes the mark away', async () => {
     lookStore.choose(FACE);
-    const page = await open();
+    await open();
     await interact(() => must(document.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the corner').click());
     const normal = [...document.querySelectorAll<HTMLButtonElement>('.fy-face__menu [role="menuitem"]')].find(
       item => item.textContent === 'Normal look',
@@ -429,8 +429,16 @@ describe('something real asks', () => {
     lookStore.choose(FACE);
     await open();
     await interact(() => frame().onParts?.(parts(1)));
+    await pass(FOLLOW);
+    // The face goes away for a real window and comes back: the wait lies over the WINDOW (Enter and Space are swallowed there).
+    const sheet = document.createElement('div');
+    sheet.setAttribute('role', 'dialog');
+    sheet.setAttribute('aria-modal', 'true');
+    await interact(() => document.body.appendChild(sheet));
+    await pass(200);
+    await interact(() => sheet.remove());
     await pass(100);
-    expect(cover()).not.toBeNull();
+    expect(cover()?.getAttribute('data-scope')).toBe('window');
     const press = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
     await interact(() => window.dispatchEvent(press));
     expect(press.defaultPrevented).toBe(true);
@@ -599,7 +607,7 @@ describe('something real asks', () => {
 
   test('the corner menu names the look in quotation marks, and the number is the true one', async () => {
     lookStore.choose(FACE);
-    const page = await open();
+    await open();
     await pass(300);
     const corner = must(document.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the corner');
     expect(corner.textContent).toBe('Look 2');
@@ -639,7 +647,7 @@ describe('something real asks', () => {
 describe('the corner button', () => {
   test('opens Normal look, Settings and Find, and says how many need you', async () => {
     lookStore.choose(FACE);
-    const page = await open();
+    await open();
     await pass(300);
     const corner = must(document.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the corner button');
     expect(corner.getAttribute('aria-label')).toContain('2 need you');
