@@ -23,7 +23,7 @@ Homebrew (macOS):
 
 ```bash
 brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry
-brew install --cask ferretry
+brew install --cask kirinnee/ferretry/ferretry
 fy setup
 ```
 
@@ -124,7 +124,7 @@ The cask lives in this repo (no separate tap repository) and installs `fy`, `fyd
 
 ```bash
 brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry
-brew install --cask ferretry
+brew install --cask kirinnee/ferretry/ferretry
 ```
 
 ## Nix
@@ -189,7 +189,7 @@ fetches a binary itself.
 
 | Install route      | How `cloudflared` arrives                                                                                                                                          |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Homebrew cask      | The cask depends on the `cloudflared` formula, so `brew install --cask ferretry` installs it.                                                                      |
+| Homebrew cask      | The cask depends on the `cloudflared` formula, so `brew install --cask kirinnee/ferretry/ferretry` installs it.                                                    |
 | Nix                | The `fyd` package names the store's own `cloudflared` through `FY_CLOUDFLARED`; nothing to install.                                                                |
 | deb / rpm          | Recommended, not required: neither distribution ships it by default. Add [Cloudflare's package repository](https://pkg.cloudflare.com/) and install `cloudflared`. |
 | One-line installer | Install `cloudflared` yourself (your package manager, or Cloudflare's releases) so it is on the daemon's `PATH`, or point `FY_CLOUDFLARED` at it.                  |
@@ -217,7 +217,7 @@ fy daemon update           # update the way it was installed, restart, and roll 
 ```
 
 Homebrew and nix profile installs, and standalone binaries, update themselves: `fy daemon update`
-runs `brew update` then `brew upgrade --cask ferretry`, or `nix profile upgrade`, restarts the daemon, and checks that the
+runs `brew update` then `brew upgrade --cask kirinnee/ferretry/ferretry`, or `nix profile upgrade`, restarts the daemon, and checks that the
 new version serves within 30 seconds — rolling back the nix profile or the previous binary when it does
 not. A daemon running from a temporary `nix shell` is offered a switch to a nix profile install, which
 fixes updates for good (`fy daemon update --switch-to-profile`; `fy daemon install` offers the same).
@@ -227,13 +227,19 @@ is pinned by your own configuration, or needs `sudo`.
 If a Homebrew update does not land the latest version, refresh the tap and upgrade by hand:
 
 ```bash
-brew update && brew upgrade --cask ferretry && fy daemon restart
+brew update && brew upgrade --cask kirinnee/ferretry/ferretry && fy daemon restart
+```
+
+If `brew upgrade` says that the tap `kirinnee/ferretry` is not trusted, it skips Ferretry. Run this once; it trusts Ferretry alone:
+
+```bash
+brew upgrade --cask kirinnee/ferretry/ferretry
 ```
 
 If the tap is wedged, remove it and install again:
 
 ```bash
-brew untap kirinnee/ferretry && brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry && brew reinstall --cask ferretry
+brew untap kirinnee/ferretry && brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry && brew reinstall --cask kirinnee/ferretry/ferretry
 ```
 
 `fy daemon status` says how the daemon was installed and when an update is available, and the app
