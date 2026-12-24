@@ -584,10 +584,12 @@ class WalkingSocket implements ScopedSocket {
         running += 1;
         dialFollower().then(ended, () => ended(false));
       };
-      // From the lead's own dial: a lead that waits for its place is not a slow one.
+      // From the lead's own first dial: a lead that waits for its place is not a slow one, and a redial gets no second one.
+      let led = false;
       const headStart = (): void => {
-        cancelHeadStart();
-        if (!started) cancelHeadStart = once(this.deps, headStartMs, startFollower);
+        if (led || started) return;
+        led = true;
+        cancelHeadStart = once(this.deps, headStartMs, startFollower);
       };
       this.#tryLeg(lead, race, headStart).then(ended, () => ended(false));
     });
