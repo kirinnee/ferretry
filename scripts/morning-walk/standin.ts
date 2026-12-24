@@ -119,7 +119,13 @@ if (process.env.MW_REAL_CLAUDE !== undefined && process.env.MW_REAL_CLAUDE !== '
         return Response.json({ ...message, content: [{ type: 'text', text: 'OK' }], stop_reason: 'end_turn' });
       let lastPrompt = -1;
       msgs.forEach((m, i) => {
-        if (m.role === 'user' && !hasToolResult(m.content) && flatText(m.content).trim() !== '') lastPrompt = i;
+        if (
+          m.role === 'user' &&
+          !hasToolResult(m.content) &&
+          flatText(m.content).trim() !== '' &&
+          !flatText(m.content).startsWith('[Request interrupted')
+        )
+          lastPrompt = i;
       });
       let k = 0;
       msgs.forEach((m, i) => {
