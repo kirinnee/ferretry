@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { Authority, ViewPlace } from '@ferretry/app';
-import { interact, type Mounted, mount, must, settleUntil, WithViewPlace } from '@ferretry/app/testing';
+import {
+  forgetPageLines,
+  interact,
+  type Mounted,
+  mount,
+  must,
+  pageSays,
+  settleUntil,
+  WithViewPlace,
+} from '@ferretry/app/testing';
 import { CompactAtLoader, CompactAtPanel } from '../../../../app/compact-at/compact-at-panel.tsx';
 import type { CompactAtFormHost } from '../../../../app/compact-at/compact-at-form.tsx';
 import { type CallHandler, fakeClient, refusal } from '../../../support/app/fake-client.ts';
@@ -10,6 +19,7 @@ let mounted: Mounted | undefined;
 afterEach(async () => {
   await mounted?.unmount();
   mounted = undefined;
+  forgetPageLines();
 });
 
 const READ_ROUTE = 'GET /v1/ferrets/:ferretId/compact-at';
@@ -20,6 +30,7 @@ const DEFAULT = { effective: 'auto', restartRequired: false, note: 'Default.' };
 const host = (notes: string[], closes: number[]): CompactAtFormHost => ({
   close: () => closes.push(1),
   notify: note => notes.push(note),
+  refused: () => undefined,
 });
 
 const settle = (ready: () => boolean, what: string) => settleUntil(ready, what, interact);
@@ -228,7 +239,7 @@ describe('Compact memory at in the ferret toolbar', () => {
     await settle(() => radio(mounted?.container as HTMLElement, '400000')?.checked === true, 'the 400k choice');
   });
 
-  it('saves through the daemon, says its note in a status line, and shows the saved value on the toggle', async () => {
+  it('saves through the daemon, says its note on the page, and shows the saved value on the toggle', async () => {
     const { client, root } = await openPanel({
       [READ_ROUTE]: () => DEFAULT,
       [PATCH_ROUTE]: () => ({ effective: 200_000, restartRequired: true, note: 'At next launch.' }),
@@ -243,17 +254,32 @@ describe('Compact memory at in the ferret toolbar', () => {
         new Event('submit', { bubbles: true, cancelable: true }),
       ),
     );
-    await settle(() => root.querySelector('[data-compact-at-note]') !== null, 'the note');
+    await settle(() => pageSays().length === 1, 'the note');
     expect(client.calls.map(call => call.route)).toEqual([READ_ROUTE, READ_ROUTE, PATCH_ROUTE]);
     expect(client.callsTo(PATCH_ROUTE)[0]?.body).toEqual({ compactAt: 200_000 });
-    const note = must(root.querySelector('[data-compact-at-note]'), 'the note');
-    expect(note.getAttribute('role')).toBe('status');
-    expect(note.textContent).toContain('At next launch.');
+    expect(pageSays('answer')).toEqual(['A ferret: At next launch.']);
     expect(root.querySelector('form')).toBeNull();
     expect(toggle(root).textContent).toContain('200k');
+  });
+
+  it('says a refusal on the page when the menu is gone before the daemon answers', async () => {
+    let refuse: (reason: Error) => void = () => undefined;
+    const { root } = await openPanel({
+      [READ_ROUTE]: () => DEFAULT,
+      [PATCH_ROUTE]: () => new Promise((_, reject) => (refuse = reject)),
+    });
+    await interact(() => toggle(root).click());
+    await settle(() => radio(root, '200000') !== null, 'the form');
+    await interact(() => radio(root, '200000')?.click());
     await interact(() =>
-      must(note.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]'), 'Dismiss').click(),
+      must(root.querySelector('form'), 'the form').dispatchEvent(
+        new Event('submit', { bubbles: true, cancelable: true }),
+      ),
     );
-    expect(root.querySelector('[data-compact-at-note]')).toBeNull();
+    await mounted?.unmount();
+    mounted = undefined;
+    refuse(new Error('larger than this model’s window'));
+    await settle(() => pageSays().length === 1, 'the refusal');
+    expect(pageSays('refused')).toEqual(['A ferret’s memory size was not changed: larger than this model’s window']);
   });
 });

@@ -8,8 +8,8 @@ import type { AgendaRuntime } from '../../../../../app/lib/agenda-runtime.ts';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import { patchSessionAgenda } from '../../../../../app/lib/agenda-api.ts';
 import type { AgendaCall } from '../../../../../app/lib/agenda-call.ts';
-import { type Mounted, mount, must } from '@ferretry/app/testing';
-import { click, textOf, waitFor, waitForText } from '../../../../support/app/learning-dom.ts';
+import { forgetPageLines, type Mounted, mount, must, pageSays } from '@ferretry/app/testing';
+import { click, textOf, waitFor } from '../../../../support/app/learning-dom.ts';
 import { callFromFetch } from '../../../../support/app/call-from-fetch.ts';
 
 const FERRET = 'session-hadi';
@@ -49,6 +49,7 @@ let mounted: Mounted | undefined;
 afterEach(async () => {
   await mounted?.unmount();
   mounted = undefined;
+  forgetPageLines();
 });
 
 function Page({
@@ -62,15 +63,12 @@ function Page({
 }) {
   const actions = useAgendaSessionActions({ client });
   return (
-    <>
-      <AgendaModeSwitch
-        actions={actions}
-        ferret={FERRET}
-        canControl={canControl}
-        {...(failures === undefined ? {} : { onFailure: (sentence: string) => failures.push(sentence) })}
-      />
-      {actions.host}
-    </>
+    <AgendaModeSwitch
+      actions={actions}
+      ferret={FERRET}
+      canControl={canControl}
+      {...(failures === undefined ? {} : { onFailure: (sentence: string) => failures.push(sentence) })}
+    />
   );
 }
 
@@ -86,16 +84,12 @@ describe('Agenda mode in a ferret’s toolbar', () => {
     await waitFor(() => toggleOf(root).getAttribute('aria-checked') === 'false' && textOf(root).includes('Off'), 'off');
     expect(daemon.calls).toEqual([{ method: 'GET', path: `/v1/ferrets/${FERRET}/agenda-mode`, body: null }]);
     await click(toggleOf(root));
-    await waitForText(root, 'takes effect when the ferret restarts');
+    await waitFor(() => pageSays('answer').join().includes('takes effect when the ferret restarts'), 'the note');
     expect(daemon.calls.slice(1)).toEqual([
       { method: 'PATCH', path: `/v1/ferrets/${FERRET}/agenda-mode`, body: { enabled: true } },
     ]);
-    const note = must(root.querySelector('[data-agenda-action-note]'), 'note');
-    expect(note.getAttribute('role')).toBe('status');
     // The daemon's answer wins, so the switch does not flip back.
     await waitFor(() => toggleOf(root).getAttribute('aria-checked') === 'true', 'the switch to read on');
-    await click(must(note.querySelector('button[aria-label="Dismiss"]'), 'Dismiss'));
-    expect(root.querySelector('[data-agenda-action-note]')).toBeNull();
 
     daemon.refusals.push({ status: 403, body: { error: 'operator access is closed', code: 'forbidden' } });
     await click(toggleOf(root));
@@ -103,14 +97,15 @@ describe('Agenda mode in a ferret’s toolbar', () => {
     expect(failures[0]).toContain('operator access is closed');
   });
 
-  it('says a refusal in its own status line when the toolbar has no failure line', async () => {
+  it('says a refusal on the page when the toolbar has no failure line', async () => {
     const daemon = fakeDaemon(true);
     daemon.refusals.push({ status: 403, body: { error: 'operator access is closed', code: 'forbidden' } });
     mounted = await mount(<Page client={daemon.client} canControl />);
     const root = mounted.container;
     await waitFor(() => toggleOf(root).getAttribute('aria-checked') === 'true', 'on');
     await click(toggleOf(root));
-    await waitForText(root, 'Agenda mode could not be switched: operator access is closed');
+    await waitFor(() => pageSays('refused').length === 1, 'the refusal');
+    expect(pageSays('refused')).toEqual(['A ferret’s Agenda mode was not switched: operator access is closed']);
   });
 
   it('offers nothing to a reader who cannot control this ferret, and reads nothing for one', async () => {
@@ -127,10 +122,11 @@ describe('Agenda mode in a ferret’s toolbar', () => {
     const root = mounted.container;
     await waitFor(() => toggleOf(root).getAttribute('aria-checked') === 'false', 'off');
     await click(toggleOf(root));
-    await waitForText(root, 'takes effect when the ferret restarts');
+    await waitFor(() => pageSays('answer').join().includes('takes effect when the ferret restarts'), 'the note');
     daemon.refusals.push({ status: 403, body: { error: 'operator access is closed', code: 'forbidden' } });
     await click(toggleOf(root));
-    await waitForText(root, 'Agenda mode could not be switched: operator access is closed');
+    await waitFor(() => pageSays('refused').length === 1, 'the refusal');
+    expect(pageSays('refused')).toEqual(['A ferret’s Agenda mode was not switched: operator access is closed']);
   });
 
   it('leaves the switch off and unread when the ferret’s mode cannot be read', async () => {
@@ -145,7 +141,7 @@ describe('Agenda mode in a ferret’s toolbar', () => {
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(toggleOf(root).hasAttribute('disabled')).toBe(true);
     expect(textOf(root)).not.toContain('On');
-    expect(root.querySelector('[data-agenda-action-note]')).toBeNull();
+    expect(pageSays()).toEqual([]);
   });
 
   it('says HTTP when a refusal carries no words', async () => {

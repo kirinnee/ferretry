@@ -48,7 +48,16 @@ import {
   requireRuntimeModelCatalogHarness,
   runtimeModelCatalogErrorMessage,
 } from '../lib/runtime-models.ts';
-import { ActionButton, contextWords, CUSTOM_MODEL_ID, groupByTier, Loading, Spinner } from '@ferretry/app/ui';
+import { daemonOfClient } from '@ferretry/app';
+import {
+  ActionButton,
+  contextWords,
+  CUSTOM_MODEL_ID,
+  groupByTier,
+  Loading,
+  pageLines,
+  Spinner,
+} from '@ferretry/app/ui';
 import { harnessWords, unsupportedHarnessSentence } from '../../contract/harness-words.ts';
 import { callFailure } from '../lib/client.ts';
 import type { RuntimeControlApi, RuntimeControlCommand } from '../lib/runtime-switch.ts';
@@ -170,6 +179,8 @@ interface RuntimeSwitchCallbacks extends Partial<Omit<RuntimeSwitchLifecycle, 'o
 }
 
 interface RuntimeControlBase extends RuntimeSwitchCallbacks {
+  /** The client of the ferret's machine, for the page's line to name that machine's ferret and lead to it. */
+  readonly client?: object;
   readonly api: RuntimeControlApi;
   readonly catalogs: RuntimeModelCatalogSource;
   readonly view: RuntimeSessionView;
@@ -248,6 +259,7 @@ export function RuntimeModelControls({
   api,
   canControl,
   catalogs,
+  client,
   newRequestId = defaultRequestId,
   onClose,
   onModelChosen,
@@ -274,16 +286,13 @@ export function RuntimeModelControls({
   );
   const [selectedCodexModel, setSelectedCodexModel] = useState<RuntimeModelChoice | null>(null);
   const [submittingTarget, setSubmittingTarget] = useState<{ model: string; effort?: string } | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const submitting = submittingTarget !== null;
+  const line = switchLine(client, config.id, 'model');
 
-  // The session identity is the trigger: a session switch must discard a notice or a
-  // half-finished Codex step that belonged to the previous session.
+  // The session identity is the trigger: a session switch must discard a half-finished Codex step
+  // that belonged to the previous session.
   // biome-ignore lint/correctness/useExhaustiveDependencies: scope reset trigger, see above
   useEffect(() => {
-    setFailure(null);
-    setNotice(null);
     setSelectedCodexModel(null);
     setSubmittingTarget(null);
   }, [config.id]);
@@ -300,8 +309,7 @@ export function RuntimeModelControls({
     if (!canControl || terminal || promptRefused || submitting) return;
     const targeted = Boolean(model);
     setSubmittingTarget({ model: model ?? 'native-picker', ...(effort ? { effort } : {}) });
-    setFailure(null);
-    setNotice(null);
+    line.drop();
     if (targeted) onSwitchSubmitted?.();
     if (model) onModelChosen?.(model, effort);
     try {
@@ -315,22 +323,22 @@ export function RuntimeModelControls({
           onClose();
           return;
         }
-        setNotice('Codex opened its native picker in Terminal. No switch is claimed until Codex reports one.');
+        line.answer('Codex opened its native picker in Terminal. No switch is claimed until Codex reports one.');
       } else if (twoStep) {
         if (model) onModelSent?.(model, effort);
         setSelectedCodexModel(null);
-        setNotice(
+        line.answer(
           effort
             ? `Codex confirmed ${model} · ${effort} from its runtime settings.`
             : `Codex confirmed ${model} from its runtime settings.`,
         );
       } else {
         if (model) onModelSent?.(model, effort);
-        setNotice('Model command sent. The bar names it as sent; Claude does not echo the model back.');
+        line.answer('Model command sent. The bar names it as sent; Claude does not echo the model back.');
       }
     } catch (cause) {
       if (targeted) onSwitchFailed?.();
-      setFailure(failureMessage(cause));
+      line.refused(cause);
     } finally {
       setSubmittingTarget(null);
     }
@@ -419,8 +427,6 @@ export function RuntimeModelControls({
           submitting={submitting}
         />
       ) : null}
-
-      <RuntimeOutcome failure={failure} notice={notice} />
     </div>
   );
 }
@@ -461,26 +467,20 @@ function NativePickerButton({
   );
 }
 
-/** Notice and failure read the same in both sheets, so they are one component. */
-function RuntimeOutcome({ failure, notice }: { readonly failure: string | null; readonly notice: string | null }) {
-  return (
-    <>
-      {notice ? (
-        <p className="mt-2 text-ok text-ui leading-base" role="status">
-          {notice}
-        </p>
-      ) : null}
-      {failure ? (
-        <p
-          className="mt-2 rounded-panel border border-err-border bg-surface-2 p-panel text-err text-ui leading-base"
-          role="alert"
-        >
-          {failure}
-        </p>
-      ) : null}
-    </>
-  );
-}
+/**
+ * What came of a switch, on the PAGE'S own line and never in the picker: a press beside the chip shuts the popover, and an answer
+ * kept in it would be seen by nobody. The line names the ferret, so it still says whose switch it was on another page.
+ */
+const switchLine = (client: object | undefined, ferret: string, act: 'model' | 'effort' | 'speed') => {
+  const about = { daemon: client === undefined ? undefined : daemonOfClient(client), ferret, act };
+  const what = act === 'effort' ? 'thinking level' : act;
+  return {
+    drop: (): void => pageLines.drop(about),
+    answer: (sentence: string): void => pageLines.say(about, { kind: 'answer', says: `: ${sentence}` }),
+    refused: (cause: unknown): void =>
+      pageLines.say(about, { kind: 'refused', says: `’s ${what} was not changed: ${failureMessage(cause)}` }),
+  };
+};
 
 /**
  * WHERE A PICKER IS DRAWN. The composer opens these bodies in one of two shells:
@@ -995,6 +995,7 @@ export function RuntimeEffortControls({
   api,
   canControl,
   catalogs,
+  client,
   claudeEffort,
   newRequestId = defaultRequestId,
   onClaudeEffortSent,
@@ -1013,8 +1014,7 @@ export function RuntimeEffortControls({
   const promptRefused = isPromptKnownBusy(state);
   const [submitting, setSubmitting] = useState(false);
   const [codexSubmittingEffort, setCodexSubmittingEffort] = useState<string | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const line = switchLine(client, config.id, 'effort');
   const picker = harnessWords(config.harness)?.picker;
   const { catalog, error: catalogError } = useRuntimeModelCatalog(
     catalogs,
@@ -1023,12 +1023,9 @@ export function RuntimeEffortControls({
     config.harness,
   );
 
-  // Same session-identity reset as the model sheet: a session switch clears any
-  // result that belonged to the previous session.
+  // Same session-identity reset as the model sheet.
   // biome-ignore lint/correctness/useExhaustiveDependencies: scope reset trigger, see above
   useEffect(() => {
-    setFailure(null);
-    setNotice(null);
     setCodexSubmittingEffort(null);
   }, [config.id]);
 
@@ -1042,18 +1039,17 @@ export function RuntimeEffortControls({
     if (!canControl || terminal || promptRefused || submitting) return;
     setSubmitting(true);
     setCodexSubmittingEffort(null);
-    setFailure(null);
-    setNotice(null);
+    line.drop();
     try {
       await api.runtime(config.id, { action: 'effort', effort: level }, newRequestId());
       onClaudeEffortSent?.(level);
-      setNotice(
+      line.answer(
         level === 'max'
           ? 'Effort set to max for this session. Claude Code does not save max as a default; the next turn uses it.'
           : `Effort set to ${level}. Saved as this account’s default for new sessions, and the next turn uses it.`,
       );
     } catch (cause) {
-      setFailure(failureMessage(cause));
+      line.refused(cause);
     } finally {
       setCodexSubmittingEffort(null);
       setSubmitting(false);
@@ -1064,17 +1060,16 @@ export function RuntimeEffortControls({
     if (!canControl || terminal || promptRefused || submitting) return;
     setSubmitting(true);
     setCodexSubmittingEffort(effort);
-    setFailure(null);
-    setNotice(null);
+    line.drop();
     onSwitchSubmitted?.();
     onModelChosen?.(model.value, effort);
     try {
       await api.runtime(config.id, { action: 'model', model: model.value, effort }, newRequestId());
       onModelSent?.(model.value, effort);
-      setNotice(`Codex confirmed ${model.value} · ${effort} from its runtime settings.`);
+      line.answer(`Codex confirmed ${model.value} · ${effort} from its runtime settings.`);
     } catch (cause) {
       onSwitchFailed?.();
-      setFailure(failureMessage(cause));
+      line.refused(cause);
     } finally {
       setCodexSubmittingEffort(null);
       setSubmitting(false);
@@ -1085,17 +1080,16 @@ export function RuntimeEffortControls({
     if (!canControl || terminal || promptRefused || submitting) return;
     setSubmitting(true);
     setCodexSubmittingEffort(null);
-    setFailure(null);
-    setNotice(null);
+    line.drop();
     try {
       await api.runtime(config.id, { action: 'model' }, newRequestId());
       if (onOpenTerminal?.()) {
         onClose();
         return;
       }
-      setNotice('Codex opened its native picker in Terminal. No switch is claimed until Codex reports one.');
+      line.answer('Codex opened its native picker in Terminal. No switch is claimed until Codex reports one.');
     } catch (cause) {
-      setFailure(failureMessage(cause));
+      line.refused(cause);
     } finally {
       setSubmitting(false);
     }
@@ -1189,8 +1183,6 @@ export function RuntimeEffortControls({
           ) : null}
         </div>
       )}
-
-      <RuntimeOutcome failure={failure} notice={notice} />
     </div>
   );
 }
@@ -1213,6 +1205,7 @@ export function RuntimeSpeedControls({
   api,
   canControl,
   catalogs,
+  client,
   fast,
   newRequestId = defaultRequestId,
   onClose,
@@ -1225,7 +1218,7 @@ export function RuntimeSpeedControls({
   const terminal = TERMINAL_STATUSES.has(state.status);
   const promptRefused = isPromptKnownBusy(state);
   const [submitting, setSubmitting] = useState<boolean | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
+  const line = switchLine(client, config.id, 'speed');
   // The speed is the harness's own to change: a harness Runtimes has no behaviour for gets the sentence, and no request.
   const usable = harnessWords(config.harness) !== undefined;
   const { catalog, error: catalogError } = useRuntimeModelCatalog(
@@ -1234,12 +1227,6 @@ export function RuntimeSpeedControls({
     canControl && !terminal && usable,
     config.harness,
   );
-
-  // A session switch clears the result that belonged to the previous session.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: scope reset trigger, see above
-  useEffect(() => {
-    setFailure(null);
-  }, [config.id]);
 
   const running = runtimeModelInForce(view);
   const supported = catalog?.choices.find(choice => choice.value === running)?.fast;
@@ -1258,13 +1245,13 @@ export function RuntimeSpeedControls({
   async function choose(next: boolean) {
     if (!canControl || terminal || promptRefused || submitting !== null || (next && supported !== true)) return;
     setSubmitting(next);
-    setFailure(null);
+    line.drop();
     try {
       await api.runtime(config.id, { action: 'fast', fast: next }, newRequestId());
       onFastSent?.(next);
       onClose();
     } catch (cause) {
-      setFailure(failureMessage(cause));
+      line.refused(cause);
     } finally {
       setSubmitting(null);
     }
@@ -1319,7 +1306,6 @@ export function RuntimeSpeedControls({
         ]}
         presentation={presentation}
       />
-      <RuntimeOutcome failure={failure} notice={null} />
     </div>
   );
 }

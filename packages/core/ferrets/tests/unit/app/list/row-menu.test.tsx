@@ -78,7 +78,6 @@ const draw = async (daemon: ListDaemon, withMenu = true): Promise<HTMLElement> =
 const row = (id: string): HTMLElement =>
   must(mounted?.container.querySelector<HTMLElement>(`[data-sbar-session="${id}"]`), `row ${id}`);
 const menu = (): HTMLElement | null => document.body.querySelector<HTMLElement>('[data-ferret-row-menu]');
-const host = (): HTMLElement | null => document.body.querySelector<HTMLElement>('[data-action-toast]');
 
 const fire = (target: EventTarget, type: string, fields: Record<string, unknown> = {}): Event => {
   const event = new Event(type, { bubbles: true, cancelable: true });
@@ -194,22 +193,18 @@ describe('the ferret list row menu', () => {
     expect(menu()?.getAttribute('aria-label')).toBe('Maryah actions');
   });
 
-  it('closing keeps the host mounted but not open, and can hand focus back to the row', async () => {
+  it('closing can hand focus back to the row', async () => {
     await draw(listDaemon(FERRETS));
     await interact(() => fire(row('lead'), 'contextmenu'));
-    expect(host()).not.toBeNull();
     await dismiss();
     expect(menu()).toBeNull();
     expect(document.activeElement).toBe(row('lead'));
-    // The host is still mounted: a contributor's dialog and the toast live in it.
-    expect(host()).not.toBeNull();
 
     await interact(() => fire(row('kid-1'), 'contextmenu'));
     (document.activeElement as HTMLElement | null)?.blur();
     await interact(() => fire(document.body, 'pointerdown'));
     expect(menu()).toBeNull();
     expect(document.activeElement).not.toBe(row('kid-1'));
-    expect(host()).not.toBeNull();
   });
 
   it('a row that left the page cannot take focus back', async () => {

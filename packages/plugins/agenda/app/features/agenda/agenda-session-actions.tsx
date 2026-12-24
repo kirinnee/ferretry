@@ -1,25 +1,24 @@
 /**
- * AGENDA MODE FOR ONE FERRET: the "Agenda mode" switch and the polite status line that says what the switch did
+ * AGENDA MODE FOR ONE FERRET: the "Agenda mode" switch; what it did is the page's own line (`pageLines`)
  * (docs/agenda.md). Today it was one row of the shell's ferret Actions menu; that registry is gone, and a plugin draws its
  * own control in the ferret's toolbar (`ferret.toolbar`, as Lessons draws "Passive lessons"), so this is that control.
  *
  * The switch decides only what the ferret is TOLD — whether it keeps an agenda the owner can see. Its instructions were
  * fixed when it started, so a change takes effect at its next launch and nothing is sent to it; the daemon's own `note`
- * says so, and the status line shows it.
+ * says so, and that line shows it.
  *
  * The state is Agenda's own (`GET /v1/ferrets/:ferretId/agenda-mode`), read when the switch is drawn. Once switched, the
  * answer the daemon gave is what the switch shows, so it never flips back under the reader.
  */
 
-import { Floating } from '@ferretry/app/ui';
-import { ListTodo, X } from 'lucide-react';
-import { type ReactNode, useCallback, useEffect, useState } from 'react';
+import { daemonOfClient } from '@ferretry/app';
+import { pageLines } from '@ferretry/app/ui';
+import { ListTodo } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
 import type { AgendaCall } from '../../lib/agenda-call.ts';
 import { patchSessionAgenda, readSessionAgenda } from '../../lib/agenda-api.ts';
 
 export interface AgendaSessionActions {
-  /** The switch's status line; render it beside the page. */
-  readonly host: ReactNode;
   /** Whether one ferret is told to keep an agenda; `undefined` until it was read. */
   readonly onFor: (ferret: string) => boolean | undefined;
   /** Reads one ferret's switch (once; an answer already given wins). */
@@ -28,16 +27,15 @@ export interface AgendaSessionActions {
   readonly toggle: (ferret: string, next: boolean) => Promise<void>;
   /**
    * Switches one ferret from a control with no place of its own to report in (a header mark): a refusal is said in
-   * the same status line as the answer.
+   * the same page line as the answer.
    */
   readonly tap: (ferret: string, next: boolean) => Promise<void>;
 }
 
-const refusalSentence = (reason: unknown): string =>
-  `Agenda mode could not be switched: ${reason instanceof Error ? reason.message : String(reason)}`;
+const why = (reason: unknown): string => (reason instanceof Error ? reason.message : String(reason));
 
 export function useAgendaSessionActions({ client }: { readonly client: AgendaCall }): AgendaSessionActions {
-  const [note, setNote] = useState<string | null>(null);
+  const daemon = daemonOfClient(client);
   const [answered, setAnswered] = useState<ReadonlyMap<string, boolean>>(new Map());
 
   const onFor = useCallback((ferret: string) => answered.get(ferret), [answered]);
@@ -52,12 +50,13 @@ export function useAgendaSessionActions({ client }: { readonly client: AgendaCal
 
   const toggle = useCallback(
     async (ferret: string, next: boolean) => {
-      setNote(null);
+      const about = { daemon, ferret, act: 'agenda-mode' };
+      pageLines.drop(about);
       const result = await patchSessionAgenda(client, ferret, next);
       setAnswered(current => new Map(current).set(ferret, result.enabled));
-      setNote(result.note);
+      pageLines.say(about, { kind: 'answer', says: `: ${result.note}` });
     },
-    [client],
+    [client, daemon],
   );
 
   const tap = useCallback(
@@ -65,40 +64,21 @@ export function useAgendaSessionActions({ client }: { readonly client: AgendaCal
       try {
         await toggle(ferret, next);
       } catch (reason) {
-        setNote(refusalSentence(reason));
+        pageLines.say(
+          { daemon, ferret, act: 'agenda-mode' },
+          { kind: 'refused', says: `’s Agenda mode was not switched: ${why(reason)}` },
+        );
       }
     },
-    [toggle],
+    [toggle, daemon],
   );
 
-  const host =
-    note === null ? null : (
-      <Floating>
-        <div
-          role="status"
-          aria-live="polite"
-          data-agenda-action-note=""
-          className="fixed inset-x-4 top-[calc(env(safe-area-inset-top,0px)+3.5rem)] z-[55] mx-auto flex max-w-[480px] items-center gap-2 rounded-control border border-accent-border bg-surface px-3 py-1 text-ui text-fg shadow-popover"
-        >
-          <span className="min-w-0 flex-1">{note}</span>
-          <button
-            type="button"
-            className="kt-btn h-11 w-11 shrink-0 p-0"
-            aria-label="Dismiss"
-            onClick={() => setNote(null)}
-          >
-            <X size={14} aria-hidden="true" />
-          </button>
-        </div>
-      </Floating>
-    );
-
-  return { host, onFor, read, toggle, tap };
+  return { onFor, read, toggle, tap };
 }
 
 /**
  * The "Agenda mode" switch for one ferret, for its toolbar. Nothing is offered to a reader who cannot control the
- * ferret; a refusal is handed to `onFailure` (the toolbar's own failure line), or said in the status line without one.
+ * ferret; a refusal is handed to `onFailure` (the toolbar's own failure line), or said on the page's line without one.
  */
 export function AgendaModeSwitch({
   actions,
@@ -123,7 +103,7 @@ export function AgendaModeSwitch({
       void tap(ferret, next);
       return;
     }
-    toggle(ferret, next).catch((reason: unknown) => onFailure(refusalSentence(reason)));
+    toggle(ferret, next).catch((reason: unknown) => onFailure(`Agenda mode was not switched: ${why(reason)}`));
   };
   return (
     <label className="flex min-h-[44px] cursor-pointer items-center gap-2 text-ui" data-session-action-item="agenda">

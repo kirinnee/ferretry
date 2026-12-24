@@ -4,14 +4,15 @@
  * ferret's Actions menu; the menu is Ferrets', so the row is this panel now, with the same form and words.
  *
  * The value is a launch setting, so a change reaches a running ferret at its next launch; the daemon's own `note`
- * says so and is shown in a status line. The form opens on the ferret's own size. Without one nobody here knows what its
- * runtime sets, so no choice is marked and the daemon's sentence says it: Auto is never shown as chosen when it may not be.
+ * says so. That note and a refusal are the page's own line (`pageLines`): the menu may be shut before the daemon answers.
+ * The form opens on the ferret's own size. Without one nobody here knows what its runtime sets, so no choice is marked and
+ * the daemon's sentence says it: Auto is never shown as chosen when it may not be.
  */
 
-import { controlState, useViewPlace } from '@ferretry/app';
-import { Floating, Loading } from '@ferretry/app/ui';
+import { controlState, daemonOfClient, useViewPlace } from '@ferretry/app';
+import { Loading, pageLines } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { Gauge, X } from 'lucide-react';
+import { Gauge } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import { type CompactAt, describeCompactAt, type FerretCompactAt } from '../../contract/index.ts';
 import { useConversationClient } from '../client.ts';
@@ -67,7 +68,6 @@ function CompactAtControl({
 }) {
   const formId = useId();
   const [open, setOpen] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
   // The ferret's own value as last answered or saved; `undefined` while unread or when it follows the default.
   const [own, setOwn] = useState<CompactAt | undefined>(undefined);
   const [unused, setUnused] = useState(false);
@@ -90,7 +90,16 @@ function CompactAtControl({
     setOwn(value);
     setUnused(false);
   };
-  const host: CompactAtFormHost = { close: () => setOpen(false), notify: setNote };
+  const about = { daemon: daemonOfClient(client), ferret: ferretId, act: 'compact-at' };
+  const host: CompactAtFormHost = {
+    close: () => setOpen(false),
+    notify: note => pageLines.say(about, { kind: 'answer', says: `: ${note}` }),
+    refused: reason =>
+      pageLines.say(about, {
+        kind: 'refused',
+        says: `’s memory size was not changed: ${reason instanceof Error ? reason.message : String(reason)}`,
+      }),
+  };
   return (
     <div className="fy-toolbar-panel" data-compact-at-panel="">
       <button
@@ -110,24 +119,19 @@ function CompactAtControl({
       </button>
       {open ? (
         <fieldset className="kt-panel fy-action-form m-0 min-w-0" id={formId} aria-label="Compact memory at">
-          <CompactAtLoader client={client} host={host} own={own} onSaved={saved} ferretId={ferretId} press={press} />
+          <CompactAtLoader
+            client={client}
+            ferretId={ferretId}
+            host={host}
+            onSaved={saved}
+            own={own}
+            press={act => {
+              pageLines.drop(about);
+              return press(act);
+            }}
+          />
         </fieldset>
       ) : null}
-      {note === null ? null : (
-        <Floating>
-          <div aria-live="polite" className="fy-toolbar-note" data-compact-at-note="" role="status">
-            <span className="min-w-0 flex-1">{note}</span>
-            <button
-              aria-label="Dismiss"
-              className="kt-btn h-11 w-11 shrink-0 p-0"
-              onClick={() => setNote(null)}
-              type="button"
-            >
-              <X aria-hidden="true" size={14} />
-            </button>
-          </div>
-        </Floating>
-      )}
     </div>
   );
 }
@@ -136,7 +140,7 @@ function CompactAtControl({
 const NOT_READ = 'The current setting could not be read. You can still choose one.';
 
 /** What a save says when the person dismissed the machine's unlock, so nothing was sent. */
-const NOT_UNLOCKED = 'Nothing was changed: this machine wants your passkey first.';
+const NOT_UNLOCKED = 'this machine wants your passkey first.';
 
 /** Reads what a launch would use now, then draws the form on it; if the read fails the form still works. */
 export function CompactAtLoader({
@@ -179,7 +183,7 @@ export function CompactAtLoader({
       save={async wanted => {
         const result = await press(() => patchFerretCompactAt(client, ferretId, wanted));
         // A dismissed unlock sent nothing: the form stays open on what was asked, and says so.
-        if (result === undefined) return { note: NOT_UNLOCKED };
+        if (result === undefined) throw new Error(NOT_UNLOCKED);
         onSaved(wanted);
         return { note: result.note };
       }}

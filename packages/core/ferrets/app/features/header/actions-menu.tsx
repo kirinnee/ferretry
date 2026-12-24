@@ -20,7 +20,7 @@ import {
   type FerretActionFormHost,
   type FerretActionSection,
 } from './registry.ts';
-import { useActionMenu } from './use-action-menu.ts';
+import { type ActionFailure, useActionMenu } from './use-action-menu.ts';
 
 export interface ActionsMenuProps {
   readonly sections: readonly FerretActionSection[];
@@ -31,9 +31,9 @@ export interface ActionsMenuProps {
   /** The open form's action id, or null. The page owns it so Info can open a form too. */
   readonly form: string | null;
   readonly onFormChange: (actionId: string | null) => void;
-  /** A failed action, said by the page's one alert line. */
-  readonly onFailure?: (sentence: string, detail?: string, reason?: unknown) => void;
-  /** What a form settled, said by the page's toast. */
+  /** A failed action, said by the page's own line. */
+  readonly onFailure?: ActionFailure;
+  /** What a form settled, said by the page's own line. */
   readonly onNotice?: (sentence: string) => void;
 }
 

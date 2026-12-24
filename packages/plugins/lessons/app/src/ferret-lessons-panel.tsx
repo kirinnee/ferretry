@@ -2,15 +2,14 @@
  * LESSONS IN A FERRET'S TOOLBAR: "Passive lessons" (a switch) and "Scan this ferret for lessons…".
  *
  * The switch only decides whether the ferret is INSTRUCTED to file lessons. Switching a running ferret
- * re-instructs it with a queued message that costs it one turn; the daemon's own note says so, and this
- * panel shows that note in a polite status line. The scan opens the same dialog as the Lessons screen,
+ * re-instructs it with a queued message that costs it one turn; the daemon's own note says so, on
+ * the page's own line (`pageLines`). The scan opens the same dialog as the Lessons screen,
  * scoped to this ferret — estimate first, and nothing runs until Start.
  */
 
-import { GraduationCap, ScanSearch, X } from 'lucide-react';
-import { useAction } from '@ferretry/app';
+import { GraduationCap, ScanSearch } from 'lucide-react';
 import { useState } from 'react';
-import { Button, Floating } from '@ferretry/app/ui';
+import { Button, pageLines } from '@ferretry/app/ui';
 import type { LessonsFerret, LessonsScanScope } from '../../contract/index.ts';
 import { type LessonsConnection, lessonsErrorMessage } from './api.ts';
 import { usePassiveLessons } from './passive.tsx';
@@ -36,8 +35,16 @@ export function FerretLessonsPanel({
   scanPollMs,
 }: FerretLessonsPanelProps) {
   const lessons = usePassiveLessons(connection);
-  const toggle = useAction(async (next: boolean) => (await lessons.set(ferretId, next)).note);
-  const note = toggle.error === undefined ? toggle.answer : lessonsErrorMessage(toggle.error);
+  const toggle = async (next: boolean): Promise<void> => {
+    const about = { daemon: connection.daemon, ferret: ferretId, act: 'passive-lessons' };
+    pageLines.drop(about);
+    try {
+      const { note } = await lessons.set(ferretId, next);
+      if (note !== undefined) pageLines.say(about, { kind: 'answer', says: `: ${note}` });
+    } catch (reason) {
+      pageLines.say(about, { kind: 'refused', says: `’s lessons were not switched: ${lessonsErrorMessage(reason)}` });
+    }
+  };
   const [scanScope, setScanScope] = useState<LessonsScanScope | null>(null);
   const known = lessons.records !== null;
   const on = lessons.passive.has(ferretId);
@@ -51,7 +58,7 @@ export function FerretLessonsPanel({
           aria-checked={on}
           checked={on}
           disabled={!known}
-          onChange={event => void toggle.run(event.target.checked)}
+          onChange={event => void toggle(event.target.checked)}
         />
         <GraduationCap size={15} aria-hidden="true" />
         Passive lessons
@@ -64,21 +71,6 @@ export function FerretLessonsPanel({
         <ScanSearch size={15} aria-hidden="true" />
         Scan this ferret for lessons…
       </Button>
-      {note !== undefined && (
-        <Floating>
-          <div
-            role="status"
-            aria-live="polite"
-            data-lessons-action-note=""
-            className="fixed inset-x-4 top-[calc(env(safe-area-inset-top,0px)+3.5rem)] z-[55] mx-auto flex max-w-[480px] items-center gap-2 rounded-control border border-accent-border bg-surface px-3 py-1 text-ui text-fg shadow-popover"
-          >
-            <span className="min-w-0 flex-1">{note}</span>
-            <button type="button" className="kt-btn h-11 w-11 shrink-0 p-0" aria-label="Dismiss" onClick={toggle.clear}>
-              <X size={14} aria-hidden="true" />
-            </button>
-          </div>
-        </Floating>
-      )}
       {scanScope !== null && (
         <FerretScanHost
           connection={connection}
