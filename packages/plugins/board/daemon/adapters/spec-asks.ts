@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { type AgendaCreate, type AsksApiV2, AskIdSchema, clipAtWord } from '@ferretry/core-asks/contract/v2';
-import { formatTaskRef, SPEC_APPROVE } from '../../contract/index.ts';
+import { formatTaskRef, ROUNDS_STOPS, SPEC_APPROVE } from '../../contract/index.ts';
 import {
   autonomyEntry,
   specEntry,
@@ -67,8 +67,10 @@ export class AsksSpecAsks implements SpecAsks {
               recommended: SPEC_APPROVE,
               why: 'Approve starts the work when you say yes; Change or Not now keep it from starting.',
             },
-            after:
+            after: [
               'Approve starts the work, Change sends it back to its lead for a new version, Not now parks the task.',
+              ...(draft.task.work?.kind === 'make' ? [ROUNDS_STOPS] : []),
+            ].join(' '),
           },
         ],
         links: { tasks: [draft.task.id], artifacts: [] },
@@ -85,8 +87,8 @@ export class AsksSpecAsks implements SpecAsks {
         premise:
           'Work on this topic needs one answer, once: should its ferrets keep experimenting, running specs and merging on their own, or ask you every time?',
         context:
-          'It holds for the whole topic until you change it. Until you answer, every agent spec on the topic comes to you.',
-        whereWeAre: 'No answer yet: an agent’s spec on this topic waits for your yes.',
+          'It holds for the whole topic until you change it. Until you answer, every spec a ferret writes to build something on the topic comes to you.',
+        whereWeAre: 'No answer yet: a ferret’s spec to build something on this topic waits for your yes.',
         rounds: [
           {
             action: {
@@ -95,18 +97,20 @@ export class AsksSpecAsks implements SpecAsks {
                 {
                   id: AUTONOMY_OWN,
                   label: 'Keep going on its own',
-                  detail: 'Specs run on and the lead decides when to merge. You are asked about risky steps.',
+                  detail:
+                    'Specs a ferret thought of run on, and the lead decides when to merge. You are asked about risky steps; what rounds cost is not one of them.',
                 },
                 {
                   id: AUTONOMY_ASK,
                   label: 'Ask me every time',
-                  detail: 'Every spec and every merge on this topic comes to you.',
+                  detail:
+                    'Every spec to build something on this topic comes to you. The lead is told to ask before it merges.',
                 },
               ],
-              recommended: AUTONOMY_OWN,
-              why: 'You still hear about anything that is hard to undo, crosses its bound or is a new decision.',
+              recommended: AUTONOMY_ASK,
+              why: 'Rounds have no money limit yet, so your yes to a spec is the brake on them.',
             },
-            after: 'Your pick is the topic’s word from then on.',
+            after: `Your pick is the topic’s word from then on. On its own, a task a ferret thought of may run rounds without asking you. ${ROUNDS_STOPS}`,
           },
         ],
         links: { tasks: [], artifacts: [] },

@@ -159,3 +159,33 @@ describe('a half-filled agenda form and a new page load', () => {
     expect(Object.keys(stored()).every(key => key.startsWith(`${daemon}/`))).toBe(true);
   });
 });
+
+describe('the words typed where there is no composer', () => {
+  const ITEM = 'GET /v1/ferrets/:ferretId/agenda/:id';
+  const OLDER = [{ id: '3', type: 'text', label: 'Anything to add?' }];
+  const openOlder = async (table?: ReturnType<typeof tableOf>) => {
+    const world = table?.world ?? askWorld();
+    world.daemon.asks.A1 = full(1, { type: 'form', from: 'ferret-1' });
+    world.daemon.routes = { [ITEM]: () => ({ id: 'A1', fields: OLDER }) };
+    const held = table ?? tableOf(world);
+    mounted = await mountShell(<AskPage ask="A1" onBack={() => {}} runtime={held.runtime} />);
+    await spin();
+    return { root: mounted.container as HTMLElement, table: held };
+  };
+  const box = (root: ParentNode) => root.querySelector('textarea[aria-label="Your answer"]') as HTMLTextAreaElement;
+
+  it('are there after a new page load, and gone once the answer is taken', async () => {
+    const first = await openOlder();
+    const daemon = first.table.runtime.connection.daemonId;
+    await typeInto(box(first.root), 'Not now, ask me Monday');
+    flushKept();
+    expect(Object.keys(stored())).toContain(`${daemon}/A1/words`);
+    await mounted?.unmount();
+    const again = await openOlder(tableOf(first.table.world));
+    expect(box(again.root).value).toBe('Not now, ask me Monday');
+    await click(again.root, '[data-form-send]');
+    await spin();
+    flushKept();
+    expect(Object.keys(stored()).filter(key => key.startsWith(`${daemon}/`))).toEqual([]);
+  });
+});

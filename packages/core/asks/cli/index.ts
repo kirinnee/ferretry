@@ -1,10 +1,13 @@
 import { implementCli, type VerbInvocation } from '@ferretry/kernel/manifest';
 import { milliseconds } from '@ferretry/std';
+import { readConfigText } from '@ferretry/std/yaml';
 import manifest from '../manifest.ts';
+import { MAX_OBJECT_FILE_BYTES } from '../contract/v2/index.ts';
 import { callOnce, MAY_HAVE_APPLIED_WORDS } from '../contract/index.ts';
 import { AsksController } from './lib/controller.ts';
 import { agendaAll, ALL_BUDGET_MS, ALL_GRACE_MS } from './lib/all.ts';
 import { itemVerbs } from './lib/item-verbs.ts';
+import { readVerb } from './lib/verb-flags.ts';
 import { composeNoticeRequest } from './lib/notify.ts';
 import { RequestsController } from './lib/requests.ts';
 import { TopicsController } from './lib/topics.ts';
@@ -22,13 +25,28 @@ const text = (value: string | boolean | readonly string[] | undefined): string |
 export default implementCli(manifest, {
   build(ctx) {
     const { client, io } = ctx;
-    const { item } = itemVerbs(ctx, (...deps) => new AsksController(...deps));
+    // A file read once (stdin cannot be read twice): the item verbs below look at it for `type:` before the old put takes it.
+    const read = new Map<string, string>();
+    const readOnce =
+      ctx.readText === undefined
+        ? undefined
+        : async (path: string): Promise<string> => {
+            const had = read.get(path);
+            if (had !== undefined) return had;
+            const fresh = await (ctx.readText as (path: string) => Promise<string>)(path);
+            read.set(path, fresh);
+            return fresh;
+          };
+    const { item, refused } = itemVerbs(
+      { ...ctx, ...(readOnce === undefined ? {} : { readText: readOnce }) },
+      (...deps) => new AsksController(...deps),
+    );
     // The two objects (`fy topic …`, `fy topic agenda …`) and the Requests (`fy request …`). A failure is its sentence with exit 1.
     const terminal = {
       success: (message: string) => io.out(`${message}\n`),
       readFile: async (path: string) => {
-        if (ctx.readText === undefined) throw new Error(`${path} cannot be read here`);
-        return await ctx.readText(path);
+        if (readOnce === undefined) throw new Error(`${path} cannot be read here`);
+        return await readOnce(path);
       },
     };
     const sentence =
@@ -47,26 +65,60 @@ export default implementCli(manifest, {
     const ferret = text(ctx.env?.FY_SESSION_ID);
     const topics = sentence(() => new TopicsController(client as never, terminal, ferret === undefined, ferret));
     const requests = sentence(() => new RequestsController(client as never, terminal));
+    // A removed verb still reads its options (an unknown one is named), then says what to run instead.
+    const goneVerb = (sentence: string) => async (invocation: VerbInvocation) => {
+      const read = readVerb('put', invocation);
+      return refused(!read.ok && read.message.includes('unknown option') ? read.message : sentence);
+    };
     const failed = (message: string): number => {
       io.err(`${message}\n`);
       return 1;
     };
     const id = (invocation: VerbInvocation): string => invocation.args[0] as string;
+    const addWithFlags = item('add', async (c, args, f) => void (await c.add(args, f)));
+    const showOld = item('show', async (c, [id], f) => void (await c.show(id as string, f)));
+    const putOld = item('put', async (c, [id], f) => void (await c.put(id as string, f)));
+    /** A file with a top-level `type:` is an item (one door); anything else is the document the old put takes. */
+    const isItemFile = async (path: string): Promise<boolean> => {
+      try {
+        const parsed = readConfigText(
+          await (readOnce as (path: string) => Promise<string>)(path),
+          MAX_OBJECT_FILE_BYTES,
+        );
+        return (
+          parsed.ok &&
+          parsed.read.value !== null &&
+          typeof parsed.read.value === 'object' &&
+          'type' in parsed.read.value
+        );
+      } catch {
+        return false;
+      }
+    };
     const word = (invocation: VerbInvocation, name: string): string | undefined => text(invocation.options[name]);
     return {
       verbs: {
-        'topic new': topics((c, v) => c.newTopic(word(v, 'file'))),
+        'topic new': topics((c, v) => c.newTopic(word(v, 'file'), v.options.new === true, word(v, 'reason'))),
         'topic show <id>': topics((c, v) => c.showTopic(id(v), v.options.yaml === true, v.options.changes === true)),
         'topic put <id>': topics((c, v) => c.putTopic(id(v), word(v, 'file'))),
         'topic ls': topics(c => c.listTopics()),
         'topic autonomy <id> <value>': topics((c, v) => c.changeTopic(id(v), 'autonomy', v.args[1] as string)),
         'topic pin <id> <text>': topics((c, v) => c.changeTopic(id(v), 'pin', v.args[1] as string)),
         'topic unpin <id> <pin-id>': topics((c, v) => c.changeTopic(id(v), 'unpin', v.args[1] as string)),
-        'topic agenda new': topics((c, v) => c.newAgenda(word(v, 'file'))),
+        'topic agenda new': topics((c, v) => c.newAgenda(word(v, 'file'), v.options.new === true, word(v, 'reason'))),
         'topic agenda show <id>': topics((c, v) =>
           c.showAgenda(id(v), v.options.yaml === true, v.options.changes === true),
         ),
-        'topic agenda put <id>': topics((c, v) => c.putAgenda(id(v), word(v, 'file'))),
+        'topic agenda put <id>': topics((c, v) =>
+          c.putAgenda(
+            id(v),
+            word(v, 'file'),
+            (word(v, 'stillTrue') ?? word(v, 'still-true') ?? '')
+              .split(',')
+              .map(name => name.trim())
+              .filter(name => name !== ''),
+          ),
+        ),
         'topic agenda ls': topics((c, v) => c.listAgendas(word(v, 'topic'), word(v, 'state'), word(v, 'before'))),
         'topic agenda answer <id>': topics((c, v) =>
           c.answerAgenda(id(v), {
@@ -85,13 +137,68 @@ export default implementCli(manifest, {
         ),
         'request ls': requests(c => c.list()),
         'request end <id>': requests((c, v) => c.end(id(v), word(v, 'reason'))),
-        'agenda add [ask...]': item('add', async (c, args, f) => void (await c.add(args, f))),
-        'agenda answer <id> <text...>': item(
-          'answer',
-          async (c, [id, ...words], f) => void (await c.answer(id as string, words, f)),
+        'agenda add [ask...]': async invocation =>
+          word(invocation, 'file') === undefined
+            ? await addWithFlags(invocation)
+            : await topics((c, v) => c.addItem(word(v, 'file'), v.options.new === true, word(v, 'reason')))(invocation),
+        'agenda answer <id> <text...>': goneVerb(
+          '`fy agenda answer` is gone: answer the owner by rewriting the item. Put `answer: "<text>"` in the file: fy agenda show <id> --yaml > f, edit f, fy agenda put <id> --file f',
         ),
-        'agenda show <id>': item('show', async (c, [id], f) => void (await c.show(id as string, f))),
-        'agenda patch <id>': item('patch', async (c, [id], f) => void (await c.patch(id as string, f))),
+        'agenda show <id>': async invocation => {
+          if (
+            invocation.options.yaml !== true ||
+            invocation.options.json === true ||
+            word(invocation, 'tab') !== undefined
+          )
+            return await showOld(invocation);
+          // The daemon's document route refuses an agenda, so today's print fails first for an item and the item is then asked for. (A daemon from before that still prints the old shape: update it.)
+          const held: string[] = [];
+          const quiet = itemVerbs(
+            {
+              ...ctx,
+              // a plain pair of functions: the shell's io may be an object whose methods a spread would drop
+              io: {
+                out: (message: string) => io.out(message),
+                err: (message: string) => void held.push(message),
+              } as typeof io,
+              ...(readOnce === undefined ? {} : { readText: readOnce }),
+            },
+            (...deps) => new AsksController(...deps),
+          );
+          const first = await quiet.item(
+            'show',
+            async (c, [shownId], f) => void (await c.show(shownId as string, f)),
+          )(invocation);
+          if (first === 0) return 0;
+          // A refusal made before any call (the machine agenda has no document) is final: nothing is asked of the daemon.
+          if (held.some(message => message.includes('machine agenda'))) {
+            for (const message of held) io.err(message);
+            return first;
+          }
+          const shown: boolean[] = [];
+          await topics(async c => void shown.push(await c.showItemYaml(id(invocation))))(invocation);
+          if (shown[0] === true) return 0;
+          for (const message of held) io.err(message);
+          return first;
+        },
+        'agenda patch <id>': goneVerb(
+          '`fy agenda patch` is now `fy agenda put <id> --file f` (fy agenda show <id> --yaml > f first)',
+        ),
+        'agenda put <id>': async invocation => {
+          const path = word(invocation, 'file');
+          if (path !== undefined && readOnce !== undefined && (await isItemFile(path)))
+            return await topics((c, v) =>
+              c.putItem(
+                id(v),
+                path,
+                (word(v, 'stillTrue') ?? word(v, 'still-true') ?? '')
+                  .split(',')
+                  .map(name => name.trim())
+                  .filter(name => name !== ''),
+              ),
+            )(invocation);
+          return await putOld(invocation);
+        },
         'agenda all': async () => {
           const own = text(ctx.env?.FY_SESSION_ID);
           if (own === undefined)

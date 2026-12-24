@@ -66,7 +66,7 @@ export const raisesAgendaItem = (event: TranscriptEvent): boolean => {
 const handles = (event: TranscriptEvent, id: string): boolean =>
   event.kind === 'tool-call' &&
   new RegExp(
-    `\\b(?:(?:attention|agenda)\\W+(?:answer|rest|edit|done|dismiss|surface)|topic\\W+agenda\\W+put)\\b.{0,400}?\\b!?${id}\\b`,
+    `\\b(?:(?:attention|agenda)\\W+(?:answer|put|rest|edit|done|dismiss|surface)|topic\\W+agenda\\W+put)\\b.{0,400}?\\b!?${id}\\b`,
     'u',
   ).test(JSON.stringify(event.call.input));
 
@@ -170,7 +170,7 @@ export function discussionNudgeMessage(ids: readonly string[], binary: string): 
   const named = ids.map(id => `${ASK_REFERENCE_SIGIL}${id}`).join(', ');
   const first = ids[0] as string;
   const off = ids.length === 1 ? 'it rests, waiting on you' : 'they rest, waiting on you';
-  return `${AGENDA_NUDGE_MARK} Owner replied about ${named}; ${off}. Answer on it: \`${binary} agenda answer ${first} "<text>"\` (back on their list), or \`${binary} agenda done ${first}\` when nothing more is expected.`;
+  return `${AGENDA_NUDGE_MARK} Owner replied about ${named}; ${off}. Rewrite it and answer in it: \`${binary} agenda show ${first} --yaml\`, then \`${binary} agenda put ${first} --file f\` with an \`answer:\` line (back on their list), or \`${binary} agenda done ${first}\` when nothing more is expected.`;
 }
 
 /** How long after a turn ends the transcript is read: the pane shows the end before the last words reach the file (as v4). */
