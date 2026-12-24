@@ -83,6 +83,12 @@ export interface StartAnswer {
   readonly notice?: string;
 }
 
+/** The part of a ferret's stored prompt `fy status` reads: whether its turn waits on input, and since when. */
+export interface FerretPromptRead {
+  readonly turnState?: string | undefined;
+  readonly turnStateAt?: string | undefined;
+}
+
 export interface ISessionApi {
   list(): Promise<readonly FerretSummary[]>;
   /** One ferret, by id or name; the daemon resolves the name. */
@@ -95,6 +101,8 @@ export interface ISessionApi {
   causes?(reference: string): Promise<readonly CauseRecord[] | undefined>;
   /** The ferret's turn count and context fill as its state document stands now, or `undefined` when it cannot be read. */
   live?(reference: string): Promise<FerretLiveRead | undefined>;
+  /** The ferret's stored prompt (the same read the chat's card is filled from), or `undefined` when it cannot be read. */
+  prompt?(reference: string): Promise<FerretPromptRead | undefined>;
   /** What the ferret and everything below it spent lately (Usage's estimate), or `undefined` when it cannot be read. */
   spend?(reference: string): Promise<SpendRead | undefined>;
   suggestNames(count: number): Promise<string[]>;

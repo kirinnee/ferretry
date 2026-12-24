@@ -24,6 +24,7 @@ import type { IRestartGateway } from './restart/ports.ts';
 import type { ListedFerret } from './session/display.ts';
 import type { PinnedView, ISessionPinGateway } from './session/pin-agent.ts';
 import type {
+  FerretPromptRead,
   ISessionApi,
   RenameChange,
   SignalAnswer,
@@ -205,6 +206,17 @@ export class ClientSessionApi
       .catch(() => undefined);
     const parsed = CausesAnswerSchema.safeParse(answer);
     return parsed.success ? parsed.data.causes : undefined;
+  }
+
+  /** The ferret's stored prompt (the read the chat's card is filled from), or `undefined` when the daemon cannot say: a detail line is never a failure. */
+  async prompt(reference: string): Promise<FerretPromptRead | undefined> {
+    const answer = await this.client
+      .call<unknown>('GET /v1/ferrets/:ferretId/prompt', { ...at(reference), quiet: true })
+      .catch(() => undefined);
+    const parsed = z
+      .looseObject({ turnState: z.string().optional(), turnStateAt: z.string().optional() })
+      .safeParse(answer);
+    return parsed.success ? parsed.data : undefined;
   }
 
   /** The ferret's turns and context fill, or `undefined` when the daemon cannot say: a detail line is never a failure. */

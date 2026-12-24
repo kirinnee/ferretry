@@ -3,11 +3,14 @@ import {
   JUST_ASKED_KEEP_MS,
   JUST_ASKED_POLL_MS,
   JUST_ASKED_WITHIN_MS,
+  LEAD_HOLD_MS,
   type JustAsked,
   type JustAskedRow,
+  readAsking,
   readJustAsked,
   recentIdle,
   useFerretJustAsked,
+  useFerretsAsking,
 } from '../../../src/home/just-asked.ts';
 import { installManualClock, type ManualClock } from '../../../src/testing/manual-clock.ts';
 import { interact, mount } from '../../support/dom.ts';
@@ -169,6 +172,68 @@ const page = async (
   const view = await mount(<Probe list={rows} />);
   return { said, view, Probe };
 };
+
+describe('the list: who each parked ferret waits for', () => {
+  const lead = (id: string, ago: number, state = 'working'): JustAskedRow => row(id, ago, state);
+  const helper = (id: string, ago: number): JustAskedRow => ({ ...row(id, ago), parent: 'lead' });
+
+  test('says you for an ordinary ferret, lead for a helper whose lead can answer in its first five minutes, and you after', async () => {
+    const c = clientOf({
+      solo: { turnState: 'needs-input', turnStateAt: at(5_000) },
+      fresh: { turnState: 'needs-input', turnStateAt: at(60_000) },
+      held: { turnState: 'needs-input', turnStateAt: at(LEAD_HOLD_MS + 1_000) },
+      quiet: { turnState: 'your-turn' },
+    });
+    const rows = [
+      row('solo', 5_000),
+      helper('fresh', 60_000),
+      helper('held', LEAD_HOLD_MS + 1_000),
+      row('quiet', 9_000),
+      lead('lead', 500),
+    ];
+    expect([...(await readAsking(c, rows, NOW))].sort()).toEqual([
+      ['fresh', 'lead'],
+      ['held', 'you'],
+      ['solo', 'you'],
+    ]);
+  });
+
+  test('takes the idle stamp when the prompt carries no instant, and leaves out a ferret whose read failed or was refused', async () => {
+    const c = clientOf({ a: { turnState: 'needs-input' }, b: new Error('down'), c: refusal(403) });
+    expect([
+      ...(await readAsking(c, [helper('a', 1_000), row('b', 2_000), row('c', 3_000), lead('lead', 1)], NOW)),
+    ]).toEqual([['a', 'lead']]);
+  });
+
+  test('keeps a helper for the lead hold beyond the page window, and reads nothing for the long idle', async () => {
+    const c = clientOf({ h: { turnState: 'needs-input', turnStateAt: at(250_000) } });
+    const rows = [helper('h', 250_000), row('old', JUST_ASKED_WITHIN_MS + LEAD_HOLD_MS), lead('lead', 1)];
+    expect(recentIdle(rows, NOW, true).map(r => r.id)).toEqual(['h']);
+    expect(recentIdle(rows, NOW).map(r => r.id)).toEqual([]);
+    expect([...(await readAsking(c, rows, NOW))]).toEqual([['h', 'lead']]);
+    expect(c.asked).toEqual(['h']);
+  });
+
+  test('the hook is empty without a client or a list or a recent ferret, and fills from one read', async () => {
+    const seen: ReadonlyMap<string, string>[] = [];
+    const c = clientOf({ a: { turnState: 'needs-input', turnStateAt: at(1_000) } });
+    function Probe({ list, client }: { list: readonly JustAskedRow[] | undefined; client: typeof c | undefined }) {
+      seen.push(useFerretsAsking(client, list, { now: () => NOW, pollMs: 20 }));
+      return null;
+    }
+    const view = await mount(<Probe client={undefined} list={[row('a', 1_000)]} />);
+    expect(seen.at(-1)?.size).toBe(0);
+    await view.render(<Probe client={c} list={undefined} />);
+    expect(seen.at(-1)?.size).toBe(0);
+    await view.render(<Probe client={c} list={[row('old', JUST_ASKED_WITHIN_MS + 1_000)]} />);
+    expect(seen.at(-1)?.size).toBe(0);
+    expect(c.asked).toEqual([]);
+    await view.render(<Probe client={c} list={[row('a', 1_000)]} />);
+    await wait(5);
+    expect([...(seen.at(-1) ?? [])]).toEqual([['a', 'you']]);
+    await view.unmount();
+  });
+});
 
 describe('the page hook', () => {
   test('says "not known" while the list is not read, and until the first read of a list comes back', async () => {

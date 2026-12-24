@@ -56,7 +56,7 @@ export interface JustAskedRow {
   readonly stateAt: string;
 }
 
-const PromptSchema = z.looseObject({ turnState: z.string().optional() });
+const PromptSchema = z.looseObject({ turnState: z.string().optional(), turnStateAt: z.string().optional() });
 
 type JustAskedClient = Pick<PluginClient, 'call'>;
 
@@ -77,17 +77,31 @@ const goesToItsLead = (row: JustAskedRow, byId: ReadonlyMap<string, JustAskedRow
   return lead !== undefined && lead.state !== 'stopped';
 };
 
-/** The ferrets that went idle in the last 215 seconds, newest first (the only ones a question can be parked on), but for a helper whose lead can answer. */
-export function recentIdle(rows: readonly JustAskedRow[], now: number): readonly JustAskedRow[] {
+/**
+ * How long a helper's question stays its lead's business before the daemon makes a line for the owner (Conversation's
+ * `HELPER_HOLD_MS`: a test of Conversation reads this number and ties them). The list says "waits for its lead" for that long.
+ */
+export const LEAD_HOLD_MS = 300_000;
+
+/**
+ * The ferrets that went idle in the last 215 seconds, newest first (the only ones a question can be parked on), but for a helper whose
+ * lead can answer. With `withLeadHelpers` those are kept too, for the list that names who each one waits for, and they stay for the
+ * hold of the lead as well (the daemon makes the owner's line only after it).
+ */
+export function recentIdle(
+  rows: readonly JustAskedRow[],
+  now: number,
+  withLeadHelpers = false,
+): readonly JustAskedRow[] {
   const byId = new Map(rows.map(row => [row.id, row]));
   const stamped = rows
-    .filter(row => row.state === 'idle' && !goesToItsLead(row, byId))
-    .map(row => ({ row, ms: Date.parse(row.stateAt) }))
-    .filter(each => !Number.isNaN(each.ms));
+    .filter(row => row.state === 'idle')
+    .map(row => ({ row, ms: Date.parse(row.stateAt), lead: goesToItsLead(row, byId) }))
+    .filter(each => !Number.isNaN(each.ms) && (withLeadHelpers || !each.lead));
   const reached = stamped.reduce((newest, each) => Math.max(newest, each.ms), Number.NEGATIVE_INFINITY);
   const daemonNow = Math.max(now, reached);
   return stamped
-    .filter(each => daemonNow - each.ms < JUST_ASKED_WITHIN_MS)
+    .filter(each => daemonNow - each.ms < JUST_ASKED_WITHIN_MS + (each.lead ? LEAD_HOLD_MS : 0))
     .sort((a, b) => b.ms - a.ms)
     .map(each => each.row);
 }
@@ -119,6 +133,49 @@ export async function readJustAsked(
   return unknown ? 'unknown' : 'no';
 }
 
+/** Who a parked ferret waits for: its lead (a helper whose lead can answer, for the hold) or the owner. */
+export type AskingKind = 'you' | 'lead';
+
+/**
+ * Which of the recent idle ferrets are parked on a question and for whom, for the list. Every one of them is read (up to 24, eight at
+ * a time), a read that failed leaves that ferret unmarked, and a refusal marks none. Total: it never throws.
+ */
+export async function readAsking(
+  client: JustAskedClient,
+  rows: readonly JustAskedRow[],
+  now: number,
+): Promise<ReadonlyMap<string, AskingKind>> {
+  const byId = new Map(rows.map(row => [row.id, row]));
+  const recent = recentIdle(rows, now, true).slice(0, MOST_LOOKED_AT);
+  const asking = new Map<string, AskingKind>();
+  for (let from = 0; from < recent.length; from += BATCH) {
+    const batch = recent.slice(from, from + BATCH);
+    const said = await Promise.all(batch.map(async row => await promptRead(client, row.id)));
+    batch.forEach((row, at) => {
+      const read = said[at];
+      if (read?.verdict !== 'yes') return;
+      const since = Date.parse(read.at ?? row.stateAt);
+      const waitsForLead = goesToItsLead(row, byId) && now - since < LEAD_HOLD_MS;
+      asking.set(row.id, waitsForLead ? 'lead' : 'you');
+    });
+  }
+  return asking;
+}
+
+/** One ferret's stored prompt, with the instant its turn state was stored. */
+async function promptRead(
+  client: JustAskedClient,
+  ferretId: string,
+): Promise<{ readonly verdict: JustAsked; readonly at?: string | undefined }> {
+  try {
+    const prompt = PromptSchema.safeParse(await client.call(PROMPT_ROUTE, { params: { ferretId }, quiet: true }));
+    if (!prompt.success) return { verdict: 'unknown' };
+    return { verdict: prompt.data.turnState === 'needs-input' ? 'yes' : 'no', at: prompt.data.turnStateAt };
+  } catch (failure) {
+    return { verdict: refused(failure) ? 'no' : 'unknown' };
+  }
+}
+
 /** One ferret's stored prompt: `yes` parked on a question, `no` not, `unknown` unreadable or failed (a refusal is `no`). */
 async function promptOf(client: JustAskedClient, ferretId: string): Promise<JustAsked> {
   try {
@@ -128,6 +185,54 @@ async function promptOf(client: JustAskedClient, ferretId: string): Promise<Just
   } catch (failure) {
     return refused(failure) ? 'no' : 'unknown';
   }
+}
+
+/** The polling shared by both hooks: one read of `read` per CONTENT of the list, again every few seconds while the page is visible. */
+function usePolledRead<T>(
+  client: JustAskedClient | undefined,
+  rows: readonly JustAskedRow[] | undefined,
+  read: (client: JustAskedClient, rows: readonly JustAskedRow[], now: number) => Promise<T>,
+  options: { readonly now?: () => number; readonly pollMs?: number },
+): T | undefined {
+  const [last, setLast] = useState<
+    { readonly client: JustAskedClient; readonly at: number; readonly value: T } | undefined
+  >(undefined);
+  const { now = Date.now, pollMs = JUST_ASKED_POLL_MS } = options;
+  const newest = useRef(rows);
+  newest.current = rows;
+  const started = useRef(0);
+  const applied = useRef(0);
+  const key = rows === undefined ? undefined : signatureOf(rows);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `now`, `pollMs` and `read` are fixed for a page's life; a new client or a new list CONTENT is a new read.
+  useEffect(() => {
+    if (client === undefined || key === undefined) return undefined;
+    let live = true;
+    const once = async (): Promise<void> => {
+      const list = newest.current;
+      if (list === undefined) return;
+      started.current += 1;
+      const mine = started.current;
+      const value = await read(client, list, now());
+      if (!live || mine < applied.current) return;
+      applied.current = mine;
+      setLast({ client, at: now(), value });
+    };
+    void once();
+    // A page nobody is looking at asks nothing; showing it again asks at once.
+    const timer = setInterval(() => {
+      if (document.visibilityState !== 'hidden') void once();
+    }, pollMs);
+    const shown = (): void => {
+      if (document.visibilityState !== 'hidden') void once();
+    };
+    document.addEventListener('visibilitychange', shown);
+    return () => {
+      live = false;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', shown);
+    };
+  }, [client, key]);
+  return last !== undefined && last.client === client && now() - last.at <= JUST_ASKED_KEEP_MS ? last.value : undefined;
 }
 
 /**
@@ -142,45 +247,28 @@ export function useFerretJustAsked(
   rows: readonly JustAskedRow[] | undefined,
   options: { readonly now?: () => number; readonly pollMs?: number } = {},
 ): JustAsked {
-  const [last, setLast] = useState<
-    { readonly client: JustAskedClient; readonly at: number; readonly value: JustAsked } | undefined
-  >(undefined);
-  const { now = Date.now, pollMs = JUST_ASKED_POLL_MS } = options;
-  const newest = useRef(rows);
-  newest.current = rows;
-  const started = useRef(0);
-  const applied = useRef(0);
-  const key = rows === undefined ? undefined : signatureOf(rows);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `now` and `pollMs` are fixed for a page's life; a new client or a new list CONTENT is a new read.
-  useEffect(() => {
-    if (client === undefined || key === undefined) return undefined;
-    let live = true;
-    const read = async (): Promise<void> => {
-      const list = newest.current;
-      if (list === undefined) return;
-      started.current += 1;
-      const mine = started.current;
-      const value = await readJustAsked(client, list, now());
-      if (!live || mine < applied.current) return;
-      applied.current = mine;
-      setLast({ client, at: now(), value });
-    };
-    void read();
-    // A page nobody is looking at asks nothing; showing it again asks at once.
-    const timer = setInterval(() => {
-      if (document.visibilityState !== 'hidden') void read();
-    }, pollMs);
-    const shown = (): void => {
-      if (document.visibilityState !== 'hidden') void read();
-    };
-    document.addEventListener('visibilitychange', shown);
-    return () => {
-      live = false;
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', shown);
-    };
-  }, [client, key]);
+  const { now = Date.now } = options;
+  const polled = usePolledRead(client, rows, readJustAsked, options);
   if (client === undefined) return 'no';
   if (rows !== undefined && recentIdle(rows, now()).length === 0) return 'no';
-  return last?.client === client && now() - last.at <= JUST_ASKED_KEEP_MS ? last.value : 'unknown';
+  return polled ?? 'unknown';
+}
+
+const NO_ONE: ReadonlyMap<string, AskingKind> = new Map();
+
+/**
+ * For the LIST: who each just-idle ferret that is parked on a question waits for, by ferret id (`lead`: a helper whose lead can answer,
+ * for its first five minutes; `you` otherwise). Empty while nothing is known and when no ferret just went idle, and a ferret whose
+ * read failed is not in it: the list adds a mark and never takes one away. The same one read per list content and the same polling as
+ * `useFerretJustAsked`.
+ */
+export function useFerretsAsking(
+  client: JustAskedClient | undefined,
+  rows: readonly JustAskedRow[] | undefined,
+  options: { readonly now?: () => number; readonly pollMs?: number } = {},
+): ReadonlyMap<string, AskingKind> {
+  const { now = Date.now } = options;
+  const polled = usePolledRead(client, rows, readAsking, options);
+  if (client === undefined || rows === undefined || recentIdle(rows, now(), true).length === 0) return NO_ONE;
+  return polled ?? NO_ONE;
 }

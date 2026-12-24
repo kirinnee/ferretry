@@ -140,17 +140,28 @@ function detailLines(view: FerretSummary, live: FerretLiveRead | undefined): str
   ];
 }
 
+/** Whom a ferret parked on a question waits for: the owner, or its lead (which can answer a helper's question for five minutes). */
+export type WaitsFor = 'you' | 'its lead';
+
+/** The one line that says a ferret is parked on a question, beside its state (`idle` alone would read as "nothing needed"). */
+const questionLine = (waitsFor: WaitsFor): string =>
+  waitsFor === 'you'
+    ? '  waiting for you: a question stands'
+    : '  waiting for its lead: a question stands (you are asked after five minutes)';
+
 /** The single-ferret detail block printed by `status`, `start`, `resume` and `rename --json`-less answers. */
 export function renderFerret(
   view: FerretSummary,
   lastWords?: string,
   live?: FerretLiveRead,
   causes?: readonly CauseRecord[],
+  waitsFor?: WaitsFor,
 ): string[] {
   return [
     ferretHeadline(view),
     `  ${view.folder ?? `${view.machineFolder ?? ''} on a linked machine`}`,
     `  ${view.state} since ${view.stateAt}; started ${view.createdAt}`,
+    ...(waitsFor === undefined ? [] : [questionLine(waitsFor)]),
     ...detailLines(view, live),
     ...endedLines(view, lastWords),
     ...causeLines(causes),
