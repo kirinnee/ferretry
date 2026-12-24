@@ -8692,7 +8692,7 @@ async function s80d(rig: Rig, w: World): Promise<void> {
           if (v4.test(after))
             api.seen(`NOTE updates @${String(width)} AFTER names a 4.x number: ${v4.exec(after)?.[0] ?? ''}`);
         }
-        const auto = p.page.getByRole('checkbox').first();
+        const auto = p.page.locator('[role="switch"], [role="checkbox"], input[type="checkbox"]').first();
         if ((await auto.count()) > 0) {
           await auto.click({ timeout: 4000 }).catch(() => undefined);
           await sleep(3000);

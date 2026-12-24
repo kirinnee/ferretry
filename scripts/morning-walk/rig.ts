@@ -367,7 +367,7 @@ export async function startRig(options: RigOptions): Promise<Rig> {
       FY_HOME: machine.home,
       LANG: 'C.UTF-8',
       NO_COLOR: '1',
-      FY_UPDATE_CHECK: 'off',
+      FY_UPDATE_CHECK: process.env.MW_UPDATE_CHECK ?? 'off',
       ...(opts?.sessionToken === undefined ? {} : { FY_SESSION_TOKEN: opts.sessionToken }),
     };
     const child = Bun.spawn([fyBin, ...args], {
@@ -597,7 +597,7 @@ export async function startRig(options: RigOptions): Promise<Rig> {
         ...(process.env.MW_CATALOG_OFF === '1' ? { FY_MODEL_CATALOG: 'off' } : {}),
         FY_LOCAL_MODELS: 'off',
         FY_RELAY_DIRECTORY_ORIGIN: 'off',
-        FY_UPDATE_CHECK: 'off',
+        FY_UPDATE_CHECK: process.env.MW_UPDATE_CHECK ?? 'off',
         FYD_BACKGROUND_DELAY_SECONDS: '3600',
       };
       const machine: Machine = {
