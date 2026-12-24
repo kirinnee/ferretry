@@ -67,8 +67,11 @@ const open = async (
     usable = true,
     renderers = {},
     before,
+    deck,
     table = tableOf(askWorld()),
   }: {
+    /** A deck seam, to count what the page tells it. */
+    deck?: unknown;
     /** What the composer says of itself; `null`: it never says anything. */
     usable?: boolean | null;
     renderers?: Record<string, () => ReactNode>;
@@ -176,6 +179,7 @@ const open = async (
       <RouterProvider>
         <AskPage
           ask="A1"
+          deck={deck as never}
           onBack={() => {
             box.closed += 1;
           }}
@@ -724,6 +728,29 @@ describe('the composer under an open ask', () => {
       expect(task.root.querySelector('[data-ask-hint]')?.textContent).toContain('cannot take files');
       expect(task.box.released).toEqual([]);
       expect(task.box.held).toBe(false);
+    });
+
+    it('the deck is never told about an answer that cannot take files: the refusal comes first, so a Skip still works', async () => {
+      const told: string[] = [];
+      const deck = {
+        facts: () => undefined,
+        onSending: () => {
+          told.push('sending');
+          return true;
+        },
+        onSent: () => told.push('sent'),
+        onRefused: () => told.push('refused'),
+        onUnknown: () => told.push('unknown'),
+      };
+      const task = await open({ type: 'task', title: 'Fix the door' }, undefined, { deck });
+      task.box.ready = ['att_a'];
+      const needs = Array.from(task.root.querySelectorAll('button')).find(
+        button => button.textContent?.trim() === 'Need more info',
+      );
+      await interact(() => (needs as HTMLButtonElement).click());
+      await spin();
+      expect(told).toEqual([]);
+      expect(task.root.querySelector('[data-ask-hint]')?.textContent).toContain('cannot take files');
     });
 
     it('an answer with no files is exactly as before: no field is added', async () => {

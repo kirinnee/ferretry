@@ -1676,6 +1676,44 @@ describe('ask.delivery:ferret answers an agenda ask through this same send path'
       await host.stop();
     });
 
+    test('RESTART between the answer and its delivery, on a durable disk: the file is still named, ONE message goes with the words and the path, and a second restart that replays the same effect types nothing', async () => {
+      const home = await mkdtemp(join(tmpdir(), 'answer-files-restart-'));
+      const open = () =>
+        kernelState.createStatePort({
+          home,
+          pluginId: 'conversation',
+          files: CONVERSATION_STATE,
+          fs: kernelState.createNodeHostFs(),
+        });
+      // 1. The owner's answer is recorded (its file was uploaded to the ferret); the machine stops before anything is delivered.
+      const first = await conversation(undefined, open());
+      const id = await upload(first.api, 'shot.png', 'RESTART-BYTES');
+      expect(first.ferrets.typed).toEqual([]);
+      await first.host.stop();
+      // 2. The machine is back: the outbox's effect is delivered with its own id, files and words, as ONE message.
+      const second = await conversation(undefined, open());
+      const hook = delivery(second.built) as unknown as FilesHook;
+      expect(await hook.files('f1', [id])).toEqual([{ id, name: 'shot.png' }]);
+      await hook.send('f1', 'yes, go', 'deliver:an_restart', [{ id, name: 'shot.png' }]);
+      expect(second.ferrets.typed).toHaveLength(1);
+      expect(second.ferrets.typed[0]).toContain('yes, go');
+      expect(second.ferrets.typed[0]).toContain(`/state/attachments/${id}/shot.png`);
+      expect(new TextDecoder().decode(second.ferrets.handed[0]?.bytes)).toBe('RESTART-BYTES');
+      await second.host.stop();
+      // 3. It stops after the send but before the effect is completed: the replay under the same id is the same message.
+      const third = await conversation(undefined, open());
+      const again = delivery(third.built) as unknown as FilesHook;
+      await again.send('f1', 'yes, go', 'deliver:an_restart', [{ id, name: 'shot.png' }]);
+      expect(third.ferrets.typed).toEqual([]);
+      expect(
+        (await new StateSendLedger(third.state, { now: () => START as Instant }).list(F1)).filter(
+          row => row.sendId === 'deliver:an_restart',
+        ),
+      ).toHaveLength(1);
+      await third.host.stop();
+      await rm(home, { recursive: true, force: true });
+    });
+
     test('a row with no files goes out exactly as today', async () => {
       const { host, ferrets, built } = await conversation();
       const hook = delivery(built) as unknown as FilesHook;

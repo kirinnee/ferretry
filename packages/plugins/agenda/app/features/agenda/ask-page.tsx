@@ -391,14 +391,15 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     held: Held = NO_FILES,
   ): Promise<void> => {
     const files = held.ids;
-    if (subject === undefined || giving.current || deck?.onSending(id) === false) {
-      held.box?.free?.(held.token);
-      return;
-    }
     // An answer that cannot carry files (Need more info, a dismissal) never takes them: the press does nothing but say so, and nothing is cleared.
+    // Asked BEFORE the deck is told anything, so nothing is left to give back there.
     if (files.length > 0 && body.action !== 'resolve') {
       held.box?.free?.(held.token);
       setHint(CANNOT_TAKE_FILES);
+      return;
+    }
+    if (subject === undefined || giving.current || deck?.onSending(id) === false) {
+      held.box?.free?.(held.token);
       return;
     }
     giving.current = true;

@@ -852,6 +852,7 @@ export function Composer({
   // Publish this composer as the quote target for its own (daemon, session).
   // Transcript quoting addresses a scope, never "whatever textarea is visible" —
   // two panes can belong to different daemons.
+  const registeredFor = scopeKey;
   useEffect(
     () =>
       isDetached
@@ -861,7 +862,10 @@ export function Composer({
             draft: () => draftRef.current,
             holdsMore: () => holdsMore.current,
             files: () => boxNow.current,
-            grab: line => grabNow.current(line),
+            grab: line =>
+              alive.current && scopeKeyNow.current === registeredFor
+                ? grabNow.current(line)
+                : { ok: false, why: 'This box now shows another item.' },
             free: token => freeNow.current(token),
             confirmIds: (ids, token) => confirmNow.current(ids, token),
             same: (ids, token) => sameNow.current(ids, token),
@@ -898,7 +902,7 @@ export function Composer({
               }
             }),
           }),
-    [scope, setDraft, isDetached, appNote.around],
+    [scope, setDraft, isDetached, appNote.around, registeredFor],
   );
 
   useEffect(() => {

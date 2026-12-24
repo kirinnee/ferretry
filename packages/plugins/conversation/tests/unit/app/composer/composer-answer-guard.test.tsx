@@ -4,10 +4,18 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { composerMarksOf, composerQuoteTarget, setComposerMarks, writeMdComposePref } from '@ferretry/app';
+import {
+  DaemonCallError,
+  composerMarksOf,
+  composerQuoteTarget,
+  setComposerMarks,
+  writeMdComposePref,
+} from '@ferretry/app';
 import { ensureDom, render, run, runAsync } from '@ferretry/app/testing';
 import type { ReactTestRenderer } from 'react-test-renderer';
+import { SEND_UNCONFIRMED_CODE } from '@ferretry/core-mailbox/contract';
 import { Composer, type ComposerProps } from '../../../../app/composer/composer.tsx';
+import { PendingAttachmentStrip } from '../../../../app/composer/pending-attachments.tsx';
 import { fileIdOfEntry } from '../../../../app/composer/composer-shared-items.ts';
 import { daemonConnection } from '../../../../app/composer/seam.ts';
 
@@ -115,6 +123,61 @@ describe('the box guard of an answer with files, over the real composer', () => 
   });
 });
 
+describe('the guard and a message not confirmed yet', () => {
+  test('an earlier message that is not confirmed refuses the guard with a sentence, and nothing is held', async () => {
+    const sendsOf: string[] = [];
+    const api = {
+      send: async () => {
+        sendsOf.push('x');
+        throw new DaemonCallError(409, SEND_UNCONFIRMED_CODE, 'typed, never shown', {
+          error: 'typed, never shown',
+          code: SEND_UNCONFIRMED_CODE,
+          sendId: 'send-9',
+        });
+      },
+      submitSend: async () => ({ sendId: 'send-9' }),
+    } as never;
+    const view = render(<Composer api={api} daemon={daemon} ferretId={FERRET} />, {
+      createNodeMock: node => (node.type === 'textarea' ? { value: '', style: {}, focus: () => undefined } : null),
+    });
+    renderers.push(view);
+    type(view, 'look at the emails');
+    await runAsync(async () => view.root.findByType('form').props.onSubmit({ preventDefault: () => undefined }));
+    expect(view.root.findAll(node => node.props['data-unconfirmed-action'] !== undefined).length).toBeGreaterThan(0);
+    const refused = taking(() => target().grab?.(() => 'x'));
+    expect(refused).toMatchObject({ ok: false });
+    expect(JSON.stringify(refused)).toContain('not confirmed yet');
+    expect(textarea(view).props.disabled).toBeFalsy();
+  });
+});
+
+describe('bound to its item: the composer now shows another one', () => {
+  test('the guard of an earlier item is gone, its ticket frees and clears nothing of the new item, and the new item can take its own', async () => {
+    const { view } = mount();
+    const taken = taking(() => target().grab?.(() => 'Sending your answer…'));
+    const token = taken?.ok ? taken.token : undefined;
+    expect(textarea(view).props.disabled).toBe(true);
+    const other = { daemonId: daemon.daemonId, ferretId: 'session-other' };
+    const api = { send: async () => undefined } as never;
+    try {
+      run(() => view.update(<Composer api={api} daemon={daemon} ferretId={other.ferretId} />));
+    } catch (failure) {
+      console.log('UPDATE_FAILED', (failure as Error).stack?.split('\n').slice(0, 12).join('\n'));
+      throw failure;
+    }
+    const next = composerQuoteTarget(other);
+    expect(next).not.toBeNull();
+    expect(textarea(view).props.disabled).toBeFalsy();
+    const mine = taking(() => next?.grab?.(() => 'Sending the next answer…'));
+    expect(mine).toMatchObject({ ok: true });
+    run(() => next?.free?.(token));
+    expect(textarea(view).props.disabled).toBe(true);
+    expect(next?.same?.([], token)).toBe(false);
+    await runAsync(async () => next?.release?.(['att_x'], token));
+    expect(textarea(view).props.disabled).toBe(true);
+  });
+});
+
 describe('a file named in a recorded answer is marked by its stable id, and the mark waits for the box', () => {
   test('a shared (remote) chip has no view: its id comes from the shared id, a local one from its view', () => {
     const remote = { localId: 'shared:att_remote', file: new File([], 'a.png'), status: 'ready' as const };
@@ -134,5 +197,26 @@ describe('a file named in a recorded answer is marked by its stable id, and the 
     // another item's box never wears it
     expect(composerMarksOf(scope).size).toBe(0);
     expect(JSON.stringify(view.toJSON())).not.toContain('went with your last answer');
+  });
+
+  test('the REAL strip draws the line under the chip that was named in the recorded answer, and keeps the chip with its remove control', () => {
+    const entry = {
+      localId: 'shared:att_remote',
+      file: new File([], 'a.png'),
+      status: 'ready' as const,
+      size: 4,
+      mark: 'went with your last answer',
+    };
+    const view = render(
+      <PendingAttachmentStrip
+        entries={[entry]}
+        onOpen={() => undefined}
+        onRemove={() => undefined}
+        onRetry={() => undefined}
+      />,
+    );
+    renderers.push(view);
+    expect(JSON.stringify(view.toJSON())).toContain('went with your last answer');
+    expect(view.root.findAll(node => node.type === 'button').length).toBeGreaterThan(0);
   });
 });

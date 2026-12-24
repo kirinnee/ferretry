@@ -20,7 +20,7 @@ import {
   type DraftServerFrame as SharedDraftServerFrame,
 } from '../../../../contract/index.ts';
 import { Composer } from '../../../../app/composer/composer.tsx';
-import { readLiveDocument } from '@ferretry/app';
+import { composerQuoteTarget, readLiveDocument } from '@ferretry/app';
 import { daemonConnection, daemonFerretScope, withReferencePrefix } from '../../../../app/composer/seam.ts';
 import { DaemonDraftStore, type DraftStorage } from '../../../../app/composer/drafts.ts';
 import {
@@ -334,6 +334,28 @@ describe('the chat composer after Send (B135)', () => {
     const last = machine.edits.at(-1);
     expect(last?.kind).toBe('edit');
     expect(last?.kind === 'edit' && last.edit.sent === true).toBe(false);
+    await unmount();
+  });
+
+  test('a press waiting for the unfinished word holds the box: an answer with files cannot take the guard in between, and the press still goes', async () => {
+    const machine = new Machine();
+    const { element, sent, unmount } = await chat(machine);
+    const it = person(element);
+    await it.type('see ');
+    await it.compose('yo');
+    must(element.lastElementChild, 'the line').textContent = 'see you';
+    const target = must(composerQuoteTarget({ daemonId: daemon.daemonId, ferretId: 's1' }), 'the quote target');
+    const form = must(element.closest('form'), 'the composer form');
+    let grabbed: ReturnType<NonNullable<typeof target.grab>> | undefined;
+    await interact(() => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      grabbed = target.grab?.(() => 'Sending your answer…');
+    });
+    expect(grabbed).toMatchObject({ ok: false });
+    await settle();
+    await it.commit();
+    await settle();
+    expect(sent.map(body => body.message)).toEqual(['see you']);
     await unmount();
   });
 
