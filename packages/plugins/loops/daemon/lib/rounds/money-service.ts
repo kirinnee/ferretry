@@ -145,6 +145,8 @@ export class MoneyService implements RoundMoney {
       nowMs: () => deps.nowMs(),
       usage: deps.usage,
       rememberFinal: (member, micros) => deps.store.final(member, micros),
+      innerAgents: async (ferret, sinceMs) =>
+        await (await deps.ferrets.reading?.(ferret as FerretId))?.innerAgents?.(sinceMs),
     });
   }
 

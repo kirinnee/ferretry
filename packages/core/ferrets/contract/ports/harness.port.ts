@@ -17,6 +17,7 @@ import type {
   RunnerRequestAnswer,
   RunnerRequestOutcome,
   BoundTranscriptReader,
+  HarnessInnerAgents,
   HarnessTranscriptBytes,
   HarnessProtocolSendResult,
 } from '../kinds.ts';
@@ -283,6 +284,8 @@ export interface FerretHarness {
    * {@link FerretHarness.transcript} can tell the cases apart. Bound: names no other ferret.
    */
   transcriptBytes?(): Promise<HarnessTranscriptBytes | undefined>;
+  /** Additive: the agents this ferret's harness started inside itself ({@link HarnessInnerAgents}); absent when the harness cannot say. Bound: names no other ferret. */
+  innerAgents?(sinceMs?: number): Promise<HarnessInnerAgents | undefined>;
 }
 
 /**
@@ -300,7 +303,7 @@ export interface HarnessFile {
  * What a READ of one ferret's transcript needs, and nothing a write goes through: the entries reader and the proved bytes
  * of {@link FerretHarness}, the very same members. Handed out by {@link HarnessApi.reading}.
  */
-export type FerretReading = Pick<FerretHarness, 'transcript' | 'transcriptBytes'>;
+export type FerretReading = Pick<FerretHarness, 'transcript' | 'transcriptBytes' | 'innerAgents'>;
 
 /** The harness seam (decision #18): deliver, interrupt and the transcript of one ferret. */
 export interface HarnessApi {

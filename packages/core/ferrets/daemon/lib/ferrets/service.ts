@@ -1203,10 +1203,18 @@ export class FerretsService
     });
   }
 
-  /** Whether the ferret carries a loop stamp now (the registry's read, fresher than a record handed in), a damaged one included. */
+  /**
+   * Whether the ferret is a member of a run of THIS machine now (the registry's read, fresher than a record handed in), a damaged
+   * mark included (read as a member: the safe side). A mark written on ANOTHER home (a ferret moved here) is no run of this machine's:
+   * its agents are not held back for good, and Loops asks the question when it comes back into its run.
+   */
   private isLoopMember(record: FerretRecord): boolean {
     const live = this.registry.get(record.id) ?? record;
-    return live.loopRun !== undefined || live.loopRunUnreadable === true;
+    if (live.loopRunUnreadable === true) return true;
+    const run = live.loopRun;
+    if (run === undefined) return false;
+    const mine = this.ports.loopStamp?.home;
+    return run.home === undefined || mine === undefined || run.home === mine;
   }
 
   /** Loops refreshes the side file in this ferret's queue; ordinary reads stay in memory. */

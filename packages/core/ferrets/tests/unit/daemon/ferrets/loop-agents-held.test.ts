@@ -21,7 +21,7 @@ import { NO_ASKS } from '../../../support/no-asks.ts';
  */
 const run = { task: 'F12', generation: 1, home: 'invented-home' };
 
-function launching(options: { readonly member: boolean }) {
+function launching(options: { readonly member: boolean; readonly markHome?: string }) {
   const id = ferretId('wren');
   const record: FerretRecord = {
     format: 1,
@@ -35,7 +35,7 @@ function launching(options: { readonly member: boolean }) {
     state: 'stopped',
     createdAt: T0,
     stateAt: T0,
-    ...(options.member ? { loopRun: run } : {}),
+    ...(options.member ? { loopRun: options.markHome === undefined ? run : { ...run, home: options.markHome } } : {}),
   };
   const registry = new FerretRegistry([record]);
   const harness = new FakeHarness();
@@ -57,6 +57,11 @@ function launching(options: { readonly member: boolean }) {
     vault: { childEnvironment: async () => ok(emptyChildEnvironment()) },
     asks: NO_ASKS,
     after: () => () => {},
+    loopStamp: {
+      home: 'this-home',
+      read: async () => ({ ...(registry.get(id)?.loopRun === undefined ? {} : { run: registry.get(id)?.loopRun }) }),
+      write: async (_ferret: unknown, run: unknown) => run as never,
+    },
     loopStart: () => ({ admit: async () => ({ allow: true }) as never }),
   };
   const service = new FerretsService(registry, new FerretTokenDirectory(), ports);
@@ -77,6 +82,18 @@ describe('a loop member is launched without the tools that start agents', () => 
     const f = launching({ member: false });
     expect((await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN })).ok).toBe(true);
     expect(f.harness.launched[0]?.holdAgents).toBeUndefined();
+  });
+
+  test('a ferret that moved here with the mark of ANOTHER home keeps its agent tools; back in a run of this home it is held back', async () => {
+    const f = launching({ member: true, markHome: 'another-home' });
+    expect((await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN })).ok).toBe(true);
+    expect(f.harness.launched[0]?.holdAgents).toBeUndefined();
+    const record = f.registry.get(f.id)!;
+    f.registry.put({ ...record, loopRun: { ...run, home: 'this-home' } });
+    expect((await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN, replaceLiveTerminal: true })).ok).toBe(
+      true,
+    );
+    expect(f.harness.launched[1]?.holdAgents).toBe(true);
   });
 
   test('a ferret taken out of the run gets them back at its next launch', async () => {

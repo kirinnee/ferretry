@@ -100,6 +100,15 @@ export const moneyOldSpendStopSentence = (names: readonly string[]): string =>
 export const moneyPriceListStopSentence = (names: readonly string[]): string =>
   `Stopped: the price list could not be read, so we cannot say what ${nameList(names)} ${hasSpent(names)}.`;
 
+/**
+ * A member started agents inside its own harness: what they spent is not in any transcript Ferretry reads. The way on is named: take
+ * the ferret out of the run, or press Go on.
+ */
+export const moneyInnerAgentsStopSentence = (names: readonly string[]): string =>
+  `Stopped: ${nameList(names)} started agents of its own, and we cannot see what they spent. Take ${names.length > 1 ? 'them' : 'it'} out of the run, or press Go on.`;
+export const moneyInnerAgentsSentence = (names: readonly string[]): string =>
+  `${nameList(names)} started agents of its own, and we cannot see what they spent. No new ferret may start until that is settled.`;
+
 export const MONEY_RAISE_LIMIT = 'Or ask a ferret to raise the limit: you confirm it here in the app.';
 
 /** Midnight is the device's (or the supplied Usage zone's); another day boundary names its local day and time. */

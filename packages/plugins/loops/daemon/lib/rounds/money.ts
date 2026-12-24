@@ -6,6 +6,8 @@ import {
   moneyLimitSentence,
   moneyNearSentence,
   moneyOldSpendSentence,
+  moneyInnerAgentsSentence,
+  moneyInnerAgentsStopSentence,
   moneyOldSpendStopSentence,
   moneyOwnKeptSentence,
   moneyPriceListStopSentence,
@@ -182,6 +184,7 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
     // reason to stop work). A figure over its limit never gets here: it stopped above, old or not.
     const oldOnes = blamed[0]?.stale === true ? blamed.filter(each => each.stale === true) : [];
     const names = oldOnes.map(each => each.name ?? each.id);
+    const innerOnes = blamed.filter(each => each.incompleteBecause === 'inner-agents');
     const graceOver = observed && input.unknownForMs >= MONEY_UNKNOWN_GRACE_MS;
     const stopNow = graceOver && (oldOnes.length === 0 || (input.staleLooks ?? 0) >= 2);
     return {
@@ -192,15 +195,19 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
       refusal: stopNow ? { kind: 'unknown' } : { kind: 'unknown', passes: true },
       unknownForMs: input.unknownForMs,
       sentence:
-        oldOnes.length > 0
+        innerOnes.length > 0
           ? stopNow
-            ? oldOnes.some(each => each.incompleteBecause === 'price-list')
-              ? moneyPriceListStopSentence(names)
-              : moneyOldSpendStopSentence(names)
-            : moneyOldSpendSentence(names)
-          : stopNow
-            ? `Stopped because spend could not be read for five minutes. ${unknown}`
-            : `No new ferret may start until spend is known. ${unknown}`,
+            ? moneyInnerAgentsStopSentence(innerOnes.map(each => each.name ?? each.id))
+            : moneyInnerAgentsSentence(innerOnes.map(each => each.name ?? each.id))
+          : oldOnes.length > 0
+            ? stopNow
+              ? oldOnes.some(each => each.incompleteBecause === 'price-list')
+                ? moneyPriceListStopSentence(names)
+                : moneyOldSpendStopSentence(names)
+              : moneyOldSpendSentence(names)
+            : stopNow
+              ? `Stopped because spend could not be read for five minutes. ${unknown}`
+              : `No new ferret may start until spend is known. ${unknown}`,
     };
   }
   if (!input.start) return { kind: 'allow', unknownForMs: 0 };

@@ -375,12 +375,9 @@ export function renderRuntimeWrapperScript(input: RuntimeWrapperInput): string {
   // What the wrapper supplies itself (the question tool's flag), so the exec line does not repeat the fixed layer's copy.
   // A harness's plugin names its own; one that names none drops the question tool's flag, since a Codex settings component may carry it.
   const supplied = wrapperOf(input.harness, kit).suppliedArguments ?? [CLAUDE_NO_QUESTIONS_FLAG];
-  const joined = wrapperOf(input.harness, kit).joinedFlag;
   const execLine = (launchArguments: readonly string[], withSections: boolean): string => {
     const args = [...defaults, ...launchArguments]
       .filter(arg => !supplied.includes(arg))
-      // An auto launch joins every list of the joined flag (its own, then the launch's) into one; see `joinedFlag`.
-      .filter(arg => !(withSections && joined !== undefined && arg.startsWith(joined.prefix)))
       .map(arg => (withSections ? instructionArgument(input.harness, arg, kit) : undefined) ?? shellQuote(arg))
       .join(' ');
     return `exec ${harness}${args === '' ? '' : ` ${args}`} "$@"`;
@@ -407,13 +404,6 @@ export function renderRuntimeWrapperScript(input: RuntimeWrapperInput): string {
               ...historyClaimLines(input.harness, input.fyCommand, kit),
               ...(autonomous.trustLaunchFolder ? (wrapperOf(input.harness, kit).trustFolderLines?.() ?? []) : []),
               ...questionLines(input.harness, kit),
-              ...(joined === undefined
-                ? []
-                : joined.joinLines(
-                    [...defaults, ...autonomous.args]
-                      .filter(arg => !supplied.includes(arg) && arg.startsWith(joined.prefix))
-                      .map(arg => arg.slice(joined.prefix.length)),
-                  )),
               ...ferretSectionLines(input.harness, input.fyCommand, kit),
               ...promptSnapshotLines(input.harness, harness, kit),
               '',

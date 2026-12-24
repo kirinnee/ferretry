@@ -48,8 +48,11 @@ export async function moneyWorld() {
   const cleared: string[] = [];
   const told: MoneyStop[][] = [];
   const store = new MoneyStore(new LoopsStore(r.w.db), r.w.db);
+  /** The agents a member's harness started inside itself, as its files show (the newest time written in them). */
+  const inner = new Map<string, { lastUsageAtMs?: number; files: number; unreadable?: true }>();
   const ferrets = {
     get: async (id: string) => records.get(id),
+    reading: async (id: string) => ({ innerAgents: async () => inner.get(id) }),
     list: async () => [...records.values()],
     rosterComplete: async () => true,
     neverLaunched: async (id: string) => proof.get(id) ?? 'unknown',
@@ -126,5 +129,22 @@ export async function moneyWorld() {
       live: true,
     });
   };
-  return { r, run, records, spends, frozen, proof, stopped, cleared, told, store, ferrets, usage, deps, money, add };
+  return {
+    r,
+    run,
+    records,
+    spends,
+    frozen,
+    inner,
+    proof,
+    stopped,
+    cleared,
+    told,
+    store,
+    ferrets,
+    usage,
+    deps,
+    money,
+    add,
+  };
 }

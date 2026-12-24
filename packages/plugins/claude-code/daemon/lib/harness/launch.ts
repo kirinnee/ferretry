@@ -388,10 +388,11 @@ export const TOKEN_FD_SCRIPT = [
 
 /** Claude itself and its flags: what the seed `exec`s. */
 function claudeCommand(inputs: CommandInputs): readonly string[] {
-  const { kept: itemFlags, disallowed } = splitDisallowed(launchFlagsKept(inputs.flags ?? []));
+  const itemFlags = launchFlagsKept(inputs.flags ?? []);
   return [
     inputs.binary,
-    // The items' flags come BEFORE every flag the launch sets: Claude takes the last of a repeated flag, and the ones the
+    // The items' flags come BEFORE every flag the launch sets: Claude takes the last of a repeated single-valued flag (a list flag
+    // such as `--disallowed-tools` adds up instead), and the ones the
     // launch decides (permission mode, conversation, settings and MCP files) are dropped from them (`launchFlagsKept`).
     ...itemFlags,
     // A flag the items leave valueless at their end (`--model`, `--add-dir`) takes the NEXT word whatever it is. This
@@ -404,7 +405,10 @@ function claudeCommand(inputs: CommandInputs): readonly string[] {
     `${inputs.home}/${HOME_FILES.overlay}`,
     '--permission-mode',
     inputs.permissionMode === 'skip' ? 'bypassPermissions' : 'auto',
-    disallowedToolsFlag(disallowed, inputs.holdAgents === true),
+    CLAUDE_NO_QUESTIONS_FLAG,
+    // A member of a loop run: ONE more list beside the owner's own words (Claude adds repeated `--disallowed-tools` flags up,
+    // measured on 2.1.353 against a made-up model), so nothing of the owner's is read, split or replaced.
+    ...(inputs.holdAgents === true ? [CLAUDE_HOLD_AGENTS_FLAG] : []),
     // The merged MCP catalog is the ONLY source (REG-W1): Claude reads no `.mcp.json`, user or local list of its own, so a
     // repository's server runs only once approved, and under the name and on/off switch the catalog gave it. Always set,
     // and the file named below always holds at least Ferretry's own tools server.
@@ -434,38 +438,9 @@ export const CLAUDE_NO_QUESTIONS_FLAG = '--disallowed-tools=AskUserQuestion';
  * an agent started INSIDE a member's harness would spend unseen). Held back from a member of a loop run and its helpers,
  * never from the lead or an ordinary ferret. `Agent` and `Workflow` are what Claude Code 2.1.353 sends to the model (read
  * off the tool list it sends, on a test server); `Task` is the older name of `Agent`, held back too in case a version
- * still sends it. A name a newer version adds is found by the realworld row that reads the list.
+ * still sends it, and `RemoteTrigger` starts agents in the cloud. A name a newer version adds is found by the real-Claude row that reads the list.
  */
-const CLAUDE_AGENT_TOOLS: readonly string[] = ['Agent', 'Task', 'Workflow'];
+const CLAUDE_AGENT_TOOLS: readonly string[] = ['Agent', 'Task', 'Workflow', 'RemoteTrigger'];
 
-const DISALLOWED = /^--disallowed-?[tT]ools=/u;
-
-/** The items’ flags without any `--disallowed-tools` list, and the names those lists hold (the owner's own, kept). */
-function splitDisallowed(words: readonly string[]): {
-  readonly kept: readonly string[];
-  readonly disallowed: readonly string[];
-} {
-  const kept: string[] = [];
-  const disallowed: string[] = [];
-  for (const word of words) {
-    if (DISALLOWED.test(word))
-      disallowed.push(
-        ...word
-          .slice(word.indexOf('=') + 1)
-          .split(/[\s,]+/u)
-          .filter(name => name !== ''),
-      );
-    else kept.push(word);
-  }
-  return { kept, disallowed };
-}
-
-/**
- * THE ONE `--disallowed-tools` flag of a launch: the question tool always, the agent tools for a loop member, and whatever
- * list the owner's own settings item already holds, JOINED (Claude would take only the last of two flags). Only the plain
- * question flag is left as it was, so the Runtimes wrapper still recognises and supplies it.
- */
-function disallowedToolsFlag(owners: readonly string[], holdAgents: boolean): string {
-  const names = [...new Set(['AskUserQuestion', ...(holdAgents ? CLAUDE_AGENT_TOOLS : []), ...owners])];
-  return names.length === 1 ? CLAUDE_NO_QUESTIONS_FLAG : `--disallowed-tools=${names.join(',')}`;
-}
+/** The ONE extra list a loop member is launched with, beside the owner's own words. */
+const CLAUDE_HOLD_AGENTS_FLAG = `--disallowed-tools=${CLAUDE_AGENT_TOOLS.join(',')}`;
