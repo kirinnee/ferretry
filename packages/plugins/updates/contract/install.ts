@@ -131,7 +131,7 @@ export function classifyInstallMethod(facts: InstallFacts): InstallMethod {
   if (!facts.compiled) return { kind: 'unknown', reason: 'this is a development build run from source' };
   const resolved = facts.resolvedPath;
   const cask = resolved.split('/Caskroom/')[1]?.split('/')[0];
-  if (cask === facts.product || cask === `${facts.product}@4`) {
+  if (cask === facts.product || cask === `${facts.product}@4` || cask === `${facts.product}@5`) {
     return { kind: 'homebrew', cask: `${releaseTapName()}/${cask}` };
   }
   if (facts.systemPackage !== undefined) return { kind: 'system-package', manager: facts.systemPackage };

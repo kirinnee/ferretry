@@ -23,17 +23,48 @@ function answering(respond: () => Response | Promise<Response>) {
   return { calls, port };
 }
 
-const source = (port: FetchPort) => new GitHubLatestRelease(port, { userAgent: 'fyd/4.28.0', timeoutMs: 1_000 });
+const source = (port: FetchPort, current = '4.28.0') =>
+  new GitHubLatestRelease(port, { userAgent: `fyd/${current}`, timeoutMs: 1_000, current });
 
-describe('the GitHub latest-release read', () => {
-  it('asks the release API uncached, with a user agent, and reads the release', async () => {
-    const { calls, port } = answering(() => Response.json(RELEASE));
+const entry = (tag: string, extra: Record<string, unknown> = {}) => ({
+  ...RELEASE,
+  tag_name: tag,
+  html_url: `https://github.com/kirinnee/ferretry/releases/tag/${tag}`,
+  ...extra,
+});
+const LIST_URL = 'https://api.github.com/repos/kirinnee/ferretry/releases?per_page=20';
+const MIB = 1024 * 1024;
+
+describe('the GitHub stable release read', () => {
+  it('asks the release list uncached, with a user agent, and reads the newest release of this major', async () => {
+    const { calls, port } = answering(() => Response.json([RELEASE]));
     should(await source(port).latest()).deepEqual({
       kind: 'ok',
       release: { version: '4.29.0', url: RELEASE.html_url, publishedAt: '2026-10-18T08:00:00.000Z' },
     });
-    should(calls[0]?.input).equal('https://api.github.com/repos/kirinnee/ferretry/releases/latest');
+    should(calls[0]?.input).equal(LIST_URL);
     should(calls[0]?.init).containDeep({ cache: 'no-store', headers: { 'user-agent': 'fyd/4.28.0' } });
+  });
+
+  it('finds 5.0.1 for 5.0.0 while GitHub latest is 4.297.4, and never offers 4.x, a draft or a pre-release', async () => {
+    const held = [
+      entry('v5.1.0-rc.1', { prerelease: true }),
+      entry('v5.0.2', { draft: true }),
+      entry('v5.0.1'),
+      entry('v5.0.0'),
+      entry('v4.297.4'),
+    ];
+    const { port } = answering(() => Response.json(held));
+    const answer = await source(port, '5.0.0').latest();
+    should(answer.kind === 'ok' && answer.release.version).equal('5.0.1');
+    const only4 = answering(() => Response.json([entry('v4.297.4')]));
+    should((await source(only4.port, '5.0.0').latest()).kind).equal('failed');
+  });
+
+  it('does not offer a later major: 6.0.0 is not this major', async () => {
+    const { port } = answering(() => Response.json([entry('v6.0.0'), entry('v5.0.0')]));
+    const answer = await source(port, '5.0.0').latest();
+    should(answer.kind === 'ok' && answer.release.version).equal('5.0.0');
   });
 
   it('turns every failure into one sentence, never a throw', async () => {
@@ -48,14 +79,20 @@ describe('the GitHub latest-release read', () => {
       kind: 'failed',
       reason: 'GitHub did not name a published release',
     });
-    const draft = answering(() => Response.json({ ...RELEASE, draft: true }));
+    const draft = answering(() => Response.json([{ ...RELEASE, draft: true }]));
     should((await source(draft.port).latest()).kind).equal('failed');
   });
 
-  it('refuses an answer over 64 KiB without parsing it, and stops reading after the cap', async () => {
+  it('reads a list bigger than the old single-release cap', async () => {
+    const padded = [entry('v4.29.0', { assets: Array.from({ length: 40 }, () => ({ pad: 'x'.repeat(2000) })) })];
+    const { port } = answering(() => Response.json(padded));
+    should((await source(port).latest()).kind).equal('ok');
+  });
+
+  it('refuses an answer over 1 MiB without parsing it, and stops reading after the cap', async () => {
     let pulls = 0;
     let cancelled = false;
-    const chunk = new Uint8Array(64 * 1024).fill(0x20);
+    const chunk = new Uint8Array(MIB / 4).fill(0x20);
     const endless = new ReadableStream<Uint8Array>({
       pull(c) {
         pulls += 1;
@@ -69,10 +106,10 @@ describe('the GitHub latest-release read', () => {
     const { port } = answering(() => new Response(endless, { status: 200 }));
     should(await source(port).latest()).deepEqual({ kind: 'failed', reason: 'GitHub answer too large' });
     should(cancelled).equal(true);
-    should(pulls).be.belowOrEqual(3);
+    should(pulls).be.belowOrEqual(6);
   });
 
-  it('refuses a declared content-length over 64 KiB before reading the body', async () => {
+  it('refuses a declared content-length over 1 MiB before reading the body', async () => {
     let pulls = 0;
     let cancelled = false;
     const body = new ReadableStream<Uint8Array>({
@@ -85,7 +122,7 @@ describe('the GitHub latest-release read', () => {
       },
     });
     const { port } = answering(
-      () => new Response(body, { status: 200, headers: { 'content-length': String(10 * 1024 * 1024) } }),
+      () => new Response(body, { status: 200, headers: { 'content-length': String(10 * MIB) } }),
     );
     should(await source(port).latest()).deepEqual({ kind: 'failed', reason: 'GitHub answer too large' });
     should(cancelled).equal(true);
@@ -95,7 +132,7 @@ describe('the GitHub latest-release read', () => {
   it('turns a body that breaks mid-read into a failure, never a throw', async () => {
     const body = new ReadableStream<Uint8Array>({
       start(c) {
-        c.enqueue(new TextEncoder().encode('{"tag_'));
+        c.enqueue(new TextEncoder().encode('[{"tag_'));
         c.error(new Error('reset'));
       },
     });
@@ -126,7 +163,7 @@ describe('the preview channel read', () => {
     const { calls, port } = answering(() => Response.json(list));
     const answer = await preview(port).latest();
     should(answer.kind === 'ok' && answer.release.version).equal('5.0.0-rc.2');
-    should(calls[0]?.input).equal('https://api.github.com/repos/kirinnee/ferretry/releases?per_page=10');
+    should(calls[0]?.input).equal('https://api.github.com/repos/kirinnee/ferretry/releases?per_page=20');
   });
 
   it('reads a list bigger than the single-release cap', async () => {
@@ -144,5 +181,18 @@ describe('the preview channel read', () => {
       kind: 'failed',
       reason: 'GitHub did not name a published release',
     });
+  });
+});
+
+describe('a list with nothing of the running major', () => {
+  it('says "nothing newer is known": not a failure, and not a version that was never seen', async () => {
+    const in4and6 = [entry('v6.1.0'), entry('v4.297.4'), entry('v4.297.3')];
+    const { port } = answering(() => Response.json(in4and6));
+    should(await source(port, '5.0.0').latest()).deepEqual({ kind: 'none' });
+  });
+
+  it('is still a failure when the answer is not a release list at all', async () => {
+    const { port } = answering(() => Response.json([]));
+    should((await source(port, '5.0.0').latest()).kind).equal('failed');
   });
 });

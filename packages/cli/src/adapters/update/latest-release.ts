@@ -1,11 +1,14 @@
 import {
+  compareVersions,
   isPrereleaseVersion,
   latestReleaseApiUrl,
   parseGitHubLatestRelease,
   parseGitHubNewestRelease,
+  parseGitHubStableReleases,
   parseGitHubNewestTag,
   releasesApiUrl,
   releaseTagsApiUrl,
+  type LatestRelease,
 } from '@ferretry/plugin-updates/contract';
 import type { ILatestReleasePort, LatestReleaseAnswer } from '../../lib/update/ports.ts';
 
@@ -40,12 +43,24 @@ export class GitHubLatestRelease implements ILatestReleasePort {
   }
 
   async latest(current?: string): Promise<LatestReleaseAnswer> {
-    const preview = current !== undefined && isPrereleaseVersion(current) ? current : undefined;
-    const body = await this.#read(preview === undefined ? latestReleaseApiUrl() : releasesApiUrl());
+    // With no running version there is no major to follow: GitHub's own "latest" answers.
+    const body = await this.#read(current === undefined ? latestReleaseApiUrl() : releasesApiUrl());
     if ('failed' in body) return { kind: 'failed', reason: body.failed };
     const release =
-      preview === undefined ? parseGitHubLatestRelease(body.json) : parseGitHubNewestRelease(body.json, preview);
-    if (release === undefined) return { kind: 'failed', reason: 'GitHub named no published release' };
+      current === undefined
+        ? parseGitHubLatestRelease(body.json)
+        : isPrereleaseVersion(current)
+          ? parseGitHubNewestRelease(body.json, current)
+          : stableTarget(body.json, current);
+    if (release === undefined) {
+      // A list that names releases, none of this major: nothing newer is KNOWN. It is not "up to date".
+      return Array.isArray(body.json) && body.json.length > 0 && current !== undefined
+        ? {
+            kind: 'failed',
+            reason: `GitHub's newest releases hold none of version ${current.split('.')[0] ?? current}, so no newer release is known`,
+          }
+        : { kind: 'failed', reason: 'GitHub named no published release' };
+    }
     return { kind: 'found', release };
   }
 
@@ -75,4 +90,15 @@ export class GitHubLatestRelease implements ILatestReleasePort {
       return { failed: 'GitHub answered something that is not JSON' };
     }
   }
+}
+
+/**
+ * What a stable build is told: the newest stable release of its own major while that is newer than it, otherwise
+ * the newest stable release of a later major (which the updater tells of and refuses without `--major`).
+ * While a 5.x is held `releases/latest` names 4.x, so the list is read once and gives both.
+ */
+function stableTarget(json: unknown, current: string): LatestRelease | undefined {
+  const { own, newerMajor } = parseGitHubStableReleases(json, current);
+  if (own !== undefined && compareVersions(own.version, current) === 1) return own;
+  return newerMajor ?? own;
 }

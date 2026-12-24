@@ -66,7 +66,7 @@ describe('the page script', () => {
     (document.querySelector('#panel-brew .copy') as HTMLElement).click();
     await Promise.resolve();
     expect(copied).toEqual([
-      'brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry\nbrew install --cask ferretry\nfy onboard',
+      'brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry\nbrew install --cask ferretry@5\nfy onboard',
     ]);
   });
 

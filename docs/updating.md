@@ -78,9 +78,15 @@ as a switch, not as an update.
 
 ## Knowing the latest version
 
-- **Source**: the GitHub releases API, `GET /repos/<owner>/<product>/releases/latest` — the same
-  release GoReleaser publishes (see [Semantic Release](standards/semantic-release/index.md)). Drafts
-  and prereleases never count. The changelog link is the release page.
+- **Source**: the GitHub releases list, `GET /repos/<owner>/<product>/releases?per_page=20` (newest first) — the same
+  releases GoReleaser publishes (see [Semantic Release](standards/semantic-release/index.md)). A stable build is offered the
+  newest STABLE release of **its own major**: never an older or later major, a draft or a pre-release. It does not ask
+  `releases/latest`, because while 5.x is held that stays on 4.x and a 5.x would hear "up to date" for ever. A test build
+  (`5.0.0-rc.1`) is offered the newest release of its major, pre-releases included. `fy daemon update` reads the same list
+  once and also hears of a later major (told, never installed unasked). One release is about 17 KB, so 20 are about 420 KB; the
+  answer is capped at 1 MiB. If the 20 newest releases hold none of the running major (many 4.x or 6.x in front) the answer is
+  "nothing newer is known": the daemon keeps what it knew, claims nothing and asks again after the interval; `fy daemon update`
+  says so as a sentence. The changelog link is the release page.
 - **When**: once at boot, then at most every six hours — at the daemon's first look after that, which is
   never more than fifteen minutes late. A version compare only — nothing is
   downloaded until somebody asks for the update.
@@ -102,7 +108,7 @@ curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v5-preview/ins
 ```
 
 - **It updates by installer only.** It is unsigned, so the standalone updater refuses it (no signature, no trusted key), and the binaries report
-  `5.0.0`, which is not a pre-release version, so the daemon asks `releases/latest` (a v4 release, another major, never offered).
+  `5.0.0`, which is not a pre-release version, so the daemon reads the stable list of its own major (a v4 release is another major, never offered).
 - **No updater names it.** v4's checks read `releases/latest`, which never lists a pre-release (`parseGitHubLatestRelease` drops `prerelease: true`).
   The tag is not `v<semver>`, so the 5.0 readers (`parseGitHubNewestRelease`, `parseGitHubNewestTag`) skip it through `VersionSchema`.
 - **Which build you hold** is the commit the installer printed; `preview.txt` on the release page names the current one.
@@ -142,8 +148,10 @@ Homebrew first ensures the tap exists, then runs `brew update`. It reads the ref
 with `HOMEBREW_NO_AUTO_UPDATE=1 brew info --cask --json=v2 <full-cask-name>`, validates its version
 and guards its major. After confirmation or `--when-idle`, it reads the local cask again and refuses
 if the version changed. It then runs `HOMEBREW_NO_AUTO_UPDATE=1 brew upgrade --cask <full-cask-name>`.
-There is no later tap refresh. Both the plain cask and `kirinnee/ferretry/ferretry@4` keep their full
-names in every cask command; the latter can still update within v4 when the global latest release is v5.
+There is no later tap refresh. The plain cask, `kirinnee/ferretry/ferretry@4` and `kirinnee/ferretry/ferretry@5` keep their full
+names in every cask command; `@4` can still update within v4 when the global latest release is v5. While 5.x is held, 5.x is
+installed from `ferretry@5` (the plain cask and `@4` give version 4), and a machine on it updates with
+`brew upgrade --cask kirinnee/ferretry/ferretry@5`.
 
 Nix reads the existing profile element's source, attribute and priority (or uses the product flake
 for a shell switch), then runs `nix flake metadata --refresh --json <source>`. It requires an immutable

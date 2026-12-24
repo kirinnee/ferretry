@@ -89,6 +89,8 @@ export interface PairingScreenProps {
   readonly sameMachine?: boolean;
   /** What this device is, for the one thing it changes: a phone's primary is the camera, a computer's is Continue. */
   readonly device?: DeviceKind;
+  /** The version of this build, which the install lines are for; without it the script line is left out. */
+  readonly releaseVersion?: string;
   readonly onSelect: (daemonId: DaemonId) => void;
   readonly onRemove: (daemonId: DaemonId) => void;
   /**
@@ -200,6 +202,7 @@ export function PairingScreen({
   onContinue,
   sameMachine = pageIsLocal(),
   onClose,
+  releaseVersion,
 }: PairingScreenProps) {
   const [stage, setStage] = useState<Stage>(() => initialStage(arrival));
   // Text arrives after the paired screen (and its status region) is on screen, so a screen reader reads it once.
@@ -300,7 +303,10 @@ export function PairingScreen({
   };
 
   const write = useMemo(() => browserClipboardWriter(), []);
-  const channel = useMemo(() => detectInstallChannel(globalThis.navigator?.userAgent), []);
+  const channel = useMemo(
+    () => detectInstallChannel(globalThis.navigator?.userAgent, releaseVersion),
+    [releaseVersion],
+  );
 
   if (stage.kind === 'paired') {
     return (
@@ -519,7 +525,7 @@ export function PairingScreen({
               <button type="submit" className="hidden" tabIndex={-1} aria-hidden="true" />
             </form>
           ) : null}
-          {scanner.scanning ? null : <InstallDisclosure write={write} channel={channel} />}
+          {scanner.scanning ? null : <InstallDisclosure write={write} channel={channel} version={releaseVersion} />}
         </div>
       </StepPageFrame>
     </PairingMain>

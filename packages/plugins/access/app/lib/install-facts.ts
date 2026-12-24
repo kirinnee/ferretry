@@ -9,7 +9,7 @@
 
 /* ---------- install channels, verbatim from INSTALLATION.md ---------------- */
 
-export type InstallChannelId = 'apt' | 'dnf' | 'brew' | 'nix' | 'curl';
+export type InstallChannelId = 'brew' | 'nix' | 'curl';
 
 export interface InstallChannel {
   readonly id: InstallChannelId;
@@ -34,71 +34,55 @@ export interface InstallChannel {
   readonly fallback?: true;
 }
 
+/** The Homebrew cask of the 5.x line. Plain `ferretry` and `ferretry@4` give version 4 while 5.x is held. */
+const BREW_CASK = 'ferretry@5';
+
+/** The release address one version's installer is served from: never `releases/latest`, which is version 4 while 5.x is held. */
+const installerUrl = (version: string): string =>
+  `https://github.com/kirinnee/ferretry/releases/download/v${version}/install.sh`;
+
+/** The one-line installer of ONE version; the installer's own default (`latest`) would install version 4. */
+export const installerCommand = (version: string): string =>
+  `curl -fsSL --connect-timeout 30 --max-time 600 ${installerUrl(version)} | VERSION=v${version} bash`;
+
 /**
- * The five documented install routes.
+ * The documented install routes that give THIS version.
  *
- * Copied character for character out of `INSTALLATION.md`, which
- * `scripts/validate/cli-contracts.sh` pins — a paraphrase here would be a
- * command that has never been tested. macOS is arm64-only upstream, so no Intel
- * option is offered. The Nix route is the flake's default package, which
- * `nix/ferretry.nix` builds as a `symlinkJoin` of `fy` and `fyd`.
+ * Copied out of `INSTALLATION.md`, which `scripts/validate/cli-contracts.sh` pins; a paraphrase here would be a
+ * command that has never been tested. apt and dnf are not offered: they give version 4 while 5.x is held. macOS is
+ * arm64-only upstream. The Nix route is the flake's default package. The script needs this build's `version`; without
+ * it the route is left out rather than pointing at `latest`.
  */
-const CHANNELS: Readonly<Record<InstallChannelId, InstallChannel>> = Object.freeze({
-  apt: Object.freeze({
-    id: 'apt' as const,
-    label: 'Debian / Ubuntu',
-    command: [
-      'echo "deb [trusted=yes] https://apt.fury.io/kirinnee97/ /" | sudo tee /etc/apt/sources.list.d/fury.list',
-      'sudo apt update',
-      'sudo apt install fy',
-    ].join('\n'),
-  }),
-  dnf: Object.freeze({
-    id: 'dnf' as const,
-    label: 'Fedora / RHEL',
-    command: [
-      "sudo tee /etc/yum.repos.d/fury.repo <<'EOF'",
-      '[fury]',
-      'name=Gemfury kirinnee97',
-      'baseurl=https://yum.fury.io/kirinnee97/',
-      'enabled=1',
-      'gpgcheck=0',
-      'EOF',
-      'sudo dnf install fy',
-    ].join('\n'),
-  }),
-  brew: Object.freeze({
-    id: 'brew' as const,
-    label: 'macOS',
-    command: ['brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry', 'brew install --cask ferretry'].join(
-      '\n',
-    ),
-  }),
-  nix: Object.freeze({
-    id: 'nix' as const,
-    label: 'Nix',
-    command: 'nix profile install github:kirinnee/ferretry',
-  }),
-  curl: Object.freeze({
-    id: 'curl' as const,
-    label: 'Anything else (script)',
-    command:
-      'curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/latest/download/install.sh | bash',
-    fallback: true as const,
-  }),
-});
+export const installChannels = (version: string | undefined): readonly InstallChannel[] =>
+  Object.freeze([
+    Object.freeze({
+      id: 'brew' as const,
+      label: 'macOS',
+      command: [
+        'brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry',
+        `brew install --cask ${BREW_CASK}`,
+      ].join('\n'),
+    }),
+    Object.freeze({
+      id: 'nix' as const,
+      label: 'Nix',
+      command: 'nix profile install github:kirinnee/ferretry',
+    }),
+    ...(version === undefined
+      ? []
+      : [
+          Object.freeze({
+            id: 'curl' as const,
+            label: 'Anything else (script)',
+            command: installerCommand(version),
+            fallback: true as const,
+          }),
+        ]),
+  ]);
 
-/** Every documented route, in switcher order. */
-export const INSTALL_CHANNELS: readonly InstallChannel[] = Object.freeze([
-  CHANNELS.apt,
-  CHANNELS.dnf,
-  CHANNELS.brew,
-  CHANNELS.nix,
-  CHANNELS.curl,
-]);
-
-/** Total, because the id is a closed union — an unknown channel cannot be constructed. */
-export const installChannel = (id: InstallChannelId): InstallChannel => CHANNELS[id];
+/** The channel with this id, or `undefined` when this build offers none by that name (the script without a version). */
+export const installChannel = (id: InstallChannelId, version: string | undefined): InstallChannel | undefined =>
+  installChannels(version).find(channel => channel.id === id);
 
 /** Proves the install landed. */
 export const VERIFY_COMMAND = 'fy --version';
@@ -114,13 +98,11 @@ export const PAIR_COMMAND = 'fy pair';
  * scanned the QR is pointing at a laptop. Phones therefore resolve to the route
  * most likely to work on the machine they are standing next to: an iPhone's
  * owner is probably at a Mac, an Android's owner probably at Linux. Anything
- * unrecognised gets the one-line installer, which is the only route that works
- * on every supported target.
+ * unrecognised gets the one-line installer, the only route that works on every
+ * supported target — or Nix when this build has no version to give it.
  */
-export const detectInstallChannel = (userAgent: string | undefined): InstallChannelId => {
+export const detectInstallChannel = (userAgent: string | undefined, version: string | undefined): InstallChannelId => {
   const agent = (userAgent ?? '').toLowerCase();
   if (agent.includes('mac') || agent.includes('iphone') || agent.includes('ipad')) return 'brew';
-  if (agent.includes('ubuntu') || agent.includes('debian')) return 'apt';
-  if (agent.includes('fedora') || agent.includes('red hat') || agent.includes('centos')) return 'dnf';
-  return 'curl';
+  return version === undefined ? 'nix' : 'curl';
 };

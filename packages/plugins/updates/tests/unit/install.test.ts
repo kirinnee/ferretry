@@ -18,6 +18,7 @@ import {
   parseGitHubLatestRelease,
   parseGitHubNewestRelease,
   parseGitHubNewestTag,
+  parseGitHubStableReleases,
   planUpdate,
   releaseDownloadBase,
   RELEASE_OWNER,
@@ -665,5 +666,56 @@ describe('a test build is unsigned, so a standalone install is never promised a 
     should(planUpdate({ kind: 'nix-profile', element: 'ferretry' }, { ...context, target: '5.0.0-rc.2' }).kind).equal(
       'self',
     );
+  });
+});
+
+describe('the held 5.x channel', () => {
+  const list = (...items: { tag: string; prerelease?: boolean; draft?: boolean }[]) =>
+    items.map(({ tag, prerelease = false, draft = false }) => ({
+      tag_name: tag,
+      html_url: `https://github.com/kirinnee/ferretry/releases/tag/${tag}`,
+      prerelease,
+      draft,
+    }));
+
+  it('recognises the 5.x Homebrew cask and names it in full', () => {
+    should(classifyInstallMethod(facts({ resolvedPath: '/opt/homebrew/Caskroom/ferretry@5/5.0.0/fyd' }))).deepEqual({
+      kind: 'homebrew',
+      cask: 'kirinnee/ferretry/ferretry@5',
+    });
+    should(classifyInstallMethod(facts({ resolvedPath: '/opt/homebrew/Caskroom/ferretry@50/5.0.0/fyd' })).kind).equal(
+      'standalone',
+    );
+  });
+
+  it('upgrades a ferretry@5 machine with its own cask', () => {
+    const plan = planUpdate(
+      { kind: 'homebrew', cask: 'kirinnee/ferretry/ferretry@5' },
+      { product: 'ferretry', clientName: 'fy' },
+    );
+    should(plan.kind === 'self' && plan.steps[0]?.command).equal('brew upgrade --cask kirinnee/ferretry/ferretry@5');
+  });
+
+  it('offers 5.0.1 to 5.0.0 when GitHub latest is 4.297.4, and never 4.x', () => {
+    const held = list({ tag: 'v5.0.1' }, { tag: 'v5.0.0' }, { tag: 'v4.297.4' });
+    should(parseGitHubStableReleases(held, '5.0.0').own?.version).equal('5.0.1');
+  });
+
+  it('never offers a pre-release or a draft to a stable build', () => {
+    const only = list({ tag: 'v5.1.0-rc.1', prerelease: true }, { tag: 'v5.0.2', draft: true }, { tag: 'v5.0.0' });
+    should(parseGitHubStableReleases(only, '5.0.0').own?.version).equal('5.0.0');
+  });
+
+  it('tells of 6.0.0 without offering it', () => {
+    const six = list({ tag: 'v6.0.0' }, { tag: 'v5.0.0' });
+    const found = parseGitHubStableReleases(six, '5.0.0');
+    should(found.newerMajor?.version).equal('6.0.0');
+    should(found.own?.version).equal('5.0.0');
+    should(isUpdateAvailable('5.0.0', found.newerMajor)).equal(false);
+  });
+
+  it('finds nothing of this major when the list holds only others', () => {
+    const others = list({ tag: 'v4.297.4' }, { tag: 'v4.297.3' });
+    should(parseGitHubStableReleases(others, '5.0.0').own).be.undefined();
   });
 });

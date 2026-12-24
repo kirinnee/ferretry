@@ -127,6 +127,7 @@ describe('the latest release read, with a loopback server where GitHub would be'
     return new GitHubLatestRelease(toLoopback(server.port ?? 0), {
       userAgent: 'fyd/4.28.0',
       timeoutMs: 1_000,
+      current: '4.28.0',
     });
   }
 
@@ -134,28 +135,30 @@ describe('the latest release read, with a loopback server where GitHub would be'
     const seen: { path: string; agent: string | null }[] = [];
     const source = github(request => {
       seen.push({ path: new URL(request.url).pathname, agent: request.headers.get('user-agent') });
-      return Response.json({
-        tag_name: 'v4.29.0',
-        html_url: 'https://github.com/kirinnee/ferretry/releases/tag/v4.29.0',
-        draft: false,
-        prerelease: false,
-        published_at: '2026-10-18T08:00:00Z',
-      });
+      return Response.json([
+        {
+          tag_name: 'v4.29.0',
+          html_url: 'https://github.com/kirinnee/ferretry/releases/tag/v4.29.0',
+          draft: false,
+          prerelease: false,
+          published_at: '2026-10-18T08:00:00Z',
+        },
+      ]);
     });
 
     const answer = await source.latest();
 
     should(answer.kind).equal('ok');
-    should(seen).deepEqual([{ path: '/repos/kirinnee/ferretry/releases/latest', agent: 'fyd/4.28.0' }]);
+    should(seen).deepEqual([{ path: '/repos/kirinnee/ferretry/releases', agent: 'fyd/4.28.0' }]);
   });
 
   it('should turn a bad status, a body that is not a release and an unreachable host into one sentence each', async () => {
     const down = github(() => new Response('rate limited', { status: 403 }));
     const odd = github(() => new Response('<html>not json</html>'));
-    const draft = github(() => Response.json({ tag_name: 'v9.9.9', html_url: 'https://x.test/', draft: true }));
+    const draft = github(() => Response.json([{ tag_name: 'v4.9.9', html_url: 'https://x.test/', draft: true }]));
     const unreachable = new GitHubLatestRelease(
       { request: async () => await fetch('http://127.0.0.1:1/') },
-      { userAgent: 'fyd/4.28.0', timeoutMs: 1_000 },
+      { userAgent: 'fyd/4.28.0', timeoutMs: 1_000, current: '4.28.0' },
     );
 
     should(await down.latest()).deepEqual({ kind: 'failed', reason: 'GitHub answered 403' });
@@ -165,14 +168,14 @@ describe('the latest release read, with a loopback server where GitHub would be'
   });
 
   it('should refuse an answer larger than the cap, whether it declares its size or streams past it unannounced', async () => {
-    const declared = github(() => new Response('x'.repeat(70 * 1024)));
+    const declared = github(() => new Response('x'.repeat(1100 * 1024)));
     const streamed = github(
       () =>
         new Response(
           new ReadableStream<Uint8Array>({
             start(controller) {
-              controller.enqueue(new TextEncoder().encode('x'.repeat(40 * 1024)));
-              controller.enqueue(new TextEncoder().encode('x'.repeat(40 * 1024)));
+              controller.enqueue(new TextEncoder().encode('x'.repeat(600 * 1024)));
+              controller.enqueue(new TextEncoder().encode('x'.repeat(600 * 1024)));
               controller.close();
             },
           }),
@@ -196,7 +199,11 @@ describe('the latest release read, with a loopback server where GitHub would be'
       },
     });
     servers.push({ stop: () => socket.stop(true) });
-    const broken = new GitHubLatestRelease(toLoopback(socket.port), { userAgent: 'fyd/4.28.0', timeoutMs: 1_000 });
+    const broken = new GitHubLatestRelease(toLoopback(socket.port), {
+      userAgent: 'fyd/4.28.0',
+      timeoutMs: 1_000,
+      current: '4.28.0',
+    });
 
     should(await broken.latest()).deepEqual({ kind: 'failed', reason: 'could not read the GitHub answer' });
   });
