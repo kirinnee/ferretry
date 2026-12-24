@@ -27,6 +27,7 @@ import {
   requireOwner,
 } from '../../../contract/v2/index.ts';
 import { SUB_FERRET_MAY_ON_AGENDA, type SubFerretDirectory, subFerretRefusal } from '../sub-ferret/index.ts';
+import { headerProblem } from '../topics/header-limit.ts';
 import type { TopicsService } from '../topics/service.ts';
 import { parseBody } from './body.ts';
 import { actorId, refusal, requestIdOf } from './ask-routes.ts';
@@ -75,6 +76,16 @@ export function topicRoutes(
   const existing = (call: Call): boolean => isOwner(actorId(call));
 
   /**
+   * The limit of a header, held for a FERRET's own write only (`checks` on, never the owner; a daemon part raising through the service never
+   * comes here). One sentence names every part that is too long, refused 400 `invalid` before anything is stored.
+   */
+  const headersHeld = (by: string, headers: Parameters<typeof headerProblem>[0]): void => {
+    if (!checks || isOwner(by)) return;
+    const problem = headerProblem(headers);
+    if (problem !== undefined) throw new NoEffectError(400, problem, 'invalid');
+  };
+
+  /**
    * An item written through the one door. A sub-ferret raises nothing for the owner. The near checks (the item against the ferret's own open ones,
    * a new topic against its own topics, the topic a stopped write left behind) are the service's, inside the ferret's one-at-a-time queue, so two
    * equal adds at once make one; a repeat of a request finds what it made and is never refused.
@@ -84,12 +95,14 @@ export function topicRoutes(
       const refused = await subFerretRefusal(subFerrets, by, 'raise an agenda item', SUB_FERRET_MAY_ON_AGENDA);
       if (refused !== null) throw new NoEffectError(403, refused, 'forbidden');
     }
+    headersHeld(by, { about: body.item.about });
     return await service.createItem('asks', body, { requestId, by }, { near: checks });
   };
 
   return {
     'POST /v1/topics': guarded(async call => {
       const body = await parseBody(call.request, TopicCreateSchema);
+      headersHeld(actorId(call), { premise: body.topic.premise, context: body.topic.context });
       return jsonResponse(
         await service.createTopic('asks', body, { requestId: requestIdOf(call), by: actorId(call) }, undefined, {
           near: checks,
@@ -118,6 +131,7 @@ export function topicRoutes(
     }),
     'PUT /v1/topics/:id': guarded(async call => {
       const body = await parseBody(call.request, TopicReplaceSchema);
+      headersHeld(actorId(call), { premise: body.topic.premise, context: body.topic.context });
       if (call.request.headers.get(TOPIC_OWNER_WRITE_HEADER) === '1')
         requireOwner(actorId(call), 'Topic autonomy and pinned suggestions');
       return jsonResponse(
@@ -177,12 +191,14 @@ export function topicRoutes(
     'PUT /v1/agendas/:id': guarded(async call => {
       const either = await parseBody(call.request, eitherBody(AgendaReplaceSchema, ItemReplaceSchema));
       const meta = { requestId: requestIdOf(call), by: actorId(call) };
-      if (either.door === 'item')
+      if (either.door === 'item') {
+        headersHeld(meta.by, { about: either.body.item.about });
         return jsonResponse(
           await service.replaceItem('asks', pathId(call) as never, either.body, meta, {
             ferret: checks && !isOwner(meta.by),
           }),
         );
+      }
       const body = either.body;
       return jsonResponse(
         await service.replaceAgenda(
