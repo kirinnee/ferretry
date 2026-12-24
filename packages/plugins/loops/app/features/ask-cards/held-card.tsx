@@ -39,11 +39,16 @@ const readHeld = async (client: Client, task: string): Promise<HeldTask> => {
   };
 };
 
-const DONE: Readonly<Record<WorkHoldChoice, string>> = {
-  'more-rounds': 'Sent: more rounds. The lead starts the rounds again.',
-  'new-spec': 'Sent: new spec. The task is parked; the lead writes the new spec.',
-  drop: 'Sent: dropped. The task is closed.',
-};
+/** Who writes the new spec after New spec: the task's owner, never a ferret that only holds the task. */
+const newSpecWords = (task: string): string =>
+  `The task is parked and waits for a new spec. Its owner writes it: type \`${SHOWN_COMMANDS.taskSupersede(task)}\` yourself, or its owner ferret does (a ferret that only holds the task may not).`;
+
+const doneWords = (choice: WorkHoldChoice, task: string): string =>
+  choice === 'more-rounds'
+    ? 'Sent: more rounds. The lead starts the rounds again.'
+    : choice === 'new-spec'
+      ? `Sent: new spec. ${newSpecWords(task)}`
+      : 'Sent: dropped. The task is closed.';
 
 /**
  * What the last press came to. It lives in HeldCard, ABOVE the read, so a failed re-read never changes what is said about it:
@@ -209,7 +214,7 @@ function HeldBody({
       >
         {head}
         <p className="fy-ask-card__line" role="status">
-          {DONE[answered]}
+          {doneWords(answered, card.task)}
         </p>
       </section>
     );
@@ -227,6 +232,11 @@ function HeldBody({
             ? 'Already answered. Nothing is waiting on you here.'
             : `This stop is over: the task is ${read.stage}.`}
         </p>
+        {read.stage === 'parked' ? (
+          <p className="fy-ask-card__line" data-new-spec="">
+            {newSpecWords(card.task)}
+          </p>
+        ) : null}
         {refusal === null ? null : (
           <p className="fy-ask-card__refused" data-refused="" role="alert">
             {refusal}
