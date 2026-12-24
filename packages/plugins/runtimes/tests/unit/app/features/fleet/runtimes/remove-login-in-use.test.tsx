@@ -310,6 +310,7 @@ describe('removing a login a runtime still uses', () => {
       routes: {
         [APPLY]: () => {
           asked += 1;
+          if (asked > 1) return REMOVED;
           throw Object.assign(
             new Error(
               'to remove this login and move its runtimes from this device, confirm with a passkey: it changes settings that need your OK, and one passkey covers all of it',
@@ -329,8 +330,11 @@ describe('removing a login a runtime still uses', () => {
     expect(view.view.container.querySelector('[data-change-submit]')).not.toBeNull();
     expect(view.view.container.querySelector('[data-change-submit]')?.hasAttribute('disabled')).toBe(false);
     expect(said(view.view)).not.toContain('The login is gone');
+    // The second press applies the SAME staged change (one stage, the same apply route twice) and now it lands, once.
     await click(view.view.container, '[data-change-submit]');
     expect(asked).toBe(2);
+    expect(view.calls.filter(call => call.route === PROPOSE)).toHaveLength(1);
+    expect(view.events).toEqual(['removed']);
   });
 
   it('held after the runtimes were changed: says they moved, that the login waits, and is not "removed"', async () => {
