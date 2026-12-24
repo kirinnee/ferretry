@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { AgendaListSnapshotSchema, AgendaSnapshotSchema } from '../../../../contract/index.ts';
+import { AgendaListSnapshotSchema, AgendaSnapshotSchema, formWords } from '../../../../contract/index.ts';
+import type { AskDocument } from '../../../../contract/v2/index.ts';
+import { comparedOfDocument, unchangedFields } from '../../../../daemon/lib/unchanged.ts';
 import { actorId, askRoutes } from '../../../../daemon/lib/routes/ask-routes.ts';
 import { GONE_ACTIONS } from '../../../../daemon/lib/routes/gone.ts';
 import { NO_SUB_FERRETS } from '../../../../daemon/lib/sub-ferret/index.ts';
@@ -37,6 +39,7 @@ beforeAll(async () => {
         sessions: { has: async () => true },
         subFerrets: { ...NO_SUB_FERRETS, leadOf: async id => leads.get(id), addressOf: async id => `callsign-${id}` },
         focus: { focusOf: async () => null },
+        near: false,
         reach: {
           mayTouch: async (caller, target) => caller === target || leads.get(target) === caller,
           startedByWarden: async () => false,
@@ -62,6 +65,23 @@ const page = async (id: string, query: Record<string, string | undefined>) =>
     Object.entries(query).flatMap(([key, value]) => (value === undefined ? [] : [[key, value] as const])),
   );
 
+/**
+ * The ferret speaks on its item the one way left: it rewrites the item (a different premise each time) and puts its answer with it,
+ * naming every other field that is still true.
+ */
+let spoken = 0;
+const speak = async (ferret: string, id: string, text: string) => {
+  const read = jsonBody(await get(ferret, agentIn(ferret), `/${id}/document`)) as { document: AskDocument };
+  spoken += 1;
+  const document = { ...read.document, why: `${read.document.why} (${spoken})`, answer: text };
+  const unchanged = unchangedFields(comparedOfDocument(read.document), comparedOfDocument(document));
+  return await call({
+    method: 'PUT',
+    path: path(ferret, `/${id}`),
+    headers: { ...(agentIn(ferret) as object), 'x-fy-request-id': `speak-${id}-${spoken}` } as never,
+    body: JSON.stringify({ ...document, stillTrue: unchanged }),
+  });
+};
 const ADD = {
   action: 'add',
   subject: 'Ship it?',
@@ -213,6 +233,7 @@ describe('who may do what', () => {
     const answered = await send(FERRET, agentIn(FERRET), {
       action: 'resolve',
       id: ownId,
+      note: 'not needed any more',
       response: { kind: 'multiple-choice', choice: 'Yes' },
     });
     // A ferret "resolving" its own ask withdraws it: it never records an owner answer.
@@ -385,12 +406,12 @@ describe('the brief, the focus and the ferret’s own words', () => {
     ).rows.map(tab => tab.tab);
     expect(tabs).toEqual(['Where we are', 'Full picture']);
 
-    const said = await send(FERRET, agentIn(FERRET), { action: 'edit', id, questionAnswer: 'Going with the first.' });
+    const said = await speak(FERRET, id, 'Going with the first.');
     expect(said.status).toBe(200);
     const page = jsonBody(await get(FERRET, human, `/${id}/conversation`));
     expect(page).toMatchObject({ total: 1, index: 0, entry: { by: 'ferret', text: 'Going with the first.' } });
     // Nobody else speaks for the ferret, and an edit that is anything but its own words is gone.
-    expect((await send(FERRET, human, { action: 'edit', id, questionAnswer: 'x' })).status).toBe(403);
+    expect((await send(FERRET, agentIn(FERRET), { action: 'edit', id, questionAnswer: 'x' })).status).toBe(410);
     expect((await send(FERRET, agentIn(FERRET), { action: 'edit', id, subject: 'new' })).status).toBe(410);
   });
 
@@ -496,8 +517,8 @@ describe('the conversation of an ask, a page at a time', () => {
   test('an empty thread is one empty page, a long message is paged, and a cursor off the thread is 400', async () => {
     const id = idOf(await send(FERRET, agentIn(FERRET), { ...ADD, subject: 'Chatty' }), 'Chatty');
     expect(jsonBody(await get(FERRET, human, `/${id}/conversation`))).toMatchObject({ total: 0, index: 0, offset: 0 });
-    await send(FERRET, agentIn(FERRET), { action: 'edit', id, questionAnswer: 'w'.repeat(5_000) });
-    await send(FERRET, agentIn(FERRET), { action: 'edit', id, questionAnswer: 'second' });
+    await speak(FERRET, id, 'w'.repeat(2_048));
+    await speak(FERRET, id, 'second');
     const first = jsonBody(await get(FERRET, human, `/${id}/conversation`)) as {
       total: number;
       entry: { text: string };
@@ -658,6 +679,53 @@ describe('every kind of ask is raised and answered in the words the app sends', 
         )?.state,
       ).toBe('answered');
     });
+});
+
+describe('an older form answered as words (what the page sends)', () => {
+  test('ids 1 and Region-a read back with their fields, and the numbered words are stored exactly as the ferret reads them', async () => {
+    const fields = [
+      { id: '1', type: 'one', label: 'Which region?', options: [{ label: 'EU' }, { label: 'US' }] },
+      {
+        id: 'Region-a',
+        type: 'many',
+        label: 'Which alerts?',
+        name: 'Alerts',
+        options: [{ label: 'Page' }, { label: 'Mail' }],
+      },
+      { id: '3', type: 'text', label: 'Anything else?' },
+    ];
+    const subject = 'Older form as words';
+    const { ask: _drop, ...plain } = ADD;
+    const made = await send(FERRET, agentIn(FERRET), {
+      ...plain,
+      ask: { kind: 'open-question' },
+      fields,
+      subject,
+      kind: 'form',
+    });
+    expect(made.status).toBe(200);
+    const id = idOf(made, subject);
+    // The page reads the questions from the ferret's own item, never from the whole ask.
+    const item = jsonBody(await get(FERRET, human, `/${id}`)) as { fields?: { id: string }[] };
+    expect(item.fields?.map(field => field.id)).toEqual(['1', 'Region-a', '3']);
+    const words = formWords(fields as never, [
+      { id: '1', picked: 'EU' },
+      { id: 'Region-a', picked: ['Page', 'Mail'] },
+    ]);
+    expect(words).toBe('1. Which region: EU\n2. Alerts: Page, Mail\n3. Anything else: (skipped)');
+    const answered = await send(FERRET, human, {
+      action: 'resolve',
+      id,
+      response: { kind: 'open-question', answer: words },
+    });
+    expect(answered.status).toBe(200);
+    const shown = await rig
+      .service()
+      .view('asks')
+      .show(id as never);
+    expect(shown?.state).toBe('answered');
+    expect(JSON.stringify(shown?.answer)).toContain(JSON.stringify(words).slice(1, -1));
+  });
 });
 
 describe('what a request must carry, and how a refusal reads', () => {

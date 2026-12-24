@@ -1,5 +1,10 @@
 import type { HookDecision } from '@ferretry/kernel/contract';
-import type { FerretDetails, LaunchSpec, StartDecideInput } from '../../../contract/index.ts';
+import {
+  compactAtUnused,
+  type FerretDetails,
+  type LaunchSpec,
+  type StartDecideInput,
+} from '../../../contract/index.ts';
 
 /** What a launch was told about fast mode: the verified answer for a resume, `undefined` where the start's own stands. */
 export interface DecidedFast {
@@ -95,6 +100,21 @@ export async function decideStart<
     request: { ...request, options: { ...request.options, fast: false } },
     notice: first.reason,
   };
+}
+
+/**
+ * The details of a launch that did not carry the ferret's own compaction size (the model's window is smaller or unknown, or its
+ * harness takes none): the sentence that says so joins the launch's notice. `undefined` when there is nothing to say.
+ */
+export function unusedCompactAtDetails(
+  before: FerretDetails | undefined,
+  { compactAt, parts }: Pick<LaunchSpec, 'compactAt' | 'parts'>,
+): FerretDetails | undefined {
+  if (typeof compactAt !== 'number') return undefined;
+  if (parts.some(part => part.kind === 'compact' && part.at === compactAt)) return undefined;
+  const said = compactAtUnused(compactAt);
+  if (before?.notice?.includes(said) === true) return undefined;
+  return { ...before, notice: before?.notice === undefined ? said : `${before.notice} ${said}` };
 }
 
 /** The last launch's outcome, persisted beside its effective options; a later ordinary launch clears the notice. */
