@@ -5,7 +5,7 @@
  * It decides nothing about any plugin's page: `flow-model.ts` walks them, `use-setup-flow.ts` records the answers, and
  * `page-frame.tsx` draws one page under its loading cover.
  */
-import { daemonHomeHref, PanelSlot, useOptionalRouter } from '@ferretry/app';
+import { daemonHomeHref, daemonSettingsHref, PanelSlot, useOptionalRouter } from '@ferretry/app';
 import { Button, LivingBackground, Loading } from '@ferretry/app/ui';
 import { endpointsClient, type PluginClient, type ScreenProps } from '@ferretry/kernel/manifest';
 import { ONBOARDING_STEP_SLOT, OnboardingEndpoints } from '../../../contract/index.ts';
@@ -19,6 +19,7 @@ import { DefaultsHost } from './defaults-host.tsx';
 import { defaultName } from './defaults-summary.tsx';
 import { EndPage } from './end-page.tsx';
 import { NextPagePrefetch } from './next-page-prefetch.tsx';
+import { endFinishing, finishingOf, keepFinishing, PROJECTS_PLUGIN } from './finishing.ts';
 import { leaveNotSaved } from './not-saved.ts';
 import { type FlowDeps, useSetupFlow } from './use-setup-flow.ts';
 import { Opening, OPENING_WAIT_MS } from './opening.tsx';
@@ -37,8 +38,6 @@ function resetScroll(from: HTMLElement | null): void {
   if (window.scrollY !== 0) window.scrollTo(0, 0);
 }
 
-/** The plugin whose last page is project setup: its step memory says where the end page goes on. */
-const PROJECTS_PLUGIN = 'projects';
 /** How long the closing page waits for the permission files to be read before it says it could not. */
 const STANDING_WAIT_MS = 10_000;
 
@@ -148,36 +147,52 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
     const goes = opening !== undefined && router !== null && flow.unsaved.length === 0;
     const waits = goes && flow.at === END;
     const opened = useRef(false);
+    const planned = flow.loading === 'ready';
+    const stillOpen = new Map(flow.notSaved.map(step => [step.key, defaultName(step.key) ?? step.group ?? step.title]));
     const open = (): void => {
       if (router === null || opening === undefined || opened.current) return;
       opened.current = true;
-      if (flow.target !== undefined)
-        leaveNotSaved(
-          flow.target,
-          new Map(flow.notSaved.map(step => [step.key, defaultName(step.key) ?? step.group ?? step.title])),
-        );
+      if (flow.target !== undefined) {
+        // Before the plan is read (a page drawn anew) nothing is known here: what the page before it still had open is said.
+        leaveNotSaved(flow.target, planned ? stillOpen : (finishingOf(flow.target)?.open ?? stillOpen));
+        endFinishing(flow.target);
+      }
       router.navigate(opening);
     };
     const openNow = useRef(open);
     openNow.current = open;
-    const settledAll = waits && flow.toSettle.length === 0 && flow.unheard === 0;
+    // Only a plan that was READ can say that nothing is open: while it is read there is nothing in it, which is not the same.
+    const settledAll = waits && planned && flow.toSettle.length === 0 && flow.unheard === 0;
     useEffect(() => {
       if (settledAll) openNow.current();
     }, [settledAll]);
     useEffect(() => {
       if (!waits) return;
-      const timer = setTimeout(() => openNow.current(), OPENING_WAIT_MS);
+      const waited = performance.now() - (finishingOf(flow.target)?.since ?? performance.now());
+      const timer = setTimeout(() => openNow.current(), Math.max(0, OPENING_WAIT_MS - waited));
       return () => clearTimeout(timer);
-    }, [waits]);
-    // The setup is open again: what an earlier run left unsaved is asked here, not said beside it.
-    useEffect(() => {
-      if (flow.target !== undefined) leaveNotSaved(flow.target, new Map());
-    }, [flow.target]);
+    }, [waits, flow.target]);
+    // Kept outside the page, for the page the shell may draw in place of this one (finishing.ts).
+    const openKeys = [...stillOpen.keys()].join(' ');
+    // biome-ignore lint/correctness/useExhaustiveDependencies: `openKeys` stands for `stillOpen`, a new map each draw.
+    useLayoutEffect(() => {
+      if (!waits || !planned || opened.current || flow.target === undefined || opening === undefined) return;
+      const since = finishingOf(flow.target)?.since ?? performance.now();
+      keepFinishing(flow.target, { href: opening, ferret: String(firstFerretId), since, open: stillOpen });
+    }, [waits, planned, flow.target, opening, firstFerretId, openKeys]);
     // The first question, Express or Advanced: asked in place of the run's first page. Advanced is the pages below, as they are.
     const [advanced, setAdvanced] = useState(false);
     const atFirst = flow.at === AGENTS_KEY && !flow.canBack && flow.journey !== 'pair';
     const { target } = flow;
     const body = ((): ReactNode => {
+      // First: a run that is finishing never goes back to "Looking at what this machine can set up…".
+      if (waits)
+        return (
+          <Opening
+            to={opening?.startsWith(daemonSettingsHref(target ?? '')) === true ? 'settings' : 'ferret'}
+            onOpen={open}
+          />
+        );
       if (flow.loading === 'failed')
         return (
           <div className="fy-sf-fail" data-flow-failed="">
@@ -195,7 +210,6 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
             <Loading delayMs={ONBOARDING_WAIT_MS} kind="page" label="Looking at what this machine can set up…" />
           </div>
         );
-      if ((flow.at === END || flow.page === undefined) && goes) return <Opening onOpen={open} />;
       if (flow.at === END || flow.page === undefined) {
         // Project setup (the last page) leaves where its project is: the end page opens it instead of the machine's Home.
         const { openLabel, openHref } = flow.memoryOf(PROJECTS_PLUGIN);

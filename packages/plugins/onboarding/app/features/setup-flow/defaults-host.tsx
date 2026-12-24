@@ -105,10 +105,12 @@ function Runner({
     }),
     [step, end],
   );
+  // The limit is for a page that says nothing. Once it is ready its save is under way, and a slow save that lands is a save.
   useEffect(() => {
+    if (ready) return;
     const timer = setTimeout(() => end('later'), silenceMs ?? STEP_SILENCE_MS);
     return () => clearTimeout(timer);
-  }, [end, silenceMs]);
+  }, [end, silenceMs, ready]);
   return <PanelSlot daemon={daemon} slot={ONBOARDING_STEP_SLOT} subject={step.key} props={{ step: host }} />;
 }
 
