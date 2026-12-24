@@ -47,7 +47,7 @@ describe('a lead that was away is told once', () => {
     await back(r);
     expect(r.woke).toHaveLength(1);
     expect(r.woke[0]?.sendId).toBe(newest);
-    expect(r.woke[0]?.message).toContain('6 earlier checks found the same while you were away.');
+    expect(r.woke[0]?.message).toContain('6 earlier checks also found something and could not be sent to you then.');
     expect(owedCount(r)).toBe(0);
     // and nothing is sent again
     r.time.advance(15_000);
@@ -61,7 +61,7 @@ describe('a lead that was away is told once', () => {
     await awayFor(r, 2);
     await back(r);
     expect(r.woke).toHaveLength(1);
-    expect(r.woke[0]?.message).toContain('1 earlier check found the same while you were away.');
+    expect(r.woke[0]?.message).toContain('1 earlier check also found something and could not be sent to you then.');
   });
 
   test('a send that fails loses none of them', async () => {
@@ -133,7 +133,9 @@ describe('a lead that was away is told once', () => {
     expect(owedCount(r)).toBe(20);
     await back(r);
     expect(r.woke).toHaveLength(1);
-    expect(r.woke[0]?.message).toContain('19 or more earlier checks found the same while you were away.');
+    expect(r.woke[0]?.message).toContain(
+      '19 or more earlier checks also found something and could not be sent to you then.',
+    );
   });
 
   test('the lead changed while wakes were owed: the present lead gets the one message', async () => {
@@ -144,6 +146,97 @@ describe('a lead that was away is told once', () => {
     await back(r);
     expect(r.woke).toHaveLength(1);
     expect(r.woke[0]?.lead).toBe('new-lead');
+  });
+
+  test('a number watch: 820, 831 and 815 over the limit are one message, with the newest value', async () => {
+    const r = await timerRig();
+    await r.start('F1', spec({ everySec: 60, rules: [{ kind: 'threshold', op: 'above', limit: 500 }] }), true);
+    r.failWake();
+    for (const value of [820, 831, 815]) {
+      r.script(() => ({
+        startedAtMs: r.time.clock.nowMs(),
+        observation: quiet(r.time.clock, { value, label: 'p99', unit: 'ms' }),
+      }));
+      await r.fire();
+      r.time.advance(MIN);
+    }
+    expect(owedCount(r)).toBe(3);
+    await back(r);
+    expect(r.woke).toHaveLength(1);
+    expect(r.woke[0]?.message).toContain('815');
+    expect(r.woke[0]?.message).toContain('2 earlier checks also found something and could not be sent to you then.');
+  });
+
+  test('two different phrases are one message that claims only that something was found', async () => {
+    const r = await timerRig();
+    await r.start(
+      'F1',
+      spec({
+        everySec: 60,
+        rules: [
+          { kind: 'contains', text: 'ERROR' },
+          { kind: 'contains', text: 'OOM' },
+        ],
+      }),
+      true,
+    );
+    r.failWake();
+    finds(r, 'ERROR boom');
+    await r.fire();
+    r.time.advance(MIN);
+    finds(r, 'OOM killed');
+    await r.fire();
+    r.time.advance(MIN);
+    await back(r);
+    expect(r.woke).toHaveLength(1);
+    expect(r.woke[0]?.message).toContain('1 earlier check also found something and could not be sent to you then.');
+    expect(r.woke[0]?.message).not.toContain('the same');
+  });
+
+  test('every count of a full watch reads "or more", whatever it found', async () => {
+    const r = await timerRig();
+    await r.start('F1', spec({ everySec: 60 }), true);
+    r.failWake();
+    // 12 of one finding and 8 of another: the store is full (20) and keeps neither all
+    finds(r, 'ERROR boom');
+    for (let i = 0; i < 12; i += 1) {
+      await r.fire();
+      r.time.advance(MIN);
+    }
+    r.script(() => ({
+      startedAtMs: r.time.clock.nowMs(),
+      observation: quiet(r.time.clock, { status: 'error', exitCode: 1 }),
+    }));
+    for (let i = 0; i < 8; i += 1) {
+      await r.fire();
+      r.time.advance(MIN);
+    }
+    expect(owedCount(r)).toBe(20);
+    await back(r);
+    expect(r.woke).toHaveLength(2);
+    for (const woke of r.woke) expect(woke.message).toContain(' or more earlier checks also found something');
+  });
+
+  test('the task of the second watch is dropped while the first is being sent: nothing is sent for it', async () => {
+    const r = await timerRig();
+    await r.start('F1', spec({ everySec: 60 }), true);
+    await r.start('F2', spec({ everySec: 60 }), true);
+    finds(r, 'ERROR boom');
+    r.failWake();
+    await r.fire();
+    r.time.advance(MIN);
+    expect(owedCount(r)).toBe(2);
+    r.restoreWake();
+    r.script(() => ({ startedAtMs: r.time.clock.nowMs(), observation: quiet(r.time.clock) }));
+    const held = r.holdWake();
+    const firing = r.fire();
+    await held.inSend;
+    r.endTask('F2', 'dropped');
+    held.release();
+    await firing;
+    expect(r.woke.map(w => w.lead)).toHaveLength(1);
+    expect(r.woke[0]?.sendId).toContain('F1');
+    expect(owedCount(r)).toBe(0);
   });
 
   test('a watch that is stopped by a later wake of the same list sends nothing of what it owed', async () => {

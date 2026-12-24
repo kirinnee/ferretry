@@ -61,11 +61,24 @@ export interface TimerDeps {
   readonly warn: (what: string, detail: Readonly<Record<string, string>>) => void;
 }
 
-/** The finding of an owed wake: what follows "This one:" in the wake line (a check count before it differs from wake to wake and is no part of it). */
+/**
+ * The finding of an owed wake: what follows "This one:" in the wake line WITHOUT the measured value ("p99 820 ms, over 500" and "p99 831 ms, over 500" are one
+ * finding: the rule that was passed). A text that starts with "probe" (a probe that did not run) stays whole. The line does not say WHAT a text rule found,
+ * so two phrases look alike: the sentence on the message therefore claims no more than that they found something.
+ */
 const findingOf = (message: string): string => {
-  const at = message.indexOf(' This one: ');
-  return at < 0 ? message : message.slice(at);
+  const marker = ' This one: ';
+  const at = message.indexOf(marker);
+  if (at < 0) return message;
+  const tail = message.slice(at + marker.length);
+  if (tail.startsWith('probe')) return tail;
+  const comma = tail.indexOf(', ');
+  return comma < 0 ? tail : tail.slice(comma + 2);
 };
+
+/** True in every case: also for a wake kept because the plan rested (the lead was never away), and when the store was full the count is a floor. */
+const earlierSentence = (earlier: number, full: boolean): string =>
+  `${full ? `${earlier} or more earlier checks` : earlier === 1 ? '1 earlier check' : `${earlier} earlier checks`} also found something and could not be sent to you then.`;
 
 export class WatchTimer {
   readonly #flying = new Map<string, AbortController>();
@@ -180,14 +193,21 @@ export class WatchTimer {
   /** Sends again the wakes an earlier fire could not send. The probe is not run: the check is already recorded. */
   private async retryWakes(): Promise<void> {
     const waiting = await this.deps.store.unsent(WATCH_LIST_LIMIT, this.deps.clock.nowMs() - WAKE_RETRY_WINDOW_MS);
-    // What is still owed, per watch and per finding (the part after "This one:"), oldest first: a lead that was away is told the newest ONCE.
+    // What is owed, per watch and per finding, oldest first: a lead that was away is told the newest ONCE. Grouped FIRST, so the Board is asked once
+    // for a group, directly before its send (not once for every wake, long before the sends).
     const owed = new Map<string, UnsentWake[]>();
     for (const wake of waiting) {
+      const key = `${wake.task}\u0000${findingOf(wake.message)}`;
+      owed.set(key, [...(owed.get(key) ?? []), wake]);
+    }
+    for (const same of owed.values()) {
+      const newest = same[same.length - 1];
+      if (newest === undefined) continue;
+      // A watch stopped by an earlier group of this very list (its owed wakes are deleted with it, but this list was read before): nothing goes out.
+      const row = await this.deps.store.get(newest.task);
+      if (row === undefined || row.state === 'stopped') continue;
       // A wake already owed by an ACTIVE watch whose task was dropped or superseded is never sent: the watch ends, which deletes what it owed. A watch whose window
       // ended still delivers (the Board finishing its own task is how a window ends, not a reason to say nothing).
-      const row = await this.deps.store.get(wake.task);
-      // A watch stopped by an earlier wake of this very list (its owed wakes are deleted with it, but this list was read before): nothing goes out.
-      if (row === undefined || row.state === 'stopped') continue;
       if (row.state === 'active') {
         const now = await this.endedWithTask(row);
         if (now === 'stopped' || now === 'rest') continue;
@@ -199,31 +219,17 @@ export class WatchTimer {
       }
       // A watch whose window ended still sends what it owed when the task is DONE (that is how a window ends); one whose task was dropped or
       // superseded after that sends nothing.
-      if (row?.state === 'ended') {
-        const end = await this.taskEnd(wake.task);
+      if (row.state === 'ended') {
+        const end = await this.taskEnd(newest.task);
         if (end === 'dropped' || end === 'superseded') {
-          await this.deps.store.sent(wake.task, wake.tickAt);
+          for (const wake of same) await this.deps.store.sent(wake.task, wake.tickAt);
           continue;
         }
       }
-      const key = `${wake.task}\u0000${findingOf(wake.message)}`;
-      owed.set(key, [...(owed.get(key) ?? []), wake]);
-    }
-    for (const same of owed.values()) {
-      const newest = same[same.length - 1];
-      if (newest === undefined) continue;
-      // A later wake of this very list may have stopped the watch: what it owed goes with it.
-      const live = await this.deps.store.get(newest.task);
-      if (live === undefined || live.state === 'stopped') continue;
       const earlier = same.length - 1;
-      // The store keeps the newest MAX_UNSENT_WAKES of a watch: when it was full, older ones were dropped and N is a floor.
+      // The store keeps the newest MAX_UNSENT_WAKES of a WATCH (not of a finding): when it was full, older ones were dropped, whatever they found.
       const full = waiting.filter(wake => wake.task === newest.task).length >= MAX_UNSENT_WAKES;
-      const count = full
-        ? `${earlier} or more earlier checks found`
-        : earlier === 1
-          ? '1 earlier check found'
-          : `${earlier} earlier checks found`;
-      const message = earlier === 0 ? newest.message : `${newest.message} ${count} the same while you were away.`;
+      const message = earlier === 0 ? newest.message : `${newest.message} ${earlierSentence(earlier, full)}`;
       // The older ones are marked only after the newest was sent (a failed send loses none), and the newest last: a daemon that ends in between repeats at most one.
       if (!(await this.send(newest.lead as FerretId, newest.sendId, message))) continue;
       for (const wake of same) await this.deps.store.sent(wake.task, wake.tickAt);
