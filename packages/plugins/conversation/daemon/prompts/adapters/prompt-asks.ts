@@ -37,6 +37,13 @@ export const LOOK_AGAIN_MS = 60_000;
  */
 export const HOLD_MS = 60_000;
 
+/**
+ * How long a ferret may stand in ONE needs-input (the turn watch's stored instant unchanged) before it is told whichever question
+ * the pane shows: a screen whose reading flips (unread, read, another id after a resize) restarts the minute with every flip and
+ * would otherwise wait for ever with no line.
+ */
+export const STAND_CAP_MS = 180_000;
+
 /** The most words a task carries as context (Asks' own bound is far larger; a prompt is never near it). */
 const MAX_CONTEXT = 8_000;
 
@@ -96,6 +103,8 @@ export class PromptAsks {
   #lookedAllAt = 0;
   /** When each ferret's standing wait began (ms), for the wait this process has looked at: `key` says which one. */
   readonly #since = new Map<string, { readonly key: string; readonly ms: number }>();
+  /** The stored instant of the needs-input a ferret's raised task was raised for (this process): the same stand keeps its one task. */
+  readonly #raisedFor = new Map<string, string>();
   #records: Map<string, PromptWaitRecord> | undefined;
 
   constructor(
@@ -200,6 +209,18 @@ export class PromptAsks {
     const key = promptKey(ref);
     let record = this.#records?.get(id);
     const since = this.#sinceOf(id, key, record, read?.turnStateAt);
+    const stand = read?.turnStateAt;
+    if (record?.ask !== undefined && record.key === key && stand !== undefined && !this.#raisedFor.has(id))
+      this.#raisedFor.set(id, stand);
+    // The same stand (the turn watch's instant unchanged) already has its one task: a pane whose reading flips is not another question.
+    if (
+      record?.waiting === true &&
+      record.key !== key &&
+      record.ask !== undefined &&
+      stand !== undefined &&
+      this.#raisedFor.get(id) === stand
+    )
+      return true;
     if (record?.waiting !== true || record.key !== key) {
       // A new wait: another prompt than the one held, or the same one again after the wait was seen to end.
       if (record !== undefined) await this.#withdraw(id, record);
@@ -208,7 +229,7 @@ export class PromptAsks {
     }
     if (record.ask !== undefined) return true;
     // Held: the wait is recorded (so every tick looks again) but nothing is raised until it has stood for {@link HOLD_MS}.
-    if (this.now() - since < HOLD_MS) return true;
+    if (this.now() - since < HOLD_MS && !this.#stoodTooLong(stand)) return true;
     const entry = promptEntry(id, ref, record.occurrence);
     const raise = {
       kind: 'task' as const,
@@ -226,7 +247,14 @@ export class PromptAsks {
       raiseKey: promptKeyOf(entry, ref),
     });
     await this.#save(id, { ...record, ask: { id: raised, entry } });
+    if (stand !== undefined) this.#raisedFor.set(id, stand);
     return true;
+  }
+
+  /** The ferret has stood in the same needs-input for {@link STAND_CAP_MS}: told, whichever question the pane shows now. */
+  #stoodTooLong(stand: string | undefined): boolean {
+    const began = stand === undefined ? Number.NaN : Date.parse(stand);
+    return !Number.isNaN(began) && this.now() - began >= STAND_CAP_MS;
   }
 
   /**
@@ -260,6 +288,7 @@ export class PromptAsks {
     if (record === undefined) return;
     await this.#withdraw(id, record);
     this.#since.delete(id);
+    this.#raisedFor.delete(id);
     if (gone) {
       await this.store.remove(id);
       this.#records?.delete(id);

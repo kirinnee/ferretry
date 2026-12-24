@@ -4,6 +4,7 @@ import type { PromptWaitRecord } from '../../../contract/index.ts';
 import {
   HOLD_MS,
   LOOK_AGAIN_MS,
+  STAND_CAP_MS,
   PromptAsks,
   type PromptAsksPort,
   type PromptRecords,
@@ -15,6 +16,8 @@ const permission = { id: '0123456789abcdef', tool: 'Bash', what: 'ls', question:
 /** The daemon's clock when a harness starts (see `harness`): a question recorded an hour earlier has long been held. */
 const CLOCK_START = Date.UTC(2026, 11, 24, 17, 0, 0);
 const LONG_AGO = new Date(CLOCK_START - 3_600_000).toISOString();
+/** A later stand than {@link LONG_AGO}, still long past: the turn watch stored it for a question that came after another. */
+const LATER = new Date(CLOCK_START - 1_800_000).toISOString();
 const parked = (id = permission.id, since = LONG_AGO): PromptRead => ({
   turnState: 'needs-input',
   turnStateAt: since,
@@ -199,7 +202,8 @@ describe('a ferret parked on a prompt', () => {
     const dialog = { id: '0123456789abcdef', title: 'Hooks need review' };
     state.read = () => ({ turnState: 'needs-input', turnStateAt: LONG_AGO, dialog });
     await prompts.sweep(idle('f1'));
-    state.read = () => parked();
+    // The permission prompt that follows the dialog comes after the turn moved on: a later stored instant.
+    state.read = () => parked(permission.id, LATER);
     await prompts.sweep(idle('f1'));
 
     const [first, second] = asks.raises;
@@ -275,7 +279,8 @@ describe('a ferret parked on a prompt', () => {
     const { prompts, asks, state } = harness();
 
     await prompts.sweep(idle('f1'));
-    state.read = () => parked('aaaaaaaaaaaaaaaa');
+    // Another question after the turn moved on: the turn watch stored a later instant for it.
+    state.read = () => parked('aaaaaaaaaaaaaaaa', LATER);
     await prompts.sweep(idle('f1'));
 
     expect(asks.open()).toHaveLength(1);
@@ -313,7 +318,7 @@ describe('a ferret parked on a prompt', () => {
 
     state.read = () => ({ turnState: 'needs-input', turnStateAt: LONG_AGO, prompt: `${prefix} first` });
     await prompts.sweep(idle('f1'));
-    state.read = () => ({ turnState: 'needs-input', turnStateAt: LONG_AGO, prompt: `${prefix} second` });
+    state.read = () => ({ turnState: 'needs-input', turnStateAt: LATER, prompt: `${prefix} second` });
     await prompts.sweep(idle('f1'));
 
     expect(new Set(asks.raises.map(draft => draft.entry)).size).toBe(2);
@@ -792,7 +797,7 @@ describe('a raise that succeeded but whose id was never saved', () => {
     prompts.changed('f1');
     await prompts.sweep(idle('f1'));
 
-    state.read = () => parked('aaaaaaaaaaaaaaaa');
+    state.read = () => parked('aaaaaaaaaaaaaaaa', LATER);
     await prompts.sweep(idle('f1'));
     expect(asks.open()).toHaveLength(1);
     expect(asks.open()[0]?.draft.entry).toBe(promptEntry('f1', { kind: 'permission', prompt: 'aaaaaaaaaaaaaaaa' }, 2));
@@ -985,6 +990,67 @@ describe('a question is held for its first minute', () => {
   });
 });
 
+describe('a pane whose reading flips while the ferret stands in one needs-input', () => {
+  const asked = (id: string) => parked(id, new Date(CLOCK_START).toISOString());
+
+  test('is told at three minutes, whichever question stands, and keeps one task however often the reading flips after', async () => {
+    const made = harness();
+    made.prompts.changed('f1');
+    // Another id every 40 s for five minutes (an unread screen, a read one, another id after a resize), the stand unchanged.
+    for (let step = 0; step <= 7; step += 1) {
+      made.clock.ms = CLOCK_START + step * 40_000;
+      made.state.read = () => asked(step % 2 === 0 ? `aaaaaaaaaaaaaaa${step}` : `bbbbbbbbbbbbbbb${step}`);
+      await made.prompts.sweep(idle('f1'));
+      if (made.clock.ms - CLOCK_START < STAND_CAP_MS) expect(made.asks.raises).toEqual([]);
+    }
+    expect(made.asks.raises).toHaveLength(1);
+    expect(made.asks.open()).toHaveLength(1);
+    expect(made.asks.closes).toEqual([]);
+    expect(made.asks.raises[0]?.subject).toContain('is waiting for permission');
+  });
+
+  test('counts the three minutes from the stored instant, and a flip just before it is told at it, not a minute later', async () => {
+    const made = harness();
+    made.state.read = () => asked('aaaaaaaaaaaaaaaa');
+    made.prompts.changed('f1');
+    made.clock.ms = CLOCK_START + 30_000;
+    await made.prompts.sweep(idle('f1'));
+    made.state.read = () => asked('bbbbbbbbbbbbbbbb');
+    made.clock.ms = CLOCK_START + 100_000;
+    await made.prompts.sweep(idle('f1'));
+    made.state.read = () => asked('cccccccccccccccc');
+    made.clock.ms = CLOCK_START + STAND_CAP_MS - 1_000;
+    await made.prompts.sweep(idle('f1'));
+    expect(made.asks.raises).toEqual([]);
+    made.state.read = () => asked('dddddddddddddddd');
+    made.clock.ms = CLOCK_START + STAND_CAP_MS;
+    await made.prompts.sweep(idle('f1'));
+    expect(made.asks.raises).toHaveLength(1);
+  });
+
+  test('keeps its one task across a restart when the same stand shows another id, and replaces it when the stand moved on', async () => {
+    const made = harness();
+    made.state.read = () => asked('aaaaaaaaaaaaaaaa');
+    made.prompts.changed('f1');
+    made.clock.ms = CLOCK_START + STAND_CAP_MS;
+    await made.prompts.sweep(idle('f1'));
+    expect(made.asks.raises).toHaveLength(1);
+
+    const restarted = made.make();
+    made.state.read = () => asked('aaaaaaaaaaaaaaaa');
+    await restarted.sweep(idle('f1'));
+    made.state.read = () => asked('bbbbbbbbbbbbbbbb');
+    await restarted.sweep(idle('f1'));
+    expect(made.asks.open()).toHaveLength(1);
+    expect(made.asks.closes).toEqual([]);
+
+    made.state.read = () => parked('cccccccccccccccc', new Date(CLOCK_START + 10_000).toISOString());
+    await restarted.sweep(idle('f1'));
+    expect(made.asks.closes).toHaveLength(1);
+    expect(made.asks.open()).toHaveLength(1);
+  });
+});
+
 describe('a ferret parked on a screen nobody could read', () => {
   const unread: PromptRead = { turnState: 'needs-input', turnStateAt: LONG_AGO };
 
@@ -999,7 +1065,7 @@ describe('a ferret parked on a screen nobody could read', () => {
     expect(made.asks.raises).toHaveLength(1);
     expect(made.asks.raises[0]).toMatchObject({
       subject: 'A ferret is waiting for your answer',
-      context: 'could not read this question',
+      context: 'Ferretry could not read this question.',
       howToResolve: 'Open its terminal and answer there. Then this closes by itself.',
     });
   });

@@ -180,13 +180,7 @@ export {
   type Viewport,
 } from './layout/layout.ts';
 /** @public docs/home-page.md: the parts and the count a plugin draws its place on a computer's first page with (`home/home-page.tsx`). */
-export {
-  FactRow,
-  HomeCard,
-  NeedLine,
-  QuietFact,
-  WeekBars,
-} from './home/home-parts.tsx';
+export { FactRow, HomeCard, NeedLine, QuietFact, WeekBars } from './home/home-parts.tsx';
 export {
   NeedsBoard,
   type NeedsAnswer,
