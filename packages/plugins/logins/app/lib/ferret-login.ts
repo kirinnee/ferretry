@@ -123,22 +123,31 @@ export const chatSignInOf = (facts: ChatSignInFacts): ChatSignIn => {
 };
 
 /**
- * WHICH RECOVERY of the login this is, the same on every device and another one after a later end. For a login Ferretry keeps
- * it is the login's own sign-in counter. That one does not move for a key, nor when a login shared with the terminal is signed
- * in there, so those add the moment the ferret has stood still since.
+ * WHICH RECOVERY of the login this is, and another one after a later end. For a login Ferretry keeps it is the login's own
+ * sign-in counter, the same on every device whatever it saw. The daemon counts no recovery of a key, misses the sign-in in a
+ * terminal of a login shared with it, and an older one may send no counter: there it is the moment the ferret has stood still
+ * since, so ONLY devices that saw it stand at the same moment name the same recovery.
  */
 export const recoveryOf = (login: Pick<LoginView, 'store' | 'signInCounter'>, standsSince: string): string =>
   login.store === 'ferretry' && login.signInCounter !== undefined
     ? String(login.signInCounter)
-    : `${String(login.signInCounter ?? 0)}-${standsSince.replace(/[^0-9]/gu, '')}`;
+    : `${String(login.signInCounter ?? 0)} since ${standsSince}`;
 
 /**
- * WHICH message a press is: worked out, never made up, so two devices, two chats and a reload press the same one and the
- * ferret is told once. `again` tells a restart after a "Go on" that did not help from the one before it. An id holds 128
- * characters, so the names in it are cut; a ferret's id ends in what makes it its own.
+ * WHICH message a press is: worked out from the whole of ferret, login and recovery, never made up, so two devices, two chats and
+ * a reload press the same one and the ferret is told once. `again` tells a restart after a "Go on" that did not help from the
+ * one before it.
  */
-export const goOnId = (ferret: string, login: Pick<LoginView, 'id'>, recovery: string, again?: number): string =>
-  `go-on-${ferret.slice(-32)}-${login.id.slice(0, 32)}-${recovery}${again === undefined ? '' : `-again${String(again)}`}`;
+export const goOnId = async (
+  ferret: string,
+  login: Pick<LoginView, 'id'>,
+  recovery: string,
+  again?: number,
+): Promise<string> => {
+  const about = new TextEncoder().encode(JSON.stringify([ferret, login.id, recovery, again ?? null]));
+  const digest = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', about));
+  return `go-on-${Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('')}`;
+};
 
 /** The one ordinary message "Go on" sends: it names the login and nothing else. */
 export const goOnMessage = (login: Pick<LoginView, 'id' | 'store'>): string =>

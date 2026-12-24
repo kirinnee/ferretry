@@ -4,6 +4,7 @@ import { noteClientDaemon } from '@ferretry/app/testing';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { ferretSummary } from '@ferretry/core-ferrets/contract/testing';
 import type { PluginClient } from '@ferretry/kernel/manifest';
+import { goOnId } from '../../../app/lib/ferret-login.ts';
 import { HomeLogins } from '../../../app/lib/home-logins-store.ts';
 import { FerretSignInPanel, needsInputOf } from '../../../app/views/ferret-sign-in-panel.tsx';
 import { LoginSignedIn } from '../../../contract/index.ts';
@@ -518,6 +519,46 @@ describe('the sign-in card above a chat’s message box', () => {
     await press(view, 'Go on');
     expect(sendIds(w)).toHaveLength(1);
     expect(requestIds(w)).toHaveLength(1);
+  });
+
+  it('a restart that was done at once sends nothing by itself either when the login is another recovery by then', async () => {
+    const w = world({ harness: 'codex' });
+    w.at.routes = {
+      [RESTART]: async () => {
+        w.at.list = loginList(good({ signInCounter: 5 }));
+        await w.store.again();
+        await new Promise(resolve => setTimeout(resolve, 30));
+        return { restarted: [{ id: 'f1' }], queued: [], skipped: [], failed: [] };
+      },
+      [SEND]: { ferret: 'f1', disposition: 'sent' },
+    };
+    const view = await show(w, { answerMs: 60_000 });
+    await w.signedIn(good({ signInCounter: 4 }));
+    await press(view, 'Restart and go on');
+    await until(() => button(view, 'Go on') !== undefined, 'the button is back');
+    expect(sendIds(w)).toEqual([]);
+    await press(view, 'Go on');
+    expect(sendIds(w)).toEqual([`${await goOnId('f1', { id: 'claude-work' as never }, '5')}-restarted`]);
+    expect(requestIds(w)).toHaveLength(1);
+  });
+
+  it('a press after a reload speaks of the recovery that holds now, not of the one before it', async () => {
+    const w = world({ harness: 'codex', launchCount: 1 });
+    noteClientDaemon(w.client, 'one-computer');
+    w.at.routes = {
+      [RESTART]: { restarted: [], queued: [{ id: 'f1', reason: 'blocked' }], skipped: [], failed: [] },
+      [SEND]: { ferret: 'f1', disposition: 'sent' },
+    };
+    const first = await show(w);
+    await w.signedIn(good({ signInCounter: 4 }));
+    await press(first, 'Restart and go on');
+    await first.unmount();
+    w.put('f1', { harness: 'codex', launchCount: 2 });
+    await w.signedIn(good({ signInCounter: 5 }));
+    const reloaded = another(w);
+    noteClientDaemon(reloaded.client, 'one-computer');
+    await press(await show(reloaded), 'Go on');
+    expect(sendIds(w)).toEqual([`${await goOnId('f1', { id: 'claude-work' as never }, '5')}-restarted`]);
   });
 
   it('a restart after a restart that did not help is a new one', async () => {

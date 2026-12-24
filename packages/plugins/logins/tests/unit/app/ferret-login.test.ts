@@ -143,20 +143,29 @@ describe('what a chat’s ferret needs of its login', () => {
     }
   });
 
-  it('a message id is one ferret’s, one login’s and one recovery’s, and always short enough to send', () => {
+  it('a message id is one ferret’s, one login’s and one recovery’s, and always short enough to send', async () => {
     const login = { id: 'claude-work' as never };
-    const one = goOnId('ferret-a', login, '4');
-    expect(goOnId('ferret-a', login, '4')).toBe(one);
-    const others = [
+    const one = await goOnId('ferret-a', login, '4');
+    expect(await goOnId('ferret-a', login, '4')).toBe(one);
+    const others = await Promise.all([
       goOnId('ferret-b', login, '4'),
       goOnId('ferret-a', { id: 'codex-work' as never }, '4'),
       goOnId('ferret-a', login, '5'),
       goOnId('ferret-a', login, '4', 1),
       goOnId('ferret-a', login, '4', 2),
-    ];
+    ]);
     expect(new Set([one, ...others]).size).toBe(6);
-    const long = goOnId('f'.repeat(128), { id: 'a'.repeat(64) as never }, `1234567890-${'2'.repeat(17)}`, 99_999);
-    expect(`${long}-restarted`).toMatch(/^[A-Za-z0-9_.:-]{1,128}$/u);
+    // Names that differ only at their far end are still two.
+    const [ferret, name] = ['f'.repeat(120), 'a'.repeat(60)];
+    const long = (ferretEnd: string, loginEnd: string): Promise<string> =>
+      goOnId(
+        `${ferret}${ferretEnd}`,
+        { id: `${name}${loginEnd}` as never },
+        '1234567890 since 2026-11-01T10:00:00.000Z',
+        99_999,
+      );
+    expect(new Set([await long('1', 'x'), await long('2', 'x'), await long('1', 'y')]).size).toBe(3);
+    expect(`${await long('1', 'x')}-restarted`).toMatch(/^[A-Za-z0-9_.:-]{1,128}$/u);
   });
 
   it('reads nothing from a summary it does not understand', () => {

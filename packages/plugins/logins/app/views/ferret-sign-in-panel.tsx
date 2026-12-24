@@ -12,6 +12,7 @@ import { useComputerBack, useReportHarnessPromptCard } from '@ferretry/app';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useCallback, useEffect, useId, useReducer, useRef, useState } from 'react';
+import { loginNeed, type LoginView } from '../../contract/index.ts';
 import { canFixHere, LoginFix } from '../features/login-fix.tsx';
 import { refusalSentence } from '../lib/client.ts';
 import {
@@ -21,6 +22,7 @@ import {
   goOnId,
   goOnMessage,
   type GoOnWay,
+  loginOfFerret,
   recoveryOf,
 } from '../lib/ferret-login.ts';
 import {
@@ -151,10 +153,15 @@ function SignInCard({
   const { state } = seen.facts;
   const latestState = useRef(state);
   latestState.current = state;
+  const latestSince = useRef(seen.facts.since);
+  latestSince.current = seen.facts.since;
 
   // An old list that is being read again draws no new card, and takes none away.
   const settled = read.kind === 'ready' && (read.checking !== true || drawn.current.kind !== 'none');
   const list = settled ? read.list : undefined;
+  /** The login the ferret stands on now, for a write that waited for something before it speaks of it. */
+  const latestLogin = useRef<LoginView | undefined>(undefined);
+  latestLogin.current = list === undefined ? undefined : loginOfFerret(seen.facts, list);
   const { owed, pressed } = memory;
   const restartDone = owed !== undefined && seen.facts.launches > owed.launches;
   const now = chatSignInOf({
@@ -245,27 +252,37 @@ function SignInCard({
     [client, ferret],
   );
 
-  // The restart the person asked for here is done: the message that belongs to it goes, once.
-  const owes = restartDone && memory.watching === true && loginGood && !busy ? owed : undefined;
-  const loginNow = now.kind === 'none' ? undefined : now.login;
-  useEffect(() => {
-    if (owes === undefined || loginNow === undefined || (state !== 'idle' && state !== 'working')) return;
-    // Whatever becomes of it, it is tried by itself only this once; the button is there for more.
-    remember(client, ferret, { watching: undefined });
-    const recovery = recoveryOf(loginNow, memory.sawNeed?.at ?? since);
-    if (loginNow.id !== owes.login || recovery !== owes.recovery) {
-      // Another login, or it ended and was signed in again meanwhile: that was not what the person pressed for.
-      const sendId = `${goOnId(ferret, loginNow, recovery)}-restarted`;
-      remember(client, ferret, { owed: { ...owes, sendId, login: loginNow.id, recovery } });
-      redraw();
-      return;
-    }
-    void act(async () => {
-      await tellFerret(client, ferret, goOnMessage(loginNow), owes.sendId);
+  /**
+   * THE ONE WAY a message goes after a restart, whoever starts it. It is about the login and the recovery the person pressed for:
+   * when either is another one by now, nothing goes by itself, and the button is there again, for the one that holds now.
+   */
+  const tellOwed = useCallback(
+    async (by: 'press' | 'itself'): Promise<undefined> => {
+      const { owed: owe, sawNeed } = memory;
+      const login = latestLogin.current;
+      if (owe === undefined || login === undefined || loginNeed(login) !== undefined) return undefined;
+      const recovery = recoveryOf(login, sawNeed?.at ?? latestSince.current);
+      const same = login.id === owe.login && recovery === owe.recovery;
+      const sendId = same ? owe.sendId : `${await goOnId(ferret, login, recovery)}-restarted`;
+      if (!same) {
+        remember(client, ferret, { owed: { ...owe, sendId, login: login.id, recovery } });
+        if (by === 'itself') return undefined;
+      }
+      await tellFerret(client, ferret, goOnMessage(login), sendId);
       wentOn();
       return undefined;
-    });
-  }, [act, client, ferret, loginNow, memory, owes, since, state, wentOn]);
+    },
+    [client, ferret, memory, wentOn],
+  );
+  // The restart the person asked for here is done: the message that belongs to it goes, once.
+  const due =
+    restartDone && memory.watching === true && loginGood && !busy && (state === 'idle' || state === 'working');
+  useEffect(() => {
+    if (!due) return;
+    // Whatever becomes of it, it is tried by itself only this once; the button is there for more.
+    remember(client, ferret, { watching: undefined });
+    void act(async () => await tellOwed('itself'));
+  }, [act, client, due, ferret, tellOwed]);
   // A restart that gave up changes nothing of the ferret, so the daemon's own queue is asked now and then.
   const restarting = now.kind === 'restarting';
   useEffect(() => {
@@ -303,15 +320,16 @@ function SignInCard({
 
   const press = (way: GoOnWay): Promise<void> =>
     act(async () => {
+      if (way === 'message' && restartDone) return await tellOwed('press');
       const message = goOnMessage(login);
       // A ferret that says it ended, or has stopped, stands since that; any other since the login was last seen waiting.
       const waited = memory.sawNeed?.login === login.id ? memory.sawNeed.at : since;
       const at = seen.toolSaysEnded || state === 'stopped' ? since : waited;
       remember(client, ferret, { sawNeed: { login: login.id, at } });
       const recovery = recoveryOf(login, at);
-      const id = goOnId(ferret, login, recovery, sight.kind === 'stuck' ? seen.facts.launches : undefined);
+      const id = await goOnId(ferret, login, recovery, sight.kind === 'stuck' ? seen.facts.launches : undefined);
       if (way === 'resume') await startFerret(client, ferret, message, id);
-      else if (way === 'message') await tellFerret(client, ferret, message, restartDone ? owed.sendId : id);
+      else if (way === 'message') await tellFerret(client, ferret, message, id);
       else {
         const owe = { sendId: `${id}-restarted`, login: login.id, recovery };
         // Written down first: with no answer, or after a reload, it is known that a message is owed once it was launched again.
@@ -326,7 +344,7 @@ function SignInCard({
           return undefined;
         }
         remember(client, ferret, { owed: { ...owe, launches: -1 } });
-        await tellFerret(client, ferret, message, owe.sendId);
+        return await tellOwed('itself');
       }
       wentOn();
       return undefined;
