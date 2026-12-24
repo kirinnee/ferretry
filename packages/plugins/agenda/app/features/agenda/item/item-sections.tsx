@@ -211,7 +211,8 @@ function SectionsBody({
       : JSON.stringify({ form: keepForm(fields, nextDraft, leftNow), sig, titles, wrote: nextWrote });
   /** Words left by a reworded or removed question that are not already shown as a long text that left; Remove takes one away for good. */
   const shownLeft = leftNow.filter(
-    each => !Object.entries(wrote).some(([wroteId, had]) => wroteId === each.id && had.text === each.answer),
+    each =>
+      !Object.entries(wrote).some(([wroteId, had]) => wroteId === each.id && had.text.trim() === each.answer.trim()),
   );
   const undo = useUndo();
   // What an Undo needs is what the page holds NOW, not what it held at the press.
@@ -263,7 +264,7 @@ function SectionsBody({
     if (gone === undefined) return;
     const nextWrote = Object.fromEntries(Object.entries(wrote).filter(([key]) => key !== id));
     // The same words said once as a left line go with it, but only THIS question's: "Yes" of another question is another answer.
-    const taken = leftNow.filter(each => each.id === id && each.answer === gone.text);
+    const taken = leftNow.filter(each => each.id === id && each.answer.trim() === gone.text.trim());
     const nextLeft = leftNow.filter(each => !taken.includes(each));
     undo.hold(() => write(held => putBack(held, taken, [[id, gone]])));
     write(() =>
