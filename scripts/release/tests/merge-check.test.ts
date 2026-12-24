@@ -239,7 +239,7 @@ describe('merge-check.sh', () => {
     const trailing = run(w, w.candidate, w.record(w.live, w.keys, '\n{broken'));
     expect(trailing.code).toBe(1);
     expect(trailing.text).toContain('FAIL live record does not verify');
-    expect(trailing.text).not.toContain('live app commit');
+    expect(trailing.text).not.toMatch(/^OK .*live/m);
   });
 
   test('red 6: the live record is missing', () => {
