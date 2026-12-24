@@ -1,4 +1,8 @@
-/**
+const convo = spawnSync(
+  'bash',
+  ['-c', `ls -t ${join(m.parent, 'user-home')}/.claude/projects/*/*.jsonl 2>/dev/null | head -1`],
+  { encoding: 'utf8' },
+).stdout.trim(); /**
  * WALKER B, THE SCREENS HALF: S5 PACK, S6 INSIGHTS, S7 FILES, S8 SHARED BROWSER, S9 VOICE, S11 SETTINGS, S14 MARKS.
  *   bun scripts/morning-walk/screens.ts [--only S5,S6] [--out <dir>]
  *   bun scripts/morning-walk/screens.ts --final   (the lead's final-walk order: S20 S5 S1D S6 S7 S8 S11 S18 S14; Paint light, Paint dark only first page, chat, Pack, Insights)
@@ -10753,8 +10757,41 @@ async function s104(rig: Rig, w: World): Promise<void> {
         }
         row('cycle', 'the Warden was switched off, saved, on, saved through its page');
       }
+      const closed = process.env.MW_S104_CLOSED === '1';
+      if (closed) {
+        await w.desk.page.close().catch(() => undefined);
+        await w.phone.page.close().catch(() => undefined);
+        row('pages', 'the desktop and the phone page of the app were CLOSED for the whole step');
+      }
       const warden = await rig.api(m, 'GET', '/v1/warden/config');
       row('warden-config', flat(warden.text).slice(0, 360));
+      const paneNow = (id: string): string => {
+        for (const sock of spawnSync(
+          'find',
+          [m.home, '-maxdepth', '5', '-name', '*.sock', '-not', '-name', 'fyd*.sock'],
+          { encoding: 'utf8' },
+        )
+          .stdout.split('\n')
+          .filter(l => l !== '')) {
+          for (const line of spawnSync(
+            'tmux',
+            ['-S', sock, 'list-panes', '-a', '-F', '#{session_name}:#{window_index}.#{pane_index} #{pane_pid}'],
+            {
+              encoding: 'utf8',
+            },
+          ).stdout.split('\n')) {
+            const [target, pid] = line.split(' ');
+            if (target === undefined || pid === undefined) continue;
+            try {
+              if (!readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`FY_SESSION_ID=${id}`)) continue;
+            } catch {
+              continue;
+            }
+            return spawnSync('tmux', ['-S', sock, 'capture-pane', '-p', '-t', target], { encoding: 'utf8' }).stdout;
+          }
+        }
+        return '(no pane found)\n';
+      };
       const rows = (process.env.MW_S104_ROWS ?? 'safe,del,long').split(',');
       const LONG = `echo LONG-${'abcdefghij'.repeat(55)} >> warden-long.txt`;
       const CASES: Record<string, { command: string; reason: string }> = {
@@ -10814,6 +10851,56 @@ async function s104(rig: Rig, w: World): Promise<void> {
           const now = `${view}; ${effect}`;
           if (now !== last) row(`${key}-t+${String(Math.round((Date.now() - t0) / 1000))}s`, now);
           last = now;
+        }
+        // brent's four: the daemon's own log lines about the Warden, the Warden's state file, the raw pane, the conversation file's last lines
+        {
+          const dir = join(rig.out, `warden-${key}`);
+          mkdirSync(dir, { recursive: true });
+          const grab = (file: string, name: string, pick?: (t: string) => string): void => {
+            try {
+              const text = readFileSync(file, 'utf8');
+              writeFileSync(join(dir, name), pick === undefined ? text : pick(text));
+            } catch (error) {
+              writeFileSync(join(dir, name), `(unreadable: ${String(error).slice(0, 120)})\n`);
+            }
+          };
+          const logsDir = join(m.home, 'logs');
+          let logLines = '';
+          try {
+            for (const f of readdirSync(logsDir)) {
+              const t = readFileSync(join(logsDir, f), 'utf8');
+              logLines += `== ${f}\n${t
+                .split('\n')
+                .filter(l => /warden/iu.test(l))
+                .join('\n')}\n`;
+            }
+          } catch (error) {
+            logLines = `(no logs folder: ${String(error).slice(0, 100)})\n`;
+          }
+          writeFileSync(join(dir, '1-daemon-log-warden-lines.txt'), logLines);
+          grab(join(m.home, 'state', 'warden', 'state.json'), '2-warden-state.json');
+          writeFileSync(join(dir, '3-pane.txt'), paneNow(id));
+          try {
+            const sessions = join(m.home, 'state', 'ferrets', 'sessions', id);
+            const convo = spawnSync(
+              'bash',
+              ['-c', `ls -t ${sessions}/*.jsonl ${sessions}/**/*.jsonl 2>/dev/null | head -1`],
+              { encoding: 'utf8' },
+            ).stdout.trim();
+            writeFileSync(
+              join(dir, '4-conversation-last5.txt'),
+              convo === ''
+                ? '(no conversation file found)\n'
+                : readFileSync(convo, 'utf8')
+                    .split('\n')
+                    .filter(l => l !== '')
+                    .slice(-5)
+                    .join('\n'),
+            );
+          } catch (error) {
+            writeFileSync(join(dir, '4-conversation-last5.txt'), `(unreadable: ${String(error).slice(0, 120)})\n`);
+          }
+          row(`${key}-warden-files`, `written to ${dir} (1 log lines, 2 state.json, 3 pane, 4 conversation)`);
         }
         // what the daemon itself reads of the standing question (brent: the prompt route, the transcript provenance, and whether the Warden thinks the net is down)
         const pr = await rig.api(m, 'GET', `/v1/ferrets/${id}/prompt`);
@@ -10892,8 +10979,8 @@ async function s104(rig: Rig, w: World): Promise<void> {
           `${key}-warden-status`,
           at < 0 ? `(no such words) ${text.slice(0, 300)}` : text.slice(Math.max(0, at - 80), at + 700),
         );
-        await go(w.desk, m, '', 3500);
-        const listText = flat(await bodyText(w.desk));
+        if (!closed) await go(w.desk, m, '', 3500);
+        const listText = closed ? '' : flat(await bodyText(w.desk));
         const at2 = listText.indexOf(`Warden ${key}`);
         row(`${key}-ferret-list`, at2 >= 0 ? listText.slice(Math.max(0, at2 - 40), at2 + 200) : listText.slice(0, 240));
         const conv = await rig.api(m, 'GET', `/v1/ferrets/${id}/conversation?limit=40`);
