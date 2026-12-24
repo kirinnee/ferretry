@@ -168,11 +168,12 @@ describe('the Warden step page', () => {
     expect(page.container.querySelector('[role="alert"]')?.textContent).toContain('could not be read');
     expect(page.container.querySelectorAll('[data-choice]').length).toBe(0);
     expect(patches).toEqual([]);
-    expect(run.events).toEqual(['ready']);
+    // Ready, with a save that refuses: a setup that settles this step by itself leaves it for later, never "done" with nothing written.
+    expect(run.events).toEqual(['commit', 'ready']);
     // Try again reads the file once more (it is unreadable again here, so the line stays).
     await interact(() => must(page.container.querySelector<HTMLButtonElement>('button'), 'try again').click());
     await settle();
-    expect(run.events).toEqual(['ready', 'ready']);
+    expect(run.events).toEqual(['commit', 'ready', 'commit', 'ready']);
   });
 
   it('shows three stacked cards with the free answer chosen, registers a commit, and writes nothing yet', async () => {

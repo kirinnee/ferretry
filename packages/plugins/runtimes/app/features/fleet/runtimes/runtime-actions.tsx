@@ -26,7 +26,7 @@ import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 
 import { Button, ContextMenu, type MenuAnchor, SelectBox, useDialogFocus } from '../../../ui.ts';
 import { machineSettings } from '../machine/machine-settings.ts';
 import { type AccountChanges, ChangeApplyPanel } from '../shell/apply-change-panel.tsx';
-import { changeRefusalSentence } from '../shell/apply-change.ts';
+import { changeRefusalSentence, isNotConfirmed } from '../shell/apply-change.ts';
 import type { MoveFerret } from '../../../lib/move-ferret.ts';
 import { type RuntimeWords, nameIn } from '../../../lib/runtime-words.ts';
 import {
@@ -341,6 +341,8 @@ export function RemoveRuntimeDialog({
     tried.current = true;
     const result = await changes.applyStaged(phase.staged);
     if (result.kind === 'applied') onRemoved();
+    // Not confirmed with a passkey: nothing was written and the preview is still good, so the next press applies it.
+    else if (isNotConfirmed(result)) tried.current = false;
   };
 
   return (

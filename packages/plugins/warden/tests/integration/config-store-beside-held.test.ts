@@ -69,7 +69,7 @@ describe('an owner’s section save beside a held edit of warden.yaml, through t
     should(port.fileState(WARDEN_CONFIG)).eql({
       state: 'held',
       inEffect: true,
-      sentences: ['the Jev price the cap counts with goes down from 2 to 0.042'],
+      sentences: ['The Jev cap counts $0.042 per million tokens read (was $2.00), so it stops Jev later'],
     });
   });
 

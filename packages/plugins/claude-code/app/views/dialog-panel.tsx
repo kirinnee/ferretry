@@ -4,7 +4,7 @@
  * dialogs, and nothing otherwise. The card (`./prompt-cards.tsx`) answers through the existing dialog route.
  */
 
-import { useReportHarnessPromptCard } from '@ferretry/app';
+import { useHarnessPromptCards, useReportHarnessPromptCard } from '@ferretry/app';
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
 import type { ClaudeCodeClient } from '../lib/client.ts';
 import { DialogCard } from './prompt-cards.tsx';
@@ -15,7 +15,10 @@ export const createPanel = (client: ClaudeCodeClient): AppComponent<PanelProps> 
     const { stoppedOn, agentName, refresh } = useStoppedOn(client, subject);
     // Says the chat's asks surfaces may leave this wait's ask out, for exactly as long as this card is drawn.
     useReportHarnessPromptCard(subject, 'dialog', stoppedOn.dialog?.id);
-    if (subject === undefined || stoppedOn.dialog === undefined) return null;
+    // "Your sign-in ended" has no answer to give here. Where Logins shows the card that signs it in, that one card says it.
+    const elsewhere =
+      useHarnessPromptCards(subject).shows('login', 'sign-in') && stoppedOn.dialog?.kind === 'login-ended';
+    if (subject === undefined || stoppedOn.dialog === undefined || elsewhere) return null;
     return (
       <DialogCard
         agentName={agentName}
