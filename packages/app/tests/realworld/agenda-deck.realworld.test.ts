@@ -740,6 +740,83 @@ const setMode = async (label: 'Swipe' | 'Menu' | 'Buttons'): Promise<void> => {
     await page.screenshot({ path: `${shots}/settings-${label.toLowerCase()}-390.jpg`, type: 'jpeg', quality: 80 });
 };
 
+/** Every request the page sends, kept so a stuck Undo can say what went out and what never came back. */
+const wire: {
+  at: number;
+  method: string;
+  url: string;
+  status?: number;
+  body?: string;
+  hasItem?: boolean;
+  done: boolean;
+}[] = [];
+let wireItem = '';
+const watchWire = (): void => {
+  page.on('request', request => {
+    wire.push({
+      at: Date.now(),
+      method: request.method(),
+      url: request.url().replace(/^https?:\/\/[^/]+/u, ''),
+      done: false,
+      ...(request.method() === 'POST' ? { body: (request.postData() ?? '').slice(0, 200) } : {}),
+    });
+  });
+  page.on('response', async response => {
+    const mine = [...wire]
+      .reverse()
+      .find(each => each.url === response.url().replace(/^https?:\/\/[^/]+/u, '') && !each.done);
+    if (mine === undefined) return;
+    mine.status = response.status();
+    mine.done = true;
+    if (response.request().method() === 'GET' && /agenda\/asks|agendas|\/agenda/u.test(mine.url)) {
+      const text = await response.text().catch(() => '');
+      mine.hasItem = wireItem !== '' && text.includes(wireItem);
+    }
+  });
+};
+
+const snapshot = async (label: string, item: string, since: number): Promise<void> => {
+  const read = JSON.parse((await asTalk('GET', `/v1/ferrets/${TALK_FERRET}/agenda`)).text) as {
+    items: { id: string; parked?: unknown }[];
+  };
+  const machine = read.items.find(each => each.id === ids[item]);
+  const sent = wire.filter(each => each.at >= since);
+  console.log(
+    'DIAG ' +
+      label +
+      ' bar=' +
+      JSON.stringify(
+        (await page.locator('[data-deck-later]').allInnerTexts()).map(t => t.replace(/\s+/gu, ' ').trim()),
+      ) +
+      ' notice=' +
+      JSON.stringify(await page.locator('[data-deck-notice]').allInnerTexts()) +
+      ' title=' +
+      JSON.stringify(await title()) +
+      ' machine=' +
+      JSON.stringify(machine === undefined ? 'not open' : { parked: machine.parked ?? null }) +
+      ' sent=' +
+      JSON.stringify(
+        sent
+          .filter(each => each.method !== 'GET')
+          .map(each => each.method + ' ' + each.url + ' ' + each.status + ' ' + (each.body ?? '')),
+      ) +
+      ' gets=' +
+      JSON.stringify(
+        sent
+          .filter(each => each.method === 'GET' && /agenda/u.test(each.url))
+          .map(
+            each =>
+              each.url.slice(0, 60) +
+              ' ' +
+              (each.status ?? 'PENDING') +
+              (each.hasItem === undefined ? '' : each.hasItem ? ' +item' : ' -item'),
+          ),
+      ) +
+      ' pending=' +
+      JSON.stringify(sent.filter(each => !each.done).map(each => each.method + ' ' + each.url.slice(0, 80))),
+  );
+};
+
 const KEY_OF: Readonly<Record<string, string>> = {
   'Where the holiday photos live': 'a',
   'Which day for the picnic': 'b',
@@ -779,6 +856,7 @@ for (const mode of ['Menu', 'Buttons', 'Swipe'] as const)
     const key = KEY_OF[first];
     expect(key, `the first card is one of the known items, not "${first}"`).toBeDefined();
     const item = key as string;
+    wireItem = ids[item] ?? '';
 
     // The controls: exactly these in the header, exactly these in the card's "…".
     expect(await page.locator('[data-deck-later-button]').count()).toBe(want.headerLater);
@@ -811,10 +889,40 @@ for (const mode of ['Menu', 'Buttons', 'Swipe'] as const)
     await page.locator('[data-deck-change-row] button', { hasText: '1 hour' }).click();
     await sleep(1_500);
     expect((await stateOf(item)).snoozed, 'still put off after Change').toBe(true);
+    if (wire.length === 0) watchWire();
+    const undoneAt = Date.now();
     await page.locator('[data-deck-undo-button]').click();
+    await snapshot(mode + ' right after Undo', item, undoneAt);
     // The card comes back when the machine's list holds it again: how long that takes is measured, up to 15 s.
     const undone = Date.now();
-    while (Date.now() - undone < 15_000 && (await title()) !== first) await sleep(250);
+    let five = false;
+    while (Date.now() - undone < 15_000 && (await title()) !== first) {
+      await sleep(250);
+      if (!five && Date.now() - undone > 5_000) {
+        five = true;
+        await snapshot(mode + ' at 5 s', item, undoneAt);
+      }
+    }
+    if ((await title()) !== first) {
+      await sleep(0);
+      await snapshot(mode + ' stuck at 15 s', item, undoneAt);
+      // Closing the deck: does the Inbox list show the item, and after a reload?
+      await page.locator('[data-deck-close]').click();
+      await sleep(2_000);
+      console.log(
+        'DIAG ' + mode + ' inbox after close: ' + (await page.locator('[data-ask]', { hasText: first }).count()),
+      );
+      await page.reload();
+      await sleep(3_000);
+      console.log(
+        'DIAG ' +
+          mode +
+          ' inbox after reload: ' +
+          (await page.locator('[data-ask]', { hasText: first }).count()) +
+          ' machine: ' +
+          JSON.stringify(await stateOf(item)),
+      );
+    }
     console.log('UNDO ' + mode + ': the card was back after ' + (Date.now() - undone) + ' ms');
     expect(await title()).toBe(first);
     expect(await stateOf(item), 'woken by Undo, nothing answered').toEqual({ applied: 0, open: true, snoozed: false });
