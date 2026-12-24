@@ -24,6 +24,8 @@ import './item-parts.css';
 
 export interface ItemPartsProps {
   readonly read: AgendaRound;
+  /** "You answered", or who else did (see `answeredLead`): said before the answer of a closed long form. */
+  readonly answeredLead?: string | undefined;
   /** "Mark all as done" is pressed (`true`; `false` back: do not start) or came to nothing (`false`). */
   readonly onWorking?: ((on: boolean) => boolean) | undefined;
   /** The machine the page is drawn for (the work slot is looked up on it, and a long form's picks are kept under it). */
@@ -100,6 +102,7 @@ function WorkTab({
 export function ItemParts(props: ItemPartsProps) {
   const {
     read,
+    answeredLead,
     daemon,
     owner,
     disabled,
@@ -218,6 +221,7 @@ export function ItemParts(props: ItemPartsProps) {
             ) : null}
             {page.type === 'long-form' ? (
               <ItemSections
+                answeredLead={answeredLead}
                 daemon={daemon}
                 disabled={disabled}
                 sendDisabled={sendDisabled}

@@ -4,6 +4,8 @@
  * Only what the machine itself carries for the closed round is drawn; a question nobody answered says nothing.
  */
 import type { AgendaRound } from '../../lib/agenda-round.ts';
+import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
+import { useAnsweredLead } from './answered-by.ts';
 import { takenOf } from './unsent-words.tsx';
 import './given-answers.css';
 
@@ -24,7 +26,8 @@ const wordsOf = (
   return undefined;
 };
 
-export function GivenAnswers({ round }: { readonly round: AgendaRound }) {
+export function GivenAnswers({ round, runtime }: { readonly round: AgendaRound; readonly runtime: AgendaRuntime }) {
+  const lead = useAnsweredLead(runtime, round);
   if (round.action.type !== 'form') return null;
   const taken = takenOf(round);
   const lines = round.action.fields.flatMap(field => {
@@ -37,7 +40,7 @@ export function GivenAnswers({ round }: { readonly round: AgendaRound }) {
       {lines.map(line => (
         <div className="fy-given__line" data-ask-given-line="" key={line.id}>
           <p className="fy-given__ask">{line.label}</p>
-          <p className="fy-given__text">You answered: {line.answer}</p>
+          <p className="fy-given__text">{lead}: {line.answer}</p>
         </div>
       ))}
     </section>

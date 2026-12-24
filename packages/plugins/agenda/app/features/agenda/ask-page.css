@@ -451,3 +451,11 @@
   min-height: 2.75rem;
   padding-inline: var(--gap-md);
 }
+.fy-ask-unsent__actions [data-ask-unsent-remove] {
+  margin-inline-start: auto;
+  color: var(--muted);
+}
+.fy-ask-unsent__undo {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}

@@ -325,17 +325,11 @@ describe('the third piece: an answered item speaks in the past, earlier rounds s
     expect(allStored()).not.toContain('Which region?');
   });
 
-  it('an input item shows no earlier words, even if something sits under its keys', async () => {
+  it('a plugin card (Loops’ own card draws the answer) shows no earlier words, even if something sits under its keys', async () => {
     const day = await daemonKey();
     keep(`${day}/A9/form/1`, keepForm(FIELDS(), { colour: 'Red' }));
     const world = askWorld();
-    world.daemon.asks.A9 = full(9, {
-      type: 'input',
-      state: 'answered',
-      from: undefined,
-      about: { kind: 'machine' },
-      raiser: 'board',
-    });
+    world.daemon.asks.A9 = full(9, { type: 'agenda', state: 'answered', from: undefined, about: { kind: 'machine' }, raiser: 'loops', raiseKey: 'loops.watch:F12:' + 'a'.repeat(64) });
     world.daemon.agendas.A9 = longRound('answered', FIELDS(), SECTIONS(), 2);
     const table = tableOf(world);
     mounted = await mountShell(<AskPage ask="A9" onBack={() => {}} runtime={table.runtime} />);
@@ -359,5 +353,118 @@ describe('the third piece: an answered item speaks in the past, earlier rounds s
     expect(block).toContain('Typed for an earlier wording of “The colour”:');
     expect(block).toContain('Red');
     expect(block).not.toContain('You had typed for the old question');
+  });
+});
+
+describe('Remove can be taken back until the page is closed (Undo lives in the page, nothing of it is stored)', () => {
+  const treeFields: readonly FormField[] = [{ id: 'tree', type: 'text', label: 'The tree' }];
+
+  it('words typed for an earlier round: Remove, then Undo writes them back; a reload after Remove makes it final', async () => {
+    const day = await daemonKey();
+    const fields: readonly FormField[] = [{ id: 'region', type: 'one', label: 'Which region?', options: [{ label: 'EU' }, { label: 'US' }] }];
+    keep(`${day}/A9/form/1`, keepForm(fields, { region: 'EU' }));
+    let root = await open(longRound('answered', FIELDS(), SECTIONS(), 2), 'answered');
+    await click(root, '[data-earlier-round] [data-left-remove]');
+    await spin();
+    flushKept();
+    expect(root.querySelector('[data-earlier-round]')).toBeNull();
+    expect(allStored()).not.toContain('Which region?');
+    await click(root, '[data-left-undo-button]');
+    await spin();
+    flushKept();
+    expect(root.querySelector('[data-earlier-round]')?.textContent).toContain('EU');
+    expect(root.querySelector('[data-left-undo]')).toBeNull();
+    expect(allStored()).toContain('Which region?');
+    // Remove again, then close the page: the words are gone for good and there is nothing to undo.
+    await click(root, '[data-earlier-round] [data-left-remove]');
+    await spin();
+    flushKept();
+    await mounted?.unmount();
+    root = await open(longRound('answered', FIELDS(), SECTIONS(), 2), 'answered');
+    expect(root.querySelector('[data-earlier-round]')).toBeNull();
+    expect(root.querySelector('[data-left-undo]')).toBeNull();
+  });
+
+  it('the block of a closed page (words not sent): Remove, then Undo brings it back', async () => {
+    const day = await daemonKey();
+    keep(`${day}/A9/item/1`, entryFor(FIELDS(), { note: 'my own words' }, SECTIONS()));
+    const root = await open(longRound('answered', FIELDS(), SECTIONS()), 'answered');
+    expect(root.querySelector('[data-ask-unsent]')?.textContent).toContain('my own words');
+    await click(root, '[data-ask-unsent-remove]');
+    await spin();
+    expect(root.querySelector('[data-ask-unsent]')).toBeNull();
+    expect(root.querySelector('[data-left-undo]')).not.toBeNull();
+    await click(root, '[data-left-undo-button]');
+    await spin();
+    expect(root.querySelector('[data-ask-unsent]')?.textContent).toContain('my own words');
+    expect(root.querySelector('[data-left-undo]')).toBeNull();
+  });
+
+  it('a long text that left its question (page open) has a Remove too, and Undo brings it back', async () => {
+    const day = await daemonKey();
+    keep(
+      `${day}/A9/item/1`,
+      entryFor(treeFields, { tree: 'yes, cut it down' }, [section('tree', 'Cut the tree down?', 'The old tree.')]),
+    );
+    const root = await open(
+      longRound('open', treeFields, [section('tree', 'Keep the tree?', 'The old tree.')]),
+    );
+    expect(root.querySelector('[data-item-wrote]')?.textContent).toContain('yes, cut it down');
+    await click(root, '[data-item-wrote-remove]');
+    await spin();
+    flushKept();
+    expect(root.querySelector('[data-item-wrote]')).toBeNull();
+    expect(allStored()).not.toContain('yes, cut it down');
+    await click(root, '[data-left-undo-button]');
+    await spin();
+    flushKept();
+    expect(root.querySelector('[data-item-wrote]')?.textContent).toContain('yes, cut it down');
+    expect(allStored()).toContain('yes, cut it down');
+  });
+
+  it('words left under a reworded question: Remove then Undo (short form)', async () => {
+    const day = await daemonKey();
+    const fields: readonly FormField[] = [{ id: 'restart', type: 'yesno', label: 'Keep it running?' }];
+    keep(`${day}/A9/form/1`, keepForm(fields, {}, [{ id: 'restart', question: 'Restart at night?', answer: 'Yes' }]));
+    const round = longRound('open', fields, SECTIONS());
+    delete (round as { page?: unknown }).page;
+    const root = await open(round);
+    expect(root.querySelector('[data-left-words]')?.textContent).toContain('Restart at night?');
+    await click(root, '[data-left-words] [data-left-remove]');
+    await spin();
+    flushKept();
+    expect(root.querySelector('[data-left-words]')).toBeNull();
+    expect(allStored()).not.toContain('Restart at night?');
+    await click(root, '[data-left-undo-button]');
+    await spin();
+    flushKept();
+    expect(root.querySelector('[data-left-words]')?.textContent).toContain('Restart at night?');
+    expect(allStored()).toContain('Restart at night?');
+  });
+});
+
+describe('who answered', () => {
+  const answeredBy = (by: string | undefined) => {
+    const round = longRound('answered', FIELDS(), SECTIONS());
+    (round.agenda.rounds[0] as { reply?: unknown }).reply = {
+      at: '2026-12-24T01:00:00.000Z',
+      ...(by === undefined ? {} : { by }),
+      answer: { effect: 'answer', values: { colour: 'Red' } },
+    };
+    return round;
+  };
+  const line = (root: ParentNode): string => root.querySelector('[data-item-given]')?.textContent ?? '';
+
+  it('the owner (host or a paired device) "You answered"; anybody else "Answered for you" while no name is known; no by: the owner', async () => {
+    for (const [by, expected] of [
+      ['host', 'You answered: Red'],
+      ['device:abc', 'You answered: Red'],
+      [undefined, 'You answered: Red'],
+      ['my0j2cn3-b3e63890', 'Answered for you: Red'],
+    ] as const) {
+      const root = await open(answeredBy(by), 'answered');
+      expect(line(root)).toBe(expected);
+      await mounted?.unmount();
+    }
   });
 });

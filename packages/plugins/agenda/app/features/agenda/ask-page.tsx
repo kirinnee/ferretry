@@ -1016,10 +1016,12 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
               />
             )}
             {open ||
+            owned ||
+            subject.type === 'input' ||
             readyRound === undefined ||
             readyRound.state === 'open' ||
             itemPageOf(readyRound)?.type === 'long-form' ? null : (
-              <GivenAnswers round={readyRound} />
+              <GivenAnswers round={readyRound} runtime={runtime} />
             )}
             {read.kind === 'ready' && read.lost === true ? (
               <div className="fy-ask-page__error" data-ask-lost="" role="alert">
@@ -1124,7 +1126,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
               <>
                 {/* What another plugin drew for it stays readable: what was approved, or how it ended. */}
                 {card}
-                {need === undefined || owned ? null : (
+                {need === undefined || owned || itemPage !== undefined ? null : (
                   <AskSection docKey={`agenda:${id}:need`} label="What I needed from you" part="needed" text={need} />
                 )}
                 <div className="fy-ask-page__after">{note}</div>

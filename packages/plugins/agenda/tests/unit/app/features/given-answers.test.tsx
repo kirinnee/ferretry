@@ -123,3 +123,42 @@ describe('which answer counts: words, never ids', () => {
     expect(given(root)).toEqual(['Which region?You answered: Europe', 'Which alerts?You answered: Page, Mail']);
   });
 });
+
+describe('who answered, on a closed short form', () => {
+  const by = async (who: string): Promise<string[]> => {
+    const agenda = round('answered', { region: 'EU' });
+    (agenda.agenda.rounds[0] as { reply: { by?: string } }).reply.by = who;
+    const root = await load(agenda, 'answered');
+    const lines = given(root);
+    await mounted?.unmount();
+    return lines;
+  };
+
+  it('"You answered" only for the owner; a lead ferret or anybody else is "Answered for you" while no name is known', async () => {
+    expect(await by('host')).toEqual(['Which region?You answered: EU']);
+    expect(await by('device:d1')).toEqual(['Which region?You answered: EU']);
+    expect(await by('my0j2cn3-b3e63890')).toEqual(['Which region?Answered for you: EU']);
+  });
+
+  it('an input item never draws a round value, even if the agenda behind it holds one', async () => {
+    const world = askWorld();
+    world.daemon.asks.A9 = full(9, { type: 'input', state: 'answered', from: undefined, about: { kind: 'machine' }, raiser: 'board' });
+    world.daemon.agendas.A9 = round('answered', { region: 'EU' });
+    const table = tableOf(world);
+    mounted = await mountShell(<AskPage ask="A9" onBack={() => {}} runtime={table.runtime} />);
+    await spin(20);
+    expect(given(mounted.container)).toEqual([]);
+  });
+});
+
+describe('which answer counts, never for a plugin card', () => {
+  it('a card the plugin draws itself (Loops) shows no "You answered", even if the agenda behind it holds a round value', async () => {
+    const world = askWorld();
+    world.daemon.asks.A9 = full(9, { type: 'agenda', state: 'answered', from: undefined, about: { kind: 'machine' }, raiser: 'loops', raiseKey: 'loops.watch:F12:' + 'a'.repeat(64) });
+    world.daemon.agendas.A9 = round('answered', { region: 'EU' });
+    const table = tableOf(world);
+    mounted = await mountShell(<AskPage ask="A9" onBack={() => {}} runtime={table.runtime} />);
+    await spin(20);
+    expect(given(mounted.container)).toEqual([]);
+  });
+});
