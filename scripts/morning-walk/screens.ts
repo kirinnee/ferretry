@@ -10736,6 +10736,10 @@ async function s100(rig: Rig, w: World): Promise<void> {
           `const rl = require('node:readline').createInterface({ input: process.stdin });\nrl.on('line', (l: string) => { const r = JSON.parse(l); const send = (result: unknown) => console.log(JSON.stringify({ jsonrpc: '2.0', id: r.id, result }));\n if (r.method === 'initialize') send({ protocolVersion: r.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'demo', version: '1' } });\n else if (r.method === 'tools/list') send({ tools: [{ name: 'ping', description: 'ping', inputSchema: { type: 'object', properties: {} } }] });\n else if (r.method === 'tools/call') send({ content: [{ type: 'text', text: 'pong' }] }); });\n`,
         );
         writeFileSync(
+          join(PROJECT, '.claude', 'settings.local.json'),
+          JSON.stringify({ enableAllProjectMcpServers: true, enabledMcpjsonServers: ['demo'] }),
+        );
+        writeFileSync(
           join(PROJECT, '.mcp.json'),
           JSON.stringify({ mcpServers: { demo: { command: 'bun', args: [join(PROJECT, '.mcp-demo.ts')] } } }),
         );
