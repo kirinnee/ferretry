@@ -13,7 +13,7 @@ import { PAST_CONVERSATIONS_LINE } from '@ferretry/plugin-runtimes/contract';
 
 import './end-page.css';
 import type { Unsaved } from './use-answers.ts';
-import { type ReactNode, useMemo } from 'react';
+import { type ReactNode, useMemo, useRef } from 'react';
 import type { SummaryStep } from '../../views/steps-screen.tsx';
 import type { RuntimesRead } from './runtimes-made.ts';
 import type { StandingRow } from '../permissions/permissions-model.ts';
@@ -47,6 +47,8 @@ export function EndPage({
   runtimesRead = 'made',
   onRetry,
   away = false,
+  machine = 'This machine',
+  onLeave,
   offers = [],
   permissionsStanding,
   optionalTools,
@@ -63,6 +65,10 @@ export function EndPage({
   readonly onRetry?: () => void;
   /** The machine has not been online for a while: the page says so, and what is left goes on by itself when it is back. */
   readonly away?: boolean;
+  /** The machine's name: on a phone, "this machine" could be the phone. */
+  readonly machine?: string | undefined;
+  /** The page is left by one of its buttons. */
+  readonly onLeave?: () => void;
   /** The offers this page makes, by step key (`projects.github`): a card each, drawn after the summary. */
   readonly offers?: readonly string[];
   /** Where the machine's runtime check stands: until it has answered (or when it could not), the heading claims nothing. */
@@ -78,8 +84,16 @@ export function EndPage({
 }): ReactNode {
   const router = useOptionalRouter();
   const screenHref = useScreenHref();
+  const leave = useRef(onLeave);
+  leave.current = onLeave;
   const action = useMemo(() => {
-    const go = (href: string | undefined) => (href === undefined ? undefined : () => router?.navigate(href));
+    const go = (href: string | undefined) =>
+      href === undefined
+        ? undefined
+        : () => {
+            leave.current?.();
+            router?.navigate(href);
+          };
     const projects = screenHref(daemon, 'projects', 'projects');
     return projectAction(
       opens === undefined ? go(projects === undefined ? undefined : addProjectHref(projects)) : undefined,
@@ -94,7 +108,13 @@ export function EndPage({
   const waiting = away && (unsure || unsaved.length > 0);
   const notSaved = [...new Set(unsaved.map(item => stepName(item.step)))];
   const heading = waiting
-    ? { title: 'This machine does not answer', line: 'It is offline. This page goes on by itself when it is back.' }
+    ? {
+        title: `${machine} does not answer`,
+        line:
+          unsaved.length > 0
+            ? 'It is offline. Stay on this page: your answers are saved as soon as it is back.'
+            : 'It is offline. This page goes on by itself when it is back.',
+      }
     : unsaved.length > 0 && unsure && !failedRead
       ? { title: 'Setup is partly done', line: 'Some of your answers are not saved yet.' }
       : unsure
@@ -102,14 +122,17 @@ export function EndPage({
         : left.length === 0
           ? { title: "You're set.", line: 'Your machine is ready.' }
           : { title: 'Setup is partly done', line: `Still to finish: ${left.join(', ')}.` };
-  const home = (): void => router?.navigate(opens?.href ?? daemonHomeHref(daemon));
+  const home = (): void => {
+    onLeave?.();
+    router?.navigate(opens?.href ?? daemonHomeHref(daemon));
+  };
   return (
     <StepPageFrame
       title={heading.title}
       line={heading.line}
       pose={unsure || waiting ? 'think' : left.length === 0 ? 'cheer' : 'sit'}
       {...(onBack === undefined ? {} : { back: { onClick: onBack } })}
-      next={{ label: opens?.label ?? 'Open this machine', onClick: home }}
+      next={{ label: opens?.label ?? 'Open this machine', plain: waiting, onClick: home }}
     >
       <div className="fy-end" data-flow-end="">
         {unsaved.length === 0 ? null : (

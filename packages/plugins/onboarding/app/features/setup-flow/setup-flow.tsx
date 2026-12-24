@@ -159,6 +159,15 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
       }
       router.navigate(opening);
     };
+    /** The closing page is left by its button: what is not saved then stays unsaved, so the page after it says which. */
+    const leaving = (): void => {
+      if (flow.target === undefined) return;
+      // With nothing open this takes an older line away.
+      leaveNotSaved(
+        flow.target,
+        new Map([...stillOpen, ...flow.unsaved.map(({ step }) => [step.key, stepName(step)] as const)]),
+      );
+    };
     const openNow = useRef(open);
     openNow.current = open;
     // Only a plan that was READ can say that nothing is open: while it is read there is nothing in it, which is not the same.
@@ -230,6 +239,8 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
             unsaved={flow.unsaved}
             onRetry={flow.retrySave}
             away={flow.away}
+            machine={flow.machine}
+            onLeave={leaving}
             offers={flow.offers.map(step => step.key)}
             permissionsStanding={standing}
             optionalTools={optionalTools}

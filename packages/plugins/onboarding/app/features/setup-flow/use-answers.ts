@@ -8,7 +8,8 @@
  * - A failed record never holds the person on a page: it is kept per step until it is saved (`failed`), and the end page says which.
  * - When the machine is back after it was away (`returns`), what it did not take is sent again by itself, each answer at most twice: the
  *   first send may still go out on the connection that died. A "later" or "skipped" goes out only when the machine has no answer to
- *   that step meanwhile: another device may have finished it, and nobody pressed anything here.
+ *   that step meanwhile: another device may have finished it, and nobody pressed anything here. While the machine is locked nothing goes
+ *   out: a passkey prompt answered with "Not now" must not come back by itself.
  * - `applied` lists the defaulted steps whose registered save really ran in this run and that nobody has taken over since.
  * - WHAT A PAGE DRAWS COMES FROM STATE (`answered`, `unheard`), never from the refs beside it. A ref is changed without telling React:
  *   a draw it causes nothing for may still read it, React then throws that draw away as "nothing changed" but keeps the dependencies
@@ -22,7 +23,7 @@ import { type FlowStep, type LedgerStorage, recordClientStep } from '../../lib/i
 import type { Instant } from '@ferretry/std';
 import { rememberLater } from './client-later.ts';
 import type { Settled } from './defaults-host.tsx';
-import { mayRecord } from './flow-model.ts';
+import { lastAnswerWins, mayRecord } from './flow-model.ts';
 import { nowSaved } from './not-saved.ts';
 import { forgetProjectDraft, PROJECT_SETUP_STEP } from './project-resume.ts';
 
@@ -48,7 +49,13 @@ interface AnswerEnv {
 /** How often one answer is sent by itself after one return of the machine. */
 const SENDS_PER_RETURN = 2;
 
-export function useAnswers(client: PluginClient, target: string | undefined, env: AnswerEnv, returns: number) {
+export function useAnswers(
+  client: PluginClient,
+  target: string | undefined,
+  env: AnswerEnv,
+  machine: { readonly returns: number; readonly open: boolean },
+) {
+  const { returns, open } = machine;
   const [failed, setFailed] = useState<Readonly<Record<string, Unsaved>>>({});
   /** Each step's answer lane (one write in flight; a newer intent replaces the queued one). Replaced on every read. */
   const lanes = useRef(new Map<string, AnswerLane>());
@@ -174,7 +181,9 @@ export function useAnswers(client: PluginClient, target: string | undefined, env
   const sends = useRef({ returns: 0, of: new Map<string, number>() });
   const sendAgain = useCallback(
     async (due: readonly (readonly [string, Unsaved])[]): Promise<void> => {
-      const passes = (unsaved: Unsaved): boolean => unsaved.state === 'later' || unsaved.state === 'skipped';
+      // Where the last answer wins, a later over this run's own done is meant.
+      const passes = ({ step, state }: Unsaved): boolean =>
+        (state === 'later' || state === 'skipped') && !lastAnswerWins(step.key);
       const read = async () => await endpointsClient(OnboardingEndpoints, client).view({});
       const view = due.some(([, unsaved]) => passes(unsaved))
         ? await read()
@@ -203,14 +212,14 @@ export function useAnswers(client: PluginClient, target: string | undefined, env
     [client, record, target],
   );
   useEffect(() => {
-    if (returns === 0) return;
+    if (returns === 0 || !open) return;
     if (sends.current.returns !== returns) sends.current = { returns, of: new Map() };
     const { of } = sends.current;
     const due = Object.entries(failed).filter(([key]) => (of.get(key) ?? 0) < SENDS_PER_RETURN);
     if (due.length === 0) return;
     for (const [key] of due) of.set(key, (of.get(key) ?? 0) + 1);
     void sendAgain(due);
-  }, [failed, returns, sendAgain]);
+  }, [failed, open, returns, sendAgain]);
   const settled = useCallback(
     (step: FlowStep, how: Settled, wrote: boolean): void => {
       // Left for later and landed after all counts as the first: it was this run's save.
