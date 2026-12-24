@@ -73,6 +73,17 @@ const stateOf = async (key: string): Promise<{ applied: number; open: boolean; s
 beforeAll(async () => {
   if (shots !== undefined) await mkdir(shots, { recursive: true });
   world = await startWorld({ seed: 11, talk: true, board: false });
+  // A named machine is never asked for a name, and its host name shows nowhere in a picture.
+  const hostFile = JSON.parse((await world.adminCall('GET', '/v1/config/file?path=host.yaml')).text) as {
+    etag: string;
+  };
+  const named = await world.adminCall('PUT', '/v1/config/file', {
+    path: 'host.yaml',
+    text: 'name: Garden computer\n',
+    etag: hostFile.etag,
+  });
+  if (named.status !== 200)
+    throw new Error('naming the machine answered ' + named.status + ': ' + named.text.slice(0, 200));
   // Raised in this order, all the same urgency: the deck takes them oldest first.
   await raise(
     'a',
@@ -157,12 +168,28 @@ const sleep = (ms: number) => page.waitForTimeout(ms);
 
 /** Closes the first-run banners ("Connected", "Notifications are off") so a picture shows the deck, not them. */
 const closeBanners = async (): Promise<void> => {
-  // The machine-name card above the page: "Save name" keeps the host name and closes it.
-  const save = page.locator('button:has-text("Save name")').first();
-  if ((await save.count()) > 0) {
-    await save.click({ timeout: 5_000 }).catch(() => undefined);
+  // The machine-name card shows the server host name: it is closed with "Not now" before any picture.
+  const card = page
+    .getByText('Name this machine')
+    .first()
+    .locator('xpath=ancestor::*[.//button[normalize-space()="Not now"]][1]')
+    .getByRole('button', { name: 'Not now' });
+  await card.waitFor({ timeout: 8_000 }).catch(() => undefined);
+  if ((await card.count()) > 0) {
+    await card.click({ timeout: 5_000 }).catch(() => undefined);
     await sleep(500);
   }
+  const stillThere = (await page.getByText('Name this machine').count()) > 0;
+  console.log(`NAMEBOX still after Not now: ${stillThere}`);
+  if (stillThere)
+    await page.evaluate(() => {
+      const heading = [...document.querySelectorAll('*')].find(
+        node => node.children.length === 0 && node.textContent === 'Name this machine',
+      );
+      let card: Element | null = heading ?? null;
+      while (card?.parentElement && !card.querySelector('button')) card = card.parentElement;
+      card?.parentElement?.removeChild(card);
+    });
   for (let round = 0; round < 4; round += 1) {
     const close = page.locator('button[aria-label^="Dismiss" i], button[aria-label^="Close" i]').first();
     if ((await close.count()) === 0 || !(await close.isVisible())) return;
@@ -316,7 +343,11 @@ test('an item rewritten in the middle of a drag is not put off', async () => {
   await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
   await sleep(2_000);
   for (let step = 0; step < 8 && (await title()) !== 'Fruit for the picnic'; step += 1) {
-    await page.locator('[data-ask-skip]').click();
+    await drag(
+      '[data-deck] [data-ask-why], [data-deck] [data-agenda-after], [data-deck] [data-agenda-round] p, [data-deck] [data-agenda-round] h2',
+      -200,
+      0,
+    );
     await sleep(500);
   }
   expect(await title()).toBe('Fruit for the picnic');
@@ -394,12 +425,20 @@ test('Later works on an agenda round (a choice and a got-it); Undo wakes it; Cha
   ] as const) {
     for (let step = 0; step < 12 && (await title()) !== name; step += 1) {
       await sleep(700);
-      await page.locator('[data-ask-skip]').click();
+      await drag(
+        '[data-deck] [data-ask-why], [data-deck] [data-agenda-after], [data-deck] [data-agenda-round] p, [data-deck] [data-agenda-round] h2',
+        -200,
+        0,
+      );
       await sleep(700);
     }
     expect(await title()).toBe(name);
     await sleep(700);
-    await drag('[data-deck] [data-agenda-after]', 200, 0);
+    await drag(
+      '[data-deck] [data-ask-why], [data-deck] [data-agenda-after], [data-deck] [data-agenda-round] p, [data-deck] [data-agenda-round] h2',
+      200,
+      0,
+    );
     await laterBar().waitFor({ timeout: 10_000 });
     await sleep(1_500);
     expect(
@@ -434,4 +473,499 @@ for (const size of [
     await sleep(2_000);
     await page.screenshot({ path: `${shots}/deck-${size.name}.jpg`, type: 'jpeg', quality: 80 });
     expect(true).toBe(true);
+  });
+
+/** The ask as the machine holds it (the owner's list read), found by its title. */
+const askOnMachine = async (askTitle: string): Promise<{ state?: string } | undefined> => {
+  const read = await world.adminCall('GET', '/v1/agenda/asks');
+  expect(read.status, read.text.slice(0, 200)).toBe(200);
+  const find = (value: unknown): { state?: string } | undefined => {
+    if (typeof value !== 'object' || value === null) return undefined;
+    if ((value as { title?: unknown }).title === askTitle) return value as { state?: string };
+    for (const inner of Object.values(value)) {
+      const found = find(inner);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  };
+  return find(JSON.parse(read.text));
+};
+
+const hex = (n: number): string => Array.from({ length: n }, (_, i) => ((i * 7 + 3) % 16).toString(16)).join('');
+
+/** Opens the Inbox with banners closed and waits for the row with this title. */
+const inboxRow = async (rowTitle: string) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(agendaUrl());
+  await page.locator('[data-ask]').first().waitFor({ timeout: 90_000 });
+  await sleep(1_500);
+  await closeBanners();
+  const row = page.locator('[data-ask]', { hasText: rowTitle }).first();
+  await row.waitFor({ timeout: 30_000 });
+  return row;
+};
+
+test('Review on a repository approval (raised as the mcp plugin) opens its page; nothing is approved and it stays open', async () => {
+  if (world.raiseAs === undefined) throw new Error('this world has no in-process daemon');
+  const title = 'Approve the commands of a folder';
+  await world.raiseAs(
+    'mcp',
+    { kind: 'permission', title, why: 'Made-up words: a folder wants to run commands.' },
+    'review-1',
+    'mcp.repo-files:' + hex(24),
+  );
+  const row = await inboxRow(title);
+  await row.scrollIntoViewIfNeeded();
+  await row.getByRole('button', { name: 'Review' }).click();
+  await page.locator('[data-ask-page]').first().waitFor({ timeout: 30_000 });
+  await sleep(1_500);
+  if (shots !== undefined) await page.screenshot({ path: shots + '/review-page-390.jpg', type: 'jpeg', quality: 80 });
+  expect(await page.locator('[data-ask-page]').first().innerText()).toContain(title);
+  const again = await inboxRow(title);
+  expect(await again.count()).toBe(1);
+  expect((await askOnMachine(title))?.state, 'still open on the machine').toBe('open');
+});
+
+test('A held change offers only Open in Settings, and that opens Settings', async () => {
+  if (world.raiseAs === undefined) throw new Error('this world has no in-process daemon');
+  const title = 'A held change to the machine files';
+  await world.raiseAs(
+    'kernel',
+    { kind: 'task', title, why: 'Made-up words: a change waits for you.' },
+    'held-1',
+    'config-held:' + hex(16),
+  );
+  const row = await inboxRow(title);
+  await row.getByRole('button', { name: 'Review' }).click();
+  await page.locator('[data-ask-page]').first().waitFor({ timeout: 30_000 });
+  await sleep(1_000);
+  if (shots !== undefined) await page.screenshot({ path: shots + '/held-change-390.jpg', type: 'jpeg', quality: 80 });
+  const buttons = (await page.locator('[data-ask-page] button').allInnerTexts()).map(text => text.trim());
+  expect(buttons).toContain('Open in Settings');
+  // Nothing else on the page answers: the only named buttons are the item's own title and Open in Settings.
+  expect(buttons.filter(text => text !== '' && text !== title)).toEqual(['Open in Settings']);
+  expect((await askOnMachine(title))?.state, 'a held change stays open').toBe('open');
+  await page.getByRole('button', { name: 'Open in Settings' }).click();
+  await page.waitForURL(/settings/u, { timeout: 30_000 });
+  await sleep(1_500);
+  if (shots !== undefined) await page.screenshot({ path: shots + '/held-settings-390.jpg', type: 'jpeg', quality: 80 });
+  expect(page.url()).toContain('settings');
+});
+
+const formAction = {
+  type: 'form',
+  fields: [
+    { id: 'region', type: 'one', label: 'Which region?', options: [{ label: 'EU' }, { label: 'US' }] },
+    { id: 'restart', type: 'yesno', label: 'Restart at night?' },
+  ],
+};
+
+/** What the ferret reads back of the round: the daemon's own text for the agenda. */
+const agendaText = async (key: string): Promise<string> => (await asTalk('GET', '/v1/agendas/' + ids[key])).text;
+
+const answerForm = async (): Promise<void> => {
+  await page.locator('[data-form-field="restart"] button', { hasText: /^Yes/u }).first().click();
+  await page.locator('[data-form-field="region"]').getByText('EU', { exact: true }).first().click();
+  await sleep(300);
+  expect(await page.locator('[data-form-count]').innerText()).toContain('2 of 2');
+  await page.locator('[data-form-send]').click();
+  await sleep(2_500);
+};
+
+test('A form answered on the item page: the ferret gets exactly the picks', async () => {
+  await raiseAgenda('fp', 'Settings form on the page', formAction);
+  const row = await inboxRow('Settings form on the page');
+  await row.click();
+  await page.locator('[data-agenda-form]').first().waitFor({ timeout: 30_000 });
+  await sleep(1_000);
+  if (shots !== undefined) await page.screenshot({ path: shots + '/form-page-390.jpg', type: 'jpeg', quality: 80 });
+  await answerForm();
+  const text = await agendaText('fp');
+  console.log('FORM page reply: ' + text.slice(-700).replace(/\s+/gu, ' '));
+  expect(text).toContain('"values":{"region":"EU","restart":"Yes"}');
+});
+
+test('A form answered in the deck: the ferret gets exactly the picks', async () => {
+  await raiseAgenda('fd', 'Settings form in the deck', formAction);
+  await page.setViewportSize({ width: 390, height: 844 });
+  cdp = await context.newCDPSession(page);
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+  await page.goto(agendaUrl());
+  await page.locator('[data-sort-quickly]').waitFor({ timeout: 90_000 });
+  await sleep(1_500);
+  await closeBanners();
+  await page.locator('[data-sort-quickly]').click();
+  await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
+  for (let step = 0; step < 14 && (await title()) !== 'Settings form in the deck'; step += 1) {
+    await sleep(900);
+    await page.locator('[data-deck] [data-ask-more]').first().click();
+    await sleep(400);
+    await page
+      .getByRole('menuitem', { name: /^Skip$/u })
+      .first()
+      .click();
+    await sleep(900);
+  }
+  expect(await title()).toBe('Settings form in the deck');
+  await page.locator('[data-deck] [data-agenda-form]').first().waitFor({ timeout: 30_000 });
+  await sleep(1_000);
+  if (shots !== undefined) await page.screenshot({ path: shots + '/form-deck-390.jpg', type: 'jpeg', quality: 80 });
+  await answerForm();
+  const text = await agendaText('fd');
+  console.log('FORM deck reply: ' + text.slice(-700).replace(/\s+/gu, ' '));
+  expect(text).toContain('"values":{"region":"EU","restart":"Yes"}');
+});
+
+const OLDER_FIELDS = [
+  { id: '1', type: 'one', label: 'Which region?', options: [{ label: 'EU' }, { label: 'US' }] },
+  {
+    id: 'Region-a',
+    type: 'many',
+    label: 'Which alerts?',
+    name: 'Alerts',
+    options: [{ label: 'Page' }, { label: 'Mail' }],
+  },
+  { id: '3', type: 'yesno', label: 'OK to restart?' },
+  { id: '4', type: 'text', label: 'Anything else?' },
+];
+const OWN_WORDS = 'Please start at six, not five.';
+
+const raiseOlder = async (key: string, subject: string): Promise<void> => {
+  await raise(key, subject, { kind: 'open-question' }, { fields: OLDER_FIELDS, kind: 'form' });
+};
+
+/** What the ferret reads: the daemon's own text for the ferret's item. */
+const olderText = async (key: string): Promise<string> =>
+  (await asTalk('GET', '/v1/ferrets/' + TALK_FERRET + '/agenda/' + ids[key])).text;
+
+const fillOlder = async (): Promise<void> => {
+  await page.locator('[data-form-field="1"]').getByText('EU', { exact: true }).first().click();
+  await page.locator('[data-form-field="Region-a"]').getByText('Page', { exact: true }).first().click();
+  // "OK to restart?" is left empty on purpose.
+  const words = page
+    .locator(
+      '[data-ask-page] [data-ask-reply] textarea, [data-ask-page] [data-ask-reply] [contenteditable="true"], [data-ask-page] [data-ask-reply] [role="textbox"]',
+    )
+    .first();
+  await words.click();
+  await page.keyboard.type(OWN_WORDS);
+  await sleep(300);
+  await page.locator('[data-form-send]').click();
+  await sleep(3_000);
+};
+
+const OLDER_ANSWER =
+  '1. Which region: EU\n2. Alerts: Page\n3. OK to restart: (skipped)\n4. Anything else: (skipped)\n\n' + OWN_WORDS;
+
+/** The answer string the ferret reads, decoded from the daemon's own JSON for the item. */
+const answerOf = (value: unknown): string | undefined => {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const own = (value as { answer?: unknown }).answer;
+  if (typeof own === 'string') return own;
+  for (const inner of Object.values(value)) {
+    const found = answerOf(inner);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+};
+
+const expectEmptyFormOff = async (): Promise<void> => {
+  expect(await page.locator('[data-form-send]').isDisabled(), 'Send is off on the empty form').toBe(true);
+  expect((await page.locator('[data-form-count]').innerText()).trim()).toBe(
+    '0 of 4 answered. Answer at least one, or write something.',
+  );
+};
+
+const showOlder = async (key: string): Promise<void> => {
+  const answer = answerOf(JSON.parse(await olderText(key)));
+  expect(answer, 'the ferret gets one answer').toBe(OLDER_ANSWER);
+};
+
+test('An older form on the item page: numbered lines, (skipped) for the empty one, own words under them', async () => {
+  await raiseOlder('op', 'Older form on the page');
+  const row = await inboxRow('Older form on the page');
+  await row.click();
+  await page.locator('[data-agenda-form]').first().waitFor({ timeout: 30_000 });
+  // The empty form, scrolled to its end: Send is off and says why.
+  await page.locator('[data-form-send]').scrollIntoViewIfNeeded();
+  await expectEmptyFormOff();
+  if (shots !== undefined)
+    await page.screenshot({ path: shots + '/older-form-empty-390.jpg', type: 'jpeg', quality: 80 });
+  await fillOlder();
+  await showOlder('op');
+});
+
+test('An older form in the deck: the same lines, the same skipped, the same words', async () => {
+  await raiseOlder('od', 'Older form in the deck');
+  await page.setViewportSize({ width: 390, height: 844 });
+  cdp = await context.newCDPSession(page);
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+  await page.goto(agendaUrl());
+  await page.locator('[data-sort-quickly]').waitFor({ timeout: 90_000 });
+  await sleep(1_500);
+  await closeBanners();
+  await page.locator('[data-sort-quickly]').click();
+  await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
+  for (let step = 0; step < 14 && (await title()) !== 'Older form in the deck'; step += 1) {
+    await sleep(900);
+    await page.locator('[data-deck] [data-ask-more]').first().click();
+    await sleep(400);
+    await page
+      .getByRole('menuitem', { name: /^Skip$/u })
+      .first()
+      .click();
+    await sleep(900);
+  }
+  expect(await title()).toBe('Older form in the deck');
+  await page.locator('[data-deck] [data-agenda-form]').first().waitFor({ timeout: 30_000 });
+  await page.locator('[data-form-send]').scrollIntoViewIfNeeded();
+  await expectEmptyFormOff();
+  if (shots !== undefined)
+    await page.screenshot({ path: shots + '/older-form-deck-empty-390.jpg', type: 'jpeg', quality: 80 });
+  await fillOlder();
+  await showOlder('od');
+});
+
+test("After a Later without Undo the item stands under Inbox > Later, opens, and can be answered at once", async () => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  cdp = await context.newCDPSession(page);
+  await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  await setMode("Swipe");
+  await page.goto(agendaUrl());
+  await page.locator("[data-sort-quickly]").waitFor({ timeout: 90_000 });
+  await sleep(1_500);
+  await closeBanners();
+  await page.locator("[data-sort-quickly]").click();
+  await page.locator("[data-deck] [data-ask-page]").waitFor({ timeout: 60_000 });
+  await sleep(1_500);
+  const first = await title();
+  const key = KEY_OF[first];
+  expect(key, "the first card is a known item: " + first).toBeDefined();
+  await page.locator("[data-deck-later-button]").click();
+  await laterBar().waitFor({ timeout: 15_000 });
+  await sleep(1_500);
+  expect((await stateOf(key as string)).snoozed).toBe(true);
+  await page.locator("[data-deck-close]").click();
+  await sleep(1_500);
+  // The Inbox, filter Later: the item stands there.
+  await page.locator(".fy-places__filters").getByText(/^Later/u).first().click();
+  const row = page.locator("[data-ask]", { hasText: first }).first();
+  await row.waitFor({ timeout: 30_000 });
+  if (shots !== undefined) await page.screenshot({ path: shots + "/inbox-later-filter-390.jpg", type: "jpeg", quality: 80 });
+  await row.click();
+  await page.locator("[data-ask-page]").first().waitFor({ timeout: 30_000 });
+  await sleep(1_000);
+  await page.locator("[data-ask-page] [data-answer]").first().click();
+  await sleep(2_500);
+  const after = await stateOf(key as string);
+  expect(after.applied, "the answer reached the machine").toBe(1);
+});
+
+const settingsUrl = () => `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/settings/agenda`;
+
+/** The mode is set the owner's way: Settings > Agenda, "In Sort quickly, show Skip and Later as". */
+const setMode = async (label: 'Swipe' | 'Menu' | 'Buttons'): Promise<void> => {
+  await page.goto(settingsUrl());
+  const pick = page.locator('[data-choice]', { hasText: new RegExp(`^${label}$`, 'u') }).first();
+  await pick.waitFor({ timeout: 60_000 });
+  await closeBanners();
+  await pick.click();
+  await sleep(500);
+  if (shots !== undefined)
+    await page.screenshot({ path: `${shots}/settings-${label.toLowerCase()}-390.jpg`, type: 'jpeg', quality: 80 });
+};
+
+/** Every request the page sends, kept so a stuck Undo can say what went out and what never came back. */
+const wire: {
+  at: number;
+  method: string;
+  url: string;
+  status?: number;
+  body?: string;
+  hasItem?: boolean;
+  done: boolean;
+}[] = [];
+let wireItem = '';
+const watchWire = (): void => {
+  page.on('request', request => {
+    wire.push({
+      at: Date.now(),
+      method: request.method(),
+      url: request.url().replace(/^https?:\/\/[^/]+/u, ''),
+      done: false,
+      ...(request.method() === 'POST' ? { body: (request.postData() ?? '').slice(0, 200) } : {}),
+    });
+  });
+  page.on('response', async response => {
+    const mine = [...wire]
+      .reverse()
+      .find(each => each.url === response.url().replace(/^https?:\/\/[^/]+/u, '') && !each.done);
+    if (mine === undefined) return;
+    mine.status = response.status();
+    mine.done = true;
+    if (response.request().method() === 'GET' && /agenda\/asks|agendas|\/agenda/u.test(mine.url)) {
+      const text = await response.text().catch(() => '');
+      mine.hasItem = wireItem !== '' && text.includes(wireItem);
+    }
+  });
+};
+
+const snapshot = async (label: string, item: string, since: number): Promise<void> => {
+  const read = JSON.parse((await asTalk('GET', `/v1/ferrets/${TALK_FERRET}/agenda`)).text) as {
+    items: { id: string; parked?: unknown }[];
+  };
+  const machine = read.items.find(each => each.id === ids[item]);
+  const sent = wire.filter(each => each.at >= since);
+  console.log(
+    'DIAG ' +
+      label +
+      ' bar=' +
+      JSON.stringify(
+        (await page.locator('[data-deck-later]').allInnerTexts()).map(t => t.replace(/\s+/gu, ' ').trim()),
+      ) +
+      ' notice=' +
+      JSON.stringify(await page.locator('[data-deck-notice]').allInnerTexts()) +
+      ' title=' +
+      JSON.stringify(await title()) +
+      ' machine=' +
+      JSON.stringify(machine === undefined ? 'not open' : { parked: machine.parked ?? null }) +
+      ' sent=' +
+      JSON.stringify(
+        sent
+          .filter(each => each.method !== 'GET')
+          .map(each => each.method + ' ' + each.url + ' ' + each.status + ' ' + (each.body ?? '')),
+      ) +
+      ' gets=' +
+      JSON.stringify(
+        sent
+          .filter(each => each.method === 'GET' && /agenda/u.test(each.url))
+          .map(
+            each =>
+              each.url.slice(0, 60) +
+              ' ' +
+              (each.status ?? 'PENDING') +
+              (each.hasItem === undefined ? '' : each.hasItem ? ' +item' : ' -item'),
+          ),
+      ) +
+      ' pending=' +
+      JSON.stringify(sent.filter(each => !each.done).map(each => each.method + ' ' + each.url.slice(0, 80))),
+  );
+};
+
+const KEY_OF: Readonly<Record<string, string>> = {
+  'Where the holiday photos live': 'a',
+  'Which day for the picnic': 'b',
+  'Who brings the lemonade': 'c',
+};
+const MORE_ALL = [
+  'Skip',
+  'Later: 1 hour',
+  'Later: 4 hours',
+  'Later: Tomorrow 9 AM',
+  'Later: my own time…',
+  'Copy link',
+  'Not needed',
+];
+const MORE_SOME = ['Skip', 'Copy link', 'Not needed'];
+const EXPECTED = {
+  Menu: { headerLater: 0, headerSkip: 0, menu: MORE_ALL, swipeMoves: false },
+  Buttons: { headerLater: 1, headerSkip: 1, menu: MORE_SOME, swipeMoves: false },
+  Swipe: { headerLater: 1, headerSkip: 0, menu: MORE_SOME, swipeMoves: true },
+} as const;
+
+for (const mode of ['Menu', 'Buttons', 'Swipe'] as const)
+  test(`the deck in ${mode} mode (set in Settings): exact controls, a swipe, one Later and Undo on the machine`, async () => {
+    const want = EXPECTED[mode];
+    await page.setViewportSize({ width: 390, height: 844 });
+    cdp = await context.newCDPSession(page);
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+    await setMode(mode);
+    await page.goto(agendaUrl());
+    await page.locator('[data-sort-quickly]').waitFor({ timeout: 90_000 });
+    await sleep(1_500);
+    await closeBanners();
+    await page.locator('[data-sort-quickly]').click();
+    await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
+    await sleep(1_500);
+    const first = await title();
+    const key = KEY_OF[first];
+    expect(key, `the first card is one of the known items, not "${first}"`).toBeDefined();
+    const item = key as string;
+    wireItem = ids[item] ?? '';
+
+    // The controls: exactly these in the header, exactly these in the card's "…".
+    expect(await page.locator('[data-deck-later-button]').count()).toBe(want.headerLater);
+    expect(await page.locator('[data-deck] button', { hasText: /^Skip$/u }).count()).toBe(want.headerSkip);
+    await page.locator('[data-deck] [data-ask-more]').first().click();
+    await sleep(600);
+    const menu = (await page.locator('[role=menu] [role=menuitem]').allInnerTexts()).map(text => text.trim());
+    expect(menu).toEqual([...want.menu]);
+    if (shots !== undefined)
+      await page.screenshot({ path: `${shots}/deck-${mode.toLowerCase()}-menu-390.jpg`, type: 'jpeg', quality: 80 });
+    await page.keyboard.press('Escape');
+    await sleep(500);
+
+    // One Later, with Change and Undo, checked on the machine for THIS item.
+    expect(await stateOf(item)).toEqual({ applied: 0, open: true, snoozed: false });
+    if (mode === 'Menu') {
+      await page.locator('[data-deck] [data-ask-more]').first().click();
+      await sleep(500);
+      await page.getByRole('menuitem', { name: /^Later: 1 hour$/u }).click();
+    } else {
+      await page.locator('[data-deck-later-button]').click();
+    }
+    await laterBar().waitFor({ timeout: 15_000 });
+    await sleep(1_500);
+    expect(await laterBar().innerText()).toContain('Back at');
+    expect((await stateOf(item)).snoozed, 'put off on the machine').toBe(true);
+    if (shots !== undefined)
+      await page.screenshot({ path: `${shots}/deck-${mode.toLowerCase()}-later-390.jpg`, type: 'jpeg', quality: 80 });
+    await page.locator('[data-deck-change]').click();
+    await page.locator('[data-deck-change-row] button', { hasText: '1 hour' }).click();
+    await sleep(1_500);
+    expect((await stateOf(item)).snoozed, 'still put off after Change').toBe(true);
+    if (wire.length === 0) watchWire();
+    const undoneAt = Date.now();
+    await page.locator('[data-deck-undo-button]').click();
+    await snapshot(mode + ' right after Undo', item, undoneAt);
+    // The card comes back when the machine's list holds it again: how long that takes is measured, up to 15 s.
+    const undone = Date.now();
+    let five = false;
+    while (Date.now() - undone < 15_000 && (await title()) !== first) {
+      await sleep(250);
+      if (!five && Date.now() - undone > 5_000) {
+        five = true;
+        await snapshot(mode + ' at 5 s', item, undoneAt);
+      }
+    }
+    if ((await title()) !== first) {
+      await sleep(0);
+      await snapshot(mode + ' stuck at 15 s', item, undoneAt);
+      // Closing the deck: does the Inbox list show the item, and after a reload?
+      await page.locator('[data-deck-close]').click();
+      await sleep(2_000);
+      console.log(
+        'DIAG ' + mode + ' inbox after close: ' + (await page.locator('[data-ask]', { hasText: first }).count()),
+      );
+      await page.reload();
+      await sleep(3_000);
+      console.log(
+        'DIAG ' +
+          mode +
+          ' inbox after reload: ' +
+          (await page.locator('[data-ask]', { hasText: first }).count()) +
+          ' machine: ' +
+          JSON.stringify(await stateOf(item)),
+      );
+    }
+    console.log('UNDO ' + mode + ': the card was back after ' + (Date.now() - undone) + ' ms');
+    expect(await title()).toBe(first);
+    expect(await stateOf(item), 'woken by Undo, nothing answered').toEqual({ applied: 0, open: true, snoozed: false });
+
+    // A swipe: the card moves in Swipe mode only, and nothing is answered either way.
+    await sleep(800);
+    await drag('[data-deck] [data-ask-why]', -200, 0);
+    await sleep(1_200);
+    expect((await title()) !== first, 'the card moved').toBe(want.swipeMoves);
+    expect(await stateOf(item)).toEqual({ applied: 0, open: true, snoozed: false });
   });
