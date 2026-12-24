@@ -212,6 +212,6 @@
 }
 .fy-item__note {
   margin: 0;
-  color: var(--text);
+  color: var(--fg);
   overflow-wrap: anywhere;
 }
