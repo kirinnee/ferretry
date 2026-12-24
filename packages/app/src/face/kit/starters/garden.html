@@ -1,0 +1,73 @@
+<!-- fy face 1 -->
+<title>Garden</title>
+<style>
+  main {
+    height: 100%;
+    background: var(--bg);
+    color: var(--fg);
+  }
+  svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  .grass {
+    fill: var(--surface);
+  }
+  .ferret {
+    cursor: pointer;
+  }
+  .ferret circle {
+    fill: var(--fg-soft);
+  }
+  .ferret.working circle {
+    fill: var(--ok);
+  }
+  .ferret.needs-you circle {
+    fill: var(--warn);
+  }
+  .ferret.stopped circle {
+    fill: var(--faint);
+  }
+  .ferret text {
+    fill: var(--fg);
+    font-size: 14px;
+    text-anchor: middle;
+  }
+  .ferret:focus-visible {
+    outline: 3px solid var(--accent);
+  }
+  .count {
+    fill: var(--fg);
+    font-size: 18px;
+  }
+</style>
+<script type="fy/face">
+  // A garden: ferrets walk to a new spot every few seconds; the ones that need you wait at the gate (bottom middle).
+  const [, setStep] = state('step', 0);
+  every(3, () => setStep(n => n + 1));
+
+  face(({ ferrets, needsYou, width, height }) => {
+    const [step] = state('step', 0);
+    const w = Math.max(width, 280);
+    const h = Math.max(height, 280);
+    let waiting = 0;
+    const bodies = ferrets
+      .map(f => {
+        const gate = f.state === 'needs-you';
+        const at = gate ? waiting++ : 0;
+        const x = glide(`x${f.id}`, gate ? w / 2 + (at - 1) * 56 : 40 + steady(`${f.name}${step}x`) * (w - 80), 2.5);
+        const y = glide(`y${f.id}`, gate ? h - 50 : 70 + steady(`${f.name}${step}y`) * (h - 170), 2.5);
+        return `<g class="ferret ${f.state}" data-open="${f.id}" transform="translate(${Math.round(x)} ${Math.round(y)})"
+          role="button" tabindex="0" aria-label="${f.name}, ${f.state}">
+          <circle r="24" fill="url(#fur)"/><text y="42">${f.name}</text></g>`;
+      })
+      .join('');
+    return `<main><svg viewBox="0 0 ${w} ${h}" role="img" aria-label="A garden of ferrets">
+      <defs><radialGradient id="fur"><stop offset="0" style="stop-color:var(--bg)"/><stop offset="1" style="stop-color:var(--fg-soft)"/></radialGradient></defs>
+      <rect class="grass" x="0" y="0" width="${w}" height="${h}"/>
+      <text class="count" x="16" y="30">${needsYou} need you</text>
+      ${bodies}
+    </svg></main>`;
+  });
+</script>
