@@ -285,6 +285,39 @@ function errorCode(value: unknown): string | undefined {
 }
 
 /**
+ * The windows Claude Code 2.1.353 names in `rateLimitType` (read in the program: `five_hour`, `seven_day`,
+ * `seven_day_opus`, `seven_day_sonnet`, `overage`, and it says new values may appear): used for our sentence only. WHICH
+ * KIND of limit it is, is the harness's own `limit_kind`: `model` limits ONE model while the login still works with another,
+ * `session` and `weekly` are the whole login's (seen on real lines); any other value, a new one included, is the login's too.
+ */
+const WINDOW_WORDS: Readonly<Record<string, string>> = {
+  five_hour: 'its 5-hour usage limit',
+  seven_day: 'its weekly usage limit',
+  seven_day_opus: 'its weekly Opus limit',
+  seven_day_sonnet: 'its weekly Sonnet limit',
+};
+
+/**
+ * What Claude Code 2.1.353 writes when the subscription is at a limit: a SYNTHETIC assistant record (model `<synthetic>`)
+ * with the top-level field `apiError: "usage_limit_reached"`. Only that field counts, never the words of the message (a
+ * model can write any words) and never `error: "rate_limit"`, which a plain 429 of an API key carries too. The code says the
+ * limit is the whole login's (`usage_limit_reached`) or one model's (`usage_limit_model`); the sentence is ours, from the
+ * window's name, so the tail still carries no text the harness wrote.
+ */
+function loginLimitOf(
+  record: Json,
+  message: Json | undefined,
+): { readonly code: string; readonly notice: string } | undefined {
+  if (message?.model !== '<synthetic>' || record.apiError !== 'usage_limit_reached') return undefined;
+  const info = asObject(asObject(record.apiErrorParams)?.rate_limit_info);
+  const window = typeof info?.rateLimitType === 'string' ? info.rateLimitType : '';
+  return {
+    code: asObject(record.apiErrorParams)?.limit_kind === 'model' ? 'usage_limit_model' : 'usage_limit_reached',
+    notice: `The login hit ${WINDOW_WORDS[window] ?? 'its usage limit'}`,
+  };
+}
+
+/**
  * The records of a window cut from the end of a file, with the turn marked as at work when the window cannot say where
  * the turn stands. A cut window drops its first line (the end of a record whose start is outside it), and what that cut
  * record was is unknown: a pasted image, a big tool result, a final message. So unless a message, a piece of work or a
@@ -398,6 +431,10 @@ export function parseTail(text: string, partial: boolean): readonly HarnessTailR
       });
     }
     if (message?.stop_reason === 'end_turn') records.push({ kind: 'turn', state: 'completed', ...when });
+    // The limit ends the turn with no end_turn of its own: the boundary first, its error right after (as Codex writes it).
+    const limit = loginLimitOf(record, message);
+    if (limit !== undefined)
+      records.push({ kind: 'turn', state: 'completed', ...when }, { kind: 'error', ...when, ...limit });
   }
   return records;
 }
