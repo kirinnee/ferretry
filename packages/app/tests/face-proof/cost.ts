@@ -363,6 +363,87 @@ const WAYS_ROUND: typeof KINDS = {
     `<div>${('<div class="a">'.repeat(60) + 'x' + '</div>'.repeat(60)).repeat(Math.ceil(n / 60))}</div>`,
     '.a{padding:1px}.a:nth-child(odd){writing-mode:vertical-rl}.a .a{writing-mode:horizontal-tb}.a .a .a{writing-mode:vertical-rl}',
   ],
+  'outlines far outside': n => [layers(n), '.a{position:absolute;left:640px;top:400px;width:1px;height:1px;outline:1280px solid #f001}'],
+  'letters out of a small box': n => [
+    layers(n, 'WM'),
+    '.a{position:absolute;left:0;top:0;width:1px;height:1px;font-size:900px;white-space:nowrap;color:#f001}',
+  ],
+  'letters before a small box': n => [
+    layers(n),
+    '.a{position:absolute;left:0;top:0;width:1px;height:1px}.a::before{content:"WM";font-size:900px;white-space:nowrap;color:#f001}',
+  ],
+  'a part of a box without a size': n => [
+    layers(n),
+    '.a{position:absolute;width:0;height:0}.a::before{content:"";position:fixed;inset:0;background:conic-gradient(#f002,#00f2)}',
+  ],
+  'a thick line under words': n => [layers(n, 'x'), '.a{position:absolute;left:0;top:0;width:1280px;text-decoration:underline 900px #f001}'],
+  'a border on the left': n => [layers(n), '.a{position:absolute;inset:0;width:0;border-left:1280px solid #f001}'],
+  'a thick dot': n => [
+    `<svg style="${FULL}" viewBox="0 0 1280 800">${'<path stroke="#f001" stroke-width="5000" stroke-linecap="round" fill="none" d="M600 400h0"/>'.repeat(n)}</svg>`,
+    '',
+  ],
+  'groups that let light through, by attribute': n => [
+    `<svg style="${FULL}" viewBox="0 0 1280 800">${('<g opacity=".9">'.repeat(50) + '<rect width="1280" height="800" fill="#f001"/>' + '</g>'.repeat(50)).repeat(Math.ceil(n / 50))}</svg>`,
+    '',
+  ],
+  'dashes that come with the pointer': n => [
+    `<svg style="${FULL}" viewBox="0 0 1280 800">${'<path stroke="red" fill="none" d="M0 0L1280 800L0 800L1280 0"/>'.repeat(n)}</svg>`,
+    'main:hover path,svg:hover path{stroke-dasharray:.001;stroke-width:5000px}',
+  ],
+  'dashes that grow for an hour': n => [
+    `<svg style="${FULL}" viewBox="0 0 1280 800">${'<path stroke="red" fill="none" d="M0 0L1280 800L0 800L1280 0"/>'.repeat(n)}</svg>`,
+    'path{animation:k 3600s -1s infinite}@keyframes k{0%{stroke-dasharray:0}100%{stroke-dasharray:1000}}',
+  ],
+  'shadows that come with the pointer': n => [
+    `${'<p class="a"></p>'.repeat(20)}`,
+    `${'main:hover .a,div:hover .a,.a:hover'}{box-shadow:${Array(n).fill('inset 0 0 90px red').join(',')}}.a{position:absolute;inset:0}`,
+  ],
+  'a long filter for what is behind': n => [
+    '<div class="a"></div>',
+    `.a{position:absolute;inset:0;background:#f002;backdrop-filter:${'blur(9px) '.repeat(n)}}`,
+  ],
+  'fine dashes inside a mask': n => [
+    `<svg style="${FULL}" viewBox="0 0 1280 800"><mask id="m"><path stroke="white" stroke-dasharray=".001" fill="none" d="M0 0L1280 800L0 800L1280 0"/></mask>${'<rect width="1280" height="800" fill="#f002" mask="url(#m)"/>'.repeat(n)}</svg>`,
+    '',
+  ],
+  'round boxes that cut': n => [
+    layers(n, '<p></p>'),
+    '.a{position:absolute;inset:0;overflow:hidden;border-radius:90px}p{width:1280px;height:800px;background:#f001}',
+  ],
+  'an animation that runs backwards': n => [
+    layers(n),
+    '.a{position:absolute;width:1px;height:1px;background:conic-gradient(#f002,#00f2);animation:k 1.5s infinite reverse}@keyframes k{0%,24.9%{transform:scale(1)}25%,35%{transform:scale(1280)}35.1%,100%{transform:scale(1)}}',
+  ],
+  'a long path inside a mask': n => [
+    `<svg style="${FULL}" viewBox="0 0 1280 800"><mask id="m"><path stroke="white" stroke-width="9" fill="none" d="M0 0${'l99 9l-98 9'.repeat(16_000)}"/></mask>${'<rect width="1280" height="800" fill="#f002" mask="url(#m)"/>'.repeat(n)}</svg>`,
+    '',
+  ],
+  'all limits in one chain': n => [
+    (
+      '<div class="s">'.repeat(4) +
+      '<div class="g">'.repeat(5) +
+      '<div class="f">'.repeat(20) +
+      'many words stand here' +
+      '</div>'.repeat(29)
+    ).repeat(Math.ceil(n / 29)),
+    '.s{overflow:auto;height:95%}.g{display:grid;grid-template-columns:repeat(2,minmax(min-content,1fr));padding:1px}.f{display:flex;flex-direction:column;height:100%}',
+  ],
+  'spans that never end': n => ['<span>'.repeat(n * 4) + '</x>'.repeat(n * 6), ''],
+  'boxes that never end': n => ['<div>'.repeat(n * 4) + '</x>'.repeat(n * 6), ''],
+  'paragraphs that never end': n => ['<p>'.repeat(n * 4) + '</x>'.repeat(n * 6), ''],
+  'a tag of very many attributes': n => [`<p ${Array.from({ length: n * 8 }, (_, i) => `a${i}`).join(' ')}>x</p>`, ''],
+  'a part scaled up': n => [
+    layers(n),
+    '.a::before{content:"";position:absolute;width:9px;height:9px;background:red;filter:blur(1px);transform:scale(150)}',
+  ],
+  'an outline of nothing, scaled up': n => [
+    layers(n, ''),
+    '.a{position:absolute;left:640px;top:400px;width:0;height:0;outline:8px solid #f001;transform:scale(150)}',
+  ],
+  'pictures before large points': n => [
+    `<ul>${'<li></li>'.repeat(n)}</ul>`,
+    'li{position:absolute;left:400px;font-size:390px;line-height:0;list-style-image:conic-gradient(#f002,#00f2)}',
+  ],
   'a blur when the window is wide': n => [
     layers(n),
     '@media (min-width:500px){.a{position:absolute;inset:0;background:#8882;filter:blur(9px)}}',
@@ -405,10 +486,10 @@ const noBudget: BunPlugin = {
     build.onLoad({ filter: /contract\/face\/limits\.ts$/u }, async ({ path }) => {
       const before = await readFile(path, 'utf8');
       const after = before.replace(
-        /( {2,4}(?:weight|readings|animations|gridsInGrids|flexInFlex|rulesInRules|questions|colours|coloursTogether|scrollsInScrolls|picturePixels|tracks|tracksTogether|fillingGrids|spans|clipsInClips): )[\d_]+/gu,
+        /( {2,4}(?:drawingElements|outlineWidth|strokeWidth|fontSize|shadows|weight|readings|animations|gridsInGrids|flexInFlex|rulesInRules|questions|colours|coloursTogether|scrollsInScrolls|picturePixels|tracks|tracksTogether|fillingGrids|spans|clipsInClips): )[\d_]+/gu,
         '$1Infinity',
       );
-      if (after.split('Infinity').length !== 17) throw new Error('the limits are spelled another way');
+      if (after.split('Infinity').length !== 22) throw new Error('the limits are spelled another way');
       return { contents: after, loader: 'ts' };
     });
   },
@@ -478,7 +559,7 @@ const attempt = async (html: string, css: string): Promise<Tried> => {
   return {
     ms,
     refused: events.refused > 0,
-    stuck: events.refused === 0 && events.drawn === 0,
+    stuck: !(events.refused > 0) && !(events.drawn > 0),
     said: said + (endedAfter === null ? '' : ' ended'),
   };
 };

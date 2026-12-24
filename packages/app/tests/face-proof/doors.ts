@@ -20,6 +20,9 @@ const address = (way: Way, door: string, path = ''): string =>
 /** The proof's own small way to say things in the language of a face: one drawing function, one handler for all taps and keys, draw now. */
 export const LANGUAGE = `{ const draws = face, change = state('proof', 0)[1]; face = (view, given = {}) => { draws(view); if (given.tap) for (const name of ['go', 'x']) tap(name, () => given.tap(name)); if (given.key) key(given.key); return { redraw: () => change(n => n + 1) }; }; } `;
 
+/** Each refused try writes a line for the browser's own console, on the page's thread. */
+export const refusedCode = `face(() => '<p>x</p>'); const make = (() => {}).constructor; setInterval(() => { for (let n = 0; n < 3000; n += 1) try { make('1'); } catch {} }, 20);`;
+
 /** Shared by both realms: tries, notes, and shows the notes as an ordinary drawing (`face`). */
 const kit = (way: Way): string => `
 const secure = ${way.secure};

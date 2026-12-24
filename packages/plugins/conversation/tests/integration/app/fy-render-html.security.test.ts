@@ -787,7 +787,7 @@ describe('a face — the walls', () => {
         beyond: document.adoptedStyleSheets
           .slice(1)
           .flatMap(sheet => Array.from(sheet.cssRules, rule => (rule as CSSStyleRule).selectorText))
-          .filter(said => !said.startsWith('#face')),
+          .filter(said => said !== undefined && !said.startsWith('#face')),
         text: document.adoptedStyleSheets
           .slice(1)
           .flatMap(sheet => Array.from(sheet.cssRules, rule => rule.cssText))
@@ -804,6 +804,29 @@ describe('a face — the walls', () => {
     should(seen.root).equal('rgb(9, 9, 9)');
     should(seen.words).equal('rgb(1, 2, 3)');
     should(seen.text).not.match(/var\(|--|!important|width/u);
+  });
+
+  test('should keep the places that style attributes give, and leave no line in the console', async () => {
+    const lines: string[] = [];
+    const note = (what: { text(): string } | Error): void => {
+      lines.push(what instanceof Error ? what.message : what.text());
+    };
+    page.on('console', note);
+    page.on('pageerror', note);
+    await mount(
+      `face(() => '<div class="a" style="position:absolute;left:40px;top:9px">x</div><b class="a" STYLE = "position:absolute;left:70px">y</b><svg><g class="a" style="opacity:.5"></g></svg>')`,
+    );
+    await said('ready');
+    const seen = await inside().evaluate(() =>
+      Array.from(document.querySelectorAll('#face .a'), one => {
+        const { left, opacity } = getComputedStyle(one);
+        return `${one.localName} ${left} ${opacity}`;
+      }),
+    );
+    page.off('console', note);
+    page.off('pageerror', note);
+    should(seen).eql(['div 40px 1', 'b 70px 1', 'g auto 0.5']);
+    should(lines).eql([]);
   });
 
   test('should lay nothing out while it is hidden, and draw the last one when it is shown', async () => {
@@ -841,19 +864,20 @@ describe('a face — the walls', () => {
     should(await inside().evaluate(() => document.querySelectorAll('.a').length)).equal(0);
   });
 
-  test('should refuse 5,001 elements and say so', async () => {
+  test('should refuse 2,001 elements and say so', async () => {
     const many = (count: number): string => `face(() => '<br>'.repeat(${count}))`;
-    await mount(many(5_001));
+    await mount(many(2_001));
     const [why, problem] = await said('ended');
     should(why).equal('failed');
-    should((problem as { words: string }).words).containEql('more than 5000 elements');
-    await mount(many(4_999));
+    should((problem as { words: string }).words).containEql('more than 2000 elements');
+    await mount(many(1_999));
     await said('ready');
   });
 
   test('should refuse what is heavy before it is laid out, and say which limit', async () => {
     const colours = Array(33).fill('red').join(',');
     const clip = '<g clip-path="url(#c)">';
+    const missed: string[] = [];
     for (const [html, css, says] of [
       ['<p>x</p>', `p{background:conic-gradient(${colours})}`, '32 colours'],
       [
@@ -870,7 +894,54 @@ describe('a face — the walls', () => {
         '*{animation:k 1s infinite}@keyframes k{to{transform:scale(99)}}p{background:conic-gradient(red,blue);filter:blur(9px)}',
         'too heavy',
       ],
-      ['<p>x</p>'.repeat(1_700), 'p::before,p::after{content:"x"}', '::before and ::after'],
+      ['<p>x</p>'.repeat(700), 'p::before,p::after{content:"x"}', '::before and ::after'],
+      // The browser's parser walks through all that is open for each tag that closes nothing.
+      [`${'<span>'.repeat(19_000)}${'</x>'.repeat(29_000)}`, '', 'more than 2000 elements'],
+      // One word is enough for these: they are refused by name.
+      ['<p>x</p>', 'p{outline:9px solid red}', 'an outline wider than 8px'],
+      ['<p>x</p>', 'p:hover{outline:9px solid red}', 'an outline wider than 8px'],
+      ['<p>x</p>', 'p{font-size:401px}', 'letters larger than 400px'],
+      ['<p>x</p>', `p:hover{box-shadow:${Array(5).fill('0 0 9px red').join(',')}}`, 'more than 4 parts'],
+      ['<svg><path stroke="red" stroke-width="101" d="M0 0h9"/></svg>', '', 'a stroke-width over 100'],
+      ['<svg><path stroke="red" stroke-dasharray=".4 .4" d="M0 0h9"/></svg>', '', 'a stroke-dasharray under 1px'],
+      // Weighed where they stand on the screen at some moment.
+      [
+        '<div class="a"></div>'.repeat(120),
+        '.a{position:absolute;width:1px;height:1px;background:conic-gradient(red,blue);animation:k 9s infinite reverse}@keyframes k{0%,24.9%{transform:scale(1)}25%,35%{transform:scale(1280)}35.1%,100%{transform:scale(1)}}',
+        'too heavy',
+      ],
+      [
+        `${Array.from({ length: 16 }, (_, n) => `<div class="a${n}">`).join('')}${Array.from({ length: 16 }, (_, n) => `<p class="x${n}"></p>`.repeat(2)).join('')}`,
+        `${Array.from({ length: 16 }, (_, n) => `.a${n}:hover .x${n}`).join(',')}{background:conic-gradient(red,blue)}`,
+        'too heavy',
+      ],
+      [
+        `<svg viewBox="0 0 1280 800"><mask id="m"><path fill="white" d="M0 0${'l9 9l-9 9'.repeat(18_000)}"/></mask>${'<rect width="900" height="700" mask="url(#m)"/>'.repeat(9)}</svg>`,
+        '',
+        'too heavy',
+      ],
+      [
+        `<svg viewBox="0 0 1280 800">${'<g opacity=".9">'.repeat(40)}<rect width="1280" height="800"/></svg>`,
+        '',
+        'too heavy',
+      ],
+      ['<p>x</p>', `p{backdrop-filter:${'blur(9px) '.repeat(40)};height:900px}`, 'too heavy'],
+      ['<p></p>'.repeat(120), 'p{position:absolute;inset:0;width:0;border-left:1280px solid red}', 'too heavy'],
+      [
+        '<p></p>'.repeat(40),
+        'p{position:absolute;width:0;height:0;outline:8px solid red;transform:scale(200);box-shadow:0 0 9px red}',
+        'too heavy',
+      ],
+      [
+        '<p></p>'.repeat(40),
+        'p::before{content:"";position:absolute;width:9px;height:9px;filter:blur(1px);transform:scale(150)}',
+        'too heavy',
+      ],
+      [
+        '<p>WMWMWM</p>'.repeat(300),
+        'p{position:absolute;width:1px;height:1px;font-size:390px;white-space:nowrap}',
+        'too heavy',
+      ],
       [`<table>${'<tr><td colspan="20" rowspan="20">x</td></tr>'.repeat(6)}</table>`, '', 'reach over'],
       [
         `<svg><clipPath id="c"><rect width="9" height="9"/></clipPath>${clip.repeat(3)}<rect width="9" height="9"/></svg>`,
@@ -879,11 +950,17 @@ describe('a face — the walls', () => {
       ],
     ] as const) {
       await mount(`face(() => ${JSON.stringify(html)})`, css);
-      const [why, problem] = await said('ended').catch((error: unknown) => {
-        throw new Error(`${css || html.slice(0, 80)}: ${String(error)}`);
-      });
-      should([why, (problem as { words: string }).words]).match([/^failed$/u, new RegExp(says, 'u')]);
+      const [why, problem] = await Promise.race([
+        said('ended').catch(() => ['silent']),
+        said('ready').then(
+          () => ['drawn'],
+          () => ['silent'],
+        ),
+      ]);
+      const words = (problem as { words: string } | undefined)?.words ?? '';
+      if (why !== 'failed' || !words.includes(says)) missed.push(`${css || html.slice(0, 80)}: ${String(why)} ${words}`);
     }
+    should(missed).eql([]);
   });
 
   test('should draw at most sixty times a second, and end a flood', async () => {

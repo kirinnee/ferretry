@@ -9,7 +9,7 @@ export const FACE_LIMITS = {
   fileBytes: FY_RENDER_LIMITS.htmlBytes,
   /** One drawing the face hands the drawer: bytes of HTML, and elements in it. */
   drawingBytes: 256 * 1024,
-  drawingElements: 5_000,
+  drawingElements: 2_000,
   /** At most this many drawings a second reach the screen; the rest are dropped. */
   drawingsPerSecond: 60,
   /** At most this many `world` messages a second go to the face. */
@@ -59,6 +59,15 @@ export const FACE_LIMITS = {
     colours: 32,
     /** The same for every element that wears one, added up. */
     coloursTogether: 2_000,
+    /**
+     * What a look may say at most, in pixels: what is painted outside the box of a thing, or is larger than any face needs, is refused by
+     * its name. `shadows`: parts of one `box-shadow` or `text-shadow`. `dash`: one round of a `stroke-dasharray`, at least.
+     */
+    outlineWidth: 8,
+    strokeWidth: 100,
+    fontSize: 400,
+    shadows: 4,
+    dash: 1,
     /** CSS rules times elements. */
     questions: 1_000_000,
   },

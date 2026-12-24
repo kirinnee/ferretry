@@ -90,8 +90,7 @@ export const problemOf = (words: unknown, line?: unknown): FaceProblem => ({
   // Cut first: cleaning a hundred million letters takes a second.
   words: (typeof words === 'string' ? words : 'something went wrong')
     .slice(0, 4 * FACE_WIRE.problemWords)
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: they are what is taken out
-    .replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]+/gu, ' ')
+    .replace(/[\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069]+/gu, ' ')
     .slice(0, FACE_WIRE.problemWords),
   ...(isId(line) ? { line } : {}),
 });

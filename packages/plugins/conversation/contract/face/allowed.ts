@@ -350,7 +350,10 @@ export const FACE_CSS_PROPERTIES = [
   'table-layout',
   'text-align',
   'text-anchor',
-  'text-decoration-*',
+  'text-decoration',
+  'text-decoration-color',
+  'text-decoration-line',
+  'text-decoration-style',
   'text-indent',
   'text-overflow',
   'text-shadow',
@@ -443,7 +446,7 @@ export const FACE_CSS_OUR_NAMES = [
 ] as const;
 
 /** Would be meant by one above and is not allowed all the same. */
-export const FACE_CSS_NEVER = ['background-blend-mode'] as const;
+export const FACE_CSS_NEVER = ['background-blend-mode', 'border-image-*', 'list-style-image'] as const;
 
 /** What `@keyframes` may change: nothing that makes the browser lay the page out again. */
 export const FACE_CSS_MOVING_PROPERTIES = [
@@ -459,7 +462,9 @@ export const FACE_CSS_MOVING_PROPERTIES = [
   'outline-color',
   'rotate',
   'scale',
-  'stroke-*',
+  'stroke',
+  'stroke-opacity',
+  'stroke-dashoffset',
   'transform',
   'translate',
 ] as const;
@@ -477,7 +482,9 @@ export const FACE_CSS_TRANSITIONS = [
   'outline-color',
   'box-shadow',
   'fill',
-  'stroke-*',
+  'stroke',
+  'stroke-opacity',
+  'stroke-dashoffset',
 ] as const;
 
 /** What a rule with `:hover`, `:active` or `:focus` may change. A blur or a drop shadow in `filter` is not among it. */
@@ -496,8 +503,13 @@ export const FACE_CSS_MOMENT_PROPERTIES = [
   'outline-*',
   'rotate',
   'scale',
-  'stroke-*',
-  'text-decoration-*',
+  'stroke',
+  'stroke-opacity',
+  'stroke-dashoffset',
+  'text-decoration',
+  'text-decoration-color',
+  'text-decoration-line',
+  'text-decoration-style',
   'text-shadow',
   'transform',
   'translate',
