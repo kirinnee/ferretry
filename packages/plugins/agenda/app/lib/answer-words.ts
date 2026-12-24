@@ -4,15 +4,19 @@
 const WITH_YOUR_FERRET = 'With your ferret';
 /** A form the machine has. */
 const SENT_TO_YOUR_FERRET = 'Sent to your ferret.';
-/** The label a form is sent with: it says "Sent to your ferret.", never "With your ferret: Answers". */
-export const FORM_SENT_LABEL = 'form';
+/** What was sent, as a small type and not a magic word: a form, or one pressed choice by its own label (an option may really be called "form"). */
+export type Sent = { readonly sent: 'form' } | { readonly sent: 'choice'; readonly label: string };
+
+/** A pressed choice, said by its label; nothing to say when it has none. */
+export const choiceSent = (label: string | undefined): Sent | undefined =>
+  label === undefined || label === '' ? undefined : { sent: 'choice', label };
 
 /** The line a sent answer leaves behind, for the deck's bar and the place the page goes back to. */
-export const sentLine = (label: string | undefined): string =>
-  label === undefined || label === ''
+export const sentLine = (sent: Sent | undefined): string =>
+  sent === undefined
     ? WITH_YOUR_FERRET
-    : label === FORM_SENT_LABEL
+    : sent.sent === 'form'
       ? SENT_TO_YOUR_FERRET
-      : `${WITH_YOUR_FERRET}: ${label}`;
+      : `${WITH_YOUR_FERRET}: ${sent.label}`;
 /** A Later or an answer nobody knows arrived: never the words of a refusal. */
 export const NOT_SURE = 'Not sure this arrived. Look at the item before you try again.';

@@ -3,7 +3,7 @@
  * place it goes back to says what was sent. Kept in memory only, for a few seconds; it holds an answer's label, never its words.
  */
 
-import { sentLine } from './answer-words.ts';
+import { type Sent, sentLine } from './answer-words.ts';
 
 /** How long the line stays before it goes by itself. */
 const NOTICE_MS = 8_000;
@@ -19,8 +19,8 @@ const changed = (): void => {
 };
 
 /** Says what was sent, for a few seconds. */
-export const noteAnswered = (label: string | undefined): void => {
-  line = sentLine(label);
+export const noteAnswered = (sent: Sent | undefined): void => {
+  line = sentLine(sent);
   if (timer !== undefined) clearTimeout(timer);
   timer = setTimeout(clearAnswered, NOTICE_MS);
   changed();

@@ -99,6 +99,9 @@ describe('shells on the test host', () => {
             return this;
           },
         },
+        // The client's name and the lookup of a program in the shell's folders: this shell holds none of that name.
+        identity: { binaries: { client: 'fy' } },
+        paths: { which: async () => '/daemon/bin/fy' },
         spawn: {
           run: async (_p: string, args: readonly string[]) => ({
             exitCode: 0,

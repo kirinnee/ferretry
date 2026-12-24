@@ -6,6 +6,7 @@
 
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
+import { answeredNotice } from '../../../../app/lib/answered-notice.ts';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
 import { click, mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
@@ -110,6 +111,42 @@ describe('answering a form in the app', () => {
       etag: 'etag-1',
       reply: { type: 'form', values: { region: 'EU', alerts: ['Page', 'Mail'], restart: 'No', note: 'fine' } },
     });
+  });
+
+  it('says "Sent to your ferret." where the page goes back to, and tells a deck the same, after a sent form round', async () => {
+    const table = setup();
+    let left = 0;
+    mounted = await mountShell(
+      <AskPage
+        ask="A9"
+        onBack={() => {
+          left += 1;
+        }}
+        runtime={table.runtime}
+      />,
+    );
+    const root = mounted.container;
+    await pick(root, 'restart', 'Yes');
+    await send(root);
+    expect(left).toBe(1);
+    expect(answeredNotice.snapshot()).toBe('Sent to your ferret.');
+  });
+
+  it('tells a deck what was sent: a form, not a label', async () => {
+    const table = setup();
+    const told: unknown[] = [];
+    const seam = {
+      facts: () => {},
+      onSending: () => true,
+      onSent: (_id: string, sent?: unknown) => void told.push(sent),
+      onRefused: () => {},
+      onUnknown: () => {},
+    };
+    mounted = await mountShell(<AskPage ask="A9" deck={seam as never} onBack={() => {}} runtime={table.runtime} />);
+    const root = mounted.container;
+    await pick(root, 'restart', 'Yes');
+    await send(root);
+    expect(told).toEqual([{ sent: 'form' }]);
   });
 
   it('lets any field stay empty: one answer is enough and goes at once', async () => {

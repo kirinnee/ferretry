@@ -19,6 +19,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import { X } from 'lucide-react';
 import type { AskRow } from '../../../contract/index.ts';
@@ -26,11 +27,11 @@ import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { Button } from '../../shell.ts';
 import { AskPage } from '../agenda/ask-page.tsx';
 import { useSortPreferences } from '../../lib/sort-preferences.ts';
-import { deckActions, STAMP } from './deck-actions.ts';
+import { deckActions, stamp as stampOf } from './deck-actions.ts';
 import { arrivals, isTyped, keepOpen, openDeck } from './deck-order.ts';
 import type { AskDeckSeam, DeckFact, LaterAct } from './deck-seam.ts';
 import { NOT_SURE, sentLine } from '../../lib/answer-words.ts';
-import { CHANGED, ONLY_SKIP } from './deck-words.ts';
+import { CHANGED, type DeckSide, ONLY_SKIP, swipeHint } from './deck-words.ts';
 import { backAt, LATER_CHOICES, ownTime } from '../../lib/later-times.ts';
 import { SwipeCard } from './swipe-card.tsx';
 import { type Direction, directionOfKey, ownsKeys } from './swipe-gesture.ts';
@@ -38,6 +39,20 @@ import './deck.css';
 
 /** The arrow keys are for a screen with room; a phone has fingers. */
 const WIDE = '(min-width: 768px)';
+/** A finger can swipe a card; a mouse cannot. */
+const COARSE = '(pointer: coarse)';
+const subscribeCoarse = (onChange: () => void): (() => void) => {
+  const query = window.matchMedia(COARSE);
+  query.addEventListener('change', onChange);
+  return () => query.removeEventListener('change', onChange);
+};
+const isCoarse = (): boolean => window.matchMedia(COARSE).matches;
+const subscribeWide = (onChange: () => void): (() => void) => {
+  const query = window.matchMedia(WIDE);
+  query.addEventListener('change', onChange);
+  return () => query.removeEventListener('change', onChange);
+};
+const isWide = (): boolean => window.matchMedia(WIDE).matches;
 
 /** Motion is off when the system asks for it or Settings › Appearance › Motion says reduced. */
 const motionIsReduced = (): boolean =>
@@ -94,6 +109,10 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
   const actions = deckActions(sort);
   /** How Skip and Later are shown on this device: swiped (and the Later button), in the card's "…", or as two buttons. */
   const swipes = sort.show === 'swipe';
+  const coarse = useSyncExternalStore(subscribeCoarse, isCoarse, () => true);
+  /** Skip is a button in mode Buttons, and with a mouse in mode Swipe (a card cannot be swiped there); the arrow keys stand in its title. */
+  const wide = useSyncExternalStore(subscribeWide, isWide, () => true);
+  const skipButton = sort.show === 'buttons' || (swipes && !coarse);
   const laterPick = useRef<NonNullable<AskDeckSeam['laterAt']>>(() => undefined);
   const [opened, setOpened] = useState(() => openDeck(start));
   /** Items passed: skipped, put off, or answered (the deck does not come back to them unless Undo says so). */
@@ -156,7 +175,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
   const later = arrivals(opened, rows);
   const typed = rows.filter(isTyped).length;
   const stay = rows.filter(row => skipped.has(row.id)).length;
-  const endTitle = stay === 0 ? 'All sorted' : 'That was the last one.';
+  const endTitle = stay === 0 ? 'All sorted.' : 'That was the last one.';
   const focusNext = useRef<HTMLDivElement | null>(null);
   const surface = useRef<HTMLElement | null>(null);
 
@@ -174,12 +193,12 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
       facts: setFact,
       laterAt: (seen, at) => laterPick.current(seen, at),
       onSending: id => !freshNow.current && take(id, 'answer'),
-      onSent: (id, label) => {
+      onSent: (id, sent) => {
         if (lockNow.current?.item !== id || lockNow.current.act !== 'answer') return;
         pass(id, true);
         setUnsure(null);
         setNotice(null);
-        setBar({ kind: 'sent', text: sentLine(label) });
+        setBar({ kind: 'sent', text: sentLine(sent) });
         free();
       },
       onRefused: id => {
@@ -197,6 +216,19 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
 
   /** The one fact of the card on screen: an id never pairs with another item's version or Later. */
   const shown = fact !== null && fact.id === current ? fact : null;
+  const canLater = shown !== null && shown.later !== null;
+  /** What a side does on THIS card: a Later this card cannot take is not named; arrow keys only work with a wide window and the swipe mode. */
+  const sideOf = (act: DeckSide): DeckSide => (act === 'later' && !canLater ? 'nothing' : act);
+  /** The one quiet line, on the first card of an opened deck, that says a finger can swipe. */
+  const hint = swipeHint(sideOf(actions.left), sideOf(actions.right));
+  const arrowOf = (act: 'skip' | 'later'): string =>
+    !swipes || !wide
+      ? ''
+      : actions.left === act && sideOf(act) === act
+        ? ' (Left arrow)'
+        : actions.right === act && sideOf(act) === act
+          ? ' (Right arrow)'
+          : '';
   const shownNow = useRef(shown);
   shownNow.current = shown;
 
@@ -274,7 +306,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
             pass(shown.id, false);
             setBar(null);
           },
-          failure => setNotice(failure ?? NOT_SURE),
+          failure => setNotice(failure === undefined ? NOT_SURE : `Could not undo: ${failure}`),
         );
 
   /** Change is exactly one new snooze (the item is already put off): the old time stands until the machine takes the new one. */
@@ -326,7 +358,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
     >
       <header className="fy-deck__bar">
         <p className="fy-deck__count" data-deck-count="" role="status">
-          {current === undefined ? endTitle : `${position} of ${opened.length}`}
+          {current === undefined ? null : `${position} of ${opened.length}`}
         </p>
         <Button
           aria-label={`Back to ${place}`}
@@ -338,8 +370,15 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
         >
           <X aria-hidden="true" size={20} />
         </Button>
-        {current === undefined || sort.show !== 'buttons' ? null : (
-          <Button data-deck-skip-button="" disabled={busy} onClick={skip} size="sm" type="button" variant="quiet">
+        {current === undefined || !skipButton ? null : (
+          <Button
+            data-deck-skip-button=""
+            disabled={busy}
+            onClick={skip}
+            title={`Skip${arrowOf('skip')}`}
+            type="button"
+            variant="outline"
+          >
             Skip
           </Button>
         )}
@@ -348,14 +387,19 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
             data-deck-later-button=""
             disabled={busy}
             onClick={() => doLater({ id: shown.id, version: shown.version })}
-            size="sm"
+            title={`Later${arrowOf('later')}`}
             type="button"
-            variant="quiet"
+            variant="outline"
           >
             Later
           </Button>
         )}
       </header>
+      {current === undefined || shown === null || position !== 1 || !swipes || !coarse || hint === null ? null : (
+        <p className="fy-deck__hint" data-deck-hint="">
+          {hint}
+        </p>
+      )}
       {bar === null ? null : bar.kind === 'sent' ? (
         <p className="fy-deck__bar-note" data-deck-sent="" role="status">
           {bar.text}
@@ -366,21 +410,19 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
             <span>Back at {backAt(bar.at, new Date())}</span>
             <Button
               data-deck-change=""
-              disabled={busy}
+              disabled={busy || fresh}
               onClick={() => setBar({ ...bar, changing: !bar.changing })}
-              size="sm"
               type="button"
-              variant="quiet"
+              variant="outline"
             >
               Change
             </Button>
             <Button
               data-deck-undo-button=""
-              disabled={busy}
+              disabled={busy || fresh}
               onClick={() => undo(bar)}
-              size="sm"
               type="button"
-              variant="quiet"
+              variant="outline"
             >
               Undo
             </Button>
@@ -401,11 +443,11 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
               {stay} stay{stay === 1 ? 's' : ''} open.
             </p>
           )}
-          <p>
-            {later.length === 0
-              ? 'Nothing else is open.'
-              : `${later.length} new ${later.length === 1 ? 'item' : 'items'} came in while you sorted.`}
-          </p>
+          {/* One heading and one line: what stays, or that nothing is open; a further line only when new items came meanwhile. */}
+          {stay === 0 && later.length === 0 && typed === 0 ? <p>Nothing is open.</p> : null}
+          {later.length === 0 ? null : (
+            <p>{`${later.length} new ${later.length === 1 ? 'item' : 'items'} came in while you sorted.`}</p>
+          )}
           {typed === 0 ? null : (
             <p data-deck-typed="">
               {typed === 1 ? '1 item wants a typed value.' : `${typed} items want a typed value.`}{' '}
@@ -432,7 +474,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
         </div>
       ) : (
         <SwipeCard
-          canRight={actions.right !== 'later' || shown?.later != null}
+          canRight={actions.right !== 'later' || canLater}
           capture={() =>
             shownNow.current === null || shownNow.current.version === ''
               ? null
@@ -443,7 +485,11 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
           onCommit={act}
           onRefuse={() => setNotice(ONLY_SKIP)}
           reduced={reduced}
-          says={{ left: STAMP[actions.left], right: STAMP[actions.right] }}
+          says={(direction, at) =>
+            actions[direction] === 'later' && !canLater
+              ? 'Only Skip here'
+              : stampOf(actions[direction], actions.laterAt(at))
+          }
         >
           <Still focus={focusNext} still={busy || fresh}>
             <AskPage

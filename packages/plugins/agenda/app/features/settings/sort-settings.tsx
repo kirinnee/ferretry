@@ -33,14 +33,20 @@ function Choice<T>({
   value,
   options,
   onPick,
+  grid = false,
 }: {
+  /** Two by two: four options never leave one alone on a second row. */
+  readonly grid?: boolean;
   readonly name: string;
   readonly value: string;
   readonly options: readonly { readonly key: string; readonly label: string; readonly value: T }[];
   readonly onPick: (next: T) => void;
 }) {
   return (
-    <fieldset aria-label={name} className="m-0 flex min-w-0 flex-wrap gap-2 border-0 p-0">
+    <fieldset
+      aria-label={name}
+      className={cn('m-0 min-w-0 gap-2 border-0 p-0', grid ? 'grid grid-cols-2' : 'flex flex-wrap')}
+    >
       {options.map(option => {
         const on = option.key === value;
         return (
@@ -94,7 +100,9 @@ export function SortSettingsView({ preferences, onChange }: SortSettingsViewProp
       </div>
       <div className="flex flex-col gap-2 border-b border-border-soft pb-4">
         <span className="text-ui text-fg">Later means</span>
+        <p className="m-0 text-ui leading-base text-muted">When the clock and a Later swipe bring it back.</p>
         <Choice
+          grid
           name="Later means"
           value={laterKey(later)}
           options={LATER_CHOICES}

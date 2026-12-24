@@ -187,6 +187,8 @@
   padding-block: var(--gap-sm);
   overflow-wrap: anywhere;
   white-space: normal;
+  /* One line of sight: the words of every answer start at the top, whether or not it wears the "My pick" badge. */
+  align-items: flex-start;
 }
 .fy-ask-page__answers[data-listed] .fy-ask-choice {
   flex: none;
@@ -214,6 +216,11 @@
   font-weight: var(--weight-strong);
 }
 .fy-ask-choice__detail {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-normal, 400);
+}
+.fy-ask-choice__why {
   color: var(--muted);
   font-size: var(--text-sm);
   font-weight: var(--weight-normal, 400);
