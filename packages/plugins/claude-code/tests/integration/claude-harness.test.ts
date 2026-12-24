@@ -1765,6 +1765,22 @@ describe('ClaudeHarness', () => {
         expect(await harness.transcript.newerConversations!(FERRET, NEVER)).toEqual([]);
       });
 
+      test('throws, never answers "nothing newer", when the look cannot be made (no home record, a torn one, no folder)', async () => {
+        const { harness, writeHome } = build();
+        // No home record yet.
+        await expect(harness.transcript.newerConversations!(FERRET, LONG_AGO)).rejects.toThrow();
+        await harness.start(spec(), runner({}), { names: [] } as never);
+        // The conversation folder does not exist (nothing was ever written there).
+        await expect(harness.transcript.newerConversations!(FERRET, LONG_AGO)).rejects.toThrow();
+        await writeHome('projects/-work/conv-1.jsonl', user('u1', OLD_AT, 'BOUND'));
+        expect(await harness.transcript.newerConversations!(FERRET, LONG_AGO)).toEqual([]);
+        // The home record is torn.
+        await writeHome('conversation.json', '{"format":1,"id":');
+        await expect(harness.transcript.newerConversations!(FERRET, LONG_AGO)).rejects.toThrow();
+        // An instant that is not a time cannot be looked from.
+        await expect(harness.transcript.newerConversations!(FERRET, 'soon' as Instant)).rejects.toThrow();
+      });
+
       test('does not count a conversation another ferret of this machine holds, and counts one nobody is known to hold', async () => {
         const { harness, roots, writeHome } = build();
         await harness.start(spec(), runner({}), { names: [] } as never);

@@ -139,32 +139,36 @@ async function heldByOthers(core: ClaudeCore, ferret: FerretId): Promise<Readonl
 
 /**
  * The conversations in this ferret's own conversation folder, other than the one it is bound to, written since `since` and held
- * by no other ferret: after a `/clear` Claude writes the new conversation THERE, and the bound file never shows a message sent
- * after it. A doubt (no home record, no folder) is no answer.
+ * by no OTHER Claude ferret's home: after a `/clear` Claude writes the new conversation THERE, and the bound file never shows a
+ * message sent after it. ONE listing (names and times together; a thousand old files cost the same call). The homes of the other
+ * ferrets are read only when a newer file was found. A look that cannot be made THROWS (no home record, a folder that cannot be
+ * listed, a time that is not one): an empty answer is proof and a doubt is not.
+ *
+ * Any other ferret's home counts, running or not: a file an ENDED ferret's home still names (a `/resume` onto it) is left out
+ * as "held", which the caller reads as nothing newer. That is the known gap of this look; Ferrets alone knows who runs.
  */
 async function newerConversations(core: ClaudeCore, ferret: FerretId, since: Instant): Promise<readonly string[]> {
+  const from = Date.parse(since);
+  if (!Number.isFinite(from)) throw new Error('the instant to look from is not a time');
   const home = claudeHome(core, ferret);
   const named = await homeConversation(home);
-  if (named === undefined) return [];
+  if (named === undefined) throw new Error('the ferret’s home names no conversation, so no other can be looked for');
   const root = await projectsRoot(core, home);
   const relative = claudeTranscriptPath(named.cwd, named.id, named.project);
-  const folder = relative.slice(0, relative.lastIndexOf('/'));
-  const dir = root.resolve(folder);
-  if (!dir.ok) return [];
-  const names = await root.list(dir.value).catch(() => undefined);
-  if (names === undefined) return [];
-  const held = await heldByOthers(core, ferret);
-  const found: string[] = [];
-  for (const name of names) {
-    if (!name.endsWith('.jsonl')) continue;
-    const id = name.slice(0, -'.jsonl'.length);
-    if (!isConversationId(id) || id === named.id || held.has(id)) continue;
-    const file = root.resolve(`${folder}/${name}`);
-    if (!file.ok) continue;
-    const stat = await root.stat(file.value);
-    if (stat?.kind === 'file' && Date.parse(stat.modified) >= Date.parse(since)) found.push(id);
+  const dir = root.resolve(relative.slice(0, relative.lastIndexOf('/')));
+  if (!dir.ok) throw new Error('the conversation folder is not inside the ferret’s project folder');
+  const newer: string[] = [];
+  for (const entry of await root.entries(dir.value, { strict: true })) {
+    if (!entry.name.endsWith('.jsonl') || entry.kind !== 'file') continue;
+    const id = entry.name.slice(0, -'.jsonl'.length);
+    if (!isConversationId(id) || id === named.id) continue;
+    const at = Date.parse(entry.modified);
+    if (!Number.isFinite(at)) throw new Error('the time of a conversation file cannot be read');
+    if (at >= from) newer.push(id);
   }
-  return found.sort();
+  if (newer.length === 0) return [];
+  const held = await heldByOthers(core, ferret);
+  return newer.filter(id => !held.has(id)).sort();
 }
 
 export async function resolveTranscriptFile(

@@ -765,6 +765,16 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     return nudge > now ? Math.max(nudge, now + this.settings.firstCheckMs) : now + this.settings.deferredNudgeMs;
   }
 
+  /** Whether the harness may have gone on in another conversation since this send (a doubt, or a look that fails, counts). */
+  private async movedOn(id: SessionId, record: SendRecord): Promise<boolean> {
+    const ask = this.ports.evidence.movedOn;
+    if (ask === undefined) return false;
+    return await ask.call(this.ports.evidence, id, record.acceptedAt).then(
+      moved => moved,
+      () => true,
+    );
+  }
+
   /**
    * A send's deadline passed without proof. Decides, from everything readable, whether it is still
    * held somewhere, proven absent (re-attempt, or `timed_out` after the last attempt), or unprovable.
@@ -824,6 +834,11 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     // it again is the duplicate in the receiver's chat. Waiting is safe — the transcript can still prove
     // it, and the hold ceiling still ends it as unconfirmed rather than as lost.
     if (turnStartedAfter(record, target)) return await this.holdOff(id, record, now);
+    // Not in the transcript, not in the harness's queue, not on screen, and none of it held anywhere: only now may absence be said.
+    // The harness may have gone on in another conversation (`/clear`), whose file this evidence never reads, and then "not in the
+    // file" proves nothing: the message is NEVER typed again by itself, and never called failed. It is said as "may still have
+    // landed", with the person's send-again button (the same words as a transcript that could not be read).
+    if (await this.movedOn(id, record)) return await this.settle(id, record, 'unaccounted', 'transcript_unreadable');
     // PROVEN ABSENT: not in the transcript, not in the harness's queue, not on screen.
     const reason: SendUnaccountedReason = verdict?.released === true ? 'composer_discarded' : 'not_delivered';
     if ((record.attempt ?? 1) < attemptsAllowed(record, this.settings)) {

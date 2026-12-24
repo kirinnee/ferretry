@@ -22,38 +22,53 @@ const evidenceOver = (entries: readonly TranscriptEntry[] | Error, harness = 'cl
   return { evidence, reads };
 };
 
-describe('absence is not provable while another conversation of the ferret began after the send', () => {
-  const over = (newer: readonly string[] | Error) =>
-    new EntriesSendEvidence(async () => ({
+describe('whether the harness went on in another conversation (asked only when absence is about to be said)', () => {
+  const over = (newer: readonly string[] | Error | undefined) => {
+    const asked: string[] = [];
+    const evidence = new EntriesSendEvidence(async () => ({
       harness: 'claude',
       reader: {
         read: async () => [user('u1', 'FIXTURE the send', '2026-11-09T10:00:30.000Z')],
-        newerConversations: async () => {
-          if (newer instanceof Error) throw newer;
-          return newer;
-        },
+        ...(newer === undefined
+          ? {}
+          : {
+              newerConversations: async (since: Instant) => {
+                asked.push(since);
+                if (newer instanceof Error) throw newer;
+                return newer;
+              },
+            }),
       },
     }));
+    return { evidence, asked };
+  };
 
-  it('should read as not provable (unbound: restart re-binds, a second typing would double it) and still show what arrived', async () => {
-    const reading = await over(['conv-new']).read('f1', '2026-11-09T10:00:00.000Z');
+  it('should say yes when another conversation of the ferret began since the send, looking a minute before it', async () => {
+    const { evidence, asked } = over(['conv-new']);
 
-    should(reading.readable).be.false();
-    should(reading.unbound).be.true();
-    should(reading.inputs.map(input => input.text)).eql(['FIXTURE the send']);
+    should(await evidence.movedOn('f1', '2026-11-09T10:00:00.000Z')).be.true();
+    should(asked).eql(['2026-11-09T09:59:00.000Z']);
   });
 
-  it('should read as before when no other conversation began', async () => {
-    const reading = await over([]).read('f1', '2026-11-09T10:00:00.000Z');
+  it('should say no when none did, and no when the harness never moves by itself', async () => {
+    should(await over([]).evidence.movedOn('f1', '2026-11-09T10:00:00.000Z')).be.false();
+    should(await over(undefined).evidence.movedOn('f1', '2026-11-09T10:00:00.000Z')).be.false();
+  });
+
+  it('should say yes for every doubt: the look fails, the time is not a time, the ferret is not known', async () => {
+    should(await over(new Error('no folder')).evidence.movedOn('f1', '2026-11-09T10:00:00.000Z')).be.true();
+    should(await over([]).evidence.movedOn('f1', 'soon')).be.true();
+    should(await new EntriesSendEvidence(async () => undefined).movedOn('f1', '2026-11-09T10:00:00.000Z')).be.true();
+  });
+
+  it('should never ask at an ordinary look, which reads as before', async () => {
+    const { evidence, asked } = over(['conv-new']);
+
+    const reading = await evidence.read('f1', '2026-11-09T10:00:00.000Z');
 
     should(reading.readable).be.true();
     should(reading.unbound).be.undefined();
-  });
-
-  it('should read as not provable when the folder cannot be looked at (a doubt is never proof of absence)', async () => {
-    const reading = await over(new Error('no folder')).read('f1', '2026-11-09T10:00:00.000Z');
-
-    should(reading.readable).be.false();
+    should(asked).be.empty();
   });
 });
 

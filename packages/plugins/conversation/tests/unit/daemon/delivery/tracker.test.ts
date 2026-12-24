@@ -152,6 +152,9 @@ class World {
   readonly fellBack: string[] = [];
   readonly warned: Array<{ message: string; fields: Readonly<Record<string, unknown>> }> = [];
   readFails = false;
+  /** What the evidence answers when asked whether the harness went on in another conversation: no, yes, or the look fails. */
+  moved: boolean | 'fails' = false;
+  readonly movedAsked: string[] = [];
   readonly sinces: string[] = [];
   readonly timers = fixedClock(at(0));
   readOverride: ((index: number) => Promise<SendEvidenceReading>) | undefined;
@@ -222,6 +225,11 @@ class World {
             if (this.readOverride !== undefined) return await this.readOverride(this.sinces.length);
             if (this.readFails) throw new Error('transcript gone');
             return this.readings.shift() ?? this.reading;
+          },
+          movedOn: async (_id, since) => {
+            this.movedAsked.push(since);
+            if (this.moved === 'fails') throw new Error('the folder cannot be listed');
+            return this.moved;
           },
         },
         terminal: {
@@ -507,6 +515,45 @@ describe('a send past its deadline', () => {
     should(world.only).match({ fate: 'timed_out', unaccountedReason: 'not_delivered', retryable: true, attempt: 2 });
     should(world.events).eql(['control.send_timed_out']);
     should(world.notices).be.empty();
+  });
+
+  it('never types a send again, nor calls it failed, while the harness went on in another conversation (a /clear)', async () => {
+    const world = new World(record());
+    world.evidence(new ClaudeObservedInputObserver(), []);
+    world.moved = true;
+
+    await world.checkAt(60_000);
+
+    // The conversation read never shows what was said after the /clear: "not in it" is no proof. Said as "may still have
+    // landed" (the send-again button), and nothing was typed.
+    should(world.only).match({ fate: 'unaccounted', unaccountedReason: 'transcript_unreadable' });
+    should(world.retyped).be.empty();
+    should(world.movedAsked).have.length(1);
+  });
+
+  it('reads a look that cannot be made as the same doubt, not as "nothing newer"', async () => {
+    const world = new World(record());
+    world.evidence(new ClaudeObservedInputObserver(), []);
+    world.moved = 'fails';
+
+    await world.checkAt(60_000);
+
+    should(world.only).match({ fate: 'unaccounted', unaccountedReason: 'transcript_unreadable' });
+    should(world.retyped).be.empty();
+  });
+
+  it('keeps waiting while Claude holds the message, though another conversation began: the doubt replaces only "proven absent"', async () => {
+    const world = new World(record({ path: 'native-inline' }));
+    world.pane = pane({ activeWork: true, promptReady: false });
+    world.evidence(new ClaudeObservedInputObserver(), [claude.enqueue('ship it now please', 200)]);
+    world.moved = true;
+
+    await world.checkAt(61_000);
+
+    should(world.only).match({ fate: 'queued', attempt: 1, deadlineAt: at(121_000) });
+    should(world.retyped).be.empty();
+    // Asked only when absence is about to be said: never while the message is held.
+    should(world.movedAsked).be.empty();
   });
 
   it('names a Claude queue entry let go of without a user turn as discarded', async () => {

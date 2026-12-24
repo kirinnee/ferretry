@@ -63,17 +63,6 @@ export class EntriesSendEvidence implements SendEvidenceSource {
     if (reading === undefined) return { readable: false, inputs: [] };
     const { entries, covered } = reading;
     if (entries.length === 0) return { readable: false, unbound: true, inputs: [] };
-    // The harness may have gone on in ANOTHER conversation of this ferret after the send (`/clear`): the bound file then
-    // never shows it, and "not in the file" is no proof of absence. Said as "not sure", never typed a second time; what DID
-    // arrive in the bound file still counts. A look that cannot be made is a doubt, and a doubt is the same.
-    const newer = await (transcript.reader.newerConversations === undefined || !Number.isFinite(from)
-      ? Promise.resolve<readonly string[]>([])
-      : transcript.reader.newerConversations(instantFromEpochMs(from))
-    ).then(
-      ids => ids,
-      () => undefined,
-    );
-    const moved = newer === undefined || newer.length > 0;
     const recent = (entry: TranscriptEntry): boolean => !Number.isFinite(from) || Date.parse(entry.at) >= from;
     // A tool with no input observer: its user entries prove what ARRIVED (or every later message waits behind this one until
     // the deadline). What is not there proves nothing: how the tool records an input is not known, so it is never typed again.
@@ -86,6 +75,26 @@ export class EntriesSendEvidence implements SendEvidenceSource {
     const inputs = entries.flatMap((entry, ordinal) =>
       recent(entry) ? observedInputsOf(observer, entry, ordinal) : [],
     );
-    return moved ? { readable: false, unbound: true, inputs } : { readable: covered, inputs };
+    return { readable: covered, inputs };
+  }
+
+  /**
+   * Asked only when the tracker is about to say "proven absent": did the harness go on in ANOTHER conversation of this ferret
+   * since the send (`/clear`)? Then the conversation read above never shows the message. Every doubt answers `true`: the
+   * ferret is not known here, the time is not a time, or the look cannot be made. A harness that never moves by itself offers
+   * no such look, and nothing is doubted.
+   */
+  async movedOn(id: string, since: string): Promise<boolean> {
+    const transcript = await this.transcripts(id).catch(() => undefined);
+    if (transcript === undefined) return true;
+    const look = transcript.reader.newerConversations;
+    if (look === undefined) return false;
+    const from = Date.parse(since) - WINDOW_MARGIN_MS;
+    if (!Number.isFinite(from)) return true;
+    try {
+      return (await look.call(transcript.reader, instantFromEpochMs(from))).length > 0;
+    } catch {
+      return true;
+    }
   }
 }
