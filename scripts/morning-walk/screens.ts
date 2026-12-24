@@ -9990,10 +9990,12 @@ async function s96(rig: Rig, w: World): Promise<void> {
           'B4a',
           `after the press the card says: ${
             flat(
-              await ph.page
-                .locator('[role="alert"], [role="status"]')
-                .allInnerTexts()
-                .catch(() => []),
+              (
+                await ph.page
+                  .locator('[role="alert"], [role="status"]')
+                  .allInnerTexts()
+                  .catch(() => [])
+              ).join(' '),
             ).slice(0, 240) || '(no message)'
           }; Always allow still there: ${String((await always.count()) > 0)}`,
         );
