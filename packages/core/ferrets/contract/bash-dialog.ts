@@ -93,6 +93,9 @@ export function readBashDialog(above: readonly string[]): BashDialogReading {
     if (titles.length > 0) from = (titles[0] as number) + 1;
     return { sure: false, raw: trimEdges(rows.slice(from)) };
   };
+  // A carriage return INSIDE a row (not the one a row may end with) is dropped before the look, so a command could be drawn over
+  // itself and read as another: not sure. One at the very END of a row is only how a pane may end a line.
+  if (above.some(line => /\r(?!$)/u.test(line))) return unsure();
   if (rules.length !== 1 || titles.length !== 1) return unsure();
   const rule = rules[0] as number;
   const title = titles[0] as number;
@@ -245,9 +248,10 @@ const RULE_AT_EDGE = /^[─━]/u;
 export const mayBeCut = (command: string): boolean => command.length >= CUT_AT || command.endsWith('…');
 /**
  * Characters nobody sees, or that turn the text around them: control (C0, C1), format (bidi, zero width, byte order mark), line and
- * paragraph separators, every other character a font may leave out, and the spaces that are no space to a shell.
+ * paragraph separators, every other character a font may leave out, the spaces that are no space to a shell, and the braille blank
+ * (U+2800: a symbol that draws as an empty cell).
  */
-const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]|(?! )\p{Zs}/u;
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]|(?! )\p{Zs}/u;
 /** What is allowed of them: a tab is only a space, a line break is a row, and the two selectors only pick how an emoji is drawn. */
 const HARMLESS = /\t|\n|\uFE0E|\uFE0F/gu;
 /** Whether a text can look different on a card from what it is: such a command is never offered with Allow. */
