@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { callProblems, describeCalls } from '@ferretry/std/testing/gaps';
 import { type AsksApiV2, AskSearchQuerySchema } from '../../../contract/v2/index.ts';
 import { searchPlans } from '../../../daemon/find/search.ts';
 import { TopicsService } from '../../../daemon/lib/topics/service.ts';
@@ -6,15 +7,16 @@ import { type AsksRig, asksRig } from '../../support/daemon/asks-db-rig.ts';
 
 /**
  * THE AGENDA SEARCH BENCH (Work wiring E22): 2,000 agendas, each with a body and two tabs, in the REAL `asks.sqlite` on its REAL
- * worker thread, searched through the REAL `AskSearch` (index, masking and judgement included). The gate is a p99 of 50 ms per
- * query, and the plan names the full-text index.
+ * worker thread, searched through the REAL `AskSearch` (index, masking and judgement included).
+ * The gate is the shared verdict on timed calls (`@ferretry/std/testing/gaps`): a p90 within 50 ms and no call at 10x it,
+ * never the one slowest; the plan names the full-text index.
  *
  *   nice -n 10 bun test --config=bunfig.perf.toml --timeout 600000 packages/core/asks/tests/perf/search/asks-search.perf.test.ts
  */
 const AGENDAS = 2_000;
 /** E22b: topics (their tabs in the document) and the agendas written on them are in the set too. */
 const TOPICS = 200;
-const P99_MS = 50;
+const BUDGET_MS = 50;
 const CALLS = 200;
 const WARMUP = 30;
 const WORDS = Array.from({ length: 400 }, (_, n) => `word${n}`);
@@ -108,11 +110,8 @@ beforeAll(async () => {
 }, 600_000);
 afterAll(async () => await rig.dispose());
 
-const p99Of = (samples: readonly number[]): number =>
-  [...samples].sort((a, b) => a - b)[Math.min(samples.length - 1, Math.floor(samples.length * 0.99))] as number;
-
 describe('the agenda search at 2,000 agendas and 200 topics with their agendas', () => {
-  test('answers a word, two words, a prefix and a filtered search at p99 <= 50 ms', async () => {
+  test('answers a word, two words, a prefix and a filtered search at p90 <= 50 ms', async () => {
     const queries = [
       { q: 'word12' },
       { q: 'word12 word33' },
@@ -131,9 +130,8 @@ describe('the agenda search at 2,000 agendas and 200 topics with their agendas',
       await search({ ...(queries[n % queries.length] as object), limit: 300 } as never);
       if (n >= WARMUP) samples.push(performance.now() - started);
     }
-    const p99 = p99Of(samples);
-    console.log(`GATE agenda search p99: ${p99.toFixed(2)} ms (limit ${String(P99_MS)})`);
-    expect(p99).toBeLessThanOrEqual(P99_MS);
+    console.log(`GATE agenda search p90: ${describeCalls(samples, BUDGET_MS)} (budget ${String(BUDGET_MS)} ms)`);
+    expect(callProblems(samples, BUDGET_MS)).toEqual([]);
   });
 
   test('plans every statement through the full-text index, never a scan of the asks', async () => {

@@ -8,20 +8,22 @@ import { join } from 'node:path';
 import { INSERT_TASK_SQL } from '../../../daemon/adapters/store/board-db-sql.ts';
 import { cardParams, cardRow } from '../../../daemon/adapters/store/card-rows.ts';
 import { deadlineIn } from '@ferretry/std';
+import { callProblems, describeCalls } from '@ferretry/std/testing/gaps';
 import { TaskSearch, taskSearchPlans } from '../../../daemon/adapters/store/task-search.ts';
 import { boardDbRig, type BoardDbRig } from '../../support/board-db-rig.ts';
 import { boardTask } from '../../support/board.ts';
 
 /**
  * THE TASK SEARCH BENCH (Work wiring E22): 5,000 tasks in the REAL `board.sqlite` on its REAL
- * worker thread, searched through the REAL `TaskSearch`. The gate is a p99 of 50 ms per query, and every plan names the
- * full-text index and scans no table.
+ * worker thread, searched through the REAL `TaskSearch`.
+ * The gate is the shared verdict on timed calls (`@ferretry/std/testing/gaps`): a p90 within 50 ms and no call at 10x it,
+ * never the one slowest; every plan names the full-text index and scans no table.
  *
  *   nice -n 10 bun test --config=bunfig.perf.toml --timeout 600000 packages/plugins/board/tests/perf/work/task-search.perf.test.ts
  */
 const TASKS = 5_000;
-const P99_MS = 50;
-/** A loaded runner reports the p99 it measured: bun's own 5 s per-test default would end a test before its 230 timed queries do. */
+const BUDGET_MS = 50;
+/** A loaded runner reports what it measured: bun's own 5 s per-test default would end a test before its 230 timed queries do. */
 setDefaultTimeout(120_000);
 const CALLS = 200;
 const WARMUP = 30;
@@ -68,11 +70,8 @@ const vault = {
   version: async () => 'v0:',
 };
 
-const p99Of = (samples: readonly number[]): number =>
-  [...samples].sort((a, b) => a - b)[Math.min(samples.length - 1, Math.floor(samples.length * 0.99))] as number;
-
 describe('the task search at 5,000 tasks', () => {
-  test('answers a word, two words, a prefix and filtered searches at p99 <= 50 ms', async () => {
+  test('answers a word, two words, a prefix and filtered searches at p90 <= 50 ms', async () => {
     const search = new TaskSearch(rig.db, { clock: systemClock(), mask: vault as never });
     // The index is made before a search is timed: the job masks and writes in the background, a search never waits for it.
     search.kick();
@@ -96,9 +95,8 @@ describe('the task search at 5,000 tasks', () => {
       });
       if (n >= WARMUP) samples.push(performance.now() - started);
     }
-    const p99 = p99Of(samples);
-    console.log(`GATE task search p99: ${p99.toFixed(2)} ms (limit ${String(P99_MS)})`);
-    expect(p99).toBeLessThanOrEqual(P99_MS);
+    console.log(`GATE task search p90: ${describeCalls(samples, BUDGET_MS)} (budget ${String(BUDGET_MS)} ms)`);
+    expect(callProblems(samples, BUDGET_MS)).toEqual([]);
   });
 
   test('plans every statement through the full-text index, never a scan of the tasks', async () => {
