@@ -29,7 +29,7 @@ const test = testAnywhere.skipIf(process.platform !== 'linux');
 const SCRIPT = join(import.meta.dir, '..', 'nix-update.sh');
 const BASH = Bun.which('bash') ?? '/bin/bash';
 const REAL_TOOLS =
-  'awk basename cat cmp cut date df dirname du find flock grep ln mkdir mktemp mountpoint mv readlink rm sed sort sync tail touch tty uname'.split(
+  'awk basename cat cmp cut date df dirname du find flock grep ln mkdir mktemp mountpoint mv readlink rm sed sort tail touch tty uname'.split(
     ' ',
   );
 
@@ -121,6 +121,8 @@ const machine = (made: Machine = {}) => {
   );
   stub('tar', `exec '${Bun.which('tar') ?? '/usr/bin/tar'}' "$@"`);
   stub('sleep', ':');
+  // The real one waits until the whole disk is written, whoever filled it: seconds on a busy server.
+  stub('sync', ':');
   stub(
     'tmux',
     `[ -e '${root}/ferrets' ] || exit 1
