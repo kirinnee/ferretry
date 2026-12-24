@@ -68,20 +68,24 @@ describe('decisionApi in warden.yaml', () => {
 
 describe('what loosens', () => {
   test('turning it on, another address or model, a lower handoff and more asks are each held', () => {
-    expect(decisionApiLoosens(undefined, named)).toEqual(['the decision API may spend the Jev key']);
+    expect(decisionApiLoosens(undefined, named)).toEqual([
+      'The Warden and Work may spend the Jev key on yes/no questions',
+    ]);
     expect(decisionApiLoosens({}, { enabled: false })).toEqual([]);
     expect(decisionApiLoosens(named, { ...named, endpoint: 'https://example.test/a' })).toEqual([
-      'the decision API is aimed at another address',
+      'Decisions are sent to another address: https://example.test/a',
     ]);
-    expect(decisionApiLoosens(named, { ...named, model: 'other' })).toEqual(['the decision API asks another model']);
+    expect(decisionApiLoosens(named, { ...named, model: 'other' })).toEqual([
+      'Decisions ask another model: other (was jev-latest)',
+    ]);
     expect(decisionApiLoosens(named, { ...named, cheapModel: 'small' })).toEqual([
-      'the decision API asks another model',
+      'Decisions ask another model: jev-latest, and small for the easy ones (was jev-latest)',
     ]);
     expect(decisionApiLoosens({ ...named, handoffConfidence: 0.9 }, { ...named, handoffConfidence: 0.85 })).toEqual([
-      'the decision API answers at a lower confidence',
+      'Decisions are answered at 85% confidence (was 90%)',
     ]);
     expect(decisionApiLoosens(named, { ...named, callsPerHour: 61 })).toEqual([
-      'more decision API asks an hour are allowed',
+      'Up to 61 decision asks an hour are allowed (was 60)',
     ]);
   });
 
@@ -94,7 +98,9 @@ describe('what loosens', () => {
   });
 
   test('the warden’s own loosening list carries them', () => {
-    expect(wardenLoosens({}, { decisionApi: named })).toContain('the decision API may spend the Jev key');
+    expect(wardenLoosens({}, { decisionApi: named })).toContain(
+      'The Warden and Work may spend the Jev key on yes/no questions',
+    );
     expect(wardenLoosens({ decisionApi: named }, { decisionApi: named })).toEqual([]);
   });
 });

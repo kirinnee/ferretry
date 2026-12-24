@@ -33,7 +33,9 @@ describe('warden wire schemas', () => {
   });
   test('moves ON by default is no loosening, but turning an explicit false back on is held', () => {
     expect(wardenLoosens({}, { autoMove: { when: ['rate_limited'] } })).toEqual([]);
-    expect(wardenLoosens({ autoMove: { enabled: false } }, {})).toEqual(['the warden may move ferrets between logins']);
+    expect(wardenLoosens({ autoMove: { enabled: false } }, {})).toEqual([
+      'The Warden may move a ferret to another login: by itself between logins you marked "Allow automatic moves", otherwise it asks you',
+    ]);
   });
   test('budget_exceeded is not offered by default, still reads from a file, never holds an edit, and is called "not active yet"', () => {
     expect(DEFAULT_WARDEN_CONFIG.autoMove.when).toEqual(['rate_limited', 'login_ended']);
@@ -89,16 +91,20 @@ describe('warden wire schemas', () => {
 
 describe('warden loosening (§7.2)', () => {
   test('switching a layer on, letting it stop alone or raising a cap loosens', () => {
-    expect(wardenLoosens(undefined, { layers: { jev: true } })).toEqual(['jev triage is switched on']);
-    expect(wardenLoosens(undefined, { mayActAlone: { stop: true } })).toEqual(['the warden may stop alone']);
+    expect(wardenLoosens(undefined, { layers: { jev: true } })).toEqual([
+      'Jev may look first at each ferret that looks stuck',
+    ]);
+    expect(wardenLoosens(undefined, { mayActAlone: { stop: true } })).toEqual([
+      'The Warden may stop a ferret by itself',
+    ]);
     // The ladder's stop is ON by default, so only turning it back on from off is a loosening.
     expect(wardenLoosens({}, { mayActAlone: { kill: true } })).toEqual([]);
     expect(wardenLoosens({ mayActAlone: { kill: false } }, { mayActAlone: { kill: true } })).toEqual([
-      'the warden may kill alone',
+      'The Warden may stop, without asking, a ferret that is stuck, or finished and silent when asked',
     ]);
     expect(wardenLoosens({}, { mayActAlone: { kill: false } })).toEqual([]);
     expect(wardenLoosens(undefined, { caps: { investigationUsdPerDay: 5 } })).toEqual([
-      'the investigationUsdPerDay cap is raised',
+      'Investigations may cost $5.00 a day (was $2.00)',
     ]);
   });
   test('lowering a cap, switching off or an unchanged file does not loosen', () => {
@@ -116,50 +122,50 @@ describe('warden loosening (§7.2)', () => {
       'lowering the Jev price',
       {},
       { guard: { usdPerMillionInputTokens: 0.01 } },
-      ['the Jev price the cap counts with goes down from 0.042 to 0.01'],
+      ['The Jev cap counts $0.01 per million tokens read (was $0.042)'],
     ],
-    ['a shorter sweep', {}, { intervalMinutes: 1 }, ['the minutes between Warden sweeps goes down from 2 to 1']],
+    ['a shorter sweep', {}, { intervalMinutes: 1 }, ['The Warden checks every minute (was every 2 minutes)']],
     [
       'a shorter spawn gap',
       {},
       { minSpawnGapMinutes: 0 },
-      ['the minutes between two Warden investigations goes down from 15 to 0'],
+      ['Investigations may start with no wait between them (was 15 minutes)'],
     ],
     [
       'switching force-stop on while moves are on',
       moving({ enabled: true }),
       moving({ enabled: true, forceStopBackground: true }),
-      ["the Warden may now stop a ferret's own background jobs to move it"],
+      ["The Warden may stop a ferret's background jobs to move it (not built yet)"],
     ],
     [
       'adding a trigger',
       moving({ enabled: true, when: ['rate_limited'] }),
       moving({ enabled: true, when: ['rate_limited', 'login_ended'] }),
-      ['the Warden now also moves a ferret whose login ended'],
+      ['The Warden may also move a ferret whose login ended'],
     ],
     [
       'naming a new target',
       moving({ enabled: true, targets: ['claude-b'] }),
       moving({ enabled: true, targets: ['claude-b', 'glm-a'] }),
-      ['the Warden may now move ferrets onto glm-a'],
+      ['The Warden may move ferrets onto glm-a'],
     ],
     [
       'naming a login where any ready one was allowed',
       moving({ enabled: true }),
       moving({ enabled: true, targets: ['glm-a'] }),
-      ['the Warden may now move ferrets onto glm-a'],
+      ['The Warden may move ferrets onto glm-a'],
     ],
     [
       'going from a list to any ready login',
       moving({ enabled: true, targets: ['claude-b'] }),
       moving({ enabled: true, targets: [] }),
-      ['the Warden may now move ferrets onto any ready login of the same harness and provider'],
+      ['The Warden may move ferrets onto any ready login of the same harness and provider'],
     ],
     [
       'lowering the headroom floor',
       moving({ enabled: true }),
       moving({ enabled: true, minHeadroomPercent: 5 }),
-      ['the share a login must have left to be moved onto goes down from 20 to 5'],
+      ['A login needs only 5% left to be moved onto (was 20%)'],
     ],
   ];
   for (const [name, before, after, sentences] of TODAY)
@@ -198,15 +204,15 @@ describe('warden loosening (§7.2)', () => {
         moving({ enabled: true, forceStopBackground: true }),
       ),
     ).toEqual([
-      'the warden may move ferrets between logins',
-      "the Warden may now stop a ferret's own background jobs to move it",
+      'The Warden may move a ferret to another login: by itself between logins you marked "Allow automatic moves", otherwise it asks you',
+      "The Warden may stop a ferret's background jobs to move it (not built yet)",
     ]);
   });
 
   test('trusting older usage readings loosens; trusting fewer does not', () => {
     expect(DEFAULT_WARDEN_CONFIG.staleAfterMs).toBe(30_000);
     expect(wardenLoosens(undefined, { staleAfterMs: 300_000 })).toEqual([
-      'the age at which a usage reading counts as unknown goes up from 30000 to 300000 ms',
+      'A login’s usage reading counts as current for 300 seconds (was 30 seconds)',
     ]);
     expect(wardenLoosens({ staleAfterMs: 300_000 }, { staleAfterMs: 10_000 })).toEqual([]);
     expect(wardenLoosens(undefined, { staleAfterMs: 30_000 })).toEqual([]);
@@ -222,7 +228,7 @@ describe('warden loosening (§7.2)', () => {
 
   test('adding a login to the failover list loosens', () => {
     expect(wardenLoosens(undefined, { accounts: [{ agent: 'a' }] })).toEqual([
-      'a login is added to the warden’s failover list',
+      'Investigations may also run on the login a',
     ]);
   });
 });

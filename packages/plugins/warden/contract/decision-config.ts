@@ -9,6 +9,7 @@
  * Every key is optional: what the file leaves out is the default's ({@link effectiveDecisionApi}).
  */
 import { z } from 'zod';
+import { asksWords, percent } from './held-words.ts';
 
 /** The providers the block can name. One today; the wire is Jev's (System One). */
 export const DECISION_API_PROVIDERS = ['jev'] as const;
@@ -71,6 +72,12 @@ export const effectiveDecisionApi = (file: DecisionApiFile | undefined, jevKeyNa
   callsPerHour: file?.callsPerHour ?? DEFAULT_DECISION_CALLS_PER_HOUR,
 });
 
+/** The model a decision asks, and the cheaper one it asks first when there is one. */
+const modelWords = (settings: DecisionApiSettings): string =>
+  settings.cheapModel === undefined
+    ? settings.model
+    : `${settings.model}, and ${settings.cheapModel} for the easy ones`;
+
 /**
  * Which edits of `decisionApi` LOOSEN what the warden may spend or send (held for the owner, like every loosening of
  * `warden.yaml`). Turning the port on, aiming it elsewhere, asking another model, answering at a lower confidence and allowing more
@@ -84,10 +91,15 @@ export function decisionApiLoosens(
   const was = effectiveDecisionApi(before, true);
   const now = effectiveDecisionApi(after, true);
   const out: string[] = [];
-  if (!was.enabled && now.enabled) out.push('the decision API may spend the Jev key');
-  if (now.endpoint !== was.endpoint) out.push('the decision API is aimed at another address');
-  if (now.model !== was.model || now.cheapModel !== was.cheapModel) out.push('the decision API asks another model');
-  if (now.handoffConfidence < was.handoffConfidence) out.push('the decision API answers at a lower confidence');
-  if (now.callsPerHour > was.callsPerHour) out.push('more decision API asks an hour are allowed');
+  if (!was.enabled && now.enabled) out.push('The Warden and Work may spend the Jev key on yes/no questions');
+  if (now.endpoint !== was.endpoint) out.push(`Decisions are sent to another address: ${now.endpoint}`);
+  if (now.model !== was.model || now.cheapModel !== was.cheapModel)
+    out.push(`Decisions ask another model: ${modelWords(now)} (was ${modelWords(was)})`);
+  if (now.handoffConfidence < was.handoffConfidence)
+    out.push(
+      `Decisions are answered at ${percent(now.handoffConfidence)} confidence (was ${percent(was.handoffConfidence)})`,
+    );
+  if (now.callsPerHour > was.callsPerHour)
+    out.push(`Up to ${asksWords(now.callsPerHour)} an hour are allowed (was ${String(was.callsPerHour)})`);
   return out;
 }
