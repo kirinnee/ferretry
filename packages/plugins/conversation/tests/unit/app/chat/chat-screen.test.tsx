@@ -15,7 +15,7 @@ import { useContext } from 'react';
 import type { DeviceSync, ObjectView } from '@ferretry/app';
 import { ChatScreen } from '../../../../app/chat/chat-screen.tsx';
 import { ConversationClientProvider } from '../../../../app/client.ts';
-import { GONE_RETRY_MS } from '../../../../app/chat/use-conversation-log.ts';
+import { askWhileGone, GONE_RETRIES_MS } from '../../../../app/chat/use-conversation-log.ts';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { QueueChanged } from '@ferretry/core-mailbox/contract';
 import { TurnPanel } from '../../../../app/toolbar/turn-panel.tsx';
@@ -196,12 +196,14 @@ describe('the chat screen', () => {
   });
 
   test('a running ferret whose log cannot be read says so instead of an empty conversation, and asks again', async () => {
-    const real = globalThis.setInterval;
+    const real = globalThis.setTimeout;
     const asks: (() => void)[] = [];
-    const spy = spyOn(globalThis, 'setInterval').mockImplementation(((tick: () => void, ms?: number) => {
-      if (ms === GONE_RETRY_MS) asks.push(tick);
-      return real(tick, ms);
-    }) as typeof setInterval);
+    const spy = spyOn(globalThis, 'setTimeout').mockImplementation(((tick: () => void, ms?: number) => {
+      // Held here and run by hand below, never by the clock too.
+      if (ms !== GONE_RETRIES_MS[0]) return real(tick, ms);
+      asks.push(tick);
+      return real(() => undefined, 0);
+    }) as typeof setTimeout);
     try {
       const view = await open(
         daemon(() => '', true),
@@ -214,10 +216,49 @@ describe('the chat screen', () => {
       );
       expect(view.container.textContent).not.toContain('Beginning of the conversation');
       const before = follows.length;
-      asks.at(-1)?.();
-      expect(follows.slice(before)).toEqual(['conversation:shared']);
+      for (const ask of asks.splice(0)) ask();
+      expect(follows.slice(before)).toContain('conversation:shared');
     } finally {
       spy.mockRestore();
+    }
+  });
+
+  test('a log that is gone is asked for soon, then ever later, and no more once the chat has it or leaves', () => {
+    const waits: (number | undefined)[] = [];
+    let due: (() => void) | undefined;
+    let asked = 0;
+    const spies = [
+      spyOn(globalThis, 'setTimeout').mockImplementation(((tick: () => void, ms?: number) => {
+        waits.push(ms);
+        due = tick;
+        return 7;
+      }) as unknown as typeof setTimeout),
+      spyOn(globalThis, 'clearTimeout').mockImplementation((() => {
+        due = undefined;
+      }) as typeof clearTimeout),
+    ];
+    try {
+      const stop = askWhileGone(() => {
+        asked += 1;
+      });
+      for (let turn = 0; turn < 6; turn += 1) due?.();
+      expect(asked).toBe(6);
+      expect(waits).toEqual([300, 1_000, 2_000, 4_000, 8_000, 15_000, 15_000]);
+      stop();
+      expect(due).toBeUndefined();
+
+      // The answer can come while it asks: then that question was the last.
+      const once = askWhileGone(() => {
+        asked += 1;
+        once();
+      });
+      const first = due;
+      first?.();
+      expect(due).toBeUndefined();
+      first?.();
+      expect(asked).toBe(7);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
     }
   });
 
