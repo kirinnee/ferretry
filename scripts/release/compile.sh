@@ -93,10 +93,10 @@ mkdir -p "${OUTDIR}"
 # here: a release-only define was why Nix and GoReleaser could produce different reachability.
 #
 # The hosted APP's origin is the one build-time choice that may differ: `scripts/ci/hosted-app-origin.sh` (the
-# switch is FY_HOSTED_APP_ORIGIN) prints its defines, and prints NOTHING for the production app, so an ordinary
-# release compiles exactly as before. The 5.0 preview sets it to build a daemon that links to its own app.
+# switch is FY_HOSTED_APP_ORIGIN) prints its defines: the origin and the release key ALWAYS (Ferretry 5's one app by default), and the
+# test switch only for the preview's own compile (the caller sets it). A try app names its own origin to build a daemon that links to its own app.
 # Captured FIRST: a failure inside a process substitution is ignored even under `set -e`, so the loop would just get
-# no lines and compile a daemon with the production origin and key, silently. As an assignment, a failure stops here.
+# no lines and compile a daemon with the wrong origin and key, silently. As an assignment, a failure stops here.
 hosted_app_defines=()
 hosted_app_output="$(./scripts/ci/hosted-app-origin.sh --defines)"
 while IFS= read -r define; do

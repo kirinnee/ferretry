@@ -66,7 +66,7 @@ const listFiles = async (directory: string): Promise<string[]> => {
 /**
  * Which hosted app this build belongs to is decided in ONE place, `scripts/ci/hosted-app-origin.sh`: it names the
  * release public key (and the next-key file) to compile in, from the same `FY_HOSTED_APP_ORIGIN` switch that sets the
- * app's and the daemon's origin. Ordinary builds get `release-signing-key.pub`.
+ * app's and the daemon's origin. Ordinary builds, the preview's included, get `release-signing-key.pub`.
  */
 const hostedApp = (flag: '--key-file' | '--next-key-file'): string => {
   const result = spawnSync(join(repositoryRoot, 'scripts/ci/hosted-app-origin.sh'), [flag], { encoding: 'utf8' });

@@ -7,14 +7,17 @@
  *
  * A BUILD-TIME FACT, like the relay directory origin. `__FY_HOSTED_APP_ORIGIN__` is a build define that both the app
  * build (`packages/app/vite.config.ts`) and the daemon compile (`scripts/release/compile.sh`) set from one script,
- * `scripts/ci/hosted-app-origin.sh`. Nothing defines it by default, so every ordinary build, local run and test reads
- * {@link DEFAULT_HOSTED_APP_ORIGIN}; only a build that names another address (the 5.0 preview) reads that one.
+ * `scripts/ci/hosted-app-origin.sh`. A source run and a test define nothing and read
+ * {@link DEFAULT_HOSTED_APP_ORIGIN}; every compiled build is given the same address by the script, and only a try app reads another.
  */
 
-/** The production hosted app. The script reads this line, so it stays one `export const` with an https origin. */
-export const DEFAULT_HOSTED_APP_ORIGIN = 'https://ferretry.pages.dev';
+/**
+ * Ferretry 5's hosted app, and the one address a 5.x build carries: a passkey and each browser's device key belong to the address, so it
+ * stays. Version 4 keeps its own address for itself and no 5.x build names it. The script reads the next line, so it stays one `export const` with an https origin.
+ */
+export const DEFAULT_HOSTED_APP_ORIGIN = 'https://ferretry-v5.pages.dev';
 
-/** The build define; absent in an ordinary build, a test and a source run. */
+/** The build define; absent in a source run and a test. */
 declare const __FY_HOSTED_APP_ORIGIN__: string | undefined;
 
 /**

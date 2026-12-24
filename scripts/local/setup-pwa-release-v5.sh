@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # OWNER-RUN, ONCE, BEFORE THE FIRST `pwa-pages-v5.yaml` RUN: prepares the GitHub side of the 5.0 preview app
-# (https://ferretry-v5.pages.dev). The owner runs it; an agent never does.
+# (Ferretry 5's one hosted app address). The owner runs it; an agent never does.
 #
 #   scripts/local/setup-pwa-release-v5.sh [--dry-run] [--rules-only] [--repo <owner/name>] [--force]
 #
@@ -31,7 +31,7 @@ set -euo pipefail
 #      CLOUDFLARE_PAGES_V5_ACCOUNT_ID) that no repository-level secret has, so the deploy job can never run
 #      rebuild/5.0's wrangler holding production's account token. Make the token in the Cloudflare dashboard with
 #      ONLY "Account > Cloudflare Pages > Edit", limited to the one account; it is not production's token.
-#   4. Prints the PUBLIC key and the one next step: commit it as packages/app/release-signing-key.preview.pub on
+#   4. Prints the PUBLIC key and the one next step: commit it as packages/app/release-signing-key.pub on
 #      rebuild/5.0 (the build refuses without it, so the preview cannot ship unsigned or under the wrong key).
 #
 # It reads no credential file. `gh` finds its own login; this script never opens it.
@@ -180,5 +180,5 @@ fi
 # ─── 4. the public key and the next step ───────────────────────────────────────────────────────
 echo "📝 the preview's PUBLIC release key:"
 echo "${public_key}"
-echo "📝 NEXT STEP: save it as packages/app/release-signing-key.preview.pub on rebuild/5.0-after, commit and push."
-echo "   The first push of the rebuild/preview ref after that (the sweep kit's upgrade-v5 / reset-v5 does it) builds, signs and deploys https://ferretry-v5.pages.dev."
+echo "📝 NEXT STEP: save it as packages/app/release-signing-key.pub on rebuild/5.0-after, commit and push."
+echo "   The first push of the rebuild/preview ref after that (the sweep kit's upgrade-v5 / reset-v5 does it) builds, signs and deploys the hosted app (the default address in packages/core/kernel/contract/hosted-app.ts)."

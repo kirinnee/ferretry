@@ -409,8 +409,9 @@ The contract is [plugin-loading.md](plugin-loading.md); the summary for a reader
 ## The 5.0 preview app
 
 `rebuild/preview` (that one branch and no other) deploys its own app to its own Pages project,
-`ferretry-v5` (https://ferretry-v5.pages.dev), from `.github/workflows/pwa-pages-v5.yaml`, beside production and
-touching none of it:
+`ferretry-v5` (https://ferretry-v5.pages.dev), from `.github/workflows/pwa-pages-v5.yaml`. **This is Ferretry 5's one
+hosted app** (a passkey and each browser's device key belong to the address, so it stays); version 4 keeps
+`ferretry.pages.dev` for itself and no 5.x build names it. It touches none of version 4's project:
 
 - **The preview app follows the owner's slot, not every merge.** The app refuses a daemon whose plugin contracts differ
   ("Reload to get the new app"), so deploying on every merge to `rebuild/5.0` / `rebuild/5.0-after` broke the slot-8
@@ -475,15 +476,17 @@ touching none of it:
   (deploying), so the job that signs never holds the token and the job that deploys never holds the key. Both
   environments allow `rebuild/preview` and nothing else. `scripts/local/setup-pwa-release-v5.sh` creates them and the
   key; the owner runs it once, before the first run, and commits the printed public key as
-  `packages/app/release-signing-key.preview.pub` on the preview branches. An environment made for the old triggers
+  `packages/app/release-signing-key.pub`. An environment made for the old triggers
   (`rebuild/5.0`, `rebuild/5.0-after`) gains `rebuild/preview` (and drops the others) with
   `scripts/local/setup-pwa-release-v5.sh --rules-only`, which touches no secret. Until it does, a `rebuild/preview` run
   passes `gate` and `build`, and `sign` is rejected at the environment gate ("Branch `rebuild/preview` is not allowed to
   deploy to pwa-release-v5 due to environment protection rules"): nothing is signed or deployed and the run is red.
 - **One switch decides which app a build belongs to.** `FY_HOSTED_APP_ORIGIN` is read by `scripts/ci/hosted-app-origin.sh`
-  and nothing else. Unset, every build is production's, with `packages/app/release-signing-key.pub`. Set (the preview
-  workflow sets it), the script names the origin, the key file and the daemon's build defines, so the app's links, the
-  release key and a daemon compiled for the preview (`scripts/release/compile.sh`) agree. The origin itself is spelled in
+  and nothing else. Unset, every build is the default app's (the origin in `hosted-app.ts`), with
+  `packages/app/release-signing-key.pub`, and `--defines` ALWAYS prints the origin and the key, so no build depends on a define
+  being absent. Only a try app names another origin. The script names the origin, the key file and the daemon's build
+  defines, so the app's links, the release key and a daemon compiled for it (`scripts/release/compile.sh`, the Nix build) agree.
+  A test build is known by its switch (`FY_TRY_INSTANCE=1`), not by the address: the same address without it is a real build. The origin itself is spelled in
   one module, `packages/core/kernel/contract/hosted-app.ts`, and `scripts/validate/hosted-app-origin.sh` refuses a second
   literal.
 - **What keeps it from releasing, and where that stops.** `scripts/validate/release-guards.sh` holds the workflow files
@@ -539,8 +542,7 @@ gh workflow run pwa-pages-try.yaml --ref rebuild/5.0-after -f pr=<n>
   jobs take them from `resolve`, never from `build`. The release names **this run's number** and the **resolved merge
   commit** (`scripts/ci/check-pwa-release.sh --commit <merge sha>`, not the base's `GITHUB_SHA`), and the try key.
 - **One key per origin shape, and no fallback.** `scripts/ci/hosted-app-origin.sh` maps an origin to its key through an
-  explicit allowlist: production -> `release-signing-key.pub`, `https://ferretry-v5.pages.dev` ->
-  `release-signing-key.preview.pub`, `^https://try-pr-[1-9][0-9]{0,6}\.ferretry-try\.pages\.dev$` ->
+  explicit allowlist: the default origin -> `release-signing-key.pub`, `^https://try-pr-[1-9][0-9]{0,6}\.ferretry-try\.pages\.dev$` ->
   `release-signing-key.try.pub`. **Any other origin fails with a sentence** (it used to fall back to the preview key
   without a word). Building the merge ref means an older PR picks the mapping up once it is on the base.
 - **Never backwards, per branch.** The preview reads the project's _production_ deployment and requires ancestry; both

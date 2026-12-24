@@ -13,7 +13,7 @@ set -euo pipefail
 #      5.0 release candidate included, so none of them may be a test build.
 #   2. Nothing under `scripts/release/`, `.releaserc*`, `migration/`, `.goreleaser.yaml`, `Taskfile.yaml`, `flake.nix`, `package.json`,
 #      `Casks/` (Homebrew) or `tasks/` names it; and `nix/` names it ONLY in `nix/ferretry.nix`'s test block (`tryInstanceStep`, which
-#      is empty in every derivation but `-preview`): never in the real `-v5` build of the same app (`definesStep` is shared by both),
+#      is empty in every derivation but `-preview`): never in the real build of the same app (`definesStep` is shared by both),
 #      a release package, a module, or the deb/rpm/Homebrew routes.
 #   3. Under `scripts/ci/` only the one script that owns the define (and its test) names it.
 #   4. Under `packages/` only the kernel's `contract/try-instance.ts` (the reader) and tests name it; in particular not the app's build
@@ -42,16 +42,16 @@ mentions() {
 }
 
 # `scripts/validate/hosted-app-origin.sh` is left out of the search like this script: it only ASSERTS about the evaluated nix builds (`-preview` has the switch,
-# `-v5` has not) and sets nothing.
+# the real build has not) and sets nothing.
 
 # Whether every line of <root>/nix/ferretry.nix that names the switch sits inside its test block: from the line that opens
-# `tryInstanceStep = lib.optionalString testBuild ''` to the first line that closes it (`      '';`). Anywhere else (the shared
-# `definesStep` that the real `-v5` build runs too, a release derivation, a module, a helper) is refused.
+# `tryInstanceStep = lib.optionalString testInstance ''` to the first line that closes it (`      '';`). Anywhere else (the shared
+# `definesStep` that the real build runs too, a release derivation, a module, a helper) is refused.
 nix_only_in_preview_block() {
   local file="$1/${nix_file}"
   [[ -f ${file} ]] || return 0
   awk -v name="${name}" '
-    /tryInstanceStep = lib.optionalString testBuild '"''"'/ { inside = 1; next }
+    /tryInstanceStep = lib.optionalString testInstance '"''"'/ { inside = 1; next }
     inside && /^      '"''"';$/ { inside = 0; next }
     index($0, name) > 0 && !inside { bad = 1 }
     END { exit bad }
@@ -119,24 +119,24 @@ for violation in .github/workflows/release.yaml .github/workflows/cd.yaml .githu
 done
 clean "${scratch}/nix-in"
 mkdir -p "${scratch}/nix-in/nix"
-printf "  tryInstanceStep = lib.optionalString testBuild ''\n    export %s=1\n      '';\n" "${name}" >"${scratch}/nix-in/${nix_file}"
+printf "  tryInstanceStep = lib.optionalString testInstance ''\n    export %s=1\n      '';\n" "${name}" >"${scratch}/nix-in/${nix_file}"
 check "${scratch}/nix-in" >/dev/null 2>&1 || {
   echo "❌ self-test: the switch inside the nix test block was refused" >&2
   exit 1
 }
 clean "${scratch}/nix-out"
 mkdir -p "${scratch}/nix-out/nix"
-printf "  tryInstanceStep = lib.optionalString testBuild ''\n    export %s=1\n      '';\n  release = ''\n    export %s=1\n  '';\n" "${name}" "${name}" >"${scratch}/nix-out/${nix_file}"
+printf "  tryInstanceStep = lib.optionalString testInstance ''\n    export %s=1\n      '';\n  release = ''\n    export %s=1\n  '';\n" "${name}" "${name}" >"${scratch}/nix-out/${nix_file}"
 if check "${scratch}/nix-out" >/dev/null 2>&1; then
   echo "❌ self-test: the switch outside the nix test block was not caught" >&2
   exit 1
 fi
-# The real -v5 build runs `definesStep` too: the switch written into it (the block both builds share) is the one mistake that makes the real build a test build.
+# The real build runs `definesStep` too: the switch written into it is the one mistake that makes the real build a test build.
 clean "${scratch}/nix-v5"
 mkdir -p "${scratch}/nix-v5/nix"
-printf "  tryInstanceStep = lib.optionalString testBuild ''\n    export %s=1\n      '';\n  definesStep = lib.optionalString named ''\n    export %s=1\n      '';\n" "${name}" "${name}" >"${scratch}/nix-v5/${nix_file}"
+printf "  tryInstanceStep = lib.optionalString testInstance ''\n    export %s=1\n      '';\n  definesStep = ''\n    export %s=1\n      '';\n" "${name}" "${name}" >"${scratch}/nix-v5/${nix_file}"
 if check "${scratch}/nix-v5" >/dev/null 2>&1; then
-  echo "❌ self-test: the switch inside definesStep (which the real -v5 build also runs) was not caught" >&2
+  echo "❌ self-test: the switch inside definesStep (which the real build also runs) was not caught" >&2
   exit 1
 fi
 check "${repository}"

@@ -1,7 +1,7 @@
 name: Deploy 5.0 preview PWA to Pages
 
 # THE 5.0 PREVIEW. Builds, signs and deploys the app from ONE dedicated ref, `rebuild/preview` (and no other), to its own
-# Cloudflare Pages project (`ferretry-v5`, https://ferretry-v5.pages.dev), beside production. Nothing here touches
+# Cloudflare Pages project (`ferretry-v5`, the address in packages/core/kernel/contract/hosted-app.ts), beside production. Nothing here touches
 # production: another workflow file (so its own run counter), another signing key and environment, another Pages
 # project. It is a copy of pwa-pages.yaml's job split; read that file's comments for why the jobs are separate. A
 # push to any other branch does not trigger it, and there is no manual trigger (no `workflow_dispatch`): the kit's push
@@ -42,10 +42,9 @@ name: Deploy 5.0 preview PWA to Pages
 # environment gate ("Branch `rebuild/preview` is not allowed to deploy to pwa-release-v5 due to environment protection
 # rules"), so nothing is signed or deployed and the run is red.
 #
-# The preview names its own app through ONE switch, `FY_HOSTED_APP_ORIGIN`, which `scripts/ci/hosted-app-origin.sh`
-# turns into the app's origin define, the release key file (`packages/app/release-signing-key.preview.pub`, committed
-# on this branch only) and, for the daemon compile, its defines. Set it at workflow level so the signing and deploy
-# jobs, which run the same script, agree with the build.
+# The app names its address and release key through ONE script, `scripts/ci/hosted-app-origin.sh`: the default origin (the one
+# `export const` in `packages/core/kernel/contract/hosted-app.ts`) and the key `packages/app/release-signing-key.pub`. This workflow names
+# no other origin: the build, signing and deploy jobs all run the same script and so agree.
 #
 # Owner set-up, once, before the first run: scripts/local/setup-pwa-release-v5.sh (environments, deployment-branch
 # rule, signing key). docs/pwa-release-signing.md is the contract.
@@ -58,7 +57,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  FY_HOSTED_APP_ORIGIN: https://ferretry-v5.pages.dev
   # The ONE wrangler version both token-holding jobs install (exact, never a range or a tag).
   # scripts/validate/release-guards.sh holds that it is exact and equals pwa-pages.yaml's.
   WRANGLER_VERSION: 4.93.0
@@ -636,7 +634,7 @@ jobs:
           fi
           echo "${GITHUB_SHA} is the head of ${BRANCH}: deploying it"
       # `--branch` is the Pages project's PRODUCTION branch whatever ref built this bundle: a deploy of any other
-      # branch name would land on a preview alias and leave https://ferretry-v5.pages.dev on the old app. `--commit-hash`
+      # branch name would land on a preview alias and leave the app address on the old app. `--commit-hash`
       # records the built commit on the deployment, which is what the check above reads next time.
       - name: Deploy production bundle
         if: needs.verify.outputs.skip != 'true'
