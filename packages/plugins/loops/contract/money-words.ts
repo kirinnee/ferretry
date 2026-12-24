@@ -76,6 +76,18 @@ export function moneyKeptSentence(
   return `${usedLine(scope, usedUsd, limitUsd)} ${rest}${next}`;
 }
 
+/**
+ * Below the limit, with room for one more ferret, but the last costs of ferrets that LEFT could not be read: each keeps its reserve until the
+ * day turns, so nothing passes by itself. Said only when closed ferrets (not living ones) are what fills the rest.
+ */
+export function moneyClosedKeptSentence(scope: Scope, usedUsd: number, limitUsd: number, closed: number): string {
+  return `${usedLine(scope, usedUsd, limitUsd)} The rest is set aside, because the last costs of ${String(closed)} ferret${closed === 1 ? '' : 's'} could not be read.`;
+}
+
+/** The stored sentence is the closed-ferrets one: a card or page that rebuilds words from the numbers must keep it (the numbers do not carry the reason). */
+export const isClosedKeptSentence = (sentence: string): boolean =>
+  sentence.includes('The rest is set aside, because the last costs of');
+
 /** The words of a stop that holds a measured amount: the reached limit, or (used below it) the near one or the one that is set aside. */
 export function moneyStopSentence(
   scope: Scope,

@@ -3,6 +3,7 @@ import type { EffectiveLimits, Limit } from '../../../contract/effective.ts';
 import type { LoopMoneyRefusal } from '@ferretry/core-ferrets/contract';
 import {
   MONEY_RESERVE_USD,
+  moneyClosedKeptSentence,
   moneyKeptSentence,
   moneyLimitSentence,
   moneyNearSentence,
@@ -50,6 +51,10 @@ interface MoneyBound {
   readonly reservedUsd: number;
   /** How many of THIS run's own members hold a reserve inside this bound (the reserves of other runs are not counted). */
   readonly ownHeld: number;
+  /** Members that LEFT with a partial figure inside this bound, of any run: their reserve cannot go before the day turns (they never pass). */
+  readonly closedHeld: number;
+  /** The same, of OTHER runs only (this run's own are in `ownHeld`). */
+  readonly otherClosedHeld: number;
 }
 
 export type MoneyDecision =
@@ -93,10 +98,13 @@ const holdsReserve = (session: MoneySession): boolean =>
   (!session.closed && session.unknown !== undefined) ||
   (session.closed === true && session.finalPartial === true && session.usdMicros !== undefined);
 
+/** A member that left with a partial figure: its reserve stays until the day turns, whatever happens to anybody else. */
+const closedPartial = (session: MoneySession): boolean =>
+  session.closed === true && session.finalPartial === true && session.usdMicros !== undefined;
+
 /** A note that only says "not read yet" (Usage's, in its own words) becomes the plain sentence about all such ferrets; another reason stays, after the name. */
 const NOT_READ = /^$|not read yet|background reader|has not been read|final spend of/iu;
 
-const dollars = (usd: number): string => `$${usd.toFixed(2)}`;
 const sameRun = (a: Pick<MoneyRun, 'task' | 'generation'>, b: Pick<MoneyRun, 'task' | 'generation'>): boolean =>
   a.task === b.task && a.generation === b.generation;
 
@@ -157,6 +165,8 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
         Math.min(input.reserveUsd ?? MONEY_RESERVE_USD, limit.value / 10) *
         (members.filter(holdsReserve).length + (input.start ? 1 : 0)),
       ownHeld: members.filter(session => sameRun(session, run) && holdsReserve(session)).length,
+      closedHeld: members.filter(closedPartial).length,
+      otherClosedHeld: members.filter(session => !sameRun(session, run) && closedPartial(session)).length,
     };
   });
   if (unknown === undefined && notRead.length > 0) unknown = spendNotReadWords(notRead);
@@ -225,7 +235,8 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
           bound =>
             bound.usedUsd < bound.limit.value &&
             bound.usedUsd +
-              Math.min(input.reserveUsd ?? MONEY_RESERVE_USD, bound.limit.value / 10) * (1 + bound.ownHeld) >=
+              Math.min(input.reserveUsd ?? MONEY_RESERVE_USD, bound.limit.value / 10) *
+                (1 + bound.ownHeld + bound.otherClosedHeld) >=
               bound.limit.value,
         )
       : undefined;
@@ -241,7 +252,9 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
         : { kind: 'needs-yes', scope: tight.scope },
       sentence:
         tight.usedUsd + Math.min(input.reserveUsd ?? MONEY_RESERVE_USD, tight.limit.value / 10) < tight.limit.value
-          ? moneyKeptSentence(tight.scope, tight.usedUsd, tight.limit.value, { own: true, next: 'card' })
+          ? tight.closedHeld > 0
+            ? moneyClosedKeptSentence(tight.scope, tight.usedUsd, tight.limit.value, tight.closedHeld)
+            : moneyKeptSentence(tight.scope, tight.usedUsd, tight.limit.value, { own: true, next: 'card' })
           : moneyNearSentence(tight.scope, tight.usedUsd, tight.limit.value),
     };
   // A limit that is FINAL (not even one reserve fits) is named before one that only other ferrets' reserves fill and that passes by
@@ -249,7 +262,10 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
   const oneReserve = (bound: MoneyBound): number =>
     Math.min(input.reserveUsd ?? MONEY_RESERVE_USD, bound.limit.value / 10);
   const nears = bounds.filter(bound => bound.usedUsd + bound.reservedUsd >= bound.limit.value);
-  const near = nears.find(bound => bound.usedUsd + oneReserve(bound) >= bound.limit.value) ?? nears[0];
+  // Reserves of ferrets that LEFT never go before the day turns: they count with the seat that is asked for, so the answer is final, not "passes".
+  const finalNear = (bound: MoneyBound): boolean =>
+    bound.usedUsd + oneReserve(bound) * (1 + bound.closedHeld) >= bound.limit.value;
+  const near = nears.find(finalNear) ?? nears[0];
   return near === undefined
     ? {
         kind: 'allow',
@@ -270,17 +286,17 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
             ? { kind: 'later' as const, scope: near.scope, laterAtMs: day.endMs }
             : { kind: 'needs-yes' as const, scope: near.scope }),
           // The door says it itself: when ONE reserve still fits under the limit, only the reserves of live ferrets fill it and it passes.
-          ...(near.usedUsd + Math.min(input.reserveUsd ?? MONEY_RESERVE_USD, near.limit.value / 10) < near.limit.value
-            ? { passes: true as const }
-            : {}),
+          ...(!finalNear(near) ? { passes: true as const } : {}),
         },
         sentence:
-          near.usedUsd + oneReserve(near) < near.limit.value
-            ? // One reserve still fits: only ferrets that have already started fill the limit, and the start goes on by itself.
-              moneyKeptSentence(near.scope, near.usedUsd, near.limit.value, {
-                own: tightBound !== undefined && tight === undefined,
-                next: 'lead',
-              })
-            : `${moneyLimitSentence(near.scope, near.usedUsd, near.limit.value, near.limit.setBy)} No new ferret may start: ${dollars(near.reservedUsd)} kept for late spend reaches that limit (${near.limit.setBy} setting).`,
+          near.usedUsd + oneReserve(near) < near.limit.value && near.closedHeld > 0 && finalNear(near)
+            ? moneyClosedKeptSentence(near.scope, near.usedUsd, near.limit.value, near.closedHeld)
+            : near.usedUsd + oneReserve(near) < near.limit.value
+              ? // One reserve still fits: only ferrets that have already started fill the limit, and the start goes on by itself.
+                moneyKeptSentence(near.scope, near.usedUsd, near.limit.value, {
+                  own: tightBound !== undefined && tight === undefined,
+                  next: 'lead',
+                })
+              : moneyNearSentence(near.scope, near.usedUsd, near.limit.value),
       };
 }

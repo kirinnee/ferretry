@@ -612,11 +612,11 @@ export class RoundRunner {
     const ceiling = this.deps.limits.ceiling(run.project);
     const live = await this.liveRoles();
     if (live.length >= ceiling.machine)
-      return { why: 'machine', sentence: 'the machine is at its limit of live loop ferrets', reason: 'machine-full' };
+      return { why: 'machine', sentence: 'this computer is at its limit of live loop ferrets', reason: 'machine-full' };
     if (live.filter(role => role.project === run.project).length >= ceiling.project)
       return {
         why: 'project',
-        sentence: `project ${run.project} is at its limit of live loop ferrets`,
+        sentence: 'this project is at its limit of live loop ferrets',
         reason: 'project-full',
       };
     return undefined;

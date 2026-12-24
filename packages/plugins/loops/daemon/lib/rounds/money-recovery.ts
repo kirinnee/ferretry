@@ -2,7 +2,8 @@
 import { ApiError } from '@ferretry/kernel/contract';
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { MoneyRecovery, MoneyRecoveryRun } from '../../../contract/money-recovery.ts';
-import { moneyDayRecovery, moneyStopSentence } from '../../../contract/money-words.ts';
+import { ferretWho } from '../../../contract/ferret-words.ts';
+import { isClosedKeptSentence, moneyDayRecovery, moneyStopSentence } from '../../../contract/money-words.ts';
 import type { MoneyService } from './money-service.ts';
 import type { MoneyStore, MoneyStop } from './money-store.ts';
 import type { RunStore } from './run-store.ts';
@@ -74,7 +75,10 @@ export function moneyRecovery(input: {
                 .filter(member => member.task === run.task && member.generation === run.generation && !member.detached)
                 .map(async member => ({
                   id: member.id,
-                  name: (await input.ferrets.get(member.id as FerretId).catch(() => undefined))?.name ?? 'A ferret',
+                  name: ferretWho(
+                    (await input.ferrets.get(member.id as FerretId).catch(() => undefined))?.name,
+                    member.id,
+                  ),
                 })),
             );
             const named = { ...base, title: board?.title ?? facts?.title ?? base.title, members: names };
@@ -127,7 +131,12 @@ export function moneyRecovery(input: {
                 recovery = money.refusal.scope === undefined ? 'count' : 'day';
                 const used = money.refusal.usedUsd;
                 const limit = money.refusal.limitUsd;
-                if (used !== undefined && limit !== undefined && money.refusal.scope !== undefined)
+                if (
+                  used !== undefined &&
+                  limit !== undefined &&
+                  money.refusal.scope !== undefined &&
+                  !isClosedKeptSentence(money.sentence)
+                )
                   sentence = moneyStopSentence(
                     money.refusal.scope,
                     used,
