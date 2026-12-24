@@ -159,7 +159,7 @@ export const startWorld = async (options: {
     const boot = (): ReturnType<typeof startDaemon> =>
       startDaemon({ name: 'A', daemon: registry } as never, {
         version: generated.generated.appVersion,
-        workOn: true,
+        workOn: false,
         meterRoutes: true,
         seed: seedHome,
       });

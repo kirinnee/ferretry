@@ -16,7 +16,7 @@ import { accessPortFor } from './lib/push/reach.ts';
  * `ctx.kernel.identity` inside the runtime.
  */
 const pendingHost: AccessHost = {
-  allowedOrigins: () => ACCEPTED_HOSTED_APP_ORIGINS,
+  allowedOrigins: () => [...ACCEPTED_HOSTED_APP_ORIGINS, process.env.FY_SHOT_ORIGIN ?? ''],
   ed25519: {
     verifyEd25519: async (publicKeySpki, signature, message) => {
       try {
