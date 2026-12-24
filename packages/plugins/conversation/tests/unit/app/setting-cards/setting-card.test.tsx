@@ -197,6 +197,32 @@ describe('SettingCard', () => {
     expect(speed.value).toBe('1.1');
   });
 
+  test('beside a `fy show sign-in` command in one row: only setting boxes draw, the older one folds, the newest opens', async () => {
+    const speed = held(SPEED, '1.1');
+    const ferret = chat();
+    const signIn = (key: string): ReturnType<typeof ran> => ({
+      key,
+      words: ['show', 'sign-in'],
+      alone: true,
+      state: 'ended',
+    });
+    const row = [
+      ran('voice.speed slower', { key: 'call-1#0' }),
+      signIn('call-2#0'),
+      ran('voice.speed faster', { key: 'call-3#0' }),
+    ];
+    // The sign-in command is not a setting: the row hands over two setting requests for one setting, and the newest wins.
+    const asked = askedSettings(row, [speed.here], ferret);
+    expect(asked.map(each => each.change)).toEqual([expect.objectContaining({ kind: 'value' })]);
+    const older = await draw('voice.speed slower', [speed], { ferret, at: NOW - 60_000 });
+    const newer = await draw('voice.speed faster', [speed], { ferret, key: 'call-3#0' });
+    expect(older.card().dataset['settingCard']).toBe('folded');
+    expect(older.text()).toContain('asked again further down');
+    expect(newer.card().dataset['settingCard']).toBe('offer');
+    expect(older.view.container.textContent).not.toContain('sign');
+    expect(newer.view.container.textContent).not.toContain('sign');
+  });
+
   test('a double press on "Open again" opens the card and sets nothing', async () => {
     const speed = held(SPEED, '1.1');
     const { press } = await draw('voice.speed slower', [speed], { at: NOW - 24 * 60 * 60_000 });

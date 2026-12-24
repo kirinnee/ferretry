@@ -30,6 +30,8 @@ export default fragment({
       // The sign-in a chat's own ferret waits for, above its message box: after Claude Code's cards (20, 30), before the agenda line
       // (40) and the open asks (41). Conversation owns the slot; Logins imports nothing of it.
       panel('conversation.above-composer', { id: 'ferret-sign-in', order: 35 }),
+      // The card a ferret asks for with `fy show sign-in`, beside the row of that command.
+      panel('conversation.row', { id: 'show-sign-in', order: 20 }),
       // A harness's own first-run "Sign in" page offers one slot each (r10 O7/O10); the sign-in drawn there is Logins'.
       panel(CLAUDE_CODE_SIGN_IN_SLOT, { id: 'claude-code-sign-in', order: 10 }),
       panel(CODEX_SIGN_IN_SLOT, { id: 'codex-sign-in', order: 10 }),
