@@ -16,11 +16,9 @@ import {
   type ItemCreate,
   ItemCreateSchema,
   ItemReplaceSchema,
-  NOT_NEEDED,
   TickInputSchema,
   eitherBody,
   AskIdSchema,
-  AskRefusedError,
   ClosedCursorSchema,
   TopicCreateSchema,
   TopicReplaceSchema,
@@ -28,7 +26,6 @@ import {
   isOwner,
   requireOwner,
 } from '../../../contract/v2/index.ts';
-import { nearItem, nearSentence } from '../near.ts';
 import { SUB_FERRET_MAY_ON_AGENDA, type SubFerretDirectory, subFerretRefusal } from '../sub-ferret/index.ts';
 import type { TopicsService } from '../topics/service.ts';
 import { parseBody } from './body.ts';
@@ -78,35 +75,14 @@ export function topicRoutes(
   const existing = (call: Call): boolean => isOwner(actorId(call));
 
   /**
-   * An item written through the one door. A ferret's item is compared with its own open ones (an item) or topics (a `newTopic`), as `add` always was;
-   * a repeat of a request that stopped between the topic and the item finds its own topic and finishes it, and when the repeat is a NEW request
-   * (the CLI makes a fresh id each run) the refusal names that topic: `topic: A12` in the file puts the item on it.
+   * An item written through the one door. A sub-ferret raises nothing for the owner. The near checks (the item against the ferret's own open ones,
+   * a new topic against its own topics, the topic a stopped write left behind) are the service's, inside the ferret's one-at-a-time queue, so two
+   * equal adds at once make one; a repeat of a request finds what it made and is never refused.
    */
   const itemCreated = async (body: ItemCreate, by: string, requestId: string): Promise<object> => {
-    const { item } = body;
     if (subFerrets !== undefined && !isOwner(by)) {
       const refused = await subFerretRefusal(subFerrets, by, 'raise an agenda item', SUB_FERRET_MAY_ON_AGENDA);
       if (refused !== null) throw new NoEffectError(403, refused, 'forbidden');
-    }
-    if (checks && !isOwner(by) && body.newItem === undefined) {
-      const ask = item.about !== NOT_NEEDED ? item.about : item.need !== NOT_NEEDED ? item.need : item.title;
-      if (item.newTopic !== undefined) {
-        if (!(await service.madeItsTopic(by, requestId))) {
-          const verdict = nearItem(
-            { title: item.newTopic, ask, from: by, card: undefined },
-            await service.nearTopics(by),
-          );
-          if (verdict !== undefined) {
-            const empty = verdict.own && !(await service.hasAgendas(verdict.item.id));
-            throw new AskRefusedError(
-              empty
-                ? `^${verdict.item.id} «${verdict.item.title}» is a topic you made with no item on it (a write that stopped half way?): put the item on it with \`topic: ${verdict.item.id}\` in your file instead of \`newTopic:\`.`
-                : nearSentence(verdict, `^${verdict.item.id}`, 'fy', 'topic'),
-              'invalid',
-            );
-          }
-        }
-      }
     }
     return await service.createItem('asks', body, { requestId, by }, { near: checks });
   };
@@ -145,10 +121,13 @@ export function topicRoutes(
       if (call.request.headers.get(TOPIC_OWNER_WRITE_HEADER) === '1')
         requireOwner(actorId(call), 'Topic autonomy and pinned suggestions');
       return jsonResponse(
-        await service.replaceTopic('asks', pathId(call) as never, body, {
-          requestId: requestIdOf(call),
-          by: actorId(call),
-        }),
+        await service.replaceTopic(
+          'asks',
+          pathId(call) as never,
+          body,
+          { requestId: requestIdOf(call), by: actorId(call) },
+          { ferret: checks && !isOwner(actorId(call)) },
+        ),
       );
     }),
     'POST /v1/agendas': guarded(async call => {

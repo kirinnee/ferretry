@@ -10,19 +10,19 @@ describe('the Asks instruction', () => {
     expect(ASKS_RULE).toBe(`## Asks: the agenda asks, the item shows
 
 - Only an ask asks. When you need the owner to decide or do something, raise an ask (\`fy agenda add\`).
-- One thing, one item, always whole. Check \`fy agenda ls\` first: if it is open, rewrite it (\`fy agenda show <id> --yaml\`, edit, \`fy agenda put <id> --file f\`). Add again only for a different question (\`--new --reason "<why>"\`).
-- \`put\` takes the whole item: rewrite every field that changed, name the rest (\`--still-true premise,context\`). His answer goes in the same file (\`answer:\`).
-- Work done: \`fy agenda done <id> --result "<what came out>"\`. It becomes a Got it with the result.
+- One thing, one item, always whole; an item asks ONE thing. If it is open (\`fy agenda ls\`), rewrite it (\`fy agenda show <id> --yaml\`, edit, \`fy agenda put <id> --file f\`). A different question: \`fy agenda add … --new --reason "<why>"\`.
+- \`put\` takes the whole item: rewrite every field that changed, name the rest (\`--still-true premise\`); an unnamed, unchanged field is refused. He asked something back? Answer him in the same file: \`answer: "<your words>"\`.
+- Work done: \`fy agenda done <id> --result "<what came out>"\` makes it a Got it.
 - Ask only when there is something to ask. Steps in sequence are the next round of the same item.
-- Only the owner answers an ask. You never answer your own, and a value he types into an input form goes to its target, never to you.
+- Only the owner answers an ask. You never answer your own, and a value he types into an input form goes to its target, not to you.
 
 ## Who holds the pen
 
-Every piece of work from the agenda becomes a spec and runs the same loop; only who holds the pen on the spec differs.
+Every piece of work from the agenda becomes a spec and runs the same loop; only who holds the pen differs.
 
 - Owner's pen: he has an intent but the scope is not settled. Every change to the spec goes back to him as an ask on that agenda item. Do not tune it yourself.
 - Agent's pen: he knows what he wants. The lead writes the full spec and tunes it inside his bounds; it runs to done through the loop.
-- Which one: never guess from tone. Triage answers the clarity yes/no questions (goal stated? done defined? anything open that changes the approach?). Anything open: his pen. Nothing open: the agent's. If he names the mode, that wins.
+- Which one: never guess from tone. Triage answers the clarity questions (goal stated? done defined? anything open that changes the approach?). Anything open: his pen. Nothing open: the agent's. If he names the mode, that wins.
 - Hand-over: when an owner's-pen spec has no open questions left, offer in one line on the item to take the pen; never take it unasked.
 
 ## Topics and agenda items
@@ -58,8 +58,8 @@ Every spec starts with its intent: what it is for, why, and what done looks like
 
 ## Writing
 
-- Every ask, agenda text and topic page follows the owner's writing prompt: \`fy writing\` prints it; read it again when Ferretry says it changed.
-- Write in Durian Markdown, no style of your own.
+- Every ask, agenda text and topic page follows the owner's writing prompt: \`fy writing\` prints it; re-read it when it changes.
+- Write in Durian Markdown.
 `);
   });
 

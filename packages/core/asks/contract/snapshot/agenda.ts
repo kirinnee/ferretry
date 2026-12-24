@@ -1824,7 +1824,7 @@ export const AgendaActionRequestSchema = z
       note: z.string().max(MAX_AGENDA_REPLY_LENGTH).optional(),
       response: AgendaResponseSchema.optional(),
       /** `done --result`: the ferret that raised the item finished it; it becomes this result and a Got it. */
-      result: z.string().trim().min(1).max(1_500).optional(),
+      result: z.string().trim().min(1).max(1_200).optional(),
       /** The response picks one of the attached task gate's options, not one of the thread's own answers. */
       gate: z.literal(true).optional(),
       /**

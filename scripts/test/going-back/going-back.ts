@@ -385,6 +385,16 @@ try {
         reply: { type: 'choice', choice: 'green' },
       });
   check('old: answers one item', answer.status === 200, answer.text);
+  // the old build answers a long form too (a form reply: its text answers only)
+  if (made.has('long-form')) {
+    const lf = made.get('long-form') as string;
+    const lfRead = await call(d, 'GET', `/v1/agendas/${lf}`);
+    const lfAnswer = await call(d, 'POST', `/v1/agendas/${lf}/answer`, {
+      etag: lfRead.json.etag,
+      reply: { type: 'form', values: { tools: 'A spade' } },
+    });
+    check('old: answers a long form', lfAnswer.status === 200, lfAnswer.text);
+  }
   // rewrite a TICKED todo too: a real change by the old build drops the page and its ticks, the words stay
   if (made.has('todo-left-out')) {
     const ticked = made.get('todo-left-out') as string;
@@ -489,6 +499,25 @@ try {
       again.status === 200,
       again.text.slice(0, 300),
     );
+  }
+  if (made.has('long-form')) {
+    const lf = await call(d, 'GET', `/v1/agendas/${made.get('long-form')}`);
+    check(
+      'new again: the long form the old build answered reads as answered, page kept',
+      lf.json?.state === 'answered' && lf.json?.page?.type === 'long-form',
+      lf.text.slice(0, 300),
+    );
+  }
+  if (made.has('form') && rewriteTarget === made.get('form')) {
+    const rewritten = await call(d, 'GET', `/v1/agendas/${rewriteTarget}`);
+    const put = await call(d, 'PUT', `/v1/agendas/${rewriteTarget}`, { etag: rewritten.json.etag, item: ITEMS.form });
+    check(
+      'new again: an item file put on what the old build rewrote is accepted',
+      put.status === 200 && put.json?.changed === true,
+      put.text.slice(0, 300),
+    );
+    const back = await call(d, 'GET', `/v1/agendas/${rewriteTarget}`);
+    check('new again: that item has its page again', back.json?.page?.type === 'form', back.text.slice(0, 300));
   }
   const prev = await call(d, 'GET', `/v1/agendas/${made.get('form') ?? todoId}/previous`);
   check(

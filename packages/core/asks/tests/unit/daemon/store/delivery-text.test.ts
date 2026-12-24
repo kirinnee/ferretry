@@ -85,3 +85,20 @@ test('an item with no form, or fields given to a reply with no values, is byte f
     'The owner answered ^A3 (Pick): done\nname: Ada',
   );
 });
+
+test('a to-do answer names what he ticked and what is still open, and says "done" only when nothing is open', () => {
+  const partly = deliveryText('^A13', 'Three jobs', { effect: 'done', values: {} }, 'host', undefined, {
+    done: ['Check the base', 'Fit the braces'],
+    open: ['Paint the boards'],
+  });
+  expect(partly).toBe(
+    'The owner answered ^A13 (Three jobs): sent, not everything is done\ndone: «Check the base», «Fit the braces»\nstill open: «Paint the boards»',
+  );
+  expect(partly).not.toMatch(/: done\b/u);
+  const all = deliveryText('^A13', 'Three jobs', { effect: 'done' }, 'host', undefined, { done: ['A', 'B'], open: [] });
+  expect(all).toBe('The owner answered ^A13 (Three jobs): done\ndone: «A», «B»\nstill open: none');
+  const none = deliveryText('^A13', 'Three jobs', { effect: 'done' }, 'host', undefined, { done: [], open: ['A'] });
+  expect(none).toContain('done: none');
+  // an ask with no steps reads exactly as before
+  expect(deliveryText('^A13', 'T', { effect: 'done' }, 'host')).toBe('The owner answered ^A13 (T): done');
+});

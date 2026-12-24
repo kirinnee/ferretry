@@ -510,8 +510,13 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
       kind: (c.kind ?? row.kind) as AskDb['kind'],
       fields_json: c.fields === undefined ? row.fields_json : c.fields === null ? null : JSON.stringify(c.fields),
     };
-    const latest = (await asks.child(id as never, 'versions', { limit: 200 })).rows.at(-1)?.v ?? number;
-    const closed = found.row.state !== 'open' && number === latest;
+    const all = (await asks.child(id as never, 'versions', { limit: 200 })).rows;
+    const latest = all.at(-1)?.v ?? number;
+    // The version the owner answered: the last one written at or before his answer. It shows what he said, and is closed, never active.
+    const act = found.row.state === 'open' ? undefined : await service.lastAnswerAct(id);
+    const answeredNumber = act === undefined ? undefined : all.filter(each => each.at <= act.at).at(-1)?.v;
+    const answeredHere = act !== undefined && answeredNumber === number && number !== latest;
+    const closed = found.row.state !== 'open' && (number === latest || answeredHere);
     return jsonResponse({
       version: number,
       at: kept.at,
@@ -519,7 +524,7 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
       change: number === 1 ? 'created' : 'edited',
       lifecycle: closed ? 'addressed' : 'active',
       item: closed
-        ? resolvedOf(then, await service.dismissers([found.row.id]))
+        ? resolvedOf(answeredHere ? { ...then, answer_json: act.json } : then, await service.dismissers([found.row.id]))
         : itemOf({ ...then, state: 'open', closed_at: null }, clock.now()),
     });
   });
@@ -593,10 +598,12 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
         ...(request.note === undefined ? {} : { note: request.note }),
       };
       if (request.askVersion === undefined) await asks.close(ref, closing, meta);
-      else if (!(await asks.closeIfRevision(ref, request.askVersion, closing, meta)).consumed) {
-        // Not closed by THIS call: either the item moved (refused), or it is already closed, which a replay of a lost response is.
-        const now = await service.row(request.id);
-        if (now === undefined || now.state === 'open')
+      else {
+        // The exact request again (a lost response) finds its receipt and is a success; an old version of an item that moved or was closed
+        // elsewhere is refused.
+        const repeated = await service.hasReceipt(by, meta.requestId);
+        const done = await asks.closeIfRevision(ref, request.askVersion, closing, meta);
+        if (!done.consumed && !repeated)
           throw new NoEffectError(
             409,
             'the item changed since you read it: read it again, then dismiss',

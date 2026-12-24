@@ -238,7 +238,7 @@ describe('his ticks', () => {
     expect(stale.status).toBe(409);
     expect(stale.body).toContain('not the current round');
     const unknown = await tick(made.id, { round: 1, step: 'nope', done: true });
-    expect(unknown.status).toBe(400);
+    expect(unknown.status).toBe(409);
     expect(jsonBody(unknown).error).toContain('no step "nope"');
     const plain = await makeItem(topic.id, todo(topic.id, { title: 'Just know', type: 'got-it', steps: undefined }));
     expect((await tick(plain.id, { round: 1, step: 'level', done: true })).body).toContain('no steps');
@@ -273,13 +273,15 @@ describe('his ticks', () => {
       tick(made.id, { round: 1, step: 'brace', done: true }),
     ]);
     expect(put.status).toBe(200);
-    expect([200, 400]).toContain(late.status);
+    expect([200, 409]).toContain(late.status);
     const after = await read(made.id);
     expect(after.page.ticks.done.level).toBeDefined();
+    // a tap that got 200 is a tick that is there: a lost tick is never green
+    if (late.status === 200) expect(after.page.ticks.done.brace).toBeDefined();
     expect(after.page.steps.map((step: { id: string }) => step.id)).toEqual(['level', 'brace', 'roof']);
     // a tick for the step the rewrite removed is refused
     const gone = await tick(made.id, { round: 1, step: 'paint', done: true });
-    expect(gone.status).toBe(400);
+    expect(gone.status).toBe(409);
     expect(after.etag).not.toBe(current.etag);
   });
 
@@ -328,35 +330,81 @@ describe('his ticks', () => {
 });
 
 describe('after an answer', () => {
-  test('a tick is refused once he answered; a rewrite then adds the next round with no ticks', async () => {
+  test('his ticks go along into the next round: the same list may come back while a step is open', async () => {
     const topic = await makeTopic('Answer shed');
     const made = await makeItem(topic.id);
     await tick(made.id, { round: 1, step: 'level', done: true });
+    await tick(made.id, { round: 1, step: 'brace', done: true });
     const current = await read(made.id);
     const answered = await send('POST', `/v1/agendas/${made.id}/answer`, human, {
       etag: current.etag,
-      reply: { type: 'form', values: { steps: ['Check the base'] } },
+      reply: { type: 'form', values: {} },
     });
     expect(answered.status).toBe(200);
-    expect((await tick(made.id, { round: 1, step: 'brace', done: true })).status).toBe(409);
-    const next = todo(topic.id, {
-      title: 'Three jobs on the frame',
-      after: 'Then the roof.',
-      steps: [
-        { id: 'roof', text: 'Order the roof' },
-        { id: 'tiles', text: 'Order the tiles' },
-      ],
-    });
+    // a late tap for the answered round is refused
+    expect((await tick(made.id, { round: 1, step: 'paint', done: true })).status).toBe(409);
+    // the ferret brings the same three steps back: 2 of 3 are done on his screen
     const after = await read(made.id);
-    expect((await send('PUT', `/v1/agendas/${made.id}`, agentIn(LEAD), { etag: after.etag, item: next })).status).toBe(
-      200,
-    );
+    const same = await send('PUT', `/v1/agendas/${made.id}`, agentIn(LEAD), {
+      etag: after.etag,
+      item: todo(topic.id, { where: 'The paint is left.' }),
+    });
+    expect(same.status).toBe(200);
     const moved = await read(made.id);
     expect(moved.agenda.rounds).toHaveLength(2);
-    expect(moved.page.ticks).toEqual({ round: 2, done: {} });
-    // a late tick for the first round is refused
-    expect((await tick(made.id, { round: 1, step: 'level', done: false })).status).toBe(409);
-    expect((await tick(made.id, { round: 2, step: 'roof', done: true })).status).toBe(200);
+    expect(moved.page.ticks.round).toBe(2);
+    expect(Object.keys(moved.page.ticks.done).sort()).toEqual(['brace', 'level']);
+    // and he can tick the third in the new round
+    expect((await tick(made.id, { round: 2, step: 'paint', done: true })).status).toBe(200);
+  });
+
+  test('every step ticked and sent: the same list again IS asked again; a step that was reworded loses its tick, and the answer says so', async () => {
+    const topic = await makeTopic('All done shed');
+    const made = await makeItem(topic.id);
+    for (const step of ['level', 'brace', 'paint']) await tick(made.id, { round: 1, step, done: true });
+    const current = await read(made.id);
+    await send('POST', `/v1/agendas/${made.id}/answer`, human, {
+      etag: current.etag,
+      reply: { type: 'form', values: {} },
+    });
+    const after = await read(made.id);
+    const again = await send('PUT', `/v1/agendas/${made.id}`, agentIn(LEAD), {
+      etag: after.etag,
+      item: todo(topic.id),
+    });
+    expect(again.status).toBe(400);
+    expect(jsonBody(again).error).toContain('already answered');
+    const reworded = todo(topic.id, {
+      steps: [
+        { id: 'level', text: 'Check the base is level' },
+        { id: 'brace', text: 'Fit the braces', detail: 'Corner ones first.' },
+        { id: 'paint', text: 'Paint the boards' },
+      ],
+    });
+    const next = await send('PUT', `/v1/agendas/${made.id}`, agentIn(LEAD), { etag: after.etag, item: reworded });
+    expect(next.status).toBe(200);
+    expect(jsonBody(next).hadTicked).toEqual(['Check the base']);
+    expect(Object.keys((await read(made.id)).page.ticks.done).sort()).toEqual(['brace', 'paint']);
+  });
+
+  test('a tick on a step whose detail changed stays, and the answer names it', async () => {
+    const topic = await makeTopic('Detail shed');
+    const made = await makeItem(topic.id);
+    await tick(made.id, { round: 1, step: 'brace', done: true });
+    const current = await read(made.id);
+    const put = await send('PUT', `/v1/agendas/${made.id}`, agentIn(LEAD), {
+      etag: current.etag,
+      item: todo(topic.id, {
+        steps: [
+          { id: 'level', text: 'Check the base' },
+          { id: 'brace', text: 'Fit the braces', detail: 'Use the long screws.' },
+          { id: 'paint', text: 'Paint the boards' },
+        ],
+      }),
+    });
+    expect(put.status).toBe(200);
+    expect(jsonBody(put).detailChanged).toEqual(['Fit the braces']);
+    expect(Object.keys((await read(made.id)).page.ticks.done)).toEqual(['brace']);
   });
 });
 
@@ -501,5 +549,113 @@ describe('what the build before this one does to an item it opens', () => {
         body: JSON.stringify({ item: todo(topic.id, { title: 'Sub item ' + String(who === human) }) }),
       });
     expect((await ask(agentIn('f-sub'))).status).toBe(403);
+  });
+});
+
+describe('what the ferret is told when he answers a to-do', () => {
+  test('the delivery names what he ticked and what is still open, from the ticks the daemon holds', async () => {
+    const topic = await makeTopic('Delivery shed');
+    const made = await makeItem(topic.id);
+    await tick(made.id, { round: 1, step: 'level', done: true });
+    await tick(made.id, { round: 1, step: 'brace', done: true });
+    const current = await read(made.id);
+    const answered = await send('POST', `/v1/agendas/${made.id}/answer`, human, {
+      etag: current.etag,
+      reply: { type: 'form', values: {} },
+    });
+    expect(answered.status).toBe(200);
+    const queued = await rig
+      .db()
+      .read<{ effect_id: string; payload: string }>(
+        'SELECT effect_id, payload FROM outbox ORDER BY effect_id LIMIT 50',
+      );
+    const delivered = queued.ok
+      ? queued.value.map(row => (JSON.parse(row.payload) as { text?: string }).text ?? '')
+      : [];
+    const mine = delivered.find(text => text.includes(`^${made.id}`));
+    expect(mine).toContain('still open: «Paint the boards»');
+    expect(mine).toContain('done: «Check the base», «Fit the braces»');
+    expect(mine).not.toMatch(/\): done\b/u);
+  });
+});
+
+describe('the checks a ferret meets (checks on)', () => {
+  test('an item put names what it left word for word as it was; still-true lets it stand; the owner is never checked', async () => {
+    const topic = await makeTopic('Still true shed');
+    const made = await makeItem(topic.id);
+    const current = await read(made.id);
+    // only `where` changes: about and need are said again word for word
+    const refused = await send(
+      'PUT',
+      `/v1/agendas/${made.id}`,
+      agentIn(LEAD),
+      { etag: current.etag, item: todo(topic.id, { where: 'The braces are next.' }) },
+      { strict: true },
+    );
+    expect(refused.status).toBe(400);
+    expect(jsonBody(refused).error).toMatch(/about|need/u);
+    expect(jsonBody(refused).error).not.toContain('premise');
+    // the sentence says the names to write: writing exactly those lets it stand
+    const named = /--still-true ([\w,:-]+)/u.exec(String(jsonBody(refused).error))?.[1]?.split(',') ?? [];
+    expect(named).toEqual(expect.arrayContaining(['about', 'need']));
+    const allowed = await send(
+      'PUT',
+      `/v1/agendas/${made.id}`,
+      agentIn(LEAD),
+      { etag: current.etag, item: todo(topic.id, { where: 'The braces are next.' }), stillTrue: named },
+      { strict: true },
+    );
+    expect(allowed.status).toBe(200);
+  });
+
+  test('an item near an open one of the same ferret is refused with the item verbs; --new with its reason passes and the reason stands on the item', async () => {
+    const topic = await makeTopic('Near shed');
+    await makeItem(topic.id);
+    const near = await send('POST', '/v1/agendas', agentIn(LEAD), { item: todo(topic.id) }, { strict: true });
+    expect(near.status).toBe(400);
+    expect(jsonBody(near).error).toContain('fy agenda show');
+    expect(jsonBody(near).error).not.toContain('fy topic agenda');
+    const passed = await send(
+      'POST',
+      '/v1/agendas',
+      agentIn(LEAD),
+      { item: todo(topic.id), newItem: { reason: 'a different job entirely' } },
+      { strict: true },
+    );
+    expect(passed.status).toBe(200);
+    const created = jsonBody(passed) as { id: string };
+    const messages = await rig
+      .db()
+      .read<{ text: string }>(`SELECT text FROM ask_messages WHERE ask_id = ${Number(created.id.slice(1))} LIMIT 5`);
+    expect(messages.ok && messages.value.map(row => row.text).join(' ')).toContain('a different job entirely');
+  });
+
+  test('two equal adds at once with a new topic make ONE topic and ONE item', async () => {
+    const make = (id: string) =>
+      send(
+        'POST',
+        '/v1/agendas',
+        agentIn(LEAD),
+        { item: todo('A1', { topic: undefined, newTopic: 'Race shed topic' }) },
+        { strict: true, id },
+      );
+    const [one, two] = await Promise.all([make('race-1'), make('race-2')]);
+    expect([one.status, two.status].sort()).toEqual([200, 400]);
+    const topics = jsonBody(await send('GET', '/v1/topics', human)) as { rows: { title: string }[] };
+    expect(topics.rows.filter(row => row.title === 'Race shed topic')).toHaveLength(1);
+  });
+
+  test('at the limit of 20 open asks a new topic is never made', async () => {
+    for (let n = 0; n < 20; n += 1) {
+      const topic = await makeTopic(`Cap topic ${n}`);
+      await makeItem(topic.id, todo(topic.id, { title: `Cap item ${n}`, about: `About ${n} is its own thing.` }));
+    }
+    const before = (jsonBody(await send('GET', '/v1/topics', human)) as { rows: unknown[] }).rows.length;
+    const full = await send('POST', '/v1/agendas', agentIn(LEAD), {
+      item: todo('A1', { topic: undefined, newTopic: 'One more topic' }),
+    });
+    expect(full.status).toBe(409);
+    expect(jsonBody(full).code).toBe('full');
+    expect((jsonBody(await send('GET', '/v1/topics', human)) as { rows: unknown[] }).rows.length).toBe(before);
   });
 });
