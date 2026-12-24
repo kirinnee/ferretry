@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { JsonValueSchema } from '@ferretry/std';
 import type { ObjectView } from '@ferretry/app';
-import { ConversationHistory } from '../../../../app/chat/conversation-history.ts';
+import { ConversationHistory, GONE_ROWS_KEPT } from '../../../../app/chat/conversation-history.ts';
 import type { ChatLogRow } from '../../../../app/chat/conversation-rows.ts';
 
 const row = (id: string): ChatLogRow => ({
@@ -35,6 +35,32 @@ describe('log history joined with the shared sync store', () => {
     history.accept({ ...view([], 0, 1), status: 'gone', value: undefined });
     expect(history.get().rows).toEqual([]);
     expect(history.get().heldAt).toBeUndefined();
+  });
+  test('rows stay on screen while a machine that has just started calls the log gone, and it goes on where it was', () => {
+    const history = new ConversationHistory({ page: async () => page([]) });
+    history.accept(view(['a', 'b']));
+    const missing = { ...view([], 0), value: undefined, version: undefined };
+    history.accept({ ...missing, status: 'gone' });
+    history.accept({ ...missing, status: 'loading' });
+    expect(history.get()).toMatchObject({ missing: true, status: 'live' });
+    expect(history.get().rows.map(row => row.id)).toEqual(['a', 'b']);
+    history.accept(view(['a', 'b', 'c']));
+    expect(history.get()).toMatchObject({ missing: false, status: 'live' });
+    expect(history.get().rows.map(row => row.id)).toEqual(['a', 'b', 'c']);
+  });
+  test('a log that is really gone is cleared with the third answer in a row, and a later start counts from the beginning', () => {
+    const history = new ConversationHistory({ page: async () => page([]) });
+    const missing = { ...view([], 0), value: undefined, version: undefined };
+    for (let round = 0; round < 2; round += 1) {
+      history.accept(view(['a']));
+      for (let answer = 0; answer < GONE_ROWS_KEPT; answer += 1) {
+        history.accept({ ...missing, status: 'gone' });
+        expect(history.get().rows).toHaveLength(1);
+        history.accept({ ...missing, status: 'loading' });
+      }
+      history.accept({ ...missing, status: 'gone' });
+      expect(history.get()).toMatchObject({ status: 'gone', missing: false, rows: [] });
+    }
   });
   test('a log asked for again while it is gone keeps saying gone until there is an answer', () => {
     const history = new ConversationHistory({ page: async () => page([]) });

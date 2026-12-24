@@ -9,10 +9,10 @@ import { ConversationProjection } from './conversation-projection.ts';
 
 /**
  * How long after each answer "gone" the log is asked for again; the last one repeats. A machine that has just started says it
- * too, for the second or two until its reader is up, and a chat that is back that soon must not stand still for longer than
- * that. A reader that is really down rests some minutes and comes back by itself.
+ * too, for the fraction of a second until its reader is up, and a chat that is back that soon must not stand still for longer
+ * than that. A reader that is really down rests some minutes and comes back by itself.
  */
-export const GONE_RETRIES_MS = [1_000, 2_000, 4_000, 8_000, 15_000] as const;
+export const GONE_RETRIES_MS = [300, 1_000, 2_000, 4_000, 8_000, 15_000] as const;
 
 /** Asks again and again, each time later, until the returned function is called. */
 export function askWhileGone(ask: () => void): () => void {
@@ -77,7 +77,7 @@ export function useConversationLog(sync: DeviceSync | undefined, client: PluginC
       history.stop();
     };
   }, [sync, history, id]);
-  const gone = view.status === 'gone';
+  const gone = view.status === 'gone' || view.missing;
   useEffect(() => {
     if (sync === undefined || !gone) return;
     // A second follow of an object that is gone subscribes again; the first one still holds it.
