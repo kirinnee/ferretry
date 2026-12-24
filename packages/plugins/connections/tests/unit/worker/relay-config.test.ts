@@ -34,7 +34,7 @@ describe('R135 the operator bearer is sha256(prefix ‖ token), installed by the
 
 describe('R227 the relay deploy does not touch the link store', () => {
   const workflow = (): string => workflowText();
-  const parsed = (): { on: { push: { paths: string[] } }; jobs: Record<string, unknown> } =>
+  const parsed = (): { on: Record<string, unknown>; jobs: Record<string, unknown> } =>
     Bun.YAML.parse(workflow()) as never;
 
   it('R227 no step of the relay workflow names the link store, its config, its route or its Worker', () => {
@@ -60,10 +60,9 @@ describe('R227 the relay deploy does not touch the link store', () => {
     expect(workflow()).toContain('--config wrangler.hosted.json --no-bundle --tag "$built"');
   });
 
-  it('R227 the deploy runs on changes to the relay package only, so a store change cannot trigger it', () => {
-    const paths = parsed().on.push.paths;
-    expect(paths).toContain('packages/plugins/connections/**');
-    expect(paths.filter(path => path.includes('registry') || /link/iu.test(path))).toEqual([]);
+  it('R227 the relay deploy is started only by an operator, so no push (a store change included) can trigger it', () => {
+    // A push to main deploys nothing: the hosted Worker is shared with 4.x (release-guards.sh rule 3b).
+    expect(Object.keys(parsed().on)).toEqual(['workflow_dispatch']);
   });
 
   it('R227 the store has its own workflow, started only by an operator, which the relay deploy never calls', () => {

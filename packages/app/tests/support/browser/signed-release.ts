@@ -1,5 +1,5 @@
 /**
- * A release of a fixture site, built and signed the way `pwa-pages.yaml` builds and signs the real one:
+ * A release of a fixture site, built and signed the way `pwa-pages-v5.yaml` builds and signs the real one:
  * the real `scripts/build-release.ts` writes `sw.verified.js` (from `src/worker/service-worker.ts`, with
  * the real `public/_headers` and `public/_redirects` compiled in) and the release list, and the REAL CI
  * signer (`scripts/ci/sign-pwa-release.sh`, openssl) signs it with a throwaway key made here.
