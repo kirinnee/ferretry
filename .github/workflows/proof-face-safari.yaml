@@ -1,0 +1,35 @@
+name: Face proof in real Safari
+
+# A THROWAWAY OF ONE PROOF (packages/app/tests/face-proof): does the code of a face have a way out in real Safari? It starts only when
+# somebody pushes the branch named here, which nothing else listens to, and it must not land: piece 1 decides where a lasting Safari
+# check belongs (docs/standards/ci-cd, "macOS runner shortage").
+on:
+  push:
+    branches: [proof/face-worker-mac]
+
+jobs:
+  cost:
+    name: Safari, what a drawing costs
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-nix
+      - name: Install dependencies
+        run: ./scripts/ci/in-devshell.sh bun install --frozen-lockfile
+      - name: Send the proof's names to its own counter
+        run: |
+          sudo mkdir -p /etc/resolver
+          printf 'nameserver 127.0.0.1\nport 53535\n' | sudo tee /etc/resolver/test
+          sudo safaridriver --enable
+          sw_vers
+      - name: The plain layers over the whole frame
+        if: ${{ !cancelled() }}
+        env:
+          KINDS: >-
+            20,000 px wide and high;20,000 px, blurred;3d layers;backdrop blur 8px;blend;blur 40px;blur 4px;box-shadow 40px;clip-path;colour filter;dotted borders;drop-shadow 20px;gradient;keyframes on box-shadow;keyframes on transform;mask;opacity;plain colour;stripes thinner than a pixel;tiles of one pixel;will-change
+        run: ./scripts/ci/in-devshell.sh timeout --kill-after=15 1800 bun packages/app/tests/face-proof/cost.ts safari --only "$KINDS"
