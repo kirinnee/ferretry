@@ -44,9 +44,22 @@ export type StartChoice =
     })
   | { readonly ok: false; readonly sentence: string };
 
+/**
+ * What is SHOWN before a `--auto` start: one sentence made from the same reading the choice is made from, so the first name
+ * in it is the one that starts (`Auto will use A, then B. Never: C.`; with nothing ready `Auto finds no ready model.`). It
+ * reads only and writes nothing; the start decides anew and says what really started.
+ */
+export interface StartPreview {
+  readonly ready: boolean;
+  readonly sentence: string;
+  /** Nobody could say: `ready` then means nothing, and the start goes on to decide for itself. */
+  readonly unknown?: true;
+}
+
 /** The plugin's side of `start.choose`. */
 export interface StartChooser {
   choose(input: StartChooseInput): Promise<StartChoice>;
+  preview(input: StartChooseInput): Promise<StartPreview>;
 }
 
 /** The one key `start.choose` is provided under: the choice has exactly one owner. */

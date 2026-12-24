@@ -1,3 +1,4 @@
+import { SessionCommandError } from './errors.ts';
 import type { ISessionApi, SessionEnvironment } from './ports.ts';
 import type { SessionPresenter } from './presenter.ts';
 import { buildStartRequest, type StartFlags, startWarnings } from './start-request.ts';
@@ -19,7 +20,35 @@ export class StartSessionController {
     private readonly binaryName: string,
   ) {}
 
+  /**
+   * `--auto` says what it would use BEFORE anything starts: one sentence from the daemon, made from the same reading the
+   * start chooses from. A daemon that cannot say (older, or Packs off or slow: 3 s) gets one line, and the start goes on,
+   * for the start itself still refuses in doubt. With nothing ready it says so and starts nothing.
+   */
+  private async showAuto(flags: StartCommandFlags): Promise<void> {
+    const ask = this.api.autoPreview?.bind(this.api);
+    if (ask === undefined) return;
+    const timeout = new Promise<undefined>(resolve => {
+      AbortSignal.timeout(3_000).addEventListener('abort', () => resolve(undefined));
+    });
+    const shown = await Promise.race([
+      ask({
+        ...(flags.model === undefined ? {} : { model: flags.model }),
+        ...(flags.harness === undefined ? {} : { harness: flags.harness }),
+        ...(flags.effort === undefined ? {} : { effort: flags.effort }),
+      }).catch((): undefined => undefined),
+      timeout,
+    ]);
+    if (shown === undefined || shown.unknown === true) {
+      this.presenter.note('Could not show beforehand what auto will use.');
+      return;
+    }
+    this.presenter.note(shown.sentence);
+    if (!shown.ready) throw new SessionCommandError(shown.sentence);
+  }
+
   async execute(flags: StartCommandFlags): Promise<void> {
+    if (flags.auto === true) await this.showAuto(flags);
     const body = buildStartRequest(flags, this.environment);
     for (const warning of startWarnings(flags)) this.presenter.note(warning);
     const started = await this.api.start(body, flags.requestId);

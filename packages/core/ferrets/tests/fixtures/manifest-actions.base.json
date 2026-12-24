@@ -1552,6 +1552,26 @@
     },
     {
       "audit": {
+        "skip": "a preview reads only and records nothing"
+      },
+      "caller": "any",
+      "capability": {
+        "axis": "configure",
+        "capability": "fleet",
+        "promptsAsUse": true
+      },
+      "guard": {
+        "none": "one sentence about what auto would use, no secret and no identity"
+      },
+      "key": "POST /v1/ferrets/auto-preview",
+      "method": "POST",
+      "minimum": "operator",
+      "naturallyIdempotent": "a read: it writes and spends nothing, so a repeat answers the same sentence",
+      "noStore": true,
+      "path": "/v1/ferrets/auto-preview"
+    },
+    {
+      "audit": {
         "skip": "a subtree read records nothing, as today"
       },
       "caller": "any",

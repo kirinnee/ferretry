@@ -19,6 +19,16 @@ export default fragment({
       audit: { record: AUDIT_KINDS['session.opened'] },
       guard: { none: 'answers the new ferret id only' },
     }),
+    // `fy new --auto`'s sentence before it starts: the start's own right, and it reads only.
+    route('POST /v1/ferrets/auto-preview', {
+      naturallyIdempotent: 'a read: it writes and spends nothing, so a repeat answers the same sentence',
+      minimum: 'operator',
+      caller: 'any',
+      capability: FLEET_START,
+      noStore: true,
+      audit: { skip: 'a preview reads only and records nothing' },
+      guard: { none: 'one sentence about what auto would use, no secret and no identity' },
+    }),
     // R-0187: four segments deep with a literal third, so it never matches a ferret id. The payload digest is the proof.
     ferretRead('GET /v1/ferrets/by-request/:requestId', {
       audit: { skip: 'a start recovery read records nothing, as today' },

@@ -338,13 +338,13 @@ describe('a start that asked Ferretry to choose', () => {
   });
 
   test('a model the runtime does not offer tries the NEXT named model, and the notice says what was skipped and why', async () => {
-    const f = fixture(chooses('rt-a', { alternatives: [{ ...alt('rt-b', 'model-y') }] }));
+    const f = fixture(chooses('rt-a', { alternatives: [{ ...alt('rt-a', 'model-y') }] }));
     f.ports.modelRefusal = async (_runtime, model) => (model === 'model-x' ? 'model-x is not offered here' : undefined);
     const started = await f.service.start(request(), PERSON_ORIGIN);
     expect(started.ok).toBe(true);
     if (!started.ok) return;
     expect(f.registry.list()).toHaveLength(1);
-    expect(f.registry.get(started.value)?.runtime).toBe('rt-b');
+    expect(f.registry.get(started.value)?.runtime).toBe('rt-a');
     expect(f.registry.detailsOf(started.value)?.options).toMatchObject({ model: 'model-y' });
     const notice = f.registry.detailsOf(started.value)?.notice ?? '';
     expect(notice).toContain('Skipped:');
@@ -387,5 +387,35 @@ describe('a start that asked Ferretry to choose', () => {
     if (!started.ok) expect(started.error.reason).toBe('the owner’s money stop is on');
     expect(f.registry.list()).toEqual([]);
     expect(f.harness.launched).toEqual([]);
+  });
+
+  describe('the sentence shown before a start', () => {
+    test('is the plugin’s own sentence, passed on whole', async () => {
+      const f = fixture(chooses('rt-a'));
+      f.ports.previewStart = async () => ({ ready: true, sentence: 'Auto will use Model X.' });
+      expect(await f.service.previewAuto({ by: 'owner' })).toEqual({ ready: true, sentence: 'Auto will use Model X.' });
+    });
+
+    test('with nobody to ask, or a plugin that throws, it is one plain line and says it does not know', async () => {
+      const without = fixture(chooses('rt-a'));
+      expect(await without.service.previewAuto({ by: 'owner' })).toEqual({
+        ready: true,
+        sentence: 'Could not show beforehand what auto will use.',
+        unknown: true,
+      });
+      const throwing = fixture(chooses('rt-a'));
+      throwing.ports.previewStart = async () => {
+        throw new Error('boom');
+      };
+      expect(await throwing.service.previewAuto({ by: 'owner' })).toMatchObject({ unknown: true });
+    });
+
+    test('reads only: nothing is recorded or launched', async () => {
+      const f = fixture(chooses('rt-a'));
+      f.ports.previewStart = async () => ({ ready: true, sentence: 'Auto will use Model X.' });
+      await f.service.previewAuto({ by: 'owner' });
+      expect(f.registry.list()).toEqual([]);
+      expect(f.harness.launched).toEqual([]);
+    });
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { PackModelOption } from '../../../contract/index.ts';
-import { chooseModel } from '../../../daemon/lib/choose.ts';
+import { autoSentence, chooseModel } from '../../../daemon/lib/choose.ts';
 
 /** `start.choose`: which runtime, model and effort `fy new --auto` starts on. Invented names only. */
 const option = (model: string, extra: Partial<PackModelOption> = {}): PackModelOption => ({
@@ -87,5 +87,43 @@ describe('which model --auto starts on', () => {
     expect(none).toMatchObject({ ok: false });
     expect(unnamed).toMatchObject({ ok: false });
     if (!none.ok && !unnamed.ok) expect(none.sentence).not.toBe(unnamed.sentence);
+  });
+
+  describe('the sentence shown before a start', () => {
+    const none = { models: [], families: [], unknown: [] };
+    const preview = (available: readonly PackModelOption[], bans: Parameters<typeof autoSentence>[2] = none) =>
+      autoSentence(available, { by: 'owner' }, bans);
+
+    test('names the models it will try, in the prompt’s order, and what it never uses', () => {
+      const shown = preview([option('b', { named: 2 }), option('a', { named: 1 }), option('z')], {
+        models: [{ label: 'Model C' } as never],
+        families: ['astra'],
+        unknown: ['old-y-9'],
+      });
+      expect(shown).toEqual({
+        ready: true,
+        sentence:
+          'Auto will use A, then B. Never: Model C, the Astra family. Not understood: "old-y-9" (no such model here).',
+      });
+    });
+
+    test('the first name in the sentence is the model that starts (one reading)', () => {
+      const available = [option('b', { named: 2 }), option('a', { named: 1 }), option('c')];
+      const started = choose(available);
+      const shown = preview(available);
+      expect(started).toMatchObject({ ok: true, model: 'a' });
+      expect(shown.sentence.startsWith('Auto will use A,')).toBe(true);
+    });
+
+    test('nothing ready says so in one sentence, and the start refuses too', () => {
+      const available = [option('a', { named: 1, ready: false }), option('z')];
+      expect(preview(available)).toEqual({ ready: false, sentence: 'Auto finds no ready model.' });
+      expect(choose(available)).toMatchObject({ ok: false });
+    });
+
+    test('the caller’s model narrows the sentence the way it narrows the start', () => {
+      const available = [option('a', { named: 1 }), option('b', { named: 2 })];
+      expect(autoSentence(available, { by: 'owner', model: 'b' }, none).sentence).toBe('Auto will use B.');
+    });
   });
 });

@@ -144,4 +144,30 @@ describe('fy new --auto on a real daemon', () => {
     }
     expect(await startedIds()).toEqual(before);
   });
+
+  it('says before the start what auto will use, from the one reading the start chooses from', async () => {
+    const preview = await daemon.call('POST', '/v1/ferrets/auto-preview', {});
+    expect(preview.status, preview.text).toBe(200);
+    const shown = JSON.parse(preview.text) as { ready: boolean; sentence: string };
+    expect(shown.ready).toBe(true);
+    expect(shown.sentence).toStartWith('Auto will use GPT-6.1 Sol');
+    expect(shown.sentence).toContain('Never: ');
+    // `fy recommend` carries the same sentence at its top.
+    const recommended = await daemon.fy('owner', ['recommend', '--json']);
+    expect((recommended.json as { autoSummary?: string }).autoSummary).toBe(shown.sentence);
+    // And the start names the model the sentence named first.
+    const started = await startAuto();
+    expect(started.status, started.text).toBe(201);
+    expect((JSON.parse(started.text) as { notice?: string }).notice).toContain('GPT-6.1 Sol');
+  });
+
+  it('the preview takes only a model, a harness and an effort, and starts nothing', async () => {
+    const before = await startedIds();
+    const bad = await daemon.call('POST', '/v1/ferrets/auto-preview', { runtime: 'ra' });
+    expect(bad.status, bad.text).toBe(400);
+    const narrowed = await daemon.call('POST', '/v1/ferrets/auto-preview', { model: 'claude-opus-5-5' });
+    expect(narrowed.status, narrowed.text).toBe(200);
+    expect((JSON.parse(narrowed.text) as { ready: boolean }).ready).toBe(false);
+    expect(await startedIds()).toEqual(before);
+  });
 });

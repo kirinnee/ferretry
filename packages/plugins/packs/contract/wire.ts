@@ -390,6 +390,11 @@ export const PackRecommendationSchema = z.strictObject({
    * there is none (it never falls back to a model the prompt does not name).
    */
   next: NonEmpty.optional(),
+  /**
+   * One sentence for what `fy new --auto` does now, from the same reading as `next` and the start itself: `Auto will use A,
+   * then B. Never: C, the Astra family.` or `Auto finds no ready model.` Shown first by `fy recommend`.
+   */
+  autoSummary: NonEmpty.optional(),
 });
 export type PackRecommendation = z.infer<typeof PackRecommendationSchema>;
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { modelVocabulary, namedModels, type PackFleetModel } from '../../../contract/index.ts';
+import { modelVocabulary, namedModels, type PackFleetModel, promptBans } from '../../../contract/index.ts';
 
 /**
  * `fy new --auto` starts only a model the routing prompt names and does NOT forbid. A prompt names a model in a ban
@@ -117,6 +117,61 @@ describe('which names a routing prompt forbids', () => {
     expect(readMore(prompt).toSorted()).toEqual([...expected].toSorted());
   });
 
+  // Round 2 (ximena's tables, lizzette's and sky's sentences): the ban is read by clause; what is wanted stays wanted.
+  test.each([
+    ['ever after the negation', 'Don’t ever use model-b.', ['model-b']],
+    ['a comma and ever', 'Never, ever use model-b.', ['model-b']],
+    ['no helper may', 'No helper may use model-b.', ['model-b']],
+    ['the use of', 'Avoid the use of model-b.', ['model-b']],
+    ['take is part of the ban', 'Never take model-b.', ['model-b']],
+    ['try is part of the ban', 'Never try model-b.', ['model-b']],
+    ['can’t', 'You can’t use model-b.', ['model-b']],
+    ['cannot', 'You cannot use model-b.', ['model-b']],
+    ['shouldn’t', 'You shouldn’t use model-b.', ['model-b']],
+    ['mustn’t', 'You mustn’t use model-b.', ['model-b']],
+    ['isn’t allowed', 'model-b isn’t allowed.', ['model-b']],
+    ['shouldn’t be used, with a friend', 'model-b and model-c shouldn’t be used.', ['model-b', 'model-c']],
+    ['a quota word behind never', 'Never use model-b because of its rate limit.', ['model-b']],
+    ['a quota word in a bracket', 'Avoid model-b (rate limits).', ['model-b']],
+    ['a quota word after a comma', 'Don’t use model-b, model-c at the limit.', ['model-b', 'model-c']],
+    ['high-cost is not an effort', 'Never high-cost models: model-b.', ['model-b']],
+    ['high-cost models such as', 'Never high-cost models such as model-b.', ['model-b']],
+    ['low quality ones like', 'Not low quality ones like model-b.', ['model-b']],
+    ['e.g. does not end the clause', 'Never the expensive ones, e.g. model-b.', ['model-b']],
+    ['a line break after use', 'Never use\nmodel-b', ['model-b']],
+    ['a list on the lines below a colon', 'Never:\nmodel-b\nmodel-c\n', ['model-b', 'model-c']],
+    ['the ban comes after a reason', 'model-b is too expensive, don’t use it.', ['model-b']],
+    ['the ban after a colon', 'model-b for chores: never.', ['model-b']],
+    ['it points back into the clause before', 'model-b is expensive. Never use it.', ['model-b']],
+    ['a family as a bare word', 'Chores: nova-astra-1. Never Astra.', ['nova-astra-1']],
+    [
+      'two families',
+      'Chores: nova-astra-1, nova-astra-2. Never Astra or Nova models.',
+      ['nova-astra-1', 'nova-astra-2'],
+    ],
+    // What is wanted stays wanted.
+    ['a condition is not a ban on the name in it', 'If model-a is not ready, use big-model.', []],
+    [
+      'a plain list without full stops bans only its own line',
+      '- Everyday: model-a\n- Never: model-b\n- Chores: model-c',
+      ['model-b'],
+    ],
+    ['an effort between a name and its friend', 'model-a, never max, then model-b.', []],
+    ['not available is a condition', 'If model-a is not available, model-b.', []],
+    ['a model without quota', 'Without model-a quota, model-b.', []],
+  ])('%s', (_what, prompt, expected) => {
+    expect(readMore(prompt).toSorted()).toEqual([...expected].toSorted());
+  });
+
+  test('a ban that matches no model here is told, and so is a family that matches nothing', () => {
+    const bans = promptBans(
+      'Chores: model-a. Never old-y-9 and Zeta models. Never any Astra model.',
+      modelVocabulary(FLEET),
+    );
+    expect(bans.unknown).toEqual(['old-y-9']);
+    expect(bans.families.toSorted()).toEqual(['astra', 'zeta']);
+    expect(bans.models).toEqual([]);
+  });
   test('a long prompt written the way people write: only the Astra family and the mini are banned, "max" is an effort', () => {
     const fleet = [
       model('nova-6', 'Nova 6'),

@@ -9,7 +9,7 @@
  * in `recommend.ts`.
  */
 import type { StartChoice, StartChooseInput } from '@ferretry/core-ferrets/contract';
-import type { PackModelOption } from '../../contract/index.ts';
+import type { PackModelOption, PromptBans } from '../../contract/index.ts';
 import { automaticOrder } from './recommend.ts';
 
 const same = (left: string, right: string): boolean => left.trim().toLowerCase() === right.trim().toLowerCase();
@@ -46,6 +46,44 @@ function nothingReady(offers: readonly PackModelOption[], bin: string, narrowed:
 }
 
 /**
+ * THE reading of what `--auto` does, once: the ready models the prompt names and does not forbid, in its order, each model
+ * once (the same model on a second runtime is not a second try). The start and the sentence
+ * shown before it both come from here, so the first name in the sentence is the one that starts.
+ */
+function readAuto(offers: readonly PackModelOption[]): { readonly order: readonly PackModelOption[] } {
+  const seen = new Set<string>();
+  const order = automaticOrder(offers).filter(option => !seen.has(option.model) && seen.add(option.model));
+  return { order };
+}
+
+/**
+ * The one sentence shown BEFORE a start: `Auto will use A, then B. Never: C, the Astra family.` or, with nothing ready,
+ * `Auto finds no ready model.` It says what the choice is now; the start decides anew and names what really started.
+ */
+export function autoSentence(
+  available: readonly PackModelOption[],
+  input: StartChooseInput,
+  bans: PromptBans,
+): { readonly ready: boolean; readonly sentence: string } {
+  const { order } = readAuto(offersFor(available, input));
+  // Every ban the prompt holds, whole: the names, the families (also one no model here has), and what was not understood.
+  const banned = [
+    ...bans.models.map(model => model.label),
+    ...bans.families.map(family => `the ${family.slice(0, 1).toLocaleUpperCase()}${family.slice(1)} family`),
+  ];
+  const never = banned.length === 0 ? '' : ` Never: ${banned.join(', ')}.`;
+  const lost =
+    bans.unknown.length === 0
+      ? ''
+      : ` Not understood: ${bans.unknown.map(name => `"${name}"`).join(', ')} (no such model here).`;
+  if (order.length === 0) return { ready: false, sentence: `Auto finds no ready model.${never}${lost}` };
+  return {
+    ready: true,
+    sentence: `Auto will use ${order.map(option => option.modelLabel).join(', then ')}.${never}${lost}`,
+  };
+}
+
+/**
  * @param loginOf the login a runtime signs in with, by runtime name (said in the answer, never used to start).
  */
 export function chooseModel(
@@ -55,9 +93,7 @@ export function chooseModel(
   bin: string,
 ): StartChoice {
   const offers = offersFor(available, input);
-  // Each named model once, in the prompt's order: the same model on a second runtime is not a second try.
-  const seen = new Set<string>();
-  const order = automaticOrder(offers).filter(option => !seen.has(option.model) && seen.add(option.model));
+  const { order } = readAuto(offers);
   const candidates = order.map(option => {
     const login = loginOf(option.runtime);
     const effort = input.effort ?? option.effort;

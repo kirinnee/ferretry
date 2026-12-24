@@ -5,7 +5,7 @@
  * ONE routing prompt drives every decision: the ferret reads it in its system prompt and in `recommend`.
  * Starting a helper is Ferrets' (`fy new`); Packs shapes a start only through its `start.decide` taker.
  */
-import type { StartChoice, StartChooseInput } from '@ferretry/core-ferrets/contract';
+import type { StartChoice, StartChooseInput, StartPreview } from '@ferretry/core-ferrets/contract';
 import type {
   PackConfig,
   PackFleetModel,
@@ -16,9 +16,10 @@ import type {
   RoutingFile,
   RoutingPromptView,
 } from '../../contract/index.ts';
+import { modelVocabulary, promptBans } from '../../contract/index.ts';
 import type { ModelCatalogView } from './catalog.ts';
 import { buildInventory } from './cleanup/inventory.ts';
-import { chooseModel } from './choose.ts';
+import { autoSentence, chooseModel } from './choose.ts';
 import { automaticOrder, availableModels, type PackFleetFacts } from './recommend.ts';
 import { defaultPrompt, effectiveRouting, fleetModels, routingLine } from './routing.ts';
 
@@ -46,6 +47,8 @@ interface Snapshot {
   readonly routing: RoutingPromptView;
   readonly available: readonly PackModelOption[];
 }
+/** What `fy recommend` and the preview say when Pack mode is off: `--auto` is the owner's switch for helpers choosing models. */
+const AUTO_OFF = 'Auto is off: Pack mode is off.';
 
 export class PackService {
   constructor(private readonly ports: PackPorts) {}
@@ -106,14 +109,24 @@ export class PackService {
 
   /** The routing prompt and the models usable now; `next` is what `--auto` would try first. */
   async recommend(input: { readonly task?: string | undefined }): Promise<PackRecommendation> {
-    const { routing, available } = await this.snapshot();
+    const { routing, available, settings, models } = await this.snapshot();
     const first = automaticOrder(available)[0];
     return {
       ...(input.task === undefined ? {} : { task: input.task }),
       routing,
       available,
       ...(first?.command === undefined ? {} : { next: first.command }),
+      autoSummary: settings.config.enabled
+        ? autoSentence(available, { by: 'owner' }, promptBans(routing.text, modelVocabulary(models))).sentence
+        : AUTO_OFF,
     };
+  }
+
+  /** `start.choose`, `preview`: the sentence shown before a `--auto` start, from the same reading the start chooses from. */
+  async preview(input: StartChooseInput): Promise<StartPreview> {
+    const { settings, routing, available, models } = await this.snapshot();
+    if (!settings.config.enabled) return { ready: false, sentence: AUTO_OFF };
+    return autoSentence(available, input, promptBans(routing.text, modelVocabulary(models)));
   }
 
   /**

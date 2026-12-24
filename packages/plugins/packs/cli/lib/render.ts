@@ -57,6 +57,7 @@ export function renderAvailable(available: readonly PackModelOption[]): string {
  */
 export function renderPackRecommendation(recommendation: PackRecommendation): string {
   return [
+    ...(recommendation.autoSummary === undefined ? [] : [recommendation.autoSummary, '']),
     renderRouting(recommendation.routing),
     '',
     renderAvailable(recommendation.available),

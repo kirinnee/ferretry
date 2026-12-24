@@ -1,4 +1,4 @@
-import { AUTO_NAMES_NOTHING, AUTO_NO_CHOOSER } from './auto-words.ts';
+import { AUTO_NAMES_NOTHING, AUTO_NO_CHOOSER, AUTO_NO_PREVIEW } from './auto-words.ts';
 import { reserveForLogin } from './login-owned-env.ts';
 import { machineStartRefusal } from './machine-start-hold.ts';
 import {
@@ -122,6 +122,7 @@ import type {
   SitrepLineSource,
   StartChoice,
   StartChooseInput,
+  StartPreview,
   StartDecideInput,
   StartFailure,
   LaunchRecord,
@@ -275,6 +276,8 @@ export interface FerretsPorts {
    * so an `auto` start is never put on the machine's default runtime.
    */
   chooseStart?(input: StartChooseInput): Promise<StartChoice>;
+  /** The sentence shown BEFORE such a start (Packs' `start.choose`, `preview`): reads only, from the same reading as the choice. */
+  previewStart?(input: StartChooseInput): Promise<StartPreview>;
   /**
    * Whether a login named WITHOUT a runtime (`--login`, or the one a stored record holds) may be spent now (Runtimes'
    * `runtime.start`, `login`): switched off or over its budget is refused. Unbound only in a unit fixture.
@@ -3403,6 +3406,19 @@ export class FerretsService
     } finally {
       cancel();
     }
+  }
+  /**
+   * The sentence `fy new --auto` shows BEFORE it starts anything: read only, from the same reading the start chooses from.
+   * No provider, Packs off, late or throwing is one plain line and the start still goes on to refuse for itself.
+   */
+  async previewAuto(input: StartChooseInput): Promise<StartPreview> {
+    const unknown: StartPreview = { ready: true, sentence: AUTO_NO_PREVIEW, unknown: true };
+    const ask = this.ports.previewStart;
+    if (ask === undefined) return unknown;
+    return await this.withinDeadline(
+      ask(input).catch(() => unknown),
+      unknown,
+    );
   }
 
   /**
