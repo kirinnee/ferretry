@@ -4,6 +4,19 @@ import { WorkLaneIdSchema } from './work-lanes.ts';
 import { CardIdSchema } from './refs.ts';
 import { WorkKindSchema } from './work/kinds.ts';
 import { BoardChangedSchema, CardActorSchema } from './wire.ts';
+import type { RoundMoneyAllowance } from './rounds-stops.ts';
+
+export interface RoundMoneySource {
+  read(project: string, specMarkdown: string): RoundMoneyAllowance | undefined;
+}
+export const ROUND_MONEY_KEY = 'loops';
+/** Loops owns the effective settings; Board owns the spec approval and its sentence. */
+export const RoundMoney = defineHook('board.round-money', {
+  mode: 'provide',
+  key: z.literal(ROUND_MONEY_KEY),
+  value: z.custom<RoundMoneySource>(),
+  takers: ['loops'],
+});
 
 /** Takers say yes or no to a task moving lanes (decide, 200 ms). The first no wins with its reason. Taken by none yet. */
 export const CardMoving = defineHook('task.moving', {
@@ -46,6 +59,8 @@ export interface RoundRolesSource {
 
 /** Every live round ferret, by task: contributed by the round runner and read afresh by each planning tick. */
 export const RoundRoles = defineHook('board.round-roles', { mode: 'contribute', item: z.custom<RoundRolesSource>() });
+/** What Board DECLARES for a make task's rounds, and Loops contributes: the live ferrets of its roles and the money its plan may allow. */
+export const ROUND_OFFERS = [{ hook: RoundRoles }, { hook: RoundMoney }] as const;
 
 /**
  * WHAT THE SCHEDULER ASKS OF THE ONE WHO RUNS A TASK'S WORK, when no single ferret does (a make task runs rounds, a watch task a

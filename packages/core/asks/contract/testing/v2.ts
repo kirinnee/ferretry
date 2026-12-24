@@ -412,7 +412,8 @@ export class StubAsksV2 implements AsksApiV2 {
       meta,
       (actor, ask) => {
         requireOwner(actor, 'an owner action');
-        if (ask.full.about.kind !== 'machine')
+        // Put away (snooze / unsnooze) is the owner's on any ask; dismiss and resolve close it for good: machine asks only.
+        if (parsed.action !== 'snooze' && parsed.action !== 'unsnooze' && ask.full.about.kind !== 'machine')
           throw new AskForbiddenError('these actions belong to the machine agenda');
       },
       async ask => {

@@ -7,7 +7,15 @@
 
 import { Check } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
-import { ROUNDS_STOPS, type BoardResult, type TaskView, type WorkSpecResponse } from '../../../contract/index.ts';
+import {
+  ROUNDS_STOPS,
+  MONEY_CHANGE_USUAL,
+  roundsStops,
+  type RoundMoneyAllowance,
+  type BoardResult,
+  type TaskView,
+  type WorkSpecResponse,
+} from '../../../contract/index.ts';
 import type { BoardWriteError } from '../../lib/board-client.ts';
 import { specApprovalRefusal } from '../../lib/board-client.ts';
 import type { FactRow, SpecView, TriageView } from '../../lib/work-detail.ts';
@@ -78,11 +86,13 @@ export function ApproveSpec({
   onApprove,
   onRefusal,
   note,
+  money,
 }: {
   readonly version: number;
   /** Words beside the button: what the yes starts (the money sentence of a make task). */
   readonly note?: string;
-  readonly onApprove: (version: number) => Promise<BoardResult<WorkSpecResponse, BoardWriteError>>;
+  readonly money?: RoundMoneyAllowance;
+  readonly onApprove: (version: number, maxUsd?: number) => Promise<BoardResult<WorkSpecResponse, BoardWriteError>>;
   /**
    * Told the refusal's sentence (and `null` when a new press starts) INSTEAD of drawing it here: a host whose button can go away once the
    * state is read again (the Decisions row) keeps the sentence itself, so the owner still reads why.
@@ -93,7 +103,8 @@ export function ApproveSpec({
     pending: false,
     refusal: null,
   });
-  const press = (): void => {
+  const lift = money?.requestedUsd !== undefined && money.requestedUsd > money.settingUsd;
+  const press = (useSetting = false): void => {
     setState({ pending: true, refusal: null });
     onRefusal?.(null);
     const refused = (sentence: string | null): void => {
@@ -103,17 +114,30 @@ export function ApproveSpec({
         onRefusal(sentence);
       }
     };
-    onApprove(version).then(
+    onApprove(version, useSetting ? undefined : money?.requestedUsd).then(
       answer => refused(answer.ok ? null : specApprovalRefusal(answer.error)),
       () => refused('The yes was not saved: the machine did not answer.'),
     );
   };
   return (
     <div className="fy-work-approve">
-      <button className="kt-btn" data-variant="primary" disabled={state.pending} onClick={press} type="button">
+      <button className="kt-btn" data-variant="primary" disabled={state.pending} onClick={() => press()} type="button">
         <Check aria-hidden="true" size={12} /> {state.pending ? 'Saving…' : `Approve version ${String(version)}`}
       </button>
-      {note === undefined ? null : <p className="fy-work-approve__note">{note}</p>}
+      {lift ? (
+        <button className="kt-btn" disabled={state.pending} onClick={() => press(true)} type="button">
+          Approve with ${money.settingMaximumUsd.toFixed(2)}
+        </button>
+      ) : null}
+      {lift ? (
+        <p className="fy-work-approve__note">
+          The spec asks for ${money.requestedUsd?.toFixed(2)}, more than the usual ${money.settingUsd.toFixed(2)}:
+          confirm with your passkey. The day limits still apply. {MONEY_CHANGE_USUAL}
+        </p>
+      ) : null}
+      {money === undefined && note === undefined ? null : (
+        <p className="fy-work-approve__note">{money === undefined ? note : roundsStops(money)}</p>
+      )}
       {state.refusal === null ? null : (
         <p
           className="fy-work-approve__refusal"
@@ -135,7 +159,7 @@ function SpecSection({
 }: {
   readonly task: Pick<TaskView, 'id' | 'terms' | 'work'>;
   readonly view: SpecView;
-  readonly onApprove: (version: number) => Promise<BoardResult<WorkSpecResponse, BoardWriteError>>;
+  readonly onApprove: (version: number, maxUsd?: number) => Promise<BoardResult<WorkSpecResponse, BoardWriteError>>;
 }) {
   return (
     <DetailSection count={view.versions.length} id="spec" title="Spec">
@@ -166,10 +190,16 @@ function SpecSection({
       )}
       {view.canApprove ? (
         <ApproveSpec
+          money={view.money}
           note={task.work?.kind === 'make' ? ROUNDS_STOPS : undefined}
           onApprove={onApprove}
           version={view.version}
         />
+      ) : null}
+      {!view.canApprove && view.money !== undefined ? (
+        <p className="fy-work-approve__note">
+          {roundsStops(view.money, view.moneyAtSetting === true, view.state === 'approved')}
+        </p>
       ) : null}
       {view.markdown === null ? (
         <p className="fy-board-detail__quiet">The text of version {view.version} is not on this read.</p>
@@ -198,7 +228,7 @@ export interface WorkSectionsProps {
   readonly task: Pick<TaskView, 'id' | 'terms' | 'work'>;
   readonly triage: TriageView | null;
   readonly spec: SpecView | null;
-  readonly onApprove: (version: number) => Promise<BoardResult<WorkSpecResponse, BoardWriteError>>;
+  readonly onApprove: (version: number, maxUsd?: number) => Promise<BoardResult<WorkSpecResponse, BoardWriteError>>;
 }
 
 /** The two sections in reading order; each is absent when the task has nothing of it. */

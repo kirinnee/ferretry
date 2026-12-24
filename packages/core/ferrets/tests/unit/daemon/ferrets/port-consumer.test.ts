@@ -399,3 +399,35 @@ test('KCB-S a start by warden, pack, board or loop is accepted only from that pl
       expect((await w.port(consumer).start(request(by), PERSON_ORIGIN)).ok).toBe(true);
   expect(w.reached).toHaveLength(8);
 });
+
+test('only Loops role starts and Relocate owner starts carry trusted run metadata through reservations', async () => {
+  const run = { task: 'F12', generation: 1, home: 'source-home' };
+  for (const [consumer, by, trusted] of [
+    ['loops', 'loop', true],
+    ['relocate', 'owner', true],
+    ['relocate', 'ferret', false],
+    ['loops', 'owner', false],
+    ['board', 'owner', false],
+    ['warden', 'owner', false],
+  ] as const) {
+    const w = spy();
+    const admissions: unknown[] = [];
+    const gate = {
+      start: async (_request: unknown, _origin: unknown, _stamp: unknown, admission: unknown) => {
+        admissions.push(admission);
+        return ok({ ferret: F1 });
+      },
+    } as unknown as import('../../../../daemon/lib/ferrets/start-gate.ts').StartGate;
+    expect(
+      (
+        await ferretsPort(w.service, consumer, gate).start({ folder: '/work', by }, PERSON_ORIGIN, {
+          requestId: 'invented-move',
+          loopRun: run,
+        })
+      ).ok,
+    ).toBe(true);
+    expect(admissions).toHaveLength(1);
+    if (trusted) expect(admissions[0]).toMatchObject({ loopRun: run });
+    else expect(admissions[0] ?? {}).not.toHaveProperty('loopRun');
+  }
+});

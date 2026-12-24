@@ -14,6 +14,7 @@ export type WorktreeErrorCode =
   | 'invalid_session_id'
   | 'invalid_group'
   | 'invalid_common_directory'
+  | 'project_unreachable'
   | 'invalid_ownership_token'
   | 'invalid_branch'
   | 'branch_in_use'

@@ -198,8 +198,8 @@ function SpecTab({
     return sentence(task.id, `${formatTaskRef({ id: task.id })} has no spec yet.`);
   const ref = formatTaskRef({ id: task.id });
   // The press names the task AND the version of the text that is drawn; a refusal reads the task and the yes again.
-  const approve = async (version: number): Promise<BoardResult<WorkSpecResponse, BoardWriteError>> => {
-    const answer = await runtime.store.approveSpec(THIS_MACHINE, task.id, version);
+  const approve = async (version: number, maxUsd?: number): Promise<BoardResult<WorkSpecResponse, BoardWriteError>> => {
+    const answer = await runtime.store.approveSpec(THIS_MACHINE, task.id, version, maxUsd);
     if (!answer.ok) {
       setTurn(value => value + 1);
       void runtime.store.reconcile(THIS_MACHINE.daemonId, [task.id]);
@@ -222,6 +222,7 @@ function SpecTab({
       {!newer && view.canApprove && view.version === shown.version ? (
         settled ? (
           <ApproveSpec
+            money={view.money}
             note={task.work?.kind === 'make' ? ROUNDS_STOPS : undefined}
             onApprove={approve}
             version={shown.version}

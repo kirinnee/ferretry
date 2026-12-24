@@ -19,6 +19,7 @@ import {
 } from '@ferretry/core-asks/contract/v2';
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import { type BoardProjectId, formatTaskRef, type TaskId } from '../contract/index.ts';
+import type { RoundMoneySource } from '../contract/hooks.ts';
 import {
   AUTONOMY_ASK,
   AUTONOMY_OWN,
@@ -41,8 +42,13 @@ import type { WorkHost, WorkPorts } from './lib/work/stage-service.ts';
 /** What applying one answer came to, in the words `wiring.ts`'s apply hook speaks. */
 export type SpecApplied = 'applied' | { readonly refused: string; readonly kind: 'gone' | 'transient' | 'final' };
 
+/** What the board is given to say about the money of a plan: the amount a round would allow, read from the spec's own text. */
+export interface RoundMoneyNeeds {
+  readonly roundMoney?: RoundMoneySource;
+}
+
 export interface SpecWiringPorts {
-  readonly ports: WorkPorts;
+  readonly ports: WorkPorts & RoundMoneyNeeds;
   readonly host: WorkHost;
   readonly asks: Pick<
     AsksApiV2,
@@ -139,7 +145,14 @@ export function specWiring(wiring: SpecWiringPorts) {
     wiring.host,
     new AsksSpecTopics(wiring.asks, wiring.projectName),
     new AsksSpecAsks(wiring.asks),
-    { ...wiring.effects, told },
+    {
+      ...wiring.effects,
+      money: task =>
+        task.work?.kind === 'make'
+          ? wiring.ports.roundMoney?.read(task.projectId, task.work.spec?.markdown ?? '')
+          : undefined,
+      told,
+    },
   );
 
   const refused = (refusal: string, kind: 'gone' | 'transient' | 'final'): SpecApplied => ({ refused: refusal, kind });

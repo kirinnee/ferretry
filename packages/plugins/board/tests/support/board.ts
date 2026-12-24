@@ -1,4 +1,5 @@
 import { taskVisibility } from '../../daemon/lib/board/visibility.ts';
+import { specMoneyIdentity, type SpecMoneyApproval } from '../../daemon/lib/work/money-approval.ts';
 import {
   type TaskActor,
   type BoardChangedEvent,
@@ -155,6 +156,14 @@ export const withHistory = (task: Task, history: Task['history']): Task => ({
 
 /** A store in memory with the port's contract: per-id writes, quarantine refusals, a counter. */
 export class MemoryBoardStore implements BoardStore {
+  readonly moneyApprovals = new Map<string, SpecMoneyApproval>();
+  async approvedMoneyUsd(task: Task): Promise<number | undefined> {
+    const identity = specMoneyIdentity(task);
+    const approval = this.moneyApprovals.get(task.id);
+    return identity !== undefined && approval?.version === identity.version && approval.digest === identity.digest
+      ? approval.usd
+      : undefined;
+  }
   readonly cards = new Map<TaskId, Task>();
   readonly writes: Task[] = [];
   private readonly counters = new Map<string, number>();
@@ -481,6 +490,7 @@ export class MemoryBoardStore implements BoardStore {
         answer: decision.answer,
       });
     if (decision.task !== null) {
+      if (decision.moneyApproval !== undefined) this.moneyApprovals.set(id, decision.moneyApproval);
       this.cards.set(id, decision.task);
       this.writes.push(decision.task);
       this.mark(id);

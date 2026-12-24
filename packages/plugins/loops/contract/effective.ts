@@ -7,7 +7,7 @@
 import type { MachineLoopCeiling, ProjectLoopSettings } from './limits.ts';
 import type { LoopFile } from './loop-file.ts';
 
-export type LimitLevel = 'loop' | 'project' | 'machine';
+export type LimitLevel = 'loop' | 'project' | 'machine' | 'spec';
 
 export interface Limit {
   readonly value: number;
@@ -55,6 +55,13 @@ export interface EffectiveLimits {
   readonly selfHalt: Limit;
 }
 
+export type MoneyRunLimits = Pick<EffectiveLimits, 'runUsd' | 'loopUsdPerDay'>;
+/** Only the run's two own amounts survive a missing or changed spec. Shared day settings are always live. */
+export const runMoneyLimits = ({ runUsd, loopUsdPerDay }: MoneyRunLimits): MoneyRunLimits => ({
+  runUsd,
+  loopUsdPerDay,
+});
+
 type Candidate = readonly [LimitLevel, number | undefined];
 
 /**
@@ -67,17 +74,30 @@ const tightest = (first: readonly [LimitLevel, number], ...rest: readonly Candid
   return best;
 };
 
+/** Round fractional micros down, except a positive sub-micro setting gets the smallest readable amount: one micro. */
+const moneyLimit = (first: readonly [LimitLevel, number], ...rest: readonly Candidate[]): Limit => {
+  const limit = tightest(first, ...rest);
+  const micros = Math.round(limit.value * 1_000_000);
+  return { ...limit, value: Math.max(1, micros / 1_000_000 <= limit.value ? micros : micros - 1) / 1_000_000 };
+};
+
 export const effectiveLimits = (
   loop: Pick<LoopFile, 'budget' | 'stop'>,
   project: ProjectLoopSettings,
   machine: MachineLoopCeiling,
+  /** Server-proved approval of THIS spec version only. A caller's start/config never supplies this fact. */
+  spec?: { readonly maxUsd: number; readonly ownerMoneyApproved: boolean },
 ): EffectiveLimits => ({
   runMinutes: tightest(['project', project.run.minutes], ['loop', loop.budget.minutes]),
-  runUsd: tightest(['project', project.run.usd], ['loop', loop.budget.usdPerRun]),
-  loopUsdPerDay: tightest(
+  runUsd:
+    spec?.ownerMoneyApproved === true
+      ? moneyLimit(['spec', spec.maxUsd], ['loop', loop.budget.usdPerRun])
+      : moneyLimit(['project', project.run.usd], ['spec', spec?.maxUsd], ['loop', loop.budget.usdPerRun]),
+  loopUsdPerDay: moneyLimit(
     ['machine', machine.usdPerDay],
     ['project', project.usdPerDay],
-    ['project', project.perLoop.usdPerDay],
+    ['project', spec?.ownerMoneyApproved === true ? undefined : project.perLoop.usdPerDay],
+    ['spec', spec?.maxUsd],
     ['loop', loop.budget.usdPerDay],
   ),
   loopRunsPerDay: tightest(
@@ -90,10 +110,10 @@ export const effectiveLimits = (
   loopConcurrent: tightest(['project', project.perLoop.concurrent], ['loop', loop.budget.concurrent]),
   haltAfter: tightest(['project', project.haltAfter], ['loop', loop.stop.haltAfter]),
   projectConcurrentRuns: tightest(['machine', machine.concurrentRuns], ['project', project.concurrentRuns]),
-  projectUsdPerDay: tightest(['machine', machine.usdPerDay], ['project', project.usdPerDay]),
+  projectUsdPerDay: moneyLimit(['machine', machine.usdPerDay], ['project', project.usdPerDay]),
   projectRunsPerDay: tightest(['machine', machine.runsPerDay], ['project', project.runsPerDay]),
   machineConcurrentRuns: { value: machine.concurrentRuns, setBy: 'machine' },
-  machineUsdPerDay: { value: machine.usdPerDay, setBy: 'machine' },
+  machineUsdPerDay: moneyLimit(['machine', machine.usdPerDay]),
   machineRunsPerDay: { value: machine.runsPerDay, setBy: 'machine' },
   // (project-wide values are optional: absent, only the machine ceiling holds)
   startsPerMinute: tightest(['machine', machine.startsPerMinute]),

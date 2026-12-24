@@ -276,8 +276,12 @@ describe('who draws an ask’s own part', () => {
     expect(askRendererFor({ ...repo, raiser: undefined }, from)).toBeUndefined();
   });
 
-  it('draws Loops’ card in the plan slot for its watch and stopped-loop items only; every other Loops key keeps the ordinary buttons', () => {
-    for (const raiseKey of ['loops.watch:F12:' + 'a'.repeat(64), 'loops.held:F12:g1:3']) {
+  it('draws Loops’ card in the plan slot for its watch, stopped-loop and money items only; every other Loops key keeps the ordinary buttons', () => {
+    for (const raiseKey of [
+      'loops.watch:F12:' + 'a'.repeat(64),
+      'loops.held:F12:g1:3',
+      'loops.money:run:F12:1:1:invented',
+    ]) {
       const item = { ...full(20), raiser: 'loops', raiseKey };
       const drawn = askRendererFor(item, from);
       expect(drawn?.key).toBe('ask:loops');
@@ -291,6 +295,9 @@ describe('who draws an ask’s own part', () => {
       expect(askRendererFor({ ...full(21), raiser: 'loops', raiseKey }, from)).toBeUndefined();
     // the raiser still decides
     expect(askRendererFor({ ...full(22), raiser: 'vault', raiseKey: 'loops.held:F12:g1:3' }, from)).toBeUndefined();
+    expect(
+      askRendererFor({ ...full(23), raiser: 'vault', raiseKey: 'loops.money:run:F12:1:1:invented' }, from),
+    ).toBeUndefined();
   });
 
   it('draws nothing for a Vault ask of another kind', () => {

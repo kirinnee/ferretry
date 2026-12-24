@@ -12,7 +12,7 @@ import { boardAdapter, ferretsAdapter } from './lib/rounds/adapters.ts';
 import { buildRounds } from './lib/rounds/wiring.ts';
 import { buildOwnerItems } from './lib/items/wiring.ts';
 import { buildWatches } from './lib/watch/wiring.ts';
-import { loopRoutes } from './routes.ts';
+import { buildRoutes } from './lib/routes.ts';
 
 /** The loops database's worker program: `fyd --check` starts it, and a compiled binary embeds it beside the entry. */
 const LOOPS_DB_WORKER_URL = new URL('./worker/loops-db.worker.ts', import.meta.url);
@@ -68,6 +68,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         conversation: () => uses.conversation.current(),
         placement: () => uses.placement.current(),
         runtimes: () => uses.runtimes.current(),
+        usage: () => uses.usage.current(),
       });
 
       const ownerItems = buildOwnerItems({
@@ -81,28 +82,22 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
       });
       kickItems = ownerItems.kick;
 
-      const api = createLoopsApi(definitions.service, store, nowMs, runner.judged);
+      const api = createLoopsApi(definitions.service, store, nowMs, runner.judged, runner.hasRunFor);
       return {
-        routes: loopRoutes({
-          service: definitions.service,
-          settings: definitions.settings,
-          brake: definitions.brake,
-          runs: async (id, cursor, limit) => await api.runs(id, { cursor, limit }),
-          rounds: records.service,
-          roundRuns: runner.service,
-          detail: runner.detail,
-          watches: watches.service,
-        }),
+        routes: buildRoutes({ definitions, records, runner, watches, api }),
         provides: { loops: api },
         hooks: buildHooks({
           rounds: records.rounds,
           runs: runner.runs,
           runner: runner.runner,
           activeWatches: watches.active,
+          money: runner.money,
+          moneyView: runner.moneyView,
         }),
         beforeListen: async () => {
           await opening;
           await reconciler.all();
+          await runner.money.boot();
           ownerItems.kick();
         },
       };

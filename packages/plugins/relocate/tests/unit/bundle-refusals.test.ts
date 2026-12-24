@@ -156,6 +156,27 @@ async function refused(
 }
 
 describe('a bundle that cannot be trusted is refused, and nothing is written', () => {
+  test('a manifest promising a missing run stamp refuses and says the work is kept', async () => {
+    const error = await refused({
+      extra: [{ kind: 'session', path: 'loop-run.json', bytes: new Uint8Array(), size: 100 }],
+    });
+    expect(error.message).toContain('run stamp');
+    expect(error.message).toContain('start a new ferret');
+  });
+  test('a file the manifest sizes beyond the bytes carried says the bundle is shorter', async () => {
+    const error = await refused({
+      worktree: { head: NO_HEAD },
+      extra: [{ kind: 'worktree-file', path: 'a.txt', bytes: text('x'), size: 100 }],
+    });
+    expect(error.message).toContain('shorter than its manifest says');
+  });
+  test('a run stamp whose bytes are not the ones the manifest hashed says so and keeps the work', async () => {
+    const error = await refused({
+      extra: [{ kind: 'session', path: 'loop-run.json', bytes: text('{}'), sha256: 'f'.repeat(64) }],
+    });
+    expect(error.message).toContain('differs from the move’s record');
+    expect(error.message).toContain('start a new ferret');
+  });
   test('a header sealed for another offer', async () => {
     const error = await refused({}, {}, undefined, header => ({ ...header, offerId: 'fy_relocate_offer_other' }));
     expect(error).toMatchObject({ status: 400, code: 'bundle_refused' });

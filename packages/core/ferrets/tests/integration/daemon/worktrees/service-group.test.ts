@@ -61,6 +61,22 @@ describe('ManagedWorktreeAdapter creation under a group', () => {
     should(await files.type(actual.managed.path)).equal('directory');
   });
 
+  it('should refuse a source in another repository than the one named, before Git makes anything', async () => {
+    // Arrange
+    const { input, managedRoot } = await request('svc-group-common', { group: 'alpha-1a2b3c4d' });
+    const named = path.join(await files.realPath(input.sourceCwd), '.git');
+
+    // Act
+    const refused = await adapter()
+      .create({ ...input, commonDir: `${named}-other` })
+      .catch((error: unknown) => error);
+
+    // Assert
+    should((refused as WorktreeError).code).equal('invalid_common_directory');
+    should(await files.type(managedRoot)).equal('missing');
+    should((await adapter().create({ ...input, commonDir: named })).managed.commonDir).equal(named);
+  });
+
   it('should keep the group folder private to the daemon', async () => {
     // Arrange
     const { input, managedRoot } = await request('svc-group-mode', { group: 'alpha-1a2b3c4d' });

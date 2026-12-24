@@ -45,7 +45,9 @@ export function buildOwnerItems(input: {
     },
     runs: {
       tripped: async () =>
-        (await input.runs.tripped()).map(run => ({ task: run.task, generation: run.generation, lead: run.lead })),
+        (await input.runs.tripped())
+          .filter(run => !run.reason?.startsWith('budget-used:'))
+          .map(run => ({ task: run.task, generation: run.generation, lead: run.lead })),
       leadOf: async task => (await input.runs.get(task))?.lead,
     },
     board: input.board,

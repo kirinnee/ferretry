@@ -80,6 +80,7 @@ import { readWorkAt } from '../../lib/work/work-at.ts';
 import { WorkTree } from './work-tree.ts';
 import { MAX_COUNTER, type TaskWriteHost, writeTask } from './task-write.ts';
 import { counterStatement, eventStatement, linkStatements, self, staleError, stampOf } from './write-parts.ts';
+import { specMoneyIdentity } from '../../lib/work/money-approval.ts';
 
 /** A stored card that does not parse: refused a write, and said so on a read (never served, never replaced). */
 class CardQuarantinedError extends BoardUnavailableError {}
@@ -178,6 +179,16 @@ interface Loaded {
 }
 
 export class SqliteTaskStore implements BoardStore {
+  async approvedMoneyUsd(task: Task): Promise<number | undefined> {
+    const identity = specMoneyIdentity(task);
+    if (identity === undefined) return undefined;
+    return this.unwrap(
+      await this.options.db.read<{ usd: number }>(
+        'SELECT usd FROM work_money_approvals WHERE task_id = ? AND spec_version = ? AND spec_digest = ? LIMIT 1',
+        [task.id, identity.version, identity.digest],
+      ),
+    )[0]?.usd;
+  }
   /** The tree rules of a write: depth, and the tasks below a moved topic or parent (`work-tree.ts`). */
   private readonly tree: WorkTree;
   /** Which topics a write may have put to work (`topic-wake.ts`). */

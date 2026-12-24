@@ -87,7 +87,7 @@ import { prOf } from './lib/board/task-pr.ts';
 import { WorkOutcomes } from './lib/work/work-outcomes.ts';
 import { StackKeeper } from './lib/work/index.ts';
 import { WorkService } from './lib/work/stage-service.ts';
-import { specWiring } from './spec-wiring.ts';
+import { type RoundMoneyNeeds, specWiring } from './spec-wiring.ts';
 import { githubWatchJob, type GithubWatch } from './lib/github/index.ts';
 import {
   BoardSwitchService,
@@ -109,7 +109,7 @@ export interface BoardDefs {
   readonly config: ConfigFileDef<BoardConfig>;
 }
 
-export interface BoardWiringNeeds {
+export interface BoardWiringNeeds extends RoundMoneyNeeds {
   readonly kernel: KernelPorts;
   readonly asks: AsksApiV2;
   readonly ferrets: FerretsApi;
@@ -349,7 +349,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   };
   // The spec (E3'): its three writes, the asks they raise and what the owner's answer to them comes to.
   const specs = specWiring({
-    ports: workPorts,
+    ports: { ...workPorts, roundMoney: needs.roundMoney },
     host: service,
     asks,
     projectName: async project => (await projectBoards.project(project))?.name ?? project,

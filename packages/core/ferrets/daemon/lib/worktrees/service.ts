@@ -479,6 +479,16 @@ export class ManagedWorktreeService {
     return await this.runExclusive(async () => await this.#create(request));
   }
 
+  /** {@link create} for a source this daemon looks up itself: `locate` runs INSIDE the lock, and the repository it names must be the one found there. */
+  async createLocated(
+    locate: () => Promise<CreateWorktreeRequest & { readonly commonDir: string }>,
+  ): Promise<CreatedWorktree> {
+    return await this.runExclusive(async () => {
+      const { commonDir, ...request } = await locate();
+      return await this.#create(request, commonDir);
+    });
+  }
+
   async adopt(path: string): Promise<CreatedWorktree> {
     return await this.runExclusive(async () => {
       this.#managedRoot();
@@ -520,7 +530,7 @@ export class ManagedWorktreeService {
     });
   }
 
-  async #create(request: CreateWorktreeRequest): Promise<CreatedWorktree> {
+  async #create(request: CreateWorktreeRequest, commonDir?: string): Promise<CreatedWorktree> {
     const managedRoot = this.#managedRoot();
     const owner = request.sessionId;
     const created = await this.operations.create({
@@ -531,6 +541,7 @@ export class ManagedWorktreeService {
       ownershipToken: this.ids.next(),
       managedRoot,
       ...(request.group === undefined ? {} : { group: request.group }),
+      ...(commonDir === undefined ? {} : { commonDir }),
       base: request.base,
       onPlanned: async plan => {
         if ((await this.registry.read()).worktrees.some(row => row.path === plan.path && !row.removedAt))

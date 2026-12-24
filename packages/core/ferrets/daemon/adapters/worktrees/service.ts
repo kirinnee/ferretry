@@ -276,6 +276,12 @@ export class ManagedWorktreeAdapter {
       if (source.commonDir !== initial.commonDir) {
         throw new WorktreeError('verification_failed', 'source repository identity changed during creation');
       }
+      if (input.commonDir !== undefined && source.commonDir !== input.commonDir) {
+        throw new WorktreeError(
+          'invalid_common_directory',
+          'the source folder is not in the repository its project records',
+        );
+      }
       const plan = await resolveCreationPlan(this.gateway, this.fileSystem, source, input);
       await input.onPlanned?.(plan);
       await this.#withPinned(

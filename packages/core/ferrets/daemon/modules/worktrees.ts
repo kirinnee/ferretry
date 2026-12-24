@@ -21,8 +21,14 @@ import {
 import { RepoWorktreeLister } from '../lib/worktrees/repo-list.ts';
 import type { WorktreeDirectoryPinner, WorktreeFileSystem } from '../lib/worktrees/ports.ts';
 import { GitRepoWorktreeRows } from '../adapters/worktrees/repo-git.ts';
-import type { ProjectRepository, RepoWorktreeListResponse } from '../../contract/index.ts';
+import type {
+  CreatedWorktree,
+  ProjectRepository,
+  RepoWorktreeListResponse,
+  RunWorktreeRequestSchema,
+} from '../../contract/index.ts';
 import path from 'node:path';
+import type { z } from 'zod';
 import type { RepoCheckoutPin, RepoPathCheck, RepoWorktreeAccess } from '../adapters/worktrees/repo-access.ts';
 import { InPlaceWorktrees } from '../adapters/worktrees/in-place.ts';
 import { ProjectWorktreeMoves } from '../adapters/worktrees/project-move.ts';
@@ -109,6 +115,8 @@ export interface BuiltWorktrees {
   ) => Promise<RepoWorktreeListResponse>;
   /** Every worktree of the repository a registered project records; an unknown project is refused. */
   readonly listProjectRepo: (project: string, commonDirectory?: string) => Promise<RepoWorktreeListResponse>;
+  /** A checkout for a task's rounds, from the folder and into the group the registered project's own record names. */
+  readonly createForProject: (request: z.output<typeof RunWorktreeRequestSchema>) => Promise<CreatedWorktree>;
   readonly routes: { readonly [K in WorktreeRouteKey]: RouteHandler };
 }
 
@@ -372,6 +380,30 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
     }
     return { host, recorded };
   };
+  const createForProject = async (request: z.output<typeof RunWorktreeRequestSchema>): Promise<CreatedWorktree> =>
+    await service.createLocated(async () => {
+      if (io === undefined) throw new WorktreeError('no_managed_root', 'this daemon hosts no managed worktrees');
+      const { recorded } = await projectHost(request.project);
+      if (recorded.worktreeGroup === undefined)
+        throw new WorktreeError('invalid_group', 'the project has no folder for its worktrees');
+      // The project's record lets this daemon READ those folders. Making a checkout writes into the repository, which only the
+      // folder of a ferret on record allows: said here in words, before anything is declared or made.
+      try {
+        for (const folder of [recorded.folder, recorded.commonDirectory]) await (await io.pinner.pin(folder)).close();
+      } catch {
+        throw new WorktreeError(
+          'project_unreachable',
+          `no ferret on record works in ${path.dirname(recorded.commonDirectory)}, so this daemon may not make a worktree from it`,
+        );
+      }
+      return {
+        sourcePath: recorded.folder,
+        commonDir: recorded.commonDirectory,
+        group: recorded.worktreeGroup,
+        branch: request.branch,
+        base: request.base,
+      };
+    });
   const moves = new ProjectWorktreeMoves(needs, registry, projectHost);
   const listProjectRepo = async (
     project: string,
@@ -410,6 +442,7 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
     managedRoot: io?.managedRoot,
     listRepo,
     listProjectRepo,
+    createForProject,
     routes: worktreeRoutes(subsystem),
   };
 }
