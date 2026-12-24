@@ -16,7 +16,7 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 're
 import { CHECKING, type StandingRow } from '../permissions/permissions-model.ts';
 import { readStandingAfterWrites } from '../permissions/permissions-panel.tsx';
 import { DefaultsHost } from './defaults-host.tsx';
-import { defaultName } from './defaults-summary.tsx';
+import { stepName } from './defaults-summary.tsx';
 import { EndPage } from './end-page.tsx';
 import { NextPagePrefetch } from './next-page-prefetch.tsx';
 import { endFinishing, finishingOf, keepFinishing, PROJECTS_PLUGIN } from './finishing.ts';
@@ -148,7 +148,7 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
     const waits = goes && flow.at === END;
     const opened = useRef(false);
     const planned = flow.loading === 'ready';
-    const stillOpen = new Map(flow.notSaved.map(step => [step.key, defaultName(step.key) ?? step.group ?? step.title]));
+    const stillOpen = new Map(flow.notSaved.map(step => [step.key, stepName(step)]));
     const open = (): void => {
       if (router === null || opening === undefined || opened.current) return;
       opened.current = true;
@@ -180,6 +180,11 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
       const since = finishingOf(flow.target)?.since ?? performance.now();
       keepFinishing(flow.target, { href: opening, ferret: String(firstFerretId), since, open: stillOpen });
     }, [waits, planned, flow.target, opening, firstFerretId, openKeys]);
+    // A record the machine refused brings the closing page: this run is not finishing now, and after Try again its wait begins anew.
+    const stopped = flow.at === END && flow.unsaved.length > 0;
+    useLayoutEffect(() => {
+      if (stopped && flow.target !== undefined) endFinishing(flow.target);
+    }, [stopped, flow.target]);
     // The first question, Express or Advanced: asked in place of the run's first page. Advanced is the pages below, as they are.
     const [advanced, setAdvanced] = useState(false);
     const atFirst = flow.at === AGENTS_KEY && !flow.canBack && flow.journey !== 'pair';
@@ -223,7 +228,8 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
             summary={flow.summary}
             runtimesRead={flow.runtimesRead}
             unsaved={flow.unsaved}
-            onRetry={flow.retryStep}
+            onRetry={flow.retrySave}
+            away={flow.away}
             offers={flow.offers.map(step => step.key)}
             permissionsStanding={standing}
             optionalTools={optionalTools}

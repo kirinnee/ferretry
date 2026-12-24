@@ -16,6 +16,7 @@
 import { daemonSettingsHref } from '@ferretry/app';
 import { Check, Minus } from 'lucide-react';
 import type { ReactNode } from 'react';
+import type { FlowStep } from '../../lib/index.ts';
 import { RouterLink, type SummaryStep } from '../../views/steps-screen.tsx';
 import type { StandingRow } from '../permissions/permissions-model.ts';
 import './end-page.css';
@@ -81,7 +82,11 @@ const WORDS: Readonly<Record<string, Words>> = {
 };
 
 /** What a default is called in words, wherever it is named; undefined for a step that is none. */
-export const defaultName = (key: string): string | undefined => WORDS[key]?.name;
+const defaultName = (key: string): string | undefined => WORDS[key]?.name;
+
+/** What a step is called wherever the setup names it outside its own page: the default's words, else the name the lists show (its group). */
+export const stepName = (step: Pick<FlowStep, 'key' | 'group' | 'title'>): string =>
+  defaultName(step.key) ?? step.group ?? step.title;
 
 /** The one default with real authority is listed first. */
 const FIRST = 'onboarding.permissions';
@@ -177,10 +182,13 @@ export function DefaultsSummary({
   daemon,
   steps,
   standing,
+  away = false,
   onTakeOver,
 }: {
   readonly daemon: string;
   readonly steps: readonly SummaryStep[];
+  /** The machine does not answer now: nothing is being set, and the page's heading says so. */
+  readonly away?: boolean;
   /** What the permission files say now (the Permissions row's words), when it was read; the row is not listed without it. */
   readonly standing?: StandingRow | undefined;
   /** A row's Change link was followed: the person has it from here. */
@@ -190,7 +198,7 @@ export function DefaultsSummary({
   if (rows.length === 0) return null;
   // Still being set (a default is on its way): say so rather than list a tick that may not come.
   if (steps.some(step => step.asked === false && step.state === 'pending'))
-    return (
+    return away ? null : (
       <p role="status" className="fy-end__note" data-defaults-pending="">
         Setting up your defaults…
       </p>

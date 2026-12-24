@@ -12,6 +12,10 @@
 .fy-sf-root > .fy-spf {
   flex: 1 1 auto;
 }
+/* A wait with no frame around it ("Opening your ferret…") fills the screen too, so it stands in the middle and not at the top. */
+.fy-sf-root > .fy-sf-cover {
+  flex: 1 1 auto;
+}
 /* Next keeps its width while it works (the busy mark would otherwise move Back). */
 .fy-sf-root .fy-spf__button {
   min-width: 6.5rem;
@@ -119,16 +123,10 @@
 .fy-sf-unsaved__list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
   list-style: none;
   margin: 0;
   padding: 0;
-}
-.fy-sf-unsaved__list li {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 .fy-sf-unsaved button {
   min-height: 44px;
