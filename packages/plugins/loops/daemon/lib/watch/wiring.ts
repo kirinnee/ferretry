@@ -90,6 +90,7 @@ export function buildWatches(input: {
   const ends = new WindowEnds({
     store: new WindowEndStore(input.db),
     board: windowBoard(input.board),
+    taskEnd: task => taskEndOf(input.board, task),
     wake,
     clock: kernel.clock,
     warn: (what, detail) => kernel.log.warn(`loops: ${what}`, detail),
