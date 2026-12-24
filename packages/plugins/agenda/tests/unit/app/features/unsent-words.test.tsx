@@ -164,13 +164,15 @@ describe('words typed here that were not sent, on a page answered elsewhere', ()
     expect(unsent(root)).toContain('Words from a question that was taken out');
   });
 
-  it('the page’s own message box words are shown as "Your message"', async () => {
+  it('the page’s own message box keeps its words itself: they are not repeated in the block', async () => {
     const table = setup(roundOf('answered', { region: 'US' }), 'agenda', 'answered');
     const daemon = table.runtime.connection.daemonId;
     keep(`${daemon}/A9/words`, 'Tell the ferret to wait');
     const root = await load(table);
-    expect(unsent(root)).toContain('Your message');
-    expect(unsent(root)).toContain('Tell the ferret to wait');
+    expect(unsent(root)).toBe('');
+    expect((root.querySelector('textarea') as HTMLTextAreaElement | null)?.value ?? root.textContent).toContain(
+      'Tell the ferret to wait',
+    );
   });
 
   it('nothing is shown when nothing was typed, or when the machine took exactly these words', async () => {
