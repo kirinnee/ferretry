@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { type AskId, type AskRow, harnessPromptIdOfKey, harnessPromptKindOfKey } from '@ferretry/core-asks/contract/v2';
 import type { PromptWaitRecord } from '../../../contract/index.ts';
 import {
+  HOLD_MS,
   LOOK_AGAIN_MS,
   PromptAsks,
   type PromptAsksPort,
@@ -11,8 +12,11 @@ import {
 import { promptEntry, type PromptRead } from '../../../daemon/prompts/lib/prompt-wait.ts';
 
 const permission = { id: '0123456789abcdef', tool: 'Bash', what: 'ls', question: 'Do you want to proceed?' };
-const parked = (id = permission.id): PromptRead => ({
+/** The daemon's clock when a harness starts (see `harness`): a question recorded an hour earlier has long been held. */
+const CLOCK_START = Date.UTC(2026, 11, 24, 17, 0, 0);
+const parked = (id = permission.id, since = new Date(CLOCK_START - 3_600_000).toISOString()): PromptRead => ({
   turnState: 'needs-input',
+  turnStateAt: since,
   permissionRequest: { ...permission, id },
 });
 const working: PromptRead = { turnState: 'working' };
@@ -114,7 +118,7 @@ function harness(options: Parameters<typeof board>[0] = {}, store = records()) {
   const reads: string[] = [];
   const state: { read: (ferret: string) => PromptRead | undefined | Error } = { read: () => parked() };
   /** The daemon's clock, in ms: a test moves it. */
-  const clock = { ms: Date.UTC(2026, 11, 24, 17, 0, 0) };
+  const clock = { ms: CLOCK_START };
   const make = () =>
     new PromptAsks(
       asks.port,
@@ -859,6 +863,21 @@ describe('a ferret parked whose announcement was lost', () => {
     expect(made.reads).toHaveLength(20 * 5);
   });
 
+  test('looks again at once when the clock was set back, not when the old time comes round', async () => {
+    const made = harness();
+    made.state.read = () => calm;
+    await made.prompts.sweep(idle('f1'));
+    expect(made.reads).toEqual(['f1']);
+
+    // An hour back: the next sweep is earlier than the last look. The question came with no announcement.
+    made.clock.ms -= 3_600_000;
+    made.state.read = () => parked(permission.id, new Date(made.clock.ms - 3_600_000).toISOString());
+    await made.prompts.sweep(idle('f1'));
+
+    expect(made.reads).toEqual(['f1', 'f1']);
+    expect(made.asks.open()).toHaveLength(1);
+  });
+
   test('looks only at a ferret that is idle: a working or stopped one is no look', async () => {
     const made = harness();
     made.state.read = () => parked();
@@ -870,5 +889,90 @@ describe('a ferret parked whose announcement was lost', () => {
     await made.prompts.sweep([{ id: 'w', state: 'working' }]);
 
     expect(made.reads).toEqual([]);
+  });
+});
+
+describe('a question is held for its first minute', () => {
+  const asked = (afterMs: number, id = permission.id) => parked(id, new Date(CLOCK_START + afterMs).toISOString());
+
+  test('raises nothing before the minute is over, then one task, however often it is looked at', async () => {
+    const made = harness();
+    made.clock.ms = CLOCK_START + 1_000;
+    made.state.read = () => asked(0);
+    made.prompts.changed('f1');
+
+    for (let second = 1; second < HOLD_MS / 1_000; second += 2) {
+      made.clock.ms = CLOCK_START + second * 1_000;
+      await made.prompts.sweep(idle('f1'));
+      expect(made.asks.raises).toEqual([]);
+    }
+    // Held, but not forgotten: it is recorded as a wait, so every tick looks again.
+    expect(made.store.files.get('f1')).toMatchObject({ waiting: true });
+    expect(made.reads.length).toBeGreaterThanOrEqual(HOLD_MS / 2_000);
+
+    made.clock.ms = CLOCK_START + HOLD_MS;
+    await made.prompts.sweep(idle('f1'));
+    await made.prompts.sweep(idle('f1'));
+
+    expect(made.asks.raises).toHaveLength(1);
+    expect(made.asks.open()).toHaveLength(1);
+  });
+
+  test('makes no task at all when the question is answered inside the minute (the Warden answered it)', async () => {
+    const made = harness();
+    made.state.read = () => asked(0);
+    made.prompts.changed('f1');
+    made.clock.ms = CLOCK_START + 10_000;
+    await made.prompts.sweep(idle('f1'));
+
+    made.state.read = () => working;
+    made.clock.ms = CLOCK_START + 20_000;
+    await made.prompts.sweep(idle('f1'));
+    made.clock.ms = CLOCK_START + 5 * HOLD_MS;
+    await made.prompts.sweep(idle('f1'));
+
+    expect(made.asks.raises).toEqual([]);
+    expect(made.asks.closes).toEqual([]);
+    expect(made.store.files.get('f1')).toMatchObject({ waiting: false });
+  });
+
+  test('counts the minute from when the question came, not from a daemon restart', async () => {
+    const made = harness();
+    made.state.read = () => asked(0);
+    made.prompts.changed('f1');
+    made.clock.ms = CLOCK_START + 50_000;
+    await made.prompts.sweep(idle('f1'));
+    expect(made.asks.raises).toEqual([]);
+
+    // The daemon restarts at 50 s: the same question, the same records on disk, a new watch.
+    const restarted = made.make();
+    made.clock.ms = CLOCK_START + 52_000;
+    await restarted.sweep(idle('f1'));
+    expect(made.asks.raises).toEqual([]);
+    made.clock.ms = CLOCK_START + HOLD_MS + 1_000;
+    await restarted.sweep(idle('f1'));
+
+    expect(made.asks.raises).toHaveLength(1);
+  });
+
+  test('gives a second question straight after the first its own minute', async () => {
+    const made = harness();
+    made.state.read = () => asked(0, 'aaaaaaaaaaaaaaaa');
+    made.prompts.changed('f1');
+    made.clock.ms = CLOCK_START + 5_000;
+    await made.prompts.sweep(idle('f1'));
+
+    // Another question while the first is still held and was never seen to end: the turn did not change, so its stored
+    // instant is the first question's; the second stands from the moment it was first looked at.
+    made.state.read = () => asked(0, 'bbbbbbbbbbbbbbbb');
+    made.clock.ms = CLOCK_START + 40_000;
+    await made.prompts.sweep(idle('f1'));
+    made.clock.ms = CLOCK_START + HOLD_MS + 10_000;
+    await made.prompts.sweep(idle('f1'));
+    expect(made.asks.raises).toEqual([]);
+
+    made.clock.ms = CLOCK_START + 40_000 + HOLD_MS;
+    await made.prompts.sweep(idle('f1'));
+    expect(made.asks.raises).toHaveLength(1);
   });
 });

@@ -6,6 +6,8 @@ import { ferretInTitle } from '@ferretry/core-asks/contract/v2';
 /** What Ferrets says a pane is asking (`FerretsApi.prompt`), as far as a wait on the owner is read from it. */
 export interface PromptRead {
   readonly turnState?: 'working' | 'your-turn' | 'needs-input';
+  /** When the turn watch recorded `turnState` (its stored instant: it survives a restart). */
+  readonly turnStateAt?: string;
   readonly prompt?: string;
   readonly permissionRequest?: unknown;
   readonly dialog?: unknown;

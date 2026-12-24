@@ -30,6 +30,12 @@ const closeRequest = (id: string): string => `p-close-${id}`;
  */
 export const LOOK_AGAIN_MS = 60_000;
 
+/**
+ * How long a wait stands before it is told: a question the Warden answers in this time makes no task and no notice. Counted from
+ * when the turn watch recorded the question (`turnStateAt`), so a restart does not start it again.
+ */
+export const HOLD_MS = 60_000;
+
 /** The most words a task carries as context (Asks' own bound is far larger; a prompt is never near it). */
 const MAX_CONTEXT = 8_000;
 
@@ -87,6 +93,8 @@ export class PromptAsks {
   #reconciled = false;
   /** When every idle ferret was last looked at (ms on the injected clock). */
   #lookedAllAt = 0;
+  /** When each ferret's standing wait began (ms), for the wait this process has looked at: `key` says which one. */
+  readonly #since = new Map<string, { readonly key: string; readonly ms: number }>();
   #records: Map<string, PromptWaitRecord> | undefined;
 
   constructor(
@@ -123,7 +131,8 @@ export class PromptAsks {
     const first = !this.#reconciled;
     this.#reconciled = true;
     const at = this.now();
-    const everyone = first || at - this.#lookedAllAt >= LOOK_AGAIN_MS;
+    // A clock set BACK leaves `at` before the last look: a look is due then too, or the net would sleep until the old time.
+    const everyone = first || at < this.#lookedAllAt || at - this.#lookedAllAt >= LOOK_AGAIN_MS;
     if (everyone) this.#lookedAllAt = at;
     const candidates = new Set([
       ...(everyone ? roster.filter(ferret => ferret.state === 'idle').map(ferret => ferret.id) : []),
@@ -174,7 +183,8 @@ export class PromptAsks {
 
   /** Reads the pane once: `false` when the reading was unknown (no evidence), `true` when it settled the ferret. */
   async #look(id: string, name: string | undefined): Promise<boolean> {
-    const reading = readPrompt(await this.read(id));
+    const read = await this.read(id);
+    const reading = readPrompt(read);
     if (reading.kind === 'unknown') return false;
     if (reading.kind === 'ended') {
       await this.#ended(id, false);
@@ -183,6 +193,7 @@ export class PromptAsks {
     const { ref, words } = reading.wait;
     const key = promptKey(ref);
     let record = this.#records?.get(id);
+    const since = this.#sinceOf(id, key, record, read?.turnStateAt);
     if (record?.waiting !== true || record.key !== key) {
       // A new wait: another prompt than the one held, or the same one again after the wait was seen to end.
       if (record !== undefined) await this.#withdraw(id, record);
@@ -190,6 +201,8 @@ export class PromptAsks {
       await this.#save(id, record);
     }
     if (record.ask !== undefined) return true;
+    // Held: the wait is recorded (so every tick looks again) but nothing is raised until it has stood for {@link HOLD_MS}.
+    if (this.now() - since < HOLD_MS) return true;
     const entry = promptEntry(id, ref, record.occurrence);
     const raise = {
       kind: 'task' as const,
@@ -210,11 +223,34 @@ export class PromptAsks {
     return true;
   }
 
+  /**
+   * When this wait began. A question this process has looked at before keeps the time it was first held at; a wait the
+   * record already held (a restart) or a first look takes the turn watch's stored instant, so the count is from when the
+   * question came, never from this look. Another question straight after a question that was never seen to end starts
+   * now: the stored instant belongs to the turn, which did not change.
+   */
+  #sinceOf(id: string, key: string, record: PromptWaitRecord | undefined, stored: string | undefined): number {
+    const held = this.#since.get(id);
+    const now = this.now();
+    if (held?.key === key) {
+      if (held.ms <= now) return held.ms;
+      // The clock was set back past the instant the wait began: its minute starts again from now, never an hour from then.
+      this.#since.set(id, { key, ms: now });
+      return now;
+    }
+    const parsed = stored === undefined ? Number.NaN : Date.parse(stored);
+    const another = record?.waiting === true && record.key !== key;
+    const ms = another || Number.isNaN(parsed) ? now : Math.min(parsed, now);
+    this.#since.set(id, { key, ms });
+    return ms;
+  }
+
   /** A positive reading that the wait is over (or the ferret is gone): its task is closed by the ref it was raised with. */
   async #ended(id: string, gone: boolean): Promise<void> {
     const record = this.#records?.get(id);
     if (record === undefined) return;
     await this.#withdraw(id, record);
+    this.#since.delete(id);
     if (gone) {
       await this.store.remove(id);
       this.#records?.delete(id);
