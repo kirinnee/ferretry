@@ -465,7 +465,7 @@ Ubuntu 20.04 (3.0a) and Debian 11 (3.1c) are too old. To move to a newer tmux, i
    terminal. A runtime that is not an agent runtime cannot run sessions; asking for it says so. Make one
    with `fy runtime set <name> --agent`.
 
-The hosted app at `https://ferretry.pages.dev` is the only browser origin a daemon accepts by default.
+The hosted app at `https://ferretry-v5.pages.dev` is the only browser origin a daemon accepts by default.
 If you serve the PWA yourself, add that page's origin to `corsOrigins` in
 `${FY_HOME:-~/.ferretry}/config/daemon.json` and restart the daemon, or the browser's requests are
 refused.
