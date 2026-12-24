@@ -171,8 +171,8 @@ describe('the spec tab', () => {
     w.state.current = specState({ version: 3 });
     await changed(w, 'F1');
     expect(root.querySelector('[data-newer="3"]')?.textContent).toContain('Version 3 came while you read version 2');
-    // The line comes BEFORE the version line, so the Read button never stands where Approve stood.
-    expect(root.querySelector('[data-newer]')?.nextElementSibling?.matches('.fy-work-state')).toBe(true);
+    // The line is the LAST thing of the tab (sticky at the foot): it never meets the item's head and the Read button never stands where Approve stood.
+    expect(root.querySelector('[data-item-work]')?.lastElementChild?.matches('[data-newer]')).toBe(true);
     expect(root.textContent).toContain('A round lid.');
     expect(root.textContent).not.toContain('A square lid.');
     expect(approve(root)).toBeNull();
