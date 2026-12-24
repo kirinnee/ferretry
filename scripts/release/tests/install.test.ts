@@ -267,6 +267,18 @@ describe('install.sh puts a working service behind the programs', () => {
     expect(result.out).not.toContain('no pairing link could be made');
   });
 
+  test('a daemon that went away while the link waited is a failure, never "installed and running"', async () => {
+    if (!Bun.which('script')) return;
+    const result = await run({
+      stdoutIsTerminal: true,
+      env: { FY_INSTALL_SKIP_PREFLIGHT: '1' },
+      fy: 'echo "$*" >>"$LOG"; case "$*" in pair | "daemon status") exit 1 ;; esac',
+    });
+    expect(result.code).toBe(1);
+    expect(result.out).toContain('the daemon does not answer now');
+    expect(result.out).not.toContain('installed and running');
+  });
+
   test('with no terminal nobody waits for a link, so a failed pairing is a link that could not be made: exit 1', async () => {
     const result = await run({ fy: NOT_PAIRED });
     expect(result.code).toBe(1);
@@ -290,6 +302,8 @@ describe('install.sh run again', () => {
     expect(result.code).toBe(0);
     expect(result.out).toContain('already installed and running. Nothing was changed.');
     expect(result.out).toContain(`${join(result.binDir, 'fy')} pair`);
+    expect(result.out).toContain('Something not right? This sets the service up again:');
+    expect(result.out).toContain('daemon install');
     expect(result.calls.map(call => call.split(' |')[0])).toEqual(['daemon status']);
   });
 
@@ -297,6 +311,11 @@ describe('install.sh run again', () => {
     ['a newer build', 'older', running(MINE)],
     ['the same build while the service still runs the file it replaced', 'same', running(`${MINE} (deleted)`)],
     ['the same build with no service running', 'same', { systemctl: 'echo 0' }],
+    [
+      'the same build whose service would not start after the next login',
+      'same',
+      { ...running(MINE), systemctl: 'case "$*" in *is-enabled*) exit 1 ;; *) echo 4242 ;; esac' },
+    ],
     ['the same build where nothing can say what runs, as on a Mac', 'same', {}],
   ] as const)('%s is installed and its service started', async (_name, already, stubs) => {
     const result = await run({ already, stubs });
