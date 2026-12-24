@@ -33,7 +33,7 @@ import { AGENDA_CONVERSATION_SLOT, type AgendaConversationSlotProps } from '../.
 import { useAgendaReferenceFacts } from '../../hooks/use-agenda-reference-facts.ts';
 import { useAsk } from '../../hooks/use-ask.ts';
 import { useAskTabs } from '../../hooks/use-ask-tabs.ts';
-import { useKept } from '../../hooks/use-kept.ts';
+import { forgetKept, useKept } from '../../hooks/use-kept.ts';
 import { agendaReferenceSurface } from '../../lib/agenda-references.ts';
 import { type AgendaRound, type AgendaRoundReply, answerAgendaRound, roundMatch } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
@@ -189,7 +189,8 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     void runtime.names.read(runtime.client);
   }, [runtime]);
   /** The words typed where no composer can take them (see the header). */
-  const [text, setText] = useKept<string>(runtime.store, `${runtime.connection.daemonId}/${id}/words`);
+  // On the device too (a reload keeps what he typed): it is emptied below when the machine has taken the answer.
+  const [text, setText] = useKept<string>(runtime.store, `${runtime.connection.daemonId}/${id}/words`, { persist: true });
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   /** A line about the composer: what to type first, or that a reply went. */
   const [hint, setHint] = useState<string | null>(null);
@@ -335,6 +336,10 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
         flushSync(() => box.replaceDraft('', { focus: false }));
       }
       if (outcome === 'sent') setText(typed => (typed.trim() === said ? '' : typed));
+      // His half-filled form goes with the answer, once the machine has said yes (an older form's key is the form's own; an agenda's is its round).
+      if (outcome === 'sent') forgetKept(runtime.store, `${daemon}/${id}/form`);
+      if (outcome === 'sent' && readyRound !== undefined)
+        forgetKept(runtime.store, `${daemon}/${readyRound.id}/form/${readyRound.agenda.rounds.length}`);
       setPhase({ kind: 'sent', maybe: outcome === 'maybe' });
       reload();
       // The machine has it. In a deck the deck moves on (its own bar says what was sent); on its own the page leaves by itself, and the
@@ -389,6 +394,8 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     setPhase({ kind: 'sending' });
     try {
       await answerAgendaRound(runtime.client, held, reply);
+      // The machine has TAKEN it: what was kept on this device for this round goes now, before the page leaves (an effect of a closing page may never run).
+      forgetKept(runtime.store, `${daemon}/${held.id}/form/${held.agenda.rounds.length}`);
       setPhase({ kind: 'sent', maybe: false });
       reload();
       setRoundTurn(turn => turn + 1);
@@ -912,7 +919,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                     owner={runtime.store}
                     round={readyRound}
                     sending={phase.kind === 'sending'}
-                    taken={phase.kind === 'sent'}
+                    taken={phase.kind === 'sent' && !phase.maybe}
                     wordsStay={words() !== ''}
                   />
                 )}
