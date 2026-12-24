@@ -206,3 +206,7 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+.fy-item__wrote .kt-btn {
+  min-height: 2.75rem;
+  padding-inline: var(--gap-md);
+}
