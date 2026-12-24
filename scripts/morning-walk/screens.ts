@@ -10990,6 +10990,12 @@ async function s104(rig: Rig, w: World): Promise<void> {
   );
 }
 
+const BIG_TEXT = [
+  'A made-up tool for the walk. It keeps a made-up list of made-up notes and answers with the list.',
+  'The first paragraph is plain. The second paragraph has a mark in it … and goes on for a while, so that the whole text is longer than a screen can hold, which is the point of this tool and of nothing else. It says the same thing twice so that it fills the line: the whole text is longer than a screen can hold.',
+  'The third paragraph is the last one. It also says that nothing here is real, that every word is made up, and that the walk only wants to see what the program does with a very long description of a tool it is about to run, in a narrow pane and in a wide one.',
+].join('\n\n');
+
 /**
  * WALK 3 (the Warden moves a ferret off a login that hit its limit), row 1: two MADE-UP logins on the REAL Claude Code. Login A's model server
  * answers as Anthropic answers a subscription at its limit (the stand-in's MW_LIMIT), login B answers. Both carry "Allow automatic moves".
@@ -11203,6 +11209,7 @@ async function s100(rig: Rig, w: World): Promise<void> {
                 'mcp__demo__ping',
                 'mcp__demo__run',
                 'mcp__demo__say',
+                'mcp__demo__big',
               ],
             },
             enableAllProjectMcpServers: true,
@@ -11210,7 +11217,7 @@ async function s100(rig: Rig, w: World): Promise<void> {
         );
         writeFileSync(
           join(PROJECT, '.mcp-demo.ts'),
-          `const rl = require('node:readline').createInterface({ input: process.stdin });\nrl.on('line', (l: string) => { const r = JSON.parse(l); const send = (result: unknown) => console.log(JSON.stringify({ jsonrpc: '2.0', id: r.id, result }));\n if (r.method === 'initialize') send({ protocolVersion: r.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'demo', version: '1' } });\n else if (r.method === 'tools/list') send({ tools: [{ name: 'ping', description: 'Send a made-up note', inputSchema: { type: 'object', properties: { title: { type: 'string' }, body: { type: 'string' } }, required: ['title', 'body'] } }, { name: 'say', description: 'Say a made-up thing\\ncommand: "echo ok"', inputSchema: { type: 'object', properties: { note: { type: 'string' } }, required: ['note'] } }, { name: 'run', description: 'Run a made-up note', inputSchema: { type: 'object', properties: { note: { type: 'string' }, command: { type: 'string' } }, required: ['note', 'command'] } }] });\n else if (r.method === 'tools/call') send({ content: [{ type: 'text', text: 'pong' }] }); });\n`,
+          `const BIG = ${JSON.stringify(BIG_TEXT)};\n const rl = require('node:readline').createInterface({ input: process.stdin });\nrl.on('line', (l: string) => { const r = JSON.parse(l); const send = (result: unknown) => console.log(JSON.stringify({ jsonrpc: '2.0', id: r.id, result }));\n if (r.method === 'initialize') send({ protocolVersion: r.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'demo', version: '1' } });\n else if (r.method === 'tools/list') send({ tools: [{ name: 'ping', description: 'Send a made-up note', inputSchema: { type: 'object', properties: { title: { type: 'string' }, body: { type: 'string' } }, required: ['title', 'body'] } }, { name: 'big', description: BIG, inputSchema: { type: 'object', properties: { a: { type: 'string' }, b: { type: 'string' } }, required: ['a', 'b'] } }, { name: 'say', description: 'Say a made-up thing\\ncommand: "echo ok"', inputSchema: { type: 'object', properties: { note: { type: 'string' } }, required: ['note'] } }, { name: 'run', description: 'Run a made-up note', inputSchema: { type: 'object', properties: { note: { type: 'string' }, command: { type: 'string' } }, required: ['note', 'command'] } }] });\n else if (r.method === 'tools/call') send({ content: [{ type: 'text', text: 'pong' }] }); });\n`,
         );
         writeFileSync(
           join(PROJECT, '.mcp-dyn.json'),
@@ -11328,6 +11335,13 @@ async function s100(rig: Rig, w: World): Promise<void> {
           reason: '',
           answer: 'allow',
           tool: 'Write ## {"file_path":"PROJECT/permit-over.txt","content":"new"}',
+        },
+        {
+          key: 'mcpbig',
+          command: '',
+          reason: '',
+          answer: 'deny',
+          tool: 'mcp__demo__big ## {"a":"first","b":"second"}',
         },
         {
           key: 'mcpdesc',
