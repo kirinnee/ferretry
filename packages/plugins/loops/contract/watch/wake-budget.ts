@@ -84,12 +84,11 @@ export const costSentence = (
  * stamp older than 24 hours is free. A clock that jumps FORWARD frees its stamps at once: that is accepted, and named here.
  */
 export const wakesInDay = (stamps: readonly Counted[], nowMs: number): number =>
-  stamps.filter(stamp => stamp.pending === true || stamp.at > nowMs - WAKE_DAY_MS).length;
+  stamps.filter(stamp => stamp.at > nowMs - WAKE_DAY_MS).length;
 
-/** What a reservation shows to the count: when it was made and whether its delivery is still unsettled (then it counts however old). */
+/** What a reservation shows to the count: the time of its last try. */
 export interface Counted {
   readonly at: number;
-  readonly pending?: true | undefined;
 }
 
 /** Whether the limit is used up: one more wake would be past it. */
@@ -97,13 +96,8 @@ export const budgetUsed = (limit: number, sentInDay: number): boolean => sentInD
 
 /** The first moment one more wake is allowed again (epoch ms), given the counted times and the limit; `undefined` while the limit is not used up. */
 export const freeAgainAt = (stamps: readonly Counted[], limit: number, nowMs: number): number | undefined => {
-  const counted = stamps.filter(stamp => stamp.pending === true || stamp.at > nowMs - WAKE_DAY_MS);
+  const counted = stamps.filter(stamp => stamp.at > nowMs - WAKE_DAY_MS);
   if (counted.length < limit) return undefined;
-  // An unsettled delivery frees nothing until it settles: only the settled ones age out.
-  const aging = counted
-    .filter(stamp => stamp.pending !== true)
-    .map(stamp => stamp.at)
-    .sort((x, y) => x - y);
-  const oldest = aging[counted.length - limit];
+  const oldest = counted.map(stamp => stamp.at).sort((x, y) => x - y)[counted.length - limit];
   return oldest === undefined ? undefined : oldest + WAKE_DAY_MS;
 };

@@ -13,8 +13,6 @@ const WakeStampSchema = z.strictObject({
   tick: z.number().int().min(0),
   /** The reason said before this wake: a retry of the same tick decides again from it, so the reservation and the reason are one fact. */
   prev: z.string().max(300).optional(),
-  /** The delivery is not settled (it has neither arrived nor been given up): it counts in full, however old, and every try sets `at` to now. */
-  pending: z.literal(true).optional(),
 });
 
 /**

@@ -43,7 +43,6 @@ describe('the door counts a delivery once, and refuses past the limit', () => {
     const { file } = await open();
     for (let i = 0; i < DEFAULT_MAX_WAKES_PER_DAY; i += 1) {
       expect((await door(file, { tick: T0 + i * 60_000, nowMs: T0 + i * 60_000 })).kind).toBe('ok');
-      await file.settleWake('F1', 1, T0 + i * 60_000, T0 + i * 60_000);
     }
     const last = T0 + 30 * 60_000;
     expect(await door(file, { tick: last, nowMs: last })).toEqual({ kind: 'limit', limit: DEFAULT_MAX_WAKES_PER_DAY });
@@ -84,7 +83,6 @@ describe('the 24 hours belong to the task, and an unsettled delivery counts in f
     const { file, state } = await open();
     for (let i = 0; i < DEFAULT_MAX_WAKES_PER_DAY; i += 1) {
       await door(file, { tick: T0 + i * 60_000, nowMs: T0 + i * 60_000 });
-      await file.settleWake('F1', 1, T0 + i * 60_000, T0 + i * 60_000);
     }
     const now = T0 + 2 * HOUR;
     const refused = await file.begin({ task: 'F1', generation: 2, nowMs: now, limit: undefined, endFilled: false });
@@ -102,19 +100,17 @@ describe('the 24 hours belong to the task, and an unsettled delivery counts in f
     expect((await door(file, { tick: back, nowMs: back })).kind).toBe('limit');
   });
 
-  test('a delivery that arrives after 25 hours counts in the day it is really sent; a settled one of the same age does not', async () => {
+  test('every try sets its time to now: a retry 23 hours later counts from that try, and the stamp leaves 24 hours after it', async () => {
     const { file, state } = await open();
-    await door(file, { tick: T0, nowMs: T0 }); // never settled
-    await door(file, { tick: T0 + 1000, nowMs: T0 + 1000 });
-    await file.settleWake('F1', 1, T0 + 1000, T0 + 1000);
-    const late = T0 + 25 * HOUR;
-    const read = await file.read('F1', 1, late);
-    expect(read.ok && read.facts.inDay).toBe(1); // only the unsettled one
-    expect((await door(file, { tick: T0, nowMs: late })).kind).toBe('ok'); // its retry, same id
-    expect(state.now()?.watches.F1?.wakes.find(wake => wake.tick === T0)?.at).toBe(late); // its time is now
-    await file.settleWake('F1', 1, T0, late);
-    const after = await file.read('F1', 1, late + WAKE_DAY_MS + 1);
-    expect(after.ok && after.facts.inDay).toBe(0);
+    await door(file, { tick: T0, nowMs: T0 });
+    const later = T0 + 23 * HOUR;
+    expect((await door(file, { tick: T0, nowMs: later })).kind).toBe('ok');
+    expect(state.now()?.watches.F1?.wakes).toHaveLength(1); // the same tick is one stamp
+    expect(state.now()?.watches.F1?.wakes[0]?.at).toBe(later);
+    const early = await file.read('F1', 1, T0 + 24 * HOUR + 1);
+    expect(early.ok && early.facts.inDay).toBe(1);
+    const free = await file.read('F1', 1, later + WAKE_DAY_MS + 1);
+    expect(free.ok && free.facts.inDay).toBe(0);
   });
 
   test('a crash between the file and the send: the retry of the same tick decides again from the reason said before it', async () => {
@@ -154,6 +150,10 @@ describe('the words of the stop item', () => {
       expect(limitItemTitle('F12').length).toBeLessThanOrEqual(50);
       checkNoticeWords({ title: limitItemTitle('F12'), why: limitItemWhy(facts), context: limitItemContext(facts) });
       expect(limitItemWhy(facts)).toContain(`${String(limit)} wakes`);
+      // Only `fy watch show` is named: no fixed command-probe example, true for a file or HTTP watch as well.
+      expect(limitItemContext(facts)).toContain('fy watch show F12');
+      expect(limitItemContext(facts)).not.toContain('--probe');
+      expect(limitItemContext(facts)).not.toContain('--every');
     }
   });
 });

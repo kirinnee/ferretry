@@ -63,7 +63,7 @@ export const watchClosedWords = (task: string, how: 'approved' | 'withdrawn' | '
     ? `${task}: your watch is approved by the owner and runs now.`
     : how === 'withdrawn'
       ? `${task}: your watch is stopped (the owner rejected it, or it ended); nothing runs.`
-      : `${task}: your watch changed (another command, lead or folder, or a new start) and needs a new approval: only the owner gives it, by typing the approve command himself.`;
+      : `${task}: your watch changed (another command, lead or folder, or a new start) and needs a new approval: the owner gives it on the agenda or by typing the approve command.`;
 
 /** Who wrote the newest stage move or drop of the task: a person, a ferret by name, or the daemon. */
 export type MovedBy =
@@ -176,5 +176,5 @@ export const limitItemContext = (facts: LimitItemFacts): string =>
   [
     `Task: ${facts.task}. It woke \`${facts.lead}\`.`,
     `Read it with \`${SHOWN_COMMANDS.watchShow(facts.task)}\`: it prints the probe, the interval, the rules and the ferret.`,
-    `To start it again, type \`${SHOWN_COMMANDS.watchStart(facts.task)}\` with its own values. Add --max-wakes <number> to change the limit. Only you can start it again, and not before its wakes of the last 24 hours fall below the limit.`,
+    'To start it again, use the values it prints: start the watch again with the same probe, interval, rules and ferret. Add --max-wakes <number> to change the limit. Only you can start it again, and not before its wakes of the last 24 hours fall below the limit.',
   ].join('\n');

@@ -109,6 +109,21 @@ describe('a limit he changed is part of what he approves', () => {
   });
 });
 
+describe('approving commits exactly what was compared', () => {
+  test('the folder changes while the file is written: the approval does not hold for the new folder', async () => {
+    const r = await rig();
+    const started = await r.service.start(FERRET, 'req-1', 'F1', { spec: spec() });
+    const original = r.wakes.change.bind(r.wakes);
+    r.wakes.change = async (...args: Parameters<typeof original>) => {
+      r.folder.current = '/another-folder';
+      return await original(...args);
+    };
+    await r.service.approve(OWNER, 'req-2', 'F1', { digest: started.digest, maxWakesPerDay: 48 });
+    expect((await r.service.show('F1')).approval).toBe('pending'); // approved for the folder he read, not the one it is now
+    expect((await r.service.show('F1')).wakeLimit).toBe(48);
+  });
+});
+
 describe('a watch the limit stopped starts again only by a person', () => {
   test("a ferret's start is refused; the owner's is not, and starts a new, empty count", async () => {
     const r = await rig();

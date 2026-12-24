@@ -64,6 +64,7 @@ export class WatchTimer {
     await this.deps.ends.deliver();
     const now = this.deps.clock.now();
     const all = await this.deps.store.active(WATCH_LIST_LIMIT);
+    await this.deps.wakes.prune(new Map(all.map(row => [row.task, row.generation])), this.deps.clock.nowMs());
     const stopped = await this.finishLimitStops(all);
     const rows = all.filter(row => !stopped.has(row.task));
     for (const row of rows) {
@@ -148,12 +149,13 @@ export class WatchTimer {
     for (const wake of waiting) {
       const row = await this.deps.store.get(wake.task);
       if (row === undefined) continue;
-      // Given up: a lead told a day late is told nothing useful. The reservation is settled, so from now on its 24 hours run.
-      if (wake.tickAt < this.deps.clock.nowMs() - WAKE_RETRY_WINDOW_MS) {
-        await this.deps.wakes.settleWake(wake.task, row.generation, wake.tickAt, this.deps.clock.nowMs());
+      // Dropped, never sent: a lead told a day late is told nothing useful, and an owed wake of an EARLIER start is never sent under a new one.
+      if (wake.tickAt < this.deps.clock.nowMs() - WAKE_RETRY_WINDOW_MS || wake.tickAt < row.startedAt) {
         await this.deps.store.sent(wake.task, wake.tickAt);
         continue;
       }
+      // Not approved now (stopped, another start waiting for approval, folder unreadable): no reservation, no send; it stays owed.
+      if ((await this.standing(row)) === undefined) continue;
       const reserved = await this.deps.wakes.reserveWake({
         task: wake.task,
         generation: row.generation,
@@ -163,11 +165,22 @@ export class WatchTimer {
         setReported: false,
       });
       if (reserved.kind !== 'ok') continue;
-      if (await this.send(wake.lead as FerretId, wake.sendId, wake.message)) {
-        await this.deps.wakes.settleWake(wake.task, row.generation, wake.tickAt, this.deps.clock.nowMs());
+      // Asked again directly before the send: the reservation was awaited, and the stamp stays when this says no (one too many, never one too few).
+      if ((await this.standing(row)) === undefined) continue;
+      if (await this.send(wake.lead as FerretId, wake.sendId, wake.message))
         await this.deps.store.sent(wake.task, wake.tickAt);
-      }
     }
+  }
+
+  /**
+   * May a wake go out NOW? The row as it stands: still active, the same start, the approval holds (the lead, the folder and the limit
+   * are the ones approved, the folder can be read). `undefined`: no.
+   */
+  private async standing(row: WatchRecord): Promise<ReturnType<typeof approvedWatch>> {
+    const now = await this.deps.store.get(row.task);
+    if (now === undefined || now.state !== 'active' || now.generation !== row.generation) return undefined;
+    const approved = this.approvedNow(now, await this.limitOf(now));
+    return approved === undefined || approved.folder === undefined ? undefined : approved;
   }
 
   /** A send that throws is a send that did not happen: the wake is kept, never lost and never the reason a probe runs twice. */
@@ -211,7 +224,6 @@ export class WatchTimer {
       const facts = endFacts(row.spec, now, stopped);
       const end = facts === undefined ? undefined : { facts, lead: row.lead, notify: false, at: now };
       await this.deps.store.finish(row.task, row, 'stopped', stopped, end);
-      await this.deps.wakes.settleAll(row.task, row.generation, this.deps.clock.nowMs());
       return false;
     }
     // An unreadable folder is neither the approved one nor another one: nothing runs and nothing is asked, and the approval stays.
@@ -269,9 +281,9 @@ export class WatchTimer {
         setReported: true,
       });
       if (door.kind === 'ok') {
-        if (await this.send(approved.lead, sendId, message))
-          await this.deps.wakes.settleWake(row.task, row.generation, tickMs, nowMs);
-        else unsent = { sendId, message };
+        // Asked again directly before the send: a stop or a new approval that landed while the file was written sends nothing. The stamp stays.
+        if (control.signal.aborted || (await this.standing(row)) === undefined) return;
+        if (!(await this.send(approved.lead, sendId, message))) unsent = { sendId, message };
       } else if (door.kind === 'limit' || door.kind === 'stopped') {
         limited = true;
         reason = `${reason} (not sent: the limit of wakes in 24 hours is used up, the watch stops)`.slice(0, 300);
@@ -300,7 +312,6 @@ export class WatchTimer {
     const facts = endFacts(row.spec, now, stopped);
     const end = facts === undefined ? undefined : { facts, lead: row.lead, notify: false, at: now };
     await this.deps.store.finish(row.task, row, 'stopped', stopped, end);
-    await this.deps.wakes.settleAll(row.task, row.generation, this.deps.clock.nowMs());
     this.deps.changed?.(row.task);
   }
 

@@ -40,7 +40,7 @@ const RECENT = 20;
 /** The most active watches one pass of the owner's items reads. */
 const RECENT_WATCHES = 200;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const FILE_UNREADABLE = 'The wake count cannot be read: no ferret is woken.';
+const FILE_UNREADABLE = 'The wake count cannot be read or written: no ferret is woken.';
 
 /** `Dec 24, 9:02 AM`, in the owner's zone: Pacific time (the owner's standing rule). */
 const pacificDayTime = (ms: number): string =>
@@ -167,7 +167,10 @@ export class WatchService {
         "the lead's folder cannot be read now, so there is nothing to approve: nothing runs until it can be read",
         'unavailable',
       );
-    if ((await this.digestOf(row)) !== request.digest)
+    // The binding is read ONCE: what is compared with the digest is what is committed (with the number sent), never read again after the
+    // file is written. A folder that changes while the file is written therefore gives an approval that does not hold for the new folder.
+    const compared = this.bindingOf(row, await this.entryOf(row));
+    if (bindingDigest(compared) !== request.digest)
       throw new ApiError(409, 'the watch changed since you read it: read it again and approve that', 'stale');
     let digest = request.digest;
     if (request.maxWakesPerDay !== undefined) {
@@ -180,7 +183,7 @@ export class WatchService {
       });
       if (!written.ok)
         throw new ApiError(503, 'the wake count cannot be written now: nothing was approved', 'unavailable');
-      digest = bindingDigest({ ...this.bindingOf(row, undefined), wakeLimit: limit });
+      digest = bindingDigest({ ...compared, wakeLimit: limit });
     }
     if ((await this.deps.store.approve('owner', requestId, task, digest, row.generation)) === 'stale')
       throw new ApiError(409, `${task}'s watch is not running`, 'stale');
@@ -211,7 +214,6 @@ export class WatchService {
       const facts = endFacts(row.spec, now, stopped);
       const end = facts === undefined ? undefined : { facts, lead: row.lead, notify: who !== row.lead, at: now };
       const done = await this.deps.store.finish(task, row, 'stopped', stopped, end);
-      if (done === 'done') await this.deps.wakes.settleAll(task, row.generation, this.deps.clock.nowMs());
       this.deps.abort(task);
       if (done === 'done') break;
     }

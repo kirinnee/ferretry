@@ -280,7 +280,11 @@ export class OwnerItems {
               : 'superseded';
         // One message per event. A stop already told the LEAD (unless the lead stopped it), so a rejected or ended watch tells only a
         // creator who is neither the lead nor the owner; the other two endings tell the lead and that creator.
-        if (now !== undefined) {
+        // A stop by the LIMIT closes the item silently: after it nothing more is sent, not even to a separate creator.
+        const byLimit =
+          how === 'withdrawn' &&
+          ((await this.deps.watches.limitStopped())?.some(stop => stop.task === card.task) ?? false);
+        if (now !== undefined && !byLimit) {
           const creator = now.creator === 'owner' || now.creator === now.lead ? undefined : now.creator;
           const told = await this.tellAll(
             how === 'withdrawn' ? [creator] : [now.lead, creator],
