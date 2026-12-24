@@ -1,0 +1,201 @@
+<!-- fy face 1 -->
+<title>Ferret garden</title>
+<style>
+  main {
+    height: 100%;
+    background: var(--bg);
+    color: var(--fg);
+  }
+  svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  .grass {
+    fill: var(--surface);
+  }
+  .fence {
+    stroke: var(--border);
+    stroke-width: 5;
+    stroke-linecap: round;
+  }
+  .rail {
+    stroke-width: 4;
+  }
+  .flower-a {
+    fill: var(--accent);
+  }
+  .flower-b {
+    fill: var(--ok);
+  }
+  .ferret {
+    cursor: pointer;
+  }
+  .ferret:focus-visible {
+    outline: 3px solid var(--accent);
+  }
+  .ferret .fur {
+    fill: var(--fg-soft);
+  }
+  .ferret.starting .fur {
+    fill: var(--accent);
+  }
+  .ferret.working .fur {
+    fill: var(--ok);
+  }
+  .ferret.needs-you .fur {
+    fill: var(--warn);
+  }
+  .ferret.idle .fur {
+    fill: var(--border);
+  }
+  .ferret.stopped .fur {
+    fill: var(--err);
+  }
+  .ferret .eye {
+    fill: var(--bg);
+  }
+  .ferret .hit {
+    fill: transparent;
+  }
+  .ferret .ring {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 2.5;
+  }
+  .ferret .tag {
+    fill: var(--fg);
+    font-size: 13px;
+    text-anchor: middle;
+  }
+  .ferret .pats {
+    fill: var(--accent);
+    font-size: 11px;
+    text-anchor: middle;
+  }
+  .ferret .badge {
+    fill: var(--warn);
+  }
+  .ferret .badge-n {
+    fill: var(--bg);
+    font-size: 10px;
+    font-weight: bold;
+    text-anchor: middle;
+  }
+  .hud-title {
+    fill: var(--fg);
+    font-size: 18px;
+    font-weight: bold;
+  }
+  .hud-info {
+    fill: var(--fg-soft);
+    font-size: 13px;
+  }
+  .hud-hint {
+    fill: var(--fg-soft);
+    font-size: 12px;
+  }
+  .gate-n {
+    fill: var(--warn);
+    font-size: 13px;
+    text-anchor: middle;
+  }
+  .win {
+    fill: var(--ok);
+    font-size: 15px;
+    font-weight: bold;
+    text-anchor: middle;
+  }
+</style>
+<script type="fy/face">
+  // Ferret garden: ferrets wander the lawn; tap one to pat it and open its chat.
+  // Ferrets that need you wait at the gate (bottom middle).
+  const [, setStep] = state('step', 0);
+  every(2.5, () => setStep(n => n + 1));
+
+  const [, setPats] = state('pats', {});
+  tap('pat', ({ value }) => {
+    const id = Number(value);
+    setPats(p => ({ ...p, [id]: (p[id] ?? 0) + 1 }));
+    open(id);
+  });
+
+  face(({ ferrets, needsYou, open: openId, width, height, still }) => {
+    const [step] = state('step', 0);
+    const [pats] = state('pats', {});
+    const w = Math.max(width, 320);
+    const h = Math.max(height, 360);
+    const totalPats = Object.values(pats).reduce((a, b) => a + b, 0);
+    const greeted = ferrets.filter(f => pats[f.id]).length;
+    const all = ferrets.length > 0 && greeted === ferrets.length;
+
+    let flowers = '';
+    for (let i = 0; i < 6; i++) {
+      const x = Math.round(30 + steady(`flower${i}x`) * (w - 60));
+      const y = Math.round(60 + steady(`flower${i}y`) * (h - 160));
+      flowers += `<circle class="${i % 2 ? 'flower-b' : 'flower-a'}" cx="${x}" cy="${y}" r="3"/>`;
+    }
+
+    let fence = '';
+    for (let i = -2; i <= 2; i++) {
+      const px = Math.round(w / 2 + i * 26);
+      fence += `<line class="fence" x1="${px}" y1="${h - 78}" x2="${px}" y2="${h - 46}"/>`;
+    }
+    fence += `<line class="fence rail" x1="${Math.round(w / 2 - 70)}" y1="${h - 64}" x2="${Math.round(w / 2 + 70)}" y2="${h - 64}"/>`;
+
+    let gate = 0;
+    const bodies = ferrets
+      .map(f => {
+        const waiting = f.state === 'needs-you';
+        const slot = waiting ? gate++ : 0;
+        const gateX = w / 2 + (slot - 1) * 56;
+        const gateY = h - 122;
+        const homeX = 50 + steady(`${f.name}x`) * (w - 100);
+        const homeY = 80 + steady(`${f.name}y`) * (h - 230);
+        const targetX = waiting ? gateX : 50 + steady(`${f.name}${step}x`) * (w - 100);
+        const targetY = waiting ? gateY : 80 + steady(`${f.name}${step}y`) * (h - 230);
+        const x = still ? (waiting ? gateX : homeX) : glide(`x${f.id}`, targetX, 2.2);
+        const y = still ? (waiting ? gateY : homeY) : glide(`y${f.id}`, targetY, 2.2);
+        const flip = steady(`${f.name}flip`) > 0.5 ? -1 : 1;
+        const mine = pats[f.id] ?? 0;
+        const say = `${f.name}, ${f.state}, ${f.minutes} min${f.asks ? `, ${f.asks} asks` : ''}`;
+        return `<g class="ferret ${f.state}" data-tap="pat:${f.id}" role="button" tabindex="0" aria-label="${say}">
+        <g transform="translate(${Math.round(x)} ${Math.round(y)})">
+          <g transform="scale(${flip} 1)">
+            <path class="fur" d="M -14 -2 C -24 -4 -28 -14 -20 -16 C -21 -9 -17 -6 -13 -5 Z"/>
+            <ellipse class="fur" cx="-2" cy="0" rx="16" ry="8.5"/>
+            <circle class="fur" cx="15" cy="-5" r="7"/>
+            <circle class="fur" cx="11.5" cy="-12" r="2.6"/>
+            <circle class="fur" cx="18.5" cy="-11.5" r="2.6"/>
+            <circle class="eye" cx="17.5" cy="-6.5" r="1.2"/>
+            <circle class="eye" cx="22.5" cy="-5.5" r="1.4"/>
+          </g>
+          ${openId === f.id ? '<circle class="ring" r="29"/>' : ''}
+          ${f.asks > 0 ? `<circle class="badge" cx="24" cy="-22" r="8"/><text class="badge-n" x="24" y="-18.5">${f.asks}</text>` : ''}
+          ${mine > 0 ? `<text class="pats" y="-32">♥ ${mine}</text>` : ''}
+          <text class="tag" y="36">${f.name}</text>
+          <circle class="hit" r="26"/>
+        </g>
+      </g>`;
+      })
+      .join('');
+
+    const empty =
+      ferrets.length === 0
+        ? `<text class="hud-info" text-anchor="middle" x="${Math.round(w / 2)}" y="${Math.round(h / 2)}">no ferrets in the garden yet</text>`
+        : '';
+
+    return `<main><svg viewBox="0 0 ${w} ${h}" role="img" aria-label="A garden of ferrets">
+      <rect class="grass" width="${w}" height="${h}" rx="14"/>
+      ${flowers}
+      ${fence}
+      <text class="hud-title" x="16" y="30">Ferret garden</text>
+      <text class="hud-info" text-anchor="end" x="${Math.round(w - 16)}" y="30">treats ${greeted}/${ferrets.length} · pats ${totalPats}</text>
+      ${all ? `<text class="win" x="${Math.round(w / 2)}" y="54">you greeted the whole garden!</text>` : ''}
+      ${needsYou > 0 ? `<text class="gate-n" x="${Math.round(w / 2)}" y="${h - 136}">${needsYou} waiting at the gate</text>` : ''}
+      ${bodies}
+      ${empty}
+      <text class="hud-hint" x="16" y="${h - 14}">tap a ferret to pat it and read its chat</text>
+    </svg></main>`;
+  });
+</script>
