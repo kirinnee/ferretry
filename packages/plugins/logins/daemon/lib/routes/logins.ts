@@ -7,7 +7,15 @@
  * needs a live passkey step-up exactly as a sign-in does. `noStore` on the status routes: a status is a statement
  * about now.
  */
-import { ApiError, decodeParameter, jsonResponse, type RouteHandler } from '@ferretry/kernel/contract';
+import { callerIsAgent } from '@ferretry/core-gate/contract';
+import {
+  ApiError,
+  callerOf,
+  decodeParameter,
+  isPerson,
+  jsonResponse,
+  type RouteHandler,
+} from '@ferretry/kernel/contract';
 import {
   type ProviderPresetCatalog,
   LoginCheckRequestSchema,
@@ -62,7 +70,9 @@ export function loginRoutes(
         async () => {
           // An empty strict body: a field a client still sends is refused, not ignored.
           await parseBody(call.request, LoginCheckRequestSchema);
-          return await subsystem.check(loginId(call.params), call.governance);
+          // The host or a paired device, and never the machine's own access with a ferret behind it (Gate's one predicate).
+          const person = isPerson(callerOf(call, call.request)) && !callerIsAgent(call.credential, call.actor);
+          return await subsystem.check(loginId(call.params), call.governance, person);
         },
         value => LoginViewSchema.parse(value),
       )) satisfies RouteHandler,
