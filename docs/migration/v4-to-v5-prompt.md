@@ -69,10 +69,10 @@ Nothing on disk is lost: you move the version 4 folder aside. But 5.0 starts emp
 
 The safe way is the same few steps every time. Ferrets and terminals run on after a daemon stop, and a list cannot prove that none is left, so **restarting the computer** is what ends everything.
 
-1. **Finish your work.** What your ferrets are doing is cut off at step 4, and every Ferretry terminal closes too.
-2. **Write down three things while version 4 still runs:** the folder (what `fy daemon status` and `fy daemon which` show; else `$FY_HOME`; else `~/.ferretry`), the version, and how you installed it. Cannot say which folder it is? Use another machine.
-3. **`fy daemon uninstall`.** It stops the daemon and takes its service away; it removes no data. Go on only if it says it removed the service.
-4. **Restart the computer.** Do not run `fy` again until step 7. After the restart, `fy daemon status` (still version 4) must show no daemon running.
+1. **Finish your work.** What your ferrets are doing is cut off at step 4, and every Ferretry terminal closes too. If you made a login task, a script or a terminal that reopens by itself and runs `fy`, switch it off first.
+2. **Write down three things while version 4 still runs:** the folder, the version, and how you installed it. `fy daemon which` shows the _program_, not the folder. The folder is `~/.ferretry`, unless you set `FY_HOME`: then read it from the service's environment (its unit file or plist) **before step 3**, and use that same folder in every later step. Cannot say which folder it is? Use another machine.
+3. **`fy daemon uninstall`.** It takes the service away; it removes no data. Go on only if it says it removed the service.
+4. **Restart the computer.** This is what ends the daemon, the ferrets and the terminals; do not look for proof that they stopped. `fy daemon which` and `fy daemon status` only read, so they are fine now; run no other `fy` command until step 7.
 5. **Move the folder to a name that does not exist yet.** Look first: `ls -d ~/.ferretry-v4-saved` must answer "No such file or directory". Then `mv ~/.ferretry ~/.ferretry-v4-saved` (your own folder if you set `FY_HOME`). If the name exists, `mv` puts the folder _inside_ it: choose another name. Keep the name and the old path.
 6. **Change the program.**
    - Homebrew: `brew list --cask` shows `ferretry` or `ferretry@4`. Uninstall the one that is really installed, then `brew install --cask kirinnee/ferretry/ferretry@5`. They own the same program names, so both cannot be installed.
@@ -96,9 +96,9 @@ So a wrong jump loses no data. Do not "point FY_HOME at another folder" for a da
 
 The same steps in the same order:
 
-1. Finish your work. Then **`fy daemon uninstall`** (5.0's), and go on only if it says it removed the service.
-2. **Restart the computer.** Do not run `fy` again until step 6.
-3. **Move 5.0's folder away** to a name that does not exist yet (look with `ls -d`), for example `mv ~/.ferretry ~/.ferretry-v5-saved`.
+1. Finish your work, and switch off any login task, script or terminal that runs `fy` by itself. Then **`fy daemon uninstall`** (5.0's); go on only if it says it removed the service.
+2. **Restart the computer.** That ends everything. `fy daemon which` and `fy daemon status` only read; run no other `fy` command until step 6.
+3. **Move 5.0's folder away** to a name that does not exist yet (look with `ls -d`), for example `mv ~/.ferretry ~/.ferretry-v5-saved` (the same folder you used in the steps above if you set `FY_HOME`).
 4. **Put the same saved folder back:** `mv ~/.ferretry-v4-saved ~/.ferretry`. The path `~/.ferretry` must not exist now (step 3 moved it), else `mv` nests the folder.
 5. **Change the program.**
    - Homebrew: `brew uninstall --cask ferretry@5`, then `brew install --cask kirinnee/ferretry/ferretry@4`.
