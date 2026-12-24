@@ -100,6 +100,11 @@ if [ -n "${new_product}" ] && [ "${new_product}" != "${old_product}" ]; then
     mv "${package_manifest}.tmp" "${package_manifest}"
   done
   git mv "Casks/${old_product}.rb" "Casks/${new_product}.rb"
+  # The casks of one major (`<product>@4`, `<product>@5`) carry the product name too: the cask contract looks for them by it.
+  for major_cask in "Casks/${old_product}@"*.rb; do
+    [ -f "${major_cask}" ] || continue
+    git mv "${major_cask}" "Casks/${new_product}@${major_cask##*@}"
+  done
   # Scoped workspace references (`@<product>/<pkg>` in dependency maps, imports, and configs)
   # carry the product name too, so they must move with it or a rename leaves stale specifiers.
   # One sed over the whole list, not one process per file: a checkout names thousands of them.

@@ -33,19 +33,11 @@ export const ownRuleId = (section: string): string => `ferretry-${section}`;
 export const BROWSER_RULE_ID = ownRuleId('browser');
 
 /**
- * The switches a launch carries, folded as the pane's environment folds them: `env` and `shell` parts in order (a later value
- * wins), then a plugin's `env` part wins over a person's shell export of a `FY_*` name.
+ * The switches a launch carries, as the pane gets them: `env` parts in order, a later value wins. A development shell's `FY_*`
+ * names reach no pane (`partEnvironment` in Ferrets), so they decide nothing here either.
  */
-const switchesOf = (answered: readonly LaunchPart[]): Readonly<Record<string, string>> => {
-  const folded: Record<string, string> = Object.assign(
-    {},
-    ...answered.flatMap(part => (part.kind === 'env' || part.kind === 'shell' ? [part.env] : [])),
-  );
-  for (const part of answered)
-    if (part.kind === 'env')
-      for (const [name, value] of Object.entries(part.env)) if (name.startsWith('FY_')) folded[name] = value;
-  return folded;
-};
+const switchesOf = (answered: readonly LaunchPart[]): Readonly<Record<string, string>> =>
+  Object.assign({}, ...answered.flatMap(part => (part.kind === 'env' ? [part.env] : [])));
 
 type Spec = Parameters<LaunchPartSource['parts']>[0];
 type Build = (spec: Spec, answered: readonly LaunchPart[]) => Promise<readonly LaunchPart[]> | readonly LaunchPart[];

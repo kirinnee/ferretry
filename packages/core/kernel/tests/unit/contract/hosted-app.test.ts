@@ -2,8 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import { DEFAULT_HOSTED_APP_ORIGIN, HOSTED_APP_ORIGIN, hostedAppOrigin } from '../../../contract/hosted-app.ts';
 
 describe('the hosted app origin (one owner, set at build time)', () => {
-  test('a build that defines nothing links to the production app', () => {
-    expect(DEFAULT_HOSTED_APP_ORIGIN).toBe('https://ferretry.pages.dev');
+  test("a build that defines nothing links to Ferretry 5's one app, never version 4's", () => {
+    expect(DEFAULT_HOSTED_APP_ORIGIN).toBe('https://ferretry-v5.pages.dev');
+    expect(DEFAULT_HOSTED_APP_ORIGIN).not.toBe('https://ferretry.pages.dev');
     expect(hostedAppOrigin(undefined)).toBe(DEFAULT_HOSTED_APP_ORIGIN);
     expect(hostedAppOrigin('')).toBe(DEFAULT_HOSTED_APP_ORIGIN);
     expect(hostedAppOrigin('   ')).toBe(DEFAULT_HOSTED_APP_ORIGIN);
@@ -14,8 +15,8 @@ describe('the hosted app origin (one owner, set at build time)', () => {
   });
 
   test('a build that defines another hosted app links to it', () => {
-    expect(hostedAppOrigin('https://ferretry-v5.pages.dev')).toBe('https://ferretry-v5.pages.dev');
-    expect(hostedAppOrigin('https://ferretry-v5.pages.dev/')).toBe('https://ferretry-v5.pages.dev');
+    expect(hostedAppOrigin('https://try-pr-1.ferretry-try.pages.dev')).toBe('https://try-pr-1.ferretry-try.pages.dev');
+    expect(hostedAppOrigin('https://try-pr-1.ferretry-try.pages.dev/')).toBe('https://try-pr-1.ferretry-try.pages.dev');
   });
 
   test('a define that is not a plain https origin is ignored, never trusted', () => {
