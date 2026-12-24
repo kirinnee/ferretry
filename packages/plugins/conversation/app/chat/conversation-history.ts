@@ -78,8 +78,6 @@ export class ConversationHistory {
   #liveRows: readonly ChatLogRow[] = [];
   #generation = 0;
   #epoch: number | undefined;
-  /** The head last accepted in that epoch. */
-  #seq: number | undefined;
   #cursor: ConversationQuery | undefined;
   #pending: Promise<void> | undefined;
   readonly #holes = new Map<string, Hole>();
@@ -149,13 +147,13 @@ export class ConversationHistory {
     const previous = this.#object;
     this.#object = object;
     const { missing } = this.#view;
-    // The log came back shorter than the rows kept: what lies behind its head is not in it any more.
-    const rolledBack =
-      missing && object.version !== undefined && this.#seq !== undefined && object.version.seq < this.#seq;
+    // The log is back after it was called gone: what it holds now takes the place of every row kept, and of any read under way,
+    // in this one step. Nothing says that the rows kept are all still in it.
+    const back = missing && object.value !== undefined;
     if (
       previous !== undefined &&
       (previous.generation !== object.generation ||
-        rolledBack ||
+        back ||
         (object.version !== undefined && this.#epoch !== undefined && object.version.epoch !== this.#epoch))
     )
       this.#reset();
@@ -182,7 +180,6 @@ export class ConversationHistory {
       this.#view = { ...this.#view, missing: false };
     }
     this.#epoch = object.version?.epoch ?? this.#epoch;
-    this.#seq = object.version?.seq ?? this.#seq;
     const reconnected = previous?.status !== 'live' && object.status === 'live';
     if (reconnected) for (const id of this.#holes.keys()) void this.fillGap(id);
     if (object.value === undefined || object.status === 'gone') {
