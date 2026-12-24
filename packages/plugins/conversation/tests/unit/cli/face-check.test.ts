@@ -37,6 +37,19 @@ const CASES: Readonly<Record<FaceCheckRule, string>> = {
   'css-at-rule': face(GOOD, '@import "x.css";'),
   'css-function': face(GOOD, 'main { content: attr(data-x) }'),
   'css-url': face(GOOD, 'main { background: url(#sky) }'),
+  'css-property': face(GOOD, 'main { zoom: 2 }'),
+  'css-never': face(GOOD, 'main { background-blend-mode: multiply }'),
+  'css-name': face(GOOD, '.a { --x: 1 }'),
+  'css-selector': face(GOOD, '.a:has(.b) { color: red }'),
+  'css-nesting': face(GOOD, '.a { .b { color: red } }'),
+  'css-moment': face(GOOD, '.a:hover { width: 10px }'),
+  'css-keyframes': face(GOOD, '@keyframes k { to { width: 10px } }'),
+  'css-transition': face(GOOD, '.a { transition-property: width }'),
+  'css-inherit': face(GOOD, '.a { margin: inherit }'),
+  'css-content': face(GOOD, '.a::before { content: "a text that is far too long for a face" }'),
+  'css-value': face(GOOD, '.a { animation-timing-function: cubic-bezier(0.1, 3, 0.2, 1) }'),
+  'css-important': face(GOOD, '.a { color: red !important }'),
+  'css-grid': face(GOOD, '.a { grid-template-columns: repeat(auto-fill, minmax(10em, 1fr)) }'),
   'no-needs-you': face('face(() => \'<main><button data-open="1">x</button></main>\')'),
   'no-press': face("face(() => '<main>needs-you</main>')"),
   wide: face(GOOD, 'main { width: 500px }'),
@@ -204,25 +217,103 @@ describe('what a drawing costs', () => {
     );
   });
 
-  test('rules inside rules deeper than the limit are an error', () => {
-    expect(
-      costLines(
-        '@media (min-width: 1px) { @supports (display: grid) { @media (min-width: 2px) { a { color: red } } } }',
-      ),
-    ).toEqual([expect.stringMatching(/^error:/u)]);
+  test('an at-rule inside an at-rule is not a rule inside a rule', () => {
     expect(costLines('@media (min-width: 1px) { a { color: red } }')).toEqual([]);
   });
 });
 
+
+
 describe('the attributes of single elements', () => {
-  test('a canvas size, a cell span and a picture own bytes are on the list; an unlisted one is not', () => {
+  test('a cell span and a picture own bytes are on the list; an unlisted one is not', () => {
     const attribute = (markup: string): string[] =>
       checkFace(face(`face(() => '${markup}<button data-open="1" class="needs-you">x</button>')`, ''))
         .filter(finding => finding.rule === 'attribute')
         .map(finding => finding.message);
-    expect(attribute('<canvas width="100" height="50"></canvas>')).toEqual([]);
     expect(attribute('<table><tr><td colspan="2">a</td></tr></table>')).toEqual([]);
     expect(attribute('<progress value="3" max="5"></progress>')).toEqual([]);
     expect(attribute('<div colspan="2"></div>')).not.toEqual([]);
+  });
+});
+
+/** What the smaller language of the seam says to a writer: each case names the line, what, and what to write instead. */
+describe('the smaller language', () => {
+  const said = (css: string, rule: FaceCheckRule): string[] =>
+    checkFace(face(GOOD, css))
+      .filter(finding => finding.rule === rule)
+      .map(finding => `${finding.level}:${finding.line}: ${finding.message}`);
+
+  test('a name stands once in :root, as a plain value of 64 characters or fewer', () => {
+    expect(said(':root { --card: #fff }\n.a { color: var(--card) }', 'css-name')).toEqual([]);
+    expect(said('.a { --x: 1 }', 'css-name')[0]).toContain('Set it once in :root');
+    expect(said('@media (min-width: 1px) { :root { --x: 1 } }', 'css-name')).toHaveLength(1);
+    expect(said(`:root { --long: ${'a'.repeat(65)} }`, 'css-name')[0]).toContain('64 at most');
+    expect(
+      checkFace(face("face(() => '<div style=\"--y: 1\" data-open=\"1\" class=\"needs-you\">x</div>')")).map(
+        finding => finding.rule,
+      ),
+    ).toContain('css-name');
+  });
+
+  test('a property off the list says what to write; a never one is named', () => {
+    expect(said('.a { columns: 2 }', 'css-property')[0]).toContain('display: grid');
+    expect(said('.a { animation: k 1s }', 'css-property')[0]).toContain('animation-name');
+    expect(said('.a { font-size: 12px; border-radius: 4px }', 'css-property')).toEqual([]);
+    expect(said('.a { background-blend-mode: multiply }', 'css-never')[0]).toMatch(/^error:/u);
+  });
+
+  test(':hover and :focus change only the moment properties, and a filter has no blur', () => {
+    expect(said('.a:hover { color: red; opacity: 0.5; transform: scale(1.1) }', 'css-moment')).toEqual([]);
+    expect(said('.a:focus-visible { width: 10px }', 'css-moment')[0]).toContain('opacity');
+    expect(said('.a:hover { filter: blur(2px) }', 'css-moment')).toHaveLength(1);
+    expect(said('.a { width: 10px }', 'css-moment')).toEqual([]);
+  });
+
+  test('@keyframes and transitions move only what does not lay the page out again', () => {
+    expect(said('@keyframes k { from { opacity: 0 } to { transform: scaleX(1) } }', 'css-keyframes')).toEqual([]);
+    expect(said('@keyframes k { to { height: 9px } }', 'css-keyframes')[0]).toContain('scaleX');
+    expect(said('.a { transition-property: opacity, transform }', 'css-transition')).toEqual([]);
+    expect(said('.a { transition-property: opacity, width }', 'css-transition')).toHaveLength(1);
+  });
+
+  test('inherit is for text and colour, content is short and plain, !important is ignored', () => {
+    expect(said('.a { font: inherit; color: inherit }', 'css-inherit')).toEqual([]);
+    expect(said('.a { margin: inherit }', 'css-inherit')).toHaveLength(1);
+    expect(said('.a::before { content: "→" }', 'css-content')).toEqual([]);
+    expect(said('.a::before { content: attr(data-x) }', 'css-content')).toHaveLength(1);
+    expect(said('.a { color: red !important }', 'css-important')[0]).toMatch(/^warn:/u);
+  });
+
+  test('selectors: :has, ::first-letter and a scrollbar are dropped; html and body are the face itself', () => {
+    expect(said('.a:not(.b):nth-child(2) { color: red } .a::before { content: "" }', 'css-selector')).toEqual([]);
+    expect(said('.a:has(.b) { color: red }', 'css-selector')[0]).toContain('class');
+    expect(said('p::first-letter { color: red }', 'css-selector')[0]).toContain('<span>');
+    expect(said('.a::-webkit-scrollbar { width: 4px }', 'css-selector')).toHaveLength(1);
+    expect(said('body { margin: 0 }', 'css-selector')[0]).toMatch(/^warn:/u);
+  });
+
+  test('a rule inside a rule, @container and @layer say what to do instead', () => {
+    expect(said('.a { .b { color: red } }', 'css-nesting')[0]).toContain('side by side');
+    expect(said('@container (min-width: 1px) { .a { color: red } }', 'css-at-rule')[0]).toContain('world.width');
+    expect(said('@layer x { .a { color: red } }', 'css-at-rule')[0]).toContain('order');
+  });
+
+  test('a grid that fills wants px or rem, at least 20px; a bezier stays within -1 and 2; 3D is gone', () => {
+    expect(said('.a { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)) }', 'css-grid')).toEqual([]);
+    expect(said('.a { grid-template-columns: repeat(auto-fill, minmax(10em, 1fr)) }', 'css-grid')[0]).toContain('px or rem');
+    expect(said('.a { grid-template-columns: repeat(auto-fill, minmax(10px, 1fr)) }', 'css-grid')[0]).toContain('20px');
+    expect(said('.a { animation-timing-function: cubic-bezier(0.1, 0.9, 0.2, 1) }', 'css-value')).toEqual([]);
+    expect(said('.a { animation-timing-function: cubic-bezier(0.1, 3, 0.2, 1) }', 'css-value')[0]).toContain('-1 and 2');
+    expect(said('.a { transform: translate3d(1px, 1px, 1px) }', 'css-function')[0]).toContain('translate()');
+  });
+
+  test('a canvas, a role that speaks, aria-live and a gradient on a g are told', () => {
+    const markup = (html: string): string =>
+      messages(face(`face(() => '${html}<button data-open="1" class="needs-you">x</button>')`));
+    expect(markup('<canvas></canvas>')).toContain('SVG');
+    expect(markup('<div role="alert">x</div>')).toContain('does not speak');
+    expect(markup('<div aria-live="polite">x</div>')).toContain('aria-live');
+    expect(markup('<svg><g fill="url(#a)"><rect/></g></svg>')).toContain('on a shape itself');
+    expect(markup('<svg><rect fill="url(#a)"/></svg>')).not.toContain('on a shape itself');
   });
 });
