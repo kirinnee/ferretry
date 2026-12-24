@@ -35,6 +35,7 @@ main() {
   mode="${1:-}"
   entry="${2:-v5}"
   stopped=no
+  off=no
   said="Nothing was changed."
   scratch="$(mktemp -d)"
   trap finish EXIT
@@ -47,6 +48,13 @@ main() {
   home="${FY_HOME:-${HOME}/.ferretry}"
   refusal="this is not a Nix install of Ferretry 5"
   case "${home}" in /*) ;; *) fail "FY_HOME must be a full path, not ${home}" ;; esac
+  # A run of `back` that was cut off between its two renames leaves no folder at all, and the newest data beside it.
+  if [ ! -e "${home}" ]; then
+    # Looked for beside the real folder: a link stays when its target is moved.
+    real="$(readlink -m "${home}")"
+    moved="$(find "$(dirname "${real}")" -maxdepth 1 -type d -name "$(basename "${real}")-newer-*" 2>/dev/null | sort | tail -n 1 || true)"
+    [ -z "${moved}" ] || fail "${real} is missing: going back was cut off. Your data is safe at ${moved}. Run mv -T ${moved@Q} ${real@Q}, then this line again"
+  fi
   [ -f "${home}/home.json" ] || fail "${refusal}: ${home} is not a Ferretry 5 folder"
   # Ferretry itself keeps the name it was given, also when that is a link: its terminals carry this one.
   named="${home%/}"
@@ -91,9 +99,25 @@ finish() {
   trap '' INT HUP TERM
   trap - EXIT
   set +e
-  if [ "${stopped}" = yes ] && [ -d "${home}" ] && ! fy daemon restart 9<&-; then
-    status=1
-    said="${said} But Ferretry did not start: run fy daemon logs"
+  if [ "${stopped}" = yes ] && [ -d "${home}" ]; then
+    # Asked again: a fy command in another terminal may be starting Ferretry at this moment, outside its service, and a
+    # restart that meets one half started fails. The next one finds it running and puts it under the service.
+    for pause in 5 10 0; do
+      fy daemon restart 9<&- && break
+      if [ "${pause}" = 0 ]; then
+        status=1
+        said="${said%.}. But Ferretry did not start: run fy daemon logs"
+      else
+        echo "📝 Ferretry did not start yet, trying again in ${pause} seconds"
+        sleep "${pause}"
+      fi
+    done
+  fi
+  # Asked now and not at the stop: anybody's fy command may have started it since, on whatever version was there then.
+  if [ "${off}" = yes ] && is_running; then
+    said="${said%.}. Ferretry was off before, but was started meanwhile: run fy daemon restart, so that it runs the version you have now"
+  elif [ "${off}" = yes ]; then
+    said="${said%.}. Ferretry was off before and still is: fy daemon restart starts it"
   fi
   rm -rf "${scratch}"
   [ "${status}" = 0 ] && echo "✅ ${said}"
@@ -103,7 +127,7 @@ finish() {
 
 # A stop that is refused (a folder the service does not serve) leaves Ferretry running, and that is what is said.
 stop_ferretry() {
-  if is_running || [ -e "${home}/run/daemon.json" ]; then stopped=yes; fi
+  if is_running || [ -e "${home}/run/daemon.json" ]; then stopped=yes; else off=yes; fi
   if ! fy daemon stop; then
     if is_running; then stopped=no; fi
     fail "Ferretry could not be stopped"

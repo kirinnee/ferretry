@@ -13,6 +13,7 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -199,6 +200,12 @@ describe('refuses a machine that is not a Nix install of Ferretry 5, before anyt
     expect(touched(it.calls())).toEqual([]);
   });
 
+  test('FY_HOME in a folder that does not exist: the reason is said', () => {
+    const ran = machine().run(['update'], '', { FY_HOME: '/nowhere/at/all' });
+    expect(ran.code).toBe(1);
+    expect(ran.err).toContain('/nowhere/at/all is not a Ferretry 5 folder');
+  });
+
   test('no word at the end of the line: nothing runs', () => {
     const it = machine();
     expect(it.run([]).code).toBe(1);
@@ -265,9 +272,22 @@ describe('update', () => {
   test('Ferretry was off before: it is not started', () => {
     const it = machine();
     it.stopDaemon();
-    expect(it.run(['update']).code).toBe(0);
+    const ran = it.run(['update']);
+    expect(ran.code).toBe(0);
+    expect(ran.out.trimEnd().split('\n').at(-1)).toContain(
+      'Ferretry was off before and still is: fy daemon restart starts it',
+    );
     expect(it.program()).toBe('new');
     expect(it.running()).toBe(false);
+  });
+
+  test('Ferretry was off and somebody starts it during the update: the last line says that, not that it is off', () => {
+    const it = machine({ before: { 'nix profile upgrade': ': >"$HOME/../running"' } });
+    it.stopDaemon();
+    const ran = it.run(['update']);
+    const last = ran.out.trimEnd().split('\n').at(-1);
+    expect(last).toContain('was started meanwhile: run fy daemon restart');
+    expect(last).not.toContain('still is');
   });
 
   test('a copy that fails: no update, Ferretry runs again, and the unfinished copy is named', () => {
@@ -360,6 +380,14 @@ describe('update', () => {
     expect(ran.code).toBe(1);
     expect(ran.err).toContain('nix still holds the old version');
     expect(ran.out).not.toContain('Ferretry is updated');
+  });
+
+  test('the first start meets one that another terminal began: asked again, and it runs', () => {
+    const it = machine({ before: { 'fy daemon restart': `[ -e "$0.once" ] || { : >"$0.once"; exit 1; }` } });
+    const ran = it.run(['update']);
+    expect(ran.code).toBe(0);
+    expect(it.running()).toBe(true);
+    expect(ran.out).toContain('Ferretry is updated');
   });
 
   test('Ferretry does not start again: that is the last thing said', () => {
@@ -517,6 +545,30 @@ describe('back', () => {
     const ran = it.run(['back'], '\n');
     expect(ran.err).toContain("this terminal is one of Ferretry's own");
     expect(touched(it.calls())).toEqual([]);
+  });
+
+  test('a run that was cut off between the two renames: the next one says where the data is and how to go on', () => {
+    const it = updated();
+    const user = join(it.home, '..');
+    renameSync(it.home, join(user, '.ferretry-newer-20990101-000000'));
+    const ran = it.run(['back'], '\n');
+    expect(ran.code).toBe(1);
+    expect(ran.err).toContain(
+      `Run mv -T '${user}/.ferretry-newer-20990101-000000' '${user}/.ferretry', then this line again`,
+    );
+    expect(it.calls()).toEqual([]);
+    renameSync(join(user, '.ferretry-newer-20990101-000000'), it.home);
+    expect(it.run(['back'], '\n').code).toBe(0);
+    expect(it.data()).toBe('old data');
+  });
+
+  test('the same cut with a linked folder: looked for beside the real one', () => {
+    const it = updated();
+    const user = join(it.home, '..');
+    symlinkSync(it.home, join(user, 'linked'));
+    renameSync(it.home, join(user, '.ferretry-newer-20990101-000000'));
+    const ran = it.run(['back'], '\n', { FY_HOME: join(user, 'linked') });
+    expect(ran.err).toContain(`Run mv -T '${user}/.ferretry-newer-20990101-000000' '${user}/.ferretry', then`);
   });
 
   test('without tmux the ferrets could not be ended: refused before the question', () => {
