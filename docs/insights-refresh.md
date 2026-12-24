@@ -34,7 +34,7 @@ The daemon says "something a usage page shows moved" with one empty event (`usag
 "Running now" line**: the event reads `GET /v1/usage/cost` and nothing else. **The whole read stays on its 60 s timer and hears no
 event**, never sooner (one whole read is about 32 requests and 583 KB, and `usage.insights-changed` also comes from passes that
 wrote nothing). Events only ever make a page faster: where a ferret on the page runs, the timer keeps today's rhythm, feed or not.
-The "Running now" line is read at once on an event, once more 3 s later when that read found nothing new (the daemon re-reads a
+The "Running now" line is read at once on an event, once more when that read found nothing new (3 s after it; for this line, with its 5 s gap, 5 s after it) (the daemon re-reads a
 ferret's file at most every 2.5 s, so the first read can bring the old number: `confirmUnchanged`), and never more than once in 5 s
 (`minGapMs`): at most about 12 reads a minute, about 36 KB each with 60 running ferrets, so about +0.43 MB a minute (HARD CEILING 0.5 MB, a test) on top of the whole
 read (583 KB), only while the page is open and a ferret moves (measured: `live-events.test.ts`). A read counts as "nothing new" when the
@@ -62,7 +62,7 @@ measurement, up to about 48 KiB after, relay-protocol §7), all INCOMING to the 
 page left open for 24 hours; the running line is 173,000 of those messages (about 8,600 requests). With 5 ferrets the running line adds
 35,000 messages (1,700 requests). These are computed from the documents, not measured over a real relay, and they leave out the
 event feed, the other usage pages and every other panel of the same device, which share the same object. So one page does not
-reach the limit; five devices or tabs on a 60-ferret machine would.
+reach the limit; five such pages at once (devices or tabs on a 60-ferret machine) would.
 
 The page does not know its carrier: the plugin client (`PluginClient`) has `call`, `conditional`, `heldStore`, `keeps`, `subscribe`
 and `feed`, and nothing about how the device reaches the daemon. A "read every 15 s over the relay" rule would need a new field on that

@@ -269,6 +269,90 @@ describe('usage#0 the Insights overview', () => {
     expect(count(client, 'GET /v1/usage/cost') - hiddenFrom).toBe(0);
   });
 
+  describe('the "Running now" line as the answer moves', () => {
+    /** The daemon's answer with a spend that the test moves; the time it was computed moves on every read, as the daemon's does. */
+    const moving = () => {
+      const state = { micros: 1_000_000, reads: 0 };
+      const answer = (): LiveCost => {
+        state.reads += 1;
+        const figure = { usdMicros: state.micros, calls: 1, unpricedCalls: 0 };
+        const base = cost('working');
+        return {
+          ...base,
+          computedAt: new Date(Date.UTC(2026, 11, 21, 10, 0, state.reads)).toISOString(),
+          windows: { '1h': figure, '24h': figure, '7d': figure },
+          sessions: base.sessions.map(session => ({
+            ...session,
+            windows: { '1h': figure, '24h': figure, '7d': figure },
+            total: figure,
+          })),
+        };
+      };
+      const client = fakeClient({ 'GET /v1/usage/insights': () => rawResponse([]), 'GET /v1/usage/cost': answer });
+      return { client, state };
+    };
+    const mountOverview = async (client: ReturnType<typeof fakeClient>) => {
+      const feed = withFeed(client);
+      const view = await mountOpened(
+        <GlobalAnalyticsPage
+          connection={daemonConnection({ daemonId: 'daemon-a' })}
+          client={feed.client}
+          onNavigate={() => undefined}
+          now={() => new Date('2026-12-21T10:00:00.000Z')}
+          initialQuery={null}
+        />,
+      );
+      await page.wait(200);
+      return { feed, view };
+    };
+    const costCalls = (client: ReturnType<typeof fakeClient>): number =>
+      client.calls.filter(call => call.route === 'GET /v1/usage/cost').length;
+
+    it('the compare keeps the last answer OUTSIDE the state: a number that moved once, then an event with the same number, is read twice (the read and its confirm), not once', async () => {
+      const { client, state } = moving();
+      const { feed, view } = await mountOverview(client);
+      await page.wait(6_000);
+      state.micros = 2_000_000;
+      let from = costCalls(client);
+      feed.fire();
+      await page.wait(6_000);
+      // The number moved: one read, and it found news, so no confirm follows.
+      expect(costCalls(client) - from).toBe(1);
+      from = costCalls(client);
+      feed.fire();
+      await page.wait(12_000);
+      await view.unmount();
+      // Nothing moved but the moment the answer was computed: the read AND the confirm read after it.
+      expect(costCalls(client) - from).toBe(2);
+    });
+
+    it('NO JUMPING: the numbers change in place: the same line, the same open row, the same focus after the answer moved three times', async () => {
+      const { client, state } = moving();
+      const { feed, view } = await mountOverview(client);
+      await page.wait(6_000);
+      const line = document.querySelector('[data-analytics-running]');
+      expect(line).not.toBeNull();
+      const toggle = document.querySelector<HTMLElement>('[data-fold-toggle]');
+      expect(toggle).not.toBeNull();
+      toggle?.click();
+      await page.wait(300);
+      const open = document.querySelectorAll('[aria-expanded="true"]').length;
+      toggle?.focus();
+      const said = line?.textContent ?? '';
+      for (let n = 1; n <= 3; n += 1) {
+        state.micros += 1_000_000;
+        feed.fire();
+        await page.wait(6_000);
+        expect(document.querySelector('[data-analytics-running]')).toBe(line);
+        expect(document.querySelectorAll('[aria-expanded="true"]').length).toBe(open);
+        expect(document.activeElement).toBe(toggle);
+      }
+      await view.unmount();
+      // And the line really did say the new number, in the same place.
+      expect(line?.textContent ?? '').not.toBe(said);
+    });
+  });
+
   it('reads on its own rhythm quietly: no read of it can raise an unlock prompt', async () => {
     const { client, view } = await overview();
     await view.unmount();
