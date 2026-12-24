@@ -573,9 +573,9 @@ jobs:
     runs-on: macos-15
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix:
-        case: [u, cold]
+        case: [u, a, d, e]
     permissions:
       contents: read
     steps:
@@ -604,7 +604,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix:
         case: [linux_script]
     permissions:
