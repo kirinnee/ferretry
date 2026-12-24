@@ -35,6 +35,8 @@ export type LeftWhy =
   | { readonly code: 'breaker_open'; readonly until?: string }
   | { readonly code: 'cooldown' }
   | { readonly code: 'too_old' }
+  | { readonly code: 'held_too_long' }
+  | { readonly code: 'machine_busy' }
   | { readonly code: 'parent_stopped' }
   | { readonly code: 'crash_repeat' }
   | { readonly code: 'lease_held' }
@@ -277,6 +279,10 @@ const refusal = (why: LeftWhy): string => {
       return 'It was started again a moment ago, and the Warden waits before it starts the same ferret twice.';
     case 'too_old':
       return 'It died too long ago for the Warden to treat it as this crash.';
+    case 'held_too_long':
+      return 'The computer stayed too busy to start it for two hours, so the Warden left it.';
+    case 'machine_busy':
+      return 'The computer is busy, so it waits; the Warden starts it by itself when the computer is less busy.';
     case 'parent_stopped':
       return 'A ferret above it was stopped (or is gone), so a helper is not started again under it.';
     case 'crash_repeat':
@@ -340,6 +346,18 @@ function diedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'died'
       ],
     };
   const { why } = cause.outcome;
+  if (why.code === 'machine_busy')
+    return {
+      kind: 'died',
+      ferret,
+      ownerLine: 'It waits because the computer is busy. It starts by itself.',
+      happened: `${ferret.name} ${dying}. It waits because the computer is busy and starts by itself.`,
+      why: refusal(why),
+      options: [
+        { label: 'Leave it: it starts by itself when the computer is less busy', commands: [] },
+        { label: 'Start it now yourself', commands: [resume(ferret)] },
+      ],
+    };
   const until = why.code === 'breaker_open' ? when(why.until) : undefined;
   const unknownStart = why.code === 'refused' && cause.doubt === 'start_unknown';
   const ownerLine = unknownStart
