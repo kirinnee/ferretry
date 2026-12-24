@@ -68,6 +68,19 @@ interface Banned {
   readonly say: (word: string) => string;
 }
 
+/** Words that are usually somebody's own property when a dot comes before them. */
+const OWN_PROPERTY_NAMES: ReadonlySet<string> = new Set([
+  'top',
+  'parent',
+  'self',
+  'location',
+  'history',
+  'module',
+  'exports',
+  'cookie',
+  'caches',
+]);
+
 const banned: readonly Banned[] = [
   {
     word: /\b(document)\b/u,
@@ -393,7 +406,7 @@ function markupFindings(piece: Piece): FaceFinding[] {
     for (const attribute of (match[3] as string).matchAll(ATTRIBUTE)) {
       const attributeName = (attribute[1] as string).toLowerCase();
       const value = unquote((attribute[2] ?? '').replace(PLACEHOLDER, 'x'));
-      if (attributeName === '/') continue;
+      if (attributeName === '/' || attributeName.includes('\uE000')) continue;
       if (attributeName.startsWith('on')) {
         found.push({
           line: at,
@@ -600,9 +613,9 @@ export function checkFace(text: string): readonly FaceFinding[] {
     for (const rule of banned) {
       const hit = rule.word.exec(piece.text);
       if (hit === null) continue;
-      // `x.window` and `{ document: 1 }` are somebody's own names, not the page's.
+      // `x.top` and `x.parent` are somebody's own properties, not the page's; `x.addEventListener` is still the page's.
       const before = piece.text[hit.index - 1];
-      if (before === '.' && !hit[0].includes('.')) continue;
+      if (before === '.' && OWN_PROPERTY_NAMES.has(hit[0])) continue;
       found.push({
         line: lineOf(piece.text, hit.index, piece.line),
         level: rule.level,

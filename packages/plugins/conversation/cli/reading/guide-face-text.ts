@@ -33,16 +33,16 @@ The first line, one \`<title>\`, any \`<style>\`, exactly one \`<script type="fy
 
 ## The words
 
-| Word | Does |
-| --- | --- |
-| \`face(world => html)\` | called again when anything changes; returns HTML text |
-| \`state(name, start)\` | \`const [n, setN] = state('n', 0)\`; setting it draws again; works anywhere |
-| \`tap(name, fn)\` | \`data-tap="pick:3"\` calls \`tap('pick', ({ value }) => ...)\` with value "3"; call it once, outside \`face\` |
-| \`key(fn)\` | arrows, Space, Enter; never a letter |
-| \`every(seconds, fn)\` | a clock, 0.1 s or more; call it once, outside \`face\` |
-| \`glide(name, target, seconds)\` | a number that moves softly to its target |
-| \`steady(text)\` | 0 to 1, always the same for the same text |
-| \`open(id)\`, \`close()\`, \`go(place)\` | our real chat; \`go\` takes \`home\`, \`agenda\`, \`board\` |
+| Word                               | Does                                                                                                     |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| \`face(world => html)\`              | called again when anything changes; returns HTML text                                                    |
+| \`state(name, start)\`               | \`const [n, setN] = state('n', 0)\`; setting it draws again; works anywhere                                |
+| \`tap(name, fn)\`                    | \`data-tap="pick:3"\` calls \`tap('pick', ({ value }) => ...)\` with value "3"; call it once, outside \`face\` |
+| \`key(fn)\`                          | arrows, Space, Enter; never a letter                                                                     |
+| \`every(seconds, fn)\`               | a clock, 0.1 s or more; call it once, outside \`face\`                                                     |
+| \`glide(name, target, seconds)\`     | a number that moves softly to its target                                                                 |
+| \`steady(text)\`                     | 0 to 1, always the same for the same text                                                                |
+| \`open(id)\`, \`close()\`, \`go(place)\` | our real chat; \`go\` takes \`home\`, \`agenda\`, \`board\`                                                      |
 
 All types: \`fy render guide face-types\`.
 
@@ -154,25 +154,49 @@ export const FACE_EXAMPLES_TEXT = `## single.html
 <!-- fy face 1 -->
 <title>Single chat</title>
 <style>
-  main { display: flex; flex-direction: column; height: 100%; background: var(--bg); color: var(--fg) }
-  header { display: flex; gap: 12px; align-items: baseline; padding: 12px 16px; border-bottom: 1px solid var(--border) }
-  header strong { font-size: 1.2em }
-  header span { color: var(--fg-soft) }
-  .urgent { color: var(--warn) }
-  fy-part { flex: 1; min-height: 360px }
-  p { padding: 24px; color: var(--fg-soft) }
+  main {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    background: var(--bg);
+    color: var(--fg);
+  }
+  header {
+    display: flex;
+    gap: 12px;
+    align-items: baseline;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+  }
+  header strong {
+    font-size: 1.2em;
+  }
+  header span {
+    color: var(--fg-soft);
+  }
+  .urgent {
+    color: var(--warn);
+  }
+  fy-part {
+    flex: 1;
+    min-height: 360px;
+  }
+  p {
+    padding: 24px;
+    color: var(--fg-soft);
+  }
 </style>
 <script type="fy/face">
-// One chat, nothing else. The ferret that needs you comes first; if none does, the first one.
-face(({ ferrets, needsYou }) => {
-  const next = ferrets.find(f => f.state === 'needs-you') ?? ferrets[0];
-  if (!next) return \`<main><p>No ferrets yet.</p></main>\`;
-  const others = needsYou > 1 ? \`<span class="urgent">\${needsYou - 1} more need you</span>\` : '';
-  return \`<main>
-    <header><strong>\${next.name}</strong>\${others}</header>
-    <fy-part name="chat" ferret="\${next.id}"></fy-part>
-  </main>\`;
-});
+  // One chat, nothing else. The ferret that needs you comes first; if none does, the first one.
+  face(({ ferrets, needsYou }) => {
+    const next = ferrets.find(f => f.state === 'needs-you') ?? ferrets[0];
+    if (!next) return \`<main><p>No ferrets yet.</p></main>\`;
+    const others = needsYou > 1 ? \`<span class="urgent">\${needsYou - 1} more need you</span>\` : '';
+    return \`<main>
+      <header><strong>\${next.name}</strong>\${others}</header>
+      <fy-part name="chat" ferret="\${next.id}"></fy-part>
+    </main>\`;
+  });
 </script>
 
 ## today.html
@@ -180,54 +204,130 @@ face(({ ferrets, needsYou }) => {
 <!-- fy face 1 -->
 <title>Today</title>
 <style>
-  main { display: grid; height: 100%; gap: 0; background: var(--bg); color: var(--fg);
-    grid-template-columns: 30% 1fr; grid-template-rows: auto 1fr auto;
-    grid-template-areas: "top top" "list chat" "foot foot" }
-  main.phone { grid-template-columns: 1fr; grid-template-rows: auto auto 1fr auto;
-    grid-template-areas: "top" "list" "chat" "foot" }
-  header { grid-area: top; padding: 12px 16px; border-bottom: 1px solid var(--border) }
-  h1 { margin: 0; font-size: 1.1em }
-  nav { grid-area: list; overflow: auto; border-right: 1px solid var(--border) }
-  main.phone nav { max-height: 30%; border-right: 0; border-bottom: 1px solid var(--border) }
-  ul { list-style: none; margin: 0; padding: 0 }
-  .row { display: flex; width: 100%; gap: 8px; align-items: center; min-height: 44px; padding: 8px 16px;
-    font: inherit; text-align: left; color: var(--fg); background: transparent; border: 0 }
-  .row.on { background: var(--surface-2) }
-  .row small { margin-left: auto; color: var(--fg-soft) }
-  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--faint) }
-  .working .dot { background: var(--ok) }
-  .needs-you .dot { background: var(--warn) }
-  .stopped .dot { background: var(--err) }
-  section { grid-area: chat; display: flex; min-height: 240px }
-  fy-part { flex: 1 }
-  footer { grid-area: foot; display: flex; gap: 8px; padding: 8px 16px; border-top: 1px solid var(--border) }
-  footer button { min-height: 44px; min-width: 44px; padding: 8px 16px; font: inherit; color: var(--fg);
-    background: var(--surface); border: 1px solid var(--border); border-radius: 12px }
+  main {
+    display: grid;
+    height: 100%;
+    gap: 0;
+    background: var(--bg);
+    color: var(--fg);
+    grid-template-columns: 30% 1fr;
+    grid-template-rows: auto 1fr auto;
+    grid-template-areas: 'top top' 'list chat' 'foot foot';
+  }
+  main.phone {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto auto 1fr auto;
+    grid-template-areas: 'top' 'list' 'chat' 'foot';
+  }
+  header {
+    grid-area: top;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+  }
+  h1 {
+    margin: 0;
+    font-size: 1.1em;
+  }
+  nav {
+    grid-area: list;
+    overflow: auto;
+    border-right: 1px solid var(--border);
+  }
+  main.phone nav {
+    max-height: 30%;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .row {
+    display: flex;
+    width: 100%;
+    gap: 8px;
+    align-items: center;
+    min-height: 44px;
+    padding: 8px 16px;
+    font: inherit;
+    text-align: left;
+    color: var(--fg);
+    background: transparent;
+    border: 0;
+  }
+  .row.on {
+    background: var(--surface-2);
+  }
+  .row small {
+    margin-left: auto;
+    color: var(--fg-soft);
+  }
+  .dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--faint);
+  }
+  .working .dot {
+    background: var(--ok);
+  }
+  .needs-you .dot {
+    background: var(--warn);
+  }
+  .stopped .dot {
+    background: var(--err);
+  }
+  section {
+    grid-area: chat;
+    display: flex;
+    min-height: 240px;
+  }
+  fy-part {
+    flex: 1;
+  }
+  footer {
+    grid-area: foot;
+    display: flex;
+    gap: 8px;
+    padding: 8px 16px;
+    border-top: 1px solid var(--border);
+  }
+  footer button {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 8px 16px;
+    font: inherit;
+    color: var(--fg);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+  }
 </style>
 <script type="fy/face">
-const SAYS = { starting: 'starting', working: 'working', 'needs-you': 'needs you', waits: 'waits', idle: 'idle', stopped: 'stopped' };
-const PLACES = [['home', 'Home'], ['agenda', 'Agenda'], ['board', 'Board']];
+  const SAYS = { starting: 'starting', working: 'working', 'needs-you': 'needs you', waits: 'waits', idle: 'idle', stopped: 'stopped' };
+  const PLACES = [['home', 'Home'], ['agenda', 'Agenda'], ['board', 'Board']];
 
-// Pressing a row picks that ferret. \`data-tap="pick:3"\` arrives here with value "3".
-const [, choose] = state('chosen', 0);
-tap('pick', ({ value }) => choose(Number(value)));
+  // Pressing a row picks that ferret. \`data-tap="pick:3"\` arrives here with value "3".
+  const [, choose] = state('chosen', 0);
+  tap('pick', ({ value }) => choose(Number(value)));
 
-face(({ ferrets, needsYou, phone }) => {
-  const [chosen] = state('chosen', 0);
-  const pick = ferrets.find(f => f.id === chosen) ?? ferrets.find(f => f.state === 'needs-you') ?? ferrets[0];
-  const rows = ferrets
-    .map(f => \`<li><button class="row \${f.state}\${pick && f.id === pick.id ? ' on' : ''}" data-tap="pick:\${f.id}">
-      <span class="dot"></span><span>\${f.name}</span><small>\${SAYS[f.state]} \${f.minutes} min</small></button></li>\`)
-    .join('');
-  const places = PLACES.map(([place, words]) => \`<button data-go="\${place}">\${words}</button>\`).join('');
-  const chat = pick ? \`<fy-part name="chat" ferret="\${pick.id}"></fy-part>\` : '<p>No ferrets yet.</p>';
-  return \`<main class="\${phone ? 'phone' : 'wide'}">
-    <header><h1>\${needsYou === 0 ? 'Nobody needs you' : \`\${needsYou} need you\`}</h1></header>
-    <nav><ul>\${rows}</ul></nav>
-    <section>\${chat}</section>
-    <footer>\${places}</footer>
-  </main>\`;
-});
+  face(({ ferrets, needsYou, phone }) => {
+    const [chosen] = state('chosen', 0);
+    const pick = ferrets.find(f => f.id === chosen) ?? ferrets.find(f => f.state === 'needs-you') ?? ferrets[0];
+    const rows = ferrets
+      .map(f => \`<li><button class="row \${f.state}\${pick && f.id === pick.id ? ' on' : ''}" data-tap="pick:\${f.id}">
+        <span class="dot"></span><span>\${f.name}</span><small>\${SAYS[f.state]} \${f.minutes} min</small></button></li>\`)
+      .join('');
+    const places = PLACES.map(([place, words]) => \`<button data-go="\${place}">\${words}</button>\`).join('');
+    const chat = pick ? \`<fy-part name="chat" ferret="\${pick.id}"></fy-part>\` : '<p>No ferrets yet.</p>';
+    return \`<main class="\${phone ? 'phone' : 'wide'}">
+      <header><h1>\${needsYou === 0 ? 'Nobody needs you' : \`\${needsYou} need you\`}</h1></header>
+      <nav><ul>\${rows}</ul></nav>
+      <section>\${chat}</section>
+      <footer>\${places}</footer>
+    </main>\`;
+  });
 </script>
 
 ## garden.html
@@ -235,45 +335,74 @@ face(({ ferrets, needsYou, phone }) => {
 <!-- fy face 1 -->
 <title>Garden</title>
 <style>
-  main { height: 100%; background: var(--bg); color: var(--fg) }
-  svg { display: block; width: 100%; height: 100% }
-  .grass { fill: var(--surface) }
-  .ferret { cursor: pointer }
-  .ferret circle { fill: var(--fg-soft) }
-  .ferret.working circle { fill: var(--ok) }
-  .ferret.needs-you circle { fill: var(--warn) }
-  .ferret.stopped circle { fill: var(--faint) }
-  .ferret text { fill: var(--fg); font-size: 14px; text-anchor: middle }
-  .ferret:focus-visible { outline: 3px solid var(--accent) }
-  .count { fill: var(--fg); font-size: 18px }
+  main {
+    height: 100%;
+    background: var(--bg);
+    color: var(--fg);
+  }
+  svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  .grass {
+    fill: var(--surface);
+  }
+  .ferret {
+    cursor: pointer;
+  }
+  .ferret circle {
+    fill: var(--fg-soft);
+  }
+  .ferret.working circle {
+    fill: var(--ok);
+  }
+  .ferret.needs-you circle {
+    fill: var(--warn);
+  }
+  .ferret.stopped circle {
+    fill: var(--faint);
+  }
+  .ferret text {
+    fill: var(--fg);
+    font-size: 14px;
+    text-anchor: middle;
+  }
+  .ferret:focus-visible {
+    outline: 3px solid var(--accent);
+  }
+  .count {
+    fill: var(--fg);
+    font-size: 18px;
+  }
 </style>
 <script type="fy/face">
-// A garden: ferrets walk to a new spot every few seconds; the ones that need you wait at the gate (bottom middle).
-const [, setStep] = state('step', 0);
-every(3, () => setStep(n => n + 1));
+  // A garden: ferrets walk to a new spot every few seconds; the ones that need you wait at the gate (bottom middle).
+  const [, setStep] = state('step', 0);
+  every(3, () => setStep(n => n + 1));
 
-face(({ ferrets, needsYou, width, height }) => {
-  const [step] = state('step', 0);
-  const w = Math.max(width, 280);
-  const h = Math.max(height, 280);
-  let waiting = 0;
-  const bodies = ferrets
-    .map(f => {
-      const gate = f.state === 'needs-you';
-      const at = gate ? waiting++ : 0;
-      const x = glide(\`x\${f.id}\`, gate ? w / 2 + (at - 1) * 56 : 40 + steady(\`\${f.name}\${step}x\`) * (w - 80), 2.5);
-      const y = glide(\`y\${f.id}\`, gate ? h - 50 : 70 + steady(\`\${f.name}\${step}y\`) * (h - 170), 2.5);
-      return \`<g class="ferret \${f.state}" data-open="\${f.id}" transform="translate(\${Math.round(x)} \${Math.round(y)})"
-        role="button" tabindex="0" aria-label="\${f.name}, \${f.state}">
-        <circle r="24" fill="url(#fur)"/><text y="42">\${f.name}</text></g>\`;
-    })
-    .join('');
-  return \`<main><svg viewBox="0 0 \${w} \${h}" role="img" aria-label="A garden of ferrets">
-    <defs><radialGradient id="fur"><stop offset="0" style="stop-color:var(--bg)"/><stop offset="1" style="stop-color:var(--fg-soft)"/></radialGradient></defs>
-    <rect class="grass" x="0" y="0" width="\${w}" height="\${h}"/>
-    <text class="count" x="16" y="30">\${needsYou} need you</text>
-    \${bodies}
-  </svg></main>\`;
-});
+  face(({ ferrets, needsYou, width, height }) => {
+    const [step] = state('step', 0);
+    const w = Math.max(width, 280);
+    const h = Math.max(height, 280);
+    let waiting = 0;
+    const bodies = ferrets
+      .map(f => {
+        const gate = f.state === 'needs-you';
+        const at = gate ? waiting++ : 0;
+        const x = glide(\`x\${f.id}\`, gate ? w / 2 + (at - 1) * 56 : 40 + steady(\`\${f.name}\${step}x\`) * (w - 80), 2.5);
+        const y = glide(\`y\${f.id}\`, gate ? h - 50 : 70 + steady(\`\${f.name}\${step}y\`) * (h - 170), 2.5);
+        return \`<g class="ferret \${f.state}" data-open="\${f.id}" transform="translate(\${Math.round(x)} \${Math.round(y)})"
+          role="button" tabindex="0" aria-label="\${f.name}, \${f.state}">
+          <circle r="24" fill="url(#fur)"/><text y="42">\${f.name}</text></g>\`;
+      })
+      .join('');
+    return \`<main><svg viewBox="0 0 \${w} \${h}" role="img" aria-label="A garden of ferrets">
+      <defs><radialGradient id="fur"><stop offset="0" style="stop-color:var(--bg)"/><stop offset="1" style="stop-color:var(--fg-soft)"/></radialGradient></defs>
+      <rect class="grass" x="0" y="0" width="\${w}" height="\${h}"/>
+      <text class="count" x="16" y="30">\${needsYou} need you</text>
+      \${bodies}
+    </svg></main>\`;
+  });
 </script>
 `;

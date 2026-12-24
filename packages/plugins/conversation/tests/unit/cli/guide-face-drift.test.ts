@@ -44,7 +44,7 @@ describe('the guide', () => {
   test('names every word of the language, and the types name them too', () => {
     for (const word of ['face', 'state', 'tap', 'key', 'every', 'glide', 'steady', 'open', 'close', 'go']) {
       expect(DOC).toContain(`\`${word}(`);
-      expect(FACE_TYPES_TEXT).toContain(`declare function ${word}(`);
+      expect(FACE_TYPES_TEXT).toMatch(new RegExp(`declare function ${word}[<(]`, 'u'));
     }
   });
 
