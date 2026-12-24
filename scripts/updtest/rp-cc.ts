@@ -23,7 +23,7 @@ const KEY = `made-up-key-${crypto.randomUUID()}`;
 const NSLEEP = Number(process.env.UT_NSLEEP ?? '8');
 
 // ---------------- the made-up model server
-type Req = { model?: string; rules?: string; tools?: number; tool?: string; at: number; nested: boolean; k: number; kind: string; n: number; first: string; prompt: string; stream: boolean };
+type Req = { ctx?: string; model?: string; rules?: string; tools?: number; tool?: string; at: number; nested: boolean; k: number; kind: string; n: number; first: string; prompt: string; stream: boolean };
 const reqs: Req[] = [];
 const flatText = (c: unknown): string => (typeof c === 'string' ? c : Array.isArray(c) ? c.map(b => (b?.type === 'text' ? String(b.text) : '')).join('\n') : '');
 const hasToolResult = (c: unknown): boolean => Array.isArray(c) && c.some(b => b?.type === 'tool_result');
@@ -66,7 +66,7 @@ const server = Bun.serve({
     else if (/SHELLCHK/.test(prompt)) { kind = 'SHELLCHK'; if (k === 0) command = 'echo "PATHFULL=$PATH" >> ' + process.env.UT_ROOT + '/marker-shell; echo "SHELLCHK program=$(command -v hello || echo MISSING) fy=$(command -v fy || echo MISSING) PATH-FULL=$PATH" >> ' + process.env.UT_ROOT + '/marker-shell; timeout 30 fy signal done "shell check ok" >> ' + process.env.UT_ROOT + '/marker-shell 2>&1; echo "SIGNAL-EXIT=$?" >> ' + process.env.UT_ROOT + '/marker-shell'; }
     else if (/SLOW(\d+)/.test(prompt)) { kind = 'SLOW'; if (k < Number(/SLOW(\d+)/.exec(prompt)?.[1])) command = 'sleep 4'; }
     if (stream && (body.tools?.length ?? 0) > 0 && !nested) { bodies.push({ at: Date.now(), prompt, text }); if (bodies.length > 120) bodies.shift(); }
-    reqs.push({ model: String(body.model ?? ''), at: Date.now(), nested, k, kind, n: msgs.length, first: firstText.slice(0, 30), prompt: prompt.slice(-60), stream, rules: ['first words', 'SECOND words', 'CODEXONLY-RULE'].map(w => w + ' x' + (text.split(w).length - 1)).join(', '), tools: body.tools?.length ?? 0, tool: k >= 1 ? JSON.stringify(msgs[msgs.length - 1]?.content ?? '').slice(0, 400) : '' });
+    reqs.push({ model: String(body.model ?? ''), at: Date.now(), nested, k, kind, n: msgs.length, first: firstText.slice(0, 30), prompt: prompt.slice(-60), ctx: [...new Set(JSON.stringify(msgs).match(/MK-[A-Za-z0-9]+/g) ?? [])].join(','), stream, rules: ['first words', 'SECOND words', 'CODEXONLY-RULE'].map(w => w + ' x' + (text.split(w).length - 1)).join(', '), tools: body.tools?.length ?? 0, tool: k >= 1 ? JSON.stringify(msgs[msgs.length - 1]?.content ?? '').slice(0, 400) : '' });
     const ev: [string, unknown][] = [['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }]];
     if (command !== '') ev.push(['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: `toolu_${Date.now()}_${k}`, name: 'Bash', input: {} } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ command, description: kind === 'PERMD' ? 'List the demo folder' : 'rig work', timeout: 120000 }) } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 5 } }]);
     else ev.push(['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }], ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: reply } }], ['content_block_stop', { type: 'content_block_stop', index: 0 }], ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 5 } }]);
@@ -541,6 +541,79 @@ const clearFlow = async (name: string, after: string, lin: { mode?: string; othe
   lineage.stop();
   return id;
 };
+// ================= x rows (H head): after ONE /clear, five messages: each once at the model, once in the chat, delivery ticks; x1 = derived-from line, x2 = none, x3 = line + Restart CLI + one more
+for (const row of ROWS.filter(r => /^x[1-3]$/.test(r))) {
+  const name = 'X' + row.slice(1); const mode = row === 'x2' ? 'none' : 'clear';
+  out('\n=== ROW ' + row.toUpperCase() + ': /clear then five messages (' + (mode === 'none' ? 'NO derived-from line' : 'derived-from line added by the rig') + (row === 'x3' ? ', then Restart CLI and one more' : '') + ')');
+  if (proxy === undefined) await settle();
+  const m = (n: number): string => 'MK-' + name + 'm' + n;
+  const id = await startCC(name, m(0) + ' first'); const lineage = startLineage(id, { mode });
+  out('  ferret ' + id + '; first reply: ' + await waitReply(id, m(0), 60)); out('  CONTROL before /clear: model requests carrying the first message: ' + reqs.filter(r => r.prompt.includes(m(0))).length);
+  const oldConv = await recConv(id); out('  conversation BEFORE /clear: ' + oldConv.slice(0, 8));
+  out('  typed /clear: ' + await typePane(id, '/clear')); await sleep(12000);
+  out('  record conversation after /clear + 12 s: ' + (await recConv(id)).slice(0, 8) + '; journal: ' + journalOf(id));
+  const oneMessage = async (n: number): Promise<void> => {
+    const mk = m(n); const t0 = Date.now();
+    out('  ' + send(id, mk + ' say it'));
+    const ok = await waitReply(id, mk, 70); await sleep(5000);
+    const atModel = reqs.filter(r => r.prompt.includes(mk) && r.at >= t0).length;
+    const q = fy(TREE, ['queue', id]); const qLine = (q.out + q.err).split('\n').filter(l => l.includes(mk.slice(0, 14)) || /✓|✗|waiting|arrived|read/.test(l)).slice(-3).join(' | ').replace(/\s+/g, ' ').slice(0, 260);
+    out('  [msg ' + n + ' ' + mk + '] MEMORY (every MK- word the model had in its context for this message): ' + (reqs.filter(r => r.prompt.includes(mk)).slice(-1)[0]?.ctx ?? '-'));
+    out('  [msg ' + n + ' ' + mk + '] reply seen ' + ok + '; model requests carrying it: ' + atModel + ' (prompt text at the model, new request count); in the chat: sent x' + countIn(transcriptOf(id), mk) + ', reply x' + countIn(transcriptOf(id), 'REPLY(' + mk + ')') + '; in the conversation files: ' + whereMarker(mk) + '; in the OLD file ' + oldConv.slice(0, 8) + ': ' + (jsonls().find(j => j.path.includes(oldConv))?.text.split(mk).length ?? 1) + ' hit(s) -1; ticks/queue: ' + qLine);
+  };
+  for (let n = 1; n <= 5; n++) await oneMessage(n);
+  if (row !== 'x1') { const r = fy(TREE, ['restart', id]); out('  Restart CLI -> ' + r.code + ' ' + (r.out + r.err).replace(/\s+/g, ' ').slice(0, 120)); await sleep(20000); await oneMessage(6); await oneMessage(7); }
+  await snap(id, row + ' end', [1, 2, 3, 4, 5, 6, 7].map(m));
+  lineage.stop();
+}
+// ================= x4 / x5 (H head): the CHAT PAGE in real Chrome after /clear, messages typed INTO THE PAGE; x4 = derived-from line, x5 = no line then Restart CLI and one more
+for (const row of ROWS.filter(r => /^x[45]$/.test(r))) {
+  const name = 'X' + row.slice(1); const mode = row === 'x5' ? 'none' : 'clear';
+  out('\n=== ROW ' + row.toUpperCase() + ': the chat page in Chrome 390 px, /clear, five messages typed into the page' + (mode === 'none' ? ' (NO derived-from line), Restart CLI, one more' : ' (derived-from line added by the rig)'));
+  if (proxy === undefined) await settle();
+  const m = (n: number): string => 'MK-' + name + 'm' + n;
+  const id = await startCC(name, m(0) + ' first'); const lineage = startLineage(id, { mode });
+  out('  ferret ' + id + '; first reply: ' + await waitReply(id, m(0), 60));
+  const { chromium } = await import('playwright-core');
+  const siteMod = (await import(join(process.env.UT_TREES ?? '/home/kirin/updtest', 'wt-' + (process.env.UT_SITE_KEY ?? 'hh'), 'packages/app/tests/realworld/bad-network/site.ts'))) as { buildSite: (relay?: string) => Promise<{ files: ReadonlyMap<string, Uint8Array> }>; serveSite: (f: ReadonlyMap<string, Uint8Array>) => { port: number; stop: () => void } };
+  out('  building the app of the H tree ...'); const built = await siteMod.buildSite('off'); const site = siteMod.serveSite(built.files); const origin = 'http://127.0.0.1:' + site.port;
+  const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', headless: true });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
+  const page = await ctx.newPage();
+  const mint = await call('POST', '/v1/pair/code', {}); const pu = String((mint.json as { pairUrl?: string })?.pairUrl ?? ''); const code = String((mint.json as { code?: string })?.code ?? '');
+  const fp = new Map(new URL(pu).hash.slice(1).split(';').slice(1).map(p => [p.slice(0, p.indexOf('=')), p.slice(p.indexOf('=') + 1)])).get('fp') ?? '';
+  await page.goto(origin + '/pair'); await page.evaluate(h => { window.location.hash = h; }, 'v1;url=' + encodeURIComponent('http://127.0.0.1:' + process.env.UT_PORT) + ';code=' + code + ';fp=' + fp);
+  await page.getByRole('button', { name: 'Connect' }).waitFor({ timeout: 30000 }); await page.getByRole('button', { name: 'Connect' }).click(); await sleep(8000);
+  if (await page.getByRole('button', { name: 'Skip for now' }).isVisible().catch(() => false)) await page.getByRole('button', { name: 'Skip for now' }).click();
+  await sleep(2000);
+  const daemonId = String(((await call('GET', '/v1/pair/identity')).json as { daemonId?: string })?.daemonId ?? '');
+  const chatUrl = origin + '/d/' + encodeURIComponent(daemonId) + '/ferrets/' + id + '/chat';
+  const clean2 = (s: string): string => s.replace(/\s+/g, ' ').trim();
+  const look = async (label: string, mks: string[]): Promise<void> => { const b = clean2(await page.locator('body').innerText()); out('  [chat ' + label + '] drawn messages ' + await page.locator('[data-transcript-kind]').count() + '; ' + mks.map(mk => mk + ': in the page x' + countIn(b, mk) + ' (answer x' + countIn(b, 'REPLY(' + mk + ')') + ')').join(', ')); };
+  const typeIn = async (text: string): Promise<void> => { await page.locator('[data-live-editor]').first().fill(text); await page.locator('[data-composer-send]').click(); };
+  await page.goto(chatUrl); await sleep(7000); out('  chat opened: ' + clean2(await page.locator('body').innerText()).slice(0, 160));
+  await look('before /clear', [m(0)]);
+  out('  typed /clear: ' + await typePane(id, '/clear')); await sleep(14000);
+  out('  record conversation after /clear: ' + (await recConv(id)).slice(0, 8) + '; journal: ' + journalOf(id));
+  await look('after /clear, LIVE (no reload)', [m(0)]);
+  const sent: string[] = [];
+  const msg = async (n: number): Promise<void> => {
+    const mk = m(n); const t0 = Date.now(); sent.push(mk);
+    await typeIn(mk + ' say it'); await sleep(mode === 'none' && n <= 5 ? 14000 : 12000); if (mode !== 'none' || n > 5) await waitReply(id, mk, 40);
+    const q = fy(TREE, ['queue', id]); const ql = (q.out + q.err).split('\n').filter(l => l.includes(mk)).join(' ').replace(/\s+/g, ' ').slice(0, 90);
+    out('  [typed in the page ' + mk + '] model requests ' + reqs.filter(r => r.prompt.includes(mk) && r.at >= t0).length + '; MEMORY: ' + (reqs.filter(r => r.prompt.includes(mk)).slice(-1)[0]?.ctx ?? '-') + '; ticks: ' + ql);
+    await look('LIVE after ' + mk, [mk]);
+  };
+  for (let n = 1; n <= 5; n++) await msg(n);
+  await page.reload(); await sleep(8000); await look('after a RELOAD', [m(0), ...sent]);
+  if (mode === 'none') {
+    const r = fy(TREE, ['restart', id]); out('  Restart CLI -> ' + r.code + ' ' + (r.out + r.err).replace(/\s+/g, ' ').slice(0, 100)); await sleep(22000);
+    await look('right after Restart CLI, LIVE', [m(0), ...sent]);
+    await msg(6);
+    await page.reload(); await sleep(8000); await look('after Restart CLI + a RELOAD', [m(0), ...sent]);
+  }
+  lineage.stop(); await browser.close(); site.stop();
+}
 for (const row of ROWS.filter(r => /^f/.test(r))) {
   out('\n=== ROW ' + row.toUpperCase() + ' (line added by the rig, appended after the file appeared; a real Claude writes it near the top)');
   if (proxy === undefined) await settle();
