@@ -1,7 +1,7 @@
 /**
  * A COMPUTER restart brings a loop's members back through the money door at the busiest moment of the machine. A refusal that PASSES
  * (the door could not answer yet, or only other ferrets' reserves fill the limit) is asked again every 15 s for up to 5 minutes; a FINAL
- * refusal (the run ended or was stopped, a limit reached) is skipped at once, so a member of a run that ended while Ferretry was away never
+ * refusal (the run ended or was stopped, a limit reached) is skipped at once, so a member of a run stopped for money while Ferretry was away never
  * comes back. Only `refusal.passes === true` (read in modules/auto-resume.ts) is a passing refusal: never the kind.
  */
 import { describe, it } from 'bun:test';
@@ -69,7 +69,7 @@ describe('a member refused by the money door at boot', () => {
     should(summary?.resumed).equal(1);
   });
 
-  it('is skipped at once when the refusal is final (the run ended or was stopped while Ferretry was away)', async () => {
+  it('is skipped at once when the refusal is final (the run was stopped for money while Ferretry was away)', async () => {
     const w = world({ a: [new Error('This run was stopped for money.')] });
     const summary = await w.service.run();
     should(w.asked).deepEqual(['a']);

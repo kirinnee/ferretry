@@ -4,19 +4,35 @@ import { RESTART_GRACE_MS, ferretsAdapter } from '../../daemon/lib/rounds/adapte
 
 const T0 = Date.parse('2026-12-24T12:00:00.000Z');
 /** `bootAgoMs`: how long ago this daemon started (the adapter is built at start). */
-const world = (cause: unknown, agoMs: number, skipped: readonly string[] = [], bootAgoMs = 120_000) => {
+const world = (
+  cause: unknown,
+  agoMs: number,
+  skipped: readonly string[] = [],
+  bootAgoMs = 120_000,
+  options: { readonly reportAgoMs?: number; readonly stopThrows?: boolean } = {},
+) => {
   let now = T0 - bootAgoMs;
+  const stops: unknown[][] = [];
   const api = {
     get: async () => ({ state: 'stopped', cause, stateAt: new Date(T0 - agoMs).toISOString() }),
     lastAutoResume: async () => ({
-      at: new Date(T0).toISOString(),
+      at: new Date(T0 - (options.reportAgoMs ?? 0)).toISOString(),
       resumed: 0,
       skipped: skipped.map(sessionId => ({ sessionId, reason: 'no' })),
     }),
   };
-  const adapter = ferretsAdapter(api as never, () => now);
+  const adapter = ferretsAdapter(
+    {
+      ...api,
+      stop: async (...args: unknown[]) => {
+        stops.push(args);
+        if (options.stopThrows) throw new Error('refused');
+      },
+    } as never,
+    () => now,
+  );
   now = T0;
-  return adapter;
+  return Object.assign(adapter, { stops });
 };
 
 describe('standing of a stopped member', () => {
@@ -50,5 +66,29 @@ describe('standing of a stopped member', () => {
       'live',
     );
     expect(await ferretsAdapter({ get: async () => undefined } as never, () => T0).standing('b')).toBe('gone');
+  });
+  test('before it answers ended it writes the end down: one polite stop, so no pass, boot or Warden brings the old one back', async () => {
+    const late = world({ kind: 'terminal_gone' }, RESTART_GRACE_MS, [], RESTART_GRACE_MS - 30_000);
+    expect(await late.standing('b')).toBe('ended');
+    expect(late.stops).toEqual([['b', 'polite', expect.any(String)]]);
+    const midday = world({ kind: 'terminal_gone' }, 60_000, [], 3 * 3_600_000);
+    expect(await midday.standing('b')).toBe('ended');
+    expect(midday.stops).toHaveLength(1);
+    const skipped = world({ kind: 'terminal_gone' }, 60_000, ['b']);
+    expect(await skipped.standing('b')).toBe('ended');
+    expect(skipped.stops).toHaveLength(1);
+  });
+  test('a stop that fails answers live, and the grace does not stop anything', async () => {
+    expect(await world({ kind: 'terminal_gone' }, 60_000, ['b'], 120_000, { stopThrows: true }).standing('b')).toBe(
+      'live',
+    );
+    const waiting = world({ kind: 'terminal_gone' }, 60_000);
+    expect(await waiting.standing('b')).toBe('live');
+    expect(waiting.stops).toEqual([]);
+  });
+  test('a skip report older than the end does not count', async () => {
+    const old = world({ kind: 'terminal_gone' }, 60_000, ['b'], 120_000, { reportAgoMs: 3_600_000 });
+    expect(await old.standing('b')).toBe('live');
+    expect(old.stops).toEqual([]);
   });
 });

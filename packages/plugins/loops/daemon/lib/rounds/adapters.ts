@@ -183,11 +183,27 @@ export function ferretsAdapter(ferrets: FerretsApi, nowMs: () => number): RoundF
       if (summary.state !== 'stopped') return 'live';
       const endedAtMs = Date.parse(summary.stateAt);
       const afterThisStart = endedAtMs >= bootedAtMs - BOOT_SLACK_MS && nowMs() - bootedAtMs < RESTART_GRACE_MS;
-      if (summary.cause?.kind !== 'terminal_gone' || !afterThisStart || nowMs() - endedAtMs >= RESTART_GRACE_MS)
-        return 'ended';
-      // The resume of the restart may still be on its way; once it has said a final no for this ferret the grace ends at once.
-      const report = await ferrets.lastAutoResume?.().catch(() => undefined);
-      return report?.skipped.some(each => each.sessionId === ferret) === true ? 'ended' : 'live';
+      if (summary.cause?.kind !== 'terminal_gone') return 'ended';
+      if (afterThisStart && nowMs() - endedAtMs < RESTART_GRACE_MS) {
+        // The resume of the restart may still be on its way. Its pass writes its report at its END, so a final no for this ferret ends the
+        // grace only then (the ten minutes are the bound), and only a report of THIS ferret's end counts, never an older pass's.
+        const report = await ferrets.lastAutoResume?.().catch(() => undefined);
+        const skipped =
+          report !== undefined &&
+          report !== null &&
+          Date.parse(report.at) >= endedAtMs &&
+          report.skipped.some(each => each.sessionId === ferret);
+        if (!skipped) return 'live';
+      }
+      // 'ended' must also be written down: the record stays stopped as terminal_gone, which the resume pass, a second boot and the Warden
+      // read as "still owed", so the old ferret would come back beside the new one in the same folder. A polite stop over a stopped
+      // ferret kills nothing and only restates its end as a stop. A stop that fails answers 'live': the next look asks again.
+      try {
+        await ferrets.stop(ferret as FerretId, 'polite', 'it did not come back after its terminal ended');
+      } catch {
+        return 'live';
+      }
+      return 'ended';
     },
     stop: async (ferret, reason) => {
       await ferrets.stop(ferret as FerretId, 'polite', reason);
