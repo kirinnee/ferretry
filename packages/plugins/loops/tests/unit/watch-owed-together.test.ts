@@ -22,7 +22,7 @@ const awayFor = async (r: Rig, n: number, text = 'ERROR boom') => {
 /** The lead is reachable again and the next check finds nothing: only what was owed can be sent. */
 const back = async (r: Rig) => {
   r.restoreWake();
-  r.script(() => ({ startedAtMs: r.time.clock.nowMs(), observation: quiet(r.time.clock) }));
+  r.script(() => ({ startedAtMs: r.time.clock.nowMs(), observation: quiet(r.time.clock, { value: 100 }) }));
   await r.fire();
 };
 
@@ -195,18 +195,28 @@ describe('a lead that was away is told once', () => {
 
   test('every count of a full watch reads "or more", whatever it found', async () => {
     const r = await timerRig();
-    await r.start('F1', spec({ everySec: 60 }), true);
+    await r.start(
+      'F1',
+      spec({
+        everySec: 60,
+        rules: [
+          { kind: 'contains', text: 'ERROR' },
+          { kind: 'threshold', op: 'above', limit: 500 },
+        ],
+      }),
+      true,
+    );
     r.failWake();
     // 12 of one finding and 8 of another: the store is full (20) and keeps neither all
-    finds(r, 'ERROR boom');
+    r.script(() => ({
+      startedAtMs: r.time.clock.nowMs(),
+      observation: quiet(r.time.clock, { text: 'ERROR boom', value: 100 }),
+    }));
     for (let i = 0; i < 12; i += 1) {
       await r.fire();
       r.time.advance(MIN);
     }
-    r.script(() => ({
-      startedAtMs: r.time.clock.nowMs(),
-      observation: quiet(r.time.clock, { status: 'error', exitCode: 1 }),
-    }));
+    r.script(() => ({ startedAtMs: r.time.clock.nowMs(), observation: quiet(r.time.clock, { value: 820 }) }));
     for (let i = 0; i < 8; i += 1) {
       await r.fire();
       r.time.advance(MIN);
