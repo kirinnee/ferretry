@@ -5,13 +5,13 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
-import { ensureDom, type Mounted } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { wordsOf } from '../../../../app/features/agenda/item/item-sections.tsx';
 import { flushKept, KEPT_STORAGE_KEY } from '../../../../app/hooks/use-kept.ts';
 import { type FormField, keepForm } from '../../../../app/lib/form-values.ts';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
-import { click, mountShell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
+import { click, mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
 
 ensureDom();
 
@@ -62,8 +62,13 @@ const longRound = (
   action: { type: 'form', fields },
   page: page(sections),
 });
-const open = async (agenda: unknown, state: 'open' | 'answered' = 'open'): Promise<HTMLElement> => {
+const open = async (
+  agenda: unknown,
+  state: 'open' | 'answered' = 'open',
+  routes?: Record<string, () => unknown>,
+): Promise<HTMLElement> => {
   const world = askWorld();
+  if (routes !== undefined) world.daemon.routes = routes;
   world.daemon.asks.A9 = full(9, {
     type: 'agenda',
     state,
@@ -325,7 +330,7 @@ describe('the third piece: an answered item speaks in the past, earlier rounds s
     expect(allStored()).not.toContain('Which region?');
   });
 
-  it('a plugin card (Loops’ own card draws the answer) shows no earlier words, even if something sits under its keys', async () => {
+  it('a plugin card that stays its own when closed (MCP’s evening list) shows no earlier words, even if something sits under its keys', async () => {
     const day = await daemonKey();
     keep(`${day}/A9/form/1`, keepForm(FIELDS(), { colour: 'Red' }));
     const world = askWorld();
@@ -470,5 +475,137 @@ describe('who answered', () => {
       expect(line(root)).toBe(expected);
       await mounted?.unmount();
     }
+  });
+});
+
+describe('Undo puts back ONLY what was removed, into the form as it stands then', () => {
+  const noteField: readonly FormField = { id: 'note', type: 'text', label: 'Anything else?' };
+  const restart: FormField = { id: 'restart', type: 'yesno', label: 'Keep it running?' };
+  const shortRound = (state: 'open' | 'answered' = 'open') => {
+    const round = longRound(state, [restart, noteField], SECTIONS());
+    delete (round as { page?: unknown }).page;
+    return round;
+  };
+  const withLeft = async () => {
+    const day = await daemonKey();
+    keep(`${day}/A9/form/1`, keepForm([restart, noteField], {}, [{ id: 'restart', question: 'Restart at night?', answer: 'Yes' }]));
+  };
+  const box = (root: ParentNode): HTMLTextAreaElement =>
+    root.querySelector('[data-form-field="note"] textarea') as HTMLTextAreaElement;
+
+  it('short form: Remove, type in another field, Undo = the typed answer is still there and stored', async () => {
+    await withLeft();
+    const root = await open(shortRound());
+    await click(root, '[data-left-words] [data-left-remove]');
+    await typeInto(box(root), 'a long new answer');
+    await spin();
+    await click(root, '[data-left-undo-button]');
+    await spin();
+    flushKept();
+    expect(box(root).value).toBe('a long new answer');
+    expect(allStored()).toContain('a long new answer');
+    expect(root.querySelector('[data-left-words]')?.textContent).toContain('Restart at night?');
+    expect(allStored()).toContain('Restart at night?');
+  });
+
+  it('short form: Remove, the answer is sent = no Undo line any more (it would write words back into a sent round)', async () => {
+    await withLeft();
+    const root = await open(shortRound());
+    await click(root, '[data-left-words] [data-left-remove]');
+    expect(root.querySelector('[data-left-undo]')).not.toBeNull();
+    await typeInto(box(root), 'sent words');
+    await click(root, '[data-form-send]');
+    await spin();
+    expect(root.querySelector('[data-left-undo]')).toBeNull();
+  });
+
+  it('long form: Remove, type in another section, Undo = the typed answer is still there and stored', async () => {
+    const day = await daemonKey();
+    keep(
+      `${day}/A9/item/1`,
+      JSON.stringify({
+        form: keepForm(FIELDS(), {}, [{ id: 'colour', question: 'The old colour', answer: 'Red' }]),
+        sig: Object.fromEntries(SECTIONS().map(each => [each.id, wordsOf(each)])),
+        titles: { colour: 'The colour', note: 'A note' },
+        wrote: {},
+      }),
+    );
+    const root = await open(longRound('open', FIELDS(), SECTIONS()));
+    await click(root, '[data-left-words] [data-left-remove]');
+    await typeInto(root.querySelector('[data-section="note"] textarea') as HTMLTextAreaElement, 'my note');
+    await spin();
+    await click(root, '[data-left-undo-button]');
+    await spin();
+    flushKept();
+    expect((root.querySelector('[data-section="note"] textarea') as HTMLTextAreaElement).value).toBe('my note');
+    expect(allStored()).toContain('my note');
+    expect(allStored()).toContain('The old colour');
+  });
+
+  it('long form: the round is answered after Remove = no Undo line any more', async () => {
+    const day = await daemonKey();
+    keep(
+      `${day}/A9/item/1`,
+      JSON.stringify({
+        form: keepForm(FIELDS(), {}, [{ id: 'colour', question: 'The old colour', answer: 'Red' }]),
+        sig: Object.fromEntries(SECTIONS().map(each => [each.id, wordsOf(each)])),
+        titles: { colour: 'The colour', note: 'A note' },
+        wrote: {},
+      }),
+    );
+    const world = askWorld();
+    world.daemon.asks.A9 = full(9, { type: 'agenda', state: 'open', from: undefined, about: { kind: 'machine' }, raiser: 'board' });
+    world.daemon.agendas.A9 = longRound('open', FIELDS(), SECTIONS());
+    const table = tableOf(world);
+    mounted = await mountShell(<AskPage ask="A9" onBack={() => {}} runtime={table.runtime} />);
+    await spin(20);
+    const root = mounted.container;
+    await click(root, '[data-left-words] [data-left-remove]');
+    expect(root.querySelector('[data-left-undo]')).not.toBeNull();
+    world.daemon.asks.A9 = full(9, { type: 'agenda', state: 'answered', from: undefined, about: { kind: 'machine' }, raiser: 'board' });
+    world.daemon.agendas.A9 = longRound('answered', FIELDS(), SECTIONS());
+    await interact(() => world.changed());
+    await spin(20);
+    expect(root.querySelector('[data-left-undo]')).toBeNull();
+  });
+
+  it('removing a long text that left its question takes only THIS question’s left words with it; "Yes" of another question stays', async () => {
+    const day = await daemonKey();
+    const treeFields: readonly FormField[] = [{ id: 'tree', type: 'text', label: 'The tree' }];
+    keep(
+      `${day}/A9/item/1`,
+      JSON.stringify({
+        form: keepForm(treeFields, {}, [{ id: 'old', question: 'Old question?', answer: 'Yes' }]),
+        sig: { tree: wordsOf(section('tree', 'Cut the tree down?', 'The old tree.')) },
+        titles: { tree: 'Cut the tree down?' },
+        wrote: { tree: { title: 'Cut the tree down?', text: 'Yes' } },
+      }),
+    );
+    const root = await open(longRound('open', treeFields, [section('tree', 'Keep the tree?', 'The old tree.')]));
+    expect(root.querySelector('[data-item-wrote]')?.textContent).toContain('Yes');
+    expect(root.querySelector('[data-left-words]')?.textContent).toContain('Old question?');
+    expect(root.querySelector('[data-item-questions-changed]')?.textContent).toContain('What you wrote is kept below');
+    await click(root, '[data-item-wrote-remove]');
+    expect(root.querySelector('[data-item-wrote]')).toBeNull();
+    expect(root.querySelector('[data-left-words]')?.textContent).toContain('Old question?');
+    // Nothing he wrote is kept below for that question any more, so the note no longer says it is.
+    expect(root.querySelector('[data-item-questions-changed]')?.textContent ?? '').not.toContain(
+      'What you wrote is kept below',
+    );
+  });
+});
+
+describe('who answered: a lead ferret with a known name', () => {
+  it('"Answered by <name>" when the list names the ferret', async () => {
+    const round = longRound('answered', FIELDS(), SECTIONS());
+    (round.agenda.rounds[0] as { reply?: unknown }).reply = {
+      at: '2026-12-24T01:00:00.000Z',
+      by: 'my0j2cn3-b3e63890',
+      answer: { effect: 'answer', values: { colour: 'Red' } },
+    };
+    const root = await open(round, 'answered', {
+      'GET /v1/ferrets': () => [{ id: 'my0j2cn3-b3e63890', name: 'maleigha' }],
+    });
+    expect(root.querySelector('[data-item-given]')?.textContent).toBe('Answered by Maleigha: Red');
   });
 });
