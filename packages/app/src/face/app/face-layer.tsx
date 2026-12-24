@@ -67,8 +67,7 @@ const OPENS_IN_FACE: ReadonlySet<string> = new Set(['home', 'daemon-home', 'devi
 const CARDS = [
   '[data-permission-request]',
   '[data-harness-dialog]',
-  '[data-ferret-sign-in]',
-  '[data-show-sign-in]',
+  '[data-ferret-asks]',
   '[data-held-choice]',
   '.fy-question-form',
 ].join(', ');
@@ -610,7 +609,7 @@ function FaceStage({
         <ChatHole
           boxRef={chat}
           place={chatHeld && shown !== undefined ? { kind: 'whole', key: shown.key } : shown}
-          name={chatLine(nameOf(snapshot.ferrets, shown, maker), chatHeld, held)}
+          name={chatLine(nameOf(snapshot.ferrets, shown, maker), chatHeld ? (unknownLong && !cardInChat && !chatAsks && !promptCard ? 'gone' : 'asks') : undefined, held)}
           bounds={view}
           daemon={daemon}
           armed={armed}
@@ -667,8 +666,13 @@ function DeadCover({ scope, onPress }: { readonly scope: 'stage' | 'window'; rea
 }
 
 /** The line of ours at the top of the chat: the real name; when the chat asks (the look is gone), who asks; and why a tap did nothing. */
-function chatLine(name: string, asking: boolean, held: boolean): string {
-  const base = asking ? `The ferret “${name}” asks you something` : name;
+function chatLine(name: string, asking: 'asks' | 'gone' | undefined, held: boolean): string {
+  const base =
+    asking === 'asks'
+      ? `The ferret “${name}” asks you something`
+      : asking === 'gone'
+        ? `“${name}” is not in the list any more`
+        : name;
   return held ? `${base} · Not sent yet: send or clear it first.` : base;
 }
 

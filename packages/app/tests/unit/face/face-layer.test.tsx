@@ -718,6 +718,25 @@ describe('something real asks', () => {
     expect(cover()?.getAttribute('data-scope')).toBe('window');
   });
 
+  test('a ferret that leaves the list while its chat is open: the line does not say it asks, and Back brings the look', async () => {
+    lookStore.choose(FACE);
+    const page = await open();
+    await interact(() => (feedNow as { ferrets(rows: readonly FaceFeedFerret[]): void }).ferrets(FERRETS.map(row => ({ ...row, state: 'working' as const }))));
+    await interact(() => frame().onParts?.(parts(2)));
+    await pass(FOLLOW);
+    expect(frame().shown).toBe(true);
+    await interact(() => (feedNow as { ferrets(rows: readonly FaceFeedFerret[]): void }).ferrets(FERRETS.slice(0, 1)));
+    await pass(ARM_MS + 100);
+    expect(frame().shown).toBe(false);
+    const line = chatBox(page).querySelector('.fy-face__name')?.textContent ?? '';
+    expect(line).not.toContain('asks you something');
+    expect(line).toContain('not in the list any more');
+    await pass(ARM_MS + 100);
+    await interact(() => must(chatBox(page).querySelector<HTMLButtonElement>('.fy-face__back'), 'Back').click());
+    await pass(100);
+    expect(frame().shown).toBe(true);
+  });
+
   test('Back while the ask is still open: the look comes with NO chat and does not open it again by itself', async () => {
     lookStore.choose(FACE);
     const page = await open();
