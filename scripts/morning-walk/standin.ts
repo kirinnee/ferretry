@@ -134,7 +134,8 @@ if (process.env.MW_REAL_CLAUDE !== undefined && process.env.MW_REAL_CLAUDE !== '
           // none
         }
       }
-      const command = k === 0 ? (/^PERMIT: (.+)$/mu.exec(prompt)?.[1]?.trim() ?? '') : '';
+      const permitLine = k === 0 ? (/^PERMIT: (.+)$/mu.exec(prompt)?.[1]?.trim() ?? '') : '';
+      const [command = '', description = ''] = permitLine.split(' ## ');
       appendFileSync(
         '/tmp/mw-real-model.log',
         `${new Date().toISOString()} k=${String(k)} command=${command || '-'} prompt=${prompt.slice(-90).replace(/\s+/gu, ' ')}\n`,
@@ -157,7 +158,10 @@ if (process.env.MW_REAL_CLAUDE !== undefined && process.env.MW_REAL_CLAUDE !== '
             {
               type: 'content_block_delta',
               index: 0,
-              delta: { type: 'input_json_delta', partial_json: JSON.stringify({ command }) },
+              delta: {
+                type: 'input_json_delta',
+                partial_json: JSON.stringify(description === '' ? { command } : { command, description }),
+              },
             },
           ],
           ['content_block_stop', { type: 'content_block_stop', index: 0 }],

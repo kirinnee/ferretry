@@ -10222,6 +10222,7 @@ async function s97(rig: Rig, w: World): Promise<void> {
       };
       for (const cols of [100, 45]) {
         const cmd = `echo C${String(cols)} >> permit-cols.txt`;
+        const sent = `${cmd} ## Write one line to the demo file`;
         const id = await newFerret(rig, m, `Cols ${String(cols)}`, 'Wait for my next message.');
         await sleep(8000);
         const pane = paneOfFerret(id);
@@ -10241,7 +10242,7 @@ async function s97(rig: Rig, w: World): Promise<void> {
           ).stdout.trim();
           row(`W${String(cols)}`, `pane size before ${before}, after resize-window to ${String(cols)}: ${after}`);
         }
-        await rig.sayAs(m, id, `PERMIT: ${cmd}`, 'owner');
+        await rig.sayAs(m, id, `PERMIT: ${sent}`, 'owner');
         await waitFor('the model to ask', () => modelLog().some(l => l.includes(`command=${cmd}`)), 60_000);
         await go(ph, m, chatPath(id), 6000);
         const cardUp = async (): Promise<boolean> =>
@@ -10252,6 +10253,8 @@ async function s97(rig: Rig, w: World): Promise<void> {
             ? ''
             : spawnSync('tmux', ['-S', pane.sock, 'capture-pane', '-p', '-t', pane.target], { encoding: 'utf8' })
                 .stdout;
+        mkdirSync('/tmp/mw-frames', { recursive: true });
+        writeFileSync(`/tmp/mw-frames/claude-2.1.353-bash-${String(cols)}.txt`, paneText);
         row(`P${String(cols)}`, `the pane's own screen text: ${flat(paneText).slice(-700)}`);
         const head = flat(
           await ph.page
