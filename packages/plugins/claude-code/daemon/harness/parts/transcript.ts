@@ -9,7 +9,7 @@ import type {
 import { openTranscriptBytes } from '@ferretry/core-ferrets/contract';
 import { MAX_ROOT_WINDOW_BYTES } from '@ferretry/kernel/contract';
 import type { FencedPath, FerretId, RootHandle, RootStat } from '@ferretry/kernel/contract';
-import { milliseconds, type ReplyTurn, replyTurnOf } from '@ferretry/std';
+import { type Instant, milliseconds, type ReplyTurn, replyTurnOf } from '@ferretry/std';
 import { claudeTranscriptPath, isConversationId } from '../../lib/harness/claude-path.ts';
 import { HOME_FILES } from '../../lib/harness/launch.ts';
 import { scratchFolderOf } from '../../lib/harness/scratch-folder.ts';
@@ -115,6 +115,56 @@ export async function projectsRoot(core: ClaudeCore, home: RootHandle): Promise<
   const projects = home.resolve('projects');
   const pooled = projects.ok && (await home.lstat(projects.value))?.kind === 'symlink';
   return pooled ? core.deps.roots.historyPool() : home;
+}
+
+/** The conversations the OTHER Claude ferrets of this machine are bound to (their homes name them), or none known. */
+async function heldByOthers(core: ClaudeCore, ferret: FerretId): Promise<ReadonlySet<string>> {
+  const held = new Set<string>();
+  try {
+    const homes = core.deps.roots.root('agent-homes');
+    const top = homes.resolve('.');
+    if (!top.ok) return held;
+    for (const name of await homes.list(top.value).catch(() => [] as readonly string[])) {
+      if (name === ferret) continue;
+      const named = await homeConversation(core.deps.roots.root('agent-homes', { subfolder: name })).catch(
+        () => undefined,
+      );
+      if (named !== undefined) held.add(named.id);
+    }
+  } catch {
+    // Nobody is known to hold anything: every other file counts (the careful side).
+  }
+  return held;
+}
+
+/**
+ * The conversations in this ferret's own conversation folder, other than the one it is bound to, written since `since` and held
+ * by no other ferret: after a `/clear` Claude writes the new conversation THERE, and the bound file never shows a message sent
+ * after it. A doubt (no home record, no folder) is no answer.
+ */
+async function newerConversations(core: ClaudeCore, ferret: FerretId, since: Instant): Promise<readonly string[]> {
+  const home = claudeHome(core, ferret);
+  const named = await homeConversation(home);
+  if (named === undefined) return [];
+  const root = await projectsRoot(core, home);
+  const relative = claudeTranscriptPath(named.cwd, named.id, named.project);
+  const folder = relative.slice(0, relative.lastIndexOf('/'));
+  const dir = root.resolve(folder);
+  if (!dir.ok) return [];
+  const names = await root.list(dir.value).catch(() => undefined);
+  if (names === undefined) return [];
+  const held = await heldByOthers(core, ferret);
+  const found: string[] = [];
+  for (const name of names) {
+    if (!name.endsWith('.jsonl')) continue;
+    const id = name.slice(0, -'.jsonl'.length);
+    if (!isConversationId(id) || id === named.id || held.has(id)) continue;
+    const file = root.resolve(`${folder}/${name}`);
+    if (!file.ok) continue;
+    const stat = await root.stat(file.value);
+    if (stat?.kind === 'file' && Date.parse(stat.modified) >= Date.parse(since)) found.push(id);
+  }
+  return found.sort();
 }
 
 export async function resolveTranscriptFile(
@@ -297,6 +347,7 @@ export const transcriptPart = (
         covered: !read.cut || (first !== undefined && Date.parse(first.at) <= Date.parse(since)),
       };
     },
+    newerConversations: async (ferret, since) => await newerConversations(core, ferret, since),
     follow: (ferret, signal) => follow(core, ferret, signal),
     find: async (ferret, entry) => (await entries(core, ferret)).find(candidate => candidate.id === entry),
   };
