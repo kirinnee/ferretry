@@ -236,11 +236,18 @@ describe('the Inbox', () => {
       const { root, world, table } = await beside(needsInput, 3_600_000);
       expect(line(root)).toBe('All done. Nothing needs an answer.');
       table.ferrets = [{ id: 'ferret-1', state: 'idle', stateAt: new Date(Date.now()).toISOString() }];
+      const lists = () => table.routes.filter(route => route === 'GET /v1/ferrets').length;
+      const before = lists();
+      // A burst of changes is one more read of the list, and not before five seconds have passed since the last one.
       await interact(() => {
-        world.changed();
+        for (let change = 0; change < 20; change += 1) world.changed();
         clock.advance(1_100);
       });
       await spin();
+      expect(lists()).toBe(before);
+      await interact(() => clock.advance(4_000));
+      await spin();
+      expect(lists()).toBe(before + 1);
       expect(line(root)).toBe('A ferret just asked something. If it still needs you in a minute, it shows here.');
     });
 

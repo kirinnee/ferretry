@@ -10,7 +10,10 @@ import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { useEffect, useState } from 'react';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { AgendaFerretStore } from '../lib/ferret-store.ts';
-import { type JustAsked, type JustAskedRow, useFerretJustAsked } from '../shell.ts';
+import { browserListRefreshEnvironment, type JustAsked, type JustAskedRow, useFerretJustAsked } from '../shell.ts';
+
+/** On a busy computer some ferret changes every second, and each change is a new list: an empty page reads it this often at most. */
+const LIST_MIN_MS = 5_000;
 
 /** The list as the reading takes it; `undefined` while it is not read, or when the last read of it failed (then nothing is known). */
 const rowsOf = (ferrets: AgendaFerretStore, daemon: AgendaRuntime['connection']['daemonId']) => {
@@ -25,7 +28,7 @@ export function useJustAsked({ client, connection }: AgendaRuntime, wanted: bool
   const [rows, setRows] = useState<readonly JustAskedRow[] | undefined>(undefined);
   useEffect(() => {
     if (!wanted) return undefined;
-    const ferrets = new AgendaFerretStore(client, connection);
+    const ferrets = new AgendaFerretStore(client, connection, browserListRefreshEnvironment, LIST_MIN_MS);
     // A page nobody looks at reads nothing; what changed meanwhile is read when it is shown again.
     const again = (): void => {
       if (document.visibilityState !== 'hidden') ferrets.ferretChanged();
