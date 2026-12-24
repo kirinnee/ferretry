@@ -90,6 +90,34 @@ export const plantTalk = async (home: string): Promise<void> => {
   await put('config/runtimes/claude-default.yaml', 'login: talk\nprofile: plain\n');
 };
 
+/** One more ferret of the sandbox, stopped, in the talking ferret's folder and runtime; a helper names its lead. */
+export const plantExtraFerret = async (
+  home: string,
+  ferret: { readonly id: string; readonly name: string; readonly role: 'lead' | 'helper'; readonly parent?: string },
+): Promise<void> => {
+  const file = join(home, `state/ferrets/${ferret.id}/ferret.json`);
+  await mkdir(join(file, '..'), { recursive: true, mode: 0o700 });
+  await writeFile(
+    file,
+    `${JSON.stringify({
+      format: 1,
+      id: ferret.id,
+      name: ferret.name,
+      role: ferret.role,
+      ...(ferret.parent === undefined ? {} : { parent: ferret.parent }),
+      mode: 'interactive',
+      harness: 'claude-code',
+      runner: 'tmux',
+      runtime: 'claude-default',
+      folder: workFolder(home),
+      state: 'stopped',
+      createdAt: AT,
+      stateAt: AT,
+    })}\n`,
+    { mode: 0o600 },
+  );
+};
+
 /** One daemon call as the owner at the machine. */
 export type AdminCall = (method: string, path: string, body?: unknown) => Promise<{ status: number; text: string }>;
 
