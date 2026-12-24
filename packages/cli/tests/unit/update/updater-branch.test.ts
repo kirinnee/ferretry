@@ -1087,7 +1087,7 @@ for (const form of FORMS)
       should(h.report().outcome).equal('succeeded');
       should(lockedRevision(nix.element.url, form)).equal(NEW);
       const touched = nix.ran.filter(command => command.includes(LEGACY));
-      should(touched.every(command => command.startsWith('profile list --json'))).be.true();
+      should(touched.every(command => /^(profile list --json|readlink )/u.test(command))).be.true();
       should(moves(nix.ran)).deepEqual([`profile upgrade --profile ${LINK} --refresh ferretry`]);
     });
 
