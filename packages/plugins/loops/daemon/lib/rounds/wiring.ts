@@ -42,6 +42,7 @@ import { moneyViews } from './money-view.ts';
 import { moneyContinuation } from '../items/money-continuation.ts';
 import { moneyItems } from '../items/money-items.ts';
 import { moneyRecovery } from './money-recovery.ts';
+import { moneyJob } from './money-job.ts';
 
 /** How often the runner looks at its runs. A step is one row; a kick (a start, a verdict) makes it look now. */
 const ROUNDS_TICK_SECONDS = 15;
@@ -173,6 +174,8 @@ export function buildRounds(input: {
       await items.reconcile(await moneyStore.stops());
     },
   });
+  // The money look has its own job: the rounds job above awaits a task's commands (up to ten minutes each).
+  kernel.jobs.add(moneyJob({ money, warn: (what, detail) => warn(what, detail) }));
   const detail = new RoundDetailService({
     rounds: input.rounds,
     runs,

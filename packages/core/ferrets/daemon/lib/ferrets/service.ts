@@ -1269,12 +1269,12 @@ export class FerretsService
     return answer;
   }
 
-  /** The one money question of a waiting member of a run, asked before it leaves the line: `stays` for a passing refusal; `undefined` for an ordinary start. */
+  /** The one money question of a waiting member of a run, asked before it leaves the line: `stays` only for a refusal the door itself marks `passes: true`; `undefined` for an ordinary start. */
   private async askBeforeLeaving(ferret: FerretId): Promise<LoopStartAnswer | 'stays' | undefined> {
     const stamp = await this.refreshLoopStamp(ferret);
     if (stamp.run === undefined || stamp.unreadable) return undefined;
     const answer = await this.loopMayStart(ferret, stamp.run, 'start');
-    return !answer.allow && (answer.refusal?.kind === 'unknown' || answer.refusal?.passes === true) ? 'stays' : answer;
+    return !answer.allow && answer.refusal?.passes === true ? 'stays' : answer;
   }
 
   /** Called only while this ferret's lifecycle queue is held. A normal local end is durable before any launch. */

@@ -16,10 +16,12 @@ const ASK: StartRequest = { folder: '/work', by: 'ferret', prompt: 'do it', pare
 const UNKNOWN = {
   allow: false,
   sentence: 'Loops could not check this run’s money yet.',
-  refusal: { kind: 'unknown' },
+  refusal: { kind: 'unknown', passes: true },
 } as const;
 
-type Answer = { allow: true; outside?: true } | { allow: false; sentence: string; refusal?: { kind: string } };
+type Answer =
+  | { allow: true; outside?: true }
+  | { allow: false; sentence: string; refusal?: { kind: string; passes?: true } };
 
 /** Members of a run whose start waits in line; Loops answers each member's questions from its own script, the last answer repeating. */
 function world(scripts: Readonly<Record<string, readonly Answer[]>>) {
@@ -200,4 +202,23 @@ test('a refusal the door itself calls passing (only other ferrets’ reserves fi
   expect(settled).toMatchObject({ result: { ok: false } });
   expect(w.line.has(kid(2))).toBe(false);
   expect(w.f.runner.starts).toBe(1);
+});
+
+test('a refusal of kind unknown WITHOUT the door’s word that it passes is final: settled once, its lead told once (a damaged mark)', async () => {
+  const damaged = {
+    allow: false,
+    sentence: 'The mark of this run is damaged.',
+    refusal: { kind: 'unknown' },
+  } as const;
+  const w = world({ kid1: [{ allow: true }, damaged] });
+  await w.f.service.start(ASK, AGENT_ORIGIN, { loopRun: run });
+  w.machine.now = OPEN;
+  const tick = w.tickOf(w.line);
+  await tick.run(w.signal);
+  await tick.run(w.signal);
+  await tick.run(w.signal);
+  expect(w.f.registry.get(kid(1))?.state).toBe('stopped');
+  expect(w.line.has(kid(1))).toBe(false);
+  expect(w.f.runner.starts).toBe(0);
+  expect(w.told).toHaveLength(1);
 });

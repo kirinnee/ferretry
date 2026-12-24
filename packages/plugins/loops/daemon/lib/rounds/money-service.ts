@@ -1,6 +1,6 @@
 /** One money door. Admissions serialize on facts, never while stopping a ferret's lifecycle queue. */
 import type { FerretId, FerretsApi, FerretSummary } from '@ferretry/core-ferrets/contract';
-import type { LoopStartInput, LoopStartAnswer } from '@ferretry/core-ferrets/contract';
+import type { LoopMoneyRefusal, LoopStartInput, LoopStartAnswer } from '@ferretry/core-ferrets/contract';
 import { budgetSpan, type UsageApi } from '@ferretry/plugin-usage/contract';
 import { runMoneyLimits, type EffectiveLimits, type MoneyRunLimits } from '../../../contract/effective.ts';
 import type { RoundRunRow } from '../../../contract/round-run.ts';
@@ -47,11 +47,11 @@ const MAX_LOOK_MS = 30_000;
 
 const same = (a: MoneyRun, b: Pick<MoneyRun, 'task' | 'generation'>): boolean =>
   a.task === b.task && a.generation === b.generation;
-const refused = (sentence: string): MoneyDecision => ({
+const refused = (sentence: string, refusal: LoopMoneyRefusal = { kind: 'needs-yes' }): MoneyDecision => ({
   kind: 'refuse',
   sentence,
   unknownForMs: 0,
-  refusal: { kind: 'needs-yes' },
+  refusal,
 });
 
 interface MoneyReading {
@@ -60,6 +60,9 @@ interface MoneyReading {
   readonly sessions: readonly MoneySession[];
   readonly runs: readonly MoneyRun[];
 }
+
+/** How long one step may hold the money lane while it does not answer. */
+const LANE_HOLD_MS = 15_000;
 
 export class MoneyService implements RoundMoney {
   #tail: Promise<unknown> = Promise.resolve();
@@ -80,9 +83,24 @@ export class MoneyService implements RoundMoney {
     });
   }
 
+  /**
+   * One lane for everything that decides money. A piece of work that never answers (a slow disk, a start waiting on a ferret) holds the
+   * lane for at most `LANE_HOLD_MS`: then it is said and the lane goes on, so the look at every other run is never stuck behind it.
+   * The work itself is not cancelled.
+   */
   private async one<T>(work: () => Promise<T>): Promise<T> {
     const result = this.#tail.then(work, work);
-    this.#tail = result.catch(() => undefined);
+    this.#tail = new Promise<void>(release => {
+      const cancel = this.deps.after(LANE_HOLD_MS, () => {
+        this.deps.warn('a money step did not answer; the next one goes on without waiting for it', {});
+        release();
+      });
+      const done = () => {
+        cancel();
+        release();
+      };
+      result.then(done, done);
+    });
     return await result;
   }
 
@@ -291,8 +309,9 @@ export class MoneyService implements RoundMoney {
       const stop = (await this.deps.store.stops()).find(each => each.key === saved.stopKey);
       return refused(moneyHoldSentence(stop));
     }
-    const facts = givenFacts ?? (await this.deps.facts(run.task).catch(() => undefined));
-    if (start && facts === undefined) return refused('This task could not be read, so no new ferret may start.');
+    const facts = givenFacts ?? (await this.factsOf(run.task));
+    if (start && facts === undefined)
+      return refused('This task could not be read, so no new ferret may start.', { kind: 'unknown', passes: true });
     const changed = saved?.specDigest != null && saved.specDigest !== facts?.specDigest;
     if (start && changed)
       return refused('The approved spec changed. Approve the new version before starting more work.');
@@ -488,7 +507,7 @@ export class MoneyService implements RoundMoney {
             return {
               allow: false,
               sentence: 'The spend at the start of this membership is not known yet.',
-              refusal: { kind: 'unknown' },
+              refusal: { kind: 'unknown', passes: true },
             };
           baseline = read.cost.usdMicros;
         }
@@ -496,7 +515,7 @@ export class MoneyService implements RoundMoney {
           return {
             allow: false,
             sentence: 'The money check timed out; nothing was started.',
-            refusal: { kind: 'unknown' },
+            refusal: { kind: 'unknown', passes: true },
           };
         await this.deps.store.admit(
           {
@@ -516,7 +535,7 @@ export class MoneyService implements RoundMoney {
           return {
             allow: false,
             sentence: 'The money check timed out; nothing was started.',
-            refusal: { kind: 'unknown' },
+            refusal: { kind: 'unknown', passes: true },
           };
         }
         admitted = true;
@@ -712,7 +731,7 @@ export class MoneyService implements RoundMoney {
     const reading = await this.one(async () => await this.readMoney(active));
     for (const run of active) {
       try {
-        const facts = await this.deps.facts(run.task).catch(() => undefined);
+        const facts = await this.factsOf(run.task);
         await this.deps.store.rememberRun(run, facts?.specDigest, facts?.specVersion);
         await this.one(async () => await this.checkLocked(run, false, facts, undefined, true, reading));
       } catch {
@@ -742,10 +761,26 @@ export class MoneyService implements RoundMoney {
           ),
       ),
     ]);
+    // The items and the message to a ferret answer to nobody here: they are bounded like a stop, so they never hold the look of other runs.
+    await this.boundedSettlement('items', {}, async () => {
+      try {
+        await this.deps.tell(stops);
+      } catch (error) {
+        this.deps.warn('the money item could not be updated; saved stops are still enforced', { error: String(error) });
+      }
+    });
+  }
+
+  /** The task's facts, or `undefined` when the Board fails or does not answer within the bound: money then judges by what it stored. */
+  private async factsOf(task: string): Promise<TaskFacts | undefined> {
+    let cancel = () => {};
+    const late = new Promise<undefined>(resolve => {
+      cancel = this.deps.after(LANE_HOLD_MS, () => resolve(undefined));
+    });
     try {
-      await this.deps.tell(stops);
-    } catch (error) {
-      this.deps.warn('the money item could not be updated; saved stops are still enforced', { error: String(error) });
+      return await Promise.race([this.deps.facts(task).catch(() => undefined), late]);
+    } finally {
+      cancel();
     }
   }
 

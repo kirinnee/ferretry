@@ -146,7 +146,11 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
       kind: observed && input.unknownForMs >= MONEY_UNKNOWN_GRACE_MS ? 'stop' : 'refuse',
       unknown: true,
       ...(observed ? { observeUnknown: true as const } : {}),
-      refusal: { kind: 'unknown' },
+      // Unread spend passes by itself while it is only waited for; after five minutes it is a stop and final.
+      refusal:
+        observed && input.unknownForMs >= MONEY_UNKNOWN_GRACE_MS
+          ? { kind: 'unknown' }
+          : { kind: 'unknown', passes: true },
       unknownForMs: input.unknownForMs,
       sentence:
         observed && input.unknownForMs >= MONEY_UNKNOWN_GRACE_MS
@@ -188,9 +192,15 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
         kind: 'refuse',
         bound: near,
         unknownForMs: 0,
-        refusal: near.scope.endsWith('-day')
-          ? { kind: 'later', scope: near.scope, laterAtMs: day.endMs }
-          : { kind: 'needs-yes', scope: near.scope },
+        refusal: {
+          ...(near.scope.endsWith('-day')
+            ? { kind: 'later' as const, scope: near.scope, laterAtMs: day.endMs }
+            : { kind: 'needs-yes' as const, scope: near.scope }),
+          // The door says it itself: when ONE reserve still fits under the limit, only the reserves of live ferrets fill it and it passes.
+          ...(near.usedUsd + Math.min(input.reserveUsd ?? MONEY_RESERVE_USD, near.limit.value / 10) < near.limit.value
+            ? { passes: true as const }
+            : {}),
+        },
         sentence: `${moneyLimitSentence(near.scope, near.usedUsd, near.limit.value, near.limit.setBy)} No new ferret may start: ${dollars(near.reservedUsd)} kept for late spend reaches that limit (${near.limit.setBy} setting).`,
       };
 }

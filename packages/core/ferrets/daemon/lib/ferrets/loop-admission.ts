@@ -61,7 +61,8 @@ export async function loopAdmission(input: {
   const controller = new AbortController();
   const unavailable = {
     allow: false as const,
-    refusal: { kind: 'unknown' as const },
+    // Loops is off or late: that passes by itself, so a waiting start stays in the line. (A damaged mark above does not: it carries no `passes`.)
+    refusal: { kind: 'unknown' as const, passes: true as const },
     sentence:
       'Loops could not check this run’s money, so this ferret was not started. Try again when Loops is available.',
   };
