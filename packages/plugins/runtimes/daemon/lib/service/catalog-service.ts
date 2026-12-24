@@ -84,6 +84,7 @@ import {
   assertRequestLive,
   assertRequestLiveBetweenWrites,
   partlyAppliedOf,
+  takesRuntimeOffItsLogin,
   writesInstructions,
 } from './apply-bracket.ts';
 import {
@@ -414,6 +415,8 @@ const assetPath = (layout: FleetLayout, file: string): string =>
 type ChangePayload =
   | {
       readonly kind: 'apply';
+      /** The set takes a runtime off its login or into a shell it was not in (`takesRuntimeOffItsLogin`): a held write, so it asks for the passkey first. */
+      readonly takesRuntimeOffLogin: boolean;
       readonly plan: FleetModelApplyPlan;
       /** What stood in for an unread part in the reading this plan was made from: the plan answers for itself. */
       readonly unreadable: readonly string[];
@@ -765,8 +768,8 @@ export class FleetCatalogService {
       const { payload } = record;
       const needsOwnConfirmation =
         payload.kind === 'login'
-          ? payload.addsSecretReferences
-          : payload.kind === 'apply' && writesInstructions(payload.documents);
+          ? payload.addsSecretReferences || payload.before?.takesRuntimeOffLogin === true
+          : payload.kind === 'apply' && (writesInstructions(payload.documents) || payload.takesRuntimeOffLogin);
       act = bracket?.open?.(kind, needsOwnConfirmation);
       await this.#assertCurrent(record);
       assertRequestLive(bracket);
@@ -1067,6 +1070,7 @@ export class FleetCatalogService {
       model: edit.model,
       payload: {
         kind: 'apply',
+        takesRuntimeOffLogin: takesRuntimeOffItsLogin(reading.model, edit.model, rename),
         plan,
         unreadable: reading.unreadable,
         holds: holdsKey(held.budgetHolds),
