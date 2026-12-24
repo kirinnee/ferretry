@@ -393,7 +393,9 @@ describe('update', () => {
   test('Ferretry does not start again: that is the last thing said', () => {
     const ran = machine({ before: { 'fy daemon restart': 'exit 1' } }).run(['update']);
     expect(ran.code).toBe(1);
-    expect(ran.err.trimEnd().split('\n').at(-1)).toContain('But Ferretry did not start: run fy daemon logs');
+    expect(ran.err.trimEnd().split('\n').at(-1)).toContain(
+      'close every other terminal that uses fy, then run fy daemon restart',
+    );
   });
 });
 
@@ -438,7 +440,7 @@ describe('back', () => {
     expect(ran.code).toBe(1);
     expect(ran.err).toContain('Ferretry could not be stopped');
     expect(ran.err.trimEnd().split('\n').at(-1)).toContain('NOT done. Nothing was changed.');
-    expect(ran.err).not.toContain('did not start');
+    expect(ran.err).not.toContain('does not run as it should');
     expect(it.calls()).not.toContain('fy daemon restart');
     expect(it.data()).toBe('new data');
   });

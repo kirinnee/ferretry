@@ -106,9 +106,10 @@ finish() {
       fy daemon restart 9<&- && break
       if [ "${pause}" = 0 ]; then
         status=1
-        said="${said%.}. But Ferretry did not start: run fy daemon logs"
+        # Either it is off, or somebody's fy command keeps one running outside its service: the way out is the same.
+        said="${said%.}. But Ferretry does not run as it should: close every other terminal that uses fy, then run fy daemon restart. If that fails too, fy daemon logs says why"
       else
-        echo "📝 Ferretry did not start yet, trying again in ${pause} seconds"
+        echo "📝 Ferretry does not run as it should yet, trying again in ${pause} seconds"
         sleep "${pause}"
       fi
     done
