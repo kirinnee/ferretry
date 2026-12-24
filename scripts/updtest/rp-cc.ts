@@ -723,18 +723,19 @@ if (ROWS.includes('h4635')) {
     out(`  [${label}] files: changed ${ch.length}, added ${ad.length}, removed ${rm.length}; GUARDED paths touched: ${bad.length}${bad.length > 0 ? ' -> ' + bad.slice(0, 8).join(' , ') : ''}`);
     for (const [n, l] of [['changed', ch], ['added', ad], ['removed', rm]] as const) if (l.length > 0) out(`     ${n}: ${l.slice(0, 14).join(' | ').slice(0, 900)}${l.length > 14 ? ' …(+' + (l.length - 14) + ')' : ''}`);
   };
-  const mkL = (id: string): string => { const r = fy(TREE, ['login', 'add', 'claude-code', '--id', id, '--no-sign-in', '--yes', '--env', 'ANTHROPIC_AUTH_TOKEN=${secret:CC_MADE_UP_KEY}', '--env', `ANTHROPIC_BASE_URL=http://127.0.0.1:${server.port}`, '--env', `H_WHICH=${id}`]); return `login ${id} -> ${r.code} ${(r.out + r.err).replace(/\s+/g, ' ').slice(0, 120)}`; };
-  for (const id of ['cc-a', 'cc-b', 'cc-c', 'cc-d']) out('  ' + mkL(id));
+  const whichL = (id: string): string => String(envOfFerret(id)?.ANTHROPIC_BASE_URL ?? 'no process').replace(/^.*\//, '');
+  const mkL = (id: string, preset = 'custom-gateway'): string => { const r = fy(TREE, ['login', 'add', 'claude-code', '--id', id, '--preset', preset, '--no-sign-in', '--yes', '--env', 'ANTHROPIC_AUTH_TOKEN=${secret:CC_MADE_UP_KEY}', '--env', `ANTHROPIC_BASE_URL=http://127.0.0.1:${server.port}/x-${id}`]); return `login ${id} -> ${r.code} ${(r.out + r.err).replace(/\s+/g, ' ').slice(0, 120)}`; };
+  for (const id of ['cc-a', 'cc-b', 'cc-c', 'cc-d']) out('  ' + mkL(id)); out('  ' + mkL('cc-x', 'litellm'));
   await call('POST', '/v1/config/confirm', {}).catch(() => undefined);
   out('  login cc-c disabled (an unusable target): ' + (fy(TREE, ['login', 'disable', 'cc-c', '--yes']).code));
-  for (const [n, l] of [['ra1', 'cc-a'], ['ra2', 'cc-a'], ['rb1', 'cc-b']] as const) { const r = fy(TREE, ['runtime', 'add', n, '--login', l, '--yes']); out(`  runtime ${n} on ${l} -> ${r.code} ${(r.out + r.err).replace(/\s+/g, ' ').slice(0, 100)}`); }
+  for (const [n, l] of [['ra1', 'cc-a'], ['ra2', 'cc-a'], ['rb1', 'cc-b']] as const) { const r = fy(TREE, ['runtime', 'add', n, '--login', l, '--profile', 'ferretry-claude', '--yes']); out(`  runtime ${n} on ${l} -> ${r.code} ${(r.out + r.err).replace(/\s+/g, ' ').slice(0, 100)}`); }
   await call('POST', '/v1/config/confirm', {}).catch(() => undefined);
   out('  runtimes now: ' + fy(TREE, ['runtime', 'ls']).out.replace(/\s+/g, ' ').slice(0, 600));
   out('  logins now: ' + fy(TREE, ['login', 'ls']).out.replace(/\s+/g, ' ').slice(0, 600));
   const F1 = await startCC('H-F1', 'SLOW20 MK-F1', 'ra1');
   const F2 = await startCC('H-F2', 'MK-F2 hi', 'ra2');
   const F3 = await startCC('H-F3', 'MK-F3 hi', 'rb1');
-  out(`  ferrets: F1 ${F1} (on ra1, in the middle of an 80 s turn), F2 ${F2} (ra2, idle), F3 ${F3} (rb1 on cc-b, idle): replies F2 ${await waitReply(F2, 'MK-F2', 60)}, F3 ${await waitReply(F3, 'MK-F3', 60)}; H_WHICH in F1/F2/F3: ${envOfFerret(F1)?.H_WHICH}/${envOfFerret(F2)?.H_WHICH}/${envOfFerret(F3)?.H_WHICH}`);
+  out(`  ferrets: F1 ${F1} (on ra1, in the middle of an 80 s turn), F2 ${F2} (ra2, idle), F3 ${F3} (rb1 on cc-b, idle): replies F2 ${await waitReply(F2, 'MK-F2', 60)}, F3 ${await waitReply(F3, 'MK-F3', 60)}; login in F1/F2/F3: ${whichL(F1)}/${whichL(F2)}/${whichL(F3)}`);
   await sleep(4000);
   const guard = new RegExp(`cc-b|rb1|${F3}|proj:|cc-c|cc-d`);
   const stage = async (label: string, change: Record<string, unknown>): Promise<{ id?: string; status: number; refused: boolean }> => {
@@ -758,7 +759,7 @@ if (ROWS.includes('h4635')) {
   s1 = snapH(); diffH('S1b after stage', s0, s1, /./); s0 = s1;
   const good = await stage('S2 move ra1 -> cc-b, remove ra2 with the login', { kind: 'credential.remove', id: 'cc-a', switchRuntimes: { ra1: 'cc-b' }, removeRuntimes: ['ra2'] });
   s1 = snapH(); diffH('S2 after stage (CANCEL = the staged change is never applied: nothing may differ)', s0, s1, /./);
-  out(`  F1 right now: ${(await record(F1)).state}; F1 H_WHICH ${envOfFerret(F1)?.H_WHICH}`);
+  out(`  F1 right now: ${(await record(F1)).state}; F1 login ${whichL(F1)}`);
   const before = snapH();
   const beforeRt = fy(TREE, ['runtime', 'ls']).out.replace(/\s+/g, ' ').slice(0, 500);
   if (good.id !== undefined && process.env.UT_H_APPLY !== '0') {
@@ -770,15 +771,16 @@ if (ROWS.includes('h4635')) {
     out('  runtimes before: ' + beforeRt);
     out('  runtimes after:  ' + fy(TREE, ['runtime', 'ls']).out.replace(/\s+/g, ' ').slice(0, 500));
     out('  logins after:    ' + fy(TREE, ['login', 'ls']).out.replace(/\s+/g, ' ').slice(0, 500));
-    out(`  F1 after: state ${(await record(F1)).state}; still on the OLD login (H_WHICH ${envOfFerret(F1)?.H_WHICH}); F2 state ${(await record(F2)).state}; F3 state ${(await record(F3)).state}`);
+    out(`  F1 after: state ${(await record(F1)).state}; still on the OLD login (${whichL(F1)}); F2 state ${(await record(F2)).state}; F3 state ${(await record(F3)).state}`);
     for (let i = 0; i < 40 && !(await waitReply(F1, 'MK-F1', 1)); i++) await sleep(3000);
     out('  ' + send(F1, 'MK-F1b after the move')); out(`  F1 answers the next message on the old login: ${await waitReply(F1, 'MK-F1b', 70)}`);
     const rs1 = fy(TREE, ['restart', F1]); out(`  Restart CLI F1 -> ${rs1.code}: ${(rs1.out + rs1.err).replace(/\s+/g, ' ').slice(0, 200)}`); await sleep(22000);
-    out(`  F1 after Restart CLI: H_WHICH ${envOfFerret(F1)?.H_WHICH} (cc-b = comes back on the new login); ${send(F1, 'MK-F1c after restart')}; answers ${await waitReply(F1, 'MK-F1c', 70)}`);
+    out(`  F1 after Restart CLI: login ${whichL(F1)} (x-cc-b = comes back on the new login); ${send(F1, 'MK-F1c after restart')}; answers ${await waitReply(F1, 'MK-F1c', 70)}`);
     const rs2 = fy(TREE, ['restart', F2]); out(`  Restart CLI F2 (its runtime ra2 was removed) -> ${rs2.code}: ${(rs2.out + rs2.err).replace(/\s+/g, ' ').slice(0, 260)}`);
     out(`  F2 still running: ${(await record(F2)).state}; F3 untouched, answers: ${send(F3, 'MK-F3b')} ${await waitReply(F3, 'MK-F3b', 60)}`);
   }
   // control: a login nobody uses
+  out('  [S4b CLI route] fy login rm cc-d --dry-run: ' + (() => { const r = fy(TREE, ['login', 'rm', 'cc-d', '--dry-run']); return `exit ${r.code} ${(r.out + r.err).replace(/\s+/g, ' ').slice(0, 500)}`; })());
   const c0 = snapH();
   const cs = await stage('S4 control: remove cc-d, nothing uses it', { kind: 'credential.remove', id: 'cc-d' });
   if (cs.id !== undefined && process.env.UT_H_APPLY !== '0') { const ap = await call('POST', `/v1/runtimes/proposals/${cs.id}/apply`, {}); out(`  [S4 APPLY] HTTP ${ap.status}; ${JSON.stringify(ap.json ?? ap.text).replace(/\s+/g, ' ').slice(0, 500)}`); await sleep(4000); diffH('S4 after apply', c0, snapH(), new RegExp(`cc-b|rb1|${F3}|proj:|cc-c`)); }
