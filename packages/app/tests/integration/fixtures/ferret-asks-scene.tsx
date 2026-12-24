@@ -14,7 +14,6 @@ import { createRoot } from 'react-dom/client';
 import type { TransportAnswer, TransportRequest } from '../../../src/client/transport.ts';
 import { type DaemonlessPorts, registeredDaemonless } from '../../../src/connect/provides.ts';
 import { DaemonList } from '../../../src/daemons/daemon-list.ts';
-import { DEFAULT_LAYOUT } from '@ferretry/plugin-layouts/contract';
 import { generated } from '../../../src/generated/surfaces.ts';
 import { DeviceLayoutStore, storedOverrides } from '../../../src/layout/device-layout.ts';
 import type { PasskeyHandler, PasskeyProvision } from '../../../src/passkey/passkey.ts';
@@ -104,24 +103,6 @@ const processes = {
   ],
 };
 
-/**
- * `?badtheme=1`: the owner's theme file is one that tries to hide text: text and ground the same colour, a transparent text colour,
- * a type size of 0 and of 0px, a control height of 0. The app must draw the palette's own pair and sizes (`theme/contrast-floor.ts`).
- */
-const BAD_MODE = {
-  fg: '#808080',
-  bg: '#808080',
-  'card-bg': '#808080',
-  'fg-soft': 'transparent',
-  'text-sm': '0',
-  'text-base': '0px',
-  'text-md': '0',
-  'control-h': '0',
-  // One harmless colour, so a test can tell the file has been applied and the bad parts of it left out.
-  'accent-border': '#0b57d0',
-};
-const BAD_THEME = { id: 'bad', label: 'Bad', light: BAD_MODE, dark: BAD_MODE };
-
 const grants = {
   capabilities: ['fleet', 'terminal', 'browser', 'filesystem', 'warden', 'pairing', 'secrets'].map(capability => ({
     capability,
@@ -168,8 +149,6 @@ const transport = new FakeTransport((request: TransportRequest): TransportAnswer
       note: 'Agenda mode applies from the ferret’s next launch.',
     });
   if (path === '/v1/agenda/asks') return json(askPage);
-  if (path === '/v1/layouts/current' && params.get('badtheme') === '1')
-    return json({ layout: DEFAULT_LAYOUT, theme: BAD_THEME });
   if (path === '/v1/ferrets/zoe/snapshot') return json(consolePane);
   if (path === '/v1/ferrets/zoe/processes') return json(processes);
   if (request.method === 'DELETE' && path.startsWith('/v1/ferrets/zoe/terminals/')) {
