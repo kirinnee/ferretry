@@ -10867,7 +10867,7 @@ async function s104(rig: Rig, w: World): Promise<void> {
               const t = readFileSync(join(logsDir, f), 'utf8');
               logLines += `== ${f}\n${t
                 .split('\n')
-                .filter(l => /warden/iu.test(l))
+                .filter(l => /warden|trace_/iu.test(l))
                 .join('\n')}\n`;
             }
           } catch (error) {
