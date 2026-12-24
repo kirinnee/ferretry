@@ -46,8 +46,17 @@ export function withLaunch(record: FerretRecord, launch: LaunchEvidence): Ferret
  * the ones kept), the generation a cached figure is checked against.
  */
 export function loginTimeline(record: FerretRecord): FerretLoginTimeline {
-  const transcripts = record.earlierConversation === true ? 2 : 1;
   const launches = record.launches ?? [];
+  // A FORK'S first launch continues the conversation it was copied from, which sets the sticky flag, yet nothing is unread: its
+  // `spendFrom` boundary names the copied part and the source ferret counts it. That holds only while the ferret still sits in
+  // that very conversation, no kept launch opened a fresh one (else a way back to the first conversation would hide the one in
+  // between) and nothing was evicted from the kept launches.
+  const onlyTheCopied =
+    record.spendFrom !== undefined &&
+    record.spendFrom.conversation === record.harnessConversation &&
+    launches.length < LAUNCHES_KEPT &&
+    !launches.some(launch => launch.fresh);
+  const transcripts = record.earlierConversation === true && !onlyTheCopied ? 2 : 1;
   const head = launches[0];
   const count = record.launchCount ?? 0;
   if (head === undefined) return { first: record.login, changes: [], transcripts, launches: count };

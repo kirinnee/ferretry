@@ -1,4 +1,7 @@
-import { headerValue, type RouteHandler } from '@ferretry/kernel/contract';
+import { headerValue, jsonResponse, type RouteHandler } from '@ferretry/kernel/contract';
+import { requirePairedConfigPerson, claimEveryCallerProof, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
+import { loopMoneyApprovalSubject } from '../../contract/rounds-stops.ts';
+import type { SpecMoneyProof } from '../lib/work/spec-service.ts';
 import {
   parseTaskRef,
   type TaskId,
@@ -30,7 +33,13 @@ export interface WorkSubsystem {
   /** The owner's disposition of a stop the rounds made (more rounds, a new spec, drop it): one guarded write. */
   hold(id: TaskId, request: WorkHoldRequest, caller: BoardCaller, requestId?: string): Promise<WorkMoveResponse>;
   writeSpec(id: TaskId, request: WorkSpecRequest, caller: BoardCaller, requestId?: string): Promise<WorkSpecResponse>;
-  approve(id: TaskId, request: WorkApproveRequest, caller: BoardCaller, requestId?: string): Promise<WorkSpecResponse>;
+  approve(
+    id: TaskId,
+    request: WorkApproveRequest,
+    caller: BoardCaller,
+    requestId?: string,
+    moneyProof?: SpecMoneyProof,
+  ): Promise<WorkSpecResponse>;
   /** Where approval stands now (nothing written): the label and the button of a screen. */
   specState(id: TaskId, caller: BoardCaller): Promise<WorkSpecState>;
   supersede(
@@ -77,7 +86,7 @@ export const workSubsystem = (
   move: (id, request, caller, requestId) => work.move(id, request, caller, requestId),
   hold: (id, request, caller, requestId) => work.hold(id, request, caller, requestId),
   writeSpec: (id, request, caller, requestId) => spec.write(id, request, caller, requestId),
-  approve: (id, request, caller, requestId) => spec.approve(id, request, caller, requestId),
+  approve: (id, request, caller, requestId, moneyProof) => spec.approve(id, request, caller, requestId, moneyProof),
   specState: (id, caller) => spec.approvalState(id, caller),
   supersede: (id, request, caller, requestId) => spec.supersede(id, request, caller, requestId),
 });
@@ -121,7 +130,40 @@ export function workRoutes(work: WorkSubsystem): WorkRoutes {
       const caller = boardCaller(call);
       const id = pathTaskId(call);
       const request = await parseBody(call, WorkApproveRequestSchema);
-      return await answer(async () => workWire(await work.approve(id, request, caller, requestIdOf(call))));
+      let proof: SpecMoneyProof | undefined;
+      if (request.maxUsd !== undefined) {
+        const current = await work.specState(id, caller);
+        const version = request.version;
+        const money = current.money;
+        if (
+          version === undefined ||
+          version !== current.version ||
+          money === undefined ||
+          request.maxUsd !== money.requestedUsd
+        )
+          throw new ApiError(409, 'The version or money amount changed: read the spec again.', 'version-conflict');
+        if (request.maxUsd > money.settingUsd) {
+          requirePairedConfigPerson(call);
+          const subject = loopMoneyApprovalSubject(id, version, request.maxUsd);
+          if (!claimEveryCallerProof(call, STEP_UP_ACTS.approveLoopMoney, subject))
+            return jsonResponse(
+              {
+                error: 'Confirm this money amount with your passkey.',
+                code: 'grant_step_up_required',
+                demand: {
+                  capability: 'fleet',
+                  axis: 'configure',
+                  act: 'approve-loop-money',
+                  subject,
+                  summary: `Allow up to $${request.maxUsd.toFixed(2)} for spec version ${String(request.version)}.`,
+                },
+              },
+              403,
+            );
+          proof = { version, usd: request.maxUsd };
+        }
+      }
+      return await answer(async () => workWire(await work.approve(id, request, caller, requestIdOf(call), proof)));
     },
     'POST /v1/board/tasks/:taskId/supersede': async call => {
       const caller = boardCaller(call);

@@ -2694,6 +2694,22 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/ferrets/:ferretId/loop-run/repair",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
       "key": "GET /v1/ferrets/:ferretId/mcp",
       "minimum": "operator",
       "caller": "any",
@@ -4997,6 +5013,22 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/rounds/:task/money",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
       "key": "GET /v1/rounds/:task/run",
       "minimum": "operator",
       "caller": "any",
@@ -5009,6 +5041,22 @@
       "demand": {
         "capability": "fleet",
         "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/rounds/money-stops/:key",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
       }
     },
     {
@@ -7895,6 +7943,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/ferrets/:ferretId/loop-run/repair",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/ferrets/:ferretId/mcp/login",
       "minimum": "operator",
       "caller": "person",
@@ -10669,6 +10733,38 @@
       "demand": {
         "capability": "fleet",
         "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/rounds/:task/money/allow",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/rounds/:task/money/detach",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
       }
     },
     {

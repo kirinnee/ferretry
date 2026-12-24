@@ -4,6 +4,7 @@
  * the finished row). A run ENDS only through the ledger's decision (`Ledger.decide`), together with the round's close and what it tells. The words of a round itself are the round store's (`round-store.ts`).
  */
 import type { WorkerDb } from '@ferretry/kernel/worker-db';
+import { runMoneyLimits, type MoneyRunLimits } from '../../../contract/effective.ts';
 import {
   type RoundRunConfig,
   RoundRunConfigSchema,
@@ -80,6 +81,9 @@ export class RunStore {
       readonly lead: string;
       readonly config: RoundRunConfig;
       readonly at: number;
+      readonly specVersion?: number;
+      readonly specDigest?: string;
+      readonly allowedLimits?: MoneyRunLimits;
     },
   ): Promise<boolean> {
     const stamped = await this.store.write(
@@ -99,6 +103,18 @@ export class RunStore {
         {
           sql: `UPDATE rounds SET state = 'closed', ended_at = ?, rev = rev + 1 WHERE task = ? AND state != 'closed'`,
           params: [input.at, input.task],
+        },
+        // The version belongs to the start's transaction: a crash cannot leave a new generation with an unknown version.
+        {
+          sql: `INSERT INTO round_money_runs (task, generation, project, started_at, spec_digest, spec_version, allowed_limits)
+            SELECT task, generation, project, started_at, ?, ?, ? FROM round_runs WHERE task = ?
+            ON CONFLICT (task, generation) DO NOTHING`,
+          params: [
+            input.specDigest ?? null,
+            input.specVersion ?? null,
+            input.allowedLimits === undefined ? null : JSON.stringify(runMoneyLimits(input.allowedLimits)),
+            input.task,
+          ],
         },
       ],
       { entity: 'round', id: input.task },

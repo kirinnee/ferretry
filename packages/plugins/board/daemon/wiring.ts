@@ -110,6 +110,7 @@ export interface BoardDefs {
 }
 
 export interface BoardWiringNeeds {
+  readonly roundMoney?: import('../contract/hooks.ts').RoundMoneySource;
   readonly kernel: KernelPorts;
   readonly asks: AsksApiV2;
   readonly ferrets: FerretsApi;
@@ -353,6 +354,10 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     host: service,
     asks,
     projectName: async project => (await projectBoards.project(project))?.name ?? project,
+    effects: {
+      money: task =>
+        task.work?.kind === 'make' ? needs.roundMoney?.read(task.projectId, task.work.spec?.markdown ?? '') : undefined,
+    },
   });
   // Work starting on a topic asks the topic's word once, whichever way the task got there (the spec path asks it itself).
   const work = new WorkService(

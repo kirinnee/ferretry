@@ -13,9 +13,12 @@ import type {
   TurnRef,
 } from '../../../contract/index.ts';
 import type { StartAdmission } from '../ferrets/start-admission.ts';
+import { damagedLoopMarkSentence } from '../ferrets/loop-admission.ts';
 
 /** What a fork reads of the ferret it forks: where it works and on what, never its conversation. */
 export interface ForkSource {
+  readonly loopRun?: StartAdmission['loopRun'];
+  readonly loopRunUnreadable?: true;
   readonly name: string;
   readonly harness: HarnessKey;
   readonly runtime?: string;
@@ -115,6 +118,7 @@ export class ForkService {
     if (source === undefined) return refuse('no_ferret', `there is no ferret ${from} to fork`);
     if (caller.kind !== 'person' && !(caller.kind === 'agent' && this.mayAct(caller.ferret, from)))
       return refuse('forbidden', 'a ferret forks only itself and its helpers');
+    if (source.loopRunUnreadable) return refuse('forbidden', damagedLoopMarkSentence(source.folder));
     if (source.running)
       return refuse(
         'running',
@@ -160,6 +164,7 @@ export class ForkService {
         // The cut is already in the harness's history: there is nothing to stage from the owner's own computer.
         {
           conversationInPool: true,
+          ...(source.loopRun === undefined ? {} : { loopRun: source.loopRun }),
           ...(plan.spendFromOffset === undefined ? {} : { spendFromOffset: plan.spendFromOffset }),
         },
       )

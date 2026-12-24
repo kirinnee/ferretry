@@ -21,6 +21,7 @@ import {
 } from '../../../contract/index.ts';
 import type { Reconciler } from '../reconcile.ts';
 import { leadStandingOf } from '../lead-standing.ts';
+import { readSpecMoney } from '../../../contract/round-spec.ts';
 import type {
   CommandResult,
   CommandSnapshot,
@@ -50,6 +51,7 @@ export const factsOf = (view: TaskView): TaskFacts => {
   const work = view.work;
   const triage = work?.triage;
   const deadline = work?.deadline === undefined ? undefined : Date.parse(work.deadline);
+  const amount = readSpecMoney(work?.spec?.markdown ?? '');
   return {
     task: view.id,
     title: view.title,
@@ -70,7 +72,13 @@ export const factsOf = (view: TaskView): TaskFacts => {
       work?.spec?.markdown === undefined
         ? undefined
         : `${String(work.spec.version)}:${createHash('sha256').update(work.spec.markdown).digest('hex')}`,
+    specVersion: work?.spec?.version,
     specApproved: work?.spec?.approved !== undefined,
+    ownerMoneyApproved:
+      amount.ok &&
+      amount.value !== undefined &&
+      work?.spec?.approved?.via === 'owner' &&
+      view.approvedMoneyUsd === amount.value,
     deadlineMs: deadline === undefined || Number.isNaN(deadline) ? undefined : deadline,
     prs: livePrs(view).map(pr => ({
       url: pr.url,
@@ -147,9 +155,15 @@ export function ferretsAdapter(ferrets: FerretsApi): RoundFerrets {
           options: { mode: 'auto', title: request.title },
         },
         { kind: 'agent', ferret: request.lead as FerretId },
-        { requestId: request.requestId },
+        { requestId: request.requestId, ...(request.run === undefined ? {} : { loopRun: request.run }) },
       );
-      return started.ok ? ok({ ferret: started.value }) : err(started.error.reason);
+      return started.ok
+        ? ok({ ferret: started.value })
+        : err(
+            'money' in started.error && started.error.money !== undefined
+              ? { ...started.error.money, sentence: started.error.reason }
+              : started.error.reason,
+          );
     },
     standing: async (ferret): Promise<RoleStanding> => {
       const summary = await ferrets.get(ferret as FerretId);
