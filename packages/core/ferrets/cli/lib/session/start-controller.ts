@@ -39,12 +39,12 @@ export class StartSessionController {
       }).catch((): undefined => undefined),
       timeout,
     ]);
-    if (shown === undefined || shown.unknown === true) {
+    if (shown === undefined || shown.unknown === true || typeof shown.sentence !== 'string') {
       this.presenter.note('Could not show beforehand what auto will use.');
       return;
     }
     this.presenter.note(shown.sentence);
-    if (!shown.ready) throw new SessionCommandError(shown.sentence);
+    if (shown.ready === false) throw new SessionCommandError(shown.sentence);
   }
 
   async execute(flags: StartCommandFlags): Promise<void> {
