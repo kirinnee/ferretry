@@ -22,9 +22,9 @@ export const LOOK_KEY = 'fy.face.look.v1';
 export const STARTING_KEY = 'fy.face.starting.v1';
 /** The last three starts of the app with a face on, as instants. */
 export const OPENS_KEY = 'fy.face.opens.v1';
+/** The computer (its id in this device's list) the look was chosen on: the look goes when that computer is no longer paired. */
+export const COMPUTER_KEY = 'fy.face.computer.v1';
 
-/** The life a face must show before the mark is taken away. */
-export const LIFE_MS = 10_000;
 /** Three opens within this long mean "something is wrong with this look". */
 export const OPENS_WINDOW_MS = 60_000;
 const OPENS_LIMIT = 3;
@@ -143,8 +143,31 @@ export class LookStore {
   /** Forget everything (Settings, a test): no face is kept. */
   clear(): void {
     this.write(undefined);
+    this.drop(COMPUTER_KEY);
     this.markEnded();
     this.forgetOpens();
+  }
+
+  // The computer the look came from ─────────────────────────────────────────────────────────────────────────────────
+
+  /** The id of the computer the kept look was chosen on, when it was known. */
+  computer(): string | undefined {
+    const value = this.get(COMPUTER_KEY);
+    return value === null || value === '' || value.length > 128 ? undefined : value;
+  }
+
+  /** Kept beside the look when it is chosen (nothing when no computer was in front). */
+  keepComputer(id: string | undefined): void {
+    if (id === undefined || id === '') this.drop(COMPUTER_KEY);
+    else this.put(COMPUTER_KEY, id.slice(0, 128));
+  }
+
+  /** The look goes when its computer is not in `paired` any more; says whether it went. A look with no known computer stays. */
+  forgetIfGone(paired: readonly string[]): boolean {
+    const computer = this.computer();
+    if (computer === undefined || this.look() === undefined || paired.includes(computer)) return false;
+    this.clear();
+    return true;
   }
 
   // The mark "a face is starting" ────────────────────────────────────────────────────────────────────────────────────

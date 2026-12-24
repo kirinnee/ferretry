@@ -1,5 +1,6 @@
-import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { modalIsOpen, watchRealAsk } from '../../../src/face/app/real-ask.ts';
+import { installManualClock, type ManualClock } from '../../../src/testing/manual-clock.ts';
 import { registerDom } from '../../support/dom.ts';
 
 /** Something real asks (an approval, a sign-in, a passkey, a held change): the face leaves the screen. Read from the document. */
@@ -49,7 +50,18 @@ describe('modalIsOpen', () => {
 });
 
 describe('watchRealAsk', () => {
-  const settled = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 60));
+  let clock: ManualClock;
+  beforeEach(() => {
+    clock = installManualClock();
+  });
+  afterEach(() => {
+    clock.restore();
+  });
+  // The observer says it in a turn of the event loop; the read follows 50 ms later on the page clock.
+  const settled = async (): Promise<void> => {
+    await new Promise(resolve => setImmediate(resolve));
+    clock.advance(60);
+  };
 
   test('says the first answer at once, then only when it changes', async () => {
     const said: boolean[] = [];

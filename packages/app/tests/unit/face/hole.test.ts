@@ -101,3 +101,27 @@ describe('750 ms: what counts as the chat appearing or moving', () => {
     expect(samePlace({ kind: 'whole', key: 'a' }, { kind: 'whole', key: 'b' })).toBe(false);
   });
 });
+
+describe('a hole stays wholly inside the window', () => {
+  const window = { width: 1000, height: 700 };
+
+  test('left, top, width and height are clamped', () => {
+    const place = chooseChat([part({ x: -50, y: -200, w: 600, h: 800 })], undefined, keyOf, window);
+    expect(place).toEqual({ kind: 'hole', key: 'real-3', rect: { x: 0, y: 0, w: 550, h: 600 } });
+    const right = chooseChat([part({ x: 800, y: 500, w: 600, h: 600 })], undefined, keyOf, window);
+    expect(right).toEqual({ kind: 'whole', key: 'real-3' });
+  });
+
+  test('a hole wholly outside, or left too small by the window, is drawn over the whole face', () => {
+    expect(chooseChat([part({ x: 5000, y: 20 })], undefined, keyOf, window)).toEqual({ kind: 'whole', key: 'real-3' });
+    expect(chooseChat([part({ x: 900, y: 20 })], undefined, keyOf, window)).toEqual({ kind: 'whole', key: 'real-3' });
+  });
+
+  test('a hole that is already inside is left as it is', () => {
+    expect(chooseChat([part()], undefined, keyOf, window)).toEqual({
+      kind: 'hole',
+      key: 'real-3',
+      rect: { x: 10, y: 20, w: 500, h: 400 },
+    });
+  });
+});

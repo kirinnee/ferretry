@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
-  LIFE_MS,
+  COMPUTER_KEY,
   LOOK_KEY,
   LookStore,
   OPENS_KEY,
@@ -116,14 +116,13 @@ describe('the way back after a freeze: the mark at the start', () => {
     expect(storeAt(storage, clock).decideStart('/app/')).toEqual({ mode: 'normal' });
   });
 
-  test('a mark taken away after 10 s of life leaves the next start in the face', () => {
+  test('a mark taken away at an orderly goodbye leaves the next start in the face', () => {
     const storage = new FakeStorage();
     const first = storeAt(storage, { now: 1 });
     first.choose(GARDEN);
     first.markStarting();
     expect(storage.getItem(STARTING_KEY)).not.toBeNull();
     first.markEnded();
-    expect(LIFE_MS).toBe(10_000);
     expect(storeAt(storage, { now: 20_000 }).decideStart('/app/')).toEqual({ mode: 'face', file: GARDEN });
   });
 
@@ -219,5 +218,34 @@ describe('listeners', () => {
     stop();
     store.undo();
     expect(told).toBe(3);
+  });
+});
+
+describe('the computer a look came from', () => {
+  test('is kept beside the look; the look goes when that computer is not in the list', () => {
+    const storage = new FakeStorage();
+    const store = storeAt(storage, { now: 1 });
+    store.choose(GARDEN);
+    store.keepComputer('d1');
+    expect(store.computer()).toBe('d1');
+    expect(store.forgetIfGone(['d1', 'd2'])).toBe(false);
+    expect(store.look()).toBeDefined();
+    expect(store.forgetIfGone(['d2'])).toBe(true);
+    expect(store.look()).toBeUndefined();
+    expect(store.computer()).toBeUndefined();
+    expect(storage.getItem(COMPUTER_KEY)).toBeNull();
+  });
+
+  test('a look with no known computer stays; clear() takes the computer too', () => {
+    const storage = new FakeStorage();
+    const store = storeAt(storage, { now: 1 });
+    store.choose(GARDEN);
+    expect(store.forgetIfGone([])).toBe(false);
+    store.keepComputer('d1');
+    store.keepComputer(undefined);
+    expect(store.computer()).toBeUndefined();
+    store.keepComputer('d1');
+    store.clear();
+    expect(storage.getItem(COMPUTER_KEY)).toBeNull();
   });
 });

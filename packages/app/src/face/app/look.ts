@@ -34,7 +34,8 @@ export const lookStore = new LookStore(lateStorage, () => Date.now());
 /** Why the app is in the Normal look although a face is kept, for the line that says so (and offers Try again). */
 export type LookNotice =
   | { readonly kind: 'start'; readonly note: StartNote }
-  | { readonly kind: 'ended'; readonly why: string; readonly words?: string };
+  | { readonly kind: 'ended'; readonly why: string; readonly words?: string }
+  | { readonly kind: 'gone' };
 
 let notice: LookNotice | undefined;
 const noticeListeners = new Set<() => void>();
@@ -75,9 +76,25 @@ export function useKeptFace(): string | undefined {
   );
 }
 
+/** Who says which computer is in front when a look is chosen: the layer of the app registers it. */
+let computerNow: () => string | undefined = () => undefined;
+export function setComputerReader(read: () => string | undefined): () => void {
+  computerNow = read;
+  return () => {
+    computerNow = () => undefined;
+  };
+}
+
+/** The look goes with the computer it came from: not in this device's list = taken away, and the line says so. */
+export function dropIfComputerGone(paired: readonly string[]): void {
+  if (lookStore.forgetIfGone(paired)) setNotice({ kind: 'gone' });
+}
+
 /** Pressed **Use this look**: this file is the front of the app on this device. Does nothing for a file the app cannot read. */
 export function chooseFace(file: string): void {
-  if (lookStore.choose(file)) setNotice(undefined);
+  if (!lookStore.choose(file)) return;
+  lookStore.keepComputer(computerNow());
+  setNotice(undefined);
 }
 
 /** Pressed **Undo**: the face before, or the Normal look when there was none. */

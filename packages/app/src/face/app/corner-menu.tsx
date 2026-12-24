@@ -5,6 +5,7 @@
  * While the person is somewhere else in the app (Settings, a place the face sent them to) the first row says "Back to <face>".
  */
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { quotedTitle } from './look-notice.tsx';
 
 export interface CornerMenuProps {
   readonly title: string;
@@ -12,6 +13,8 @@ export interface CornerMenuProps {
   readonly needsYou: number;
   readonly onBack: () => void;
   readonly onNormal: () => void;
+  /** Deletes everything this device keeps of the face. */
+  readonly onRemove: () => void;
   readonly onSettings: (() => void) | undefined;
   readonly onFind: (() => void) | undefined;
   readonly onNeeds: (() => void) | undefined;
@@ -67,17 +70,23 @@ export function CornerMenu(props: CornerMenuProps) {
         aria-label={props.needsYou > 0 ? `Look menu, ${needsWords(props.needsYou)}` : 'Look menu'}
         onClick={() => setOpen(current => !current)}
       >
-        <span aria-hidden="true">{props.needsYou > 0 ? Math.min(props.needsYou, 99) : '⋯'}</span>
+        <span aria-hidden="true">{props.needsYou > 99 ? '99+' : props.needsYou > 0 ? props.needsYou : '⋯'}</span>
       </button>
       {open ? (
         <div ref={menu} id={id} className="fy-face__menu" role="menu" aria-label="Look">
+          <p role="none" className="fy-face__menu-line">
+            {`Look: ${quotedTitle(props.title)}`}
+          </p>
           {props.away ? (
             <button type="button" role="menuitem" onClick={choose(props.onBack)}>
-              {`Back to ${props.title}`}
+              {`Back to ${quotedTitle(props.title)}`}
             </button>
           ) : null}
           <button type="button" role="menuitem" onClick={choose(props.onNormal)}>
             Normal look
+          </button>
+          <button type="button" role="menuitem" onClick={choose(props.onRemove)}>
+            Remove this look
           </button>
           {props.onSettings === undefined ? null : (
             <button type="button" role="menuitem" onClick={choose(props.onSettings)}>
