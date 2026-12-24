@@ -718,15 +718,35 @@ describe('something real asks', () => {
     expect(cover()?.getAttribute('data-scope')).toBe('window');
   });
 
-  test('a ferret that leaves the list while its chat is open: the line does not say it asks, and Back brings the look', async () => {
+  test('a ferret that leaves the list while its chat is open: with nothing typed, that chat is closed and the look is there', async () => {
     lookStore.choose(FACE);
     const page = await open();
-    await interact(() => (feedNow as { ferrets(rows: readonly FaceFeedFerret[]): void }).ferrets(FERRETS.map(row => ({ ...row, state: 'working' as const }))));
+    const set = (rows: readonly FaceFeedFerret[]) => (feedNow as { ferrets(rows: readonly FaceFeedFerret[]): void }).ferrets(rows);
+    await interact(() => set(FERRETS.map(row => ({ ...row, state: 'working' as const }))));
     await interact(() => frame().onParts?.(parts(2)));
     await pass(FOLLOW);
     expect(frame().shown).toBe(true);
-    await interact(() => (feedNow as { ferrets(rows: readonly FaceFeedFerret[]): void }).ferrets(FERRETS.slice(0, 1)));
+    await interact(() => set(FERRETS.slice(0, 1)));
+    await pass(ARM_MS + 200);
+    expect(chatBox(page).getAttribute('data-place')).toBe('none');
+    expect(frame().shown).toBe(true);
+  });
+
+  test('a ferret that left the list while words are typed in its chat: the chat stays whole, says so (not that it asks), and Back works', async () => {
+    lookStore.choose(FACE);
+    const page = await open();
+    const set = (rows: readonly FaceFeedFerret[]) => (feedNow as { ferrets(rows: readonly FaceFeedFerret[]): void }).ferrets(rows);
+    await interact(() => set(FERRETS.map(row => ({ ...row, state: 'working' as const }))));
+    await interact(() => frame().onParts?.(parts(2)));
+    await pass(FOLLOW);
     await pass(ARM_MS + 100);
+    const box = must(page.querySelector<HTMLTextAreaElement>('[data-testid="box"]'), 'the message box');
+    await interact(() => {
+      box.value = 'my words';
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await interact(() => set(FERRETS.slice(0, 1)));
+    await pass(ARM_MS + 200);
     expect(frame().shown).toBe(false);
     const line = chatBox(page).querySelector('.fy-face__name')?.textContent ?? '';
     expect(line).not.toContain('asks you something');

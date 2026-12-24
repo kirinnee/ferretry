@@ -310,6 +310,14 @@ function FaceStage({
   const promptCard = shown !== undefined && harnessPromptCardsOf(shown.key).length > 0;
   const chatAsk = cardInChat || chatAsks || unknownLong || promptCard;
   const asking = modal || chatAsk;
+  // A ferret that left the list while its chat is open does not hold the look for ever: with nothing typed in it, that chat is closed.
+  const gone = unknownLong && !cardInChat && !chatAsks && !promptCard;
+  useEffect(() => {
+    if (!gone || typingNow || shown === undefined) return;
+    setDismissed(shown.key);
+    setShown(undefined);
+    setOpenKey(undefined);
+  }, [gone, typingNow, shown]);
   // The face does not come back under words that are being typed (the chat stays whole until they are sent or cleared).
   const [typingNow, setTypingNow] = useState(false);
   const [wholeHold, setWholeHold] = useState(false);
@@ -609,7 +617,7 @@ function FaceStage({
         <ChatHole
           boxRef={chat}
           place={chatHeld && shown !== undefined ? { kind: 'whole', key: shown.key } : shown}
-          name={chatLine(nameOf(snapshot.ferrets, shown, maker), chatHeld ? (unknownLong && !cardInChat && !chatAsks && !promptCard ? 'gone' : 'asks') : undefined, held)}
+          name={chatLine(nameOf(snapshot.ferrets, shown, maker), chatHeld ? (gone ? 'gone' : 'asks') : undefined, held)}
           bounds={view}
           daemon={daemon}
           armed={armed}
