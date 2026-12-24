@@ -224,6 +224,8 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   );
   /** The round of a send whose arrival is not known (a broken line): a later refusal as answered may be this device's own answer. */
   const maybeSent = useRef<string | null>(null);
+  /** The question under the buttons: brought into view when it appears (above the box, so a phone shows it). */
+  const heldLine = useRef<HTMLParagraphElement | null>(null);
   /** This page saw the item open: a block that shows later was brought about by the item closing under the owner. */
   const sawItOpen = useRef(false);
   /** A line about the composer: what to type first, or that a reply went. */
@@ -249,6 +251,10 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   const round = useAgendaRound(runtime, id, agenda, `${roundTurn}:${shown?.version ?? 0}`);
   // The connection is back: the round is read once more, beside the ask (use-ask.ts), without touching a form being filled or an answer on its way.
   useEffect(() => runtime.onBack?.(() => setRoundTurn(turn => turn + 1)), [runtime]);
+  // The question after Approve / Not now stands next to the pressed button: it is brought into view (the box below was just scrolled to the edge).
+  useEffect(() => {
+    if (changeHeld !== null) heldLine.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [changeHeld]);
   /** "Try again": the ask AND its round are read once more. */
   const readAgain = (): void => {
     reload();
@@ -513,6 +519,11 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
         setChangeWords(() => '');
         setOpenFlag(() => '');
       }
+      // An answer was taken and no words are left: the open/closed mark goes too.
+      if (changeWords.trim() === '') {
+        forgetKept(runtime.store, openKey);
+        setOpenFlag(() => '');
+      }
       maybeSent.current = null;
       setPhase({ kind: 'sent', maybe: false });
       reload();
@@ -760,6 +771,30 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     readyRound.action.options.some(option => asksForWords(subject, option.id));
   const note = (
     <>
+      {/* Directly above the box, next to the buttons that were pressed: below it the question would sit under the edge of a phone. */}
+      {changeHeld === null ||
+      !open ||
+      readyRound === undefined ||
+      readyRound.etag !== changeHeld.etag ||
+      !changeOpen ||
+      changeWords.trim() === '' ? null : (
+        <p className="fy-ask-page__line" data-ask-change-held="" ref={heldLine} role="status">
+          {CHANGE_HELD}{' '}
+          <Button
+            busy={sending}
+            disabled={!sendable || !roundIsOpen(readyRound)}
+            onClick={() => void choose(readyRound, changeHeld.reply, true)}
+            size="sm"
+            type="button"
+            variant="quiet"
+          >
+            Send anyway
+          </Button>{' '}
+          <Button onClick={() => setChangeHeld(null)} size="sm" type="button" variant="quiet">
+            Back to the words
+          </Button>
+        </p>
+      )}
       {changeShown ? (
         <ChangeWords
           disabled={!sendable}
@@ -769,7 +804,11 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
           // Cancel closes the box and keeps the words: Change again shows them, and nothing the owner typed is thrown away in one press.
           onCancel={() => {
             setChangeHeld(null);
-            setChangeOpen(false);
+            // With no words left nothing is kept at all (the mark would only take one of the device's kept places).
+            if (changeWords.trim() === '') {
+              forgetKept(runtime.store, openKey);
+              setOpenFlag(() => '');
+            } else setChangeOpen(false);
           }}
           onSend={typed =>
             void choose(
@@ -812,29 +851,6 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
           value={text}
         />
       ) : null}
-      {changeHeld === null ||
-      !open ||
-      readyRound === undefined ||
-      readyRound.etag !== changeHeld.etag ||
-      !changeOpen ||
-      changeWords.trim() === '' ? null : (
-        <p className="fy-ask-page__line" data-ask-change-held="" role="status">
-          {CHANGE_HELD}{' '}
-          <Button
-            busy={sending}
-            disabled={!sendable || !roundIsOpen(readyRound)}
-            onClick={() => void choose(readyRound, changeHeld.reply, true)}
-            size="sm"
-            type="button"
-            variant="quiet"
-          >
-            Send anyway
-          </Button>{' '}
-          <Button onClick={() => setChangeHeld(null)} size="sm" type="button" variant="quiet">
-            Back to the words
-          </Button>
-        </p>
-      )}
       {heldPick === null || !open || readyRound?.etag !== heldPick.etag ? null : (
         <p className="fy-ask-page__line" data-ask-held="" role="status">
           This pick cannot carry the words in the message box. Send them first, or{' '}

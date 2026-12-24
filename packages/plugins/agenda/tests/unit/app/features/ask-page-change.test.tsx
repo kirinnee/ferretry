@@ -185,6 +185,60 @@ describe('Change on the Board’s plan and spec question', () => {
     expect(globalThis.localStorage.getItem(KEPT_STORAGE_KEY)).toContain('make the lid round');
   });
 
+  it('draws the question next to the buttons, ABOVE the box, and brings it into view', async () => {
+    const seen: Element[] = [];
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement): void {
+      seen.push(this);
+    };
+    try {
+      const table = setup();
+      const root = await open(table);
+      await click(root, '[data-answer="change"]');
+      await typeInto(box(root) as HTMLTextAreaElement, 'make the lid round');
+      await click(root, '[data-answer="approve"]');
+      const held = root.querySelector('[data-ask-change-held]');
+      const block = root.querySelector('[data-ask-change]');
+      expect(held).not.toBeNull();
+      expect(block).not.toBeNull();
+      // The question comes BEFORE the box in the page (DOM order), not under it.
+      expect((held as Node).compareDocumentPosition(block as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(seen.some(each => each.matches('[data-ask-change-held]'))).toBe(true);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original;
+    }
+  });
+
+  it('says nothing about the owner’s answer when the round could not be read after a refusal as closed', async () => {
+    const table = setup();
+    const root = await open(table);
+    await click(root, '[data-answer="change"]');
+    await typeInto(box(root) as HTMLTextAreaElement, 'make the lid round');
+    table.world.daemon.answer = { status: 409, code: 'closed', message: 'this round was answered (an_x: …)' };
+    delete table.world.daemon.agendas.A9;
+    await click(root, '[data-ask-change-send]');
+    await spin();
+    expect(root.querySelector('[data-ask-refused]')?.textContent).toBe('This question is already closed.');
+  });
+
+  it('keeps no open/closed mark on the device when no words are left (Cancel with an empty box, or an answer taken)', async () => {
+    const table = setup();
+    let root = await open(table);
+    await click(root, '[data-answer="change"]');
+    flushKept();
+    expect(globalThis.localStorage.getItem(KEPT_STORAGE_KEY) ?? '').toContain('change-open');
+    await click(root, '[data-ask-change-cancel]');
+    flushKept();
+    expect(globalThis.localStorage.getItem(KEPT_STORAGE_KEY) ?? '').not.toContain('change-open');
+    await click(root, '[data-answer="change"]');
+    flushKept();
+    await leave();
+    root = await open(table);
+    await click(root, '[data-answer="approve"]');
+    flushKept();
+    expect(globalThis.localStorage.getItem(KEPT_STORAGE_KEY) ?? '').not.toContain('change-open');
+  });
+
   it('asks nothing when the box is empty or was cancelled', async () => {
     const table = setup();
     const root = await open(table);
