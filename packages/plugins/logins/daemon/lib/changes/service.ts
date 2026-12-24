@@ -13,12 +13,14 @@ import { secretReferenceNamesIn } from '@ferretry/std/secret-reference';
 import { type Instant, instantFromEpochMs } from '@ferretry/std';
 import { z } from 'zod';
 import {
+  keyRouteSentences,
   type LoginChange,
   LoginChangeError,
   type LoginChangeOutcome,
   type LoginChangeRefusalCode,
   type LoginChangeView,
   type LoginFile,
+  LoginFileSchema,
   type LoginRuntimePreview,
   type LoginView,
 } from '../../../contract/index.ts';
@@ -129,6 +131,18 @@ function fingerprint(files: ReadonlyMap<string, LoginFile>): string {
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16);
 }
 
+/**
+ * Whether the patch, applied the way the kernel writer applies it (a key it gives a value is set, one it gives `undefined` is
+ * removed), would send the login's key to an address, or by another secret, it did not go to before (`keyRouteSentences`).
+ * A patch the schema refuses is no write at all, so it moves nothing.
+ */
+function sendsKeyElsewhere(before: LoginFile | undefined, patch: Readonly<Record<string, unknown>>): boolean {
+  if (before === undefined) return false;
+  const merged = Object.fromEntries(Object.entries({ ...before, ...patch }).filter(([, value]) => value !== undefined));
+  const after = LoginFileSchema.safeParse(merged);
+  return after.success && keyRouteSentences('this login', before, after.data).length > 0;
+}
+
 export class LoginChangeService {
   readonly #held: LoginChangeStore<Held['payload']>;
 
@@ -165,7 +179,10 @@ export class LoginChangeService {
         run.edit.writes.some(write => {
           if ('remove' in write) return false;
           const had = secretReferenceNamesIn(files.get(write.id));
-          return [...secretReferenceNamesIn(write.patch)].some(name => !had.has(name));
+          return (
+            [...secretReferenceNamesIn(write.patch)].some(name => !had.has(name)) ||
+            sendsKeyElsewhere(files.get(write.id), write.patch)
+          );
         });
       const held = this.#holdOf(() =>
         this.#held.open({

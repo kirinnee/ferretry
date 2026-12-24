@@ -1,0 +1,243 @@
+import { describe, expect, test } from 'bun:test';
+import { addressPlacesIn, isKeyVariableName, keyRouteSentences, type LoginFile, OWN_ADDRESS } from '../../contract/index.ts';
+
+const WHO = 'this login';
+
+/** A login file as the schema parses it: only what a row names, the rest left out. Hosts and secret names are made up. */
+const login = (file: Record<string, unknown>): LoginFile => ({ store: 'environment', harness: 'codex', ...file }) as LoginFile;
+
+const codex = (provider: Record<string, unknown> = {}, env: Record<string, string> = {}): LoginFile =>
+  login({
+    env: { PROVIDER_API_KEY: '${secret:ACME_KEY}', ...env },
+    codexProvider: { id: 'acme', baseUrl: 'https://old.example.test/v1', keyVariable: 'PROVIDER_API_KEY', ...provider },
+  });
+
+const said = (before: LoginFile | undefined, after: LoginFile | undefined): string => keyRouteSentences(WHO, before, after).join(' | ');
+
+describe('keyRouteSentences: when nothing is held', () => {
+  test('a first file, a removed file and an unchanged file hold nothing', () => {
+    expect(keyRouteSentences(WHO, undefined, codex())).toEqual([]);
+    expect(keyRouteSentences(WHO, codex(), undefined)).toEqual([]);
+    expect(keyRouteSentences(WHO, codex(), codex())).toEqual([]);
+  });
+
+  test('a login with no key sends nothing, so it asks nothing', () => {
+    const plain = (url: string): LoginFile => login({ env: { ANTHROPIC_BASE_URL: url } });
+    expect(keyRouteSentences(WHO, plain('https://old.example.test'), plain('https://new.example.test'))).toEqual([]);
+  });
+
+  test('a variable no address uses, a word, a number and an empty value change freely', () => {
+    const env = (value: string): LoginFile => codex({}, { NOTE: value });
+    expect(keyRouteSentences(WHO, env('a'), env('remember the milk'))).toEqual([]);
+    expect(keyRouteSentences(WHO, env('1'), env('4000'))).toEqual([]);
+    expect(keyRouteSentences(WHO, env(''), env('claude-sonnet-4.5'))).toEqual([]);
+  });
+
+  test('removing one of two addresses, or a key, only narrows', () => {
+    const two = (extra: Record<string, string>): LoginFile => codex({}, extra);
+    expect(keyRouteSentences(WHO, two({ OTHER_URL: 'https://b.example.test' }), two({}))).toEqual([]);
+  });
+});
+
+describe('keyRouteSentences: a moved address', () => {
+  test('host first, old and new, with the new address after it', () => {
+    const out = keyRouteSentences(WHO, codex(), codex({ baseUrl: 'https://new.example.test/v1' }));
+    expect(out[0]).toBe('this login would send its key to new.example.test (now old.example.test)');
+    expect(out[1]).toBe('new address: https://new.example.test/v1');
+  });
+
+  test('the same host with another path, another scheme or another query value says "same host"', () => {
+    expect(said(codex(), codex({ baseUrl: 'https://old.example.test/v2' }))).toContain('same host');
+    expect(said(codex(), codex({ baseUrl: 'http://old.example.test/v1' }))).toContain('http://old.example.test/v1');
+    const query = (value: string): LoginFile => codex({ queryParams: { 'api-version': value } });
+    const out = said(query('1'), query('2'));
+    expect(out).toContain('another query value (values hidden)');
+    expect(out).not.toMatch(/api-version=|=2/u);
+  });
+
+  test('query names are shown and their values never are; a long path segment is hidden', () => {
+    const out = said(codex(), codex({ baseUrl: 'https://new.example.test/v1/abcdefghijklmnopqrstuvwxyz0123?x=SECRETVALUE', queryParams: { b: '1' } }));
+    expect(out).toContain('query names: b, x (values hidden)');
+    expect(out).toContain('/v1/...');
+    expect(out).not.toContain('SECRETVALUE');
+    expect(out).not.toContain('abcdefghijklmnopqrstuvwxyz0123');
+  });
+
+  test('a query value that is itself a host is said by its host; any other value stays hidden', () => {
+    const out = said(codex(), codex({ queryParams: { host: 'gw.example.test:8443/x', mode: 'secretvalue', other: 'https://h.example.test' } }));
+    expect(out).toContain('but one names the host gw.example.test, h.example.test');
+    expect(out).not.toContain('secretvalue');
+  });
+
+  test('a made-up JWT, an upper-case value and a number-ended name in a query stay hidden', () => {
+    const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhY21lIn0.c2lnbmF0dXJlLWFjbWUtbWFkZS11cA';
+    const out = said(codex(), codex({ queryParams: { a: jwt, b: 'GW.Example.Test', c: 'gw.example.t3st', e: 'gw.example.test' } }));
+    expect(out).toContain('but one names the host gw.example.test)');
+    for (const hidden of [jwt, 'GW.Example.Test', 't3st']) expect(out).not.toContain(hidden);
+    const only = said(codex(), codex({ queryParams: { a: jwt } }));
+    expect(only).toContain('(values hidden)');
+    expect(only).not.toContain('but one names');
+    expect(said(codex(), codex({ queryParams: { ip: '10.0.0.7:8080' } }))).toContain('but one names the host 10.0.0.7');
+  });
+
+  test('a host that is an OpenCode provider is told by the key variable it is read from, and the variable is not named', () => {
+    const opencode = (variable: string): LoginFile => ({ ...codex(), opencode: { env: { [variable]: '${secret:ACME_KEY}' } } }) as LoginFile;
+    const out = said(opencode('ZHIPU_API_KEY'), opencode('OPENAI_API_KEY'));
+    expect(out).toContain('would send its key to an OpenCode provider (now old.example.test, an OpenCode provider)');
+    expect(out).not.toContain('OPENAI_API_KEY');
+    expect(keyRouteSentences(WHO, opencode('ZHIPU_API_KEY'), opencode('ZHIPU_API_KEY'))).toEqual([]);
+    expect(keyRouteSentences(WHO, opencode('ZHIPU_API_KEY'), opencode('ZHIPU_API_KEY'))).toEqual([]);
+  });
+
+  test('user-info is dropped and a look-alike letter is shown as punycode', () => {
+    expect(said(codex({ baseUrl: 'https://api.old.example/v1' }), codex({ baseUrl: 'https://api.old.example@evil.example/v1' }))).toContain('evil.example');
+    const out = said(codex(), codex({ baseUrl: 'https://\u0430pi.old.example/v1' }));
+    expect(out).toContain('xn--');
+    expect(out).not.toContain('\u0430');
+    expect(out).not.toContain('@');
+  });
+
+  test('a variable the address is built from moves the host after it is filled in', () => {
+    const azure = (resource: string): LoginFile => codex({ baseUrl: 'https://{RESOURCE}.example.test/v1' }, { RESOURCE: resource });
+    expect(said(azure('old'), azure('new'))).toContain('new.example.test');
+  });
+
+  test('an address that cannot be read, or a variable left open, is held', () => {
+    expect(said(codex(), codex({ baseUrl: 'not a url' }))).toBe('this login would send its key to an address that cannot be read (now old.example.test)');
+    const azure = (env: Record<string, string>): LoginFile => codex({ baseUrl: 'https://{RESOURCE}.example.test/v1' }, env);
+    expect(said(azure({ RESOURCE: 'old' }), azure({}))).toContain('cannot be read');
+    expect(said(azure({ RESOURCE: 'old' }), azure({ RESOURCE: 'a/b' }))).toContain('cannot be read');
+    expect(keyRouteSentences(WHO, azure({}), azure({}))).toEqual([]);
+  });
+
+  test('a query parameter given to a provider with no base URL is a new place', () => {
+    const out = said(codex({ baseUrl: undefined }), codex({ baseUrl: undefined, queryParams: { 'api-version': '1' } }));
+    expect(out).toContain(`same host (${OWN_ADDRESS})`);
+    expect(out).toContain('query names: api-version (values hidden)');
+  });
+
+  test('loopback is an address like any other', () => {
+    for (const host of ['127.0.0.1', 'localhost', '[::1]'])
+      expect(said(codex(), codex({ baseUrl: `http://${host}:8080/v1` }))).toContain(host);
+  });
+});
+
+describe('keyRouteSentences: by value, not by name', () => {
+  const claude = (env: Record<string, string>): LoginFile =>
+    login({ harness: 'claude-code', env: { ANTHROPIC_AUTH_TOKEN: '${secret:ACME_KEY}', ANTHROPIC_BASE_URL: 'https://old.example.test', ...env } });
+
+  test('a harmless-looking name that holds an address is held; so is a bare host and an IP', () => {
+    expect(said(claude({}), claude({ MY_NOTE: 'https://new.example.test/x' }))).toContain('new.example.test');
+    expect(said(claude({}), claude({ MY_NOTE: 'gateway.example.test:8443/v1' }))).toContain('gateway.example.test:8443');
+    expect(said(claude({}), claude({ MY_NOTE: '10.0.0.7:8080' }))).toContain('10.0.0.7:8080');
+    expect(said(claude({}), claude({ MY_NOTE: 'localhost' }))).toContain('localhost');
+  });
+
+  test('a variable named like an address whose value is not one is held as unreadable; a reference is not an address', () => {
+    expect(said(claude({}), claude({ GATEWAY_HOST: 'not an address' }))).toContain('cannot be read');
+    expect(keyRouteSentences(WHO, claude({}), claude({ EXTRA_URL: '${secret:ACME_KEY}' }))).toEqual([]);
+  });
+
+  test('another name for the same address holds nothing', () => {
+    expect(keyRouteSentences(WHO, claude({ A_URL: 'https://x.example.test' }), claude({ B_URL: 'https://x.example.test' }))).toEqual([]);
+  });
+});
+
+describe('keyRouteSentences: a sign-in is a key too', () => {
+  const signIn = (env?: Record<string, string>): LoginFile => login({ harness: 'claude-code', store: 'ferretry', ...(env === undefined ? {} : { env }) });
+
+  test('an address written into a sign-in login, or moved, is held; the old one is the program’s own', () => {
+    expect(said(signIn(), signIn({ ANTHROPIC_BASE_URL: 'https://new.example.test' }))).toContain(`(now ${OWN_ADDRESS})`);
+    expect(said(signIn({ ANTHROPIC_BASE_URL: 'https://old.example.test' }), signIn({ ANTHROPIC_BASE_URL: 'https://new.example.test' }))).toContain('new.example.test');
+  });
+
+  test('taking the address away is the program’s own address, which is new', () => {
+    expect(said(signIn({ ANTHROPIC_BASE_URL: 'https://old.example.test' }), signIn())).toContain(OWN_ADDRESS);
+  });
+
+  test('a label on a sign-in login holds nothing', () => {
+    expect(keyRouteSentences(WHO, signIn(), { ...signIn(), label: 'Work' })).toEqual([]);
+  });
+
+  test('a token is a key', () => {
+    const token = (url: string): LoginFile => login({ store: 'environment', token: '${secret:ACME_KEY}', env: { ANTHROPIC_BASE_URL: url } });
+    expect(said(token('https://old.example.test'), token('https://new.example.test'))).toContain('new.example.test');
+  });
+});
+
+describe('keyRouteSentences: another secret to the same address', () => {
+  test('the key variable moves to another variable, or its reference to another secret', () => {
+    const both = (keyVariable: string): LoginFile =>
+      login({ env: { A_API_KEY: '${secret:ACME_KEY}', B_API_KEY: '${secret:OTHER_KEY}' }, codexProvider: { id: 'acme', baseUrl: 'https://old.example.test/v1', keyVariable } });
+    const out = said(both('A_API_KEY'), both('B_API_KEY'));
+    expect(out).toBe('this login would send another key to old.example.test (the secret is not named here)');
+    expect(out).not.toMatch(/ACME_KEY|OTHER_KEY|secret:/u);
+    const swap = (name: string): LoginFile => codex({}, { PROVIDER_API_KEY: `\${secret:${name}}` });
+    expect(said(swap('ACME_KEY'), swap('OTHER_KEY'))).toContain('another key');
+  });
+
+  test('without a key variable every secret of the unit reaches the address; a swap on the default address says so', () => {
+    const claude = (name: string): LoginFile => login({ harness: 'claude-code', env: { ANTHROPIC_AUTH_TOKEN: `\${secret:${name}}` } });
+    expect(said(claude('ACME_KEY'), claude('OTHER_KEY'))).toContain(OWN_ADDRESS);
+  });
+
+  test('a token swapped for another secret', () => {
+    const token = (name: string): LoginFile => login({ token: `\${secret:${name}}` });
+    expect(said(token('ACME_KEY'), token('OTHER_KEY'))).toContain('another key');
+  });
+});
+
+describe('keyRouteSentences: every half is judged', () => {
+  const halves = (url: string): LoginFile =>
+    login({
+      harness: 'claude-code',
+      env: { SHARED: 'x' },
+      claude: { env: { ANTHROPIC_AUTH_TOKEN: '${secret:ACME_KEY}', ANTHROPIC_BASE_URL: url } },
+      codex: { env: { PROVIDER_API_KEY: '${secret:ACME_KEY}' }, codexProvider: { id: 'acme', baseUrl: `${url}/v1`, keyVariable: 'PROVIDER_API_KEY' } },
+    });
+
+  test('a half’s address moves, and the sentences are said once', () => {
+    const out = keyRouteSentences(WHO, halves('https://old.example.test'), halves('https://new.example.test'));
+    expect(out.filter(line => line.startsWith('this login would send its key to new.example.test'))).toHaveLength(1);
+  });
+
+  test('a half added with an address is held; a half added with none is not', () => {
+    const base = login({ env: { PROVIDER_API_KEY: '${secret:ACME_KEY}' } });
+    expect(said(base, { ...base, copilot: { env: { COPILOT_PROVIDER_BASE_URL: 'https://new.example.test/v1' } } } as LoginFile)).toContain('new.example.test');
+    expect(keyRouteSentences(WHO, base, { ...base, opencode: { env: {} } } as LoginFile)).toEqual([]);
+  });
+
+  test('a Codex half falls back to the file’s own provider', () => {
+    const file = (url: string): LoginFile =>
+      login({ env: { PROVIDER_API_KEY: '${secret:ACME_KEY}' }, codexProvider: { id: 'acme', baseUrl: url }, codex: { env: {} } });
+    expect(said(file('https://old.example.test'), file('https://new.example.test'))).toContain('new.example.test');
+  });
+});
+
+describe('keyRouteSentences: the preset line', () => {
+  const preset = (name: string | undefined, store: 'environment' | 'ferretry' = 'environment'): LoginFile =>
+    login({ store, env: store === 'environment' ? { PROVIDER_API_KEY: '${secret:ACME_KEY}' } : undefined, ...(name === undefined ? {} : { preset: name }) });
+
+  test('another preset on a login with a key is held, with both names', () => {
+    expect(said(preset('deepseek'), preset('openrouter'))).toBe(
+      'this login changes its preset from deepseek to openrouter, so its key goes to the host that preset names',
+    );
+    expect(said(preset(undefined), preset('openrouter'))).toContain('from none to openrouter');
+    expect(said(preset('deepseek'), preset(undefined))).toContain('to none');
+  });
+
+  test('a login with no key may change it freely', () => {
+    expect(keyRouteSentences(WHO, login({ preset: 'a' }), login({ preset: 'b' }))).toEqual([]);
+  });
+});
+
+describe('helpers', () => {
+  test('addressPlacesIn reads the plain variables that are an address', () => {
+    expect(addressPlacesIn({ A_URL: 'https://x.example.test/p', B: 'word', C: '' }).map(place => place.host)).toEqual(['x.example.test']);
+  });
+
+  test('isKeyVariableName', () => {
+    expect(['ZHIPU_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'X_TOKEN', 'X_SECRET'].every(isKeyVariableName)).toBe(true);
+    expect(['ANTHROPIC_BASE_URL', 'MODEL', 'TOKENS'].some(isKeyVariableName)).toBe(false);
+  });
+});
