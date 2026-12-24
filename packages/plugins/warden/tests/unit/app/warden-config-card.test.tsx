@@ -1133,4 +1133,160 @@ describe('the Warden save bar, when a change waits for the owner', () => {
       run(() => renderer.unmount());
     });
   }
+
+  /** Saves a held change on daemon `a` with the status `read` says, and returns the renderer once the save answered. */
+  const heldSaveOn = async (
+    read: () => Promise<boolean | null>,
+    harness: ReturnType<typeof configChangeHarness>,
+    daemon = 'a',
+  ): Promise<ReactTestRenderer> => {
+    const renderer = render(
+      <Surface
+        connection={connection(daemon)}
+        createClient={async () => client({ updateConfig: async () => ({ ...view(), held: [LOOSEN] }) })}
+        deps={quiet({ pending: read, useConfigChange: harness.useConfigChange })}
+      />,
+    );
+    await settle();
+    turnOff(renderer);
+    await runAsync(async () => {
+      button(renderer, 'Save Warden settings').props.onClick();
+      await Promise.resolve();
+    });
+    await settle();
+    return renderer;
+  };
+
+  for (const how of ['allowed', 'discarded']) {
+    it(`should end the line, the bar's "waits" and its "Saved" once the saved change is ${how} elsewhere`, async () => {
+      // Arrange — the held save is on screen, and the status says it waits
+      const harness = configChangeHarness('a');
+      let waiting: boolean | null = true;
+      const renderer = await heldSaveOn(async () => waiting, harness);
+      expect(json(renderer)).toContain(LINE);
+      expect(json(renderer)).toContain(WAITS);
+
+      // Act — the kernel announces warden.yaml moved, and the status no longer lists it
+      waiting = false;
+      await harness.move(['warden']);
+      await settle();
+
+      // Assert
+      expect(json(renderer)).not.toContain(LINE);
+      expect(json(renderer)).not.toContain(WAITS);
+      expect(json(renderer)).not.toContain('Saved');
+      run(() => renderer.unmount());
+    });
+  }
+
+  it('should claim nothing once a change event leaves the status unreadable', async () => {
+    // Arrange
+    const harness = configChangeHarness('a');
+    let waiting: boolean | null = true;
+    const renderer = await heldSaveOn(async () => waiting, harness);
+
+    // Act
+    waiting = null;
+    await harness.move(['warden']);
+    await settle();
+
+    // Assert
+    expect(json(renderer)).not.toContain(LINE);
+    expect(json(renderer)).not.toContain(WAITS);
+    run(() => renderer.unmount());
+  });
+
+  it('should not let a late status of the daemon just left reach the one on screen', async () => {
+    // Arrange — daemon a saves a held change; its post-save read is slow
+    const harness = configChangeHarness('a');
+    let release: ((value: boolean | null) => void) | undefined;
+    let first = true;
+    const read = (): Promise<boolean | null> => {
+      if (first) {
+        first = false;
+        return Promise.resolve(true);
+      }
+      return new Promise(resolve => {
+        release = resolve;
+      });
+    };
+    const createClient: WardenClientFactory = async active =>
+      active.daemonId === 'a' ? client({ updateConfig: async () => ({ ...view(), held: [LOOSEN] }) }) : client();
+    const deps = quiet({ pending: read, useConfigChange: harness.useConfigChange });
+    const renderer = render(<Surface connection={connection('a')} createClient={createClient} deps={deps} />);
+    await settle();
+    turnOff(renderer);
+    await runAsync(async () => {
+      button(renderer, 'Save Warden settings').props.onClick();
+      await Promise.resolve();
+    });
+    await settle();
+
+    // Act — switch to daemon b, whose own status says nothing waits; then a's late answer says it does
+    run(() =>
+      renderer.update(
+        <Surface
+          connection={connection('b')}
+          createClient={createClient}
+          deps={quiet({ pending: async () => false, useConfigChange: harness.useConfigChange })}
+        />,
+      ),
+    );
+    await settle();
+    await runAsync(async () => {
+      release?.(true);
+      await Promise.resolve();
+    });
+    await settle();
+
+    // Assert
+    expect(json(renderer)).not.toContain(LINE);
+    run(() => renderer.unmount());
+  });
+
+  it('should not let a late change-event read of the daemon just left reach the one on screen', async () => {
+    // Arrange — daemon a is open with a waiting change; a change event starts a slow read
+    const harness = configChangeHarness('a');
+    let release: ((value: boolean | null) => void) | undefined;
+    let reads = 0;
+    const read = (): Promise<boolean | null> => {
+      reads += 1;
+      if (reads === 1) return Promise.resolve(true);
+      return new Promise(resolve => {
+        release = resolve;
+      });
+    };
+    const createClient: WardenClientFactory = async () => client();
+    const renderer = render(
+      <Surface
+        connection={connection('a')}
+        createClient={createClient}
+        deps={quiet({ pending: read, useConfigChange: harness.useConfigChange })}
+      />,
+    );
+    await settle();
+    expect(json(renderer)).toContain(LINE);
+    await harness.move(['warden']);
+
+    // Act — switch to b (nothing waits there), then a's late read answers that something waits
+    run(() =>
+      renderer.update(
+        <Surface
+          connection={connection('b')}
+          createClient={createClient}
+          deps={quiet({ pending: async () => false, useConfigChange: harness.useConfigChange })}
+        />,
+      ),
+    );
+    await settle();
+    await runAsync(async () => {
+      release?.(true);
+      await Promise.resolve();
+    });
+    await settle();
+
+    // Assert
+    expect(json(renderer)).not.toContain(LINE);
+    run(() => renderer.unmount());
+  });
 });
