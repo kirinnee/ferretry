@@ -659,7 +659,7 @@ main() {
     path_hint
     linger_hint
     echo "   To pair a browser:  ${BIN_DIR}/${BINARY} pair"
-    echo "   Something not right? This sets the service up again:  FY_DAEMON_BIN=\"${BIN_DIR}/${DAEMON}\" ${BIN_DIR}/${BINARY} daemon install"
+    echo "   Something not right? This sets the service up again:  PATH=\"${BIN_DIR}:\$PATH\" FY_DAEMON_BIN=\"${BIN_DIR}/${DAEMON}\" ${BIN_DIR}/${BINARY} daemon install"
     return 0
   fi
 
@@ -705,7 +705,7 @@ main() {
   # goes first on the service's PATH (frozen into the unit now) so a ferret can run the CLI.
   if ! PATH="${BIN_DIR}:${PATH}" FY_DAEMON_BIN="${daemon}" "${cli}" daemon install </dev/null; then
     echo "❌ the programs are installed, but the daemon service did not start." >&2
-    echo "   Look at why with:  FY_DAEMON_BIN=\"${daemon}\" ${cli} daemon install" >&2
+    echo "   Look at why with:  PATH=\"${BIN_DIR}:\$PATH\" FY_DAEMON_BIN=\"${daemon}\" ${cli} daemon install" >&2
     exit 1
   fi
 

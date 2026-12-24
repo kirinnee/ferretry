@@ -252,6 +252,7 @@ describe('install.sh puts a working service behind the programs', () => {
     const result = await run({ fy: 'echo "$*" >>"$LOG"; exit 3' });
     expect(result.code).toBe(1);
     expect(result.err).toContain('the daemon service did not start');
+    expect(result.err).toContain(`PATH="${result.binDir}:$PATH" FY_DAEMON_BIN=`);
     expect(result.calls).toEqual(['daemon install']);
   });
 
@@ -302,8 +303,10 @@ describe('install.sh run again', () => {
     expect(result.code).toBe(0);
     expect(result.out).toContain('already installed and running. Nothing was changed.');
     expect(result.out).toContain(`${join(result.binDir, 'fy')} pair`);
-    expect(result.out).toContain('Something not right? This sets the service up again:');
-    expect(result.out).toContain('daemon install');
+    // With the folder first on PATH, as the installer itself does it: the unit keeps that PATH, and a ferret finds `fy` only there.
+    expect(result.out).toContain(
+      `Something not right? This sets the service up again:  PATH="${result.binDir}:$PATH" FY_DAEMON_BIN="${join(result.binDir, 'fyd')}" ${join(result.binDir, 'fy')} daemon install`,
+    );
     expect(result.calls.map(call => call.split(' |')[0])).toEqual(['daemon status']);
   });
 
