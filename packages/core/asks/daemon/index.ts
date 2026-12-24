@@ -50,8 +50,8 @@ const SYNC_COALESCE_MS = 100;
 /** How often archives a crash left unverified are looked at again (an unreadable Board or Loops answer is retried then). */
 const TOPICS_RECONCILE_MS = 15 * 60 * 1_000;
 
-/** The two plugins whose Asks view can tell a ferret something: the Vault (a request ended) and Accounts ("Not me"). */
-const TELLING_PLUGINS: ReadonlySet<string> = new Set(['vault', 'accounts']);
+/** The plugins whose Asks view can tell a ferret something: the Vault (a request ended), Accounts ("Not me") and the Board (what the owner decided about a task's plan, told to the task's lead). */
+const TELLING_PLUGINS: ReadonlySet<string> = new Set(['vault', 'accounts', 'board']);
 
 export default implementDaemon(manifest, {
   workers: { 'asks-db': ASKS_DB_WORKER_URL },
