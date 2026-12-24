@@ -122,6 +122,8 @@ export class TopicsController {
         links: { tasks, artifacts: [] },
       },
       urgency: 1,
+      // The machine's own rule raises this question, so it passes the near check with its own reason (a ferret has no such way round).
+      newItem: { reason: `split of ${askReference(id)} into “${title}”`.slice(0, 240) },
     });
     if (!body.success) refuse(`that suggestion is not usable: ${body.error.issues[0]?.message ?? 'unknown problem'}`);
     const raised = await this.gateway.raiseAgenda(body.data, crypto.randomUUID());

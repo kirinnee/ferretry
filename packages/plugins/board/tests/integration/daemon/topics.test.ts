@@ -105,6 +105,41 @@ const world = async (options: { topics?: boolean } = {}) => {
 };
 
 describe('GET /v1/board/topics/:ask', () => {
+  test('a tiny ask of his that goes to work at once shows on its topic: its own title, stage and lane (where he reads its intent)', async () => {
+    const w = await world();
+    await w.put(work('F1', { title: 'Rename the footer link', assignee: 'f1' }, { stage: 'triage', topic: A1 }));
+    const triaged = await w.post('/v1/board/tasks/F1/triage', {
+      triage: {
+        kind: 'make',
+        size: 'tiny',
+        clarity: {
+          answers: {
+            doneCheckable: true,
+            placeKnown: true,
+            approachKnown: true,
+            inputsReachable: true,
+            noBlockingUnknowns: true,
+            easyToUndo: true,
+          },
+          goalUnclear: false,
+        },
+        assumptions: [],
+        discovery: null,
+        risk: { level: 'low', tags: [] },
+        emergency: false,
+      },
+    });
+    expect(triaged.status === 200 ? 'ok' : triaged.body).toBe('ok');
+
+    const read = await w.get('/v1/board/topics/A1');
+
+    expect(read.status).toBe(200);
+    const tree = read.json<{ todo: { id: string; title: string; stage: string; lane: string }[] }>();
+    expect(tree.todo).toEqual([
+      expect.objectContaining({ id: 'F1', title: 'Rename the footer link', stage: 'work', lane: 'doing' }),
+    ]);
+  });
+
   test('draws a topic’s tree from the real store: top tasks, their children, lanes, counts and the live to-do list', async () => {
     const w = await world();
     await w.put(work('F1', { title: 'Parent' }, { topic: A1 }));
