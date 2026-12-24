@@ -1,0 +1,68 @@
+/**
+ * THE PICTURE VIEWER IS NOT IN A CHAT'S FIRST LOAD (`image-viewer-piece.ts`): a picture on screen fetches it ahead, a tap shows it
+ * with no wait, and a viewer that cannot be fetched leaves the chat and the picture where they are, with one small line.
+ */
+import { afterEach, beforeAll, describe, expect, it } from 'bun:test';
+import { interact, mount } from '@ferretry/app/testing';
+import type { ImageViewerProps } from '@ferretry/app/ui';
+import { LazyImageViewer } from '../../../../app/image-viewer-piece.ts';
+import { FyRenderZoomImage } from '../../../../app/render/fy-render-image-zoom.tsx';
+import { pageClock } from '../../../support/app/page-clock.ts';
+
+const clock = pageClock();
+const restores: (() => void)[] = [];
+
+beforeAll(async () => {
+  await (await mount(<div />)).unmount();
+});
+afterEach(() => {
+  while (restores.length > 0) restores.pop()?.();
+});
+
+const FakeViewer = ({ images, onClose }: ImageViewerProps) => (
+  <div data-testid="image-viewer">
+    {images[0]?.alt}
+    <button onClick={onClose} type="button">
+      close viewer
+    </button>
+  </div>
+);
+
+describe('the picture viewer, fetched when a picture is on screen', () => {
+  it('is fetched as the picture appears, before any tap, and a tap then shows it', async () => {
+    let fetched = 0;
+    restores.push(
+      LazyImageViewer.swapLoader(async () => {
+        fetched += 1;
+        return { default: FakeViewer };
+      }),
+    );
+    const view = await mount(<FyRenderZoomImage alt="A red square" src="data:image/png;base64,AAAA" />);
+    await clock.wait(5);
+    expect(fetched).toBe(1);
+    expect(view.container.querySelector('[data-testid="image-viewer"]')).toBeNull();
+    await interact(() => (view.container.querySelector('[data-fy-render-zoom-trigger]') as HTMLElement).click());
+    await clock.wait(5);
+    expect(view.container.querySelector('[data-testid="image-viewer"]')?.textContent).toContain('A red square');
+    await view.unmount();
+  });
+
+  it('says so in one small line when it cannot be fetched, and the picture stays', async () => {
+    restores.push(LazyImageViewer.swapLoader(() => Promise.reject(new Error('offline'))));
+    const warn = console.warn;
+    console.warn = () => undefined;
+    try {
+      const view = await mount(<FyRenderZoomImage alt="A red square" src="data:image/png;base64,AAAA" />);
+      await clock.wait(5);
+      await interact(() => (view.container.querySelector('[data-fy-render-zoom-trigger]') as HTMLElement).click());
+      await clock.wait(5);
+      expect(view.container.querySelector('[data-lazy-piece-failed]')?.textContent).toContain(
+        'Could not load the picture viewer',
+      );
+      expect(view.container.querySelector('img')).not.toBeNull();
+      await view.unmount();
+    } finally {
+      console.warn = warn;
+    }
+  });
+});

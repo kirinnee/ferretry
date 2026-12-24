@@ -10,7 +10,7 @@ import {
   useReferenceSurface,
   useScreenHref,
 } from '@ferretry/app';
-import { fileLinkCandidates, relativeFileLink } from './file-link.ts';
+import type { FileLinks } from './use-file-links.ts';
 import { createContext, type MouseEvent, type ReactNode, useContext, useEffect, useMemo, useState } from 'react';
 
 /**
@@ -128,17 +128,23 @@ function openerOf(surface: ReferenceSurface, agentPath: (t: never) => string | u
 export function ReferenceProofProvider({
   text,
   fileBase = null,
+  fileLinks = null,
   children,
 }: {
   readonly text: string;
   /** The path of the file this text IS, when it is a file's: relative links in it are read from its folder and proved like an `@file`. */
   readonly fileBase?: string | null;
+  /** How a link inside that file is read (`use-file-links.ts`): absent until it has come, and for any text that is not a file's. */
+  readonly fileLinks?: FileLinks | null;
   readonly children: ReactNode;
 }) {
   const surface = useReferenceSurface();
   const screenHref = useScreenHref();
   const { resolveFilePaths, onCodeReferenceOpen } = surface;
-  const linkCandidates = useMemo(() => (fileBase === null ? [] : fileLinkCandidates(fileBase, text)), [fileBase, text]);
+  const linkCandidates = useMemo(
+    () => (fileBase === null || fileLinks === null ? [] : fileLinks.fileLinkCandidates(fileBase, text)),
+    [fileBase, fileLinks, text],
+  );
   // Moves only when an answer to a token of THIS message does; the reads its kinds need start while it is on screen.
   const answersKey = useReferenceAnswers(surface.referenceAnswers, text);
   const candidates = useMemo(
@@ -183,10 +189,10 @@ export function ReferenceProofProvider({
     const agentPath = (target: { readonly daemonId: string; readonly sessionId: string }): string | undefined =>
       screenHref(target.daemonId, 'conversation', 'chat', { ferret: target.sessionId });
     const fileLink =
-      fileBase === null
+      fileBase === null || fileLinks === null
         ? undefined
         : (href: string): FileLinkState => {
-            const link = relativeFileLink(fileBase, href);
+            const link = fileLinks.relativeFileLink(fileBase, href);
             // Only a file this text was ASKED about can be called unreachable; a link the scan did not see stays its words.
             if (link === null || resolved?.key !== key || !linkCandidates.includes(link.path)) return { kind: 'text' };
             if (!paths.has(link.path)) return { kind: 'missing', path: link.path };
@@ -222,7 +228,7 @@ export function ReferenceProofProvider({
                 : referenceHref(target),
       open: (target, opener) => openReference(surface, agentPath, target, opener),
     };
-  }, [answersKey, fileBase, key, linkCandidates, paths, resolved?.key, screenHref, surface]);
+  }, [answersKey, fileBase, fileLinks, key, linkCandidates, paths, resolved?.key, screenHref, surface]);
 
   return <ProofContext.Provider value={value}>{children}</ProofContext.Provider>;
 }

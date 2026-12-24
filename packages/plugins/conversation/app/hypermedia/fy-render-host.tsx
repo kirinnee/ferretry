@@ -2,14 +2,14 @@ import { type MarkdownAstFenceNode, useReferenceSurface } from '@ferretry/app';
 import type { BlockDef, HostBlock } from 'durian-hypermedia';
 import type { CodeSlotProps, Slots } from 'durian-hypermedia/react/strict';
 import { type ComponentType, createContext, useContext, useMemo } from 'react';
-import { FY_RENDER_FENCE_ATTRIBUTE } from '../render/fy-render.ts';
+import { FY_RENDER_FENCE_ATTRIBUTE } from '../render/fy-render-attribute.ts';
 import {
   bodyKey,
   type DrawableFyRenderBodiesMap,
   FY_RENDER_BLOCK_NAME,
   type FyRenderHostData,
-  readBody,
-} from './fy-render-parse.ts';
+} from './fy-render-data.ts';
+import { lazyModule } from './lazy-module.ts';
 import { TapToLoad } from '../features/tap-to-load/tap-to-load.tsx';
 import { authorTextBeside, LlmOnlyText } from './llm-text.tsx';
 import { HYPERMEDIA_SLOTS, HypermediaCode } from './slots.tsx';
@@ -94,6 +94,9 @@ const DrawableBodies = createContext<DrawableFyRenderBodiesMap>(new Map());
 /** The provider a message hands its drawable bodies through. */
 export const DrawableFyRenderBodies = DrawableBodies.Provider;
 
+/** The grammar's reader (`fy-render-read-body.ts`), fetched the first time a quoted fence asks for it. */
+const useBodyReader = lazyModule(() => import('./fy-render-read-body.ts'), 'the fy-render reader');
+
 /** A text without the newlines that end it: how the renderer ends a fence's text, which the author did not type. */
 const withoutTrailingNewlines = (text: string): string => text.replace(/\n+$/u, '');
 
@@ -144,10 +147,16 @@ const bodyFor = (drawable: DrawableFyRenderBodiesMap, text: string): string | un
  */
 function CodeOrFyRender(props: CodeSlotProps) {
   const drawable = useContext(DrawableBodies);
-  const data = useMemo(() => {
-    const body = props.lang === FY_RENDER_BLOCK_NAME && props.meta === '' ? bodyFor(drawable, props.text) : undefined;
-    return body === undefined ? null : readBody(body, null);
-  }, [props.lang, props.meta, props.text, drawable]);
+  const body = useMemo(
+    () => (props.lang === FY_RENDER_BLOCK_NAME && props.meta === '' ? bodyFor(drawable, props.text) : undefined),
+    [props.lang, props.meta, props.text, drawable],
+  );
+  // The grammar that reads the body comes only for a quoted fence that may be a block; until then it is the plain code it is.
+  const reader = useBodyReader(body !== undefined);
+  const data = useMemo(
+    () => (body === undefined || reader === null ? null : reader.readBody(body, null)),
+    [body, reader],
+  );
   return data === null ? <HypermediaCode {...props} /> : <FyRenderBody data={data} />;
 }
 

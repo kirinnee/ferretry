@@ -1,0 +1,17 @@
+import type { ImageViewerProps } from '@ferretry/app/ui';
+import { lazyPiece } from './lazy-piece.tsx';
+
+/**
+ * THE APP'S ONE PICTURE VIEWER, fetched when a picture is on screen and not before. The viewer opens by a tap, so its code (the
+ * zoom and pan arithmetic, the toolbar, the keyboard) is not part of a chat's first load: a surface that draws a picture
+ * calls {@link prefetchImageViewer} as it mounts, so by the time of a tap the chunk is already here and the tap shows no wait.
+ * A chunk that cannot be fetched draws one small "could not load" line where the viewer would have been (`lazy-piece.tsx`).
+ */
+const loadImageViewer = () => import('@ferretry/app/ui/image-viewer').then(module => ({ default: module.ImageViewer }));
+
+export const LazyImageViewer = lazyPiece<ImageViewerProps>(loadImageViewer, { what: 'the picture viewer' });
+
+/** Start fetching the viewer (a picture is on screen: it may be tapped next). Safe to call any number of times. */
+export const prefetchImageViewer = (): void => {
+  void LazyImageViewer.preload().catch(() => undefined);
+};

@@ -28,7 +28,6 @@ import {
 import {
   Button,
   escapeCloses,
-  ImageViewer,
   readInputModality,
   Spinner,
   useInputModality,
@@ -39,6 +38,7 @@ import type { PluginClient } from '@ferretry/kernel/manifest';
 import { ArrowUp, Plus, Zap } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type ComposerAccount, type ComposerToolsProps, transformTextIndex } from '../../contract/index.ts';
+import { LazyImageViewer, prefetchImageViewer } from '../image-viewer-piece.ts';
 import { useOptionalConversationClient } from '../client.ts';
 import { useAppDraftNote } from './app-draft-note.tsx';
 import { uploadAttachment as uploadFerretAttachment } from './attachment-upload.ts';
@@ -1335,6 +1335,11 @@ export function Composer({
       : [],
   );
   const viewerAt = viewing === null ? -1 : viewerImages.findIndex(image => image.key === viewing);
+  // A picture is waiting in the draft: the viewer it opens in is fetched now, so a tap shows no wait.
+  const hasPictures = viewerImages.length > 0;
+  useEffect(() => {
+    if (hasPictures) prefetchImageViewer();
+  }, [hasPictures]);
   const modifierLabel = shortcutModifier();
   const sendKeyLabel = bareEnterAction === 'send' ? '↵' : '⇧↵';
   const sendLabel = sending ? 'Sending…' : (detached?.sendLabel ?? 'Send');
@@ -1494,7 +1499,7 @@ export function Composer({
         />
       )}
       {viewerAt < 0 ? null : (
-        <ImageViewer
+        <LazyImageViewer
           images={viewerImages}
           index={viewerAt}
           onClose={() => setViewing(null)}
