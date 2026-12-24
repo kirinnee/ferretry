@@ -37,6 +37,7 @@ import {
 } from './attachment-blob-cache.ts';
 import { AttachmentPlusButton, AttachmentPlusNote, AttachmentWithPlus, useAttachmentPlus } from './attachment-plus.tsx';
 import { loadAttachmentBlob } from './attachment-source.ts';
+import { useKeepDrawn } from '../features/tap-to-load/keep-drawn.ts';
 import { LazyImageViewer, prefetchImageViewer } from '../image-viewer-piece.ts';
 import {
   attachmentTypeLabel,
@@ -201,6 +202,7 @@ const AttachmentDocumentCard = ({ daemon, attachment }: AttachmentCardProps) => 
   const visible = useNearViewport(host, false);
   const [src, setSrc] = useState('');
   const [failed, setFailed] = useState(false);
+  useKeepDrawn(visible && !failed);
 
   useEffect(() => {
     if (!visible) return;
@@ -340,6 +342,7 @@ const AttachmentThumbnail = ({ daemon, image, onOpen }: AttachmentThumbnailProps
   const [src, setSrc] = useState(image.kind === 'inline' ? image.src : '');
   /** Why the picture is not there, or null while it is. Empty for a kind that states no reason. */
   const [failed, setFailed] = useState<string | null>(null);
+  useKeepDrawn(visible && failed === null);
 
   // The effect is keyed on WHAT the image is, never on the object that describes it: a parent that
   // rebuilds its attachment objects on every render (the hand-off message does) would otherwise reset

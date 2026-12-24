@@ -1,14 +1,16 @@
 /**
  * HEAVY CONTENT ON TAP (D5c). In the high performance mode (`linkModePort()` says `saver`: the link is slow) a picture,
  * a `fy-render` block, an attached file or a terminal preview is drawn as one button, "Tap to load (≈ 340 KB)", and its
- * bytes are asked for only when the person taps it. In the normal mode this is a NO-OP: it returns its children as they
- * are, with no wrapper element, so the chat is drawn exactly as it was.
+ * bytes are asked for only when the person taps it. In the normal mode it returns its children with no wrapper element, so
+ * the chat is drawn exactly as it was. When the link turns slow while the chat is open, only what was not asked for yet
+ * becomes a button: what is drawn stays (`keep-drawn.ts`).
  *
  * The mode is read through Connections' contract port and nothing else (read-only: this file never publishes it).
  */
 
 import { linkModePort, type LinkMode } from '@ferretry/plugin-connections/contract';
 import { type ComponentType, type ReactNode, useState, useSyncExternalStore } from 'react';
+import { type KeepDrawn, KeepDrawnContext, useKeepDrawn } from './keep-drawn.ts';
 
 /** The mode now, and a re-render when it changes. */
 const useLinkMode = (): LinkMode => {
@@ -31,11 +33,18 @@ export interface TapToLoadProps {
   readonly children: ReactNode;
 }
 
-/** The children as they are in the normal mode; one "Tap to load" button until tapped in the saver mode. */
+/** The children in the normal mode; in the saver mode one "Tap to load" button until tapped, unless they are drawn already. */
 export function TapToLoad({ what, bytes, children }: TapToLoadProps) {
   const mode = useLinkMode();
   const [tapped, setTapped] = useState(false);
-  if (mode === 'normal' || tapped) return <>{children}</>;
+  /** How many parts of the children are drawn now; while there is one, they are not taken away. */
+  const [drawn, setDrawn] = useState(0);
+  const [keep] = useState<KeepDrawn>(() => () => {
+    setDrawn(count => count + 1);
+    return () => setDrawn(count => count - 1);
+  });
+  if (mode === 'normal' || tapped || drawn > 0)
+    return <KeepDrawnContext.Provider value={keep}>{children}</KeepDrawnContext.Provider>;
   return (
     <button
       aria-label={`Tap to load ${what}${sizeHint(bytes)}`}
@@ -49,13 +58,18 @@ export function TapToLoad({ what, bytes, children }: TapToLoadProps) {
   );
 }
 
-/** A part drawn through {@link TapToLoad}: same props, same output in the normal mode. */
-export const heavyOnTap = <P extends object>(what: string, Part: ComponentType<P>): ComponentType<P> =>
+/** A part drawn through {@link TapToLoad}: same props, same output in the normal mode. It is drawn at once from the message's own text. */
+export const heavyOnTap = <P extends object>(what: string, Part: ComponentType<P>): ComponentType<P> => {
+  function DrawnPart(props: P) {
+    useKeepDrawn(true);
+    return <Part {...props} />;
+  }
   // biome-ignore lint/style/useComponentExportOnlyModules: a component factory, like `withLlmText`.
-  function HeavyOnTap(props: P) {
+  return function HeavyOnTap(props: P) {
     return (
       <TapToLoad what={what}>
-        <Part {...props} />
+        <DrawnPart {...props} />
       </TapToLoad>
     );
   };
+};

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { ReferenceSurfaceProvider } from '@ferretry/app';
 import { interact, mount, must } from '@ferretry/app/testing';
 import { publishLinkMode, type LinkMode } from '@ferretry/plugin-connections/contract';
 import type { TranscriptImageMarker } from '../../../../contract/index.ts';
@@ -7,7 +8,9 @@ import { TranscriptRow } from '../../../../app/chat/transcript-row.tsx';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
 import { AttachmentGalleryProvider } from '../../../../app/composer/attachment-gallery.tsx';
 import { daemonConnection } from '../../../../app/composer/seam.ts';
-import { sizeHint, TapToLoad } from '../../../../app/features/tap-to-load/tap-to-load.tsx';
+import { heavyOnTap, sizeHint, TapToLoad } from '../../../../app/features/tap-to-load/tap-to-load.tsx';
+import { FY_RENDER_COMPONENT_BLOCK } from '../../../../app/hypermedia/fy-render-host.tsx';
+import { fyRenderFences } from '../../../../app/render/fences.tsx';
 
 const marker = (ordinal: number): TranscriptImageMarker => ({
   handle: { recordOffset: 4096, recordLength: 2048, ordinal, identity: '0123456789abcdef' },
@@ -42,7 +45,8 @@ const linkMode = (initial: LinkMode) => {
 
 let restore: () => void = () => undefined;
 afterEach(() => restore());
-const observeVisible = (): void => {
+/** Every element is near the screen, or none is. */
+const observeAs = (isIntersecting: boolean): void => {
   const original = globalThis.IntersectionObserver;
   class Observer {
     readonly #notify: (entries: readonly { isIntersecting: boolean }[]) => void;
@@ -50,7 +54,7 @@ const observeVisible = (): void => {
       this.#notify = notify;
     }
     observe(): void {
-      this.#notify([{ isIntersecting: true }]);
+      this.#notify([{ isIntersecting }]);
     }
     disconnect(): void {}
   }
@@ -60,13 +64,15 @@ const observeVisible = (): void => {
   };
 };
 
-const chat = (asked: string[]) => (
+type Load = (asks: number) => Promise<Blob>;
+const picture: Load = () => Promise.resolve(new Blob(['x'], { type: 'image/png' }));
+const chat = (asked: string[], load: Load = picture) => (
   <AttachmentGalleryProvider
     urls={{ create: () => 'blob:x', revoke: () => undefined }}
     load={
-      (async (_daemon: unknown, scope: { attachmentId: string }) => {
+      ((_daemon: unknown, scope: { attachmentId: string }) => {
         asked.push(scope.attachmentId);
-        return new Blob(['x'], { type: 'image/png' });
+        return load(asked.length);
       }) as never
     }
   >
@@ -75,6 +81,11 @@ const chat = (asked: string[]) => (
     </HandoffSourceProvider>
   </AttachmentGalleryProvider>
 );
+
+const SVG = `type: svg
+alt: a red box
+---
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="red"/></svg>`;
 
 describe('heavy content on tap', () => {
   it('says the size when it is known, and just "Tap to load" when it is not', () => {
@@ -85,7 +96,7 @@ describe('heavy content on tap', () => {
   });
 
   it('in the mode an image is a placeholder that asks for nothing, and loads on tap', async () => {
-    observeVisible();
+    observeAs(true);
     const mode = linkMode('saver');
     const asked: string[] = [];
     const view = await mount(chat(asked));
@@ -106,7 +117,7 @@ describe('heavy content on tap', () => {
   });
 
   it('in the normal mode it is a no-op: no placeholder, the image loads by itself', async () => {
-    observeVisible();
+    observeAs(true);
     const mode = linkMode('normal');
     const asked: string[] = [];
     const view = await mount(chat(asked));
@@ -120,7 +131,7 @@ describe('heavy content on tap', () => {
     }
   });
 
-  it('follows the mode while on screen: a placeholder appears when the link turns slow', async () => {
+  it('when the link turns slow, what is not drawn yet becomes a placeholder', async () => {
     const mode = linkMode('normal');
     const view = await mount(
       <TapToLoad bytes={5_000} what="thing">
@@ -134,6 +145,111 @@ describe('heavy content on tap', () => {
       expect(view.container.querySelector('[data-tap-to-load="thing"]')?.textContent).toBe('Tap to load (≈ 5 KB)');
       await interact(() => (view.container.querySelector('[data-tap-to-load]') as HTMLElement).click());
       expect(view.container.querySelector('[data-body]')).not.toBeNull();
+    } finally {
+      await view.unmount();
+      mode.withdraw();
+    }
+  });
+
+  it('when the link turns slow, a drawn picture and the viewer open over it stay', async () => {
+    observeAs(true);
+    const mode = linkMode('normal');
+    const asked: string[] = [];
+    const view = await mount(chat(asked));
+    try {
+      const drawn = [...view.container.querySelectorAll('img')];
+      expect(drawn).toHaveLength(2);
+      await interact(() => must(drawn[0]?.closest('button'), 'the picture').click());
+      const viewer = must(document.querySelector('dialog'), 'the viewer');
+      await interact(() => mode.set('saver'));
+      expect(view.container.querySelector('[data-tap-to-load]')).toBeNull();
+      // The same elements: nothing was taken away and put back, and nothing was asked for again.
+      expect(drawn.every(image => image.isConnected)).toBe(true);
+      expect(document.querySelector('dialog')).toBe(viewer);
+      expect(asked).toHaveLength(2);
+      await interact(() => mode.set('normal'));
+      expect(drawn.every(image => image.isConnected)).toBe(true);
+    } finally {
+      await view.unmount();
+      mode.withdraw();
+    }
+  });
+
+  it('when the link turns slow, a picture still on its way stays and arrives', async () => {
+    observeAs(true);
+    const mode = linkMode('normal');
+    const asked: string[] = [];
+    const arrive: ((blob: Blob) => void)[] = [];
+    const view = await mount(chat(asked, () => new Promise(resolve => arrive.push(resolve))));
+    try {
+      await interact(() => mode.set('saver'));
+      expect(view.container.querySelectorAll('[data-transcript-image-state="loading"]')).toHaveLength(2);
+      await interact(() => {
+        for (const give of arrive) give(new Blob(['x'], { type: 'image/png' }));
+      });
+      expect(view.container.querySelectorAll('img')).toHaveLength(2);
+      expect(asked).toHaveLength(2);
+    } finally {
+      await view.unmount();
+      mode.withdraw();
+    }
+  });
+
+  it('when the link turns slow, pictures far from the screen become a placeholder and ask for nothing', async () => {
+    observeAs(false);
+    const mode = linkMode('normal');
+    const asked: string[] = [];
+    const view = await mount(chat(asked));
+    try {
+      expect(view.container.querySelectorAll('[data-transcript-image-state="loading"]')).toHaveLength(2);
+      await interact(() => mode.set('saver'));
+      expect(view.container.querySelector('[data-tap-to-load="image"]')).not.toBeNull();
+      expect(asked).toEqual([]);
+    } finally {
+      await view.unmount();
+      mode.withdraw();
+    }
+  });
+
+  it('pictures that failed become a placeholder on a slow link, and its tap asks again', async () => {
+    observeAs(true);
+    const mode = linkMode('normal');
+    const asked: string[] = [];
+    const view = await mount(chat(asked, asks => (asks <= 2 ? Promise.reject(new Error('cut')) : picture(asks))));
+    try {
+      expect(view.container.querySelectorAll('[data-transcript-image-state="failed"]')).toHaveLength(2);
+      await interact(() => mode.set('saver'));
+      const button = must(view.container.querySelector('[data-tap-to-load="image"]'), 'the image placeholder');
+      await interact(() => (button as HTMLElement).click());
+      expect(view.container.querySelectorAll('img')).toHaveLength(2);
+      expect(asked).toHaveLength(4);
+    } finally {
+      await view.unmount();
+      mode.withdraw();
+    }
+  });
+
+  it('when the link turns slow, a drawn terminal output and drawn fy-render blocks stay', async () => {
+    observeAs(true);
+    const mode = linkMode('normal');
+    const Terminal = heavyOnTap('terminal output', () => <pre data-output="">42 pass</pre>);
+    const Block = must(FY_RENDER_COMPONENT_BLOCK.Component, 'the fy-render block');
+    const block = { type: 'host', name: 'fy-render', llm: null } as never;
+    const fence = (ok: boolean, body: string) => ({ ok, body, reason: null, alt: null, generated: null });
+    const view = await mount(
+      <ReferenceSurfaceProvider surface={{ fences: fyRenderFences() }}>
+        <Terminal />
+        <Block block={block} data={fence(true, SVG)} />
+        <Block block={block} data={fence(false, 'not a block')} />
+      </ReferenceSurfaceProvider>,
+    );
+    try {
+      const drawn = ['[data-output]', '[data-fy-render-presentation]', 'code'].map(part =>
+        must(view.container.querySelector(part), part),
+      );
+      await interact(() => mode.set('saver'));
+      expect(view.container.querySelector('[data-tap-to-load]')).toBeNull();
+      expect(drawn.every(part => part.isConnected)).toBe(true);
     } finally {
       await view.unmount();
       mode.withdraw();
