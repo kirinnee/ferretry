@@ -164,6 +164,15 @@ another login all apply them, because all four build the launch the same way:
 | Compact memory at, per ferret or per runtime                      | the launch's `--settings` (Claude) or `-c` (Codex) ([compact-at.md](compact-at.md))                                                                                       |
 | Replies: a runtime's `channel` (Live or Normal)                   | Codex: every launch (start, resume, revive); an ACP harness: only when the ferret is created. Nothing reaches a running ferret ([reply-streaming.md](reply-streaming.md)) |
 
+A Codex login made with **its own model provider and key** (a DeepSeek key, say) is read the same way: at every launch the
+ferret reads its login's template and puts the provider's `-c model_providers.…` flags in front of the profile's own flags — the key
+is never a flag, only the variable that holds it is named — through the one builder the runtime's wrapper uses
+(`packages/plugins/logins/contract/codex-provider.ts`). A provider or model the profile's own settings name wins, the model the
+launch asks for wins over the provider's, an unset `{VARIABLE}` in its base URL refuses the launch in the provider's own words, and a
+withheld template or a failed read starts the ferret as a plain login (said in the log, never a value). The provider is part of the
+`settings` fingerprint only when there is one, so a login without one reads exactly as before. Not carried: the model catalog file
+the wrapper also hands Codex (a declared GAP).
+
 A restart **keeps the conversation, the model, the effort and fast mode** the ferret is on — including a model the
 owner switched to with `/model` — unless the person restarting it picks another.
 
