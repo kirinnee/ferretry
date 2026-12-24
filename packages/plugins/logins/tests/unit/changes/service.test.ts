@@ -788,3 +788,38 @@ describe('the Logins port parses what the route parses', () => {
     should(writes).deepEqual([{ id: 'work', removed: true }]);
   });
 });
+
+describe('LoginChangeService: a change that sends the key to another address', () => {
+  const gateway = (url: string): LoginFile =>
+    ({
+      harness: 'claude-code',
+      store: 'environment',
+      env: { ANTHROPIC_AUTH_TOKEN: '${secret:ACME_KEY}', ANTHROPIC_BASE_URL: url },
+    }) as LoginFile;
+
+  it('should need the owner’s own confirmation when an env edit moves the address, and not when it moves none', async () => {
+    const w = world();
+    w.setFiles(new Map([['work', gateway('https://old.example.test')]]));
+    const edit = (url: string) =>
+      w.service.stage({
+        kind: 'login.env',
+        id: 'work',
+        env: { ANTHROPIC_AUTH_TOKEN: { keep: true }, ANTHROPIC_BASE_URL: url },
+      });
+
+    const moved = await edit('https://new.example.test');
+    const same = await edit('https://old.example.test');
+
+    should(moved.addsSecretReferences).equal(true);
+    should(same.addsSecretReferences).be.undefined();
+  });
+
+  it('should not ask about an address when the label is all that changes', async () => {
+    const w = world();
+    w.setFiles(new Map([['work', gateway('https://old.example.test')]]));
+
+    const label = await w.service.stage({ kind: 'login.label', id: 'work', label: 'Work' });
+
+    should(label.addsSecretReferences).be.undefined();
+  });
+});

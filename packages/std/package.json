@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./yaml": "./src/yaml-text.ts",
     "./secret-reference": "./src/secret-reference.ts",
+    "./key-address": "./src/key-address.ts",
     "./compaction-line": "./src/compaction-line.ts",
     "./credential-words": "./src/credential-words/index.ts",
     "./testing/linear-time": "./testing/linear-time.ts",
