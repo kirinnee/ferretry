@@ -23,6 +23,7 @@ import { type Instant, ok } from '@ferretry/std';
 import { defineState } from '@ferretry/kernel/contract';
 import { CHANNEL_LAUNCH_ENV } from '@ferretry/plugin-runtimes/contract';
 import { ClaudeHarness } from '../../daemon/adapters/claude-harness.ts';
+import { homeConversationRecord } from '../../daemon/lib/harness/run.ts';
 import {
   CLAUDE_TOKEN_HANDOFF_ENV,
   HOME_FILES,
@@ -1748,6 +1749,50 @@ describe('ClaudeHarness', () => {
       const cut = await harness.transcript.readCovering!(FERRET, NEW_AT as Instant);
       expect(cut.entries).toEqual([]);
       expect(cut.covered).toBe(false);
+    });
+
+    describe('another conversation of this ferret that began after an instant (the guard against typing a delivered message again)', () => {
+      const LONG_AGO = '2020-01-01T00:00:00.000Z' as Instant;
+      const NEVER = '2999-01-01T00:00:00.000Z' as Instant;
+
+      test('names a conversation in the ferret’s own project folder written since the instant, never the bound one', async () => {
+        const { harness, writeHome } = build();
+        await harness.start(spec(), runner({}), { names: [] } as never);
+        await writeHome('projects/-work/conv-1.jsonl', user('u1', OLD_AT, 'BOUND'));
+        await writeHome('projects/-work/conv-2.jsonl', user('u2', NEW_AT, 'AFTER A CLEAR'));
+        await writeHome('projects/-other/conv-3.jsonl', user('u3', NEW_AT, 'ANOTHER FOLDER'));
+        expect(await harness.transcript.newerConversations!(FERRET, LONG_AGO)).toEqual(['conv-2']);
+        expect(await harness.transcript.newerConversations!(FERRET, NEVER)).toEqual([]);
+      });
+
+      test('throws, never answers "nothing newer", when the look cannot be made (no home record, a torn one, no folder)', async () => {
+        const { harness, writeHome } = build();
+        // No home record yet.
+        await expect(harness.transcript.newerConversations!(FERRET, LONG_AGO)).rejects.toThrow();
+        await harness.start(spec(), runner({}), { names: [] } as never);
+        // The conversation folder does not exist (nothing was ever written there).
+        await expect(harness.transcript.newerConversations!(FERRET, LONG_AGO)).rejects.toThrow();
+        await writeHome('projects/-work/conv-1.jsonl', user('u1', OLD_AT, 'BOUND'));
+        expect(await harness.transcript.newerConversations!(FERRET, LONG_AGO)).toEqual([]);
+        // The home record is torn.
+        await writeHome('conversation.json', '{"format":1,"id":');
+        await expect(harness.transcript.newerConversations!(FERRET, LONG_AGO)).rejects.toThrow();
+        // An instant that is not a time cannot be looked from.
+        await expect(harness.transcript.newerConversations!(FERRET, 'soon' as Instant)).rejects.toThrow();
+      });
+
+      test('does not count a conversation another ferret of this machine holds, and counts one nobody is known to hold', async () => {
+        const { harness, roots, writeHome } = build();
+        await harness.start(spec(), runner({}), { names: [] } as never);
+        await writeHome('projects/-work/conv-1.jsonl', user('u1', OLD_AT, 'BOUND'));
+        await writeHome('projects/-work/conv-4.jsonl', user('u4', NEW_AT, 'THE OTHER FERRET’S'));
+        await writeHome('projects/-work/conv-5.jsonl', user('u5', NEW_AT, 'NOBODY KNOWN'));
+        const other = roots.root('agent-homes', { subfolder: 'f2' });
+        const binding = other.resolve('conversation.json');
+        if (!binding.ok) throw new Error('invalid test fixture path');
+        await other.writeText(binding.value, homeConversationRecord('conv-4', '/work'));
+        expect(await harness.transcript.newerConversations!(FERRET, LONG_AGO)).toEqual(['conv-5']);
+      });
     });
 
     describe('a record without a uuid keeps ONE identity whichever window reads it (rv2 P1)', () => {
