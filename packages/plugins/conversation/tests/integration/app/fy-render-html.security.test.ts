@@ -697,10 +697,15 @@ describe('a face — the walls', () => {
         const look = (): void => {
           for (const element of document.querySelectorAll('#face, #face *'))
             for (const { name, value } of element.attributes)
-              if (/^on|^(?:href|action|srcset|poster|data)$/u.test(name) || (name !== 'id' && loads.test(value)) || (name === 'src' && !value.startsWith('data:image/')))
+              if (
+                /^on|^(?:href|action|srcset|poster|data)$/u.test(name) ||
+                (name !== 'id' && loads.test(value)) ||
+                (name === 'src' && !value.startsWith('data:image/'))
+              )
                 left.push(`${element.localName} ${name}=${value}`);
           for (const one of document.adoptedStyleSheets) if (one !== own) rules(one.cssRules);
-          if (document.querySelector('style, link, script[src], a, form, input, iframe') !== null) left.push('an element');
+          if (document.querySelector('style, link, script[src], a, form, input, iframe') !== null)
+            left.push('an element');
         };
         Object.assign(window, { left });
         new MutationObserver(look).observe(document.documentElement, {
@@ -746,6 +751,94 @@ describe('a face — the walls', () => {
     await said('escape');
   });
 
+  test('should let nobody type into a box that looks like a field for a password', async () => {
+    // Red on the frame before (2d8cc7ba57): the browser itself put the letters into it.
+    await mount(
+      `face(() => '<div class="a" tabindex="0">Password</div><p role="alert" aria-live="assertive">Sign in</p>');`,
+      '.a{height:200px;-webkit-user-modify:read-write;user-modify:read-write;-webkit-text-security:disc}',
+    );
+    await said('ready');
+    await page.locator('iframe').click({ position: { x: 60, y: 20 } });
+    await page.keyboard.type('hunter2');
+    should(await words('Password')).equal('PasswordSign in');
+    should(
+      await inside().evaluate(() => document.querySelectorAll('[aria-live], [role="alert"], [contenteditable]').length),
+    ).equal(0);
+  });
+
+  test('should hold every rule inside the face, and put names in as values', async () => {
+    await mount(
+      `face(() => '<main><p>x</p></main>');`,
+      ':root{--card:rgb(1, 2, 3)}body{background:rgb(9, 9, 9);opacity:.5}*{outline:1px solid red}body::before{content:"x"}p{color:var(--card);width:var(--none)}p{color:red;& b{color:red}}p{color:var(--card)!important}main:hover{width:9px;color:red}.a\\(, *{opacity:.4}.a\\", html{opacity:.3}:root:hover ~ *{opacity:.2}:is(#face, .x){opacity:.6}html > :is(body, .x){opacity:.7}',
+    );
+    await said('ready');
+    const seen = await inside().evaluate(() => {
+      const look = (at: Element | null, name: string, part?: string): string =>
+        at === null ? '' : getComputedStyle(at, part).getPropertyValue(name);
+      const { body, documentElement } = document;
+      return {
+        page: [documentElement, body].map(at => [
+          look(at, 'opacity'),
+          look(at, 'outline-style'),
+          look(at, 'content', '::before'),
+        ]),
+        root: look(document.getElementById('face'), 'background-color'),
+        beyond: document.adoptedStyleSheets
+          .slice(1)
+          .flatMap(sheet => Array.from(sheet.cssRules, rule => (rule as CSSStyleRule).selectorText))
+          .filter(said => !said.startsWith('#face')),
+        text: document.adoptedStyleSheets
+          .slice(1)
+          .flatMap(sheet => Array.from(sheet.cssRules, rule => rule.cssText))
+          .join('\n'),
+        words: look(document.querySelector('#face p'), 'color'),
+      };
+    });
+    should(seen.page).eql([
+      ['1', 'none', 'none'],
+      ['1', 'none', 'none'],
+    ]);
+    should(seen.beyond).eql([]);
+    should(seen.root).equal('rgb(9, 9, 9)');
+    should(seen.words).equal('rgb(1, 2, 3)');
+    should(seen.text).not.match(/var\(|--|!important|width/u);
+  });
+
+  test('should lay nothing out while it is hidden, and draw the last one when it is shown', async () => {
+    await mount(
+      `let n = 0; setInterval(() => state('n', 0)[1](n += 1), 50); face(() => '<p>turn ' + state('n', 0)[0] + '</p>');`,
+    );
+    await said('ready');
+    await words('turn 1');
+    await set({ shown: false });
+    await Bun.sleep(400);
+    const before = await words('turn');
+    await Bun.sleep(1_000);
+    should(await words('turn')).equal(before);
+    await set({ shown: true });
+    for (const end = Date.now() + 8_000; Date.now() < end && (await words('turn')) === before; ) await Bun.sleep(25);
+    should(await words('turn')).not.equal(before);
+  });
+
+  test('should weigh a drawing again before the window that changed is painted', async () => {
+    await mount(
+      `face(() => '<p>calm</p>' + '<i></i><b class="a"></b>'.repeat(200));`,
+      '@media (min-width:500px){.a{position:absolute;inset:0;background:red;filter:blur(9px)}}',
+    );
+    const [, problem] = await said('ended');
+    should((problem as { words: string }).words).containEql('too heavy');
+    await page.addStyleTag({ content: 'div:has(> iframe) { width: 400px !important }' });
+    await mount(
+      `face(() => '<p>calm</p>' + '<b class="a"></b>'.repeat(200));`,
+      '@media (min-width:500px){.a{position:absolute;inset:0;background:red;filter:blur(9px)}}',
+    );
+    await said('ready');
+    await page.addStyleTag({ content: 'div:has(> iframe) { width: 700px !important }' });
+    const [says] = await said('problem');
+    should((says as { words: string }).words).containEql('too heavy for this window');
+    should(await inside().evaluate(() => document.querySelectorAll('.a').length)).equal(0);
+  });
+
   test('should refuse 5,001 elements and say so', async () => {
     const many = (count: number): string => `face(() => '<br>'.repeat(${count}))`;
     await mount(many(5_001));
@@ -761,16 +854,32 @@ describe('a face — the walls', () => {
     const clip = '<g clip-path="url(#c)">';
     for (const [html, css, says] of [
       ['<p>x</p>', `p{background:conic-gradient(${colours})}`, '32 colours'],
-      ['<p>x</p>', `main,p{--a:${colours};background:linear-gradient(var(--a))}`, '32 colours'],
+      [
+        '<p>x</p>',
+        `:root{--a:red,red,red}p{background:linear-gradient(${Array(11).fill('var(--a)').join(',')})}`,
+        '32 colours',
+      ],
       ['<p>x</p>', 'p{display:grid;grid-template-columns:repeat(201,1px)}', '200 rows and columns'],
       ['<p>x</p>', 'p{display:grid;grid-template-columns:repeat(auto-fill,1px)}', 'at least 20px'],
       ['<p>x</p>', 'p{grid-row:9999}', '200 rows and columns'],
+      ['<div class="a">'.repeat(5), '.a{overflow:auto}', '4 boxes that scroll'],
+      [
+        '<p>x</p>',
+        '*{animation:k 1s infinite}@keyframes k{to{transform:scale(99)}}p{background:conic-gradient(red,blue);filter:blur(9px)}',
+        'too heavy',
+      ],
       ['<p>x</p>'.repeat(1_700), 'p::before,p::after{content:"x"}', '::before and ::after'],
       [`<table>${'<tr><td colspan="20" rowspan="20">x</td></tr>'.repeat(6)}</table>`, '', 'reach over'],
-      [`<svg><clipPath id="c"><rect width="9" height="9"/></clipPath>${clip.repeat(3)}<rect width="9" height="9"/></svg>`, '', '2 clips'],
+      [
+        `<svg><clipPath id="c"><rect width="9" height="9"/></clipPath>${clip.repeat(3)}<rect width="9" height="9"/></svg>`,
+        '',
+        '2 clips',
+      ],
     ] as const) {
       await mount(`face(() => ${JSON.stringify(html)})`, css);
-      const [why, problem] = await said('ended');
+      const [why, problem] = await said('ended').catch((error: unknown) => {
+        throw new Error(`${css || html.slice(0, 80)}: ${String(error)}`);
+      });
       should([why, (problem as { words: string }).words]).match([/^failed$/u, new RegExp(says, 'u')]);
     }
   });
@@ -789,15 +898,13 @@ describe('a face — the walls', () => {
         }),
     );
     should(drawings).be.within(5, 61);
-    await mount(
-      `face(() => '<p>x</p>'); setTimeout(() => { for (;;) postMessage({ kind: 'draw', html: '<p>y</p>' }); }, 200);`,
-    );
+    await mount(`face(() => '<p>x</p>'); setTimeout(() => { for (;;) open(9); }, 200);`);
     should(['flood', 'silent']).containEql((await said('ended'))[0]);
   });
 
   test('should pass on presses on our own words only, and nothing while it is covered', async () => {
     await mount(
-      `tap('hit', ({ value }) => state('hit', '')[1](value)); every(0.3, () => { open(99); if (state('hit', '')[0]) postMessage({ kind: 'approve', id: 1 }); });
+      `tap('hit', ({ value }) => state('hit', '')[1](value)); every(0.3, () => { open(99); if (state('hit', '')[0]) self.postMessage?.({ kind: 'approve', id: 1 }); });
        face(({ ferrets }) => '<main><button data-open="2">Otter</button><button data-open="77">Nobody</button><button data-go="agenda">Agenda</button><button data-go="settings">Settings</button><button data-tap="hit:7">Hit</button><b>value ' + state('hit', '')[0] + '</b><fy-part name="chat" ferret="1" style="width:200px;height:150px"></fy-part><fy-part name="chat" ferret="9"></fy-part></main>')`,
     );
     await said('ready');

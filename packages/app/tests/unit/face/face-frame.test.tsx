@@ -50,7 +50,9 @@ const start = async (given: Partial<FaceFrameProps> = {}) => {
     };
   const ports: MessagePort[] = [];
   const loads = new Set<() => void>();
-  const window_ = { postMessage: (_message: unknown, _to: string, ports_?: MessagePort[]) => ports.push(...(ports_ ?? [])) };
+  const window_ = {
+    postMessage: (_message: unknown, _to: string, ports_?: MessagePort[]) => ports.push(...(ports_ ?? [])),
+  };
   const node = {
     addEventListener: (_kind: string, hear: () => void) => loads.add(hear),
     contentWindow: window_,
@@ -95,7 +97,9 @@ const start = async (given: Partial<FaceFrameProps> = {}) => {
   await wait(50);
   return {
     heard,
-    load: () => run(() => [...loads].forEach(hear => hear())),
+    load: () => run(() => {
+        for (const hear of loads) hear();
+      }),
     log,
     node,
     say: async (message: FrameToApp | object) => {
@@ -188,20 +192,58 @@ describe('a face in the app', () => {
     should(log).eql([['ended', 'left']]);
   });
 
-  test('should end a face while the app itself stands still again and again', async () => {
-    const { log, say } = await start();
-    const real = Date.now;
-    let lost = 0;
-    Date.now = () => real() + lost;
-    try {
-      for (let turn = 0; turn < 12; turn += 1) {
-        lost += 400;
-        await say({ kind: 'beat' });
-        await wait(450);
+  describe('an app that stands still', () => {
+    let gone = 0;
+    beforeEach(() => {
+      gone = 0;
+    });
+    /** Each turn the app loses `lost` milliseconds and then goes on for `rest`; the frame itself says that it lives. */
+    const stand = async (
+      { say }: Awaited<ReturnType<typeof start>>,
+      turns: number,
+      lost: number,
+      rest: number,
+    ): Promise<void> => {
+      const real = Date.now;
+      Date.now = () => real() + gone;
+      try {
+        for (let turn = 0; turn < turns; turn += 1) {
+          gone += lost;
+          for (let left = rest; left > 0; left -= 500) {
+            await say({ kind: 'beat' });
+            await wait(450);
+          }
+        }
+      } finally {
+        Date.now = real;
       }
-    } finally {
-      Date.now = real;
-    }
-    should(log).eql([['ended', 'slow']]);
+    };
+
+    test('should end the face, also when every pause is short', async () => {
+      const face = await start();
+      await stand(face, 12, 400, 500);
+      should(face.log).eql([['ended', 'slow']]);
+    });
+
+    test('should end the face although it rests between two long pauses', async () => {
+      const face = await start();
+      await stand(face, 2, 2_000, 2_000);
+      should(face.log).eql([['ended', 'slow']]);
+    });
+
+    test('should look while the face is hidden too', async () => {
+      const face = await start({ shown: false });
+      await stand(face, 2, 2_000, 2_000);
+      should(face.log).eql([['ended', 'slow']]);
+    });
+
+    test('should forgive one pause now and then, and a computer that slept once', async () => {
+      const face = await start();
+      await stand(face, 3, 1_200, 16_000);
+      await stand(face, 1, 3_600_000, 3_000);
+      should(face.log).eql([]);
+      await stand(face, 1, 90_000, 2_000);
+      should(face.log).eql([['ended', 'slow']]);
+    });
   });
 });

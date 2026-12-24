@@ -43,6 +43,10 @@ describe('the attributes of a face', () => {
     ])
       for (const svg of [true, false]) should(attributeValue(svg, 'img', name, 'x')).be.null();
     should(attributeValue(false, 'div', 'tabindex', '1')).be.null();
+    for (const role of ['alert', ' Status ', 'dialog']) should(attributeValue(false, 'div', 'role', role)).be.null();
+    should(attributeValue(false, 'div', 'role', 'list')).equal('list');
+    should(attributeValue(false, 'div', 'aria-live', 'assertive')).be.null();
+    should(attributeValue(false, 'div', 'aria-label', 'Wren')).equal('Wren');
     should(attributeValue(false, 'div', 'tabindex', '0')).equal('0');
   });
 
@@ -73,6 +77,11 @@ describe('the attributes of a face', () => {
     ])
       should(attributeValue(true, 'rect', 'fill', value)).be.null();
     should(attributeValue(true, 'rect', 'transform', 'url(#sun)')).be.null();
+    // A colour on a group is handed down to every shape in it, and a clip is a reference or nothing.
+    should(attributeValue(true, 'g', 'fill', 'url(#sun)')).be.null();
+    should(attributeValue(true, 'g', 'fill', 'red')).equal('red');
+    should(attributeValue(true, 'g', 'mask', 'url(#sun)')).equal('url(#face-sun)');
+    for (const value of ['inherit', 'circle(9px)']) should(attributeValue(true, 'g', 'clip-path', value)).be.null();
   });
 });
 
@@ -80,6 +89,14 @@ describe('the values in the CSS of a face', () => {
   test('should allow the functions on the list', () => {
     for (const value of ['red', 'calc((1px + 2px) * 2)', 'linear-gradient(rgb(0 0 0), var(--sun))', 'TranslateX(3px)'])
       should(cssAllowed(value)).be.true();
+  });
+
+  test('should read a very long word once, not from each of its letters', () => {
+    const began = performance.now();
+    should(cssAllowed('a'.repeat(200_000))).be.true();
+    should(cssAllowed(`${'a'.repeat(200_000)}(`)).be.false();
+    // From every letter it took over half a minute; this is some milliseconds.
+    should(performance.now() - began).be.below(3_000);
   });
 
   test('should refuse every other function and every escape', () => {

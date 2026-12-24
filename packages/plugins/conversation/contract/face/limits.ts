@@ -42,9 +42,10 @@ export const FACE_LIMITS = {
     animations: 300,
     /** Elements times the steps of their animations. */
     readings: 20_000,
-    /** In one another: grids and tables, flex boxes, CSS rules. */
+    /** In one another: grids and tables, flex boxes, boxes that scroll, `@media` in `@media`, clips and masks. */
     gridsInGrids: 5,
     flexInFlex: 20,
+    scrollsInScrolls: 4,
     rulesInRules: 3,
     clipsInClips: 2,
     /** Rows and columns written for one grid, the highest line a thing may be put on, and all grids together. */
@@ -60,7 +61,5 @@ export const FACE_LIMITS = {
     coloursTogether: 2_000,
     /** CSS rules times elements. */
     questions: 1_000_000,
-    /** Characters that CSS (`content`), not the HTML, puts into the drawing. */
-    cssWords: 1_000_000,
   },
 } as const;

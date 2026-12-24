@@ -31,7 +31,6 @@ export const FACE_HTML_ELEMENTS = [
   'th',
   'td',
   'caption',
-  'canvas',
   'progress',
   'img',
   'br',
@@ -94,7 +93,6 @@ export const FACE_SVG_ATTRIBUTES = [
   'height',
   'd',
   'points',
-  'pathLength',
   'transform',
   'fill',
   'fill-opacity',
@@ -147,7 +145,6 @@ export const FACE_PRESS_ELEMENTS = [
 
 /** What single elements take beyond that: plain numbers, one word, and a picture's own bytes. */
 export const FACE_ELEMENT_ATTRIBUTES = {
-  canvas: ['width', 'height'],
   'fy-ferret': ['ferret', 'pose'],
   'fy-part': ['name', 'ferret'],
   img: ['src', 'width', 'height'],
@@ -186,14 +183,16 @@ export const FACE_FORBIDDEN_ELEMENTS = [
   'animate',
   'set',
 ] as const;
-export const FACE_FORBIDDEN_ATTRIBUTES = ['href', 'autofocus', 'popover', 'srcset', 'ping'] as const;
+export const FACE_FORBIDDEN_ATTRIBUTES = ['href', 'autofocus', 'popover', 'srcset', 'ping', 'aria-live'] as const;
+/** A screen reader speaks these like a message of the app. */
+export const FACE_FORBIDDEN_ROLES = ['alert', 'alertdialog', 'dialog', 'log', 'status'] as const;
 /** Every attribute that starts with `on` is dropped. */
 export const FACE_FORBIDDEN_ATTRIBUTE_PREFIXES = ['on'] as const;
 
 // CSS ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** Plain rules and these at-rules; `@import @font-face @namespace` are not here. */
-export const FACE_CSS_AT_RULES = ['media', 'container', 'supports', 'keyframes'] as const;
+/** Plain rules and these at-rules. `@container`, `@import`, `@font-face` and rules inside rules are not here. */
+export const FACE_CSS_AT_RULES = ['media', 'supports', 'keyframes'] as const;
 
 /**
  * The only functions a CSS value may call; every other function, and `url()` in any form, is dropped. A gradient, clip or
@@ -241,7 +240,6 @@ export const FACE_CSS_FUNCTIONS = [
   // timing of a `@keyframes` animation or a transition
   'cubic-bezier',
   'steps',
-  'linear',
   // filters
   'blur',
   'brightness',
@@ -261,28 +259,230 @@ export const FACE_CSS_FUNCTIONS = [
 ] as const;
 
 /**
- * CSS properties a face does not have, by how their name begins. Not because they load something: each one cost a browser more than a look
- * is worth (seconds in Safari), or cannot be weighed before it is painted. More may be allowed later, never less.
+ * THE CSS PROPERTIES OF A FACE: exactly this name; `font-*` is `font` and everything that
+ * begins with `font-`. What is not named is
+ * dropped. So nothing new in a browser is allowed by itself, and every drawing can be weighed before it is painted. More may be allowed
+ * later, never less.
+ *
+ * A NAME (`--card: #fff`) stands once in `:root`, and is a plain value of at most {@link FACE_CSS_NAME_CHARACTERS} characters. It is put in
+ * wherever `var(--card)` stands before anything else is asked.
  */
-export const FACE_CSS_NEVER = [
-  'animation-range',
-  'animation-timeline',
-  'background-blend-mode',
-  'box-reflect',
-  'mask',
-  'mix-blend-mode',
-  'offset',
-  'perspective',
-  'scroll-timeline',
-  'shape-',
-  'text-wrap-style',
-  'timeline-scope',
-  'transform-style',
-  'view-timeline',
-  'view-transition',
-  'will-change',
-  'zoom',
+export const FACE_CSS_PROPERTIES = [
+  'accent-color',
+  'align-content',
+  'align-items',
+  'align-self',
+  'animation-delay',
+  'animation-direction',
+  'animation-duration',
+  'animation-fill-mode',
+  'animation-iteration-count',
+  'animation-name',
+  'animation-play-state',
+  'animation-timing-function',
+  'appearance',
+  'aspect-ratio',
+  'backdrop-filter',
+  'background-*',
+  'border-*',
+  'bottom',
+  'box-shadow',
+  'box-sizing',
+  'caption-side',
+  'clear',
+  'clip-path',
+  'clip-rule',
+  'color',
+  'column-gap',
+  'content',
+  'cursor',
+  'direction',
+  'display',
+  'dominant-baseline',
+  'fill',
+  'fill-opacity',
+  'fill-rule',
+  'filter',
+  'flex-*',
+  'float',
+  'font-*',
+  'gap',
+  'grid-*',
+  'height',
+  'hyphens',
+  'inset-*',
+  'isolation',
+  'justify-content',
+  'justify-items',
+  'justify-self',
+  'left',
+  'letter-spacing',
+  'line-height',
+  'list-style-*',
+  'margin-*',
+  'max-height',
+  'max-width',
+  'min-height',
+  'min-width',
+  'object-fit',
+  'object-position',
+  'opacity',
+  'order',
+  'outline-*',
+  'overflow',
+  'overflow-x',
+  'overflow-y',
+  'overflow-wrap',
+  'overscroll-behavior-*',
+  'padding-*',
+  'pointer-events',
+  'position',
+  'right',
+  'rotate',
+  'row-gap',
+  'scale',
+  'scroll-behavior',
+  'scrollbar-color',
+  'scrollbar-width',
+  'stop-color',
+  'stop-opacity',
+  'stroke-*',
+  'table-layout',
+  'text-align',
+  'text-anchor',
+  'text-decoration-*',
+  'text-indent',
+  'text-overflow',
+  'text-shadow',
+  'text-transform',
+  'text-underline-offset',
+  'top',
+  'touch-action',
+  'transform',
+  'transform-box',
+  'transform-origin',
+  'transition-delay',
+  'transition-duration',
+  'transition-property',
+  'transition-timing-function',
+  'translate',
+  'user-select',
+  'vertical-align',
+  'visibility',
+  'white-space',
+  'width',
+  'word-break',
+  'word-spacing',
+  'z-index',
 ] as const;
+
+/** Would be meant by one above and is not allowed all the same. */
+export const FACE_CSS_NEVER = ['background-blend-mode'] as const;
+
+/** What `@keyframes` may change: nothing that makes the browser lay the page out again. */
+export const FACE_CSS_MOVING_PROPERTIES = [
+  'animation-timing-function',
+  'background-color',
+  'border-bottom-color',
+  'border-left-color',
+  'border-right-color',
+  'border-top-color',
+  'color',
+  'fill',
+  'opacity',
+  'outline-color',
+  'rotate',
+  'scale',
+  'stroke-*',
+  'transform',
+  'translate',
+] as const;
+
+/** What a `transition` may move; `all` means these. */
+export const FACE_CSS_TRANSITIONS = [
+  'transform',
+  'translate',
+  'rotate',
+  'scale',
+  'opacity',
+  'color',
+  'background-color',
+  'border-color',
+  'outline-color',
+  'box-shadow',
+  'fill',
+  'stroke-*',
+] as const;
+
+/** What a rule with `:hover`, `:active` or `:focus` may change. A blur or a drop shadow in `filter` is not among it. */
+export const FACE_CSS_MOMENT_PROPERTIES = [
+  'background-*',
+  'border-bottom-color',
+  'border-left-color',
+  'border-right-color',
+  'border-top-color',
+  'box-shadow',
+  'color',
+  'cursor',
+  'fill',
+  'filter',
+  'opacity',
+  'outline-*',
+  'rotate',
+  'scale',
+  'stroke-*',
+  'text-decoration-*',
+  'text-shadow',
+  'transform',
+  'translate',
+  'visibility',
+  'z-index',
+] as const;
+
+/** Only these may say `inherit`; everywhere else it hides what is asked for. */
+export const FACE_CSS_INHERITS = [
+  'color',
+  'cursor',
+  'direction',
+  'fill',
+  'font-*',
+  'letter-spacing',
+  'line-height',
+  'stroke',
+  'text-align',
+  'text-transform',
+  'visibility',
+  'white-space',
+  'word-spacing',
+] as const;
+
+/** What a selector may ask besides names, classes, ids and attributes. The first list never changes while a drawing stands. */
+export const FACE_CSS_STEADY_SELECTORS = [
+  'not',
+  'is',
+  'where',
+  'root',
+  'empty',
+  'first-child',
+  'last-child',
+  'only-child',
+  'first-of-type',
+  'last-of-type',
+  'only-of-type',
+  'nth-child',
+  'nth-last-child',
+  'nth-of-type',
+  'nth-last-of-type',
+] as const;
+export const FACE_CSS_MOMENT_SELECTORS = ['hover', 'active', 'focus', 'focus-visible', 'focus-within'] as const;
+export const FACE_CSS_PARTS = ['before', 'after'] as const;
+
+/** Characters of one `--name`, of `content: "..."`, of one value, of one selector with all its commas, and words in one of them. */
+export const FACE_CSS_NAME_CHARACTERS = 64;
+export const FACE_CSS_CONTENT_CHARACTERS = 32;
+export const FACE_CSS_VALUE_CHARACTERS = 4_000;
+export const FACE_CSS_SELECTOR_CHARACTERS = 400;
+export const FACE_CSS_SELECTOR_WORDS = 10;
 
 // url(#name) ──────────────────────────────────────────────────────────────────────────────────────────────────────
 

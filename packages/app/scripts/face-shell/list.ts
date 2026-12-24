@@ -13,6 +13,7 @@ import {
   FACE_ATTRIBUTES,
   FACE_CSS_FUNCTIONS,
   FACE_ELEMENT_ATTRIBUTES,
+  FACE_FORBIDDEN_ROLES,
   FACE_HTML_ELEMENTS,
   FACE_IMAGE_TYPES,
   FACE_PART_NAMES,
@@ -28,6 +29,7 @@ const SVG_ELEMENTS: ReadonlySet<string> = new Set(FACE_SVG_ELEMENTS);
 const CSS_FUNCTIONS: ReadonlySet<string> = new Set(FACE_CSS_FUNCTIONS.map(name => name.toLowerCase()));
 const SVG_ATTRIBUTES: ReadonlySet<string> = new Set(FACE_SVG_ATTRIBUTES);
 const PRESS_ELEMENTS: ReadonlySet<string> = new Set(FACE_PRESS_ELEMENTS);
+const ROLES: ReadonlySet<string> = new Set(FACE_FORBIDDEN_ROLES);
 const TABINDEX: ReadonlySet<string> = new Set(FACE_TABINDEX_VALUES);
 /** Plain words on any element. `id`, `style` and `tabindex` have rules of their own below. */
 const COMMON: ReadonlySet<string> = new Set(
@@ -70,12 +72,15 @@ export const REFERENCES: Readonly<Record<string, readonly string[]>> = {
   stroke: ['linearGradient', 'radialGradient'],
 };
 
+const SHAPES: ReadonlySet<string> = new Set(['path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon']);
+
 /** An id of the face never collides with a name the drawer or the browser uses. */
 export const faceId = (id: string): string => `face-${id}`;
 
 export const cssAllowed = (text: string): boolean => {
   if (text.includes('\\')) return false;
-  for (const [, name = ''] of text.matchAll(/([\w\-\u{80}-\u{10ffff}]*)\(/gu))
+  // Only from where a word starts: from every letter of a long one it would take minutes.
+  for (const [, name = ''] of text.matchAll(/(?<![\w\-\u{80}-\u{10ffff}])([\w\-\u{80}-\u{10ffff}]*)\(/gu))
     if (name !== '' && !CSS_FUNCTIONS.has(name.toLowerCase())) return false;
   return true;
 };
@@ -84,6 +89,7 @@ export const elementAllowed = (svg: boolean, name: string): boolean => (svg ? SV
 
 /** The value to set, or null: the attribute is dropped. */
 export const attributeValue = (svg: boolean, element: string, name: string, value: string): string | null => {
+  if (name === 'aria-live' || (name === 'role' && ROLES.has(value.trim().toLowerCase()))) return null;
   if (NAMES_IDS.test(name)) return value.trim().split(/\s+/u).map(faceId).join(' ');
   if (COMMON.has(name) || FACE_ATTRIBUTE_PREFIXES.some(prefix => name.startsWith(prefix))) return value;
   if (name === 'id') return faceId(value);
@@ -98,6 +104,10 @@ export const attributeValue = (svg: boolean, element: string, name: string, valu
   }
   if (!SVG_ATTRIBUTES.has(name)) return null;
   const reference = name in REFERENCES ? LOCAL_REFERENCE.exec(value)?.[1] : undefined;
-  if (reference !== undefined) return `url(#${faceId(reference)})`;
+  if (reference !== undefined)
+    // A colour on a group goes down to everything in it, and would be counted once.
+    return name === 'clip-path' || name === 'mask' || SHAPES.has(element) ? `url(#${faceId(reference)})` : null;
+  if (name === 'clip-path' || name === 'mask' || (value.trim().toLowerCase() === 'inherit' && name === 'opacity'))
+    return null;
   return cssAllowed(value) ? value : null;
 };
