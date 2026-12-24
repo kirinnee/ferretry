@@ -51,10 +51,7 @@ const OVER_CAP_FINDING: Finding = {
 const MAX_DIAGNOSTIC_CHARACTERS = 200;
 
 /** C0 and C1 controls, DEL, zero-width and bidi marks, line and paragraph separators and the byte order mark. */
-const UNSAFE_CHARACTER = new RegExp(
-  '[\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069\\ufeff]',
-  'gu',
-);
+const UNSAFE_CHARACTER = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/gu;
 
 /**
  * Text that came from the message (or from a path on the command line), made safe to print: every character that could

@@ -19,7 +19,7 @@ const BASE = 'l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\n';
 const THEIRS = 'l1\nl2\nl3\nl4\nl5\nl6\nl7\nL8\n';
 const NOW = new Date(2026, 11, 22, 13, 5).getTime();
 
-let fixture: FsFixture = {};
+const fixture: FsFixture = {};
 let calls: FsCall[] = [];
 const waiting: { id: number; run: () => void; ms: number }[] = [];
 let nextTimer = 0;

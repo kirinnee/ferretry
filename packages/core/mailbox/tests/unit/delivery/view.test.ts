@@ -2,7 +2,7 @@ import { describe, it } from 'bun:test';
 import { SendRecordSchema } from '../../../contract/index.ts';
 import should from 'should';
 import { parseSessionId, type SessionId } from '../../../contract/index.ts';
-import { type LedgerRecord as SendRecord } from '../../../contract/index.ts';
+import type { LedgerRecord as SendRecord } from '../../../contract/index.ts';
 import {
   type SendTarget,
   sendFailureNotice,
