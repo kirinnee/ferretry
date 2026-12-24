@@ -21,6 +21,8 @@ interface Answers {
   readonly captureCode?: number;
   readonly watched?: boolean;
   readonly held?: boolean;
+  /** The runner's clock: a test moves it (default: fixed). */
+  readonly clock?: { at: string };
 }
 
 function runner(answers: Answers) {
@@ -55,7 +57,7 @@ function runner(answers: Answers) {
     },
     socketPath: '/fixture/tmux.sock',
     instantOf: () => NOW as never,
-    now: () => NOW as never,
+    now: () => (answers.clock?.at ?? NOW) as never,
     ...(answers.watched === false
       ? {}
       : {
@@ -101,8 +103,52 @@ describe('TmuxRunner.exited', () => {
     expect(await runner({ panes: '%7|1|0|\n' }).subject.exited(FERRET, HANDLE)).toEqual({ status: 0 });
   });
 
-  test('a dead pane tmux recorded nothing for is still proven dead', async () => {
-    expect(await runner({ panes: '%7|1||\n' }).subject.exited(FERRET, HANDLE)).toEqual({});
+  test('a dead pane tmux has recorded nothing for YET is not proven, and stays "not recorded" only after the grace', async () => {
+    const clock = { at: NOW };
+    const { subject } = runner({ panes: '%7|1||\n', clock });
+    expect(await subject.exited(FERRET, HANDLE)).toBeUndefined();
+    clock.at = '2026-11-08T10:00:04.900Z';
+    expect(await subject.exited(FERRET, HANDLE)).toBeUndefined();
+    clock.at = '2026-11-08T10:00:05.000Z';
+    expect(await subject.exited(FERRET, HANDLE)).toEqual({});
+  });
+
+  for (const [late, ms] of [
+    ['143 late by 0.4 s', 400],
+    ['143 late by 1 s', 1_000],
+    ['143 late by 4 s', 4_000],
+  ] as const)
+    test(`the exit code ${late}: the first look says nothing, the later one the real status`, async () => {
+      const clock = { at: NOW };
+      let panes = '%7|1||\n';
+      const { subject } = runner({ get panes() { return panes; }, clock } as never);
+      expect(await subject.exited(FERRET, HANDLE)).toBeUndefined();
+      clock.at = new Date(Date.parse(NOW) + ms).toISOString();
+      panes = '%7|1|143|\n';
+      expect(await subject.exited(FERRET, HANDLE)).toEqual({ status: 143 });
+    });
+
+  test('an /exit that is caught in that moment ends with 0 when it is known: a clean exit, never "not recorded"', async () => {
+    const clock = { at: NOW };
+    let panes = '%7|1||\n';
+    const { subject } = runner({ get panes() { return panes; }, clock } as never);
+    expect(await subject.exited(FERRET, HANDLE)).toBeUndefined();
+    clock.at = '2026-11-08T10:00:01.000Z';
+    panes = '%7|1|0|\n';
+    expect(await subject.exited(FERRET, HANDLE)).toEqual({ status: 0 });
+  });
+
+  test('the grace starts over for a pane that was relaunched or left, and one ferret never holds another', async () => {
+    const clock = { at: NOW };
+    let panes = '%7|1||\n';
+    const { subject } = runner({ get panes() { return panes; }, clock } as never);
+    expect(await subject.exited(FERRET, HANDLE)).toBeUndefined();
+    panes = '%7|0||\n'; // a live pane on the same id: the memory of the dead one goes
+    expect(await subject.exited(FERRET, HANDLE)).toBeUndefined();
+    clock.at = '2026-11-08T10:00:06.000Z';
+    panes = '%7|1||\n'; // dead again: the clock of the grace starts now
+    expect(await subject.exited(FERRET, HANDLE)).toBeUndefined();
+    expect(await subject.exited('other-ferret' as FerretId, HANDLE)).toBeUndefined();
   });
 
   test('a live pane is never read dead', async () => {
