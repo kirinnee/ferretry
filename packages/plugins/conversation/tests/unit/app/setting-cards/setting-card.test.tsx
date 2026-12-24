@@ -211,9 +211,9 @@ describe('SettingCard', () => {
       signIn('call-2#0'),
       ran('voice.speed faster', { key: 'call-3#0' }),
     ];
-    // The sign-in command is not a setting: the row hands over two setting requests for one setting, and the newest wins.
+    // The sign-in command is not a setting: the row hands over two setting requests for one setting (slower, then faster), and the newest wins.
     const asked = askedSettings(row, [speed.here], ferret);
-    expect(asked.map(each => each.change)).toEqual([expect.objectContaining({ kind: 'value' })]);
+    expect(asked.map(each => each.change)).toEqual([{ by: 0.1, kind: 'step' }]);
     const older = await draw('voice.speed slower', [speed], { ferret, at: NOW - 60_000 });
     const newer = await draw('voice.speed faster', [speed], { ferret, key: 'call-3#0' });
     expect(older.card().dataset['settingCard']).toBe('folded');
