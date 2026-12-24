@@ -82,14 +82,14 @@ export interface SortSettingsViewProps {
 export function SortSettingsView({ preferences, onChange }: SortSettingsViewProps) {
   const { later } = preferences;
   return (
-    <section className="flex flex-col gap-4" aria-label="Agenda">
-      <h2 className="m-0 text-ui font-semibold text-fg">Agenda</h2>
+    <section className="mt-8 flex flex-col gap-4 border-t border-border-soft pt-6" aria-label="Agenda">
+      <h2 className="m-0 text-title font-semibold leading-tight text-fg">Agenda</h2>
       <p className="m-0 text-ui leading-base text-muted">Kept on this device.</p>
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-2 border-b border-border-soft pb-4">
         <span className="text-ui text-fg">Swipe left</span>
         <Choice name="Swipe left" value={preferences.left} options={swipeOptions} onPick={left => onChange({ left })} />
       </div>
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-2 border-b border-border-soft pb-4">
         <span className="text-ui text-fg">Swipe right</span>
         <Choice
           name="Swipe right"
@@ -98,7 +98,7 @@ export function SortSettingsView({ preferences, onChange }: SortSettingsViewProp
           onPick={right => onChange({ right })}
         />
       </div>
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-2 border-b border-border-soft pb-4">
         <span className="text-ui text-fg">Later means</span>
         <p className="m-0 text-ui leading-base text-muted">When the clock and a Later swipe bring it back.</p>
         <Choice
@@ -140,7 +140,7 @@ export function SortSettingsView({ preferences, onChange }: SortSettingsViewProp
           </div>
         )}
       </div>
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-2 border-b border-border-soft pb-4">
         <span className="text-ui text-fg">In Sort quickly, show Skip and Later as</span>
         <Choice
           name="Show Skip and Later as"

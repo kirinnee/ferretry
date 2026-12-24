@@ -86,7 +86,8 @@ export interface RepoFilesAsks {
     readonly context: string;
     readonly howToResolve: string;
   }): Promise<string | undefined>;
-  close(id: string, note: string): Promise<void>;
+  /** `approved` when the owner's yes settled it; otherwise the ask is withdrawn. */
+  close(id: string, note: string, reason?: 'approved'): Promise<void>;
 }
 
 /** What of a ferret decides which files its harness reads. */
@@ -412,7 +413,9 @@ export class RepoFiles {
     for (const [, row] of started) {
       if (row.ask === undefined || stillWaiting.has(row.ask) || closed.has(row.ask)) continue;
       closed.add(row.ask);
-      await this.deps.asks?.close(row.ask, 'Approved: the ferret starts again by itself.').catch(() => undefined);
+      await this.deps.asks
+        ?.close(row.ask, 'Approved: the ferret starts again by itself.', 'approved')
+        .catch(() => undefined);
     }
     return started.length;
   }

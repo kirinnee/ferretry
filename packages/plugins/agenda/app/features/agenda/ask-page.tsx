@@ -42,6 +42,7 @@ import { useAgendaLinks } from '../../lib/agenda-links.ts';
 import type { AnswerOutcome } from '../../lib/ask-answers.ts';
 import { laterAct } from '../../lib/later-act.ts';
 import { noteAnswered } from '../../lib/answered-notice.ts';
+import { closedWord } from '../../lib/closed-words.ts';
 import { NOT_SURE } from '../../lib/answer-words.ts';
 import {
   type AskAnswer,
@@ -724,7 +725,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
         <AskHead closeLabel={closeLabel} onClose={onBack} title={plainTitle(subject.title)} tools={tools}>
           {!open ? (
             <p className="fy-ask-page__meta" data-ask-closed="">
-              {subject.state}
+              {closedWord(subject)}
             </p>
           ) : later === null && subject.waiting === 'snoozed' && subject.snoozedUntil !== undefined ? (
             <p className="fy-ask-page__meta">snoozed until {pacificMoment(subject.snoozedUntil)}</p>
