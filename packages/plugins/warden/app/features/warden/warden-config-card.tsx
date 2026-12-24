@@ -27,6 +27,7 @@ import { WardenSettingsForm } from './warden-settings-form.tsx';
 import {
   hasWardenFormErrors,
   type JevKeyStatus,
+  draftOnFreshBase,
   wardenConfigPatchFrom,
   wardenMachineDefaultLogin,
   wardenFormErrors,
@@ -69,6 +70,8 @@ export interface WardenConfigCardProps {
    * about the status now: a yes, a no or a newer edit elsewhere leaves it true.
    */
   readonly savedHeld?: boolean;
+  /** The sentences the daemon named when it held the last save: a receipt, gone with the next edit or reread. */
+  readonly heldSentences?: readonly string[];
   /**
    * `warden.yaml` holds a change for the owner right now (the daemon's own status, read again after a reload, a save and
    * every config change). `undefined`: the status could not be read, so no line is shown rather than a false one.
@@ -102,6 +105,7 @@ export function WardenConfigCard({
   error = null,
   saved = false,
   savedHeld = false,
+  heldSentences = [],
   pending,
   filesHref,
   onSave,
@@ -162,6 +166,11 @@ export function WardenConfigCard({
         onSave={() => onSave(patch)}
         onDiscard={() => onChange(view.config)}
       />
+      {heldSentences.map(sentence => (
+        <p key={sentence} className="m-0 text-ui text-warn">
+          Held for your approval: {sentence}
+        </p>
+      ))}
       {view.warnings.map(warning => (
         <p key={warning} className="m-0 text-ui text-warn">
           {warning}
@@ -258,6 +267,7 @@ export function WardenConfigSurface({
   // What happened to the LAST save, as a receipt: the daemon held it for the owner (its answer's own `held`) or it took
   // effect. It stays true after a yes, a no or a newer edit elsewhere, and goes with the next edit. No status read touches it.
   const [savedHeld, setSavedHeld] = useState(false);
+  const [heldWords, setHeldWords] = useState<readonly string[]>([]);
   // The daemon's own word on whether warden.yaml holds a change, from the newest status read only; `null`: not readable, so no line.
   const [pending, setPending] = useState<boolean | null>(null);
   const [loadFailure, setLoadFailure] = useState<DaemonConnection['daemonId'] | null>(null);
@@ -268,6 +278,10 @@ export function WardenConfigSurface({
   const statusRead = useRef(0);
   const saveRunning = useRef(false);
   const rereadAfterSave = useRef(false);
+  // One number per settings read: a read started before a Save never lands over the Save's answer.
+  const configRead = useRef(0);
+  // A change event that arrived before the first load answered is read once the settings are there.
+  const eventDuringLoad = useRef(false);
 
   /** Reads whether `warden.yaml` holds a change, on its own (never inside the login and model lists). */
   const refreshStatus = useCallback(() => {
@@ -296,6 +310,9 @@ export function WardenConfigSurface({
     setError(null);
     setSaved(false);
     setSavedHeld(false);
+    setHeldWords([]);
+    eventDuringLoad.current = false;
+    configRead.current += 1;
     setSaving(false);
     setLoadFailure(null);
     setPending(null);
@@ -324,6 +341,11 @@ export function WardenConfigSurface({
           loginOptions: loginOptionsOf(view, status),
           runtimes,
         });
+        // A change that arrived while the first read was under way is read once, now that the settings are here.
+        if (eventDuringLoad.current) {
+          eventDuringLoad.current = false;
+          reread(client, connection.daemonId);
+        }
       })
       .catch(() => {
         if (current) setLoadFailure(connection.daemonId);
@@ -341,6 +363,8 @@ export function WardenConfigSurface({
   const reread = useCallback(
     (client: WardenClient, daemonId: DaemonConnection['daemonId']) => {
       const mine = generation.current;
+      configRead.current += 1;
+      const read = configRead.current;
       void Promise.all([
         client.config(),
         deps.speedups(connectionRef.current).catch(() => null),
@@ -350,14 +374,14 @@ export function WardenConfigSurface({
         ),
       ])
         .then(([view, speedups, runtimes]) => {
-          if (generation.current !== mine) return;
+          if (generation.current !== mine || configRead.current !== read) return;
+          setHeldWords([]);
           setLoaded(current => {
             if (current === null || current.daemonId !== daemonId) return current;
-            const untouched = JSON.stringify(current.draft) === JSON.stringify(current.view.config);
             return {
               ...current,
               view,
-              draft: untouched ? view.config : current.draft,
+              draft: draftOnFreshBase(current.view.config, current.draft, view.config),
               jevKey: jevKeyStatus(speedups, view.jevKey),
               loginOptions: loginOptionsOf(view, null),
               runtimes: runtimes ?? current.runtimes,
@@ -370,7 +394,12 @@ export function WardenConfigSurface({
   );
   deps.useConfigChange(connection.daemonId, WARDEN_CARD_KINDS, () => {
     const before = loadedRef.current;
-    if (before === null || before.daemonId !== connection.daemonId) return;
+    if (before === null || before.daemonId !== connection.daemonId) {
+      eventDuringLoad.current = true;
+      refreshStatus();
+      return;
+    }
+
     // Allowed or discarded elsewhere: the status says so on its own, whatever is typed in the form.
     refreshStatus();
     // A save under way answers with what it read BEFORE this change; the reread waits for that answer to land.
@@ -385,6 +414,7 @@ export function WardenConfigSurface({
     async (state: Loaded, patch: WardenConfigPatch) => {
       const mine = generation.current;
       saveRunning.current = true;
+      configRead.current += 1;
       setSaving(true);
       setError(null);
       try {
@@ -392,15 +422,13 @@ export function WardenConfigSurface({
         // An edit that loosens what the warden may do or spend waits for the owner; the daemon names each one.
         const view = {
           ...answer,
-          warnings: [
-            ...answer.warnings,
-            ...(answer.held ?? []).map(sentence => `Waiting for your approval: ${sentence}`),
-          ],
+          warnings: answer.warnings,
         };
         if (generation.current !== mine) return;
         setLoaded({ ...state, view, draft: view.config });
         setSaved(true);
         setSavedHeld((answer.held ?? []).length > 0);
+        setHeldWords(answer.held ?? []);
       } catch (cause) {
         if (generation.current === mine) setError(reasonOf(cause));
       } finally {
@@ -429,7 +457,8 @@ export function WardenConfigSurface({
     try {
       const answer = await state.client.nameJevKey();
       if (generation.current !== mine) return;
-      const warnings = [...answer.warnings, ...(answer.held ?? []).map(held => `Waiting for your approval: ${held}`)];
+      const warnings = [...answer.warnings];
+      setHeldWords(answer.held ?? []);
       setLoaded(current => {
         if (current === null || current.daemonId !== state.daemonId) return current;
         const named = answer.jevKey === 'named' && current.jevKey.state === 'not_named';
@@ -479,6 +508,7 @@ export function WardenConfigSurface({
         setLoaded({ ...loaded, draft });
         setSaved(false);
         setSavedHeld(false);
+        setHeldWords([]);
       }}
       jevKey={loaded.jevKey}
       loginOptions={loaded.loginOptions}
@@ -492,6 +522,7 @@ export function WardenConfigSurface({
       error={error}
       saved={saved}
       savedHeld={savedHeld}
+      heldSentences={heldWords}
       pending={pending === true}
       filesHref={daemonSettingsHref(connection.daemonId, 'kernel', 'files')}
       onSave={patch => void save(loaded, patch)}
