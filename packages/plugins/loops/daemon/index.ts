@@ -26,6 +26,8 @@ import { roundRolesSource } from './lib/rounds/round-roles-source.ts';
 import { workDispatchTaker } from './lib/rounds/work-dispatch-taker.ts';
 import { loopRoutes } from './routes.ts';
 import { buildWatches } from './lib/watch/wiring.ts';
+import { buildOwnerItems } from './lib/items/wiring.ts';
+import { boardAdapter, ferretsAdapter } from './lib/rounds/adapters.ts';
 
 /** The loops database's worker program: `fyd --check` starts it, and a compiled binary embeds it beside the entry. */
 const LOOPS_DB_WORKER_URL = new URL('./worker/loops-db.worker.ts', import.meta.url);
@@ -92,6 +94,9 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         );
       });
 
+      // The owner's items (a watch waiting for him, a stopped loop held for him) are built after the runs they read; a watch change
+      // before that only waits for the next 15 s pass.
+      let kickItems = (): void => undefined;
       const watches = buildWatches({
         kernel,
         db: lazyDb(opening),
@@ -99,6 +104,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         conversation: () => uses.conversation.current(),
         placement: () => uses.placement.current(),
         started: task => kernel.events.publish(LoopsWatchStartedV1, { task }),
+        changed: () => kickItems(),
         decisions: () => uses.decisions.current(),
         board: () => uses.board.current(),
       });
@@ -119,6 +125,17 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         placement: () => uses.placement.current(),
         runtimes: () => uses.runtimes.current(),
       });
+
+      const ownerItems = buildOwnerItems({
+        kernel,
+        watches: watches.service,
+        runs: runner.runs,
+        board: boardAdapter(() => uses.board.current()),
+        ferrets: ferretsAdapter(needs.ferrets),
+        asks: () => uses.asks.current(),
+        conversation: () => uses.conversation.current(),
+      });
+      kickItems = ownerItems.kick;
 
       const api = createLoopsApi(service, store, nowMs, runner.judged);
       return {
@@ -150,6 +167,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         beforeListen: async () => {
           await opening;
           await reconciler.all();
+          ownerItems.kick();
         },
       };
     },

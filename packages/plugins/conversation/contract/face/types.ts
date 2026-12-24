@@ -56,7 +56,7 @@ export interface FaceWorld {
   readonly still: boolean;
 }
 
-// The three ways of talking ───────────────────────────────────────────────────────────────────────────────────────
+// What a face can do (what travels between its four sides is the frame's own: `app/src/face/frame/port.ts`) ─────────
 
 /** The keys a face hears, and only while it has the focus. Never a letter or a number. */
 export const FACE_KEYS = ['up', 'down', 'left', 'right', 'space', 'enter'] as const;
@@ -70,8 +70,23 @@ export type FacePlace = (typeof FACE_PLACES)[number];
 export const FACE_PART_NAMES = ['chat', 'feed'] as const;
 export type FacePartName = (typeof FACE_PART_NAMES)[number];
 
-/** Why a face ended. The words a person reads are the app's, never the face's. */
-export type FaceEnd = 'closed' | 'failed' | 'silent' | 'slow' | 'too-big' | 'too-many-parts';
+/**
+ * Why a face is over. The words a person reads are the app's.
+ *
+ *   failed  its code did not start, or its first drawing never stood
+ *   silent  it said nothing for `FACE_LIMITS.silentMs`: a loop without end
+ *   flood   it sent more messages than a face could need
+ *   slow    the app itself stood still again and again while it was on the screen
+ *   left    its frame went to another page
+ *   closed  its frame died, or never came
+ */
+export type FaceEnd = 'failed' | 'silent' | 'flood' | 'slow' | 'left' | 'closed';
+
+/** Something wrong in a face, to SHOW a person: its own words (or the drawer's), and the line of its file where there is one. */
+export interface FaceProblem {
+  readonly words: string;
+  readonly line?: number;
+}
 
 /** A hole the drawer measured, in pixels of the frame. `ferret` is the face's made-up number. */
 export interface FacePart {
@@ -82,26 +97,3 @@ export interface FacePart {
   readonly w: number;
   readonly h: number;
 }
-
-/** App to face. */
-export type AppToFace =
-  | { readonly type: 'world'; readonly world: FaceWorld }
-  | { readonly type: 'tap'; readonly name: string; readonly x: number; readonly y: number }
-  | { readonly type: 'key'; readonly key: FaceKey };
-
-/** Face to drawer. `failed` carries the face's own words and the line they came from; the app shows, never executes, them. */
-export type FaceToDrawer =
-  | { readonly type: 'show'; readonly html: string }
-  | { readonly type: 'open'; readonly id: number }
-  | { readonly type: 'close' }
-  | { readonly type: 'go'; readonly place: FacePlace }
-  | { readonly type: 'alive' }
-  | { readonly type: 'failed'; readonly words: string; readonly line?: number };
-
-/** Drawer to app. */
-export type DrawerToApp =
-  | { readonly type: 'parts'; readonly parts: readonly FacePart[] }
-  | { readonly type: 'open'; readonly id: number }
-  | { readonly type: 'close' }
-  | { readonly type: 'go'; readonly place: FacePlace }
-  | { readonly type: 'ended'; readonly why: FaceEnd };

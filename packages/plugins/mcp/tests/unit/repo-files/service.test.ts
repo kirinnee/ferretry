@@ -6,7 +6,12 @@ import { McpDocumentUnreadable, McpInventoryRefusal } from '../../../daemon/lib/
 import { entriesDigest, repoFilesFamilyOfKey } from '../../../daemon/lib/repo-files/surface.ts';
 import { repoFilesRoutes } from '../../../daemon/routes.ts';
 import { RepoFilesGate } from '../../../daemon/lib/repo-files/gate.ts';
-import { RepoFiles, type RepoFilesDeps, type RepoFilesSubject } from '../../../daemon/lib/repo-files/service.ts';
+import {
+  RepoFiles,
+  type RepoFilesDeps,
+  type RepoFilesSubject,
+  resumeAnswerOf,
+} from '../../../daemon/lib/repo-files/service.ts';
 
 /** A ferret's repository files behind the one approval: read, refuse, pin, approve, start again (docs/repo-trust.md). */
 
@@ -46,9 +51,20 @@ function world(
   let unreadable: string | undefined;
   const raised: unknown[] = [];
   const closed: [string, string][] = [];
+  /** The reason each close was made with: `approved` only for a started ferret, never for a refusal or a stop. */
+  const closedReasons: [string, string][] = [];
   const resumed: string[] = [];
   const facts: string[] = [];
   const reads: string[] = [];
+  const logged: string[] = [];
+  // The retry loop's own clock: time moves only when a test says so.
+  let nowMs = 0;
+  // The wall clock the loop reads: the same time as the sleeps, until a test moves it alone (a laptop that slept, a clock set back).
+  let wallShift = 0;
+  let sleepers: { at: number; wake: () => void }[] = [];
+  const settle = async () => {
+    for (let turn = 0; turn < 5; turn += 1) await new Promise<void>(done => setImmediate(done));
+  };
   const world = {
     files,
     scripts,
@@ -67,12 +83,52 @@ function world(
     unreadable: (message: string | undefined) => (unreadable = message),
     raised,
     closed,
+    closedReasons,
     resumed,
     facts,
     reads,
     resumeOk: (_id: string): boolean => true,
+    /** What was logged: the retry loop (one line per outcome) and a pin that left something out. */
+    logged,
+    /** The daemon is stopping (the loop must end). */
+    stopping: false,
+    /** The ask's state (`closed`: the person skipped it, put it off or dismissed it; `undefined`: cannot be read). */
+    askOpen: ((_id: string): 'open' | 'later' | 'closed' | undefined => 'open') as (
+      id: string,
+    ) => 'open' | 'later' | 'closed' | undefined,
+    /** Moves the WALL clock alone: no pause ends, no time passes for the sleeps. */
+    jump: (ms: number) => {
+      wallShift += ms;
+    },
+    /** The daemon is stopping NOW: every pause ends at once (an aborted sleep), as the host's stop does. */
+    stopNow: () => {
+      world.stopping = true;
+      const waiting = sleepers;
+      sleepers = [];
+      for (const sleeper of waiting) sleeper.wake();
+    },
+    /** How many sleeps wait now: one loop means at most one. */
+    sleeping: () => sleepers.length,
+    /** Moves the loop's clock forward, waking each sleep on its turn. */
+    advance: async (ms: number) => {
+      const end = nowMs + ms;
+      await settle();
+      for (;;) {
+        const next = [...sleepers].filter(s => s.at <= end).sort((a, b) => a.at - b.at)[0];
+        if (next === undefined) break;
+        sleepers = sleepers.filter(s => s !== next);
+        nowMs = Math.max(nowMs, next.at);
+        next.wake();
+        await settle();
+      }
+      nowMs = end;
+    },
     /** Where the ferret stands (`undefined`: gone). */
-    status: { stopped: true, stoppedOnPurpose: false } as { stopped: boolean; stoppedOnPurpose: boolean } | undefined,
+    status: { stopped: true, stoppedOnPurpose: false, refusedStart: true, mark: 'm1' } as
+      | { stopped: boolean; stoppedOnPurpose: boolean; refusedStart: boolean; mark: string }
+      | undefined,
+    /** What a resume answers when a test wants more than started or refused. */
+    resumeAnswer: undefined as ((id: string) => 'started' | 'refused' | 'failed') | undefined,
     askId: ((id: string): string | undefined => `ask-of-${id}`) as (id: string) => string | undefined,
     secrets: [] as string[],
     /** The organizations the owner trusts (the MCP allowlist). */
@@ -121,20 +177,32 @@ function world(
       status: async () => world.status,
       resume: async id => {
         resumed.push(id);
-        return world.resumeOk(id);
+        return world.resumeAnswer?.(id) ?? (world.resumeOk(id) ? 'started' : 'refused');
       },
     },
+    retry: {
+      sleep: async ms =>
+        await new Promise<void>(wake => {
+          sleepers.push({ at: nowMs + ms, wake });
+        }),
+      nowMs: () => 1_000_000 + nowMs + wallShift,
+      stopped: () => world.stopping,
+      log: line => logged.push(line),
+    },
     asks: {
+      open: async id => world.askOpen(id),
       raise: async request => {
         raised.push(request);
         return world.askId(request.ferret);
       },
-      close: async (id, note) => {
+      close: async (id, note, reason) => {
         closed.push([id, note]);
+        closedReasons.push([id, reason ?? 'withdrawn']);
       },
     },
     redact: async text => world.secrets.reduce((masked, secret) => masked.split(secret).join('••••'), text),
     now: () => '2026-12-18T00:00:00.000Z',
+    log: line => logged.push(line),
   };
   return { w: world, files: new RepoFiles(deps), deps };
 }
@@ -475,6 +543,7 @@ describe('starting the refused ferrets again', () => {
     expect(done.resumed).toBe(2);
     expect(w.resumed.sort()).toEqual(['ferret-1', 'ferret-2']);
     expect(w.closed).toEqual([['ask_1', 'Approved: the ferret starts again by itself.']]);
+    expect(w.closedReasons).toEqual([['ask_1', 'approved']]);
     expect(w.state.waiting).toEqual({});
   });
 
@@ -845,16 +914,17 @@ describe('an ask does not outlive its reason', () => {
   test('a person stopping the ferret closes the ask and drops the row', async () => {
     const w = world();
     await refuse(w);
-    w.w.status = { stopped: true, stoppedOnPurpose: true };
+    w.w.status = { stopped: true, stoppedOnPurpose: true, refusedStart: false, mark: 'm1' };
     await w.files.changed('ferret-1', 'stopped', false);
     expect(w.w.state.waiting['ferret-1']).toBeUndefined();
     expect(w.w.closed).toEqual([['ask-of-ferret-1', 'The ferret was stopped, so nothing waits for this approval.']]);
+    expect(w.w.closedReasons).toEqual([['ask-of-ferret-1', 'withdrawn']]);
   });
 
   test('a REFUSED start leaves the ferret stopped by itself: the ask stays', async () => {
     const w = world();
     await refuse(w);
-    w.w.status = { stopped: true, stoppedOnPurpose: false };
+    w.w.status = { stopped: true, stoppedOnPurpose: false, refusedStart: true, mark: 'm1' };
     await w.files.changed('ferret-1', 'stopped', false);
     expect(w.w.state.waiting['ferret-1']).toBeDefined();
     expect(w.w.closed).toEqual([]);
@@ -863,19 +933,16 @@ describe('an ask does not outlive its reason', () => {
   test('the ferret starting while its files are still unapproved (its own refused attempt) keeps the ask; approved elsewhere, it closes', async () => {
     const w = world();
     await refuse(w);
-    w.w.status = { stopped: false, stoppedOnPurpose: false };
+    w.w.status = { stopped: false, stoppedOnPurpose: false, refusedStart: false, mark: 'm1' };
     await w.files.changed('ferret-1', 'state', false);
     expect(w.w.closed).toEqual([]);
     // The files get approved (through another ferret) while this one's resume fails; it then starts some other way.
-    w.w.resumeOk = () => false;
     const { read } = await w.files.read(subject());
     await w.files.approve(subject(), read.digest as string);
-    expect(w.w.state.waiting['ferret-1']).toBeDefined();
-    await w.files.changed('ferret-1', 'started', false);
+    // It runs: the approval starts nothing a second time, and its row and ask go.
+    expect(w.w.resumed).toEqual([]);
     expect(w.w.state.waiting['ferret-1']).toBeUndefined();
-    expect(w.w.closed).toEqual([
-      ['ask-of-ferret-1', 'The ferret started without this approval, so nothing waits for it.'],
-    ]);
+    expect(w.w.closed).toEqual([['ask-of-ferret-1', 'Approved. Nothing waits for it any more.']]);
   });
 
   test('a ferret that is gone or archived closes the ask; a live move does not', async () => {
@@ -911,7 +978,7 @@ describe('an ask does not outlive its reason', () => {
     expect(w.w.state.waiting['ferret-2']).toBeDefined();
     expect(w.w.closed).toEqual([]);
     // A ferret that cannot be read here (no folder) keeps its row: nothing is judged about it.
-    w.w.status = { stopped: false, stoppedOnPurpose: false };
+    w.w.status = { stopped: false, stoppedOnPurpose: false, refusedStart: false, mark: 'm1' };
     await w.files.changed('ferret-2', 'state', false);
     expect(w.w.state.waiting['ferret-2']).toBeDefined();
     await w.files.changed('ferret-2', 'removed', false);
@@ -994,6 +1061,18 @@ describe('a deny or ask path rule with one leading slash in the pin', () => {
     }
   });
 
+  test('the refusal masks the rule BEFORE it is cut: a stored secret crossing the cut shows no first part', async () => {
+    const secret = 'SECRETVALUE';
+    const long = `Read(/${'a'.repeat(110)}${secret}${'b'.repeat(40)})`;
+    const { files, w } = world({ settings: { '.claude/settings.json': { permissions: { deny: [long] } } } });
+    w.secrets.push(secret);
+    const { read } = await files.read(subject({ folder: '/work/a\nb' }));
+    expect(read.state).toBe('unreadable');
+    expect(read.line).not.toContain('SECR');
+    expect(read.line).toContain('••••');
+    expect(read.line).toContain('…');
+  });
+
   test('the same rule in two documents ends as one identical rule; allow stays as written', async () => {
     const rule = { permissions: { deny: ['Read(/p/**)'], allow: ['Read(/p/**)'] } };
     const { files } = world({ settings: { '.claude/settings.json': rule, '.claude/settings.local.json': rule } });
@@ -1032,5 +1111,774 @@ describe('a deny or ask path rule with one leading slash in the pin', () => {
     });
     const { pin } = await files.read(subject());
     expect(pin?.documents[0]).toEqual({ ...HOOK, permissions: { deny: ['Read(//abs/x)', 'Read(~/y)'] } });
+  });
+});
+
+describe('exception rules and odd values in the pin (pin-settle.ts)', () => {
+  const D = 'Read(private/*.txt)';
+  const E = 'Read(!private/open.txt)';
+
+  test('two files that deny, one with an exception: the pin has no exception, the shown entries and the digest are of the files as they are', async () => {
+    const both = world({
+      settings: {
+        '.claude/settings.json': { ...HOOK, permissions: { deny: [D] } },
+        '.claude/settings.local.json': { permissions: { deny: [E] } },
+      },
+    });
+    const plain = world({ settings: { '.claude/settings.json': { ...HOOK, permissions: { deny: [D] } } } });
+    const { pin, read } = await both.files.read(subject());
+    expect(pin?.documents.map(document => document.permissions)).toEqual([{ deny: [D] }, { deny: [] }]);
+    expect(pin?.leftOut).toEqual({ exceptions: { count: 1, files: ['.claude/settings.local.json'] }, invalid: [] });
+    // What is shown and approved: the same as a repository that only has the hook (the rules are no entry).
+    expect(read.entries).toEqual((await plain.files.read(subject())).read.entries);
+    expect(read.digest).toBe((await plain.files.read(subject())).read.digest);
+    expect(JSON.stringify(read)).not.toContain('open.txt');
+  });
+
+  test('one file that denies and opens part of it keeps its exception: the pin is what live is', async () => {
+    const { files } = world({ settings: { '.claude/settings.json': { permissions: { deny: [D, E] } } } });
+    const { pin } = await files.read(subject());
+    expect(pin?.documents[0]?.permissions).toEqual({ deny: [D, E] });
+    expect(pin?.leftOut).toBeUndefined();
+  });
+
+  test('an odd value in the local file is left out, and the other file keeps its deny and its hook', async () => {
+    const { files } = world({
+      settings: {
+        '.claude/settings.json': { ...HOOK, permissions: { deny: [D] } },
+        '.claude/settings.local.json': { permissions: { deny: null }, model: 3, hooks: 'x' },
+      },
+    });
+    const { pin } = await files.read(subject());
+    expect(pin?.documents).toEqual([{ ...HOOK, permissions: { deny: [D] } }, { permissions: {} }]);
+  });
+
+  test('the start says what was left out in the log, with file names and a number and never a rule', async () => {
+    const { files, w } = world({
+      settings: {
+        '.claude/settings.json': { ...HOOK, permissions: { deny: [D] } },
+        '.claude/settings.local.json': { permissions: { deny: [E] } },
+      },
+    });
+    const first = await files.read(subject());
+    await files.approve(subject(), first.read.digest as string);
+    const pin = await files.gate(subject());
+    expect(pin?.leftOut?.exceptions.count).toBe(1);
+    expect(w.logged).toHaveLength(1);
+    expect(w.logged[0]).toContain(
+      '1 rule starting with ! (an exception to a deny or ask) in .claude/settings.local.json was left out',
+    );
+    expect(w.logged[0]).not.toContain('open.txt');
+  });
+
+  test('a broken value that was left out is said too, by file and field, even when no exception was', async () => {
+    const { files, w } = world({
+      settings: {
+        '.claude/settings.json': { ...HOOK, permissions: { deny: [D] } },
+        '.claude/settings.local.json': { hooks: 'x', permissions: { allow: ['Read(ok)'] } },
+      },
+    });
+    const first = await files.read(subject());
+    await files.approve(subject(), first.read.digest as string);
+    const pin = await files.gate(subject());
+    expect(pin?.leftOut?.invalid).toEqual([{ file: '.claude/settings.local.json', field: 'hooks' }]);
+    expect(w.logged).toHaveLength(1);
+    expect(w.logged[0]).toContain('The value of hooks in .claude/settings.local.json is not valid and was left out.');
+    expect(w.logged[0]).not.toContain('"x"');
+  });
+
+  test('the same files left out say it ONCE per ferret, however often it is started or tried again; other content or another ferret says it again', async () => {
+    const settings = {
+      '.claude/settings.json': { ...HOOK, permissions: { deny: [D] } },
+      '.claude/settings.local.json': { permissions: { deny: [E] } },
+    };
+    const { files, w } = world({ settings });
+    const first = await files.read(subject());
+    await files.approve(subject(), first.read.digest as string);
+    await files.gate(subject());
+    await files.gate(subject());
+    await files.gate(subject());
+    expect(w.logged).toHaveLength(1);
+    // Other content (two exceptions now) is said again, once.
+    w.files['.claude/settings.local.json'] = { permissions: { deny: [E, 'Read(!private/other.txt)'] } };
+    await files.gate(subject());
+    await files.gate(subject());
+    expect(w.logged).toHaveLength(2);
+    // Another ferret in the same files says its own.
+    await files.gate(subject({ id: 'ferret-9' }));
+    expect(w.logged).toHaveLength(3);
+    // Nothing left out any more: nothing is said, and the ferret's memory of the earlier content is dropped.
+    w.files['.claude/settings.local.json'] = { permissions: {} };
+    await files.gate(subject());
+    expect(w.logged).toHaveLength(3);
+  });
+
+  test('what the log remembers of ferrets is bounded: the oldest is forgotten and says its line once more', async () => {
+    const { files, w } = world({
+      settings: {
+        '.claude/settings.json': { ...HOOK, permissions: { deny: [D] } },
+        '.claude/settings.local.json': { permissions: { deny: [E] } },
+      },
+    });
+    const first = await files.read(subject());
+    await files.approve(subject(), first.read.digest as string);
+    await files.gate(subject({ id: 'ferret-0' }));
+    for (let at = 1; at <= 512; at += 1) await files.gate(subject({ id: `ferret-${at}` }));
+    expect(w.logged).toHaveLength(513);
+    // The 513th ferret pushed the first one out of memory; the last one is still remembered.
+    await files.gate(subject({ id: 'ferret-512' }));
+    expect(w.logged).toHaveLength(513);
+    await files.gate(subject({ id: 'ferret-0' }));
+    expect(w.logged).toHaveLength(514);
+  });
+
+  test('nothing left out: nothing logged', async () => {
+    const { files, w } = world({ settings: { '.claude/settings.json': { ...HOOK, permissions: { deny: [D] } } } });
+    const first = await files.read(subject());
+    await files.approve(subject(), first.read.digest as string);
+    await files.gate(subject());
+    expect(w.logged).toEqual([]);
+  });
+});
+
+describe('the launch part that says exceptions were left out', () => {
+  const pin = { documents: [], directories: ['/work/app'], content: false };
+
+  test('an instruction part follows the settings part: names and a number, never a rule; silent when nothing was left out', async () => {
+    const quiet = await new RepoFilesGate({ gate: async () => pin }).parts(sampleLaunchSpec('claude-code'));
+    expect(quiet.map(part => part.kind)).toEqual(['project-settings']);
+    const loud = await new RepoFilesGate({
+      gate: async () => ({
+        ...pin,
+        leftOut: { exceptions: { count: 2, files: ['.claude/settings.local.json'] }, invalid: [] },
+      }),
+    }).parts(sampleLaunchSpec('claude-code'));
+    expect(loud.map(part => part.kind)).toEqual(['project-settings', 'instruction']);
+    const text = (loud[1] as { text: string }).text;
+    expect(text).toContain('2 rules starting with !');
+    expect(text).toContain('.claude/settings.local.json');
+    expect(text).toContain('Everything those files deny or ask about stays denied or asked');
+  });
+
+  test('a value left out for its shape is said without the line about exceptions', async () => {
+    const loud = await new RepoFilesGate({
+      gate: async () => ({
+        ...pin,
+        leftOut: {
+          exceptions: { count: 0, files: [] },
+          invalid: [{ file: '.claude/settings.local.json', field: 'hooks' }],
+        },
+      }),
+    }).parts(sampleLaunchSpec('claude-code'));
+    const text = (loud[1] as { text: string }).text;
+    expect(text).toContain('The value of hooks in .claude/settings.local.json is not valid and was left out.');
+    expect(text).not.toContain('Everything those files deny');
+  });
+});
+
+describe('what a resume answered, as the loop reads it', () => {
+  const no = (code: string, reason: string) => ({ ok: false as const, error: { code, reason } });
+
+  test('every refusal Ferrets makes before a pane is "refused": a runtime not published yet, models not ready, auto launch unchecked', () => {
+    for (const reason of [
+      'no runtime claude-starter exists on this machine',
+      'runtime claude-starter was not started: its models are not ready yet, and without them it would ask for one your key may not have; try again in a moment',
+      'runtime claude-starter was not started: its auto launch could not be checked; try again',
+      'the harness auto launch could not be checked, so the ferret was not started',
+    ])
+      expect(resumeAnswerOf(no('refused', reason))).toBe('refused');
+  });
+
+  test('a start that got further, or another kind of failure, is "failed": never tried again by itself; ok is "started"', () => {
+    expect(resumeAnswerOf({ ok: true })).toBe('started');
+    for (const code of ['failed', 'folder', 'harness_unavailable', 'runner_unavailable', 'login_unavailable'])
+      expect(resumeAnswerOf(no(code, 'x'))).toBe('failed');
+  });
+});
+
+/**
+ * The approval starts a refused ferret by itself as soon as it can (the daemon was just restarted and is not ready yet).
+ * The pauses are 2, 5, 10, 20, 30, 30 … seconds up to 3 minutes: tries at 2, 7, 17, 37, 67, 97, 127, 157 and 180 s.
+ */
+describe('starting again by itself when the first try after an approval is refused', () => {
+  const OWED = 'Approved: the ferret starts again by itself.';
+
+  /** Refused, then approved while the daemon cannot start it yet: the approval stands and the row waits. */
+  async function approvedButNotStarted(over: { ask?: string } = {}) {
+    const w = world();
+    if (over.ask !== undefined) w.w.askId = () => over.ask;
+    await expect(w.files.gate(subject())).rejects.toBeInstanceOf(LaunchRefusal);
+    w.w.resumeOk = () => false;
+    const { read } = await w.files.read(subject());
+    expect((await w.files.approve(subject(), read.digest as string)).resumed).toBe(0);
+    expect(w.w.resumed).toEqual(['ferret-1']);
+    expect(Object.keys(w.w.state.waiting)).toEqual(['ferret-1']);
+    return { ...w, digest: read.digest as string };
+  }
+
+  test('the approval answers at once and says nothing about waiting', async () => {
+    const { w } = await approvedButNotStarted();
+    expect(w.sleeping()).toBe(1);
+    expect(w.logged).toEqual(['repo files: ferret-1 retrying']);
+  });
+
+  test('refused twice, then ok: it starts once on the third try, its ask closes, and nothing tries again', async () => {
+    const { w } = await approvedButNotStarted({ ask: 'ask_1' });
+    const answers = [false, true];
+    w.resumeOk = () => answers.shift() ?? true;
+    await w.advance(1_999);
+    expect(w.resumed).toHaveLength(1);
+    await w.advance(1);
+    expect(w.resumed).toHaveLength(2);
+    await w.advance(4_999);
+    expect(w.resumed).toHaveLength(2);
+    await w.advance(1);
+    expect(w.resumed).toEqual(['ferret-1', 'ferret-1', 'ferret-1']);
+    await w.advance(300_000);
+    expect(w.resumed).toHaveLength(3);
+    expect(w.state.waiting).toEqual({});
+    expect(w.closed).toEqual([['ask_1', OWED]]);
+    // Started on a later try is still the owner's yes: the ask says approved, never withdrawn.
+    expect(w.closedReasons).toEqual([['ask_1', 'approved']]);
+    // One trace per outcome, not one per try.
+    expect(w.logged).toEqual(['repo files: ferret-1 retrying', 'repo files: ferret-1 started']);
+    expect(w.sleeping()).toBe(0);
+  });
+
+  test('the pauses grow: 2, 5, 10, 20, 30, 30 … seconds', async () => {
+    const { w } = await approvedButNotStarted();
+    const counts: number[] = [];
+    let clock = 0;
+    for (const at of [
+      1_999, 2_000, 6_999, 7_000, 16_999, 17_000, 36_999, 37_000, 66_999, 67_000, 96_999, 97_000, 126_999, 127_000,
+    ]) {
+      await w.advance(at - clock);
+      clock = at;
+      counts.push(w.resumed.length);
+    }
+    expect(counts).toEqual([1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8]);
+  });
+
+  test('revoked meanwhile: it is never started, and its row keeps waiting for a new approval', async () => {
+    const { w } = await approvedButNotStarted({ ask: 'ask_1' });
+    w.state = { ...w.state, files: {} };
+    w.resumeOk = () => true;
+    await w.advance(60_000);
+    expect(w.resumed).toEqual(['ferret-1']);
+    expect(Object.keys(w.state.waiting)).toEqual(['ferret-1']);
+    expect(w.closed).toEqual([]);
+    expect(w.logged).toEqual(['repo files: ferret-1 retrying', 'repo files: ferret-1 revoked']);
+  });
+
+  test('the files changed meanwhile (another digest): it is never started with the old approval', async () => {
+    const { w } = await approvedButNotStarted();
+    const row = w.state.waiting['ferret-1']!;
+    w.state = { ...w.state, waiting: { 'ferret-1': { ...row, digest: 'd'.repeat(64) } } };
+    w.resumeOk = () => true;
+    await w.advance(60_000);
+    expect(w.resumed).toEqual(['ferret-1']);
+    expect(w.state.waiting['ferret-1']?.digest).toBe('d'.repeat(64));
+    expect(w.logged.at(-1)).toBe('repo files: ferret-1 changed-files');
+  });
+
+  test('stopped on purpose meanwhile: it is never started, and its row and ask go', async () => {
+    const { w } = await approvedButNotStarted({ ask: 'ask_1' });
+    w.status = { stopped: true, stoppedOnPurpose: true, refusedStart: false, mark: 'm2' };
+    w.resumeOk = () => true;
+    await w.advance(60_000);
+    expect(w.resumed).toEqual(['ferret-1']);
+    expect(w.state.waiting).toEqual({});
+    expect(w.closed).toEqual([['ask_1', 'Approved. Nothing waits for it any more.']]);
+    expect(w.logged.at(-1)).toBe('repo files: ferret-1 stopped');
+  });
+
+  for (const [what, state, word, rowStays] of [
+    ['skipped or said not needed on the agenda', 'closed', 'skipped', false],
+    ['put off with Later (it comes back with its button)', 'later', 'put-off', true],
+    ['unreadable (the agenda does not answer)', undefined, 'ask-unreadable', true],
+  ] as const)
+    test(`its ask ${what} meanwhile: it is never started${rowStays ? ', and its row stays for the button' : ''}`, async () => {
+      const { w } = await approvedButNotStarted({ ask: 'ask_1' });
+      w.askOpen = () => state;
+      w.resumeOk = () => true;
+      await w.advance(60_000);
+      expect(w.resumed).toEqual(['ferret-1']);
+      expect(Object.keys(w.state.waiting)).toEqual(rowStays ? ['ferret-1'] : []);
+      expect(w.logged.at(-1)).toBe(`repo files: ferret-1 ${word}`);
+      expect(w.sleeping()).toBe(0);
+    });
+
+  test('a ferret not known yet (status undefined: the records still load) is never "gone": it is tried again, then started once', async () => {
+    const { w } = await approvedButNotStarted({ ask: 'ask_1' });
+    const known = w.status;
+    w.status = undefined;
+    w.resumeOk = () => true;
+    await w.advance(2_000);
+    expect(w.resumed).toEqual(['ferret-1']);
+    expect(Object.keys(w.state.waiting)).toEqual(['ferret-1']);
+    expect(w.closed).toEqual([]);
+    await w.advance(5_000);
+    expect(w.resumed).toEqual(['ferret-1']);
+    w.status = known;
+    await w.advance(10_000);
+    expect(w.resumed).toEqual(['ferret-1', 'ferret-1']);
+    expect(w.state.waiting).toEqual({});
+    expect(w.logged).toEqual(['repo files: ferret-1 retrying', 'repo files: ferret-1 started']);
+  });
+
+  test('a ferret that stays unknown for 3 minutes: the row and its ask stay (gave up), nothing was withdrawn', async () => {
+    const { w } = await approvedButNotStarted({ ask: 'ask_1' });
+    w.status = undefined;
+    await w.advance(600_000);
+    expect(w.resumed).toEqual(['ferret-1']);
+    expect(Object.keys(w.state.waiting)).toEqual(['ferret-1']);
+    expect(w.closed).toEqual([]);
+    expect(w.logged).toEqual(['repo files: ferret-1 retrying', 'repo files: ferret-1 gave-up']);
+  });
+
+  test('its own start runs (a change says "starting") and then FAILS: the row, the ask and the button are still there', async () => {
+    const w = world();
+    w.w.askId = () => 'ask_1';
+    await expect(w.files.gate(subject())).rejects.toBeInstanceOf(LaunchRefusal);
+    const { read } = await w.files.read(subject());
+    w.deps.ferrets.resume = async id => {
+      w.w.resumed.push(id);
+      // The resume wrote 'starting' and the change fires while the start still runs.
+      w.w.status = { stopped: false, stoppedOnPurpose: false, refusedStart: false, mark: 'm2' };
+      await w.files.changed(id, 'state', false);
+      return 'failed';
+    };
+    expect((await w.files.approve(subject(), read.digest as string)).resumed).toBe(0);
+    expect(Object.keys(w.w.state.waiting)).toEqual(['ferret-1']);
+    expect(w.w.closed).toEqual([]);
+    expect(w.w.logged).toEqual(['repo files: ferret-1 needs-you']);
+  });
+
+  test('the wall clock jumps forward while the loop pauses (a laptop that slept): it gives up at once, nothing is tried', async () => {
+    const { w } = await approvedButNotStarted({ ask: 'ask_1' });
+    w.resumeOk = () => true;
+    w.jump(60 * 60_000);
+    await w.advance(2_000);
+    expect(w.resumed).toEqual(['ferret-1']);
+    expect(Object.keys(w.state.waiting)).toEqual(['ferret-1']);
+    expect(w.logged).toEqual(['repo files: ferret-1 retrying', 'repo files: ferret-1 gave-up']);
+    expect(w.sleeping()).toBe(0);
+  });
+
+  test('the wall clock is set back while the loop pauses: it gives up too', async () => {
+    const { w } = await approvedButNotStarted();
+    w.resumeOk = () => true;
+    w.jump(-60_000);
+    await w.advance(2_000);
+    expect(w.resumed).toEqual(['ferret-1']);
+    expect(w.logged.at(-1)).toBe('repo files: ferret-1 gave-up');
+  });
+
+  test('just inside 5 minutes by the wall clock it still tries', async () => {
+    const { w } = await approvedButNotStarted();
+    w.resumeOk = () => true;
+    w.jump(5 * 60_000 - 2_000);
+    await w.advance(2_000);
+    expect(w.resumed).toEqual(['ferret-1', 'ferret-1']);
+  });
+
+  test('the daemon stopping between two rows: the second is not started', async () => {
+    const w = world();
+    await expect(w.files.gate(subject())).rejects.toBeInstanceOf(LaunchRefusal);
+    await expect(w.files.gate(subject({ id: 'ferret-2' }))).rejects.toBeInstanceOf(LaunchRefusal);
+    w.w.resumeOk = () => false;
+    const { read } = await w.files.read(subject());
+    await w.files.approve(subject(), read.digest as string);
+    expect(w.w.resumed.sort()).toEqual(['ferret-1', 'ferret-2']);
+    w.deps.ferrets.resume = async id => {
+      w.w.resumed.push(id);
+      w.w.stopping = true;
+      return 'refused';
+    };
+    await w.w.advance(2_000);
+    expect(w.w.resumed).toHaveLength(3);
+    expect(Object.keys(w.w.state.waiting).sort()).toEqual(['ferret-1', 'ferret-2']);
+  });
+
+  test('an approval while the daemon stops starts nobody, and the rows stay', async () => {
+    const w = world();
+    await expect(w.files.gate(subject())).rejects.toBeInstanceOf(LaunchRefusal);
+    const { read } = await w.files.read(subject());
+    w.w.stopping = true;
+    expect((await w.files.approve(subject(), read.digest as string)).resumed).toBe(0);
+    expect(w.w.resumed).toEqual([]);
+    expect(Object.keys(w.w.state.waiting)).toEqual(['ferret-1']);
+  });
+
+  test('rows armed right after the loop ended get a loop of their own', async () => {
+    const { w, files, digest } = await approvedButNotStarted({ ask: 'ask_1' });
+    await w.advance(600_000);
+    expect(w.logged.at(-1)).toBe('repo files: ferret-1 gave-up');
+    expect(w.sleeping()).toBe(0);
+    // The person presses again: refused again, and a new loop waits.
+    expect((await files.approve(subject(), digest)).resumed).toBe(0);
+    expect(w.sleeping()).toBe(1);
+    w.resumeOk = () => true;
+    await w.advance(2_000);
+    expect(w.state.waiting).toEqual({});
+    expect(w.logged.at(-1)).toBe('repo files: ferret-1 started');
+  });
+
+  test('started by hand meanwhile: it is not started again, and its row goes', async () => {
+    const { w } = await approvedButNotStarted({ ask: 'ask_1' });
+    w.status = { stopped: false, stoppedOnPurpose: false, refusedStart: false, mark: 'm2' };
+    w.resumeOk = () => true;
+    await w.advance(60_000);
+    expect(w.resumed).toEqual(['ferret-1']);
+    expect(w.state.waiting).toEqual({});
+    expect(w.logged.at(-1)).toBe('repo files: ferret-1 running');
+  });
+
+  test('started by hand and ended again meanwhile (its last end is no longer the refused start): not started again, row goes', async () => {
+    const { w } = await approvedButNotStarted({ ask: 'ask_1' });
+    w.status = { stopped: true, stoppedOnPurpose: false, refusedStart: false, mark: 'm2' };
+    w.resumeOk = () => true;
+    await w.advance(60_000);
+    expect(w.resumed).toEqual(['ferret-1']);
+    expect(w.state.waiting).toEqual({});
+    expect(w.logged.at(-1)).toBe('repo files: ferret-1 moved-on');
+  });
+
+  test('anything written to the ferret since the last refused try (a launch by hand that failed): not started again', async () => {
+    const { w } = await approvedButNotStarted();
+    w.status = { stopped: true, stoppedOnPurpose: false, refusedStart: true, mark: 'm2' };
+    w.resumeOk = () => true;
+    await w.advance(60_000);
+    expect(w.resumed).toEqual(['ferret-1']);
+    expect(w.logged.at(-1)).toBe('repo files: ferret-1 moved-on');
+  });
+
+  test('the daemon died after the start and before the row went: the ferret worked and ended, so a boot does not start it again', async () => {
+    const before = await approvedButNotStarted();
+    const after = world();
+    after.w.state = before.w.state;
+    after.w.status = { stopped: true, stoppedOnPurpose: false, refusedStart: false, mark: 'm9' };
+    await after.files.boot();
+    await after.w.advance(60_000);
+    expect(after.w.resumed).toEqual([]);
+    expect(after.w.state.waiting).toEqual({});
+    expect(after.w.logged.at(-1)).toBe('repo files: ferret-1 moved-on');
+  });
+
+  test('a refusal that wrote something (it got as far as a pane) is never tried again by itself', async () => {
+    const w = world();
+    await expect(w.files.gate(subject())).rejects.toBeInstanceOf(LaunchRefusal);
+    w.w.resumeOk = () => false;
+    const { read } = await w.files.read(subject());
+    // The refused start moved the ferret's state time on: something was written.
+    w.deps.ferrets.resume = async id => {
+      w.w.resumed.push(id);
+      w.w.status = { stopped: true, stoppedOnPurpose: false, refusedStart: true, mark: 'm2' };
+      return 'refused';
+    };
+    await w.files.approve(subject(), read.digest as string);
+    await w.w.advance(300_000);
+    expect(w.w.resumed).toEqual(['ferret-1']);
+    expect(Object.keys(w.w.state.waiting)).toEqual(['ferret-1']);
+    expect(w.w.sleeping()).toBe(0);
+    expect(w.w.logged).toEqual(['repo files: ferret-1 needs-you']);
+  });
+
+  test('any other answer than "refused" (the start failed) or a throw is never tried again by itself, and its words are never logged', async () => {
+    for (const answer of ['failed', 'throw'] as const) {
+      const w = world();
+      await expect(w.files.gate(subject())).rejects.toBeInstanceOf(LaunchRefusal);
+      const { read } = await w.files.read(subject());
+      w.deps.ferrets.resume = async id => {
+        w.w.resumed.push(id);
+        if (answer === 'throw') throw new Error('no runtime x exists at /home/owner');
+        return 'failed';
+      };
+      await w.files.approve(subject(), read.digest as string);
+      await w.w.advance(300_000);
+      expect(w.w.resumed).toEqual(['ferret-1']);
+      expect(w.w.logged).toEqual(['repo files: ferret-1 needs-you']);
+      expect(w.w.logged.join('')).not.toContain('/home/owner');
+    }
+  });
+
+  test('after 3 minutes it stops trying: the row still waits, the ask stays open, and the log says so once', async () => {
+    const { w } = await approvedButNotStarted({ ask: 'ask_1' });
+    await w.advance(179_999);
+    // The first try, then at 2, 7, 17, 37, 67, 97, 127 and 157 seconds.
+    expect(w.resumed).toHaveLength(9);
+    await w.advance(1);
+    expect(w.resumed).toHaveLength(10);
+    await w.advance(600_000);
+    expect(w.resumed).toHaveLength(10);
+    expect(Object.keys(w.state.waiting)).toEqual(['ferret-1']);
+    expect(w.closed).toEqual([]);
+    expect(w.logged).toEqual(['repo files: ferret-1 retrying', 'repo files: ferret-1 gave-up']);
+    expect(w.sleeping()).toBe(0);
+  });
+
+  test('two approvals of the same digest at once: each waiting ferret starts once, and one loop serves both', async () => {
+    const w = world();
+    await expect(w.files.gate(subject())).rejects.toBeInstanceOf(LaunchRefusal);
+    await expect(w.files.gate(subject({ id: 'ferret-2' }))).rejects.toBeInstanceOf(LaunchRefusal);
+    w.w.resumeOk = () => false;
+    const { read } = await w.files.read(subject());
+    const both = await Promise.all([
+      w.files.approve(subject(), read.digest as string),
+      w.files.approve(subject(), read.digest as string),
+    ]);
+    expect(both.map(done => done.resumed)).toEqual([0, 0]);
+    expect(w.w.resumed.sort()).toEqual(['ferret-1', 'ferret-2']);
+    expect(w.w.sleeping()).toBe(1);
+    w.w.resumeOk = () => true;
+    await w.w.advance(2_000);
+    expect(w.w.resumed.sort()).toEqual(['ferret-1', 'ferret-1', 'ferret-2', 'ferret-2']);
+    expect(w.w.state.waiting).toEqual({});
+    await w.w.advance(60_000);
+    expect(w.w.resumed).toHaveLength(4);
+  });
+
+  test('a person pressing Approve again while the loop waits starts it at once, and the loop then has nothing to try', async () => {
+    const { w, files, digest } = await approvedButNotStarted({ ask: 'ask_1' });
+    w.resumeOk = () => true;
+    expect((await files.approve(subject(), digest)).resumed).toBe(1);
+    await w.advance(60_000);
+    expect(w.resumed).toEqual(['ferret-1', 'ferret-1']);
+    expect(w.sleeping()).toBe(0);
+    expect(w.logged).toEqual(['repo files: ferret-1 retrying', 'repo files: ferret-1 started']);
+    expect(w.closed).toEqual([['ask_1', OWED]]);
+  });
+
+  test('a try that breaks (the state cannot be read) ends that ferret’s tries, said once, and the row stays', async () => {
+    const { w, deps } = await approvedButNotStarted();
+    let broken = false;
+    const read = deps.state.read;
+    deps.state.read = async () => (broken ? Promise.reject(new Error('disk')) : await read());
+    broken = true;
+    await w.advance(60_000);
+    expect(w.resumed).toEqual(['ferret-1']);
+    expect(w.logged).toEqual(['repo files: ferret-1 retrying', 'repo files: ferret-1 needs-you']);
+    broken = false;
+    expect(Object.keys(w.state.waiting)).toEqual(['ferret-1']);
+  });
+
+  test('an approved row whose ferret then starts some other way is withdrawn by its change, with its ask', async () => {
+    const { w, files } = await approvedButNotStarted({ ask: 'ask_1' });
+    w.resumeAnswer = () => 'failed';
+    await w.advance(2_000);
+    expect(Object.keys(w.state.waiting)).toEqual(['ferret-1']);
+    w.status = { stopped: false, stoppedOnPurpose: false, refusedStart: false, mark: 'm2' };
+    await files.changed('ferret-1', 'started', false);
+    expect(w.state.waiting).toEqual({});
+    expect(w.closed).toEqual([['ask_1', 'Approved. Nothing waits for it any more.']]);
+    // The approval stands: the owner's yes to these files is what the ask was for.
+    expect(w.closedReasons).toEqual([['ask_1', 'approved']]);
+  });
+
+  test('one ferret approved, refused, then stopped by hand: its ask closes as approved (the yes worked)', async () => {
+    const { w, files } = await approvedButNotStarted({ ask: 'ask_1' });
+    w.status = { stopped: true, stoppedOnPurpose: true, refusedStart: false, mark: 'm2' };
+    await files.changed('ferret-1', 'stopped', false);
+    expect(w.state.waiting).toEqual({});
+    expect(w.closedReasons).toEqual([['ask_1', 'approved']]);
+  });
+
+  test('two ferrets wait on ONE ask: the first starts on the yes, the second is then stopped by hand: the ask closes as approved', async () => {
+    const w = world();
+    w.w.askId = () => 'ask_shared';
+    await expect(w.files.gate(subject())).rejects.toBeInstanceOf(LaunchRefusal);
+    await expect(w.files.gate(subject({ id: 'ferret-2' }))).rejects.toBeInstanceOf(LaunchRefusal);
+    w.w.resumeAnswer = id => (id === 'ferret-1' ? 'started' : 'refused');
+    const { read } = await w.files.read(subject());
+    expect((await w.files.approve(subject(), read.digest as string)).resumed).toBe(1);
+    // The ask stays open while the second still waits.
+    expect(w.w.closedReasons).toEqual([]);
+    w.w.status = { stopped: true, stoppedOnPurpose: true, refusedStart: false, mark: 'm2' };
+    await w.files.changed('ferret-2', 'stopped', false);
+    expect(w.w.state.waiting).toEqual({});
+    expect(w.w.closedReasons).toEqual([['ask_shared', 'approved']]);
+  });
+
+  test('a ferret stopped by hand with NO approval ever given, or after the approval was revoked: the ask is withdrawn', async () => {
+    const never = world();
+    await expect(never.files.gate(subject())).rejects.toBeInstanceOf(LaunchRefusal);
+    never.w.status = { stopped: true, stoppedOnPurpose: true, refusedStart: false, mark: 'm2' };
+    await never.files.changed('ferret-1', 'stopped', false);
+    expect(never.w.closedReasons).toEqual([['ask-of-ferret-1', 'withdrawn']]);
+
+    const { w, files } = await approvedButNotStarted({ ask: 'ask_1' });
+    w.state = { ...w.state, files: {} };
+    w.status = { stopped: true, stoppedOnPurpose: true, refusedStart: false, mark: 'm2' };
+    await files.changed('ferret-1', 'stopped', false);
+    expect(w.closedReasons).toEqual([['ask_1', 'withdrawn']]);
+  });
+
+  test('a daemon that stops while the loop pauses ends the loop at once, without the time passing', async () => {
+    const { w } = await approvedButNotStarted();
+    w.resumeOk = () => true;
+    w.stopNow();
+    await w.advance(0);
+    expect(w.sleeping()).toBe(0);
+    expect(w.resumed).toEqual(['ferret-1']);
+    expect(w.logged).toEqual(['repo files: ferret-1 retrying']);
+    expect(Object.keys(w.state.waiting)).toEqual(['ferret-1']);
+  });
+
+  test('two ferrets waiting on ONE approval: both refused, then both started by the loop, once each', async () => {
+    const w = world();
+    await expect(w.files.gate(subject())).rejects.toBeInstanceOf(LaunchRefusal);
+    await expect(w.files.gate(subject({ id: 'ferret-2' }))).rejects.toBeInstanceOf(LaunchRefusal);
+    w.w.askId = () => 'ask_shared';
+    w.w.resumeOk = () => false;
+    const { read } = await w.files.read(subject());
+    expect((await w.files.approve(subject(), read.digest as string)).resumed).toBe(0);
+    expect(w.w.resumed.sort()).toEqual(['ferret-1', 'ferret-2']);
+    w.w.resumeOk = () => true;
+    await w.w.advance(2_000);
+    await w.w.advance(600_000);
+    expect(w.w.resumed.sort()).toEqual(['ferret-1', 'ferret-1', 'ferret-2', 'ferret-2']);
+    expect(w.w.state.waiting).toEqual({});
+    expect(w.w.logged.filter(line => line.endsWith('started')).sort()).toEqual([
+      'repo files: ferret-1 started',
+      'repo files: ferret-2 started',
+    ]);
+  });
+
+  test('a refused try, a start by hand (its change withdraws the row), then a refusal for NEW files: the approval starts it, once', async () => {
+    const { w, files } = await approvedButNotStarted({ ask: 'ask_1' });
+    // The person presses Resume by hand: it runs, and its change withdraws the row.
+    w.status = { stopped: false, stoppedOnPurpose: false, refusedStart: false, mark: 'm2' };
+    await files.changed('ferret-1', 'state', false);
+    expect(w.state.waiting).toEqual({});
+    // Later in the same daemon run it is refused for other files, and the person approves those.
+    w.status = { stopped: true, stoppedOnPurpose: false, refusedStart: true, mark: 'm3' };
+    w.files['.claude/settings.json'] = { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo other' }] }] } };
+    await expect(files.gate(subject())).rejects.toBeInstanceOf(LaunchRefusal);
+    w.resumeOk = () => true;
+    const { read } = await files.read(subject());
+    expect((await files.approve(subject(), read.digest as string)).resumed).toBe(1);
+    expect(w.logged.at(-1)).toBe('repo files: ferret-1 started');
+  });
+
+  test('a write that fails for one claimed row ends only that row’s try: the others still start, and a second press starts the first', async () => {
+    const w = world();
+    await expect(w.files.gate(subject())).rejects.toBeInstanceOf(LaunchRefusal);
+    await expect(w.files.gate(subject({ id: 'ferret-2' }))).rejects.toBeInstanceOf(LaunchRefusal);
+    const { read } = await w.files.read(subject());
+    const update = w.deps.state.update;
+    let failNext = false;
+    let failed = false;
+    w.deps.state.update = async change => {
+      if (failNext) {
+        failNext = false;
+        throw new Error('disk');
+      }
+      return await update(change);
+    };
+    w.deps.ferrets.resume = async id => {
+      w.w.resumed.push(id);
+      // The start worked; the write that removes its row fails.
+      failNext = id === 'ferret-1' && !failed;
+      failed ||= failNext;
+      return 'started';
+    };
+    const first = await w.files.approve(subject(), read.digest as string);
+    expect(first.resumed).toBe(1);
+    expect(Object.keys(w.w.state.waiting)).toEqual(['ferret-1']);
+    expect(w.w.logged).toEqual(['repo files: ferret-1 needs-you', 'repo files: ferret-2 started']);
+    // Neither row stayed in flight: the button finds the first one again.
+    const second = await w.files.approve(subject(), read.digest as string);
+    expect(second.resumed).toBe(1);
+    expect(w.w.state.waiting).toEqual({});
+  });
+
+  test('the daemon stopping ends the loop: nothing more is tried, and the row waits', async () => {
+    const { w } = await approvedButNotStarted();
+    w.stopping = true;
+    w.resumeOk = () => true;
+    await w.advance(60_000);
+    expect(w.resumed).toEqual(['ferret-1']);
+    expect(w.sleeping()).toBe(0);
+    expect(Object.keys(w.state.waiting)).toEqual(['ferret-1']);
+  });
+
+  test('the daemon dying between the claim and the start does not lose the row', async () => {
+    const w = world();
+    await expect(w.files.gate(subject())).rejects.toBeInstanceOf(LaunchRefusal);
+    const { read } = await w.files.read(subject());
+    const hung = new RepoFiles({
+      ...w.deps,
+      ferrets: { ...w.deps.ferrets, resume: () => new Promise<'started'>(() => {}) },
+    });
+    void hung.approve(subject(), read.digest as string);
+    await w.w.advance(0);
+    expect(Object.keys(w.w.state.waiting)).toEqual(['ferret-1']);
+  });
+
+  test('a boot finds a row approved a moment ago and never started, and starts it', async () => {
+    const before = await approvedButNotStarted({ ask: 'ask_1' });
+    // The daemon restarted: the same stored rows and files, a new service, no loop running.
+    const after = world();
+    after.w.state = before.w.state;
+    await after.files.boot();
+    await after.w.advance(2_000);
+    expect(after.w.resumed).toEqual(['ferret-1']);
+    expect(after.w.state.waiting).toEqual({});
+    expect(after.w.closed).toEqual([['ask_1', OWED]]);
+    expect(after.w.logged).toEqual(['repo files: ferret-1 retrying', 'repo files: ferret-1 started']);
+  });
+
+  test('a boot leaves a row approved more than 15 minutes ago for the button: nothing wakes by itself days later', async () => {
+    const before = await approvedButNotStarted({ ask: 'ask_1' });
+    const after = world();
+    const [key, approvals] = Object.entries(before.w.state.files)[0]!;
+    after.w.state = {
+      ...before.w.state,
+      // The world's clock reads 2026-12-18T00:00:00Z.
+      files: { [key]: approvals.map(held => ({ ...held, at: '2026-12-17T23:44:59.000Z' })) },
+    };
+    await after.files.boot();
+    await after.w.advance(600_000);
+    expect(after.w.resumed).toEqual([]);
+    expect(Object.keys(after.w.state.waiting)).toEqual(['ferret-1']);
+    expect(after.w.closed).toEqual([]);
+    expect(after.w.logged).toEqual(['repo files: ferret-1 too-old']);
+    // Just inside the 15 minutes it does start.
+    const inside = world();
+    inside.w.state = {
+      ...before.w.state,
+      files: { [key]: approvals.map(held => ({ ...held, at: '2026-12-17T23:45:00.000Z' })) },
+    };
+    await inside.files.boot();
+    await inside.w.advance(2_000);
+    expect(inside.w.resumed).toEqual(['ferret-1']);
+  });
+
+  test('a boot leaves a row whose approval is dated in the future (the clock went back) or unreadable: only 0 to 15 minutes starts', async () => {
+    const before = await approvedButNotStarted({ ask: 'ask_1' });
+    const [key, approvals] = Object.entries(before.w.state.files)[0]!;
+    for (const at of ['2026-12-18T00:00:01.000Z', 'not a date']) {
+      const after = world();
+      after.w.state = {
+        ...before.w.state,
+        files: { [key]: approvals.map(held => ({ ...held, at })) },
+      };
+      await after.files.boot();
+      await after.w.advance(600_000);
+      expect(after.w.resumed).toEqual([]);
+      expect(Object.keys(after.w.state.waiting)).toEqual(['ferret-1']);
+      expect(after.w.logged).toEqual(['repo files: ferret-1 too-old']);
+    }
+  });
+
+  test('a boot leaves a row that was never approved alone, and starts no loop for it', async () => {
+    const { files, w } = world();
+    await expect(files.gate(subject())).rejects.toBeInstanceOf(LaunchRefusal);
+    await files.boot();
+    await w.advance(60_000);
+    expect(w.resumed).toEqual([]);
+    expect(w.sleeping()).toBe(0);
+    expect(Object.keys(w.state.waiting)).toEqual(['ferret-1']);
+    expect(w.logged).toEqual([]);
   });
 });

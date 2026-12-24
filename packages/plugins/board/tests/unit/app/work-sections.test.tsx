@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { ROUNDS_STOPS } from '../../../contract/index.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
 import type { BoardPort } from '../../../app/lib/board-client.ts';
@@ -112,6 +113,16 @@ describe('a Work task’s detail', () => {
 });
 
 describe('the owner’s yes on a spec', () => {
+  it('says beside the button, for a make task only, that rounds have no money limit yet (the agenda ask says the same words)', async () => {
+    const make = await open(specTask());
+    expect(make.querySelector('.fy-work-approve__note')?.textContent).toBe(ROUNDS_STOPS);
+    expect(make.querySelector('.fy-work-approve')?.textContent).toContain('Approve version');
+    await view?.unmount();
+    const other = await open(specTask({}, { kind: 'find-out' }));
+    expect(approveButtons(other)).toHaveLength(1);
+    expect(other.querySelector('.fy-work-approve__note')).toBeNull();
+  });
+
   it('is offered from the daemon’s answer, and posts that version', async () => {
     const seen: (number | undefined)[] = [];
     const root = await open(specTask(), {

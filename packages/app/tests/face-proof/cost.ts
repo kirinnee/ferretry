@@ -1,0 +1,360 @@
+/**
+ * WHAT A DRAWING COSTS THE APP: one kind of thing at a time, more and more of it. In Safari the sealed frame shares its process with
+ * the app, so a drawing can hold the app although the face's code is in a Worker.
+ *
+ *   bun cost.ts <chrome|firefox|safari>          with the budget: everything it lets through must hold the app less than a second
+ *   bun cost.ts <chrome|firefox|safari> --free   without it: the numbers `weight.ts` is made of
+ */
+import { readFile } from 'node:fs/promises';
+import { deflateSync } from 'node:zlib';
+import type { BunPlugin } from 'bun';
+import { buildFaceFrame } from '../../scripts/build-face-shell.ts';
+import { startChrome, startFirefox, startSafari } from './drivers.ts';
+
+const FULL = 'position:absolute;inset:0;';
+const layers = (n: number, inner = 'x'): string => `<div class="a">${inner}</div>`.repeat(n);
+const css =
+  (rule: string): ((n: number) => [string, string]) =>
+  n => [layers(n), `.a{${FULL}${rule}}`];
+
+/** A black picture of many pixels in few bytes. */
+const blankPicture = (side: number): string => {
+  const chunk = (name: string, data: Uint8Array): Buffer => {
+    const body = Buffer.concat([Buffer.from(name), data]);
+    const ends = Buffer.alloc(8);
+    ends.writeUInt32BE(data.length, 0);
+    ends.writeUInt32BE(Bun.hash.crc32(body), 4);
+    return Buffer.concat([ends.subarray(0, 4), body, ends.subarray(4)]);
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(side, 0);
+  head.writeUInt32BE(side, 4);
+  // One bit for each pixel, shades of grey.
+  head[8] = 1;
+  const rows = Buffer.alloc((Math.ceil(side / 8) + 1) * side);
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', head),
+    chunk('IDAT', deflateSync(rows, { level: 9 })),
+    chunk('IEND', new Uint8Array()),
+  ]).toString('base64');
+};
+
+/** Every one covers the whole window, the worst a face can do with it. */
+const KINDS: Readonly<Record<string, (n: number) => [string, string]>> = {
+  'plain colour': css('background:#8882'),
+  'words only': n => [`<p>${'<span>words </span>'.repeat(n)}</p>`, ''],
+  gradient: css('background:conic-gradient(#f002,#00f2)'),
+  opacity: css('background:#888;opacity:.1'),
+  'box-shadow 40px': css('box-shadow:0 0 40px red;margin:50px'),
+  'box-shadow 40px, 60 x 30': n => [layers(n), '.a{float:left;width:60px;height:30px;box-shadow:0 0 40px red}'],
+  'text-shadow 20px': n => [layers(n, 'many words stand here '.repeat(4)), '.a{text-shadow:0 0 20px red,0 0 9px blue}'],
+  'blur 4px': css('background:#8882;filter:blur(4px)'),
+  'blur 40px': css('background:#8882;filter:blur(40px)'),
+  'blur 8px, 60 x 30': n => [layers(n), '.a{float:left;width:60px;height:30px;background:red;filter:blur(8px)}'],
+  'drop-shadow 20px': css('background:#8882;filter:drop-shadow(0 0 20px red)'),
+  'colour filter': css('background:#8882;filter:hue-rotate(40deg) saturate(2)'),
+  'backdrop blur 8px': css('background:#8882;backdrop-filter:blur(8px)'),
+  blend: css('background:#8882;mix-blend-mode:difference'),
+  mask: css('background:#8882;mask-image:linear-gradient(#000,#0000)'),
+  'clip-path': css('background:#8882;clip-path:polygon(0 0,90% 9%,50% 99%)'),
+  'svg masks': n => [
+    `<svg style="${FULL}" width="1280" height="800"><defs><mask id="m"><circle cx="400" cy="400" r="400" fill="white"/></mask></defs>${'<rect width="1280" height="800" fill="#8882" mask="url(#m)"/>'.repeat(n)}</svg>`,
+    '',
+  ],
+  'svg clips in clips': n => [
+    `<svg style="${FULL}" width="1280" height="800"><defs><clipPath id="c"><circle cx="400" cy="400" r="400"/></clipPath></defs>${('<g clip-path="url(#c)">'.repeat(60) + '<rect width="1280" height="800" fill="#8882"/>' + '</g>'.repeat(60)).repeat(Math.ceil(n / 60))}</svg>`,
+    '',
+  ],
+  'long svg paths': n => [
+    `<svg style="${FULL}" width="1280" height="800">${`<path stroke="red" fill="none" d="M0 0${' l90 70 l-80 9'.repeat(10)}"/>`.repeat(n)}</svg>`,
+    '',
+  ],
+  'will-change': css('background:#8882;will-change:transform'),
+  '3d layers': css('background:#8882;transform:translateZ(1px) rotateY(9deg)'),
+  '20,000 px wide and high': css('width:20000px;height:20000px;background:conic-gradient(#f002,#00f2)'),
+  '20,000 px, blurred': css('width:20000px;height:20000px;background:#8882;filter:blur(8px)'),
+  'keyframes on transform': css(
+    'background:#8882;animation:k 1s infinite alternate}@keyframes k{to{transform:translate(90px)}',
+  ),
+  'keyframes on layout': n => [
+    `<p>${layers(n)}</p>`,
+    '.a{float:left;width:20px;animation:k 1s infinite alternate}@keyframes k{to{width:90px;padding:9px}}',
+  ],
+  'keyframes on box-shadow': css(
+    'margin:50px;animation:k 1s infinite alternate}@keyframes k{to{box-shadow:0 0 40px red}',
+  ),
+  'flex in flex': n => [
+    `<div>${('<div class="a">'.repeat(60) + 'x' + '</div>'.repeat(60)).repeat(Math.ceil(n / 60))}</div>`,
+    '.a{display:flex;flex-wrap:wrap;flex:1 1 auto;padding:1px}',
+  ],
+  'grid in grid': n => [
+    `<div>${('<div class="a">'.repeat(60) + 'x' + '</div>'.repeat(60)).repeat(Math.ceil(n / 60))}</div>`,
+    '.a{display:grid;grid-template-columns:repeat(auto-fit,minmax(min-content,1fr));padding:1px}',
+  ],
+  'inline blocks in one another': n => [
+    `<div>${('<div class="a">'.repeat(60) + 'x' + '</div>'.repeat(60)).repeat(Math.ceil(n / 60))}</div>`,
+    '.a{display:inline-block;width:fit-content;padding:1px}',
+  ],
+  'five grids in one another': n => [
+    `<div>${('<div class="a">'.repeat(5) + 'x' + '</div>'.repeat(5)).repeat(Math.ceil(n / 5))}</div>`,
+    '.a{display:grid;grid-template-columns:repeat(auto-fit,minmax(min-content,1fr));padding:1px}',
+  ],
+  'five tables in one another': n => [
+    `<div>${('<table><tr><td>'.repeat(5) + 'x' + '</td></tr></table>'.repeat(5)).repeat(Math.ceil(n / 15))}</div>`,
+    '',
+  ],
+  'twenty flex boxes in one another': n => [
+    `<div>${('<div class="a">'.repeat(20) + 'x' + '</div>'.repeat(20)).repeat(Math.ceil(n / 20))}</div>`,
+    '.a{display:flex;flex-wrap:wrap;flex:1 1 auto;padding:1px}',
+  ],
+  'gradients in one element': n => [
+    '<div class="a"></div>',
+    `.a{${FULL}background-image:${Array(n).fill('linear-gradient(#f002,#00f2)').join(',')}}`,
+  ],
+  'shadows on one element': n => [
+    '<div class="a"></div>',
+    `.a{${FULL}margin:50px;box-shadow:${Array(n).fill('0 0 40px red').join(',')}}`,
+  ],
+  'before and after': n => [
+    layers(n),
+    `.a::before,.a::after{content:'';${FULL}background:conic-gradient(#f002,#00f2);opacity:.5}`,
+  ],
+  'words from a rule': n => [layers(n), `.a::before{content:'${'many words '.repeat(900)}'}`],
+  'small dashes': n => [
+    `<svg style="${FULL}" viewBox="0 0 1280 800">${'<path stroke="red" fill="none" stroke-dasharray=".02" d="M0 0L1280 800L0 800L1280 0"/>'.repeat(n)}</svg>`,
+    '',
+  ],
+  'a mask of many shapes': n => [
+    `<svg style="${FULL}" viewBox="0 0 1280 800"><mask id="m">${'<circle cx="400" cy="400" r="400" fill="white"/>'.repeat(100)}</mask>${'<rect width="1280" height="800" fill="red" mask="url(#m)"/>'.repeat(n)}</svg>`,
+    '',
+  ],
+  'large letters': n => [layers(n, 'WM'), `.a{${FULL}font-size:900px;color:#8882}`],
+  'a group far wider than its box': n => [
+    layers(n, '<p></p>'),
+    '.a{position:absolute;width:1px;height:1px;filter:blur(20px)}p{width:1280px;height:800px;background:#8882}',
+  ],
+  'small, then scaled up': n => [
+    layers(n),
+    '.a{position:absolute;width:9px;height:9px;background:red;transform:scale(150);filter:blur(1px)}',
+  ],
+  'grows by an overshoot': n => [
+    layers(n),
+    '.a{position:absolute;width:1px;height:1px;background:conic-gradient(red,blue);animation:k 2s infinite cubic-bezier(.3,900,.6,-900)}@keyframes k{to{width:2px;height:2px}}',
+  ],
+  'grows after a while': n => [
+    layers(n),
+    '.a{position:absolute;width:1px;height:1px;background:conic-gradient(red,blue);animation:k 1s 1s infinite}@keyframes k{50%{width:1280px;height:800px}}',
+  ],
+  'a blur scaled by zoom': n => [
+    layers(n),
+    '.a{position:absolute;width:9px;height:9px;background:red;zoom:150;filter:blur(1px)}',
+  ],
+  'a shadow scaled up': n => [
+    layers(n),
+    '.a{position:absolute;width:9px;height:9px;transform:scale(99);box-shadow:0 0 9px red}',
+  ],
+  'letters with a shadow, scaled up': n => [
+    layers(n, 'WM'),
+    '.a{position:absolute;width:9px;height:9px;transform:scale(99);text-shadow:0 0 9px red}',
+  ],
+  'a gradient scaled up': n => [
+    layers(n),
+    '.a{position:absolute;width:9px;height:9px;transform:scale(999);background:conic-gradient(#f002,#00f2)}',
+  ],
+  'a blur in a scaled drawing': n => [
+    `<svg style="${FULL}" viewBox="0 0 9 6">${'<g class="a"><circle cx="4" cy="3" r="2" fill="#8882"/></g>'.repeat(n)}</svg>`,
+    '.a{filter:blur(1px)}',
+  ],
+  'a blur scaled in a box without a size': n => [
+    layers(n, '<p></p>'),
+    '.a{position:absolute;width:0;height:0;transform:scale(150);filter:blur(1px)}p{width:9px;height:9px;background:red}',
+  ],
+  'dotted borders': css('border:1px dotted red;border-radius:40px'),
+  'tiles of one pixel': css('background:conic-gradient(#f002,#00f2) 0 0/1px 1px'),
+  'stripes thinner than a pixel': css('background:repeating-radial-gradient(#f002 0,#00f2 .01px,#0f02 .02px)'),
+  'many colours in one gradient': n => [
+    '<div class="a"></div>',
+    `.a{${FULL}background:conic-gradient(${Array(Math.min(n * 4, 15_000))
+      .fill('red,blue')
+      .join(',')})}`,
+  ],
+  'wavy lines under words': n => [
+    `<p>${'<span>words </span>'.repeat(n)}</p>`,
+    'span{text-decoration:underline wavy red}',
+  ],
+  'balanced words': n => [`<p class="a">${'many words '.repeat(n * 4)}</p>`, '.a{text-wrap:balance}'],
+  'pretty words': n => [`<p class="a">${'many words '.repeat(n * 4)}</p>`, '.a{text-wrap:pretty}'],
+  'floats of all sizes': n => [
+    Array.from(
+      { length: n },
+      (_, i) => `<div class="a" style="width:${1 + ((i * 37) % 300)}px;height:${1 + ((i * 53) % 90)}px"></div>`,
+    ).join(''),
+    '.a{float:left}.a:nth-child(3n){float:right}',
+  ],
+  'grids with many columns': n => [
+    layers(n),
+    '.a{display:grid;width:20000px;grid-template:repeat(200,1px)/repeat(auto-fill,1px)}',
+  ],
+  'wide cells': n => [`<table>${'<tr><td colspan="99" rowspan="99">x</td><td>y</td></tr>'.repeat(n / 2)}</table>`, ''],
+  'columns of words': n => [
+    `<div class="a">${'<p>many words stand here</p>'.repeat(n)}</div>`,
+    '.a{columns:20 9px;height:90px}',
+  ],
+  'a picture that unpacks': n => [
+    `<img src="data:image/png;base64,${blankPicture(Math.round(Math.sqrt(n * 60_000)))}">`,
+    '',
+  ],
+  'costly selectors': n => [
+    `<div>${layers(n, '<span>x</span>')}</div>`,
+    Array.from(
+      { length: 200 },
+      (_, i) => `div:has(~ .a:nth-last-child(${i + 2}n) span) .a:not(:has(p)) span{color:#${100 + i}}`,
+    ).join(''),
+  ],
+};
+
+/** Drawings a face may well want: the budget must let every one through. */
+const card = (n: number): string =>
+  `<section class="card"><h2>Ferret ${n}</h2><p>Writes the tests for the parser and waits for an answer.</p><progress max="9" value="${n % 9}"></progress><button data-open="1">Open</button></section>`;
+const many = (n: number, make: (n: number) => string): string => Array.from({ length: n }, (_, i) => make(i)).join('');
+const GOOD: Readonly<Record<string, readonly [string, string]>> = {
+  'sixty cards with shadows': [
+    `<main>${many(60, card)}</main>`,
+    'main{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;padding:16px;background:linear-gradient(#fdf6e3,#eee8d5)}.card{padding:12px;border-radius:14px;background:white;box-shadow:0 2px 12px rgb(0 0 0/.15);transition:transform .2s}.card:hover{transform:translateY(-2px)}',
+  ],
+  'an evening sky with moving clouds': [
+    `<main><div class="sun"></div>${many(12, n => `<div class="cloud" style="top:${n * 30}px;animation-delay:-${n * 7}s"></div>`)}<svg viewBox="0 0 1280 800"><path d="M0 700 Q300 500 640 690 T1280 650 V800 H0Z" fill="#264653"/></svg></main>`,
+    'main{position:fixed;inset:0;overflow:hidden;background:linear-gradient(#1a1a40,#e76f51 70%,#f4a261)}.sun{position:absolute;left:40%;top:45%;width:140px;height:140px;border-radius:50%;background:radial-gradient(#ffd,#fa0);box-shadow:0 0 60px #fa0}.cloud{position:absolute;width:180px;height:50px;border-radius:50px;background:rgb(255 255 255/.3);filter:blur(6px);animation:drift 90s linear infinite}@keyframes drift{from{transform:translateX(-200px)}to{transform:translateX(1400px)}}svg{position:absolute;inset:0}',
+  ],
+  'forty animals that breathe': [
+    `<main>${many(40, n => `<div class="pet"><svg viewBox="0 0 60 40"><ellipse cx="30" cy="25" rx="24" ry="12" fill="#c96"/><circle cx="50" cy="16" r="9" fill="#c96"/><circle cx="53" cy="14" r="2" fill="#000"/></svg><small>${n}</small></div>`)}</main>`,
+    'main{display:flex;flex-wrap:wrap;gap:10px;background:#def}.pet{width:90px;animation:b 2s ease-in-out infinite alternate}@keyframes b{to{transform:scale(1.06)}}',
+  ],
+  'thirty cards with a badge that shine when pointed at': [
+    `<main>${many(30, card)}</main>`,
+    'main{columns:4;padding:20px}.card{position:relative;break-inside:avoid;padding:12px;margin:8px;background:#fff}.card::before{content:"";position:absolute;right:8px;top:8px;width:12px;height:12px;border-radius:50%;background:radial-gradient(#9f9,#0a0);box-shadow:0 0 6px #0f0}.card:hover{background:linear-gradient(#fff,#eef);transform:scale(1.03);box-shadow:0 6px 20px #0003}.card:hover h2{color:#06c}button:hover,button:focus-visible{filter:brightness(1.1)}',
+  ],
+  'a table of 300 rows': [
+    `<table>${many(300, n => `<tr><td>${n}</td><td>Ferret ${n}</td><td><b>works</b></td><td>12 min</td></tr>`)}</table>`,
+    'table{width:100%;border-collapse:collapse}td{padding:6px;border-bottom:1px solid #ddd}tr:hover{background:#eef}tr:nth-child(even){background:#fafafa}',
+  ],
+  'glass cards over a picture': [
+    `<main>${many(4, card)}</main>`,
+    'main{display:flex;gap:20px;padding:40px;height:600px;background:conic-gradient(from 40deg,#f72585,#7209b7,#4cc9f0,#f72585)}.card{width:220px;height:300px;padding:16px;border-radius:20px;background:rgb(255 255 255/.2);backdrop-filter:blur(12px);border:1px solid rgb(255 255 255/.4)}',
+  ],
+};
+
+const noBudget: BunPlugin = {
+  name: 'no budget',
+  setup: build => {
+    build.onLoad({ filter: /contract\/face\/limits\.ts$/u }, async ({ path }) => {
+      const before = await readFile(path, 'utf8');
+      const after = before.replace(
+        /( {2,4}(?:weight|readings|animations|gridsInGrids|flexInFlex|rulesInRules|questions|cssWords|picturePixels|tracks): )[\d_]+/gu,
+        '$1Infinity',
+      );
+      if (after.split('Infinity').length !== 11) throw new Error('the limits are spelled another way');
+      return { contents: after, loader: 'ts' };
+    });
+  },
+};
+
+const sleep = (ms: number): Promise<void> => new Promise(done => setTimeout(done, ms));
+const which = Bun.argv[2] ?? '';
+const free = Bun.argv.includes('--free');
+const start = { chrome: startChrome, firefox: startFirefox, safari: startSafari }[which];
+if (start === undefined) throw new Error('which browser? chrome, firefox or safari');
+const app = await Bun.build({ entrypoints: [`${import.meta.dir}/app-page.ts`], format: 'iife', target: 'browser' });
+const pages = new Map([
+  [
+    '/app',
+    `<!doctype html><html lang="en"><title>app</title><body><script>${await app.outputs[0]?.text()}</script></body></html>`,
+  ],
+  ['/face', await buildFaceFrame(free ? { plugins: [noBudget] } : {})],
+]);
+const site = Bun.serve({
+  fetch: request =>
+    new Response(pages.get(new URL(request.url).pathname) ?? '', { headers: { 'content-type': 'text/html' } }),
+  hostname: '127.0.0.1',
+  port: 0,
+});
+const browser = await start();
+const wrong: string[] = [];
+
+interface Tried {
+  readonly ms: number;
+  readonly said: string;
+  readonly refused: boolean;
+}
+const attempt = async (html: string, css: string): Promise<Tried> => {
+  const source = `let n = 0; const html = ${JSON.stringify(html)}; const acts = face(() => html + '<p>' + n++ + '</p>'); setInterval(() => acts.redraw(), 400);`;
+  await browser.open(`${site.url.origin}/app`);
+  // What the last drawing left to paint must be over, or it is counted here.
+  for (let calm = 0, turn = 0; calm < 2 && turn < 60; turn += 1) {
+    await browser.read('window.proof.forget()');
+    await sleep(300);
+    const { slowest, slowestPicture } = JSON.parse(await browser.read('window.proof.state()'));
+    calm = Math.max(slowest, slowestPicture) < 60 ? calm + 1 : 0;
+  }
+  await browser.read('window.proof.forget()');
+  await browser.read(
+    `window.proof.mount('cost', ${JSON.stringify({ box: [0, 0, 1_280, 800], css, kind: 'face', shell: '/face', source })})`,
+  );
+  await sleep(2_200);
+  const { slowest, slowestPicture } = JSON.parse(await browser.read('window.proof.state()'));
+  const { events, last, endedAfter } = JSON.parse(await browser.read("window.proof.read('cost')"));
+  await browser.read("window.proof.unmount('cost')");
+  const ms = Math.round(Math.max(slowest, slowestPicture));
+  const why = String(last.refused?.why ?? '').replace(/^the drawing is too heavy: .*/u, 'too heavy');
+  const said = events.refused > 0 ? `refused (${why}), ${ms}` : events.drawn > 0 ? `${ms}` : `${ms} NOT DRAWN`;
+  return { ms, refused: events.refused > 0, said: said + (endedAfter === null ? '' : ' ended') };
+};
+
+try {
+  console.log(
+    `# What a drawing costs the app: ${browser.name}, ${free ? 'without' : 'with'} the budget\nthe app's longest pause or wait for a picture, ms`,
+  );
+  if (!free)
+    for (const [name, [html, css]] of Object.entries(GOOD)) {
+      const { said, refused, ms } = await attempt(html, css);
+      console.log(`GOOD, ${name}: ${said}`);
+      if (refused || ms > 1_000) wrong.push(`a good drawing, ${name}: ${said}`);
+    }
+  for (const [name, make] of Object.entries(KINDS)) {
+    const line: string[] = [];
+    let last = { ms: 1, n: 10 };
+    let allowed = 0;
+    let refused = 0;
+    const step = async (n: number): Promise<void> => {
+      const tried = await attempt(...make(n));
+      last = { ms: tried.ms, n };
+      line.push(`${n}: ${tried.said}`);
+      if (tried.refused) refused = n;
+      else allowed = n;
+      if (!free && tried.ms > 1_000) wrong.push(`${name}, ${n}: ${tried.said}`);
+    };
+    for (const n of free ? [10, 30, 100, 300, 1_000, 2_400, 4_800] : [10, 100, 1_000, 4_800]) {
+      // Not further than about 15 s of standing still, by what the step before took.
+      if (free && (last.ms > 1_000 || (last.ms > 100 && (last.ms * n) / last.n > 15_000))) break;
+      if (refused > 0 && n !== 4_800) continue;
+      await step(n);
+    }
+    // The heaviest one that is still let through is the one that counts.
+    for (let turn = 0; turn < 3 && allowed > 0 && refused > 0; turn += 1) {
+      const between = Math.round(Math.sqrt(allowed * Math.min(refused, allowed * 10)));
+      if (between === allowed || between === refused) break;
+      await step(between);
+    }
+    console.log(`${name}: ${line.join(' | ')}`);
+  }
+  console.log(wrong.length === 0 ? '✅ nothing over a second' : `❌ ${wrong.length}:\n${wrong.join('\n')}`);
+  if (wrong.length > 0 && !free) process.exitCode = 1;
+} catch (error) {
+  console.error(`❌ ${String(error)}`);
+  process.exitCode = 1;
+} finally {
+  await browser.close();
+  await site.stop(true);
+}
+process.exit();

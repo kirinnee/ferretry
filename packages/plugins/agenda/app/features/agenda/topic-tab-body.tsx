@@ -1,0 +1,40 @@
+/**
+ * ONE WHOLE TAB OF A TOPIC (topic pages, plan 2): a data page draws its views with their switch; any other page is words, with each
+ * `:::view <id>` line drawn in place. Given the topic's tabs and the tab, nothing from the route, no scrolling area and no heading of
+ * its own: it stands as well inside the topic page as inside an item's page.
+ */
+
+import { isDataTab, type PageTab, splitViews } from '../../lib/topic-pages.ts';
+import { WorkProse } from '../../shell.ts';
+import { DataPage, TopicDataView } from './topic-data-view.tsx';
+
+/** One whole tab of a topic. A data page draws its views; any other page is words, with `:::view <id>` lines drawn in place. */
+export function TopicTabBody({
+  tabs,
+  tab,
+  docKey,
+}: {
+  readonly tabs: readonly PageTab[];
+  readonly tab: PageTab;
+  readonly docKey: string;
+}) {
+  if (isDataTab(tab)) return <DataPage docKey={docKey} tab={tab} />;
+  const pieces = splitViews(tab.body);
+  if (!pieces.some(piece => piece.kind === 'view'))
+    return <WorkProse docKey={`${docKey}:tab:${tab.id}`} text={tab.body} />;
+  return (
+    <>
+      {pieces.map(piece =>
+        piece.kind === 'text' ? (
+          <WorkProse
+            docKey={`${docKey}:tab:${tab.id}:${String(piece.line)}`}
+            key={`t${String(piece.line)}`}
+            text={piece.text}
+          />
+        ) : (
+          <TopicDataView docKey={docKey} key={`v${String(piece.line)}`} tabs={tabs} view={piece.id} />
+        ),
+      )}
+    </>
+  );
+}

@@ -553,35 +553,9 @@ describe('asks controller show --json', () => {
   });
 });
 
-describe('asks controller answer and rest', () => {
-  const build2 = () => {
-    const gateway = new RecordingAgendaGateway(snapshot([agentItem('A4', 'pick a relay')]));
-    const out = new CapturingOutput();
-    return { gateway, out, controller: new AsksController(gateway, out, SESSION) };
-  };
-
-  it('should send the words as the ferret’s answer on the item', async () => {
-    // Arrange
-    const { controller, gateway, out } = build2();
-
-    // Act
-    await controller.answer('A4', ['Relay', 'B', 'is', 'cheaper'], {});
-
-    // Assert
-    should(gateway.applied[0]?.request).deepEqual({ action: 'edit', id: 'A4', questionAnswer: 'Relay B is cheaper' });
-    should(out.messages[0]).containEql('answered ^A4');
-  });
-
-  it('should refuse an answer of only blanks, and a bad reference, before the daemon is asked', async () => {
-    // Arrange
-    const { controller, gateway } = build2();
-
-    // Act / Assert
-    await should(controller.answer('A4', ['  ', ''], {})).be.rejectedWith(
-      'say the answer: `agenda answer A4 "<text>"`',
-    );
-    await should(controller.answer('nope', ['x'], {})).be.rejected();
-    should(gateway.applied).be.empty();
+describe('asks controller answer', () => {
+  it('has no answer verb any more: the answer travels in the item file', () => {
+    should((AsksController.prototype as unknown as { answer?: unknown }).answer).be.undefined();
   });
 });
 

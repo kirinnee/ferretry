@@ -105,6 +105,11 @@ export interface CarrierControl {
   readonly paths: readonly string[];
   /** A dial over the introducing carriers only, or `undefined` when none reaches this daemon. */
   dial(daemon: PairedDaemon): CarrierDial | undefined;
+  /**
+   * Whether every session this page holds to the daemon already travels its own address or a rendezvous. Then the lane
+   * borrows the page's open request session and takes no place of the rendezvous for itself.
+   */
+  shares?(daemon: PairedDaemon): boolean;
 }
 
 /** One carrier a pairing may cross, in the order the walk tries it. */
