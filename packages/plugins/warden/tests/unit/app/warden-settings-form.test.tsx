@@ -714,7 +714,9 @@ describe('WardenSettingsForm: moving a ferret that hit a limit', () => {
     expect(last(changes).autoMove.enabled).toBe(true);
     expect(text(renderer)).toContain('Stop its background jobs if they are in the way (not built yet)');
     expect(text(renderer)).toContain('same chat, same task');
-    expect(text(renderer)).toContain('are not stopped by the Warden yet. It names them and waits');
+    expect(text(renderer)).toContain(
+      'are not stopped by the Warden yet. It names them and does not move the ferret while background jobs that block the move are running.',
+    );
     run(() => renderer.unmount());
   });
 

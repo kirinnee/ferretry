@@ -279,17 +279,27 @@ export function effectiveWardenConfig(file: WardenFile): WardenConfig {
  * Reads the file as written, so a default never triggers it.
  */
 export function wardenNotes(written: unknown): readonly string[] {
-  const moving = (written as { autoMove?: { when?: unknown; waitMinutes?: unknown } } | null | undefined)?.autoMove;
+  const moving = (
+    written as
+      | { autoMove?: { when?: unknown; waitMinutes?: unknown; forceStopBackground?: unknown } }
+      | null
+      | undefined
+  )?.autoMove;
   const when = moving?.when;
-  // ONE warning per file: the two sentences below share it. `waitMinutes` has no reader (the wait is the Warden's own: it names a
-  // ferret's background jobs and waits until they end), so a value other than the default promises a wait that is not there.
-  const waitIgnored = moving?.waitMinutes !== undefined && moving.waitMinutes !== DEFAULT_WARDEN_AUTO_MOVE.waitMinutes;
-  const parts = [
-    ...(waitIgnored
-      ? [
-          'autoMove.waitMinutes is not in effect yet: the Warden names a ferret’s background jobs and waits until they have ended, however many minutes you set.',
-        ]
+  // ONE warning per file: the sentences below share it. `waitMinutes` has no reader and `forceStopBackground` stops nothing (the wiring's
+  // `stopsJobs` is false), so the Warden never stops a ferret's background jobs and does not move the ferret while they are running.
+  const jobKeys = [
+    ...(moving?.waitMinutes !== undefined && moving.waitMinutes !== DEFAULT_WARDEN_AUTO_MOVE.waitMinutes
+      ? ['autoMove.waitMinutes']
       : []),
+    ...(moving?.forceStopBackground === true ? ['autoMove.forceStopBackground'] : []),
+  ];
+  const parts = [
+    ...(jobKeys.length === 0
+      ? []
+      : [
+          `${jobKeys.join(' and ')} ${jobKeys.length === 1 ? 'is' : 'are'} not in effect yet: the Warden does not stop a ferret’s background jobs and does not move a ferret while background jobs that block the move are running, however many minutes you set.`,
+        ]),
     ...(Array.isArray(when) && when.some(trigger => NOT_ACTIVE_TRIGGERS.some(inactive => inactive === trigger))
       ? [
           `autoMove.when names "${NOT_ACTIVE_TRIGGERS.join('", "')}", which is not active yet: Ferretry stops a ferret at its login's hard spend limit but does not move it, so this does nothing.`,
