@@ -27,12 +27,12 @@
   color: var(--muted);
   font-size: var(--text-sm);
 }
+/* The strip WRAPS: with many pages nothing is hidden and nothing scrolls sideways (Decisions, with its count, is always in sight). */
 .fy-topic__tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--gap-xs);
-  overflow-x: auto;
   padding-bottom: var(--gap-xs);
-  scrollbar-width: none;
 }
 .fy-topic__tabs .kt-tab {
   flex: none;
@@ -134,4 +134,65 @@
   display: inline-flex;
   align-items: center;
   min-height: var(--target-floor);
+}
+
+/* THE TOPIC'S PAGES. A wide screen: each page is a tab of its own and the one "Pages" tab is hidden. A phone (640 px and under): the pages
+   are ONE tab, "Pages", that opens a list; "All pages" goes back to it. The same breakpoint the rest of this page uses. */
+.fy-topic__tabs .fy-topic__pages-tab,
+.fy-topic .fy-topic__all-pages {
+  display: none;
+}
+@media (max-width: 640px) {
+  .fy-topic__tabs .fy-topic__page-tab {
+    display: none;
+  }
+  .fy-topic__tabs .fy-topic__pages-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--gap-xs);
+  }
+  .fy-topic .fy-topic__all-pages {
+    display: inline-flex;
+    align-self: flex-start;
+  }
+}
+.fy-topic__pagelist {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.fy-topic__pagelink {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--gap-sm);
+  width: 100%;
+  min-height: var(--control-h);
+  padding: var(--gap-sm);
+  text-align: start;
+  background: var(--card-bg);
+  border: var(--border-width, 1px) solid var(--border);
+  border-radius: var(--card-radius);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.fy-topic__pagelink small {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.fy-topic__page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+  min-width: 0;
+}
+.fy-topic__page-title {
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong);
+  margin: 0;
+  overflow-wrap: anywhere;
 }

@@ -71,8 +71,22 @@ const sentence = (value: CompactAt): string =>
     ? 'memory is compacted at the harness’s own trigger (Auto)'
     : `memory is compacted at ${describeCompactAt(value)} tokens`;
 
-/** Whether the running process is on something other than `effective`. Unknown launches compare with `before`. */
-const pending = (facts: CompactAtFacts, effective: CompactAt, before: CompactAt): boolean =>
+/**
+ * What a ferret without a size of its own is told. Its runtime may well set one, and nobody here knows it: so it is never
+ * called Auto.
+ */
+const NO_OWN_SIZE =
+  'This ferret has no size of its own: its runtime’s size applies, or Auto when the runtime sets none or its model cannot take it.';
+
+/** Whether what a launch would use is not known here: no size of its own, and nobody said what its runtime sets. */
+const followsUnknown = (facts: Pick<CompactAtFacts, 'own' | 'accountDefault'>): boolean =>
+  facts.own === undefined && facts.accountDefault === undefined;
+
+/**
+ * Whether the running process is on something other than `effective`. Unknown launches compare with `before`; when that is
+ * not known either, it may be on another size, so a restart is asked for.
+ */
+const pending = (facts: CompactAtFacts, effective: CompactAt, before: CompactAt | undefined): boolean =>
   facts.running && (facts.launched ?? before) !== effective;
 
 const restartClause = (facts: CompactAtFacts): string =>
@@ -91,6 +105,13 @@ export class SessionCompactAtService {
         ...(facts.own === undefined ? {} : { own: facts.own }),
         restartRequired: false,
         note: facts.unused,
+      };
+    if (followsUnknown(facts))
+      return {
+        effective: 'auto',
+        ...(facts.window === undefined ? {} : { window: facts.window }),
+        restartRequired: false,
+        note: NO_OWN_SIZE,
       };
     const { effective, ignored } = resolveCompactAt(facts, facts.window);
     const source =
@@ -117,14 +138,23 @@ export class SessionCompactAtService {
     const value = wanted === 'inherit' ? undefined : wanted;
     const refusal = this.refusal(facts, value);
     if (refusal !== undefined) throw new SessionCompactAtError('invalid', refusal);
-    // It runs on Auto when its size was left out. An `inherit` is not compared with that: the login's default, which nobody knows
-    // here, may well be another size, so it is always a change that a restart brings.
+    // It runs on Auto when its size was left out. Without a size of its own nobody knows here what it runs on.
     const before =
-      facts.unused === undefined || value === undefined ? resolveCompactAt(facts, facts.window).effective : 'auto';
+      facts.unused !== undefined
+        ? 'auto'
+        : followsUnknown(facts)
+          ? undefined
+          : resolveCompactAt(facts, facts.window).effective;
     await this.ports.write(sessionId, value, this.ports.now(), caller);
     // The same size again changes nothing about why the last launch left it out.
     if (facts.unused !== undefined && value === facts.own)
       return { effective: 'auto', restartRequired: false, note: facts.unused };
+    if (followsUnknown({ own: value, accountDefault: facts.accountDefault })) {
+      if (before === undefined) return { effective: 'auto', restartRequired: false, note: NO_OWN_SIZE };
+      // Its runtime's size may well be another one, so this is always a change that a restart brings.
+      const when = facts.running ? restartClause(facts) : 'It takes effect at its next launch.';
+      return { effective: 'auto', restartRequired: facts.running, note: `${NO_OWN_SIZE} ${when}` };
+    }
     // A request that passed `refusal` resolves to a value the model honours, so nothing is dropped here.
     const { effective } = resolveCompactAt({ own: value, accountDefault: facts.accountDefault }, facts.window);
     const restartRequired = pending(facts, effective, before);
