@@ -39,7 +39,8 @@ export class HandOverSender implements HandOver {
     if (!id.success) return { fate: 'exhausted' };
     try {
       const record = await api.sendRecord(id.data, sendIdOf(key));
-      if (record === undefined) return { fate: 'none' };
+      // A send taken back before its key was typed shows as `accepted` + `withdrawn`: nothing was sent, so it is `none` (paced, then given up), never a wait without end.
+      if (record === undefined || record.withdrawn === true) return { fate: 'none' };
       if (record.fate === 'delivered') return { fate: 'delivered' };
       if (!FAILED.has(record.fate)) return { fate: 'pending' };
       const attempt = record.attempt ?? 1;

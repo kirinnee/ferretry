@@ -19,6 +19,8 @@ import type { BoardConfig, TaskId } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { boardArchiveKeeps } from './adapters/archive-keeps.ts';
 import { ScheduledFerrets } from './adapters/scheduled-ferrets.ts';
+import { stoppedLead } from './adapters/stopped-lead.ts';
+import { stopOf } from './lib/work/lead-stop.ts';
 import { BOARD_DB_WORKER_URL } from './adapters/store/lazy-db.ts';
 import { boardLaunchParts } from './launch-wiring.ts';
 import { BoardReferenceCatalog } from './adapters/reference-catalog.ts';
@@ -179,7 +181,11 @@ export default implementDaemon(manifest, {
             world.helpers,
             { warn: message => kernel.log.warn(message) },
             {
-              resume: async (ferret, message) => await new ScheduledFerrets(ctx.needs.ferrets).resume(ferret, message),
+              mayStart: async ferret => {
+                const lead = await stoppedLead(ctx.needs.ferrets, ferret);
+                return lead !== 'running' && lead.ended !== 'gone' && stopOf(lead) === undefined;
+              },
+              resume: async ferret => await new ScheduledFerrets(ctx.needs.ferrets).resume(ferret),
               note: async (task, text, requestId) => {
                 await service.act(task as TaskId, { action: 'note', text }, { kind: 'daemon' }, requestId);
               },

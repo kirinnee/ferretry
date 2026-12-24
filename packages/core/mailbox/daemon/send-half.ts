@@ -840,7 +840,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
     (request.senderSessionId !== undefined ||
       request.notice === true ||
       request.agenda === true ||
-      request.loops === true) &&
+      request.loops === true ||
+      request.board === true) &&
     deps.claude?.connected(ferret) === true;
   /**
    * A channel send the transcript never showed Claude receiving (the receipt window ran out; the tracker calls this once

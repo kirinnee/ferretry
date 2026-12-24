@@ -8,6 +8,7 @@ const ACCEPTED = '2026-12-20T10:00:00.000Z';
 
 interface Entry {
   fate: string;
+  withdrawn?: true;
   attempt?: number;
   fateAt?: string;
   attemptAt?: string;
@@ -124,6 +125,12 @@ describe('the hand-over message of a unit’s next step: a thin port over the Ma
       (each: HandOverSender) => each.retrySend('NOT AN ID', KEY),
     ])
       expect(await call(sender(conversation().api).sender)).toEqual({ fate: 'exhausted' });
+  });
+
+  test("a send taken back before its key was typed (accepted + withdrawn) is 'none': paced and given up on, never a wait without end", async () => {
+    const { api } = conversation({ record: { fate: 'accepted', withdrawn: true, acceptedAt: ACCEPTED } });
+
+    expect(await sender(api).sender.record(FERRET, KEY)).toEqual({ fate: 'none' });
   });
 
   test('a send that threw is read back from the ledger, which says what really happened (the same key is one message)', async () => {

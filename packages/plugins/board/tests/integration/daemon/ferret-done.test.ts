@@ -418,13 +418,33 @@ const stageOf = async (id: string): Promise<string> => {
   const read = await world?.host.request('GET', `/v1/board/tasks/${id}`, { headers: as('owner') });
   return read?.json<{ task: { work: { stage: string } } }>().task.work.stage ?? 'unknown';
 };
+/** Every note a task carries, whoever wrote it: the Board writes the words it could not hand to an ended ferret on the task. */
+const notesOf = async (): Promise<string[]> => {
+  const found: string[] = [];
+  const walk = (value: unknown): void => {
+    if (Array.isArray(value)) return void value.forEach(walk);
+    if (typeof value !== 'object' || value === null) return;
+    const row = value as { type?: unknown; text?: unknown };
+    if (row.type === 'note' && typeof row.text === 'string') found.push(row.text);
+    for (const each of Object.values(value)) walk(each);
+  };
+  const listed = await world!.host.request('GET', '/v1/board/tasks');
+  walk(JSON.parse(listed.body as string));
+  return found;
+};
+
+/**
+ * The words the Board told a ferret about a task: those that reached its chat, else — this host has no launch to start an ENDED
+ * ferret again (its `done` ended its launch), so the Board writes the same words as a note on the task, "Not delivered: …" — those.
+ */
 const heardBy = async (ferret: string, about: string): Promise<string[]> => {
   // The notice is told by the done hook, after the signal route has answered: wait for it (up to five seconds).
   for (let tries = 0; tries < 50; tries += 1) {
     const heard = ((await conversation.sends(ferretId(ferret) as never)) as { sends: { message: string }[] }).sends
       .map(send => send.message)
       .filter(message => message.includes(about));
-    if (heard.length > 0) return heard;
+    const noted = (await notesOf()).filter(text => text.startsWith('Not delivered:') && text.includes(about));
+    if (heard.length > 0 || noted.length > 0) return [...heard, ...noted];
     await Bun.sleep(100);
   }
   return [];

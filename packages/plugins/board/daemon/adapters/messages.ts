@@ -63,13 +63,18 @@ const reminderSendId = (task: string, fresh: string): string =>
  */
 /** What the Board may do for a message whose ferret is stopped: start it again in its own name, or write the message on its task. */
 export interface StoppedPorts {
-  /** Starts an ended ferret again with the message, as the Board; Ferrets refuses it after a stop by the owner or the Warden. */
-  resume(ferret: string, message: string): Promise<Result<string, string>>;
+  /** Whether the ferret may be started again at all: only one that ended by itself (never after a stop by the owner or the Warden). */
+  mayStart(ferret: string): Promise<boolean>;
+  /** Starts an ended ferret again WITHOUT words, as the Board (they are sent afterwards, as the Board: a resume carries no author of its own). */
+  resume(ferret: string): Promise<Result<string, string>>;
   /** Writes a note on the task as the daemon; the same `key` twice is one note. */
   note(task: string, text: string, key: string): Promise<void>;
 }
 
 export class ConversationMessages implements FerretMessenger {
+  /** The stopped-ferret path of each ferret, one after the other. */
+  private readonly lanes = new Map<string, Promise<unknown>>();
+
   constructor(
     private readonly conversation: () => ConversationApi | undefined,
     private readonly ferrets: Pick<FerretsApi, 'get'>,
@@ -97,6 +102,16 @@ export class ConversationMessages implements FerretMessenger {
     }
   }
 
+  /** The words to a ferret as the Board, as ONE send named by its key; `undefined` when taken, else why not. */
+  private async deliver(ferret: FerretId, message: string, key: string): Promise<string | undefined> {
+    try {
+      const sent = await this.conversation()?.send(ferret, { kind: 'board' }, { message, sendId: sendIdOf(key) });
+      return sent === undefined || sent.ok ? undefined : sent.error.message;
+    } catch (error) {
+      return errorText(error);
+    }
+  }
+
   /** Whether Ferrets says the ferret is stopped (`false` when it cannot be read: the send then decides, and the Mailbox refuses a stopped one). */
   private async isStopped(ferret: FerretId): Promise<boolean> {
     return (await this.ferrets.get(ferret).catch(() => undefined))?.state === 'stopped';
@@ -104,7 +119,7 @@ export class ConversationMessages implements FerretMessenger {
 
   /**
    * What becomes of a message to a stopped ferret: the Board never starts one by sending to it. Words that hand work over
-   * (`start`) start an ENDED ferret again in the Board's own name (Ferrets refuses it after a stop by the owner or the Warden);
+   * (`start`) start an ENDED ferret again WITHOUT words, in the Board's own name, and then send them as the Board (never one the owner or the Warden stopped, nor one whose cause record cannot be read: a note);
    * a refusal, or words that are only a word, are written once on the task so they are there when the ferret runs again;
    * a message about no task (a reminder, a turn check) is dropped and said in the log, never lost in silence.
    */
@@ -114,6 +129,32 @@ export class ConversationMessages implements FerretMessenger {
     key: string,
     about: AlertAbout | undefined,
   ): Promise<void> {
+    // ONE AT A TIME PER FERRET: two alerts for the same ended ferret at the same moment must not both read it as stopped, or the
+    // second one's resume (which starts nothing on a ferret that is already running) would carry its words nowhere.
+    const mine = (this.lanes.get(ferret) ?? Promise.resolve()).then(
+      async () => await this.stoppedNow(ferret, message, key, about),
+    );
+    const tail = mine.catch(() => undefined);
+    this.lanes.set(ferret, tail);
+    try {
+      await mine;
+    } finally {
+      if (this.lanes.get(ferret) === tail) this.lanes.delete(ferret);
+    }
+  }
+
+  private async stoppedNow(
+    ferret: FerretId,
+    message: string,
+    key: string,
+    about: AlertAbout | undefined,
+  ): Promise<void> {
+    // The first of two alerts may have started it already: this one is then an ordinary send, and nothing is lost.
+    if (!(await this.isStopped(ferret))) {
+      const refused = await this.deliver(ferret, message, key);
+      if (refused !== undefined) this.diagnostics.warn(`a board message for ${ferret} was refused: ${refused}`);
+      return;
+    }
     if (about === undefined || this.stopped === undefined) {
       this.diagnostics.warn(
         `a board message for ${ferret} was dropped: the ferret is stopped, and the Board never starts one: ${message}`,
@@ -122,9 +163,18 @@ export class ConversationMessages implements FerretMessenger {
     }
     let why = 'the ferret is stopped';
     if (about.start) {
-      const resumed = await this.stopped.resume(ferret, message);
-      if (resumed.ok) return;
-      why = `the ferret is stopped and was not started again (${resumed.error})`;
+      if (!(await this.stopped.mayStart(ferret).catch(() => false))) {
+        why = 'the ferret was stopped on purpose, or its cause cannot be read, so it was not started again';
+      } else {
+        const resumed = await this.stopped.resume(ferret);
+        if (!resumed.ok) why = `the ferret is stopped and was not started again (${resumed.error})`;
+        else {
+          // Started, WITHOUT words: they follow as the Board's own (the start itself has no author). One start, whatever happens now.
+          const refused = await this.deliver(ferret, message, key);
+          if (refused === undefined) return;
+          why = `the ferret was started again but the words were refused (${refused})`;
+        }
+      }
     }
     try {
       await this.stopped.note(about.task, `Not delivered: ${why}. ${message}`, sendIdOf(key));

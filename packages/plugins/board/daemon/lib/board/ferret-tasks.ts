@@ -561,7 +561,9 @@ export class FerretTasks {
         to,
         `${formatTaskRef(task)} is still in New, so ${ferret}'s done moves nothing${held.kind === 'spec' ? '' : ' yet'}. ${held.sentence}${this.doneAgain(held.kind, task, to === ferret)}`,
         `still-new-${task.id}-${held.kind}`,
-        { task: task.id, start: false },
+        // The ferret that said done has ended its launch by that very done: this notice is what wakes it to triage the task, so it
+        // starts an ended ferret again (never one the owner or the Warden stopped: then it is a note on the task).
+        { task: task.id, start: true },
       );
     } catch (error) {
       this.ports.diagnostics.warn(`could not say that ${formatTaskRef(task)} is still in New: ${said(error)}`);
