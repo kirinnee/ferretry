@@ -31,6 +31,8 @@ import { AnswerFeed, type FeedOutcome } from './adapters/answer-feed.ts';
 import { assembleTopics, type BoardTopics, topicAttached, topicsWiring } from './topics-wiring.ts';
 import type { TopicsService } from './lib/work/topics-service.ts';
 import { KernelAnswerLog } from './adapters/store/answer-log.ts';
+import { KernelReviewMarks } from './adapters/store/review-marks.ts';
+import type { ReviewsFile } from '../contract/reviews-file.ts';
 import { FerretsHelpers, FerretsLiveness, FerretsNames, FerretsParents } from './adapters/ferrets.ts';
 import { GhSpawnRunner, GitSpawnCopies } from './adapters/github.ts';
 import {
@@ -106,6 +108,7 @@ export interface BoardDefs {
   readonly boards: StateFileDef<string, z.infer<typeof BoardFileSchema>>;
   readonly sweep: StateFileDef<string, SweepFile>;
   readonly answers: StateFileDef<string, AnswersFile>;
+  readonly reviews: StateFileDef<string, ReviewsFile>;
   readonly config: ConfigFileDef<BoardConfig>;
 }
 
@@ -121,6 +124,8 @@ export interface BoardWiringNeeds {
   /** Publishes `board.card-moved` once a lane change landed. */
   readonly moved: NonNullable<import('./lib/board/index.ts').BoardServiceDependencies['moved']>;
   readonly product: string;
+  /** Whether a plugin that runs rounds (Loops) is on. */
+  readonly rounds: () => boolean;
   readonly defs: BoardDefs;
   /** Told after every board write that published `board.changed`: the planner is kicked to look again. */
   readonly onChanged?: () => void;
@@ -336,6 +341,14 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     githubWatching: () => kernel.config.file(defs.config)?.github.watch ?? true,
   });
   // Work (E2): triage and stage moves, over the same ports and the board service's own task write.
+  // Which tasks a round passed (`state/board/reviews.json`); with Loops off it holds nobody (there are no rounds).
+  const reviews = new KernelReviewMarks(
+    kernel.state,
+    defs.reviews,
+    needs.rounds,
+    async id => await store.get(id),
+    diagnostics,
+  );
   const workPorts = {
     store,
     clock,
@@ -346,6 +359,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     archived,
     valid: requireValidTask,
     actorOf: (caller: BoardCaller) => actorOf(caller, names),
+    reviews,
   };
   // The spec (E3'): its three writes, the asks they raise and what the owner's answer to them comes to.
   const specs = specWiring({
@@ -596,6 +610,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     diagnostics,
     bin: 'fy',
     tell: tellFerret,
+    reviews,
   });
   const { ferretStarted, ferretDone } = ferretLife(ferretTasks, ferrets, kernel.log, tellFerret);
 

@@ -10,6 +10,7 @@ import {
 import should from 'should';
 import { WorkService } from '../../../daemon/lib/work/stage-service.ts';
 import { triage } from '../work/fixtures.ts';
+import { MemoryReviewMarks } from '../../support/review-marks.ts';
 import {
   actorOf,
   askOf,
@@ -63,6 +64,8 @@ interface Options {
   readonly tell?: NonNullable<FerretTasksPorts['tell']>;
   /** Replaces the lookup of a board's name. */
   readonly nameOf?: FerretTasksPorts['projects']['nameOf'];
+  /** Which tasks a round passed (absent: the done is never judged against the rounds). */
+  readonly reviews?: FerretTasksPorts['reviews'];
 }
 
 const build = (options: Options = {}) => {
@@ -88,6 +91,7 @@ const build = (options: Options = {}) => {
       serial: ports.serial,
       valid: requireValidTask,
       actorOf: caller => actorOf(caller, ports.names),
+      reviews: new MemoryReviewMarks(),
     },
     service,
   );
@@ -109,6 +113,7 @@ const build = (options: Options = {}) => {
             void options.told?.push({ ferret, message, key }),
         }),
     ...(options.adoption === undefined ? {} : { adoption: options.adoption }),
+    ...(options.reviews === undefined ? {} : { reviews: options.reviews }),
   };
   return { subject: new FerretTasks(tasksPorts), ports, focus, warnings, work };
 };
@@ -1197,6 +1202,31 @@ describe("a ferret's done on the board", () => {
     should(told[0]?.message).containEql('fy task triage &F2 --kind');
   });
 
+  it('should tell the owner of a make task at work that no round passed: its done moves nothing, with the one next step', async () => {
+    // Arrange
+    const told: { ferret: string; message: string; key: string }[] = [];
+    const reviews = new MemoryReviewMarks('on');
+    const work = { kind: 'make' as const, stage: 'work' as const, triage: triage({ size: 'small' }) };
+    const { subject, focus } = build({
+      told,
+      reviews,
+      cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', ask: AGENT_ASK, work })],
+    });
+    focus.focused.set('child', { id: 'F2' });
+
+    // Act
+    await subject.signalled('child', 'shipped it');
+    reviews.mode = 'off';
+    await subject.signalled('child', 'shipped it again');
+
+    // Assert
+    should(told).have.length(1);
+    should(told[0]?.key).equal('unreviewed-done-F2-v0-none');
+    should(told[0]?.ferret).equal('lead');
+    should(told[0]?.message).containEql("child's done leaves &F2 at work: nobody else has looked at &F2 yet");
+    should(told[0]?.message).containEql('fy round start F2 --folder <path> --builder <builder-runtime>');
+  });
+
   it('should tell the lead of a child held in New under his untriaged ask, and nobody when the child is already at work', async () => {
     // Arrange
     const told: { ferret: string; message: string; key: string }[] = [];
@@ -1261,7 +1291,7 @@ describe("a ferret's done on the board", () => {
     // Assert
     should(told[0]?.ferret).equal('lead');
     should(told[0]?.message).containEql('fy task triage &F2 --kind');
-    should(told[0]?.message).containEql('fy task stage &F2 built');
+    should(told[0]?.message).containEql('its rounds build it (fy round start F2 --folder <path>');
     should(told[0]?.message).containEql('fy task stage &F2 done');
     should(told[0]?.message).containEql('Do not run `fy signal done`');
     should(told[0]?.message).not.containEql('then say done again');
