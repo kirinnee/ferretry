@@ -24,8 +24,19 @@ const ferret = (id: string, name: string, on: string) => ({
 const roster = [ferret('f1', 'lea', 'studio'), ferret('f2', 'bo', 'studio'), ferret('f3', 'sam', 'other')];
 const result = (over: object = {}) => ({ restarted: [], queued: [], skipped: [], failed: [], ...over });
 
-const shown = async (routes: Record<string, Route>, calls: Call[] = [], client = scripted(routes, calls)) => {
-  const view = await mount(<OldKeyFerrets login={login({ id: 'studio' })} client={client} />);
+const shown = async (
+  routes: Record<string, Route>,
+  calls: Call[] = [],
+  client = scripted(routes, calls),
+  lookAgainMs?: number,
+) => {
+  const view = await mount(
+    <OldKeyFerrets
+      login={login({ id: 'studio' })}
+      client={client}
+      {...(lookAgainMs === undefined ? {} : { lookAgainMs })}
+    />,
+  );
   await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
   const line = () => view.container.querySelector('[data-login-old-key]')?.textContent ?? null;
   const button = () => view.container.querySelector<HTMLButtonElement>('[data-login-old-key-restart]');
@@ -125,6 +136,41 @@ describe('the ferrets that still hold a login’s old key', () => {
       expect(calls.length).toBeGreaterThan(before);
       await page.view.unmount();
       expect(page.listening()).toBe(0);
+    });
+
+    it('says still what failed when the waiting one has restarted', async () => {
+      let status: object = { outdated: [outdated('f1'), outdated('f2')], queued: [] };
+      const page = await open({
+        [STATUS]: () => status,
+        [LIST]: roster,
+        [RESTART]: () => {
+          status = { outdated: [outdated('f1'), outdated('f2')], queued: [queued('f1')] };
+          return result({ queued: [{ id: 'f1', reason: 'mid-turn' }], failed: [{ id: 'f2', reason: 'no' }] });
+        },
+      });
+      await page.press();
+      expect(page.said()).toBe('1 ferret will restart when idle. 1 ferret could not restart.');
+      status = { outdated: [outdated('f2')], queued: [] };
+      await page.changed('f1');
+      expect(page.line()).toStartWith('1 running ferret still uses the old key: bo.');
+      expect(page.said()).toBe('1 ferret could not restart.');
+      await page.view.unmount();
+    });
+
+    it('looks again by itself when no change is heard', async () => {
+      let status: object = { outdated: [outdated('f1')], queued: [queued('f1')] };
+      const page = await shown({ [STATUS]: () => status, [LIST]: roster }, [], undefined, 5);
+      expect(page.line()).toContain('lea (restarts when idle)');
+      // The restart was given up: the ferret is still on the old key, and the button is back.
+      status = { outdated: [outdated('f1')], queued: [] };
+      for (let turn = 0; turn < 200 && page.button() === null; turn += 1)
+        await interact(() => new Promise(resolve => setTimeout(resolve, 5)));
+      expect(page.button()).not.toBeNull();
+      status = { outdated: [], queued: [] };
+      for (let turn = 0; turn < 200 && page.line() !== null; turn += 1)
+        await interact(() => new Promise(resolve => setTimeout(resolve, 5)));
+      expect(page.line()).toBeNull();
+      await page.view.unmount();
     });
 
     it('keeps the line when the machine cannot be asked again', async () => {

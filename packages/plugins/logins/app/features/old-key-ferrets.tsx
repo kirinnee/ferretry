@@ -3,7 +3,8 @@
  * refused and shows only "Working". The daemon knows which ferrets a restart would cure (`GET /v1/restarts`); a login's page
  * names its own, with the one press that helps. The daemon restarts the idle ones now and a busy one at its next idle moment, and
  * every conversation is kept. A page that stays open looks again when one of the named ferrets changes, so the line goes with
- * its restart. A machine that cannot be asked draws nothing: this is advice beside the key, never in its way.
+ * its restart, and now and then by itself: a phone that slept misses the change, and a restart that is given up announces none.
+ * A machine that cannot be asked draws nothing: this is advice beside the key, never in its way.
  */
 import { FerretsChanged, RestartResultSchema, RestartStatusSchema } from '@ferretry/core-ferrets/contract';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -12,6 +13,9 @@ import type { LoginView } from '../../contract/index.ts';
 import { type LoginsClient, refusalSentence } from '../lib/client.ts';
 import { plural } from '../lib/logins-view.ts';
 import { Button } from '../ui.ts';
+
+/** How often a page that names somebody looks again without being told. */
+const LOOK_AGAIN_MS = 30_000;
 
 /** The three facts of a listed ferret this needs; the rest of the row is not this page's to judge. */
 const FerretsSchema = z.array(z.object({ id: z.string(), name: z.string(), login: z.string().optional() }));
@@ -47,12 +51,20 @@ const restarted = (now: number, waiting: number, failed: number): string =>
         ...(failed === 0 ? [] : [`${plural(failed, 'ferret')} could not restart.`]),
       ].join(' ');
 
-export function OldKeyFerrets({ login, client }: { readonly login: LoginView; readonly client: LoginsClient }) {
+export function OldKeyFerrets({
+  login,
+  client,
+  lookAgainMs = LOOK_AGAIN_MS,
+}: {
+  readonly login: LoginView;
+  readonly client: LoginsClient;
+  readonly lookAgainMs?: number;
+}) {
   const [ferrets, setFerrets] = useState<readonly OldKeyFerret[]>([]);
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
-  // Whether what is said promises a restart that has not come yet.
-  const promised = useRef(false);
+  // While what is said promises a restart that has not come yet: what is still true to say once it has.
+  const afterPromise = useRef<{ readonly said: string | null } | null>(null);
 
   // Only the newest look is drawn: one that began before a key was saved knows nothing of it.
   const newest = useRef(0);
@@ -63,9 +75,9 @@ export function OldKeyFerrets({ login, client }: { readonly login: LoginView; re
     const found = await ferretsOnOldKey(client, login.id).catch(() => undefined);
     if (mine !== newest.current || found === undefined) return;
     setFerrets(found);
-    if (promised.current && !found.some(ferret => ferret.queued)) {
-      promised.current = false;
-      setSaid(null);
+    if (afterPromise.current !== null && !found.some(ferret => ferret.queued)) {
+      setSaid(afterPromise.current.said);
+      afterPromise.current = null;
     }
   }, [client, login.id]);
   // `login` is a new object after every read of the page, so a saved key is looked at again at once.
@@ -76,22 +88,30 @@ export function OldKeyFerrets({ login, client }: { readonly login: LoginView; re
   useEffect(() => {
     if (named === '') return;
     const ids = new Set(named.split(' '));
-    return client.subscribe?.(FerretsChanged, change => {
+    const leave = client.subscribe?.(FerretsChanged, change => {
       if (ids.has(change.ferret)) void look();
     });
-  }, [client, look, named]);
+    const timer = setInterval(() => {
+      if (document.visibilityState !== 'hidden') void look();
+    }, lookAgainMs);
+    return () => {
+      leave?.();
+      clearInterval(timer);
+    };
+  }, [client, look, named, lookAgainMs]);
 
   const waiting = ferrets.filter(ferret => !ferret.queued);
   const restart = async (): Promise<void> => {
     setBusy(true);
-    promised.current = false;
+    afterPromise.current = null;
     setSaid(null);
     try {
       const answer = RestartResultSchema.parse(
         await client.call('POST /v1/restarts', { body: { scope: 'ids', ids: waiting.map(ferret => ferret.id) } }),
       );
-      setSaid(restarted(answer.restarted.length, answer.queued.length, answer.failed.length));
-      promised.current = answer.queued.length > 0;
+      const failed = answer.failed.length;
+      setSaid(restarted(answer.restarted.length, answer.queued.length, failed));
+      if (answer.queued.length > 0) afterPromise.current = { said: failed === 0 ? null : restarted(0, 0, failed) };
       await look();
     } catch (error) {
       setSaid(refusalSentence(error));
