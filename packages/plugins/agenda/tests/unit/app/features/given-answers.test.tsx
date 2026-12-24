@@ -137,7 +137,7 @@ describe('who answered, on a closed short form', () => {
   it('"You answered" only for the owner; a lead ferret or anybody else is "Answered for you" while no name is known', async () => {
     expect(await by('host')).toEqual(['Which region?You answered: EU']);
     expect(await by('device:d1')).toEqual(['Which region?You answered: EU']);
-    expect(await by('my0j2cn3-b3e63890')).toEqual(['Which region?Answered for you: EU']);
+    expect(await by('f-1')).toEqual(['Which region?Answered for you: EU']);
   });
 
   it('an input item never draws a round value, even if the agenda behind it holds one', async () => {
@@ -161,9 +161,10 @@ describe('which answer counts, never for a plugin card', () => {
   it('a card that stays the plugin’s own when closed (MCP’s evening list) shows no "You answered", even if the agenda behind it holds a round value', async () => {
     const world = askWorld();
     world.daemon.asks.A9 = full(9, {
+      type: 'agenda',
       state: 'answered',
-      raiser: 'loops',
-      raiseKey: 'loops.watch:F12:' + 'a'.repeat(64),
+      raiser: 'mcp',
+      raiseKey: 'mcp.evening:2026-12-17',
     });
     world.daemon.agendas.A9 = round('answered', { region: 'EU' });
     const table = tableOf(world);
