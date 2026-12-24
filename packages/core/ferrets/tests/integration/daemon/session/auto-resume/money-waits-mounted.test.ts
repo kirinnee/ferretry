@@ -1,7 +1,7 @@
 /**
  * A COMPUTER restart, with the money door of a loop's run answering "unknown" at the busiest moment: the members are up, every
  * terminal is gone, the daemon starts, the door passes twice, and the SAME ferret comes back with ONE launch (no second ferret, nothing
- * left for the round to count as missed). A run that ended while Ferretry was away is refused for good and never launched.
+ * left for the round to count as missed). A run stopped for money while Ferretry was away is refused for good and never launched.
  */
 import { describe, expect, test } from 'bun:test';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
@@ -156,12 +156,30 @@ describe('a computer restart and the money door of a loop run', () => {
     await w.h.stop();
   });
 
-  test('a run that ended while Ferretry was away: refused for good, asked once, never launched', async () => {
+  test('a run stopped for money while Ferretry was away: refused for good, asked once, never launched', async () => {
     const w = await world(() => final);
     await runPass(w.h);
     expect(w.loops.resumes.length).toBe(1);
     expect(w.runner.starts).toBe(w.launches);
     expect(types(w.h, w.id)).toContain('session.auto_resume_skipped');
+    await w.h.stop();
+  });
+
+  test('a member written down as ended (a polite stop over its end) is not brought back by the same boot, even when the door says yes', async () => {
+    let open = false;
+    const w = await world(() => (open ? { allow: true } : passing));
+    const pass = w.h.runJob(AUTO_RESUME_JOB);
+    // Let the pass settle the vanished terminal and ask the door once: the member waits in the pass.
+    for (let step = 0; step < 6 && w.loops.resumes.length === 0; step += 1) await advance(w.h, 4_000);
+    expect(w.loops.resumes.length).toBeGreaterThan(0);
+    // The look of Loops calls the grace over and writes the end down.
+    expect((await w.h.request('POST', `/v1/ferrets/${w.id}/stop`)).status).toBe(200);
+    open = true;
+    for (let step = 0; step < 20; step += 1) await advance(w.h, 4_000);
+    await pass;
+    await w.h.settle();
+    expect(w.runner.starts).toBe(w.launches);
+    expect((await view(w.h, w.id)).state).toBe('stopped');
     await w.h.stop();
   });
 });
