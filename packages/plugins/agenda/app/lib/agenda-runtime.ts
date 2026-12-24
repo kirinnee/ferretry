@@ -23,7 +23,7 @@ const THIS_MACHINE_NAME = 'This machine';
 
 /** How soon a change is read again: quick enough to feel live, slow enough that a burst is one read. */
 const REFRESH_MIN_MS = 1_000;
-/** A connection that drops and returns several times in a row tells the open page ONCE, a moment after the last return. */
+/** A connection that drops and returns several times in a row tells the open page ONCE, a moment after the first return (the rest are the same burst). */
 const BACK_COALESCE_MS = 250;
 
 export interface AgendaRuntime {
