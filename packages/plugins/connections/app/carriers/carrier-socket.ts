@@ -673,7 +673,8 @@ class WalkingSocket implements ScopedSocket {
       const lookIn = (delayMs: number): void => {
         if (look === undefined) return;
         cancelLook = once(this.deps, delayMs, () => {
-          if (race.bound !== undefined || race.passed || this.#ended) return;
+          // A race that is over looks no more: the session goes on, and may be on another carrier by now.
+          if (this.#race !== race || race.bound !== undefined || race.passed || this.#ended) return;
           // Its carrier is still being asked in this very race: one question at a time.
           const asked = race.contenders.some(each => !each.over() && each.leg.method.kind === look.method.kind);
           const leg = asked || this.walk.scope.stale() !== undefined ? undefined : look.leg();
@@ -683,7 +684,7 @@ class WalkingSocket implements ScopedSocket {
           }
           void this.#tryLeg(leg, race).then(won => {
             if (won) resolve(true);
-            else lookIn(look.everyMs);
+            else if (this.#race === race) lookIn(look.everyMs);
           });
         });
       };
@@ -696,6 +697,8 @@ class WalkingSocket implements ScopedSocket {
           resolve(true);
           return;
         }
+        // Closed for the leg that won: that one's own answer ends the race.
+        if (race.bound !== undefined) return;
         running -= 1;
         if (running > 0) return;
         if (!started && race.bound === undefined && !race.passed) startFollower();

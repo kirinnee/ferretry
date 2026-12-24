@@ -51,6 +51,7 @@ async function away(
   const hosts: Record<string, ScriptedHost> = { [DIRECT_HOST]: { kind: 'dead' }, [RELAY_HOST]: absent };
   const dialled: string[] = [];
   const sockets: BrowserSocket[] = [];
+  const closed = new Set<BrowserSocket>();
   /** What each dial of a host meets, where one fate for all is not enough. */
   const scripts: Record<string, () => ScriptedHost> = {};
   /** What the page counts: the drops it books, and the carriers its live figures name. */
@@ -67,6 +68,11 @@ async function away(
       const next = scripts[host]?.();
       if (next !== undefined) hosts[host] = next;
       const socket = network.openSocket(url);
+      const close = socket.close.bind(socket);
+      socket.close = (code, reason) => {
+        closed.add(socket);
+        close(code, reason);
+      };
       sockets.push(socket);
       return socket;
     },
@@ -151,6 +157,8 @@ async function away(
     hosts,
     dialled,
     sockets,
+    /** The sockets opened from the `from`-th on that the page still holds. */
+    held: (from: number) => sockets.slice(from).filter(socket => !closed.has(socket)).length,
     answers: (host: string, script: () => ScriptedHost) => {
       scripts[host] = script;
     },
@@ -932,6 +940,57 @@ describe('a relay that opens and says nothing, before the page knows that the ma
     const looked = w.dials(TUNNEL_HOST);
     await w.passes(TUNNEL_TRY_EVERY_MS);
     expect(w.dials(TUNNEL_HOST)).toBe(looked);
+    w.r.fx.layer.close();
+  });
+
+  test('a look that is out when the relay refuses ends with it: nothing takes over the session that goes on', async () => {
+    const w = await lost('default');
+    const late = Promise.withResolvers<void>();
+    w.hosts[TUNNEL_HOST] = { kind: 'silent' };
+    const from = w.sockets.length;
+    const chat = w.stream('/v1/events');
+    await settle();
+    expect(w.dialled).toEqual([RELAY_HOST]);
+    await w.passes(ATTEMPT_LASTS_MS);
+    expect(w.dialled).toEqual([RELAY_HOST, TUNNEL_HOST]);
+
+    // The relay is full, and dialled again: this time it is only slow.
+    w.hosts[RELAY_HOST] = { kind: 'carries', carrier: 'relay', when: late.promise };
+    w.sockets[from]?.close(RELAY_CLOSE_CODES.rendezvousBusy, 'full');
+    await settle();
+    expect(w.dialled).toEqual([RELAY_HOST, TUNNEL_HOST, RELAY_HOST]);
+    w.hosts[TUNNEL_HOST] = { kind: 'carries', carrier: 'tunnel' };
+    await w.passes(TUNNEL_TRY_EVERY_MS);
+    late.resolve();
+    await settle();
+
+    expect(chat.seen).toEqual(['open']);
+    expect(w.dialled).toEqual([RELAY_HOST, TUNNEL_HOST, RELAY_HOST]);
+    expect(w.held(from)).toBe(1);
+    w.r.fx.layer.close();
+  });
+
+  test('a look that gets in after another session did over the relay moves nobody: the machine was there', async () => {
+    const w = await lost('default');
+    const [relay, tunnel] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    let dial = 0;
+    w.answers(RELAY_HOST, () => {
+      dial += 1;
+      return dial === 2 ? { kind: 'carries', carrier: 'relay', when: relay.promise } : { kind: 'silent' };
+    });
+    w.hosts[TUNNEL_HOST] = { kind: 'carries', carrier: 'tunnel', when: tunnel.promise };
+    const streams = ['/v1/events', '/v1/bus', '/v1/draft'].map(path => w.stream(path));
+    await settle();
+    expect(w.dials(RELAY_HOST)).toBe(3);
+    await w.passes(ATTEMPT_LASTS_MS);
+    expect(w.dials(TUNNEL_HOST)).toBe(1);
+    relay.resolve();
+    await settle();
+    tunnel.resolve();
+    await settle();
+
+    expect(streams.map(each => each.seen)).toEqual([['open'], ['open'], []]);
+    expect(w.dials(RELAY_HOST)).toBe(3);
     w.r.fx.layer.close();
   });
 

@@ -1619,7 +1619,8 @@ export class CarrierRouter {
         this.deps.drops?.reconnected(daemonId);
         if (!decides) return undefined;
         // Found by a look beside a silent relay: the machine was away after all, and every other walk goes this way now.
-        const found = plan.lookedOut === true && method.kind === 'tunnel';
+        // Unless another session got in meanwhile: then it was there.
+        const found = plan.lookedOut === true && method.kind === 'tunnel' && entry.live.size === 0;
         delete plan.lookedOut;
         this.#looks.delete(daemonId);
         const endsAbsence = this.#away.delete(daemonId) || wasAway || found;
