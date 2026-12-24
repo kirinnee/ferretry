@@ -67,8 +67,11 @@ async function machine(
   };
 }
 const path = (name: string): string => `${HOME}/config/runtimes/${name}.yaml`;
-const WORDS =
-  'runtime "amber" would run on login "birch" instead of "amber", so limits set on "amber" would no longer stop it; new ferrets on it use login "amber" until you say yes';
+const WORDS = [
+  'runtime "amber" would run on login "birch" instead of "amber"',
+  'limits set on "amber" would no longer stop it',
+  'new ferrets on it use login "amber" until you say yes',
+];
 
 describe('a first runtime file under another login’s name waits for the owner', () => {
   it('written by hand: nothing of it is in effect, and the sentence names both logins', async () => {
@@ -76,13 +79,13 @@ describe('a first runtime file under another login’s name waits for the owner'
     m.fs.seed(path('amber'), on('birch'));
     await m.files.reload();
     expect(m.held()).toEqual(['runtimes/amber.yaml']);
-    expect(m.files.held()[0]?.sentences).toEqual([WORDS]);
+    expect(m.files.held()[0]?.sentences).toEqual(WORDS);
     expect(m.loginOf('amber')).toBeUndefined();
   });
 
   it('written by a ferret, or by a device with no passkey for it', async () => {
     const m = await machine();
-    expect(await m.port.write(RUNTIME_ITEMS, 'amber', on('birch'))).toMatchObject({ kind: 'held', sentences: [WORDS] });
+    expect(await m.port.write(RUNTIME_ITEMS, 'amber', on('birch'))).toMatchObject({ kind: 'held', sentences: WORDS });
     expect(m.loginOf('amber')).toBeUndefined();
   });
 
@@ -102,7 +105,7 @@ describe('a first runtime file under another login’s name waits for the owner'
       { def: PROFILE_ITEMS, name: 'plain', edit: 'contents: []\n' },
       { def: RUNTIME_ITEMS, name: 'amber', edit: on('birch') },
     ]);
-    expect(outcome).toMatchObject({ kind: 'held', held: [{ path: 'runtimes/amber.yaml', sentences: [WORDS] }] });
+    expect(outcome).toMatchObject({ kind: 'held', held: [{ path: 'runtimes/amber.yaml', sentences: WORDS }] });
     expect(m.port.collection(profiles).size).toBe(0);
   });
 
@@ -125,7 +128,7 @@ describe('a first runtime file under another login’s name waits for the owner'
     const m = await machine({ owner: true });
     expect(await m.port.write(RUNTIME_ITEMS, 'amber', on('birch'))).toMatchObject({
       kind: 'written',
-      loosened: [WORDS],
+      loosened: WORDS,
     });
     expect(m.loginOf('amber')).toBe('birch');
   });
@@ -151,7 +154,8 @@ describe('the way back', () => {
       {
         path: 'runtimes/amber.yaml',
         sentences: [
-          'a runtime is removed from login "birch", which may leave a budget that counts and stops it; until you confirm it, the runtime stays on that login',
+          'a runtime is removed from login "birch", which may leave a budget that counts and stops it',
+          'it stays on login "birch" until you say yes',
         ],
       },
     ]);

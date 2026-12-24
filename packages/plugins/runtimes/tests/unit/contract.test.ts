@@ -251,9 +251,10 @@ describe('runtimes contract', () => {
     expect(() => runtimeFileLoosens(file('work'), undefined)).not.toThrow();
     // fails closed like a re-point: the file cannot see Logins' budgets, so every removal is held, as v4 held one off a budgeted login
     expect(runtimeFileLoosens(file('work'), undefined)).toEqual([
-      'a runtime is removed from login "work", which may leave a budget that counts and stops it; until you confirm it, the runtime stays on that login',
+      'a runtime is removed from login "work", which may leave a budget that counts and stops it',
+      'it stays on login "work" until you say yes',
     ]);
-    expect(runtimeFileLoosens(file('work', 'dev'), undefined)).toHaveLength(1);
+    expect(runtimeFileLoosens(file('work', 'dev'), undefined)).toHaveLength(2);
     expect(runtimeFileLoosens(undefined, undefined)).toEqual([]);
     // the same function still holds what it held: a re-point and a shell newly entered
     expect(runtimeFileLoosens(file('work'), file('play'))).toHaveLength(1);
