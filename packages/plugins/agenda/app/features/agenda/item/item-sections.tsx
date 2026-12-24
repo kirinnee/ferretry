@@ -11,7 +11,7 @@
 
 import { useEffect, useId, useState } from 'react';
 import { useKept } from '../../../hooks/use-kept.ts';
-import { LeftBlock } from '../left-words.tsx';
+import { LeftBlock, useUndo } from '../left-words.tsx';
 import type { AgendaRound, AgendaRoundReply } from '../../../lib/agenda-round.ts';
 import {
   answeredCount,
@@ -30,6 +30,8 @@ import { Options } from '../ask-form.tsx';
 
 interface SectionsProps {
   readonly read: AgendaRound;
+  /** "You answered", or who else did: said before the answer of a closed form. */
+  readonly answeredLead?: string | undefined;
   readonly page: ItemPageView;
   readonly owner: object;
   readonly daemon: string;
@@ -115,7 +117,9 @@ function WroteBlock({
   title,
   text,
   kind,
+  onRemove,
 }: {
+  readonly onRemove?: () => void;
   readonly title: string;
   readonly text: string;
   /** `named`: typed for a question that has another title now; `earlier`: the title is the same but its words (the body) changed. */
@@ -127,9 +131,16 @@ function WroteBlock({
         {kind === 'earlier' ? `Typed for an earlier wording of “${title}”:` : `You wrote, for “${title}”:`}
       </p>
       <p className="fy-item__wroteText">{text}</p>
-      <Button onClick={() => void globalThis.navigator?.clipboard?.writeText(text)} type="button" variant="quiet">
-        Copy
-      </Button>
+      <div className="fy-item__wroteActions">
+        <Button onClick={() => void globalThis.navigator?.clipboard?.writeText(text)} type="button" variant="quiet">
+          Copy
+        </Button>
+        {onRemove === undefined ? null : (
+          <Button data-item-wrote-remove="" onClick={onRemove} type="button" variant="quiet">
+            Remove
+          </Button>
+        )}
+      </div>
     </div>
   );
 }
@@ -142,6 +153,7 @@ export function ItemSections(props: SectionsProps) {
 
 function SectionsBody({
   read,
+  answeredLead,
   page,
   owner,
   slot,
@@ -198,7 +210,10 @@ function SectionsBody({
       : JSON.stringify({ form: keepForm(fields, nextDraft, leftNow), sig, titles, wrote: nextWrote });
   /** Words left by a reworded or removed question that are not already shown as a long text that left; Remove takes one away for good. */
   const shownLeft = leftNow.filter(each => !Object.values(wrote).some(had => had.text === each.answer));
-  const removeLeft = (gone: (typeof restored.left)[number]): void =>
+  const undo = useUndo();
+  const removeLeft = (gone: (typeof restored.left)[number]): void => {
+    const before = raw;
+    undo.hold(() => write(() => before));
     write(() =>
       JSON.stringify({
         form: keepForm(
@@ -211,6 +226,21 @@ function SectionsBody({
         wrote,
       }),
     );
+  };
+  /** A long text that left its question goes for good with Remove (and the same words in the left part, which is the same text said once). */
+  const removeWrote = (id: string): void => {
+    const gone = wrote[id];
+    if (gone === undefined) return;
+    const before = raw;
+    undo.hold(() => write(() => before));
+    const nextWrote = Object.fromEntries(Object.entries(wrote).filter(([key]) => key !== id));
+    const nextLeft = leftNow.filter(each => each.answer !== gone.text);
+    write(() =>
+      Object.keys(draft).length === 0 && Object.keys(nextWrote).length === 0 && nextLeft.length === 0
+        ? ''
+        : JSON.stringify({ form: keepForm(fields, draft, nextLeft), sig, titles, wrote: nextWrote }),
+    );
+  };
   const [told, setTold] = useState(restored.changed);
   /** The questions whose answer had to go, and whether his words were kept (a long text) or only a pick was lost. */
   const [named, setNamed] = useState<
@@ -293,9 +323,9 @@ function SectionsBody({
             {open && lostText !== undefined ? (
               // The words were typed for a question that is not this one: name the old title, or (same title, other body) the earlier wording.
               lostText.title === section.title ? (
-                <WroteBlock kind="earlier" text={lostText.text} title={section.title} />
+                <WroteBlock kind="earlier" onRemove={() => removeWrote(section.id)} text={lostText.text} title={section.title} />
               ) : (
-                <WroteBlock kind="named" text={lostText.text} title={lostText.title} />
+                <WroteBlock kind="named" onRemove={() => removeWrote(section.id)} text={lostText.text} title={lostText.title} />
               )
             ) : null}
             {field === undefined ? null : open ? (
@@ -309,7 +339,7 @@ function SectionsBody({
               </div>
             ) : answer === undefined ? null : (
               <p className="fy-item__given" data-item-given="">
-                You answered: {typeof answer === 'string' ? answer : answer.join(', ')}
+                {answeredLead ?? 'You answered'}: {typeof answer === 'string' ? answer : answer.join(', ')}
               </p>
             )}
             {/* What he had typed for an earlier wording of THIS question stands under it, never under another. */}
@@ -329,7 +359,9 @@ function SectionsBody({
         );
       })}
       {open
-        ? orphans.map(([id, each]) => <WroteBlock key={id} kind="named" text={each.text} title={each.title} />)
+        ? orphans.map(([id, each]) => (
+            <WroteBlock key={id} kind="named" onRemove={() => removeWrote(id)} text={each.text} title={each.title} />
+          ))
         : null}
       {open
         ? shownLeft
@@ -342,6 +374,7 @@ function SectionsBody({
               />
             ))
         : null}
+      {undo.line}
       {fields.length === 0 || !open ? null : (
         <div className="fy-item__foot">
           <p className="fy-item__count" data-item-count="" role="status">

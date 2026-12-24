@@ -21,6 +21,8 @@ const REFRESH_MS = 20_000;
 
 export interface ItemRoundProps {
   readonly runtime: AgendaRuntime;
+  /** "You answered", or who else did (see `answeredLead`): said before the answer of a closed long form. */
+  readonly answeredLead?: string | undefined;
   readonly read: AgendaRound;
   /** The ticks and the fields are off. */
   readonly disabled: boolean;
@@ -100,6 +102,7 @@ function WithTopic({ topic, ...props }: ItemRoundProps & { readonly topic: strin
 
 function Parts({
   runtime,
+  answeredLead,
   read,
   disabled,
   sendDisabled,
@@ -118,6 +121,7 @@ function Parts({
   useRoundRefresh(runtime, onRefresh);
   return (
     <ItemParts
+      answeredLead={answeredLead}
       daemon={runtime.connection.daemonId}
       disabled={disabled}
       sendDisabled={sendDisabled}

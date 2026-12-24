@@ -101,6 +101,7 @@ import { currentRound, itemDraftKey, itemPageOf } from '../../lib/item-page.ts';
 import { ItemRound } from './item/item-round.tsx';
 import { AskSection } from './ask-section.tsx';
 import { EarlierWords } from './left-words.tsx';
+import { answeredLead } from './answered-by.ts';
 import { GivenAnswers } from './given-answers.tsx';
 import { UnsentWords } from './unsent-words.tsx';
 import { AskLaterBar, AskTools, OwnTime } from './ask-top.tsx';
@@ -1016,10 +1017,12 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
               />
             )}
             {open ||
+            owned ||
+            subject.type === 'input' ||
             readyRound === undefined ||
             readyRound.state === 'open' ||
             itemPageOf(readyRound)?.type === 'long-form' ? null : (
-              <GivenAnswers round={readyRound} />
+              <GivenAnswers lead={answeredLead(readyRound, names)} round={readyRound} />
             )}
             {read.kind === 'ready' && read.lost === true ? (
               <div className="fy-ask-page__error" data-ask-lost="" role="alert">
@@ -1078,6 +1081,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                 sendDisabled={!sendable || !roundIsOpen(readyRound)}
                 onAnswer={(held, reply) => void choose(held, reply, true)}
                 onAsk={onAsk}
+                answeredLead={answeredLead(readyRound, names)}
                 onRefresh={() => setRoundTurn(turn => turn + 1)}
                 onWorking={working}
                 wordsStay={text.trim() !== '' || typedWords}
@@ -1124,7 +1128,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
               <>
                 {/* What another plugin drew for it stays readable: what was approved, or how it ended. */}
                 {card}
-                {need === undefined || owned ? null : (
+                {need === undefined || owned || itemPage !== undefined ? null : (
                   <AskSection docKey={`agenda:${id}:need`} label="What I needed from you" part="needed" text={need} />
                 )}
                 <div className="fy-ask-page__after">{note}</div>
