@@ -1,5 +1,5 @@
 import { describe, it } from 'bun:test';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import should from 'should';
 import { PermissionRequestSchema } from '../../../../daemon/lib/protocol/permission.ts';
@@ -13,10 +13,9 @@ import { parsePermissionPrompt, permissionAnswerKeys } from '../../../../daemon/
  */
 const DIR = join(import.meta.dir, '../../../fixtures/codex-0.170.0-prompts');
 const frame = (name: string): string => readFileSync(join(DIR, `${name}.txt`), 'utf8');
-const NAMES = readdirSync(DIR)
-  .filter(file => file.endsWith('.txt'))
-  .map(file => file.slice(0, -'.txt'.length))
-  .sort();
+const NAMES = ['long', 'short', 'three'].flatMap(length =>
+  ['nowhy', 'why'].flatMap(why => ['120col', '45col', '80col'].map(width => `${length}-${why}-${width}`)),
+);
 
 const AFTER_THE_ANSWER = ['short-nowhy-120col', 'long-why-120col'];
 

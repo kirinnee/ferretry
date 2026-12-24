@@ -3,6 +3,7 @@ import {
   bashDetail,
   commandNotWhole,
   fitRows,
+  hasHidden,
   KNOWN_BASH_TIP,
   rawDialogText,
   readBashDialog,
@@ -258,15 +259,34 @@ describe('fitRows — cut at a whole row, and say how many are hidden', () => {
   });
 });
 
-describe('readBashDialog — a control character in the command is not sure', () => {
-  test('a bell, an escape or a stray control byte makes the whole reading raw rows', () => {
-    for (const control of ['\u0007', '\u001b', '\u007f'])
-      expect(readBashDialog(dialog({ block: [`echo a${control}b`] })).sure).toBe(false);
-    expect(readBashDialog(dialog({ block: ['echo a\tb'] })).sure).toBe(true);
+describe('a character nobody sees is not sure', () => {
+  const seen = ['echo a\tb', 'echo größer', 'echo 日本語', 'echo ✅ ⚠️'];
+  test('control, C1, direction, zero width, separators and spaces that are none: raw rows, for Claude and for Codex', () => {
+    for (const code of [
+      0x07, 0x1b, 0x7f, 0x85, 0x9b, 0xa0, 0xad, 0x200b, 0x200d, 0x200f, 0x202e, 0x2028, 0x2029, 0x2066, 0x2069, 0x3000,
+      0x3164, 0xfeff,
+    ]) {
+      const hidden = String.fromCodePoint(code);
+      expect(hasHidden(`a${hidden}b`)).toBe(true);
+      for (const command of [`echo a${hidden}b`, `echo ab${hidden}`]) {
+        expect(readBashDialog(dialog({ block: [command] })).sure).toBe(false);
+        expect(readBashDialog(dialogB({ block: [` ${command}`] })).sure).toBe(false);
+        expect(readCodexCommand([`$ ${command}`]).sure).toBe(false);
+      }
+    }
+    for (const command of seen) {
+      expect(readBashDialog(dialog({ block: [command] })).sure).toBe(true);
+      expect(readCodexCommand([`$ ${command}`]).sure).toBe(true);
+    }
+  });
+
+  test('in what the model wrote about the command too: it could turn the lines around it', () => {
+    expect(readBashDialog(dialogB({ description: ['say \u202Eko'] })).sure).toBe(false);
+    expect(readCodexCommand(['Reason: \u202Eko', '$ ls']).sure).toBe(false);
   });
 });
 
-describe('readBashDialog — a block Claude may have cut itself is not sure', () => {
+describe('readBashDialog — a command too long for a card is not sure', () => {
   test('400 characters or more, or a last row ending in the cut mark, is raw rows; 399 is read', () => {
     expect(readBashDialog(dialog({ block: [`echo ${'a'.repeat(394)}`] })).sure).toBe(true);
     expect(readBashDialog(dialog({ block: [`echo ${'a'.repeat(395)}`] })).sure).toBe(false);
@@ -309,12 +329,13 @@ describe('readBashDialog — a rule counts only as a raw row from column 0', () 
 });
 
 describe('commandNotWhole — the one test', () => {
-  test('is true only for a run with no what', () => {
+  test('is true for a run with no what, and for a question of a kind nobody has a reading for', () => {
     expect(commandNotWhole({ action: 'run' })).toBe(true);
     expect(commandNotWhole({ action: 'run', what: undefined })).toBe(true);
     expect(commandNotWhole({ action: 'run', what: 'ls' })).toBe(false);
     expect(commandNotWhole({ action: 'edit' })).toBe(false);
-    expect(commandNotWhole({ action: 'other' })).toBe(false);
+    expect(commandNotWhole({ action: 'other' })).toBe(true);
+    expect(commandNotWhole({ action: 'other', what: 'the first row' })).toBe(true);
   });
 });
 

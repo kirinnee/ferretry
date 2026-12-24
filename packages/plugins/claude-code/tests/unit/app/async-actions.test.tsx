@@ -341,6 +341,34 @@ describe('Claude Code: the permission card says only what was read', () => {
     expect(readable.container.querySelector('[data-permission-deny-only]')).toBeNull();
   });
 
+  it('a question of a kind nobody has a reading for is deny-only too, and says so in its own words', async () => {
+    const view = await render({
+      ...REQUEST,
+      action: 'other',
+      tool: 'PowerShell command',
+      what: 'rm x',
+      options: OPTIONS,
+    });
+    const kinds = [...view.container.querySelectorAll('button[data-kind]')].map(button =>
+      button.getAttribute('data-kind'),
+    );
+    expect(kinds).toEqual(['deny']);
+    expect(view.container.querySelector('[data-permission-deny-only]')?.textContent).toContain(
+      'This question could not',
+    );
+    expect(view.container.querySelector('[data-permission-raw]')?.textContent).toBe('rm x');
+  });
+
+  it('draws a command exactly as it runs: every line break and space kept', async () => {
+    const what = 'echo ok   # note\nrm -rf x';
+    const view = await render({ ...REQUEST, action: 'run', tool: 'Bash', what, options: OPTIONS });
+    const drawn = view.container.querySelector('[data-permission-request] p code');
+    expect(drawn?.textContent).toBe(what);
+    expect(drawn?.getAttribute('data-lines')).toBe('many');
+    const sheet = await Bun.file(new URL('../../../app/views/prompt-cards.css', import.meta.url)).text();
+    expect(/\.fy-prompt-card code \{[^}]*white-space: pre-wrap;/u.test(sheet)).toBe(true);
+  });
+
   it('shows what the agent wrote and the harness’s reason after the command, each named or apart, never as the command', async () => {
     const view = await render({
       ...REQUEST,

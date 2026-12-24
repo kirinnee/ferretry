@@ -1,5 +1,5 @@
 import { describe, it } from 'bun:test';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import should from 'should';
 import { parsePermissionPrompt, permissionAnswerKeys } from '../../../../daemon/lib/tmux/permission-prompt.ts';
@@ -11,9 +11,7 @@ import { parsePermissionPrompt, permissionAnswerKeys } from '../../../../daemon/
  */
 const DIR = join(import.meta.dir, '../../../fixtures/claude-2.1.353-long');
 const frame = (name: string): string => readFileSync(join(DIR, `${name}.txt`), 'utf8');
-const NAMES = readdirSync(DIR)
-  .map(file => file.slice(0, -'.txt'.length))
-  .sort();
+const NAMES = ['1500', '380', '40lines', '440', '570', 'short'].flatMap(length => [`${length}-100`, `${length}-45`]);
 
 describe('Claude 2.1.353: a long command', () => {
   it('has all 12 recorded screens', () => {

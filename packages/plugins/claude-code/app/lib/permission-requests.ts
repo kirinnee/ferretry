@@ -97,7 +97,11 @@ export const COMMAND_UNREADABLE = 'the command could not be read, look at the te
 export const DENY_ONLY_SENTENCE =
   'The command could not be read whole, so it can only be denied here. To allow it, look at the terminal.';
 
-/** Whether the prompt asks to run a command that is not known WHOLE: the daemon's one test, shared with the answer path. */
+/** The same for a question nobody has a reading for: it may be about something else than a command. */
+export const DENY_ONLY_QUESTION =
+  'This question could not be read whole, so it can only be denied here. To allow it, look at the terminal.';
+
+/** Whether what the prompt asks is not known WHOLE: the daemon's one test, shared with the answer path. */
 export const commandUnreadable = (request: PermissionRequest): boolean => commandNotWhole(request);
 
 /** What the action is, when the prompt names no command, path or URL. */
@@ -159,7 +163,10 @@ const notesOf = (request: PermissionRequest): { readonly says?: string; readonly
 
 /** The request as a sentence about `agent`, split where the command or path begins. */
 export const permissionWords = (agent: string, request: PermissionRequest): PermissionWords => {
-  if (request.action === 'other') return { lead: `${agent} needs permission to use ${request.tool}` };
+  if (request.action === 'other') {
+    const raw = [request.what, request.detail].filter(text => text !== undefined).join('\n');
+    return { lead: `${agent} needs permission to use ${request.tool}`, ...(raw === '' ? {} : { raw }) };
+  }
   if (commandUnreadable(request))
     return {
       lead: `${agent} wants to ${permissionPhrase(request)}`,

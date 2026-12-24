@@ -4,6 +4,7 @@ import {
   commandNotWhole,
   type FormKey,
   fitRows,
+  hasHidden,
   rawDialogText,
   readBashDialog,
   readCodexCommand,
@@ -94,6 +95,8 @@ interface Row {
   readonly index: number;
   readonly number: number;
   readonly cursor: boolean;
+  /** The cursor is Claude's own (`❯`; Codex draws `›`). */
+  readonly claudeCursor: boolean;
   readonly column: number;
   label: string;
 }
@@ -120,6 +123,7 @@ function choiceRows(lines: readonly string[], from: number): Row[] | undefined {
         index,
         number: Number(match[3]),
         cursor: match[2] !== undefined,
+        claudeCursor: match[2]?.startsWith('❯') === true,
         column,
         label: (match[4] as string).trim(),
       };
@@ -291,6 +295,29 @@ function findQuestion(
   return { ...found, count, top, anchored };
 }
 
+/**
+ * Codex's own list: a row with its single-letter hint, and no Claude cursor. The hint alone is not proof: a Claude row repeats the
+ * command ("don't ask again for: rm x # (y)"), and a command may end in anything. The cursor is drawn by the program itself.
+ */
+const asksCodex = (rows: readonly Row[]): boolean =>
+  rows.some(row => CODEX_HINT.test(row.label)) && !rows.some(row => row.claudeCursor);
+
+/**
+ * The RAW rows of a Claude dialog that a card's text is made from: all of them, but of an edit only those above its first fence (the
+ * diff's own lines are on no card).
+ * Raw, because a row that is trimmed, or an address cut at a blank, loses the very character that is looked for.
+ */
+function shownRows(
+  lines: readonly string[],
+  top: number,
+  questionAt: number,
+  title: string | undefined,
+): readonly string[] {
+  const rows = lines.slice(top, questionAt);
+  const fence = /^(?:edit|create) file$/iu.test(title ?? '') ? rows.findIndex(line => FENCE.test(bare(line))) : -1;
+  return fence < 0 ? rows : rows.slice(0, fence);
+}
+
 /** What a Codex approval is about, from its question and the rows around it. */
 function codexSubject(
   question: string,
@@ -325,7 +352,7 @@ export function parsePermissionPrompt(pane: string): PermissionRequest | undefin
   if (rows === undefined) return undefined;
   const first = (rows[0] as Row).index;
 
-  const harness: Harness = rows.some(row => CODEX_HINT.test(row.label)) ? 'codex' : 'claude-code';
+  const harness: Harness = asksCodex(rows) ? 'codex' : 'claude-code';
   const found = findQuestion(lines, first, harness === 'codex');
   if (found === undefined) return undefined;
   const questionAt = found.at;
@@ -352,8 +379,8 @@ export function parsePermissionPrompt(pane: string): PermissionRequest | undefin
     subject = bash;
   } else if (harness === 'codex') {
     subject =
-      found.count > 1 || !found.anchored
-        ? // several questions in reach, or none with a column-0 row above it: whatever kind it says it is, nobody can tell
+      found.count > 1 || !found.anchored || lines.slice(questionAt, first).some(hasHidden)
+        ? // several questions in reach, none with a column-0 row above it, or a character nobody sees: whatever kind it says it is, nobody can tell
           { tool: 'Shell', action: 'run', detail: fitRows(rawBelow, LIMITS.detail) || undefined }
         : codexSubject(
             question,
@@ -380,7 +407,10 @@ export function parsePermissionPrompt(pane: string): PermissionRequest | undefin
       const title = dialog[0] === question && question.toLowerCase() !== 'exit plan mode?' ? undefined : dialog[0];
       // The plan dialog's title IS its question, so nothing sits between them.
       const body = dialog.slice(1, title === question ? 1 : -1);
-      subject = claudeSubject(title, body, below);
+      // A character nobody sees: the card would show something else than what is asked.
+      subject = shownRows(lines, top, questionAt, title).some(hasHidden)
+        ? unreadSubject(lines, questionAt)
+        : claudeSubject(title, body, below);
     }
   }
 

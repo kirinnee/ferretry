@@ -26,6 +26,12 @@
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 0.875em;
   padding: 1px 4px;
+  white-space: pre-wrap;
+}
+.fy-prompt-card code[data-lines='many'] {
+  display: block;
+  margin-top: 8px;
+  padding: 8px;
 }
 .fy-prompt-card__options {
   display: flex;

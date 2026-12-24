@@ -101,10 +101,15 @@ export function readBashDialog(above: readonly string[]): BashDialogReading {
 
   const seg = rows.slice(title + 1);
   const read = shapeA(seg) ?? shapeB(seg);
-  // A control character in a command (a bell, an escape, a stray carriage return) is never drawn the way it runs: not sure.
+  // A character nobody sees (`hasHidden`), in the command or in what the model wrote about it, makes the dialog look different
+  // from what runs: not sure. Looked for in the RAW rows: trimming one takes some of them off its end.
   // CUT_AT characters or more is near the limit of what a card can carry, so it is not read (Claude itself draws the whole
   // command: real 2.1.353, up to 1500 characters), nor is a command whose last row ends in a cut mark.
-  return read === undefined || hasControl(read.command) || mayBeCut(read.command) ? unsure() : read;
+  return read === undefined ||
+    above.slice(rule).some(line => hasHidden(line.replaceAll('\r', ''))) ||
+    mayBeCut(read.command)
+    ? unsure()
+    : read;
 }
 
 /** What a shape reader returns when the rows are its shape. */
@@ -221,11 +226,13 @@ export function fitRows(rows: readonly string[], limit: number): string {
 export const rawDialogText = (raw: readonly string[]): string => fitRows(raw, RAW_LIMIT);
 
 /**
- * THE ONE TEST for "this run may only be denied": a command was asked for and none is known WHOLE. The parsers leave `what` out
- * for every command they could not read for sure or could not keep whole; the daemon's answer path and the card both ask this.
+ * THE ONE TEST for "this may only be denied": what is asked is not known WHOLE. Either a command was asked for and the parsers left
+ * `what` out (they could not read it for sure or could not keep it whole), or the question is of a kind nobody has a reading for
+ * (`other`: an unknown title, an unknown Codex question), so what it runs may stand nowhere on the card. The daemon's answer path and
+ * the card both ask this.
  */
 export const commandNotWhole = (request: { readonly action: string; readonly what?: string | undefined }): boolean =>
-  request.action === 'run' && request.what === undefined;
+  request.action === 'other' || (request.action === 'run' && request.what === undefined);
 
 /** A Codex "run the following command" read from the rows between its question and its choices (empty rows left out). */
 export type CodexCommandReading =
@@ -236,12 +243,15 @@ export type CodexCommandReading =
 const CUT_AT = 400;
 const RULE_AT_EDGE = /^[─━]/u;
 export const mayBeCut = (command: string): boolean => command.length >= CUT_AT || command.endsWith('…');
-/** Whether the text holds a control character (a tab is only a space; the others are never drawn the way they act). */
-const hasControl = (text: string): boolean =>
-  [...text].some(char => {
-    const code = char.codePointAt(0) as number;
-    return (code < 32 && code !== 9 && code !== 10) || code === 127;
-  });
+/**
+ * Characters nobody sees, or that turn the text around them: control (C0, C1), format (bidi, zero width, byte order mark), line and
+ * paragraph separators, every other character a font may leave out, and the spaces that are no space to a shell.
+ */
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]|(?! )\p{Zs}/u;
+/** What is allowed of them: a tab is only a space, a line break is a row, and the two selectors only pick how an emoji is drawn. */
+const HARMLESS = /\t|\n|\uFE0E|\uFE0F/gu;
+/** Whether a text can look different on a card from what it is: such a command is never offered with Allow. */
+export const hasHidden = (text: string): boolean => HIDDEN.test(text.replace(HARMLESS, ''));
 const CODEX_TYPED = /^\$\s/u;
 const CODEX_REASON = /^Reason:\s*/u;
 
@@ -255,7 +265,7 @@ export function readCodexCommand(rows: readonly string[]): CodexCommandReading {
   const at = typed[0];
   if (typed.length !== 1 || at !== rows.length - 1) return { sure: false, raw: rows };
   const command = (rows[at] as string).slice(1).trim();
-  if (command === '' || hasControl(command) || mayBeCut(command)) return { sure: false, raw: rows };
+  if (command === '' || rows.some(hasHidden) || mayBeCut(command)) return { sure: false, raw: rows };
   // The Reason may be broken over rows on a narrow pane: everything from its row down to the command row.
   const reasonAt = rows.findIndex(row => CODEX_REASON.test(row));
   const reason =

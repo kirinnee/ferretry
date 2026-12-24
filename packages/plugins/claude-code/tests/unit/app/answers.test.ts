@@ -186,8 +186,12 @@ describe('the plain words for a permission prompt', () => {
       lead: `Hadi wants to run a command (${COMMAND_UNREADABLE})`,
       raw: 'rm -rf x',
     });
-    expect(permissionWords('Hadi', request({ action: 'other', tool: 'Task' }))).toEqual({
+    expect(permissionWords('Hadi', request({ action: 'other', tool: 'Task', what: undefined }))).toEqual({
       lead: 'Hadi needs permission to use Task',
+    });
+    expect(permissionWords('Hadi', request({ action: 'other', tool: 'Task', what: 'a row', detail: 'more' }))).toEqual({
+      lead: 'Hadi needs permission to use Task',
+      raw: 'a row\nmore',
     });
   });
 

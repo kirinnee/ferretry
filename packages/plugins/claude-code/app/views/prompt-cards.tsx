@@ -21,6 +21,7 @@ import {
 import {
   PermissionPromptGone,
   answerPermissionRequest,
+  DENY_ONLY_QUESTION,
   DENY_ONLY_SENTENCE,
   commandUnreadable,
   offeredOptions,
@@ -103,12 +104,20 @@ export function PermissionCard({
     >
       <p id={headingId}>
         {words.lead}
-        {words.what === undefined ? null : <code> {words.what}</code>}
+        {words.what === undefined ? null : (
+          <>
+            {' '}
+            {/* Drawn exactly as it runs, line breaks and spaces kept: joined, a second line reads as part of a comment on the first. */}
+            <code data-lines={words.what.includes('\n') ? 'many' : 'one'}>{words.what}</code>
+          </>
+        )}
       </p>
       {words.says === undefined ? null : <p data-permission-says="">The agent says: {words.says}</p>}
       {words.reason === undefined ? null : <p data-permission-reason="">{words.reason}</p>}
       {words.raw === undefined ? null : <pre data-permission-raw="">{words.raw}</pre>}
-      {denyOnly ? <p data-permission-deny-only="">{DENY_ONLY_SENTENCE}</p> : null}
+      {denyOnly ? (
+        <p data-permission-deny-only="">{request.action === 'other' ? DENY_ONLY_QUESTION : DENY_ONLY_SENTENCE}</p>
+      ) : null}
       <div className="fy-prompt-card__options">
         {offeredOptions(request).map(option => {
           const label = permissionOptionWords(option);
