@@ -187,7 +187,9 @@ function SectionsBody({
       : JSON.stringify({ form: keepForm(fields, nextDraft), sig, titles, wrote: nextWrote });
   const [told, setTold] = useState(restored.changed);
   /** The questions whose answer had to go, and whether his words were kept (a long text) or only a pick was lost. */
-  const [named, setNamed] = useState<readonly { readonly title: string; readonly kept: boolean }[]>([]);
+  const [named, setNamed] = useState<
+    readonly { readonly id: string; readonly title: string; readonly kept: boolean }[]
+  >([]);
   // ONE effect, ONE write: only when the kept entry is not the form that is on the page.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the pure result above is what is written; `raw`, `open` and the words are the signals
   useEffect(() => {
@@ -197,10 +199,11 @@ function SectionsBody({
       ...held,
       ...lostAll
         .map(([id]) => ({
+          id,
           title: titles[id] ?? entry.titles[id] ?? id,
           kept: leaving.some(([leftId]) => leftId === id),
         }))
-        .filter(each => !held.some(had => had.title === each.title)),
+        .filter(each => !held.some(had => had.id === each.id)),
     ]);
     write(() => text(draft, wrote));
   }, [raw, open, sigNow, fieldsNow]);
@@ -215,6 +218,24 @@ function SectionsBody({
   const given = open ? undefined : answeredValues(read);
   const sectionIds = new Set(page.sections.map(section => section.id));
   const orphans = Object.entries(wrote).filter(([id]) => !sectionIds.has(id));
+  // What is said is decided when it is drawn: a pick he answered again no longer asks, a question taken out is not asked for.
+  const names = (list: readonly { readonly title: string }[]): string => list.map(each => `“${each.title}”`).join(', ');
+  const keptNamed = named.filter(each => each.kept);
+  const pickNamed = named.filter(each => !each.kept);
+  const again = pickNamed.filter(each => {
+    const field = fields.find(one => one.id === each.id);
+    return field !== undefined && !isAnswered(field, draft);
+  });
+  const goneAway = pickNamed.filter(each => !fields.some(one => one.id === each.id));
+  const note = [
+    keptNamed.length === 0
+      ? ''
+      : `${keptNamed.length === 1 ? 'A question changed' : 'Questions changed'}: ${names(keptNamed)}. What you wrote is kept below: look at it again.`,
+    again.length === 0 ? '' : `${names(again)} changed. Please answer ${again.length === 1 ? 'it' : 'them'} again.`,
+    goneAway.length === 0 ? '' : `${names(goneAway)} ${goneAway.length === 1 ? 'is' : 'are'} not asked any more.`,
+  ]
+    .filter(each => each !== '')
+    .join(' ');
   return (
     <div className="fy-item__sections" data-item-sections="">
       {told && open ? (
@@ -222,22 +243,9 @@ function SectionsBody({
           The form changed. Answers to fields that stayed the same are kept.
         </p>
       ) : null}
-      {named.length > 0 && open ? (
+      {note !== '' && open ? (
         <p className="fy-item__note" data-item-questions-changed="" role="status">
-          {named.some(each => each.kept)
-            ? `${named.filter(each => each.kept).length === 1 ? 'A question changed' : 'Questions changed'}: ${named
-                .filter(each => each.kept)
-                .map(each => `“${each.title}”`)
-                .join(', ')}. What you wrote is kept below: look at it again. `
-            : ''}
-          {named.some(each => !each.kept)
-            ? `${named
-                .filter(each => !each.kept)
-                .map(each => `“${each.title}”`)
-                .join(
-                  ', ',
-                )} changed. Please answer ${named.filter(each => !each.kept).length === 1 ? 'it' : 'them'} again.`
-            : ''}
+          {note}
         </p>
       ) : null}
       {page.sections.map(section => {
