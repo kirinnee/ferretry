@@ -7,6 +7,7 @@
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import { BIN, HOME, PROJ, USER_HOME, call, fy, prepWorld, say, sleep, startDaemon, stopDaemon } from './lib.ts';
 
 const TREE = process.env.UT_TREE_KEY ?? 'f5-base';
@@ -173,6 +174,26 @@ const dumpState = async (label: string): Promise<void> => {
   walkDir(join(HOME, 'config'), 0);
   out('\n##### STATE ' + label);
   out('  config files (name:hash6): ' + files.sort().join(' '));
+  // runtime ids and home folders: every file under fleet/ and runtimes/ (names + hash6), so a lost or re-made folder shows up as a different digest
+  for (const top of ['fleet', 'runtimes', 'state/runtimes']) {
+    const root = join(HOME, top);
+    if (!existsSync(root)) { out('  home folders ' + top + ': (absent)'); continue; }
+    const rows: string[] = [];
+    const ids: string[] = [];
+    const wd = (d: string, depth: number): void => {
+      if (depth > 5) return;
+      for (const f of readdirSync(d)) {
+        const p = join(d, f);
+        let st; try { st = statSync(p); } catch { continue; }
+        if (st.isDirectory()) { if (depth === 0 || (depth === 1 && top === 'fleet')) ids.push(p.slice(root.length + 1)); wd(p, depth + 1); continue; }
+        if (/(\.log|\.jsonl|\.lock|\.sock|cache|\/tmp)/.test(p) || st.size > 5_000_000) continue;
+        rows.push(p.slice(root.length + 1) + ':' + createHash('sha256').update(readFileSync(p)).digest('hex').slice(0, 6));
+      }
+    };
+    wd(root, 0);
+    const mid = rows.filter(r => /(manifest|ids)\.json:/.test(r));
+    out('  home folders ' + top + ': ' + rows.length + ' files, folders ' + ids.sort().join(',') + ', digest ' + createHash('sha256').update(rows.sort().join('\n')).digest('hex').slice(0, 12) + (mid.length > 0 ? ', manifest/ids: ' + mid.join(' ') : ''));
+  }
   out('  logins: ' + names(fy(TREE, ['login', 'ls']).out) + ' | runtimes: ' + names(fy(TREE, ['runtime', 'ls']).out));
   const tp = fy(TREE, ['topic', 'ls']);
   out('  topics (fy topic ls exit ' + tp.code + '): ' + (tp.out + tp.err).replace(/\s+/g, ' ').slice(0, 160));
