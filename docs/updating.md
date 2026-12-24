@@ -307,13 +307,15 @@ first claim is carried back — handed out even when the start after it fails: t
 whatever the shell and the configuration say now. The way back looks at what is live first: when the replacement serves
 on another port B and the old address A cannot be bound (taken or denied), A is tried BEFORE B is stopped and B keeps
 running, said in one sentence. If the old build still serves (the first restart was refused before it stopped anything),
-it is not restarted again. The old build is asked at the SAVED host and port (never through the general lookup, which
+it is not restarted again — judged at the SAVED address and by the very pid that was serving, so another daemon of the
+same version answering at the fallback address never makes a daemon that is down look "still serving". The old build is asked at the SAVED host and port (never through the general lookup, which
 falls back to 7457), so an old build that writes no run record (v4) still counts.
 
 **Success counts only for the process this start launched.** The new daemon counts as serving when the answer comes from
 the process the start launched: the same pid and, where the handle has one, the same start identity (a pid used again
 is not it). Where the launched process is a launcher that started `fyd` as a child, the answer counts when this home's run
-record names the answering pid, it is not the daemon replaced, and the launcher still lives. **Changed rule: with a
+record names the answering pid, it is not the daemon replaced, and the launcher still lives — also when the way back
+asks at the saved address. **Changed rule: with a
 start awaited, "no run record" is no longer a pass** — an answer from a process this start did not launch (another child
 of the same home, another home's daemon) is never ours. A new daemon that does not come up is said plainly: its port, the reason when its log names one,
 what is true now (looked at, not assumed: no daemon, or which pid answers) and the next step; the command exits non-zero

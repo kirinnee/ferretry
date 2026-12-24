@@ -75,7 +75,7 @@ export class UpdateLifecycle implements IUpdateLifecyclePort {
       return launched.identity === undefined || (await this.deps.direct.identify(health.pid)) === launched.identity
         ? health
         : undefined;
-    if (at !== undefined || this.deps.restartFacts === undefined) return undefined;
+    if (this.deps.restartFacts === undefined) return undefined;
     const named = (await this.deps.restartFacts()).recorded?.pid === health.pid;
     return named && (await this.deps.direct.inspect(launched)).state === 'running' ? health : undefined;
   }

@@ -149,7 +149,10 @@ export interface IUpdateLifecyclePort {
    */
   staleDefinition(): Promise<string | undefined>;
   /** Which build serves; the update never judges the protocol (the guard does). */
-  probe(launched?: DaemonStartHandle, at?: RecordedBind): Promise<{ readonly version: string } | undefined>;
+  probe(
+    launched?: DaemonStartHandle,
+    at?: RecordedBind,
+  ): Promise<{ readonly version: string; readonly pid?: number | undefined } | undefined>;
   /** Prove a stopped standalone install serves in a disposable home; never start the owner's daemon. */
   verifyIsolated(path: string, version: string, timeoutMs: number): Promise<void>;
 }

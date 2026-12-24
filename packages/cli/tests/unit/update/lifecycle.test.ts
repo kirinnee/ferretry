@@ -440,6 +440,41 @@ test('a launcher that starts fyd as its child is no failure: the home’s record
   expect(await noFacts.lifecycle.probe({ pid: 4000 })).toBeUndefined();
 });
 
+test('a launcher’s child is accepted at the SAVED address too: the home’s record names it while the launched process lives', async () => {
+  const at = { host: '127.0.0.1', port: 7873, pid: 4321 };
+  const h = harness('linux', {
+    ...DIRECT,
+    launcherPid: 4000,
+    answersAt: { pid: 4322, version: '4.99.1' },
+    facts: { ...FACTS, recorded: { host: '127.0.0.1', port: 7873, pid: 4322 } },
+  });
+  expect((await h.lifecycle.probe({ pid: 4000 }, at))?.pid).toBe(4322);
+  // No record, or a record naming another pid: not it.
+  const none = harness('linux', {
+    ...DIRECT,
+    launcherPid: 4000,
+    answersAt: { pid: 4322, version: '4.99.1' },
+    facts: { ...FACTS, recorded: undefined },
+  });
+  expect(await none.lifecycle.probe({ pid: 4000 }, at)).toBeUndefined();
+  const other = harness('linux', {
+    ...DIRECT,
+    launcherPid: 4000,
+    answersAt: { pid: 4322, version: '4.99.1' },
+    facts: { ...FACTS, recorded: { host: '127.0.0.1', port: 7873, pid: 5555 } },
+  });
+  expect(await other.lifecycle.probe({ pid: 4000 }, at)).toBeUndefined();
+  // The launcher is gone: nothing vouches for the answer.
+  const gone = harness('linux', {
+    ...DIRECT,
+    launcherPid: 4000,
+    answersAt: { pid: 4322, version: '4.99.1' },
+    facts: { ...FACTS, recorded: { host: '127.0.0.1', port: 7873, pid: 4322 } },
+  });
+  gone.unload(false);
+  expect(await gone.lifecycle.probe({ pid: 4000 }, at)).toBeUndefined();
+});
+
 test('an old build that writes no run record is asked at the SAVED address, never through the general lookup', async () => {
   const at = { host: '0.0.0.0', port: 7873, pid: 4321 };
   const h = harness('linux', { ...DIRECT, answersAt: { pid: 4322, version: '4.99.1' }, foreignAnswers: 9999 });

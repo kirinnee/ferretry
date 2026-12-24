@@ -310,6 +310,10 @@ export class FakeLifecycle implements IUpdateLifecyclePort {
   readonly returns: (RecordedBind | undefined)[] = [];
   /** The address of the daemon that serves, as the first restart reads it inside its claim. */
   incumbentBind: RecordedBind | undefined;
+  /** The pid of the daemon that serves now; absent: the pid the saved address names. */
+  servingPid: number | undefined;
+  /** ANOTHER home's daemon answering the general lookup (the fallback address) while ours is down. */
+  foreign: { readonly version: string; readonly pid: number } | undefined;
   /** The first restart stops the daemon and then fails to start the new one. */
   failFirstRestart: Error | undefined;
   /** What each look for the serving build was told: the process launched, and the saved address asked at. */
@@ -351,9 +355,23 @@ export class FakeLifecycle implements IUpdateLifecyclePort {
     return Promise.resolve(this.stale);
   }
 
-  probe(launched?: DaemonStartHandle, at?: RecordedBind): Promise<Health | undefined> {
+  probe(
+    launched?: DaemonStartHandle,
+    at?: RecordedBind,
+  ): Promise<(Health & { readonly pid?: number | undefined }) | undefined> {
     this.probes.push({ launched, at });
-    return Promise.resolve(this.host.running === undefined ? undefined : health({ version: this.host.running }));
+    if (this.host.running !== undefined)
+      return Promise.resolve({
+        ...health({ version: this.host.running }),
+        pid: this.servingPid ?? this.incumbentBind?.pid,
+      });
+    // Ours is down: the general lookup falls back to the default address, where another home's daemon may answer;
+    // an ask at the saved address finds nothing there.
+    return Promise.resolve(
+      at === undefined && this.foreign !== undefined
+        ? { ...health({ version: this.foreign.version }), pid: this.foreign.pid }
+        : undefined,
+    );
   }
 }
 

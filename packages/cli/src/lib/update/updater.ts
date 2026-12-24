@@ -808,7 +808,10 @@ export class DaemonUpdater {
       if (applied.daemonPath === intent.daemon.path) {
         this.#guardRestart(intent, applied.daemonPath, options);
         // The old build still serves (a restart refused before the stop never touched it): it is not restarted again.
-        if ((await this.deps.lifecycle.probe())?.version !== intent.current)
+        // It is asked at the SAVED address and must be the very process that was serving: with no home named and its run
+        // record gone, the general lookup falls back to 7457, where ANOTHER daemon of the old version may answer.
+        const standing = await this.deps.lifecycle.probe(undefined, incumbent);
+        if (standing?.version !== intent.current || (incumbent !== undefined && standing.pid !== incumbent.pid))
           launched = await this.deps.lifecycle.restart(incumbent === undefined ? undefined : { returnTo: incumbent });
       }
     } catch (error: unknown) {

@@ -655,6 +655,37 @@ describe('DaemonUpdater — nix profile', () => {
     should(h.lifecycle.probes.at(-1)).deepEqual({ launched: { pid: 5002 }, at: was });
   });
 
+  it('the old build is "still serving" only when the SAVED address says so: another home\'s daemon of the same version is not it', async () => {
+    const h = harness('nix-profile');
+    const was = { host: '127.0.0.1', port: 7873, pid: 4321 };
+    h.lifecycle.incumbentBind = was;
+    h.lifecycle.failFirstRestart = new Error('fyd did not start');
+    // Ours is down; another daemon of the OLD version answers the general lookup at the fallback address.
+    h.lifecycle.foreign = { version: '1.2.3', pid: 9999 };
+    await h.run();
+    should(h.lifecycle.returns).deepEqual([undefined, was]);
+    should(h.lifecycle.probes.some(look => look.launched === undefined && look.at === was)).equal(true);
+    should(h.report().outcome).equal('rolled-back');
+  });
+
+  it('a daemon that answers at the saved address with ANOTHER pid is not the old build still serving', async () => {
+    const h = harness('nix-profile');
+    h.lifecycle.incumbentBind = { host: '127.0.0.1', port: 7873, pid: 4321 };
+    h.lifecycle.servingPid = 7777;
+    // The restart brings the OLD version up (not the installed one), so the update is rolled back.
+    h.host.serveOnce = ['1.2.3'];
+    await h.run();
+    should(h.lifecycle.restarts).have.length(2);
+  });
+
+  it('the very process that was serving (same pid at the saved address) is not restarted again', async () => {
+    const h = harness('nix-profile');
+    h.lifecycle.incumbentBind = { host: '127.0.0.1', port: 7873, pid: 4321 };
+    h.host.serveOnce = ['1.2.3'];
+    await h.run();
+    should(h.lifecycle.restarts).have.length(1);
+  });
+
   it('judges the first restart by the process it launched, anywhere it answers', async () => {
     const h = harness('nix-profile');
     await h.run();
