@@ -20,6 +20,7 @@ describe('the words of a held Warden change', () => {
     ['move-on', /may move a ferret to another login:|move ferrets between logins/u],
     ['jobs', /background jobs/u],
     ['alone', /by itself|without asking|clean up|close browsers|ask you to move|may nudge|may stop|may .* alone/u],
+    ['d-enable', /yes\/no questions an hour, on top|decision API may spend/u],
     ['jev-layer', /Jev \(TypeSafe|jev triage/u],
     ['llm-layer', /An AI on your own|llm triage/u],
     [
@@ -37,7 +38,6 @@ describe('the words of a held Warden change', () => {
     ['trigger', /also move a ferret|now also moves/u],
     ['target', /onto/u],
     ['headroom', /needs only|share a login must have left/u],
-    ['d-enable', /yes\/no questions an hour, on top|decision API may spend/u],
     ['d-address', /another address|another path|aimed at/u],
     ['d-model', /may ask th|asks another model/u],
     ['d-conf', /answer counts|lower confidence/u],
@@ -190,7 +190,7 @@ describe('the words of a held Warden change', () => {
         cleanUpWorktrees: true,
         kill: true,
       },
-      caps: { jevUsdPerDay: 1234.5678, investigationUsdPerDay: 9999.99, maxInvestigationsPerHour: 999 },
+      caps: { jevUsdPerDay: 1234.5678, investigationUsdPerDay: 9999.99, maxInvestigationsPerHour: 60 },
       jevActs: { nudge: 0.3, resume: 0.3, restart: 0.3, stop: 0.3 },
       guard: { threshold: 0.3, usdPerMillionInputTokens: 0 },
       autoMove: {
