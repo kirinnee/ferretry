@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { useEffect } from 'react';
 import { implementApp } from '@ferretry/kernel/manifest';
 import { generated } from '../../../src/generated/surfaces.ts';
 import { MACHINE_AWAY_MS } from '../../../src/shell/settings-offline-line.tsx';
@@ -12,12 +13,25 @@ import { bootApp, entryOf, manifestOf, pass } from './frame-fixtures.tsx';
 const MACHINE = 'ws';
 
 const notes = manifestOf('notes', {
-  ui: { settings: [{ id: 'field', label: 'Notes field', order: 10, group: 'behaviour' }] },
+  ui: {
+    settings: [
+      { id: 'field', label: 'Notes field', order: 10, group: 'behaviour' },
+      { id: 'other', label: 'Other notes', order: 11, group: 'behaviour' },
+    ],
+  },
 });
+/** How many times the field page was mounted: a healthy start is ONE, whatever the feed does. */
+const mounts = { field: 0 };
+function Field() {
+  useEffect(() => {
+    mounts.field += 1;
+  }, []);
+  return <input data-testid="note" defaultValue="" />;
+}
 const notesEntry = entryOf(
   notes,
   implementApp(notes, {
-    build: () => ({ screens: {}, settings: { field: () => <input data-testid="note" defaultValue="" /> } }),
+    build: () => ({ screens: {}, settings: { field: () => <Field />, other: () => <p>other</p> } }),
   }),
 );
 
@@ -98,6 +112,83 @@ describe('saved ferret rows win over the offline sentence', () => {
       await pass(MACHINE_AWAY_MS + 1_000);
       expect(app.view.container.textContent).toContain('garden');
       expect(app.view.container.textContent).not.toContain('The ferret list can’t be read');
+    } finally {
+      await app.view.unmount();
+    }
+  }, 60_000);
+});
+
+const boot = () => bootApp({ surfaces: [notesEntry], machines: [MACHINE], path: `/d/${MACHINE}/settings/notes/field` });
+const field = (app: Awaited<ReturnType<typeof boot>>) =>
+  app.view.container.querySelector<HTMLInputElement>('[data-testid="note"]');
+const type = (input: HTMLInputElement | null, text: string) =>
+  interact(() => {
+    if (input === null) return;
+    input.value = text;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+const backLine = (app: Awaited<ReturnType<typeof boot>>) => app.view.container.querySelector('[data-settings-back]');
+const offline = (app: Awaited<ReturnType<typeof boot>>) =>
+  app.view.container.querySelector('.fy-settings-page [data-settings-offline]');
+
+describe('a healthy start is never "opened while away"', () => {
+  test('the feed is live after 1 s: one mount, the same field, no line; the same with something typed in that second', async () => {
+    mounts.field = 0;
+    const app = await boot();
+    try {
+      await pass(1_000);
+      const first = field(app);
+      await type(first, 'a made-up note');
+      await interact(async () => app.machine(MACHINE).transport.openFeed());
+      await pass(MACHINE_AWAY_MS + 500);
+      expect(mounts.field).toBe(1);
+      expect(field(app)).toBe(first);
+      expect(first?.value).toBe('a made-up note');
+      expect(backLine(app)).toBeNull();
+      expect(offline(app)).toBeNull();
+    } finally {
+      await app.view.unmount();
+    }
+  }, 60_000);
+});
+
+describe('the "is back" line', () => {
+  const awayAndTyped = async () => {
+    const app = await boot();
+    await pass(MACHINE_AWAY_MS + 500);
+    await type(field(app), 'a made-up note');
+    await interact(async () => app.machine(MACHINE).transport.openFeed());
+    await pass(800);
+    return app;
+  };
+
+  test('goes when the page changes: another page and back again is a fresh page with no line', async () => {
+    const app = await awayAndTyped();
+    try {
+      expect(backLine(app)).not.toBeNull();
+      await interact(() => app.view.container.querySelector<HTMLAnchorElement>('a[href*="notes/other"]')?.click());
+      await pass(500);
+      await interact(() => app.view.container.querySelector<HTMLAnchorElement>('a[href*="notes/field"]')?.click());
+      await pass(500);
+      expect(field(app)).not.toBeNull();
+      expect(backLine(app)).toBeNull();
+    } finally {
+      await app.view.unmount();
+    }
+  }, 60_000);
+
+  test('is the only line: while the machine is away again only the offline line stands, and the other comes back after', async () => {
+    const app = await awayAndTyped();
+    try {
+      expect(backLine(app)).not.toBeNull();
+      await interact(async () => app.machine(MACHINE).transport.dropFeed());
+      await pass(MACHINE_AWAY_MS + 500);
+      expect(offline(app)).not.toBeNull();
+      expect(backLine(app)).toBeNull();
+      await interact(async () => app.machine(MACHINE).transport.openFeed());
+      await pass(800);
+      expect(offline(app)).toBeNull();
+      expect(backLine(app)).not.toBeNull();
     } finally {
       await app.view.unmount();
     }
