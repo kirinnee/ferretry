@@ -38,6 +38,23 @@ export const nixPackage = (tag: string | undefined): string =>
 export const nixProfileInstall = (tag: string | undefined): string =>
   `nix profile install ${nixFlake(tag)}${releaseVersionOfTag(tag) === undefined ? '#v5' : ''}`;
 
+/**
+ * Where the page sends a reader to read more. The repository's default branch is `main`, which is version 4 until the
+ * merge, so a preview build links the branch it is built from (`rebuild/preview`); a release build keeps `main`.
+ */
+const repoUrl = (tag: string | undefined): string =>
+  releaseVersionOfTag(tag) === undefined
+    ? 'https://github.com/kirinnee/ferretry/tree/rebuild/preview'
+    : 'https://github.com/kirinnee/ferretry';
+const installationUrl = (tag: string | undefined): string =>
+  `https://github.com/kirinnee/ferretry/blob/${releaseVersionOfTag(tag) === undefined ? 'rebuild/preview' : 'main'}/INSTALLATION.md`;
+
+/** What the Nix tab says about updating: true for the line that is shown (docs/updating.md, "the rolling preview"). */
+const nixNote = (tag: string | undefined): string =>
+  releaseVersionOfTag(tag) === undefined
+    ? 'This install follows a branch, so fy update does not see new commits: run the install line again to take a newer one. To go back, run nix profile rollback, then fy daemon restart.'
+    : 'Updates with fy update, no config to edit.';
+
 /** The lines the static get-started page stamps in. */
 const getStartedInstallLines = (
   tag: string | undefined,
@@ -67,6 +84,9 @@ export const stampGetStarted = (page: string, version: string, tag: string | und
     .replaceAll('%FY_NIX_INSTALL%', nixProfileInstall(tag))
     .replaceAll('%FY_NIX_INPUT%', nixFlake(tag))
     .replaceAll('%FY_NIX_PACKAGE%', nixPackage(tag))
+    .replaceAll('%FY_NIX_NOTE%', nixNote(tag))
+    .replaceAll('%FY_INSTALLATION_URL%', installationUrl(tag))
+    .replaceAll('%FY_REPO_URL%', repoUrl(tag))
     .replaceAll('%FY_BREW_NOTE%', lines.brewNote)
     .replaceAll('%FY_SCRIPT_INSTALL%', lines.script)
     .replaceAll('%FY_RELEASE_VERSION%', version);

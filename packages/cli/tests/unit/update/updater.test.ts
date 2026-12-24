@@ -296,6 +296,31 @@ describe('DaemonUpdater — artifact binding', () => {
     should(h.host.trail).deepEqual([BREW_REFRESH]);
   });
 
+  it('sends the pinned @4 cask to the release notes for a later major, with no cask named (--to 6.0.0)', async () => {
+    const h = harness('homebrew-v4', { version: '4.291.9' });
+    await h.run({ yes: true, major: true, to: '6.0.0', report: '/r.json' });
+    should(h.report().outcome).equal('failed');
+    should(h.report().message).equal(
+      'The ferretry@4 package stays on v4. To move to 6.0 after preparing the home, read the release notes first: https://github.com/kirinnee/ferretry/releases/tag/v6.0.0',
+    );
+    should(h.report().message).not.containEql('brew install');
+    should(h.host.trail).deepEqual([]);
+  });
+
+  it('names no cask for a running plain 6.x whose cask metadata is older: the way to @5 is for 5.x only', async () => {
+    const h = harness('homebrew', {
+      version: '6.0.1',
+      latest: new FakeLatest({ kind: 'found', release: { version: '6.0.2', url: 'https://example.com/v6.0.2' } }),
+    });
+    h.packages.sourceVersion = '5.0.9';
+    await h.run({ yes: true, report: '/r.json' });
+    should(h.report().outcome).equal('failed');
+    should(h.report().message).equal(
+      'kirinnee/ferretry/ferretry holds 5.0.9, which is older than the 6.0.1 that runs. Nothing was changed.',
+    );
+    should(h.host.trail).deepEqual([BREW_REFRESH]);
+  });
+
   it('names no way back for a homebrew install of a major with no pinned cask (6.x)', async () => {
     const h = harness('homebrew', {
       version: '6.0.1',

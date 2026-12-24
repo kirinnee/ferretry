@@ -41,7 +41,7 @@ Walking the launched path's links therefore shows it (`passes through home-manag
 
 | method           | how it is recognised                                                                                           | update                                                                         |
 | ---------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `homebrew`       | the resolved path is under `…/Caskroom/<cask>/`, where `<cask>` is `<product>`, `<product>@4` or `<product>@5` | **self**: `brew update`, `brew upgrade --cask <product>`, restart              |
+| `homebrew`       | the resolved path is under `…/Caskroom/<cask>/`, where `<cask>` is `<product>`, `<product>@4` or `<product>@5` | **self**: `brew update`, `brew upgrade --cask <cask>`, restart                 |
 | `nix-profile`    | a store path reached through the user's nix profile, held by a profile element                                 | **self**: install a guarded locked revision, replace the element, then restart |
 | `nix-shell`      | the launched path is itself a `/nix/store/…` path (an ephemeral `nix shell`)                                   | **switch**: offer a nix profile install; never silently                        |
 | `nix-module`     | a store path reached through home-manager, nix-darwin or NixOS (see above)                                     | **manual**: bump the flake input, then switch                                  |

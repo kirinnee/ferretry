@@ -152,6 +152,25 @@ describe('the stamped page', () => {
     ]);
   });
 
+  it('leads a preview page nowhere that is version 4: every link and the Nix note are checked, not only the commands', () => {
+    const preview = stampGetStarted(source, '5.0.0', undefined);
+    const hrefs = [...preview.matchAll(/href="([^"]*)"/gu)].map(match => match[1] ?? '');
+    for (const href of hrefs.filter(link => link.startsWith('https://github.com/'))) {
+      expect(href).not.toMatch(/\/blob\/main\b/u);
+      expect(href).not.toMatch(/^https:\/\/github\.com\/kirinnee\/ferretry$/u);
+      expect(href).not.toContain('releases/latest');
+    }
+    expect(hrefs).toContain('https://github.com/kirinnee/ferretry/blob/rebuild/preview/INSTALLATION.md');
+    expect(hrefs).toContain('https://github.com/kirinnee/ferretry/tree/rebuild/preview');
+    expect(preview).not.toContain('Updates with <code>fy update</code>');
+    expect(preview).toContain('nix profile rollback');
+    expect(preview).not.toContain('%FY_');
+    // A release build keeps main and its own note.
+    const release = [...page.matchAll(/href="([^"]*)"/gu)].map(match => match[1] ?? '');
+    expect(release).toContain('https://github.com/kirinnee/ferretry/blob/main/INSTALLATION.md');
+    expect(page).toContain('Updates with fy update, no config to edit.');
+  });
+
   it('keeps the plain flake and the default package in a release build', () => {
     expect(commands(page)).toContain('nix profile install github:kirinnee/ferretry');
     expect(page).toContain('inputs.ferretry.url = &quot;github:kirinnee/ferretry&quot;;');
