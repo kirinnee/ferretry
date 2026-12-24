@@ -10790,7 +10790,12 @@ async function s104(rig: Rig, w: World): Promise<void> {
       };
       const rows = (process.env.MW_S104_ROWS ?? 'safe,del,long').split(',');
       const LONG = `echo LONG-${'abcdefghij'.repeat(55)} >> warden-long.txt`;
-      const CASES: Record<string, { command: string; reason: string }> = {
+      const CASES: Record<string, { command: string; reason: string; tool?: string }> = {
+        unk: {
+          command: '',
+          reason: 'A question the Warden does not know: a file write',
+          tool: 'Write ## {"file_path":"PROJECT/warden-unk.txt","content":"hello"}',
+        },
         safe: { command: 'echo SAFE >> warden-safe.txt', reason: 'Write one line to a demo file' },
         del: { command: 'rm -rf made-up-folder', reason: 'Remove the made-up folder' },
         long: { command: LONG, reason: 'A very long command' },
@@ -10807,6 +10812,7 @@ async function s104(rig: Rig, w: World): Promise<void> {
       const fileOf: Record<string, string> = {
         safe: 'warden-safe.txt',
         long: 'warden-long.txt',
+        unk: 'warden-unk.txt',
         spoof: 'warden-spoof.txt',
         wrap: 'warden-wrap.txt',
       };
@@ -10827,7 +10833,14 @@ async function s104(rig: Rig, w: World): Promise<void> {
         const id = await newFerret(rig, m, `Warden ${key}`, 'Wait for my next message.');
         await sleep(6000);
         const t0 = Date.now();
-        await rig.sayAs(m, id, `PERMIT: ${c.command} ## ${c.reason}`, 'owner');
+        await rig.sayAs(
+          m,
+          id,
+          c.tool !== undefined
+            ? `PERMIT-TOOL: ${c.tool.replace('PROJECT', PROJECT)}`
+            : `PERMIT: ${c.command} ## ${c.reason}`,
+          'owner',
+        );
         api.seen(`${clock()} ${key}: asked the ferret to run: ${c.command.slice(0, 70)}`);
         let last = '';
         for (let i = 0; i < Number(process.env.MW_S104_LOOKS ?? '50'); i += 1) {
