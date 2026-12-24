@@ -85,7 +85,8 @@ export function moneySource(input: {
         wanted.map(async member => {
           try {
             if (usage === undefined) throw new Error('Usage is not running');
-            const read = (await usage.sessionSpend([member.id])).get(member.id);
+            // The money look is read BEFORE every page and list that asks for the same ferrets: a loop's figure must not age behind them.
+            const read = (await usage.sessionSpend([member.id], { first: true })).get(member.id);
             if (read !== undefined) reads.set(member.id, read);
           } catch {
             unreached.add(member.id);

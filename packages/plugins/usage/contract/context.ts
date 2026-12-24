@@ -401,6 +401,14 @@ export type ContextAnalysis = z.infer<typeof ContextAnalysisSchema>;
  *  - `inner-agents`: the ferret's own agents inside it spent where its transcript cannot see (filled by the reader of inner agents).
  */
 export type IncompleteBecause = 'earlier-conversation' | 'price-list' | 'inner-agents';
+/**
+ * How a caller asks for session spend. `first`: these ferrets are read BEFORE every other one that is waiting (the one read longest ago
+ * first). Only the reader whose limit depends on how fresh a figure is (Loops' money look) says so: pages and lists never do, so forty
+ * running ferrets that a page asks for every second cannot keep a loop's members unread for minutes.
+ */
+export interface SessionSpendOptions {
+  readonly first?: true;
+}
 export type SessionSpend =
   | {
       readonly status: 'read' | 'partial';

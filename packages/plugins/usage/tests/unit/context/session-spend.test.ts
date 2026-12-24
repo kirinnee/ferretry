@@ -38,6 +38,8 @@ class World {
   listFails = false;
   ratesFail = false;
   stalled = false;
+  /** Set by a test: every transcript read waits here first, so a read can be made to take as long as the test says. */
+  slow: (() => Promise<void>) | undefined;
 
   readonly store: FoldStore = {
     read: async ferret => this.stored.get(ferret),
@@ -46,6 +48,7 @@ class World {
 
   readonly reads = new FoldReads({
     events: async (ferret, options) => {
+      if (this.slow !== undefined && !options.validateOnly) await this.slow();
       this.log.push(`${options.validateOnly ? 'probe' : 'read'}:${ferret}:${String(options.from)}`);
       const refusal = this.refused.get(ferret);
       if (refusal !== undefined) return err({ code: refusal, message: refusal });
@@ -668,6 +671,103 @@ describe('an old figure of a running ferret is never passed off as a current one
       expect(asked?.status).toBe('read');
       expect(w.now - ((asked as { readAtMs?: number }).readAtMs ?? 0)).toBeLessThan(40_000);
       await w.settle();
+    }
+  });
+});
+
+describe('the money look is read before every page and list', () => {
+  /** One read per three seconds (every read takes 3 s), a page asking for `others` every second, a loop's members asked for first. */
+  async function simulate(others: readonly string[], stopped: readonly string[], minutes: number) {
+    const w = new World();
+    const members = ['member-1', 'member-2', 'member-3', 'member-4'];
+    for (const name of [...members, ...others, ...stopped]) w.sizes.set(name, 4 * MiB);
+    for (const name of stopped) w.states.set(name, 'stopped');
+    const slots: (() => void)[] = [];
+    w.slow = async () => await new Promise<void>(resolve => slots.push(resolve));
+    const ageOf = (name: string): number | undefined => {
+      const answer = w.reader.peek([name]).get(name);
+      return answer !== undefined && 'readAtMs' in answer && answer.readAtMs !== undefined
+        ? w.now - answer.readAtMs
+        : undefined;
+    };
+    let memberAge = 0;
+    let otherAge = 0;
+    for (let second = 1; second <= minutes * 60; second += 1) {
+      w.now += 1000;
+      // A page asks for every running ferret and the stopped ones at the same moment, every second, and says nothing of "first".
+      w.reader.spend([...others, ...stopped]);
+      if (second % 15 === 0) for (const name of members) w.reader.spend([name], undefined, { first: true });
+      else if (second === 1) for (const name of members) w.reader.spend([name], undefined, { first: true });
+      if (second % 3 === 0) slots.shift()?.();
+      for (let hop = 0; hop < 4; hop += 1) await new Promise(resolve => setImmediate(resolve));
+      // The first minutes are start-up (nothing was read yet): the ages count from the first full minute.
+      if (second > 120) {
+        for (const name of members) memberAge = Math.max(memberAge, ageOf(name) ?? Number.POSITIVE_INFINITY);
+        for (const name of others) otherAge = Math.max(otherAge, ageOf(name) ?? 0);
+      }
+    }
+    // Nobody is left unread: every one of the others has been read at least once by the end.
+    const unread = others.filter(name => ageOf(name) === undefined).length;
+    w.slow = undefined;
+    for (const release of slots) release();
+    return { w, memberAge, otherAge, unread };
+  }
+
+  test('40 running ferrets asked for every second, 4 members of one loop, 15 minutes: no member is ever older than 75 s', async () => {
+    const others = Array.from({ length: 40 }, (_, n) => `running-${String(n)}`);
+    const { memberAge, otherAge, unread } = await simulate(others, [], 15);
+    console.log(
+      `highest age of a member's figure: ${String(memberAge / 1000)} s; of any of the 40 others: ${String(otherAge / 1000)} s; others never read: ${String(unread)}`,
+    );
+    expect(memberAge).toBeLessThan(75_000);
+    // The others are not starved: every one is read within the quarter hour, and the age of the oldest is printed.
+    expect(unread).toBe(0);
+  }, 120_000);
+
+  test('100 running and 300 stopped asked for every second: the same', async () => {
+    const others = Array.from({ length: 100 }, (_, n) => `running-${String(n)}`);
+    const stopped = Array.from({ length: 300 }, (_, n) => `stopped-${String(n)}`);
+    const { memberAge, otherAge, unread } = await simulate(others, stopped, 15);
+    console.log(
+      `highest age of a member's figure: ${String(memberAge / 1000)} s; of any of the 100 others: ${String(otherAge / 1000)} s; others never read: ${String(unread)}`,
+    );
+    expect(memberAge).toBeLessThan(75_000);
+  }, 120_000);
+
+  test('a member that started since the last roster read is read as a running ferret, never left for the five minutes of a stopped one', async () => {
+    const w = new World();
+    w.sizes.set('late', 4 * MiB);
+    // The roster the reader holds is older than the start: it still calls the member stopped.
+    w.states.set('late', 'stopped');
+    w.reader.spend(['late'], undefined, { first: true });
+    await w.settle();
+    for (let look = 1; look <= 6; look += 1) {
+      w.now += 15_000;
+      w.reader.spend(['late'], undefined, { first: true });
+      await w.settle();
+    }
+    // In 90 seconds it was read again and again (running: every 10 s), not once (stopped: every five minutes).
+    expect(w.log.filter(line => /^(read|probe):late:/u.test(line)).length).toBeGreaterThan(3);
+  });
+
+  test('a figure under 30 seconds old that is asked for first stands in the ordinary order; an older one goes ahead of the others', async () => {
+    const w = new World();
+    const others = Array.from({ length: 6 }, (_, n) => `other-${String(n)}`);
+    for (const name of ['a', ...others]) w.sizes.set(name, 4 * MiB);
+    w.reader.spend(['a']);
+    await w.settle();
+    for (const age of [11_000, 40_000]) {
+      w.now += age;
+      w.log.length = 0;
+      w.reader.spend(others);
+      w.reader.spend(['a'], undefined, { first: true });
+      await w.settle();
+      const reads = w.log.filter(line => line.startsWith('read:'));
+      const at = reads.findIndex(line => line.startsWith('read:a:'));
+      // Fresh: behind the ferrets nobody has read yet. Old: ahead of them.
+      if (age < 30_000) expect(at).toBe(reads.length - 1);
+      else expect(at).toBe(0);
+      w.now += 1_000;
     }
   });
 });
