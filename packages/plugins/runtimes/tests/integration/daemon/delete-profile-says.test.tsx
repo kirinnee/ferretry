@@ -68,7 +68,7 @@ const CONFIG = {
   },
 };
 
-async function world() {
+async function world(config: Readonly<Record<string, unknown>> = CONFIG) {
   const fleet = await fleetWorld();
   const logins = fakeLogins([sampleLogin('claude-you', { store: 'ferretry' })]);
   logins.setModelSources(SOURCES);
@@ -98,7 +98,7 @@ async function world() {
       vault: new FakeVault(),
     },
     gate: Object.assign(new StandInAdmission(() => ownerStanding()), { judgeConfigWrite: () => 'apply' as const }),
-    config: CONFIG,
+    config,
     ownerHome: fleet.person,
   });
   const client = {
@@ -186,8 +186,8 @@ describe('Delete profile says what happens to the runtime on it', () => {
 
       const now = file();
       expect(now).toEqual({ profile: COPY, exists: true, model: 'claude-opus-5-6' });
-      expect(said).toContain(`The copy is called ${now.profile}.`);
-      expect(said).toContain(`start on ${modelWords(now.model as string, MODELS)}, not on Sonnet 5.5 as now.`);
+      expect(said).toContain(`It is called ${now.profile}.`);
+      expect(said).toContain(`will start on ${modelWords(now.model as string, MODELS)}. Now they start on Sonnet 5.5.`);
       await page.mounted.unmount();
     } finally {
       await host.stop();
@@ -207,6 +207,25 @@ describe('Delete profile says what happens to the runtime on it', () => {
       expect(said).toContain('Switches 1 runtime to tidy.');
       expect(said).toContain('start on Sonnet 5.5, as before.');
       expect(said).not.toContain('copy');
+      await page.mounted.unmount();
+    } finally {
+      await host.stop();
+    }
+  });
+
+  it('with a file of the copy’s name that somebody wrote another model into: that file is kept, and its model is said', async () => {
+    const { host, client, file } = await world({
+      ...CONFIG,
+      profiles: { ...CONFIG.profiles, [COPY]: { contents: ['modelSets/tidy'] } },
+    });
+    try {
+      const page = await deleting(client, 'thrifty');
+      const said = page.text('[data-profile-delete-consequences]');
+      await page.press(DELETE);
+
+      expect(file()).toEqual({ profile: COPY, exists: true, model: 'claude-sonnet-5-5' });
+      expect(said).toContain('start on Sonnet 5.5, as before.');
+      expect(said).toContain(`goes to ${COPY}, the copy of ferretry-claude that is already there.`);
       await page.mounted.unmount();
     } finally {
       await host.stop();

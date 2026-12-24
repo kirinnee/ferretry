@@ -629,18 +629,29 @@ describe('profile.remove', () => {
     it('names both models when the move changes it, by the name its login gives them', () => {
       should(to('big')).eql([
         'Switches 1 runtime to big.',
-        'The model changes: new ferrets on claude-default start on Opus 5.5, not on Sonnet 5.5 as now.',
+        'New ferrets on claude-default will start on Opus 5.5. Now they start on Sonnet 5.5.',
         'Its components stay saved.',
       ]);
     });
 
-    it('names the fixed copy a generated profile is saved as, and the model written into it', () => {
+    it('names the copy that is there already, and the model that file holds, whatever the login is pinned to', () => {
       should(to('ferretry-claude')).eql([
         'Switches 1 runtime to ferretry-claude.',
-        'The model changes: new ferrets on claude-default start on Opus 5.5, not on Sonnet 5.5 as now.',
-        'claude-default gets its own fixed copy of ferretry-claude, which stays on Opus 5.5. The copy is called ferretry-claude-pinned-claude-opus-5-5.',
+        'New ferrets on claude-default will start on Opus 5.5. Now they start on Sonnet 5.5.',
+        'claude-default goes to ferretry-claude-pinned-claude-opus-5-5, the copy of ferretry-claude that is already there.',
         'Its components stay saved.',
       ]);
+      // Its owner wrote another model into it: that file is kept, so that model is what starts.
+      const edited = modelOf({
+        ...(model as unknown as AccountModelDocument),
+        profiles: {
+          ...model.profiles,
+          'ferretry-claude-pinned-claude-opus-5-5': { layers: ['modelSets/claude-set'] },
+        } as never,
+      });
+      should(to('ferretry-claude', known, 'cheap', edited)[1]).equal(
+        'New ferrets on claude-default start on Sonnet 5.5, as before.',
+      );
     });
 
     it('says the pinned model of the login, not the newest, and the name the person gave the runtime', () => {
@@ -649,8 +660,10 @@ describe('profile.remove', () => {
         runtimes: { 'claude-default': { credential: 'claude-a', profile: 'cheap', label: 'Everyday' } },
       });
       const said = to('ferretry-claude', { ...known, pinnedModelOf: () => 'claude-haiku-5-5' }, 'cheap', named);
-      should(said[1]).equal('The model changes: new ferrets on Everyday start on Haiku 5.5, not on Sonnet 5.5 as now.');
-      should(said[2]).match(/The copy is called ferretry-claude-pinned-claude-haiku-5-5\.$/u);
+      should(said[1]).equal('New ferrets on Everyday will start on Haiku 5.5. Now they start on Sonnet 5.5.');
+      should(said[2]).equal(
+        'Everyday keeps its own copy of ferretry-claude, fixed to Haiku 5.5. It is called ferretry-claude-pinned-claude-haiku-5-5.',
+      );
     });
 
     it('says it stays when it stays, and when the tool picks where a list named one before', () => {
@@ -662,7 +675,7 @@ describe('profile.remove', () => {
         'New ferrets on claude-default start on Opus 5.5, as before.',
       );
       should(to('ferretry-claude', {})[1]).equal(
-        'The model changes: new ferrets on claude-default start on the model Claude Code picks, not on Sonnet 5.5 as now.',
+        'New ferrets on claude-default will start on the model Claude Code picks. Now they start on Sonnet 5.5.',
       );
     });
 
@@ -674,7 +687,7 @@ describe('profile.remove', () => {
         modelOf({ runtimes: { ...both.runtimes, 'dual-run': { credential: 'both', profile: 'claude-only' } } }),
       ).consequences;
       should(said[1]).equal(
-        'The model changes: new ferrets on dual-run start on GPT-6, not on the model Claude Code picks as now.',
+        'New ferrets on dual-run will start on GPT-6. Now they start on the model Claude Code picks.',
       );
     });
 

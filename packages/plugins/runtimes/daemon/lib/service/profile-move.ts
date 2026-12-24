@@ -62,11 +62,14 @@ export function profileMove(model: AccountModel, name: string, profile: string, 
     const catalog = sources === undefined ? {} : loginModelCatalog(credential, tool, sources);
     return modelWords(id, runtimeModels({ harness: tool, modelSet: undefined, ...catalog }).models);
   };
+  // A profile file of the copy's name that is there already is kept as it is, so it says the model, not the login.
+  const there =
+    copy !== undefined && model.profiles[copy.name] !== undefined && facts.derivedProfiles?.has(copy.name) !== true;
   const from = said(was, startsOn(model, before, was, sources));
   const to = said(
     harness,
-    copy === undefined
-      ? startsOn(model, after, harness, sources)
+    copy === undefined || there
+      ? startsOn(model, { ...after, profile: copy?.name ?? profile }, harness, sources)
       : launchModelsOf(credential, harness, sources, copy.model).model,
   );
   const called = before.label ?? name;
@@ -75,10 +78,14 @@ export function profileMove(model: AccountModel, name: string, profile: string, 
     sentences: [
       from === to
         ? `New ferrets on ${called} start on ${to}, as before.`
-        : `The model changes: new ferrets on ${called} start on ${to}, not on ${from} as now.`,
+        : `New ferrets on ${called} will start on ${to}. Now they start on ${from}.`,
       ...(copy === undefined || copy.name === profile
         ? []
-        : [`${called} gets its own fixed copy of ${profile}, which stays on ${to}. The copy is called ${copy.name}.`]),
+        : [
+            there
+              ? `${called} goes to ${copy.name}, the copy of ${profile} that is already there.`
+              : `${called} keeps its own copy of ${profile}, fixed to ${to}. It is called ${copy.name}.`,
+          ]),
     ],
   };
 }
