@@ -49,7 +49,11 @@ describe.skipIf(process.platform !== 'linux')('TT procWorkingDirectory on the re
     try {
       expect(child.pid).toBeDefined();
       const facts = nodeHostFacts();
-      expect(await facts.procWorkingDirectory(child.pid as number)).toBe(await realpath(work));
+      // Until the child has changed folder (between fork and exec) its folder is its PARENT's: ask again until it is its own.
+      const own = await realpath(work);
+      for (let at = 0; at < 200 && (await facts.procWorkingDirectory(child.pid as number)) !== own; at += 1)
+        await new Promise(resolve => setTimeout(resolve, 20));
+      expect(await facts.procWorkingDirectory(child.pid as number)).toBe(own);
       expect(await facts.procWorkingDirectory(process.pid)).toBe(await realpath(process.cwd()));
     } finally {
       child.kill('SIGKILL');
@@ -63,6 +67,10 @@ describe.skipIf(process.platform !== 'linux')('TT procWorkingDirectory on the re
     const child = spawn('sleep', ['30'], { cwd: work, stdio: 'ignore' });
     const exited = new Promise<void>(resolve => child.once('exit', () => resolve()));
     try {
+      // Remove the folder only once the child stands in it (before that its folder is its PARENT's, and nothing is removed from under it).
+      const here = await realpath(work);
+      for (let at = 0; at < 200 && (await nodeHostFacts().procWorkingDirectory(child.pid as number)) !== here; at += 1)
+        await new Promise(resolve => setTimeout(resolve, 20));
       await rm(work, { recursive: true, force: true });
       expect(await nodeHostFacts().procWorkingDirectory(child.pid as number)).toBeUndefined();
     } finally {
