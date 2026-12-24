@@ -58,7 +58,7 @@ describe('the GitHub stable release read', () => {
     const answer = await source(port, '5.0.0').latest();
     should(answer.kind === 'ok' && answer.release.version).equal('5.0.1');
     const only4 = answering(() => Response.json([entry('v4.297.4')]));
-    should((await source(only4.port, '5.0.0').latest()).kind).equal('failed');
+    should(await source(only4.port, '5.0.0').latest()).deepEqual({ kind: 'none' });
   });
 
   it('does not offer a later major: 6.0.0 is not this major', async () => {
@@ -80,7 +80,7 @@ describe('the GitHub stable release read', () => {
       reason: 'GitHub did not name a published release',
     });
     const draft = answering(() => Response.json([{ ...RELEASE, draft: true }]));
-    should((await source(draft.port).latest()).kind).equal('failed');
+    should(await source(draft.port).latest()).deepEqual({ kind: 'none' });
   });
 
   it('reads a list bigger than the old single-release cap', async () => {
@@ -177,10 +177,7 @@ describe('the preview channel read', () => {
 
   it('says so when the list names nothing of this major', async () => {
     const { port } = answering(() => Response.json([list[0]]));
-    should(await preview(port).latest()).deepEqual({
-      kind: 'failed',
-      reason: 'GitHub did not name a published release',
-    });
+    should(await preview(port).latest()).deepEqual({ kind: 'none' });
   });
 });
 

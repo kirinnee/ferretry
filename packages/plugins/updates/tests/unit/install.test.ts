@@ -592,7 +592,7 @@ describe('the preview channel (a pre-release build follows pre-releases)', () =>
   });
 
   it('names the release list address and tells a pre-release build from a stable one', () => {
-    should(releasesApiUrl()).equal('https://api.github.com/repos/kirinnee/ferretry/releases?per_page=10');
+    should(releasesApiUrl()).equal('https://api.github.com/repos/kirinnee/ferretry/releases?per_page=20');
     should(isPrereleaseVersion('5.0.0-rc.1')).be.true();
     should(isPrereleaseVersion('4.296.2')).be.false();
     should(isPrereleaseVersion('dev')).be.false();
