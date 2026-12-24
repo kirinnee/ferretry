@@ -366,6 +366,31 @@ describe('staging a change', () => {
     ).not.containEql('/fy/fleet/assets/components/instructions/fresh.md');
   });
 
+  it('should let the newest dry run of one delete stand for the older one, and leave every other change waiting', async () => {
+    const spare = { layers: ['instructions/notes'] };
+    const model = parseAccountModel({ ...DOCUMENT, profiles: { ...DOCUMENT.profiles, spare, other: spare } });
+    const { service } = world({
+      overrides: {
+        document: async () => ({
+          format: 'present' as const,
+          model,
+          revision: 'rev-1',
+          unreadable: [],
+          stoodInLogins: [],
+          documents: () => [],
+        }),
+      },
+    });
+    const other = await service.propose({ kind: 'profile.remove', name: 'other' });
+    const older = await service.propose({ kind: 'profile.remove', name: 'spare' });
+
+    const newer = await service.propose({ kind: 'profile.remove', name: 'spare' });
+
+    should((await service.read(newer.id)).id).equal(newer.id);
+    should((await service.read(other.id)).id).equal(other.id);
+    should(await rejection(service.read(older.id))).match({ message: /no open fleet proposal/u });
+  });
+
   it('should name the runtimes an edit to a used component lands on, even though no row reads differently', async () => {
     const { service } = world();
     const staged = await service.propose({
