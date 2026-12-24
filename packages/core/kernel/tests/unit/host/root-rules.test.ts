@@ -161,34 +161,44 @@ describe('harnessFileRefusal', () => {
     expect(ask({ absolutePath: '/home/me/.fyhome-before-2026-01-01-0000/.claude.json' })).toBe('fenced');
   });
 
-  test('a pinned plugin opens exactly its pinned path and nothing else, even of the same name', () => {
-    const pinned = '/home/me/.claude/.credentials.json';
-    // Logins declares no `harness-home` root at all: the pin is its whole grant.
-    const logins = { plugin: 'logins', roots: [] as RootName[], names: ['.credentials.json'], pin: pinned };
-    expect(ask({ ...logins, absolutePath: pinned })).toBeUndefined();
+  test('a pinned plugin opens exactly its pinned paths and nothing else, even of the same name', () => {
+    const pins = ['/home/me/.claude/.credentials.json', '/home/me/.codex/auth.json'];
+    // Logins declares no `harness-home` root at all: the pins are its whole grant.
+    const names = ['.credentials.json', 'auth.json'];
+    const logins = { plugin: 'logins', roots: [] as RootName[], names, pins };
+    for (const absolutePath of pins) expect(ask({ ...logins, absolutePath })).toBeUndefined();
     for (const absolutePath of [
       '/home/other/.claude/.credentials.json',
       '/home/me/.codex/.credentials.json',
       '/home/me/.credentials.json',
+      '/home/other/.codex/auth.json',
+      '/home/me/.claude/auth.json',
+      '/home/me/.codex/old/auth.json',
+      '/home/me/auth.json',
     ])
       expect(ask({ ...logins, absolutePath })).toBe('outside');
-    // A pin that names nothing (no owner home known) opens nothing.
-    expect(ask({ ...logins, pin: null, absolutePath: pinned })).toBe('outside');
+    // A pinned path whose name the manifest does not list stays shut, and so does every other file beside it.
+    expect(ask({ ...logins, names: ['.credentials.json'], absolutePath: '/home/me/.codex/auth.json' })).toBe(
+      'not_declared',
+    );
+    expect(ask({ ...logins, absolutePath: '/home/me/.codex/config.toml' })).toBe('not_declared');
+    // No pins (no owner home known) opens nothing.
+    for (const absolutePath of pins) expect(ask({ ...logins, pins: [], absolutePath })).toBe('outside');
   });
 });
 
 describe('harnessFileGrant', () => {
-  test('the holder of the root is unpinned; Logins is pinned to the owner’s default Claude file; any other is refused', () => {
+  test('the holder of the root is unpinned; Logins is pinned to the owner’s two default sign-in files; any other is refused', () => {
     expect(harnessFileGrant('runtimes', true, '/home/me')).toEqual({ mayHold: true });
     expect(harnessFileGrant('logins', false, '/home/me')).toEqual({
       mayHold: true,
-      pin: '/home/me/.claude/.credentials.json',
+      pins: ['/home/me/.claude/.credentials.json', '/home/me/.codex/auth.json'],
     });
-    expect(harnessFileGrant('logins', false, undefined)).toEqual({ mayHold: true, pin: null });
-    expect(harnessFileGrant('logins', false, 'relative/home')).toEqual({ mayHold: true, pin: null });
+    expect(harnessFileGrant('logins', false, undefined)).toEqual({ mayHold: true, pins: [] });
+    expect(harnessFileGrant('logins', false, 'relative/home')).toEqual({ mayHold: true, pins: [] });
     // The kernel's stand-in for an unset HOME is the filesystem root: that is no owner home, and a pin under it is not a pin.
     for (const unknown of ['/', '/home/me/', '/home//me', '/home/me/../you'])
-      expect(harnessFileGrant('logins', false, unknown)).toEqual({ mayHold: true, pin: null });
+      expect(harnessFileGrant('logins', false, unknown)).toEqual({ mayHold: true, pins: [] });
     expect(harnessFileGrant('claude-code', false, '/home/me')).toEqual({ mayHold: false });
   });
 });

@@ -3518,7 +3518,9 @@ export function rootsPortFor(
         absolutePath,
       });
       if (refusal !== undefined) throw new RootError(refusal);
-      return harnessFileHandle({ fs, home, absolutePath, privateFiles, ...(grant.pin ? { pin: grant.pin } : {}) });
+      // A pinned plugin got past the rule, so the path asked for IS one of its pins: the handle is judged against that one.
+      const pinned = grant.pins === undefined ? {} : { pin: absolutePath };
+      return harnessFileHandle({ fs, home, absolutePath, privateFiles, ...pinned });
     },
     share: async (source: SharedTreeSource) => {
       if (options.shareTrees !== true) return refuseShared('not_permitted');
