@@ -163,7 +163,15 @@ export class ConversationMessages implements FerretMessenger {
     }
     let why = 'the ferret is stopped';
     if (about.start) {
-      if (!(await this.stopped.mayStart(ferret).catch(() => false))) {
+      // ONE start per key: words that already reached this ferret once (a start, then they were sent) and found it ended again without a
+      // change of the task's stage are not a reason to start it a second time - done, woken, done, woken would turn in a circle.
+      const already = await this.conversation()
+        ?.sendRecord(ferret, sendIdOf(key))
+        .catch(() => undefined);
+      if (already !== undefined) {
+        why =
+          'the ferret was started once for these words and ended again without acting on them, so it was not started a second time';
+      } else if (!(await this.stopped.mayStart(ferret).catch(() => false))) {
         why = 'the ferret was stopped on purpose, or its cause cannot be read, so it was not started again';
       } else {
         const resumed = await this.stopped.resume(ferret);

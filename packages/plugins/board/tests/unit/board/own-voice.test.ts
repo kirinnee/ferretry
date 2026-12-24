@@ -93,6 +93,21 @@ describe('a message to a stopped ferret never starts it by itself', () => {
     expect(notes[0]?.text).toContain('CI is red on &F7');
   });
 
+  test('the same words twice for a ferret that ended again (done, woken, done): ONE start, then one note, never a circle', async () => {
+    const { ferrets, messages, notes } = world('stopped');
+
+    await messages.send('f1', 'F7 is still in New', 'still-new-F7-triage', { task: 'F7', start: true });
+    expect(ferrets.resumes).toEqual([{ ferret: F1 }]);
+    // It ended again (its second done), the stage of the task has not moved: the same words, the same key.
+    ferrets.add({ id: F1, state: 'stopped', cause: { kind: 'agent_crashed', exitCode: 1 } } as never);
+    await messages.send('f1', 'F7 is still in New', 'still-new-F7-triage', { task: 'F7', start: true });
+
+    expect(ferrets.resumes).toHaveLength(1);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]?.text).toContain('not started a second time');
+    expect(notes[0]?.key).toBe('still-new-F7-triage');
+  });
+
   test('a ferret the Warden or the owner stopped is never started again, whatever the alert: a note, and its cause record is untouched', async () => {
     for (const actor of [{ kind: 'warden' }, { kind: 'owner' }] as const) {
       const { ferrets, messages, notes } = world('stopped');
