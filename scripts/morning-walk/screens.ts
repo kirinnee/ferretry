@@ -10842,23 +10842,19 @@ async function s104(rig: Rig, w: World): Promise<void> {
             row(`${key}-${f.split('/').pop() ?? f}`, '(no file)');
           }
         }
-        // the daemon's own words about the Warden and prompts for this ferret
-        const logs = spawnSync('find', [m.home, '-maxdepth', '4', '-name', '*.log', '-size', '+0'], {
-          encoding: 'utf8',
-        })
-          .stdout.split('\n')
-          .filter(l => l !== '');
-        for (const log of logs.slice(0, 4)) {
-          try {
-            const hits = readFileSync(log, 'utf8')
-              .split('\n')
-              .filter(l => /warden|command_prompt|prompt/iu.test(l) && l.includes(id.slice(0, 8)))
-              .slice(-5)
-              .map(l => l.slice(0, 220));
-            if (hits.length > 0) row(`${key}-daemon-log ${log.split('/').slice(-2).join('/')}`, hits.join(' | '));
-          } catch {
-            // unreadable
-          }
+        // the daemon's own words (its stdout log, beside the home): the Warden, prompts, dialogs, this ferret
+        try {
+          const hits = readFileSync(m.logFile, 'utf8')
+            .split('\n')
+            .filter(l => /warden|command_prompt|dialog|prompt/iu.test(l))
+            .slice(-8)
+            .map(l => l.slice(0, 260));
+          row(
+            `${key}-daemon-log`,
+            hits.length > 0 ? hits.join(' | ') : '(no warden/prompt/dialog line in the daemon log)',
+          );
+        } catch (error) {
+          row(`${key}-daemon-log`, `(unreadable: ${String(error).slice(0, 80)})`);
         }
         const st = await rig.fy(m, ['status', id]);
         row(`${key}-fy-status`, flat(st.out + st.err).slice(0, 260));
