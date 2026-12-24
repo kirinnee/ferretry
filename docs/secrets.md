@@ -3207,6 +3207,14 @@ become a seventh holder. `housekeeping.enabled: false` in `daemon.json` runs the
 thread, as before the worker existed. The token reaches its provider or — for the idle bench and the CI budget,
 through `FY_USAGE_PROBE_ORIGIN` — a server on this machine; any other origin is refused.
 
+**The person's own terminal sign-in** (`store: host`) gets the same one read, by the owner's decision of 2026-12-23 ("Yes, only for that"),
+when a person presses Check now or finishes a sign-in, and when a login file appears, that one at most once in 10 minutes for
+each tool, because a ferret can write a file too. Never on a timer, a list read or a start; a ferret's own Check now is refused. The kernel lets
+Logins open exactly two files, `~/.claude/.credentials.json` and `~/.codex/auth.json`, and follows no link. The file is read and its
+token used and dropped inside ONE function on the main thread (`host-sign-in-usage.ts`), not on the worker, whose protocol is kept
+without any field a sign-in could travel in; only percentages, reset times and the instant come back, no digest. Nothing is ever renewed or written there, and an
+expired sign-in sends no request. A Mac's keychain is not opened for it.
+
 ## A key an import files, create-only (`VaultApi.putNew`)
 
 The setup's import (Runtimes) finds API keys in a machine's own Claude Code and Codex settings and files them in the Vault
