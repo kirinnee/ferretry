@@ -115,8 +115,8 @@ describe.concurrent('scripts/validate/release-guards.sh', () => {
         checkout(p =>
           edit(
             p('.github/workflows/cd.yaml'),
-            /(\n    if: \$\{\{ !cancelled\(\) && needs\.goreleaser\.result == 'success') && !contains\(github\.ref_name, '-'\) \}\}/u,
-            '$1 }}',
+            /(\n    if: \$\{\{ !cancelled\(\) && needs\.goreleaser\.result == 'success') && !contains\(github\.ref_name, '-'\)( && needs\.goreleaser\.outputs\.held == 'false' \}\})/u,
+            '$1$2',
           ),
         ),
         ['fury (apt/yum) job must skip a pre-release'],

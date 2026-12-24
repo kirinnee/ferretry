@@ -137,7 +137,7 @@ describe('the held channels: a major above scripts/release/everyone-major reache
   });
 
   test('the three casks must conflict with each other', () => {
-    refused(p => edit(p('.goreleaser.yaml'), '      - cask: ferretry@4\n    ids: [archive]', '    ids: [archive]'));
+    refused(p => edit(p('.goreleaser.yaml'), '      - cask: ferretry@5\n    ids: [archive]', '    ids: [archive]'));
   });
 
   test('a plain cask at 5.x while the fact says 4 is refused', () => {
