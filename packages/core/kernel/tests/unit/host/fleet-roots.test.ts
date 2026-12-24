@@ -146,9 +146,9 @@ describe('the harness-home root', () => {
     expect(harnessFileGrant('runtimes', held('runtimes'), '/home/owner')).toEqual({ mayHold: true });
     expect(harnessFileGrant('logins', held('logins'), '/home/owner')).toEqual({
       mayHold: true,
-      pin: '/home/owner/.claude/.credentials.json',
+      pins: ['/home/owner/.claude/.credentials.json', '/home/owner/.codex/auth.json'],
     });
-    expect(harnessFileGrant('logins', false, undefined)).toEqual({ mayHold: true, pin: null });
+    expect(harnessFileGrant('logins', false, undefined)).toEqual({ mayHold: true, pins: [] });
     expect(harnessFileGrant('claude-code', held('claude-code'), '/home/owner')).toEqual({ mayHold: false });
     expect(mayHoldRoot('logins', 'harness-home')).toBe(false);
     // Logins' real manifest roots: `credentials` only. Neither a root of harness-home nor another file comes with the grant.

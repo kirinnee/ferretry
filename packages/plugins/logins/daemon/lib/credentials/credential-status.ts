@@ -65,6 +65,7 @@ import {
   SingleFlight,
 } from './token-refresh.ts';
 import {
+  type FleetUsageWindow,
   type FleetCredentialSignal,
   type FleetUsageProbeResult,
   FleetUsageWindowSchema,
@@ -747,6 +748,32 @@ export function chooseCredentialUsage(readings: readonly (CredentialUsageReading
   return { fiveHour: newest.fiveHour ?? {}, weekly: newest.weekly ?? {}, source: newest.source, at: newest.at };
 }
 
+/** How long a login FILE that appears waits after the last read of the same tool's terminal sign-in, by anybody. */
+export const HOST_FILE_READ_MS = 10 * 60 * 1_000;
+
+/** How long each window lasts, for a reading whose company named no reset. */
+const WINDOW_MS = { fiveHour: 5 * 60 * 60 * 1_000, weekly: 7 * 24 * 60 * 60 * 1_000 } as const;
+
+/**
+ * A reading without the windows that have reset since it was taken. For a login nothing reads again by itself (a sign-in
+ * shared with the terminal): its last number may be days old, and "100% used" from before a reset would go on saying the
+ * login is at its limit. An older window is UNKNOWN, never 0%.
+ */
+export function usageStillRunning(
+  reading: CredentialUsageReading | undefined,
+  now: number,
+): CredentialUsageReading | undefined {
+  if (reading === undefined) return undefined;
+  const { fiveHour, weekly, ...taken } = reading;
+  const runs = (window: FleetUsageWindow | undefined, lasts: number): window is FleetUsageWindow =>
+    window !== undefined && (window.resetAt ?? reading.at + lasts) > now;
+  return {
+    ...taken,
+    ...(runs(fiveHour, WINDOW_MS.fiveHour) ? { fiveHour } : {}),
+    ...(runs(weekly, WINDOW_MS.weekly) ? { weekly } : {}),
+  };
+}
+
 /** A free read's answer, as a usage reading — or nothing, when it measured nothing. */
 export function activeUsageReading(
   source: 'anthropic-usage' | 'codex-usage',
@@ -829,6 +856,11 @@ export interface CredentialStatusPorts {
    * the keychain) condemns nothing.
    */
   hostFacts?(harness: 'claude'): Promise<HostCredentialFacts>;
+  /**
+   * What is left on the person's OWN sign-in (`store: host`): one free read with that sign-in's token, already reduced to
+   * numbers by the adapter. Nothing when there are none. Called by {@link CredentialStatusService.readHostUsage} only.
+   */
+  hostUsage?(harness: HarnessKind): Promise<CredentialUsageReading | undefined>;
   /**
    * The NAMES the vault holds (never a value; `undefined` when it cannot be listed). An environment login is Ready only
    * when every `${secret:NAME}` it names is among them. Absent: that is not judged.
@@ -940,6 +972,42 @@ export class CredentialStatusService {
       if (resolution !== undefined && isHarness(resolution, 'codex')) await this.#codexRefresh(subject.id, resolution);
       const local = resolution === undefined ? undefined : await this.#activeRead(subject.id, resolution);
       return await this.#view(subject, false, local);
+    });
+  }
+
+  /** When each tool's terminal sign-in was last asked about, by anybody: what {@link readHostUsage} limits a file by. */
+  readonly #hostAskedAt = new Map<HarnessKind, number>();
+  /**
+   * What the last read of each tool's terminal sign-in said. By TOOL and not by login: every login shared with the terminal
+   * is that one sign-in, and a number kept under a login's name would be shown for another account when the login changes
+   * its kind or its name is used again.
+   */
+  readonly #hostRead = new Map<HarnessKind, CredentialUsageReading>();
+
+  /**
+   * The free usage read of a sign-in shared with the terminal, and the view after it. Its own door, because the owner
+   * allowed that token for this read only: {@link observe} and {@link checkNow} (which a start also runs) never make it. The
+   * answer is numbers and is not login evidence, so it never touches the status. A read that brings none drops
+   * the last: the terminal may be signed in to another account by now, whose limit the old number is not.
+   *
+   * A `person` (Check now, a finished sign-in) always reads. A login `file` that appears reads at most once in
+   * {@link HOST_FILE_READ_MS} for each tool, whatever the login is called: a ferret can write a login file, take it away and
+   * write it again, and must not make the owner's token go out as often as it likes.
+   */
+  async readHostUsage(subject: CredentialSubject, by: 'person' | 'file'): Promise<CredentialStatusView> {
+    const { harness } = subject.resolution;
+    const askedAt = this.#hostAskedAt.get(harness);
+    if (by === 'file' && askedAt !== undefined && this.ports.now() - askedAt < HOST_FILE_READ_MS)
+      return await this.#view(subject, false);
+    // Marked before anything waits, so two files that appear together are one read.
+    if (subject.resolution.store === 'host') this.#hostAskedAt.set(harness, this.ports.now());
+    return await this.#flight.run(subject.id, async () => {
+      if (subject.resolution.store === 'host' && this.ports.hostUsage !== undefined) {
+        const reading = await this.ports.hostUsage(harness).catch(() => undefined);
+        if (reading === undefined) this.#hostRead.delete(harness);
+        else this.#hostRead.set(harness, reading);
+      }
+      return await this.#view(subject, false);
     });
   }
 
@@ -1061,7 +1129,7 @@ export class CredentialStatusService {
         harness,
         status:
           (await this.#hostStatus(subject.resolution)) ?? decideStorelessStatus(subject.resolution, await this.#held()),
-        usage: chooseCredentialUsage([]),
+        usage: chooseCredentialUsage([this.#hostUsage(subject)]),
       };
     }
     const head = (await this.ports.heads.read(subject.id)) ?? {};
@@ -1089,6 +1157,12 @@ export class CredentialStatusService {
         head.activeUsage,
       ]),
     };
+  }
+
+  /** The last numbers of a sign-in shared with the terminal, while their windows still run. */
+  #hostUsage(subject: CredentialSubject): CredentialUsageReading | undefined {
+    if (subject.resolution.store !== 'host') return undefined;
+    return usageStillRunning(this.#hostRead.get(subject.resolution.harness), this.ports.now());
   }
 
   /** A Claude login kept in the terminal, from its own file; `undefined` when it cannot be read (then it is not condemned). */

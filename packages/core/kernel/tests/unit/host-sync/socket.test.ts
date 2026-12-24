@@ -410,7 +410,33 @@ test('an unsubscribe, a re-subscribe or a close while waiting leaves nothing beh
   expect(down.frames).toEqual([]);
 });
 
-test('a source is waited on once per socket however often its objects are asked for and dropped; a grant lost while waiting ends the wait with gone', async () => {
+test('an object waits for itself alone: another one that is not ready holds nothing back', async () => {
+  const source = new FakeSource();
+  source.push(append('a'));
+  const opened: string[] = [];
+  let open: () => void = () => undefined;
+  const slow = new Promise<void>(resolve => {
+    open = resolve;
+  });
+  Object.assign(source, {
+    ready: async (id: string): Promise<void> => {
+      opened.push(id);
+      if (id === 'thing:slow') await slow;
+    },
+  });
+  const { down, send } = await attach({ sources: () => [source] });
+  const told = (): string[] => down.frames.map(frame => (frame as { object: string }).object);
+  send(sub('thing:slow'));
+  send(sub('thing:quick'));
+  await settle();
+  const early = told();
+  open();
+  await settle();
+  expect(opened).toEqual(['thing:slow', 'thing:quick']);
+  expect([early, told()]).toEqual([['thing:quick'], ['thing:quick', 'thing:slow']]);
+});
+
+test('a source is asked at most a socketful of questions at a time however often objects are asked for and dropped; a grant lost while waiting ends the wait with gone', async () => {
   const source = slowSource();
   let reads = 0;
   const first = source.ready;
@@ -424,9 +450,12 @@ test('a source is waited on once per socket however often its objects are asked 
     send({ t: 'sync-unsubscribe', objects: ['thing:' + at] });
   }
   send(sub('thing:keep'));
-  expect(reads).toBe(1);
+  send(sub('thing:keep'));
+  expect(reads).toBe(SYNC_MAX_OBJECTS);
   source.allowed = false;
   source.open();
+  // The questions that hold the places are answered first, then the one that waited for a place.
+  await settle();
   await settle();
   expect(down.frames).toEqual([{ t: 'sync-gone', object: 'thing:keep' }]);
 });
