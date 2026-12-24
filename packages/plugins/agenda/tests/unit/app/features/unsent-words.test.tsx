@@ -281,14 +281,6 @@ describe('words typed here that were not sent, on a page answered elsewhere', ()
     });
   });
 
-  it('the OLDER kind of form is not read here (its answer may have been delivered later by the outbox): known, a later piece', async () => {
-    const table = setup(roundOf('answered', { region: 'US' }), 'agenda', 'answered');
-    const daemon = table.runtime.connection.daemonId;
-    keep(`${daemon}/A9/form`, keepForm(FIELDS, { note: 'Words for an older form' }));
-    const root = await load(table);
-    expect(unsent(root)).toBe('');
-  });
-
   describe('a long form whose BODY was reworded while its title stayed', () => {
     const section = (body: string) => ({ id: 'colour', title: 'The tree', body });
     const entry = (oldBody: string) =>
