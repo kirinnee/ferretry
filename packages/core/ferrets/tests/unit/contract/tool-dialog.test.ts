@@ -183,6 +183,46 @@ describe('a tool use: the call, every argument, and the server’s own line name
       expect(long.sure).toBe(false);
     });
 
+    const CUT = '(ctrl+o to expand description)';
+
+    test('Claude’s own cut of a long description ("…" and the row under it) is known: Allow stays, the note says the rest stands in the terminal', () => {
+      const read = say(['│ A made-up tool for the walk. It keeps a list …', CUT]);
+      expect(read.sure).toBe(true);
+      const detail = read.sure ? (read.detail as string) : '';
+      expect(detail).toContain(
+        'The server says: A made-up tool for the walk. It keeps a list … … (the rest stands in the terminal)',
+      );
+      expect(detail).toContain(`Claude Code says: ${RULE}`);
+      expect(detail.length).toBeLessThanOrEqual(300);
+    });
+
+    test('the cut row is known in ONE place only: right after the server’s bar rows, under the second fence', () => {
+      const F = FENCE;
+      const head = ['demo — Run Tool: (MCP)'];
+      // between the fences
+      expect(readToolUse([...head, F, 'note: "x"', CUT, F, 'About the demo — Run Tool:', '│ ok']).sure).toBe(false);
+      // before the header
+      expect(readToolUse([...head, F, 'note: "x"', F, CUT, 'About the demo — Run Tool:', '│ ok']).sure).toBe(false);
+      // after Claude's other lines
+      expect(readToolUse([...head, F, 'note: "x"', F, 'About the demo — Run Tool:', '│ ok', RULE, CUT]).sure).toBe(
+        false,
+      );
+      // inside a bar row, or as a bare mark without the word "description"
+      expect(say(['│ (ctrl+o to expand description)']).sure).toBe(false);
+      expect(say(['│ ok', '(ctrl+o to expand)']).sure).toBe(false);
+      // with no fences at all
+      expect(readToolUse([CALL, ABOUT, '│ ok', CUT]).sure).toBe(false);
+      expect(readToolUse([CALL, 'a: 1', CUT]).sure).toBe(false);
+      // alone under the header, with nothing of the server's above it
+      expect(say([CUT]).sure).toBe(false);
+    });
+
+    test('a cut row with a long description still fits: server words shortened, the note stays within a card', () => {
+      const read = say([`│ ${'a'.repeat(400)}…`, CUT]);
+      expect(read.sure && (read.detail as string).length).toBeLessThanOrEqual(300);
+      expect(read.sure && read.detail).toContain('(the rest stands in the terminal)');
+    });
+
     test('without fences nothing is cut: the note over 300 characters is not known, as before', () => {
       expect(readToolUse([CALL, ABOUT, `│ ${'b'.repeat(400)}`]).sure).toBe(false);
     });

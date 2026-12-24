@@ -370,6 +370,64 @@ describe('Claude Code: the permission card says only what was read', () => {
     expect([...view.container.querySelectorAll('button')].map(row => row.getAttribute('data-kind'))).toEqual(['deny']);
   });
 
+  it('a tool call a program without a terminal could not say shows ONE reason, its own, and no second sentence of ours', async () => {
+    const client = scripted({}, []);
+    noteClientDaemon(client, 'd1');
+    const sentence = 'The program did not say what it wants to do, so it can only be denied.';
+    const view = await open(
+      <PermissionCard
+        client={client}
+        ferret="f1"
+        agentName="Sam"
+        request={{
+          ...REQUEST,
+          harness: 'acp:demo',
+          action: 'use',
+          tool: 'Save the note',
+          what: undefined,
+          question: sentence,
+          options: [{ number: 1, label: 'Reject once', kind: 'deny' }],
+        }}
+      />,
+    );
+    expect(view.container.querySelectorAll('[data-permission-deny-only]')).toHaveLength(1);
+    expect(view.container.querySelector('[data-permission-deny-only]')?.textContent).toBe(sentence);
+    expect(view.container.textContent).not.toContain('could not be read whole');
+    expect(view.container.querySelector('[data-permission-open-terminal]')).toBeNull();
+    expect([...view.container.querySelectorAll('button')].map(row => row.getAttribute('data-kind'))).toEqual(['deny']);
+  });
+
+  it('"don’t ask again" of a tool call is worded as the tool for Claude Code only, never for a program with its own words', async () => {
+    const always = {
+      number: 2,
+      label: "Yes, and don't ask again for demo — Run commands in /home/dev/project",
+      kind: 'allow-always',
+    } as const;
+    const options = [
+      { number: 1, label: 'Yes', kind: 'allow' },
+      always,
+      { number: 3, label: 'No', kind: 'deny' },
+    ] as const;
+    const claude = await render({
+      ...REQUEST,
+      action: 'use',
+      tool: 'MCP',
+      what: 'demo — Run Tool\nnote: "x"',
+      options: [...options],
+    });
+    expect(claude.container.textContent).toContain('Always allow this tool, whatever it is given');
+    const program = await render({
+      ...REQUEST,
+      harness: 'acp:demo',
+      action: 'use',
+      tool: 'Save the note',
+      what: 'save',
+      options: [...options],
+    });
+    expect(program.container.textContent).not.toContain('whatever it is given');
+    expect(program.container.textContent).toContain('Always allow');
+  });
+
   it('a path request shows what it carries besides the path, apart, and still offers Allow', async () => {
     const view = await render({
       ...REQUEST,

@@ -176,7 +176,9 @@ export const permissionWords = (agent: string, request: PermissionRequest): Perm
     const raw = [request.what, request.detail].filter(text => text !== undefined).join('\n');
     return { lead: `${agent} needs permission to use ${request.tool}`, ...(raw === '' ? {} : { raw }) };
   }
-  if (commandUnreadable(request))
+  // A program without a terminal (ACP, harness key `acp:…`) says its own reason on a question that asks nothing it can show: what it
+  // sent besides stays a note, as before. Claude's pane rows stand as they are, in a raw block.
+  if (commandUnreadable(request) && (request.action === 'run' || !request.harness.startsWith('acp:')))
     return {
       lead: `${agent} wants to ${permissionPhrase(request)}`,
       ...(request.detail === undefined ? {} : { raw: request.detail }),
@@ -227,7 +229,10 @@ export const permissionOptionWords = (option: PermissionOption): PermissionOptio
 /** The words of one button of THIS request: for a tool call, "don't ask again" is said to cover the tool, whatever it is given. */
 export const requestOptionWords = (request: PermissionRequest, option: PermissionOption): PermissionOptionWords => {
   const words = permissionOptionWords(option);
-  return request.action === 'use' && words.label === 'Always allow' ? { ...words, label: ALWAYS_THIS_TOOL } : words;
+  // Only Claude Code's own "don't ask again" remembers the tool: another program's row says its own words.
+  return request.harness === 'claude-code' && request.action === 'use' && words.label === 'Always allow'
+    ? { ...words, label: ALWAYS_THIS_TOOL }
+    : words;
 };
 
 /**

@@ -64,6 +64,14 @@ const FETCH_NOTICE = /^Claude wants to fetch content from \S+$/iu;
 /** The row that holds the address (2.1.220 draws `url: "https://…", prompt: "…"` on one row, later versions one row per argument). */
 const URL_ROW = /^url:\s*"?https?:\/\/\S+/iu;
 
+/**
+ * Claude cuts a long server description itself and says so on a row of its own directly under the server's rows (2.1.353:
+ * `(ctrl+o to expand description)`, the last shown description row ending in an ellipsis). It marks the NOTE as cut. It is known
+ * in exactly one place, right after the bar rows of the server in the tail of a dialog with the two fences; anywhere else a ctrl+o
+ * mark is rows that are missing.
+ */
+const DESCRIPTION_CUT = /^\(ctrl\+o to expand description\)$/u;
+
 /** Claude's own lines after the call: the rule that overrides auto mode, where to change it, what "don't ask again" covers. */
 const HARNESS_ROW = /^(?:Rule .+ overrides auto mode\.|\/permissions to let auto mode decide|[│|]\s*This tool: .+)$/u;
 
@@ -105,18 +113,24 @@ const hasBrokenValue = (rows: readonly string[]): boolean =>
   rows.some((row, index) => GUTTER.test(row) && GUTTER.test(rows[index + 1] ?? ''));
 
 /** The named lines of the server and of Claude, as the card's note. */
-function noteOf(said: readonly string[], harness: readonly string[], mayCut = false): string | undefined | null {
+function noteOf(
+  said: readonly string[],
+  harness: readonly string[],
+  mayCut = false,
+  claudeCut = false,
+): string | undefined | null {
   const claude =
     harness.length === 0 ? undefined : `Claude Code says: ${harness.map(row => row.replace(GUTTER, '')).join('\n')}`;
   let server = said.length === 0 ? undefined : said.join('\n');
   // With the two fences the server's words may be cut (they decide nothing: the arguments are what is allowed), Claude's own
   // lines are kept whole beside them. null: Claude's lines alone leave no room, so the note is not known.
   if (mayCut && server !== undefined) {
-    const room = DETAIL_LIMIT - (claude === undefined ? 0 : claude.length + 2) - SERVER_PREFIX.length - CUT_NOTE.length;
-    const keep = Math.min(SERVER_WORDS_CUT, room);
-    if (server.length + SERVER_PREFIX.length + (claude === undefined ? 0 : claude.length + 2) > DETAIL_LIMIT) {
+    const aside = claude === undefined ? 0 : claude.length + 2;
+    const keep = Math.min(SERVER_WORDS_CUT, DETAIL_LIMIT - aside - SERVER_PREFIX.length - CUT_NOTE.length);
+    // Claude's own cut of the description is said too, so the note never reads as the server's whole text.
+    if (claudeCut || server.length + SERVER_PREFIX.length + aside > DETAIL_LIMIT) {
       if (keep < 20) return null;
-      server = `${server.slice(0, keep).trimEnd()}${CUT_NOTE}`;
+      server = `${server.length > keep ? server.slice(0, keep).trimEnd() : server}${CUT_NOTE}`;
     }
   }
   const parts = [server === undefined ? undefined : `${SERVER_PREFIX}${server}`, claude].filter(
@@ -142,11 +156,15 @@ export function readToolUse(rawRows: readonly string[]): ToolDialogReading {
   if (call === undefined) return unsure(false, rows);
   const mcp = /\(MCP\)\s*$/u.test(call);
   const name = call.replace(/\s*\(MCP\)\s*$/u, '').replace(/:$/u, '');
-  // A mark that rows are missing counts anywhere: a value that prints a fence and a header could else push the real rest out of sight.
-  if (name === '' || rows.some(row => ROWS_MISSING.test(row))) return unsure(mcp, rows);
   const body = rows.slice(1);
   const fences = body.flatMap((row, index) => (isFence(row) ? [index] : []));
   if (fences.length !== 0 && fences.length !== 2) return unsure(mcp, rows);
+  // A mark that rows are missing counts anywhere: a value that prints a fence and a header could else push the real rest out of
+  // sight. The one row let through here is Claude's own "(ctrl+o to expand description)" in the tail; where it may stand is checked below.
+  const tailFrom = fences.length === 2 ? (fences[1] as number) + 1 : body.length;
+  const missing = (row: string, index: number): boolean =>
+    ROWS_MISSING.test(row) && !(index >= tailFrom && DESCRIPTION_CUT.test(row.trim()));
+  if (name === '' || ROWS_MISSING.test(call) || body.some(missing)) return unsure(mcp, rows);
   const header = `About the ${name}:`;
   let args: string[];
   let tail: string[];
@@ -169,6 +187,9 @@ export function readToolUse(rawRows: readonly string[]): ToolDialogReading {
   const harness = takeHarness(tail);
   const said: string[] = [];
   const rest = dropEdgeBlanks(tail);
+  // Known only directly after the server's bar rows (never before the header, never after Claude's other lines).
+  const claudeCut = fenced && rest.length > 2 && DESCRIPTION_CUT.test((rest.at(-1) as string).trim());
+  if (claudeCut) rest.pop();
   if (rest.length > 0) {
     // Only the server's line may stand here, under the header that names THIS call.
     if (rest[0] !== header || rest.length < 2 || !rest.slice(1).every(row => GUTTER.test(row)))
@@ -178,7 +199,7 @@ export function readToolUse(rawRows: readonly string[]): ToolDialogReading {
   const shown = dropEdgeBlanks(args);
   if (hasBrokenValue(shown)) return unsure(mcp, rows);
   const what = [name, ...shown].join('\n');
-  const detail = noteOf(said, harness, fenced);
+  const detail = noteOf(said, harness, fenced, claudeCut);
   if (detail === null || what.length > WHAT_LIMIT || (detail?.length ?? 0) > DETAIL_LIMIT) return unsure(mcp, rows);
   return { sure: true, what, ...(detail === undefined ? {} : { detail }), mcp };
 }

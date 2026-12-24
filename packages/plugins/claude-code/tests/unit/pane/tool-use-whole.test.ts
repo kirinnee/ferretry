@@ -207,6 +207,31 @@ describe('the real Claude Code 2.1.353 MCP screens (made-up server "demo")', () 
     should(denied(forged)).be.true();
   });
 
+  it('Claude 2.1.353 cuts every longer server description itself: both arguments stay whole, Allow is offered, the note says the rest stands in the terminal', () => {
+    for (const size of ['120x50', '80x24']) {
+      const pane = real(`mcpbig-${size}`);
+      const request = parsePermissionPrompt(pane);
+      should(request?.what).equal('demo — Big Tool\na: "first"\nb: "second"');
+      should(request?.detail).containEql('(the rest stands in the terminal)');
+      should(request?.detail).containEql('Claude Code says: Rule mcp__demo__big');
+      should(allowed(pane)).be.true();
+    }
+  });
+
+  it('the same cut row between the two fences, or anywhere else, is only Deny', () => {
+    const pane = real('mcpbig-120x50');
+    const fence = pane.split('\n').find(row => row.startsWith('╌')) as string;
+    const inside = pane.replace(`${fence}\n a: "first"`, `${fence}\n (ctrl+o to expand description)\n a: "first"`);
+    should(inside).not.equal(pane);
+    should(allowed(inside)).be.false();
+    should(denied(inside)).be.true();
+    const after = pane.replace(
+      ' /permissions to let auto mode decide',
+      ' /permissions to let auto mode decide\n (ctrl+o to expand description)',
+    );
+    should(allowed(after)).be.false();
+  });
+
   it('a box taller than the pane ("↑ N more lines"): only Deny', () => {
     should(allowed(real('mcp-80x24'))).be.false();
     should(denied(real('mcp-80x24'))).be.true();
