@@ -43,6 +43,17 @@ while :; do
   esc="$(printf '%s' "${line}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
   printf '{"type":"user","uuid":"fu%s-%s","parentUuid":null,"sessionId":"%s","timestamp":"%s","message":{"role":"user","content":[{"type":"text","text":"%s"}]}}\n' \
     "${n}" "${sid}" "${sid}" "${at}" "${esc}" >>"${transcript}"
+  case "${line}" in
+    ASK*)
+      # A tool-permission dialog, as Claude Code draws it (docs/permission-prompts.md): nothing moves until ONE key (a digit, no Enter) is typed.
+      printf '%s\n' '────────────────────────────────────────' ' Bash command' '' '   rm -rf ./garden-leaves' '   Clear the garden leaves' '' ' This command requires approval' '' ' Do you want to proceed?' ' ❯ 1. Yes' '   2. Yes, and don’t ask again for: rm -rf ./garden-leaves' '   3. No'
+      stty -icanon min 1 time 0
+      dd bs=1 count=1 >/dev/null 2>&1
+      stty icanon eol '^S'
+      printf '\nworking\n> '
+      continue
+      ;;
+  esac
   printf 'working\n> '
 done
 exec sleep 600
