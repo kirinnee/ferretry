@@ -135,7 +135,8 @@ if (process.env.MW_REAL_CLAUDE !== undefined && process.env.MW_REAL_CLAUDE !== '
         }
       }
       const permitLine = k === 0 ? (/^PERMIT: (.+)$/mu.exec(prompt)?.[1]?.trim() ?? '') : '';
-      const [command = '', description = ''] = permitLine.split(' ## ');
+      const [rawCommand = '', description = ''] = permitLine.split(' ## ');
+      const command = rawCommand.replaceAll('\\n', '\n');
       appendFileSync(
         '/tmp/mw-real-model.log',
         `${new Date().toISOString()} k=${String(k)} command=${command || '-'} prompt=${prompt.slice(-90).replace(/\s+/gu, ' ')}\n`,
