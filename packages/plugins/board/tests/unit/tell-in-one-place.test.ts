@@ -35,8 +35,9 @@ describe('Asks’ tell inside the board package', () => {
     expect(reaching).toEqual([THE_PLACE]);
   });
 
-  test('and it tells exactly once there, with the task’s lead', () => {
+  test('and it tells exactly once there (any call of tell, whatever it is named), with the task’s lead', () => {
     const text = readFileSync(join(ROOT, THE_PLACE), 'utf8');
-    expect(text.match(/\btell\(lead,/gu)).toHaveLength(1);
+    expect(text.match(/\btell\(/gu)).toHaveLength(1);
+    expect(text).toContain('await tell(lead, line, sendIdOf(event))');
   });
 });

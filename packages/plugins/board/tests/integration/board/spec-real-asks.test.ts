@@ -759,7 +759,7 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
   };
 
   // lizzette's condition for `board` among the tellers (PR 4744): the board tells the ONE lead of the ONE task the owner answered,
-  // that one sentence, and nobody and nothing else. The outbox is read whole: a line to another ferret, to a helper or to a parent, or an
+  // that one sentence, and nobody and nothing else. The outbox is read whole: a line to another ferret or to a helper, or an
   // extra line with other words (even one that names no task), cannot be filtered away unseen. The tests of this file share one Asks
   // database, so "whole" is everything written since this test began (the outbox only grows: what stood before it is checked unchanged).
   const WHOLE = [
