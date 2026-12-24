@@ -44,7 +44,7 @@ const TODAY = {
     '- G2: a name in use gets the first free number. Check: a test.',
     'Before it reaches main, a reviewer other than the builder must pass it.',
   ].join('\n'),
-  'Built check': '`bun test` passes, with tests for G1 and G2.',
+  'Built check': 'The tests pass and a reviewer reads the change.',
 };
 
 /** The sections written the way the rounds read them. */

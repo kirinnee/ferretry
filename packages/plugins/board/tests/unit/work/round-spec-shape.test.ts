@@ -92,18 +92,133 @@ describe('shapeMakeSpec: the Board writes the form around the lead’s own words
   });
 });
 
-describe('readyForRounds: what still cannot be read comes back with the lines to copy', () => {
-  test('the first real case: prose among the goals and a check that is a sentence, every fault at once', () => {
-    const ready = readyForRounds(
-      spec(
-        '- G1: a name not in use comes back unchanged\n- G2: a name in use gets a number\n\nBefore it reaches main, a reviewer other than the builder must pass it.',
-        '`bun test` passes, with tests for G1 and G2.',
-      ),
+describe('shapeMakeSpec: what a model writes every day', () => {
+  test('a command in ticks with words around it: the command is the check, the sentence stays under it, no word lost', () => {
+    const shaped = shapeMakeSpec(
+      spec('- a name in use gets a number\n- a free name is unchanged', '- `bun test` passes'),
     );
+    expect(shaped.markdown).toContain('- run: `bun test` (proves G1, G2)\n  `bun test` passes');
+    expect(readMakeSpec(shaped.markdown).ok).toBe(true);
+    expect(shapeMakeSpec(shaped.markdown).markdown).toBe(shaped.markdown);
+    const prose = shapeMakeSpec(spec('1. first\n2. second', 'Run `bun test` and see 23 green.'));
+    expect(prose.markdown).toContain('- run: `bun test` (proves G1, G2)\n  Run `bun test` and see 23 green.');
+    expect(readMakeSpec(prose.markdown).ok).toBe(true);
+  });
+
+  test('a check box is form: goals and checks lose it, not a word', () => {
+    const shaped = shapeMakeSpec(spec('- [ ] G1: first\n- [x] second', '- [ ] `bun test`'));
+    expect(shaped.markdown).toContain('- G1: first\n- G2: second');
+    expect(shaped.markdown).toContain('- run: `bun test` (proves G1, G2)');
+    expect(readMakeSpec(shaped.markdown).ok).toBe(true);
+  });
+
+  test('proves written with a dash, a colon, an and or no brackets is written in the form', () => {
+    for (const written of [
+      '- `bun test` - proves G1, G2',
+      '- `bun test` — proves G1, G2',
+      '- `bun test`: proves G1 and G2',
+      '- run: bun test, proves G1, G2.',
+      '- run: bun test proves G1, G2',
+    ]) {
+      const shaped = shapeMakeSpec(spec('- G1: a\n- G2: b', written));
+      expect(readMakeSpec(shaped.markdown).ok).toBe(true);
+      expect(checksOf(shaped.markdown).checks).toEqual([{ kind: 'run', command: 'bun test', proves: ['G1', 'G2'] }]);
+    }
+  });
+
+  test('one code block of commands under Built check is one run line each', () => {
+    const shaped = shapeMakeSpec(spec('- first\n- second', '```bash\nbun run lint\n$ bun test\n```'));
+    expect(shaped.markdown).not.toContain('```');
+    expect(checksOf(shaped.markdown).checks).toEqual([
+      { kind: 'run', command: 'bun run lint', proves: ['G1', 'G2'] },
+      { kind: 'run', command: 'bun test', proves: ['G1', 'G2'] },
+    ]);
+  });
+
+  test('a code block that is not commands stays an example', () => {
+    const text = spec('- G1: first', '- run: bun test (proves G1)\n\n```\nsome output here\n```');
+    expect(shapeMakeSpec(text).markdown).toBe(text);
+  });
+
+  test('a chain of known commands is a command', () => {
+    const shaped = shapeMakeSpec(spec('- first', '- bun install && bun test'));
+    expect(checksOf(shaped.markdown).checks).toEqual([
+      { kind: 'run', command: 'bun install && bun test', proves: ['G1'] },
+    ]);
+    const sentence = shapeMakeSpec(spec('- first', '- bun install && see the result'));
+    expect(readMakeSpec(sentence.markdown).ok).toBe(false);
+  });
+});
+
+/** The case of a refused plan: made-up plans in the shapes the first real runs refused, and the everyday ones. */
+const REFUSED: Readonly<Record<string, string>> = {
+  'a prose goal after the list and a bare command': spec(
+    '- G1: a name not in use comes back unchanged\n- G2: a name in use gets the first free number\n\nBefore it reaches main, a reviewer other than the builder must pass it.',
+    '`bun test`',
+  ),
+  'a prose goal and the same command once per goal': spec(
+    '- G1: a\n- G2: b\n\nA reviewer other than the builder must pass it.',
+    '- run: bun test (proves G1)\n- run: bun test (proves G2)',
+  ),
+  'goals in bold and a prose line after them': spec(
+    '- **G1** first\n- **G2** second\n\nEach has a test.',
+    '- run: bun test',
+  ),
+  'a sentence among numbered goals': spec(
+    '1. first\n2. second\nA reviewer looks at it.',
+    'Run `bun test` and see 23 green.',
+  ),
+  'a prose goal with a box': spec('- [ ] first\n\nA reviewer looks at it.', '- [ ] `bun test`'),
+  'a prose goal and a code block': spec('- first\n\nA reviewer looks at it.', '```\nbun test\n```'),
+};
+
+describe('a refused plan comes back with two sections that, copied as they are, pass', () => {
+  /** What a lead does with the answer: the two sections of its plan replaced by the block, nothing else changed. */
+  const copied = (text: string, block: string): string => {
+    const [done = '', built = ''] = block.split('\n\n## Built check\n');
+    const without = text
+      .replace(/## Done when[\s\S]*?(?=\n## Built check)/u, '')
+      .replace(/## Built check[\s\S]*$/u, '');
+    return `${without}${done}\n\n## Built check\n${built}\n`;
+  };
+
+  for (const [name, text] of Object.entries(REFUSED)) {
+    test(name, () => {
+      const ready = readyForRounds(text);
+      expect(ready.refusal).toBeDefined();
+      const block = /rounds read them as they are\):\n([\s\S]*)$/u.exec(ready.refusal ?? '')?.[1];
+      expect(block).toBeDefined();
+      expect(readMakeSpec(copied(text, block ?? '')).ok).toBe(true);
+    });
+  }
+
+  test('a check with no command in it has no lines to copy: it says so and shows the form', () => {
+    const ready = readyForRounds(spec('- first\n\nA sentence.', 'The tests pass and a reviewer reads the change.'));
+    expect(ready.refusal).toContain('only you know the command');
+    expect(ready.refusal).toContain('Example (only the form, not part of this plan)');
+    expect(ready.refusal).not.toContain('Copy these two sections');
+  });
+
+  test('a section with only a code block of prose is not "no section"', () => {
+    const ready = readyForRounds(spec('- first', '```\nsome output\n```'));
+    expect(ready.refusal).toContain('`Built check` holds no check line');
+    expect(ready.refusal).not.toContain('has no `Built check` section');
+  });
+});
+
+describe('readyForRounds', () => {
+  test('the first real case, a sentence among the goals: refused with the two sections to copy', () => {
+    const ready = readyForRounds(REFUSED['a prose goal after the list and a bare command'] ?? '');
     expect(ready.refusal).toContain('a `Done when` line is not a goal');
-    expect(ready.refusal).toContain('a `Built check` line must be');
     expect(ready.refusal).toContain('- G3: Before it reaches main');
-    expect(ready.refusal).toContain('- run: bun test (proves G1)');
+    expect(ready.refusal).toContain('- run: `bun test` (proves G1, G2, G3)');
+  });
+
+  test('a check that is a sentence: every fault at once', () => {
+    const ready = readyForRounds(spec('- G1: a\n- G2: b', 'The tests pass and a reviewer reads the change.'));
+    expect(ready.refusal).toContain('a `Built check` line must be');
+    expect(ready.refusal).toContain('no check proves G1');
+    expect(ready.refusal).toContain('no check proves G2');
   });
 
   test('the second real case, goals in bold and a bare run line, reads once the Board has written the form', () => {
@@ -115,6 +230,21 @@ describe('readyForRounds: what still cannot be read comes back with the lines to
     );
     expect(ready.refusal).toBeUndefined();
     expect(readMakeSpec(ready.markdown).ok).toBe(true);
+  });
+
+  test('the same command once per goal is one line, and the everyday plans read at once', () => {
+    const merged = readyForRounds(spec('- G1: a\n- G2: b', '- run: bun test (proves G1)\n- run: bun test (proves G2)'));
+    expect(merged.refusal).toBeUndefined();
+    expect(checksOf(merged.markdown).checks).toEqual([{ kind: 'run', command: 'bun test', proves: ['G1', 'G2'] }]);
+    for (const text of [
+      spec('- a title of 200 letters gives at most 80\n- no word is cut', '- `bun test` passes'),
+      spec('1. first\n2. second', 'Run `bun test` and see 23 green.'),
+      spec('- [ ] first\n- [ ] second', '- [ ] `bun test`'),
+      spec('- first', '```\nbun test\n```'),
+      spec('- first', '- bun install && bun test'),
+      spec('- G1 — first thing\n- G2 — second', '- `bun test` — proves G1, G2'),
+    ])
+      expect(readyForRounds(text).refusal).toBeUndefined();
   });
 
   test('a plan the Board puts right is exactly what the rounds read: the same answer on the stored text', () => {

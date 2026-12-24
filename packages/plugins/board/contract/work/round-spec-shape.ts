@@ -1,27 +1,37 @@
 /**
  * THE BOARD WRITES THE FORM, THE LEAD DOES NOT HAVE TO (`round-spec.ts` is what the rounds read). When a make plan is written, the form the
  * rounds need is put on it BEFORE it is stored and shown to the owner, so the text the owner approves is the text the rounds read. A lead
- * that wrote plain prose, bold goal ids or a bare command is not sent back four times for the form.
+ * that wrote plain prose, bold goal ids, check boxes or a command with words around it is not sent back four times for the form.
  *
- * It only ever adds the missing form around the lead's own words; it never changes a word, a meaning or an order:
+ * It only ever adds the missing form around the lead's own words; it never changes a word, a meaning or an order. A check box (`[ ]`),
+ * a bullet or the ticks around a command are form, not words:
  *  - a top-level item under `Done when` without a goal id gets the next one (`G3: ...`); `**G1** ...` and `` `G1` ...`` become `G1: ...`;
- *  - a line under `Built check` that is only a command, in ticks or a plain known tool line, becomes `- run: <command>`;
+ *  - a line under `Built check` that is a command becomes `- run: <command>`: a command in ticks, a plain line of known tools (also
+ *    `bun install && bun test`), or a line with exactly ONE such command in ticks and words around it (the sentence stays under it as a
+ *    detail line, no word lost); one code block of commands under it is one run line each;
+ *  - `proves G1, G2` written with a dash, a colon, an `and` or no brackets becomes `(proves G1, G2)`;
  *  - the same command (or check name) listed twice is ONE line naming the goals of both;
  *  - checks that name no goal at all prove every goal (the strict reading: a goal is proved when every check passed). A goal that no
  *    check names while another check names goals is NOT guessed: the reader refuses it, as it did.
- * What cannot be read without a guess (a sentence among the goals, a check that is prose) is left as written and refused by the reader,
- * every fault at once, with the right line to copy (`copyLines`).
+ * What cannot be read without a guess (a sentence among the goals, a check that is prose with no command in it) is left as written and
+ * refused by the reader, every fault at once. The refusal then carries `copyBlock`: the two sections as the Board would write them with
+ * the one guess it can make (a sentence among the goals is a goal), which the reader reads when copied over the two sections as they are.
  *
  * Pure: markdown in, markdown and the list of what was done out.
  */
-import { roundSpecRefusal } from './round-spec.ts';
-import { specSectionLocated, type SpecLocatedLine } from './spec.ts';
+import { readMakeSpec, roundSpecRefusal } from './round-spec.ts';
+import { specSectionLocated, specSectionScan, type SpecLocatedLine } from './spec.ts';
 
 export interface ShapedSpec {
   /** The plan in the form the rounds read: the same text as given when nothing needed doing. */
   readonly markdown: string;
   /** What was done, in sentences the lead can read in the task's history. Empty when nothing was. */
   readonly changes: readonly string[];
+}
+
+export interface ShapeOptions {
+  /** Also number a sentence among the goals as a goal (a guess: used for the lines to copy, never when a plan is stored). */
+  readonly numberProse?: boolean;
 }
 
 /** What the reader accepts as a goal: the id first (it reads a body wholly in one pair of ticks as what is inside them). */
@@ -31,7 +41,13 @@ const DECORATED_GOAL = /^(\*\*|__|\*|_|`)(G[0-9]+):?\1[ \t]*[:.)]?[ \t]*(\S.*)$/
 const ANY_GOAL_ID = /^(?:\*\*|__|\*|_|`)?G([0-9]+)/u;
 const WHOLE_TICKS = /^`([^`]+)`$/u;
 const CHECK_LINE = /^(run|check)\s*:\s*(\S.*)$/iu;
-const PROVES = /^(.*?)\s*\(\s*proves\s+(G[0-9]+(?:\s*,\s*G[0-9]+)*)\s*\)\s*$/iu;
+/** A check box before the words of an item: form, not words. */
+const BOX = /^\[[ xX]\][ \t]*/u;
+/** The reader's own form: `(proves G1, G2)` at the end. */
+const STRICT_PROVES = /\(\s*proves\s+G[0-9]+(?:\s*,\s*G[0-9]+)*\s*\)\s*$/iu;
+/** Any way a lead writes it: `(proves G1)`, `- proves G1, G2`, `: proves G1 and G2`, `proves G1.` */
+const LOOSE_PROVES =
+  /^(.*?)[ \t]*(?:[-–—:,][ \t]*)?\(?[ \t]*proves[ \t]+(G[0-9]+(?:[ \t]*(?:,|and|&)[ \t]*G[0-9]+)*)[ \t]*\)?[ \t]*\.?$/iu;
 /** A line that is only a command the lead ran by hand: a known tool first, then words that look like arguments, nothing like a sentence. */
 const TOOL = /^(?:bun|bunx|npm|npx|pnpm|yarn|node|task|make|cargo|go|pytest|tsc|biome|knip|\.\/\S+|scripts\/\S+)$/u;
 const ARGUMENT = /^[A-Za-z0-9_./:=@%+~*-]+$/u;
@@ -58,8 +74,11 @@ const MAX_COMMAND_WORDS = 12;
 
 const tickedInside = (body: string): string => WHOLE_TICKS.exec(body)?.[1] ?? body;
 
-const isBareCommand = (body: string): boolean => {
-  const words = body.split(/\s+/u);
+const isBareCommand = (text: string): boolean => {
+  const words = text
+    .trim()
+    .replace(/^\$\s+/u, '')
+    .split(/\s+/u);
   const [first, ...rest] = words;
   return (
     first !== undefined &&
@@ -69,83 +88,140 @@ const isBareCommand = (body: string): boolean => {
   );
 };
 
+/** One command, or several joined by `&&` where every part is one. */
+const isCommand = (text: string): boolean => {
+  const parts = text.split(/[ \t]*&&[ \t]*/u);
+  return parts.length > 0 && parts.every(part => isBareCommand(part));
+};
+
 interface Check {
   readonly word: string;
   readonly subject: string;
   readonly lead: string;
   readonly index: number;
-  readonly source: string;
+  /** A sentence kept under the run line, whole: the words around the command. */
+  readonly detail: string | undefined;
   proves: string[];
-  converted: boolean;
+  /** The line must be written again: it was not in the form (a command alone, a box, a loose `proves`). */
   touched: boolean;
 }
 
-/** The checks of a `Built check` as written, in order; a line that is neither a check nor a bare command is not one (the reader refuses it). */
-const readChecks = (lines: readonly SpecLocatedLine[], changes: string[]): Check[] => {
-  const checks: Check[] = [];
-  for (const line of lines) {
-    if (line.commented || line.kind === 'detail' || (line.kind === 'item' && !line.top)) continue;
-    const lead = line.kind === 'item' ? line.lead : `${/^\s*/u.exec(line.source)?.[0] ?? ''}- `;
-    const written = CHECK_LINE.exec(line.body);
-    const rest = written?.[2] ?? line.body;
-    const converted = written === null;
-    if (converted && !(WHOLE_TICKS.test(line.body) || isBareCommand(line.body))) continue;
-    const proved = PROVES.exec(rest);
-    const subject = (proved?.[1] ?? rest).trim();
-    if (converted) changes.push(`wrote \`run:\` before the command ${subject}`);
-    checks.push({
-      word: written?.[1] ?? 'run',
-      subject,
-      lead,
-      index: line.index,
-      source: line.source,
-      proves: proved?.[2] === undefined ? [] : proved[2].split(',').map(id => id.trim()),
-      converted,
-      touched: false,
-    });
-  }
-  return checks;
+/** The check a line of `Built check` is, or `undefined` when it is not one without a guess. */
+const checkOf = (line: SpecLocatedLine): Check | undefined => {
+  const boxed = BOX.test(line.body);
+  const body = line.body.replace(BOX, '').trim();
+  const lead = line.kind === 'item' ? line.lead.replace(BOX, '') : `${/^\s*/u.exec(line.source)?.[0] ?? ''}- `;
+  const written = CHECK_LINE.exec(body);
+  const rest = written?.[2] ?? body;
+  const proved = LOOSE_PROVES.exec(rest);
+  const subject = (proved?.[1] ?? rest).trim();
+  const proves = proved?.[2] === undefined ? [] : [...new Set(proved[2].match(/G[0-9]+/gu) ?? [])];
+  const loose = proved !== null && !STRICT_PROVES.test(rest);
+  const base = { lead, index: line.index, proves };
+  if (written?.[1] !== undefined)
+    return { ...base, word: written[1], subject, detail: undefined, touched: boxed || loose };
+  if (subject !== '' && (WHOLE_TICKS.test(subject) || isCommand(subject)))
+    return { ...base, word: 'run', subject, detail: undefined, touched: true };
+  // Exactly one command in ticks with words around it: the command is the check, the sentence stays under it, whole.
+  const spans = [...subject.matchAll(/`([^`]+)`/gu)];
+  const only = spans.length === 1 ? spans[0]?.[1] : undefined;
+  if (only !== undefined && isCommand(only))
+    return { ...base, word: 'run', subject: `\`${only}\``, detail: body, touched: true };
+  return undefined;
+};
+
+/** One code block under `Built check` that is only commands, when the section holds no other check: a run line each. */
+const fencedChecks = (markdown: string): { readonly checks: Check[]; readonly drop: readonly number[] } | undefined => {
+  const scanned = specSectionScan(markdown, 'Built check') ?? [];
+  const delimiters = scanned.filter(line => line.delimiter);
+  const content = scanned.filter(line => line.fenced && !line.delimiter && line.text.trim() !== '');
+  if (delimiters.length !== 2 || content.length === 0) return undefined;
+  const commands = content.map(line => line.text.trim().replace(/^\$\s+/u, ''));
+  if (!commands.every(command => isCommand(command))) return undefined;
+  const checks: Check[] = content.map((line, at) => ({
+    word: 'run',
+    subject: commands[at] ?? '',
+    lead: '- ',
+    index: line.index,
+    detail: undefined,
+    proves: [],
+    touched: true,
+  }));
+  return { checks, drop: delimiters.map(line => line.index) };
 };
 
 /** The plan with its goals numbered and its checks in the form; `markdown` unchanged when there was nothing to put right. */
-export const shapeMakeSpec = (markdown: string): ShapedSpec => {
-  const edits = new Map<number, string | null>();
+export const shapeMakeSpec = (markdown: string, options: ShapeOptions = {}): ShapedSpec => {
+  const edits = new Map<number, readonly string[]>();
   const changes: string[] = [];
 
   // `Done when`: every top-level item starts with its goal id.
   const goalLines = specSectionLocated(markdown, 'Done when') ?? [];
   const items = goalLines.filter(
-    line => line.kind === 'item' && line.top && !line.commented && line.body.trim() !== '',
+    line =>
+      !line.commented &&
+      ((line.kind === 'item' && line.top) || (options.numberProse === true && line.kind === 'prose')) &&
+      line.body.replace(BOX, '').trim() !== '',
   );
-  let highest = items.reduce((most, item) => Math.max(most, Number(ANY_GOAL_ID.exec(item.body)?.[1] ?? 0)), 0);
+  const bodyOf = (line: SpecLocatedLine): string => line.body.replace(BOX, '').trim();
+  const leadOf = (line: SpecLocatedLine): string =>
+    line.kind === 'item' ? line.lead.replace(BOX, '') : `${/^\s*/u.exec(line.source)?.[0] ?? ''}- `;
+  let highest = items.reduce((most, item) => Math.max(most, Number(ANY_GOAL_ID.exec(bodyOf(item))?.[1] ?? 0)), 0);
   const goals: string[] = [];
   const numbered: string[] = [];
+  const fromProse: string[] = [];
   const spelled: string[] = [];
+  let unboxed = false;
   for (const item of items) {
-    const plain = tickedInside(item.body);
-    const own = GOAL_LEAD.exec(plain) ?? GOAL_LEAD.exec(item.body);
+    const body = bodyOf(item);
+    const lead = leadOf(item);
+    const boxed = BOX.test(item.body);
+    if (boxed) unboxed = true;
+    const own = GOAL_LEAD.exec(tickedInside(body)) ?? GOAL_LEAD.exec(body);
     if (own !== null) {
       goals.push(own[0]);
+      if (boxed) edits.set(item.index, [`${lead}${body}`]);
       continue;
     }
-    const decorated = DECORATED_GOAL.exec(item.body);
+    const decorated = DECORATED_GOAL.exec(body);
     if (decorated?.[2] !== undefined && decorated[3] !== undefined) {
-      edits.set(item.index, `${item.lead}${decorated[2]}: ${decorated[3]}`);
+      edits.set(item.index, [`${lead}${decorated[2]}: ${decorated[3]}`]);
       goals.push(decorated[2]);
       spelled.push(decorated[2]);
       continue;
     }
     highest += 1;
     const id = `G${String(highest)}`;
-    edits.set(item.index, `${item.lead}${id}: ${item.body}`);
+    edits.set(item.index, [`${lead}${id}: ${body}`]);
     goals.push(id);
     numbered.push(id);
+    if (item.kind === 'prose') fromProse.push(id);
   }
   if (spelled.length > 0) changes.push(`wrote the goal ids of ${spelled.join(', ')} as \`G1: ...\``);
   if (numbered.length > 0) changes.push(`gave the goals without an id their ids: ${numbered.join(', ')}`);
+  if (unboxed) changes.push('took the check boxes off the goals and checks (a box is form, not words)');
 
   // `Built check`: every check a `run:` or `check:` line, a repeated one merged, and a check that names no goal proving them all.
-  const checks = readChecks(specSectionLocated(markdown, 'Built check') ?? [], changes);
+  const found = specSectionLocated(markdown, 'Built check') ?? [];
+  const checks: Check[] = [];
+  for (const line of found) {
+    if (line.commented || line.kind === 'detail' || (line.kind === 'item' && !line.top)) continue;
+    const check = checkOf(line);
+    if (check === undefined) continue;
+    checks.push(check);
+    if (check.touched && !CHECK_LINE.test(line.body.replace(BOX, '').trim()))
+      changes.push(`wrote \`run:\` before the command ${check.subject}`);
+  }
+  if (checks.length === 0) {
+    const fenced = fencedChecks(markdown);
+    if (fenced !== undefined) {
+      checks.push(...fenced.checks);
+      for (const at of fenced.drop) edits.set(at, []);
+      changes.push(
+        `wrote the commands of the code block under \`Built check\` as run lines: ${fenced.checks.map(check => check.subject).join(', ')}`,
+      );
+    }
+  }
   const seen = new Map<string, Check>();
   const kept: Check[] = [];
   for (const check of checks) {
@@ -158,7 +234,7 @@ export const shapeMakeSpec = (markdown: string): ShapedSpec => {
     }
     for (const id of check.proves) if (!first.proves.includes(id)) first.proves.push(id);
     first.touched = true;
-    edits.set(check.index, null);
+    edits.set(check.index, []);
     changes.push(`merged the check ${check.subject}, listed twice, into one line`);
   }
   if (goals.length > 0 && kept.length > 0 && kept.every(check => check.proves.length === 0)) {
@@ -168,43 +244,48 @@ export const shapeMakeSpec = (markdown: string): ShapedSpec => {
     }
     changes.push('named every goal as proved by every check (no check named a goal)');
   }
+  // A sentence made a goal by guess is tied to no command: every check proves it, as a goal no check names does.
+  for (const check of kept)
+    for (const id of fromProse)
+      if (!check.proves.includes(id)) {
+        check.proves.push(id);
+        check.touched = true;
+      }
   for (const check of kept) {
-    if (!check.converted && !check.touched) continue;
+    if (!check.touched) continue;
     const proves = check.proves.length === 0 ? '' : ` (proves ${check.proves.join(', ')})`;
-    edits.set(check.index, `${check.lead}${check.word}: ${check.subject}${proves}`);
+    const line = `${check.lead}${check.word}: ${check.subject}${proves}`;
+    edits.set(
+      check.index,
+      check.detail === undefined ? [line] : [line, `${' '.repeat(check.lead.length)}${check.detail}`],
+    );
   }
+  if (kept.some(check => check.detail !== undefined))
+    changes.push('kept the sentence around a command under its run line');
 
   if (edits.size === 0) return { markdown, changes: [] };
   const eol = markdown.includes('\r\n') ? '\r\n' : '\n';
-  const lines = markdown.split(/\r?\n/u).flatMap((line, at) => {
-    if (!edits.has(at)) return [line];
-    const edit = edits.get(at);
-    return edit === null || edit === undefined ? [] : [edit];
-  });
+  const lines = markdown.split(/\r?\n/u).flatMap((line, at) => edits.get(at) ?? [line]);
   return { markdown: lines.join(eol), changes };
 };
 
-/** The lines to copy for what the shaper could not put right without a guess, one per line the reader will refuse. */
-export const copyLines = (markdown: string): readonly string[] => {
-  const out: string[] = [];
-  const goals = specSectionLocated(markdown, 'Done when') ?? [];
-  let next =
-    goals.reduce(
-      (most, line) => Math.max(most, line.kind === 'item' ? Number(ANY_GOAL_ID.exec(line.body)?.[1] ?? 0) : 0),
-      0,
-    ) + 1;
-  for (const line of goals)
-    if (line.kind === 'prose' && !line.commented) {
-      out.push(`- G${String(next)}: ${line.body.slice(0, 120)}`);
-      next += 1;
-    }
-  for (const line of specSectionLocated(markdown, 'Built check') ?? []) {
-    if (line.commented || line.kind === 'detail' || (line.kind === 'item' && !line.top)) continue;
-    if (CHECK_LINE.test(line.body)) continue;
-    const command = /`([^`]+)`/u.exec(line.body)?.[1];
-    out.push(`- run: ${command ?? '<the command that shows it>'} (proves G1)`);
-  }
-  return out.slice(0, 10);
+/** The words of one section as the document holds them, under its heading, with the blank edges cut. */
+const sectionBlock = (markdown: string, name: string, heading: string): string => {
+  const lines = (specSectionScan(markdown, name) ?? []).map(line => line.source);
+  while (lines.length > 0 && lines[0]?.trim() === '') lines.shift();
+  while (lines.length > 0 && lines[lines.length - 1]?.trim() === '') lines.pop();
+  return [heading, ...lines].join('\n');
+};
+
+/**
+ * The two sections as the Board would write them with the one guess it can make (a sentence among the goals is a goal), or `undefined`
+ * when the rounds could still not read them (a check with no command in it: only the lead knows it). Copied over the two sections as
+ * they are, they are read: the refusal's lines to copy always pass.
+ */
+export const copyBlock = (markdown: string): string | undefined => {
+  const guessed = shapeMakeSpec(markdown, { numberProse: true }).markdown;
+  if (!readMakeSpec(guessed).ok) return undefined;
+  return `${sectionBlock(guessed, 'Done when', '## Done when')}\n\n${sectionBlock(guessed, 'Built check', '## Built check')}`;
 };
 
 export interface ReadyForRounds {
@@ -220,12 +301,12 @@ export const readyForRounds = (markdown: string): ReadyForRounds => {
   const shaped = shapeMakeSpec(markdown);
   const refusal = roundSpecRefusal(shaped.markdown);
   if (refusal === undefined) return { ...shaped, refusal: undefined };
-  const lines = copyLines(shaped.markdown);
+  const block = copyBlock(markdown);
   return {
     ...shaped,
     refusal:
-      lines.length === 0
-        ? refusal
-        : `${refusal}\nLines to copy for what could not be written without a guess:\n${lines.join('\n')}`,
+      block === undefined
+        ? `${refusal}\nWrite each check as \`- run: <the command that shows it> (proves G1)\`: only you know the command.`
+        : `${refusal}\nCopy these two sections over the ones in your plan (the rounds read them as they are):\n${block}`,
   };
 };

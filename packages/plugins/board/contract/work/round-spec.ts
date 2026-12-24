@@ -114,7 +114,11 @@ const said = (list: SpecList | undefined): list is SpecList =>
 
 const readGoals = (list: SpecList | undefined, problems: string[]): readonly SpecGoal[] => {
   if (!said(list)) {
-    problems.push('the spec has no `Done when` section with goals (`- G1: ...`)');
+    problems.push(
+      list === undefined
+        ? 'the spec has no `Done when` section with goals (`- G1: ...`)'
+        : '`Done when` holds no goal line (a code block or a comment is not read): write each goal as `- G1: ...`',
+    );
     return [];
   }
   const goals: SpecGoal[] = [];
@@ -143,7 +147,11 @@ const readGoals = (list: SpecList | undefined, problems: string[]): readonly Spe
 
 const readChecks = (list: SpecList | undefined, problems: string[]): readonly BuiltCheck[] => {
   if (!said(list)) {
-    problems.push('the spec has no `Built check` section (`- run: <command>` or `- check: <name>`)');
+    problems.push(
+      list === undefined
+        ? 'the spec has no `Built check` section (`- run: <command>` or `- check: <name>`)'
+        : '`Built check` holds no check line (a command in a code block is an example and is never run): write each as `- run: <command> (proves G1)`',
+    );
     return [];
   }
   const checks: BuiltCheck[] = [];
@@ -206,7 +214,7 @@ export const readMakeSpec = (markdown: string): Result<MakeSpecChecks, readonly 
 export const ROUND_SPEC_EXAMPLE = [
   '## Done when',
   '',
-  '- G1: a blank name writes no row',
+  '- G1: what is true when it is done',
   '',
   '## Built check',
   '',
@@ -222,5 +230,5 @@ export const roundSpecRefusal = (markdown: string): string | undefined => {
   const read = readMakeSpec(markdown);
   if (read.ok) return undefined;
   const problems = [...new Set(read.error)];
-  return `the rounds could not read this spec, so it is not stored: ${problems.join('; ')}. The form they read:\n${ROUND_SPEC_EXAMPLE}`;
+  return `the rounds could not read this spec, so it is not stored: ${problems.join('; ')}. Example (only the form, not part of this plan):\n${ROUND_SPEC_EXAMPLE}`;
 };
