@@ -7,7 +7,7 @@ import { TranscriptRow } from '../../../../app/chat/transcript-row.tsx';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
 import { AttachmentGalleryProvider } from '../../../../app/composer/attachment-gallery.tsx';
 import { daemonConnection } from '../../../../app/composer/seam.ts';
-import { sizeHint, TapToLoad } from '../../../../app/features/tap-to-load/tap-to-load.tsx';
+import { forgetTapped, sizeHint, TapToLoad } from '../../../../app/features/tap-to-load/tap-to-load.tsx';
 
 const marker = (ordinal: number): TranscriptImageMarker => ({
   handle: { recordOffset: 4096, recordLength: 2048, ordinal, identity: '0123456789abcdef' },
@@ -41,7 +41,10 @@ const linkMode = (initial: LinkMode) => {
 };
 
 let restore: () => void = () => undefined;
-afterEach(() => restore());
+afterEach(() => {
+  restore();
+  forgetTapped();
+});
 const observeVisible = (): void => {
   const original = globalThis.IntersectionObserver;
   class Observer {
@@ -134,6 +137,62 @@ describe('heavy content on tap', () => {
       expect(view.container.querySelector('[data-tap-to-load="thing"]')?.textContent).toBe('Tap to load (≈ 5 KB)');
       await interact(() => (view.container.querySelector('[data-tap-to-load]') as HTMLElement).click());
       expect(view.container.querySelector('[data-body]')).not.toBeNull();
+    } finally {
+      await view.unmount();
+      mode.withdraw();
+    }
+  });
+
+  it('a tap is not forgotten when the row is drawn anew (live row to settled row): the same content under another key stays loaded', async () => {
+    const mode = linkMode('saver');
+    const row = (key: string) => (
+      <TapToLoad key={key} memory="body-of-one-message" what="illustration">
+        <p data-body="">the look</p>
+      </TapToLoad>
+    );
+    const view = await mount(row('live'));
+    try {
+      expect(view.container.querySelector('[data-body]')).toBeNull();
+      await interact(() => (view.container.querySelector('[data-tap-to-load]') as HTMLElement).click());
+      expect(view.container.querySelector('[data-body]')).not.toBeNull();
+      await view.render(row('settled'));
+      expect(view.container.querySelector('[data-body]')).not.toBeNull();
+      expect(view.container.querySelector('[data-tap-to-load]')).toBeNull();
+    } finally {
+      await view.unmount();
+      mode.withdraw();
+    }
+  });
+
+  it('a preview that stands stays when the link turns slow; another content still waits for its tap', async () => {
+    const mode = linkMode('normal');
+    const view = await mount(
+      <>
+        <TapToLoad memory="drawn" what="illustration">
+          <p data-body="drawn">drawn</p>
+        </TapToLoad>
+        <TapToLoad memory="newcomer" what="illustration">
+          <p data-body="newcomer">newcomer</p>
+        </TapToLoad>
+      </>,
+    );
+    try {
+      expect(view.container.querySelectorAll('[data-body]')).toHaveLength(2);
+      await interact(() => mode.set('saver'));
+      expect(view.container.querySelectorAll('[data-body]')).toHaveLength(2);
+      await view.render(
+        <>
+          <TapToLoad key="again" memory="drawn" what="illustration">
+            <p data-body="drawn">drawn</p>
+          </TapToLoad>
+          <TapToLoad key="never-drawn" memory="never" what="illustration">
+            <p data-body="never">never</p>
+          </TapToLoad>
+        </>,
+      );
+      expect(view.container.querySelector('[data-body="drawn"]')).not.toBeNull();
+      expect(view.container.querySelector('[data-body="never"]')).toBeNull();
+      expect(view.container.querySelectorAll('[data-tap-to-load]')).toHaveLength(1);
     } finally {
       await view.unmount();
       mode.withdraw();
