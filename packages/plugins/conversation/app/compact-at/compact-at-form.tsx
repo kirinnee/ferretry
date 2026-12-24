@@ -14,12 +14,13 @@ import {
   parseCompactAt,
 } from '../../contract/index.ts';
 import { type FormEvent, useId, useRef, useState } from 'react';
-import { FormFailure, FormField, FormFoot } from '@ferretry/app/ui';
+import { FormField, FormFoot } from '@ferretry/app/ui';
 import './compact-at.css';
-/** Where a form sits: it can close itself and say one line once it is done. */
+/** Where a form sits: it can close itself, and what came of a save is said by its host, since the menu around both may be shut by then. */
 export interface CompactAtFormHost {
   readonly close: () => void;
   readonly notify: (note: string) => void;
+  readonly refused: (reason: unknown) => void;
 }
 
 export type CompactAtChoice = 'auto' | 'custom' | `${number}`;
@@ -61,7 +62,6 @@ export function CompactAtForm({
   );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
   const lock = useRef(false);
 
   const wanted = ():
@@ -78,13 +78,12 @@ export function CompactAtForm({
     if (lock.current) return;
     lock.current = true;
     setSubmitting(true);
-    setFailure(null);
     try {
       const saved = await save(target);
       host.close();
       host.notify(saved.note);
     } catch (reason) {
-      setFailure(reason instanceof Error ? reason.message : String(reason));
+      host.refused(reason);
     } finally {
       lock.current = false;
       setSubmitting(false);
@@ -172,7 +171,6 @@ export function CompactAtForm({
           : ''}
         {unchanged && standing !== undefined ? standing : 'Takes effect when the ferret restarts.'}
       </p>
-      <FormFailure message={failure} />
       <FormFoot disabled={unchanged} onCancel={host.close} submitLabel="Save" submitting={submitting} />
     </form>
   );

@@ -20,7 +20,7 @@ import '../header/ferret-actions.css';
 import { BottomSheet, clampMenuPosition, type MenuAnchor, type MenuPosition, useDialogFocus } from '../../ui.ts';
 import { ActionForm, ActionSections } from '../header/actions-menu.tsx';
 import { type FerretActionFormHost, type FerretActionSection, findFerretAction } from '../header/registry.ts';
-import { useActionMenu } from '../header/use-action-menu.ts';
+import { type ActionFailure, useActionMenu } from '../header/use-action-menu.ts';
 
 export interface ContextActionsMenuProps {
   readonly sections: readonly FerretActionSection[];
@@ -32,7 +32,7 @@ export interface ContextActionsMenuProps {
   readonly touch: boolean;
   /** Closes the menu; `restoreFocus` hands focus back to the row that opened it. */
   readonly onClose: (restoreFocus: boolean) => void;
-  readonly onFailure?: (sentence: string, detail?: string, reason?: unknown) => void;
+  readonly onFailure?: ActionFailure;
   readonly onNotice?: (sentence: string) => void;
 }
 

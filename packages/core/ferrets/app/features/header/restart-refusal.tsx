@@ -183,12 +183,15 @@ function RestartUnresumablePanel({
 /**
  * Holds one paused restart. `capture` takes whatever a restart threw: a refusal that names what is
  * running is held and answers true, so the caller treats the restart as handled and shows `panel`;
- * anything else answers false and stays the caller's to report.
+ * anything else answers false and stays the caller's to report, and so does a refusal that finds the
+ * surface gone (a drawer put away meanwhile), where no panel can be drawn.
  */
 export function useRestartRefusal(
   publish: (view: FerretSummary) => void,
   /** What the held refusal is about; a different one drops it. */
   scope: string,
+  /** Hears a failure nobody can see in the panel any more: the surface that drew it is gone. */
+  whenGone?: (reason: unknown) => void,
 ): {
   readonly capture: (reason: unknown) => boolean;
   readonly panel: ReactNode;
@@ -196,6 +199,13 @@ export function useRestartRefusal(
   const [held, setHeld] = useState<PausedRestart | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const drawn = useRef(true);
+  useEffect(() => {
+    drawn.current = true;
+    return () => {
+      drawn.current = false;
+    };
+  }, []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: scope is the reset trigger
   useEffect(() => {
     setHeld(null);
@@ -203,7 +213,7 @@ export function useRestartRefusal(
     setFailure(null);
   }, [scope]);
   const capture = useCallback((reason: unknown): boolean => {
-    if (!isPaused(reason)) return false;
+    if (!isPaused(reason) || !drawn.current) return false;
     setHeld(reason);
     setFailure(null);
     return true;
@@ -221,7 +231,8 @@ export function useRestartRefusal(
       .catch((reason: unknown) => {
         // Confirming one refusal can meet the other: the panel then asks the second question, with the
         // first answer already kept, rather than reporting a failure.
-        if (isPaused(reason)) setHeld(reason);
+        if (!drawn.current) whenGone?.(reason);
+        else if (isPaused(reason)) setHeld(reason);
         else setFailure(`${anywayLabel(held)} failed: ${reason instanceof Error ? reason.message : String(reason)}`);
       })
       .finally(() => setBusy(false));

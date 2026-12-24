@@ -10,11 +10,6 @@ export const click = async (element: Element): Promise<void> => {
   });
 };
 
-/** Waits until the root's text includes `text`. */
-export const waitForText = async (root: ParentNode, text: string): Promise<void> => {
-  await settleUntil(() => textOf(root).includes(text), `"${text}" on screen`, interact);
-};
-
 /** Waits until `ready` holds. */
 export const waitFor = async (ready: () => boolean, what: string): Promise<void> => {
   await settleUntil(ready, what, interact);

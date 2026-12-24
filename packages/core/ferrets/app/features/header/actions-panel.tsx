@@ -1,12 +1,12 @@
 /**
  * `ferrets.menu` › `actions` — the ferret's one place for doing things to it, drawn in the header's one menu (off the
- * main line, which is the name and the status): the Actions rows, a Resume row for a ferret that can come back, the toast
- * a settled form leaves, and the paused-restart panel. What the person must SEE after the menu is put away (a failure, the
- * toast, the paused restart) is drawn through {@link Floating}, so it is on the screen and not in the shut menu.
+ * main line, which is the name and the status): the Actions rows, a Resume row for a ferret that can come back, and the
+ * paused-restart panel, drawn through {@link Floating} so it is on the screen and not in the shut menu. What came of an act
+ * (a refusal, a settled form's sentence) is the page's own line (`pageLines`), which outlives this panel.
  *
  * It owns every Ferrets act on the header (stop, resume, rename, restart, pin, move), each through the half's own client
  * by route key (built once, in {@link useFerretActions}, which a list row's menu shares). WHO MAY DO THEM is the
- * daemon's: an owner act, or a governed device's, and a 403 or a step-up reaches the screen as the alert line below.
+ * daemon's: an owner act, or a governed device's, and a 403 or a step-up reaches the person as that line.
  */
 
 import { PanelSlot } from '@ferretry/app';
@@ -15,13 +15,13 @@ import { Play } from 'lucide-react';
 import { useState } from 'react';
 import type { FerretSummary } from '../../../contract/index.ts';
 import type { LiveFerretsClient } from '../../lib/client.ts';
-import { useFerret } from '../../lib/ferret-read.ts';
+import { useHeldFerret } from '../../lib/ferret-read.ts';
 import { cn, Floating, useLayoutMode } from '../../ui.ts';
-import { ActionToast } from './action-toast.tsx';
 import { ActionsMenu } from './actions-menu.tsx';
-import type { CoreActionContext } from './core-actions.ts';
+import { type CoreActionContext, FERRET_ACTION_IDS } from './core-actions.ts';
 import type { FerretActionContribution } from './registry.ts';
 import { reviveOffer } from './revive-offer.ts';
+import { failureSentence } from './use-action-menu.ts';
 import { useFerretActions } from './use-ferret-actions.tsx';
 
 export interface ActionsPanelProps {
@@ -35,7 +35,7 @@ export interface ActionsPanelProps {
 }
 
 export function ActionsPanel({ client, subject, canControl = true, contributions = [] }: ActionsPanelProps) {
-  const { read, reload } = useFerret(client, subject);
+  const { read, reload } = useHeldFerret(client, subject);
   if (read.kind !== 'ready' || subject === undefined) return null;
   return (
     <ActionsBar
@@ -64,7 +64,7 @@ function ActionsBar({
   const compact = useLayoutMode() === 'drawer';
   const [form, setForm] = useState<string | null>(null);
   const actions = useFerretActions(client, ferret, reload, { canControl, contributions });
-  const { context, daemon, name, alert, fail } = actions;
+  const { context, daemon, name, report } = actions;
   const resumable = reviveOffer(ferret, canControl).offered;
 
   return (
@@ -81,7 +81,7 @@ function ActionsBar({
             void context
               .resume()
               .catch((reason: unknown) =>
-                fail(`Resume failed: ${reason instanceof Error ? reason.message : String(reason)}`),
+                report(`Resume failed: ${failureSentence(reason)}`, undefined, reason, FERRET_ACTION_IDS.resume),
               );
           }}
           title={reviveOffer(ferret, canControl).reason}
@@ -100,7 +100,7 @@ function ActionsBar({
               name,
               canControl: actions.canControl,
               offer: actions.offer,
-              notify: actions.setNotice,
+              notify: actions.notify,
             } satisfies ActionsRowSlotProps
           }
           slot={ACTIONS_ROW_SLOT}
@@ -110,26 +110,12 @@ function ActionsBar({
         compact={compact}
         form={form}
         name={name}
-        onFailure={fail}
+        onFailure={report}
         onFormChange={setForm}
-        onNotice={actions.setNotice}
+        onNotice={actions.notify}
         sections={actions.sections}
       />
-      <Floating>
-        {alert === null ? null : (
-          <p className="fy-action-form__failure fy-action-form__failure--floating" data-ferret-alert="" role="alert">
-            {alert.sentence}
-            {alert.detail === undefined ? null : (
-              <details>
-                <summary>Details</summary>
-                <pre>{alert.detail}</pre>
-              </details>
-            )}
-          </p>
-        )}
-        {actions.panel}
-        <ActionToast notice={actions.notice} onDismiss={() => actions.setNotice(null)} />
-      </Floating>
+      <Floating>{actions.panel}</Floating>
     </div>
   );
 }

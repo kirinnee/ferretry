@@ -4,14 +4,16 @@
  * this one; the ferret record carries no turn.)
  */
 
+import { daemonOfClient } from '@ferretry/app';
+import { pageLines } from '@ferretry/app/ui';
 import { Play, Square } from 'lucide-react';
 import { useState } from 'react';
 import type { FerretSummary } from '../../../contract/index.ts';
+import { displayCallsign } from '../../lib/callsign.ts';
 import type { FerretsClient } from '../../lib/client.ts';
 import { StatusMark, statusMark } from '../../lib/status-mark.tsx';
 import { resumeFerret, stopFerret } from './ferret-operations.ts';
 import { reviveOffer } from './revive-offer.ts';
-import { ActionToast } from './action-toast.tsx';
 
 /** The word for a mark: its class and detail, the person's words rather than the daemon's. */
 const statusWord = (ferret: FerretSummary): string => {
@@ -68,18 +70,23 @@ export function FerretLifecycle({
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const resumable = reviveOffer(ferret, canControl).offered;
   const stoppable = canControl && !compact && ferret.state !== 'stopped';
-  const toast = <ActionToast notice={notice} onDismiss={() => setNotice(null)} />;
-  if (!resumable && !stoppable) return toast;
+  if (!resumable && !stoppable) return null;
 
   const run = (work: () => Promise<void | { readonly notice?: string }>, what: string): void => {
+    const about = { daemon: daemonOfClient(client), ferret: ferret.id, act: what.toLowerCase() };
     setBusy(true);
     setFailure(null);
+    pageLines.drop(about);
     void work()
       .then(answer => {
-        setNotice(answer?.notice ?? null);
+        if (answer?.notice !== undefined)
+          pageLines.say(about, {
+            kind: 'answer',
+            name: displayCallsign(ferret.name) || ferret.id,
+            says: `: ${answer.notice}`,
+          });
         return reload();
       })
       .catch((reason: unknown) =>
@@ -92,8 +99,6 @@ export function FerretLifecycle({
   };
 
   return (
-    <>
-      {toast}
       <span className="fy-ferret-lifecycle" data-ferret-lifecycle="">
         {resumable ? (
           <button
@@ -141,6 +146,5 @@ export function FerretLifecycle({
           </span>
         )}
       </span>
-    </>
   );
 }
