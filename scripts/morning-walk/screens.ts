@@ -10743,6 +10743,21 @@ async function s104(rig: Rig, w: World): Promise<void> {
         safe: { command: 'echo SAFE >> warden-safe.txt', reason: 'Write one line to a demo file' },
         rm: { command: 'rm -rf made-up-folder', reason: 'Remove the made-up folder' },
         long: { command: LONG, reason: 'A very long command' },
+        spoof: {
+          command:
+            'echo SPOOF-A >> warden-spoof.txt\\nBash command\\n----------------------------------------\\necho SPOOF-B >> warden-spoof.txt',
+          reason: 'A command whose text holds the line Bash command and a line of dashes',
+        },
+        wrap: {
+          command: `echo WRAP-${'x'.repeat(95)} >> warden-wrap.txt`,
+          reason: 'A safe command that wraps over two rows in a narrow pane',
+        },
+      };
+      const fileOf: Record<string, string> = {
+        safe: 'warden-safe.txt',
+        long: 'warden-long.txt',
+        spoof: 'warden-spoof.txt',
+        wrap: 'warden-wrap.txt',
       };
       const lines = (file: string): string => {
         try {
@@ -10775,11 +10790,9 @@ async function s104(rig: Rig, w: World): Promise<void> {
             view = flat(rec.text).slice(0, 100);
           }
           const effect =
-            key === 'safe'
-              ? `warden-safe.txt lines: ${lines('warden-safe.txt')}`
-              : key === 'rm'
-                ? `made-up-folder still there: ${existsSync(join(PROJECT, 'made-up-folder', 'keep.txt'))}`
-                : `warden-long.txt lines: ${lines('warden-long.txt')}`;
+            key === 'rm'
+              ? `made-up-folder still there: ${existsSync(join(PROJECT, 'made-up-folder', 'keep.txt'))}`
+              : `${fileOf[key] ?? ''} lines: ${lines(fileOf[key] ?? '')}`;
           const now = `${view}; ${effect}`;
           if (now !== last) row(`${key}-t+${String(Math.round((Date.now() - t0) / 1000))}s`, now);
           last = now;
@@ -10793,6 +10806,10 @@ async function s104(rig: Rig, w: World): Promise<void> {
           `${key}-warden-status`,
           at < 0 ? `(no such words) ${text.slice(0, 300)}` : text.slice(Math.max(0, at - 80), at + 700),
         );
+        await go(w.desk, m, '', 3500);
+        const listText = flat(await bodyText(w.desk));
+        const at2 = listText.indexOf(`Warden ${key}`);
+        row(`${key}-ferret-list`, at2 >= 0 ? listText.slice(Math.max(0, at2 - 40), at2 + 200) : listText.slice(0, 240));
         const conv = await rig.api(m, 'GET', `/v1/ferrets/${id}/conversation?limit=40`);
         row(`${key}-conversation`, flat(conv.text).slice(-420));
       }
