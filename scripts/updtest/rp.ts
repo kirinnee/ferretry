@@ -784,7 +784,8 @@ if (ROWS.includes('h4726')) {
   // 4b) fy mcp rm
   out('\n  --- fy mcp rm <name>  (Registry / MCP items)');
   for (const m of ['mcp-n', 'mcp-p', 'mcp-y']) { const ma = fy(TREE, ['mcp', 'add', m, '--command', 'true', '--yes']); out(`  mcp add ${m}: ${ma.code} ${ma.code === 0 ? '' : (ma.out + ma.err).replace(/\s+/g, ' ').slice(0, 200)}`); }
-  const hasM = (n: string): boolean => new RegExp(`(^|\\s)${n}(\\s|$)`, 'm').test(fy(TREE, ['mcp', 'ls']).out);
+  const hasM = (n: string): boolean => { const l = fy(TREE, ['mcp', 'ls']); return (l.out + l.err).includes(n); };
+  out('  mcp ls: ' + (fy(TREE, ['mcp', 'ls']).out).replace(/\s+/g, ' ').slice(0, 200));
   r = await atPty(['mcp', 'rm', 'mcp-n'], /\[y\/N\]|Type "|\(y\/n\)/i, 'n'); line('at a terminal, answer n', r, `mcp-n still there: ${hasM('mcp-n')}; `);
   r = await piped(['mcp', 'rm', 'mcp-p']); line('stdout piped, stdin /dev/null', r, `mcp-p still there: ${hasM('mcp-p')}; `);
   r = await atPty(['mcp', 'rm', 'mcp-y'], /\[y\/N\]|Type "|\(y\/n\)/i, 'y'); line('at a terminal, answer y', r, `mcp-y gone: ${!hasM('mcp-y')}; `);
