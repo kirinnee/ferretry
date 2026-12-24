@@ -1,4 +1,5 @@
 import { describe, it } from 'bun:test';
+import { codexLoginProvider } from '@ferretry/plugin-logins/contract';
 import should from 'should';
 import { AGENT_BASE_INSTRUCTION, tomlString } from '../../../daemon/lib/account/fixed-layer.ts';
 import { EMPTY_RUNTIME_IDS, type RuntimeIds } from '../../../daemon/lib/account/ids.ts';
@@ -570,6 +571,33 @@ describe('materialiseFleet', () => {
       GITHUB_TOKEN: '${secret:GH_TOKEN}',
       KIMI_API_KEY: '${secret:MOONSHOT_API_KEY}',
     });
+  });
+
+  it('should start the wrapper on exactly the flags a ferret’s start takes from the login’s template (one builder)', () => {
+    // Arrange — one login (made up), seen two ways: as the model the wrapper is planned from, and as the template Logins publishes
+    const codexProvider = {
+      id: 'kimi',
+      name: 'Kimi',
+      baseUrl: 'https://api.moonshot.ai/v1',
+      keyVariable: 'KIMI_API_KEY',
+    };
+    const env = { KIMI_API_KEY: '${secret:MOONSHOT_API_KEY}' };
+    const model = modelOf({
+      credentials: {
+        'claude-you': { harness: 'claude', store: 'host' },
+        'codex-work': { harness: 'codex', store: 'environment', env, codexProvider },
+      },
+    });
+
+    // Act
+    const wrapper = wrapperOf(plan(model), 'codex-default');
+    const ferret = codexLoginProvider({ kind: 'templates', id: 'codex-work', harness: 'codex', env, codexProvider });
+
+    // Assert — flag for flag, in the same order, and never the key
+    should(ferret?.kind).eql('provider');
+    const words = (ferret?.kind === 'provider' ? ferret.args : []).map(word => `'${word}'`).join(' ');
+    should(wrapper).containEql(words);
+    should(words).not.containEql('MOONSHOT');
   });
 
   it('should keep a runtime from launching when its Codex provider cannot be put together, and say why', () => {
