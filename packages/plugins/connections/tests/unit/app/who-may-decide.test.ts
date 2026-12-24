@@ -98,7 +98,28 @@ async function live(seed: number): Promise<void> {
       const host = new URL(url).host;
       const kind = KINDS[host];
       stirred += 1;
-      if (kind === undefined) return network.openSocket(url);
+      if (kind === undefined) {
+        // The address the page was paired over, which is never there: heard since the newest session got in, it counts too.
+        const paired = network.openSocket(url);
+        const dead: BrowserSocket = {
+          binaryType: 'arraybuffer',
+          onopen: null,
+          onclose: null,
+          onerror: null,
+          onmessage: null,
+          send: data => paired.send(data),
+          close: (code, reason) => {
+            may.reconnect = true;
+            paired.close(code, reason);
+          },
+        };
+        paired.onclose = event => {
+          stirred += 1;
+          may.reconnect = true;
+          dead.onclose?.(event);
+        };
+        return dead;
+      }
       const fate = pick(fates[kind]);
       const wait = 1_000 + Math.floor(random() * 60_000);
       const later = (): Promise<void> => new Promise(resolve => after(wait, resolve));
@@ -470,9 +491,10 @@ async function live(seed: number): Promise<void> {
 
   // ---- the machine is there: everybody is in
   const returned = now;
+  const noticed = health.state(id).kind === 'reconnecting';
   await until(returned + ALL_IN_MS);
-  // A page that did not notice waits for the race that runs, as it always did.
-  if (ruled && outside() > stuck() && !noPlace())
+  // A page that did not notice (its last session ended with nothing asked of it) waits for the race that runs, as it always did.
+  if (ruled && noticed && outside() > stuck() && !noPlace())
     throw told(story, `${String(now)}: ${String(outside())} are out, ${String(stuck())} are stuck`);
   await until(returned + LAST_IN_MS);
   if (outside() > 0 || streams.some(stream => !stream.open))

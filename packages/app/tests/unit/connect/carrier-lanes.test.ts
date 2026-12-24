@@ -6,6 +6,7 @@ import { describe, expect, test } from 'bun:test';
 import type { TransportRequest } from '../../../src/client/transport.ts';
 import {
   CONTROL_LANE_IDLE_MS,
+  UNLOCK_LANE_IDLE_MS,
   CONTROL_UNREACHABLE,
   ControlLaneTransport,
   connector,
@@ -69,6 +70,35 @@ describe('the carrier-control lane', () => {
     expect(carried.slice(-2)).toEqual(['main closed', 'control closed']);
   });
 
+  test('a request the carrier says rides the lane now does, asked per request; a later one rides the main lane again', async () => {
+    const carried: string[] = [];
+    let locked = true;
+    const lanes = new ControlLaneTransport(
+      recording('main', carried),
+      new Set(['/v1/tunnel']),
+      () => recording('control', carried),
+      { rides: (method, path) => locked && method === 'POST' && path === '/v1/unlock', answered: () => undefined },
+    );
+    await lanes.request({ method: 'POST', path: '/v1/unlock' });
+    await lanes.request({ method: 'GET', path: '/v1/unlock' });
+    locked = false;
+    await lanes.request({ method: 'POST', path: '/v1/unlock' });
+    expect(carried).toEqual(['control POST /v1/unlock', 'main GET /v1/unlock', 'main POST /v1/unlock']);
+  });
+
+  test('the carrier is told every answer, whichever lane it came on', async () => {
+    const told: string[] = [];
+    const lanes = new ControlLaneTransport(
+      recording('main', []),
+      new Set(['/v1/tunnel']),
+      () => recording('control', []),
+      { rides: () => false, answered: (method, path, status) => void told.push(`${method} ${path} ${status}`) },
+    );
+    await lanes.request({ method: 'GET', path: '/v1/tunnel' });
+    await lanes.request({ method: 'POST', path: '/v1/unlock' });
+    expect(told).toEqual(['GET /v1/tunnel 200', 'POST /v1/unlock 200']);
+  });
+
   test('R634 a control request with no introducer to ride is refused with today’s sentence, never sent elsewhere', async () => {
     const carried: string[] = [];
     const lanes = new ControlLaneTransport(recording('main', carried), new Set(['/v1/tunnel']), () => undefined);
@@ -101,6 +131,7 @@ describe('the carrier-control lane', () => {
         };
         return lane;
       },
+      undefined,
       (ms, run) => void timers.push({ ms, run }),
     );
     const ask = () => lanes.request({ method: 'GET', path: '/v1/tunnel' });
@@ -125,6 +156,25 @@ describe('the carrier-control lane', () => {
     await ask();
     expect(opened).toBe(2);
     expect(carried).not.toContain('main closed');
+  });
+
+  test('an unlock keeps the control lane while the person looks for the passkey, whatever is asked beside it', async () => {
+    const carried: string[] = [];
+    const timers: { readonly ms: number; readonly run: () => void }[] = [];
+    const lanes = new ControlLaneTransport(
+      recording('main', carried),
+      new Set(['/v1/tunnel']),
+      () => recording('control', carried),
+      { rides: (_method, path) => path.startsWith('/v1/unlock'), answered: () => undefined },
+      (ms, run) => void timers.push({ ms, run }),
+    );
+    await lanes.request({ method: 'POST', path: '/v1/unlock/options' });
+    await lanes.request({ method: 'GET', path: '/v1/tunnel' });
+    expect(timers.map(timer => timer.ms)).toEqual([UNLOCK_LANE_IDLE_MS, CONTROL_LANE_IDLE_MS]);
+    timers[1]?.run();
+    expect(carried).not.toContain('control closed');
+    timers[0]?.run();
+    expect(carried).toContain('control closed');
   });
 
   test('a carrier with a control lane gets the lane; one without gets the plain session transport', async () => {
