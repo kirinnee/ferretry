@@ -11,6 +11,7 @@ import {
 } from '@ferretry/kernel/manifest';
 import { LoopsEndpoints, type WatchRow } from '../../contract/index.ts';
 import { SHOWN_COMMANDS } from '../../contract/shown-commands.ts';
+import { WATCH_APPROVAL_ON_AGENDA } from '../../contract/watch-approval.ts';
 
 const OK = 0;
 const USAGE = 2;
@@ -72,14 +73,14 @@ const pacificAt = (instant: string): string =>
  * What the status line says to whoever reads it, a lead included: only the OWNER approves, on his agenda item or by typing the command
  * himself (the daemon refuses a ferret). A watch whose folder cannot be read cannot be approved now, so it names no command.
  */
-const statusOf = (row: WatchRow): string => {
+const statusOf = (row: WatchRow, onAgenda: boolean = WATCH_APPROVAL_ON_AGENDA): string => {
   if (row.approval === 'approved')
     return row.folder === undefined
       ? 'approved, but the folder cannot be read now: nothing runs until it can'
       : 'approved';
   return row.folder === undefined
     ? "WAITING FOR THE OWNER: it cannot be approved now, the lead's folder cannot be read; nothing runs"
-    : `WAITING FOR THE OWNER: only he approves this, on its agenda item or by typing ${SHOWN_COMMANDS.watchApprove(row.task, row.digest)} himself; nothing runs until then`;
+    : `WAITING FOR THE OWNER: only he approves this, ${onAgenda ? 'on its agenda item or ' : ''}by typing ${SHOWN_COMMANDS.watchApprove(row.task, row.digest)} himself; nothing runs until then`;
 };
 
 function renderWatch(row: WatchRow): string {

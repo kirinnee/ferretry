@@ -25,7 +25,7 @@ describe('board manifest', () => {
     );
     // The Work routes (triage, stage) are new in 5.0: no old client ever called them, so they have no former path.
     const taskKeys = [...byKey.keys()].filter(
-      key => key.includes('/v1/board/tasks') && !/\/(triage|stage|spec|spec\/approve|supersede)$/u.test(key),
+      key => key.includes('/v1/board/tasks') && !/\/(triage|stage|spec|spec\/approve|supersede|hold)$/u.test(key),
     );
     expect(taskKeys).toHaveLength(6);
     for (const key of taskKeys) {

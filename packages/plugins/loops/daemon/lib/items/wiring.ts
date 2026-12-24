@@ -9,6 +9,7 @@ import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { RoundBoard, RoundFerrets } from '../rounds/ports.ts';
 import type { RunStore } from '../rounds/run-store.ts';
 import type { WatchService } from '../watch/service.ts';
+import { WATCH_APPROVAL_ON_AGENDA } from '../../../contract/watch-approval.ts';
 import { OwnerItems } from './owner-items.ts';
 import { wakeAdapter } from '../rounds/adapters.ts';
 
@@ -51,6 +52,7 @@ export function buildOwnerItems(input: {
     board: input.board,
     tell: (ferret, sendId, message) => wake.send(ferret, sendId, message),
     leadStanding: ferret => input.ferrets.leadStanding(ferret),
+    watchApprovalOnAgenda: WATCH_APPROVAL_ON_AGENDA,
     warn,
   });
   kernel.jobs.add({

@@ -43,7 +43,15 @@ import type { AnswerOutcome } from '../../lib/ask-answers.ts';
 import { laterAct } from '../../lib/later-act.ts';
 import { noteAnswered } from '../../lib/answered-notice.ts';
 import { NOT_SURE } from '../../lib/answer-words.ts';
-import { type AskAnswer, askAnswers, boardOf, descriptionTextTarget, notNeededBody } from '../../lib/ask-answer.ts';
+import {
+  type AskAnswer,
+  askAnswers,
+  boardOf,
+  descriptionTextTarget,
+  formAnswer,
+  isMachineAsk,
+  notNeededBody,
+} from '../../lib/ask-answer.ts';
 import { pacificMoment } from '../../lib/ask-time.ts';
 import { heldChangeHref, isHeldChange, OPEN_HELD_LABEL } from '../../lib/held-change.ts';
 import { laterUntil, useSortPreferences } from '../../lib/sort-preferences.ts';
@@ -82,6 +90,8 @@ import { type AskChoice, AskNeed } from './ask-need.tsx';
 import { askFormFor, askFromOf } from './ask-renderers.tsx';
 import { AskSection } from './ask-section.tsx';
 import { AskLaterBar, AskTools, OwnTime } from './ask-top.tsx';
+import { AskForm } from './ask-form.tsx';
+import { useOlderForm } from '../../hooks/use-older-form.ts';
 
 /** Where an answer stands on this page. */
 type Phase =
@@ -201,6 +211,13 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   const [roundTurn, setRoundTurn] = useState(0);
   // Read again after a reply, and when the ask itself was rewritten.
   const round = useAgendaRound(runtime, id, agenda, `${roundTurn}:${shown?.version ?? 0}`);
+  /** An older form (a form ask that is no agenda object): its fields stand on the page, read from the ferret's own item. */
+  const olderForm = useOlderForm(
+    runtime,
+    subject?.state === 'open' && shown !== undefined && shown.type === 'form' && !agenda && !isMachineAsk(shown)
+      ? { ferret: boardOf(shown), id, version: shown.version }
+      : undefined,
+  );
   // A NEW open round (rewritten since, or the next one after a reply) starts with nothing pressed and no "Sent" lock; a refusal's
   // words stay until the next press, so the owner can read why the round moved on.
   const roundEtag = round.kind === 'ready' && round.round.state === 'open' ? round.round.etag : undefined;
@@ -256,8 +273,11 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   const asking = draftIs === 'question';
   /** The pick that waits because words are typed: a round's reply is a pick and nothing else, and nothing typed is left behind unsaid. */
   const [heldPick, setHeldPick] = useState<{ readonly etag: string; readonly reply: AgendaRoundReply } | null>(null);
+  /** Words stand in the message box: an older form can then be sent with nothing picked. */
+  const [noted, setNoted] = useState(false);
   const onDraft = useCallback(
     (typed: string): void => {
+      setNoted(typed.trim() !== '');
       // Once asked, still a question with the quote taken out of it: until it is sent (the box empties) or the owner says otherwise.
       setDraftIs(held => (typed.trim() === '' ? '' : held === '' && quotesPart(typed) ? 'question' : held));
       // Other words, other question: a pick held back for the last ones is pressed again.
@@ -438,7 +458,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       {forms.inputForm}
     </>
   ) : undefined;
-  const answers = shown === undefined || !open || answersItself ? [] : askAnswers(shown);
+  const answers = shown === undefined || !open || answersItself || olderForm.state !== 'none' ? [] : askAnswers(shown);
   /** An ask that is answered in words has one answer, and the composer's own Send is it. */
   const inWords = answers.length === 1 && answers[0]?.needsText === true ? answers[0] : undefined;
   const recommended = recommendedOf(
@@ -575,7 +595,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
           </p>
         )
       ) : null}
-      {ownBox && answers.some(answer => answer.needsText) ? (
+      {ownBox && (olderForm.state !== 'none' || answers.some(answer => answer.needsText)) ? (
         <textarea
           aria-label="Your answer"
           className="fy-ask-page__note"
@@ -703,7 +723,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
         <AskHead closeLabel={closeLabel} onClose={onBack} title={plainTitle(subject.title)} tools={tools}>
           {!open ? (
             <p className="fy-ask-page__meta" data-ask-closed="">
-              {subject.state}
+              {subject.state === 'answered' && subject.type === 'notice' ? 'acknowledged' : subject.state}
             </p>
           ) : later === null && subject.waiting === 'snoozed' && subject.snoozedUntil !== undefined ? (
             <p className="fy-ask-page__meta">snoozed until {pacificMoment(subject.snoozedUntil)}</p>
@@ -807,6 +827,56 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
               >
                 {need === undefined || owned ? null : <WorkProse docKey={`agenda:${id}:need`} text={need} />}
                 {shown.type === 'input' ? <p data-ask-input-note="">Answer it in its input form.</p> : null}
+                {olderForm.state === 'reading' ? (
+                  <p className="fy-ask-page__line" data-ask-form-reading="" role="status">
+                    Reading the questions…
+                  </p>
+                ) : null}
+                {olderForm.state === 'failed' ? (
+                  <p className="fy-ask-page__error" data-ask-form-failed="" role="alert">
+                    Couldn’t read the questions.{' '}
+                    <Button
+                      onClick={() => {
+                        olderForm.again();
+                        reload();
+                      }}
+                      size="sm"
+                      type="button"
+                      variant="quiet"
+                    >
+                      Try again
+                    </Button>
+                  </p>
+                ) : null}
+                {olderForm.state === 'ready' ? (
+                  <AskForm
+                    disabled={!sendable}
+                    fields={olderForm.fields}
+                    key={`${id}@${shown.version}`}
+                    keptKey={`${daemon}/${id}/form`}
+                    onSend={reply => {
+                      if (composer()?.holdsMore?.() === true) {
+                        setHint(HOLDS_MORE);
+                        return;
+                      }
+                      const said = words();
+                      // A stale "words" flag must never send every field skipped: nothing picked and nothing written is nothing.
+                      if (Object.keys(reply.values).length === 0 && said === '') return;
+                      const made = formAnswer(shown, olderForm.fields, reply, said);
+                      if ('over' in made) {
+                        setHint(`Too long by ${made.over} characters: shorten your words, nothing was sent.`);
+                        return;
+                      }
+                      void give('form', made.body, said, 'Answers');
+                    }}
+                    owner={runtime.store}
+                    sending={phase.kind === 'sending'}
+                    // Only a yes lets the kept picks go: an answer nobody knows arrived keeps them.
+                    taken={phase.kind === 'sent' && !phase.maybe}
+                    typed={(noted || text.trim() !== '') && words() !== ''}
+                    wordsStay={false}
+                  />
+                ) : null}
                 {readyRound === undefined ? null : (
                   <AgendaRoundForm
                     daemon={daemon}
