@@ -297,6 +297,8 @@ describe('the stamped page', () => {
     for (const sentence of [
       'It asks nothing. Ferrets go on running; Ferretry itself is away for some seconds. It first gets the new version, then stops, copies and starts. Nothing new = nothing stopped.',
       'It says what will happen and waits for Enter. It ends the running ferrets. What you did since the copy is kept in a folder beside it, called …-newer-…. Nothing is deleted: the copies take disk space until you delete them.',
+      'The app in your browser stays new. If it then asks for an update, it cannot use the older version: only `fy` in the terminal works until you update again.',
+      'A browser or phone you removed since the copy can get in again, and one you paired since then must be paired again. When you are back, look with `fy device ls` and remove what should not be there with `fy device revoke <id>`.',
       'The last line begins with a green tick when it worked and with a red cross when it did not, and says what is true now. If you see neither, it was cut off: run `fy daemon status`, and if Ferretry is off, `fy daemon restart`. Then run the line again.',
       '- `nix-collect-garbage -d` removes the older versions, and with them the way back; the line then says so.',
       '- If the computer loses power in the second in which the folders are renamed, Ferretry starts empty. Your data is safe: run the back line again.',
