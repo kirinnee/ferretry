@@ -10,6 +10,7 @@ import { ensureDom, interact, type Mounted, mount, ShellContext } from '@ferretr
 import { RouterProvider } from '@ferretry/app/testing/router';
 import { type ReactNode, useEffect } from 'react';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
+import { KEPT_STORAGE_KEY } from '../../../../app/hooks/use-kept.ts';
 import { AGENDA_QUERY } from '../../../../app/lib/ask-find.ts';
 import { AGENDA_CONVERSATION_SLOT } from '../../../../contract/index.ts';
 import { click, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
@@ -381,6 +382,107 @@ describe('the composer under an open ask', () => {
     await click(root, '[data-ask-read-again]');
     expect(root.querySelector('[data-ask-in-words]')).not.toBeNull();
     expect(posts()).toEqual([]);
+  });
+
+  it('Change on the Board’s question moves the words of the message box into its own box: no question, one send, both empty', async () => {
+    const action = {
+      type: 'choice',
+      options: [
+        { id: 'approve', label: 'Approve' },
+        { id: 'change', label: 'Change' },
+        { id: 'not-now', label: 'Not now' },
+      ],
+      recommended: 'approve',
+      why: 'The spec is right.',
+    };
+    const { root, posts, type, box } = await open({ type: 'agenda', raiser: 'board' }, undefined, {
+      before: table => {
+        table.world.daemon.agendas.A1 = {
+          id: 'A1',
+          etag: 'etag-1',
+          state: 'open',
+          waiting: 'owner',
+          topic: 'A7',
+          action,
+          agenda: {
+            title: 'Approve the spec',
+            topic: 'A7',
+            premise: 'A spec.',
+            context: '',
+            whereWeAre: '',
+            links: { tasks: [], artifacts: [] },
+            rounds: [{ action, after: 'Approve starts it.' }],
+          },
+        };
+      },
+    });
+    await type('the lid should be round');
+    await click(root, '[data-answer="change"]');
+    expect(root.querySelector('[data-ask-held]')).toBeNull();
+    expect(box.draft).toBe('');
+    expect(root.querySelector<HTMLTextAreaElement>('[data-ask-change] textarea')?.value).toBe(
+      'the lid should be round',
+    );
+    expect(posts()).toEqual([]);
+    await click(root, '[data-ask-change-send]');
+    expect(posts().map(each => each.body)).toEqual([
+      { etag: 'etag-1', reply: { type: 'choice', choice: 'change', text: 'the lid should be round' } },
+    ]);
+    expect(box.draft).toBe('');
+  });
+
+  it('Change takes the words of BOTH boxes (the page’s own and the ferret’s message box), own first, and empties both without taking the caret', async () => {
+    const action = {
+      type: 'choice',
+      options: [
+        { id: 'approve', label: 'Approve' },
+        { id: 'change', label: 'Change' },
+      ],
+      recommended: 'approve',
+      why: 'The spec is right.',
+    };
+    const { root, type, box, table } = await open({ type: 'agenda', raiser: 'board' }, undefined, {
+      usable: false,
+      before: t => {
+        t.world.daemon.agendas.A1 = {
+          id: 'A1',
+          etag: 'etag-1',
+          state: 'open',
+          waiting: 'owner',
+          topic: 'A7',
+          action,
+          agenda: {
+            title: 'Approve the spec',
+            topic: 'A7',
+            premise: 'A spec.',
+            context: '',
+            whereWeAre: '',
+            links: { tasks: [], artifacts: [] },
+            rounds: [{ action, after: 'Approve starts it.' }],
+          },
+        };
+        // Words already wait in the page's own box (kept on this device).
+        const key = `${t.runtime.connection.daemonId}/A1/words`;
+        globalThis.localStorage.setItem(
+          KEPT_STORAGE_KEY,
+          JSON.stringify({ format: 1, kept: { [key]: { text: 'own words', at: Date.now() } } }),
+        );
+      },
+    });
+    void table;
+    await type('ferret words');
+    const focusedBefore = box.focused;
+    await click(root, '[data-answer="change"]');
+    expect(root.querySelector<HTMLTextAreaElement>('[data-ask-change] textarea')?.value).toBe(
+      'own words\n\nferret words',
+    );
+    expect(box.draft).toBe('');
+    expect(box.focused).toBe(focusedBefore);
+    // Words typed in the message box AFTER the box is open stay there, and the box says so.
+    await type('a late question');
+    expect(root.querySelector('[data-ask-change-message]')?.textContent).toBe(
+      'Your words in the message box are not sent with this.',
+    );
   });
 
   it('never leaves words behind a round’s pick unsaid: it asks first, for those words only', async () => {
