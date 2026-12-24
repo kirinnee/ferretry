@@ -59,3 +59,9 @@ const FENCE_REASONS: ReadonlySet<string> = new Set([
 export function isFenceRefusal(failure: RelaySessionError): boolean {
   return failure.code === 1000 && FENCE_REASONS.has(failure.message);
 }
+
+/**
+ * What the relay says beside its `4429` when every place of the machine is taken; the other reasons for that code pass
+ * within a minute. The Worker's own test holds it to these words.
+ */
+export const RELAY_PLACES_TAKEN = 'session limit reached';
