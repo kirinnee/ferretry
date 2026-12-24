@@ -1279,6 +1279,8 @@ describe("a ferret's done on the board", () => {
       draft: false,
       checks: 'pending',
       checksRevision: 'a'.repeat(40),
+      mergedAt: null,
+      mergeSha: null,
       releasedIn: null,
       polledAt: '2026-12-23T12:00:00.000Z',
     });
