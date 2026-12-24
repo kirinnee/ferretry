@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { stampGetStarted } from '@ferretry/std';
 import { registry } from '../../src/generated/commands.ts';
 import { buildVerbTable } from '../../src/lib/verbs.ts';
 
@@ -44,16 +45,22 @@ describe('the static /get-started document', () => {
     expect(page).not.toContain('fy daemon install');
   });
 
-  it('gives every install method a tab whose commands end with fy onboard', () => {
-    for (const method of METHODS) {
-      const panel = page.match(
-        new RegExp(`<div[^>]*role="tabpanel"[^>]*data-method="${method}"[^>]*>([\\s\\S]*?)\\n {14}</div>`),
-      );
-      expect(panel?.[1]).toBeDefined();
-      const commands = [...(panel?.[1] ?? '').matchAll(/<code[^>]* data-command>([^<]*)<\/code>/g)].map(match =>
-        decode(match[1] ?? ''),
-      );
-      expect(commands.at(-1)).toMatch(/fy onboard$/);
+  it('gives every install method a tab whose commands end with fy onboard (a release build; the preview has no Homebrew lines)', () => {
+    const release = stampGetStarted(page, '5.0.0', 'v5.0.0');
+    for (const [built, methods] of [
+      [release, METHODS],
+      [stampGetStarted(page, '5.0.0', 'v5-preview'), METHODS.filter(method => method !== 'brew')],
+    ] as const) {
+      for (const method of methods) {
+        const panel = built.match(
+          new RegExp(`<div[^>]*role="tabpanel"[^>]*data-method="${method}"[^>]*>([\\s\\S]*?)\\n {14}</div>`),
+        );
+        expect(panel?.[1]).toBeDefined();
+        const commands = [...(panel?.[1] ?? '').matchAll(/<code[^>]* data-command>([^<]*)<\/code>/g)].map(match =>
+          decode(match[1] ?? ''),
+        );
+        expect(commands.at(-1)).toMatch(/fy onboard$/);
+      }
     }
   });
 
@@ -63,6 +70,8 @@ describe('the static /get-started document', () => {
     }
     expect(pageCommands).toContain('xattr -d com.apple.quarantine "$(command -v fy)"');
     expect(page).toContain('v%FY_RELEASE_VERSION%');
+    expect(stampGetStarted(page, '5.0.0', 'v5.0.0')).toContain('This release <strong>v5.0.0</strong>');
+    expect(stampGetStarted(page, '5.0.0', 'v5-preview')).toContain('Test build of <strong>5.0</strong>');
   });
 
   it('shows only registered fy commands', () => {
