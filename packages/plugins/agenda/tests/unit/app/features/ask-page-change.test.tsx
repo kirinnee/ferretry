@@ -23,6 +23,17 @@ import { click, mountShell, spin, tableOf, typeInto } from '../../../support/app
 
 ensureDom();
 
+/**
+ * Puts HTMLElement.prototype.scrollIntoView back EXACTLY as it was, or removes it when HTMLElement had none of its own. In happy-dom the method
+ * lives on Element.prototype, so restoring by assignment would leave an OWN copy on HTMLElement for the whole process, hiding every spy a later
+ * test file puts on Element.prototype.
+ */
+const putBack = (original: PropertyDescriptor | undefined): void => {
+  if (original === undefined) Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+  else Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original);
+};
+const hadOwnScrollIntoView = Object.hasOwn(HTMLElement.prototype, 'scrollIntoView');
+
 let mounted: Mounted | null = null;
 /** Closes the page as a reload does (the opened page is replaced by the next `open`). */
 const leave = async (): Promise<void> => {
@@ -87,7 +98,7 @@ describe('Change on the Board’s plan and spec question', () => {
 
   it('brings the WHOLE block on screen (the box, Send and Cancel), not only the text field, so Send shows on a phone', async () => {
     const seen: Element[] = [];
-    const original = HTMLElement.prototype.scrollIntoView;
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
     HTMLElement.prototype.scrollIntoView = function (this: HTMLElement): void {
       seen.push(this);
     };
@@ -100,13 +111,13 @@ describe('Change on the Board’s plan and spec question', () => {
       ).toBe(true);
       expect(seen.some(each => each.tagName === 'TEXTAREA')).toBe(false);
     } finally {
-      HTMLElement.prototype.scrollIntoView = original;
+      putBack(original);
     }
   });
 
   it('brings the block into view once more when the phone’s keyboard has opened (the visible window shrank), once', async () => {
     const seen: Element[] = [];
-    const original = HTMLElement.prototype.scrollIntoView;
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
     HTMLElement.prototype.scrollIntoView = function (this: HTMLElement): void {
       seen.push(this);
     };
@@ -122,7 +133,7 @@ describe('Change on the Board’s plan and spec question', () => {
       await interact(() => visible.dispatchEvent(new Event('resize')));
       expect(seen.length).toBe(before + 1);
     } finally {
-      HTMLElement.prototype.scrollIntoView = original;
+      putBack(original);
       Object.defineProperty(globalThis, 'visualViewport', { configurable: true, value: undefined });
     }
   });
@@ -187,7 +198,7 @@ describe('Change on the Board’s plan and spec question', () => {
 
   it('draws the question next to the buttons, ABOVE the box, and brings it into view', async () => {
     const seen: Element[] = [];
-    const original = HTMLElement.prototype.scrollIntoView;
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
     HTMLElement.prototype.scrollIntoView = function (this: HTMLElement): void {
       seen.push(this);
     };
@@ -207,7 +218,7 @@ describe('Change on the Board’s plan and spec question', () => {
       // The harmless button holds the focus: a quick Enter goes back to the words, it does not approve.
       expect(document.activeElement?.hasAttribute('data-ask-change-back')).toBe(true);
     } finally {
-      HTMLElement.prototype.scrollIntoView = original;
+      putBack(original);
     }
   });
 
@@ -484,5 +495,11 @@ describe('a list row never sends Change without the box', () => {
     expect(agendaInPlace(row('board'), { type: 'choice', etag: 'e', recommended: 'approve' })).toEqual({
       label: 'Use default',
     });
+  });
+});
+
+describe('this file leaves the page API as it found it', () => {
+  it('no own scrollIntoView stays on HTMLElement.prototype after the tests above (it would hide a later file spy)', () => {
+    expect(Object.hasOwn(HTMLElement.prototype, 'scrollIntoView')).toBe(hadOwnScrollIntoView);
   });
 });
