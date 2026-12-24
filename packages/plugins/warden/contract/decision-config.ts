@@ -9,7 +9,7 @@
  * Every key is optional: what the file leaves out is the default's ({@link effectiveDecisionApi}).
  */
 import { z } from 'zod';
-import { asksWords, percent } from './held-words.ts';
+import { asksWords, listWords, percent } from './held-words.ts';
 
 /** The providers the block can name. One today; the wire is Jev's (System One). */
 export const DECISION_API_PROVIDERS = ['jev'] as const;
@@ -72,11 +72,24 @@ export const effectiveDecisionApi = (file: DecisionApiFile | undefined, jevKeyNa
   callsPerHour: file?.callsPerHour ?? DEFAULT_DECISION_CALLS_PER_HOUR,
 });
 
-/** The model a decision asks, and the cheaper one it falls back to when the first gives no clear answer (decision.ts). */
+/**
+ * Where decisions go, by host only (an address can hold a key in its path, and the sentence is logged as written): another
+ * host, or another path on the same host.
+ */
+const addressWords = (now: string, was: string): string => {
+  try {
+    const next = new URL(now);
+    return next.host === new URL(was).host
+      ? `Decisions may be sent to another path on ${next.host}`
+      : `Decisions may be sent to another address: ${next.host}`;
+  } catch {
+    return 'Decisions may be sent to another address';
+  }
+};
+
+/** The models a decision may ask: a watch may ask only the cheap one, and a command prompt never does, so none is "first". */
 const modelWords = (settings: DecisionApiSettings): string =>
-  settings.cheapModel === undefined
-    ? settings.model
-    : `${settings.model}, and ${settings.cheapModel} when ${settings.model} gives no clear answer`;
+  listWords(settings.cheapModel === undefined ? [settings.model] : [settings.model, settings.cheapModel]);
 
 /**
  * Which edits of `decisionApi` LOOSEN what the warden may spend or send (held for the owner, like every loosening of
@@ -91,15 +104,20 @@ export function decisionApiLoosens(
   const was = effectiveDecisionApi(before, true);
   const now = effectiveDecisionApi(after, true);
   const out: string[] = [];
-  if (!was.enabled && now.enabled) out.push('The Warden and Work may spend the Jev key on yes/no questions');
-  if (now.endpoint !== was.endpoint) out.push(`Decisions are sent to another address: ${now.endpoint}`);
+  if (!was.enabled && now.enabled)
+    out.push(
+      `The Warden and Work may ask Jev (TypeSafe AI) up to ${asksWords(now.callsPerHour)} an hour, on top of Jev’s daily amount`,
+    );
+  if (now.endpoint !== was.endpoint) out.push(addressWords(now.endpoint, was.endpoint));
   if (now.model !== was.model || now.cheapModel !== was.cheapModel)
-    out.push(`Decisions ask another model: ${modelWords(now)} (was ${modelWords(was)})`);
+    out.push(
+      `Decisions may ask ${now.cheapModel === undefined ? 'this model' : 'these models'}: ${modelWords(now)} (was ${modelWords(was)})`,
+    );
   if (now.handoffConfidence < was.handoffConfidence)
     out.push(
-      `Decisions are answered at ${percent(now.handoffConfidence)} confidence (was ${percent(was.handoffConfidence)})`,
+      `An answer counts from ${percent(now.handoffConfidence)} confidence (was ${percent(was.handoffConfidence)})`,
     );
   if (now.callsPerHour > was.callsPerHour)
-    out.push(`Up to ${asksWords(now.callsPerHour)} an hour are allowed (was ${String(was.callsPerHour)})`);
+    out.push(`Up to ${asksWords(now.callsPerHour)} an hour (was ${String(was.callsPerHour)})`);
   return out;
 }

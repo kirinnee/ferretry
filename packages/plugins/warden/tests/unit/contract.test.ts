@@ -92,7 +92,7 @@ describe('warden wire schemas', () => {
 describe('warden loosening (§7.2)', () => {
   test('switching a layer on, letting it stop alone or raising a cap loosens', () => {
     expect(wardenLoosens(undefined, { layers: { jev: true } })).toEqual([
-      'Jev (TypeSafe AI) may look first at each ferret that looks stuck: it gets a short summary of it, may act where the Warden may act by itself, and may spend up to $0.50 a day',
+      'Jev (TypeSafe AI) may look at ferrets that look stuck: it gets their last turns and screen, may act where the Warden may, and may spend up to $0.50 a day',
     ]);
     expect(wardenLoosens(undefined, { mayActAlone: { stop: true } })).toEqual([
       'The Warden may stop a ferret by itself',
@@ -104,20 +104,20 @@ describe('warden loosening (§7.2)', () => {
     ]);
     expect(wardenLoosens({}, { mayActAlone: { kill: false } })).toEqual([]);
     expect(wardenLoosens(undefined, { caps: { investigationUsdPerDay: 5 } })).toEqual([
-      'Investigations may cost $5.00 a day (was $2.00)',
+      'No new investigation starts after $5.00 in a day (was $2.00)',
     ]);
   });
   test('the layer sentences carry the NEW daily cap, also when the switch and the cap change together', () => {
     expect(wardenLoosens(undefined, { layers: { jev: true }, caps: { jevUsdPerDay: 3 } })).toEqual([
-      'Jev (TypeSafe AI) may look first at each ferret that looks stuck: it gets a short summary of it, may act where the Warden may act by itself, and may spend up to $3.00 a day',
+      'Jev (TypeSafe AI) may look at ferrets that look stuck: it gets their last turns and screen, may act where the Warden may, and may spend up to $3.00 a day',
       'Jev may spend $3.00 a day (was $0.50)',
     ]);
     expect(wardenLoosens(undefined, { layers: { llm: true } })).toEqual([
-      'An AI on your own login may investigate ferrets that look stuck, for up to $2.00 a day',
+      'An AI on your own login may investigate ferrets that look stuck; no new one starts after $2.00 in a day',
     ]);
     expect(wardenLoosens(undefined, { layers: { llm: true }, caps: { investigationUsdPerDay: 4.5 } })).toEqual([
-      'An AI on your own login may investigate ferrets that look stuck, for up to $4.50 a day',
-      'Investigations may cost $4.50 a day (was $2.00)',
+      'An AI on your own login may investigate ferrets that look stuck; no new one starts after $4.50 in a day',
+      'No new investigation starts after $4.50 in a day (was $2.00)',
     ]);
   });
   test('lowering a cap, switching off or an unchanged file does not loosen', () => {

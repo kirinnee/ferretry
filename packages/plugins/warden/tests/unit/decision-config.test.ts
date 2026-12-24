@@ -69,23 +69,23 @@ describe('decisionApi in warden.yaml', () => {
 describe('what loosens', () => {
   test('turning it on, another address or model, a lower handoff and more asks are each held', () => {
     expect(decisionApiLoosens(undefined, named)).toEqual([
-      'The Warden and Work may spend the Jev key on yes/no questions',
+      'The Warden and Work may ask Jev (TypeSafe AI) up to 60 yes/no questions an hour, on top of Jev’s daily amount',
     ]);
     expect(decisionApiLoosens({}, { enabled: false })).toEqual([]);
     expect(decisionApiLoosens(named, { ...named, endpoint: 'https://example.test/a' })).toEqual([
-      'Decisions are sent to another address: https://example.test/a',
+      'Decisions may be sent to another address: example.test',
     ]);
     expect(decisionApiLoosens(named, { ...named, model: 'other' })).toEqual([
-      'Decisions ask another model: other (was jev-latest)',
+      'Decisions may ask this model: other (was jev-latest)',
     ]);
     expect(decisionApiLoosens(named, { ...named, cheapModel: 'small' })).toEqual([
-      'Decisions ask another model: jev-latest, and small when jev-latest gives no clear answer (was jev-latest)',
+      'Decisions may ask these models: jev-latest and small (was jev-latest)',
     ]);
     expect(decisionApiLoosens({ ...named, handoffConfidence: 0.9 }, { ...named, handoffConfidence: 0.85 })).toEqual([
-      'Decisions are answered at 85% confidence (was 90%)',
+      'An answer counts from 85% confidence (was 90%)',
     ]);
     expect(decisionApiLoosens(named, { ...named, callsPerHour: 61 })).toEqual([
-      'Up to 61 decision asks an hour are allowed (was 60)',
+      'Up to 61 yes/no questions an hour (was 60)',
     ]);
   });
 
@@ -99,7 +99,7 @@ describe('what loosens', () => {
 
   test('the warden’s own loosening list carries them', () => {
     expect(wardenLoosens({}, { decisionApi: named })).toContain(
-      'The Warden and Work may spend the Jev key on yes/no questions',
+      'The Warden and Work may ask Jev (TypeSafe AI) up to 60 yes/no questions an hour, on top of Jev’s daily amount',
     );
     expect(wardenLoosens({ decisionApi: named }, { decisionApi: named })).toEqual([]);
   });

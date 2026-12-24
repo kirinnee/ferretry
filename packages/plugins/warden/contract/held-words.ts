@@ -40,6 +40,22 @@ export const everyMinutes = (minutes: number): string =>
 /** `30 seconds` from milliseconds: never a raw millisecond count. */
 export const secondsWords = (milliseconds: number): string => counted(milliseconds / 1000, 'second', 'seconds');
 
+/**
+ * Names that fit: as many as stay within `budget` characters, then `and N more`. An approval line over 160 characters is
+ * not shown above the Allow button, so a long list must shorten itself.
+ */
+export const listWithin = (items: readonly string[], budget: number): string => {
+  const shown: string[] = [];
+  let used = 0;
+  for (const item of items) {
+    if (shown.length > 0 && used + item.length + 2 > budget) break;
+    shown.push(item);
+    used += item.length + 2;
+  }
+  const rest = items.length - shown.length;
+  return rest === 0 ? listWords(shown) : `${shown.join(', ')} and ${plain(rest)} more`;
+};
+
 /** `a`, `a and b`, `a, b and c`. */
 export const listWords = (items: readonly string[]): string =>
   items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
@@ -47,14 +63,14 @@ export const listWords = (items: readonly string[]): string =>
 /** Counted nouns for the sentences that say "up to N …". */
 export const movesWords = (count: number): string => counted(count, 'move', 'moves');
 export const investigationsWords = (count: number): string => counted(count, 'investigation', 'investigations');
-export const asksWords = (count: number): string => counted(count, 'decision ask', 'decision asks');
+export const asksWords = (count: number): string => counted(count, 'yes/no question', 'yes/no questions');
 
 /**
  * Each switch of `mayActAlone`, as the sentence an owner reads when it is turned on. A typed record: a new key does not
  * compile without its words. Every one is only a PERMISSION (it does nothing while the Warden is off).
  */
 export const MAY_ACT_ALONE_WORDS: Readonly<Record<keyof WardenMayActAlone, string>> = {
-  nudge: 'The Warden may nudge a ferret by itself',
+  nudge: 'The Warden may nudge a ferret by itself, and interrupt one that does not answer',
   resume: 'The Warden may resume or revive a ferret by itself',
   restart: 'The Warden may restart a dead or frozen ferret by itself',
   // A failover verdict only ever PROPOSES the move to the owner (auto-move-service.ts), never makes it.

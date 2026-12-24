@@ -14,6 +14,39 @@ import { WardenFileSchema, wardenLoosens, type WardenFile } from '../../contract
 import { oldDecisionApiLoosens, oldWardenLoosens } from '../support/old-loosens.ts';
 
 describe('the words of a held Warden change', () => {
+  // One kind per rule, whichever wording: the old and the new sentences must stand in the same order by kind.
+  const KINDS: readonly (readonly [string, RegExp])[] = [
+    ['on', /Warden is switched on|warden is switched on/u],
+    ['move-on', /may move a ferret to another login:|move ferrets between logins/u],
+    ['jobs', /background jobs/u],
+    ['alone', /by itself|without asking|clean up|close browsers|ask you to move|may nudge|may stop|may .* alone/u],
+    ['jev-layer', /Jev \(TypeSafe|jev triage/u],
+    ['llm-layer', /An AI on your own|llm triage/u],
+    [
+      'cap',
+      /Jev may spend|investigationUsdPerDay cap|jevUsdPerDay cap|No new investigation starts|Investigations may cost|investigations? may start an hour|maxInvestigationsPerHour cap/u,
+    ],
+    ['jev-act', /Jev needs to be|confidence needed/u],
+    ['guard', /Jev’s word|guard threshold/u],
+    ['moves-hour', /an hour for one ferret|more moves per hour/u],
+    ['wardens', /may run at once|more wardens/u],
+    ['stale', /usage reading/u],
+    ['price', /Jev cap counts|Jev price/u],
+    ['sweep', /Warden checks|between Warden sweeps/u],
+    ['gap', /Investigations may start|between two Warden investigations/u],
+    ['trigger', /also move a ferret|now also moves/u],
+    ['target', /onto/u],
+    ['headroom', /needs only|share a login must have left/u],
+    ['d-enable', /yes\/no questions an hour, on top|decision API may spend/u],
+    ['d-address', /another address|another path|aimed at/u],
+    ['d-model', /may ask th|asks another model/u],
+    ['d-conf', /answer counts|lower confidence/u],
+    ['d-calls', /yes\/no questions an hour \(|more decision API asks/u],
+    ['login', /Investigations may also run|failover list/u],
+  ];
+  const kindOf = (sentence: string): string =>
+    KINDS.find(([, pattern]) => pattern.test(sentence))?.[0] ?? `UNKNOWN: ${sentence}`;
+
   test('amounts keep two places only when that is the same number', () => {
     expect([dollars(0.5), dollars(3), dollars(0.042), dollars(2), dollars(0.01)]).toEqual([
       '$0.50',
@@ -116,7 +149,7 @@ describe('the words of a held Warden change', () => {
           continue;
         const old = oldWardenLoosens(before, after);
         const now = wardenLoosens(before, after);
-        expect(now.length).toBe(old.length);
+        expect(now.map(kindOf)).toEqual(old.map(kindOf));
         compared += 1;
         for (const sentence of now) {
           expect(sentence).toMatch(/^[A-Z]/u);
@@ -140,6 +173,89 @@ describe('the words of a held Warden change', () => {
     for (const before of blocks)
       for (const after of edits)
         expect(decisionApiLoosens(before, after).length).toBe(oldDecisionApiLoosens(before, after).length);
+  });
+
+  test('no sentence is over 160 characters with the longest real values (the approval window hides longer ones)', () => {
+    const long = (tag: string): string => `${tag}-${'x'.repeat(60)}`;
+    const mostly: WardenFile = {
+      enabled: true,
+      layers: { jev: true, llm: true },
+      mayActAlone: {
+        nudge: true,
+        resume: true,
+        restart: true,
+        failover: true,
+        stop: true,
+        closeLeftovers: true,
+        cleanUpWorktrees: true,
+        kill: true,
+      },
+      caps: { jevUsdPerDay: 1234.5678, investigationUsdPerDay: 9999.99, maxInvestigationsPerHour: 999 },
+      jevActs: { nudge: 0.3, resume: 0.3, restart: 0.3, stop: 0.3 },
+      guard: { threshold: 0.3, usdPerMillionInputTokens: 0 },
+      autoMove: {
+        enabled: true,
+        when: ['rate_limited', 'login_ended'],
+        targets: [long('target-a'), long('target-b')],
+        maxMovesPerHour: 6,
+        minHeadroomPercent: 0,
+        forceStopBackground: true,
+      },
+      maxAssignedWardens: 99,
+      staleAfterMs: 3_600_000,
+      intervalMinutes: 1,
+      minSpawnGapMinutes: 0,
+      accounts: [1, 2, 3, 4, 5, 6].map(n => ({ agent: long(`login-${String(n)}`), model: long('model') })),
+      decisionApi: {
+        enabled: true,
+        endpoint: `https://${'h'.repeat(60)}.example.test/${'p'.repeat(80)}`,
+        model: long('m1'),
+        cheapModel: long('m2'),
+        handoffConfidence: 0.8,
+        callsPerHour: 600,
+      },
+    };
+    const base: WardenFile = {
+      layers: { jev: false, llm: false },
+      mayActAlone: { kill: false, closeLeftovers: false, nudge: false, resume: false, restart: false, failover: false },
+      jevActs: { nudge: 0.7, resume: 0.7, restart: 0.7, stop: 0.8 },
+      guard: { threshold: 0.7, usdPerMillionInputTokens: 0.042 },
+      autoMove: { enabled: false },
+      decisionApi: { enabled: false, endpoint: 'https://api.typesafe.ai/v1/systemone', handoffConfidence: 0.95 },
+    };
+    const sentences = wardenLoosens(base, mostly);
+    expect(sentences.length).toBeGreaterThan(25);
+    for (const sentence of sentences) expect(sentence.length, sentence).toBeLessThanOrEqual(160);
+  });
+
+  test('a Jev price of 0 never stops Jev, and the Jev layer then names no daily amount', () => {
+    expect(wardenLoosens({}, { guard: { usdPerMillionInputTokens: 0 } })).toEqual([
+      'The Jev cap counts $0.00 per million tokens read (was $0.042), so it never stops Jev',
+    ]);
+    expect(wardenLoosens({}, { layers: { jev: true }, guard: { usdPerMillionInputTokens: 0 } })[0]).toEndWith(
+      'and has no daily limit',
+    );
+  });
+
+  test('the decision address shows the host only, or says another path on the same host', () => {
+    const was = { enabled: true, endpoint: 'https://api.typesafe.ai/v1/systemone' } as const;
+    expect(decisionApiLoosens(was, { ...was, endpoint: 'https://api.typesafe.ai/secret-key-123/x' })).toEqual([
+      'Decisions may be sent to another path on api.typesafe.ai',
+    ]);
+    expect(decisionApiLoosens(was, { ...was, endpoint: 'https://hook.example.test/key-abc' })).toEqual([
+      'Decisions may be sent to another address: hook.example.test',
+    ]);
+  });
+
+  test("a lower bar for resume, restart and stop is compared too, with the guard bar's new words", () => {
+    expect(wardenLoosens({}, { guard: { threshold: 0.6 } })).toEqual([
+      'Jev’s word that a ferret can be left alone, or is stuck, counts from 60% sure (was 70%)',
+    ]);
+    expect(wardenLoosens({}, { jevActs: { resume: 0.5, restart: 0.4, stop: 0.3 } })).toEqual([
+      'Jev needs to be 50% sure to resume a ferret (was 70%)',
+      'Jev needs to be 40% sure to restart a ferret (was 70%)',
+      'Jev needs to be 30% sure to stop a ferret (was 80%)',
+    ]);
   });
 
   test('the sentences carry the numbers an owner approves', () => {

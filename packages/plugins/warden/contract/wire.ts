@@ -24,7 +24,7 @@ import {
   everyMinutes,
   investigationsWords,
   JEV_ACT_WORDS,
-  listWords,
+  listWithin,
   MAY_ACT_ALONE_WORDS,
   minutesWords,
   movesWords,
@@ -336,17 +336,21 @@ export function wardenLoosens(before: WardenFile | undefined, after: WardenFile)
     if (!was.mayActAlone[act] && now.mayActAlone[act]) out.push(MAY_ACT_ALONE_WORDS[act]);
   if (!was.layers.jev && now.layers.jev)
     out.push(
-      `Jev (TypeSafe AI) may look first at each ferret that looks stuck: it gets a short summary of it, may act where the Warden may act by itself, and may spend up to ${dollars(now.caps.jevUsdPerDay)} a day`,
+      `Jev (TypeSafe AI) may look at ferrets that look stuck: it gets their last turns and screen, may act where the Warden may, and ${
+        now.guard.usdPerMillionInputTokens === 0
+          ? 'has no daily limit'
+          : `may spend up to ${dollars(now.caps.jevUsdPerDay)} a day`
+      }`,
     );
   if (!was.layers.llm && now.layers.llm)
     out.push(
-      `An AI on your own login may investigate ferrets that look stuck, for up to ${dollars(now.caps.investigationUsdPerDay)} a day`,
+      `An AI on your own login may investigate ferrets that look stuck; no new one starts after ${dollars(now.caps.investigationUsdPerDay)} in a day`,
     );
   if (now.caps.jevUsdPerDay > was.caps.jevUsdPerDay)
     out.push(`Jev may spend ${dollars(now.caps.jevUsdPerDay)} a day (was ${dollars(was.caps.jevUsdPerDay)})`);
   if (now.caps.investigationUsdPerDay > was.caps.investigationUsdPerDay)
     out.push(
-      `Investigations may cost ${dollars(now.caps.investigationUsdPerDay)} a day (was ${dollars(was.caps.investigationUsdPerDay)})`,
+      `No new investigation starts after ${dollars(now.caps.investigationUsdPerDay)} in a day (was ${dollars(was.caps.investigationUsdPerDay)})`,
     );
   if (now.caps.maxInvestigationsPerHour > was.caps.maxInvestigationsPerHour)
     out.push(
@@ -359,7 +363,7 @@ export function wardenLoosens(before: WardenFile | undefined, after: WardenFile)
       );
   if (now.guard.threshold < was.guard.threshold)
     out.push(
-      `Jev may clear a ferret that looks stuck when it is ${percent(now.guard.threshold)} sure it can be left alone (was ${percent(was.guard.threshold)})`,
+      `Jev’s word that a ferret can be left alone, or is stuck, counts from ${percent(now.guard.threshold)} sure (was ${percent(was.guard.threshold)})`,
     );
   if (!was.autoMove.enabled && now.autoMove.enabled) out.push(AUTO_MOVE_WORDS);
   if (now.autoMove.maxMovesPerHour > was.autoMove.maxMovesPerHour)
@@ -384,7 +388,10 @@ export function wardenLoosens(before: WardenFile | undefined, after: WardenFile)
   );
   if (added.length > 0)
     out.push(
-      `Investigations may also run on the ${added.length === 1 ? 'login' : 'logins'} ${listWords(added.map(account => (account.model === undefined ? account.agent : `${account.agent} (${account.model})`)))}`,
+      `Investigations may also run on the ${added.length === 1 ? 'login' : 'logins'} ${listWithin(
+        added.map(account => (account.model === undefined ? account.agent : `${account.agent} (${account.model})`)),
+        70,
+      )}`,
     );
   return out;
 }
@@ -397,7 +404,7 @@ function spendPaceLoosens(was: WardenConfig, now: WardenConfig): readonly string
   return [
     ...(now.guard.usdPerMillionInputTokens < was.guard.usdPerMillionInputTokens
       ? [
-          `The Jev cap counts ${dollars(now.guard.usdPerMillionInputTokens)} per million tokens read (was ${dollars(was.guard.usdPerMillionInputTokens)}), so it stops Jev later`,
+          `The Jev cap counts ${dollars(now.guard.usdPerMillionInputTokens)} per million tokens read (was ${dollars(was.guard.usdPerMillionInputTokens)}), so it ${now.guard.usdPerMillionInputTokens === 0 ? 'never stops' : 'stops'} Jev${now.guard.usdPerMillionInputTokens === 0 ? '' : ' later'}`,
         ]
       : []),
     ...(now.intervalMinutes < was.intervalMinutes
