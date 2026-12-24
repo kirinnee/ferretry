@@ -5,6 +5,7 @@
  */
 import { z } from 'zod';
 import { PLUGIN_SWITCH_NEEDS_CONFIRM, type PluginSwitchAnswer } from '../../../contract/plugin-switch.ts';
+import { reasonOf } from '../../lib/client.ts';
 
 export type Direction = 'on' | 'off';
 
@@ -71,19 +72,31 @@ export const confirmedBody = (confirm: NeedsConfirm): Readonly<Record<string, un
 
 // ─── what the answer says ───────────────────────────────────────────────────────────────────────────────────────────
 
-/** A switch the owner has not confirmed yet: written, held, and not running. */
-interface HeldSwitch {
-  readonly plugin: string;
-  readonly to: Direction;
+/**
+ * What waits in `plugins.yaml` for the person's confirmation: the WHOLE waiting text, not one plugin's switch, because
+ * confirming puts all of it into effect. Named by the etag that was read, so a yes never lands on a text nobody saw.
+ */
+export interface HeldSwitches {
+  readonly etag: string | undefined;
   readonly changes: readonly string[];
+  /** The daemon's own sentence on who made it; absent until the machine was asked. */
+  readonly madeBy?: string;
 }
 
-/** The two halves of the line that says a held switch waits for the owner: what it waits for, and what that means. */
-export const HELD_HEAD = 'Waiting for the owner to confirm';
-export const HELD_REST = 'Nothing changes until they do.';
+/** The head of the panel that shows what waits, and what a yes means. */
+export const HELD_HEAD = 'Waiting for your confirmation';
+export const HELD_REST = 'None of this is in effect yet. Confirm puts all of it into effect:';
 
-/** The whole line, for a reader that wants it in one piece. */
-export const HELD_SENTENCE = `${HELD_HEAD}. ${HELD_REST}`;
+/**
+ * The words for a switch the machine did not make. A passkey that was not given is not a fault: nothing was written, and a
+ * device that has none is told the way at the computer.
+ */
+export function switchRefusal(plugin: string, to: Direction, title: string, failure: unknown): string {
+  const { code } = (failure ?? {}) as { readonly code?: unknown };
+  return code === 'grant_step_up_required'
+    ? `Nothing was changed. Turning ${title} ${to} needs your passkey: press the switch again. On a device with no passkey, run this on the computer: fy plugin ${to} ${plugin}`
+    : reasonOf(failure);
+}
 
 /** The line under a refusal the screen has no special words for: the machine's own sentence, or this. */
 const NO_ANSWER = 'This machine did not answer.';
@@ -114,18 +127,25 @@ type Phase = 'idle' | 'restarting' | 'applied';
 export interface SwitchState {
   /** Plugins whose switch is written but not running yet: id → what the machine will do with it. */
   readonly waiting: Readonly<Record<string, Direction>>;
-  /** Switches the owner has to confirm first. */
-  readonly held: readonly HeldSwitch[];
+  /** What waits in the file for the person's confirmation. */
+  readonly held?: HeldSwitches | undefined;
   readonly phase: Phase;
 }
 
-export const FRESH: SwitchState = { waiting: {}, held: [], phase: 'idle' };
+export const FRESH: SwitchState = { waiting: {}, phase: 'idle' };
 
 export type Action =
   | { readonly kind: 'answered'; readonly plugin: string; readonly answer: PluginSwitchAnswer }
   | { readonly kind: 'restarting' }
   | { readonly kind: 'restart-refused' }
   | { readonly kind: 'running'; readonly running: ReadonlyMap<string, boolean> }
+  /** What the file says, read again: `says` is absent while something waits in it (its text is then not in effect). */
+  | {
+      readonly kind: 'file';
+      readonly held?: HeldSwitches;
+      readonly says?: ReadonlyMap<string, Direction>;
+      readonly running: ReadonlyMap<string, boolean>;
+    }
   | { readonly kind: 'dismissed' };
 
 const without = <T>(record: Readonly<Record<string, T>>, ids: readonly string[]): Record<string, T> =>
@@ -135,10 +155,10 @@ const without = <T>(record: Readonly<Record<string, T>>, ids: readonly string[])
 export function step(state: SwitchState, action: Action): SwitchState {
   switch (action.kind) {
     case 'answered': {
-      const { answer, plugin } = action;
-      const held = state.held.filter(entry => entry.plugin !== plugin);
-      if (answer.outcome === 'pending')
-        return { ...state, held: [...held, { plugin, to: answer.to, changes: answer.changes ?? [] }] };
+      const { answer } = action;
+      if (answer.outcome === 'pending') return { ...state, held: { etag: answer.etag, changes: answer.changes ?? [] } };
+      // Written and in effect: then nothing waits in the file any more. "Unchanged" says nothing about what else waits.
+      const held = answer.outcome === 'applied' ? undefined : state.held;
       // Whatever it was before, the file says something new about these: they wait only if the machine differs.
       const waiting = answer.restartNeeded
         ? { ...without(state.waiting, answer.shown), ...Object.fromEntries(answer.shown.map(id => [id, answer.to])) }
@@ -152,9 +172,21 @@ export function step(state: SwitchState, action: Action): SwitchState {
     case 'running': {
       const done = Object.entries(state.waiting).every(([id, to]) => action.running.get(id) === (to === 'on'));
       if (Object.keys(state.waiting).length > 0 && !done) return state;
-      const held = state.held.filter(entry => action.running.get(entry.plugin) !== (entry.to === 'on'));
-      if (state.phase === 'restarting' && done) return { waiting: {}, held, phase: 'applied' };
-      return { ...state, waiting: {}, held };
+      if (state.phase === 'restarting' && done) return { ...state, waiting: {}, phase: 'applied' };
+      return { ...state, waiting: {} };
+    }
+    case 'file': {
+      // A restart is on: what it waits for was settled when it was pressed.
+      if (action.says === undefined || state.phase === 'restarting') return { ...state, held: action.held };
+      const waiting: Record<string, Direction> = { ...state.waiting };
+      for (const [id, to] of action.says) {
+        const running = action.running.get(id);
+        if (running === undefined) continue;
+        if (running === (to === 'on')) delete waiting[id];
+        else waiting[id] = to;
+      }
+      const phase = state.phase === 'applied' && Object.keys(waiting).length > 0 ? 'idle' : state.phase;
+      return { waiting, held: action.held, phase };
     }
     case 'dismissed':
       return state.phase === 'applied' ? { ...state, phase: 'idle' } : state;

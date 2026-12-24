@@ -932,13 +932,14 @@ A held edit no longer waits for a ferret to tell the owner. The daemon raises ON
   no value at all ("agents now run changed Codex hooks"): the same words can stand for any text, so the words are never what
   the owner's Allow rides on (see "A new etag is a new Request").
 - **Who made it** comes from what claimed the write, never from anything a ferret said. A ferret's `config_write` is claimed by
-  the agent door from its session credential; the person's own save (`PUT /v1/config/file`, `DELETE /v1/config/file`) claims
+  the agent door from its session credential; the person's own save (`PUT /v1/config/file`, `DELETE /v1/config/file`, a press in Settings › Plugins) claims
   itself as the owner's. Every read of the author first waits for the writes in flight, because a file's state moves inside the
   write, before the door reports the etag. **A ferret is named by its callsign** (`:callsign`, which proves and links:
   [reference-standard.md](reference-standard.md)), from Ferrets' registry through the bound `AgentControlReader.callsignOf`;
   one it cannot name is "a ferret (id …)" with no link. An edit nobody claimed (a hand edit on disk, a plugin's own write, one made before a
   restart) says its author is not known, or, after a ferret's edit, "a later change nobody claimed": it is never called the
-  owner's own save.
+  owner's own save. **An own save over an edit that already waited is never called only the owner's:** the line names the earlier
+  maker, or says "together with an earlier change whose maker is not known", and quotes what waited before the save and still does.
 - **Where it lands.** The Requests (`place: request`), kind `loosened-limit`. It never expires and its only default is
   `wait-for-reset`: it stays until the edit is gone. A Request never defaults to a yes. The choice is **Allow** or
   **Refuse**, and Refuse is the recommended one.
@@ -979,8 +980,8 @@ Declared gaps: the Request's own text keeps the sentences and author it was rais
 Requests screen shows the change as it is now); several held edits by one ferret in a minute are several Requests (one line
 each is not built); a Request the owner answered or dismissed while the edit stayed held is not raised again for that edit, and
 one the owner answered that the daemon then ended before a restart is the one case a repeated edit is not asked about; a
-Request raised for an edit before a restart is not given its author again (the status says it is not known); the plugin switch
-(`POST /v1/plugins/switch`) does not claim itself as the owner's, so a held switch reads as made by nobody known; a ferret that
+Request raised for an edit before a restart is not given its author again (the status says it is not known); what a plugin's own
+route saves for a person (Warden's layers, Loops' settings, a login's budget) is not claimed as the owner's, so it reads as made by nobody known; a ferret that
 is renamed after it made an edit still has the OLD callsign in the Request's stored text (the entry looks the name up fresh), so
 that text can later point at another ferret; an edit that has had 20 Requests is no longer raised: the daemon says so once in its log
 and the entry in the app is the only sign.

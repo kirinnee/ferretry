@@ -341,7 +341,7 @@ because it **is** one — one row, two switches, the same sentences, the same on
 **`plugin.configure` is still only the recommendation above.** The built 5.0 grant set is the ten capabilities in
 `packages/core/gate/contract/policy.ts`, and the switch uses `fleet.configure`, exactly as `PUT /v1/config/file` does for
 `plugins.yaml`: the same per-file verdict from Gate, the same unlock (a governed device does nothing until it has unlocked the
-machine with a passkey), the same loosening hold (turning a plugin ON is held for the owner unless the call may loosen), and
+machine with a passkey), the same loosening rule (turning a plugin ON takes effect only when the call may loosen), and
 the same `fleet.configured` audit line. An eleventh capability would be a Gate change with its own grants screen; it is deferred, not refused.
 
 - **`POST /v1/plugins/switch`** `{ id, to: 'on' | 'off', withDependents?, withNeeds? }` is `fy plugin on|off` behind a screen. Both ask
@@ -352,7 +352,13 @@ the same `fleet.configured` audit line. An eleventh capability would be a Gate c
     along; turning one **on** names what it needs that is off (409 `plugin_needs_off`); `withNeeds: true` turns them on too;
   - Board and Agenda ride one `work` switch, so turning either on says both start (`shown`);
   - `plugins.yaml` is edited key by key, so a person's comments stay; a file the person broke is refused (422) and left as it is.
-- The answer says **`applied`** (written), **`pending`** (the edit loosens and waits for the owner; `changes` says what; the file in effect is unchanged
+- **Turning one on from a paired device asks for the passkey first.** It loosens, and the unlock is no proof for that, so the route answers
+  `403 grant_step_up_required` with the `loosen-config` act (the answer `POST /v1/config/confirm` gives) **before anything is written**. The shell shows
+  its passkey prompt and sends the press again; the switch is then in effect, and no Request is raised. A press at the computer, and one on a test
+  build that asks no passkey, takes effect at once. A device with no passkey changes nothing and is told the way: `fy plugin on <id>` at the computer.
+- **A press over a change that already waits in `plugins.yaml`** (a hand edit, a ferret's) is held whole and takes no passkey: a yes to the text would be a yes
+  to a line nobody read. It is claimed as the person's own save, and the line on who made it says that an earlier change is in it, and which.
+- The answer says **`applied`** (written), **`pending`** (the edit waits with one that already waited; `changes` says what; the file in effect is unchanged
   and `restartNeeded` is false until it is confirmed) or **`unchanged`** (the file already said so), and **`restartNeeded`**: the daemon picks its plugins
   at boot, so it is true when what the daemon runs now differs from what the file says.
 - **`POST /v1/daemon/restart`** (the Updates plugin, `fleet.configure`, recorded `security.changed`; a ferret cannot; a governed device claims a fresh
@@ -367,8 +373,12 @@ line on what it is for, and a switch. A core piece sits under "Built in", says "
 built with. A manifest carries no summary, so the purpose lines are a table by id (`app/plugins/lib/purposes.ts`).
 
 - A press sends `POST /v1/plugins/switch`. A 409 (`plugin_needed_by` / `plugin_needs_off`) becomes one confirm step, "Turn off Voice and Speaker?", with the
-  machine's own sentence; yes re-sends with `withDependents` / `withNeeds`. `pending` is said as "Waiting for the owner to confirm", with what changes.
+  machine's own sentence; yes re-sends with `withDependents` / `withNeeds`. `pending` is said as "Waiting for your confirmation", with ALL that waits, who made it, and a **Confirm** that names the etag shown.
   A passkey, when the machine asks for one, is raised by the shell around the call, as on every other settings screen.
+- **The page follows the file, not its own memory** (`app/plugins/lib/file.ts`): it reads what waits and what the file says when it opens and at every
+  `kernel.config-changed` of `plugins.yaml`, so a change allowed or refused elsewhere, and one made before a reload, is said and offers the restart.
+  Declared gap: a plugin the file does not name (on by default) and that does not run is not offered a restart after such a reading, because it may have
+  failed to start.
 - **A switch changes nothing until a restart**, so a written switch shows a banner, "Restart to apply", naming what starts and stops, and **Restart now**
   (`POST /v1/daemon/restart`). It is never silent: Restarting…, then the page asks what the machine runs until it is the new set, then Applied. A refused
   restart shows the machine's own sentence (it says how to restart by hand); with Updates off the page says "Restart it on the machine: fy daemon restart".
