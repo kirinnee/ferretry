@@ -33,6 +33,8 @@ export interface FreshDaemon {
     method: string,
     route: string,
     body?: unknown,
+    /** The request's own id, where a route ties it to one in the body (a message's `sendId`). */
+    requestId?: string,
   ) => Promise<{ status: number; text: string; json: any }>;
   readonly stop: () => Promise<void>;
   /**
@@ -53,6 +55,8 @@ export interface FreshDaemonOptions {
    * place the daemon trusts a client from (`bindProgram`). The built-in agent is launched through that client (`fy acp`).
    */
   readonly clientBesideDaemon?: string;
+  /** When the housekeeping jobs may begin, in seconds after the start (default: an hour, so never within a test). */
+  readonly backgroundDelaySeconds?: number;
   /** Where a port comes from; a test swaps it to hand out a port that is taken, to prove the start is repeated on a fresh one. */
   readonly pick?: () => Promise<number> | number;
   /** Runs once the folders exist and BEFORE the daemon starts: files a machine already had (a built shell, say). */
@@ -148,7 +152,7 @@ async function startOnPort(options: FreshDaemonOptions, port: number): Promise<F
         FY_LOCAL_MODELS: 'off',
         FY_RELAY_DIRECTORY_ORIGIN: 'off',
         FY_UPDATE_CHECK: 'off',
-        FYD_BACKGROUND_DELAY_SECONDS: '3600',
+        FYD_BACKGROUND_DELAY_SECONDS: String(options.backgroundDelaySeconds ?? 3600),
         ...launch.env,
       },
       stdout: 'pipe',
@@ -237,13 +241,13 @@ async function startOnPort(options: FreshDaemonOptions, port: number): Promise<F
     logs: () => logs,
     stop,
     restart,
-    call: async (method, route, body) => {
+    call: async (method, route, body, requestId = crypto.randomUUID()) => {
       const response = await fetch(`${url}${route}`, {
         method,
         headers: {
           authorization: `Bearer ${admin}`,
           'content-type': 'application/json',
-          'x-fy-request-id': crypto.randomUUID(),
+          'x-fy-request-id': requestId,
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });

@@ -54,6 +54,7 @@ import {
 } from './wire.ts';
 
 export * from './login-names.ts';
+export * from './login-need.ts';
 export * from './quota-notes.ts';
 export * from './harness-programs.ts';
 export * from './renewal-sources.ts';
