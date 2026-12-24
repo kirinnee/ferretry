@@ -902,7 +902,7 @@ export class AsksService {
           );
         if (row.kind === 'agenda' || row.kind === 'topic')
           throw new AskRefusedError(
-            `${ref} is a ${row.kind}: to finish it, rewrite it with fy agenda put ${ref} --file f, the item as type: got-it with what came out (done --result does not take it yet)`,
+            `${ref} is a ${row.kind}: to finish it, rewrite it with fy agenda put ${ref} --file f, the item as type: got-it with what came out`,
             'invalid',
           );
         if (row.state !== 'open' && row.state !== 'answered') return { statements: [] };
