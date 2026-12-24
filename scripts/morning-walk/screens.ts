@@ -7415,6 +7415,62 @@ async function s66(rig: Rig, w: World): Promise<void> {
   );
 }
 
+// ── S67 TRAIN E 4631: Settings > Voice mode while the machine is away for 5 s: the line and 'Look again now' ──
+async function s67(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S67',
+    'TRAIN E 4631: Settings > Voice mode, the browser cut from the machine for 6 s: the one line, Look again now, and back',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      const sha = (process.env.MW_SHA10 ?? 'unknownsha').slice(0, 10);
+      for (const p of [w.phone, w.desk]) {
+        const wd = p.tag.includes('1280') ? '1280' : '390';
+        const shot = async (name: string): Promise<void> => {
+          const dir = join(process.env.MW_OUT ?? '.', 'pictures');
+          mkdirSync(dir, { recursive: true });
+          const file = join(dir, `${sha}-E-${name}-${wd}.jpg`);
+          await p.page.screenshot({ path: file, type: 'jpeg', quality: 90 }).catch(() => undefined);
+          rig.log(`picture ${file}`);
+          api.picture(file);
+        };
+        await go(p, m, 'settings', 4500);
+        await p.page
+          .getByText(/^Voice mode/u)
+          .first()
+          .click({ timeout: 4000 })
+          .catch(() => undefined);
+        await sleep(2500);
+        const before = flat(await bodyText(p)).slice(0, 220);
+        api.seen(`[${p.tag}] Voice mode page before the cut: ${before}`);
+        await p.page.context().setOffline(true);
+        await sleep(6000);
+        const away = flat(await bodyText(p));
+        const hasLine = /Look again now/u.test(away);
+        api.seen(`[${p.tag}] 6 s away: the line ${hasLine ? 'IS' : 'is NOT'} there; page: ${away.slice(0, 300)}`);
+        await shot('voice-away-6s');
+        const btn = p.page.getByRole('button', { name: /Look again now/u }).first();
+        if (await btn.isVisible().catch(() => false)) {
+          await btn.click({ timeout: 4000 }).catch(() => undefined);
+          await sleep(1200);
+          api.seen(`[${p.tag}] right after Look again now: ${flat(await bodyText(p)).slice(0, 260)}`);
+          await shot('voice-look-again-1s');
+          await sleep(4500);
+          api.seen(`[${p.tag}] 5 s after the press (still cut): ${flat(await bodyText(p)).slice(0, 260)}`);
+          await shot('voice-look-again-5s');
+        } else api.notSeen(`[${p.tag}] no Look again now button while the machine was away`);
+        await p.page.context().setOffline(false);
+        await sleep(9000);
+        const back = flat(await bodyText(p));
+        api.seen(
+          `[${p.tag}] 9 s after the line came back: ${/Look again now/u.test(back) ? 'the offline line is STILL there' : 'the offline line is gone'}; ${back.slice(0, 200)}`,
+        );
+        await shot('voice-back');
+      }
+    },
+  );
+}
+
 await runWalk({ out, machines: ['Walk'] }, async rig => {
   const m = await rig.startMachine('Walk');
   APP = rig.app;
@@ -7461,6 +7517,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S64')) await s64(rig, w);
     if (only?.includes('S65')) await s65(rig, w);
     if (only?.includes('S66')) await s66(rig, w);
+    if (only?.includes('S67')) await s67(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
@@ -7508,6 +7565,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S64')) await s64(rig, w);
     if (only?.includes('S65')) await s65(rig, w);
     if (only?.includes('S66')) await s66(rig, w);
+    if (only?.includes('S67')) await s67(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
     if (only?.includes('S35')) await s35(rig, w);
     if (only?.includes('S32')) await s32(rig, w);
