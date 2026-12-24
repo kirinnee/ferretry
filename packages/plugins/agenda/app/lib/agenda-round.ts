@@ -36,12 +36,12 @@ export const readAgendaRound = async (client: AgendaCall, id: string): Promise<A
   return isRound(body) ? body : undefined;
 };
 
-/** What the owner says to the current round: a pick, `got-it`, `later` (the daemon sets the return time), or a filled form. */
+/** What the owner says to the current round: a pick (`text`: the words that go with it, at most 2,048 characters), `got-it`, `later` (the daemon sets the return time), or a filled form. */
 export type AgendaRoundReply =
   | { readonly type: 'got-it' }
   | { readonly type: 'later'; readonly until?: string }
   /** `match`: the word the owner typed to confirm a risky yes ({@link roundMatch}); sent once, never kept as an answer. */
-  | { readonly type: 'choice'; readonly choice: string; readonly match?: string }
+  | { readonly type: 'choice'; readonly choice: string; readonly match?: string; readonly text?: string }
   | { readonly type: 'form'; readonly values: Readonly<Record<string, string | readonly string[]>> };
 
 /** A RISKY YES: the option of the current choice that counts only with its word typed in full, or nothing. The machine refuses it without. */
