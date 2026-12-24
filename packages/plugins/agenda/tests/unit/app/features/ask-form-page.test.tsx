@@ -82,13 +82,14 @@ describe('answering a form in the app', () => {
     expect(root.textContent).not.toContain('fy topic agenda answer');
     expect(field(root, 'region').querySelectorAll('input[type="radio"]')).toHaveLength(2);
     expect(field(root, 'region').textContent).toContain('Data stays in Europe');
-    expect(field(root, 'region').textContent).toContain('Recommended');
+    expect(field(root, 'region').textContent).toContain('My pick');
     expect(field(root, 'alerts').querySelectorAll('input[type="checkbox"]')).toHaveLength(2);
     expect(field(root, 'restart').querySelectorAll('button[aria-pressed]')).toHaveLength(2);
-    expect(field(root, 'restart').textContent).toContain('Recommended');
+    expect(field(root, 'restart').textContent).toContain('My pick');
     expect(field(root, 'size').querySelector('input[type="radio"]')).toBeNull();
     expect(field(root, 'note').querySelector('textarea')).not.toBeNull();
     expect(root.querySelector('[data-form-count]')?.textContent).toContain('0 of 5 answered');
+    expect(root.querySelector('[data-form-hint]')?.textContent).toBe('Leave empty what you do not want to answer.');
     expect(root.querySelectorAll('[aria-pressed="true"], input:checked')).toHaveLength(0);
     // Send is off while nothing is answered.
     expect((root.querySelector('[data-form-send]') as HTMLButtonElement).disabled).toBe(true);
@@ -197,6 +198,7 @@ describe('answering a form in the app', () => {
     table.world.daemon.agendas.A9 = next;
     root = await open(table);
     expect(root.querySelector('[data-form-count]')?.textContent).toContain('0 of 5 answered');
+    expect(root.querySelector('[data-form-hint]')?.textContent).toBe('Leave empty what you do not want to answer.');
     expect(root.querySelectorAll('[aria-pressed="true"], input:checked')).toHaveLength(0);
     expect(root.querySelector('[data-form-changed]')).toBeNull();
   });

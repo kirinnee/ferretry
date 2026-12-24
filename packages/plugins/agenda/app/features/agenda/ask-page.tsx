@@ -43,7 +43,7 @@ import type { AnswerOutcome } from '../../lib/ask-answers.ts';
 import { laterAct } from '../../lib/later-act.ts';
 import { noteAnswered } from '../../lib/answered-notice.ts';
 import { closedWord } from '../../lib/closed-words.ts';
-import { NOT_SURE } from '../../lib/answer-words.ts';
+import { FORM_SENT_LABEL, NOT_SURE } from '../../lib/answer-words.ts';
 import {
   type AskAnswer,
   askAnswers,
@@ -870,7 +870,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                         setHint(`Too long by ${made.over} characters: shorten your words, nothing was sent.`);
                         return;
                       }
-                      void give('form', made.body, said, 'Answers');
+                      void give('form', made.body, said, FORM_SENT_LABEL);
                     }}
                     owner={runtime.store}
                     sending={phase.kind === 'sending'}
