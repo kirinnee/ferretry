@@ -1008,6 +1008,8 @@ function removeProfile(
   if (model.profiles[change.name] === undefined) refuse(`no profile ${change.name} exists on this machine`);
   // P6, E21: a base is removed from the profiles built on it first; they would lose what it gave them.
   const usage = profileUsage(model, change.name);
+  const runtimes = runtimesUsingProfile(model, change.name);
+  const behind = usage.runtimes.filter(runtime => !runtimes.includes(runtime));
   if (usage.direct.length > 0) {
     if (change.removeFromProfiles !== true) {
       refuse(
@@ -1024,12 +1026,10 @@ function removeProfile(
       }
       (draft.profiles[profile] as { layers: string[] }).layers = layers;
     }
-    const behind = usage.runtimes.filter(runtime => !runtimesUsingProfile(model, change.name).includes(runtime));
     consequences.push(
       `Removes it from ${listed(usage.direct)}${behind.length === 0 ? '' : `, which changes ${counted(behind.length, 'runtime')}`}. Running sessions keep the old version until restarted.`,
     );
   }
-  const runtimes = runtimesUsingProfile(model, change.name);
   if (runtimes.length > 0) {
     const target = change.switchRuntimesTo;
     if (target === undefined) {
@@ -1039,20 +1039,31 @@ function removeProfile(
     }
     if (target === change.name) refuse(`pick a profile other than ${change.name} to switch to`);
     if (model.profiles[target as string] === undefined) refuse(`no profile ${target} exists on this machine`);
-    const moves = runtimes.map(runtime => profileMove(model, runtime, target as string, facts));
+    for (const runtime of runtimes) (draft.runtimes[runtime] as Record<string, unknown>).profile = target;
+  }
+  delete draft.profiles[change.name];
+  // Judged on the model as it will be, the one the files are written from: without the profile, its base layers taken out.
+  const moveOf = (runtime: string) => ({
+    runtime,
+    ...profileMove(model, draft as unknown as AccountModel, runtime, facts),
+  });
+  if (runtimes.length > 0) {
+    const target = change.switchRuntimesTo;
+    const moves = runtimes.map(moveOf);
     // The copy a runtime gets of a generated profile can be the very one being deleted: it would land on nothing.
-    if (moves.some(move => move.endsOn === change.name)) {
+    const back = moves.filter(move => move.endsOn === change.name).map(move => move.runtime);
+    if (back.length > 0) {
       refuse(
-        `${change.name} is the fixed copy of ${target} that ${listed(runtimes)} would get again, so nothing would change. Pick another profile.`,
+        `${change.name} is the fixed copy of ${target} that ${listed(back)} would get again, so nothing would change. Pick another profile.`,
       );
     }
-    for (const runtime of runtimes) (draft.runtimes[runtime] as Record<string, unknown>).profile = target;
     consequences.push(
       `Switches ${counted(runtimes.length, 'runtime')} to ${target}.`,
       ...moves.flatMap(move => move.sentences),
     );
   }
-  delete draft.profiles[change.name];
+  // A runtime whose profile only lost a base can start on another model too.
+  consequences.push(...behind.map(moveOf).flatMap(move => (move.changes ? move.sentences : [])));
   consequences.push('Its components stay saved.');
   return runtimes.length > 0
     ? `Switch ${counted(runtimes.length, 'runtime')} and delete profile ${change.name}`

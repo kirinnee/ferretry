@@ -685,6 +685,9 @@ export class FleetCatalogService {
   async propose(change: AccountChange, caller?: ExecutorCaller): Promise<AccountChangeView> {
     const reading = await this.#read();
     const staged = await this.#stage(reading, change, caller);
+    // The page asks again at every pick: only its newest answer holds one of the few places for changes awaiting review.
+    if (change.kind === 'profile.remove')
+      this.#changes.drop(held => held.kind === 'profile.remove' && held.name === change.name);
     const record = this.#proposals(() =>
       this.#changes.open({
         revision: reading.revision,
