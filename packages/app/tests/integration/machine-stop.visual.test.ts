@@ -167,8 +167,9 @@ describe('every machine the browser cannot use at all is one full page', () => {
             if (state === 'needs-update-same') {
               // The line with the copy: one copy button beside it, the whole line inside the card (it wraps, never scrolls the page).
               const line = await tab.locator('[data-stop-command]').textContent();
-              expect(line).toContain('fy daemon stop && cp -a');
-              expect(line).toContain('nix profile upgrade --refresh v5; fy daemon restart');
+              expect(line).toMatch(
+                /^bash <\(curl [^)]*\/kirinnee\/ferretry\/[0-9a-f]{40}\/scripts\/release\/nix-update\.sh\) update v5$/u,
+              );
               expect(await tab.getByText('This keeps a copy of your data first.').count()).toBe(1);
               expect(await tab.locator('[data-onboarding-copy]').count()).toBe(1);
               const card = await tab.locator('.fy-stop__card').boundingBox();

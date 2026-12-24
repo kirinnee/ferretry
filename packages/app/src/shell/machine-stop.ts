@@ -85,9 +85,10 @@ export interface MachineStop {
  * not `preview`: `#preview` is only the TEST build, and `upgrade preview` on a machine with no such entry finds nothing, restarts the
  * old daemon and brings this page back (a dead end). The hint below says what to do when the entry has another name.
  *
- * THE LINE IS ALWAYS THE ONE WITH A COPY: `nixUpdateWithCopy` (`@ferretry/std`, `install-lines.ts`, the one spelling) stops the daemon,
- * copies the Ferretry folder and only then upgrades, so a newer build that changes stored files can be undone. No page shows
- * `nix profile upgrade` for this entry any other way, and a test holds that over the sources.
+ * THE LINE IS ALWAYS THE ONE WITH A COPY: `nixUpdateWithCopy` (`@ferretry/std`, `install-lines.ts`, the one spelling) is a short call of
+ * the update script at one fixed commit; the script stops the daemon, copies the Ferretry folder and only then upgrades, so a newer
+ * build that changes stored files can be undone. No page shows a bare `nix profile upgrade` for this entry, and a test holds that
+ * over the sources.
  */
 const REAL_ENTRY = 'v5';
 

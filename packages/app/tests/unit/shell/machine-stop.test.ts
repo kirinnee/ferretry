@@ -361,17 +361,17 @@ describe('the words of each page', () => {
     }
   });
 
-  test('the nix update is always the line with the copy: stop, copy, upgrade, restart in this order, never a bare upgrade', () => {
+  test('the nix update is always the one short line: the script at a fixed 40-character commit, the word update and the entry, never a bare upgrade', () => {
     for (const stop of [
       describeStop({ kind: 'needs-update', machine: 'laptop', sameVersion: '5.0.0' }),
       describeStop({ kind: 'needs-reload', machine: 'laptop', sameVersion: '5.0.0' }),
     ]) {
       const line = stop.command ?? '';
       expect(line).toBe(nixUpdateWithCopy('v5'));
-      expect(line.indexOf('fy daemon stop')).toBeGreaterThanOrEqual(0);
-      expect(line.indexOf('cp -a')).toBeGreaterThan(line.indexOf('fy daemon stop'));
-      expect(line.indexOf('nix profile upgrade')).toBeGreaterThan(line.indexOf('cp -a'));
-      expect(line.endsWith('fy daemon restart')).toBe(true);
+      expect(line).toMatch(
+        /^bash <\(curl [^)]*\/kirinnee\/ferretry\/[0-9a-f]{40}\/scripts\/release\/nix-update\.sh\) update v5$/u,
+      );
+      expect(line).not.toContain('nix profile upgrade');
     }
   });
 

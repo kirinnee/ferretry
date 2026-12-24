@@ -1,15 +1,18 @@
 import { expect, test } from 'bun:test';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { nixUpdateWithCopy } from '@ferretry/std';
 
 /**
- * NO SHOWN TEXT GIVES `nix profile upgrade` WITHOUT THE COPY BEFORE IT. The line that updates a Nix profile entry is one string
- * (`nixUpdateWithCopy`, `packages/std/src/install-lines.ts`); a second spelling anywhere in shown text, for the entry `v5`, a refreshed
- * upgrade, `--all`, an entry from a variable or any other, would let a person update with no copy of their data.
+ * NO SHOWN TEXT GIVES A BARE `nix profile upgrade`. The line that updates a Nix profile entry is one string (`nixUpdateWithCopy`,
+ * `packages/std/src/install-lines.ts`): the short call of the script at one fixed commit, which makes the copy itself. A second spelling
+ * anywhere in shown text, for the entry `v5`, a refreshed upgrade, `--all`, an entry from a variable or any other, would let a person
+ * update with no copy of their data.
  *
  * This reads the SOURCES (not one constant): EVERY line naming `nix profile upgrade` in the non-test text files of `packages/`, in
- * `INSTALLATION.md` and in `scripts/release/install.sh`. A hit passes only as: the one spelling (copy first), a comment (it explains, it
- * shows nothing), steps in WORDS that say the copy first, or a NAMED entry of the allow-list below, each with the true reason.
+ * `INSTALLATION.md` and in `scripts/release/install.sh`. A hit passes only as: a comment (it explains, it shows nothing), steps in
+ * WORDS that say the copy first, or a NAMED entry of the allow-list below, each with the true reason. The one line itself holds no such
+ * words (the script has them), so `install-lines.ts` has no exception at all.
  * NOT seen: a command built as an array (`['nix', 'profile', 'upgrade', 'v5']`) or split over two lines.
  * NOT scanned: `docs/` (prose; `docs/updating.md` owns the update line and its examples carry the copy) and `*.test.*` / `tests/` (they
  * quote the bad forms on purpose).
@@ -17,6 +20,9 @@ import { join, relative } from 'node:path';
 
 const repository = join(import.meta.dir, '../../../../..');
 const OWNER = 'packages/std/src/install-lines.ts';
+/** The one line: the script at a fixed 40-character commit, the word `update` (or `back`) and the entry. */
+const SCRIPT_LINE =
+  /^bash <\(curl [^)]*\/kirinnee\/ferretry\/[0-9a-f]{40}\/scripts\/release\/nix-update\.sh\) update v5$/u;
 
 /** A line that may name `nix profile upgrade` WITHOUT the copy before it, and why that is true. Each must match exactly once. */
 const ALLOWED: readonly { readonly file: string; readonly contains: string; readonly reason: string }[] = [
@@ -59,12 +65,6 @@ const hitsIn = (file: string, content: string): Hit[] =>
 /** Why a hit is NOT allowed, or `null` when it is. Pure: the same rule judges the real sources and the bad samples below. */
 const problemWith = (hit: Hit): string | null => {
   const text = hit.text;
-  if (hit.file === OWNER) {
-    if (/^\s*(\/\/|\*|\/\*)/u.test(text)) return null;
-    return text.includes('cp -a') && text.indexOf('cp -a') < text.indexOf('nix profile upgrade')
-      ? null
-      : 'the one spelling has no copy before it';
-  }
   if (/^\s*(\/\/|\*|\/\*|#|<!--)/u.test(text)) return null;
   if (text.includes('copy the folder') && text.indexOf('copy the folder') < text.indexOf('nix profile upgrade'))
     return null;
@@ -83,8 +83,9 @@ const scanned = (): Hit[] => {
 
 test('every nix profile upgrade in shown text has the copy before it, or is a named exception', () => {
   const found = scanned();
-  // A positive control: the one spelling is found, so the search is not blind.
-  expect(found.some(hit => hit.file === OWNER && hit.text.includes('cp -a'))).toBe(true);
+  // A positive control: the search is not blind (the allow-list below must each be found), and the one line is the script call.
+  expect(found.length).toBeGreaterThanOrEqual(ALLOWED.length);
+  expect(nixUpdateWithCopy('v5')).toMatch(SCRIPT_LINE);
   expect(found.filter(hit => problemWith(hit) !== null).map(problemWith)).toEqual([]);
   // The allow-list is true today: every entry matches exactly one line, so a stale entry (or a second line) is red.
   for (const entry of ALLOWED) {
@@ -117,11 +118,19 @@ test('the check turns red on the bad forms: every entry, a variable, --all, a re
   ).toBeNull();
   expect(
     problemWith({
+      file: 'packages/app/src/x.ts',
+      line: 1,
+      text: 'Run these: fy daemon stop, copy the folder ~/.ferretry, then nix profile upgrade --refresh v5',
+    }),
+  ).toBeNull();
+  // The one line's own file has no exception: the old long line, and any bare upgrade there, is red.
+  expect(
+    problemWith({
       file: OWNER,
       line: 1,
       text: 'fy daemon stop && cp -a ~/.ferretry ~/b && nix profile upgrade --refresh v5; fy daemon restart',
     }),
-  ).toBeNull();
+  ).not.toBeNull();
   expect(problemWith({ file: OWNER, line: 1, text: 'nix profile upgrade --refresh v5' })).not.toBeNull();
   // An exception names its file: the same text in another file is not covered.
   expect(problemWith({ file: 'packages/app/src/x.ts', line: 1, text: ALLOWED[0]?.contains ?? '' })).not.toBeNull();
