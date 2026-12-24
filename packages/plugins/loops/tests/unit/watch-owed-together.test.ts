@@ -79,24 +79,18 @@ describe('a lead that was away is told once', () => {
 
   test('a different finding in between is told on its own', async () => {
     const r = await timerRig();
-    await r.start(
-      'F1',
-      spec({
-        everySec: 60,
-        rules: [
-          { kind: 'contains', text: 'ERROR' },
-          { kind: 'contains', text: 'FATAL' },
-        ],
-      }),
-      true,
-    );
+    await r.start('F1', spec({ everySec: 60 }), true);
     r.failWake();
     finds(r, 'ERROR boom');
     for (let i = 0; i < 2; i += 1) {
       await r.fire();
       r.time.advance(MIN);
     }
-    finds(r, 'FATAL other');
+    // a probe that failed is another finding than a word that was found
+    r.script(() => ({
+      startedAtMs: r.time.clock.nowMs(),
+      observation: quiet(r.time.clock, { status: 'error', exitCode: 1 }),
+    }));
     await r.fire();
     r.time.advance(MIN);
     expect(owedCount(r)).toBe(3);
@@ -105,29 +99,24 @@ describe('a lead that was away is told once', () => {
     expect(owedCount(r)).toBe(0);
   });
 
-  test('a daemon that ends between the send and the marks repeats at most one', async () => {
+  test('the marks come after the send and the newest comes last: a daemon that ends in between repeats at most one', async () => {
     const r = await timerRig();
     await r.start('F1', spec({ everySec: 60 }), true);
     await awayFor(r, 4);
-    const newest = r.db.rows(
-      'SELECT task, tick_at, send_id, message FROM unsent_wakes ORDER BY tick_at DESC LIMIT 1',
-    )[0] as {
-      task: string;
-      tick_at: number;
-      send_id: string;
-      message: string;
+    const ticks = (r.db.rows('SELECT tick_at AS t FROM unsent_wakes ORDER BY tick_at') as { t: number }[]).map(
+      row => row.t,
+    );
+    const marks: { tick: number; sentBefore: number }[] = [];
+    const mark = r.store.sent.bind(r.store);
+    r.store.sent = async (task: string, tickAt: number) => {
+      marks.push({ tick: tickAt, sentBefore: r.woke.length });
+      await mark(task, tickAt);
     };
     await back(r);
     expect(r.woke).toHaveLength(1);
-    // the daemon ended before it marked the newest: that one row is owed again
-    r.db.exec(
-      `INSERT INTO unsent_wakes (task, tick_at, send_id, message) VALUES ('${newest.task}', ${newest.tick_at}, '${newest.send_id}', '${newest.message.replaceAll("'", "''")}')`,
-    );
-    r.time.advance(15_000);
-    await r.fire();
-    expect(r.woke).toHaveLength(2);
-    expect(r.woke[1]?.sendId).toBe(newest.send_id);
-    expect(r.db.rows('SELECT task, tick_at, send_id FROM unsent_wakes')).toEqual([]);
+    expect(marks.map(m => m.tick)).toEqual(ticks);
+    expect(marks.every(m => m.sentBefore === 1)).toBe(true);
+    expect(owedCount(r)).toBe(0);
   });
 
   test('a watch that is stopped by a later wake of the same list sends nothing of what it owed', async () => {
