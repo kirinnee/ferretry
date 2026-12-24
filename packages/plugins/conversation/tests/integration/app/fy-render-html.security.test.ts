@@ -787,7 +787,7 @@ describe('a face — the walls', () => {
         beyond: document.adoptedStyleSheets
           .slice(1)
           .flatMap(sheet => Array.from(sheet.cssRules, rule => (rule as CSSStyleRule).selectorText))
-          .filter(said => !said.startsWith('#face')),
+          .filter(said => said !== undefined && !said.startsWith('#face')),
         text: document.adoptedStyleSheets
           .slice(1)
           .flatMap(sheet => Array.from(sheet.cssRules, rule => rule.cssText))
@@ -804,6 +804,29 @@ describe('a face — the walls', () => {
     should(seen.root).equal('rgb(9, 9, 9)');
     should(seen.words).equal('rgb(1, 2, 3)');
     should(seen.text).not.match(/var\(|--|!important|width/u);
+  });
+
+  test('should keep the places that style attributes give, and leave no line in the console', async () => {
+    const lines: string[] = [];
+    const note = (what: { text(): string } | Error): void => {
+      lines.push(what instanceof Error ? what.message : what.text());
+    };
+    page.on('console', note);
+    page.on('pageerror', note);
+    await mount(
+      `face(() => '<div class="a" style="position:absolute;left:40px;top:9px">x</div><b class="a" STYLE = "position:absolute;left:70px">y</b><svg><g class="a" style="opacity:.5"></g></svg>')`,
+    );
+    await said('ready');
+    const seen = await inside().evaluate(() =>
+      Array.from(document.querySelectorAll('#face .a'), one => {
+        const { left, opacity } = getComputedStyle(one);
+        return `${one.localName} ${left} ${opacity}`;
+      }),
+    );
+    page.off('console', note);
+    page.off('pageerror', note);
+    should(seen).eql(['div 40px 1', 'b 70px 1', 'g auto 0.5']);
+    should(lines).eql([]);
   });
 
   test('should lay nothing out while it is hidden, and draw the last one when it is shown', async () => {
@@ -872,6 +895,8 @@ describe('a face — the walls', () => {
         'too heavy',
       ],
       ['<p>x</p>'.repeat(700), 'p::before,p::after{content:"x"}', '::before and ::after'],
+      // The browser's parser walks through all that is open for each tag that closes nothing.
+      [`${'<span>'.repeat(19_000)}${'</x>'.repeat(29_000)}`, '', 'more than 2000 elements'],
       // One word is enough for these: they are refused by name.
       ['<p>x</p>', 'p{outline:9px solid red}', 'an outline wider than 8px'],
       ['<p>x</p>', 'p:hover{outline:9px solid red}', 'an outline wider than 8px'],
@@ -925,7 +950,13 @@ describe('a face — the walls', () => {
       ],
     ] as const) {
       await mount(`face(() => ${JSON.stringify(html)})`, css);
-      const [why, problem] = await said('ended').catch(() => ['drawn']);
+      const [why, problem] = await Promise.race([
+        said('ended').catch(() => ['silent']),
+        said('ready').then(
+          () => ['drawn'],
+          () => ['silent'],
+        ),
+      ]);
       const words = (problem as { words: string } | undefined)?.words ?? '';
       if (why !== 'failed' || !words.includes(says)) missed.push(`${css || html.slice(0, 80)}: ${String(why)} ${words}`);
     }

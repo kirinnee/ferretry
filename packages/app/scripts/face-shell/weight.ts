@@ -655,7 +655,7 @@ export const tooHeavy = (root: HTMLElement, sheet: Rules): string | null => {
 
   let total = moving.length * 0.5;
   for (const [element, { own, group, pixels, fixed, parts: made, share, around, scale }] of worst) {
-    if (own + group + pixels + made === 0 || (share + around === 0 && !whole.has(element))) continue;
+    if (own + group + pixels + made === 0 || (share + around + made === 0 && !whole.has(element))) continue;
     // Even the smallest thing costs something: a thousand of them are thirty points.
     const box = whole.has(element) ? 1 : Math.max(0.01, share);
     const wide = whole.has(element) || loose.has(element) ? 1 : Math.max(0.01, around);

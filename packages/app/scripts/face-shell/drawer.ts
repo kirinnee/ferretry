@@ -19,10 +19,17 @@ export class DrawingRefused extends Error {}
 
 /** Opened once and not closed, these are opened AGAIN by the parser in every paragraph after: a few thousand letters become a million. */
 const REOPENED = /<(\/?)(a|b|big|code|em|font|i|nobr|s|small|strike|strong|tt|u)(?=[\s/>])/giu;
-/** So the parser reads them under a name that means nothing to it, and the drawing gets their own again. */
-const calm = (html: string): string => html.replace(REOPENED, '<$1fy-$2');
+/** The frame's policy refuses a style that stands in HTML, and Chrome writes a line for each one, though the drawer sets it by itself. */
+const STYLED = /(<[a-z][^<>]*?\s)style(?=\s*=)/giu;
+/** So the parser reads both under a name that means nothing to it, and the drawing gets their own again. */
+const calm = (html: string): string => html.replace(REOPENED, '<$1fy-$2').replace(STYLED, '$1fy-style');
 const ownName = (name: string): string =>
   name.startsWith('fy-') && name !== 'fy-part' && name !== 'fy-ferret' ? name.slice('fy-'.length) : name;
+
+/** Everything that begins like a tag, wherever it stands. The browser's parser looks through all that is open for each one of them. */
+const TAGS = /<\/?[a-z]/giu;
+const tooManyTags = (html: string): boolean => (html.match(TAGS)?.length ?? 0) > 3 * FACE_LIMITS.drawingElements;
+const MANY = `more than ${FACE_LIMITS.drawingElements} elements`;
 
 interface Budget {
   left: number;
@@ -35,11 +42,11 @@ const copy = (source: Element, depth: number, budget: Budget, names: Names, hidd
   const name = ownName(source.localName);
   if (!elementAllowed(svg, name)) return null;
   budget.left -= 1;
-  if (budget.left < 0) throw new DrawingRefused(`more than ${FACE_LIMITS.drawingElements} elements`);
+  if (budget.left < 0) throw new DrawingRefused(MANY);
   if (depth > FACE_LIMITS.drawingDepth) throw new DrawingRefused(`more than ${FACE_LIMITS.drawingDepth} levels`);
   const made = svg ? document.createElementNS(SVG, name) : document.createElement(name);
   for (const attribute of Array.from(source.attributes)) {
-    if (attribute.name === 'style') {
+    if (attribute.name === 'style' || attribute.name === 'fy-style') {
       if (hidden || attribute.value.length > FACE_CSS_VALUE_CHARACTERS) continue;
       const { style } = made as HTMLElement | SVGElement;
       style.cssText = attribute.value;
@@ -164,6 +171,7 @@ export const createDrawer = (root: HTMLElement): Drawer => {
     },
     draw: (html, css) => {
       if (html.length + css.length > FACE_LIMITS.drawingBytes) throw new DrawingRefused('the drawing is too large');
+      if (tooManyTags(html)) throw new DrawingRefused(MANY);
       show(html, css);
       const why = tooHeavy(root, dressed.sheet);
       if (why !== null) {

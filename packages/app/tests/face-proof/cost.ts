@@ -431,6 +431,7 @@ const WAYS_ROUND: typeof KINDS = {
   'spans that never end': n => ['<span>'.repeat(n * 4) + '</x>'.repeat(n * 6), ''],
   'boxes that never end': n => ['<div>'.repeat(n * 4) + '</x>'.repeat(n * 6), ''],
   'paragraphs that never end': n => ['<p>'.repeat(n * 4) + '</x>'.repeat(n * 6), ''],
+  'a tag of very many attributes': n => [`<p ${Array.from({ length: n * 8 }, (_, i) => `a${i}`).join(' ')}>x</p>`, ''],
   'a part scaled up': n => [
     layers(n),
     '.a::before{content:"";position:absolute;width:9px;height:9px;background:red;filter:blur(1px);transform:scale(150)}',
@@ -558,7 +559,7 @@ const attempt = async (html: string, css: string): Promise<Tried> => {
   return {
     ms,
     refused: events.refused > 0,
-    stuck: events.refused === 0 && events.drawn === 0,
+    stuck: !(events.refused > 0) && !(events.drawn > 0),
     said: said + (endedAfter === null ? '' : ' ended'),
   };
 };
