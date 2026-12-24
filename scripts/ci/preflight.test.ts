@@ -541,3 +541,20 @@ test('plan: the package groups are asked once per package, not once per file', (
   );
   expect(asked).toBeLessThanOrEqual(2 + 2 * 2);
 });
+
+test('plan: the repository-wide unit tests are in every plan, a docs-only diff included, and --plan says how many', () => {
+  const docs = plan(['docs/x.md'], [], finder([]), groups, [
+    'packages/core/asks/tests/unit/ask-reference-sigil.test.ts',
+  ]);
+  expect(docs.repoWide).toEqual(['packages/core/asks/tests/unit/ask-reference-sigil.test.ts']);
+  expect(render(docs)).toContain(
+    'repository-wide unit tests (every diff runs them): 1 file(s) of config/repo-wide-unit-tests.txt',
+  );
+  expect(plan(['docs/x.md'], [], finder([]), groups).repoWide).toEqual([]);
+  expect(render(plan(['docs/x.md'], [], finder([]), groups))).not.toContain('repository-wide');
+});
+
+test('plan: the list file is judged by its own test, so a change to it is not "not judged"', () => {
+  const p = plan(['config/repo-wide-unit-tests.txt'], [], finder([]), groups);
+  expect(p.unjudged).toEqual([]);
+});

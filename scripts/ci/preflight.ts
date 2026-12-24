@@ -19,6 +19,8 @@
  *   - for EVERY changed or deleted file of a package that is not a document or a test (a `lib/` file, a contract, a helper, a fixture, a manifest): ALL the groups, int AND unit, that own a test of that package
  *     (a package can sit in several groups; one probe path found one, and a `lib/` file ran no int group: train D head 54444fad94 was READY with `ferret-auth.test.ts` red 6 of 6).
  *     `--plan` prints them as `package groups: ...`.
+ *   - ALWAYS the repository-wide unit tests of `config/repo-wide-unit-tests.txt` (unit tests that read every file of the repository, 26 s together): a change anywhere can turn one red;
+ *     `repo-wide-unit.test.ts` keeps the list true.
  *   - when anything under `packages/app/src/ui/` changed (the kit every scene imports): EVERY `*.visual.test.ts` runs, through the int groups that own them (a lazy
  *     import in the kit's barrel once broke the scenes of four plugins: Bun drops the set-up behind `export *`);
  *   - when a manifest (a `manifest.ts` under packages) changed: the scripts/gen tests and the unit groups of packages/app and the usage plugin.
@@ -49,6 +51,7 @@ import {
 import { join } from 'node:path';
 import { readHooks, scriptOf } from './gate-hooks.ts';
 import { rerunAlone } from './rerun-alone.ts';
+import { readList as readRepoWide } from './repo-wide-unit.ts';
 import { type TestGroup, type Tier, ownersOf } from './test-group-owners.ts';
 
 export type Kind = 'adapter' | 'lib';
@@ -73,6 +76,8 @@ export interface Plan {
     string,
     { readonly files: readonly string[]; readonly int: readonly string[]; readonly unit: readonly string[] }
   >;
+  /** The unit tests that read EVERY file of the repository (config/repo-wide-unit-tests.txt): they run on every diff. */
+  readonly repoWide: readonly string[];
   /** What this diff touches that the preflight does not judge, said out loud. */
   readonly notes: readonly string[];
   /** Changed repository-tooling tests (and the tests beside a changed script): run directly, a red one is a gap. */
@@ -154,6 +159,7 @@ export const plan = (
   deleted: readonly string[],
   finder: Finder,
   groups: { unit: TestGroup[]; int: TestGroup[] },
+  repoWide: readonly string[] = [],
 ): Plan => {
   const picks: Pick[] = [];
   const gaps: string[] = [];
@@ -186,7 +192,7 @@ export const plan = (
   // Files the test-tiers gate (always run now) judges COMPLETELY (a table or budget it checks end to end): not "not judged". test-groups.json (the
   // ledger's one-group rule) and test-quarantine.json are read by it but judged by other things, so they stay named.
   const tiersRead = (f: string): boolean =>
-    /^config\/(test-seconds\.tsv|ci-budget\.json|ci-real-times\.tsv|browser-tests\.tsv|slow-files\.txt|full-tests\.txt)$/u.test(
+    /^config\/(repo-wide-unit-tests\.txt|test-seconds\.tsv|ci-budget\.json|ci-real-times\.tsv|browser-tests\.tsv|slow-files\.txt|full-tests\.txt)$/u.test(
       f,
     );
   const testGroups = new Map<Tier, Map<string, string[]>>();
@@ -257,6 +263,7 @@ export const plan = (
     visualGroups,
     testGroups,
     packages,
+    repoWide,
     notes,
     scriptTests: [...new Set(scriptTests)].sort(),
     unjudged: [...new Set(unjudged)].sort(),
@@ -289,6 +296,10 @@ export const render = (p: Plan): string => {
       lines.push(
         `package groups: ${root}: int ${own.int.join(', ') || '(none)'}; unit ${own.unit.join(', ') || '(none)'}, because ${String(own.files.length)} file(s) of it changed or were deleted (${own.files.slice(0, 3).join(', ')}${own.files.length > 3 ? ', ...' : ''})`,
       );
+  if (p.repoWide.length > 0)
+    lines.push(
+      `repository-wide unit tests (every diff runs them): ${String(p.repoWide.length)} file(s) of config/repo-wide-unit-tests.txt`,
+    );
   for (const note of p.notes) lines.push(`note: ${note}`);
   if (p.scriptTests.length > 0) lines.push(`repository tooling tests: ${p.scriptTests.join(', ')}`);
   if (p.unjudged.length > 0) lines.push(`NOT JUDGED (nothing here runs them): ${p.unjudged.join(', ')}`);
@@ -625,7 +636,8 @@ const main = async (): Promise<number> => {
   }
   const { mergeBase, changed, deleted } = diff;
   const groups = JSON.parse(readFileSync('config/test-groups.json', 'utf8')) as { unit: TestGroup[]; int: TestGroup[] };
-  const p = plan(changed, deleted, gitFinder(), groups);
+  const repoWide = readRepoWide();
+  const p = plan(changed, deleted, gitFinder(), groups, repoWide);
   console.log(
     `🛫 preflight: ${String(changed.length)} changed and ${String(deleted.length)} deleted file(s) since ${mergeBase.slice(0, 10)}\n${render(p)}`,
   );
@@ -679,6 +691,26 @@ const main = async (): Promise<number> => {
           `scripts/gen tests failed (a manifest changed)${to === undefined ? '' : ` (full log: ${to})`}:\n${tail(r.text)}`,
         );
       }
+    }
+    if (p.repoWide.length > 0) {
+      const started = Date.now();
+      console.log(
+        `▶️  repository-wide unit tests: ${String(p.repoWide.length)} file(s) (config/repo-wide-unit-tests.txt)`,
+      );
+      const r = await shA(
+        ['bun', 'test', '--config=bunfig.unit.toml', ...p.repoWide.map(file => `./${file}`)],
+        {},
+        'coverage/preflight/repo-wide-unit.log',
+      );
+      if (!r.ok) {
+        const to = keep('coverage/preflight/repo-wide-unit.log', 'repo-wide-unit.log');
+        gaps.push(
+          `repository-wide unit tests failed (they read every file, so ANY changed file can be the cause)${to === undefined ? '' : ` (full log: ${to})`}:\n${trouble(r.text)}`,
+        );
+      }
+      console.log(
+        `${r.ok ? '✅' : '❌'} repository-wide unit tests in ${String(Math.round((Date.now() - started) / 1000))} s`,
+      );
     }
     if (p.scriptTests.length > 0) {
       console.log(`▶️  repository tooling tests: ${p.scriptTests.join(', ')}`);
