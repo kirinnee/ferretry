@@ -34,6 +34,11 @@ export interface AgendaRuntime {
   readonly clearPort: ClearPort;
   /** Reads this machine's lists again (what an `asks.v2.changed`, a reconnect and a given answer do). Coalesced. */
   readonly refresh: () => void;
+  /**
+   * Says it when the connection of this machine is BACK after it was away (the event stream came live again): what changed meanwhile was never
+   * heard, so a page that is open reads what it shows once more. Returns what lets go.
+   */
+  readonly onBack?: (listener: () => void) => () => void;
   /** Lets go of the transport events this runtime listens to. A disposed runtime does not read again. */
   readonly dispose: () => void;
 }
@@ -69,14 +74,23 @@ export const createAgendaRuntime = (
   // The bus has no memory: when the feed comes live after being away, what it said meanwhile is re-read.
   let wasLive = client.feed?.isLive() ?? false;
   let everLive = wasLive;
+  const backListeners = new Set<() => void>();
   const feed = client.feed?.subscribeLive(live => {
     const reopened = live && !wasLive;
+    const wasAway = everLive;
     wasLive = live;
     if (reopened) (everLive ? refresh : again)();
     everLive ||= live;
+    // The page that is open learns it only when this was a RETURN: the first coming live is the page opening.
+    if (reopened && wasAway) for (const listener of [...backListeners]) listener();
   });
   return {
+    onBack: listener => {
+      backListeners.add(listener);
+      return () => void backListeners.delete(listener);
+    },
     dispose: () => {
+      backListeners.clear();
       feed?.();
       for (const off of transport.splice(0)) off?.();
       read.stop();
