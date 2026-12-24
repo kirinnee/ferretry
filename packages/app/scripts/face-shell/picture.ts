@@ -15,6 +15,13 @@ const png = (bytes: string): number =>
 const jpeg = (bytes: string): number => {
   for (let at = 2; bytes.charCodeAt(at) === 0xff; at += 2 + big(bytes, at + 2)) {
     const marker = bytes.charCodeAt(at + 1);
+    // Extra bytes of 0xff may stand before a marker. Taken for one, they would lead to a size that is not the picture's.
+    if (
+      !(marker >= 0xc0 && marker <= 0xcf) &&
+      ![0xdb, 0xdd, 0xfe].includes(marker) &&
+      !(marker >= 0xe0 && marker <= 0xef)
+    )
+      return Number.NaN;
     // The start of a frame in all its kinds; the three between them are tables.
     if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker))
       return big(bytes, at + 5) * big(bytes, at + 7);
