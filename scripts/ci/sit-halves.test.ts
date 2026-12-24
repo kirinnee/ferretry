@@ -3,7 +3,18 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { deal, HALVES, parseSeconds, problems, sitFiles, TABLE } from './sit-halves.ts';
+import {
+  deal,
+  HALVES,
+  HEAVY_TABLE,
+  ISOLATED,
+  missingRows,
+  parseHeavy,
+  parseSeconds,
+  problems,
+  sitFiles,
+  TABLE,
+} from './sit-halves.ts';
 
 // SIT runs as two halves (the jobs `SIT (a)` and `SIT (b)`). A file in NO half is a SIT test that runs nowhere and still reads green,
 // so these tests hold the halves to the whole list, the whole list to what Bun would really collect, and the CI wiring to both.
@@ -86,13 +97,13 @@ test('the SIT files are exactly the test files Bun collects with the SIT bunfig,
   expect(collected.sort()).toEqual(whole);
 });
 
-test('the CLI: check passes, a and b together are list, a bad half is refused', () => {
+test('the CLI: check passes, a and b with their tails together are list, a bad half is refused', () => {
   expect(run('check').status).toBe(0);
   const a = run('a');
   const b = run('b');
   const list = run('list');
   expect(a.status).toBe(0);
-  expect([...a.lines, ...b.lines].sort()).toEqual(list.lines);
+  expect([...a.lines, ...b.lines, ...run('a-tail').lines, ...run('b-tail').lines].sort()).toEqual(list.lines);
   expect(list.lines).toEqual(whole.map(file => `./${file}`));
   expect(run('c').status).toBe(2);
   expect(run().status).toBe(2);
@@ -166,4 +177,50 @@ test('a SIT file with any ending Bun takes is found (x.spec.ts, x_test.ts, x.tes
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('the files that run in a process of their own are in exactly one half, and the half and its tail are that half together', () => {
+  const halves = deal(whole, seconds, heavy);
+  for (const file of ISOLATED) expect(whole, `${file} is a SIT file`).toContain(file);
+  const tails = [run('a-tail'), run('b-tail')];
+  for (const [index, half] of (['a', 'b'] as const).entries()) {
+    const main = run(half).lines.map(line => line.replace(/^\.\//u, ''));
+    const tail = tails[index]!.lines.map(line => line.replace(/^\.\//u, ''));
+    expect([...main, ...tail].sort(), `half ${half}: main + tail`).toEqual([...halves[half]].sort());
+    for (const file of tail) expect(ISOLATED, `${file} is in the tail`).toContain(file);
+    for (const file of main) expect(ISOLATED, `${file} is not isolated`).not.toContain(file);
+  }
+  expect(tails.flatMap(t => t.lines).sort(), 'every isolated file runs once').toEqual(
+    ISOLATED.map(file => `./${file}`).sort(),
+  );
+});
+
+const heavy = parseHeavy(readFileSync(join(ROOT, HEAVY_TABLE), 'utf8'));
+
+test('the memory-heavy files are dealt 3 and 3 (never more than half of them in one half), whatever their seconds', () => {
+  expect(heavy.length, 'the heavy table names files').toBeGreaterThan(1);
+  const halves = deal(whole, seconds, heavy);
+  expect(problems(halves, whole, heavy)).toEqual([]);
+  for (const half of HALVES) {
+    expect(halves[half].filter(file => heavy.includes(file)).length, `half ${half}`).toBeLessThanOrEqual(
+      Math.ceil(heavy.length / 2),
+    );
+  }
+  // all in one half is what a deal by seconds alone can do (the train 24l shape): the check names it
+  const piled = { a: [] as string[], b: [...whole] };
+  expect(problems(piled, whole, heavy).join('\n')).toContain('memory-heavy files');
+});
+
+test('every SIT file has a row in the seconds table, and every heavy row names a SIT file; each red says what to do', () => {
+  expect(missingRows(whole, seconds)).toEqual([]);
+  const lines = missingRows([...whole, 'packages/plugins/new/tests/sit/new.sit.test.ts'], seconds);
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toContain(`${TABLE} has no row for packages/plugins/new/tests/sit/new.sit.test.ts`);
+  expect(lines[0], 'it says what to add and how to measure').toContain('WHAT TO DO: add one line');
+  expect(lines[0]).toContain('compile.sh');
+  expect(lines[0]).toContain(HEAVY_TABLE);
+  const stale = problems(deal(whole, seconds, heavy), whole, [...heavy, 'packages/gone/tests/sit/gone.sit.test.ts']);
+  expect(stale).toHaveLength(1);
+  expect(stale[0]).toContain(`${HEAVY_TABLE} names packages/gone/tests/sit/gone.sit.test.ts, which is not a SIT file`);
+  expect(stale[0]).toContain('WHAT TO DO');
 });

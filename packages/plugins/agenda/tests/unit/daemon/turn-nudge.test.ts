@@ -55,7 +55,14 @@ const subject: NudgeSubject = { parent: false, mode: 'interactive', agenda: true
 
 describe('what counts as a raised item', () => {
   test('a shell command running agenda add, edit or answer, or notify', () => {
-    for (const command of ['fy agenda add --title x', 'fy agenda edit A1', 'fy agenda answer A1 hi', 'fy notify "x"'])
+    for (const command of [
+      'fy agenda add --title x',
+      'fy agenda edit A1',
+      'fy agenda answer A1 hi',
+      'fy notify "x"',
+      'fy topic agenda new --file a.yaml',
+      'fy topic agenda put A13 --file a.yaml',
+    ])
       expect(raisesAgendaItem(call('Bash', { command }))).toBe(true);
     expect(raisesAgendaItem(call('Bash', { command: 'ls' }))).toBe(false);
   });
@@ -129,6 +136,17 @@ describe('the last finished turn of a transcript tail', () => {
       said('assistant', 'EU is Frankfurt.'),
     ]);
     expect(turn).toMatchObject({ discussed: ['A5', 'A7'], handled: ['A5'] });
+  });
+
+  test('a ferret that answers an item on a topic with `topic agenda put` has handled it', () => {
+    const opener = agendaReMessage([{ id: 'A13', quote: 'Launch day' }], 'which day?');
+    const turn = finishedTurn([
+      said('user', opener),
+      call('Bash', { command: 'fy topic agenda put A13 --file a.yaml' }),
+      result(),
+      said('assistant', 'Tuesday.'),
+    ]);
+    expect(turn).toMatchObject({ discussed: ['A13'], handled: ['A13'] });
   });
 
   test('a command that names no discussed item, or only mentions one, handles none', () => {

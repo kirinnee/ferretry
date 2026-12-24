@@ -79,7 +79,7 @@ export function deviceCodeAskWords(
   return {
     // The title is `<ferret> needs a device sign-in`; the service is in the sentence under it and whole in the details.
     ferretDoes: 'needs a device sign-in',
-    why: `Approve the ${clipAtWord(serviceLabel, 40)} sign-in on your phone only if you asked for it.`,
+    why: `Approve the sign-in${request.service === 'other' ? '' : ` to ${clipAtWord(serviceLabel, 40)}`} on your phone only if you asked for it.`,
     context: [
       `Service: ${serviceLabel}`,
       `${request.agentName} started ${program} in its terminal ${request.terminal}, and it printed a device code.`,

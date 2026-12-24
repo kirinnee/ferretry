@@ -209,13 +209,13 @@ describe('wardenStatusLine', () => {
     ];
 
     // Act
-    const warnings = statuses.map(status => wardenStatusLine(status, NOW).warning);
+    const warnings = statuses.map(status => wardenStatusLine(status, NOW, { timeZone: 'America/Los_Angeles' }).warning);
 
     // Assert
     expect(warnings).toEqual([
-      'LLM cap hit — flags wait for you until midnight UTC',
-      'Jev paused: daily cap reached — every flag goes to an investigation until midnight UTC',
-      'Jev paused: daily cap reached — every flag waits for you until midnight UTC',
+      'Full checks paused until Fri, Jul 31, 5:00 PM PDT (today’s cap is reached) — new flags wait for you',
+      'Jev paused: daily cap reached — every flag goes to an investigation until Fri, Jul 31, 5:00 PM PDT',
+      'Jev paused: daily cap reached — every flag waits for you until Fri, Jul 31, 5:00 PM PDT',
       'No Jev key — every flag goes to an investigation',
       'No Jev key — every flag waits for you',
       'Jev is busy — each flag goes to an investigation',
@@ -238,7 +238,7 @@ describe('wardenStatusLine', () => {
     ];
 
     // Act
-    const warnings = statuses.map(status => wardenStatusLine(status, NOW).warning);
+    const warnings = statuses.map(status => wardenStatusLine(status, NOW, { timeZone: 'America/Los_Angeles' }).warning);
 
     // Assert
     expect(warnings).toEqual([
@@ -273,6 +273,24 @@ describe('wardenStatusLine', () => {
       'Jev paused until Thu 12:00 AM PDT — new flags go to a full check',
       'Jev paused until Thu 12:00 AM PDT — new flags wait for you',
     ]);
+  });
+
+  it('should word the day’s cap in a zone other than Pacific, and a day later after the UTC midnight', () => {
+    // Arrange
+    const capped = (day: string) =>
+      jevStatus({ triage: { jev: on, llm: stopped('investigation_cap') }, spend: { ...jevStatus().spend, day } });
+
+    // Act
+    const before = wardenStatusLine(capped('2026-07-31'), NOW, { timeZone: 'Asia/Singapore' }).warning;
+    const after = wardenStatusLine(capped('2026-08-01'), NOW, { timeZone: 'Asia/Singapore' }).warning;
+
+    // Assert
+    expect(before).toBe(
+      'Full checks paused until Sat, Aug 1, 8:00 AM GMT+8 (today’s cap is reached) — new flags wait for you',
+    );
+    expect(after).toBe(
+      'Full checks paused until Sun, Aug 2, 8:00 AM GMT+8 (today’s cap is reached) — new flags wait for you',
+    );
   });
 
   it('should name the investigator by login when no model is pinned', () => {

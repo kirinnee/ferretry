@@ -511,9 +511,11 @@ run ...` with one `run` / `skip` line per plugin and why, or `CI scope: FULL - <
 - **The commit hook's typecheck takes a slot, not a queue.** A cold `tsc` peaks at 10-11 GB and uses every core for
   about a minute, so `typecheck.sh` bounds how many run at once on a machine by a per-user flock; one slot made
   twenty worktrees committing wait twenty typechecks (40-90 minutes). The slot count is now
-  `clamp(min(floor(MemAvailable / 26 GB), floor((cores - load1) / 8)), 1, 4)`
-  (`scripts/local/typecheck-lock.sh`; `TYPECHECK_SLOTS=n` overrides it; a busy or unreadable box gets one, never
-  none). The wait is still bounded (`TYPECHECK_LOCK_WAIT`, 600 s), CI never takes a slot.
+  `max(1, min(floor(MemAvailable / 14 GB), max(floor(cores / 5), 2), 6, floor((cores - load1) / 8)))`
+  (`scripts/local/typecheck-lock.sh`; MemAvailable is what is free when the run asks and the floor of two cores' worth never beats it; one
+  typecheck peaks near 12 GB; the last term, the old idle-cores rule, is the DEFAULT so a desktop under load keeps ONE slot, and
+  `TYPECHECK_SLOTS=auto`, set for the test servers, leaves it out; `TYPECHECK_SLOTS=n` overrides the count; an unreadable box gets one, never none; measured 2026-12-23 on a 32-core box beside a
+  preflight: with the old formula six callers waited up to 741 s, with six slots all finished in about 235 s). The wait is still bounded (`TYPECHECK_LOCK_WAIT`, 600 s), CI never takes a slot.
 - **The 5.0 checks re-read only what a commit changed.** The checks whose answer for a file is a pure function of its
   bytes (banned-globals, no-compat, one-format, read-scoped, the client-half scan of contract-consumes, the vocabulary
   scan, and the import records the shared model reads) keep that answer in `node_modules/.cache/fy-check`
@@ -863,6 +865,7 @@ Notable details:
   same download the smokes do) and runs `scripts/ci/test.sh sit <half>`, so it tests the very bytes that were uploaded and never a rebuild, which is what makes it a black-box test of the
   shipped thing. The halves are dealt by `scripts/ci/sit-halves.ts` (longest file first to the lighter half) on GitHub's own seconds of three green train rounds
   (`config/sit-seconds.tsv`); `scripts/ci/sit-halves.test.ts` proves the halves together are the whole SIT list, share no file, and that the list is what Bun collects with `bunfig.sit.toml`.
+  **Two files run in a second process** (`ISOLATED` in `sit-halves.ts`: `relocate/import` and `relocate/two-daemons`, which boot two compiled daemons each): the half's other files run first in one `bun test`, then the isolated ones in a second `swept.sh bun test`, so their children and their RAM-backed test homes (`/fyt` is a tmpfs) are gone when the two daemons start. Run 51437007957 and train 24l had `SIT (b)` killed (exit 137, 4 GB runner) at the start of `import.sit` after 22 files; no runner was added.
   History: SIT was a job of its own, then (2026-12) the last step of `compile` (it was ~1-2 min of tests behind a ~25-35 s download), and grew to ~230 s of one bun process on a 2x4
   after the upload, with `smoke` and `smoke-darwin` waiting behind it; it is a job again, as two halves. `compile` now ends ~110 s in and the smokes start beside SIT. A whole-tier
   run (`test.sh sit`, a local run) still runs every file in one process. The scripts restore the executable bit the artifact download drops.
