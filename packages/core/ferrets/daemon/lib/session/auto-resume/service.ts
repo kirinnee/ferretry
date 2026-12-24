@@ -5,6 +5,9 @@ import {
   freshCandidates,
   isUpElsewhere,
   LOST_ANSWER_RETRY_MS,
+  MONEY_RESUME_RETRY_MS,
+  MONEY_RESUME_TRIES,
+  MoneyWaits,
   NoLongerOwed,
   stillOwed,
 } from './policy.ts';
@@ -174,6 +177,13 @@ export class AutoResumeService {
       // what this pass wanted. Standing down says nothing: a "skipped: stopped, resumed or ended by something else first"
       // line would read as a failure on a ferret that is running. Every other outcome is still told, `starting` included:
       // a launch that failed and could not stop its pane leaves the record `starting` with the resume rejected.
+      if (error instanceof MoneyWaits) {
+        const tries = lost.get(`money:${candidate.id}`) ?? 0;
+        if (tries < MONEY_RESUME_TRIES) {
+          lost.set(`money:${candidate.id}`, tries + 1);
+          return { kind: 'later', delayMs: MONEY_RESUME_RETRY_MS };
+        }
+      }
       if (error instanceof NoLongerOwed) {
         const now = await this.ports.roster.subject(candidate.id).catch(() => undefined);
         if (isUpElsewhere(now)) return { kind: 'gone' };

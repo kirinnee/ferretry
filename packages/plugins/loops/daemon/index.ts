@@ -76,7 +76,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         watches: watches.service,
         runs: runner.runs,
         board: boardAdapter(() => uses.board.current()),
-        ferrets: ferretsAdapter(needs.ferrets),
+        ferrets: ferretsAdapter(needs.ferrets, () => kernel.clock.nowMs()),
         asks: () => uses.asks.current(),
         conversation: () => uses.conversation.current(),
       });

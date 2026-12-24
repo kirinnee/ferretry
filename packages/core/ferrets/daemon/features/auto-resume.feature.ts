@@ -2,7 +2,7 @@ import { milliseconds } from '@ferretry/std';
 import { AutoResumeDecide, DAEMON_ORIGIN, FerretHistoryFiles } from '../../contract/index.ts';
 import { sharedBootPass } from '../lib/session/auto-resume/boot-gate.ts';
 import { boundedReason } from '../lib/ferrets/auto-resume.ts';
-import { NoLongerOwed } from '../lib/session/auto-resume/index.ts';
+import { MoneyWaits, NoLongerOwed } from '../lib/session/auto-resume/index.ts';
 import type { SessionId } from '../lib/session-id.ts';
 import { SessionStateSchema } from '../lib/protocol/session.ts';
 import { AUTO_RESUME_JOB, buildAutoResume } from '../modules/auto-resume.ts';
@@ -78,7 +78,12 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         .catch((error: unknown) => {
           throw new Error(boundedReason(error instanceof Error ? error.message : String(error)));
         });
-      if (!resumed.ok) throw new (notOwed ? NoLongerOwed : Error)(boundedReason(resumed.error.reason));
+      if (!resumed.ok) {
+        const reason = boundedReason(resumed.error.reason);
+        // Only an explicit `passes: true` of the money door is a refusal to ask again; the kind never counts.
+        if ('money' in resumed.error && resumed.error.money?.passes === true) throw new MoneyWaits(reason);
+        throw new (notOwed ? NoLongerOwed : Error)(reason);
+      }
     },
     history: appendHistory,
     clock: { now: () => kernel.clock.now(), nowMs: () => kernel.clock.nowMs() },
